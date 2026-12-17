@@ -1064,7 +1064,7 @@ function Get-PreflightBuilds {
     if ($Preflight -or $Skip -or $Seeds -or $Tour -or $Census) { return @(& $make 'the build') }
     if ($Round) { if ($NoLegs -or -not $buildExe) { return @() }; return @(& $make "the round's build") }
     if ($Check -or $Prove) {
-        $route = @(Get-Route)
+        $route = Get-Route   # (Get-Route returns the array itself: @() around it would nest it and no check row would match)
         $f = $null
         $ids = if ($Check) { @($Id -split '[,;\s]+' | Where-Object { $_ }) } else { $f = Find-Record $Id; if ($f) { @("$($f.Rec.leg)") } else { @() } }
         $checks = @($route | Where-Object { $_.kind -eq 'check' -and $ids -contains $_.id })
@@ -2773,7 +2773,7 @@ function Invoke-OneCheck($Rr, $Build) {
         $hold = Enter-PcLock -Slot build -Job "playtest $cid cargo test"
         try {
             $env:TGT = "$(Pick $raw @('target') (Join-Path $FB 'check-target'))"
-            $out = & "$env:ProgramFiles\Git\bin\bash.exe" (Join-Path $FB 'workhorse-tools\warm-test.sh') ($Wt -replace '\\', '/') ($log -replace '\\', '/') 2>&1 | Out-String
+            $out = & "$env:ProgramFiles\Git\bin\bash.exe" (Join-Path $Wt 'rust-prototype\tools\warm-test.sh') ($Wt -replace '\\', '/') ($log -replace '\\', '/') 2>&1 | Out-String
         } finally { Exit-PcLock $hold }
         $text = if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Raw } else { '' }
         if (-not $text -or $text -notmatch '(?m)^exit \d+') { return @{ verdict = "${cid}: NOT A RESULT, the test run left no verdict in $log"; record = ''; passed = $false; env_fault = $true } }

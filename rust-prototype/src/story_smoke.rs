@@ -290,6 +290,11 @@ const BEAT_FRAMES: u32 = 240 * 240;
 /// The same in wall time (audit 12-16): at 2 to 16 frames a second the frames' four minutes outlasted the leg's clock.
 const BEAT_SECONDS: f64 = 240.0;
 
+/// Whether the run has no beat left to play (a resume after the leg's last beat, or every beat reached).
+fn no_beat_left(beat: usize, beats: usize) -> bool {
+    beat >= beats
+}
+
 /// Whether a beat with no progress for `frames` frames over `seconds` of wall time stops the run.
 fn beat_timed_out(frames: u32, seconds: f64) -> bool {
     frames > BEAT_FRAMES || (frames > 1 && seconds >= BEAT_SECONDS)
@@ -1576,6 +1581,19 @@ pub(super) fn drive(
     if !session.error.is_empty() && !sm.log.iter().any(|l| l.ends_with(&session.error)) {
         let e = session.error.clone();
         sm.note(format!("script error: {e}"));
+    }
+    // A resume after the leg's last beat (D-1148 keeps the state after the last beat a faulted run reached: K20.7 on fe9f4e1 resumed after
+    // "Home in Pallet Town after the credits", BUG-710295de) has no beat left, so nothing in it can show the leg's end or check its proofs: the
+    // run stops at once with a fault that says so (never a pass), instead of reading a beat past the end of the list (the panic at
+    // `sm.beats[sm.beat]`). The driver resumes the leg from the state after an earlier beat of the faulted run (its story-state-NN.json).
+    if no_beat_left(sm.beat, sm.beats.len()) {
+        if !sm.faulted {
+            let text = format!("the run resumed after its leg's last beat ({} beats left): nothing to play, and the end's proofs cannot be seen; resume from an earlier beat's state", sm.beats.len());
+            sm.note(format!("STOPPED: {text}"));
+            sm.raise("resume-past-end", "resume-past-end".to_string(), text, false);
+        }
+        sm.finish_at = Some(sm.frames + 30);
+        return;
     }
     sm.beat_t += 1;
     // The beat's wall time counts only while the walker is on its own (no battle, no script, as story_watch's): a League battle at 16 frames
@@ -3143,6 +3161,14 @@ struct Covers {
 
 #[cfg(test)]
 mod tests {
+    /// K20.7 (BUG-710295de): a resume after the leg's last beat had no beat in hand and the walker read one past the end of the list.
+    #[test]
+    fn a_resume_after_the_leg_s_last_beat_has_no_beat_left() {
+        assert!(super::no_beat_left(0, 0), "K20.7: resumed after its last beat, the leg's list is empty");
+        assert!(super::no_beat_left(5, 5));
+        assert!(!super::no_beat_left(4, 5));
+    }
+
     /// Audit 12-16: a beat with no progress stops the run after 240 s of wall time at any frame rate (the frames' four minutes at 240 a second
     /// outlasted the leg's clock at 2 to 16), and "no way and no sign to read" stops it the second time it is said in an act.
     #[test]

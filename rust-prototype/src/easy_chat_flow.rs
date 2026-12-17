@@ -30,6 +30,8 @@ use crate::palette_fade::NormalFade;
 
 /// include/constants/easy_chat.h EASY_CHAT_TYPE_*.
 pub const TYPE_PROFILE: u16 = 0;
+/// EASY_CHAT_TYPE_MAIL: the nine words of a MAIL (2 columns by 5 rows, the tenth place is not there), written into `State::mails`.
+pub const TYPE_MAIL: u16 = 4;
 pub const TYPE_QUESTIONNAIRE: u16 = 14;
 
 
@@ -86,6 +88,8 @@ pub const ALPHABET: [[u8; 7]; 4] = [[1, 2, 3, 4, 5, 6, 0], [7, 8, 9, 10, 11, 12,
 #[derive(Clone, Debug)]
 pub struct Flow {
     pub kind: u16,
+    /// The slot of `State::mails` a MAIL screen writes (gSaveBlock1Ptr->mail[VAR_0x8005].words); None for every other screen.
+    pub mail_slot: Option<usize>,
     pub table: EasyChat,
     /// The words in the places (ecWordBuffer, EMPTY for none) and the words the screen opened with (the save's, `words`).
     pub words: Vec<u16>,
@@ -196,8 +200,23 @@ impl Flow {
             }
             _ => return None,
         };
+        Some(Self::build(kind, table, words, passphrase, 2, 2, None, data, state))
+    }
+
+    /// The MAIL screen (EASY_CHAT_TYPE_MAIL, easy_chat_2.c 351): nine places in 2 columns by 5 rows, opened on the words of the mail in
+    /// `slot` of `State::mails` (empty ones for a mail just given), with no title and its own questions (Stop giving the POKéMON MAIL?).
+    pub fn new_mail(data: &Data, state: &State, slot: usize) -> Self {
+        let table = EasyChat::source();
+        let words = crate::mail::at(state, slot).words.to_vec();
+        Self::build(TYPE_MAIL, table, words, Vec::new(), 2, 5, Some(slot), data, state)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build(kind: u16, table: EasyChat, words: Vec<u16>, passphrase: Vec<u16>, columns: i32, rows: i32, mail_slot: Option<usize>, data: &Data, state: &State) -> Self {
+        let _ = data;
         let mut flow = Self {
             kind,
+            mail_slot,
             table,
             opened_with: words.clone(),
             words,
@@ -206,8 +225,8 @@ impl Flow {
             back: Phase::Field,
             col: 0,
             row: 0,
-            columns: 2,
-            rows: 2,
+            columns,
+            rows,
             groups: Vec::new(),
             alpha: false,
             gx: 0,
@@ -225,7 +244,7 @@ impl Flow {
             committed: false,
         };
         flow.groups = flow.offered(state);
-        Some(flow)
+        flow
     }
 
     pub fn done(&self) -> bool {
@@ -332,6 +351,7 @@ impl Flow {
 
     fn instructions(&self) -> [String; 2] {
         match self.kind {
+            TYPE_MAIL => ["Combine nine words or phrases".into(), "and make a message.".into()],
             TYPE_PROFILE => ["Combine four words or phrases".into(), "and make your profile.".into()],
             _ => ["Combine four words or phrases".into(), "and fill out the questionnaire.".into()],
         }
@@ -340,9 +360,18 @@ impl Flow {
     /// The question's two lines (GetEasyChatConfirmCancelText, GetEasyChatConfirmDeletionText, GetEasyChatConfirmText: strings.c 697-719).
     fn question(&self) -> Option<[String; 2]> {
         match self.phase {
+            Phase::Quit if self.kind == TYPE_MAIL => Some([crate::mail::STOP_GIVING_LINE.into(), String::new()]),
             Phase::Quit => Some(["Quit editing?".into(), String::new()]),
             Phase::DeleteAll => Some(["All the text being edited will".into(), "be deleted. Is that okay?".into()]),
-            Phase::Confirm => Some([if self.kind == TYPE_PROFILE { "Your profile" } else { "The answer" }.into(), "is as shown. Okay?".into()]),
+            Phase::Confirm => Some([
+                match self.kind {
+                    TYPE_PROFILE => "Your profile",
+                    TYPE_MAIL => "The MAIL message",
+                    _ => "The answer",
+                }
+                .into(),
+                "is as shown. Okay?".into(),
+            ]),
             _ => None,
         }
     }
@@ -484,7 +513,15 @@ impl Flow {
         if self.col >= self.columns {
             self.col = 0;
         }
+        self.mail_corner();
         2
+    }
+
+    /// GetEasyChatScreenFrameId() == 2 (the MAIL's), cursor column 1 of row 4: the tenth place is not there, the cursor is in column 0.
+    fn mail_corner(&mut self) {
+        if self.kind == TYPE_MAIL && self.col == 1 && self.row == 4 {
+            self.col = 0;
+        }
     }
 
     /// HandleJoypad_SelectFooter (easy_chat_2.c 530-588): JOY_NEW only, as the fields.
@@ -523,6 +560,7 @@ impl Flow {
         if self.col >= self.columns {
             self.col = self.columns - 1;
         }
+        self.mail_corner();
         self.phase = Phase::Field;
         2
     }
@@ -827,7 +865,14 @@ impl Flow {
                     // HasECMessageChanged, then CommitECWords: the words go to the save (the profile's or the questionnaire's).
                     self.result = u16::from(self.words != self.opened_with);
                     self.committed = true;
-                    if self.kind == TYPE_PROFILE {
+                    if let Some(slot) = self.mail_slot {
+                        // CommitECWords on the mail's own words (numWords is 9).
+                        if let Some(m) = state.mails.get_mut(slot) {
+                            for (to, from) in m.words.iter_mut().zip(self.words.iter()) {
+                                *to = *from;
+                            }
+                        }
+                    } else if self.kind == TYPE_PROFILE {
                         state.easy_chat_profile = self.words.clone();
                     } else {
                         state.easy_chat_questionnaire = self.words.clone();
@@ -878,7 +923,12 @@ impl Flow {
         let menu_up = asked.is_some() && !matches!(self.run, Run::FadeOut | Run::Done);
         View {
             phase: self.phase,
-            title: if self.kind == TYPE_PROFILE { "PROFILE".into() } else { "QUESTIONNAIRE".into() },
+            title: match self.kind {
+                TYPE_PROFILE => "PROFILE",
+                TYPE_MAIL => "",
+                _ => "QUESTIONNAIRE",
+            }
+            .into(),
             instructions: asked.unwrap_or_else(|| self.instructions()),
             yes_no: menu_up.then_some(self.yes_no),
             black: self.fade.bg_y,
@@ -1234,5 +1284,56 @@ mod tests {
         assert_eq!(f.phrase(), "MYSTERY EVENT\nIS EXCITING");
         f.words[0] = EMPTY;
         assert_eq!(f.phrase(), "EVENT\nIS EXCITING");
+    }
+
+    /// The MAIL screen (easy_chat_2.c 351): nine places in 2 columns by 5 rows (the tenth is not there: the cursor in column 1 of row 4 is in
+    /// column 0), no title, "Combine nine words or phrases / and make a message.", B asks "Stop giving the POKéMON MAIL?", START "The MAIL
+    /// message / is as shown. Okay?", and OK writes the nine words into the mail's own slot and answers whether they changed.
+    #[test]
+    fn a_mail_is_written_into_its_own_slot() {
+        let data = Data::source();
+        let mut state = State::new(&data, 1, 1);
+        let mut rng = crate::core::Rng { state: 9, calls: 0 };
+        state.party = vec![crate::core::Pokemon::create(&data, &mut rng, data.ids["SPECIES_CHARMANDER"], 8, 15, Some(0x2222), crate::core::OtId::Player, 1).unwrap()];
+        let item = data.ids["ITEM_RETRO_MAIL"];
+        let slot = crate::mail::give_mail_to_mon(&data, &mut state, 0, item).unwrap() as usize;
+        let mut f = Flow::new_mail(&data, &state, slot);
+        let mut pad = Joypad::default();
+        for _ in 0..2 {
+            pad.read(0);
+            f.frame(&pad, &data, &mut state);
+        }
+        assert_eq!((f.kind, f.words.len(), f.view().columns, f.view().rows, f.view().title.as_str()), (TYPE_MAIL, 9, 2, 5, ""));
+        assert_eq!(f.view().instructions, ["Combine nine words or phrases".to_string(), "and make a message.".to_string()]);
+        // DOWN four times is the last row; RIGHT there is column 1, which is not there: the cursor is in column 0
+        press(&mut f, &mut pad, &[DPAD_DOWN; 4], &data, &mut state);
+        assert_eq!((f.row, f.col), (4, 0));
+        press(&mut f, &mut pad, &[DPAD_RIGHT], &data, &mut state);
+        assert_eq!((f.row, f.col), (4, 0), "the tenth place is not there");
+        press(&mut f, &mut pad, &[DPAD_UP, DPAD_RIGHT, DPAD_DOWN], &data, &mut state);
+        assert_eq!((f.row, f.col), (4, 0), "down from column 1 of row 3 lands in column 0");
+        // B asks to stop giving the mail, NO goes back
+        press(&mut f, &mut pad, &[B_BUTTON], &data, &mut state);
+        assert_eq!((f.phase, f.view().instructions[0].as_str()), (Phase::Quit, "Stop giving the POK\u{e9}MON MAIL?"));
+        press(&mut f, &mut pad, &[A_BUTTON], &data, &mut state);
+        assert_eq!(f.phase, Phase::Field);
+        // a word in the first place, then OK: the mail's slot has the nine words and the answer is TRUE
+        f.row = 0;
+        press(&mut f, &mut pad, &[A_BUTTON, A_BUTTON, A_BUTTON], &data, &mut state);
+        let word = f.words[0];
+        assert_ne!(word, EMPTY);
+        press(&mut f, &mut pad, &[START_BUTTON], &data, &mut state);
+        assert_eq!(f.view().instructions, ["The MAIL message".to_string(), "is as shown. Okay?".to_string()]);
+        press(&mut f, &mut pad, &[A_BUTTON], &data, &mut state);
+        assert!(f.done() && f.committed && f.result == 1);
+        assert_eq!((crate::mail::at(&state, slot).words[0], crate::mail::at(&state, slot).words[1], crate::mail::at(&state, slot).item_id), (word, EMPTY, item));
+        // CANCEL (B, YES) on a fresh screen writes nothing and answers FALSE
+        let mut g = Flow::new_mail(&data, &state, slot);
+        for _ in 0..2 {
+            pad.read(0);
+            g.frame(&pad, &data, &mut state);
+        }
+        press(&mut g, &mut pad, &[B_BUTTON, DPAD_UP, A_BUTTON], &data, &mut state);
+        assert!(g.done() && !g.committed && g.result == 0);
     }
 }

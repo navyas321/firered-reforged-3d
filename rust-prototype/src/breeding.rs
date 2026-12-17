@@ -480,10 +480,14 @@ pub fn remove_egg_from_day_care(state: &mut State) {
 /// its PP restored and its steps at 0.
 pub fn store(data: &Data, state: &mut State, slot: usize) -> Result<(), String> {
     let at = state.day_care.mons.iter().position(Option::is_none).ok_or("The Day Care is full")?;
+    if state.party.get(slot).is_none() {
+        return Err(format!("No Pokemon in slot {slot} to leave"));
+    }
+    let mail = crate::day_care::mail_to_keep(data, state, slot);
     let mut mon = state.party.get(slot).cloned().ok_or_else(|| format!("No Pokemon in slot {slot} to leave"))?;
     mon.restore_pp(data)?;
     state.party.remove(slot);
-    state.day_care.mons[at] = Some(DayCareMon { mon: BoxPokemon::from(mon), steps: 0 });
+    state.day_care.mons[at] = Some(DayCareMon { mon: BoxPokemon::from(mon), steps: 0, mail });
     Ok(())
 }
 
@@ -665,7 +669,7 @@ pub(crate) mod tests {
     /// A Day Care with the two kept, as the woman's script leaves it.
     fn kept(data: &Data, state: &mut State, a: (&str, u32, u32), b: (&str, u32, u32)) {
         let (x, y) = (mon(data, state, a.0, a.1, a.2), mon(data, state, b.0, b.1, b.2));
-        state.day_care.mons = [Some(DayCareMon { mon: x, steps: 0 }), Some(DayCareMon { mon: y, steps: 0 })];
+        state.day_care.mons = [Some(DayCareMon { mon: x, steps: 0, mail: None }), Some(DayCareMon { mon: y, steps: 0, mail: None })];
     }
 
     /// BR-3: the roll comes when the second Pokemon's steps end in 0xFF (255 steps after it went in, then every 256), once, never

@@ -365,12 +365,12 @@ impl Catalog {
     /// ride-walk clip at native size, riding.json's line), the factor the mount is drawn at, how high the rider's origin goes and the
     /// ride-walk speed in metres a second at that size.
     pub(super) fn land_mount(&self, dex: u16) -> Option<LandMount> {
-        mount_with_file(&self.0, dex, false, &|path| asset_root().join(path).is_file())
+        mount_with_file(&self.0, dex, false, &mount_file_there)
     }
     /// RD-8: the same for the water: the kind whose made files make it a water rider (the importer's `ride_medium`), as he rides it
     /// when he surfs. The one lookup of land_mount, asked for the other medium.
     pub(super) fn water_mount(&self, dex: u16) -> Option<LandMount> {
-        mount_with_file(&self.0, dex, true, &|path| asset_root().join(path).is_file())
+        mount_with_file(&self.0, dex, true, &mount_file_there)
     }
     /// The Pokemon he is on now and how it is drawn: the surfer under him on the water (RD-8), else the one he rides on land.
     pub(super) fn carrier(&self, game: &firered_native_prototype::Game) -> Option<(u16, LandMount)> {
@@ -2545,6 +2545,18 @@ pub(super) struct LandMount {
 pub(super) fn land_mount_in(models: &HashMap<String, Model>, dex: u16) -> Option<LandMount> {
     mount_in(models, dex, false)
 }
+/// Whether a mount's model file (the manifest's path, under the assets) is on the disk, asked of the file system once for each path in a session
+/// (BUG-26f13216: `carrier` asks it every frame the player rides or surfs, and the camera, two systems of the models and the HUD ask `carrier`
+/// and `land_mount`: a stat on the main thread each time, which a busy disk holds for seconds).
+pub(super) fn mount_file_there(path: &str) -> bool {
+    cached_is_file(&MOUNT_FILES, path, &|p| asset_root().join(p).is_file())
+}
+static MOUNT_FILES: std::sync::Mutex<Option<HashMap<String, bool>>> = std::sync::Mutex::new(None);
+/// `exists(path)` the first time `path` is asked of this `cache`, the answer kept after it.
+pub(super) fn cached_is_file(cache: &std::sync::Mutex<Option<HashMap<String, bool>>>, path: &str, exists: &dyn Fn(&str) -> bool) -> bool {
+    let mut held = cache.lock().unwrap_or_else(|e| e.into_inner());
+    *held.get_or_insert_with(HashMap::new).entry(path.to_owned()).or_insert_with(|| exists(path))
+}
 /// `mount_in`, only where the mount's model file is there (`file_there`, asked of the manifest's path): a mount whose model is in the manifest
 /// but not on the disk is drawn as nothing, so he would ride an invisible bicycle (owner, 0.17.2): there is no such mount.
 pub(super) fn mount_with_file(models: &HashMap<String, Model>, dex: u16, water: bool, file_there: &dyn Fn(&str) -> bool) -> Option<LandMount> {
@@ -4114,6 +4126,23 @@ pub(super) fn sleep_zzz(
 
 #[cfg(test)]
 mod tests {
+    /// BUG-26f13216: the camera, the models' systems and the HUD ask a mount's model file every frame the player rides or surfs; the file system is
+    /// asked once for each path, the answer kept (a missing file stays missing, as the catalog says).
+    #[test]
+    fn a_mounts_model_file_is_asked_of_the_file_system_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let asked = AtomicUsize::new(0);
+        let cache = std::sync::Mutex::new(None);
+        let exists = |p: &str| {
+            asked.fetch_add(1, Ordering::SeqCst);
+            p.ends_with("lapras.glb")
+        };
+        for _ in 0..5 {
+            assert!(super::cached_is_file(&cache, "models/lapras/lapras.glb", &exists));
+            assert!(!super::cached_is_file(&cache, "models/missing/missing.glb", &exists));
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 2, "one question for each of the two paths, not ten");
+    }
     /// The gatehouse counters: the bar a left-out counter (RC-19: `unbound`, the room not released) is drawn with is the one the import cut
     /// for it (`run`); a drawn piece, a released room's and a left-out piece with no bar have none.
     #[test]
