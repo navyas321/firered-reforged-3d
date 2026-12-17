@@ -119,6 +119,9 @@ pub(super) enum Act {
     /// WATERFALL on the map: surfing, to the water at the foot of the nearest waterfall (`waterfall_feet`), face north and press A; done when the game has said
     /// the move was used and the climb is over (the controls free).
     Waterfall(&'static str),
+    /// An item put in the bag with no walk (P03, BUG-e63c5df0): for a stretch of FireRed the walker cannot play and a beat names (the Icefall Cave's
+    /// 1F holds HM07 behind thin ice and sliding ice, which no act walks). Done at once; the run's log says what was given.
+    Grant(&'static str),
 }
 
 /// Steps a Sprint takes before it is done.
@@ -1443,7 +1446,7 @@ pub(super) fn drive(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     s: Res<Simulation>,
     mut title: ResMut<launcher::Launcher>,
-    session: Res<persistence::Session>,
+    mut session: ResMut<persistence::Session>,
     (field, battle, welcome, roamers, fade, team, evo, director, blur): (Res<field_screen::Field>, Res<battle_screen::Screen>, Res<welcome_screen::WelcomeScreen>, Res<super::roaming::Roamers>, Res<super::fade::Fade>, Res<super::team_screen::Team>, Res<super::evolution_screen::Evolution>, Res<super::battle_director::Director>, Res<super::battle_blur::Blur>),
     mut exit: MessageWriter<AppExit>,
     p: Res<super::Preferences>,
@@ -2508,6 +2511,17 @@ pub(super) fn drive(
                     }
                 }
             }
+        }
+        Act::Grant(item) => {
+            let sess = &mut *session;
+            match sess.data.ids.get(*item).copied() {
+                Some(id) => {
+                    sess.state.bag.add(&sess.data, &mut sess.state.events, id, 1);
+                    sm.note(format!("GRANT: {item} put in the bag (a stretch of the game the walker does not play)"));
+                }
+                None => sm.note(format!("GRANT: the game's data has no {item}")),
+            }
+            next(sm);
         }
         Act::Ferry(map, script, row) => {
             sm.pick = Some(row);

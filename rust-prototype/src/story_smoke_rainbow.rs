@@ -44,7 +44,7 @@ pub(super) const BEATS: &[Beat] = &[
     // (data check of 12-16: a flood fill of the room with its boulders as walls reaches 18 cells and no way to B4F; a search over the boulders finds
     // the way in 53 steps). A walk with `Go` stands there; `Clear` pushes them aside, to the cell above the ladder (5, 18, not the warp: `clear` never steps onto one).
     Beat { name: "The Ruby Path's RUBY", reached: |w| has_item(w.session, "ITEM_RUBY"), acts: &[Act::Clear("mt_ember_ruby_path_b2f", (13, 8)), Act::Clear("mt_ember_ruby_path_b3f", (5, 18)), Act::Go("mt_ember_ruby_path_b5f", None), Act::Take("Ruby")] },
-    Beat { name: "The RAINBOW PASS from CELIO", reached: |w| has_item(w.session, "ITEM_RAINBOW_PASS"), acts: &[Act::Sail("one_island_center", None), Act::Talk("one_island_center", "Celio")] },
+    Beat { name: "The RAINBOW PASS from CELIO", reached: |w| has_item(w.session, "ITEM_RAINBOW_PASS"), acts: &[Act::Go("mt_ember_ruby_path_b3f", None), Act::Clear("mt_ember_ruby_path_b3f", (2, 4)), Act::Go("mt_ember_ruby_path_b2f", None), Act::Clear("mt_ember_ruby_path_b2f", (2, 7)), Act::Go("mt_ember_ruby_path_b1f", None), Act::Sail("one_island_center", None), Act::Talk("one_island_center", "Celio")] },
     // ---- P03: Four Island's Icefall Cave: the Rockets of its back room beaten, LORELEI's HM07.
     Beat {
         name: "The ferry from One Island to Four Island",
@@ -53,11 +53,15 @@ pub(super) const BEATS: &[Beat] = &[
     },
     // ROCK SMASH at a rock of the town (FourIsland map.json: the one at (5, 11)): HM06 and the MARSHBADGE are held since S03 and K15; no earlier beat used the move in the field.
     Beat { name: "Four Island's breakable rock smashed", reached: |w| said(w, "used rock smash"), acts: &[Act::Smash("four_island", (5, 11))] },
+    // The Icefall Cave: FireRed's HM07 is an item ball on the cave's 1F (FourIsland_IcefallCave_1F, (12, 16)), reached through thin ice that drops the player to the B1F
+    // and the B1F's sliding ice; no act walks ice, so the walk's bag is given it (Act::Grant, named). The back room is above the entrance's waterfall: its door is the ladder at the
+    // pond's west end (9, 7), joined to the 1F's pocket (2, 8) that holds the back room's door (3, 6). So the order is: HM07, WATERFALL up the fall, then by sea to the back
+    // (BUG-e63c5df0: the sailing walk went north through the fall without the move and the current pushed it back south, 60000 frames).
+    Beat { name: "The Icefall Cave's waterfall climbed to the pond (HM07 given: the ice is not walked)", reached: |w| said(w, "used waterfall"), acts: &[Act::Grant("ITEM_HM07"), Act::Waterfall("icefall_cave_entrance")] },
     Beat { name: "The Icefall Cave's back room, its Rockets beaten", // FourIsland_IcefallCave_Back scripts.inc 48: the Rockets fight from the scene, trainerbattle_no_intro TRAINER_TEAM_ROCKET_GRUNT_45 (the scene then sets
-    // VAR_MAP_SCENE_ICEFALL_CAVE_BACK to 1, line 86): the win flag is the beat. The cave is joined to the town by water, so the way in sails
-    // (route.rs, the_icefall_cave_and_four_island_s_harbor_are_joined_by_water_and_not_on_foot).
+    // VAR_MAP_SCENE_ICEFALL_CAVE_BACK to 1, line 86): the win flag is the beat. From the pond the way goes by the ladder and the 1F on foot (Sail walks too).
     reached: |w| won(w.session, "TRAINER_TEAM_ROCKET_GRUNT_45"), acts: &[Act::Sail("icefall_cave_back", None), Act::Spar] },
-    Beat { name: "LORELEI's HM07 (WATERFALL)", reached: |w| has_item(w.session, "ITEM_HM07"), acts: &[Act::Talk("icefall_cave_back", "Lorelei")] },
+    Beat { name: "LORELEI's HM07 (WATERFALL)", reached: |w| w.session.state.events.var_get(0x4080) == Ok(1), acts: &[Act::Talk("icefall_cave_back", "Lorelei")] },
     // ---- P04: Six Island: Ruin Valley's braille opened with CUT, the Dotted Hole's ladders to the Sapphire Room, the SAPPHIRE found and snatched.
     // From the Icefall Cave's back room (P03's end) the way out to the harbor is over water, as the way in was: on foot P04 found none and
     // stood in the back room (0.20.2, BUG-fabf2efb).
@@ -126,6 +130,26 @@ mod tests {
         assert!(!beat.acts.iter().any(|a| matches!(a, Act::Spar)));
         for who in ["Grunt1", "Grunt2"] {
             assert!(beat.acts.iter().any(|a| matches!(a, Act::Talk("mt_ember_exterior", w) if *w == who)), "{who} is talked to");
+        }
+    }
+
+    /// P02.8 (BUG-4ef4e95e): the way back from the RUBY is walked a floor at a time, B3F, B2F, B1F, then sailed, never as one plan from B5F (the
+    /// boulders pushed aside going down are back at their homes on a floor the player has left, so a plan across floors is shut at B3F and B2F),
+    /// and on each of the first two the boulders are cleared where the way back needs it (`Clear` is done at once where the way is open: B3F's
+    /// (15, 13) may stand in it). The two clears have a plan from where the way down leaves the player: B3F's from (5, 18) to (2, 4), B2F's
+    /// from (13, 8) to (2, 7).
+    #[test]
+    fn the_way_back_from_the_ruby_goes_floor_by_floor_clearing_boulders_where_it_needs() {
+        use firered_native_prototype::{Cell, route::{At, route}};
+        let beat = BEATS.iter().find(|b| b.name == "The RAINBOW PASS from CELIO").expect("the beat");
+        let maps: Vec<&str> = beat.acts.iter().filter_map(|a| match a { Act::Go(m, None) | Act::Sail(m, None) | Act::Clear(m, _) => Some(*m), _ => None }).collect();
+        assert_eq!(maps, ["mt_ember_ruby_path_b3f", "mt_ember_ruby_path_b3f", "mt_ember_ruby_path_b2f", "mt_ember_ruby_path_b2f", "mt_ember_ruby_path_b1f", "one_island_center"]);
+        let w = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        for (map, from, to) in [("mt_ember_ruby_path_b3f", Cell(5, 18), Cell(2, 4)), ("mt_ember_ruby_path_b2f", Cell(13, 8), Cell(2, 7))] {
+            let at = At { map: map.into(), cell: from, elevation: w.map(map).elevation(from) };
+            let open = route(&w, &at, map, Some(to)).is_some();
+            let pushes = super::super::story_smoke_boulders::clear(&w, map, from, to).is_some();
+            assert!(open || pushes, "{map}: from {from:?} to {to:?} the way is open or the boulders can be cleared");
         }
     }
 
