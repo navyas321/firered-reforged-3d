@@ -599,7 +599,9 @@ mod tests {
         let door = w.map("four_island").warps.iter().find(|x| x.map == "four_island_harbor").expect("Four Island's harbor door").at;
         let harbor = At { map: "four_island".into(), cell: door, elevation: w.map("four_island").elevation(door) };
         assert!(route(&w, &harbor, "icefall_cave_back", None).is_none(), "no way on foot from the harbor's door to the back room");
-        assert!(route_surfing(&w, &harbor, "icefall_cave_back", None).is_some_and(|p| !p.is_empty()), "a way with SURF from the harbor's door to the back room");
+        // The back room lies over the entrance's waterfall (BUG-e63c5df0): from the harbor SURF alone finds no way; the leg climbs it first (Act::Waterfall).
+        assert!(route_surfing(&w, &harbor, "icefall_cave_back", None).is_none(), "no way with SURF alone from the harbor's door to the back room");
+        assert!(route_surfing(&w, &harbor, "icefall_cave_entrance", None).is_some_and(|p| !p.is_empty()), "a way with SURF from the harbor's door to the cave's entrance");
     }
 
     /// P02 (story_smoke_rainbow.rs): Kindle Road joins One Island and Mt. Ember by water. From CELIO's Pokemon Center (15, 7), where P02.2 stood on
