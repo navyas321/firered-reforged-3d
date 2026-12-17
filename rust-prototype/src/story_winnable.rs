@@ -18,6 +18,23 @@ mod tests {
         }
     }
 
+    /// Every trainer a script's labelled stretch fights (the `trainerbattle` commands in the bytes from the label to the next label: a mode
+    /// FireRed has, and a trainer the game has), not only a first command a spotting trainer starts with.
+    fn trainers_of(scripts: &field::Data, session: &Session, label: &str) -> Vec<u16> {
+        let Ok(start) = scripts.label(label) else { return Vec::new() };
+        let end = scripts.labels.values().copied().filter(|a| *a > start).min().unwrap_or(scripts.bytes.len() as u32);
+        let mut found = Vec::new();
+        for p in start as usize..(end as usize).min(scripts.bytes.len()).saturating_sub(4) {
+            let is_battle = scripts.handlers.get(scripts.bytes[p] as usize).is_some_and(|h| h.strip_prefix("ScrCmd_").unwrap_or(h) == "trainerbattle");
+            let mode = scripts.bytes[p + 1];
+            let t = u16::from(scripts.bytes[p + 2]) | (u16::from(scripts.bytes[p + 3]) << 8);
+            if is_battle && mode <= 9 && session.data.trainers.contains_key(&t.to_string()) && !found.contains(&t) {
+                found.push(t);
+            }
+        }
+        found
+    }
+
     #[test]
     fn every_leg_s_team_beats_the_trainers_on_its_way() {
         let (world, intro) = (World::load(&firered_native_prototype::game_data("world.json")).unwrap(), Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap());
@@ -57,15 +74,26 @@ mod tests {
             let mut trainers: Vec<(u16, String)> = Vec::new();
             for map in &maps {
                 let Some(m) = actor_data.maps.get(*map) else { continue };
+                // The scripts a map's people and its coordinate triggers run (a scene's Rockets fight from a coord event's script:
+                // trainerbattle_no_intro, not the first command), each one's whole labelled stretch scanned for every `trainerbattle`.
+                let mut labels: Vec<&str> = Vec::new();
                 for o in &m.objects {
-                    if o.flag != 0 && session.state.events.flag_get(o.flag) {
-                        continue;
+                    if o.flag == 0 || !session.state.events.flag_get(o.flag) {
+                        labels.push(o.script.as_str());
                     }
-                    let Some(t) = field::Vm::start(&scripts, &o.script).ok().and_then(|vm| vm.peek_trainer(&scripts)) else { continue };
-                    if session.state.events.flag_get(0x500 + t) || trainers.iter().any(|(x, _)| *x == t) {
-                        continue;
+                }
+                for c in &m.coords {
+                    if c.variable == 0 || session.state.events.var_get(c.variable).is_ok_and(|v| v == c.value) {
+                        labels.push(c.script.as_str());
                     }
-                    trainers.push((t, (*map).to_string()));
+                }
+                for label in labels {
+                    for t in trainers_of(&scripts, &session, label) {
+                        if session.state.events.flag_get(0x500 + t) || trainers.iter().any(|(x, _)| *x == t) {
+                            continue;
+                        }
+                        trainers.push((t, (*map).to_string()));
+                    }
                 }
             }
             let team = session.state.party.clone();
