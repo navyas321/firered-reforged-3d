@@ -119,24 +119,28 @@ def in_the_water(paths, level, sea_names=()):
 
 
 def lone_foam(sea_parts, drawn, level):
-    """E6 (BUG-f1e51c63): {(group, first)} of the harbour sea's foam pieces (its water parts that rise over its flat surface: sea_00's wave_com, a
-    ring round each thing that stands in Vermilion's water, or a strip along a quay) with nothing the dock draws in the water (`drawn`, in_the_water)
-    in its box grown by BESIDE: the foam round the posts of Vermilion's jetty, which the dock leaves out (FireRed has open water there), lay on the
-    sea as a row of small rings.
+    """E6 (BUG-f1e51c63, BUG-18d92d0a): {(group, first)} of the harbour sea's foam pieces (its water parts that rise over its flat surface: sea_00's
+    wave_com, a ring round each thing that stands in Vermilion's water, or a strip along a quay) with nothing the dock draws in the water (`drawn`,
+    in_the_water) within BESIDE of the piece's own vertices: its outline. The foam round the posts of Vermilion's jetty, which the dock leaves out
+    (FireRed has open water there), lay on the sea as a row of small rings; and the piece's BOX held a quay or pier triangle far from its outline,
+    which kept two white outlines on open water. A ring round a piece the dock leaves out (the bridge, whole) has nothing drawn beside it: it goes.
     `sea_parts`: world_fit.parts of the sea model at the dock's root. None for a sea with no level."""
     if level is None:
         return set()
     at = {}
     for x, z in drawn:
-        at.setdefault((math.floor(x), math.floor(z)), []).append((x, z))
+        at.setdefault((math.floor(x / BESIDE), math.floor(z / BESIDE)), []).append((x, z))
     out = set()
     for p in sea_parts:
         if not p['mats'] or not all(scenery_kinds.is_water(m) for m in p['mats']) or max(v[1] for v in p['verts']) <= level + FLAT:
             continue
-        xs, zs = [v[0] for v in p['verts']], [v[2] for v in p['verts']]
-        x0, x1, z0, z1 = min(xs) - BESIDE, max(xs) + BESIDE, min(zs) - BESIDE, max(zs) + BESIDE
-        if not any(x0 <= x <= x1 and z0 <= z <= z1 for cx in range(math.floor(x0), math.floor(x1) + 1) for cz in range(math.floor(z0), math.floor(z1) + 1)
-                   for x, z in at.get((cx, cz), ())):
+        near = False
+        for v in p['verts']:
+            cx, cz = math.floor(v[0] / BESIDE), math.floor(v[2] / BESIDE)
+            if any((x - v[0]) ** 2 + (z - v[2]) ** 2 <= BESIDE * BESIDE for dx in (-1, 0, 1) for dz in (-1, 0, 1) for x, z in at.get((cx + dx, cz + dz), ())):
+                near = True
+                break
+        if not near:
             out.add((p['group'], p['first']))
     return out
 

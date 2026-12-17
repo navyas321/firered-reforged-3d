@@ -328,7 +328,12 @@ class DockFoam(unittest.TestCase):
     @staticmethod
     def part(key, mats, box, ys):
         (x0, x1, z0, z1) = box
-        return dict(group=key[0], first=key[1], mats=mats, verts=[(x0, ys[0], z0), (x1, ys[-1], z0), (x1, ys[0], z1), (x0, ys[-1], z1)])
+        n = max(1, int(max(x1 - x0, z1 - z0) / 0.5))
+        edge = []
+        for i in range(n + 1):
+            f = i / n
+            edge += [(x0 + (x1 - x0) * f, z0), (x0 + (x1 - x0) * f, z1), (x0, z0 + (z1 - z0) * f), (x1, z0 + (z1 - z0) * f)]
+        return dict(group=key[0], first=key[1], mats=mats, verts=[(x, ys[i % 2], z) for i, (x, z) in enumerate(edge)])     # the outline, a vertex every half tile
 
     def test_a_ring_round_nothing_drawn_goes_and_one_round_a_rock_or_along_a_quay_stays(self):
         ring = (-0.49, -0.22)
@@ -337,7 +342,7 @@ class DockFoam(unittest.TestCase):
                  self.part((4, 0), ['wave_com'], (0.0, 30.0, 14.8, 15.0), ring),         # a strip along the quay's wall
                  self.part((0, 0), ['sea_com'], (0.0, 30.0, 0.0, 30.0), (-0.5, -0.5)),   # the sea's flat surface: never
                  self.part((5, 0), ['cliff01_com_grass01_com'], (40.0, 41.0, 0.0, 1.0), (-2.0, -2.0))]
-        drawn = [(21.0, 9.0), (12.0, 15.6)]
+        drawn = [(20.4, 8.4), (12.0, 15.6)]
         self.assertEqual(hr.lone_foam(parts, drawn, -0.5), {(1, 0)})
         self.assertEqual(hr.lone_foam(parts, drawn, None), set())
 
@@ -347,3 +352,17 @@ class DockFoam(unittest.TestCase):
         self.assertEqual(len(hr.in_the_water([path], -0.5)), 2)
         self.assertEqual(hr.in_the_water([path], -0.5, {'tile_pier'}), [], "the sea's own materials are not things in it")
         self.assertEqual(hr.in_the_water([path], -1.5), [], 'a quad over the water is no thing in it')
+
+    def test_a_ring_whose_box_holds_a_pier_triangle_but_whose_outline_holds_nothing_goes(self):
+        """BUG-18d92d0a: a rectangle left of the pier and a curved ring right of it lay on open water: the pier's triangles were in their boxes."""
+        ring = (-0.49, -0.22)
+        parts = [self.part((2, 0), ['wave_com'], (20.0, 28.0, 8.0, 16.0), ring),         # an empty outline 8 tiles wide
+                 self.part((2, 1), ['wave_com'], (40.0, 42.0, 8.0, 10.0), ring)]        # a ring round a rock
+        drawn = [(24.0, 12.0), (40.4, 8.4)]                                              # a pier triangle in the middle of the first; a rock beside the second
+        self.assertEqual(hr.lone_foam(parts, drawn, -0.5), {(2, 0)})
+
+    def test_a_ring_round_a_bridge_the_dock_leaves_out_goes_with_it(self):
+        ring = (-0.49, -0.22)
+        parts = [self.part((3, 0), ['wave_com'], (36.0, 37.0, 2.0, 3.0), ring)]
+        self.assertEqual(hr.lone_foam(parts, [(60.0, 20.0)], -0.5), {(3, 0)}, 'the bridge piece is not drawn: nothing beside its ring')
+        self.assertEqual(hr.lone_foam(parts, [(36.5, 2.0)], -0.5), set(), 'drawn, its ring stays')
