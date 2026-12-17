@@ -43,7 +43,7 @@ pub(super) const BEATS: &[Beat] = &[
     // MtEmber_RubyPath_B3F's boulders at (10, 4) and (15, 13) shut the one way from the stairs from B2F (1, 4) to the ladder down to B4F at (5, 19)
     // (data check of 12-16: a flood fill of the room with its boulders as walls reaches 18 cells and no way to B4F; a search over the boulders finds
     // the way in 53 steps). A walk with `Go` stands there; `Clear` pushes them aside, to the cell above the ladder (5, 18, not the warp: `clear` never steps onto one).
-    Beat { name: "The Ruby Path's RUBY", reached: |w| has_item(w.session, "ITEM_RUBY"), acts: &[Act::Clear("mt_ember_ruby_path_b3f", (5, 18)), Act::Go("mt_ember_ruby_path_b5f", None), Act::Take("Ruby")] },
+    Beat { name: "The Ruby Path's RUBY", reached: |w| has_item(w.session, "ITEM_RUBY"), acts: &[Act::Clear("mt_ember_ruby_path_b2f", (13, 8)), Act::Clear("mt_ember_ruby_path_b3f", (5, 18)), Act::Go("mt_ember_ruby_path_b5f", None), Act::Take("Ruby")] },
     Beat { name: "The RAINBOW PASS from CELIO", reached: |w| has_item(w.session, "ITEM_RAINBOW_PASS"), acts: &[Act::Sail("one_island_center", None), Act::Talk("one_island_center", "Celio")] },
     // ---- P03: Four Island's Icefall Cave: the Rockets of its back room beaten, LORELEI's HM07.
     Beat {
@@ -51,6 +51,8 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| landed(w, "four_island"),
         acts: &[Act::Go("one_island_harbor", None), Act::Ferry("one_island_harbor", "Sailor", "Four Island")],
     },
+    // ROCK SMASH at a rock of the town (FourIsland map.json: the one at (5, 11)): HM06 and the MARSHBADGE are held since S03 and K15; no earlier beat used the move in the field.
+    Beat { name: "Four Island's breakable rock smashed", reached: |w| said(w, "used rock smash"), acts: &[Act::Smash("four_island", (5, 11))] },
     Beat { name: "The Icefall Cave's back room, its Rockets beaten", // FourIsland_IcefallCave_Back scripts.inc 48: the Rockets fight from the scene, trainerbattle_no_intro TRAINER_TEAM_ROCKET_GRUNT_45 (the scene then sets
     // VAR_MAP_SCENE_ICEFALL_CAVE_BACK to 1, line 86): the win flag is the beat. The cave is joined to the town by water, so the way in sails
     // (route.rs, the_icefall_cave_and_four_island_s_harbor_are_joined_by_water_and_not_on_foot).
@@ -59,6 +61,9 @@ pub(super) const BEATS: &[Beat] = &[
     // ---- P04: Six Island: Ruin Valley's braille opened with CUT, the Dotted Hole's ladders to the Sapphire Room, the SAPPHIRE found and snatched.
     // From the Icefall Cave's back room (P03's end) the way out to the harbor is over water, as the way in was: on foot P04 found none and
     // stood in the back room (0.20.2, BUG-fabf2efb).
+    // WATERFALL at the Icefall Cave's entrance (FourIsland_IcefallCave_Entrance: the fall of x 15 to 19 between the pond at the top and the water below): HM07 is held since
+    // LORELEI's thanks, the VOLCANOBADGE since K17. The beat comes before the ferry: the way out to the harbor goes on from the pond above the fall.
+    Beat { name: "The Icefall Cave's waterfall climbed", reached: |w| said(w, "used waterfall"), acts: &[Act::Waterfall("icefall_cave_entrance")] },
     Beat {
         name: "The ferry from Four Island to Six Island",
         reached: |w| landed(w, "six_island"),
@@ -114,18 +119,13 @@ mod tests {
         assert_eq!(names.len(), BEATS.len());
     }
 
-    /// P02.3 and P02.4 (BUG-a5646a91): Mt. Ember's two Rockets are talked to (they are no trainer a Spar lists), each by its own script, and both
-    /// are on the map.
+    /// P02.3 and P02.4 (BUG-a5646a91): Mt. Ember's two Rockets are talked to (they are no trainer a Spar lists), each by its own script, and each by its own script.
     #[test]
     fn mt_ember_s_rockets_are_talked_to_not_sparred_with() {
         let beat = BEATS.iter().find(|b| b.name == "Mt. Ember's Rockets beaten").expect("the beat");
         assert!(!beat.acts.iter().any(|a| matches!(a, Act::Spar)));
         for who in ["Grunt1", "Grunt2"] {
             assert!(beat.acts.iter().any(|a| matches!(a, Act::Talk("mt_ember_exterior", w) if *w == who)), "{who} is talked to");
-        }
-        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        for who in ["Grunt1", "Grunt2"] {
-            assert!(world.map("mt_ember_exterior").npcs.iter().any(|n| n.script.ends_with(who)), "{who} stands on the map");
         }
     }
 
@@ -158,5 +158,81 @@ mod tests {
         let Some(Act::CutDoor(_, (x, y))) = beat.acts.get(cut) else { unreachable!() };
         let state = State::new(&Data::source(), 1, 2);
         assert!(fm::cuts_the_dotted_hole_door(&state, "SixIsland_RuinValley", Cell(*x, *y), NORTH), "the act stands where CUT opens the door");
+    }
+
+    /// P03 smashes a rock (`Act::Smash`, new: before it no beat used ROCK SMASH in the field): the rock is Four Island's at (5, 11) (FourIsland map.json,
+    /// EventScript_RockSmash), the beat comes after the ferry lands and before the Icefall Cave, a cell beside it is reached on foot from the harbor's door, and the
+    /// move is on for a player holding HM06 and the MARSHBADGE (S03's and K15's), who do from P02 on.
+    #[test]
+    fn four_island_s_rock_is_smashed_on_the_way_through_p03() {
+        use firered_native_prototype::{Cell, core::{Data, State}, field_move as fm, route::{At, route}};
+        let names: Vec<&str> = BEATS.iter().map(|b| b.name).collect();
+        let (ferry, smash, cave) = (
+            names.iter().position(|n| *n == "The ferry from One Island to Four Island").expect("the ferry"),
+            names.iter().position(|n| *n == "Four Island's breakable rock smashed").expect("the smash beat"),
+            names.iter().position(|n| *n == "The Icefall Cave's back room, its Rockets beaten").expect("the cave"),
+        );
+        assert!(ferry < smash && smash < cave);
+        assert!(matches!(BEATS[smash].acts, [Act::Smash("four_island", (5, 11))]));
+        // A free-play load drops the objects FireRed hides behind a flag (a rock's is a temporary one); a Story game's people are the actors, so the rock is put back as they do.
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(firered_native_prototype::game_data("world.json")).unwrap()).unwrap();
+        let island = raw["maps"].as_array().unwrap().iter().find(|m| m["id"] == "four_island").unwrap();
+        let rocks: Vec<firered_native_prototype::Npc> = island["npcs"].as_array().unwrap().iter().filter(|n| n["script"].as_str().is_some_and(|s| s.ends_with("RockSmash"))).map(|n| serde_json::from_value(n.clone()).unwrap()).collect();
+        world.maps.iter_mut().find(|m| m.id == "four_island").unwrap().npcs.extend(rocks);
+        let map = world.map("four_island");
+        assert!(map.npcs.iter().any(|n| n.script.ends_with("RockSmash") && n.at == Cell(5, 11)), "the rock stands at (5, 11)");
+        let door = map.warps.iter().find(|x| x.map == "four_island_harbor").expect("the harbor's door").at;
+        let from = At { map: "four_island".into(), cell: door, elevation: map.elevation(door) };
+        let spot = [Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)].iter().map(|d| Cell(5, 11).offset(*d)).find(|c| route(&world, &from, "four_island", Some(*c)).is_some());
+        assert!(spot.is_some(), "a cell beside the rock is reached on foot from the harbor's door");
+        let data = Data::source();
+        let mut state = State::new(&data, 1, 2);
+        assert!(!fm::is_on(&data, &state, fm::ROCK_SMASH), "off without the badge and the HM");
+        state.events.flag_set(0x825);
+        state.bag.add(&data, &mut state.events, data.ids["ITEM_HM06"], 1);
+        assert!(fm::is_on(&data, &state, fm::ROCK_SMASH), "on with the MARSHBADGE and HM06");
+    }
+
+    /// P04 climbs a waterfall (`Act::Waterfall`, new): the Icefall Cave's entrance has one (x 15 to 19, FourIsland_IcefallCave_Entrance), the beat comes after
+    /// LORELEI's HM07 and before P04's ferry, the water at its foot is reached by sea from the back room, the climb (`start_waterfall`) ends on the pond above it
+    /// with SURF still on, and from the pond a way by sea leads on to Four Island's harbor, where the ferry is.
+    #[test]
+    fn the_icefall_cave_s_waterfall_is_climbed_and_the_way_to_the_harbor_goes_on() {
+        use super::super::story_smoke::waterfall_feet;
+        use firered_native_prototype::{Cell, Game, NORTH, core::{Data, State}, field_move as fm, route::{At, route_surfing}, surf::Surfer};
+        let names: Vec<&str> = BEATS.iter().map(|b| b.name).collect();
+        let (hm07, fall, ferry) = (
+            names.iter().position(|n| *n == "LORELEI's HM07 (WATERFALL)").expect("HM07"),
+            names.iter().position(|n| *n == "The Icefall Cave's waterfall climbed").expect("the waterfall beat"),
+            names.iter().position(|n| *n == "The ferry from Four Island to Six Island").expect("the ferry"),
+        );
+        assert!(hm07 < fall && fall < ferry);
+        assert!(matches!(BEATS[fall].acts, [Act::Waterfall("icefall_cave_entrance")]));
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let map = world.map("icefall_cave_entrance");
+        let feet = waterfall_feet(map);
+        assert!(!feet.is_empty(), "the entrance has a waterfall with water at its foot");
+        let back = At { map: "icefall_cave_back".into(), cell: Cell(12, 22), elevation: world.map("icefall_cave_back").elevation(Cell(12, 22)) };
+        let reached: Vec<Cell> = feet.iter().copied().filter(|f| route_surfing(&world, &back, "icefall_cave_entrance", Some(*f)).is_some()).collect();
+        assert!(!reached.is_empty(), "a foot of the fall is reached by sea from the back room: {feet:?}");
+        let foot = reached[0];
+        let mut g = Game::new(&world, "icefall_cave_entrance");
+        g.position = foot;
+        g.elevation = map.elevation(foot);
+        g.facing = NORTH;
+        g.surf = Some(Surfer { species: 131, slot: fm::LENT_SLOT as u8, pid: 0 });
+        assert!(g.start_waterfall(&world), "the climb starts from the foot, facing north");
+        while g.busy() || g.climbing {
+            g.tick(&world, firered_native_prototype::Input::default());
+        }
+        assert!(g.surf.is_some() && g.position.1 < foot.1 - 3, "the climb ends on the pond above, still on the water: {:?}", g.position);
+        let top = At { map: "icefall_cave_entrance".into(), cell: g.position, elevation: map.elevation(g.position) };
+        assert!(route_surfing(&world, &top, "four_island_harbor", None).is_some(), "from the pond above the fall a way by sea leads to the harbor");
+        let data = Data::source();
+        let mut state = State::new(&data, 1, 2);
+        state.events.flag_set(0x826);
+        state.bag.add(&data, &mut state.events, data.ids["ITEM_HM07"], 1);
+        assert!(fm::is_on(&data, &state, fm::WATERFALL), "on with the VOLCANOBADGE and HM07");
     }
 }

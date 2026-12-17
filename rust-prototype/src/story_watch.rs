@@ -43,7 +43,9 @@ pub(super) fn stuck_now(frames: u32, seconds: f64) -> bool {
     frames >= STUCK_FRAMES || (frames >= 2 && seconds >= STUCK_SECONDS)
 }
 /// Frames an act may go on without finishing, a battle or a timed scene, while the print still changes (a loop through maps or scripts).
-const CIRCLE_FRAMES: u32 = 36_000;
+/// P02.7 (BUG-e5afba09): the walk from Pallet Town to Vermilion City by the Underground Path took 31230 frames on one round and over 36000 on the next
+/// (the repels and the clock's slower frames), so it was called a circle; the leg's clock (1500 s of wall time) is what ends a walk too long.
+const CIRCLE_FRAMES: u32 = 72_000;
 /// A battle past this many turns never ends by itself.
 pub(super) const ENDLESS_TURNS: u32 = 150;
 /// A frame longer than this, outside `SPIKE_GRACE` after a map change, is slow; one in which the game's own work was longer is a spike.
@@ -639,6 +641,12 @@ pub(super) fn watch(
 
 #[cfg(test)]
 mod tests {
+    /// P02.7 (BUG-e5afba09): a long walk is no circle: Pallet to Vermilion took 31230 frames on one round and over 36000 on another.
+    #[test]
+    fn the_circle_watch_outlasts_the_walk_from_pallet_town_to_vermilion_city() {
+        assert!(super::CIRCLE_FRAMES >= 2 * 31_230);
+    }
+
     /// Audit 12-16: a walker searching for a way ran at 2 to 16 frames a second, and the 7200-frame watch outlasted the 840 s clock.
     /// Nothing changing for 45 s of wall time is stuck at any speed; at the runner's 240 frames a second the frames' watch comes first.
     #[test]

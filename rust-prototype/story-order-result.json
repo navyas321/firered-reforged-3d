@@ -511,6 +511,20 @@
     "why": "a setter that is no beat's script; only the beat \"The Ruby Path's RUBY\" sets it; a special's result (specialvar)"
   },
   {
+    "beat": "Mt. Ember's Rockets beaten",
+    "map": "mt_ember_exterior",
+    "result": "no gated branch",
+    "who": "Grunt1",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "Mt. Ember's Rockets beaten",
+    "map": "mt_ember_exterior",
+    "result": "no gated branch",
+    "who": "Grunt2",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
     "beat": "The Ruby Path's RUBY",
     "map": "mt_ember_ruby_path_b5f",
     "result": "no gated branch",

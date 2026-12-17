@@ -112,6 +112,13 @@ pub(super) enum Act {
     /// a player does: START, POKEMON, the card of a Pokemon that knows CUT, its HM button, CUT. Done when the door's flag is set (the scene played) and
     /// every menu is shut. No tree stands there, so `way_opener` (which knows the Cut trees) never opens it.
     CutDoor(&'static str, (i32, i32)),
+    /// ROCK SMASH on the breakable rock standing at the cell of the map: walk to a cell beside it, face it and press A, as a player does with the HM6 and the
+    /// badge held (Modern: the Pokemon that knows the move, else the one lent, does it at once, no question). Done when the rock no longer stands.
+    /// No beat knew rocks before: `way_opener` knows the Cut trees and the item balls only.
+    Smash(&'static str, (i32, i32)),
+    /// WATERFALL on the map: surfing, to the water at the foot of the nearest waterfall (`waterfall_feet`), face north and press A; done when the game has said
+    /// the move was used and the climb is over (the controls free).
+    Waterfall(&'static str),
 }
 
 /// Steps a Sprint takes before it is done.
@@ -877,12 +884,14 @@ enum Who<'a> {
     Sign(&'a str),
     /// A sign by its script at one cell (the Mansion's statues share one script).
     SignAt(&'a str, Cell),
+    /// The person of the map with a script ending so who stands at the cell (a breakable rock among its like).
+    At(&'a str, Cell),
 }
 
 impl Who<'_> {
     fn label(&self) -> &str {
         match self {
-            Who::Listed(l) | Who::Reachable(l) | Who::Now(_, l) | Who::Sign(l) | Who::SignAt(l, _) => *l,
+            Who::Listed(l) | Who::Reachable(l) | Who::Now(_, l) | Who::Sign(l) | Who::SignAt(l, _) | Who::At(l, _) => *l,
         }
     }
 }
@@ -1224,6 +1233,22 @@ fn way_opener(map: &str, tree: bool, balls: &[(String, String)]) -> Option<(Stri
     if tree { Some((map.to_string(), "CutTree".to_string())) } else { balls.first().cloned() }
 }
 
+/// The water at the foot of every waterfall of the map, the cell a surfer climbs from facing north: the cell below a waterfall column's lowest cell, when it is
+/// water. A column of the world's maps with none (no water below) has no foot.
+pub(super) fn waterfall_feet(m: &firered_native_prototype::Map) -> Vec<Cell> {
+    let mut feet = Vec::new();
+    for y in 0..m.height() as i32 {
+        for x in 0..m.width() as i32 {
+            let c = Cell(x, y);
+            let below = c.offset(firered_native_prototype::SOUTH);
+            if m.behavior(c) == firered_native_prototype::MB_WATERFALL && m.behavior(below) != firered_native_prototype::MB_WATERFALL && m.water(below) {
+                feet.push(below);
+            }
+        }
+    }
+    feet
+}
+
 /// The way a player faces to read a sign FireRed gives a side for ("north": facing north, from the cell below it).
 fn side(name: &str) -> Option<Cell> {
     match name {
@@ -1312,6 +1337,7 @@ fn talk_who_on(sm: &mut StorySmoke, world: &firered_native_prototype::World, gam
         Who::Now(field, l) => person_now(field, map, l, at.cell).map(|c| (c, None)),
         Who::Sign(l) => read_at(m, l, sm.talk_spot, |c| route(world, at, map, Some(c)).map(|w| w.len())).map(|g| (g.at, g.facing.as_deref().and_then(side))),
         Who::SignAt(l, c) => m.signs.iter().find(|g| g.script.contains(l) && g.at == c).map(|g| (g.at, g.facing.as_deref().and_then(side))),
+        Who::At(l, c) => m.npcs.iter().find(|n| n.script.ends_with(l) && n.at == c).map(|n| (n.at, None)),
     };
     let Some((person, only_face)) = found else {
         if sm.act_t % 600 == 1 {
@@ -2231,8 +2257,16 @@ pub(super) fn drive(
         Act::Clear(map, (x, y)) => {
             let target = Cell(x, y);
             if s.game.map != map {
-                if let Some(d) = route(&s.world, &at, map, None).and_then(|way| way.first().copied()) {
-                    keys.press(arrow(d, &p));
+                // P02.5 (BUG-919c222c): a walk with no way said nothing and the stall watch alone stopped it; the act now says which.
+                match route(&s.world, &at, map, None).and_then(|way| way.first().copied()) {
+                    Some(d) => {
+                        if sm.act_t % 600 == 1 {
+                            sm.note(format!("on the way to {map} from {} {:?}: pressing {d:?}, facing {:?}", at.map, at.cell, s.game.facing));
+                        }
+                        keys.press(arrow(d, &p));
+                    }
+                    None if sm.act_t % 600 == 1 => sm.note(format!("no way from {} {:?} to {map}", at.map, at.cell)),
+                    None => {}
                 }
             } else if route(&s.world, &at, map, Some(target)).is_some() {
                 next(sm);
@@ -2417,6 +2451,61 @@ pub(super) fn drive(
                 if let Some(key) = door_key(&screen) {
                     keys.press(key);
                     sm.teach.wait = 14;
+                }
+            }
+        }
+        Act::Smash(map, (x, y)) => {
+            let rock = Cell(x, y);
+            // The rock stands while the map's actors list it present; before the map is loaded it is not known (the walk goes on).
+            let standing = field.actors.map == map && field.actors.actors.iter().any(|a| a.present && a.at == rock && a.object.script.ends_with("RockSmash"));
+            if s.game.map == map && field.actors.map == map && !standing {
+                next(sm);
+            } else if sm.met.is_some_and(|t| sm.act_t < t + MEET_WAIT) {
+                // The press is taken or not: wait for its script before pressing again.
+            } else if talk_who(sm, &s, &at, map, Who::At("RockSmash", rock), &mut keys, &p) {
+                sm.met = Some(sm.act_t);
+            }
+        }
+        Act::Waterfall(map) => {
+            let climbed = s.game.map == map && !s.game.climbing && s.game.surf.is_some() && sm.said.iter().any(|l| l.contains("used waterfall"));
+            if climbed {
+                next(sm);
+            } else if sm.met.is_some_and(|t| sm.act_t < t + MEET_WAIT) {
+                // The press is taken or not: wait for the climb before pressing again.
+            } else if s.game.map != map {
+                // On the way to the map: by sea (the foot of the fall is water), as Sail goes.
+                if let Some(d) = route_surfing(&s.world, &at, map, None).and_then(|w| w.first().copied()) {
+                    keys.press(arrow(d, &p));
+                }
+            } else {
+                let feet = waterfall_feet(s.world.map(map));
+                let way = feet.iter().filter_map(|f| route_surfing(&s.world, &at, map, Some(*f)).map(|w| (w.len(), *f, w))).min_by_key(|x| x.0);
+                match way {
+                    Some((_, _, path)) if !path.is_empty() => {
+                        let d = path[0];
+                        let wet = |c: Cell| s.world.destination(&at.map, c).is_some_and(|(m, to)| firered_native_prototype::surfable_behavior(s.world.map(&m).behavior(to)));
+                        if s.game.surf.is_none() && !wet(at.cell) && wet(at.cell.offset(d)) {
+                            // The jump onto the water, as Sail does it.
+                            if s.game.facing != d {
+                                keys.press(arrow(d, &p));
+                            } else if sm.frames % 14 == 0 {
+                                keys.press(KeyCode::Space);
+                            }
+                        } else {
+                            keys.press(arrow(d, &p));
+                        }
+                    }
+                    Some(_) if s.game.surf.is_some() && s.game.facing != firered_native_prototype::NORTH => keys.press(arrow(firered_native_prototype::NORTH, &p)),
+                    Some(_) if s.game.surf.is_some() => {
+                        keys.press(KeyCode::Space);
+                        sm.met = Some(sm.act_t);
+                    }
+                    Some(_) => {}
+                    None => {
+                        if sm.act_t % 600 == 1 {
+                            sm.note(format!("no way by sea from {} {:?} to a waterfall's foot on {map}", at.map, at.cell));
+                        }
+                    }
                 }
             }
         }
@@ -3515,6 +3604,34 @@ mod tests {
         // With none reached, the first of them, as before.
         let lone = vec![(Cell(22, 35), "MtEmber_Exterior_EventScript_Jocelyn".to_string())];
         assert_eq!(spar_pick(&w, "mt_ember_exterior", &at, &lone).as_deref(), Some("MtEmber_Exterior_EventScript_Jocelyn"));
+    }
+
+    /// P02.5 (BUG-919c222c): the Rockets gone, Mt. Ember's cave is open (MtEmber_Exterior_OnLoad, var 4: setmetatile (42, 39)) and the way from
+    /// (42, 41) to the Ruby Path is the step north, through the cave's warp; the shipped map has no way in.
+    #[test]
+    fn mt_ember_s_cave_is_a_way_in_once_the_map_is_loaded_with_celio_s_scene_done() {
+        use firered_native_prototype::route::route;
+        let core = firered_native_prototype::core::Data::source();
+        let mut w = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut state = firered_native_prototype::core::State::new(&core, 1, 2);
+        state.events.var_set(0x4076, 4).unwrap();
+        let at = At { map: "mt_ember_exterior".into(), cell: Cell(42, 41), elevation: w.map("mt_ember_exterior").elevation(Cell(42, 41)) };
+        let shut = route(&w, &at, "mt_ember_ruby_path_1f", None);
+        let i = w.maps.iter().position(|m| m.id == "mt_ember_exterior").unwrap();
+        let mut ext = w.maps[i].clone();
+        as_entered(&mut ext, &state, &core);
+        assert!(ext.warp_taken_at(Cell(42, 39)).is_some(), "the cave's warp fires once the map is loaded with the scene done");
+        w.maps[i] = ext;
+        let open = route(&w, &at, "mt_ember_ruby_path_1f", None);
+        assert!(open.is_some(), "a way to the cave once it is open (shipped: {shut:?})");
+        // The Ruby Path's B2F: the way from its arrival to the stairs down is shut by two Strength boulders ((9, 3) and (12, 5); the way by the 1F's
+        // NE stairs is only a way out: its ledges jump west), so B3F is reached only after `Clear` (P02.6, BUG-919c222c: the beat's first act, a walk
+        // to B3F, found no way and pressed nothing).
+        let floors: Vec<(&str, bool)> = ["mt_ember_ruby_path_b1f", "mt_ember_ruby_path_b2f", "mt_ember_ruby_path_b3f"].iter().map(|m| (*m, route(&w, &at, m, None).is_some())).collect();
+        assert_eq!(floors.iter().map(|f| f.1).collect::<Vec<_>>(), [true, true, false], "{floors:?}");
+        let beat = super::story_smoke_rainbow::BEATS.iter().find(|b| b.name == "The Ruby Path's RUBY").expect("the beat");
+        let clears: Vec<&str> = beat.acts.iter().filter_map(|a| if let Act::Clear(m, _) = a { Some(*m) } else { None }).collect();
+        assert_eq!(clears, ["mt_ember_ruby_path_b2f", "mt_ember_ruby_path_b3f"], "B2F's boulders are cleared before B3F's");
     }
 
     /// K02.2 (12-14): a leg the clock cut while its lead trained after a lost battle plays on training to that level, not to the rule's own level
