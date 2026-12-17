@@ -483,9 +483,9 @@ impl Screen {
     /// chooser, the stat boosters act on the one in battle at once.
     fn choose_item(&mut self, item: u16, session: &mut super::persistence::Session) {
         use firered_native_prototype::item_use as iu;
-        // A double battle is a trainer's: no ball, and the flute and the doll are not carried out on its battlers yet (FireRed's "not the time" line).
+        // A double battle is a trainer's: no ball, and the doll does not work (FireRed's "not the time" line); the flute does.
         let kind = match iu::battle_bag(&session.data, item) {
-            iu::BattleBag::Ball | iu::BattleBag::Flute | iu::BattleBag::Doll if self.battle.double => iu::BattleBag::NotBuilt,
+            iu::BattleBag::Ball | iu::BattleBag::Doll if self.battle.double => iu::BattleBag::NotBuilt,
             other => other,
         };
         let note = match kind {
@@ -519,6 +519,13 @@ impl Screen {
                 let player = session.state.player_name().to_string();
                 self.bag = None;
                 self.error.clear();
+                // In a double battle the flute is the choosing battler's action for the turn, played at its place in the order (everyone in
+                // battle wakes: BattleScript_UsePokeFlute); the foe's two choose as the turn plays.
+                if self.battle.double {
+                    let chooser = self.chooser();
+                    self.double_chosen(chooser, DoubleAction::Flute { player, item: name });
+                    return;
+                }
                 match self.battle.use_poke_flute(&player, &name) {
                     Ok(()) => {
                         if let Err(e) = self.battle.enemy_turn(&self.data) {
@@ -889,6 +896,13 @@ impl Screen {
     /// again.
     fn double_play(&mut self, pick: DoublePick) {
         let [Some(first), Some(second)] = pick.chosen else { return };
+        self.battle.player_picks = [None; 4];
+        if let DoubleAction::Switch(slot) = first {
+            self.battle.player_picks[0] = Some(slot);
+        }
+        if let DoubleAction::Switch(slot) = second {
+            self.battle.player_picks[2] = Some(slot);
+        }
         let foes = match self.battle.foe_double_choices(&self.data) {
             Ok(foes) => foes,
             Err(e) => {
@@ -4106,6 +4120,29 @@ mod tests {
         screen.team = None;
         screen.act(Action::Bag, &mut s);
         assert!(screen.bag.is_some() && screen.error.is_empty());
+    }
+
+    /// BUG-4153765a: the POKe FLUTE in a double battle is the asking battler's action (it said "not the time"): the bag closes, the choice
+    /// is `DoubleAction::Flute` and the partner is asked next; nothing is played until the turn runs.
+    #[test]
+    fn the_poke_flute_is_a_double_battlers_action() {
+        use firered_native_prototype::battle::{DoubleAction, Mon};
+        let mut s = session(Some(0));
+        let twin = s.state.party[0].clone();
+        s.state.party.extend(std::iter::repeat(twin).take(2));
+        let mut screen = super::Screen::new(true);
+        screen.integrated = true;
+        let mine: Vec<Mon> = s.state.party.iter().map(|p| Mon::from_pokemon(&screen.data, &s.data, p).unwrap()).collect();
+        let foes = mine.clone();
+        screen.battle = firered_native_prototype::battle::Battle::from_double(&screen.data, mine, foes, 5).unwrap();
+        screen.double_begin();
+        let flute = s.data.ids["ITEM_POKE_FLUTE"];
+        screen.choose_item(flute, &mut s);
+        assert!(screen.error.is_empty() && screen.bag.is_none(), "{:?}", screen.error);
+        let pick = screen.double_pick.as_ref().expect("the partner is asked next");
+        assert_eq!(pick.battler, 2);
+        assert!(matches!(&pick.chosen[0], Some(DoubleAction::Flute { item, .. }) if item.contains("FLUTE")), "{:?}", pick.chosen);
+        assert!(screen.battle.log.is_empty(), "nothing is played before the turn: {:?}", screen.battle.log);
     }
 
     /// The switch screen's direct buttons (the owner's 0.15.0 photo: CHARMELEON in battle carried X, and MANKEY had none): the Pokemon in
