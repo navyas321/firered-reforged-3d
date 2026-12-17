@@ -326,6 +326,11 @@ pub(super) fn ask_key(key: KeyCode) -> Option<Press> {
     }
 }
 
+/// The party card closed because a field move began from it: the menu is not handed back (P04, BUG-096401d7).
+fn leaves_every_menu(back: Option<Back>, team_open: bool, field_move_running: bool) -> bool {
+    back == Some(Back::Team) && !team_open && field_move_running
+}
+
 /// Where the menu returns once a screen it opened closes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Back {
@@ -481,6 +486,12 @@ pub(super) fn controls(
         }
         // The Trainer Tower's timer counts the real seconds while a run is on (HOOK(timer): trainer_tower.rs `Tower::tick`).
         session.state.tower.tick(f64::from(time.delta_secs()));
+    }
+    // A field move used from the party card (CUT, SURF, WATERFALL, FLASH...) ends in the field and leaves every menu, as the BICYCLE and RIDE do (forget_back):
+    // the menu is not handed back, or it reopens over the move's line and a press opens the party list again (P04, BUG-096401d7: the CUT on the Dotted Hole's
+    // door never ran, the game stayed locked).
+    if leaves_every_menu(menu.back_to, team.open, field.hm_use.is_some() || field.fx.is_some() || field.surf_use.is_some() || field.waterfall_use || field.flash_use) {
+        menu.forget_back();
     }
     // Back from a screen the menu opened.
     match menu.back_to {
@@ -1087,6 +1098,15 @@ pub(super) fn status_word(status: u32) -> Option<&'static str> {
 /// 1240 -> "1,240".
 #[cfg(test)]
 mod tests {
+    /// P04, BUG-096401d7: a field move used from the party card (opened through START) leaves every menu; the menu is handed back only when no move runs.
+    #[test]
+    fn a_field_move_from_the_party_card_does_not_bring_the_start_menu_back() {
+        use super::{leaves_every_menu, Back};
+        assert!(leaves_every_menu(Some(Back::Team), false, true), "CUT began from the card: no menu comes back");
+        assert!(!leaves_every_menu(Some(Back::Team), false, false), "B from the card goes back to the menu");
+        assert!(!leaves_every_menu(Some(Back::Team), true, true), "the card is still open");
+        assert!(!leaves_every_menu(Some(Back::Bag), false, true), "only the party card's way back is dropped");
+    }
     use super::*;
 
     /// D-185 (BL-3067): the menu's entries and SAVE's YES / NO are in capitals, as FireRed has them.
