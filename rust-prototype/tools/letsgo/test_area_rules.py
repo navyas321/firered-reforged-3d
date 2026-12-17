@@ -457,3 +457,91 @@ def test_r15a_does_not_lower_an_eave_under_head_height_over_a_cell_one_walks_on(
     got, r15 = lift(1.6)
     assert 0.0 < got < r15 and abs((1.6 + got - 0.12) - (area_rules.world_fit.HEAD + 0.02)) < 1e-9, 'the eave is raised only as far as clears head height'
     assert lift(1.45)[0] == 0.12, 'never past R-15\'s lift'
+
+
+# --- BUG-b63569f9 (D-1174, D-1175): a bare stone cell stands a mound, not a flat slab -------------------------------------------------
+
+def rock_slab(centre, width, high, depth=None, key=(0, 1)):
+    """One Let's Go rock: a flat-topped box `width` x `high` x `depth` (two top triangles, two sides), its foot at height 0."""
+    x, z = centre
+    d = depth if depth is not None else width
+    a, b, c, e = (x - width / 2, 0.0, z - d / 2), (x + width / 2, 0.0, z - d / 2), (x + width / 2, high, z - d / 2), (x - width / 2, high, z - d / 2)
+    f, g = (x - width / 2, high, z + d / 2), (x + width / 2, high, z + d / 2)
+    tris = [('rock', (e, c, g)), ('rock', (e, g, f)), ('rock', (a, b, c)), ('rock', (a, c, e))]
+    return dict(kind='rock', key=key, centre=centre, bbox=(x - width / 2, x + width / 2, z - d / 2, z + d / 2), tris=tris, low=0.0, path='')
+
+
+def stone_map(rows, cells, **kw):
+    fm = made_map(rows, tree_metatiles=[], stone_metatiles=[105], fence_metatiles=[])
+    fm['cells'] = cells
+    return dict(fm, **kw)
+
+
+def test_a_bare_stone_cell_takes_a_mound_over_walked_cells_nothing_of_it():
+    # D-1174 M-1 to M-4: Lavender row 19's case: one 1.11 x 0.34 x 1.03 rock on a stone cell at the map's edge beside a walked cell: stretched up to stand
+    # 0.75 over the ground, and (a rim cell) kept inside its own cell, so nothing of it lies over the walked cell at any height (today: 0.34 and 0.055 over it).
+    fm = stone_map(['X.'], [105, 0])
+    rock = rock_slab((5, 5), 1.11, 0.34, 1.03)
+    out = area_rules.fill(fm, [[0.0, 1.0]], [], [('own', [rock])], ground=lambda x, z: 0.0, mound={(0, 0)})
+    assert len(out) == 1 and out[0]['mound'] is True and 'mound_fallback' not in out[0]
+    top = 0.34 * out[0]['scale'] * out[0]['stretch']
+    assert abs(top - area_rules.MOUND_HIGH) < 0.01, out
+    assert out[0]['scale'] * 1.11 <= 1.0 + 1e-9 and out[0]['scale'] * 1.03 <= 1.0 + 1e-9     # a rim cell stays inside its cell
+    assert not area_rules.blocks_walk(fm, dict(kind='rock', parts=[rock], centre=rock['centre']), 0, 0, out[0]['scale'], lambda x, z: 0.0, {}, (), out[0]['stretch'])
+    # the rule today: no mound, the rock at its own height over the walked cell beside it
+    today = area_rules.fill(fm, [[0.0, 1.0]], [], [('own', [rock])], ground=lambda x, z: 0.0)
+    assert 'mound' not in today[0] and 'stretch' not in today[0]
+
+
+def test_a_core_cell_keeps_its_width_and_a_rim_cell_does_not():
+    fm = stone_map(['XXX', 'XXX', 'XXX'], [105] * 9)
+    rock = rock_slab((5, 5), 1.3, 0.4, 1.3)
+    out = area_rules.fill(fm, [[0.0] * 3] * 3, [], [('own', [rock])], ground=lambda x, z: 0.0, mound={(1, 1)})
+    core = [f for f in out if f['cell'] == [1, 1]][0]
+    assert core['scale'] == 1.0 and core['mound'] is True      # nothing walked among its 8 neighbours, not on the edge
+    fm2 = stone_map(['XXX', 'XXX', 'XX.'], [105] * 8 + [0])
+    edge = area_rules.fill(fm2, [[0.0] * 3] * 3, [], [('own', [rock])], ground=lambda x, z: 0.0, mound={(1, 1)})
+    assert [f for f in edge if f['cell'] == [1, 1]][0]['scale'] < 1.0      # a walked cell among its 8 neighbours: inside its own cell
+    #                                                                # the map's corner: inside its own cell
+
+
+def test_mound_cells_that_cannot_take_a_mound_keep_todays_fill_and_are_counted():
+    # M-8: no whole rock (a pebble under ROCK_WHOLE), or one that would need more than MOUND_STRETCH: today's fill, marked `mound_fallback`.
+    fm = stone_map(['X.'], [105, 0])
+    pebble = rock_slab((5, 5), 0.5, 0.2, 0.5)
+    flat = rock_slab((5, 5), 1.2, 0.3, 1.2, key=(0, 2))        # as a rim cell: 0.83 wide, 0.25 high: 3.01 over the stretch
+    for pieces in ([pebble], [flat]):
+        out = area_rules.fill(fm, [[0.0, 1.0]], [], [('own', pieces)], ground=lambda x, z: 0.0, mound={(0, 0)})
+        today = area_rules.fill(fm, [[0.0, 1.0]], [], [('own', pieces)], ground=lambda x, z: 0.0)
+        assert out[0].get('mound_fallback') is True and 'mound' not in out[0] and 'stretch' not in out[0], out
+        assert {k: v for k, v in out[0].items() if k != 'mound_fallback'} == today[0]
+
+
+def test_cells_outside_the_mound_set_do_not_change():
+    # a rock cell whose metatile is not stone, a cave's cell, a D-260 lowered cell: the importer leaves them out of `mound`; the fill is today's, record for record.
+    fm = stone_map(['XX'], [105, 9])
+    rock = rock_slab((5, 5), 1.11, 0.34, 1.03)
+    base = area_rules.fill(fm, [[0.0, 0.0]], [], [('own', [rock])], ground=lambda x, z: 0.0)
+    out = area_rules.fill(fm, [[0.0, 0.0]], [], [('own', [rock])], ground=lambda x, z: 0.0, mound={(0, 0)})
+    assert out[1] == base[1] and 'mound' not in out[1]
+
+
+def test_a_metatile_in_both_the_fence_and_stone_lists_is_a_fence():
+    fm = stone_map(['X'], [105], fence_metatiles=[105])
+    assert area_rules.fill_kind(fm, 0, 0) == 'fence'
+
+
+def test_a_mound_is_measured_as_drawn_stretch_included():
+    # M-7: a rock 0.2 high lies under the step (HIGH 0.25) over the walked cell beside it; stretched it reaches over it.
+    fm = stone_map(['X.'], [105, 0])
+    t = dict(kind='rock', parts=[rock_slab((0.5, 0), 1.8, 0.2, 1.0)], centre=(0.5, 0))
+    assert not area_rules.reaches(fm, t, 0, 0, 1.0, lambda x, z: 0.0)
+    assert area_rules.reaches(fm, t, 0, 0, 1.0, lambda x, z: 0.0, ky=3.0) == [(1, 0)]
+
+
+def test_a_foreign_rock_on_a_stone_cell_is_rock_all_over():
+    # M-6: Lavender's sand: a rock taken from Route 10's model wore Route 10's soil on its up-facing faces. rock_all: the side picture on every face.
+    import gf2glb as g
+    mat = dict(maps=[('Rock_tex', 0)], values={})
+    assert g.choose('FieldRockShader01', mat, None, 1.0, 0.0)[0] == 'GroundTex01'
+    assert g.choose('FieldRockShader01', mat, None, 1.0, 0.0, rock_all=True)[0] == 'Rock_tex'
