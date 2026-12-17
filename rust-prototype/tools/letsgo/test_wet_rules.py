@@ -175,6 +175,23 @@ class Wet(unittest.TestCase):
         self.assertGreaterEqual(min(xs), 1.5 - 1e-6, "no bed under the land cell beside the pond")
         self.assertEqual({m.split('|')[0] for m, _, _ in hr.triangles_uv(floor)}, {'soil05_com'}, "the bank's own material, not the shore's grass")
 
+    def test_the_games_sheet_is_cut_to_the_water_cells_of_a_kept_pond_nothing_of_it_over_the_land_beside(self):
+        # The strip across Pallet's pond: Let's Go's sheet overran the pond by a strip over the land beside it (row 16), so water showed on both sides of the
+        # bank face. The sheet covers cells 1..3 here (cell 1 is land), the pond is cells 2..4: nothing of the sheet is left over the land cell 1.
+        tiles = ['..WWW.']
+        folder = tempfile.mkdtemp()
+        dry = ground_scene(folder, [0, 1, 5], [[0.0] * 8])
+        bed = os.path.join(folder, 'bed.glb')
+        hr.write_walk(bed, [((2, 0), 'grass01_com')], {}, [], [[-2.0] * 8], 1)
+        water = water_scene(folder, [1, 2, 3], -0.5)
+        json.dump(dict(res=1, width=6, height=1, grid=[[0.0] * 8], ponds=[], buildings=[]), open(os.path.join(folder, 't_height.json'), 'w'))
+        json.dump({'t': dict(scenes=[dict(path='letsgo/' + os.path.basename(p)) for p in (dry, bed, water)])}, open(os.path.join(folder, 'scenery.json'), 'w'))
+        self.assertTrue(wet_rules.apply(folder, 't', fm_of(tiles), log=lambda s: None))
+        xs = [p[0] for _, tri, _ in hr.triangles_uv(water) for p in tri]
+        self.assertTrue(xs, "the sheet over the pond's own cells stays")
+        self.assertGreaterEqual(min(xs), 1.5 - 1e-6, "no water over the land cell beside the pond")
+        self.assertLessEqual(max(xs), 3.5 + 1e-6)
+
     def test_ground_over_the_water_on_a_cell_the_sheet_covers_is_cut_in_a_pond_with_added_water(self):
         # v3 (count 2, Pallet cells (9,19) and (10,19)): the sheet covers cells 2 and 3, the added quad is cell 4. A ground triangle over the
         # land cell 1 reaches over cells 2 and 3 at 0, 0.5 over the water: the bed cut made those cells wet, so the triangle was cut at their

@@ -1301,6 +1301,21 @@ def apply(out, mid, fm, log=print, maps=None):
     rect = past_rect(fm, maps) if maps is not None and (water or bed) else set()
     rect_counts = [cut_ground(f, {c: float('-inf') for c in rect}, WATER_SHEET, edges=edges, kinds={gf2glb.KIND_WATER, gf2glb.KIND_WAVE}) if rect else 0 for f in files]
     past_counts = [a + b for a, b in zip(past_counts, rect_counts)]
+    # W3c (owner 12-17, the strip across Pallet's pond): the game's sheet overran a kept pond by a strip over the land beside it (Pallet row 16, 0.4 north
+    # of the bank), so water showed on both sides of the bank face and the face stood across the water. On a map that keeps a pond (`bed`), the sheet and
+    # waves are cut to the water cells: nothing of them lies over a land cell beside the water.
+    rim = set()
+    if bed:
+        wh, ww = len(fm['tiles']), len(fm['tiles'][0])
+        for (x, z), t in ((c, fm['tiles'][c[1]][c[0]]) for c in bed if 0 <= c[0] < ww and 0 <= c[1] < wh):
+            if t != 'W':
+                continue
+            for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                n = (x + dx, z + dz)
+                if 0 <= n[0] < ww and 0 <= n[1] < wh and fm['tiles'][n[1]][n[0]] != 'W':
+                    rim.add(n)
+    rim_counts = [cut_ground(f, {c: float('-inf') for c in rim}, WATER_SHEET, edges=edges, kinds={gf2glb.KIND_WATER, gf2glb.KIND_WAVE}) if rim else 0 for f in files]
+    past_counts = [a + b for a, b in zip(past_counts, rim_counts)]
 
     # v3 (count 2): a triangle of a mesh several nodes draw is judged by its middle alone; when that lay past the edge W3 then cut it at the edge and left
     # the sliver over the map's own water cells (Pallet (9,19), (10,19): 13 triangles 0.5 over the pond). The cut at the water cells runs again over what W3 left.
