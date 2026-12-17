@@ -20,6 +20,8 @@ mod tests {
     struct Leg {
         id: String,
         place: Option<String>,
+        /// The map the leg starts on: the previous leg's made state (`makes.place` is where a leg ENDS and the next one starts); none for the first leg.
+        from: Option<String>,
         acts: Vec<(&'static str, Act)>,
         /// The leg's last beat has no acts: a script carries the player on from the last act, so the made state's map is not the last act's.
         script_end: bool,
@@ -84,13 +86,13 @@ mod tests {
         // A cell far outside the map is not one to stand on.
         let far = (pallet.spawn.0 + 10_000, pallet.spawn.1 + 10_000);
         let legs = vec![
-            Leg { id: "OK".into(), place: Some("route1".into()), acts: vec![("b", Act::Go("pallet", None)), ("b", Act::Go("route1", None))], script_end: false },
-            Leg { id: "NOMAP".into(), place: Some("pallet".into()), acts: vec![("b", Act::Go("no_such_map", None))], script_end: false },
-            Leg { id: "CELL".into(), place: Some("pallet".into()), acts: vec![("b", Act::Go("pallet", Some(far)))], script_end: false },
-            Leg { id: "PLACE".into(), place: Some("route1".into()), acts: vec![("b", Act::Go("pallet", None))], script_end: false },
-            Leg { id: "SPAWN".into(), place: Some("no_such_place".into()), acts: vec![], script_end: false },
-            Leg { id: "SCRIPT".into(), place: Some("pallet".into()), acts: vec![("b", Act::Go("route1", None))], script_end: true },
-            Leg { id: "SEA".into(), place: Some("pallet".into()), acts: vec![("b", Act::Go("route1", None)), ("b", Act::Sail("route21_south", None))], script_end: false },
+            Leg { id: "OK".into(), place: Some("route1".into()), from: Some("route1".into()), acts: vec![("b", Act::Go("pallet", None)), ("b", Act::Go("route1", None))], script_end: false },
+            Leg { id: "NOMAP".into(), place: Some("pallet".into()), from: Some("pallet".into()), acts: vec![("b", Act::Go("no_such_map", None))], script_end: false },
+            Leg { id: "CELL".into(), place: Some("pallet".into()), from: Some("pallet".into()), acts: vec![("b", Act::Go("pallet", Some(far)))], script_end: false },
+            Leg { id: "PLACE".into(), place: Some("route1".into()), from: Some("route1".into()), acts: vec![("b", Act::Go("pallet", None))], script_end: false },
+            Leg { id: "SPAWN".into(), place: Some("no_such_place".into()), from: Some("no_such_place".into()), acts: vec![], script_end: false },
+            Leg { id: "SCRIPT".into(), place: Some("pallet".into()), from: Some("pallet".into()), acts: vec![("b", Act::Go("route1", None))], script_end: true },
+            Leg { id: "SEA".into(), place: Some("pallet".into()), from: Some("pallet".into()), acts: vec![("b", Act::Go("route1", None)), ("b", Act::Sail("route21_south", None))], script_end: false },
         ];
         let (faults, clean) = check(&world, &legs);
         let of = |id: &str| faults.iter().filter(|f| f.starts_with(&format!("{id} "))).cloned().collect::<Vec<_>>();
@@ -111,11 +113,13 @@ mod tests {
         let spans = file.spans(&names).unwrap_or_else(|e| panic!("{e}"));
         let legs: Vec<Leg> = spans
             .iter()
-            .map(|s| {
+            .enumerate()
+            .map(|(i, s)| {
                 let leg = &file.legs[s.leg];
                 Leg {
                     id: leg.id.clone(),
                     place: leg.makes.place.as_ref().map(|p| p.map.clone()),
+                    from: i.checked_sub(1).and_then(|j| file.legs[spans[j].leg].makes.place.as_ref().map(|p| p.map.clone())),
                     acts: chain[s.first..=s.last].iter().flat_map(|b| b.acts.iter().map(move |a| (b.name, *a))).collect(),
                     script_end: chain[s.last].acts.is_empty(),
                 }
@@ -161,7 +165,7 @@ mod tests {
     fn water_faults(world: &World, legs: &[Leg]) -> Vec<String> {
         let mut faults = Vec::new();
         for leg in legs {
-            let mut at: Option<At> = leg.place.as_deref().and_then(|p| world.maps.iter().find(|m| m.id == p)).map(|m| standing(world, &m.id, m.spawn));
+            let mut at: Option<At> = leg.from.as_deref().and_then(|p| world.maps.iter().find(|m| m.id == p)).map(|m| standing(world, &m.id, m.spawn));
             for (beat, act) in &leg.acts {
                 match *act {
                     Act::Sail(map, _) => {
@@ -289,15 +293,15 @@ mod tests {
     }
 
     /// The map the player is on after each act (as the acts name it), for the acts that need it (a Spar fights where he stands).
-    fn map_after(acts: &[(&'static str, Act)], n: usize) -> Option<&'static str> {
-        let mut here = None;
+    fn map_after(place: Option<&str>, acts: &[(&'static str, Act)], n: usize) -> Option<String> {
+        let mut here: Option<String> = place.map(str::to_string);
         for (_, act) in &acts[..=n] {
             match *act {
-                Act::Sail(map, _) => here = Some(map),
+                Act::Sail(map, _) => here = Some(map.to_string()),
                 Act::Ferry(..) => here = None,
                 _ => {
                     if let Some((map, _)) = target_of(act) {
-                        here = Some(map);
+                        here = Some(map.to_string());
                     }
                 }
             }
@@ -320,7 +324,7 @@ mod tests {
             .collect();
         let mut faults = Vec::new();
         for leg in legs {
-            let mut at: Option<At> = leg.place.as_deref().and_then(|p| world.maps.iter().find(|m| m.id == p)).map(|m| standing(world, &m.id, m.spawn));
+            let mut at: Option<At> = leg.from.as_deref().and_then(|p| world.maps.iter().find(|m| m.id == p)).map(|m| standing(world, &m.id, m.spawn));
             for (n, (beat, act)) in leg.acts.iter().enumerate() {
                 if let Some((map, cell)) = target_of(act) {
                     if world.maps.iter().any(|m| m.id == map) {
@@ -337,7 +341,8 @@ mod tests {
                 if !matches!(act, Act::Spar) {
                     continue;
                 }
-                let Some(map) = map_after(&leg.acts, n) else { continue };
+                let Some(map) = map_after(leg.from.as_deref(), &leg.acts, n) else { continue };
+                let map = map.as_str();
                 let Some(m) = world.maps.iter().find(|m| m.id == map) else { continue };
                 let from = at.clone().filter(|a| a.map == map).unwrap_or_else(|| standing(world, map, m.spawn));
                 for o in people_of(people, map) {
@@ -371,6 +376,15 @@ mod tests {
         let (mut faults, mut unread) = (Vec::new(), Vec::new());
         // The scripts every act so far has run, in the chain's order (legs in order).
         let mut ran: BTreeSet<u32> = BTreeSet::new();
+        // The scripts the game runs by itself as the player walks (a map's coordinate events): which act walks onto the cell is not read, so a hidden person
+        // that one of these shows is listed apart, not named.
+        let mut by_walk: BTreeSet<u32> = people.maps.values().flat_map(|m| m.coords.iter()).filter_map(|c| scan.labels.get(&c.script)).flat_map(|a| scan.reach(*a)).collect();
+        // ... and a map's on-frame scenes (the table the field runs when a variable holds a value).
+        for map in people.maps.keys() {
+            for (_, _, a) in people.frame_scenes(scripts, map).unwrap_or_default() {
+                by_walk.extend(scan.reach(a));
+            }
+        }
         for leg in legs {
             for (beat, act) in &leg.acts {
                 let (Act::Talk(map, who) | Act::Meet(map, who) | Act::Read(map, who)) = *act else { continue };
@@ -382,7 +396,7 @@ mod tests {
                     if by_acts.is_empty() {
                         let names: Vec<String> = clearers.iter().map(|c| scan.name_of(*c)).collect();
                         let line = format!("{} {beat}: {} on {map} is hidden (flag {:#x} is set when the game starts) and no script an act before runs clears it; cleared by: {}", leg.id, o.script, o.flag, if names.is_empty() { "no script of FireRed's".to_string() } else { names.join(", ") });
-                        let by_map = !clearers.is_empty() && clearers.iter().all(|c| { let n = scan.name_of(*c); n.contains("MapScripts") || n.contains("OnTransition") || n.contains("OnLoad") || n.contains("OnFrame") || n.contains("OnWarp") });
+                        let by_map = clearers.iter().any(|c| { let n = scan.name_of(*c); by_walk.contains(c) || n.contains("MapScripts") || n.contains("OnTransition") || n.contains("OnLoad") || n.contains("OnFrame") || n.contains("OnWarp") });
                         if by_map { unread.push(line) } else { faults.push(line) }
                     }
                 }
@@ -397,7 +411,7 @@ mod tests {
 
     /// Where the player stands before each act of a leg, as far as a static read knows (the same reading as `water_faults`).
     fn positions(world: &World, leg: &Leg) -> Vec<Option<At>> {
-        let mut at: Option<At> = leg.place.as_deref().and_then(|p| world.maps.iter().find(|m| m.id == p)).map(|m| standing(world, &m.id, m.spawn));
+        let mut at: Option<At> = leg.from.as_deref().and_then(|p| world.maps.iter().find(|m| m.id == p)).map(|m| standing(world, &m.id, m.spawn));
         let mut out = Vec::new();
         for (_, act) in &leg.acts {
             out.push(at.clone());
@@ -518,11 +532,13 @@ mod tests {
         let spans = file.spans(&names).unwrap_or_else(|e| panic!("{e}"));
         spans
             .iter()
-            .map(|s| {
+            .enumerate()
+            .map(|(i, s)| {
                 let leg = &file.legs[s.leg];
                 Leg {
                     id: leg.id.clone(),
                     place: leg.makes.place.as_ref().map(|p| p.map.clone()),
+                    from: i.checked_sub(1).and_then(|j| file.legs[spans[j].leg].makes.place.as_ref().map(|p| p.map.clone())),
                     acts: chain[s.first..=s.last].iter().flat_map(|b| b.acts.iter().map(move |a| (b.name, *a))).collect(),
                     script_end: chain[s.last].acts.is_empty(),
                 }
@@ -535,9 +551,9 @@ mod tests {
     fn a_go_over_water_is_a_fault_and_a_sail_is_not() {
         let world = world();
         let legs = vec![
-            Leg { id: "WALK".into(), place: Some("pallet".into()), acts: vec![("b", Act::Go("route1", None)), ("b", Act::Go("viridian", None))], script_end: false },
-            Leg { id: "WATER".into(), place: Some("one_island".into()), acts: vec![("b", Act::Go("mt_ember_exterior", None))], script_end: false },
-            Leg { id: "SAIL".into(), place: Some("one_island".into()), acts: vec![("b", Act::Sail("mt_ember_exterior", None))], script_end: false },
+            Leg { id: "WALK".into(), place: Some("pallet".into()), from: Some("pallet".into()), acts: vec![("b", Act::Go("route1", None)), ("b", Act::Go("viridian", None))], script_end: false },
+            Leg { id: "WATER".into(), place: Some("one_island".into()), from: Some("one_island".into()), acts: vec![("b", Act::Go("mt_ember_exterior", None))], script_end: false },
+            Leg { id: "SAIL".into(), place: Some("one_island".into()), from: Some("one_island".into()), acts: vec![("b", Act::Sail("mt_ember_exterior", None))], script_end: false },
         ];
         let faults = water_faults(&world, &legs);
         assert!(faults.iter().any(|f| f.starts_with("WATER b:") && f.contains("needs SURF")), "{faults:#?}");
@@ -551,7 +567,7 @@ mod tests {
         let scripts = field::Data::source();
         let people = actors::Data::source();
         let start = new_game(&scripts);
-        let spar = vec![Leg { id: "SPAR".into(), place: Some("mt_ember_exterior".into()), acts: vec![("b", Act::Spar)], script_end: false }];
+        let spar = vec![Leg { id: "SPAR".into(), place: Some("mt_ember_exterior".into()), from: Some("mt_ember_exterior".into()), acts: vec![("b", Act::Spar)], script_end: false }];
         let faults = spar_faults(&world, &spar, &scripts, &people, &start);
         for who in ["Grunt1", "Grunt2"] {
             assert!(faults.iter().any(|f| f.starts_with("SPAR b:") && f.contains(who) && f.contains("trainerbattle_no_intro")), "{who} is named: {faults:#?}");
@@ -560,6 +576,7 @@ mod tests {
         let talked = vec![Leg {
             id: "TALK".into(),
             place: Some("mt_ember_exterior".into()),
+            from: Some("mt_ember_exterior".into()),
             acts: vec![("b", Act::Talk("mt_ember_exterior", "Grunt1")), ("b", Act::Talk("mt_ember_exterior", "Grunt2")), ("b", Act::Spar)],
             script_end: false,
         }];
@@ -607,10 +624,10 @@ mod tests {
         let who: &'static str = Box::leak(who.into_boxed_str());
         let clear_map: &'static str = Box::leak(clear_map.into_boxed_str());
         let clear_who: &'static str = Box::leak(clear_who.into_boxed_str());
-        let early = vec![Leg { id: "EARLY".into(), place: None, acts: vec![("b", Act::Talk(map, who))], script_end: false }];
+        let early = vec![Leg { id: "EARLY".into(), place: None, from: None, acts: vec![("b", Act::Talk(map, who))], script_end: false }];
         let (faults, unread) = hidden_faults(&early, &scripts, &people, &start);
         assert!(faults.iter().chain(unread.iter()).any(|f| f.starts_with("EARLY b:") && f.contains("is hidden")), "{map} {who}: {faults:#?} {unread:#?}");
-        let late = vec![Leg { id: "LATE".into(), place: None, acts: vec![("b", Act::Talk(clear_map, clear_who)), ("b", Act::Talk(map, who))], script_end: false }];
+        let late = vec![Leg { id: "LATE".into(), place: None, from: None, acts: vec![("b", Act::Talk(clear_map, clear_who)), ("b", Act::Talk(map, who))], script_end: false }];
         let (faults, unread) = hidden_faults(&late, &scripts, &people, &start);
         assert!(!faults.iter().chain(unread.iter()).any(|f| f.starts_with("LATE ") && f.contains(who)), "after {clear_map} {clear_who}: {faults:#?} {unread:#?}");
     }
@@ -627,8 +644,8 @@ mod tests {
         assert!(opened.iter().any(|(mi, c, _, (_, x))| *mi == mt && *c == Cell(42, 39) && *x == 4), "the cave mouth is opened by a value of CELIO's variable: {:?}", opened.iter().filter(|o| o.0 == mt).collect::<Vec<_>>());
         // A leg that stands on the mountain's foot and walks to the cave mouth itself is named; one that walks to the cell below it is not.
         let leg = vec![
-            Leg { id: "CAVE".into(), place: Some("mt_ember_exterior".into()), acts: vec![("b", Act::Go("mt_ember_exterior", Some((42, 39))))], script_end: false },
-            Leg { id: "BELOW".into(), place: Some("mt_ember_exterior".into()), acts: vec![("b", Act::Go("mt_ember_exterior", Some((42, 41))))], script_end: false },
+            Leg { id: "CAVE".into(), place: Some("mt_ember_exterior".into()), from: Some("mt_ember_exterior".into()), acts: vec![("b", Act::Go("mt_ember_exterior", Some((42, 39))))], script_end: false },
+            Leg { id: "BELOW".into(), place: Some("mt_ember_exterior".into()), from: Some("mt_ember_exterior".into()), acts: vec![("b", Act::Go("mt_ember_exterior", Some((42, 41))))], script_end: false },
         ];
         let faults = onload_faults(&mut world, &leg, &scripts, &people, &start);
         assert!(faults.iter().any(|f| f.starts_with("CAVE b:") && f.contains("Cell(42, 39)") && f.contains("ON_LOAD")), "{faults:#?}");

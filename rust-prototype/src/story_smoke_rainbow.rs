@@ -95,7 +95,7 @@ pub(super) const BEATS: &[Beat] = &[
     Beat {
         name: "The ferry from Seven Island to One Island",
         reached: |w| landed(w, "one_island"),
-        acts: &[Act::Go("seven_island_harbor", None), Act::Ferry("seven_island_harbor", "Sailor", "One Island")],
+        acts: &[Act::Sail("seven_island_harbor", None), Act::Ferry("seven_island_harbor", "Sailor", "One Island")],
     },
     Beat { name: "The SAPPHIRE handed to CELIO", reached: |w| said(w, "handed the sapphire"), acts: &[Act::Go("one_island_center", None), Act::Talk("one_island_center", "Celio")] },
 ];
