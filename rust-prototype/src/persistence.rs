@@ -271,6 +271,105 @@ fn settle_starter(data: &Data, actors: &firered_native_prototype::actors::Data, 
     }
 }
 
+/// FREE PLAY has left the game (D-1178, D-1183): a save whose `play` is not "Story" (it says "Free", or has no mark: every save
+/// from before 0.10.0) is turned into a story save when it is loaded. Kept as saved: the team, boxes, Bag, money, Pokedex, play
+/// time, rules, trainer ID, time of day, the Hall of Fame, the saved people, every flag and var the save has, and the names.
+/// Nothing is given. Returns whether it converted. The story stands after the Pokedex (every line only raises what FireRed has set
+/// by then, so a save with real story progress is not changed by it), and the player wakes at home in Pallet Town.
+fn to_story(saved: &mut Save, data: &Data, world: &World) -> Result<bool, String> {
+    if saved.state.play == Some(Play::Story) {
+        return Ok(false);
+    }
+    // FireRed's names (include/constants/flags.h, vars.h; SYS_FLAGS is 0x800).
+    const FLAG_HIDE_OAK_IN_HIS_LAB: u16 = 0x02B;
+    const FLAG_HIDE_OAK_IN_PALLET_TOWN: u16 = 0x02C;
+    const FLAG_HIDE_RIVAL_IN_LAB: u16 = 0x02D;
+    const FLAG_HIDE_PEWTER_CITY_GYM_GUIDE: u16 = 0x02E;
+    const FLAG_HIDE_POKEDEX: u16 = 0x03A;
+    const FLAG_HIDE_PEWTER_CITY_RUNNING_SHOES_GUY: u16 = 0x092;
+    const FLAG_BEAT_RIVAL_IN_OAKS_LAB: u16 = 0x258;
+    const FLAG_PALLET_LADY_NOT_BLOCKING_SIGN: u16 = 0x291;
+    const FLAG_VISITED_OAKS_LAB: u16 = 0x2CF;
+    const FLAG_BADGE01_GET: u16 = 0x820;
+    const FLAG_SYS_POKEMON_GET: u16 = 0x828;
+    const FLAG_SYS_POKEDEX_GET: u16 = 0x829;
+    const VAR_MAP_SCENE_PALLET_TOWN_OAK: u16 = 0x4050;
+    const VAR_MAP_SCENE_VIRIDIAN_CITY_OLD_MAN: u16 = 0x4051;
+    const VAR_MAP_SCENE_ROUTE22: u16 = 0x4054;
+    const VAR_MAP_SCENE_PALLET_TOWN_PROFESSOR_OAKS_LAB: u16 = 0x4055;
+    const VAR_MAP_SCENE_VIRIDIAN_CITY_MART: u16 = 0x4057;
+    const VAR_MAP_SCENE_PALLET_TOWN_RIVALS_HOUSE: u16 = 0x4058;
+    const VAR_MAP_SCENE_PEWTER_CITY: u16 = 0x406C;
+    const VAR_MAP_SCENE_POKEMON_CENTER_TEALA: u16 = 0x407C;
+    let raise = |state: &mut State, var: u16, at_least: u16| -> Result<(), String> {
+        if state.events.var_get(var)? < at_least {
+            state.events.var_set(var, at_least)?;
+        }
+        Ok(())
+    };
+    let state = &mut saved.state;
+    // 1. Never initialised: FireRed's first field frame, here and not at the first frame of the loaded game, which would run it
+    // after step 3 and hide Oak again. An initialised save is not reset: its hide flags are its own.
+    if !saved.actor_initialized {
+        let field = firered_native_prototype::field::Data::source();
+        let mut reset = firered_native_prototype::field::Vm::start(&field, "EventScript_ResetAllMapFlags")?;
+        let had_brock = state.events.flag_get(FLAG_BADGE01_GET);
+        if reset.run(&field, data, state, 1024)? != firered_native_prototype::field::Step::End {
+            return Err("Map initialization did not finish".into());
+        }
+        if had_brock {
+            // PewterCity_Gym DefeatedBrock: the reset would hide the aide for good.
+            raise(state, VAR_MAP_SCENE_PEWTER_CITY, 1)?;
+            state.events.flag_set(FLAG_HIDE_PEWTER_CITY_GYM_GUIDE);
+            state.events.flag_clear(FLAG_HIDE_PEWTER_CITY_RUNNING_SHOES_GUY);
+        }
+        saved.actor_initialized = true;
+    }
+    if state.party.is_empty() {
+        // 2. The story's own start: Oak stops him at Pallet's north edge and the lab gives the first Pokemon.
+        state.events.var_set(VAR_MAP_SCENE_PALLET_TOWN_OAK, 0)?;
+        state.events.var_set(VAR_MAP_SCENE_PALLET_TOWN_PROFESSOR_OAKS_LAB, 0)?;
+        state.events.flag_set(FLAG_HIDE_OAK_IN_HIS_LAB);
+    } else {
+        // 3. After the Pokedex.
+        for flag in [FLAG_SYS_POKEMON_GET, FLAG_SYS_POKEDEX_GET, FLAG_HIDE_OAK_IN_PALLET_TOWN, FLAG_HIDE_RIVAL_IN_LAB, FLAG_HIDE_POKEDEX, FLAG_BEAT_RIVAL_IN_OAKS_LAB, FLAG_PALLET_LADY_NOT_BLOCKING_SIGN, FLAG_VISITED_OAKS_LAB] {
+            state.events.flag_set(flag);
+        }
+        state.events.flag_clear(FLAG_HIDE_OAK_IN_HIS_LAB);
+        for (var, at_least) in [
+            (VAR_MAP_SCENE_PALLET_TOWN_OAK, 1),
+            (VAR_MAP_SCENE_PALLET_TOWN_PROFESSOR_OAKS_LAB, 6),
+            (VAR_MAP_SCENE_VIRIDIAN_CITY_MART, 2),
+            (VAR_MAP_SCENE_VIRIDIAN_CITY_OLD_MAN, 1),
+            (VAR_MAP_SCENE_PALLET_TOWN_RIVALS_HOUSE, 1),
+            (VAR_MAP_SCENE_ROUTE22, 1),
+            (VAR_MAP_SCENE_POKEMON_CENTER_TEALA, 1),
+        ] {
+            raise(state, var, at_least)?;
+        }
+        // The starter record, after FLAG_SYS_POKEMON_GET (it returns at once without it).
+        firered_native_prototype::starter::settle(data, &firered_native_prototype::actors::Data::source(), state)?;
+        // OAK'S PARCEL is delivered (the lab removes it).
+        if let Some(parcel) = data.ids.get("ITEM_OAKS_PARCEL").copied() {
+            while state.bag.has(data, parcel, 1) && state.bag.remove(data, parcel, 1) {}
+        }
+        if let Some(fame) = state.fame_checker.as_mut() {
+            fame.catch_up(&data.fame, &state.events);
+        }
+    }
+    // 4 and 5. His house, on foot, facing Mom; the wake-up place is home, and no warp of the old place stays.
+    let (map, cell) = world.respawn(1)?;
+    state.respawn = 1;
+    state.escape_warp = None;
+    state.dynamic_warp = None;
+    state.map = map.clone();
+    state.position = [cell.0, cell.1];
+    saved.exploration_fixture = Position { map, cell, facing: firered_native_prototype::NORTH, running_shoes: saved.exploration_fixture.running_shoes, mount: None };
+    // 6. Marked.
+    state.play = Some(Play::Story);
+    Ok(true)
+}
+
 fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let mut saved: Save = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
@@ -1368,6 +1467,133 @@ pub(crate) mod tests {
             let mut drawn = world.clone();
             actors.sync(&mut drawn, &session.state);
         }
+    }
+
+    // ---- FREE PLAY removal, step 4: the conversion (D-1178, D-1183) ----
+
+    fn fixture(name: &str) -> Save {
+        read_save(&std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("tests/fixtures").join(name), &Data::source(), &world()).unwrap()
+    }
+    /// Step 3 of the conversion: where FireRed stands after the Pokedex (flags and vars by FireRed's names).
+    fn assert_after_the_pokedex(state: &State, what: &str) {
+        for (flag, name) in [
+            (0x828, "POKEMON_GET"), (0x829, "POKEDEX_GET"), (0x02C, "HIDE_OAK_IN_PALLET_TOWN"), (0x02D, "HIDE_RIVAL_IN_LAB"), (0x03A, "HIDE_POKEDEX"),
+            (0x258, "BEAT_RIVAL_IN_OAKS_LAB"), (0x291, "PALLET_LADY_NOT_BLOCKING_SIGN"), (0x2CF, "VISITED_OAKS_LAB"),
+        ] {
+            assert!(state.events.flag_get(flag), "{what}: FLAG_{name}");
+        }
+        assert!(!state.events.flag_get(0x02B), "{what}: Oak is in his lab");
+        for (var, at_least, name) in [
+            (0x4050, 1, "PALLET_TOWN_OAK"), (0x4055, 6, "PALLET_TOWN_PROFESSOR_OAKS_LAB"), (0x4057, 2, "VIRIDIAN_CITY_MART"), (0x4051, 1, "VIRIDIAN_CITY_OLD_MAN"),
+            (0x4058, 1, "PALLET_TOWN_RIVALS_HOUSE"), (0x4054, 1, "ROUTE22"), (0x407C, 1, "POKEMON_CENTER_TEALA"),
+        ] {
+            assert!(state.events.var_get(var).unwrap() >= at_least, "{what}: VAR_MAP_SCENE_{name}");
+        }
+    }
+    fn assert_at_home(saved: &Save, world: &World, what: &str) {
+        let (map, cell) = world.respawn(1).unwrap();
+        assert_eq!((saved.exploration_fixture.map.as_str(), saved.exploration_fixture.cell, saved.exploration_fixture.facing), (map.as_str(), cell, firered_native_prototype::NORTH), "{what}: home, facing Mom");
+        assert_eq!((map.as_str(), cell), ("home", Cell(8, 5)), "{what}: FireRed's heal location 1");
+        assert!(saved.exploration_fixture.mount.is_none(), "{what}: on foot");
+        assert_eq!((saved.state.respawn, saved.state.escape_warp.is_none(), saved.state.dynamic_warp.is_none()), (1, true, true), "{what}: wakes at home");
+        assert_eq!(saved.state.play, Some(Play::Story), "{what}: marked");
+    }
+
+    #[test]
+    fn an_unmarked_0_2_0_save_becomes_a_story_save() {
+        let (world, data) = (world(), Data::source());
+        for name in ["v0.2.0-save-a.json", "v0.2.0-save-b.json"] {
+            let mut saved = fixture(name);
+            assert_eq!(saved.state.play, None, "{name}: no mark");
+            assert!(!saved.actor_initialized, "{name}: never initialised");
+            let (team, bag_before) = (saved.state.party.len(), serde_json::to_value(&saved.state.bag).unwrap());
+            assert!(to_story(&mut saved, &data, &world).unwrap(), "{name}: converted");
+            assert!(saved.actor_initialized, "{name}");
+            if team > 0 {
+                assert_after_the_pokedex(&saved.state, name);
+            }
+            assert_eq!((saved.state.party.len(), serde_json::to_value(&saved.state.bag).unwrap()), (team, bag_before), "{name}: team and Bag kept");
+            assert_at_home(&saved, &world, name);
+            assert!(!to_story(&mut saved, &data, &world).unwrap(), "{name}: converted once");
+        }
+    }
+
+    /// What 0.10.0 to 1.0.0's quick start made: `slice_start::give` on a new game (never initialised, Oak's lab flag never cleared).
+    fn quick_start_save(play: Option<Play>) -> Save {
+        let (world, mut game) = (world(), Game::new(&world(), "pallet"));
+        let mut session = Session::new_game(Default::default(), &mut game, &world);
+        crate::slice_start::give(&mut session, 1).unwrap();
+        session.state.play = play;
+        session.save_of(&game, 0)
+    }
+
+    #[test]
+    fn a_quick_start_free_play_save_becomes_a_story_save() {
+        let (world, data) = (world(), Data::source());
+        let owner = fixture("pre-0.18.0-owner-save-2.json");
+        for play in [Some(Play::Free), None] {
+            let mut saved = quick_start_save(play);
+            assert!(!saved.actor_initialized);
+            assert!(to_story(&mut saved, &data, &world).unwrap());
+            assert_after_the_pokedex(&saved.state, "quick start");
+            // The values the owner's real story save holds for the same flags.
+            for flag in [0x828, 0x829, 0x02C, 0x02D, 0x03A, 0x258, 0x291, 0x2CF, 0x02B] {
+                assert_eq!(saved.state.events.flag_get(flag), owner.state.events.flag_get(flag), "flag {flag:#x} as the owner's story save has it");
+            }
+            assert_eq!(saved.state.party.len(), 1, "the starter stays");
+            assert_at_home(&saved, &world, "quick start");
+        }
+    }
+
+    #[test]
+    fn a_free_play_save_played_with_map_scenes_keeps_its_progress() {
+        let (world, data) = (world(), Data::source());
+        let mut saved = fixture("pre-0.18.0-owner-save-2.json");
+        assert!(saved.actor_initialized);
+        saved.state.play = Some(Play::Free);
+        let before = (serde_json::to_value(&saved.state.events).unwrap(), serde_json::to_value(&saved.actors).unwrap(), serde_json::to_value(&saved.state.party).unwrap());
+        assert!(to_story(&mut saved, &data, &world).unwrap());
+        let after = (serde_json::to_value(&saved.state.events).unwrap(), serde_json::to_value(&saved.actors).unwrap(), serde_json::to_value(&saved.state.party).unwrap());
+        assert_eq!(before, after, "flags, vars, badges, saved people and team identical");
+        assert_at_home(&saved, &world, "owner save 2");
+    }
+
+    #[test]
+    fn a_free_play_save_inside_silph_co_wakes_at_home() {
+        let (world, data) = (world(), Data::source());
+        let mut saved = quick_start_save(Some(Play::Free));
+        saved.exploration_fixture.map = "silph_co_7f".into();
+        saved.state.map = "silph_co_7f".into();
+        saved.state.respawn = 7;
+        saved.state.escape_warp = Some(firered_native_prototype::core::EscapeWarp { map: "saffron_city".into(), cell: [10, 10] });
+        saved.state.dynamic_warp = Some(firered_native_prototype::core::EscapeWarp { map: "saffron_city".into(), cell: [11, 10] });
+        assert!(to_story(&mut saved, &data, &world).unwrap());
+        assert_at_home(&saved, &world, "silph co");
+    }
+
+    #[test]
+    fn a_free_play_save_with_no_pokemon_starts_the_story() {
+        let (world, data) = (world(), Data::source());
+        let (mut game, ) = (Game::new(&world, "pallet"),);
+        let mut session = Session::new_game(Default::default(), &mut game, &world);
+        session.state.play = None;
+        let mut saved = session.save_of(&game, 0);
+        saved.state.events.var_set(0x4050, 1).unwrap();
+        assert!(saved.state.party.is_empty());
+        assert!(to_story(&mut saved, &data, &world).unwrap());
+        assert_eq!((saved.state.events.var_get(0x4050).unwrap(), saved.state.events.var_get(0x4055).unwrap(), saved.state.events.flag_get(0x02B)), (0, 0, true), "Oak stops him and the lab gives the first Pokemon");
+        assert!(!saved.state.events.flag_get(0x828), "no Pokemon is given");
+        assert_at_home(&saved, &world, "no pokemon");
+    }
+
+    /// A save with Brock's badge that was never initialised (the test-made fixtures): the reset must not hide the aide for good.
+    #[test]
+    fn a_never_initialised_save_with_brock_keeps_the_aide() {
+        let (world, data) = (world(), Data::source());
+        let mut saved = quick_start_save(None);
+        saved.state.events.flag_set(0x820);
+        assert!(to_story(&mut saved, &data, &world).unwrap());
+        assert!(saved.state.events.var_get(0x406C).unwrap() >= 1 && saved.state.events.flag_get(0x02E) && !saved.state.events.flag_get(0x092));
     }
 
     /// The standing rule (D-923): every saved game kept in tests/fixtures (one per released minor version, and the owner's own) loads at
