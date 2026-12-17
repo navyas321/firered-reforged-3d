@@ -470,6 +470,8 @@ pub(super) struct StorySmoke {
     detour: bool,
     /// For Talk: the cell to stand on and the way to face, once chosen.
     talk_spot: Option<(Cell, Cell)>,
+    /// For Spar: the trainer chosen (beat, act, script), the nearest one a talk spot of which is reached; looked for again every 120 frames.
+    spar_pick: Option<(usize, usize, String)>,
     /// For Meet: the act_t its A was pressed at, until the script it starts has run (meet_step).
     met: Option<u32>,
     /// The row a list the game asks for is answered with (Act::Floor), by the cursor's keys.
@@ -937,6 +939,19 @@ fn read_at<'m>(m: &'m firered_native_prototype::Map, script: &str, kept: Option<
 /// fewest steps (`steps`: the way's length to a cell, None when no way leads there); None when no spot of any of them is reached.
 fn first_reached(people: impl IntoIterator<Item = Cell>, spots: impl Fn(Cell) -> Vec<Cell>, steps: impl Fn(Cell) -> Option<usize>) -> Option<Cell> {
     people.into_iter().filter_map(|p| spots(p).into_iter().filter_map(&steps).min().map(|n| (n, p))).min_by_key(|(n, _)| *n).map(|(_, p)| p)
+}
+
+/// The trainer a Spar walks to: of `people` (nearest first) the one whose talk spot is reached in the fewest steps, else the first
+/// (P02.3 on fa47bb9, BUG-a5646a91).
+fn spar_pick(world: &firered_native_prototype::World, map: &str, at: &At, people: &[(Cell, String)]) -> Option<String> {
+    let m = world.map(map);
+    first_reached(
+        people.iter().map(|(c, _)| *c),
+        |c| talk_spots(m, c, None).into_iter().map(|(spot, _)| spot).collect(),
+        |c| route(world, at, map, Some(c)).map(|w| w.len()),
+    )
+    .and_then(|c| people.iter().find(|(p, _)| *p == c).map(|(_, sc)| sc.clone()))
+    .or_else(|| people.first().map(|(_, sc)| sc.clone()))
 }
 
 /// The battle's own log lines not yet in `said`. The rules clear the log at the start of every turn (Battle::play; `log_starts` counts
@@ -2468,7 +2483,19 @@ pub(super) fn drive(
             let mine = field.stands_on(&map, &session.state);
             let mut open: Vec<_> = mine.iter().filter(|st| !beaten(&session, st.trainer)).collect();
             open.sort_by_key(|st| (st.at.0 - at.cell.0).abs() + (st.at.1 - at.cell.1).abs());
-            match open.first() {
+            // The nearest one is not always one the walk reaches (P02.3 on fa47bb9, BUG-a5646a91: JOCELYN, nearest on Mt. Ember's far side of the
+            // boulders, was walked to forever while the two Rockets of the beat stood in reach): the nearest one a talk spot of which is reached, kept
+            // for 120 frames; the nearest alone when none is.
+            let kept = sm.spar_pick.as_ref().filter(|(b, a, sc)| (*b, *a) == (sm.beat, sm.act) && open.iter().any(|st| &st.script == sc)).map(|(_, _, sc)| sc.clone());
+            let pick = match kept {
+                Some(sc) if sm.act_t % 120 != 1 => Some(sc),
+                _ => {
+                    let people: Vec<(Cell, String)> = open.iter().map(|st| (Cell(st.at.0, st.at.1), st.script.clone())).collect();
+                    spar_pick(&s.world, &map, &at, &people)
+                }
+            };
+            sm.spar_pick = pick.clone().map(|sc| (sm.beat, sm.act, sc));
+            match open.iter().find(|st| Some(&st.script) == pick.as_ref()) {
                 None => next(sm),
                 Some(st) => {
                     let script = st.script.clone();
@@ -3470,6 +3497,24 @@ mod tests {
         assert_eq!(resume_act("1", 4), Ok(1));
         assert_eq!(resume_act("", 4), Ok(0));
         assert!(resume_act("4", 4).is_err() && resume_act("x", 4).is_err());
+    }
+
+    /// P02.3 on fa47bb9 (BUG-a5646a91): from Mt. Ember's arrival (28, 48) JOCELYN (22, 35) is the nearest trainer but her side of the
+    /// boulders is shut; the two Rockets (41, 40) and (42, 40) are in reach. The pick is a Rocket, not JOCELYN.
+    #[test]
+    fn spar_walks_to_the_trainer_it_can_reach_not_the_nearest_one_behind_the_boulders() {
+        let w = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let at = At { map: "mt_ember_exterior".into(), cell: Cell(28, 48), elevation: w.map("mt_ember_exterior").elevation(Cell(28, 48)) };
+        let people = vec![
+            (Cell(22, 35), "MtEmber_Exterior_EventScript_Jocelyn".to_string()),
+            (Cell(41, 40), "MtEmber_Exterior_EventScript_Grunt1".to_string()),
+            (Cell(42, 40), "MtEmber_Exterior_EventScript_Grunt2".to_string()),
+        ];
+        let pick = spar_pick(&w, "mt_ember_exterior", &at, &people).expect("a pick");
+        assert!(pick.ends_with("Grunt1") || pick.ends_with("Grunt2"), "picked {pick}");
+        // With none reached, the first of them, as before.
+        let lone = vec![(Cell(22, 35), "MtEmber_Exterior_EventScript_Jocelyn".to_string())];
+        assert_eq!(spar_pick(&w, "mt_ember_exterior", &at, &lone).as_deref(), Some("MtEmber_Exterior_EventScript_Jocelyn"));
     }
 
     /// K02.2 (12-14): a leg the clock cut while its lead trained after a lost battle plays on training to that level, not to the rule's own level
