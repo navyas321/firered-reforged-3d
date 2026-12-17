@@ -1102,7 +1102,7 @@ foreach ($c in $naCases) {
     $naA = $c.args
     $naOut = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest @naA -Wt $wt 2>&1 | Out-String
     $naCode = $LASTEXITCODE
-    Check ($naCode -eq $(if ($c.name -eq '-Check') { 1 } else { 3 }) -and $naOut -match 'no assets folder named' -and $naOut -match 'install-copy-0\.19\.4' -and $naOut -match '-Assets') "no -Assets: $($c.name) stops by name, says which folder to name, and starts no game (exit $naCode)"
+    Check ($naCode -eq 3 -and $naOut -match 'no assets folder named' -and $naOut -match 'install-copy-0\.19\.4' -and $naOut -match '-Assets') "no -Assets: $($c.name) stops by name, says which folder to name, and starts no game (exit $naCode)"
 }
 # A run that never reads assets is not refused for lacking -Assets: a -Round -NoLegs (no game, no exe) ends as it does WITH an assets folder: exit 0 and the line 'round: nothing to play' (both runs are checked for exactly those two things).
 $nxWt = Join-Path $top 'na-wt'
