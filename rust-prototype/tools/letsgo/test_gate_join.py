@@ -1,0 +1,103 @@
+"""BUG-70e70b97 (design ROUTE16-GATE-REVIEW, G1-G6): the mirror join's rules, on stubs."""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gate_join as J
+import scene_ground as G
+from test_cut_over_cells import made_building
+
+REC = object()
+
+
+def door(opening, cx, cz):
+    return dict(opening=opening, centre=(cx, cz))
+
+
+def fm_of(rows, warps=(), signs=(), npcs=()):
+    return dict(tiles=rows, warps=[dict(at=w) for w in warps], signs=[dict(at=s) for s in signs], npcs=[dict(at=n) for n in npcs])
+
+
+# FireRed's Route 16 gate row (x 18..30): a sealed row (22..25) between two blocked cells, doors at (20, 13) and (27, 13)
+ROWS = ['....X.........', '.XXXXXXXXXXX..', '...X....X.....', '.XXXXXXXXXXX..', '..............']
+
+
+def test_g1_opposite_doors_of_one_model_whose_centres_agree():
+    a, b = (REC, door('left', 23.275, 10.75)), (REC, door('right', 25.725, 10.75))
+    assert J.twin_doors(a, b)
+    assert not J.twin_doors(a, (REC, door('right', 25.725, 11.0))), 'centres 0.25 apart across the door axis'
+    assert not J.twin_doors(a, (REC, door('left', 25.725, 10.75))), 'both open the same way'
+    assert not J.twin_doors(a, (object(), door('right', 25.725, 10.75))), 'another model'
+    assert not J.twin_doors(a, a), 'a door is not its own twin'
+
+
+def test_g2_a_sealed_row_between_the_entries_is_free_but_not_with_a_warp_sign_or_person_on_it_or_at_a_map_edge():
+    fm = fm_of(ROWS)
+    cells_a, cells_b = [(0, 2)], [(13, 2)]
+    got = J.sealed_cells(fm, cells_a, cells_b)
+    assert got == [(4, 2), (5, 2), (6, 2), (7, 2)], got
+    for kw in (dict(warps=[(5, 2)]), dict(signs=[(5, 2)]), dict(npcs=[(5, 2)])):
+        assert not J.sealed_cells(fm_of(ROWS, **kw), cells_a, cells_b), kw
+
+
+def test_g2_a_component_that_leaves_the_box_is_not_sealed():
+    rows = ['..............', '.XXXXXXXXXXX..', '...X....X.....', '.XXXX.XXXXXX..', '..............']      # (5, 3) opens the row to row 4
+    assert not [c for c in J.sealed_cells(fm_of(rows), [(0, 2)], [(13, 2)]) if c[1] == 2]
+
+
+def test_g3_one_fit_only_when_scale_axes_and_lift_agree_and_nothing_is_covered():
+    pa = dict(scale=0.85, axis=(1.0, 0.9), dy=0.274, cells=[])
+    pb = dict(pa, dy=0.275)
+    both = J.common_fit(pa, pb)
+    assert both[0]['dy'] == both[1]['dy'] == 0.274, 'the second copy takes the first one\'s lift'
+    assert J.common_fit(pa, dict(pb, scale=0.8)) is None and J.common_fit(pa, dict(pb, axis=(0.9, 1.0))) is None
+    assert J.common_fit(pa, dict(pb, dy=0.4)) is None and J.common_fit(pa, dict(pb, cells=[(20, 12)])) is None and J.common_fit(pa, None) is None
+
+
+def test_g4_the_plane_is_half_way_between_the_door_faces_and_each_half_keeps_its_own_side():
+    plane, keeps = J.plane_of((20.5, 13.0), (26.5, 13.0), 0)
+    assert plane == 23.5 and keeps == ('low', 'high')
+    assert J.plane_of((26.5, 13.0), (20.5, 13.0), 0) == (23.5, ('high', 'low'))
+    assert J.cell_kept((23, 13), 0, 23.5, 'low') and not J.cell_kept((24, 13), 0, 23.5, 'low')
+    assert J.cell_kept((24, 13), 0, 23.5, 'high') and not J.cell_kept((23, 13), 0, 23.5, 'high')
+    assert J.cell_kept((23, 13), 0, 23.0, 'low') and J.cell_kept((23, 13), 0, 23.0, 'high'), 'a plane through a cell: both halves have it'
+
+
+# a symmetric gate: a wall in the plane z = 0, x 0..4, 3 high, and a roof strip over it (x -0.5..4.5, y 3)
+def gate(at):
+    wall = [[(0, 0, 0), (4, 0, 0), (4, 3, 0)], [(0, 0, 0), (4, 3, 0), (0, 3, 0)]]
+    roof = [[(-0.5, 3, -1), (4.5, 3, -1), (4.5, 3, 1)], [(-0.5, 3, -1), (4.5, 3, 1), (-0.5, 3, 1)]]
+    return made_building([[(v[0] + at[0], v[1], v[2] + at[1]) for v in t] for t in wall + roof], at=at)
+
+
+def test_g4_g6_two_halves_of_a_symmetric_gate_meet_edge_to_edge():
+    a, b = gate((0.0, 0.0)), gate((2.0, 0.0))      # door faces at x 0 and x 6: the plane is x 3
+    ta, tb = G.world_tris(a), G.world_tris(b)
+    assert G.mirror_match(ta, tb, 0, 3.0) >= J.MIRROR_SHARE
+    G.clip_at_plane(a, 0, 3.0, 'low')
+    G.clip_at_plane(b, 0, 3.0, 'high')
+    ta, tb = G.world_tris(a), G.world_tris(b)
+    assert max(v[0] for t in ta for v in t) <= 3.0 + 1e-4 and min(v[0] for t in tb for v in t) >= 3.0 - 1e-4
+    ok, n = G.seam_matches(G.open_edges_on_plane(ta, 0, 3.0), G.open_edges_on_plane(tb, 0, 3.0), J.SEAM_TOL)
+    assert n > 0 and ok == n, (ok, n)
+
+
+def test_g6_a_gate_that_is_not_symmetric_or_a_seam_that_does_not_meet_is_refused():
+    a = gate((0.0, 0.0))
+    lopsided = made_building([[(2, 0, 0), (6, 0, 0), (6, 3, 0)], [(2, 0, 0), (6, 3, 0), (2, 3, 0)]], at=(2.0, 0.0))      # no roof
+    assert G.mirror_match(G.world_tris(a), G.world_tris(lopsided), 0, 3.0) < J.MIRROR_SHARE
+    b = gate((2.0, 0.0))
+    higher = made_building([[(2, 0, 0), (6, 0, 0), (6, 3.5, 0)], [(2, 0, 0), (6, 3.5, 0), (2, 3.5, 0)]], at=(2.0, 0.0))
+    G.clip_at_plane(a, 0, 3.0, 'low')
+    G.clip_at_plane(higher, 0, 3.0, 'high')
+    ok, n = G.seam_matches(G.open_edges_on_plane(G.world_tris(a), 0, 3.0), G.open_edges_on_plane(G.world_tris(higher), 0, 3.0), J.SEAM_TOL)
+    assert ok < n, 'a wall 0.5 higher than its twin leaves the seam open'
+    assert b
+
+
+def test_a_part_with_nothing_left_keeps_a_triangle_without_area_and_the_file_reads_again():
+    a = gate((0.0, 0.0))
+    before, after = G.clip_at_plane(a, 0, -10.0, 'high')      # the plane is under the whole building: everything stays
+    assert before == after
+    G.clip_at_plane(a, 0, -10.0, 'low')      # nothing on the low side: one degenerate triangle per part
+    assert all(G.scene_fit._area([list(v) for v in t]) < 1e-9 for t in G.world_tris(a))
