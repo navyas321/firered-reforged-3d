@@ -1,0 +1,22 @@
+{
+  "id": "trees-low-crown-cut-by-the-census-sampler",
+  "areas": [
+    "celadon",
+    "cinnabar_island",
+    "fuchsia",
+    "indigo_plateau",
+    "route10",
+    "route12",
+    "route13",
+    "route15",
+    "route16",
+    "route18",
+    "route23",
+    "route8",
+    "route9",
+    "saffron_connection"
+  ],
+  "changes": "A tree's crown over a cell one walks on was measured by the squares inside each triangle's plan outline, which never sees a steep crown card; it is now measured by the census's own sampler (every square a point of the triangle falls in), and a tree that no scale down to 85% clears loses only the crown triangles that hang below head height over a cell one walks on (the trunk, the rest of the crown and the blocked cell stay)",
+  "gains": "no branch or crown through the player's head where a tree stands beside a path (Routes 8, 9, 10, 12, 15 and 18, Celadon, Indigo Plateau, Saffron Connection, Cinnabar Island)",
+  "at": "1.0.1"
+}
