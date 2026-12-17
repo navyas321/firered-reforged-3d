@@ -49,6 +49,24 @@ def _cell_samples(x, z, res):
     return [(z * res + dj, x * res + di) for dj in range(res) for di in range(res)]
 
 
+def shore_levels(level, top, walk, shallow, bank=0.12):
+    """SF-9h (BUG-18d92d0a, C): the ground a cell beside water stands at, where it is not over the water's top. `level`: {cell: its ground},
+    `top`: {water cell: the water's top}, `walk`: the walkable cells, `shallow`: FireRed's shallow water (WET_BEHAVIOURS). A walkable dry cell beside
+    water stands at `top + bank` or higher; a shallow cell is held 0.10 under the top, never deeper. Returns {cell: its new ground} for the
+    cells that change only."""
+    out = {}
+    for c in walk:
+        if c not in level:
+            continue
+        tops = [top[(c[0] + a, c[1] + b)] for a in (-1, 0, 1) for b in (-1, 0, 1) if (a or b) and (c[0] + a, c[1] + b) in top]
+        if not tops:
+            continue
+        want = max(tops) - 0.10 if c in shallow else max(tops) + bank
+        if level[c] < want - 1e-9:
+            out[c] = round(want, 3)
+    return out
+
+
 def plan(fm, files, grid, res):
     """-> dict(raised=[((x, z), level, material)], dry={(x, z)}, water=[((x, z), level, material)], rates, layers): see the module text. A walkable cell under
     water with no dry walkable cell to take its level from stops with its name."""
@@ -116,6 +134,7 @@ def plan(fm, files, grid, res):
                     deep[(x, z)] = min(ys)
     for c, y, _ in water:
         deep.setdefault(c, y)
+    tops = dict(deep)      # SF-9h: every FireRed water cell's top, for the land beside it
     # Only a pond that has the two looks side by side: a group of FireRed water cells (four neighbours) that holds a cell this step draws water on
     # (the light one) keeps its bed cut; a pond Let's Go covers whole, or a river with no drawn cell, is left as it is.
     drawn, keep_cells, seen = {c for c, _, _ in water}, set(), set()
@@ -164,6 +183,15 @@ def plan(fm, files, grid, res):
                             n = (x + dx * k + (side if dx == 0 else 0), z + dz * k + (side if dz == 0 else 0))
                             if not (0 <= n[0] < w and 0 <= n[1] < h):
                                 deep.setdefault(n, y)
+    # SF-9h (C): land beside water stands over it. A walkable dry cell with a water cell beside it, whose ground is under that water's top + BANK, is
+    # raised (W1's quad) to the level of the water's top + BANK; a shallow cell (FireRed's shallow water) is held 0.10 under the top, no deeper.
+    wet_beh = set(area_rules.WET_BEHAVIOURS)
+    shallow = {(x, z) for z in range(h) for x in range(w) if (fm.get('behaviors') or [0] * (w * h))[z * w + x] in wet_beh and fm['tiles'][z][x] != 'W'}
+    done = {c for c, _, _ in raised}
+    walk_dry = {c for c in walkable if c in level and c not in done and fm['tiles'][c[1]][c[0]] != 'W'}
+    for c, lv in sorted(shore_levels(level, tops, walk_dry, shallow).items()):
+        if c in material:
+            raised.append((c, lv, material[c]))
     return dict(raised=raised, dry=dry, water=water, rates=rates, layers=layers, sea=sea, deep=deep, trim=trim)
 
 

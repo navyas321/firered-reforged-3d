@@ -276,9 +276,11 @@ def _holds(tri, x, z):
 
 WATER = ('sea', 'wave', 'water')
 
-def water_mask(models, root, width, height, res=4, keep=None):
+def water_mask(models, root, width, height, res=4, keep=None, bodies_only=False):
     """Samples under a water surface of the area's models (materials named sea, wave or water): a hole in the ground
-    there is the water's bed, not a missing ground. `keep(a, b, c)`: only the triangles it accepts (corners (x, z) in tiles)."""
+    there is the water's bed, not a missing ground. `keep(a, b, c)`: only the triangles it accepts (corners (x, z) in tiles).
+    `bodies_only` (SF-9h): only a water BODY, a material that is water by its name and of the water kind by its Let's Go shader: never a wave's
+    foam, nor a rock named for the sea (searock02_com), which is no water under which the area's sea may be left out."""
     tx, tz, s = root
     W, H = width * res, height * res
     mask = [[False] * W for _ in range(H)]
@@ -290,6 +292,9 @@ def water_mask(models, root, width, height, res=4, keep=None):
             for poly in mesh['polys']:
                 name = (m['materials'][poly['material']]['name'] or '').lower()
                 if not scenery_kinds.is_water(name):
+                    continue
+                if bodies_only and not (m['materials'][poly['material']].get('shader') or '').startswith('FieldWaterShader0') or (
+                        bodies_only and m['materials'][poly['material']].get('shader') == 'FieldWaterShader02'):
                     continue
                 f = poly['faces']
                 for t in range(0, len(f) - 2, 3):

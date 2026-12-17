@@ -1,0 +1,120 @@
+"""The sea is the datum (SF-9h, BUG-18d92d0a): the one sea of Kanto stands at Let's Go's own level everywhere; where land would be flooded after its
+lift, the LAND comes up, never the sea. Each test fails on the rule before it (SF-9e's sea that went down with its model, SF-9f's seam bend).
+usage: python test_sea_datum.py   (or pytest)"""
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import import_letsgo_field as field  # noqa: E402
+import terrain  # noqa: E402
+import wet_rules  # noqa: E402
+
+RES = 1
+
+
+def test_the_sea_never_moves_whatever_the_model_does():
+    assert field.area_sea_lift(-2.15) == 0.0, "Route 13's model went down 2.15: its sea stays at -0.5"
+    assert field.area_sea_lift(0.3, seam=-2.43) == 0.0, "SF-9f's bend at a seam is gone"
+    assert field.area_sea_lift(0.3) == 0.0
+    assert field.area_sea_lift(8.87) == 8.87, "above the plateau a map's water goes up with it (the plateau rule)"
+    assert field.area_sea_lift(-2.8, laid=True) == 0.0
+
+
+def test_no_sea_is_cut_away_for_a_second_sheet_to_flicker_against():
+    cells, own = {(1, 0), (2, 0), (3, 0)}, {(3, 0)}
+    assert field.sea_cells(cells, own, -2.15) == cells
+    assert field.sea_cells(cells, own, 0.0) == cells
+
+
+def _map(mid, w, h, connections):
+    return dict(id=mid, tiles=['.' * w] * h, cells=[0] * (w * h), behaviors=[0] * (w * h), warps=[], connections=connections, props=[])
+
+
+def _grid(w, h, rows):
+    """rows: z -> height; a grid at RES samples a cell."""
+    return dict(res=RES, width=w, height=h, grid=[[rows(z)] * (w * RES) for z in range(h * RES)])
+
+
+def _edge_world():
+    a = _map('a', 6, 8, [dict(direction='left', map='b', offset=0)])
+    b = _map('b', 2, 8, [dict(direction='right', map='a', offset=0)])
+    return a, {'a': a, 'b': b}
+
+
+def test_an_edge_made_wholly_of_water_measures_nothing():
+    a, maps = _edge_world()
+    made = {'b': _grid(2, 8, lambda z: 2.0)}
+    water = {'a': {(0, z) for z in range(8)}, 'b': {(1, z) for z in range(8)}}
+    grid = [[0.0] * (6 * RES) for _ in range(8 * RES)]
+    assert field.edge_level(a, grid, RES, maps, made, log=lambda *x: None, water=water) == (0.0, [])
+
+
+def test_a_mixed_edge_leaves_out_the_pairs_where_either_cell_is_water():
+    a, maps = _edge_world()
+    made = {'b': _grid(2, 8, lambda z: 5.0 if z < 4 else 1.0)}      # the water half is high (a dug bed's neighbour), the dry half 1.0
+    water = {'a': {(0, z) for z in range(4)}, 'b': {(1, z) for z in range(4)}}
+    grid = [[0.0] * (6 * RES) for _ in range(8 * RES)]
+    offset, _ = field.edge_level(a, grid, RES, maps, made, log=lambda *x: None, water=water)
+    assert abs(offset - 1.0) < 1e-6, offset
+
+
+def test_two_models_that_draw_the_sea_keep_the_levels_they_were_made_at():
+    def model(v, seam):
+        return {'grid': [[v] * (8 * RES) for _ in range(2 * RES)], 'seam': seam, 'own_sea': True}
+    models = [model(0.0, {'right': 4.0}), model(-1.0, {'left': 4.0})]
+    field.join_heights(models, RES, 8, 2)
+    assert models[1]['offset'] == 0.0, "two seas are not shifted against each other (Route 12's three, Route 20's two)"
+    plain = [dict(m, own_sea=False) for m in models]
+    field.join_heights(plain, RES, 8, 2)
+    assert abs(plain[1]['offset'] - 1.0) < 1e-6, "ground still meets ground"
+
+
+def _flood(offset, sample, firered, sea=-0.5):
+    """A one-cell-wide shore: water at (0, 0), a walkable dry cell at (1, 0) whose samples are `sample`."""
+    grid = [[-3.0, sample]]
+    return field.flood_lift(grid, RES, offset, sea, water={(0, 0)}, walk={(1, 0)}, firered=firered)
+
+
+def test_flooded_land_on_a_model_map_comes_up_to_lets_gos_own_height():
+    assert _flood(-2.15, -0.05, firered=False) == 0.0, "Route 13: the shore sample lies at -2.2 after the lift: the lift is dropped"
+
+
+def test_a_beach_on_firereds_ground_is_raised_to_the_bank_over_the_sea():
+    assert abs(_flood(0.0, -1.73, firered=True) - 1.35) < 1e-6, "Route 19: its beach at -1.73 is 1.23 under the sea; up to -0.38"
+
+
+def test_land_that_is_not_flooded_and_a_deck_over_open_water_keep_their_lift():
+    assert _flood(-1.26, 1.0, firered=False) == -1.26, "dry land over the sea: nothing to raise"
+    grid = [[-3.0, -3.0]]
+    assert field.flood_lift(grid, RES, -1.26, -0.5, water={(0, 0), (1, 0)}, walk=set(), firered=False) == -1.26, "a deck over open water"
+
+
+def test_a_rock_named_for_the_sea_is_not_the_models_own_water():
+    verts = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)]
+    def mask(name, shader):
+        mesh = {'polys': [{'material': 0, 'faces': [0, 1, 2]}]}
+        m = {'groups': [{'mesh': 0}], 'meshes': [mesh], 'materials': [{'name': name, 'shader': shader}]}
+        real, terrain.decode_vertices = terrain.decode_vertices, (lambda _mesh: (3, [verts]))
+        try:
+            return terrain.water_mask([m], (0, 0, 1.0), 2, 2, 1, bodies_only=True)
+        finally:
+            terrain.decode_vertices = real
+    assert any(any(r) for r in mask('sea_com', 'FieldWaterShader01')), "a sea body is water"
+    assert not any(any(r) for r in mask('searock02_com', 'FieldRockShader01')), "a rock named for the sea is dry"
+
+
+def test_land_beside_water_stands_over_it_and_a_shallow_cell_is_held_shallow():
+    level = {(0, 0): -0.5 - 0.3, (2, 0): -0.5 + 0.2, (4, 0): -0.5 - 0.5}
+    top = {(1, 0): -0.5, (3, 0): -0.5}
+    out = wet_rules.shore_levels(level, top, walk={(0, 0), (2, 0), (4, 0)}, shallow={(4, 0)})
+    assert abs(out[(0, 0)] - (-0.5 + 0.12)) < 1e-6, "0.3 under its neighbour's top: raised to top + 0.12"
+    assert (2, 0) not in out, "0.2 over: untouched"
+    assert abs(out[(4, 0)] - (-0.5 - 0.10)) < 1e-6, "FireRed's shallow water: held 0.10 under the top, no deeper"
+
+
+if __name__ == '__main__':
+    for name, fn in list(globals().items()):
+        if name.startswith('test_'):
+            fn()
+            print('ok', name)
