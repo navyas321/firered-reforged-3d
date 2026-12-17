@@ -2665,6 +2665,20 @@ pub struct DoubleTurn {
     /// The switches and items still to run (a first-group action is taken from here when its battler's turn comes).
     others: [Option<DoubleAction>; 4],
 }
+impl DoubleTurn {
+    /// The two allied places traded (ALLY SWITCH): each Pokemon's action goes with it, and the order names the places the Pokemon now stand in.
+    /// What the actions are aimed at stays: those are places.
+    fn swap_places(&mut self, a: usize, b: usize) {
+        self.slots.swap(a, b);
+        self.aimed.swap(a, b);
+        self.reported.swap(a, b);
+        self.quashed.swap(a, b);
+        self.others.swap(a, b);
+        for v in self.order.iter_mut() {
+            *v = if *v == a { b } else if *v == b { a } else { *v };
+        }
+    }
+}
 /// Where the player's move is aimed in a double battle (HandleInputChooseMove, battle_controller_player.c 441-497).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Aim {
@@ -2856,6 +2870,16 @@ pub struct Battle {
     /// A move that put another battler's action first (AFTER YOU: true) or last (QUASH: false) in this double turn: (the battler, first); the turn
     /// loop takes it after the move and moves the action.
     pub reorder: Option<(usize, bool)>,
+    /// ALLY SWITCH worked (`modernown`): the two allied places to trade, taken by the turn loop after the move (`swap_battlers`), so the
+    /// move's own lines are said by the Pokemon that used it.
+    #[serde(skip)]
+    pub ally_swap: Option<(usize, usize)>,
+    /// Showdown's allyswitch volatile (moves.ts 332-355) for each battler's Pokemon: the odds counter (3, then 9, 27 ... 729) and the turn it
+    /// was last used. The volatile lasts through the turn after the use, so a use on the next turn is a restart with a chance of 1 in the counter.
+    #[serde(default)]
+    pub ally_switch_count: Each<u16>,
+    #[serde(default)]
+    pub ally_switch_turn: Each<u32>,
     /// The move last used in the battle by anyone (Showdown's lastMove: COPYCAT copies it).
     pub last_move_any: Option<String>,
     /// E-1b: gBattleStruct->lastTakenMove, the move that last hit each side (MOVEEND_MIRROR_MOVE), which MIRROR MOVE
@@ -3425,6 +3449,9 @@ impl Battle {
             turn_order: Vec::new(),
             action_number: 0,
             reorder: None,
+            ally_swap: None,
+            ally_switch_count: [0; 4],
+            ally_switch_turn: [0; 4],
             last_move_any: None,
             last_taken: Default::default(),
             roost_types: Default::default(),
@@ -3631,6 +3658,9 @@ impl Battle {
             turn_order: Vec::new(),
             action_number: 0,
             reorder: None,
+            ally_swap: None,
+            ally_switch_count: [0; 4],
+            ally_switch_turn: [0; 4],
             last_move_any: None,
             last_taken: Default::default(),
             roost_types: Default::default(),
@@ -3827,6 +3857,9 @@ impl Battle {
             turn_order: Vec::new(),
             action_number: 0,
             reorder: None,
+            ally_swap: None,
+            ally_switch_count: [0; 4],
+            ally_switch_turn: [0; 4],
             last_move_any: None,
             last_taken: Default::default(),
             roost_types: Default::default(),
@@ -4610,7 +4643,13 @@ impl Battle {
         // 1267-1276) copies every volatile whose condition has no noCopy, and none has one (moves.ts aquaring, laserfocus, magnetrise 10860-10896).
         let (aqua_ring, laser_focus, magnet_rise) = (self.aqua_ring[side], self.laser_focus[side], self.magnet_rise[side]);
         let foe_trapped = self.mons[opposite(side)].status2 & (1 << 26);
+        // GASTRO ACID's volatile has no noCopy (moves.ts 6451-6461; its onCopy only drops it for an ability flagged cantsuppress, and none of the
+        // game's is): the newcomer's ability stays suppressed. The engine's suppression is the battler's ability put to none while the party's own is not.
+        let suppressed = self.mons[side].ability == 0 && self.party_order[side_of(side)].get(self.party_active[side]).is_some_and(|own| own.ability != 0);
         self.enter(side, mon);
+        if suppressed {
+            self.mons[side].ability = 0;
+        }
         (self.substitute_hp[side], self.perish_timer[side]) = (substitute_hp, perish_timer);
         (self.aqua_ring[side], self.laser_focus[side], self.magnet_rise[side]) = (aqua_ring, laser_focus, magnet_rise);
         self.mons[opposite(side)].status2 |= foe_trapped;
@@ -6138,6 +6177,13 @@ impl Battle {
             let at = if target == actor { None } else { Some(target) };
             self.try_move_passed = false;
             crate::engine::run_move_or_fail(self, all, actor, slot, later, at)?;
+            // ALLY SWITCH: the two allied places trade (the Pokemon, its state and its action go; the places keep their aims).
+            if let Some((x, y)) = self.ally_swap.take() {
+                self.swap_battlers(x, y);
+                self.show(crate::show::ShowEvent::SwapPlaces { a: x as u8, b: y as u8 });
+                turn.swap_places(x, y);
+                self.turn_order = turn.order.clone();
+            }
             // AFTER YOU: the target's action goes to the front of what is left (queue.prioritizeAction, sim/battle-queue.ts 282-292).
             // QUASH: it goes after every other action (order 201, moves.ts 14473), at the end of what is left.
             if let Some((t, first)) = self.reorder.take() {
