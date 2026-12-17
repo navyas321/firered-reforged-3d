@@ -311,6 +311,12 @@ def edge_level(fm, grid, res, maps, made, log=print, later=()):
     return offset, [(c, cells) for c, cells in left if any(abs(r) > 0.005 for _, r in cells)]
 
 
+# The height map's first sample row stands half a sample step inside a map's edge (blend_edges: (j + 0.5) / res - 0.5, res 4 here): the fall-off starts there, so that row, the
+# nearest ground to the neighbour, takes the whole residual. Starting it at the edge itself left 0.125 / rows of the residual as a step at every seam
+# whose residual is large (Lavender to Route 12: 0.22).
+BLEND_INSET = 0.125
+
+
 def blend_at(fm, residuals, x, z, rows=3):
     """WR-7, SW-15: what the blend adds at the point (x, z) (tile units, a cell's middle at a whole number): along each edge with a
     residual, the residual there (between the edge cells' middles, the end cells' beyond them) times (1 - d / rows), d the point's distance
@@ -324,16 +330,19 @@ def blend_at(fm, residuals, x, z, rows=3):
         if d >= rows:
             continue
         k = x if c['direction'] in ('up', 'down') else z
-        # The residual along the edge, between the cells' middles (the end cells' beyond them).
+        # The residual along the edge, between the cells' middles. Past the connection's own cells (a neighbour that meets only part of the
+        # edge) there is nothing to meet: the end cell's residual falls to nothing over as many tiles as the blend is deep, counted from the end cell's outer edge (BUG-ddda6afb: it
+        # used to stand there in full, and a second neighbour on the same edge, Water Path's three, was met over the first one's cells with
+        # the sum of all three residuals: a step of 2.6 at Green Path).
         if k <= cells[0][0]:
-            r = cells[0][1]
+            r = cells[0][1] * max(0.0, 1 - max(0.0, cells[0][0] - 0.5 - k) / rows)
         else:
-            r = cells[-1][1]
+            r = cells[-1][1] * max(0.0, 1 - max(0.0, k - cells[-1][0] - 0.5) / rows)
             for (k0, r0), (k1, r1) in zip(cells, cells[1:]):
                 if k <= k1:
                     r = r0 + (r1 - r0) * (k - k0) / max(k1 - k0, 1e-9)
                     break
-        total += r * (1 - max(d, 0.0) / rows)
+        total += r * (1 - max(d - BLEND_INSET, 0.0) / (rows - BLEND_INSET))
     return total
 
 

@@ -944,7 +944,20 @@ function Get-RunOutcome($Job) {
             $o.env_fault = "the run passed without the end beat ""$($Job.end)"" (is it in the game's beat list?)"
         }
     }
-    # D-1148 (owner 12-16, "resume the leg from the last place reached"): a run that ended in a fault after reaching a beat keeps that beat's state
+    # D-1148 (owner 12-16, "resume the leg from the last place reached"): the PLACE the run stood in, not the last beat. A run the watcher ended as
+    # `stuck` with the game free (its text says: script running false, locked false, battle false) keeps the state the game stood in
+    # (story-fault-state.json) and the act it stood at (the progress's `act`, as a clock cut's resume has) as the leg's resume, so a walker-only fix
+    # plays on from that act (FR3D_STORY_AFTER the last beat reached, FR3D_STORY_ACT the act), not a whole beat back (P02: Kindle Road, 31,000
+    # frames, replayed after rounds 90 and 91). Any other fault, or a game not free, falls back to the last beat's state below.
+    if ($o.ending -and $o.ending.kind -eq 'stuck' -and -not $o.resume_state) {
+        $faultState = Join-Path $dir 'story-fault-state.json'
+        $actNow = "$(Pick $prog @('act') '')"
+        if ("$($o.ending.text)" -match 'script running false' -and "$($o.ending.text)" -match 'locked false' -and "$($o.ending.text)" -match 'battle false' -and $actNow -match '^\d+$' -and (Test-Path -LiteralPath $faultState)) {
+            $o.resume_state = $faultState
+            $o['resume_progress'] = [pscustomobject]@{ map = "$(Pick $prog @('map') '')"; cell = (Get-CellText (Pick $prog @('cell'))); act = $actNow; label = ''; train_to = "$(Pick $prog @('train_to') '')" }
+        }
+    }
+    # Otherwise a run that ended in a fault after reaching a beat keeps that beat's state
     # (story-state-NN.json of the last beat reached) as the leg's resume, so a walker-only fix plays on from there, not from the leg's start.
     if ($o.ending -and $o.ending.kind -ne 'device-lost' -and -not $o.resume_state -and @($o.reached).Count) {
         $ixLast = [array]::IndexOf(@($o.beats), "$(@($o.reached)[-1])")
@@ -1582,7 +1595,10 @@ function Apply-LegRow($T, $Row, $Oc, $Job, [string]$EndId) {
         Set-Prop $Row 'state' 'bug'; Set-Prop $Row 'bug' $EndId
         # D-1148: the last beat reached stays the leg's resume; -Release -Leg then plays the leg on from there (a row with a resume state is `partial`).
         if ($Oc.resume_state) {
-            Set-Prop $Row 'resume_state' (Copy-Resume $Oc $Job); Set-Prop $Row 'resume_after' "$(@($Oc.reached)[-1])"; Set-Prop $Row 'resume_progress' $null
+            # The place the run stood in (a stuck run with the game free): the last beat reached before it (this run's, else the one it began after) and the act.
+            $placeProg = if ($Oc.PSObject.Properties['resume_progress']) { $Oc.resume_progress } else { $null }
+            $afterBeat = if (@($Oc.reached).Count) { "$(@($Oc.reached)[-1])" } else { "$($Job.after)" }
+            Set-Prop $Row 'resume_state' (Copy-Resume $Oc $Job); Set-Prop $Row 'resume_after' $afterBeat; Set-Prop $Row 'resume_progress' $placeProg
         }
         return
     }
@@ -1715,11 +1731,18 @@ function Wait-FirstLifeSign($Job, [string]$Dir, [datetime]$Since) {
 # at 0, and circled Pewter's Gym Guide). A round on another build does not resume from it: the file is marked void by name (<file>.void, as the
 # states folder already does) and the leg plays from its start state.
 # D-1148: the files of the play test itself. A resume written by another build is kept when the two builds differ in these files alone (a walker or
-# state-maker fix: the game's own code is the same, so the state is still what the game makes); any other changed file voids it, as before (12-10).
+# state-maker fix: the game's own code is the same, so the state is still what the game makes); any other changed file of the game (`$script:GameFiles`) voids it, as before (12-10).
 $script:PlaytestOnlyFiles = @(
     '^rust-prototype/src/story_smoke[^/]*\.rs$', '^rust-prototype/app-base/src/story_smoke[^/]*\.rs$',
-    '^rust-prototype/src/(story_watch|state_maker|story_route|story_legs_static)\.rs$',
-    '^rust-prototype/playtest-[^/]*$', '^rust-prototype/tools/(test-)?playtest[^/]*\.ps1$'
+    '^rust-prototype/src/(story_watch|state_maker|story_route|story_legs_static|route)\.rs$',
+    '^rust-prototype/story-order-result\.json$', '^rust-prototype/playtest-[^/]*$', '^rust-prototype/tools/(test-)?playtest[^/]*\.ps1$'
+)
+# The files that can change what the game does (P02 slowness report, 12-17, fix 3): the ones the build stamp counts (build.rs PATHS: src, shaders, app,
+# app-base, build.rs, Cargo.toml, Cargo.lock) and the game's real data under data/ (the made data files; a provenance file records where a file came
+# from and changes nothing the game plays). A change in any other file (.gitattributes, a tool script, a document, a recipe) is not the game.
+$script:GameFiles = @(
+    '^rust-prototype/(src|shaders|app|app-base)/', '^rust-prototype/(build\.rs|Cargo\.toml|Cargo\.lock)$',
+    '^rust-prototype/data/(?![^/]*provenance\.json$).+$'
 )
 function Test-PlaytestOnlyDiff([string]$From, [string]$To) {
     if (-not $From -or -not $To) { return $false }
@@ -1732,6 +1755,8 @@ function Test-PlaytestOnlyDiff([string]$From, [string]$To) {
     foreach ($n in $names) {
         $n = "$n".Trim()
         if (-not $n) { continue }
+        # Only a file of the game itself can void a resume (and not one of the play test's own, listed above).
+        if (-not (@($script:GameFiles | Where-Object { $n -match $_ }).Count)) { continue }
         if (-not (@($script:PlaytestOnlyFiles | Where-Object { $n -match $_ }).Count)) { return $false }
     }
     return $true
