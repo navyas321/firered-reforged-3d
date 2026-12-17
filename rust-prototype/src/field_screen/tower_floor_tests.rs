@@ -371,3 +371,161 @@ fn walking_the_tower_floor_by_floor_starts_every_floors_battle_and_ends_each_tra
     }
     assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
 }
+
+// ---- The Tower's heals (FireRed: TrainerTower_Lobby_EventScript_BeginChallenge and TrainerTower_EventScript_WarpToLobbyLost each run
+// `special HealPlayerParty`; nothing heals between floors) ----
+
+/// What a Pokemon is when whole: its HP, status and every move's PP.
+fn shape(app: &App) -> Vec<(u16, u32, [u8; 4])> {
+    app.world().resource::<Session>().state.party.iter().map(|m| (m.hp, m.status, m.pp)).collect()
+}
+
+/// The team hurt as a lost fight leaves it: 1 HP, poisoned (status 8), every PP spent.
+fn hurt(app: &mut App) {
+    for m in &mut app.world_mut().resource_mut::<Session>().state.party {
+        m.hp = 1;
+        m.status = 8u32;
+        m.pp = [0; 4];
+    }
+}
+
+/// The lobby with a hurt team of two (the second one makes the double floors possible), up to the receptionist's list answered: returns
+/// the app, the team's whole shape and the lines said. `begin` is true when the challenge is begun (her BeginChallenge has run).
+fn lobby_hurt(mode: usize, begin: bool) -> (App, firered_native_prototype::TestPath, Vec<(u16, u32, [u8; 4])>, Vec<String>) {
+    const MODES: [&str; 4] = ["Single", "Double", "Knockout", "Mixed"];
+    let (mut app, dir) = rig_unentered("trainer_tower_lobby", Cell(9, 8), false, &[]);
+    {
+        let mut session = app.world_mut().resource_mut::<Session>();
+        let Session { data, state, .. } = &mut *session;
+        let id = state.trainer_id;
+        let mon = Pokemon::create(data, &mut state.rng, 4, 60, 31, Some(0), OtId::Player, id).unwrap();
+        state.party.push(mon);
+    }
+    app.init_resource::<super::super::menu_repeat::MenuRepeat>()
+        .init_resource::<super::super::choice_screen::ChoiceDraw>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .add_message::<bevy::window::CursorMoved>()
+        .add_systems(Update, super::super::choice_screen::controls.before(update));
+    let window = app.world_mut().query_filtered::<Entity, With<bevy::window::PrimaryWindow>>().single(app.world()).unwrap();
+    app.world_mut().entity_mut(window).insert(bevy::window::CursorOptions::default());
+    let mut said = Vec::new();
+    let mut none: Vec<(usize, &str)> = Vec::new();
+    run_until(&mut app, &mut said, &mut none, "the lobby taken in", &quiet).unwrap();
+    let whole = shape(&app);
+    assert!(whole.iter().all(|(hp, _, pp)| *hp > 1 && pp.iter().any(|p| *p > 0)), "the rig's team is whole to begin with: {whole:?}");
+    hurt(&mut app);
+    assert_ne!(shape(&app), whole);
+    if begin {
+        assert!(walk_to(&mut app, Cell(9, 7), false).unwrap(), "the receptionist's script runs on her cell");
+        let mut answers = vec![(0, "Yes"), (mode, MODES[mode])];
+        run_until(&mut app, &mut said, &mut answers, "the challenge begun", &|a| quiet(a) && super::tower_tests::var(a, VAR_MAP_SCENE_TRAINER_TOWER) == 1).unwrap();
+    }
+    (app, dir, whole, said)
+}
+
+/// The receptionist's BeginChallenge: `special HealPlayerParty` before `ttower_startchallenge` (TrainerTower_Lobby/scripts.inc 185-187), so the
+/// team that comes to the lobby hurt and spent goes up whole.
+#[test]
+fn beginning_a_challenge_heals_the_team() {
+    let (app, _dir, whole, _) = lobby_hurt(0, true);
+    assert_eq!(shape(&app), whole, "BeginChallenge's HealPlayerParty leaves the team whole");
+}
+
+/// Walks from the begun challenge to the first floor's battle (single mode: one single trainer), the team hurt again on the floor.
+fn first_battle(app: &mut App, said: &mut Vec<String>) {
+    let mut none: Vec<(usize, &str)> = Vec::new();
+    let warp = app.world().resource::<Simulation>().world.map("trainer_tower_lobby").warps.iter().find(|w| w.map == "trainer_tower_1f").map(|w| w.at).unwrap();
+    walk_to(app, warp, false).unwrap();
+    run_until(app, said, &mut none, "arrival on 1F", &|a| a.world().resource::<Simulation>().game.map == "trainer_tower_1f" && quiet(a)).unwrap();
+    assert_eq!(kind_of(app, 1), 0, "Single mode's first floor is a single battle");
+    hurt(app);
+    assert!(walk_to(app, Cell(10, 13), false).unwrap(), "the floor's trigger starts its script");
+    run_until(app, said, &mut none, "the floor's battle", &|a| battle_on(a)).unwrap();
+}
+
+/// A lost (or drawn) battle in the Tower: TrainerTower_EventScript_WarpToLobbyLost runs `special HealPlayerParty`, `ttower_setlost`, and warps
+/// to the lobby (9,7) (data/scripts/trainer_tower.inc 211-215), where the receptionist says "That was too bad" (the challenge is lost).
+#[test]
+fn losing_a_floor_heals_the_team_and_warps_to_the_lobby_with_the_challenge_lost() {
+    let (mut app, _dir, whole, mut said) = lobby_hurt(0, true);
+    first_battle(&mut app, &mut said);
+    hurt(&mut app);
+    let before = shape(&app);
+    assert_ne!(before, whole);
+    end_battle(&mut app, 1);
+    let mut none: Vec<(usize, &str)> = Vec::new();
+    let mut hits = None;
+    run_until(&mut app, &mut said, &mut none, "the warp to the lobby", &|a| {
+        let sim = a.world().resource::<Simulation>();
+        sim.game.map == "trainer_tower_lobby" && !a.world().resource::<Field>().in_transition()
+    })
+    .unwrap();
+    hits.get_or_insert(app.world().resource::<Simulation>().game.position);
+    assert_eq!(hits, Some(Cell(9, 7)), "the warp puts the player on (9,7)");
+    assert_eq!(shape(&app), whole, "WarpToLobbyLost's HealPlayerParty leaves the team whole");
+    // The lobby's Enter script reads the status once (ttower_getchallengestatus): LOST, the receptionist's line, then the scene is over.
+    run_until(&mut app, &mut said, &mut none, "the lobby's lost scene", &|a| quiet(a) && super::tower_tests::var(a, VAR_MAP_SCENE_TRAINER_TOWER) == 0).unwrap();
+    assert!(said.iter().any(|l| l.to_lowercase().contains("too bad")), "the receptionist says the challenge was lost: {said:?}");
+    assert_eq!(shape(&app), whole);
+}
+
+/// A won floor heals nothing: no script of the floors runs HealPlayerParty (FireRed heals only at the lobby's start and on a loss).
+#[test]
+fn winning_a_floor_heals_nothing() {
+    let (mut app, _dir, whole, mut said) = lobby_hurt(0, true);
+    first_battle(&mut app, &mut said);
+    hurt(&mut app);
+    let before = shape(&app);
+    end_battle(&mut app, 0);
+    let mut none: Vec<(usize, &str)> = Vec::new();
+    run_until(&mut app, &mut said, &mut none, "the end of the floor", &quiet).unwrap();
+    assert_eq!(app.world().resource::<Simulation>().game.map, "trainer_tower_1f");
+    assert_eq!(shape(&app), before, "a won floor leaves the hurt team as it is (whole is {whole:?})");
+    let tower_floors = app.world().resource::<Session>().state.tower.record().floors_cleared;
+    assert_eq!(tower_floors, 1, "the floor is cleared");
+}
+
+/// BUG-6e35eef6 (round 127, 6F): a lead under half its HP in a Tower battle, the bag opened as the walker does (the dearest healing item, then the
+/// Pokemon on the field): the item heals it and the battle goes on.
+#[test]
+fn a_hurt_lead_is_healed_from_the_bag_in_a_tower_battle() {
+    use super::super::battle_screen::{Action, Screen};
+    let (mut app, _dir, _whole, mut said) = lobby_hurt(0, true);
+    first_battle(&mut app, &mut said);
+    let (full_restore, max_potion, hyper) = {
+        let session = app.world().resource::<Session>();
+        (session.data.ids["ITEM_FULL_RESTORE"], session.data.ids["ITEM_MAX_POTION"], session.data.ids["ITEM_HYPER_POTION"])
+    };
+    {
+        let mut session = app.world_mut().resource_mut::<Session>();
+        let Session { data, state, .. } = &mut *session;
+        let firered_native_prototype::core::State { bag, events, .. } = &mut *state;
+        for (item, n) in [(full_restore, 10), (max_potion, 30), (hyper, 30)] {
+            assert!(bag.add(data, events, item, n));
+        }
+    }
+    // The lead is hurt under half, in the party and in the battle.
+    {
+        let max = app.world().resource::<Session>().state.party[0].stats[0];
+        app.world_mut().resource_mut::<Session>().state.party[0].hp = max / 3;
+        app.world_mut().resource_mut::<Screen>().battle.mons[0].hp = max / 3;
+    }
+    let mut session = app.world_mut().remove_resource::<Session>().unwrap();
+    let mut screen = app.world_mut().remove_resource::<Screen>().unwrap();
+    let list = super::super::battle_screen::battle_items(&session, 0);
+    let heal = crate::story_heal::best_heal(&crate::story_smoke::bag_heals(&session, &list)).expect("a healing item");
+    let cursor = screen.bag_memory.cursor();
+    screen.act(Action::Bag, &mut session);
+    assert!(screen.bag.is_some(), "the bag opens in a Tower battle");
+    let row = crate::story_heal::row_on_page(&list, heal.id, screen.bag.as_ref().unwrap().cursor()).unwrap_or_else(|| panic!("item {} not on the first page of {list:?} (cursor {cursor})", heal.id));
+    screen.act(Action::BagItem(row), &mut session);
+    assert!(screen.team.as_ref().is_some_and(|t| t.item.is_some()), "the item asks who: bag {:?} note {:?} error {:?}", screen.bag.is_some(), screen.bag.as_ref().and_then(|b| b.note.clone()), screen.error);
+    let before = session.state.party[0].hp;
+    let slot = screen.party_slot;
+    screen.act(Action::Slot(slot), &mut session);
+    let after = session.state.party[0].hp;
+    let note = screen.bag.as_ref().and_then(|b| b.note.clone());
+    app.world_mut().insert_resource(session);
+    app.world_mut().insert_resource(screen);
+    assert!(after > before, "item {} on slot {slot}: HP {before} -> {after}; the bag note {note:?}", heal.id);
+}
