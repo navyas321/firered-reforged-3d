@@ -12,6 +12,9 @@ use firered_native_prototype::Cell;
 /// The League's second teams are the first's level or more: the lead trains to this before the Plateau.
 const SECOND_LEAGUE_LEVEL: u8 = 65;
 
+/// FLAG_GAME_GIFT_MELTAN (game-flags.json): the Power Plant's ball taken.
+const FLAG_GAME_GIFT_MELTAN: u16 = 0x0C5;
+
 fn flag(w: &Seen, n: u16) -> bool {
     w.session.state.events.flag_get(n)
 }
@@ -196,7 +199,9 @@ pub(super) const BEATS: &[Beat] = &[
     // ---- P15: MELTAN, the Power Plant's ball after the Hall of Fame (Route 10 on foot, the plant's door by SURF).
     Beat {
         name: "MELTAN met (PR #458)",
-        reached: |w| w.session.data.ids.get("SPECIES_MELTAN").is_some_and(|id| w.session.state.party.iter().any(|m| m.species == *id)),
+        // The witness is the gift's own flag, not a party member: a team already of six (five kinds, the EGG, CELIO's starter) sends MELTAN to the PC
+        // (OwnScene_PowerPlant_Meltan_ToPC), and both ways end at OwnScene_PowerPlant_Meltan_SetGiven, which sets FLAG_GAME_GIFT_MELTAN (0x0C5).
+        reached: |w| flag(w, FLAG_GAME_GIFT_MELTAN) || w.session.data.ids.get("SPECIES_MELTAN").is_some_and(|id| w.session.state.party.iter().any(|m| m.species == *id)),
         acts: &[Act::Go("route10", None), Act::Sail("power_plant", None), Act::Take("PowerPlantMeltan")],
     },
 ];
@@ -270,6 +275,28 @@ mod tests {
         let beat = BEATS.iter().find(|b| b.name == "The Trainer Tower's lobby").unwrap();
         assert!(beat.acts.iter().any(|a| matches!(a, Act::Sail("trainer_tower_lobby", None))));
         assert!(!beat.acts.iter().any(|a| matches!(a, Act::Go("trainer_tower_lobby", _))), "no Go over the water");
+    }
+
+    /// P15 (the pre-read): MELTAN goes to the PC when the team is full, so the beat's witness is the gift's flag, which both of the scene's ways set.
+    #[test]
+    fn the_meltan_beat_is_witnessed_by_the_gift_flag_because_a_full_team_sends_it_to_the_pc() {
+        fn find<'a>(v: &'a serde_json::Value, key: &str, want: &str) -> Option<&'a serde_json::Value> {
+            match v {
+                serde_json::Value::Object(o) => if o.get(key).and_then(|x| x.as_str()) == Some(want) { Some(v) } else { o.values().find_map(|x| find(x, key, want)) },
+                serde_json::Value::Array(a) => a.iter().find_map(|x| find(x, key, want)),
+                _ => None,
+            }
+        }
+        let scenes: serde_json::Value = serde_json::from_str(include_str!("../own-scenes.json")).unwrap();
+        let commands = |label: &str| -> Vec<String> {
+            find(&scenes, "label", label).map(|r| r["commands"].as_array().unwrap().iter().map(|c| c.as_str().unwrap().to_string()).collect()).unwrap_or_default()
+        };
+        assert!(commands("OwnScene_PowerPlant_Meltan_ToPC").iter().any(|c| c == "goto OwnScene_PowerPlant_Meltan_SetGiven"), "the PC way reaches the flag");
+        assert!(commands("OwnScene_PowerPlant_Meltan_SetGiven").iter().any(|c| c == "setflag FLAG_GAME_GIFT_MELTAN"), "and it sets it");
+        assert!(commands("OwnScene_PowerPlant_Meltan_Party").iter().any(|c| c.contains("SetGiven")), "the party way reaches it too");
+        let flags: serde_json::Value = serde_json::from_str(include_str!("../game-flags.json")).unwrap();
+        let row = find(&flags, "name", "FLAG_GAME_GIFT_MELTAN").expect("the flag is a flag of the game");
+        assert_eq!(row["number"], format!("0x{FLAG_GAME_GIFT_MELTAN:03X}"), "the beat's number is the flag's own");
     }
 
     /// Every Act::Fly of this file's beats names a town of Kanto whose section the FLY map has a fly spot for, from any Kanto town's FLY map (the towns are visited by the
