@@ -67,3 +67,32 @@ def test_k1_a_gates_walk_material_roof_counts_when_strict_and_a_walk_part_that_t
     assert len(area_rules.building_clusters([house, roof], strict=True)) == 1
     assert [len(c) for c in area_rules.building_clusters([house, roof])] == [1]
     assert area_rules.building_clusters([roof], strict=True) == []
+
+
+def _tree_over_open_cells(crown_y):
+    import math
+    n = 12
+    tris = [('miki', ((1.9, 0.0, 1.9), (2.1, 0.0, 1.9), (2.1, 1.0, 2.1)))]
+    for i in range(n):
+        a, b = 2 * math.pi * i / n, 2 * math.pi * (i + 1) / n
+        r = 1.6
+        tris.append(('happa', ((2.0, crown_y, 2.0), (2.0 + r * math.cos(a), crown_y, 2.0 + r * math.sin(a)), (2.0 + r * math.cos(b), crown_y, 2.0 + r * math.sin(b)))))
+    return dict(key=(0, 0), kind='tree', tris=tris, bbox=(0.4, 3.6, 0.4, 3.6), centre=(2.0, 2.0))
+
+
+def test_q1_a_tree_moved_whole_is_measured_at_the_place_it_is_drawn():
+    # BUG-85342e11: a tree moves whole by its foot's move, so a crown 2.4 over the model's ground (above clearance: no cell under it is covered)
+    # that the move lowers by 1.6 hangs 0.8 over the ground: SF-15 (tree_fit) and SF-5 (standing_samples_of) must see it there, not where the
+    # model has it. On today's rule (each part by its own lift: none for the crown) the crown stood above head and was not measured as low.
+    fm = dict(tiles=['.....', '.....', '..X..', '.....', '.....'])
+    part = _tree_over_open_cells(2.4)
+    thing = dict(kind='tree', parts=[part], centre=(2.0, 2.0), bbox=part['bbox'])
+    ground = lambda x, z: 0.0
+    assert area_rules.foot_of(thing)[:3] == (1.9, 0.0, 1.9)
+    assert area_rules.tree_fit([part], fm, ground) is None, 'where the model has it the crown is over head height'
+    dy = -1.6
+    f = area_rules.tree_fit([part], fm, lambda x, z: ground(x, z) - dy)
+    assert f is not None and f['before'] > 0, 'moved whole, its crown is below head height over open cells'
+    trunk_only = area_rules.standing_samples_of(thing, ground)
+    low = area_rules.standing_samples_of(thing, ground, None, lambda t: dy)
+    assert len(low) > len(trunk_only) + 20, 'the crown, moved down with its trunk, stands below head height'

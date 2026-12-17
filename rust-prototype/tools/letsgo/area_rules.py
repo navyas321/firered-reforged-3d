@@ -605,7 +605,7 @@ def prop_off_ground(t, ground, lift=None):
     return d if abs(d) > PROP_ON_GROUND else None
 
 
-def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=False):
+def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=False, thing_dy=None):
     """SF-5: every thing standing on a cell one walks on is taken away: a tree or prop whose middle stands on such a
     cell; then (WR-4) the things whose triangles cover half or more of such a cell, the worst first, until none does;
     a fence with no FireRed fence run to be fitted onto (world_fit.best_run) is a fence FireRed does not have; a
@@ -637,7 +637,7 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
             gone.append(t)
         else:
             rest.append(t)
-    samples = [standing_samples_of(t, ground, lift) for t in rest]
+    samples = [standing_samples_of(t, ground, lift, thing_dy) for t in rest]
     alive = [True] * len(rest)
     while True:
         share = {}
@@ -1175,12 +1175,30 @@ def inside(fm, t):
     return -0.5 <= x <= w - 0.5 and -0.5 <= z <= h - 0.5
 
 
-def standing_samples_of(t, ground, lift=None):
+def foot_of(t):
+    """Q1: (x, y, z, part) of the vertex a thing stands on (tiles): the lowest vertex (then least x, z) of the parts that hold its foot, as
+    scenery_kinds.standing_pieces names it: a tree's trunk (a `miki` material), a boulder's rock, else every part."""
+    held = [p for p in t['parts'] if any('miki' in (n or '').lower() for n, _ in p['tris'])] if t['kind'] == 'tree' else []
+    if not held and t['kind'] == 'rock':
+        held = [p for p in t['parts'] if any(scenery_kinds.kind(n) == 'rock' for n, _ in p['tris'])]
+    best = None
+    for p in held or t['parts']:
+        for _, tri in p['tris']:
+            for x, y, z in tri:
+                if best is None or (y, x, z) < best[:3]:
+                    best = (y, x, z, p)
+    y, x, z, p = best
+    return x, y, z, p
+
+
+def standing_samples_of(t, ground, lift=None, thing_dy=None):
     """lift(x, z): how far the importer moves a part up whose middle is there (FireRed's ground, a seam's offset),
-    so standing is measured where the part will be drawn."""
+    so standing is measured where the part will be drawn. `thing_dy(t)` (Q1): a tree, hedge or boulder moves whole, by one move for every part."""
     out = set()
+    whole = thing_dy(t) if thing_dy is not None and t['kind'] in ('tree', 'rock', 'prop') and any(
+        scenery_kinds.standing_piece(n) for p in t['parts'] for n, _ in p['tris']) else None
     for p in t['parts']:
-        out |= standing_samples(p, ground, lift(*p['centre']) if lift else 0.0)
+        out |= standing_samples(p, ground, whole if whole is not None else (lift(*p['centre']) if lift else 0.0))
     return out
 
 

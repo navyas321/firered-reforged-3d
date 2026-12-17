@@ -534,3 +534,17 @@ def test_a_tree_over_ground_that_changes_under_its_parts_is_drawn_whole():
     flat = footed(lambda x, z: 0.0)
     assert sum(flat.values()) > 0
     assert footed(lambda x, z: 0.01 * x - 0.02 * z) == flat
+
+
+@needs_romfs
+def test_a_standing_triangle_is_told_the_middle_of_its_piece_as_well_as_its_foot():
+    # Q1 (BUG-85342e11): a trunk can stand across the edge of two cells, its foot on one and its middle on the other. SF-5 judges a tree by its
+    # middle, so drop is told it: info[4] = (foot x, foot z, middle x, middle z), a crown's those of its trunk's piece.
+    import import_letsgo_field as imp
+    work = tempfile.mkdtemp()
+    rec = imp.Models(ROMFS, work).get('area08', 'road015_1_00', (0.0, 0.0, 0.01))
+    told = []
+    gf2glb.convert(rec['tmp'], rec['texdir'], os.path.join(work, 'told.glb'), drop=lambda name, info: told.append(info[4]) and False)
+    told = [t for t in told if t is not None]
+    assert told and all(len(t) == 4 for t in told)
+    assert any((t[0], t[1]) != (t[2], t[3]) for t in told)

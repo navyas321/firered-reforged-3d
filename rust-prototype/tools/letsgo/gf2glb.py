@@ -894,7 +894,7 @@ def apply_shift(pos, comps, gi, shift, seat=None, seat_keys=None):
 
 def tri_info(cols, tri, whole=None):
     """What `drop` is told of a triangle, model units before any move: (centroid x, centroid z, top y, (the three corners' x, z), the
-    (x, z) of the foot its standing piece stands on, or None for a triangle of no standing piece)."""
+    (x, z) of the foot its standing piece stands on, then the (x, z) of its piece's middle (Q1), or None for a triangle of no standing piece)."""
     a, b2, c = tri
     return ((cols[0][a][0] + cols[0][b2][0] + cols[0][c][0]) / 3, (cols[0][a][2] + cols[0][b2][2] + cols[0][c][2]) / 3,
             max(cols[0][a][1], cols[0][b2][1], cols[0][c][1]),
@@ -1261,10 +1261,19 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             tris0, tris0_slim = narrowed_standing(m, mesh, gone0, leave_out)
             # The tree each crown part hangs from: decided once from the file's own places (tree_crowns), never from where it is drawn.
             owner = crown_owners(m, mesh, f'{os.path.basename(mdl_path)} mesh {grp["mesh"]}')
-            feet0 = scenery_kinds.piece_feet(scenery_kinds.standing_pieces(tris0_slim, lambda v: pos[v], owner))
+            pieces0 = scenery_kinds.standing_pieces(tris0_slim, lambda v: pos[v], owner)
+            feet0 = scenery_kinds.piece_feet(pieces0)
+            # Q1: and the middle of its piece (a crown's: of its trunk's), the place SF-5 judges a tree by when its foot stands on the edge of a cell.
+            centre0 = {}
+            for pc in pieces0:
+                base = pc if pc['foot'] is not None else pieces0[pc['follows']]
+                vs = base['verts']
+                mid = (sum(cols[0][v][0] for v in vs) / len(vs), sum(cols[0][v][2] for v in vs) / len(vs))
+                for v in pc['verts']:
+                    centre0[v] = mid
             for _, _, tri, key in tris0:
                 fv = feet0[tri[0]]
-                whole_at[key] = (cols[0][fv][0], cols[0][fv][2])
+                whole_at[key] = (cols[0][fv][0], cols[0][fv][2]) + centre0[tri[0]]
             if stand is not None or lift is not None:
                 # The feet are of the triangles drawn (a part taken away, or a triangle dropped, is not what a piece stands on).
                 drawn = [x for x in tris0 if drop is None or not drop(x[0], tri_info(cols, x[2], whole_at.get(x[3])))]
