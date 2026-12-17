@@ -16,7 +16,7 @@
     {"match": "^look\\|any\\|writing-mail-missing$", "not_a_fault": "fixed by #1200: MAIL ported whole, writing included"},
     {"match": "^look\\|battle\\|33-moves-plain-hit-animation$", "not_a_fault": "fixed: the moves play their own looks"},
     {"match": "^look\\|any\\|screens-and-lights-dont-fade-or-glow$", "not_a_fault": "fixed: the game plays the screens and lights"},
-    {"match": "^look\\|any\\|slots-smiley-face-icon-missing$", "entry": "slot-machine-smiley"},
+    {"match": "^look\\|any\\|slots-smiley-face-icon-missing$", "not_a_fault": "fixed by #1182 (BUG-ab167c6f): the smiley shows over RED before a slot machine plays"},
     {"match": "^look\\|route3\\|trainer-bike-harbour-follower-verify$", "not_a_fault": "gone: verified on the line"},
     {"match": "^look\\|any\\|setup-copy-errors-all-say-drive-disconnected$", "not_a_fault": "fixed by #1184: Setup names the file that failed to copy"},
     {"match": "^check\\|C(06|13|15)\\|game-died$", "entry": "game-stops-in-test-runs"},
