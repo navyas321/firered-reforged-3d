@@ -202,14 +202,13 @@ def _sea_colours(src, name):
     return out
 
 
-def _common_tint(tints, cx, cz, radius=4.0):
-    """The colour most of the water triangles within `radius` cells of (cx, cz) have (all of the file's if none is near), the highest alpha among equals: the sea's own tint,
-    not a faded triangle at the shore (alpha 0.5) that happens to be nearest."""
+def _common_tint(tints):
+    """The colour most of the file's water triangles have, the highest alpha among equals: the sea's own tint. One colour for every drawn cell of a file, so a pond is
+    one look (a per-cell choice gave cells beside a shore fade at alpha 0.5 and the rest 0.9, the first Pallet import of 12-17). None when the water carries none."""
     if not tints:
         return None
-    near = [t for t in tints if math.hypot(t[0] - cx, t[1] - cz) <= radius] or tints
     count = {}
-    for t in near:
+    for t in tints:
         key = tuple(round(x, 2) for x in t[2])
         count[key] = count.get(key, 0) + 1
     return max(sorted(count), key=lambda k: (count[k], k[3]))
@@ -231,11 +230,12 @@ def write_water(path, cells, rates):
         material = _copy_material(out, j, b, mi)
         pos, uvs, idx, cols = [], [], [], []
         tints = _sea_colours(src, name)
+        common = _common_tint(tints)
         for (cx, cz), level in items:
             base = len(pos)
             # BUG-1f182ae4 (the stills of 12-17): a quad with no colour is drawn white and fully opaque, beside Let's Go's own water, whose vertices carry an alpha of
-            # 0.9 (Pallet's pond: a dark patch of the 0.9 water over its bed, a light strip of the quads); it takes the tint most of the file's own water round it has.
-            tint = _common_tint(tints, cx, cz)
+            # 0.9 (Pallet's pond: a dark patch of the 0.9 water over its bed, a light strip of the quads); it takes the tint most of the file's own water has.
+            tint = common
             for dx, dz in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)):
                 x, z = cx + dx, cz + dz
                 pos.append((x, level, z))

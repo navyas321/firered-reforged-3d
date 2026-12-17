@@ -137,12 +137,11 @@ class Wet(unittest.TestCase):
         for c in got:
             self.assertEqual(tuple(round(x, 3) for x in c), teal)
 
-    def test_the_tint_is_the_one_most_of_the_water_round_the_cell_has_not_the_nearest_faded_triangle(self):
-        """Pallet's pond: the nearest water triangle to the drawn cell is a shore fade at alpha 0.5, the pond round it is 0.9: the quad takes 0.9."""
+    def test_the_tint_is_the_one_most_of_the_files_water_has_for_every_drawn_cell(self):
+        """Pallet's pond: the water triangles beside the drawn cells are a shore fade at alpha 0.5, the rest of the water is 0.9: every drawn cell takes 0.9."""
         tints = [(0.0, 0.0, (1.0, 1.0, 1.0, 0.5)), (2.0, 0.0, (1.0, 1.0, 1.0, 0.9)), (3.0, 1.0, (1.0, 1.0, 1.0, 0.9)), (2.0, 2.0, (1.0, 1.0, 1.0, 0.9)), (30.0, 0.0, (0.0, 0.5, 0.5, 0.9))]
-        self.assertEqual(wet_rules._common_tint(tints, 0.0, 0.0), (1.0, 1.0, 1.0, 0.9))
-        self.assertEqual(wet_rules._common_tint(tints, 30.0, 0.0), (0.0, 0.5, 0.5, 0.9), "a cell far from the rest takes what is round it")
-        self.assertIsNone(wet_rules._common_tint([], 0.0, 0.0))
+        self.assertEqual(wet_rules._common_tint(tints), (1.0, 1.0, 1.0, 0.9))
+        self.assertIsNone(wet_rules._common_tint([]))
 
     def test_the_cut_takes_the_ground_off_a_water_cell_and_leaves_a_boulder_standing_there_whole(self):
         # C39, BUG-85342e11: a boulder's rock material is ground by its kind outside a cave (scenery_kinds.is_ground), but a boulder stands on
