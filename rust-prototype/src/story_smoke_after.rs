@@ -135,7 +135,8 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| landed(w, "seven_island"),
         acts: &[Act::Fly("vermilion"), Act::Ferry("vermilion", "FerrySailor", "Seven Island")],
     },
-    Beat { name: "The Trainer Tower's lobby", reached: |w| w.s.game.map == "trainer_tower_lobby", acts: &[Act::Go("trainer_tower_lobby", None), Act::Heal("trainer_tower_lobby")] },
+    // The lobby is across the water from Seven Island's town (the static leg check, P11: a Go there crosses water, which needs SURF): it is sailed to.
+    Beat { name: "The Trainer Tower's lobby", reached: |w| w.s.game.map == "trainer_tower_lobby", acts: &[Act::Sail("trainer_tower_lobby", None), Act::Heal("trainer_tower_lobby")] },
     Beat { name: "The Trainer Tower's roof, one mode", reached: |w| w.s.game.map == "trainer_tower_roof", acts: &[Act::Go("trainer_tower_roof", None)] },
     // ---- P12: the Seagallop home, Fuchsia City, ARTICUNO by SURF (the witness is the flag the first visit also sets; a state that has
     // it passes at once).
@@ -252,6 +253,23 @@ mod tests {
             (num, awakened) = (t.num, t.awakened);
         }
         assert!(awakened, "the eleventh touch wakes DEOXYS");
+    }
+
+    /// P11 (the static leg check): the Trainer Tower's lobby cannot be walked to from Seven Island's town; it takes SURF, so the beat sails there.
+    #[test]
+    fn the_trainer_towers_lobby_is_sailed_to_because_no_walk_reaches_it() {
+        use firered_native_prototype::route::{route, route_surfing, At};
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let from = |map: &str| {
+            let cell = world.map(map).spawn;
+            At { map: map.into(), cell, elevation: world.map(map).elevation(cell) }
+        };
+        let at = from("seven_island");
+        assert!(route(&world, &at, "trainer_tower_lobby", None).is_none(), "no walk from Seven Island's town to the lobby");
+        assert!(route_surfing(&world, &at, "trainer_tower_lobby", None).is_some(), "a player with SURF reaches it");
+        let beat = BEATS.iter().find(|b| b.name == "The Trainer Tower's lobby").unwrap();
+        assert!(beat.acts.iter().any(|a| matches!(a, Act::Sail("trainer_tower_lobby", None))));
+        assert!(!beat.acts.iter().any(|a| matches!(a, Act::Go("trainer_tower_lobby", _))), "no Go over the water");
     }
 
     /// Every Act::Fly of this file's beats names a town of Kanto whose section the FLY map has a fly spot for, from any Kanto town's FLY map (the towns are visited by the
