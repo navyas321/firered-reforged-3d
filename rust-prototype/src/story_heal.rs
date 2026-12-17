@@ -44,6 +44,16 @@ mod tests {
     const SUPER: Heal = Heal { id: 22, price: 700 };
     const HYPER: Heal = Heal { id: 21, price: 1200 };
 
+    /// P10 second League: 27,000 at the Plateau's Mart buys nine FULL RESTORE (3000) toward the League's want of 12, where the story's want of 5 stopped at five.
+    #[test]
+    fn the_leagues_want_buys_nine_full_restores_with_27000() {
+        const FULL_RESTORE: Heal = Heal { id: 19, price: 3000 };
+        const MAX_POTION: Heal = Heal { id: 20, price: 2500 };
+        let sold = [MAX_POTION, FULL_RESTORE];
+        assert_eq!(buy_plan(&sold, 27000, 0, super::super::story_buy::LEAGUE_WANT), Some((19, 9)));
+        assert_eq!(buy_plan(&sold, 27000, 0, super::super::story_buy::WANT), Some((19, 5)));
+    }
+
     /// D-1014: under half the HP is hurt; exactly half is not; a fainted lead (HP 0) is not an item's business.
     #[test]
     fn the_lead_is_hurt_under_half_its_hp_and_still_up() {

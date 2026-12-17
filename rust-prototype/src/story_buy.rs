@@ -7,6 +7,15 @@ use firered_native_prototype::shops::{Mode, Shop};
 /// How many healing items the bag is brought to (D-1014).
 pub(super) const WANT: u32 = 5;
 
+/// The League's second run: its five rooms run back to back with no Center (the doors shut behind), so the bag is the only healing, and 5 is thin for about 20 Pokemon.
+/// The plan still caps what is bought at money / price (27,000 buys 9 FULL RESTORE at 3000).
+pub(super) const LEAGUE_WANT: u32 = 12;
+
+/// How many healing items the Buy at `mart` brings the bag to.
+pub(super) fn want_at(mart: &str) -> u32 {
+    if mart == "indigo_center" { LEAGUE_WANT } else { WANT }
+}
+
 /// The key the shop is waiting for, given what the walker means to buy (`plan`: the item and how many, None when nothing more is to be bought).
 /// MENU: BUY when there is a plan (the cursor to it first), else B leaves. BUY list: the cursor down to the item's row and A, else B. HOW MANY:
 /// UP until the plan's count, then A. YES / NO: A (the answer stands on YES). A message: A.
