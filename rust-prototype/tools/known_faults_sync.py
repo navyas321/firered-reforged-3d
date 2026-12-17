@@ -28,6 +28,7 @@ def rule_targets(rules):
         if 'entry' in r:
             out.add(r['entry'])
     out.update(rules['stops'])
+    out.update(rules.get('approved', {}))      # D-1153: the entries the owner approved as known
     return out
 
 

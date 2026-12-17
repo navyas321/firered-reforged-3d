@@ -106,7 +106,7 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| flag(w, 0x2BC),
         acts: &[Act::Sail("cerulean_cave_b1f", Some("Mewtwo")), Act::Talk("cerulean_cave_b1f", "Mewtwo")],
     },
-    // ---- P10: out of the cave and on to Viridian City, Route 23 by SURF and Victory Road (its switches as the League half left them:
+    // ---- P10: out of the cave and on to Viridian City, Route 23 by SURF and Victory Road (its switches all at 0 in the saved state, so pressed again:
     // a boulder already on its switch is not pushed again, story_smoke_boulders.rs), the League again; its second teams (the Elite Four's
     // and the Champion's levels are higher), then the Hall of Fame.
     Beat { name: "Viridian City again, out of Cerulean Cave", reached: |w| w.s.game.map == "viridian", acts: &[Act::Sail("cerulean", None), Act::Fly("viridian")] },
@@ -121,6 +121,11 @@ pub(super) const BEATS: &[Beat] = &[
             Act::Push("victory_road_2f"),
             Act::Go("victory_road_3f", None),
             Act::Push("victory_road_3f"),
+            // The way out is behind the 2F's second barrier: the 3F's (33, 18) down the hole, then the 2F's switch (story_smoke_league.rs; P10 round 112,
+            // BUG-03a01da5: the saved state has all four switch variables at 0, so every switch is pressed again and the 2F's second one was left).
+            Act::Go("victory_road_3f", Some((32, 17))),
+            Act::Push("victory_road_3f"),
+            Act::Push("victory_road_2f"),
             Act::Go("indigo_plateau", None),
         ],
     },
@@ -129,11 +134,13 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| w.s.game.map == "indigo_center" && healthy(w.session) && w.session.state.party.first().is_some_and(|m| m.level >= SECOND_LEAGUE_LEVEL),
         acts: &[Act::Go("indigo_center", None), Act::Heal("indigo_center"), Act::Train("victory_road_1f", Goal::Level(SECOND_LEAGUE_LEVEL), "indigo_center"), Act::Heal("indigo_center")],
     },
-    Beat { name: "LORELEI beaten again", reached: |w| won(w.session, "TRAINER_ELITE_FOUR_LORELEI_2"), acts: &[Act::Go("league_lorelei", None), Act::Talk("league_lorelei", "Lorelei")] },
-    Beat { name: "BRUNO beaten again", reached: |w| won(w.session, "TRAINER_ELITE_FOUR_BRUNO_2"), acts: &[Act::Go("league_bruno", None), Act::Talk("league_bruno", "Bruno")] },
-    Beat { name: "AGATHA beaten again", reached: |w| won(w.session, "TRAINER_ELITE_FOUR_AGATHA_2"), acts: &[Act::Go("league_agatha", None), Act::Talk("league_agatha", "Agatha")] },
-    Beat { name: "LANCE beaten again", reached: |w| won(w.session, "TRAINER_ELITE_FOUR_LANCE_2"), acts: &[Act::Go("league_lance", None), Act::Talk("league_lance", "Lance")] },
-    Beat { name: "The Champion fought again", reached: |w| won(w.session, "TRAINER_CHAMPION_REMATCH_CHARMANDER"), acts: &[Act::Go("league_champion", None)] },
+    // The bag holds no healing item (P10 round 115, 25 minutes lost in a lose-and-restart loop from Lorelei on): the Plateau's Mart (FULL RESTORE) is shopped
+    // once per run (`shopped`), before the first of the rooms, and again on a resume that lands on a later room.
+    Beat { name: "LORELEI beaten again", reached: |w| won(w.session, "TRAINER_ELITE_FOUR_LORELEI_2"), acts: &[Act::Buy("indigo_center"), Act::Go("league_lorelei", None), Act::Talk("league_lorelei", "Lorelei")] },
+    Beat { name: "BRUNO beaten again", reached: |w| won(w.session, "TRAINER_ELITE_FOUR_BRUNO_2"), acts: &[Act::Buy("indigo_center"), Act::Go("league_bruno", None), Act::Talk("league_bruno", "Bruno")] },
+    Beat { name: "AGATHA beaten again", reached: |w| won(w.session, "TRAINER_ELITE_FOUR_AGATHA_2"), acts: &[Act::Buy("indigo_center"), Act::Go("league_agatha", None), Act::Talk("league_agatha", "Agatha")] },
+    Beat { name: "LANCE beaten again", reached: |w| won(w.session, "TRAINER_ELITE_FOUR_LANCE_2"), acts: &[Act::Buy("indigo_center"), Act::Go("league_lance", None), Act::Talk("league_lance", "Lance")] },
+    Beat { name: "The Champion fought again", reached: |w| won(w.session, "TRAINER_CHAMPION_REMATCH_CHARMANDER"), acts: &[Act::Buy("indigo_center"), Act::Go("league_champion", None)] },
     Beat { name: "The Hall of Fame again (the League's second teams)", reached: |w| w.s.game.map == "hall_of_fame", acts: &[] },
     // ---- P11: the Seagallop from Vermilion City to Seven Island (the tickets' list first, then the islands' other page), the Trainer
     // Tower's roof, one mode (the lobby's challenge is taken, a floor after floor, to the roof).
@@ -213,6 +220,27 @@ pub(super) const BEATS: &[Beat] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// P10 round 112 (BUG-03a01da5): the saved state has Victory Road's switches at 0, so the way out needs the 3F's boulder down the hole and the
+    /// 2F's second switch pressed (as story_smoke_league.rs does) before the walk to the Plateau.
+    #[test]
+    fn the_second_victory_road_beat_presses_the_2f_s_second_switch_before_the_plateau() {
+        let beat = BEATS.iter().find(|b| b.name == "The Indigo Plateau again, through Victory Road").unwrap();
+        let acts: Vec<String> = beat.acts.iter().map(|a| format!("{a:?}")).collect();
+        let last_2f_push = acts.iter().rposition(|a| a.contains("Push(\"victory_road_2f\")")).unwrap();
+        let last_3f_push = acts.iter().rposition(|a| a.contains("Push(\"victory_road_3f\")")).unwrap();
+        assert!(last_3f_push < last_2f_push, "the 3F's boulder goes down the hole first: {acts:?}");
+        assert!(acts[last_2f_push + 1].contains("indigo_plateau"), "the walk to the Plateau follows: {acts:?}");
+    }
+
+    /// P10 round 115: every second-League room's beat shops at the Plateau's Mart first (the bag held no healing item and the walk lost in a loop).
+    #[test]
+    fn the_second_league_rooms_shop_at_the_plateau_first() {
+        for name in ["LORELEI beaten again", "BRUNO beaten again", "AGATHA beaten again", "LANCE beaten again", "The Champion fought again"] {
+            let beat = BEATS.iter().find(|b| b.name == name).unwrap();
+            assert!(matches!(beat.acts.first(), Some(Act::Buy("indigo_center"))), "{name} buys first");
+        }
+    }
 
     #[test]
     fn the_beat_names_are_unique_and_none_is_empty() {

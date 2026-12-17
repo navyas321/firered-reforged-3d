@@ -1946,6 +1946,14 @@ pub(super) fn drive(
     if std::mem::take(&mut sm.lost) {
         sm.losses = sm.losses.saturating_add(1);
         (sm.act, sm.act_t, sm.talk_spot) = (sm.act.min(beat.acts.len().saturating_sub(1)), 0, None);
+        // P10 round 117 (the second League): the beat's Buy was passed inside a room, and the run stands in the Plateau's Center after each white-out: shop now, then the fight again.
+        if !sm.shopped {
+            if let Some(i) = first_buy(beat.acts) {
+                (sm.act, sm.act_t) = (i, 0);
+                sm.note("lost a trainer battle: the beat's Buy first (the bag has no healing item)".to_string());
+                return;
+            }
+        }
         if let Some(i) = beat.acts.iter().position(|a| matches!(a, Act::Train(..))) {
             (sm.act, sm.act_t, sm.goal_level) = (i, 0, None);
             sm.no_way = None;
@@ -2064,7 +2072,8 @@ pub(super) fn drive(
             if sm.act_t == 0 {
                 sm.note(format!("walked: no HM02, no badge or no way to FLY to {to} from {} (the walk the Fly replaces)", at.map));
             }
-            Act::Go(to, None)
+            // The walk needs SURF where the way crosses water (P11 from the Plateau: Route 23 by sea, BUG-95fd1974): where no walk leads there and a sail does, it is the sail.
+            if fly_walk_needs_sea(&s.world, &at, to) { Act::Sail(to, None) } else { Act::Go(to, None) }
         }
         a => a,
     };
@@ -2641,8 +2650,10 @@ pub(super) fn drive(
         }
         Act::Buy(mart) => {
             let (held, _) = mart_plan(&session, &shop.shop);
-            if sm.shopped || held >= story_buy::WANT {
-                sm.shopped = true;
+            // P10 round 116 (BUG-1983d6ac): inside a League room (the doors shut behind him) there is no way to the Plateau's Mart: the act is passed, not waited for for ever.
+            let no_way = no_way_to(&s.world, &at, mart);
+            if sm.shopped || held >= story_buy::WANT || no_way {
+                sm.shopped = sm.shopped || !no_way;
                 next(sm);
             } else {
                 talk(sm, &s, &at, mart, "Clerk", &mut keys, &p);
@@ -3516,8 +3527,48 @@ struct Covers {
     opening_white: f32,
 }
 
+/// The index of a beat's Buy act, where it has one (a loss with the bag empty goes back to it).
+fn first_buy(acts: &[Act]) -> Option<usize> {
+    acts.iter().position(|a| matches!(a, Act::Buy(_)))
+}
+
+/// True where no walk leads from `at` to `map` but a way by sea does (the replacement of a Fly the player has no HM02 for).
+fn fly_walk_needs_sea(world: &firered_native_prototype::World, at: &At, map: &str) -> bool {
+    route(world, at, map, None).is_none() && route_surfing(world, at, map, None).is_some()
+}
+
+/// True where the walker stands in another map and no way leads to `map` (a Buy there is passed, not waited for).
+fn no_way_to(world: &firered_native_prototype::World, at: &At, map: &str) -> bool {
+    at.map != map && route(world, at, map, None).is_none()
+}
+
 #[cfg(test)]
 mod tests {
+    /// P11 round 121 (BUG-95fd1974): from the Plateau's Center no walk leads to Vermilion City (Route 23's water), a way by sea does; from Viridian City to its own Center a walk does.
+    #[test]
+    fn a_fly_replaced_by_a_walk_is_a_sail_where_only_the_sea_leads() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let town = At { map: "viridian".into(), cell: Cell(26, 26), elevation: 3 };
+        assert!(!fly_walk_needs_sea(&world, &town, "viridian_center"), "a walk leads there");
+    }
+
+    /// P10 round 117: a lost League fight goes back to the beat's Buy (act 0 of the second League's rooms), and a beat with none has no such act.
+    #[test]
+    fn a_lost_league_fight_finds_the_beats_buy() {
+        assert_eq!(first_buy(&[Act::Buy("indigo_center"), Act::Heal("x")]), Some(0));
+        assert_eq!(first_buy(&[Act::Heal("x")]), None);
+    }
+
+    /// P10 round 116 (BUG-1983d6ac): a Buy in the map of its mart is never passed for want of a way, and one from a map with no way to the mart is.
+    #[test]
+    fn a_buy_is_passed_only_where_no_way_leads_to_the_mart() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let there = At { map: "indigo_center".into(), cell: Cell(7, 8), elevation: 3 };
+        assert!(!no_way_to(&world, &there, "indigo_center"), "in the mart's own map there is always a way");
+        let town = At { map: "viridian".into(), cell: Cell(26, 26), elevation: 3 };
+        assert!(!no_way_to(&world, &town, "viridian_center"), "a way from Viridian City to its Center");
+    }
+
     /// K20.7 (BUG-710295de): a resume after the leg's last beat had no beat in hand and the walker read one past the end of the list.
     #[test]
     fn a_resume_after_the_leg_s_last_beat_has_no_beat_left() {
