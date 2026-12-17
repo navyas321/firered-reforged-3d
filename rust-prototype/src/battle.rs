@@ -5657,11 +5657,9 @@ impl Battle {
                 Some(t) if t < count && t != actor => t,
                 Some(t) => return Err(format!("{id}: battler {t} cannot be the target of battler {actor}'s move")),
                 None => {
-                    // GetMoveTarget (battle_util.c 3066-3085): Random() % gBattlersCount until it is a foe that is not absent. An
-                    // ELECTRIC move drawn while a foe has LIGHTNING ROD moves to the flank in that function: not built.
-                    if electric && self.battlers().any(|i| side_of(i) == foes && self.mons[i].ability == 31) {
-                        return Err(format!("{id}: GetMoveTarget's LIGHTNING ROD redirect for a drawn target (battle_util.c 3077-3085) is not on the engine yet"));
-                    }
+                    // GetMoveTarget (battle_util.c 3066-3085): Random() % gBattlersCount until it is a foe that is not absent; an ELECTRIC
+                    // move drawn while a foe has LIGHTNING ROD goes to the flank (targetId ^= BIT_FLANK, the ability recorded, the redirect
+                    // marked) unless the drawn foe has it (the function's own count, ABILITYEFFECT_COUNT_OTHER_SIDE).
                     let mut found = None;
                     for _ in 0..256 {
                         let t = usize::from(self.rng.next()) % count;
@@ -5670,7 +5668,15 @@ impl Battle {
                             break;
                         }
                     }
-                    found.ok_or_else(|| format!("{id}: no target to draw"))?
+                    let mut t = found.ok_or_else(|| format!("{id}: no target to draw"))?;
+                    if electric && self.mons[t].ability != 31 && self.battlers().any(|i| side_of(i) == foes && self.mons[i].ability == 31) {
+                        t ^= 2;
+                        if side_of(t) == 0 {
+                            self.ability_record = self.mons[t].ability;      // RecordAbilityBattle (battle_ai_script_commands.c 481): the player's side only
+                        }
+                        self.lightning_rod_redirected[t] = true;
+                    }
+                    t
                 }
             },
             // The foe at position (GetBattlerPosition(attacker) & BIT_SIDE) ^ BIT_SIDE (battle_util.c 3088-3094): that is always the
