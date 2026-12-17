@@ -38,13 +38,13 @@ def test_sf14_a_building_one_cell_off_its_footprint_is_shifted_onto_it_and_one_t
 def test_sf15_a_tree_on_a_blocked_cell_is_scaled_down_until_its_crown_leaves_the_open_cells():
     fm = dict(tiles=['.....', '.....', '..X..', '.....', '.....'])
     ground = lambda x, z: 0.0
-    # trunk (miki) on the blocked cell (2, 2); a low crown disc 2.3 across (reaches 1.6 from the middle: over four open cells), 1 tile up
+    # trunk (miki) on the blocked cell (2, 2); a low crown disc 1.0 from the middle (over four open cells; a scale to 85% clears it by the census sampler), 1 tile up
     n = 12
     tris = [('miki', ((1.9, 0.0, 1.9), (2.1, 0.0, 1.9), (2.1, 1.0, 2.1)))]
     import math
     for i in range(n):
         a, b = 2 * math.pi * i / n, 2 * math.pi * (i + 1) / n
-        r = 1.6
+        r = 1.0
         tris.append(('happa', ((2.0, 1.0, 2.0), (2.0 + r * math.cos(a), 1.0, 2.0 + r * math.sin(a)), (2.0 + r * math.cos(b), 1.0, 2.0 + r * math.sin(b)))))
     part = dict(key=(0, 0), kind='tree', tris=tris, bbox=(0.4, 3.6, 0.4, 3.6), centre=(2.0, 2.0))
     f = area_rules.tree_fit([part], fm, ground)
@@ -110,3 +110,19 @@ def test_sf15_option_a_cuts_only_the_crown_below_head_height_over_cells_one_walk
     assert not any(t for n, t in low['tris'] if n == 'miki' and t in cut)
     assert area_rules.low_crown_cut([_tree_over_open_cells(2.4)], fm, ground) == [], 'a crown over head height is left'
     assert area_rules.tri_key(1.23456, 2.0, 3.999) == (1.23, 2.0, 4.0)
+
+
+def test_sf15_counts_cover_by_the_census_sampler_so_a_steep_crown_card_is_seen():
+    # BUG-f7011e49 / reports pr1188-crown-review: a crown card standing upright below head height crosses most squares of an open cell but has no
+    # plan area; the plan sampler (tri_samples) never saw it, the census (low_samples) does. tree_fit must measure as the census does.
+    fm = dict(tiles=['.....', '.....', '..X..', '.....', '.....'])
+    ground = lambda x, z: 0.0
+    trunk = ('miki', ((1.9, 0.0, 1.9), (2.1, 0.0, 1.9), (2.1, 1.0, 2.1)))
+    tris = [trunk]
+    for x in (2.8, 3.05, 3.3):          # three upright cards along z over the open cell (3, 3): no plan area, 4 squares each by the census sampler
+        tris += [('happa', ((x, 0.4, 2.6), (x, 1.3, 2.6), (x, 0.4, 3.4))), ('happa', ((x, 1.3, 2.6), (x, 1.3, 3.4), (x, 0.4, 3.4)))]
+    part = dict(key=(0, 0), kind='tree', tris=tris, bbox=(1.9, 3.3, 1.9, 3.4), centre=(2.0, 2.0))
+    assert not area_rules._cover_points([part], ground, False), 'the plan sampler sees nothing'
+    assert area_rules._cover_points([part], ground, False, low=True)
+    f = area_rules.tree_fit([part], fm, ground)
+    assert f is not None and f['before'] > 0, 'the upright card over open cells below head height is counted'

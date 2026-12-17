@@ -1053,8 +1053,10 @@ def building_clusters(parts, strict=False):
     return list(out.values())
 
 
-def _cover_points(cluster, ground, strict):
-    """The standing samples (tiles) of a cluster of parts that the report counts against an open cell (`_cover`)."""
+def _cover_points(cluster, ground, strict, low=False):
+    """The standing samples (tiles) of a cluster of parts that the report counts against an open cell (`_cover`). `low` (SF-15, BUG-f7011e49):
+    the census's own sampler (`world_fit.low_samples`, every square a point of the triangle falls in), not the squares whose middle lies in the
+    triangle's plan outline: a steep crown card has almost no plan area and the plan sampler never sees it."""
     pts = []
     for p in cluster:
         for n, tri in p['tris']:
@@ -1063,6 +1065,9 @@ def _cover_points(cluster, ground, strict):
             if not strict and scenery_kinds.kind(n) == 'walk':
                 continue
             g = ground(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
+            if low:
+                pts += [((sx + 0.5) / world_fit.SUB - 0.5, (sz + 0.5) / world_fit.SUB - 0.5) for sx, sz in world_fit.low_samples(tri, g)]
+                continue
             if max(v[1] for v in tri) - g > world_fit.HIGH and min(v[1] for v in tri) - g <= world_fit.OVERHEAD:
                 # what the report counts against an open cell: standing above a quarter tile, not wholly above head height
                 pts += [((sx + 0.5) / world_fit.SUB - 0.5, (sz + 0.5) / world_fit.SUB - 0.5) for sx, sz in world_fit.tri_samples(tri)]
@@ -1080,12 +1085,12 @@ def cover_cells(cluster, ground, strict=False):
     return sorted(c for c, n in count.items() if n > world_fit.SUB ** 2 / 2)
 
 
-def _cover(cluster, fm, ground, free, cx=None, cz=None, strict=False):
+def _cover(cluster, fm, ground, free, cx=None, cz=None, strict=False, low=False):
     """The open-cell cover of a cluster of parts: (cells_at(dx, dz, kx, kz), cx, cz, pts); None with no standing sample. `strict` (maps
     batch 1): the report's own measure, every triangle but a walk-through one (tall grass, flowers) or a fence: a gate's roof and steps
     are drawn with a `walk` material and stand over the cells one walks on all the same."""
     import numpy as np
-    pts = _cover_points(cluster, ground, strict)
+    pts = _cover_points(cluster, ground, strict, low)
     if not pts:
         return None
     pts = np.array(sorted(set(pts)), dtype=float)
@@ -1107,7 +1112,7 @@ def _cover(cluster, fm, ground, free, cx=None, cz=None, strict=False):
         key = cj[good] * (w + 4) + ci[good]
         uniq, cnt = np.unique(key, return_counts=True)
         need = world_fit.SUB ** 2 / 2 / (kx * kz)
-        return sum(1 for k, c in zip(uniq.tolist(), cnt.tolist()) if c > need and ok[k // (w + 4), k % (w + 4)])
+        return sum(1 for k, c in zip(uniq.tolist(), cnt.tolist()) if (c >= need if low else c > need) and ok[k // (w + 4), k % (w + 4)])
     return cells_at, cx, cz
 
 
@@ -1144,7 +1149,7 @@ def tree_fit(parts, fm, ground, free=(), strict=False):
     tx = sum(p['centre'][0] for p in trunks) / len(trunks)
     tz = sum(p['centre'][1] for p in trunks) / len(trunks)
     cx, cz = float(round(tx)), float(round(tz))
-    cov = _cover(parts, fm, ground, free, cx, cz, strict=strict)
+    cov = _cover(parts, fm, ground, free, cx, cz, strict=strict, low=True)
     if cov is None:
         return None
     cells_at, _, _ = cov
