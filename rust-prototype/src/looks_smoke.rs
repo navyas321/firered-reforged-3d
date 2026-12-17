@@ -739,7 +739,7 @@ pub(super) fn drive(
                 // D-1164: the foe is out and the buttons are up: the foe's model is drawn, not FireRed's picture; one still; then the facts.
                 if director.player.choosing() && battle.active {
                     if sm.shiny_stills == 0 {
-                        let name = format!("kind-{}.png", sm.foe.to_lowercase());
+                        let name = format!("kind-{}.png", firered_native_prototype::battle::kind_key_of(&sm.foe));
                         crate::flat_check::shoot(&mut c, path.with_file_name(&name));
                         sm.shots.push(name);
                         sm.shiny_stills = 1;
