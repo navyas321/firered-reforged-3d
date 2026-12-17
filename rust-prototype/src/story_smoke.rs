@@ -1946,6 +1946,14 @@ pub(super) fn drive(
     if std::mem::take(&mut sm.lost) {
         sm.losses = sm.losses.saturating_add(1);
         (sm.act, sm.act_t, sm.talk_spot) = (sm.act.min(beat.acts.len().saturating_sub(1)), 0, None);
+        // P10 round 117 (the second League): the beat's Buy was passed inside a room, and the run stands in the Plateau's Center after each white-out: shop now, then the fight again.
+        if !sm.shopped {
+            if let Some(i) = first_buy(beat.acts) {
+                (sm.act, sm.act_t) = (i, 0);
+                sm.note("lost a trainer battle: the beat's Buy first (the bag has no healing item)".to_string());
+                return;
+            }
+        }
         if let Some(i) = beat.acts.iter().position(|a| matches!(a, Act::Train(..))) {
             (sm.act, sm.act_t, sm.goal_level) = (i, 0, None);
             sm.no_way = None;
@@ -3518,6 +3526,11 @@ struct Covers {
     opening_white: f32,
 }
 
+/// The index of a beat's Buy act, where it has one (a loss with the bag empty goes back to it).
+fn first_buy(acts: &[Act]) -> Option<usize> {
+    acts.iter().position(|a| matches!(a, Act::Buy(_)))
+}
+
 /// True where the walker stands in another map and no way leads to `map` (a Buy there is passed, not waited for).
 fn no_way_to(world: &firered_native_prototype::World, at: &At, map: &str) -> bool {
     at.map != map && route(world, at, map, None).is_none()
@@ -3525,6 +3538,13 @@ fn no_way_to(world: &firered_native_prototype::World, at: &At, map: &str) -> boo
 
 #[cfg(test)]
 mod tests {
+    /// P10 round 117: a lost League fight goes back to the beat's Buy (act 0 of the second League's rooms), and a beat with none has no such act.
+    #[test]
+    fn a_lost_league_fight_finds_the_beats_buy() {
+        assert_eq!(first_buy(&[Act::Buy("indigo_center"), Act::Heal("x")]), Some(0));
+        assert_eq!(first_buy(&[Act::Heal("x")]), None);
+    }
+
     /// P10 round 116 (BUG-1983d6ac): a Buy in the map of its mart is never passed for want of a way, and one from a map with no way to the mart is.
     #[test]
     fn a_buy_is_passed_only_where_no_way_leads_to_the_mart() {
