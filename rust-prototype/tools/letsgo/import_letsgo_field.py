@@ -311,6 +311,12 @@ def edge_level(fm, grid, res, maps, made, log=print, later=()):
     return offset, [(c, cells) for c, cells in left if any(abs(r) > 0.005 for _, r in cells)]
 
 
+# The height map's first sample row stands half a sample step inside a map's edge (blend_edges: (j + 0.5) / res - 0.5, res 4 here): the fall-off starts there, so that row, the
+# nearest ground to the neighbour, takes the whole residual. Starting it at the edge itself left 0.125 / rows of the residual as a step at every seam
+# whose residual is large (Lavender to Route 12: 0.22).
+BLEND_INSET = 0.125
+
+
 def blend_at(fm, residuals, x, z, rows=3):
     """WR-7, SW-15: what the blend adds at the point (x, z) (tile units, a cell's middle at a whole number): along each edge with a
     residual, the residual there (between the edge cells' middles, the end cells' beyond them) times (1 - d / rows), d the point's distance
@@ -336,7 +342,7 @@ def blend_at(fm, residuals, x, z, rows=3):
                 if k <= k1:
                     r = r0 + (r1 - r0) * (k - k0) / max(k1 - k0, 1e-9)
                     break
-        total += r * (1 - max(d, 0.0) / rows)
+        total += r * (1 - max(d - BLEND_INSET, 0.0) / (rows - BLEND_INSET))
     return total
 
 
@@ -428,7 +434,7 @@ def soften_edges(fm, grid, res, maps, made, cap=CENTRE_STEP, rows=3, log=print):
     """A walkable cell never rises more than the walk allows in one step where FireRed has no ledge, at a border: the
     centres of two cells either side of a border (both walkable, no ledge) differ by at most `cap`. The edge's own height
     is kept (the seam stays level, WR-7); where the centres differ more, the map's ground is eased toward the neighbour's
-    centre over the rows nearest the border (nothing at the edge, the whole excess at the cell's centre, none from `rows`).
+    centre over the rows nearest the border (nothing at the first sample row beside the edge, the whole excess at the cell's centre, none from `rows`).
     Only against a neighbour already made; one rule for every border. Changes `grid`; returns the cells eased."""
     H, W = len(grid), len(grid[0])
     eased = 0
@@ -464,7 +470,8 @@ def soften_edges(fm, grid, res, maps, made, cap=CENTRE_STEP, rows=3, log=print):
                 x, z = (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
                 d = {'up': z + 0.5, 'down': len(fm['tiles']) - 0.5 - z, 'left': x + 0.5, 'right': len(fm['tiles'][0]) - 0.5 - x}[c['direction']]
                 if 0 < d < rows:
-                    w = d / 0.5 if d < 0.5 else (rows - d) / (rows - 0.5)
+                    # BUG-ddda6afb: the first sample row (d = BLEND_INSET) is the edge the blend met the neighbour at: it takes none of the easing
+                    w = max(d - BLEND_INSET, 0.0) / (0.5 - BLEND_INSET) if d < 0.5 else (rows - d) / (rows - 0.5)
                     r = at(x if c['direction'] in ('up', 'down') else z)
                     if r:
                         grid[j][i] = round(grid[j][i] + r * w, 3)
@@ -722,6 +729,11 @@ def _level_once(fm, grid, res, cap, log, free=()):
             fx = x - i0
             v = (D(i0, j0) * (1 - fx) + D(i0 + 1, j0) * fx) * (1 - fz) + (D(i0, j0 + 1) * (1 - fx) + D(i0 + 1, j0 + 1) * fx) * fz
             if v:
+                # BUG-ddda6afb: on a side another map meets, the change fades to nothing at the first sample row (the edge the blend met the neighbour
+                # at), as the easing's does: the row beside a border stays where the blend put it, whatever the cells behind it move.
+                for side, d in (('up', z + 0.5), ('down', H - 0.5 - z), ('left', x + 0.5), ('right', W - 0.5 - x)):
+                    if side in sides and d < 0.5:
+                        v *= max(d - BLEND_INSET, 0.0) / (0.5 - BLEND_INSET)
                 grid[j][i] = round(grid[j][i] + v, 3)
     log(f"{fm['id']}: {len(delta)} walkable cell(s) eased so no two walkable neighbours stand more than {cap} apart (no riser)")
     return len(delta)
@@ -2308,7 +2320,7 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False, ta
     return None
 
 
-def tree_fits(md, aparts, fm, ground, log, mid):
+def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy):
     """SF-15: a tree standing on a cell FireRed blocks whose crown or branches below head height cover a cell one walks on is
     centred on its cell and scaled down by up to 15% (area_rules.tree_fit); one that no such scale clears is left and logged
     for a decision, never cut. Returns the parts with the fitted trees moved (md['shift'] carries the move to the scene)."""
@@ -2325,7 +2337,9 @@ def tree_fits(md, aparts, fm, ground, log, mid):
         tx, tz = (sum(p['centre'][i] for p in parts) / len(parts) for i in (0, 1))
         if area_rules.walkable(fm, round(tx), round(tz)):
             continue            # SF-5 takes a tree whose middle stands on a cell one walks on
-        f = area_rules.tree_fit(t['parts'], fm, ground, free, strict=map_generation(mid) >= 4)
+        # Q1: measured where the tree is drawn: the ground the game draws under each triangle, the tree moved whole by its foot's move.
+        dy = thing_dy(t)
+        f = area_rules.tree_fit(t['parts'], fm, lambda x, z, dy=dy: ground_final(x, z) - dy, free, strict=map_generation(mid) >= 4)
         if f is None:
             continue
         where = f'tree at ({tx:.1f}, {tz:.1f})'
@@ -3490,10 +3504,51 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         placed = taken.get(rec['name'], set())
         old = md['grid']
         ground = lambda x, z, g=old, mres=md['res']: terrain.sample(mres, g, x, z)
+        # The heights the geometry moves by: FireRed's ground against the model's own, or the seam's offset.
+        if firered:
+            lift = lambda x, z, old=old, mres=md['res'], tx=tx, tz=tz: (
+                terrain.sample(res, grid, x * s + tx, z * s + tz) - terrain.sample(mres, old, x * s + tx, z * s + tz)) / s
+        elif md['offset'] or map_offset or reshaped is not None or bent:
+            lift = lambda x, z, o=md['offset'] + map_offset: o / s
+        else:
+            lift = None
+        # C39: on FireRed's ground every tree, hedge and boulder stands on it by its foot (gf2glb.standing_seats): the ground the game draws
+        # there, not the model's ground moved by the change under the piece's middle (a Route 1 tree whose own ground the model's height map
+        # does not hold stood 0.5 to 2.8 tiles over FireRed's; tools/letsgo/float_census.py checks every foot).
+        stand_at = (lambda x, z, tx=tx, tz=tz: terrain.sample(res, stand_grid, x * s + tx, z * s + tz) / s) if firered else None
+        # A card of a tree mesh with no trunk keeps its authored height over the ground (scenery_kinds.standing_seats): the model's own ground under
+        # it, None where the model draws none (a named stop, CardNoGround).
+        authored_at = (lambda x, z, tx=tx, tz=tz, mres=md['res'], g=old, hl=md['holes']: (lambda a: None if a is None else a / s)(
+            authored_ground(mres, g, hl, x * s + tx, z * s + tz))) if firered or (reshaped is not None and not bent) else None
+        # C39b (BUG-85342e11): on a map that keeps its own ground, where the levelling reshaped it (S-1: the model's ground is taken away and the game
+        # draws the height map), a tree, hedge or boulder whose foot stands there is set down by its foot on that ground too, not moved by the change
+        # under its part's middle (`thing_lift`): on 0.20.5's files 283 pieces stood higher over the ground than Let's Go has them, 101 by more than
+        # a tenth of a tile, up to 1.5 (Viridian, Route 6, Pewter, Fuchsia, Celadon). Elsewhere (stand None) a piece keeps Let's Go's own height over
+        # its ground, and so does one the model drew over no ground of its own; only the parts a seat moves change (seat_moves_only).
+        if not firered and reshaped is not None and not bent:
+            def stand_at(x, z, tx=tx, tz=tz, mres=md['res'], g=old, hl=md['holes']):
+                xt, zt = x * s + tx, z * s + tz
+                if not in_reshaped(xt, zt) or authored_ground(mres, g, hl, xt, zt) is None:
+                    return None
+                return terrain.sample(res, stand_grid, xt, zt) / s
+        # What stands on ground reshaped beyond one level moves with it (the ground itself is taken away there).
+        thing_lift = None
+        if terrace is not None and bent:
+            def thing_lift(x, z, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset, t=terrace):
+                xt, zt = x * s + tx, z * s + tz
+                target = t[0](xt, zt)
+                return 0.0 if target is None else t[1](xt, zt) * (target - terrain.sample(mres, old, xt, zt) - o) / s
+        elif reshaped is not None or bent:
+            thing_lift = lambda x, z, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset: (
+                terrain.sample(res, grid, x * s + tx, z * s + tz) - terrain.sample(mres, old, x * s + tx, z * s + tz) - o) / s
+        # Q1 (BUG-85342e11): a tree, hedge or boulder moves whole, by its foot: the move of each of its parts is the one of the part that holds the foot
+        # (gf2glb: the seat on FireRed's ground, else the lift at that part's middle). SF-5 and SF-15 measure what stands below head height where it is
+        # drawn, so they read that one move for the whole thing (a crown measured by its own part's lift stood higher than it is drawn).
+        thing_dy = lambda t, lift=lift, stand_at=stand_at, thing_lift=thing_lift, tx=tx, tz=tz: area_rules.thing_move(t, s, tx, tz, lift, stand_at, thing_lift)
         aparts = [p for p in md['aparts'] if p['key'] not in gone]
         if not md['cave'] and north:
             aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints, [c for e in all_entries for c in e['cells']])
-            aparts = tree_fits(md, aparts, fm, ground, log, mid)
+            aparts = tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy)
         ladder_keep = set()
         if cave:
             # MC-3 under D-899: each FireRed ladder warp to another floor of the cave is paired with the one Let's Go ladder on or within one cell of it and that
@@ -3506,7 +3561,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             report['warps_without_ladder'] = report.get('warps_without_ladder', []) + [list(c) for c in no_ladder]
         # SF-5 measured where things will be drawn: on the map's final ground, each part moved up as convert moves it.
         up = lambda x, z, old=old, mres=md['res']: terrain.sample(res, grid, x, z) - terrain.sample(mres, old, x, z)
-        culled, kept, n_culled = area_rules.cull(aparts, fm, ground_final, keep=set(placed) | ladder_keep, log=log, lift=up, by_cell=north)
+        culled, kept, n_culled = area_rules.cull(aparts, fm, ground_final, keep=set(placed) | ladder_keep, log=log, lift=up, by_cell=north, thing_dy=thing_dy)
         culled_total += n_culled
         # SF-5b: a thing taken away that lay over the ground (a flower bed) leaves the ground Let's Go painted under it for it: where that is of a
         # kind no ground round it is, convert paints it as the ground round it (gf2glb.repaint_under), in model units.
@@ -3545,43 +3600,6 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                                     things=[t for t in kept if t['kind'] in FILL_KINDS], rocks=area_rules.boulders(aparts)))
         kept_trees += [[round(t['centre'][0], 2), round(t['centre'][1], 2)] for t in kept if t['kind'] == 'tree']
         skip = gone | culled | placed
-        # The heights the geometry moves by: FireRed's ground against the model's own, or the seam's offset.
-        if firered:
-            lift = lambda x, z, old=old, mres=md['res'], tx=tx, tz=tz: (
-                terrain.sample(res, grid, x * s + tx, z * s + tz) - terrain.sample(mres, old, x * s + tx, z * s + tz)) / s
-        elif md['offset'] or map_offset or reshaped is not None or bent:
-            lift = lambda x, z, o=md['offset'] + map_offset: o / s
-        else:
-            lift = None
-        # C39: on FireRed's ground every tree, hedge and boulder stands on it by its foot (gf2glb.standing_seats): the ground the game draws
-        # there, not the model's ground moved by the change under the piece's middle (a Route 1 tree whose own ground the model's height map
-        # does not hold stood 0.5 to 2.8 tiles over FireRed's; tools/letsgo/float_census.py checks every foot).
-        stand_at = (lambda x, z, tx=tx, tz=tz: terrain.sample(res, stand_grid, x * s + tx, z * s + tz) / s) if firered else None
-        # A card of a tree mesh with no trunk keeps its authored height over the ground (scenery_kinds.standing_seats): the model's own ground under
-        # it, None where the model draws none (a named stop, CardNoGround).
-        authored_at = (lambda x, z, tx=tx, tz=tz, mres=md['res'], g=old, hl=md['holes']: (lambda a: None if a is None else a / s)(
-            authored_ground(mres, g, hl, x * s + tx, z * s + tz))) if firered or (reshaped is not None and not bent) else None
-        # C39b (BUG-85342e11): on a map that keeps its own ground, where the levelling reshaped it (S-1: the model's ground is taken away and the game
-        # draws the height map), a tree, hedge or boulder whose foot stands there is set down by its foot on that ground too, not moved by the change
-        # under its part's middle (`thing_lift`): on 0.20.5's files 283 pieces stood higher over the ground than Let's Go has them, 101 by more than
-        # a tenth of a tile, up to 1.5 (Viridian, Route 6, Pewter, Fuchsia, Celadon). Elsewhere (stand None) a piece keeps Let's Go's own height over
-        # its ground, and so does one the model drew over no ground of its own; only the parts a seat moves change (seat_moves_only).
-        if not firered and reshaped is not None and not bent:
-            def stand_at(x, z, tx=tx, tz=tz, mres=md['res'], g=old, hl=md['holes']):
-                xt, zt = x * s + tx, z * s + tz
-                if not in_reshaped(xt, zt) or authored_ground(mres, g, hl, xt, zt) is None:
-                    return None
-                return terrain.sample(res, stand_grid, xt, zt) / s
-        # What stands on ground reshaped beyond one level moves with it (the ground itself is taken away there).
-        thing_lift = None
-        if terrace is not None and bent:
-            def thing_lift(x, z, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset, t=terrace):
-                xt, zt = x * s + tx, z * s + tz
-                target = t[0](xt, zt)
-                return 0.0 if target is None else t[1](xt, zt) * (target - terrain.sample(mres, old, xt, zt) - o) / s
-        elif reshaped is not None or bent:
-            thing_lift = lambda x, z, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset: (
-                terrain.sample(res, grid, x * s + tx, z * s + tz) - terrain.sample(mres, old, x * s + tx, z * s + tz) - o) / s
         floor_keys = terrain.floor_face_keys(m) if md['cave'] else set()
         bend_fn = None
         if bent and terrace is not None:
@@ -3630,8 +3648,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 return False                                                 # CE-3: under a bridge; CE-5: a fountain's own water
             if kind == 'water' and (firered or not water_on(c, tx, tz, wet)):
                 return True                                                  # SF-9; on FireRed's own ground the game draws its water cells
-            if reshaped is not None and terrain.is_ground(name, cave) and in_reshaped(x, z):
-                return True                                                  # S-1, S-2: the height map draws it
+            if reshaped is not None and terrain.is_ground(name, cave) and in_reshaped(sx, sz):
+                return True                                                  # S-1, S-2: the height map draws it (Q1: a boulder of a ground
+                                                                             # material, rock01_com_grass01_com, goes or stays whole by its foot)
             if firered and terrain.is_ground(name, cave):
                 return True                                                  # FireRed's ground (D-184)
             if harbour_drop is not None and harbour_drop(name, cell):
@@ -4477,6 +4496,28 @@ def make_exterior(mid, models, out):
             if harbour_rules.drops_town_water(name, area_rules.cell_of(c[0] * s + root[0], c[1] * s + root[1]), rocks, dry):
                 return True
             census['rocks'] += 1
+            return False
+        # Q1 (BUG-85342e11): a tree, hedge or boulder goes or stays whole, by its foot (gf2glb.tri_info's last): judged by each triangle's
+        # middle, a trunk on a cell one walks went and its crown stayed (ssanne_exterior_town.glb: a crown no drawn trunk holds). A triangle
+        # of one it keeps marks the cells it covers as any triangle the town draws does.
+        if c[4] is not None:
+            fx, fz = area_rules.cell_of(c[4][0] * s + root[0], c[4][1] * s + root[1])
+            # SF-5: a tree whose middle stands on a cell one walks on is taken away; its foot can stand on the edge of the cell beside it.
+            if harbour_rules.stands_on_walk(name, (fx, fz), walking) or harbour_rules.stands_on_walk(
+                    name, area_rules.cell_of(c[4][2] * s + root[0], c[4][3] * s + root[1]), walking):
+                census['off_walk'] += 1
+                return True
+            if backdrop(fx, fz):
+                census['kept'] += 1
+            elif not dry_cell(fx, fz) or not heights_holes_at(*sample_of(fx, fz)):
+                return True
+            mx, mz = area_rules.cell_of(c[0] * s + root[0], c[1] * s + root[1])
+            if backdrop(mx, mz):
+                drawn_cells.add((mx, mz))
+            else:
+                drawn_cells.update(cell for cell in (area_rules.cell_of(px * s + root[0], pz * s + root[1]) for px, pz in
+                                                     [(c[0], c[1])] + [(k[0] + (c[0] - k[0]) * 0.1, k[1] + (c[1] - k[1]) * 0.1) for k in c[3]])
+                                   if dry_cell(*cell))
             return False
         mx, mz = area_rules.cell_of(c[0] * s + root[0], c[1] * s + root[1])
         if harbour_rules.stands_on_walk(name, (mx, mz), walking):
