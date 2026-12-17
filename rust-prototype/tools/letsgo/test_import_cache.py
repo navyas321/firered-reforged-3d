@@ -132,3 +132,47 @@ def test_the_released_key_changes_with_code_game_files_world_and_mode(monkeypatc
     assert field.released_cache_key(romfs, True) == same      # nothing changed: the same key
     monkeypatch.setattr(import_cache, 'code_digest', lambda: 'other code')
     assert field.released_cache_key(romfs, True) != same
+
+
+def _manifest(tmp_path, names):
+    import hashlib
+    import json
+    assets = tmp_path / 'assets'
+    (assets / 'letsgo').mkdir(parents=True, exist_ok=True)
+    entries = {}
+    for i, n in enumerate(names):
+        (assets / 'letsgo' / n).write_bytes(b'bytes of ' + n.encode() + bytes([i]))
+        entries[n] = dict(scenes=[dict(path='letsgo/' + n, sha256='stale')])
+    json.dump(entries, open(assets / 'letsgo' / 'scenery.json', 'w', encoding='utf-8'), indent=1)
+    return str(assets / 'letsgo' / 'scenery.json'), str(assets), hashlib
+
+
+def test_a_rehash_with_a_memory_reads_only_the_files_that_changed_and_writes_the_same_manifest(tmp_path):
+    import mips
+    names = ['a_0.glb', 'b_0.glb', 'c_0.glb']
+    path, assets, hashlib = _manifest(tmp_path, names)
+    plain = tmp_path / 'plain.json'
+    import shutil
+    shutil.copyfile(path, plain)
+    changed_plain = mips.rehash_manifest(str(plain), assets)
+    mem = import_cache.HashMemory(str(tmp_path / 'cache2'))
+    os.makedirs(tmp_path / 'cache2')
+    reads = []
+    real = mem.sha256
+    mem.sha256 = lambda p: reads.append(p) or real(p)
+    changed = mips.rehash_manifest(path, assets, mem)
+    assert changed == changed_plain and open(path, 'rb').read() == plain.read_bytes()      # cold: as today, byte for byte
+    # warm: the same files, nothing read again (the manifest already holds the hashes)
+    seen = dict(mem.seen)
+    mem2 = import_cache.HashMemory(str(tmp_path / 'cache2'))
+    assert mem2.seen == seen
+    for p in [os.path.join(assets, 'letsgo', n) for n in names]:
+        before = mem2.seen[os.path.abspath(p)][2]
+        assert mem2.sha256(p) == before == hashlib.sha256(open(p, 'rb').read()).hexdigest()
+    assert mem2.dirty is False      # nothing was hashed again
+    # one file changed (another size): its new hash is read, the others' are not
+    target = os.path.join(assets, 'letsgo', 'b_0.glb')
+    open(target, 'wb').write(b'changed bytes, longer')
+    assert mem2.sha256(target) == hashlib.sha256(b'changed bytes, longer').hexdigest()
+    assert mem2.dirty is True
+    assert mem2.sha256(os.path.join(assets, 'letsgo', 'a_0.glb')) == hashlib.sha256(open(os.path.join(assets, 'letsgo', 'a_0.glb'), 'rb').read()).hexdigest()

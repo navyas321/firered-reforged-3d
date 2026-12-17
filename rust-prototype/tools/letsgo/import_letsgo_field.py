@@ -5406,7 +5406,7 @@ def main(romfs, out, work, only=None, log=print):
                 released_door_panels(out, Models(romfs, work), world(), log=lambda *a: print(*a, flush=True))
                 # scenery.json names each file's sha256: the files written again get theirs (found by rule 19: Pallet Town's and Route 1's
                 # entries kept the released bytes' hashes).
-                for p in mips.rehash_manifest(os.path.join(out, 'scenery.json'), os.path.dirname(os.path.abspath(out))):
+                for p in mips.rehash_manifest(os.path.join(out, 'scenery.json'), os.path.dirname(os.path.abspath(out)), import_cache.HashMemory(cache) if cache else None):
                     print(f'scenery.json: {p} hashed again', flush=True)
                 if cache:
                     released_cache_store(cache, cache_key, out, before, bool(named))

@@ -6,6 +6,7 @@ the importer's code, the game's model files (name, size and time of each file of
 inputs. A changed key is another name: it recomputes, never reuses. An entry is written whole (a temporary name, then renamed).
 """
 import hashlib
+import json
 import os
 import shutil
 
@@ -75,3 +76,40 @@ def get_file(cache, name, k, dst):
         return False
     shutil.copyfile(src, dst)
     return True
+
+
+class HashMemory:
+    """The sha256 of files, remembered by (path, size, modified time) in the cache folder: a file whose size and time are those it had when it was
+    hashed is not read again, so a manifest's rehash reads only the files that changed. The hash returned is always the file's own: a file of
+    another size or time is read and its new hash remembered."""
+
+    def __init__(self, cache):
+        self.path = os.path.join(cache, 'file-hashes.json')
+        self.seen = {}
+        if os.path.exists(self.path):
+            with open(self.path, encoding='utf-8') as f:
+                self.seen = json.load(f)
+        self.dirty = False
+
+    def sha256(self, path):
+        st = os.stat(path)
+        k = os.path.abspath(path)
+        mine = self.seen.get(k)
+        if mine and mine[0] == st.st_size and mine[1] == st.st_mtime_ns:
+            return mine[2]
+        h = hashlib.sha256()
+        with open(path, 'rb') as f:
+            for chunk in iter(lambda: f.read(1 << 20), b''):
+                h.update(chunk)
+        self.seen[k] = [st.st_size, st.st_mtime_ns, h.hexdigest()]
+        self.dirty = True
+        return h.hexdigest()
+
+    def save(self):
+        if not self.dirty:
+            return
+        tmp = self.path + '.part%d' % os.getpid()
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(self.seen, f)
+        os.replace(tmp, self.path)
+        self.dirty = False
