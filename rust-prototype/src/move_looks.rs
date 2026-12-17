@@ -972,16 +972,16 @@ mod tests {
         println!("own: {own:?}");
         println!("family: {family:?}");
         // Today's census (#698: FireRed's own animation scripts decide, no hand table gives a move a form). The generic hit is POUND, DOUBLE SLAP
-        // and PURSUIT (FireRed's scripts for them draw only the hit splat), MIRROR MOVE (FireRed runs POUND's script for it) and DEFOG and
-        // DOUBLE HIT (no FireRed script; the splat moves they are paired with, and Showdown's wisp). Every other move draws a picture of its own
+        // (FireRed's scripts for them draw only the hit splat) and MIRROR MOVE (FireRed runs POUND's script for it); PURSUIT, DEFOG and DOUBLE HIT
+        // have a look of their own since D-1164 (tools/build_move_parts.py OWN_FORMS). Every other move draws a picture of its own
         // kind or plays a screen task, never the `glow` stand-in. Every move not in these two lists shares a family look.
         let generic_today = [
-            "DEFOG", "DOUBLE_HIT", "DOUBLE_SLAP", "MIRROR_MOVE", "POUND", "PURSUIT",
+            "DOUBLE_SLAP", "MIRROR_MOVE", "POUND",
         ];
         let own_today = [
             "AEROBLAST", "AROMATHERAPY", "ASSIST", "BELCH", "BIND", "BLAST_BURN", "BLIZZARD", "BODY_SLAM", "BOOMBURST", "BOUNCE",
             "BRAVE_BIRD", "BRICK_BREAK", "BURN_UP", "CAMOUFLAGE", "CIRCLE_THROW", "CLOSE_COMBAT", "CRABHAMMER", "CROSS_CHOP", "CURSE",
-            "DIVE", "DOOM_DESIRE", "DOUBLE_EDGE", "DRACO_METEOR", "DRAGON_ASCENT", "DRAGON_RUSH", "DREAM_EATER", "DYNAMIC_PUNCH",
+            "DEFOG", "DIVE", "DOOM_DESIRE", "DOUBLE_EDGE", "DOUBLE_HIT", "DRACO_METEOR", "DRAGON_ASCENT", "DRAGON_RUSH", "DREAM_EATER", "DYNAMIC_PUNCH",
             "EARTHQUAKE", "EGG_BOMB", "ENCORE", "ERUPTION", "EXPLOSION", "EXTREME_SPEED", "FAINT_ATTACK", "FAKE_OUT", "FEATHER_DANCE",
             "FIRE_BLAST", "FIRE_PUNCH", "FIRE_SPIN", "FISSURE", "FLAIL", "FLARE_BLITZ", "FOCUS_BLAST", "FOCUS_PUNCH", "FOLLOW_ME",
             "FRENZY_PLANT", "FUTURE_SIGHT", "GIGA_IMPACT", "GUILLOTINE", "GUNK_SHOT", "HAIL", "HAMMER_ARM", "HEADBUTT", "HEAD_SMASH",
@@ -989,7 +989,7 @@ mod tests {
             "INGRAIN", "IRON_TAIL", "JUMP_KICK", "KINESIS", "LAST_RESORT", "LEAF_STORM", "LOVELY_KISS", "LUSTER_PURGE", "MEDITATE",
             "MEGAHORN", "MEGA_KICK", "MEMENTO", "METEOR_MASH", "METRONOME", "MIND_READER", "MINIMIZE", "MIST_BALL", "ODOR_SLEUTH",
             "ORIGIN_PULSE", "OUTRAGE", "OVERHEAT", "PECK", "PETAL_DANCE", "PLAY_ROUGH", "POWDER_SNOW", "POWER_WHIP",
-            "PRECIPICE_BLADES", "PRESENT", "PSYCHO_BOOST", "PSYCH_UP", "QUICK_ATTACK", "RAIN_DANCE", "RAPID_SPIN", "REFRESH",
+            "PRECIPICE_BLADES", "PRESENT", "PSYCHO_BOOST", "PSYCH_UP", "PURSUIT", "QUICK_ATTACK", "RAIN_DANCE", "RAPID_SPIN", "REFRESH",
             "RETURN", "REVERSAL", "ROCK_SMASH", "SACRED_FIRE", "SEISMIC_TOSS", "SELF_DESTRUCT", "SHEER_COLD", "SILVER_WIND",
             "SKULL_BASH", "SKY_ATTACK", "SMELLING_SALT", "SNATCH", "SOLAR_BEAM", "SPIT_UP", "SPLASH", "STONE_EDGE", "STRENGTH",
             "SUBMISSION", "SUBSTITUTE", "SUPERPOWER", "SWAGGER", "SWALLOW", "SWEET_KISS", "TAUNT", "THRASH", "THUNDER", "TRANSFORM",
@@ -998,6 +998,6 @@ mod tests {
         ];
         assert_eq!(generic, generic_today, "the moves that fall to the generic hit");
         assert_eq!(own, own_today, "the moves with a look of their own");
-        assert_eq!((own.len(), family.len(), generic.len()), (136, 394, 6));
+        assert_eq!((own.len(), family.len(), generic.len()), (139, 394, 3));
     }
 }
