@@ -3605,7 +3605,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         tx, tz = root[0], root[1]
         m = rec['m']
         decor = set()
-        if not md['cave']:
+        if not md['cave'] and mid in area_rules.DECOR_MAPS:
             # BUG-c2364d7b: Let's Go's own houses of FireRed's blocked cells that no entry's building carries (the node rule stopped the Gym and the Center carrying them)
             # stay where the model has them.
             door_keys = set().union(*[set(d_.get('parts', [])) for d_ in rec['doors']]) if rec.get('doors') else set()

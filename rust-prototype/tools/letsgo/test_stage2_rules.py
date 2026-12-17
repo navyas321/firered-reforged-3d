@@ -428,3 +428,8 @@ def test_c2364d7b_a_house_of_blocked_cells_that_no_entry_carries_is_drawn_where_
     assert area_rules.decor_buildings(A, fm, set(), set(), set(), node_of, set()) == set(), 'a part SF-4 did not take is not this rule\'s'
     assert area_rules.decor_buildings(A, fm, gone, set(), set(), node_of, {(3, 5)}) == set(), 'an entry under the house keeps all of it out'
     assert area_rules.footprint_cells((1.6, 4.4, 0.6, 3.4)) == [(x, z) for z in (1, 2, 3) for x in (2, 3, 4)]
+
+
+def test_c2364d7b_the_rule_runs_on_the_maps_it_is_proven_on_only():
+    assert area_rules.DECOR_MAPS == ('celadon', 'saffron_connection')
+    assert not {'vermilion', 'lavender', 'cinnabar_island', 'cerulean'} & set(area_rules.DECOR_MAPS)

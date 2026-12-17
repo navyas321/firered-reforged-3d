@@ -483,6 +483,9 @@ def footprint_cells(bbox, margin=DECOR_MARGIN):
     return out
 
 
+DECOR_MAPS = ('celadon', 'saffron_connection')     # BUG-c2364d7b: the maps the rule is proven on (census, 12-17); Vermilion, Lavender and Cinnabar are not, for after 1.0.0
+
+
 def decor_buildings(parts, fm, gone, placed, door_nodes, node_of, entry_cells, why=None):
     """BUG-c2364d7b (the node rule, 157c9778bd, stopped the Gym and the Center carrying the houses round them): the keys of the building parts that
     SF-4 left out ("no door found") and no placed building took, under a building node no door of the model hangs under (`door_nodes`; `node_of`
