@@ -1,0 +1,24 @@
+{
+  "id": "pond-has-one-look",
+  "areas": [
+    "celadon",
+    "cerulean_cave_1f",
+    "pallet",
+    "route10",
+    "route11",
+    "route12",
+    "route13",
+    "route14",
+    "route17",
+    "route18",
+    "route20",
+    "route23",
+    "route6",
+    "seafoam_islands_b3f",
+    "ssanne_exterior",
+    "vermilion"
+  ],
+  "changes": "Where FireRed water has both of Let's Go's looks side by side, Let's Go's own pond (a water sheet over a bed of ground sunk well under it) and the water this game adds, the wet rules now cut the bed ground that lies more than 0.6 under the water. The pond was a dark rectangle with the bed showing through its water beside a light strip with nothing under it (Pallet Town's pond, cells 7 to 10); it is now one look, water over nothing, as the channel beside it. A pond Let's Go covers whole, or a river with no cell of ours, keeps its bed.",
+  "gains": "a pond is one colour all across, with no dark bed rectangle beside a light strip",
+  "at": "1.0.0"
+}
