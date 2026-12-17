@@ -5011,6 +5011,9 @@ class Cascade:
         self.wet = {}               # map -> its entry before the run names <map>_wet.glb
         self.released_made = set()  # the released maps, when the released importer makes them in this run
         self.made_again, self.kept = [], []
+        cache = import_cache.folder()      # developers' trial imports only: Setup has none, and a wet map's readers are always made again
+        self.signatures = import_cache.ReadSignatures(cache) if cache else None
+        self.pending = {}           # (map made, reader) -> the view the reader took of it, before the wet rules
 
     def reads(self, mid):
         """The maps `mid` reads files of (with_dependents' rule: the maps of neighbours_of made before it; a released map always is)."""
@@ -5043,7 +5046,10 @@ class Cascade:
         for kind in reads_of(reader, nb, self.maps):
             if kind == 'height':
                 if self.wet.get(nb):
-                    return True      # cells raised after its readers read it: what they read is not in the folder
+                    # cells raised after its readers read it: what they read is not in the folder; unless a run with the cache kept the view they took
+                    if self.signatures is None or not self.same_signature(reader, nb):
+                        return True
+                    continue
                 old = read_json_or_none(os.path.join(self.before, nb + '_height.json'))
                 new = read_json_or_none(os.path.join(self.out, nb + '_height.json'))
                 if height_view(reader, nb, self.maps, old) != height_view(reader, nb, self.maps, new):
@@ -5051,6 +5057,39 @@ class Cascade:
             elif read_json_or_none(os.path.join(self.before, nb + '_kept.json')) != read_json_or_none(os.path.join(self.out, nb + '_kept.json')):
                 return True
         return False
+
+    def view_signature(self, reader, nb, heights):
+        return hashlib.sha256(json.dumps(height_view(reader, nb, self.maps, heights), sort_keys=True, default=repr).encode()).hexdigest()
+
+    def same_signature(self, reader, nb):
+        """Whether the view `reader` takes of `nb` now (its file in `out`, before the wet rules) is the one recorded for the file the folder held."""
+        before = os.path.join(self.before, nb + '_height.json')
+        if not os.path.exists(before):
+            return False
+        recorded = self.signatures.get(_file_digest(before), reader)
+        return recorded is not None and recorded == self.view_signature(reader, nb, read_json_or_none(os.path.join(self.out, nb + '_height.json')))
+
+    def remember(self, made):
+        """At the end of the parts, before the wet rules: the view each reader (made or kept) took of each map `made` in this run."""
+        if self.signatures is None:
+            return
+        for r in self.made_again + self.kept:
+            for nb in self.reads(r):
+                if nb in made and 'height' in reads_of(r, nb, self.maps):
+                    path = os.path.join(self.out, nb + '_height.json')
+                    if os.path.exists(path):
+                        self.pending[(nb, r)] = self.view_signature(r, nb, read_json_or_none(path))
+
+    def record(self):
+        """After the wet rules: each view remembered goes under the sha256 of the height file as the folder now holds it."""
+        if self.signatures is None or not self.pending:
+            return
+        for (nb, r), sig in sorted(self.pending.items()):
+            path = os.path.join(self.out, nb + '_height.json')
+            if os.path.exists(path):
+                self.signatures.put(_file_digest(path), r, sig)
+        self.signatures.save()
+        self.pending = {}
 
     def keep(self, part, made):
         """run_parts' `keep`: None when the part is made (a named map, or a reader whose reads changed), else why it is kept."""
@@ -5075,6 +5114,7 @@ class Cascade:
 
     def finish(self):
         """The count, and the copies let go. A reader neither made nor kept (never asked) would lose its files: that stops the run."""
+        self.remember(set(self.named) | set(self.made_again))
         left = sorted(os.listdir(self.held)) if os.path.isdir(self.held) else []
         if left:
             raise SystemExit(f'field: the readers {left} were neither made nor kept: their files are in {self.held}')
@@ -5450,6 +5490,8 @@ def main(romfs, out, work, only=None, log=print):
             write_walls(out, made, log=log)      # the maps made here: the others' walls are the folder's (made_maps)
             timeline.to('water pass')
             water_pass(out, log=print, mids=made)
+            if cascade:
+                cascade.record()
             timeline.to('whole order')
             if whole:
                 in_whole_order(out, whole)
@@ -5479,6 +5521,8 @@ def main(romfs, out, work, only=None, log=print):
         field_parts.finish_collecting()      # FR3D_FIELD_COLLECT=1: the maps that stopped, listed together, exit 4
         timeline.to('water pass')
         water_pass(out, log=print, mids=made_maps(named, cascade, released_ran))
+        if cascade:
+            cascade.record()
         timeline.to('whole order')
         if whole:
             in_whole_order(out, whole)

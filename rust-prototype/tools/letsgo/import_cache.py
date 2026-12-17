@@ -113,3 +113,33 @@ class HashMemory:
             json.dump(self.seen, f)
         os.replace(tmp, self.path)
         self.dirty = False
+
+
+class ReadSignatures:
+    """What a reader read of a map's height file, kept by (the sha256 of that file as the folder holds it after the wet rules, the reader): the
+    view of it the reader's import took BEFORE the wet rules raised cells (the file in the folder is the raised one, which no reader read). A later
+    run compares the view of the map made again with the one recorded for the file it replaces: the same view, and the reader is kept. A file with
+    no record (the first run, or any folder a run with a cache did not leave) has none, and its readers are made again, as without a cache."""
+
+    def __init__(self, cache):
+        self.path = os.path.join(cache, 'read-signatures.json')
+        self.seen = {}
+        if os.path.exists(self.path):
+            with open(self.path, encoding='utf-8') as f:
+                self.seen = json.load(f)
+
+    @staticmethod
+    def name(file_sha, reader):
+        return '%s|%s' % (file_sha, reader)
+
+    def get(self, file_sha, reader):
+        return self.seen.get(self.name(file_sha, reader))
+
+    def put(self, file_sha, reader, signature):
+        self.seen[self.name(file_sha, reader)] = signature
+
+    def save(self):
+        tmp = self.path + '.part%d' % os.getpid()
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(self.seen, f)
+        os.replace(tmp, self.path)
