@@ -412,7 +412,7 @@ def test_a_caves_wall_is_the_donors_cliff_never_its_columns_or_ground_and_its_to
     tris += [('column01_01', t) for x in range(6) for t in wall(x, 3, 4.0)] + [('cliff01_com_rock', t) for x in range(2) for t in wall(x, 8, 1.0)]
     assert stand_in.donor_looks(tris)['wall'] == 'column01_01', 'the outdoor reading is unchanged'
     looks = stand_in.donor_looks(tris, cliffs=True)
-    assert looks['wall'] == 'cliff01_com_rock' and looks['wall_height'] == 1.0 and looks['top'] == 'cliff02_top'
+    assert looks['wall'] == 'cliff01_com_rock' and looks['wall_height'] == stand_in.CAVE_WALL_MIN and looks['top'] == 'cliff02_top'      # (the donor's cliffs stand 1.0: D-1159 raises them to the lowest)
     try:
         stand_in.donor_looks([t for t in tris if not t[0].startswith('cliff')], cliffs=True)
     except stand_in.SeviiError as e:
@@ -424,6 +424,35 @@ def test_a_caves_wall_is_the_donors_cliff_never_its_columns_or_ground_and_its_to
     faces = stand_in.made_faces(fm, lambda x, z: 0.0, dict(wall_height=1.0, top='t'), lambda x, z: fm['tiles'][z][x] == 'X')
     plain = stand_in.made_faces(fm, lambda x, z: 0.0, dict(wall_height=1.0), lambda x, z: fm['tiles'][z][x] == 'X')
     assert len(faces['top']) == 5 and len(faces['wall']) == len(plain['wall']) - 5 and faces['floor'] == plain['floor'] and 'top' not in plain
+
+
+def test_a_stand_in_caves_wall_height_is_the_donors_ninetieth_percentile_run_clamped_to_two_to_three_tiles():
+    # D-1159: stacked steep faces per cell, the union of their spans: a gap between two faces (a ledge) is not counted
+    assert stand_in.cliff_run([(0.0, 1.0), (0.5, 1.5), (3.0, 3.5)]) == 2.0
+    assert stand_in.cliff_run([]) == 0.0 and stand_in.cliff_run([(1.0, 1.0)]) == 0.0
+    h = stand_in.raised_wall_height
+    assert h([0.8] * 10) == 2.0 and h([1.0]) == 2.0, 'low cliffs are raised to 2.0'
+    assert h([4.0] * 10) == 3.0, 'tall cliffs stop at 3.0'
+    assert h([2.4] * 9 + [9.0]) == 3.0, 'one tall cell lifts the 90th percentile over the clamp'
+    assert abs(h([1.0] * 5 + [2.5] * 4 + [2.6]) - 2.5) < 0.1 and h([2.5] * 10) == 2.5, 'inside the clamp the run is the 90th percentile'
+    assert abs(h([0.0] + [2.2] * 9 + [8.0]) - 2.2) < 1e-9, 'one outlier either way does not move it'
+    try:
+        h([])
+    except stand_in.SeviiError:
+        pass
+    else:
+        raise AssertionError('no run, no height')
+    # a donor whose cell stands 2 high over 5 cells and 2.8 over 5 more: the 90th percentile is 2.8
+    wall = lambda x, z, lo, hi: [((x - .5, lo, z), (x + .5, lo, z), (x + .5, hi, z)), ((x - .5, lo, z), (x + .5, hi, z), (x - .5, hi, z))]
+    flat = [((0, 0, 0), (0, 0, 1), (1, 0, 0))]
+    tris = [('rockfloor', t) for t in flat] + [('cliff01_com_rock', t) for x in range(5) for t in wall(x, 0, 0.0, 2.0)] + [('cliff01_com_rock', t) for x in range(5, 10) for t in wall(x, 0, 0.0, 2.8)]
+    assert abs(stand_in.donor_looks(tris, cliffs=True)['wall_height'] - 2.8) < 1e-9
+    assert stand_in.donor_looks(tris)['wall_height'] == statistics_median([2.0] * 5 + [2.8] * 5), 'the outdoor reading is the median still'
+
+
+def statistics_median(v):
+    import statistics
+    return statistics.median(v)
 
 if __name__ == '__main__':
     for name, f in list(globals().items()):

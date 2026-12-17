@@ -434,15 +434,45 @@ def _normal_y(t):
     return abs(ny) / n if n else 0.0
 
 
+CAVE_WALL_MIN, CAVE_WALL_MAX = 2.0, 3.0      # D-1159: a stand-in cave's rock stands between these (tiles): never lower than a person is tall, never a tower
+
+
+def cliff_run(spans):
+    """D-1159: how high the steep faces of one cell stand when stacked: the length of the union of their vertical spans [(lo, hi)] (a ledge's gap between
+    two steep faces is not counted)."""
+    total, end = 0.0, -math.inf
+    for lo, hi in sorted(spans):
+        lo = max(lo, end)
+        if hi > lo:
+            total += hi - lo
+            end = hi
+    return total
+
+
+def raised_wall_height(runs):
+    """D-1159 ("Yes raise it for 1.0.0"): a stand-in cave's wall height, from the stacked steep run of each cell the donor's cliffs stand on: the 90th percentile
+    of those runs (linear between neighbours), clamped to CAVE_WALL_MIN..CAVE_WALL_MAX. The median (0.8 to 1 tile) left the walls one short block, under
+    the person who walks beside them."""
+    runs = sorted(runs)
+    if not runs:
+        raise SeviiError('the donor has no cliff run to measure')
+    at = 0.9 * (len(runs) - 1)
+    lo = math.floor(at)
+    p90 = runs[lo] + (runs[min(lo + 1, len(runs) - 1)] - runs[lo]) * (at - lo)
+    return min(CAVE_WALL_MAX, max(CAVE_WALL_MIN, p90))
+
+
 def donor_looks(mat_tris, cliffs=False):
     """SV-3, SV-4: from the donor's triangles [(material, triangle)] (tiles): its floor material (the one covering the most
     up-facing area), its wall material (the most steep area) and its wall height (the median, over the cells its steep faces
-    stand on, of how high they reach above the lowest of them in that cell). No height or name is typed.
+    stand on, of how high they reach above the lowest of them in that cell; for `cliffs`, D-1159: the 90th percentile of each cell's stacked steep run, from
+    2.0 to 3.0 tiles). No height or name is typed.
     `cliffs` (a Sevii cave, D-1136, BUG-9880a27e): the wall is the largest steep material that is a cliff (SV-4: the donor's largest
     rock/cliff material; cliff followed by a digit, as area_rules.is_cliff_face reads it), the height is measured on the faces of cliff
     materials only, and `top` is the largest up-facing cliff material (the wall's own when the donor has none): the donor's columns and
     ground pictures are no rock wall. A donor with no cliff material stops the import (SeviiError). The outdoor caller keeps today's reading."""
     floor, wall, cells, top = {}, {}, {}, {}
+    spans = {}      # D-1159: a cliff cell's steep faces' vertical spans
     for mat, t in mat_tris:
         ny, a = _normal_y(t), _area(t)
         is_cliff = bool(re.match(r'cliff\d', mat or ''))
@@ -455,11 +485,13 @@ def donor_looks(mat_tris, cliffs=False):
             c = (math.floor(sum(v[0] for v in t) / 3 + 0.5), math.floor(sum(v[2] for v in t) / 3 + 0.5))
             lo, hi = cells.get(c, (math.inf, -math.inf))
             cells[c] = (min(lo, min(v[1] for v in t)), max(hi, max(v[1] for v in t)))
+            spans.setdefault(c, []).append((min(v[1] for v in t), max(v[1] for v in t)))
     if not floor or not wall:
         raise SeviiError(f"the donor has no {'floor' if not floor else 'cliff wall' if cliffs else 'wall'} faces")
     looks = dict(floor=max(floor, key=floor.get), wall=max(wall, key=wall.get),
                  wall_height=statistics.median(hi - lo for lo, hi in cells.values()))
     if cliffs:
+        looks['wall_height'] = raised_wall_height([cliff_run(v) for v in spans.values()])      # D-1159
         looks['top'] = max(top, key=top.get) if top else looks['wall']
     return looks
 

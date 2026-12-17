@@ -1,0 +1,10 @@
+{
+  "id": "route16-gates-reach-both-doors",
+  "areas": [
+    "route16",
+    "route18"
+  ],
+  "changes": "Route 16's upper gate and Route 18's gate are shorter in Let's Go than in FireRed, so a door of each had no building: stone fillers or a bare opening stood there. Each gate is now drawn from each of its doors at one size and the two halves are joined in the middle (Route 18's gate, one in each of two Let's Go models, is joined the same way, the floor following the ground between them), so the gate is as long as FireRed's and both doors are set in it. Route 16's lower gate is not changed.",
+  "gains": "on Route 16's upper gate and on Route 18's gate, a building round both doors, not a gap between stones",
+  "at": "1.0.0"
+}
