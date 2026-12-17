@@ -129,6 +129,42 @@ mod tests {
         assert!(faults.is_empty(), "legs clean: {}\nfaults:\n{}", clean.join(" "), faults.join("\n"));
     }
 
+    /// BUG-d61710df (P12): the world's copy of a map drops every person with a hide flag (ARTICUNO's), so a `Sail(map, Some(who))` from another map cannot find
+    /// him there; the walker then sails to the MAP (story_smoke.rs `sail_route`) and only on the map is a missing person a stop. So every such act must name a person
+    /// the game's own data puts on that map (a person who is in no map's objects would stop the sail for ever), and where the world's copy lacks him the player must
+    /// not be on that map before the act without the person being there to find (the beat before puts him on the map = the person is looked up in the world as it stands).
+    #[test]
+    fn every_sail_to_a_person_names_one_the_map_has_and_the_walker_can_find() {
+        let world = world();
+        let people = actors::Data::source();
+        let mut faults = Vec::new();
+        let mut here: Option<String> = None;
+        for beat in chain() {
+            for act in beat.acts {
+                if let Act::Sail(map, Some(who)) = *act {
+                    let on_map: Vec<&actors::Object> = people_of(&people, map).into_iter().filter(|o| o.script.ends_with(who)).collect();
+                    if on_map.is_empty() {
+                        faults.push(format!("{}: Sail({map}, {who}): no such person on {map} in the game's data", beat.name));
+                    }
+                    let in_copy = world.maps.iter().find(|m| m.id == map).is_some_and(|m| m.npcs.iter().any(|n| n.script.ends_with(who)));
+                    if !in_copy && here.as_deref() != Some(map) && here.is_none() {
+                        faults.push(format!("{}: Sail({map}, {who}): the world's copy hides him and the player's map is unknown (after a ferry): the sail cannot start", beat.name));
+                    }
+                }
+                match *act {
+                    Act::Sail(map, _) => here = Some(map.to_string()),
+                    Act::Ferry(..) => here = None,
+                    _ => {
+                        if let Some((map, _)) = target_of(act) {
+                            here = Some(map.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
+
     // ---------------------------------------------------------------------------------------------------------------------------------
     // The three faults that cost P02 three play-test rounds (12-17), read from the data the game ships, for every leg: a Go over water
     // that needs SURF (and so a Sail), a Spar that cannot fight a person of the map (one behind boulders, or one whose script holds its
