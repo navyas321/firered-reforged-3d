@@ -434,7 +434,7 @@ def soften_edges(fm, grid, res, maps, made, cap=CENTRE_STEP, rows=3, log=print):
     """A walkable cell never rises more than the walk allows in one step where FireRed has no ledge, at a border: the
     centres of two cells either side of a border (both walkable, no ledge) differ by at most `cap`. The edge's own height
     is kept (the seam stays level, WR-7); where the centres differ more, the map's ground is eased toward the neighbour's
-    centre over the rows nearest the border (nothing at the edge, the whole excess at the cell's centre, none from `rows`).
+    centre over the rows nearest the border (nothing at the first sample row beside the edge, the whole excess at the cell's centre, none from `rows`).
     Only against a neighbour already made; one rule for every border. Changes `grid`; returns the cells eased."""
     H, W = len(grid), len(grid[0])
     eased = 0
@@ -470,7 +470,8 @@ def soften_edges(fm, grid, res, maps, made, cap=CENTRE_STEP, rows=3, log=print):
                 x, z = (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
                 d = {'up': z + 0.5, 'down': len(fm['tiles']) - 0.5 - z, 'left': x + 0.5, 'right': len(fm['tiles'][0]) - 0.5 - x}[c['direction']]
                 if 0 < d < rows:
-                    w = d / 0.5 if d < 0.5 else (rows - d) / (rows - 0.5)
+                    # BUG-ddda6afb: the first sample row (d = BLEND_INSET) is the edge the blend met the neighbour at: it takes none of the easing
+                    w = max(d - BLEND_INSET, 0.0) / (0.5 - BLEND_INSET) if d < 0.5 else (rows - d) / (rows - 0.5)
                     r = at(x if c['direction'] in ('up', 'down') else z)
                     if r:
                         grid[j][i] = round(grid[j][i] + r * w, 3)
@@ -728,6 +729,11 @@ def _level_once(fm, grid, res, cap, log, free=()):
             fx = x - i0
             v = (D(i0, j0) * (1 - fx) + D(i0 + 1, j0) * fx) * (1 - fz) + (D(i0, j0 + 1) * (1 - fx) + D(i0 + 1, j0 + 1) * fx) * fz
             if v:
+                # BUG-ddda6afb: on a side another map meets, the change fades to nothing at the first sample row (the edge the blend met the neighbour
+                # at), as the easing's does: the row beside a border stays where the blend put it, whatever the cells behind it move.
+                for side, d in (('up', z + 0.5), ('down', H - 0.5 - z), ('left', x + 0.5), ('right', W - 0.5 - x)):
+                    if side in sides and d < 0.5:
+                        v *= max(d - BLEND_INSET, 0.0) / (0.5 - BLEND_INSET)
                 grid[j][i] = round(grid[j][i] + v, 3)
     log(f"{fm['id']}: {len(delta)} walkable cell(s) eased so no two walkable neighbours stand more than {cap} apart (no riser)")
     return len(delta)
