@@ -65,6 +65,20 @@ mod min_checks_tests {
 }
 
 #[cfg(test)]
+mod flight_checks_tests {
+    use super::{flight_script, Step};
+
+    /// The flight smoke asks for eight checks (`min_checks`): its script must record all eight, the last one the held-X landing on the tile he rose from.
+    /// (D-565 had dropped that step: a run could never reach eight and failed with "too few checks" whatever the game did.)
+    #[test]
+    fn the_flight_script_records_the_eight_checks_it_asks_for() {
+        let names: Vec<&str> = flight_script().iter().filter_map(|s| if let Step::Check(n) = s { Some(*n) } else { None }).collect();
+        assert_eq!(names.len(), 8, "{names:?}");
+        assert_eq!(names.last().copied(), Some("held X: back on the tile he rose from"));
+    }
+}
+
+#[cfg(test)]
 mod pace_tests {
     use super::{ride_pace, BICYCLE_PACE, BICYCLE_STEP, RIDE_CELLS, WATER_STEP};
 
@@ -922,6 +936,8 @@ fn flight_script() -> Vec<Step> {
     v.extend([Step::Press(KeyCode::KeyX), Step::UntilLine, Step::Check("no landing on the water"), Step::Dismiss, Step::Wait(20)]);
     v.extend([Step::HoldUntilHome(KeyCode::ArrowUp), Step::Press(KeyCode::KeyX), Step::SkyLanded, Step::Check("landed on the shore, low again"), Step::Shot("ride-flight-06-landed")]);
     v.extend([Step::Press(KeyCode::KeyX), Step::SkyAtRest, Step::HoldUntilAnswer(KeyCode::ArrowUp), Step::UntilLine, Step::Check("a closed sky turns him round"), Step::Shot("ride-flight-07-closed-sky"), Step::Dismiss, Step::Wait(20)]);
+    // FireRed's held flight lands him back on the tile he rose from (FL-13). D-565 took this step out, and the smoke has asked for eight checks since.
+    v.extend([Step::Hold(KeyCode::KeyX, 60), Step::Wait(150), Step::Check("held X: back on the tile he rose from"), Step::Shot("ride-flight-08-home"), Step::Wait(10)]);
     v
 }
 
