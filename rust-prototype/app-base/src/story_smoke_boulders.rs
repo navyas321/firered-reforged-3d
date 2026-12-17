@@ -219,7 +219,13 @@ fn is_goal(m: &Map, c: Cell) -> bool {
 
 /// Whether the player may stand on the cell with the boulder at `b` (a wall for him) and the room's other objects where they are.
 fn free_for_player(m: &Map, b: Cell, c: Cell) -> bool {
-    m.in_bounds(c) && m.terrain_walkable(c) && c != b && m.behavior(c) != MB_FALL_WARP && !surfable_behavior(m.behavior(c)) && !m.npcs.iter().any(|n| !n.invisible && n.at != b && !fallen(m, n) && n.claims(c))
+    free_for_player_from(m, b, b, c)
+}
+
+/// `free_for_player` for the boulder now at `b` that the room's table still holds at `origin` (a boulder pushed more than once leaves its first cell):
+/// the object at `origin` is that boulder, no wall where it stood.
+fn free_for_player_from(m: &Map, b: Cell, origin: Cell, c: Cell) -> bool {
+    m.in_bounds(c) && m.terrain_walkable(c) && c != b && m.behavior(c) != MB_FALL_WARP && !surfable_behavior(m.behavior(c)) && !m.npcs.iter().any(|n| !n.invisible && n.at != origin && !fallen(m, n) && n.claims(c))
 }
 
 /// IsElevationMismatchAt (pokefirered src/event_object_movement.c 8346-8362, asked by GetCollisionAtCoords 4839 before any object): one
@@ -232,8 +238,8 @@ fn heights_meet(m: &Map, from: Cell, to: Cell) -> bool {
 }
 
 /// Whether the boulder at `b` may be pushed onto `t`.
-fn free_for_boulder(m: &Map, b: Cell, t: Cell) -> bool {
-    m.in_bounds(t) && m.terrain_walkable(t) && m.behavior(t) != MB_CAVE_DOOR && !surfable_behavior(m.behavior(t)) && !m.npcs.iter().any(|n| !n.invisible && n.at != b && !fallen(m, n) && n.claims(t))
+fn free_for_boulder(m: &Map, origin: Cell, t: Cell) -> bool {
+    m.in_bounds(t) && m.terrain_walkable(t) && m.behavior(t) != MB_CAVE_DOOR && !surfable_behavior(m.behavior(t)) && !m.npcs.iter().any(|n| !n.invisible && n.at != origin && !fallen(m, n) && n.claims(t))
 }
 
 /// `aim`: the switch the boulder is to rest on (it may be pushed over others on the way); None, the first goal it reaches.
@@ -251,7 +257,7 @@ fn push_one(m: &Map, player: Cell, start: Cell, aim: Option<Cell>) -> Option<Vec
         while let Some(c) = flood.pop_front() {
             for d in DIRECTIONS {
                 let n = c.offset(d);
-                if reached.contains(&n) || !free_for_player(m, b, n) || !heights_meet(m, c, n) {
+                if reached.contains(&n) || !free_for_player_from(m, b, start, n) || !heights_meet(m, c, n) {
                     continue;
                 }
                 reached.insert(n);
@@ -265,7 +271,7 @@ fn push_one(m: &Map, player: Cell, start: Cell, aim: Option<Cell>) -> Option<Vec
                     continue;
                 }
                 let t = b.offset(d);
-                if !free_for_boulder(m, b, t) || !heights_meet(m, behind, b) || !heights_meet(m, b, t) {
+                if !free_for_boulder(m, start, t) || !heights_meet(m, behind, b) || !heights_meet(m, b, t) {
                     continue;
                 }
                 // The walk from `p` to `behind`, then the push.
@@ -491,20 +497,5 @@ mod tests {
         let mut want = switches;
         want.sort_by_key(|c| (c.0, c.1));
         assert_eq!(pressed, want, "each switch once");
-    }
-
-    #[test]
-    fn debug_tanoby_pairs() {
-        let world: World = serde_json::from_str(&std::fs::read_to_string(firered_native_prototype::game_data("world.json")).unwrap()).unwrap();
-        let m = world.map("tanoby_key");
-        let start = m.warps[0].at;
-        let free = free_switches(m);
-        let waiting: Vec<Cell> = m.npcs.iter().filter(|n| n.pushable() && !n.invisible && n.leaving.is_none() && !is_goal(m, n.at)).map(|n| n.at).collect();
-        eprintln!("DBG start {start:?} free {free:?} waiting {waiting:?}");
-        for b in &waiting {
-            let row: Vec<String> = free.iter().map(|t| match push_one(m, start, *b, Some(*t)) { Some(p) => p.len().to_string(), None => "-".into() }).collect();
-            eprintln!("DBG boulder {b:?}: {}", row.join(" "));
-        }
-        eprintln!("DBG plug {:?}", plug(m, start, &free, &mut HashSet::new()).map(|p| p.len()));
     }
 }
