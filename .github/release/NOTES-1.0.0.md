@@ -30,7 +30,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - Warps follow FireRed's rule: Seafoam's boulder puzzle, the Dotted Hole, the Pokémon Mansion and Victory Road can be finished.
 - Setup finishes the Let's Go step on every map, and says what went wrong with a file it cannot copy or when memory runs out.
 - A white-out resets the Elite Four, as in FireRed.
-- Saffron City's Gym no longer stands over a street cell, and Route 16 and Route 18's gates have a building round both doors.
+- Saffron City's Gym no longer stands over a street cell, and Route 16's upper gate and Route 18's gate have a building round both doors.
 - Double battles: the foe trainer switches and uses items as FireRed's AI does, and the POKé FLUTE is a battler's action.
 - Under the Modern rules ALLY SWITCH, GASTRO ACID and PSYCHO SHIFT work.
 
