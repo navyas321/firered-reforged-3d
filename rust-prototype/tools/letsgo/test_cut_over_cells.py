@@ -71,8 +71,8 @@ def test_a_wall_over_a_walkable_cell_is_cut_between_a_quarter_and_two_and_closed
     assert pieces_over(path, (1, 0), 2.0, 3.01) > 0, 'what stands over 2.0 stays (D-617: eaves)'
     assert pieces_over(path, (1, 0), -1.0, 0.25) > 0, 'what is under a quarter stays'
     assert pieces_over(path, (0, 0), 0.25, 2.0) > 0, 'the cell beside it, which FireRed blocks, keeps its wall'
-    # the closing quad stands on the border x = 0.5 between the cells, from the ground up to the top of what was cut (2.0)
-    quad = [t for t in read_tris(path) if all(abs(v[0] - 0.5) < 1e-4 for v in t) and max(v[2] for v in t) - min(v[2] for v in t) > 0.9]
+    # the closing quad stands MARGIN into the blocked cell beside it (x = 0.5 - MARGIN, so no sample of the walk measure falls in the cell), from the ground up to the top of what was cut (2.0)
+    quad = [t for t in read_tris(path) if all(abs(v[0] - (0.5 - G.MARGIN)) < 1e-4 for v in t) and max(v[2] for v in t) - min(v[2] for v in t) > 0.9]
     assert quad and abs(max(v[1] for t in quad for v in t) - 2.0) < 1e-4, quad
 
 

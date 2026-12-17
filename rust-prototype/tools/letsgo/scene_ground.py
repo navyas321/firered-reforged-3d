@@ -245,7 +245,10 @@ def cut_walk_band(path, walk, blocked, turn, slide, floor_y, head, clearance):
     return dropped, closed
 
 
-def _world_pieces(tri, low, high):
+MARGIN = 0.04      # D-1152: the cut reaches this far past a cell's border into the cells beside it, so what is left has its edge in them, not on the border
+
+
+def _world_pieces(tri, low, high, extra=((), ())):
     """`scene_fit._pieces` for a triangle in tile coordinates (a cell's border at k + 0.5): cut on the cell borders and at heights `low` and `high`."""
     pieces = [list(tri)]
     for axis in (0, 2, 1):
@@ -254,8 +257,8 @@ def _world_pieces(tri, low, high):
         if axis == 1:
             planes = [y for y in (low, high) if lo < y < hi]
         else:
-            planes = [k + 0.5 for k in range(math.floor(lo + 0.5), math.floor(hi + 0.5))]
-            planes = [v for v in planes if lo < v < hi]
+            planes = [k + 0.5 for k in range(math.floor(lo + 0.5), math.floor(hi + 0.5))] + list(extra[0 if axis == 0 else 1])
+            planes = sorted({round(v, 6) for v in planes if lo < v < hi})
         for v in planes:
             nxt = []
             for pc in pieces:
@@ -294,6 +297,8 @@ def cut_over_cells(path, cells, blocked, ground, low=0.25, high=2.0):
         if nd is not root and ("mesh" in nd) and any(k in nd for k in ("translation", "rotation", "scale", "matrix")):
             raise SystemExit(f"scene_ground: the node {nd.get('name')} of {path} has a transform of its own: the building is not cut")
     cells = {tuple(c) for c in cells}
+    margins = (sorted({c[0] + d * (0.5 + MARGIN) for c in cells for d in (-1, 1)}), sorted({c[1] + d * (0.5 + MARGIN) for c in cells for d in (-1, 1)}))
+    inside = lambda cx, cz: next((c for c in sorted(cells) if abs(cx - c[0]) < 0.5 + MARGIN - 1e-6 and abs(cz - c[1]) < 0.5 + MARGIN - 1e-6), None)
     drawn = {nd["mesh"] for nd in j["nodes"] if "mesh" in nd}
     body = bytes(blob)
     to_world = lambda v: [tx + sc * v[0], sc * v[1], tz + sc * v[2]] + list(v[3:])
@@ -333,14 +338,14 @@ def cut_over_cells(path, cells, blocked, ground, low=0.25, high=2.0):
                     out_idx += idx[t:t + 3]
                     continue
                 xs, zs = [v[0] for v in tri], [v[2] for v in tri]
-                near = any(min(xs) < c[0] + 0.5 + 1e-6 and max(xs) > c[0] - 0.5 - 1e-6 and min(zs) < c[1] + 0.5 + 1e-6 and max(zs) > c[1] - 0.5 - 1e-6 for c in cells)
+                near = any(min(xs) < c[0] + 0.5 + MARGIN and max(xs) > c[0] - 0.5 - MARGIN and min(zs) < c[1] + 0.5 + MARGIN and max(zs) > c[1] - 0.5 - MARGIN for c in cells)
                 if not near:
                     out_idx += idx[t:t + 3]
                     if (cx0 := (math.floor(sum(xs) / 3 + 0.5), math.floor(sum(zs) / 3 + 0.5))) and lo_y <= sum(ys) / 3 < hi_y:
                         held.add(cx0)
                     continue
                 kept, gone = [], []
-                for pc in _world_pieces(tri, lo_y, hi_y):
+                for pc in _world_pieces(tri, lo_y, hi_y, margins):
                     if scene_fit._area(pc) < 1e-6:
                         continue
                     cx = sum(v[0] for v in pc) / len(pc)
@@ -348,8 +353,9 @@ def cut_over_cells(path, cells, blocked, ground, low=0.25, high=2.0):
                     cz = sum(v[2] for v in pc) / len(pc)
                     s = (math.floor(cx + 0.5), math.floor(cz + 0.5))
                     inband = lo_y <= cy < hi_y
-                    if inband and s in cells and not _on_cell_border(pc):
-                        gone.append((s, pc))
+                    cut_s = inside(cx, cz) if inband else None
+                    if cut_s is not None:
+                        gone.append((cut_s, pc))
                     else:
                         kept.append(pc)
                         if inband:
@@ -378,12 +384,13 @@ def cut_over_cells(path, cells, blocked, ground, low=0.25, high=2.0):
                     nb = (s[0] + d[0], s[1] + d[1])
                     if nb not in blocked or nb not in held:
                         continue
-                    x0 = x1 = s[0] + 0.5 * d[0]
-                    z0 = z1 = s[1] + 0.5 * d[1]
+                    reach = 0.5 + MARGIN
+                    x0 = x1 = s[0] + reach * d[0]
+                    z0 = z1 = s[1] + reach * d[1]
                     if d[0]:
-                        z0, z1 = s[1] - 0.5, s[1] + 0.5
+                        z0, z1 = s[1] - reach, s[1] + reach
                     else:
-                        x0, x1 = s[0] - 0.5, s[0] + 0.5
+                        x0, x1 = s[0] - reach, s[0] + reach
                     corners = [(x0, floor, z0), (x1, floor, z1), (x1, top, z1), (x0, top, z0)]
                     u = [corners[1][i] - corners[0][i] for i in range(3)]
                     w = [corners[2][i] - corners[0][i] for i in range(3)]

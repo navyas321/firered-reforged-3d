@@ -72,3 +72,50 @@ def test_the_bounds_of_the_cut():
     assert not free([(6, 4)], door=[(6, 4)]), 'never a door cell or the cell in front of a door'
     assert not free([(6, 4)], cover=[(6, 5), (5, 4), (7, 4), (6, 3)]), 'no walkable neighbour the building leaves free: a tunnel into the building'
     assert free([(6, 4)], cover=[(5, 4), (7, 4), (6, 3)]), 'one free neighbour is enough (a notch at the edge)'
+
+
+def covered_by(path, fm, res, grid, skip=()):
+    """The cells one walks on that the building's glb covers by the placement's own measure (area_rules.placed_cells): half or more of the cell's samples
+    (world_fit.SUB squared) under a standing triangle between a quarter tile and head height over the ground, the ground read at the triangle's middle."""
+    import terrain
+    import world_fit
+    import scenery_kinds
+    import area_rules
+    samples = {}
+    for _, mat, tri in world_fit.glb_triangles(path, materials=True):
+        if mat and scenery_kinds.kind(mat) == 'walk':
+            continue
+        g = terrain.sample(res, grid, sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
+        for sx, sz in world_fit.low_samples(tri, g):
+            samples.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), set()).add((sx, sz))
+    return sorted(c for c, ss in samples.items() if len(ss) >= world_fit.SUB ** 2 / 2 and area_rules.walkable(fm, *c) and c not in skip)
+
+
+def test_the_cut_buildings_of_the_import_cover_no_cell_one_walks_on():
+    """The census over an import (FIRERED_LETSGO_ASSETS): Saffron's Gym with the Dojo and Route 16's gate building, the two the cut changed, stand on no
+    cell one walks on beyond their own door cells."""
+    import json
+    import pytest
+    assets = os.environ.get('FIRERED_LETSGO_ASSETS')
+    if not assets or not os.path.exists(os.path.join(assets, 'letsgo', 'scenery.json')):
+        pytest.skip('no import named (FIRERED_LETSGO_ASSETS)')
+    import register_areas
+    try:
+        maps = register_areas.world()
+    except FileNotFoundError as e:
+        pytest.skip(str(e))
+    import area_rules
+    root = os.path.join(assets, 'letsgo')
+    man = json.load(open(os.path.join(root, 'scenery.json'), encoding='utf-8'))
+    from test_standin_signs import placed_scenes
+    seen = {}
+    for mid, tile in (('saffron', (46, 12)), ('route16', (20, 13))):
+        h = json.load(open(os.path.join(root, f'{mid}_height.json'), encoding='utf-8'))
+        fm = maps[mid]
+        doors = {(x, z) for z in range(len(fm['tiles'])) for x in range(len(fm['tiles'][0])) if (fm.get('behaviors') or [0] * 9999)[z * len(fm['tiles'][0]) + x] in area_rules.DOOR_BEHAVIOURS}
+        for b, f in placed_scenes(man, mid):
+            if tuple(int(c) for c in b['tile']) != tile:
+                continue
+            seen[mid] = covered_by(os.path.join(root, f), fm, h['res'], h['grid'], skip=doors)
+    print('cells one walks on under the cut buildings:', seen)
+    assert set(seen) == {'saffron', 'route16'} and not any(seen.values()), seen
