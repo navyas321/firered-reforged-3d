@@ -44,7 +44,7 @@ pub(super) const BEATS: &[Beat] = &[
     // (data check of 12-16: a flood fill of the room with its boulders as walls reaches 18 cells and no way to B4F; a search over the boulders finds
     // the way in 53 steps). A walk with `Go` stands there; `Clear` pushes them aside, to the cell above the ladder (5, 18, not the warp: `clear` never steps onto one).
     Beat { name: "The Ruby Path's RUBY", reached: |w| has_item(w.session, "ITEM_RUBY"), acts: &[Act::Clear("mt_ember_ruby_path_b2f", (13, 8)), Act::Clear("mt_ember_ruby_path_b3f", (5, 18)), Act::Go("mt_ember_ruby_path_b5f", None), Act::Take("Ruby")] },
-    Beat { name: "The RAINBOW PASS from CELIO", reached: |w| has_item(w.session, "ITEM_RAINBOW_PASS"), acts: &[Act::Go("mt_ember_ruby_path_b3f", None), Act::Go("mt_ember_ruby_path_b2f", None), Act::Go("mt_ember_ruby_path_b1f", None), Act::Sail("one_island_center", None), Act::Talk("one_island_center", "Celio")] },
+    Beat { name: "The RAINBOW PASS from CELIO", reached: |w| has_item(w.session, "ITEM_RAINBOW_PASS"), acts: &[Act::Go("mt_ember_ruby_path_b3f", None), Act::Clear("mt_ember_ruby_path_b3f", (2, 4)), Act::Go("mt_ember_ruby_path_b2f", None), Act::Clear("mt_ember_ruby_path_b2f", (2, 7)), Act::Go("mt_ember_ruby_path_b1f", None), Act::Sail("one_island_center", None), Act::Talk("one_island_center", "Celio")] },
     // ---- P03: Four Island's Icefall Cave: the Rockets of its back room beaten, LORELEI's HM07.
     Beat {
         name: "The ferry from One Island to Four Island",
@@ -129,12 +129,24 @@ mod tests {
         }
     }
 
-    /// P02.8 (BUG-4ef4e95e): the way back from the RUBY is walked a floor at a time (B3F, B2F, B1F), then sailed, never as one plan from B5F.
+    /// P02.8 (BUG-4ef4e95e): the way back from the RUBY is walked a floor at a time, B3F, B2F, B1F, then sailed, never as one plan from B5F (the
+    /// boulders pushed aside going down are back at their homes on a floor the player has left, so a plan across floors is shut at B3F and B2F),
+    /// and on each of the first two the boulders are cleared where the way back needs it (`Clear` is done at once where the way is open: B3F's
+    /// (15, 13) may stand in it). The two clears have a plan from where the way down leaves the player: B3F's from (5, 18) to (2, 4), B2F's
+    /// from (13, 8) to (2, 7).
     #[test]
-    fn the_way_back_from_the_ruby_goes_floor_by_floor() {
+    fn the_way_back_from_the_ruby_goes_floor_by_floor_clearing_boulders_where_it_needs() {
+        use firered_native_prototype::{Cell, route::{At, route}};
         let beat = BEATS.iter().find(|b| b.name == "The RAINBOW PASS from CELIO").expect("the beat");
-        let maps: Vec<&str> = beat.acts.iter().filter_map(|a| match a { Act::Go(m, None) | Act::Sail(m, None) => Some(*m), _ => None }).collect();
-        assert_eq!(maps, ["mt_ember_ruby_path_b3f", "mt_ember_ruby_path_b2f", "mt_ember_ruby_path_b1f", "one_island_center"]);
+        let maps: Vec<&str> = beat.acts.iter().filter_map(|a| match a { Act::Go(m, None) | Act::Sail(m, None) | Act::Clear(m, _) => Some(*m), _ => None }).collect();
+        assert_eq!(maps, ["mt_ember_ruby_path_b3f", "mt_ember_ruby_path_b3f", "mt_ember_ruby_path_b2f", "mt_ember_ruby_path_b2f", "mt_ember_ruby_path_b1f", "one_island_center"]);
+        let w = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        for (map, from, to) in [("mt_ember_ruby_path_b3f", Cell(5, 18), Cell(2, 4)), ("mt_ember_ruby_path_b2f", Cell(13, 8), Cell(2, 7))] {
+            let at = At { map: map.into(), cell: from, elevation: w.map(map).elevation(from) };
+            let open = route(&w, &at, map, Some(to)).is_some();
+            let pushes = super::super::story_smoke_boulders::clear(&w, map, from, to).is_some();
+            assert!(open || pushes, "{map}: from {from:?} to {to:?} the way is open or the boulders can be cleared");
+        }
     }
 
     /// P05 reads the Rocket Warehouse's door before it goes in: the door is a sign of the meadow (FiveIsland_Meadow map.json bg_events, the
