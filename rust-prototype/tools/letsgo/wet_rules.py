@@ -712,9 +712,15 @@ def write_foam(path, strips, rates):
     prims = []
     for (name, src), items in sorted(by_mat.items()):
         j, b = glb_merge.read(src)
-        mi = next(k for k, m in enumerate(j['materials']) if m.get('name') == name)
+        # `name` is the label world_fit.glb_triangles gives a triangle's material, which it cuts at a '|' unless asked for the pictures: the file's own material
+        # is the one with that name, else the one whose name begins with it.
+        base = (name or '').split('|')[0]
+        mi = next((k for k, m in enumerate(j['materials']) if m.get('name') == name), None)
+        if mi is None:
+            mi = next(k for k, m in enumerate(j['materials']) if (m.get('name') or '').split('|')[0] == base)
         material = _copy_material(out, j, b, mi)
-        rate = rates.get(name, ((1.0, 0.0, 0.0, 1.0), src))[0]
+        own = j['materials'][mi].get('name')
+        rate = rates.get(own, rates.get(name, ((1.0, 0.0, 0.0, 1.0), src)))[0]
         pos, uvs, nrm, idx = [], [], [], []
         for x0, z0, x1, z1, depth, lo, hi, _, _, (ox, oz) in items:
             base = len(pos)

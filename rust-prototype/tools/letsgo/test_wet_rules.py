@@ -370,11 +370,11 @@ class Wet(unittest.TestCase):
         self.assertEqual(float_census.on_the_grid(feet(), now.at), [], "every foot on the ground the game draws now: W1's over the bed")
         self.assertEqual(len(moved), 2, 'the tree and the boulder over cell 2 moved; the tree over cell 3 did not')
 
-    def foam_file(self, folder, quads, name='foam.glb'):
+    def foam_file(self, folder, quads, name='foam.glb', material='wave_com'):
         """A foam file the way Let's Go's is: quads (x0, x1, z0, z1) at -0.47 in a material of the wave kind."""
         g = gf2glb.GLB()
         foam = dict(kind=6, shader='FieldWaterShader02', tex=[], cloud=-1)
-        mi = g.material('wave_com', None, False, True, color=(1, 1, 1, 1.0), extras=foam)
+        mi = g.material(material, None, False, True, color=(1, 1, 1, 1.0), extras=foam)
         pos, uvs, idx = [], [], []
         for x0, x1, z0, z1 in quads:
             base = len(pos)
@@ -448,6 +448,20 @@ class Wet(unittest.TestCase):
             self.assertGreater((bz - az) * (cx - ax) - (bx - ax) * (cz - az), 0, "a strip faces up")
         j = wet_rules.harbour_rules._read(out)[0]
         self.assertEqual([m['extras']['lg']['kind'] for m in j['materials']], [6], "in the model's own foam material")
+
+    def test_a_strip_is_written_in_a_foam_material_whose_name_carries_a_picture_suffix(self):
+        # The foam triangles name their material as world_fit.glb_triangles does, cut at "|" (a Let's Go material is "wave_com|<picture>"); write_foam looks the
+        # file's own material up by that label (the first import of the 27 maps stopped in it: StopIteration).
+        folder = tempfile.mkdtemp()
+        path = self.foam_file(folder, [(1.0, 5.0, 1.15, 1.45)], material='wave_com|0123abcd')
+        before = wet_rules.foam_triangles([path])
+        wet_rules.take_foam(path, self.POND)
+        strips = wet_rules.shore_strips(self.POND, before, wet_rules.foam_triangles([path]))
+        self.assertTrue(strips)
+        out = os.path.join(folder, 'strips.glb')
+        wet_rules.write_foam(out, strips, {})
+        j = wet_rules.harbour_rules._read(out)[0]
+        self.assertEqual([m['name'] for m in j['materials']], ['wave_com|0123abcd'], "the model's own material, name whole")
 
     def test_the_waters_top_on_each_water_cell_is_the_highest_body_the_files_draw_there_and_goes_in_the_height_file(self):
         # BUG-6d255100: Route 23's sea is drawn at 2.75 over a bed at 1.37, and RED surfing was drawn on the bed, 1.38 under it. The import
