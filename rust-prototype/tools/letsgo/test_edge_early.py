@@ -33,6 +33,8 @@ if os.environ.get('FAKE_SIGNAL') == '1':
     json.dump(edge, open(os.path.join(out, m + '_edge.json'), 'w'))
     open(os.path.join(out, m + '_edge.done'), 'w').close()
 time.sleep(end_after)
+if os.environ.get('FAKE_ORPHAN') == '1':      # a pool worker: holds this part's output pipe, carries the parent id on its command line
+    import subprocess; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)', 'parent_pid=%d' % os.getpid()])
 if code:
     sys.exit(code)
 json.dump(dict(edge, extra='final'), open(os.path.join(out, m + '_height.json'), 'w'))
@@ -203,3 +205,11 @@ def test_on_one_real_map_the_edge_snapshot_and_read_kept_equal_the_final_files(t
     env = dict(os.environ, FR3D_LETSGO_FIELD_BASE='0', FR3D_LETSGO_FIELD_TOTAL='1', FR3D_LETSGO_WORK=str(work), FR3D_LETSGO_NO_WALLS='1')
     r = subprocess.run([sys.executable, '-I', '-u', str(script), HERE, romfs, str(out), 'one_island'], env=env, capture_output=True, text=True, timeout=1500)
     assert r.returncode == 0 and 'EQUAL' in r.stdout, (r.stdout[-800:], r.stderr[-800:])
+
+
+def test_a_part_that_dies_while_a_worker_of_it_holds_its_pipe_fails_the_run_within_seconds():
+    t = time.time()
+    r = run([['a']], {}, env={'FAKE_a': '0,0.5,3', 'FAKE_ORPHAN': '1'})
+    took = time.time() - t
+    assert r['err'] is not None and r['err'].returncode == 3
+    assert took < 10, 'the run hung %.0f s on the orphan holding the pipe' % took
