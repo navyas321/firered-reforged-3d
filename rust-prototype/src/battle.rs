@@ -5860,7 +5860,7 @@ impl Battle {
             self.show(ShowEvent::HealthBarUpdate { side: who as u8, from, to, max, plays: true });
             self.show(ShowEvent::DataHpUpdate { side: who as u8, from, to, max, substitute: false });
         }
-        self.log.extend(lines);
+        self.log.extend(lines); // battle-line-source: the bag's own lines (item_use), said as a single battle's item says them
         crate::engine::player_uses_item_as(self, all, battler)
     }
     /// A turn that stopped at a faint goes on, the places filled (`replace_double`), from where it stopped. It stops again at the
