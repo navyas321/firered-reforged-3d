@@ -1353,7 +1353,10 @@ def apply(out, mid, fm, log=print, maps=None):
         for c, l, _ in water:
             levels.setdefault(c, l)
         material = bank_material(files, max(levels.values())) if levels else None
-        faces = bank_faces(fm['tiles'], levels, GroundAt(files).at) if material else []
+        drawn = GroundAt(files)
+        # Where the files draw no ground at the land edge (a piece a later step of the import adds), the grid's height there is the edge's top.
+        top_at = lambda x, z: drawn.at(x, z) or [terrain.sample(res, heights['grid'], x, z)]
+        faces = bank_faces(fm['tiles'], levels, top_at) if material else []
         if faces:
             dst = os.path.join(out, BANK_FILE % mid)
             info = write_bank(dst, faces, *material)
