@@ -764,7 +764,7 @@ fn needs_heal(session: &persistence::Session) -> bool {
             .map(|(_, pp)| u32::from(pp))
             .sum()
     };
-    session.state.party.first().is_some_and(|m| m.hp * 2 < m.stats[0] || attack_pp(m) < 10) || session.state.party.iter().any(|m| m.hp == 0)
+    session.state.party.first().is_some_and(|m| m.hp * 2 < m.stats[0] || attack_pp(m) < 10) || session.state.party.iter().any(|m| m.hp == 0 && !m.is_egg)
 }
 
 /// The healing items of a battle BAG list (D-1014) as the walker weighs them: HP restored, with FireRed's price.
@@ -4166,6 +4166,27 @@ mod tests {
         written.borrow_mut().push("story-02.png");
         assert!(!super::hold_for_stills(false, &shots, dir, recorded), "every picture is written: the run goes on");
         assert!(!super::hold_for_stills(false, &[], dir, recorded), "no picture asked for: the run goes on");
+    }
+
+    /// P09, BUG-95540380: an EGG has no HP (P06's EGG rides in the party), and a team with one was weak for ever: the walker went back to the nurse after every
+    /// heal and never left the Center. An egg is no fainted Pokemon.
+    #[test]
+    fn an_egg_in_the_party_does_not_make_the_team_weak() {
+        use firered_native_prototype::core::{self, OtId, Pokemon};
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "cerulean_center");
+        let mut session = persistence::Session::open(Default::default(), false, &mut game, &world);
+        let mut rng = core::Rng { state: 3, calls: 0 };
+        let mewtwo = Pokemon::create(&session.data, &mut rng, session.data.ids["SPECIES_MEWTWO"], 100, 31, Some(0), OtId::Player, 1).unwrap();
+        let mut egg = Pokemon::create(&session.data, &mut rng, session.data.ids["SPECIES_TOGEPI"], 5, 31, Some(0), OtId::Player, 1).unwrap();
+        egg.is_egg = true;
+        egg.hp = 0;
+        session.state.party = vec![mewtwo, egg];
+        session.state.heal_party(&session.data).unwrap();
+        session.state.party[1].hp = 0;
+        assert!(!needs_heal(&session), "a healed team with an EGG (0 HP) is not weak");
+        session.state.party[1].is_egg = false;
+        assert!(needs_heal(&session), "a fainted Pokemon is");
     }
 
     /// BUG-7395570d (K11): the team is whole as the nurse leaves it (script_pokemon_util.c 17 HealPlayerParty: HP, every move's PP with
