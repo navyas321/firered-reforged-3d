@@ -10827,6 +10827,9 @@ pub(crate) mod tests {
         let hit = |mv: &str, minimized: bool, modern: bool| {
             let (mut b, all) = own_battle(&[mv], "Rattata");
             b.modern_formula = modern;
+            // Both runs hit for certain (LOCK-ON), so the accuracy draw does not change the damage roll that follows it.
+            b.mons[1].status3 |= 0b11 << 3;
+            b.sure_hit_by[1] = Some(0);
             if minimized {
                 b.mons[1].status3 |= 1 << 8;
             }
