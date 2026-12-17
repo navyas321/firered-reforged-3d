@@ -469,6 +469,40 @@ def seam_cuts(kind, beyond_seam):
 KEEP_BEYOND = ('ground', 'water', 'bridge', 'rock')     # what a map still draws of a carried model past its own cells
 
 
+DECOR_MARGIN = 0.5      # a cell is under a part when the part's box covers at least this much of it (cells) on both axes
+
+
+def footprint_cells(bbox, margin=DECOR_MARGIN):
+    """The cells a box stands on: those it covers by at least `margin` of a cell on both axes (a cell centre is at its integer, so a cell spans x-0.5..x+0.5)."""
+    x0, x1, z0, z1 = bbox
+    out = []
+    for cz in range(math.floor(z0 + 0.5), math.floor(z1 + 0.5) + 1):
+        for cx in range(math.floor(x0 + 0.5), math.floor(x1 + 0.5) + 1):
+            if min(x1, cx + 0.5) - max(x0, cx - 0.5) >= margin and min(z1, cz + 0.5) - max(z0, cz - 0.5) >= margin:
+                out.append((cx, cz))
+    return out
+
+
+def decor_buildings(parts, fm, gone, placed, door_nodes, node_of, entry_cells):
+    """BUG-c2364d7b (the node rule, 157c9778bd, stopped the Gym and the Center carrying the houses round them): the keys of the building parts that
+    SF-4 left out ("no door found") and no placed building took, and that are Let's Go's own houses of FireRed's blocked cells: the part hangs under
+    a building node no door of the model hangs under (`door_nodes`; `node_of` reads a part's), and every cell its box stands on is inside the
+    map, blocks, and is no entry. Such a house is scenery on cells nobody walks on and is drawn where the model has it; a building over a cell one
+    walks on, or at an entry, stays out as SF-4 says (the Fighting Dojo's walls over (38, 12))."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    out = set()
+    for p in parts:
+        if p['kind'] != 'building' or p['key'] not in gone or p['key'] in placed:
+            continue
+        node = node_of(p)
+        if node is None or node in door_nodes:
+            continue
+        cells = footprint_cells(p['bbox'])
+        if cells and all(0 <= x < w and 0 <= z < h and not walkable(fm, x, z) and (x, z) not in entry_cells for x, z in cells):
+            out.add(p['key'])
+    return out
+
+
 def parts_beyond(parts, inside):
     """CE-9: of a model carried to a second map (drawn by two maps), the keys of the pieces that stand on no cell of THIS map
     (by the piece's footprint centre): a building, door, sign, tree or prop belongs to exactly one map, the one whose cells it

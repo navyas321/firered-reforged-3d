@@ -3477,7 +3477,18 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         rec, root, s, fit = md['rec'], md['root'], SCALE, md['fit']
         tx, tz = root[0], root[1]
         m = rec['m']
-        gone = md['gone'] | (set() if md['cave'] else area_rules.notice_boards(md['aparts']))      # MC-4: a cave keeps its board, with its glass, on FireRed's sign
+        decor = set()
+        if not md['cave']:
+            # BUG-c2364d7b: Let's Go's own houses of FireRed's blocked cells that no entry's building carries (the node rule stopped the Gym and the Center carrying them)
+            # stay where the model has them.
+            door_keys = set().union(*[set(d_.get('parts', [])) for d_ in rec['doors']]) if rec.get('doors') else set()
+            door_nodes = {building_node(p_) for p_ in md['aparts'] if p_['key'] in door_keys} - {None}
+            decor = area_rules.decor_buildings(md['aparts'], fm, md['gone'], taken.get(rec['name'], set()), door_nodes, building_node,
+                                               {tuple(e_['at']) for e_ in all_entries})
+            if decor:
+                log(f'{mid}: {len(decor)} part(s) of Let\'s Go\'s own houses on cells FireRed blocks, no entry\'s building: drawn where the model has them (BUG-c2364d7b)')
+        gone = (md['gone'] - decor) | (set() if md['cave'] else area_rules.notice_boards(md['aparts']))      # MC-4: a cave keeps its board, with its glass, on FireRed's sign
+
         if not fm['connections']:
             # S-19: a map joined to no other has no neighbour whose buildings stand beyond its edge: a building part wholly
             # outside the map is a piece of the model with no place in FireRed (Viridian Forest's own south gate stands beyond
