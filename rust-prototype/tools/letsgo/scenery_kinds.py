@@ -173,6 +173,13 @@ def is_soft_card(name):
     return bool(re.search(r'^bm_comlight', (name or '').lower()))
 
 
+def is_shadow_decal(name):
+    """BUG-37debd39: a shadow decal (shadow01_01_2, shadow01_forest; not the cave floors' shadowtable) is a soft shadow picture: blended by its own alpha,
+    as a cut-out at 0.5 it was a thin hard outline square on the grass (Saffron and its connection)."""
+    n = (name or '').lower()
+    return n.startswith('shadow') and not n.startswith('shadowtable')
+
+
 def door_kind(name):
     """The kind of a door node name or of a FireRed map an entry leads to: house, pc, shop, gym, museum, gate, cave."""
     n = (name or '').lower()
