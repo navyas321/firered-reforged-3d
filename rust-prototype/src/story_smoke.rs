@@ -121,8 +121,8 @@ pub(super) enum Act {
     Waterfall(&'static str),
     /// The Icefall Cave's thin ice (P03, replacing the Grant of HM07): walk to the thin-ice cell of the map, step off it and onto it again, as the cave's own
     /// callback wants (the first step cracks it, the second breaks it and the player falls, `specials_rest::ice_step`). Done when the player is on the floor below
-    /// (the map is not the one named). From there `Go` walks the B1F's sliding ice (route.rs `spin`) to the ladder.
-    ThinIce(&'static str, (i32, i32)),
+    /// (the map is the third name, the floor below). From there `Go` walks the B1F's sliding ice (route.rs `spin`) to the ladder.
+    ThinIce(&'static str, (i32, i32), &'static str),
     /// FLY to a town the player has stood in (owner D-1156): START, the TOWN MAP entry (Modern: the map opens as a FLY map where the technique is on and FireRed allows
     /// FLY here), the cursor to the town's section on the map, A. The flyer is the game's own pick (a team Pokemon that knows FLY, else the lent PIDGEOT). Where the game
     /// would not let the player fly (no HM02 or badge, a cave, an unvisited town) the act is the `Go` it replaced. Done when the player stands on the map the town's fly
@@ -2659,11 +2659,11 @@ pub(super) fn drive(
                 }
             }
         }
-        Act::ThinIce(map, (x, y)) => {
+        Act::ThinIce(map, (x, y), below) => {
             let target = Cell(x, y);
-            if at.map != map {
+            if at.map == below {
                 next(sm);
-            } else if at.cell == target {
+            } else if at.map == map && at.cell == target {
                 // On the cracked ice: off it to a cell that is not thin ice, then back on.
                 let off = [firered_native_prototype::NORTH, firered_native_prototype::SOUTH, firered_native_prototype::WEST, firered_native_prototype::EAST]
                     .into_iter()
