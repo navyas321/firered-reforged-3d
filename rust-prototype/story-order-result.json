@@ -420,6 +420,13 @@
     "why": "no branch of the script that does something stands behind a gate"
   },
   {
+    "beat": "The ferry from Three Island back to Two Island",
+    "map": "three_island_harbor",
+    "result": "no gated branch",
+    "who": "Sailor",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
     "beat": "The METEORITE handed to the Joyful Game Corner's owner",
     "map": "two_island_game_corner",
     "result": "in order",
@@ -509,6 +516,20 @@
     "result": "not checked",
     "who": "Celio",
     "why": "a setter that is no beat's script; only the beat \"The Ruby Path's RUBY\" sets it; a special's result (specialvar)"
+  },
+  {
+    "beat": "Mt. Ember's Rockets beaten",
+    "map": "mt_ember_exterior",
+    "result": "no gated branch",
+    "who": "Grunt1",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "Mt. Ember's Rockets beaten",
+    "map": "mt_ember_exterior",
+    "result": "no gated branch",
+    "who": "Grunt2",
+    "why": "no branch of the script that does something stands behind a gate"
   },
   {
     "beat": "The Ruby Path's RUBY",

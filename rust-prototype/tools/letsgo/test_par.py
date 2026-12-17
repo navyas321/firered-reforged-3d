@@ -77,6 +77,8 @@ class RunOrdered(unittest.TestCase):
 
     def test_a_worker_that_dies_stops_the_run_by_name(self):
         for size in (10, 4_000_000):
+            if size > 10 and sys.version_info < (3, 12):
+                continue    # Python 3.10's executor waits for ever on a large queued unit (par.py); Setup embeds 3.12 and CI runs 3.12
             r = run('die', size)
             self.assertEqual(r.returncode, 7, r.stdout + r.stderr)
             self.assertIn('WORKER DIED: a worker process of the pool ended with units left (pid ', r.stdout)

@@ -77,8 +77,13 @@ fn step_by(world: &World, at: &At, d: Cell, mut balls: Option<&mut Passed>) -> O
 /// water onto land (surf.rs `start_surf` and `stop_surfing`), are steps too: each is the elevation collision between a surfable cell and
 /// a cell that is not (the land is height 3, the water 1). Anything else is `step`'s.
 pub fn step_surfing(world: &World, at: &At, d: Cell) -> Option<At> {
+    // A waterfall is no way for a walker who only sails (BUG-e63c5df0, P03): MB_WATERFALL pushes a surfer back south (surf.rs `current_direction`)
+    // unless he climbs it with the HM's own prompt (`Act::Waterfall`, which walks to the fall's foot and presses A). The Icefall Cave's entrance has
+    // one across its middle; the way to the back room (the Rockets, HM07 behind them) goes beside it.
+    let on_fall = |a: &At| world.map(&a.map).behavior(a.cell) == crate::MB_WATERFALL;
     if let Some(next) = step(world, at, d) {
-        return Some(next);
+        // Down a fall is the current's own way (south); north is the climb.
+        return if on_fall(&next) && d != SOUTH { None } else { Some(next) };
     }
     if collision(world, &at.map, at.cell, stepping(world, &at), d) != Collision::Elevation {
         return None;
@@ -380,6 +385,38 @@ mod tests {
         assert!(route(&w, &at, "pallet", None).is_some());
         assert_eq!(route(&w, &start, "bedroom", Some(Cell(6, 6))), Some(vec![]));
     }
+    /// P03, BUG-e63c5df0: from the Icefall Cave entrance's water at (17, 21) the sailing way to the back room went north through the waterfall
+    /// (x 15 to 19, y 14 to 20), which pushes the surfer back south: 60000 frames between (17, 20) and (17, 21). A sailor takes no waterfall north:
+    /// from the water below there is no way to the back room (the way is over the fall, with WATERFALL: Act::Waterfall), and from the pond above (where the
+    /// climb ends, 15 to 19, 8 to 13) the way is the ladder at (9, 7), the 1F and its door (3, 6), no waterfall on it.
+    #[test]
+    fn the_sailing_way_to_the_icefall_back_room_takes_no_waterfall() {
+        let w = world();
+        let e = "icefall_cave_entrance";
+        let at = |c: Cell| At { map: e.into(), cell: c, elevation: w.map(e).elevation(c) };
+        assert!(route_surfing(&w, &at(Cell(17, 21)), "icefall_cave_back", None).is_none(), "no way past the fall from the water below it without the climb");
+        let pond = at(Cell(17, 12));
+        let path = route_surfing(&w, &pond, "icefall_cave_back", None).expect("a way from the pond above the fall to the back room");
+        let mut here = pond.clone();
+        for d in &path {
+            here = step_surfing(&w, &here, *d).expect("each step can be taken");
+            assert_ne!(w.map(&here.map).behavior(here.cell), crate::MB_WATERFALL, "the way takes a waterfall at {} {:?}", here.map, here.cell);
+        }
+        assert_eq!(here.map, "icefall_cave_back");
+        // The fall's foot is still a place to sail to (Act::Waterfall climbs it with the HM's prompt), and down the fall is a way (the current's own).
+        assert!(route_surfing(&w, &at(Cell(17, 21)), e, Some(Cell(16, 21))).is_some());
+        assert!(route_surfing(&w, &pond, e, Some(Cell(17, 21))).is_some(), "down the fall to the water below");
+    }
+    /// P03, BUG-b598c2a0: Act::Waterfall pressed arrows only from Four Island's quay at (38, 23): the first step onto the water is a jump (face it, press A),
+    /// so the walk must know where its way leaves the land. From the quay a way by sea to the entrance exists and its first step is onto water from land.
+    #[test]
+    fn the_way_by_sea_from_four_island_s_quay_starts_with_a_jump_onto_the_water() {
+        let w = world();
+        let from = At { map: "four_island".into(), cell: Cell(38, 23), elevation: w.map("four_island").elevation(Cell(38, 23)) };
+        let path = route_surfing(&w, &from, "icefall_cave_entrance", None).expect("a way by sea to the entrance");
+        let wet = |c: Cell| surfable_behavior(w.map("four_island").behavior(c));
+        assert!(!wet(from.cell) && wet(from.cell.offset(path[0])), "the first step leaves the land for the water: {:?}", path[0]);
+    }
     /// The Rocket Hideout's B4F (0.17.0): the stairs side does not join the barrier side (FireRed's map; the LIFT KEY from the grunt by the
     /// stairs and the lift from B1F lead to the side where the two grunts at the barrier stand), so no way leads from the stairs at 11,15
     /// to a cell beside either of them on this floor; from the lift's side, one does.
@@ -645,7 +682,22 @@ mod tests {
         let door = w.map("four_island").warps.iter().find(|x| x.map == "four_island_harbor").expect("Four Island's harbor door").at;
         let harbor = At { map: "four_island".into(), cell: door, elevation: w.map("four_island").elevation(door) };
         assert!(route(&w, &harbor, "icefall_cave_back", None).is_none(), "no way on foot from the harbor's door to the back room");
-        assert!(route_surfing(&w, &harbor, "icefall_cave_back", None).is_some_and(|p| !p.is_empty()), "a way with SURF from the harbor's door to the back room");
+        // The back room lies over the entrance's waterfall (BUG-e63c5df0): from the harbor SURF alone finds no way; the leg climbs it first (Act::Waterfall).
+        assert!(route_surfing(&w, &harbor, "icefall_cave_back", None).is_none(), "no way with SURF alone from the harbor's door to the back room");
+        assert!(route_surfing(&w, &harbor, "icefall_cave_entrance", None).is_some_and(|p| !p.is_empty()), "a way with SURF from the harbor's door to the cave's entrance");
+    }
+
+    /// P02 (story_smoke_rainbow.rs): Kindle Road joins One Island and Mt. Ember by water. From CELIO's Pokemon Center (15, 7), where P02.2 stood on
+    /// fdb9bac (BUG-af16cc7a, "no way from one_island_center to mt_ember_exterior"), a walk finds no way; with SURF there is one, and one back.
+    #[test]
+    fn one_island_and_mt_ember_are_joined_by_water_and_not_on_foot() {
+        let w = world();
+        let center = At { map: "one_island_center".into(), cell: Cell(15, 7), elevation: w.map("one_island_center").elevation(Cell(15, 7)) };
+        assert!(route(&w, &center, "mt_ember_exterior", None).is_none(), "no way on foot from the Pokemon Center to Mt. Ember");
+        assert!(route_surfing(&w, &center, "mt_ember_exterior", None).is_some_and(|p| !p.is_empty()), "a way with SURF from the Pokemon Center to Mt. Ember");
+        let sp = w.map("mt_ember_exterior").spawn;
+        let ember = At { map: "mt_ember_exterior".into(), cell: sp, elevation: w.map("mt_ember_exterior").elevation(sp) };
+        assert!(route_surfing(&w, &ember, "one_island_center", None).is_some_and(|p| !p.is_empty()), "a way with SURF from Mt. Ember back to the Pokemon Center");
     }
 
     /// P06 and P07 (story_smoke_rainbow.rs): FireRed's Water Labyrinth is a sea route (FiveIsland_WaterLabyrinth map.json: Five Island to
