@@ -12,7 +12,8 @@
   "follower": "PIKACHU",
   "slot": 0,
   "candidate": "a",
-  "must": "the main photo (D-660): Cerulean City at the Pokemon Center door, RED a quarter of the frame or more with his chosen Pokemon beside him and never on him, the HUD on, townsfolk and houses to the horizon; no flat grass in the lower third; RED's face seen on the candidates that turn him"
+  "must": "the main photo (D-660): Cerulean City at the Pokemon Center door, RED a quarter of the frame or more with his chosen Pokemon beside him and never on him, the HUD on, townsfolk and houses to the horizon; no flat grass in the lower third; RED's face seen on the candidates that turn him",
+  "hour": 12
  },
  {
   "name": "readme-herob-cerulean-charmander",
@@ -27,7 +28,8 @@
   "follower": "CHARMANDER",
   "slot": 0,
   "candidate": "b",
-  "must": "the main photo (D-660): Cerulean City at the Pokemon Center door, RED a quarter of the frame or more with his chosen Pokemon beside him and never on him, the HUD on, townsfolk and houses to the horizon; no flat grass in the lower third; RED's face seen on the candidates that turn him"
+  "must": "the main photo (D-660): Cerulean City at the Pokemon Center door, RED a quarter of the frame or more with his chosen Pokemon beside him and never on him, the HUD on, townsfolk and houses to the horizon; no flat grass in the lower third; RED's face seen on the candidates that turn him",
+  "hour": 12
  },
  {
   "name": "readme-heroc-cerulean-eevee",
@@ -42,7 +44,8 @@
   "follower": "EEVEE",
   "slot": 0,
   "candidate": "c",
-  "must": "the main photo (D-660): Cerulean City at the Pokemon Center door, RED a quarter of the frame or more with his chosen Pokemon beside him and never on him, the HUD on, townsfolk and houses to the horizon; no flat grass in the lower third; RED's face seen on the candidates that turn him"
+  "must": "the main photo (D-660): Cerulean City at the Pokemon Center door, RED a quarter of the frame or more with his chosen Pokemon beside him and never on him, the HUD on, townsfolk and houses to the horizon; no flat grass in the lower third; RED's face seen on the candidates that turn him",
+  "hour": 12
  },
  {
   "name": "readme-herod-cerulean-bulbasaur",
@@ -57,7 +60,8 @@
   "follower": "BULBASAUR",
   "slot": 0,
   "candidate": "d",
-  "must": "the main photo (D-660): Cerulean City at the Pokemon Center door, RED a quarter of the frame or more with his chosen Pokemon beside him and never on him, the HUD on, townsfolk and houses to the horizon; no flat grass in the lower third; RED's face seen on the candidates that turn him"
+  "must": "the main photo (D-660): Cerulean City at the Pokemon Center door, RED a quarter of the frame or more with his chosen Pokemon beside him and never on him, the HUD on, townsfolk and houses to the horizon; no flat grass in the lower third; RED's face seen on the candidates that turn him",
+  "hour": 12
  },
  {
   "name": "readme-heroe-cerulean-pikachu-face",
@@ -73,7 +77,8 @@
   "face": 180,
   "slot": 0,
   "candidate": "e",
-  "must": "the main photo (D-660): Cerulean City at the Pokemon Center door, RED a quarter of the frame or more with his chosen Pokemon beside him and never on him, the HUD on, townsfolk and houses to the horizon; no flat grass in the lower third; RED's face seen on the candidates that turn him"
+  "must": "the main photo (D-660): Cerulean City at the Pokemon Center door, RED a quarter of the frame or more with his chosen Pokemon beside him and never on him, the HUD on, townsfolk and houses to the horizon; no flat grass in the lower third; RED's face seen on the candidates that turn him",
+  "hour": 12
  },
  {
   "name": "readme-1a-route1",
@@ -87,7 +92,8 @@
   "boom": 3.5,
   "slot": 1,
   "candidate": "a",
-  "must": "tall grass round the player to the bottom edge and a route going on ahead; two wild Pokemon within three tiles, each clear of the grass, none hidden; two living things besides RED"
+  "must": "tall grass round the player to the bottom edge and a route going on ahead; two wild Pokemon within three tiles, each clear of the grass, none hidden; two living things besides RED",
+  "hour": 12
  },
  {
   "name": "readme-1b-route1",
@@ -101,7 +107,8 @@
   "boom": 3.5,
   "slot": 1,
   "candidate": "b",
-  "must": "tall grass round the player to the bottom edge and a route going on ahead; two wild Pokemon within three tiles, each clear of the grass, none hidden; two living things besides RED"
+  "must": "tall grass round the player to the bottom edge and a route going on ahead; two wild Pokemon within three tiles, each clear of the grass, none hidden; two living things besides RED",
+  "hour": 12
  },
  {
   "name": "readme-1c-route1",
@@ -115,7 +122,8 @@
   "boom": 3.5,
   "slot": 1,
   "candidate": "c",
-  "must": "tall grass round the player to the bottom edge and a route going on ahead; two wild Pokemon within three tiles, each clear of the grass, none hidden; two living things besides RED"
+  "must": "tall grass round the player to the bottom edge and a route going on ahead; two wild Pokemon within three tiles, each clear of the grass, none hidden; two living things besides RED",
+  "hour": 12
  },
  {
   "name": "readme-1d-route1",
@@ -129,7 +137,8 @@
   "boom": 3.5,
   "slot": 1,
   "candidate": "d",
-  "must": "tall grass round the player to the bottom edge and a route going on ahead; two wild Pokemon within three tiles, each clear of the grass, none hidden; two living things besides RED"
+  "must": "tall grass round the player to the bottom edge and a route going on ahead; two wild Pokemon within three tiles, each clear of the grass, none hidden; two living things besides RED",
+  "hour": 12
  },
  {
   "name": "readme-2a-viridian_forest",
@@ -143,13 +152,14 @@
   "boom": 4,
   "slot": 2,
   "candidate": "a",
-  "must": "inside Viridian Forest: trunks, canopy, light patches and tall grass all round, a bug Pokemon or a Bug Catcher in view; no gatehouse, no sign at the lens, no building roof or wall"
+  "must": "inside Viridian Forest: trunks, canopy, light patches and tall grass all round, a bug Pokemon or a Bug Catcher in view; no gatehouse, no sign at the lens, no building roof or wall",
+  "hour": 12
  },
  {
   "name": "readme-2b-viridian_forest",
   "map": "viridian_forest",
-  "x": 20,
-  "z": 25,
+  "x": 24,
+  "z": 23,
   "look": 0,
   "pitch": 0.22,
   "wait": 10,
@@ -157,7 +167,8 @@
   "boom": 4,
   "slot": 2,
   "candidate": "b",
-  "must": "inside Viridian Forest: trunks, canopy, light patches and tall grass all round, a bug Pokemon or a Bug Catcher in view; no gatehouse, no sign at the lens, no building roof or wall"
+  "must": "inside Viridian Forest: trunks, canopy, light patches and tall grass all round, a bug Pokemon or a Bug Catcher in view; no gatehouse, no sign at the lens, no building roof or wall",
+  "hour": 12
  },
  {
   "name": "readme-2c-viridian_forest",
@@ -171,13 +182,14 @@
   "boom": 4,
   "slot": 2,
   "candidate": "c",
-  "must": "inside Viridian Forest: trunks, canopy, light patches and tall grass all round, a bug Pokemon or a Bug Catcher in view; no gatehouse, no sign at the lens, no building roof or wall"
+  "must": "inside Viridian Forest: trunks, canopy, light patches and tall grass all round, a bug Pokemon or a Bug Catcher in view; no gatehouse, no sign at the lens, no building roof or wall",
+  "hour": 12
  },
  {
   "name": "readme-2d-viridian_forest",
   "map": "viridian_forest",
-  "x": 20,
-  "z": 25,
+  "x": 27,
+  "z": 24,
   "look": 90,
   "pitch": 0.22,
   "wait": 10,
@@ -185,7 +197,8 @@
   "boom": 4,
   "slot": 2,
   "candidate": "d",
-  "must": "inside Viridian Forest: trunks, canopy, light patches and tall grass all round, a bug Pokemon or a Bug Catcher in view; no gatehouse, no sign at the lens, no building roof or wall"
+  "must": "inside Viridian Forest: trunks, canopy, light patches and tall grass all round, a bug Pokemon or a Bug Catcher in view; no gatehouse, no sign at the lens, no building roof or wall",
+  "hour": 12
  },
  {
   "name": "readme-4a-route19-sea",
@@ -200,7 +213,8 @@
   "surf": "LAPRAS",
   "slot": 4,
   "candidate": "a",
-  "must": "the open sea: LAPRAS carries RED, a beach or island on the horizon; LAPRAS fully over water, never over land; no pond edge"
+  "must": "the open sea: LAPRAS carries RED, a beach or island on the horizon; LAPRAS fully over water, never over land; no pond edge",
+  "hour": 12
  },
  {
   "name": "readme-4b-route20-sea",
@@ -215,7 +229,8 @@
   "surf": "LAPRAS",
   "slot": 4,
   "candidate": "b",
-  "must": "the open sea: LAPRAS carries RED, a beach or island on the horizon; LAPRAS fully over water, never over land; no pond edge"
+  "must": "the open sea: LAPRAS carries RED, a beach or island on the horizon; LAPRAS fully over water, never over land; no pond edge",
+  "hour": 12
  },
  {
   "name": "readme-4c-route19-sea",
@@ -230,7 +245,8 @@
   "surf": "LAPRAS",
   "slot": 4,
   "candidate": "c",
-  "must": "the open sea: LAPRAS carries RED, a beach or island on the horizon; LAPRAS fully over water, never over land; no pond edge"
+  "must": "the open sea: LAPRAS carries RED, a beach or island on the horizon; LAPRAS fully over water, never over land; no pond edge",
+  "hour": 12
  },
  {
   "name": "readme-4d-route20-sea",
@@ -245,7 +261,8 @@
   "surf": "LAPRAS",
   "slot": 4,
   "candidate": "d",
-  "must": "the open sea: LAPRAS carries RED, a beach or island on the horizon; LAPRAS fully over water, never over land; no pond edge"
+  "must": "the open sea: LAPRAS carries RED, a beach or island on the horizon; LAPRAS fully over water, never over land; no pond edge",
+  "hour": 12
  },
  {
   "name": "readme-5a-route4-ride",
@@ -260,7 +277,8 @@
   "ride": "ARCANINE",
   "slot": 5,
   "candidate": "a",
-  "must": "riding on land: RED on ARCANINE on a route's path, the route going on ahead and a trainer or a Pokemon in view; the mount is bigger than RED and clear of him; no pond"
+  "must": "riding on land: RED on ARCANINE on a route's path, the route going on ahead and a trainer or a Pokemon in view; the mount is bigger than RED and clear of him; no pond",
+  "hour": 12
  },
  {
   "name": "readme-5b-route4-ride",
@@ -275,7 +293,8 @@
   "ride": "ARCANINE",
   "slot": 5,
   "candidate": "b",
-  "must": "riding on land: RED on ARCANINE on a route's path, the route going on ahead and a trainer or a Pokemon in view; the mount is bigger than RED and clear of him; no pond"
+  "must": "riding on land: RED on ARCANINE on a route's path, the route going on ahead and a trainer or a Pokemon in view; the mount is bigger than RED and clear of him; no pond",
+  "hour": 12
  },
  {
   "name": "readme-5c-route4-ride",
@@ -290,7 +309,8 @@
   "ride": "ARCANINE",
   "slot": 5,
   "candidate": "c",
-  "must": "riding on land: RED on ARCANINE on a route's path, the route going on ahead and a trainer or a Pokemon in view; the mount is bigger than RED and clear of him; no pond"
+  "must": "riding on land: RED on ARCANINE on a route's path, the route going on ahead and a trainer or a Pokemon in view; the mount is bigger than RED and clear of him; no pond",
+  "hour": 12
  },
  {
   "name": "readme-5d-route4-ride",
@@ -305,7 +325,8 @@
   "ride": "ARCANINE",
   "slot": 5,
   "candidate": "d",
-  "must": "riding on land: RED on ARCANINE on a route's path, the route going on ahead and a trainer or a Pokemon in view; the mount is bigger than RED and clear of him; no pond"
+  "must": "riding on land: RED on ARCANINE on a route's path, the route going on ahead and a trainer or a Pokemon in view; the mount is bigger than RED and clear of him; no pond",
+  "hour": 12
  },
  {
   "name": "readme-6a-route4-night",
@@ -380,7 +401,8 @@
   "follower": "PIKACHU",
   "slot": 7,
   "candidate": "a",
-  "must": "the Center's room at the player's camera, never from above: nurse, machine, visitors and the whole counter in Let's Go's furniture, RED with PIKACHU; no black void above the walls"
+  "must": "the Center's room at the player's camera, never from above: nurse, machine, visitors and the whole counter in Let's Go's furniture, RED with PIKACHU; no black void above the walls",
+  "hour": 12
  },
  {
   "name": "readme-7b-viridian_center",
@@ -395,7 +417,8 @@
   "follower": "PIKACHU",
   "slot": 7,
   "candidate": "b",
-  "must": "the Center's room at the player's camera, never from above: nurse, machine, visitors and the whole counter in Let's Go's furniture, RED with PIKACHU; no black void above the walls"
+  "must": "the Center's room at the player's camera, never from above: nurse, machine, visitors and the whole counter in Let's Go's furniture, RED with PIKACHU; no black void above the walls",
+  "hour": 12
  },
  {
   "name": "readme-7c-viridian_center",
@@ -410,7 +433,8 @@
   "follower": "EEVEE",
   "slot": 7,
   "candidate": "c",
-  "must": "the Center's room at the player's camera, never from above: nurse, machine, visitors and the whole counter in Let's Go's furniture, RED with PIKACHU; no black void above the walls"
+  "must": "the Center's room at the player's camera, never from above: nurse, machine, visitors and the whole counter in Let's Go's furniture, RED with PIKACHU; no black void above the walls",
+  "hour": 12
  },
  {
   "name": "readme-7d-viridian_center",
@@ -425,7 +449,8 @@
   "follower": "EEVEE",
   "slot": 7,
   "candidate": "d",
-  "must": "the Center's room at the player's camera, never from above: nurse, machine, visitors and the whole counter in Let's Go's furniture, RED with PIKACHU; no black void above the walls"
+  "must": "the Center's room at the player's camera, never from above: nurse, machine, visitors and the whole counter in Let's Go's furniture, RED with PIKACHU; no black void above the walls",
+  "hour": 12
  },
  {
   "name": "readme-8a-vermilion-ship",
@@ -440,7 +465,8 @@
   "ship": true,
   "slot": 8,
   "candidate": "a",
-  "must": "the S.S. ANNE whole at her berth: hull, pier and a sailor, the HUD on; no cut-off hull, no empty sea only"
+  "must": "the S.S. ANNE whole at her berth: hull, pier and a sailor, the HUD on; no cut-off hull, no empty sea only",
+  "hour": 12
  },
  {
   "name": "readme-8b-ssanne_exterior-ship",
@@ -455,7 +481,8 @@
   "ship": true,
   "slot": 8,
   "candidate": "b",
-  "must": "the S.S. ANNE whole at her berth: hull, pier and a sailor, the HUD on; no cut-off hull, no empty sea only"
+  "must": "the S.S. ANNE whole at her berth: hull, pier and a sailor, the HUD on; no cut-off hull, no empty sea only",
+  "hour": 12
  },
  {
   "name": "readme-8c-vermilion-ship",
@@ -470,7 +497,8 @@
   "ship": true,
   "slot": 8,
   "candidate": "c",
-  "must": "the S.S. ANNE whole at her berth: hull, pier and a sailor, the HUD on; no cut-off hull, no empty sea only"
+  "must": "the S.S. ANNE whole at her berth: hull, pier and a sailor, the HUD on; no cut-off hull, no empty sea only",
+  "hour": 12
  },
  {
   "name": "readme-8d-ssanne_exterior-ship",
@@ -485,6 +513,81 @@
   "ship": true,
   "slot": 8,
   "candidate": "d",
-  "must": "the S.S. ANNE whole at her berth: hull, pier and a sailor, the HUD on; no cut-off hull, no empty sea only"
+  "must": "the S.S. ANNE whole at her berth: hull, pier and a sailor, the HUD on; no cut-off hull, no empty sea only",
+  "hour": 12
+ },
+ {
+  "name": "readme-9a-trainer-card",
+  "map": "pallet",
+  "x": 12,
+  "z": 8,
+  "look": 0,
+  "pitch": 0.32,
+  "wait": 10,
+  "window": true,
+  "boom": 5,
+  "hour": 12,
+  "card": true,
+  "flags": [
+   2080,
+   2081,
+   2082,
+   2083,
+   2084,
+   2085,
+   2086,
+   2087
+  ],
+  "slot": 9,
+  "candidate": "a",
+  "must": "The Trainer Card open over the field, 8 badges filled in, the name, money and time legible, RED's picture beside the facts; no half-empty frame."
+ },
+ {
+  "name": "readme-9b-trainer-card",
+  "map": "pallet",
+  "x": 12,
+  "z": 8,
+  "look": 0,
+  "pitch": 0.32,
+  "wait": 10,
+  "window": true,
+  "boom": 5,
+  "hour": 12,
+  "card": true,
+  "flags": [
+   2080,
+   2081,
+   2082,
+   2083
+  ],
+  "slot": 9,
+  "candidate": "b",
+  "must": "The Trainer Card open over the field, 4 badges filled in, the name, money and time legible, RED's picture beside the facts; no half-empty frame."
+ },
+ {
+  "name": "readme-9c-trainer-card",
+  "map": "pallet",
+  "x": 12,
+  "z": 8,
+  "look": 90,
+  "pitch": 0.32,
+  "wait": 10,
+  "window": true,
+  "boom": 5,
+  "hour": 12,
+  "card": true,
+  "flags": [
+   2080,
+   2081,
+   2082,
+   2083,
+   2084,
+   2085,
+   2086,
+   2087
+  ],
+  "slot": 9,
+  "candidate": "c",
+  "must": "The Trainer Card open over the field, 8 badges filled in, the name, money and time legible, RED's picture beside the facts; no half-empty frame."
  }
 ]

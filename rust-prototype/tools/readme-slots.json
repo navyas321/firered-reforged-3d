@@ -122,7 +122,7 @@
   "slot": 9,
   "title": "The Trainer Card",
   "caption": "Your Trainer Card, with its badges",
-  "how": "trainer-card",
+  "how": "shots",
   "stand_in": "docs/screenshots/trainer-card.jpg",
   "image": "docs/screenshots/trainer-card.jpg",
   "reused_from": null,
