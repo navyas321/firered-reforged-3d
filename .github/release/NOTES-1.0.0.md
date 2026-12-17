@@ -25,7 +25,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - Maps: About 500 cells on 13 maps (Saffron City most of them) block you with nothing drawn there.
 - Maps: 26 of 56 borders between outdoor maps have a step in the ground height.
 - Maps: Many Kanto outdoor maps, caves and rooms and all the Sevii Islands draw plain blocks instead of Let's Go's scenery. Here and there a building is drawn wrong too: you can start inside one, a floor can have a hole, a way out can be missing, the key bar can lose its words, people can stand inside each other, walls can block the view, trees can be see-through and scenery can float.
-- Maps: The Elite Four's rooms lose their look when the door shuts behind you, and the Indigo Plateau Center's ground floor is not built.
+- Maps: The Elite Four's rooms lose their look when the door shuts behind you.
 - Field moves: ROCK SMASH and WATERFALL in the field have not been played through.
 - Battle: No trainer after KOGA has been fought in a checked run, so a battle there may misbehave.
 - Pokémon: Breeding, the Four Island Day Care and hatching have not been played through.
