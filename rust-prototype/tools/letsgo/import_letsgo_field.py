@@ -5001,8 +5001,8 @@ class Cascade:
     entry before the run names `<map>_wet.glb` had cells raised, so the file the folder holds is not what its readers read, and they are
     made again."""
 
-    def __init__(self, out, work, maps, named, readers, order, walls=False, log=print):
-        self.out, self.maps, self.log, self.walls = out, maps, log, walls
+    def __init__(self, out, work, maps, named, readers, order, log=print):
+        self.out, self.maps, self.log = out, maps, log
         self.named, self.readers = list(named), list(readers)
         self.before = os.path.join(work, 'cascade-before')
         self.held = os.path.join(work, 'cascade-held')
@@ -5069,8 +5069,6 @@ class Cascade:
         for f in sorted(os.listdir(os.path.join(self.held, r))):
             shutil.move(os.path.join(self.held, r, f), os.path.join(self.out, f))
         os.rmdir(os.path.join(self.held, r))
-        if self.walls:
-            write_walls(self.out, [r], log=self.log)      # as for every map the run does not make (its files are those of the folder)
         self.kept.append(r)
         return f'nothing it reads of {", ".join(reads) or "the maps made by then"} changed'
 
@@ -5125,10 +5123,12 @@ def unmade_without_files(out, order, named):
 def made_maps(named, cascade, released_ran):
     """The maps this run made, for the passes that run over `out` after the parts (write_walls, water_pass): None when the run made every map
     (a whole run, no map named: nothing is skipped), else the named maps and the readers the cascade made again (a reader the cascade kept has
-    its files as the folder held them), and every released map when the released importer ran (it makes them all again). A map not in it has
-    files these passes already wrote: each depends on its own files only (wall_faces.write_walls, prop_blocks.write_blocks, wet_rules.apply
-    and record_tops read the map's own scenes and height file, and its neighbours' tiles from world.json), so a pass over it gives the bytes
-    it already has."""
+    its files as the folder held them), and every released map when the released importer ran (it makes them all again). A map not in it keeps
+    the files the folder holds, which is what a FIRST INSTALL has (not the bytes the old whole-folder update would have left: that update ran
+    the wet rules over maps with no row, so a rule change (cause A: the pond rule's cut on five_isle_meadow) reached them at every update, and
+    wrote each map's walls before the wet rules edited its scenes (cause B, an existing fault: route17, fuchsia, route18 and route20 list fewer
+    wall cells than their own files warrant)). Each pass reads only the map's own scenes and height file and its neighbours' tiles from
+    world.json (wall_faces.write_walls, prop_blocks.write_blocks, wet_rules.apply and record_tops)."""
     if not named:
         return None
     made = set(cascade.named) | set(cascade.made_again) if cascade else set(named)
@@ -5348,9 +5348,8 @@ def main(romfs, out, work, only=None, log=print):
                 in_whole_order(out, whole)
             return
         # Several parts at once (0.17.2): see field_parts.py. The released maps' walls first; each part writes the walls of its own maps.
-        # The readers' files are held first, as a run that makes them clears them; a kept reader's walls are written as it is put back.
+        # The readers' files are held first, as a run that makes them clears them; a kept reader comes back with the files (walls too) the folder held, as one worker does.
         if cascade:
-            cascade.walls = True
             cascade.hold()
         write_walls(out, (sorted(m for m, v in MAPS.items() if v.get('released')) if released_ran else []) if named else None, log=log)      # a named run's other maps keep the walls the folder holds
 

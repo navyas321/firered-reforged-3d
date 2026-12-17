@@ -119,6 +119,72 @@ def test_a_run_that_made_the_released_maps_has_them_among_the_made():
     assert f.made_maps(['route18'], None, False) == ['route18']
 
 
+def test_a_kept_reader_has_no_walls_written_so_one_worker_and_several_give_one_output():
+    # Review of #1248: with several workers a kept reader's walls used to be written as it was put back (Cascade.walls); with one worker not. A kept
+    # reader comes back with the folder's files in both. Cascade.keep runs in both paths; no pass runs here, so nothing may have written walls.
+    with c.MadeUpTable() as maps, tempfile.TemporaryDirectory() as base:
+        full_base(base, maps)
+        base_files = c.folder(base)
+        files, walls, water, made = run(base, lambda casc, run_: [])
+    assert made == ['n', 'r1', 'r2'] and walls == [] and water == [], 'the kept readers w and x wrote or visited nothing: %s %s' % (walls, water)
+    for k in files:
+        if k.startswith(('x_', 'w_')):
+            assert files[k] == base_files[k], k
+    assert not hasattr(f.Cascade, 'walls') and 'walls' not in f.Cascade.__init__.__code__.co_varnames
+
+
+def _real_wet_map(folder, mid):
+    """A small real map of the water pass (the real wet_rules.apply): ground over four cells, a pond of one water cell the ground stands above."""
+    import json
+    import test_wet_rules as w
+    work = tempfile.mkdtemp()
+    tiles = ['..W..']
+    grid = [[0.0] * 7]
+    ground = w.ground_scene(work, range(5), grid)
+    water = w.water_scene(work, [3], -0.5)
+    os.replace(ground, os.path.join(folder, mid + '_ground.glb'))
+    os.replace(water, os.path.join(folder, mid + '_sea.glb'))
+    shutil.rmtree(work)
+    json.dump(dict(res=1, width=5, height=1, grid=grid, ponds=[dict(level=-0.12, cells=[[2, 0]])], buildings=[]), open(os.path.join(folder, mid + '_height.json'), 'w'))
+    return dict(path=None), w.fm_of(tiles)
+
+
+def test_the_real_water_pass_over_the_made_map_only_edits_it_and_both_orders_agree():
+    # The real functions (wet_rules.apply, record_tops) on a small real folder of two identical maps a and b: the pass over a edits a and leaves b's
+    # bytes; the pass over every map edits both the same way. (The stand-in test above proves the wiring; this one proves what the pass does.)
+    import json
+    with tempfile.TemporaryDirectory() as d:
+        fms = {}
+        manifest = {}
+        for mid in ('a', 'b'):
+            _, fms[mid] = _real_wet_map(d, mid)
+            manifest[mid] = dict(scenes=[dict(path='letsgo/%s_ground.glb' % mid), dict(path='letsgo/%s_sea.glb' % mid)])
+        json.dump(manifest, open(os.path.join(d, 'scenery.json'), 'w'))
+        saved = f.world
+        f.world = lambda: fms
+        try:
+            before = c.folder(d)
+            f.water_pass(d, mids=['a'], log=lambda *a: None)
+            only_a = c.folder(d)
+            assert only_a != before, 'the pass changed something on a'
+            changed = sorted(k for k in only_a if only_a[k] != before.get(k))
+            assert changed and all(k.startswith('a_') or k == 'scenery.json' for k in changed), changed
+            assert all(only_a[k] == before[k] for k in before if k.startswith('b_')), 'b is as it was'
+            f.water_pass(d, mids=None, log=lambda *a: None)
+            both = c.folder(d)
+            assert all(both[k] == only_a[k] for k in only_a if k.startswith('a_')), 'a again: nothing left to cut, the same bytes'
+        finally:
+            f.world = saved
+
+
+def test_a_named_released_map_has_itself_and_every_released_map_among_the_made():
+    released = sorted(m for m, v in f.MAPS.items() if v.get('released'))
+    assert 'pallet' in released
+    made = f.made_maps(['pallet'], None, True)
+    assert made == sorted(set(released) | {'pallet'})
+    assert f.made_maps(['pallet'], None, False) == ['pallet'], 'the released importer did not run: only the named map'
+
+
 def test_main_never_widens_the_passes_again():
     # A later change that calls write_walls or water_pass over every map from main fails here: each call in main passes the made maps.
     src = open(os.path.join(HERE, 'import_letsgo_field.py'), encoding='utf-8').read()
