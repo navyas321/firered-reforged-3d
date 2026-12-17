@@ -56,5 +56,6 @@ def test_a_residual_falls_to_nothing_past_the_cells_of_its_connection_and_never_
     end = cells[-1][0]
     at = lambda z: imp.blend_at(a, [(c, cells)], 0.0, z)
     assert abs(at(end)) > 0.5                                  # at its last cell: its own residual
-    assert abs(at(end + 1.5)) < abs(at(end)) * 0.6             # on its way down
-    assert at(end + 3) == 0.0 and at(end + 10) == 0.0         # three rows past its last cell and beyond: nothing
+    assert at(end + 0.5) == at(end)                            # the end cell's outer half stays in full (its corner is met as before)
+    assert abs(at(end + 2)) < abs(at(end)) * 0.6               # on its way down
+    assert at(end + 3.5) == 0.0 and at(end + 10) == 0.0       # three rows past its last cell's outer edge and beyond: nothing

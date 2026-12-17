@@ -324,13 +324,13 @@ def blend_at(fm, residuals, x, z, rows=3):
             continue
         k = x if c['direction'] in ('up', 'down') else z
         # The residual along the edge, between the cells' middles. Past the connection's own cells (a neighbour that meets only part of the
-        # edge) there is nothing to meet: the end cell's residual falls to nothing over as many tiles as the blend is deep (BUG-ddda6afb: it
+        # edge) there is nothing to meet: the end cell's residual falls to nothing over as many tiles as the blend is deep, counted from the end cell's outer edge (BUG-ddda6afb: it
         # used to stand there in full, and a second neighbour on the same edge, Water Path's three, was met over the first one's cells with
         # the sum of all three residuals: a step of 2.6 at Green Path).
         if k <= cells[0][0]:
-            r = cells[0][1] * max(0.0, 1 - (cells[0][0] - k) / rows)
+            r = cells[0][1] * max(0.0, 1 - max(0.0, cells[0][0] - 0.5 - k) / rows)
         else:
-            r = cells[-1][1] * max(0.0, 1 - (k - cells[-1][0]) / rows)
+            r = cells[-1][1] * max(0.0, 1 - max(0.0, k - cells[-1][0] - 0.5) / rows)
             for (k0, r0), (k1, r1) in zip(cells, cells[1:]):
                 if k <= k1:
                     r = r0 + (r1 - r0) * (k - k0) / max(k1 - k0, 1e-9)
