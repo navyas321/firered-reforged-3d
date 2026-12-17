@@ -9,9 +9,9 @@
 //! (setstatchanger, statbuffchange, ChangeStatBuffs), from a move (GROWL) or as a hit's added effect; and
 //! status moves (seteffectprimary: SING, THUNDER WAVE, POISON POWDER, SUPERSONIC, TOXIC) with their checks in
 //! the scripts' order; recoil (TAKE DOWN, DOUBLE-EDGE) and healing half the HP (RECOVER); moves that hit two
-//! to five times (setmultihitcounter, decrementmultihit), with a critical roll each hit. Of
-//! the move's end (Cmd_moveend's cases) only MOVEEND_DEFROST is built; the others change nothing yet (no Rage,
-//! Synchronize, contact abilities or held items in a battle so far). A command not built yet
+//! to five times (setmultihitcounter, decrementmultihit), with a critical roll each hit. The
+//! move's end (Cmd_moveend's cases) is built as the moves, abilities and held items need it (DEFROST, Synchronize, the contact
+//! abilities, the items; `moveend_case`). A command not built yet
 //! stops the move with an error naming it, so how far the engine has got is never guessed. Behind a hidden
 //! switch until M4: today's battles still run `Battle::play`. The battle's names stay as they are (`mons`, `log`,
 //! `used`, `winner`, design note M0 part 2), so the screens read the new engine unchanged.
@@ -666,7 +666,7 @@ pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (14, "COMPOUND EYES: battle_script_commands.c 1069 (accuracycheck)"),
     (62, "GUTS: pokemon.c 2488 (the ATTACK), 2540 (no burn halving)"),
     (72, "VITAL SPIRIT: battle_script_commands.c 2168 (SetMoveEffect), 6555 (jumpifcantmakeasleep), battle_util.c 2114 (moveend's cure); 1037 is YAWN's end of the turn and battle_scripts_1.s 2450 its script's jumpifability (both built with YAWN, engine tail), 3219 is IsMonDisobedient (only a traded Pokemon disobeys, 3156: built, disobedience() in the attackcanceler)"),
-    (22, "INTIMIDATE: battle_util.c 1775 (ON_SWITCHIN), 2220 (INTIMIDATE1, the battle's start), 2291 (INTIMIDATE2, a switch-in); 1699 is the Pokemon Tower GHOST battle's stop (not built)"),
+    (22, "INTIMIDATE: battle_util.c 1775 (ON_SWITCHIN), 2220 (INTIMIDATE1, the battle's start), 2291 (INTIMIDATE2, a switch-in); 1699 is the Pokemon Tower GHOST battle's stop (built, `battle::Ghost`)"),
     (56, "CUTE CHARM: battle_util.c 2065 (ABILITYEFFECT_ON_DAMAGE), with the love it gives at CANCELLER_IN_LOVE (1463); today's form (AB-1): 3 in 10, on_damage_ability_today, data/abilities.ts 798-808"),
     (28, "SYNCHRONIZE: battle_util.c 2186 (MOVEEND_SYNCHRONIZE_TARGET), 2202 (MOVEEND_SYNCHRONIZE_ATTACKER); SetMoveEffect's marker 2376-2386; today's form (AB-1): a bad poison is passed on as a bad poison, data/abilities.ts 4859-4866"),
     (30, "NATURAL CURE: battle_script_commands.c 9203 (switchoutabilities), done by Battle::switch_out_abilities for the switch action (BattleScript_DoSwitchOut) and SHIFT (BattleScript_FaintedMonTryChoose); the command is not in the engine, so BATON PASS (BattleScript_EffectBatonPass) and ROAR / WHIRLWIND (BattleScript_SuccessForceOut) each bring it when built; battle_ai_switch_items.c 149 is the trainers' switching, not built (no trainer switches yet)"),
@@ -2710,7 +2710,7 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
     if !changed {
         return Ok(Then::Next);
     }
-    // Synchronize (MOVEEND_SYNCHRONIZE_TARGET) is not built yet: today's rules have no Synchronize either.
+    // Synchronize (MOVEEND_SYNCHRONIZE_TARGET, MOVEEND_SYNCHRONIZE_ATTACKER) is `synchronize`, run from the move's end.
     if effect == 4 {
         cancel_multi(b, e);
     }
@@ -3605,7 +3605,7 @@ pub(crate) fn mon_held(data: &BattleData, m: &battle::Mon) -> Option<crate::engi
 /// ItemBattleEffects(ITEMEFFECT_NORMAL, side, moveTurn) for the built held items (D-275; battle_util.c 2552-2843): STARF
 /// through random_stat_up (it draws), the rest through engine_items::normal, then the item's own script. A hold
 /// effect not built yet does nothing (the battle gate, BATTLE-every-move-in-one-go.md 5c, keeps such a battle off the
-/// engine). MOVE_IS_PERMANENT is always true: TRANSFORM and MIMIC are not built.
+/// engine). MOVE_IS_PERMANENT is always true: TRANSFORM and MIMIC are built, and their changes end with the switch (Mon::left_field).
 fn items_normal(b: &mut Battle, data: &BattleData, side: usize, move_turn: bool) -> Result<(), String> {
     let Some(held) = held_of(b, data, side) else { return Ok(()) };
     if !crate::engine_items::built(Some(&held)) || b.mons[side].hp == 0 {
@@ -5104,7 +5104,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // Cmd_damagecalc (battle_script_commands.c 1209-1223): CalculateBaseDamage (with the critical hit) times
             // sDMG_MULTIPLIER; STAB and the type come in typecalc, the random 85 to 100 in adjustnormaldamage, each
-            // rounding where FireRed rounds. CHARGE and HELPING HAND are not built.
+            // rounding where FireRed rounds. CHARGE (1217-1218) and HELPING HAND (1219-1220) are here.
             "damagecalc" => {
                 let base = calculate_base_damage(b, data, &mut r, actor)?;
                 r.damage = i64::from(base) * i64::from(r.multiplier);
@@ -5451,7 +5451,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // Cmd_weatherdamage (battle_script_commands.c 7216): a sixteenth (at least 1) in a sandstorm (not
             // ROCK, STEEL, GROUND or SAND VEIL) or hail (not ICE), not while underground (DIG) or underwater
             // (DIVE), only while the weather has effect (no CLOUD NINE or AIR LOCK on the field). The ghost
-            // battle without the SILPH SCOPE (no damage to the foe) is not in the game yet.
+            // battle without the SILPH SCOPE is `battle::Ghost` (CANCELLER_GHOST stops the moves).
             "weatherdamage" => {
                 let m = &b.mons[r.actor];
                 let hidden = m.status3 & ((1 << 7) | (1 << 18)) != 0;
@@ -5737,7 +5737,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // BATON PASS (BattleScript_EffectBatonPass): Cmd_jumpifcantswitch (no other party Pokemon able to come in ->
             // jump; SWITCH_IGNORE_ESCAPE_PREVENTION: being trapped does not stop it); Cmd_openpartyscreen: the player's
             // choice (Battle::baton_target, made on choosing the move) or a trainer's next able one in party order (the
-            // field's own rule for a trainer's next Pokemon; FireRed's GetMostSuitableMonToSwitchInto is not built), set
+            // GetMostSuitableMonToSwitchInto, `most_suitable_switch_in`), set
             // as the switch (Battle::forced_switch, written back by the field as ROAR's is); none -> jump.
             // switchhandleorder and hpthresholds change nothing in a single battle (turn order, the HP bar's colour).
             "jumpifcantswitch" => {
@@ -6452,7 +6452,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 r.dynamic_power = low_kick_power(weight);
             }
             // Cmd_rapidspinfree (8435-8470): RAPID SPIN frees its user from a wrap (its line with the wrapping move),
-            // else from LEECH SEED (its line); SPIKES are not built (nothing can set them).
+            // else from LEECH SEED (its line), else the user's side's SPIKES (BattleScript_SpikesFree).
             "rapidspinfree" => {
                 if b.mons[actor].status2 & (0b111 << 13) != 0 {
                     r.scr = r.foe;
@@ -8858,7 +8858,7 @@ fn switch_in_core(b: &mut Battle, data: &BattleData, side: usize, acts: bool) ->
 
 /// ItemBattleEffects(ITEMEFFECT_ON_SWITCH_IN, side) (battle_util.c 2511-2550): of the built effects, WHITE HERB puts
 /// every lowered stage back with BattleScript_WhiteHerbEnd2 (a stage lowered before the switch reaches here only through
-/// BATON PASS, not built yet). SMOKE BALL's and AMULET COIN's parts are read where they act (DOUBLE_PRIZE at the money).
+/// BATON PASS, `Battle::enter_passing`). SMOKE BALL's and AMULET COIN's parts are read where they act (DOUBLE_PRIZE at the money).
 fn items_switch_in(b: &mut Battle, data: &BattleData, side: usize) -> Result<(), String> {
     let Some(held) = built_held(b, data, side).filter(|h| h.effect == "HOLD_EFFECT_RESTORE_STATS") else { return Ok(()) };
     match crate::engine_items::white_herb(&mut b.mons[side], &held, true) {
