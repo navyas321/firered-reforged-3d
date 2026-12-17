@@ -70,7 +70,7 @@
     "water_labyrinth",
     "water_path"
   ],
-  "changes": "Where a neighbour's ground meets a map along a border that is shorter than the map's side (a connection that covers only part of the edge), the neighbour's height residual used to be held at the border's last cell along the whole edge, so the ground stepped by up to 2.6 at the first cell past it (Green Path to Water Path 2.64, Ruin Valley to Water Path 1.92, Six Island to Water Path 0.79, Route 7 to the Saffron connection 0.30, Lavender to Route 12 0.22). The blend now falls to nothing over 3 rows past the end cell's outer edge, and the end cell's corner half keeps the full residual",
+  "changes": "Where a neighbour's ground meets a map along a border that is shorter than the map's side (a connection that covers only part of the edge), the neighbour's height residual used to be held at the border's last cell along the whole edge, so the ground stepped by up to 2.6 at the first cell past it (Green Path to Water Path 2.64, Ruin Valley to Water Path 1.92, Six Island to Water Path 0.79). The blend now falls to nothing over 3 rows past the end cell's outer edge, and the end cell's corner half keeps the full residual",
   "gains": "no step in the ground at a route's border where the connection covers part of the edge: the ground meets the neighbour's at the same height up to the end cell and eases off past it",
   "at": "1.0.0"
 }
