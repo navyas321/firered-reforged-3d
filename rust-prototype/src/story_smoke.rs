@@ -2641,8 +2641,10 @@ pub(super) fn drive(
         }
         Act::Buy(mart) => {
             let (held, _) = mart_plan(&session, &shop.shop);
-            if sm.shopped || held >= story_buy::WANT {
-                sm.shopped = true;
+            // P10 round 116 (BUG-1983d6ac): inside a League room (the doors shut behind him) there is no way to the Plateau's Mart: the act is passed, not waited for for ever.
+            let no_way = no_way_to(&s.world, &at, mart);
+            if sm.shopped || held >= story_buy::WANT || no_way {
+                sm.shopped = sm.shopped || !no_way;
                 next(sm);
             } else {
                 talk(sm, &s, &at, mart, "Clerk", &mut keys, &p);
@@ -3516,8 +3518,23 @@ struct Covers {
     opening_white: f32,
 }
 
+/// True where the walker stands in another map and no way leads to `map` (a Buy there is passed, not waited for).
+fn no_way_to(world: &firered_native_prototype::World, at: &At, map: &str) -> bool {
+    at.map != map && route(world, at, map, None).is_none()
+}
+
 #[cfg(test)]
 mod tests {
+    /// P10 round 116 (BUG-1983d6ac): a Buy in the map of its mart is never passed for want of a way, and one from a map with no way to the mart is.
+    #[test]
+    fn a_buy_is_passed_only_where_no_way_leads_to_the_mart() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let there = At { map: "indigo_center".into(), cell: Cell(7, 8), elevation: 3 };
+        assert!(!no_way_to(&world, &there, "indigo_center"), "in the mart's own map there is always a way");
+        let town = At { map: "viridian".into(), cell: Cell(26, 26), elevation: 3 };
+        assert!(!no_way_to(&world, &town, "viridian_center"), "a way from Viridian City to its Center");
+    }
+
     /// K20.7 (BUG-710295de): a resume after the leg's last beat had no beat in hand and the walker read one past the end of the list.
     #[test]
     fn a_resume_after_the_leg_s_last_beat_has_no_beat_left() {
