@@ -1164,6 +1164,26 @@ def tree_fit(parts, fm, ground, free=(), strict=False):
     return dict(best[1], cx=cx, cz=cz, before=before, after=best[0])
 
 
+def tri_key(cx, cz, top):
+    """A triangle as `drop` is told it (gf2glb.tri_info: its middle x, z and its top, model units), rounded to a hundredth of a unit."""
+    return (round(cx, 2), round(cz, 2), round(top, 2))
+
+
+def low_crown_cut(parts, fm, ground):
+    """SF-15 option A (BUG-f7011e49, the owner's word asked): the triangles of a tree's crown (every part but the trunk, a `miki` material) that
+    hang below head height over a cell one walks on, measured with `ground(x, z)` where the tree is drawn (tiles): the triangles to take away.
+    The trunk, the rest of the crown and the cell FireRed blocks stay."""
+    cut = []
+    for p in parts:
+        for n, tri in p['tris']:
+            if 'miki' in (n or '').lower():
+                continue
+            g = ground(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
+            if any(walkable(fm, sx // world_fit.SUB, sz // world_fit.SUB) for sx, sz in world_fit.low_samples(tri, g)):
+                cut.append(tri)
+    return cut
+
+
 def moved_part(p, f):
     """A copy of part `p` with the fit `f` of footprint_fit applied to its triangles, box and middle (tiles); `moved` lists the fits
     applied to it (cx, cz, kx, kz, dx, dz), which give the same part again from the model's own."""

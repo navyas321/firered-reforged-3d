@@ -96,3 +96,17 @@ def test_q1_a_tree_moved_whole_is_measured_at_the_place_it_is_drawn():
     trunk_only = area_rules.standing_samples_of(thing, ground)
     low = area_rules.standing_samples_of(thing, ground, None, lambda t: dy)
     assert len(low) > len(trunk_only) + 20, 'the crown, moved down with its trunk, stands below head height'
+
+
+def test_sf15_option_a_cuts_only_the_crown_below_head_height_over_cells_one_walks_on():
+    # BUG-f7011e49: a tree no scale clears keeps its trunk and the rest of its crown; only the crown triangles below head height over a walkable
+    # cell are taken away (never the trunk, never a triangle above head height, never one over the cell FireRed blocks).
+    fm = dict(tiles=['.....', '.....', '..X..', '.....', '.....'])
+    ground = lambda x, z: 0.0
+    low = _tree_over_open_cells(1.0)
+    cut = area_rules.low_crown_cut([low], fm, ground)
+    crown = [t for n, t in low['tris'] if n != 'miki']
+    assert cut and all(t in crown for t in cut) and len(cut) < len(crown) + 1
+    assert not any(t for n, t in low['tris'] if n == 'miki' and t in cut)
+    assert area_rules.low_crown_cut([_tree_over_open_cells(2.4)], fm, ground) == [], 'a crown over head height is left'
+    assert area_rules.tri_key(1.23456, 2.0, 3.999) == (1.23, 2.0, 4.0)
