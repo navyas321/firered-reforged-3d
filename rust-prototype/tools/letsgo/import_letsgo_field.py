@@ -1239,7 +1239,8 @@ def fill_triangles(sources, cave):
         if tmp not in _THING_TRIS:
             _THING_TRIS[tmp] = [t for _, m_, t in world_fit.glb_triangles(tmp, materials=True) if scenery_kinds.is_standing(m_, cave)]
         for x, y, z, k in places:
-            out += [((round(x), round(z)), [(v[0] * k + x, v[1] * k + y, v[2] * k + z) for v in tri]) for tri in _THING_TRIS[tmp]]
+            kx, ky, kz = k if isinstance(k, (tuple, list)) else (k, k, k)
+            out += [((round(x), round(z)), [(v[0] * kx + x, v[1] * ky + y, v[2] * kz + z) for v in tri]) for tri in _THING_TRIS[tmp]]
     return out
 
 
@@ -4098,9 +4099,19 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         log(f"{mid}: a cell no thing of the map or of its neighbours fills: the other models of its area are read ({len(names)}: {', '.join(names) or 'none'})")
         return [(n, v[0]) for n, v in got], [(n, v[1]) for n, v in got]
     clock.mark('fill_pool')
+    # BUG-b63569f9 (D-1174, M-1): an outdoor stone cell Let's Go leaves bare takes a mound (a whole rock stretched up to MOUND_HIGH); a cave's cells, and a
+    # cell D-260 lowered (it already holds a Let's Go thing), keep today's fill.
+    mound_cells = set()
+    if not cave and not fm.get('indoor'):
+        stone = set(fm.get('stone_metatiles') or [])
+        mound_cells = {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row)
+                       if ch == 'X' and (fm['cells'][z * w + x] & 0x3ff) in stone and (x, z) not in lowered}
     heights['fill'] = area_rules.fill(fm, heights['cover'], things_by_model, rocks_by_model,
                                       ground=lambda x, z: terrain.sample(res, grid, x, z), min_rock=area_rules.ROCK_WHOLE if north else 0.0, strict=map_generation(mid) >= 4,
-                                      more=rest_of_the_area)
+                                      more=rest_of_the_area, mound=mound_cells)
+    if mound_cells:
+        mf = [f for f in heights['fill'] if f.get('mound')]
+        log(f"{mid}: stone cells: {len(mound_cells)} mound candidates, {len(mf)} mounds, {sum(1 for f in heights['fill'] if f.get('mound_fallback'))} fall back to today's fill")
     heights['fill_from'] = fill_sources(mid, maps)
     heights['grass_missing'] = [[x, z] for x, z in sorted(kit_grass)]
     clock.mark('fill')
@@ -4129,7 +4140,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             src = f['source']
             if src is None or src['model'] not in rows_by_model or tuple(f['cell']) in skip_cells:
                 continue
-            key = (src['model'], tuple(tuple(k) for k in src['parts']))
+            key = (src['model'], tuple(tuple(k) for k in src['parts']), bool(f.get('mound')) and src['model'] not in mine)
             if key not in placed_at:
                 if key not in made_things:
                     row = rows_by_model[src['model']]
@@ -4142,23 +4153,25 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     # keeps its height over the thing's lowest vertex instead); the rest keeps its height over the thing's lowest ground.
                     gf2glb.convert(rec['tmp'], rec['texdir'], tmp, root=froot, skip_parts=skip,
                                    lift=lambda x, z, low=src['low']: -low / SCALE, stand=lambda x, z: 0.0,
-                                   authored=lambda x, z, low=src['low']: low / SCALE)      # a card keeps its height over the thing's lowest vertex (area_rules `low`, of every part): it stands on the ground only if it holds that vertex
+                                   authored=lambda x, z, low=src['low']: low / SCALE, rock_all=key[2])      # a card keeps its height over the thing's lowest vertex (area_rules `low`, of every part): it stands on the ground only if it holds that vertex
                     made_things[key] = tmp
                 placed_at[key] = []
                 sources.append((made_things[key], placed_at[key]))
             x, z = f['cell']
             k = f.get('scale', 1.0)
+            ky = f.get('stretch', 1.0)      # M-3: a mound is stretched upward about its foot
             # C39: placed so that each piece's foot stands on the ground under it (standing_glb.seat_fill: the thing is placed at its first
             # piece's ground, and a copy of it moves any other piece whose ground differs; a card keeps its height over the ground instead).
-            at = (made_things[key], float(x), float(z), k)
+            at = (made_things[key], float(x), float(z), k, ky)
             if at not in seated:
-                seated[at] = standing_glb.seat_fill(made_things[key], (float(x), float(z), k), fill_ground,
+                seated[at] = standing_glb.seat_fill(made_things[key], (float(x), float(z), k, ky), fill_ground,
                                                     os.path.join(models.work, 'fill_%s_%d_at_%d_%d.glb' % (mid, list(made_things).index(key), x, z)))
             path, y = seated[at]
+            kk = k if ky == 1.0 else (k, k * ky, k)
             if path == made_things[key]:
-                placed_at[key].append((float(x), y, float(z), k))
+                placed_at[key].append((float(x), y, float(z), kk))
             else:
-                sources.append((path, [(float(x), y, float(z), k)]))
+                sources.append((path, [(float(x), y, float(z), kk)]))
             f['drawn'] = True
         return [(p, pts) for p, pts in sources if pts]      # (a thing every placement of which is a moved copy is not written itself)
 
