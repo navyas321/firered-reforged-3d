@@ -352,6 +352,64 @@ def weather_fog_art(rom,symbols,out):
     (out/FOG_FILE).write_bytes(png)
     return dict(source='the horizontal fog as FireRed draws it',symbols={n:hex(where[n]+0x08000000) for n in FOG_SYMBOLS},sha256=hashlib.sha256(png).hexdigest())
 # ---- weather fog end ---------------------------------------------------------------------------------------------------------------
+# ---- diploma begin (diploma.c; D-1133: the diploma's picture) ------------------------------------------------------------------------
+# The DIPLOMA screen's picture: sDiplomaGfx (4 bit tiles, LZ77), sDiplomaTilemap (LZ77, a 64 by 32 background as two 32 by 32 screen blocks) and
+# sDiplomaPal (two palettes of 16), each a static of diploma.c. The Kanto diploma is the first block; with the National POKeDEX complete
+# (HasAllMons) FireRed scrolls the background 0x100 pixels, to the second (DiplomaInitScreen). Each block is made as one 240 by 160 picture
+# on the backdrop colour (palette 0's first), colour 0 of a tile clear; the words are the screen's (src/diploma_screen.rs), as FireRed's text window is over it.
+DIPLOMA_SYMBOLS=('sDiplomaGfx','sDiplomaTilemap','sDiplomaPal')
+DIPLOMA_FILES=('diploma_kanto.png','diploma_national.png')
+def diploma_art(rom,symbols,out):
+    """The diploma's two pictures as PNG files in `out`: `symbols` maps a symbol name to every address (ROM offset) it has. Returns the record."""
+    def lz_data(offset):
+        assert rom[offset]==0x10,f'{offset:#x} is not LZ77 data'
+        size=int.from_bytes(rom[offset+1:offset+4],'little');offset+=4;data=bytearray()
+        while len(data)<size:
+            flags=rom[offset];offset+=1
+            for bit in range(7,-1,-1):
+                if len(data)>=size:break
+                if flags&(1<<bit):
+                    a,b=rom[offset:offset+2];offset+=2
+                    length=(a>>4)+3;back=((a&15)<<8)+b+1
+                    for _ in range(length):data.append(data[-back])
+                else:data.append(rom[offset]);offset+=1
+        return bytes(data[:size])
+    where={}
+    for name in DIPLOMA_SYMBOLS:
+        found=symbols.get(name,())
+        assert len(found)==1,f'the symbol map has {len(found)} of {name}, not one'
+        where[name]=found[0]
+    tiles=lz_data(where['sDiplomaGfx'])
+    tmap=lz_data(where['sDiplomaTilemap'])
+    assert len(tmap)==0x1000,f'the diploma tilemap is {len(tmap)} bytes, not 4096'
+    palette=struct.unpack_from('<32H',rom,where['sDiplomaPal'])
+    def colour(v):return tuple(((v>>sh)&31)*255//31 for sh in (0,5,10))
+    def ch(kind,body):return struct.pack('>I',len(body))+kind+body+struct.pack('>I',zlib.crc32(kind+body))
+    pictures={}
+    for page,name in enumerate(DIPLOMA_FILES):
+        card=[[colour(palette[0])]*240 for _ in range(160)]
+        for ty in range(20):
+            for tx in range(30):
+                entry=struct.unpack_from('<H',tmap,(page*1024+ty*32+tx)*2)[0]
+                index,hflip,vflip,pn=entry&0x3FF,entry&0x400,entry&0x800,entry>>12
+                assert (index+1)*32<=len(tiles) and pn<2,f'diploma tilemap entry ({tx}, {ty}) of page {page}: tile {index} of {len(tiles)//32}, palette {pn}'
+                for py in range(8):
+                    for px in range(8):
+                        sx=7-px if hflip else px
+                        sy=7-py if vflip else py
+                        byte=tiles[index*32+sy*4+sx//2]
+                        v=(byte>>(4*(sx%2)))&15
+                        if v:card[ty*8+py][tx*8+px]=colour(palette[pn*16+v])
+        raw=bytearray()
+        for row in card:
+            raw.append(0)
+            for r,g,b in row:raw.extend((r,g,b,255))
+        pictures[name]=b'\x89PNG\r\n\x1a\n'+ch(b'IHDR',struct.pack('>2I5B',240,160,8,6,0,0,0))+ch(b'IDAT',zlib.compress(bytes(raw)))+ch(b'IEND',b'')
+    out.mkdir(parents=True,exist_ok=True)
+    for name,data in pictures.items():(out/name).write_bytes(data)
+    return dict(source='the diploma as FireRed draws it',symbols={n:hex(where[n]+0x08000000) for n in DIPLOMA_SYMBOLS},
+        files={n:hashlib.sha256(d).hexdigest() for n,d in pictures.items()})
+# ---- diploma end -------------------------------------------------------------------------------------------------------------------
 
 # ---- area map begin
 # ---- the POKeDEX's area map (pokedex_screen.c DexScreen_DrawMonAreaPage, pokedex_area_markers.c) ---------------------------------------------------
@@ -558,7 +616,8 @@ def main():
     town_map=town_map_art(rom,town_map_symbols(ROOT/'data/symbols'/SYMBOLS),out)
     area_map=pokedex_area_art(rom,town_map_symbols(ROOT/'data/symbols'/SYMBOLS),out)
     fog=weather_fog_art(rom,town_map_symbols(ROOT/'data/symbols'/SYMBOLS),out)
-    (ROOT/'data/rom-check-battle-art.json').write_text(json.dumps(dict(rom_sha1=hashlib.sha1(rom).hexdigest(),sprites=records,mails=mails,town_map=town_map,pokedex_area=area_map,weather_fog=fog,
+    diploma=diploma_art(rom,town_map_symbols(ROOT/'data/symbols'/SYMBOLS),out)
+    (ROOT/'data/rom-check-battle-art.json').write_text(json.dumps(dict(rom_sha1=hashlib.sha1(rom).hexdigest(),sprites=records,mails=mails,town_map=town_map,pokedex_area=area_map,weather_fog=fog,diploma=diploma,
         slot_machine=dict(symbols=slot['symbols'],output_sha256=hashlib.sha256(slot_path.read_bytes()).hexdigest())),indent=2)+'\n')
     print(f'Extracted {len(records)} original battle pictures, {len(mails)} mail cards, the slot machine pictures and the town map; transparent native UI art.')
 
