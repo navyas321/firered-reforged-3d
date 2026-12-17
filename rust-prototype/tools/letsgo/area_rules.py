@@ -469,6 +469,53 @@ def seam_cuts(kind, beyond_seam):
 KEEP_BEYOND = ('ground', 'water', 'bridge', 'rock')     # what a map still draws of a carried model past its own cells
 
 
+DECOR_MARGIN = 0.5      # a cell is under a part when the part's box covers at least this much of it (cells) on both axes
+
+
+def footprint_cells(bbox, margin=DECOR_MARGIN):
+    """The cells a box stands on: those it covers by at least `margin` of a cell on both axes (a cell centre is at its integer, so a cell spans x-0.5..x+0.5)."""
+    x0, x1, z0, z1 = bbox
+    out = []
+    for cz in range(math.floor(z0 + 0.5), math.floor(z1 + 0.5) + 1):
+        for cx in range(math.floor(x0 + 0.5), math.floor(x1 + 0.5) + 1):
+            if min(x1, cx + 0.5) - max(x0, cx - 0.5) >= margin and min(z1, cz + 0.5) - max(z0, cz - 0.5) >= margin:
+                out.append((cx, cz))
+    return out
+
+
+DECOR_MAPS = ('celadon', 'saffron_connection')     # BUG-c2364d7b: the maps the rule is proven on (census, 12-17); Vermilion, Lavender and Cinnabar are not, for after 1.0.0
+
+
+def decor_buildings(parts, fm, gone, placed, door_nodes, node_of, entry_cells, why=None):
+    """BUG-c2364d7b (the node rule, 157c9778bd, stopped the Gym and the Center carrying the houses round them): the keys of the building parts that
+    SF-4 left out ("no door found") and no placed building took, under a building node no door of the model hangs under (`door_nodes`; `node_of`
+    reads a part's), that are Let's Go's own houses of FireRed's blocked cells. The parts are judged as the houses they make (building_clusters: boxes
+    within a quarter tile), by the cluster's whole box, all or none (a wall is a slab thinner than half a cell, a roof a lid: only together do they
+    stand on cells): every cell the box stands on is inside the map, is a blocking cell (`X`: a house over water does not stay) and is no entry.
+    A building over a cell one walks on, at an entry, or in the water stays out as SF-4 says (the Fighting Dojo's walls over (38, 12))."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    cand = []
+    for p in parts:
+        if p['kind'] != 'building' or p['key'] not in gone or p['key'] in placed:
+            continue
+        node = node_of(p)
+        if node is None or node in door_nodes:
+            if why is not None:
+                why.append(('node', node, [round(c, 1) for c in p['bbox']]))
+            continue
+        cand.append(p)
+    out = set()
+    for cl in building_clusters(cand):
+        box = (min(p['bbox'][0] for p in cl), max(p['bbox'][1] for p in cl), min(p['bbox'][2] for p in cl), max(p['bbox'][3] for p in cl))
+        cells = footprint_cells(box)
+        bad = [(x, z) for x, z in cells if not (0 <= x < w and 0 <= z < h and fm['tiles'][z][x] == 'X' and (x, z) not in entry_cells)]
+        if cells and not bad:
+            out |= {p['key'] for p in cl}
+        elif why is not None:
+            why.append(('cluster', len(cl), [round(c, 1) for c in box], len(cells), bad[:4]))
+    return out
+
+
 def parts_beyond(parts, inside):
     """CE-9: of a model carried to a second map (drawn by two maps), the keys of the pieces that stand on no cell of THIS map
     (by the piece's footprint centre): a building, door, sign, tree or prop belongs to exactly one map, the one whose cells it
