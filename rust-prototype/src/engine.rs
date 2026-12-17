@@ -7344,8 +7344,13 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                             } else {
                                 0
                             };
-                            if effect == 0 || user == target || b.safeguard_turns[battle::side_of(target)] != 0 {
+                            if effect == 0 || user == target {
                                 false
+                            } else if b.safeguard_turns[battle::side_of(target)] != 0 {
+                                // Safeguard's onSetStatus (moves.ts 15598-15609) stops a status from a move with no secondaries and says so
+                                // ("-activate ... move: Safeguard", no "-fail"): FireRed's own line for it, the user keeping its status.
+                                jump(&mut r, "BattleScript_SafeguardProtected")?;
+                                true
                             } else {
                                 r.effect = effect.into();
                                 match set_move_effect(b, &mut r, true, false)? {
@@ -7362,6 +7367,36 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                                     }
                                     _ => false,
                                 }
+                            }
+                        }
+                        // moves.ts allyswitch: onPrepareHit adds the volatile (a use on the turn after the last is a restart: it works with a chance of 1 in
+                        // the counter, which is 3 on the first use and triples to 729), onHit fails in a single battle and without a standing ally;
+                        // otherwise the two allied places trade after the move (`ally_swap`, taken by the turn loop).
+                        "ally_switch" => {
+                            let restart = b.ally_switch_count[user] != 0 && b.ally_switch_turn[user] + 1 == b.turn;
+                            let chance = b.ally_switch_count[user].max(1);
+                            let kept = if restart {
+                                if chance_roll(b, &format!("randomChance:1/{chance}"), 1, chance) {
+                                    if b.ally_switch_count[user] < 729 {
+                                        b.ally_switch_count[user] *= 3;
+                                    }
+                                    true
+                                } else {
+                                    b.ally_switch_count[user] = 0;
+                                    false
+                                }
+                            } else {
+                                b.ally_switch_count[user] = 3;
+                                true
+                            };
+                            b.ally_switch_turn[user] = b.turn;
+                            let partner = user ^ 2;
+                            if kept && b.double && b.mons.len() == 4 && !b.absent[partner] && b.mons[partner].hp != 0 {
+                                b.ally_swap = Some((user, partner));
+                                r.foe = partner;
+                                true
+                            } else {
+                                false
                             }
                         }
                         // powertrick: the user's ATTACK and DEFENSE swapped, and swapped back by a second use.
@@ -11174,7 +11209,6 @@ pub(crate) mod tests {
     /// shrink (a claimed move is removed here); a move outside it that stops being claimed fails the test. Each is the engine's work to build,
     /// from Showdown's rule (showdown-src), and until then plays as "But it failed!" (run_move_or_fail) where the game reaches it.
     const ADDED_NOT_ON_ENGINE: &[&str] = &[
-        "MOVE_ALLY_SWITCH",
     ];
 
 
@@ -13502,6 +13536,87 @@ pub(crate) mod tests {
         assert_eq!(b.mons[1].ability, 51, "{:?}", b.log);
     }
 
+    /// ALLY SWITCH (moves.ts allyswitch, sim/battle.ts swapPosition): the user and its partner trade places, each with its own HP and its own
+    /// action, and a move aimed at a place meets whoever stands there now. It fails in a single battle and with the partner down; a use on the
+    /// next turn is a restart with a chance of 1 in 3 (then 1 in 9 ...).
+    #[test]
+    fn ally_switch_trades_the_places_of_the_two_allies() {
+        let (d, fire) = data();
+        let all = fire.with_modern_numbers().unwrap();
+        set_modern(true); // the thread's own data, never the process's first DATA.set
+        let d = d.with_modern_numbers().unwrap();
+        assert!(runs_today(&all, "MOVE_ALLY_SWITCH"), "{:?}", missing(&all, "MOVE_ALLY_SWITCH", BUILT));
+        let build = || {
+            let party = |a: &str, c: &str, m: &str| vec![mon(&d, a, 30, &[m], &all), mon(&d, c, 30, &["MOVE_POUND"], &all)];
+            let mut b = Battle::from_double(&d, party("Bulbasaur", "Pikachu", "MOVE_ALLY_SWITCH"), party("Rattata", "Pidgey", "MOVE_POUND"), 4).unwrap();
+            b.set_modern_rules(true);
+            for m in b.mons.iter_mut() {
+                (m.stats[0], m.hp) = (999, 999);
+            }
+            b
+        };
+        let go = |targets: [usize; 4]| -> [battle::DoubleAction; 4] { std::array::from_fn(|i| battle::DoubleAction::Move { slot: 0, target: Some(targets[i]) }) };
+        let mut b = build();
+        let names = (b.mons[0].species.clone(), b.mons[2].species.clone());
+        // BULBASAUR (place 0) switches; both foes hit place 0; PIKACHU's own POUND at the left foe still comes from where it stands now.
+        b.play_double(&d, go([0, 0, 1, 0])).unwrap();
+        assert_eq!((b.mons[0].species.clone(), b.mons[2].species.clone()), (names.1.clone(), names.0.clone()), "{:?}", b.log);
+        assert_eq!(b.party_active, [1, 0, 0, 1], "the party places went with the Pokemon");
+        assert!(b.log.iter().any(|l| l == "BULBASAUR and\nPIKACHU switched places!" || l.contains("switched places!")), "{:?}", b.log);
+        assert!(b.mons[0].hp < 999 && b.mons[2].hp == 999, "the foes' moves met PIKACHU, now at place 0: {:?}", b.log);
+        assert!(b.mons[1].hp < 999, "PIKACHU's own move was not lost with the swap: {:?}", b.log);
+        assert_eq!((b.ally_switch_count[2], b.ally_switch_turn[2]), (3, b.turn), "the volatile's counter went with BULBASAUR");
+        // The next turn BULBASAUR (place 2) uses it again: a restart at 1 in 3; it works (counter 9, back to place 0) or fails (counter gone).
+        let mut again = go([0, 0, 1, 0]);
+        again[0] = battle::DoubleAction::Move { slot: 0, target: Some(0) };
+        again[2] = battle::DoubleAction::Move { slot: 0, target: Some(0) };
+        for m in b.mons.iter_mut() {
+            m.hp = 999;
+        }
+        b.log.clear();
+        // place 2 holds BULBASAUR with ALLY SWITCH in slot 0
+        again[0] = battle::DoubleAction::Move { slot: 0, target: Some(1) };
+        b.play_double(&d, again).unwrap();
+        let back = b.mons[0].species == names.0;
+        assert!((back && b.ally_switch_count[0] == 9) || (!back && b.ally_switch_count[2] == 0), "{} {:?} {:?}", back, b.ally_switch_count, b.log);
+        // Alone, or with the partner down, it fails.
+        let (mut b, all1) = own_battle(&["MOVE_ALLY_SWITCH"], "Pidgey");
+        run_move(&mut b, &all1, 0, 0).unwrap();
+        assert!(b.log.iter().any(|l| l == "But it failed!"), "a single battle: {:?}", b.log);
+        let mut b = build();
+        b.mons[2].hp = 0;
+        b.play_double(&d, go([0, 0, 1, 0])).unwrap();
+        assert!(b.mons[0].species == names.0 && b.log.iter().any(|l| l == "But it failed!"), "{:?}", b.log);
+    }
+
+    /// `swap_battlers` takes everything of a Pokemon with it and leaves the places' own things: a battler number held as a value is the
+    /// other one's now, a Wish or a FUTURE SIGHT waiting on a place stays on it.
+    #[test]
+    fn swap_battlers_moves_the_pokemons_state_and_not_the_places() {
+        let (d, fire) = data();
+        let all = fire.with_modern_numbers().unwrap();
+        set_modern(true);
+        let d = d.with_modern_numbers().unwrap();
+        let party = |a: &str, c: &str| vec![mon(&d, a, 30, &["MOVE_POUND"], &all), mon(&d, c, 30, &["MOVE_POUND"], &all)];
+        let mut b = Battle::from_double(&d, party("Bulbasaur", "Pikachu"), party("Rattata", "Pidgey"), 4).unwrap();
+        b.protect_uses[0] = 2;
+        b.substitute_hp[2] = 17;
+        b.last_hit_by[1] = Some(0);
+        b.taken_by[3] = 2;
+        b.hit_by_this_turn[1][0] = true;
+        b.hits_taken[1] = vec![(0, 5)];
+        b.future_move[0] = Some("MOVE_FUTURE_SIGHT".into());
+        b.future_attacker[0] = 1;
+        b.follow_me[0] = Some(0);
+        let (first, second) = (b.mons[0].species.clone(), b.mons[2].species.clone());
+        b.swap_battlers(0, 2);
+        assert_eq!((b.mons[0].species.clone(), b.mons[2].species.clone()), (second, first));
+        assert_eq!((b.protect_uses, b.substitute_hp[0]), ([0, 0, 2, 0], 17));
+        assert_eq!((b.last_hit_by[1], b.taken_by[3], b.follow_me[0]), (Some(2), 0, Some(2)), "numbers held as values follow the Pokemon");
+        assert!(b.hit_by_this_turn[1][2] && !b.hit_by_this_turn[1][0] && b.hits_taken[1] == vec![(2, 5)]);
+        assert!(b.future_move[0].is_some() && b.future_move[2].is_none() && b.future_attacker[0] == 1, "FUTURE SIGHT stays on its place");
+    }
+
     /// BUG-a4e7c3d1: PSYCHO SHIFT (moves.ts psychoshift) gives the target the user's status and cures the user, with the status's own lines; it fails
     /// when the user has no status or the target cannot take it (a status already, a type or an ability that is immune), and then the user keeps its own.
     #[test]
@@ -13541,6 +13656,12 @@ pub(crate) mod tests {
         let b = go(1 << 3, "Bulbasaur", 0);
         assert_eq!((b.mons[0].status, b.mons[1].status), (1 << 3, 0), "{:?}", b.log);
         assert!(said(&b, "But it failed!"), "{:?}", b.log);
+        // Safeguard on the target's side stops it with Safeguard's own line (moves.ts safeguard onSetStatus), not "But it failed!"; the user keeps its status.
+        let (mut b, all) = own_battle(&["MOVE_PSYCHO_SHIFT"], "Pidgey");
+        (b.mons[0].status, b.mons[1].ability, b.safeguard_turns[1]) = (1 << 3, 0, 5);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.mons[0].status, b.mons[1].status), (1 << 3, 0), "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l.contains("protected by SAFEGUARD")) && !said(&b, "But it failed!"), "{:?}", b.log);
         // (A sleeping user cannot use the move, so sleep is passed on only by a way the engine's own sleep test covers: set_move_effect's.)
     }
 
@@ -18431,10 +18552,33 @@ pub(crate) mod tests {
         assert_ne!(b.mons[1].status2 & (1 << 26), 0, "the foe stays trapped");
         assert_eq!((b.aqua_ring[0], b.laser_focus[0], b.magnet_rise[0]), (true, 1, 3), "AQUA RING, LASER FOCUS and MAGNET RISE pass with their turns (copyVolatileFrom)");
         let mut b = set_up();
-        b.enter(0, incoming);
+        b.enter(0, incoming.clone());
         assert_eq!((b.aqua_ring[0], b.laser_focus[0], b.magnet_rise[0]), (false, 0, 0), "a plain send-in clears AQUA RING, LASER FOCUS and MAGNET RISE");
         assert_eq!((b.substitute_hp[0], b.perish_timer[0], b.mons[0].status2 & (1 << 24), b.mons[0].status3 & (1 << 5)), (0, 0, 0, 0));
         assert_eq!(b.mons[1].status2 & (1 << 26), 0, "a plain send-in frees the foe");
+        // GASTRO ACID's suppression passes with BATON PASS (the volatile has no noCopy; the party's own ability is not the battler's now), a plain
+        // send-in gives the newcomer its own ability.
+        let mut incoming = incoming;
+        incoming.ability = 51;
+        let mut b = set_up();
+        let mut own = b.mons[0].clone();
+        own.ability = 50;
+        (b.party_order[0], b.party_active[0], b.mons[0].ability) = (vec![own], 0, 0);
+        b.enter_passing(0, incoming.clone());
+        assert_eq!(b.mons[0].ability, 0, "the newcomer's ability is suppressed too");
+        let mut b = set_up();
+        let mut own = b.mons[0].clone();
+        own.ability = 50;
+        (b.party_order[0], b.party_active[0], b.mons[0].ability) = (vec![own], 0, 0);
+        b.enter(0, incoming.clone());
+        assert_eq!(b.mons[0].ability, 51, "a plain send-in ends it");
+        let mut b = set_up();
+        b.mons[0].ability = 50; // not suppressed
+        let mut own = b.mons[0].clone();
+        own.ability = 50;
+        (b.party_order[0], b.party_active[0]) = (vec![own], 0);
+        b.enter_passing(0, incoming);
+        assert_eq!(b.mons[0].ability, 51, "no suppression, nothing to pass");
     }
 
     /// E-1d part 1, FireRed's first battle on the engine (BATTLE_TYPE_FIRST_BATTLE): the player's moves draw no

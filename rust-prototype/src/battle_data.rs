@@ -191,6 +191,11 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
         "ENTRAINMENT (Modern's added moves, added-moves-swaps-splits): the user's ability, which the target now has",
     ),
     (
+        "STRINGID_MODERN_ALLY_SWITCH",
+        "{B_ATK_NAME_WITH_PREFIX} and\\n{B_DEF_NAME_WITH_PREFIX} switched places!",
+        "ALLY SWITCH (Modern's added moves): the simulator's line when the two allies trade places (swapPosition, '-swap')",
+    ),
+    (
         "STRINGID_MODERN_GASTRO_ACID",
         "{B_DEF_NAME_WITH_PREFIX}'s ability\\nwas suppressed!",
         "GASTRO ACID (Modern's added moves): the simulator's line when the ability is suppressed (the volatile gastroacid's onStart, '-endability')",

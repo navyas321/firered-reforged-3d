@@ -856,7 +856,7 @@ pub(super) fn update(
             let key = director.player.kind_on(b, director.directing(), &screen.battle);
             let height = if catalog.has(&key) { catalog.height(&key) } else { 0.7 };
             let pulse = 1. + 0.05 * (time.elapsed_secs() * 6.).sin();
-            at.translation = Layout::of(&screen).battler(b) + director.player.body[b] + Vec3::Y * 0.04;
+            at.translation = Layout::of(&screen).battler(b) + director.player.body[b] + director.player.slide[b] + Vec3::Y * 0.04;
             at.rotation = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
             at.scale = Vec3::splat(marker_radius(height) * pulse);
         }
@@ -993,7 +993,7 @@ pub(super) fn battle_boards(
         let gone = director.player.gone[slot] || director.player.held_gone[slot];
         // It shrinks into its ball and grows out of it (`inside`), as the model's scene does.
         let size = b::BATTLE_FRAME_M * (1. - director.player.inside[slot]).clamp(0.02, 1.) * (1. - director.player.squeezed[slot]).clamp(0.02, 1.);
-        at.translation = layout.battler(slot) + director.player.body[slot] + Vec3::Y * (size * 0.5);
+        at.translation = layout.battler(slot) + director.player.body[slot] + director.player.slide[slot] + Vec3::Y * (size * 0.5);
         at.scale = Vec3::new(size, size, 1.);
         *visible = if gone { Visibility::Hidden } else { Visibility::Inherited };
     }
