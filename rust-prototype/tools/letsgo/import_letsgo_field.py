@@ -5273,7 +5273,7 @@ def hand_over_doors(romfs, work, log=print):
     k = None
     if cache:
         keys = sorted((r['area'], r['model'], (r['root'][0], r['root'][1], SCALE)) for rows in plan().values() for r in rows)
-        k = import_cache.key('door-table', import_cache.code_digest(), import_cache.romfs_identity(romfs), keys)
+        k = import_cache.key('door-table', import_cache.door_table_digest(), import_cache.romfs_identity(romfs), keys)
         if import_cache.get_file(cache, 'door-table', k, path):
             os.environ[DOOR_TABLE_ENV] = path
             log(f'door table: the doors of {len(door_table_file.read(path))} models of the table, from the cache (key {k[:12]})')
@@ -5283,6 +5283,7 @@ def hand_over_doors(romfs, work, log=print):
     door_table_file.write(path, table)
     if cache:
         import_cache.put_file(cache, 'door-table', k, path)
+        import_cache.prune(cache, 'door-table')
     os.environ[DOOR_TABLE_ENV] = path
     log(f'door table: the doors of {len(table)} models of the table, made once and handed to the parts')
     log(step_clock.startup_line())
@@ -5302,7 +5303,7 @@ def released_cache_key(romfs, named):
     the world table both read, the maps that are released, and whether the run is an update (a manifest held) or a whole one."""
     tree_data = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'data')      # the released importer reads its own tree's world table
     worlds = sorted({os.path.abspath(register_areas.world_path()), os.path.abspath(os.path.join(tree_data, 'world' + '.json'))})
-    return import_cache.key('released', import_cache.code_digest(), import_cache.romfs_identity(romfs), [_file_digest(w) for w in worlds],
+    return import_cache.key('released', import_cache.released_digest(), import_cache.romfs_identity(romfs), [_file_digest(w) for w in worlds],
                             sorted(m for m, v in MAPS.items() if v.get('released')), bool(named))
 
 
@@ -5342,6 +5343,7 @@ def released_cache_store(cache, k, out, before, named):
         shutil.copyfile(os.path.join(out, 'scenery.json'), os.path.join(tmp, 'scenery.json'))
     try:
         os.rename(tmp, dest)
+        import_cache.prune(cache, 'released')
     except OSError:
         shutil.rmtree(tmp, ignore_errors=True)      # another run stored it first: the same bytes
 
