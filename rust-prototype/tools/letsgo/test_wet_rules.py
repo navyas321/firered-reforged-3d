@@ -26,7 +26,7 @@ def ground_scene(folder, cells, grid):
     return path
 
 
-def water_scene(folder, cells, level, material='sea_com', extras=SHADER):
+def water_scene(folder, cells, level, material='sea_com', extras=SHADER, tint=None):
     """A water file the way Let's Go's is: one quad per cell at `level`, a material with the water kind's extras."""
     path = os.path.join(folder, 'water.glb')
     g = gf2glb.GLB()
@@ -40,6 +40,8 @@ def water_scene(folder, cells, level, material='sea_com', extras=SHADER):
         idx += [base, base + 2, base + 1, base, base + 3, base + 2]
     prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * len(pos), 'VEC3'), TEXCOORD_0=g.acc(uvs, 'VEC2')),
                 indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
+    if tint is not None:
+        prim['attributes']['COLOR_0'] = g.acc([tint] * len(pos), 'VEC4')
     g.j['meshes'].append(dict(primitives=[prim]))
     g.j['nodes'].append(dict(name='water', mesh=0))
     g.j['scenes'][0]['nodes'].append(0)
@@ -48,10 +50,10 @@ def water_scene(folder, cells, level, material='sea_com', extras=SHADER):
 
 
 class Wet(unittest.TestCase):
-    def made(self, ground, water, tiles, level=0.5, extras=SHADER):
+    def made(self, ground, water, tiles, level=0.5, extras=SHADER, tint=None):
         folder = tempfile.mkdtemp()
         grid = [[0.0] * (len(tiles[0]) + 2)]
-        return folder, [ground_scene(folder, ground, grid), water_scene(folder, water, level, extras=extras)], grid
+        return folder, [ground_scene(folder, ground, grid), water_scene(folder, water, level, extras=extras, tint=tint)], grid
 
     def test_a_walkable_cell_under_water_is_raised_to_its_neighbours_level_in_their_ground(self):
         tiles = ['.....']
@@ -113,6 +115,27 @@ class Wet(unittest.TestCase):
         self.assertEqual(json.load(open(os.path.join(folder, 't_height.json')))['ponds'], [], "the flat sheet is off the cell the water covers")
         self.assertEqual(scenes[0]['sha256'], __import__('hashlib').sha256(open(files[0], 'rb').read()).hexdigest(), "the cut file's hash is set")
         self.assertFalse(wet_rules.apply(folder, 't', fm_of(tiles), log=lambda s: None), "the step ran: the entries name the files")
+
+    def test_a_drawn_water_cell_takes_the_tint_of_the_files_own_water_beside_it(self):
+        """BUG-1f182ae4, the stills of 12-17: Let's Go tints its water by vertex colour (Pallet's pond: dark teal at 0.9 alpha). A quad drawn with no colour was white and
+        opaque, a light strip beside a dark patch. It takes the colour of the nearest triangle of the water it is copied from."""
+        tiles = ['..WW.']
+        teal = (0.01, 0.46, 0.57, 0.9)
+        folder, files, grid = self.made(range(5), [3], tiles, level=-0.5, tint=teal)
+        grid[0] = [0.0] * 7
+        json.dump(dict(res=1, width=5, height=1, grid=grid, ponds=[], buildings=[]), open(os.path.join(folder, 't_height.json'), 'w'))
+        json.dump({'t': dict(scenes=[dict(path='letsgo/ground.glb'), dict(path='letsgo/water.glb')])}, open(os.path.join(folder, 'scenery.json'), 'w'))
+        self.assertTrue(wet_rules.apply(folder, 't', fm_of(tiles), log=lambda s: None))
+        j, b = glb_merge.read(os.path.join(folder, 't_water.glb'))
+        prim = j['meshes'][0]['primitives'][0]
+        self.assertIn('COLOR_0', prim['attributes'], "the quad carries a colour")
+        a = j['accessors'][prim['attributes']['COLOR_0']]
+        v = j['bufferViews'][a['bufferView']]
+        import struct
+        got = [struct.unpack_from('<4f', b, v.get('byteOffset', 0) + a.get('byteOffset', 0) + 16 * k) for k in range(a['count'])]
+        self.assertEqual(len(got) % 4, 0)
+        for c in got:
+            self.assertEqual(tuple(round(x, 3) for x in c), teal)
 
     def test_the_cut_takes_the_ground_off_a_water_cell_and_leaves_a_boulder_standing_there_whole(self):
         # C39, BUG-85342e11: a boulder's rock material is ground by its kind outside a cave (scenery_kinds.is_ground), but a boulder stands on

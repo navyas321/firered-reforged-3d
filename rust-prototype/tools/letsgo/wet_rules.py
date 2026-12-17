@@ -164,6 +164,44 @@ def _kind(path, name):
     return ((m or {}).get('extras', {}).get('lg') or {}).get('kind')
 
 
+def _sea_colours(src, name):
+    """[(x, z, (r, g, b, a))]: the middle and the mean vertex colour (COLOR_0) of every triangle of the file's material `name`, in the file's world. Let's Go
+    tints its water by vertex: Pallet's pond is teal at 0.9 alpha, the sea round it white. [] when the material's primitives carry no colour."""
+    j, b, start = harbour_rules._read(src)
+    bin_ = bytes(b)
+
+    def acc(i):
+        a = j['accessors'][i]
+        v = j['bufferViews'][a['bufferView']]
+        n = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[a['type']]
+        fmt, size = {5126: ('f', 4), 5125: ('I', 4), 5123: ('H', 2), 5121: ('B', 1)}[a['componentType']]
+        stride = v.get('byteStride', size * n)
+        off = start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
+        scale = {5123: 65535.0, 5121: 255.0}.get(a['componentType'], 1.0) if a.get('normalized') else 1.0
+        return [struct.unpack_from('<%d%s' % (n, fmt), bin_, off + k * stride) if scale == 1.0 else tuple(x / scale for x in struct.unpack_from('<%d%s' % (n, fmt), bin_, off + k * stride)) for k in range(a['count'])]
+    out = []
+    children = {c for nd in j['nodes'] for c in nd.get('children', [])}
+    roots = j['scenes'][j.get('scene', 0)]['nodes'] if 'scenes' in j else [i for i in range(len(j['nodes'])) if i not in children]
+    stack = [(r, [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) for r in roots]
+    while stack:
+        i, parent = stack.pop()
+        nd = j['nodes'][i]
+        m = world_fit.mat_mul(parent, world_fit.node_matrix(nd))
+        for p in (j['meshes'][nd['mesh']]['primitives'] if 'mesh' in nd else []):
+            if 'material' not in p or j['materials'][p['material']].get('name') != name or 'COLOR_0' not in p['attributes'] or 'indices' not in p:
+                continue
+            pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in acc(p['attributes']['POSITION'])]
+            col = acc(p['attributes']['COLOR_0'])
+            idx = [k[0] for k in acc(p['indices'])]
+            for t in range(0, len(idx) - 2, 3):
+                ks = idx[t:t + 3]
+                c = tuple(sum(col[k][q] if len(col[k]) > q else 1.0 for k in ks) / 3 for q in range(4))
+                out.append((sum(pos[k][0] for k in ks) / 3, sum(pos[k][2] for k in ks) / 3, c))
+        for c in nd.get('children', []):
+            stack.append((c, m))
+    return out
+
+
 def write_water(path, cells, rates):
     """`<map>_water.glb`: a flat quad per water cell at its level, in the water material of the file it was taken from, copied whole (its picture(s),
     sampler(s) and Let's Go extras: the game draws it as it draws that file's own water). `cells`: [((x, z), level, material name)]. The
@@ -178,16 +216,25 @@ def write_water(path, cells, rates):
         j, b = glb_merge.read(src)
         mi = next(k for k, m in enumerate(j['materials']) if m.get('name') == name)
         material = _copy_material(out, j, b, mi)
-        pos, uvs, idx = [], [], []
+        pos, uvs, idx, cols = [], [], [], []
+        tints = _sea_colours(src, name)
         for (cx, cz), level in items:
             base = len(pos)
+            # BUG-1f182ae4 (the stills of 12-17): a quad with no colour is drawn white and opaque, beside Let's Go's own tint (Pallet's pond: a dark teal patch
+            # and a light strip); it takes the tint of the nearest triangle of the file's own water.
+            tint = min(tints, key=lambda t: (math.hypot(t[0] - cx, t[1] - cz), t[0], t[1]))[2] if tints else None
             for dx, dz in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)):
                 x, z = cx + dx, cz + dz
                 pos.append((x, level, z))
                 uvs.append((rate[0] * x + rate[1] * z, rate[2] * x + rate[3] * z))
+                if tint is not None:
+                    cols.append(tint)
             idx += [base, base + 2, base + 1, base, base + 3, base + 2]
-        prims.append(dict(attributes=dict(POSITION=_acc(out, pos, 'VEC3', 5126, 34962, True), NORMAL=_acc(out, [(0.0, 1.0, 0.0)] * len(pos), 'VEC3', 5126, 34962),
-                                          TEXCOORD_0=_acc(out, uvs, 'VEC2', 5126, 34962)),
+        attrs = dict(POSITION=_acc(out, pos, 'VEC3', 5126, 34962, True), NORMAL=_acc(out, [(0.0, 1.0, 0.0)] * len(pos), 'VEC3', 5126, 34962),
+                     TEXCOORD_0=_acc(out, uvs, 'VEC2', 5126, 34962))
+        if cols:
+            attrs['COLOR_0'] = _acc(out, cols, 'VEC4', 5126, 34962)
+        prims.append(dict(attributes=attrs,
                           indices=_acc(out, [(k,) for k in idx], 'SCALAR', 5125, 34963), material=material, mode=4))
     out.j['meshes'].append(dict(name='wet_water', primitives=prims))
     out.j['nodes'].append(dict(name='wet_water', mesh=0))
@@ -198,7 +245,7 @@ def write_water(path, cells, rates):
 
 def _acc(out, rows, kind, component, target, minmax=False):
     fmt = {5126: 'f', 5125: 'I'}[component]
-    n = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3}[kind]
+    n = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[kind]
     data = b''.join(struct.pack('<%d%s' % (n, fmt), *r) for r in rows)
     a = dict(bufferView=out.view(data, dict(target=target)), componentType=component, count=len(rows), type=kind)
     if minmax:
