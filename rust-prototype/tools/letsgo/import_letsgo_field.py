@@ -5122,12 +5122,30 @@ def unmade_without_files(out, order, named):
     return [m for m in order if m not in named and (m not in held or not whole(m))]
 
 
-def water_pass(out, log=print):
-    """The wet rules (wet_rules.py) on every map of `out` that has a height file and a scenery entry, frozen or not, after the whole run's parts;
+def made_maps(named, cascade, released_ran):
+    """The maps this run made, for the passes that run over `out` after the parts (write_walls, water_pass): None when the run made every map
+    (a whole run, no map named: nothing is skipped), else the named maps and the readers the cascade made again (a reader the cascade kept has
+    its files as the folder held them), and every released map when the released importer ran (it makes them all again). A map not in it has
+    files these passes already wrote: each depends on its own files only (wall_faces.write_walls, prop_blocks.write_blocks, wet_rules.apply
+    and record_tops read the map's own scenes and height file, and its neighbours' tiles from world.json), so a pass over it gives the bytes
+    it already has."""
+    if not named:
+        return None
+    made = set(cascade.named) | set(cascade.made_again) if cascade else set(named)
+    if released_ran:
+        made |= {m for m, v in MAPS.items() if v.get('released')}
+    return sorted(made)
+
+
+def water_pass(out, log=print, mids=None):
+    """The wet rules (wet_rules.py) on every map of `out` that has a height file and a scenery entry, frozen or not, after the whole run's parts
+    (`mids`: only these maps, the ones the run made; None is every map);
     then the water's top at each of its water cells, as the rules left its files (wet_rules.record_tops, BUG-6d255100)."""
     manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
     maps_ = world()
     for mid in manifest:
+        if mids is not None and mid not in mids:
+            continue
         if mid in maps_ and os.path.exists(os.path.join(out, mid + '_height.json')):
             wet_rules.apply(out, mid, maps_[mid], log=log, maps=maps_)
             wet_rules.record_tops(out, mid, maps_[mid], log=log)
@@ -5266,6 +5284,7 @@ def main(romfs, out, work, only=None, log=print):
         released_named = [m for m in named if MAPS.get(m, {}).get('released')]
         print(f'field: the released areas (0 of {len(order)})', flush=True)
         released = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'letsgo_released', 'import_letsgo_field.py')
+        released_ran = bool(not named or released_named)
         if not named or released_named:      # a run of other maps makes no released map: their files, hashes and roof heights stay as they are
             if not os.environ.get('FR3D_LETSGO_RELEASED_DONE'):      # developers: `out` already holds what the released importer makes (a comparison of two runs)
                 path_ = os.path.join(out, 'scenery.json')
@@ -5322,8 +5341,9 @@ def main(romfs, out, work, only=None, log=print):
             if cascade:
                 cascade.finish()
             field_parts.finish_collecting()      # FR3D_FIELD_COLLECT=1: the maps that stopped, listed together, exit 4
-            write_walls(out, log=log)      # a kept reader's walls too, as every map's here
-            water_pass(out, log=print)
+            made = made_maps(named, cascade, released_ran)
+            write_walls(out, made, log=log)      # the maps made here: the others' walls are the folder's (made_maps)
+            water_pass(out, log=print, mids=made)
             if whole:
                 in_whole_order(out, whole)
             return
@@ -5332,7 +5352,7 @@ def main(romfs, out, work, only=None, log=print):
         if cascade:
             cascade.walls = True
             cascade.hold()
-        write_walls(out, log=log)
+        write_walls(out, (sorted(m for m, v in MAPS.items() if v.get('released')) if released_ran else []) if named else None, log=log)      # a named run's other maps keep the walls the folder holds
 
         def launch(index, part, part_out, part_work, base):
             env = dict(os.environ, FR3D_LETSGO_FIELD_BASE=str(base), FR3D_LETSGO_FIELD_TOTAL=str(len(order)), FR3D_LETSGO_WORK=part_work)
@@ -5348,7 +5368,7 @@ def main(romfs, out, work, only=None, log=print):
         if cascade:
             cascade.finish()
         field_parts.finish_collecting()      # FR3D_FIELD_COLLECT=1: the maps that stopped, listed together, exit 4
-        water_pass(out, log=print)
+        water_pass(out, log=print, mids=made_maps(named, cascade, released_ran))
         if whole:
             in_whole_order(out, whole)
         return
