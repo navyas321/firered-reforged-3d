@@ -978,7 +978,7 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     $pfProveNoAssets = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Prove -Id BUG-0pf0c090 -Wt $pfWt 2>&1 | Out-String
     $pfProveNoCode = $LASTEXITCODE
     # A foot-slide check measures the made models in the assets folder: with none named it stops by name (it is not a check that reads no assets), the record stays open.
-    Check ($pfProveNoAssets -match 'no assets folder named' -and $pfProveNoAssets -match 'install-copy-0\.19\.4' -and $pfProveNoCode -eq 1 -and $pfProveNoAssets -notmatch 'PROVE BUG-0pf0c090: (FIXED|NOT FIXED)' -and (Test-Path -LiteralPath $pfRecPath)) "-Prove of a record of a foot-slide check, with no -Assets, stops by name and the record stays open (exit $pfProveNoCode)"
+    Check ($pfProveNoAssets -match 'no assets folder named' -and $pfProveNoAssets -match 'PLAY_INSTALL' -and $pfProveNoCode -eq 1 -and $pfProveNoAssets -notmatch 'PROVE BUG-0pf0c090: (FIXED|NOT FIXED)' -and (Test-Path -LiteralPath $pfRecPath)) "-Prove of a record of a foot-slide check, with no -Assets, stops by name and the record stays open (exit $pfProveNoCode)"
     $pfProveClean = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Prove -Id BUG-0pf0c090 -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
     Check ($pfProveClean -match 'PROVE BUG-0pf0c090' -and $pfProveClean -notmatch 'uncommitted') "-Prove of that record on a clean worktree runs the check and is not refused ($(("$pfProveClean" -replace '\s+', ' ').Trim()))"
     $pfOut5 = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Round -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
@@ -1148,7 +1148,7 @@ foreach ($c in $naCases) {
     $naA = $c.args
     $naOut = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest @naA -Wt $wt 2>&1 | Out-String
     $naCode = $LASTEXITCODE
-    Check ($naCode -eq 3 -and $naOut -match 'no assets folder named' -and $naOut -match 'install-copy-0\.19\.4' -and $naOut -match '-Assets') "no -Assets: $($c.name) stops by name, says which folder to name, and starts no game (exit $naCode)"
+    Check ($naCode -eq 3 -and $naOut -match 'no assets folder named' -and $naOut -match 'PLAY_INSTALL' -and $naOut -match '-Assets') "no -Assets: $($c.name) stops by name, says which folder to name, and starts no game (exit $naCode)"
 }
 # A run that never reads assets is not refused for lacking -Assets: a -Round -NoLegs (no game, no exe) ends as it does WITH an assets folder: exit 0 and the line 'round: nothing to play' (both runs are checked for exactly those two things).
 $nxWt = Join-Path $top 'na-wt'
@@ -1179,7 +1179,7 @@ Check (([regex]::Matches($ctSrc, '-ne ''foot-slide''\) \{ "[$]Assets" \} else \{
 # A foot-slide check measures the made models in the assets folder: -Check and -Prove with none named stop by name (only a cargo-test check reads no assets).
 $fsOut = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest -Check -Id C09 -Wt $nxWt 2>&1 | Out-String
 $fsCode = $LASTEXITCODE
-Check ($fsCode -eq 1 -and $fsOut -match 'no assets folder named' -and $fsOut -match 'install-copy-0\.19\.4') "no -Assets: -Check of a foot-slide check stops by name (exit $fsCode)"
+Check ($fsCode -eq 1 -and $fsOut -match 'no assets folder named' -and $fsOut -match 'PLAY_INSTALL') "no -Assets: -Check of a foot-slide check stops by name (exit $fsCode)"
 # A waiting proof saved with an empty assets field (an old file) is not played on a made-up folder: the round that picks it up stops by name (exit 1).
 $waWt = Join-Path $top 'wa-wt'
 New-Item -ItemType Directory -Force (Join-Path $waWt 'rust-prototype') | Out-Null
@@ -1193,7 +1193,7 @@ New-Item -ItemType Directory -Force $waDir | Out-Null
 '{"id":"BUG-0wa0c011","exe":"' + ($naExe.Replace([string][char]92, '/')) + '","wt":"' + ($waWt.Replace([string][char]92, '/')) + '","assets":"","pr":"","queued":"2026-12-10T00:00:00Z","resume_state":"","resume_after":"","reached_seen":[]}' | Set-Content -Encoding ascii (Join-Path $waDir 'BUG-0wa0c011.json')
 $waOut = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest -Round -Wt $waWt 2>&1 | Out-String
 $waCode = $LASTEXITCODE
-Check ($waCode -eq 1 -and $waOut -match 'no assets folder named' -and $waOut -match 'install-copy-0\.19\.4') "no -Assets: a round that picks up a waiting proof saved with an empty assets field stops by name and starts no game (exit ${waCode}: $(("$waOut" -replace '\s+', ' ').Trim()))"
+Check ($waCode -eq 1 -and $waOut -match 'no assets folder named' -and $waOut -match 'PLAY_INSTALL') "no -Assets: a round that picks up a waiting proof saved with an empty assets field stops by name and starts no game (exit ${waCode}: $(("$waOut" -replace '\s+', ' ').Trim()))"
 Remove-Item -LiteralPath (Join-Path $waDir 'BUG-0wa0c011.json') -Force
 $naSrc = [IO.File]::ReadAllText((Join-Path $here 'playtest.ps1'))
 Check ($naSrc -notmatch 'DefaultAssets' -and $naSrc -notmatch 'output-smoke\x27\)') 'no -Assets: playtest.ps1 holds no default assets folder (tail-wt output-smoke is gone)'
