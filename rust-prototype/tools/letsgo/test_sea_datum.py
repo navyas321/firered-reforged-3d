@@ -118,3 +118,25 @@ if __name__ == '__main__':
         if name.startswith('test_'):
             fn()
             print('ok', name)
+
+
+def test_the_ground_the_standing_pieces_are_set_on_is_the_ground_written_on_a_laid_sea_with_a_pond_group():
+    # C39 failed on Route 19 (sea1, 12-17): the pieces were set on a grid whose pond beds were lowered to the pond's own level, the written ground
+    # lowered them under the laid sea (a rim under SEA_LEVEL). import_map lowers the grid the pieces stand on with one_water(True, ponds, [SEA_LEVEL]);
+    # the written ground uses stand_in.sea_beds(..., [sea level]): the two must give the same ground, or C39 stops the import.
+    import test_stand_in
+    import stand_in
+    import area_rules
+    import harbour_rules
+    fm = test_stand_in.made(['..WW', '..WW', '....', 'W...'], 'secondary/sevii_islands_45', kind='MAP_TYPE_ROUTE')
+    res = 4
+    ground = lambda x, z: 0.0
+    flat = [[0.0] * (4 * res) for _ in range(4 * res)]
+    standing = [row[:] for row in flat]
+    field.lower_pond_beds(standing, res, harbour_rules.one_water(True, area_rules.ponds(fm, ground), [field.SEA_LEVEL])[1])
+    written = [row[:] for row in flat]
+    field.lower_pond_beds(written, res, stand_in.sea_beds('m', fm, ground, [field.SEA_LEVEL]))
+    assert standing == written, "the standing pieces' ground must be the written ground (C39)"
+    plain = [row[:] for row in flat]
+    field.lower_pond_beds(plain, res, area_rules.ponds(fm, ground))
+    assert plain != written, "a pond's own level is not the bed under a laid sea: the old stand grid was wrong"
