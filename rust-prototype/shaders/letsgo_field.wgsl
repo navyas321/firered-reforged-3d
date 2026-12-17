@@ -130,6 +130,9 @@ struct FadeData {
 @group(#{MATERIAL_BIND_GROUP}) @binding(115) var<storage, read> fade_data: FadeData;
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> lg: LgParams;
+// Water (KIND_WATER): t0..t3 = Let's Go's four wave pictures, t4 = its normal map (the sea's glints).
+@group(#{MATERIAL_BIND_GROUP}) @binding(101) var t0_tex: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(102) var t0_smp: sampler;
 // Characters: t1 = shadow-colour texture (ColSdw0Tex), t3 = light table (LightTblTex).
 @group(#{MATERIAL_BIND_GROUP}) @binding(103) var t1_tex: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(104) var t1_smp: sampler;
@@ -144,6 +147,7 @@ struct FadeData {
 @group(#{MATERIAL_BIND_GROUP}) @binding(112) var t5_smp: sampler;
 
 // Texture-present bits (1 << slot) and switches; must match src/letsgo_material.rs.
+const F_T0: u32 = 1u;
 const F_T1: u32 = 2u;
 const F_T3: u32 = 8u;
 const F_ON: u32 = 256u;
@@ -393,6 +397,41 @@ fn char_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
 // puffs' shape with soft edges; two layers of the fill's smoke texture, at its two UV scales, slide at
 // different speeds; the colour runs from the base to the layer colour of each pair by the smoke; it fades
 // where the surface turns edge-on to the eye, so the face behind shows through.
+// S2 (the owner on Route 19's sea): Let's Go's water instead of a flat pale plane. Two of its wave pictures slide across each other at its two scroll
+// speeds (calmed: WATER_SPEED), their mix picks the colour between its deep and base colours, the mesh's vertex colour (teal out at sea, white and
+// clearer at the shore, its alpha the sheet's edge) tints it, its normal map gives small moving glints, and the surface is glossy.
+const WATER_SPEED: f32 = 0.1;
+fn water_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
+#ifdef VERTEX_UVS_A
+    let uv = in.uv;
+#else
+    let uv = vec2<f32>(0.0);
+#endif
+    let t = globals.time;
+    let s1 = lg.scroll_a.xy * WATER_SPEED;
+    let s2 = lg.scroll_a.zw * WATER_SPEED;
+    var a = 0.5;
+    var b = 0.5;
+    if ((lg.flags & F_T0) != 0u) {
+        a = textureSample(t0_tex, t0_smp, uv + s1 * t).r;
+    }
+    if ((lg.flags & F_T1) != 0u) {
+        b = textureSample(t1_tex, t1_smp, uv * 1.7 + s2 * t).r;
+    }
+    let w = clamp(0.5 * (a + b), 0.0, 1.0);
+    var vc = vec4<f32>(1.0);
+#ifdef VERTEX_COLORS
+    vc = in.color;
+#endif
+    let col = mix(srgb_decode(lg.deep.rgb), srgb_decode(lg.base.rgb), w) * vc.rgb;
+    (*pbr_input).material.base_color = vec4<f32>(col, vc.a);
+    if ((lg.flags & F_T4) != 0u) {
+        let n = textureSample(t4_tex, t4_smp, uv * 2.0 + s1 * t).xy * 2.0 - 1.0;
+        (*pbr_input).N = normalize((*pbr_input).N + vec3<f32>(n.x, 0.0, n.y) * 0.25);
+    }
+    (*pbr_input).material.perceptual_roughness = 0.18;
+}
+
 fn gas(in: VertexOutput, pbr_input: PbrInput, is_front: bool) -> vec4<f32> {
 #ifdef VERTEX_UVS_A
     let uv = in.uv;
@@ -497,6 +536,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         return out;
     }
     let on = (lg.flags & F_ON) != 0u;
+    if (lg.kind == KIND_WATER) {
+        water_surface(in, &pbr_input);
+    }
     let toon = lg.kind == KIND_CHAR && on && (lg.flags & F_LETSGO_CHAR) != 0u;
     if (lg.kind == KIND_CHAR && (lg.flags & F_LOOK_ALBEDO) != 0u) {
         // Look report (tools/model_sheet.py): the colour texture alone, unlit.
