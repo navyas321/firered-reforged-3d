@@ -53,6 +53,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - Free play: In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop.
 - Maps: 26 of 56 borders between outdoor maps have a step in the ground height.
 - Maps: In the Safari Zone you can step slightly into one fence base.
+- Maps: On Route 16, one cell beside the gate building is a wall you cannot see: you stop with nothing in front of you. In the Safari Zone, two or three cells block you with nothing drawn there.
 
 **Not built yet:**
 
@@ -61,6 +62,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - Sevii Islands: Let's Go has no Sevii Islands, so they are made from Let's Go's pieces by rule. Their 67 caves (Mt. Ember's paths, the Ember Spa, Icefall Cave and the rest) take a Let's Go cave's floor and walls: low walls on the cells you cannot walk on, the floor cut in, and no ceiling. Berry Forest and Pattern Bush are simple ground with trees.
 - Game: The help system, the quest log and Teachy TV are coming in a later version.
 - Battle: Seven kinds of Poké Ball look like the nearest-coloured ball (a NEST BALL looks like a PREMIER BALL) unless you also give Setup your Pokémon Brilliant Diamond files.
+- Battle: With the Modern rules, ALLY SWITCH, GASTRO ACID and PSYCHO SHIFT are not built: they say "But it failed!".
 
 **Left out on purpose:**
 
