@@ -65,9 +65,7 @@ pub(super) const BEATS: &[Beat] = &[
     // ---- P04: Six Island: Ruin Valley's braille opened with CUT, the Dotted Hole's ladders to the Sapphire Room, the SAPPHIRE found and snatched.
     // From the Icefall Cave's back room (P03's end) the way out to the harbor is over water, as the way in was: on foot P04 found none and
     // stood in the back room (0.20.2, BUG-fabf2efb).
-    // WATERFALL at the Icefall Cave's entrance (FourIsland_IcefallCave_Entrance: the fall of x 15 to 19 between the pond at the top and the water below): HM07 is held since
-    // LORELEI's thanks, the VOLCANOBADGE since K17. The beat comes before the ferry: the way out to the harbor goes on from the pond above the fall.
-    Beat { name: "The Icefall Cave's waterfall climbed", reached: |w| said(w, "used waterfall"), acts: &[Act::Waterfall("icefall_cave_entrance")] },
+    // The waterfall of the Icefall Cave's entrance was climbed in P03 (the way to the back room is over it); from the back room the way out to the harbor is by sea down the fall.
     Beat {
         name: "The ferry from Four Island to Six Island",
         reached: |w| landed(w, "six_island"),
@@ -228,11 +226,11 @@ mod tests {
         let names: Vec<&str> = BEATS.iter().map(|b| b.name).collect();
         let (hm07, fall, ferry) = (
             names.iter().position(|n| *n == "LORELEI's HM07 (WATERFALL)").expect("HM07"),
-            names.iter().position(|n| *n == "The Icefall Cave's waterfall climbed").expect("the waterfall beat"),
+            names.iter().position(|n| n.starts_with("The Icefall Cave's waterfall climbed")).expect("the waterfall beat"),
             names.iter().position(|n| *n == "The ferry from Four Island to Six Island").expect("the ferry"),
         );
-        assert!(hm07 < fall && fall < ferry);
-        assert!(matches!(BEATS[fall].acts, [Act::Waterfall("icefall_cave_entrance")]));
+        assert!(fall < hm07 && hm07 < ferry, "the climb comes before the back room (P03), the ferry after");
+        assert!(matches!(BEATS[fall].acts, [Act::Grant("ITEM_HM07"), Act::Waterfall("icefall_cave_entrance")]));
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let map = world.map("icefall_cave_entrance");
         let feet = waterfall_feet(map);
