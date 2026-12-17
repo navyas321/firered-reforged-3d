@@ -501,9 +501,42 @@ def outdoor_looks(mat_tris):
     cliff material, its top the largest up-facing cliff material (not the wall's side picture laid flat), the height D-1159's. A donor that draws no cliff
     keeps `donor_looks`' outdoor reading (its largest steep material, the median height): no map stops for it."""
     try:
-        return donor_looks(mat_tris, cliffs=True)
+        looks = donor_looks(mat_tris, cliffs=True)
     except SeviiError:
         return donor_looks(mat_tris)
+    looks.update(terrace_looks(mat_tris, looks))
+    return looks
+
+
+TERRACE_BAND_MIN, TERRACE_BAND_MAX = 0.6, 1.2      # a terrace band of the donor's hillside stands about a tile: never a sliver, never a tall slab
+TERRACE_STEP = 0.10         # tiles each band stands out from the one above it (the donor's bands lean 15 to 45 degrees: a vertical band with a ledge has the same step)
+TERRACE_LIP = 0.12          # the rim: a strip of the cliff top's picture this high, standing this much (TERRACE_LIP_OUT) over the top band's face
+TERRACE_LIP_OUT = 0.06
+
+
+def terrace_looks(mat_tris, looks):
+    """BUG-a30905d0 (the owner's word: the walls read as boxes, not rock): what the donor's own hillside is made of, read from its triangles
+    [(material, triangle)] (tiles): its cliff pieces (a town's `cliff_01`, `cliff_02`, `cliff_03`) are terraces of about a tile each, in two or three cliff
+    pictures, with a soil band between and a grass rim. Returns `wall2` (the next largest steep cliff material after `looks['wall']`), `band_height` (the median
+    stacked steep run of one cell of that material, TERRACE_BAND_MIN..MAX), and `ledge` (the largest up-facing soil material: the band between two terraces;
+    the cliff top's when the donor has none). A donor with no second cliff material returns {}: its walls stay one face."""
+    steep, up, spans = {}, {}, {}
+    for mat, t in mat_tris:
+        if _normal_y(t) >= FLOOR_NORMAL and re.match(r'cliff\d+_\w*soil', mat or ''):
+            up[mat] = up.get(mat, 0.0) + _area(t)      # the soil band of a cliff piece (cliff03_area02_soil09_area02: a cliff material that names its soil), not the ground's
+        if not re.match(r'cliff\d', mat or ''):
+            continue
+        if _normal_y(t) < 1.0 - FLOOR_NORMAL:
+            steep[mat] = steep.get(mat, 0.0) + _area(t)
+            c = (math.floor(sum(v[0] for v in t) / 3 + 0.5), math.floor(sum(v[2] for v in t) / 3 + 0.5))
+            spans.setdefault(mat, {}).setdefault(c, []).append((min(v[1] for v in t), max(v[1] for v in t)))
+    others = {m: a for m, a in steep.items() if m != looks['wall']}
+    if not others:
+        return {}
+    wall2 = max(sorted(others), key=others.get)
+    band = statistics.median(cliff_run(v) for v in spans[wall2].values())
+    return dict(wall2=wall2, band_height=min(TERRACE_BAND_MAX, max(TERRACE_BAND_MIN, band)),
+                ledge=max(sorted(up), key=up.get) if up else looks.get('top', looks['wall']))
 
 
 def wall_runs(fm, is_wall):
@@ -629,6 +662,48 @@ def made_faces(fm, ground, looks, is_wall, holes=(), beds=()):
     return dict(floor=floor, wall=wall, **(dict(top=tops) if 'top' in looks else {}))
 
 
+def _jitter(x, z, side):
+    """A repeatable number in [0, 1) for one wall side: neighbouring sides do not step alike."""
+    return ((x * 73856093) ^ (z * 19349663) ^ (side[0] * 83492791 + side[1] * 2654435)) % 1000 / 1000.0
+
+
+def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=()):
+    """BUG-a30905d0: `made_faces`, but each side of a wall is the donor's hillside in terraces and not one tall quad: `n` bands (about
+    `looks['band_height']` each, never fewer than two) in the donor's two cliff pictures by turns (`wall`, `wall2`), each standing out of the one above it
+    by TERRACE_STEP (a little more or less by cell: `_jitter`), a ledge of the soil band (`ledge`, facing up) between two bands, and the cliff top's
+    rim (`lip`: TERRACE_LIP high, TERRACE_LIP_OUT over the top band, with a strip of the cliff top on top of the rim's edge). No face stands more than a
+    band high. The floors and the lids are `made_faces`'. A donor with no `band_height` is `made_faces`' one face."""
+    made = made_faces(fm, ground, looks, is_wall, holes, beds)
+    if 'band_height' not in looks:
+        return made
+    made['wall'] = []
+    made.setdefault('top', [])
+    made.update(wall2=[], ledge=[], lip=[])
+    n = max(2, round(looks['wall_height'] / looks['band_height']))
+    for x, z, side in wall_runs(fm, is_wall):
+        if side is None:
+            continue
+        sx, sz = side
+        a = (x + sx * .5 - sz * .5, z + sz * .5 + sx * .5)
+        b = (x + sx * .5 + sz * .5, z + sz * .5 - sx * .5)
+        top = ground(x, z) + looks['wall_height']
+        ya, yb = ground(*a), ground(*b)
+        j = 0.6 + 0.8 * _jitter(x, z, side)
+        out = [(n - 1 - k) * TERRACE_STEP * j for k in range(n)]            # how far band k stands out of the top band's face
+        ysa = [ya + (top - ya) * k / n for k in range(n + 1)]
+        ysb = [yb + (top - yb) * k / n for k in range(n + 1)]
+        at = lambda p, o, y: (p[0] + sx * o, y, p[1] + sz * o)
+        for k in range(n):
+            kind = 'wall2' if k % 2 else 'wall'
+            made[kind].append([at(a, out[k], ysa[k]), at(b, out[k], ysb[k]), at(b, out[k], ysb[k + 1]), at(a, out[k], ysa[k + 1])])
+            if k + 1 < n:
+                made['ledge'].append([at(a, out[k + 1], ysa[k + 1]), at(a, out[k], ysa[k + 1]), at(b, out[k], ysb[k + 1]), at(b, out[k + 1], ysb[k + 1])])
+        o = TERRACE_LIP_OUT
+        made['lip'].append([at(a, o, top - TERRACE_LIP), at(b, o, top - TERRACE_LIP), at(b, o, top), at(a, o, top)])
+        made['top'].append([at(a, 0, top), at(a, o, top), at(b, o, top), at(b, 0, top)])
+    return made
+
+
 # BUG-eb1fffef: a Kanto cave's own cliff picture. Let's Go names the cliff pictures of its caves cliffNNN_..._<area>
 # (cliff002_01_r020d01_grd003 in Mt. Moon and the Seafoam Islands, cliff001_03_r011d01_grd004_03 in Diglett's Cave); its gate
 # models (cavegate01_*_com), floors (grd*) and crystals are no cliff, whatever they cover steeply.
@@ -706,7 +781,7 @@ def write_faces(path, faces, pictures, rates):
             ux, uy, uz, vx, vy, vz = bx - ax, by - ay, bz - az, cx - ax, cy - ay, cz - az
             nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
             ln = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
-            if kind in ('wall', 'top') and ny / ln >= FLOOR_NORMAL:
+            if kind in ('wall', 'wall2', 'top', 'ledge') and ny / ln >= FLOOR_NORMAL:
                 n = (nx / ln, ny / ln, nz / ln)
                 tex = [(p[0] * r, p[2] * r) for p in q]           # a wall's top is mapped as ground is, by x and z
             elif kind.startswith('floor'):

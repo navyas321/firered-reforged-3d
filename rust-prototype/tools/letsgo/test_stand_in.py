@@ -492,3 +492,40 @@ def test_a_sevii_outdoor_map_takes_the_donors_cliff_and_its_top_as_the_caves_do_
     plain = [t for t in tris if not t[0].startswith('cliff')]
     old = stand_in.outdoor_looks(plain)
     assert old == stand_in.donor_looks(plain) and old['wall'] == 'column01_01' and 'top' not in old
+
+
+def _hillside(mat, x0, y0, height, cells=3):
+    """A donor's terrace band: a straight steep face `height` high over `cells` cells."""
+    return [(mat, t) for x in range(x0, x0 + cells) for t in ((( x - .5, y0, 0), (x + .5, y0, 0), (x + .5, y0 + height, 0)), ((x - .5, y0, 0), (x + .5, y0 + height, 0), (x - .5, y0 + height, 0)))]
+
+
+def test_a_donors_terraced_hillside_gives_the_walls_bands_ledges_and_a_rim_not_one_tall_quad():
+    # BUG-a30905d0 (the owner: "boxes, not cliffs"): the donor's cliff pieces are terraces of about a tile in two cliff pictures with a soil band
+    # between; a Sevii wall stands the same: bands in turn, a ledge between two, a rim on the top, and no face taller than a band.
+    flat = lambda x, z, y: [((x - .5, y, z - .5), (x + .5, y, z + .5), (x + .5, y, z - .5)), ((x - .5, y, z - .5), (x - .5, y, z + .5), (x + .5, y, z + .5))]
+    tris = [('rockfloor', t) for x in range(4) for t in flat(x, 0, 0.0)] + [('cliff02_top', t) for t in flat(6, 5, 1.0)]
+    tris += _hillside('cliff01_area02', 0, 0, 1.9, 6) + _hillside('cliff02_area02', 0, 0, 0.9, 3) + _hillside('cliff02_area02', 0, 1.0, 0.9, 3)
+    tris += [('cliff03_area02_soil09_area02', t) for t in flat(9, 9, 0.5)]
+    looks = stand_in.outdoor_looks(tris)
+    assert looks['wall'] == 'cliff01_area02' and looks['wall2'] == 'cliff02_area02' and looks['ledge'] == 'cliff03_area02_soil09_area02'
+    assert stand_in.TERRACE_BAND_MIN <= looks['band_height'] <= stand_in.TERRACE_BAND_MAX
+    fm = dict(tiles=['.....', '.XXX.', '.....'])
+    faces = stand_in.terraced_faces(fm, lambda x, z: 0.0, looks, lambda x, z: fm['tiles'][z][x] == 'X')
+    n = max(2, round(looks['wall_height'] / looks['band_height']))
+    assert n >= 2 and len(faces['wall2']) and len(faces['ledge']) and len(faces['lip'])
+    for kind in ('wall', 'wall2', 'lip'):
+        for q in faces[kind]:
+            ys = [p[1] for p in q]
+            assert max(ys) - min(ys) <= looks['wall_height'] / n + 1e-9, (kind, ys)      # no face is taller than a band
+    assert all(q[0][1] == q[1][1] == q[2][1] == q[3][1] for q in faces['ledge']), 'a ledge lies flat'
+    assert all(stand_in._normal_y(tuple(q[:3])) > stand_in.FLOOR_NORMAL for q in faces['ledge']), 'a ledge faces up'
+    # the bands step out going down: the lowest band of a side stands further out than the top band
+    side = [q for q in faces['wall'] + faces['wall2'] if all(abs(p[2] - 0.5) < 3 for p in q) and q[0][2] == q[1][2] and q[0][2] > 1.0]
+    z_of = {round(min(p[1] for p in q), 3): q[0][2] for q in side}
+    lowest, highest = min(z_of), max(z_of)
+    assert z_of[lowest] > z_of[highest], 'the foot stands out of the top'
+    assert len({round(q[0][2], 3) for q in side}) > 1
+    # a donor with one cliff picture keeps the single face
+    one = stand_in.outdoor_looks(tris[:len(tris) - len(_hillside('cliff02_area02', 0, 0, 0.9, 3)) * 2 - 2])
+    assert 'band_height' not in one or one.get('wall2') != one['wall']
+    assert stand_in.terraced_faces(fm, lambda x, z: 0.0, dict(wall_height=2.0), lambda x, z: fm['tiles'][z][x] == 'X')['wall'] == stand_in.made_faces(fm, lambda x, z: 0.0, dict(wall_height=2.0), lambda x, z: fm['tiles'][z][x] == 'X')['wall']
