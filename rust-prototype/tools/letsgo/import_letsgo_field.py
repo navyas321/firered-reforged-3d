@@ -4579,6 +4579,10 @@ def make_exterior(mid, models, out):
     rocks = harbour_rules.sea_rocks(town['wparts'], sea_names, sea_y)
     dry = harbour_rules.dry_cells(fm)
     rocks_off = harbour_rules.pieces_on(town['wparts'], rocks, dry)
+    # BUG-85f4b3db: the town's bridge goes or stays whole by its deck cells, never cut triangle by triangle (its deck over the water went and its
+    # planks' edges stayed: spikes).
+    bridge_off = harbour_rules.bridge_pieces_off(town['wparts'], dry)
+    print(f"{mid}: bridge pieces of the town left out whole (deck over FireRed water): {len(bridge_off)}", flush=True)
 
     def town_drop(name, c):
         if scenery_kinds.kind(name) == 'water':
@@ -4634,7 +4638,13 @@ def make_exterior(mid, models, out):
     def heights_holes_at(j, i2):
         return pier_holes[j][i2] if 0 <= j < len(pier_holes) and 0 <= i2 < len(pier_holes[0]) else False
     town_dst = os.path.join(out, '%s_town.glb' % mid)
-    gf2glb.convert(town['tmp'], town['texdir'], town_dst, root=root, drop=town_drop, skip_parts=rocks_off or None)
+    gf2glb.convert(town['tmp'], town['texdir'], town_dst, root=root, drop=town_drop, skip_parts=(rocks_off | bridge_off) or None)
+    # BUG-85f4b3db census: pieces of which more than a third but not all of the triangles were dropped (the model whole against as drawn).
+    whole_dst = os.path.join(out, '%s_town_whole.tmp.glb' % mid)
+    gf2glb.convert(town['tmp'], town['texdir'], whole_dst, root=root)
+    cut = harbour_rules.partly_cut(harbour_rules.node_triangles(whole_dst), harbour_rules.node_triangles(town_dst))
+    os.remove(whole_dst)
+    print(f"{mid}: town pieces cut by more than a third but not all (must be 0): {len(cut)} {cut[:12]}", flush=True)
     extra.append(dict(path='letsgo/%s' % os.path.basename(town_dst), source='bin/archive/field/%s/%s.gfpak (the town the harbour is the south edge of, only where the pier has no ground)' % (town_row['area'], town_row['model']),
                       sha256=hashlib.sha256(open(town_dst, 'rb').read()).hexdigest()))
     # E6 (BUG-f1e51c63): the harbour sea's foam rings are drawn only round what the dock draws in the water (its rocks, its posts, the quay): the
@@ -4664,6 +4674,8 @@ def make_exterior(mid, models, out):
                     holes[cz * res + dj][cx * res + di] = False
         heights['holes'] = [''.join('1' if v else '0' for v in r) for r in holes]
     print('%s: R2 ground quads on %d dry cell(s); %d left to the kit grass' % (mid, len(quads), len(grass)), flush=True)
+    bare = harbour_rules.undecked(sorted(harbour_rules.walk_cells(fm)), harbour_rules.upward_faces([p for p in files if os.path.exists(p) and not p.endswith('_sea.glb')]))
+    print(f"{mid}: walkable dock cells with no deck triangle under them (must be 0): {len(bare)} {bare[:12]}", flush=True)
     # S3 (SSANNE-whole-fix): the dock is a scene, so its way through is made here: the same made cabin door the ship's rooms have, on the hull's north
     # face at the gangway's last cell (32, 14), facing the gangway, standing at the pier's walking height there. It is a scene of its own that is gone
     # with the ship and sails with her (`rides_ship`).

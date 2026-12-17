@@ -129,6 +129,30 @@ class PartialGround(unittest.TestCase):
         self.assertEqual(grass, [])
 
 
+class BridgeWhole(unittest.TestCase):
+    """BUG-85f4b3db: the town's bridge goes or stays whole by its deck cells; no piece is cut."""
+
+    def piece(self, group, mats, x0, x1, y=0.0):
+        vs = [(x0, y, 2.5), (x1, y, 2.5), (x0, y, 3.5), (x1, y, 3.5), (x0, y - 1.0, 2.5), (x1, y - 1.0, 2.5)]
+        return dict(group=group, first=0, mats=mats, verts=vs)
+
+    def test_a_bridge_over_water_goes_whole_and_one_over_dry_land_stays(self):
+        dry = {(x, z) for x in range(46, 58) for z in (2, 3)}
+        over_water = self.piece(1, ['roadbrige01_area09|roadbrige01'], 34.2, 44.8)
+        over_land = self.piece(2, ['roadbrige01_area09|roadbrige01'], 47.2, 55.8)
+        not_a_bridge = self.piece(3, ['obj01_area09|obj01'], 34.2, 44.8)
+        self.assertEqual(hr.bridge_pieces_off([over_water, over_land, not_a_bridge], dry), {(1, 0)})
+
+    def test_partly_cut_names_the_pieces_cut_by_more_than_a_third(self):
+        full = {'bridge': 1316, 'whole': 100, 'gone': 50, 'nick': 100}
+        kept = {'bridge': 296, 'whole': 100, 'nick': 90}
+        self.assertEqual(hr.partly_cut(full, kept), [('bridge', 296, 1316)], 'a piece kept whole, left out whole or nicked a little is no sliver maker')
+
+    def test_a_walk_cell_with_no_deck_under_it_is_named(self):
+        deck = [[(0, 0), (3, 0), (3, 1)], [(0, 0), (3, 1), (0, 1)]]
+        self.assertEqual(hr.undecked([(0, 0), (2, 0), (3, 0), (1, 1)], deck), [(1, 1), (3, 0)])
+
+
 if __name__ == '__main__':
     unittest.main()
 

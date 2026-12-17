@@ -154,6 +154,74 @@ def pieces_on(parts, mats, cells):
             and any(area_rules.cell_of(v[0], v[2]) in cells for v in p['verts'])}
 
 
+DECK = 0.05         # tiles: the vertices of a bridge piece within this of its top are its deck
+
+
+def bridge_pieces_off(parts, dry, below=DECK):
+    """BUG-85f4b3db: {(group, first)} of the bridge pieces (every material `roadbrige*`) whose deck lies mostly over cells the dock does not have
+    as dry land (`dry`): FireRed's water. The town's bridge is decided WHOLE by its deck cells, as the sea's rocks are (pieces_on): cut triangle
+    by triangle, the deck over the water went and the planks' vertical edges stayed, a row of thin spikes, and a jetty's planks ended in
+    jagged cuts at a cell's edge. The deck's vertices are those within `below` of the piece's top."""
+    out = set()
+    for p in parts:
+        if not p['mats'] or not all(m.split('|')[0].startswith('roadbrige') for m in p['mats']):
+            continue
+        top = max(v[1] for v in p['verts'])
+        deck = [v for v in p['verts'] if v[1] >= top - below]
+        over = sum(1 for v in deck if area_rules.cell_of(v[0], v[2]) in dry)
+        if over * 2 < len(deck):
+            out.add((p['group'], p['first']))
+    return out
+
+
+def partly_cut(full, kept, share=1 / 3):
+    """BUG-85f4b3db: [(piece, kept, total)] of the pieces of which more than `share` but not all of the triangles were dropped (full / kept:
+    {piece name: triangle count} of the model whole and as the dock draws it). A piece goes whole or stays whole: this list is empty."""
+    return [(k, kept.get(k, 0), t) for k, t in sorted(full.items()) if kept.get(k, 0) > 0 and (t - kept.get(k, 0)) > share * t]
+
+
+def node_triangles(path):
+    """{node name: triangle count} of a scene file (what partly_cut reads)."""
+    j, b, start = _read(path)
+    out = {}
+    for nd in j['nodes']:
+        if 'mesh' in nd:
+            for p in j['meshes'][nd['mesh']]['primitives']:
+                n = len(_accessor(j, b, start, p['indices'])) // 3 if 'indices' in p else len(_accessor(j, b, start, p['attributes']['POSITION'])) // 3
+                out[nd.get('name', '')] = out.get(nd.get('name', ''), 0) + n
+    return out
+
+
+def upward_faces(paths):
+    """[(x, z) * 3] of the triangles of the scene files `paths` that face up (what a walker stands on): undecked's `tris`."""
+    out = []
+    for path in paths:
+        for _, t, _ in triangles_uv(path):
+            (x0, y0, z0), (x1, y1, z1), (x2, y2, z2) = t
+            ny = (z1 - z0) * (x2 - x0) - (x1 - x0) * (z2 - z0)
+            nx = (y1 - y0) * (z2 - z0) - (z1 - z0) * (y2 - y0)
+            nz = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
+            if abs(ny) > 0.5 * math.sqrt(nx * nx + ny * ny + nz * nz) > 0:
+                out.append([(x0, z0), (x1, z1), (x2, z2)])
+    return out
+
+
+def undecked(cells, tris):
+    """BUG-85f4b3db: the cells (x, z) in `cells` whose middle no triangle of `tris` ([(x, z) * 3], the upward faces of the dock's files) lies
+    under: a cell one walks on with no deck."""
+    binned = {}
+    for t in tris:
+        for x in range(int(math.floor(min(p[0] for p in t))), int(math.floor(max(p[0] for p in t))) + 1):
+            for z in range(int(math.floor(min(p[1] for p in t))), int(math.floor(max(p[1] for p in t))) + 1):
+                binned.setdefault((x, z), []).append(t)
+
+    def inside(pt, t):
+        (x0, z0), (x1, z1), (x2, z2) = t
+        d = [(x1 - x0) * (pt[1] - z0) - (z1 - z0) * (pt[0] - x0), (x2 - x1) * (pt[1] - z1) - (z2 - z1) * (pt[0] - x1), (x0 - x2) * (pt[1] - z2) - (z0 - z2) * (pt[0] - x2)]
+        return all(v >= -1e-9 for v in d) or all(v <= 1e-9 for v in d)
+    return sorted(c for c in cells if not any(inside((c[0] + 0.5, c[1] + 0.5), t) for t in binned.get(c, ())))
+
+
 def drop_far_land(fm, bridge_cells=()):
     """R3: a `drop(name, c)`-style test on a cell: True for a walk-surface triangle whose middle is on such a water cell. Cells under a bridge's
     own footprint (`bridge_cells`: the cells FireRed's bridge is walked on) stay."""
