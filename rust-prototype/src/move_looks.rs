@@ -914,14 +914,29 @@ mod tests {
         }
     }
 
-    /// BUG-6f193802: a move whose script draws no picture has no generic pieces (MO-1): FLASH, HAZE and HARDEN play their
-    /// screen tasks alone, SURF and MUDDY WATER the wave their task sweeps; MUDDY WATER's wave is mud-coloured and SURF's the type's own.
+    /// The 1.0.0 candidate 3's full battle-looks smoke (536 moves) saw CONFUSION, FAKE OUT, FLASH, GROWTH, HARDEN, HAZE and PSYCHIC draw nothing: MO-1
+    /// had left every FireRed move that plays screen tasks only without a piece, and the smoke counts pieces. The census over the WHOLE table, so no
+    /// move hides: every row of the file (the look a move plays without a Let's Go timeline over it) makes at least one piece, and every one of the
+    /// seven has forms of the kit of its own (tools/build_move_parts.py OWN_FORMS). A unit test cannot see Let's Go's timelines (the player's dress,
+    /// built from the owner's files): the smoke of the installed game is what checks those.
     #[test]
-    fn a_script_that_draws_no_picture_has_no_parts_but_the_swept_wave() {
+    fn every_move_plays_at_least_one_piece() {
         let looks = looks();
-        for id in ["MOVE_FLASH", "MOVE_HAZE", "MOVE_HARDEN"] {
-            assert!(looks.row(id).unwrap().parts.is_empty(), "{id}");
+        let bare: Vec<&str> = looks.moves.iter().filter(|(_, r)| r.parts.is_empty()).map(|(id, _)| id.as_str()).collect();
+        assert!(bare.is_empty(), "moves whose look draws nothing: {bare:?}");
+        let bare: Vec<usize> = looks.playing().enumerate().filter(|(_, r)| r.parts.is_empty()).map(|(i, _)| i).collect();
+        assert!(bare.is_empty(), "rows as played that draw nothing: {bare:?}");
+        for id in ["MOVE_CONFUSION", "MOVE_FAKE_OUT", "MOVE_FLASH", "MOVE_GROWTH", "MOVE_HARDEN", "MOVE_HAZE", "MOVE_PSYCHIC"] {
+            let row = looks.row(id).unwrap();
+            assert!(row.parts.len() >= 2, "{id}: {} parts", row.parts.len());
+            check_pieces(id, &row.parts).unwrap();
         }
+    }
+
+    /// BUG-6f193802: SURF and MUDDY WATER play the wave their task sweeps; MUDDY WATER's wave is mud-coloured and SURF's the type's own.
+    #[test]
+    fn a_swept_wave_is_the_types_own_but_mud() {
+        let looks = looks();
         let colour = |id: &str| looks.row(id).unwrap().parts.iter().map(|p| match p {
             Piece::Mesh(m) => m.rgb,
             Piece::Emitter(_) => None,
@@ -985,31 +1000,30 @@ mod tests {
         println!("family: {family:?}");
         // Today's census (#698: FireRed's own animation scripts decide, no hand table gives a move a form). The generic hit is POUND, DOUBLE SLAP
         // (FireRed's scripts for them draw only the hit splat) and MIRROR MOVE (FireRed runs POUND's script for it); PURSUIT, DEFOG and DOUBLE HIT
-        // have a look of their own since D-1164 (tools/build_move_parts.py OWN_FORMS), and so do CURSE, EXTRASENSORY, IRON DEFENSE and MAGNITUDE since D-1170 (PSYSHOCK follows them out of a shared look). Every other move draws a picture of its own
+        // have a look of their own since D-1164 (tools/build_move_parts.py OWN_FORMS), and so do CURSE, EXTRASENSORY, IRON DEFENSE and MAGNITUDE since D-1170 (PSYSHOCK follows them out of a shared look), and CONFUSION, FAKE OUT, FLASH, GROWTH, HARDEN, HAZE and PSYCHIC since the seven-move fix (FAKE OUT shares a look). Every other move draws a picture of its own
         // kind or plays a screen task, never the `glow` stand-in. Every move not in these two lists shares a family look.
         let generic_today = [
             "DOUBLE_SLAP", "MIRROR_MOVE", "POUND",
         ];
         let own_today = [
-            "AEROBLAST", "AROMATHERAPY", "ASSIST", "BELCH", "BIND", "BLAST_BURN", "BLIZZARD", "BODY_SLAM", "BOOMBURST", "BOUNCE",
-            "BRAVE_BIRD", "BRICK_BREAK", "BURN_UP", "CAMOUFLAGE", "CIRCLE_THROW", "CLOSE_COMBAT", "CRABHAMMER", "CROSS_CHOP", "CURSE",
-            "DEFOG", "DIVE", "DOOM_DESIRE", "DOUBLE_EDGE", "DOUBLE_HIT", "DRACO_METEOR", "DRAGON_ASCENT", "DRAGON_RUSH", "DREAM_EATER", "DYNAMIC_PUNCH",
-            "EARTHQUAKE", "EGG_BOMB", "ENCORE", "ERUPTION", "EXPLOSION", "EXTRASENSORY", "EXTREME_SPEED", "FAINT_ATTACK", "FAKE_OUT", "FEATHER_DANCE",
-            "FIRE_BLAST", "FIRE_PUNCH", "FIRE_SPIN", "FISSURE", "FLAIL", "FLARE_BLITZ", "FOCUS_BLAST", "FOCUS_PUNCH", "FOLLOW_ME",
-            "FRENZY_PLANT", "FUTURE_SIGHT", "GIGA_IMPACT", "GUILLOTINE", "GUNK_SHOT", "HAIL", "HAMMER_ARM", "HEADBUTT", "HEAD_SMASH",
-            "HEAL_BELL", "HI_JUMP_KICK", "HORN_DRILL", "HURRICANE", "HYDRO_CANNON", "HYDRO_PUMP", "HYPER_BEAM", "ICE_BEAM", "INFERNO",
-            "INGRAIN", "IRON_DEFENSE", "IRON_TAIL", "JUMP_KICK", "KINESIS", "LAST_RESORT", "LEAF_STORM", "LOVELY_KISS", "LUSTER_PURGE", "MAGNITUDE", "MEDITATE",
-            "MEGAHORN", "MEGA_KICK", "MEMENTO", "METEOR_MASH", "METRONOME", "MIND_READER", "MINIMIZE", "MIST_BALL", "ODOR_SLEUTH",
-            "ORIGIN_PULSE", "OUTRAGE", "OVERHEAT", "PECK", "PETAL_DANCE", "PLAY_ROUGH", "POWDER_SNOW", "POWER_WHIP",
-            "PRECIPICE_BLADES", "PRESENT", "PSYCHO_BOOST", "PSYCH_UP", "PSYSHOCK", "PURSUIT", "QUICK_ATTACK", "RAIN_DANCE", "RAPID_SPIN", "REFRESH",
-            "RETURN", "REVERSAL", "ROCK_SMASH", "SACRED_FIRE", "SEISMIC_TOSS", "SELF_DESTRUCT", "SHEER_COLD", "SILVER_WIND",
-            "SKULL_BASH", "SKY_ATTACK", "SMELLING_SALT", "SNATCH", "SOLAR_BEAM", "SPIT_UP", "SPLASH", "STONE_EDGE", "STRENGTH",
-            "SUBMISSION", "SUBSTITUTE", "SUPERPOWER", "SWAGGER", "SWALLOW", "SWEET_KISS", "TAUNT", "THRASH", "THUNDER", "TRANSFORM",
-            "TWISTER", "UPROAR", "VITAL_THROW", "VOLT_TACKLE", "WATER_PULSE", "WATER_SPOUT", "WEATHER_BALL", "WILL_O_WISP",
-            "WITHDRAW", "WOOD_HAMMER", "WRAP", "ZAP_CANNON",
+            "AEROBLAST", "AROMATHERAPY", "ASSIST", "BELCH", "BIND", "BLAST_BURN", "BLIZZARD", "BODY_SLAM", "BOOMBURST", "BOUNCE", "BRAVE_BIRD",
+            "BRICK_BREAK", "BURN_UP", "CAMOUFLAGE", "CIRCLE_THROW", "CLOSE_COMBAT", "CONFUSION", "CRABHAMMER", "CROSS_CHOP", "CURSE", "DEFOG", "DIVE",
+            "DOOM_DESIRE", "DOUBLE_EDGE", "DOUBLE_HIT", "DRACO_METEOR", "DRAGON_ASCENT", "DRAGON_RUSH", "DREAM_EATER", "DYNAMIC_PUNCH", "EARTHQUAKE",
+            "EGG_BOMB", "ENCORE", "ERUPTION", "EXPLOSION", "EXTRASENSORY", "EXTREME_SPEED", "FAINT_ATTACK", "FAKE_OUT", "FEATHER_DANCE", "FIRE_BLAST",
+            "FIRE_PUNCH", "FIRE_SPIN", "FISSURE", "FLAIL", "FLARE_BLITZ", "FLASH", "FOCUS_BLAST", "FOCUS_PUNCH", "FOLLOW_ME", "FRENZY_PLANT",
+            "FUTURE_SIGHT", "GIGA_IMPACT", "GROWTH", "GUILLOTINE", "GUNK_SHOT", "HAIL", "HAMMER_ARM", "HARDEN", "HAZE", "HEADBUTT", "HEAD_SMASH",
+            "HEAL_BELL", "HI_JUMP_KICK", "HORN_DRILL", "HURRICANE", "HYDRO_CANNON", "HYDRO_PUMP", "HYPER_BEAM", "ICE_BEAM", "INFERNO", "INGRAIN",
+            "IRON_DEFENSE", "IRON_TAIL", "JUMP_KICK", "KINESIS", "LAST_RESORT", "LEAF_STORM", "LOVELY_KISS", "LUSTER_PURGE", "MAGNITUDE", "MEDITATE",
+            "MEGAHORN", "MEGA_KICK", "MEMENTO", "METEOR_MASH", "METRONOME", "MIND_READER", "MINIMIZE", "MIST_BALL", "ODOR_SLEUTH", "ORIGIN_PULSE",
+            "OUTRAGE", "OVERHEAT", "PECK", "PETAL_DANCE", "PLAY_ROUGH", "POWDER_SNOW", "POWER_WHIP", "PRECIPICE_BLADES", "PRESENT", "PSYCHIC",
+            "PSYCHO_BOOST", "PSYCH_UP", "PSYSHOCK", "PURSUIT", "QUICK_ATTACK", "RAIN_DANCE", "RAPID_SPIN", "REFRESH", "RETURN", "REVERSAL",
+            "ROCK_SMASH", "SACRED_FIRE", "SEISMIC_TOSS", "SELF_DESTRUCT", "SHEER_COLD", "SILVER_WIND", "SKULL_BASH", "SKY_ATTACK", "SMELLING_SALT",
+            "SNATCH", "SOLAR_BEAM", "SPIT_UP", "SPLASH", "STONE_EDGE", "STRENGTH", "SUBMISSION", "SUBSTITUTE", "SUPERPOWER", "SWAGGER", "SWALLOW",
+            "SWEET_KISS", "TAUNT", "THRASH", "THUNDER", "TRANSFORM", "TWISTER", "UPROAR", "VITAL_THROW", "VOLT_TACKLE", "WATER_PULSE", "WATER_SPOUT",
+            "WEATHER_BALL", "WILL_O_WISP", "WITHDRAW", "WOOD_HAMMER", "WRAP", "ZAP_CANNON",
         ];
         assert_eq!(generic, generic_today, "the moves that fall to the generic hit");
         assert_eq!(own, own_today, "the moves with a look of their own");
-        assert_eq!((own.len(), family.len(), generic.len()), (143, 390, 3));
+        assert_eq!((own.len(), family.len(), generic.len()), (149, 384, 3));
     }
 }
