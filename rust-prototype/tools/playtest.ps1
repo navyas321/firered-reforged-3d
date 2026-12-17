@@ -1719,7 +1719,7 @@ function Wait-FirstLifeSign($Job, [string]$Dir, [datetime]$Since) {
 $script:PlaytestOnlyFiles = @(
     '^rust-prototype/src/story_smoke[^/]*\.rs$', '^rust-prototype/app-base/src/story_smoke[^/]*\.rs$',
     '^rust-prototype/src/(story_watch|state_maker|story_route|story_legs_static|route)\.rs$',
-    '^rust-prototype/playtest-[^/]*$', '^rust-prototype/tools/(test-)?playtest[^/]*\.ps1$'
+    '^rust-prototype/story-order-result\.json$', '^rust-prototype/playtest-[^/]*$', '^rust-prototype/tools/(test-)?playtest[^/]*\.ps1$'
 )
 function Test-PlaytestOnlyDiff([string]$From, [string]$To) {
     if (-not $From -or -not $To) { return $false }
