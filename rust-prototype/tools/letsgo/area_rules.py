@@ -1212,6 +1212,25 @@ def foot_of(t):
     return x, y, z, p
 
 
+def thing_move(t, s, tx, tz, lift, stand_at, thing_lift):
+    """Q1: how far (tiles) gf2glb draws a tree, hedge or boulder `t` above where the model has it: the one move of the part that holds its foot.
+    On FireRed's ground (or reshaped ground the model drew) that part is seated on the ground the game draws (`stand_at`, model units; None where
+    the model has no ground of its own); else it moves as gf2glb moves any part: by `lift` at the part's middle, and, for a solid part, by
+    `thing_lift` there too (what stands on ground the levelling reshaped moves with it). The middle is the mean of the part's own vertices.
+    `s`: model units per tile; (tx, tz): the model's root, tiles."""
+    fx, fy, fz, fp = foot_of(t)
+    if stand_at is not None:
+        g = stand_at((fx - tx) / s, (fz - tz) / s)
+        if g is not None:
+            return g * s - fy
+    if lift is None and thing_lift is None:
+        return 0.0
+    vs = {(x, z) for _, tri in fp['tris'] for x, _, z in tri}
+    mx = (sum(v[0] for v in vs) / len(vs) - tx) / s
+    mz = (sum(v[1] for v in vs) / len(vs) - tz) / s
+    return ((lift(mx, mz) if lift else 0.0) + (thing_lift(mx, mz) if thing_lift else 0.0)) * s
+
+
 def standing_samples_of(t, ground, lift=None, thing_dy=None):
     """lift(x, z): how far the importer moves a part up whose middle is there (FireRed's ground, a seam's offset),
     so standing is measured where the part will be drawn. `thing_dy(t)` (Q1): a tree, hedge or boulder moves whole, by one move for every part."""

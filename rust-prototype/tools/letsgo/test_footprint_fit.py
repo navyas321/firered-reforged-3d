@@ -96,3 +96,24 @@ def test_q1_a_tree_moved_whole_is_measured_at_the_place_it_is_drawn():
     trunk_only = area_rules.standing_samples_of(thing, ground)
     low = area_rules.standing_samples_of(thing, ground, None, lambda t: dy)
     assert len(low) > len(trunk_only) + 20, 'the crown, moved down with its trunk, stands below head height'
+
+
+def test_q1_thing_move_is_the_move_gf2glb_draws_for_the_foot_part():
+    # BUG-85342e11 (Route 15 (9,14), Saffron Connection (5,33)): gf2glb moves a part the seat does not set down by `lift` at the part's middle PLUS
+    # `thing_lift` (what stands on reshaped ground moves with it), and a tree, hedge or boulder moves whole by its foot part's move. SF-5 and SF-15
+    # must measure that move: on the old rule (the lift at the part's box centre alone) the crown was measured where thing_lift had not yet lowered it.
+    part = _tree_over_open_cells(2.4)
+    thing = dict(kind='tree', parts=[part], centre=(2.0, 2.0), bbox=part['bbox'])
+    s = 2.0
+    lift = lambda x, z: 0.1
+    thing_lift = lambda x, z: -0.5
+    assert abs(area_rules.thing_move(thing, s, 0.0, 0.0, lift, None, thing_lift) - (0.1 - 0.5) * s) < 1e-9
+    assert area_rules.thing_move(thing, s, 0.0, 0.0, lift, None, None) == 0.1 * s
+    assert area_rules.thing_move(thing, s, 0.0, 0.0, None, None, None) == 0.0
+    # seated: the ground the game draws under the foot, whatever the lifts say
+    assert abs(area_rules.thing_move(thing, s, 0.0, 0.0, lift, lambda x, z: 0.25, thing_lift) - (0.25 * s - 0.0)) < 1e-9
+    # the middle is the mean of the foot part's own vertices (gf2glb's), not its box centre
+    seen = []
+    area_rules.thing_move(thing, s, 0.0, 0.0, lambda x, z: seen.append((x, z)) or 0.0, None, None)
+    vs = {(x, z) for _, tri in part['tris'] for x, _, z in tri}
+    assert abs(seen[0][0] - sum(v[0] for v in vs) / len(vs) / s) < 1e-9

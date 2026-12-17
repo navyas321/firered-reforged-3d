@@ -3516,18 +3516,20 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 if not in_reshaped(xt, zt) or authored_ground(mres, g, hl, xt, zt) is None:
                     return None
                 return terrain.sample(res, stand_grid, xt, zt) / s
+        # What stands on ground reshaped beyond one level moves with it (the ground itself is taken away there).
+        thing_lift = None
+        if terrace is not None and bent:
+            def thing_lift(x, z, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset, t=terrace):
+                xt, zt = x * s + tx, z * s + tz
+                target = t[0](xt, zt)
+                return 0.0 if target is None else t[1](xt, zt) * (target - terrain.sample(mres, old, xt, zt) - o) / s
+        elif reshaped is not None or bent:
+            thing_lift = lambda x, z, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset: (
+                terrain.sample(res, grid, x * s + tx, z * s + tz) - terrain.sample(mres, old, x * s + tx, z * s + tz) - o) / s
         # Q1 (BUG-85342e11): a tree, hedge or boulder moves whole, by its foot: the move of each of its parts is the one of the part that holds the foot
         # (gf2glb: the seat on FireRed's ground, else the lift at that part's middle). SF-5 and SF-15 measure what stands below head height where it is
         # drawn, so they read that one move for the whole thing (a crown measured by its own part's lift stood higher than it is drawn).
-        def thing_dy(t, lift=lift, stand_at=stand_at, tx=tx, tz=tz):
-            fx, fy, fz, fp = area_rules.foot_of(t)
-            if stand_at is not None:
-                g = stand_at((fx - tx) / s, (fz - tz) / s)
-                if g is not None:
-                    return g * s - fy
-            if lift is None:
-                return 0.0
-            return lift((fp['centre'][0] - tx) / s, (fp['centre'][1] - tz) / s) * s
+        thing_dy = lambda t, lift=lift, stand_at=stand_at, thing_lift=thing_lift, tx=tx, tz=tz: area_rules.thing_move(t, s, tx, tz, lift, stand_at, thing_lift)
         aparts = [p for p in md['aparts'] if p['key'] not in gone]
         if not md['cave'] and north:
             aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints, [c for e in all_entries for c in e['cells']])
@@ -3583,16 +3585,6 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                                     things=[t for t in kept if t['kind'] in FILL_KINDS], rocks=area_rules.boulders(aparts)))
         kept_trees += [[round(t['centre'][0], 2), round(t['centre'][1], 2)] for t in kept if t['kind'] == 'tree']
         skip = gone | culled | placed
-        # What stands on ground reshaped beyond one level moves with it (the ground itself is taken away there).
-        thing_lift = None
-        if terrace is not None and bent:
-            def thing_lift(x, z, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset, t=terrace):
-                xt, zt = x * s + tx, z * s + tz
-                target = t[0](xt, zt)
-                return 0.0 if target is None else t[1](xt, zt) * (target - terrain.sample(mres, old, xt, zt) - o) / s
-        elif reshaped is not None or bent:
-            thing_lift = lambda x, z, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset: (
-                terrain.sample(res, grid, x * s + tx, z * s + tz) - terrain.sample(mres, old, x * s + tx, z * s + tz) - o) / s
         floor_keys = terrain.floor_face_keys(m) if md['cave'] else set()
         bend_fn = None
         if bent and terrace is not None:
