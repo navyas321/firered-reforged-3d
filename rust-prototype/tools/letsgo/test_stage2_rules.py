@@ -497,3 +497,51 @@ def test_c2364d7b_a_house_is_never_a_follower_when_it_is_not_a_decor_house_or_no
 def test_c2364d7b_the_rule_runs_on_the_maps_it_is_proven_on_only():
     assert area_rules.DECOR_MAPS == ('celadon', 'saffron_connection')
     assert not {'vermilion', 'lavender', 'cinnabar_island', 'cerulean'} & set(area_rules.DECOR_MAPS)
+
+
+# --- BUG-c2364d7b, Celadon (12-17): a decor house on cells FireRed blocks stays; it is left out only on cells one walks on or as a duplicate ---------
+
+def _celadon_scene():
+    """Celadon's three decor clusters. A town 40 wide, 24 tall. House A (box x 17.6..24.3, z 7.8..10.8): all its cells are blocked, and a placed building's
+    cover takes the one column x 18 (0.7 cell of its box): not a duplicate. House B (box x 24.2..28.2, z 15.8..18.8): blocked on rows 17 and 18, its eaves
+    (the triangles above head height) reach out over the walked rows 16 and 19; its walls stand on the blocked rows only. House C (box x 30.6..34.4,
+    z 5.6..8.4): over walked cells, it follows the one own building it touches (the Gym's placement, four cells north)."""
+    tiles = ['.' * 40 for _ in range(24)]
+    def block(x0, x1, z0, z1):
+        for z in range(z0, z1 + 1):
+            tiles[z] = tiles[z][:x0] + 'X' * (x1 - x0 + 1) + tiles[z][x1 + 1:]
+    block(18, 24, 8, 11)
+    block(24, 28, 17, 18)
+    block(30, 35, 1, 4)
+    fm = rows_map('celadon', tiles)
+    def tri(x0, x1, z0, z1, y):
+        return ('n', [(x0, y, z0), (x1, y, z0), (x1, y, z1)])
+    def part(key, box, walls=None, kind='building'):
+        wall = walls or box
+        tris = [tri(wall[0], wall[1], wall[2], wall[3], 0.2), tri(wall[0], wall[1], wall[2], wall[3], 2.0)]       # a wall's foot and its top
+        tris += [tri(box[0], box[1], box[2], box[3], 4.0)] if walls else []                                          # eaves over the whole box
+        return dict(key=key, kind=kind, bbox=box, path='town/x', tris=tris, centre=((box[0] + box[1]) / 2, (box[2] + box[3]) / 2))
+    a = part((2, 0), (17.6, 24.3, 7.8, 10.8))
+    b = part((3, 0), (24.2, 28.2, 15.8, 18.8), walls=(24.2, 28.2, 16.6, 18.4))
+    gym = part((1, 0), (24.0, 30.5, 5.6, 8.4))
+    c = part((4, 0), (30.6, 34.4, 5.6, 8.4))
+    carrier = dict(entry=(27, 4), boxes=[gym['bbox']], cover=set(), src=(27.0, 8.5), dst=(27.0, 4.5), k=1.0, axis=(1.0, 1.0), own=True)
+    occupied = {(18, 9), (18, 10), (18, 11)}
+    return fm, [gym, a, b, c], carrier, occupied
+
+
+def test_c2364d7b_celadon_two_decor_houses_on_blocked_cells_stay_and_the_third_follows():
+    fm, parts, carrier, occupied = _celadon_scene()
+    why = []
+    gone = {(2, 0), (3, 0), (4, 0)}
+    stay, follow = area_rules.decor_houses(parts, fm, gone, {(1, 0)}, [], [carrier], set(), occupied, why)
+    assert stay == {(2, 0), (3, 0)}, (stay, follow, why)
+    assert set(follow) == {(4, 0)}, (stay, follow, why)
+
+
+def test_c2364d7b_a_decor_house_whose_cells_are_mostly_a_placed_buildings_cover_is_a_duplicate_and_is_left_out():
+    fm, parts, carrier, _ = _celadon_scene()
+    cover = {(x, z) for x in range(18, 25) for z in range(8, 12)}
+    why = []
+    stay, follow = area_rules.decor_houses(parts, fm, {(2, 0)}, {(1, 0)}, [], [], set(), cover, why)
+    assert stay == set() and follow == {} and why, (stay, follow, why)

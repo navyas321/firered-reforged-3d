@@ -536,6 +536,19 @@ def carried_box(box, carrier):
     return (dx + kx * (box[0] - sx), dx + kx * (box[1] - sx), dz + kz * (box[2] - sz), dz + kz * (box[3] - sz))
 
 
+def _walls_box(cl, box):
+    """The box of what a cluster stands on at walking height: its triangles that start below head height over the cluster's lowest point (an eave or a roof
+    above it reaches over cells the walls do not stand on). The cluster's whole box when its parts carry no triangles."""
+    ys = [v[1] for p in cl for _, tri in (p.get('tris') or ()) for v in tri]
+    if not ys:
+        return box
+    limit = min(ys) + world_fit.HEAD
+    pts = [v for p in cl for _, tri in (p.get('tris') or ()) if min(v[1] for v in tri) <= limit for v in tri]
+    if not pts:
+        return box
+    return (min(v[0] for v in pts), max(v[0] for v in pts), min(v[2] for v in pts), max(v[2] for v in pts))
+
+
 def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occupied, why=None):
     """BUG-c2364d7b (design DECOR-HOUSE-CARRY-REVIEW, pick D): the decorative houses Let's Go draws beside the buildings of a town. A decor house is a
     CLUSTER (building_clusters: boxes within a quarter tile) of the building parts SF-4 left out (`gone`) that no placed building took (`placed`), with
@@ -563,10 +576,16 @@ def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occ
         if any(box[0] <= x <= box[1] and box[2] <= z <= box[3] for x, z in entry_cells):
             named('an entry in its box')
             continue
+        # In place (Celadon, 12-17): by the cells the house's WALLS stand on (the triangles below head height: eaves over a walked row are no wall on it), and
+        # left out only on cells one walks on or as a duplicate: a placed building's cover on MOST of its cells (a 0.7-cell overlap at one edge is not).
+        wbox = _walls_box(cl, box)
+        wcells = footprint_cells(wbox)
+        if wcells:
+            unfit = [(x, z) for x, z in wcells if not (0 <= x < w and 0 <= z < h and fm['tiles'][z][x] == 'X' and (x, z) not in entry_cells)]
+            if not unfit and 2 * sum(1 for c_ in wcells if c_ in occupied) <= len(wcells):
+                stay |= {p['key'] for p in cl}
+                continue
         bad = lands(box, set())
-        if bad is not None and not bad:
-            stay |= {p['key'] for p in cl}
-            continue
         touching = [c for c in carriers if any(_box_gap(p['bbox'], b) <= FOLLOW_TOUCH for p in cl for b in c['boxes'])]
         if len(touching) != 1 or not touching[0]['own']:
             named(f'{len(touching)} building(s) touched' + ('' if len(touching) != 1 else ', not its own'))
