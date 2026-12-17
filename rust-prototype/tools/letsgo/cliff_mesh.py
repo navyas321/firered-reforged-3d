@@ -145,9 +145,13 @@ def band_templates(detail):
                 break
         if not variants:
             return {}
-        for var in variants:
-            var['edge'] = [(sv, sum(_prof(o['middle'], sv) for o in variants) / len(variants)) for sv in sorted({sv for o in variants for sv, _ in o['middle']})]
         templates[band] = variants
+    # the outline every band has where one cell's piece meets the next one in the same plane: ONE function for all bands and variants (whichever two meet, they agree)
+    every = [v for vs in templates.values() for v in vs]
+    rows = sorted({sv for v in every for sv, _ in v['middle']})
+    edge = [(sv, sum(_prof(v['middle'], sv) for v in every) / len(every)) for sv in rows]
+    for v in every:
+        v['edge'] = edge
     return templates
 
 
@@ -181,53 +185,61 @@ def _pick(x, z, side, g, n):
 
 def mesh_faces(fm, ground, looks, is_wall, templates, holes=(), beds=(), made_faces=None, wall_runs=None):
     """(made, meshes, grid): `made` = made_faces' floors with the walls' lids on the grid (`top`, or `wall` when the donor has no cliff top); `meshes` =
-    {material: [(three world vertices, three uvs)]}, every wall side as the templates tiled on the map's one band grid; `grid` = dict(base, bh, n)."""
+    {material: [(three world vertices, three uvs)]}: every wall side as the templates tiled on the map's one band grid (band g stands between g * bh and
+    (g + 1) * bh over the whole map); `grid` = dict(n, bh, steps): bands to the wall height, their height, how many sides are a step between two walls.
+    A wall's lid is the grid level nearest its ground + the wall height; a side toward open ground runs from the grid level under its lower foot to the lid,
+    a side toward a lower wall from that wall's lid to its own."""
     made = made_faces(fm, ground, looks, is_wall, holes, beds)
     made['wall'] = []
     lidkind = 'top' if 'top' in looks else 'wall'
-    made.setdefault('top', [])
     if lidkind == 'top':
         made['top'] = []
-    runs = wall_runs(fm, is_wall)
-    sides = [r for r in runs if r[2] is not None]
-    if not sides:
-        return made, {}, dict(base=0.0, bh=1.0, n=0)
-    corners = []
-    for x, z, (sx, sz) in sides:
-        corners += [(x + sx * .5 - sz * .5, z + sz * .5 + sx * .5), (x + sx * .5 + sz * .5, z + sz * .5 - sx * .5)]
-    base = min(ground(*c) for c in corners)
+    height = looks['wall_height']
     heights = [v['height'] for vs in templates.values() for v in vs]
-    mean_h = sum(heights) / len(heights)
-    n = max(2, round(looks['wall_height'] / mean_h))
-    bh = looks['wall_height'] / n
+    n = max(2, round(height / (sum(heights) / len(heights))))
+    bh = height / n
     bands = sorted(templates)
-
-    def cells_of(x, z):
-        return n + max(0, round((ground(x, z) - base) / bh))
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    cells = [(x, z) for x, z, side in wall_runs(fm, is_wall) if side is None]
+    hi = {c: round((ground(*c) + height) / bh) for c in cells}
+    ranges = {}      # (x, z, side) -> (first band, past the last band, stands on the ground)
+    steps = 0
+    for x, z in cells:
+        for sx, sz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            nx, nz = x + sx, z + sz
+            if not (0 <= nx < w and 0 <= nz < h):
+                continue
+            if is_wall(nx, nz):
+                if hi[(nx, nz)] < hi[(x, z)]:
+                    ranges[(x, z, (sx, sz))] = (hi[(nx, nz)], hi[(x, z)], False)
+                    steps += 1
+                continue
+            a = (x + sx * .5 - sz * .5, z + sz * .5 + sx * .5)
+            b = (x + sx * .5 + sz * .5, z + sz * .5 - sx * .5)
+            lo = min(math.floor(min(ground(*a), ground(*b)) / bh + 1e-9), hi[(x, z)] - 1)
+            ranges[(x, z, (sx, sz))] = (lo, hi[(x, z)], True)
     meshes = {}
-    for x, z, side in runs:
-        nc = cells_of(x, z)
-        top = base + nc * bh
-        if side is None:
-            made[lidkind].append([(x + dx, top, z + dz) for dx, dz in ((-.5, -.5), (-.5, .5), (.5, .5), (.5, -.5))])
-            continue
-        def variant(g):
-            band = bands[0] if g == 0 else bands[-1] if g == nc - 1 else (bands[1:-1] or bands[:1])[_pick(x, z, side, g, 7) % len(bands[1:-1] or bands[:1])]
-            return templates[band][_pick(x, z, side, g, 1009) % len(templates[band])]
+    for (x, z), top in sorted(hi.items()):
+        made[lidkind].append([(x + dx, top * bh, z + dz) for dx, dz in ((-.5, -.5), (-.5, .5), (.5, .5), (.5, -.5))])
+    for (x, z, side), (lo, up, grounded) in sorted(ranges.items()):
         sx, sz = side
         tx, tz = -sz, sx
 
-        def continues(sign):      # the side goes on in the same plane past this end: the cell beside it is a wall that shows the same side
-            bx, bz = x + sign * tx, z + sign * tz
-            return is_wall(bx, bz) and not is_wall(bx + sx, bz + sz) and 0 <= bx + sx < len(fm['tiles'][0]) and 0 <= bz + sz < len(fm['tiles'])
-        ends = {-1: continues(-1), 1: continues(1)}
-        for g in range(nc):
+        def variant(g):
+            band = bands[0] if g == lo and grounded else bands[-1] if g == up - 1 else (bands[1:-1] or bands[:1])[_pick(x, z, side, g, 7) % len(bands[1:-1] or bands[:1])]
+            return templates[band][_pick(x, z, side, g, 1009) % len(templates[band])]
+
+        def continues(sign, g):      # the side goes on in the same plane past this end at this band: the cell beside it shows its side there too
+            r = ranges.get((x + sign * tx, z + sign * tz, side))
+            return r is not None and r[0] <= g < r[1]
+        for g in range(lo, up):
             var = variant(g)
+            ends = {-1: continues(-1, g), 1: continues(1, g)}
             for mat, p, uv in var['pieces']:
                 tri = []
                 for u, s, rel in p:
                     a = min(1.0, abs(u) / 0.5)
-                    edge = _prof(var['edge'], s) if ends[1 if u > 0 else -1] else 0.0      # a seam between two sides in one plane: the band's common outline; a corner: the plane
-                    tri.append(_world(x, z, side, u, base + (g + s) * bh, (1 - a) * rel + a * edge))
+                    edge = _prof(var['edge'], s) if ends[1 if u > 0 else -1] else 0.0      # a seam between two sides in one plane: the common outline; a corner: the plane
+                    tri.append(_world(x, z, side, u, (g + s) * bh, (1 - a) * rel + a * edge))
                 meshes.setdefault(mat, []).append((tri, list(uv)))
-    return made, meshes, dict(base=base, bh=bh, n=n)
+    return made, meshes, dict(n=n, bh=bh, steps=steps)

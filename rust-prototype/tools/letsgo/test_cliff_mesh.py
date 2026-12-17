@@ -39,10 +39,10 @@ def island(n=7, wall=range(2, 5)):
 LOOKS = dict(floor='f', wall='m', top='t', wall_height=2.9)
 
 
-def build(fm, is_wall):
+def build(fm, is_wall, ground=lambda x, z: 0.0):
     t = cliff_mesh.band_templates(donor())
     assert t, 'templates'
-    return t, cliff_mesh.mesh_faces(fm, lambda x, z: 0.0, LOOKS, is_wall, t, made_faces=stand_in.made_faces, wall_runs=stand_in.wall_runs)
+    return t, cliff_mesh.mesh_faces(fm, ground, LOOKS, is_wall, t, made_faces=stand_in.made_faces, wall_runs=stand_in.wall_runs)
 
 
 def _edges(tris):
@@ -91,15 +91,15 @@ def test_all_bands_of_a_map_stand_on_one_grid_and_the_walls_are_the_donors_heigh
     fm, is_wall, cells = island()
     t, (made, meshes, grid) = build(fm, is_wall)
     ys = [p[1] for tris in meshes.values() for verts, _ in tris for p in verts]
-    assert abs(max(ys) - (grid['base'] + 2.9)) < 1e-6 and abs(min(ys) - grid['base']) < 1e-6
+    assert abs(max(ys) - 2.9) < 1e-6 and abs(min(ys)) < 1e-6
     lid = {round(q[1], 6) for quad in made['top'] for q in quad}
-    assert lid == {round(grid['base'] + grid['n'] * grid['bh'], 6)}
+    assert lid == {round(grid['n'] * grid['bh'], 6)}
     # a joint is where one band's pieces end and the next's begin: every cell's sides have the same joints
     joints = set()
     for tris in meshes.values():
         for verts, _ in tris:
             for p in verts:
-                k = (p[1] - grid['base']) / grid['bh']
+                k = p[1] / grid['bh']
                 if abs(k - round(k)) < 1e-6:
                     joints.add(round(k))
     assert joints == set(range(grid['n'] + 1))
@@ -114,7 +114,7 @@ def test_no_wall_edge_is_left_without_a_neighbour_face():
     count = {}
     for a, b in es:
         count[frozenset((a, b))] = count.get(frozenset((a, b)), 0) + 1
-    open_ = [e for e, n in count.items() if n == 1 and not all(abs(p[1] - grid['base']) < 1e-6 for p in e)]
+    open_ = [e for e, n in count.items() if n == 1 and not all(abs(p[1]) < 1e-6 for p in e)]
     assert open_ == [], '%d wall edges without a neighbour face' % len(open_)
 
 
@@ -128,7 +128,7 @@ def test_an_l_shaped_wall_with_inner_and_outer_corners_is_closed_too():
     count = {}
     for a, b in _split(es, pts):
         count[frozenset((a, b))] = count.get(frozenset((a, b)), 0) + 1
-    assert [e for e, k in count.items() if k == 1 and not all(abs(p[1] - grid['base']) < 1e-6 for p in e)] == []
+    assert [e for e, k in count.items() if k == 1 and not all(abs(p[1]) < 1e-6 for p in e)] == []
 
 
 def test_every_piece_faces_out_of_its_wall():
@@ -147,3 +147,20 @@ def test_every_piece_faces_out_of_its_wall():
 
 def test_a_donor_without_two_cliff_nodes_gets_no_templates():
     assert cliff_mesh.band_templates([d for d in donor() if d[3].endswith('01_001')]) == {}
+
+
+def test_a_wall_beside_a_higher_wall_is_closed_by_the_higher_ones_side_down_to_the_lower_lid():
+    """The doubt before the import: wall cells of different heights side by side. The cell (2, 2) stands a band higher (its ground is a band higher)."""
+    fm, is_wall, cells = island()
+    bh = 2.9 / 3
+    ground = lambda x, z: bh if (math.floor(x + .5), math.floor(z + .5)) == (2, 2) else 0.0
+    t, (made, meshes, grid) = build(fm, is_wall, ground)
+    assert grid['steps'] == 2        # its two sides toward the lower walls (3, 2) and (2, 3)
+    tris = [verts for ts in meshes.values() for verts, _ in ts] + [[q[0], q[1], q[2]] for q in made['top']] + [[q[0], q[2], q[3]] for q in made['top']]
+    es, pts = _edges(tris)
+    count = {}
+    for a, b in _split(es, pts):
+        count[frozenset((a, b))] = count.get(frozenset((a, b)), 0) + 1
+    # under the ground (its feet) nothing shows; any other edge with no neighbour is a gap
+    open_ = [e for e, k in count.items() if k == 1 and not all(p[1] <= bh + 1e-6 for p in e)]
+    assert open_ == [], '%d edges with no neighbour face' % len(open_)

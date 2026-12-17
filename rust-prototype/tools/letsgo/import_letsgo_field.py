@@ -4274,7 +4274,7 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print):
     meshes_ = {}
     if templates:
         made_, meshes_, grid_ = cliff_mesh.mesh_faces(fm, ground, looks, rock, templates, made_faces=stand_in.made_faces, wall_runs=stand_in.wall_runs)
-        log(f"{mid}: the walls are the donor's cliff pieces on one band grid: {grid_['n']} bands of {grid_['bh']:.3f} from {grid_['base']:.3f}, {sum(len(v) for v in meshes_.values())} triangles")
+        log(f"{mid}: the walls are the donor's cliff pieces on one band grid: {grid_['n']} bands of {grid_['bh']:.3f} to the wall height, {grid_['steps']} sides between walls of two heights, {sum(len(v) for v in meshes_.values())} triangles")
     else:
         made_ = stand_in.terraced_faces(fm, ground, looks, rock)      # the donor has no cliff pieces: the hillside in terraces (made_faces' one face when it has one cliff picture)
     walls, tops = made_['wall'], made_.get('top')
