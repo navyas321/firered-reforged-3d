@@ -257,6 +257,12 @@ def same_frame(maps, root, frm, to):
     return (r[0], r[1], s)
 
 
+def along_samples(res):
+    """The offsets (tiles, from a cell's middle) of the `res` samples a cell holds along an edge: the height map's own sample columns or rows
+    ((j + 0.5) / res - 0.5): -0.375, -0.125, 0.125, 0.375 at res 4, and 0.0 at res 1."""
+    return [(q + 0.5) / res - 0.5 for q in range(res)]
+
+
 def edge_level(fm, grid, res, maps, made, log=print, later=()):
     """WR-7: how much to raise a map's own ground (made with base 0) so it meets the maps already made beside it:
     along each shared edge, the neighbour's height at the edge minus this map's, over the cells open in both maps
@@ -277,7 +283,9 @@ def edge_level(fm, grid, res, maps, made, log=print, later=()):
             own = []
             for a, b, _ in edge:
                 ax, az = world_fit.edge_point(fm, a, c['direction'])
-                own.append((a[0] if c['direction'] in ('up', 'down') else a[1], terrain.sample(res, grid, ax + ia[0], az + ia[1])))
+                for dl in along_samples(res):
+                    ux, uz = (dl, 0.0) if c['direction'] in ('up', 'down') else (0.0, dl)
+                    own.append(((a[0] if c['direction'] in ('up', 'down') else a[1]) + dl, terrain.sample(res, grid, ax + ia[0] + ux, az + ia[1] + uz)))
             if own:
                 mean = sum(v for _, v in own) / len(own)
                 log(f"{fm['id']}: edge with {c['map']} ({c['direction']}): not made, the edge takes its mean {mean:.3f}")
@@ -297,9 +305,17 @@ def edge_level(fm, grid, res, maps, made, log=print, later=()):
             ib = {'up': (0, -ins), 'down': (0, ins), 'left': (-ins, 0), 'right': (ins, 0)}[c['direction']]
             own = terrain.sample(res, grid, ax + ia[0], az + ia[1])
             theirs = terrain.sample(nb['res'], nb['grid'], bx + ib[0], bz + ib[1])
-            along.append((a[0] if c['direction'] in ('up', 'down') else a[1], theirs - own))
             if (a, b) in cells:
                 diffs.append(theirs - own)
+            # BUG-ddda6afb (the steps along a cell): the residual is read at every sample of the cell's first row, not at its middle alone. A ground
+            # that rises and falls inside a cell (the two models' grounds are not one shape) met its neighbour at the middle and stood up to 0.6 off
+            # at the cell's ends: the first rows must meet sample by sample for a walk across the border to feel no step.
+            k = a[0] if c['direction'] in ('up', 'down') else a[1]
+            for dl in along_samples(res):
+                ux, uz = (dl, 0.0) if c['direction'] in ('up', 'down') else (0.0, dl)
+                o_ = terrain.sample(res, grid, ax + ia[0] + ux, az + ia[1] + uz)
+                t_ = terrain.sample(nb['res'], nb['grid'], bx + ib[0] + ux, bz + ib[1] + uz)
+                along.append((k + dl, t_ - o_))
         if diffs:
             measured.append((c, sum(diffs) / len(diffs), len(diffs), along, True))
             log(f"{fm['id']}: edge with {c['map']} ({c['direction']}): {len(diffs)} cell(s), the neighbour {sum(diffs) / len(diffs):+.3f} higher")
