@@ -28,7 +28,7 @@
     "vermilion",
     "viridian"
   ],
-  "changes": "The FireRed water cells Let's Go's own water does not cover are drawn as quads of the map's water material, with no vertex colour: white and opaque, beside Let's Go's water, which is tinted by vertex colour (Pallet Town's pond is dark teal at 0.9 alpha, the sea round it white). Pallet's pond showed a dark teal patch (cells 7 to 9) and a light strip (cell 10) with a hard line between. Each quad now takes the tint of the nearest triangle of the water it is copied from",
-  "gains": "one tint of water over a pond: no dark patch and light strip with a line between where FireRed's water is wider than Let's Go's",
+  "changes": "The FireRed water cells Let's Go's own water does not cover are drawn as quads of the map's water material with no vertex colour, so they draw white and fully opaque, while Let's Go's own water carries a vertex colour with an alpha of 0.9 (Pallet Town's pond: the pond cells drew as a dark patch and the cell beside them as a light strip, with a hard line between). Each quad now takes the colour most of the water of the file round it has",
+  "gains": "one look of water over a pond: no dark patch and light strip with a line between where FireRed's water is wider than Let's Go's",
   "at": "1.0.0"
 }
