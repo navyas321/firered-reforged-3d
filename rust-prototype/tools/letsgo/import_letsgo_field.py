@@ -979,6 +979,17 @@ def area_sea_lift(offset, laid=False, seam=0.0):
     return 0.0 if laid else min(0.0, offset + seam)
 
 
+def river_bank_lift(name, rim_lifts):
+    """BUG-18d92d0a (Route 24, Cerulean, Route 25, Route 4, Ruin Valley): the lift of a `river_*` water file: ONE value for the whole file, the mean of what
+    the map's ground rose over the model's at the walkable cells on the river's rim (`rim_lifts`, tiles: FireRed's ground less the model's own there), so its sheet,
+    its waves and everything else in the file move together and the sheet stays flat, up as well as down. The land of a plateau map rose (Route 24's bank by 8.92)
+    and the river stayed at Let's Go's sea level 9.4 under its own bank and bed (`area_sea_lift` lets a water file only go down: right for a coast). None for a
+    `sea_*` file or a river with no rim: it keeps `area_sea_lift`'s rule."""
+    if not name.startswith('river_') or not rim_lifts:
+        return None
+    return sum(rim_lifts) / len(rim_lifts)
+
+
 def without_seams(fm, level, res):
     """CE-3c, SF-9f (BUG-4952e9cf): the height map a model-ground map would have with no neighbour: its own ground at its level (`level`: S-1's
     offset added) through the map's own steps after the levelling (S-31's easing, S-2's ledges, CE-4's stairs), but none of WR-7's blend and
@@ -3792,10 +3803,19 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 laid = bool(stand) or 'sea_root' in md
                 off = bridge_o if firered else md.get('offset', 0.0) + map_offset
                 down = area_sea_lift(off, laid=laid)
+                # BUG-18d92d0a: a river's water file lifts with its bank (river_bank_lift), up as well as down; a sea keeps the rule above
+                river_up = None
+                if not laid and 'grid' in md and md.get('res'):
+                    rim = {(x2, z2) for x, z in W_cells for x2, z2 in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))
+                           if 0 <= x2 < w and 0 <= z2 < h and (x2, z2) not in W_cells and area_rules.walkable(fm, x2, z2)}
+                    river_up = river_bank_lift(name, [terrain.sample(res, grid, x2, z2) - terrain.sample(md['res'], md['grid'], x2, z2) for x2, z2 in sorted(rim)])
+                    if river_up is not None:
+                        down = river_up
+                        log(f"{mid}: {area_}/{name} lifts with its bank by {river_up:.3f} over {len(rim)} rim cells (river_bank_lift)")
                 # SF-9f (BUG-4952e9cf): and by what the seams did to the ground under and beside it, at each of its corners (the lesser of WR-7's
                 # blend there and the least change within a cell): it meets the neighbour's sea at the edge and stands under the walk beside it
                 sea_band = None
-                if seam_low is not None and not laid:
+                if seam_low is not None and not laid and river_up is None:
                     def sea_band(x, z, tx=tx, tz=tz, off=off, down=down):
                         at_x, at_z = x * SCALE + tx, z * SCALE + tz
                         return (area_sea_lift(off, seam=min(blend_at(fm, band_residuals or [], at_x, at_z), seam_low(at_x, at_z))) - down) / SCALE
