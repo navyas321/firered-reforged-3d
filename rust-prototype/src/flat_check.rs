@@ -321,6 +321,9 @@ pub(crate) mod tests {
     /// the picture is captured only then; a picture that cannot be written (its folder does not exist) fails the run, naming the file.
     #[test]
     fn a_still_is_captured_only_once_its_file_is_written() {
+        // The pictures list is one for the whole process: the tests that clear it or read it hold the store while they do (a parallel test clearing it
+        // between the capture and the read took this one's row: it failed under load).
+        let _store = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = firered_native_prototype::TestPath::new(format!("fr3d-flat-check-save-test-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("saved-still.png");
@@ -340,6 +343,9 @@ pub(crate) mod tests {
     #[test]
     #[should_panic(expected = "could not be saved")]
     fn a_still_that_cannot_be_saved_fails_the_run() {
+        // The pictures list is one for the whole process: the tests that clear it or read it hold the store while they do (a parallel test clearing it
+        // between the capture and the read took this one's row: it failed under load).
+        let _store = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let file = firered_native_prototype::TestPath::new(format!("fr3d-flat-check-no-such-folder-{}", firered_native_prototype::test_run_id())).join("deeper").join("lost-still.png");
         let mut app = App::new();
         let still = app.world_mut().spawn_empty().observe(on_captured(file.to_path_buf())).id();

@@ -315,6 +315,25 @@ def _mix(rows, corners, ws, normal=False, floats=True):
     return out
 
 
+ABOVE = 1e-3     # how far over a water cell's level a piece of ground may reach before the cut takes the part above
+
+
+def clip_below(poly, ys, level):
+    """The part of a polygon (a list of barycentric weight triples, `ys` the height of each corner) at or under `level`: a list of weights (the
+    polygon cut at the water's surface), [] when none of it is. Sutherland-Hodgman on the one plane, the new corners' weights mixed linearly."""
+    out = []
+    n = len(poly)
+    for i in range(n):
+        p, q = poly[i], poly[(i + 1) % n]
+        yp, yq = ys[i], ys[(i + 1) % n]
+        if yp <= level + 1e-9:
+            out.append((p, yp))
+        if (yp < level - 1e-9 and yq > level + 1e-9) or (yp > level + 1e-9 and yq < level - 1e-9):
+            t = (level - yp) / (yq - yp)
+            out.append((tuple(p[k] + t * (q[k] - p[k]) for k in range(3)), level))
+    return [w for w, _ in out] if len(out) >= 3 else []
+
+
 def cut_ground(path, level_of, which=GROUND, edges=None):
     """The file's ground (the materials `which` says of their own name: GROUND, `scenery_kinds.is_ground`) is taken off the cells of `level_of`
     ({(x, z): water level}) where it lies above that level. A triangle that lies on such cells alone goes when its middle is above the level
@@ -378,6 +397,15 @@ def cut_ground(path, level_of, which=GROUND, edges=None):
                         cell = area_rules.cell_of(cx, cz)
                         if cell in level_of and cy > level_of[cell]:
                             dropped += 1
+                        elif cell in level_of and max(pos[k][1] for k in ks) > level_of[cell] + ABOVE and uses.get(nd['mesh'], 0) <= 1:
+                            # the middle is at the water but a corner stands over it (a bank's wall on the cell's edge): the part above goes
+                            one = clip_below([(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)], [pos[k][1] for k in ks], level_of[cell])
+                            dropped += 1
+                            split += 1
+                            if one:
+                                ids = [vertex(ks, w) for w in one]
+                                for k in range(1, len(ids) - 1):
+                                    keep += [ids[0], ids[k], ids[k + 1]]
                         else:
                             keep += ks
                         continue
@@ -389,6 +417,11 @@ def cut_ground(path, level_of, which=GROUND, edges=None):
                         cell = area_rules.cell_of(x, z)
                         if cell in level_of and y > level_of[cell]:
                             gone += 1
+                        elif cell in level_of and any(sum(w[q] * pos[ks[q]][1] for q in range(3)) > level_of[cell] + ABOVE for w in poly):
+                            below = clip_below(poly, [sum(w[q] * pos[ks[q]][1] for q in range(3)) for w in poly], level_of[cell])
+                            gone += 1
+                            if below:
+                                pieces.append(below)
                         else:
                             pieces.append(poly)
                     if not gone:
@@ -436,6 +469,276 @@ def cut_ground(path, level_of, which=GROUND, edges=None):
         total = 12 + len(head) + 8 + len(binary)
         open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
     return dropped
+
+
+# BUG-1f182ae4 (W5, D-1150): shore foam stays only in the shore half of a shore cell (shore_quarter). Foam is the importer's wave kind (the shader
+# FieldWaterShader02: pieces that rise over the water, as E6 says of the harbour sea's); a sloping water surface (a fall) is of the water kind and
+# is never touched.
+
+
+def shore_quarter(qx, qz, tiles):
+    """Whether the quarter cell (qx, qz) (a FireRed cell is 2 by 2 of them: cell k's are 2k and 2k+1, the west/north one first) is the shore's:
+    on a FireRed water cell it is when the cell beside it on its own side in x or in z, or the one diagonal to it, is not water, or is past the
+    map's edge (a connected map's: left alone); on a cell that is not water it is always (nothing there is the foam's to take)."""
+    w, h = len(tiles[0]), len(tiles)
+    cx, cz = qx >> 1, qz >> 1
+    if not (0 <= cx < w and 0 <= cz < h) or tiles[cz][cx] != 'W':
+        return True
+    dx = -1 if qx & 1 == 0 else 1
+    dz = -1 if qz & 1 == 0 else 1
+    for nx, nz in ((cx + dx, cz), (cx, cz + dz), (cx + dx, cz + dz)):
+        if not (0 <= nx < w and 0 <= nz < h) or tiles[nz][nx] != 'W':
+            return True
+    return False
+
+
+def _flat_area(tri):
+    (ax, _, az), (bx, _, bz), (cx, _, cz) = tri
+    return abs((bx - ax) * (cz - az) - (cx - ax) * (bz - az)) / 2
+
+
+def nearest_shore(x, z, tiles):
+    """(distance, (nx, nz)) of the nearest cell of the map that is not FireRed water to the point, within two cells; None for none."""
+    w, h = len(tiles[0]), len(tiles)
+    cx0, cz0 = int(math.floor(x + 0.5)), int(math.floor(z + 0.5))
+    best = None
+    for cz in range(cz0 - 2, cz0 + 3):
+        for cx in range(cx0 - 2, cx0 + 3):
+            if not (0 <= cx < w and 0 <= cz < h) or tiles[cz][cx] == 'W':
+                continue
+            d = math.hypot(max(abs(x - cx) - 0.5, 0.0), max(abs(z - cz) - 0.5, 0.0))
+            if best is None or d < best[0]:
+                best = (d, (cx, cz))
+    return best
+
+
+def runs_across(tiles, tri):
+    """W5, the stub: a foam triangle on a FireRed water cell that stands across the shore nearest to it (its box more than twice as long
+    in the way out from the shore as along it), the end of a ribbon that crossed the model's own pond. Foam runs along a shore."""
+    x = sum(v[0] for v in tri) / 3
+    z = sum(v[2] for v in tri) / 3
+    cx, cz = int(math.floor(x + 0.5)), int(math.floor(z + 0.5))
+    if not (0 <= cz < len(tiles) and 0 <= cx < len(tiles[0])) or tiles[cz][cx] != 'W':
+        return False
+    near = nearest_shore(x, z, tiles)
+    if near is None:
+        return False
+    nx, nz = near[1]
+    dx, dz = x - nx, z - nz
+    ex = max(v[0] for v in tri) - min(v[0] for v in tri)
+    ez = max(v[2] for v in tri) - min(v[2] for v in tri)
+    out, along = (ez, ex) if abs(dz) >= abs(dx) else (ex, ez)
+    return out > 2.0 * max(along, 1e-6) and out > 0.5
+
+
+def take_foam(path, tiles):
+    """W5 (BUG-1f182ae4): Let's Go's shore foam (a part of a water-kind material, E6's rule, not a name: the wave kind, FieldWaterShader02, whose
+    pieces rise over the water) stands at ITS shore. Where FireRed's water is wider than Let's Go's the cut leaves a ribbon of it standing in
+    open water (Pallet's pond: 8 triangles at x 8.7 to 8.9, up to 0.22 over the water, across a pond that runs to x 10.5). On FireRed's water
+    cells foam stays only in the shore half of a shore cell (`shore_quarter`): a triangle is cut at the quarter cells' edges (tile_clip, in a
+    plane where the quarter cells are the unit squares: s = 2x + 0.5) and the pieces off the shore half go; a triangle wholly in it stays whole.
+    Returns (triangles taken or cut, the foam's area taken off in square cells)."""
+    j, b, start = harbour_rules._read(path)
+    b = bytearray(b)
+    children = {c for nd in j['nodes'] for c in nd.get('children', [])}
+    roots = j['scenes'][j.get('scene', 0)]['nodes'] if 'scenes' in j else [i for i in range(len(j['nodes'])) if i not in children]
+    stack = [(r, [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) for r in roots]
+    uses = {}
+    for nd in j['nodes']:
+        if 'mesh' in nd:
+            uses[nd['mesh']] = uses.get(nd['mesh'], 0) + 1
+    dropped, taken, grew = 0, 0.0, False
+    while stack:
+        i, parent = stack.pop()
+        nd = j['nodes'][i]
+        m = world_fit.mat_mul(parent, world_fit.node_matrix(nd))
+        if 'mesh' in nd and uses.get(nd['mesh'], 0) == 1:
+            for p in j['meshes'][nd['mesh']]['primitives']:
+                mat = j['materials'][p['material']] if 'material' in p else {}
+                if ((mat.get('extras') or {}).get('lg') or {}).get('kind') != gf2glb.KIND_WAVE or 'indices' not in p:
+                    continue
+                pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])]
+                idx = [k[0] for k in harbour_rules._accessor(j, bytes(b), start, p['indices'])]
+                keep, made = [], []
+                n_old = len(pos)
+
+                def vertex(ks, ws):
+                    for q in range(3):
+                        if ws[q] == 1.0:
+                            return ks[q]
+                    made.append((ks, ws))
+                    return n_old + len(made) - 1
+                changed = False
+                for t in range(0, len(idx) - 2, 3):
+                    ks = idx[t:t + 3]
+                    if _flat_area([pos[k] for k in ks]) < 1e-9:
+                        # no area over the ground (a curtain standing on a line): it draws nothing, and on a quarter's edge no side is its own
+                        changed = True
+                        dropped += 1
+                        continue
+                    if runs_across(tiles, [pos[k] for k in ks]):
+                        changed = True
+                        dropped += 1
+                        taken += _flat_area([pos[k] for k in ks])
+                        continue
+                    corners = [(2 * pos[k][0] + 0.5, 2 * pos[k][2] + 0.5) for k in ks]
+                    xs, zs = [c[0] for c in corners], [c[1] for c in corners]
+                    near = {(qx, qz) for qx in range(math.floor(min(xs) + 0.5), math.floor(max(xs) + 0.5) + 1)
+                            for qz in range(math.floor(min(zs) + 0.5), math.floor(max(zs) + 0.5) + 1)}
+                    stay = {q for q in near if shore_quarter(q[0], q[1], tiles)}
+                    pieces = None if stay == near else tile_clip.clip_to_cells(corners, stay)
+                    if pieces is None:
+                        keep += ks
+                        continue
+                    changed = True
+                    dropped += 1
+                    full = 0.5 * abs((corners[1][0] - corners[0][0]) * (corners[2][1] - corners[0][1]) - (corners[2][0] - corners[0][0]) * (corners[1][1] - corners[0][1])) / 4
+                    left = 0.0
+                    for poly in pieces:
+                        ids = [vertex(ks, w) for w in poly]
+                        pts = [tuple(sum(w[q] * corners[q][a] for q in range(3)) for a in range(2)) for w in poly]
+                        left += abs(sum(pts[r][0] * pts[(r + 1) % len(pts)][1] - pts[(r + 1) % len(pts)][0] * pts[r][1] for r in range(len(pts)))) / 8
+                        for k in range(1, len(ids) - 1):
+                            keep += [ids[0], ids[k], ids[k + 1]]
+                    taken += max(full - left, 0.0)
+                if not changed:
+                    continue
+                if made:
+                    for key, ai in sorted(p['attributes'].items()):
+                        rows = _rows(j, b, start, ai)
+                        a = j['accessors'][ai]
+                        floats = a['componentType'] == 5126 or a.get('normalized', False)
+                        rows += [_mix(rows, ks, ws, normal=key == 'NORMAL', floats=floats) for ks, ws in made]
+                        if floats and a['componentType'] != 5126:
+                            rows = [tuple(int(round(v)) for v in r) for r in rows]
+                        p['attributes'][key] = _append(j, b, start, rows, ai)
+                    p['indices'] = _append(j, b, start, [(k,) for k in keep], None, indices=True)
+                    grew = True
+                else:
+                    a = j['accessors'][p['indices']]
+                    v = j['bufferViews'][a['bufferView']]
+                    fmt = {5125: 'I', 5123: 'H', 5121: 'B'}[a['componentType']]
+                    off = start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
+                    data = struct.pack('<%d%s' % (len(keep), fmt), *keep)
+                    b[off:off + len(data)] = data
+                    a['count'] = len(keep)
+                    if 'min' in a:
+                        a['min'], a['max'] = [min(keep) if keep else 0], [max(keep) if keep else 0]
+        for c in nd.get('children', []):
+            stack.append((c, m))
+    if dropped:
+        if grew:
+            b.extend(b'\0' * ((4 - (len(b) - start) % 4) % 4))
+            j['buffers'][0]['byteLength'] = len(b) - start
+        js = json.dumps(j, separators=(',', ':')).encode()
+        js += b' ' * ((4 - len(js) % 4) % 4)
+        binary = bytes(b[start:])
+        head = struct.pack('<II', len(js), 0x4E4F534A) + js
+        total = 12 + len(head) + 8 + len(binary)
+        open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+    return dropped, taken
+
+
+def foam_triangles(files):
+    """[(x, z, lowest y, highest y, width across its shorter way, material name, file, (x0, x1, z0, z1) its box)] of every foam triangle (the wave kind)
+    of the files, x and z its middle's."""
+    out = []
+    for path in files:
+        if not os.path.exists(path):
+            continue
+        j = harbour_rules._read(path)[0]
+        names = {m.get('name', '') for m in j.get('materials', []) if ((m.get('extras') or {}).get('lg') or {}).get('kind') == gf2glb.KIND_WAVE}
+        if not names:
+            continue
+        for _, mat, t in world_fit.glb_triangles(path, materials=True):
+            if (mat or '') in names or (mat or '').split('|')[0] in {n.split('|')[0] for n in names}:
+                xs, zs = [v[0] for v in t], [v[2] for v in t]
+                out.append((sum(xs) / 3, sum(zs) / 3, min(v[1] for v in t), max(v[1] for v in t), min(max(xs) - min(xs), max(zs) - min(zs)), mat, path,
+                            (min(xs), max(xs), min(zs), max(zs))))
+    return out
+
+
+FOAM_HAD = 1.5     # cells: foam this near the middle of a shore edge before W5 means the edge had foam
+
+
+def shore_strips(tiles, before, after):
+    """W6 (D-1150): the FireRed shore edges (a water cell and a cell of the map that is not water side by side) that had foam within FOAM_HAD of
+    their middle before W5 and have none reaching into their shore half after it each get a strip along the edge on the water side, laid in the material and
+    at the height of the nearest foam there was: [(x0, z0, x1, z1, depth, low y, high y, material name, file)] with (x0, z0)-(x1, z1) the edge's
+    line (the strip is on the water side of it, `depth` out from it)."""
+    w, h = len(tiles[0]), len(tiles)
+    out = []
+    for z in range(h):
+        for x in range(w):
+            if tiles[z][x] != 'W':
+                continue
+            for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nx, nz = x + dx, z + dz
+                if not (0 <= nx < w and 0 <= nz < h) or tiles[nz][nx] == 'W':
+                    continue
+                mx, mz = x + dx * 0.5, z + dz * 0.5
+                had = [t for t in before if math.hypot(t[0] - mx, t[1] - mz) <= FOAM_HAD]
+                if not had:
+                    continue
+                # the shore half of the edge, on the water side: a foam triangle whose box reaches into it serves the edge
+                rx0, rx1 = sorted((mx, mx - dx * 0.5)) if dx else (mx - 0.5, mx + 0.5)
+                rz0, rz1 = sorted((mz, mz - dz * 0.5)) if dz else (mz - 0.5, mz + 0.5)
+
+                def served(t):
+                    bx0, bx1, bz0, bz1 = t[7]
+                    return bx0 < rx1 and bx1 > rx0 and bz0 < rz1 and bz1 > rz0
+                if any(served(t) for t in after):
+                    continue
+                near = min(had, key=lambda t: math.hypot(t[0] - mx, t[1] - mz))
+                depth = min(max(near[4], 0.15), 0.5)
+                if dx:
+                    out.append((mx, mz - 0.5, mx, mz + 0.5, depth, near[2], near[3], near[5], near[6], (-dx, 0)))
+                else:
+                    out.append((mx - 0.5, mz, mx + 0.5, mz, depth, near[2], near[3], near[5], near[6], (0, -dz)))
+    return out
+
+
+FOAM_FILE = '%s_foam.glb'
+
+
+def write_foam(path, strips, rates):
+    """`<map>_foam.glb`: one quad for each strip of `shore_strips`, in the foam material of the file it was taken from, copied whole (its pictures,
+    samplers and Let's Go extras: the game draws it as it draws that file's own foam). The strip rises from its low height out in the water to its
+    high one at the shore's edge, as the foam it stands for does; texture coordinates by the picture rate of the material, as for water."""
+    out = glb_merge.Out()
+    by_mat = {}
+    for st in strips:
+        by_mat.setdefault((st[7], st[8]), []).append(st)
+    prims = []
+    for (name, src), items in sorted(by_mat.items()):
+        j, b = glb_merge.read(src)
+        # `name` is the label world_fit.glb_triangles gives a triangle's material, which it cuts at a '|' unless asked for the pictures: the file's own material
+        # is the one with that name, else the one whose name begins with it.
+        base = (name or '').split('|')[0]
+        mi = next((k for k, m in enumerate(j['materials']) if m.get('name') == name), None)
+        if mi is None:
+            mi = next(k for k, m in enumerate(j['materials']) if (m.get('name') or '').split('|')[0] == base)
+        material = _copy_material(out, j, b, mi)
+        own = j['materials'][mi].get('name')
+        rate = rates.get(own, rates.get(name, ((1.0, 0.0, 0.0, 1.0), src)))[0]
+        pos, uvs, nrm, idx = [], [], [], []
+        for x0, z0, x1, z1, depth, lo, hi, _, _, (ox, oz) in items:
+            base = len(pos)
+            for (x, z, y) in ((x0, z0, hi), (x1, z1, hi), (x1 + ox * depth, z1 + oz * depth, lo), (x0 + ox * depth, z0 + oz * depth, lo)):
+                pos.append((x, y, z))
+                nrm.append((0.0, 1.0, 0.0))
+                uvs.append((rate[0] * x + rate[1] * z, rate[2] * x + rate[3] * z))
+            # wound so the quad faces up whichever way the strip runs
+            cross = (x1 - x0) * oz * depth - (z1 - z0) * ox * depth
+            idx += [base, base + 1, base + 2, base, base + 2, base + 3] if cross < 0 else [base, base + 2, base + 1, base, base + 3, base + 2]
+        prims.append(dict(attributes=dict(POSITION=_acc(out, pos, 'VEC3', 5126, 34962, True), NORMAL=_acc(out, nrm, 'VEC3', 5126, 34962),
+                                          TEXCOORD_0=_acc(out, uvs, 'VEC2', 5126, 34962)),
+                          indices=_acc(out, [(k,) for k in idx], 'SCALAR', 5125, 34963), material=material, mode=4))
+    out.j['meshes'].append(dict(name='wet_foam', primitives=prims))
+    out.j['nodes'].append(dict(name='wet_foam', mesh=0))
+    out.j['scenes'][0]['nodes'].append(0)
+    out.save(path)
+    return dict(meshes=1, materials=len(out.j['materials']), images=len(out.j.get('images', [])), skipped=[])
 
 
 class GroundAt:
@@ -541,7 +844,7 @@ def apply(out, mid, fm, log=print, maps=None):
     manifest = json.load(open(mpath, encoding='utf-8'))
     entry = manifest[mid]
     names = ('%s_wet.glb' % mid, '%s_water.glb' % mid)
-    if any(os.path.basename(e['path']) in names for e in entry['scenes']):
+    if any(os.path.basename(e['path']) in names + (FOAM_FILE % mid,) for e in entry['scenes']):
         return False
     hpath = os.path.join(out, mid + '_height.json')
     heights = json.load(open(hpath, encoding='utf-8'))
@@ -551,9 +854,28 @@ def apply(out, mid, fm, log=print, maps=None):
     # A harbour's height file names the sea level (`water`): its water is the harbour rules' (R1b, R3), the game draws that sea itself.
     water = [] if heights.get('water') is not None else got['water']
     past = past_levels(fm, maps, files, heights, got['sea']) if maps is not None else {}
+    # W5: shore foam stands at its shore (take_foam), whatever else the step does on this map.
+    sea = heights.get('water') is not None      # a harbour's sea and its foam are the harbour rules' (E6)
+    foam_before = [] if sea else foam_triangles(files)
+    foam = [0 if sea else take_foam(f, fm['tiles'])[0] for f in files]
+    strips = [] if sea else shore_strips(fm['tiles'], foam_before, foam_triangles(files))
+    if any(foam) or strips:
+        for e, f, n in zip(entry['scenes'], files, foam):
+            if n:
+                e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
+        if strips:
+            dst = os.path.join(out, FOAM_FILE % mid)
+            info = write_foam(dst, strips, got['rates'])
+            entry['scenes'].append(dict(path='letsgo/%s' % (FOAM_FILE % mid),
+                                        source="the wet rules (W6): the foam that stood along FireRed's shore, laid along it again where W5 took it off",
+                                        sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
+        with open(mpath + '.part', 'w', encoding='utf-8') as fh:
+            json.dump(manifest, fh, indent=1)
+        os.replace(mpath + '.part', mpath)
+        log("%s: wet rules W5: %d shore-foam triangle(s) standing in open water taken off, W6: %d strip(s) of foam laid along FireRed's shore (BUG-1f182ae4)" % (mid, sum(foam), len(strips)))
     if not got['raised'] and not water and not past:
         log("%s: no walkable cell under water, no water cell to draw, nothing past the edge on a connected map's water (wet rules)" % mid)
-        return False
+        return any(foam) or bool(strips)
     before = [row[:] for row in heights['grid']]
     # The fills (scenery.json `fills`) stand on the ground as the import seated them (standing_glb.seat_fill): on a map that keeps its own
     # ground, outdoors, the ground the game draws (terrain.DrawnGround), read here before this step cuts it; elsewhere the grid.
@@ -634,7 +956,7 @@ def apply(out, mid, fm, log=print, maps=None):
             % (mid, len(past), sum(past_counts), len(past_gone)))
     if sum(edges):
         log("%s: wet rules: %d triangle(s) over a water cell and a cell beside it cut at the cells' edge (BUG-28b42c09)" % (mid, sum(edges)))
-    return any(changed) or bool(got['raised']) or bool(water)
+    return any(changed) or bool(got['raised']) or bool(water) or any(foam) or bool(strips)
 
 
 # BUG-6d255100: where on a water cell the water's top is read: the cell's middle, else the highest of four points a quarter of a cell in.
