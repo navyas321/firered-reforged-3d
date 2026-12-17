@@ -949,6 +949,12 @@ pub(super) struct BattleBoard {
     key: String,
     shiny: bool,
 }
+impl BattleBoard {
+    /// The kind this picture stands in for (the looks smoke's kind proof).
+    pub(super) fn key(&self) -> &str {
+        &self.key
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn battle_boards(
