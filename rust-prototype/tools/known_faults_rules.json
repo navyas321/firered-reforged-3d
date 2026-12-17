@@ -5,7 +5,7 @@
     {"match": "^look\\|tour\\|tour-001\\|game-failed$", "not_a_fault": "a tour batch whose own check failed on an old build (play-test tooling)"},
     {"match": "^look\\|tour\\|pewter_museum\\|stuck$|^look\\|tour\\|fuchsia\\|(no-sheet|failed)$", "not_a_fault": "a tour leg that made no sheet (play-test tooling)"},
     {"match": "^look\\|P09\\|story-picture-wrong-beat$", "not_a_fault": "a story picture taken at the wrong beat (play-test tooling)"},
-    {"match": "^look\\|(elite_four_rooms\\|way-in-shuts|indigo_plateau_center\\|)", "entry": "dark-or-block-looks"},
+    {"match": "^look\\|(elite_four_rooms\\|way-in-shuts|indigo_plateau_center\\|)", "not_a_fault": "fixed by #712: the League rooms keep their look; K20 walked them"},
     {"match": "^look\\|silph_co\\|drawn-as-a-house$", "not_a_fault": "fixed by #1157: Silph Co. is drawn as Silph Co."},
     {"match": "^look\\|saffron\\|gym-building-covers-walkable-cells$", "entry": "saffron-gym-one-cell"},
     {"match": "^look\\|seafoam_islands_b4f\\|plain-sand-blocks-no-cave$", "entry": "cave-floors-plain-blocks"},
@@ -25,14 +25,14 @@
   "queue_kind": {
     "look": {"entry": "dark-or-block-looks"},
     "spike": {"entry": "frame-stutter"},
-    "stuck": {"entry": "story-runs-stop-at-places"},
+    "stuck": {"not_a_fault": "the nine places the story runs stopped at are closed records (#787, #788, #1056, #1087); a stall of a running leg belongs to that leg"},
     "check-failed": {"not_a_fault": "an old-build play-test check that failed without the game dying (scenery not loaded, a result that did not pass, a timing check); the row rerun-stale-checks-pass-2 runs them again"},
     "world-look": {"not_a_fault": "two warps drawn as holes by design (the robbed house1 broken wall, rooms.rs 802-810; the burgled house2 bare hole, rooms.rs 3522); the tour's warps_without_marker check (rooms.rs 737-762) files them again each run, the warp census (empty since #757) does not count them"}
   },
   "rows": [
     {"match": "^(stable-bar-|setup-clean-install-proof$|readme-pictures-1-0$|playtest-|rerun-stale-checks-|story-k03|story-k15-power-plant-by-sea$|story-k20-credits-beat-|sevii-look-read-on-candidate$|importers-print-time-per-map|twin-joint-by-shared-vertex$|pc-class-|job-class-|ci-exe-hash|ways-sheets-only|story-still-moment-|full-solving-|fix-stairs-way-one-extent$|cave-slivers-thinner)", "not_a_fault": "tooling, process or a build-time stop (a PR or a play-test row), not something a player meets"},
     {"match": "(pictures-owed$)", "not_a_fault": "pictures owed for a merged change"},
-    {"match": "^(gpu-device-lost|game-memory-climb)", "entry": "graphics-device-lost"},
+    {"match": "^(gpu-device-lost|game-memory-climb)", "not_a_fault": "fixed by #1108 (BUG-158b6dfa); the other sightings were the test tool or the driver resetting the PC"},
     {"match": "^setup-battle-art-stall", "not_a_fault": "not seen: the 0.20.5 release test Setup ran under load and finished"},
     {"match": "^letsgo-animations-fades-and-glows$", "not_a_fault": "fixed: the game plays the screens and lights (the fade and glow tracks)"},
     {"match": "^startup-first-frames", "not_a_fault": "fixed: the window waits hidden until the loading screen is whole"},
@@ -45,9 +45,7 @@
     {"match": "^(viridian-city|pewter-city|routes-south|battle-start|pallet-town|rock-tunnel|lamp-model|tour-read|c18-|stills|gate-door|rc-recheck|vermilion-canal|floating-scenery|float-census|tree-crown|tree-cards|route2-leafy|card-groves|look-|cave-floors-shipped|cave-ground)", "entry": "dark-or-block-looks"}
   ],
   "stops": {
-    "game-stops-in-test-runs": "stop: two long play-test checks did not finish in time (every move's look; the controller check through the boxes)",
-    "graphics-device-lost": "crash: the graphics device is lost and the game closes (test runs)",
-    "story-runs-stop-at-places": "stop: the play test's story runs made no progress at named places"
+    "game-stops-in-test-runs": "stop: two long play-test checks did not finish in time (every move's look; the controller check through the boxes)"
   },
   "lost_save": "none known: no entry of docs/known-faults.json and no queue record or open row names a lost or damaged save"
 }

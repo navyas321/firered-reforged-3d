@@ -30,8 +30,8 @@ assert 'not_a_fault' in ks.match_record(rules, 'look', 'look|K01|sheet-to-read')
 assert ks.match_row(rules, 'stable-bar-known-faults-sync')['not_a_fault']
 assert ks.match_record(rules, 'check-failed', 'check|C15|game-died')['entry'] == 'game-stops-in-test-runs'
 assert 'not_a_fault' in ks.match_record(rules, 'check-failed', 'check|C12|the scenery of celadon is loaded')
-assert ks.match_record(rules, 'look', 'look|indigo_plateau_center|ground-floor-unbuilt')['entry'] == 'dark-or-block-looks'
-assert ks.match_row(rules, 'gpu-device-lost-under-load')['entry'] == 'graphics-device-lost'
+assert 'not_a_fault' in ks.match_record(rules, 'look', 'look|indigo_plateau_center|ground-floor-unbuilt')
+assert 'not_a_fault' in ks.match_row(rules, 'gpu-device-lost-under-load')
 assert 'not_a_fault' in ks.match_row(rules, 'setup-battle-art-stall-under-load')   # its entry is gone: the stall was not seen again
 import json
 import tempfile

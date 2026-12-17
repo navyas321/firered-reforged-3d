@@ -33,7 +33,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 ### What you need
 
 - A Windows PC.
-- Your own files, all optional: a copy of Pokémon FireRed you made from a cartridge you own (USA, original or Rev 1, a .gba file), and a copy of Pokémon: Let's Go, Pikachu! or Eevee! you made from a game you own, with its update 1.0.2 and the keys file from the same Switch. FireRed adds the battle sprites, the music and the sounds. Let's Go adds the 3D characters, the scenery and the Poké Balls.
+- Your own files, all optional: a copy of Pokémon FireRed you made from a cartridge you own (USA, original or Rev 1, a .gba file), and a copy of Pokémon: Let's Go, Pikachu! or Eevee! you made from a game you own, with its update 1.0.2 and the keys file from the same Switch. FireRed adds the battle sprites, the music and the sounds. Let's Go adds the 3D characters, the scenery and the Poké Balls. A copy of Pokémon Brilliant Diamond (with its update 1.3.0 and the same keys file) adds 3D models for the Pokémon from number 152 on and the seven Poké Balls Let's Go lacks.
 - Without any of them the game plays with simpler 3D characters and textures, and no battle sprites, music or sounds.
 - No game files are included in this download, and none are asked for or shared here.
 
@@ -41,18 +41,17 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 
 **Faults we know of:**
 
-- Story: The automatic play test's story run stops on Victory Road's third floor, in its boulder puzzle, so the story from there to the Indigo Plateau is untested.
 - Maps: In Saffron City, the Gym building, which also holds the Fighting Dojo as Let's Go's does, stands over one cell you can walk on.
 - Maps: Here and there a place is drawn wrong: a tree, hedge or rock can stand a little above the ground, the stairs on Silph Co.'s odd floors have no flight of steps drawn, Pallet Town's pond is drawn one cell narrower than FireRed's (so a Pokémon surfing on its east edge looks half on the grass), and at night a dark square shows on the water around a surfing Pokémon.
 - Game: In play-test runs, two long checks did not finish in time: the one that plays every move's look in battle, and the controller check through the team screen and the boxes.
-- Game: Seen only in test runs: when several game runs share one graphics card, or one run grows very large in memory (29.8 GB in one), the graphics device is lost and the game closes.
 - Game: The game can pause for a moment as you cross from one map into the next.
 - Story: Two puzzles have not been solved through by a test run: the Dotted Hole and the Tanoby Key.
 - Field moves: ROCK SMASH and WATERFALL in the field have not been played through.
 - Battle: The Elite Four, the Champion and the trainers of islands 4 to 7 have not been fought in a test run, so a battle there may misbehave.
 - Pokémon: Breeding, the Four Island Day Care and hatching have not been played through.
 - Story: Nothing after the credits has been played through: the National Pokédex, islands 4 to 7, the RUBY and the SAPPHIRE, MEWTWO, the Master Trainers.
-- Pokémon: Under the Modern rules ESPEON and UMBREON evolve from EEVEE by friendship, by day and by night on the game's clock; this has not been played through yet.
+- Free play: In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop.
+- Maps: 26 of 56 borders between outdoor maps have a step in the ground height.
 
 **Not built yet:**
 
@@ -61,10 +60,16 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - Sevii Islands: Let's Go has no Sevii Islands, so they are made from Let's Go's pieces by rule. Their 67 caves (Mt. Ember's paths, the Ember Spa, Icefall Cave and the rest) take a Let's Go cave's floor and walls: low walls on the cells you cannot walk on, the floor cut in, and no ceiling. Berry Forest and Pattern Bush are simple ground with trees.
 - Game Corner: Before a slot machine plays, the smiley face over your head is not drawn.
 - Game: The help system, the quest log and Teachy TV are coming in a later version.
+- Story: Some scripted scenes still end early: a few of the script commands and special events FireRed uses are not built (the sticker man and others).
+- Story: The Hall of Fame diploma shows words only, with no picture.
+- Battle: Seven kinds of Poké Ball look like the nearest-coloured ball (a NEST BALL looks like a PREMIER BALL) unless you also give Setup your Pokémon Brilliant Diamond files.
 
 **Left out on purpose:**
 
 - Link: Cable Club trades and battles, the Union Room, the Trade Center and Colosseum rooms, wireless minigames, Berry Crush, Mystery Gift, the e-Reader trainers, and easy chat outside MAIL are left out; the Pokémon Centers' upstairs says so.
+- Pokémon: With the FireRed original rules, 206 of the 386 Pokémon cannot be obtained: they need Johto or Hoenn sources, a trade or the clock, none of which one FireRed cartridge has. The Modern rules reach all 386.
+- Pokémon: Galarian forms and 26 of the Mega Evolutions are left out.
+- Story: A legendary Pokémon you have beaten does not come back.
 
 ### Report a problem
 
