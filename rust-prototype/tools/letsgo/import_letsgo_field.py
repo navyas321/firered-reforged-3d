@@ -2126,7 +2126,7 @@ def bound_building(models, cands, entry, fm, ground, log=print, pinned=False):
     return old
 
 
-def place_building(models, cands, entry, fm, ground, log=print, pinned=False, taken=(), base=False, r15=False):
+def place_building(models, cands, entry, fm, ground, log=print, pinned=False, taken=(), base=False, r15=False, force=None):
     """SF-4a, SF-4b: the first candidate that, its door on the entry and one scale within a quarter, keeps its walls
     off every cell one walks on; if none can, None: the stand-in (never scaled down below a quarter). A landmark
     (`landmark`) that has its own building keeps it, at the scale that fits. Fence parts on a cell one walks on are
@@ -2149,6 +2149,9 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False, ta
     out and the cells in front of its door (`door_front_cells`; owner, round 4 of #1093): there only what stands at walking height counts.
     The entry's own building at its best fit (S-23, D-617, a landmark's) is never kept with walls on a cell of its way out (Route 6's and
     Route 23's gates stood over the cells in front of their doors).
+
+    `force` (BUG-70e70b97, G3 of the mirror join): (scale, (kx, kz)): judge only that fit, uniform for (1.0, 1.0), else pinned; a result that covers a cell
+    or is cut by pieces is no fit (the caller reads `cells` and `cut`).
 
     `base`: the rule of next/0.17.0, for the bound (`import_map`, round 4 of #1093: no way in loses the building it had there): none of
     SF-4d and SF-4e, and D-617 keeps any candidate at its best pinned fit. `r15`: every measure by R-15's lift, the ground under every
@@ -2210,7 +2213,9 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False, ta
             closed = dict(closed=exits) if exits else {}      # SF-4d: a stand-in's walls never close round the way out
             closed.update(tall=True, taken=taken)      # SF-4e: nothing of a stand-in over a cell one walks on or another building
         apron = (lambda k_, kx_=1.0, kz_=1.0: dict(apron=set(exits or ()) | door_front_cells(d, src, dst, k_, kx_, kz_))) if closed.get('tall') else (lambda *a_: {})
-        for k in area_rules.BUILDING_SCALES:
+        for k in ((force[0],) if force else area_rules.BUILDING_SCALES):
+            if force and tuple(force[1]) != (1.0, 1.0):
+                break
             keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'], walked_only=not r15)
             kept = [p for p in parts if p['key'] in keep_k]
             cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'], **closed, **apron(k), walked_only=not r15)
@@ -2234,12 +2239,12 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False, ta
                 best = dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=cells, shrunk=False)
         if uniform_fit:
             continue      # fits as it is: one entry in `fits` for the candidate, not a second, squashed one
-        if pinned:
+        if pinned and not (force and tuple(force[1]) == (1.0, 1.0)):
             fitted = None
-            for k in area_rules.BUILDING_SCALES:
+            for k in ((force[0],) if force else area_rules.BUILDING_SCALES):
                 keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'], walked_only=not r15)
                 kept = [p for p in parts if p['key'] in keep_k]
-                for kx, kz in area_rules.pinned_axes():
+                for kx, kz in ([tuple(force[1])] if force else area_rules.pinned_axes()):
                     cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'], kx=kx, kz=kz, **closed, **apron(k, kx, kz), walked_only=not r15)
                     if cells and (base or (own and cand is cands[0])) and not way_out & set(cells) and (pin_best is None or len(cells) < len(pin_best['cells'])):
                         pin_best = dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=cells, shrunk=False, axis=(kx, kz))
@@ -3244,16 +3249,23 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             if reaches(fm, e2, cover_s):
                 return None      # G1: one copy stands at both doors: no join
         sealed = gate_join.sealed_cells(fm, e['cells'], e2['cells'])      # G2
-        pls = []
-        for e_x, own_x in ((e, own), (e2, own2)):
-            e_f = dict(e_x, cells=list(e_x['cells']) + sealed)
-            c_x = candidates(models, md_list, e_f, own_x, fm, owned_doors)
-            pl_x = place_building(models, c_x, e_f, fm, ground_final, quiet, pinned=north, taken=occupied) if c_x else None
-            pls.append(pl_x if pl_x is not None and pl_x['rec'] is own_x[0] and pl_x['door'] is own_x[1] else None)
-        both = gate_join.common_fit(*pls)      # G3
+        options = [(k_, (1.0, 1.0)) for k_ in area_rules.BUILDING_SCALES]
+        if north:
+            options += [(k_, ax_) for k_ in area_rules.BUILDING_SCALES for ax_ in area_rules.pinned_axes()]
+        both, tried = None, 0
+        for opt in options:      # G3: the largest scale (and axes) at which BOTH copies fit clean, forced equal, in place_building's own order
+            pls = []
+            for e_x, own_x in ((e, own), (e2, own2)):
+                e_f = dict(e_x, cells=list(e_x['cells']) + sealed)
+                c_x = candidates(models, md_list, e_f, own_x, fm, owned_doors)
+                pl_x = place_building(models, c_x, e_f, fm, ground_final, quiet, pinned=north, taken=occupied, force=opt) if c_x else None
+                pls.append(pl_x if pl_x is not None and pl_x['rec'] is own_x[0] and pl_x['door'] is own_x[1] else None)
+            tried += 1
+            both = gate_join.common_fit(*pls)
+            if both is not None:
+                break
         if both is None:
-            log(f'{where}: the mirror join has no common fit (scale, axes, lift of the two copies: '
-                f'{[(p_["scale"], p_.get("axis"), round(p_["dy"], 3)) if p_ else None for p_ in pls]}): as before')
+            log(f'{where}: the mirror join has no common fit (none of {tried} scales and axes fits both copies clean with one lift): as before')
             return None
         tmp = tempfile.mkdtemp()
         paths = []

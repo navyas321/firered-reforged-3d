@@ -49,7 +49,9 @@ def test_g3_one_fit_only_when_scale_axes_and_lift_agree_and_nothing_is_covered()
     pa = dict(scale=0.85, axis=(1.0, 0.9), dy=0.274, cells=[])
     pb = dict(pa, dy=0.275)
     both = J.common_fit(pa, pb)
-    assert both[0]['dy'] == both[1]['dy'] == 0.274, 'the second copy takes the first one\'s lift'
+    assert both[0]['dy'] == both[1]['dy'] == 0.274, 'both take the lower lift'
+    assert J.common_fit(dict(pa, dy=0.29), pb)[1]['dy'] == 0.275
+    assert J.common_fit(pa, dict(pb, cut=((20, 12),))) is None, 'a copy cut by pieces is no clean fit'
     assert J.common_fit(pa, dict(pb, scale=0.8)) is None and J.common_fit(pa, dict(pb, axis=(0.9, 1.0))) is None
     assert J.common_fit(pa, dict(pb, dy=0.4)) is None and J.common_fit(pa, dict(pb, cells=[(20, 12)])) is None and J.common_fit(pa, None) is None
 

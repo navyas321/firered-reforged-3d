@@ -69,10 +69,11 @@ def cell_kept(cell, axis, plane, keep):
 
 
 def common_fit(pa, pb, dy_tol=0.02):
-    """G3: whether the two copies' fits (place_building's, each its own door) are ONE fit: the same scale and axes, neither covering a cell, lifts within `dy_tol`.
-    Returns the shared placement pair (the second takes the first's lift) or None."""
-    if pa is None or pb is None or pa['cells'] or pb['cells']:
+    """G3: whether the two copies' fits (place_building's, forced to one scale and axes) are ONE fit: both fit, neither covers a cell or is cut by pieces, the same
+    scale and axes, lifts within `dy_tol` (else one copy would float or sink more than the seam check allows). Returns the pair with the LOWER lift shared, or None."""
+    if pa is None or pb is None or pa['cells'] or pb['cells'] or pa.get('cut') or pb.get('cut'):
         return None
     if pa['scale'] != pb['scale'] or tuple(pa.get('axis') or (1.0, 1.0)) != tuple(pb.get('axis') or (1.0, 1.0)) or abs(pa['dy'] - pb['dy']) > dy_tol:
         return None
-    return pa, dict(pb, dy=pa['dy'])
+    dy = min(pa['dy'], pb['dy'])
+    return dict(pa, dy=dy), dict(pb, dy=dy)
