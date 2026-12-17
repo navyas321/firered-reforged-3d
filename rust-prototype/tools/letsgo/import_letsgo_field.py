@@ -5239,8 +5239,11 @@ def hand_over_doors(romfs, work, log=print):
 def main(romfs, out, work, only=None, log=print):
     os.makedirs(out, exist_ok=True)
     os.makedirs(work, exist_ok=True)
+    timeline = step_clock.Timeline(lambda line: print(line, flush=True))      # `field clock:` lines: when each phase of the run began and ended
     # find-building-doors-black-holes: the door models' pictures, exported once here (the maps are made in processes of their own)
+    timeline.to('door pictures')
     export_door_pictures(romfs, work, log)
+    timeline.to('update plan')
     if only is None:
         # What a player's Setup runs: the maps already released (MAPS with released=True) are made by the importer that
         # made them (tools/letsgo_released, the release's own file and helpers), so their files stay byte for byte what
@@ -5285,6 +5288,7 @@ def main(romfs, out, work, only=None, log=print):
         print(f'field: the released areas (0 of {len(order)})', flush=True)
         released = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'letsgo_released', 'import_letsgo_field.py')
         released_ran = bool(not named or released_named)
+        timeline.to('released importer and its rewrites')
         if not named or released_named:      # a run of other maps makes no released map: their files, hashes and roof heights stay as they are
             if not os.environ.get('FR3D_LETSGO_RELEASED_DONE'):      # developers: `out` already holds what the released importer makes (a comparison of two runs)
                 path_ = os.path.join(out, 'scenery.json')
@@ -5310,6 +5314,7 @@ def main(romfs, out, work, only=None, log=print):
             for p in mips.rehash_manifest(os.path.join(out, 'scenery.json'), os.path.dirname(os.path.abspath(out))):
                 print(f'scenery.json: {p} hashed again', flush=True)
             open(os.path.join(work, 'field-released.done'), 'w').close()      # import_all.py: the textures the kit reads are exported
+        timeline.to('clear the maps to be made')
         if named:
             # The maps made here start empty as in a whole run, after the released importer's hashing (which reads every file the manifest names).
             # A reader's files are held instead (Cascade.hold) and cleared only when it is made.
@@ -5321,7 +5326,9 @@ def main(romfs, out, work, only=None, log=print):
         # S45: the maps after V-1's were in parts of four (a part's memory grows with each map it makes); now every map is a part of its own.
         parts = field_parts.partition(order, V1_MAPS, int(os.environ.get('FR3D_LETSGO_FIELD_PART_SIZE') or 1))      # one map a part: setup-areas-stage-chain
         count = par.workers(len(parts))      # the cores; how many run at once within it is measured as they run (field_parts, par.MemoryGate)
+        timeline.to('door table')
         hand_over_doors(romfs, work, log=log)
+        timeline.to('the parts')
         if count <= 1:
             done = 0
             made_now = set()
@@ -5342,16 +5349,22 @@ def main(romfs, out, work, only=None, log=print):
                 cascade.finish()
             field_parts.finish_collecting()      # FR3D_FIELD_COLLECT=1: the maps that stopped, listed together, exit 4
             made = made_maps(named, cascade, released_ran)
+            timeline.to('walls')
             write_walls(out, made, log=log)      # the maps made here: the others' walls are the folder's (made_maps)
+            timeline.to('water pass')
             water_pass(out, log=print, mids=made)
+            timeline.to('whole order')
             if whole:
                 in_whole_order(out, whole)
+            timeline.end()
             return
         # Several parts at once (0.17.2): see field_parts.py. The released maps' walls first; each part writes the walls of its own maps.
         # The readers' files are held first, as a run that makes them clears them; a kept reader comes back with the files (walls too) the folder held, as one worker does.
         if cascade:
             cascade.hold()
-        write_walls(out, (sorted(m for m, v in MAPS.items() if v.get('released')) if released_ran else []) if named else None, log=log)      # a named run's other maps keep the walls the folder holds
+        timeline.to('walls of the released maps')
+        write_walls(out, (sorted(m for m, v in MAPS.items() if v.get('released')) if released_ran else []) if named else None, log=log)
+        timeline.to('the parts')      # a named run's other maps keep the walls the folder holds
 
         def launch(index, part, part_out, part_work, base):
             env = dict(os.environ, FR3D_LETSGO_FIELD_BASE=str(base), FR3D_LETSGO_FIELD_TOTAL=str(len(order)), FR3D_LETSGO_WORK=part_work)
@@ -5367,9 +5380,12 @@ def main(romfs, out, work, only=None, log=print):
         if cascade:
             cascade.finish()
         field_parts.finish_collecting()      # FR3D_FIELD_COLLECT=1: the maps that stopped, listed together, exit 4
+        timeline.to('water pass')
         water_pass(out, log=print, mids=made_maps(named, cascade, released_ran))
+        timeline.to('whole order')
         if whole:
             in_whole_order(out, whole)
+        timeline.end()
         return
     maps = world()
     models = Models(romfs, work)

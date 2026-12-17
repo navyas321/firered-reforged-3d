@@ -51,6 +51,47 @@ def startup_line(clear=True):
     return 'start-up work of this process: ' + parts
 
 
+class phase:
+    """Context manager: says one line when a phase of the import begins and one when it ends, each with the time of day, so every later
+    saving is measured from the log (`field clock:` lines; nothing else of the run changes)."""
+
+    def __init__(self, name, log=print, now=time.time):
+        self.name, self.log, self.now = name, log, now
+
+    def __enter__(self):
+        self.t0 = self.now()
+        self.log(clock_line(self.name, 'began', self.t0))
+        return self
+
+    def __exit__(self, *exc):
+        t1 = self.now()
+        self.log(clock_line(self.name, 'ended', t1, t1 - self.t0))
+        return False
+
+
+class Timeline:
+    """The phases of a run one after another: `to(name)` ends the phase running (if any) and begins `name`; `end()` ends the last."""
+
+    def __init__(self, log=print, now=time.time):
+        self.log, self.now, self.current, self.t0 = log, now, None, None
+
+    def to(self, name=None):
+        t = self.now()
+        if self.current is not None:
+            self.log(clock_line(self.current, 'ended', t, t - self.t0))
+        self.current, self.t0 = name, t
+        if name is not None:
+            self.log(clock_line(name, 'began', t))
+
+    def end(self):
+        self.to(None)
+
+
+def clock_line(name, event, t, seconds=None):
+    """`field clock: <name> began|ended HH:MM:SS.s` (an end also says its seconds)."""
+    return 'field clock: %s %s %s' % (name, event, clock_text(t)) + ('' if seconds is None else ', %.1f s' % seconds)
+
+
 def clock_text(t):
     return time.strftime('%H:%M:%S', time.localtime(t)) + ('%.1f' % (t % 1))[1:]
 

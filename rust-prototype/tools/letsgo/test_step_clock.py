@@ -84,3 +84,34 @@ if __name__ == '__main__':
         if name.startswith('test_'):
             f()
     print('ok')
+
+
+def test_a_timeline_says_when_each_phase_began_and_ended_with_the_time_of_day():
+    fake = Fake()
+    said = []
+    tl = step_clock.Timeline(said.append, now=fake)
+    tl.to('door table')
+    fake.t += 12.5
+    tl.to('walls')
+    fake.t += 3.0
+    tl.end()
+    day = lambda t: step_clock.clock_text(t)      # noqa: E731
+    assert said == [
+        'field clock: door table began ' + day(1000.0),
+        'field clock: door table ended ' + day(1012.5) + ', 12.5 s',
+        'field clock: walls began ' + day(1012.5),
+        'field clock: walls ended ' + day(1015.5) + ', 3.0 s']
+
+
+def test_main_marks_every_phase_of_a_run_in_order_and_ends_the_last_before_each_return():
+    src = open(os.path.join(HERE, 'import_letsgo_field.py'), encoding='utf-8').read()
+    body = src[src.index('\ndef main('):]
+    body = body[:body.index('\n    maps = world()')]
+    phases = [l.split("'")[1] for l in body.splitlines() if l.strip().startswith('timeline.to(') and "'" in l]
+    assert phases[:4] == ['door pictures', 'update plan', 'released importer and its rewrites', 'clear the maps to be made']
+    assert 'door table' in phases and 'walls' in phases and 'water pass' in phases and 'whole order' in phases
+    # every `return` of main's whole-run branch is preceded by timeline.end()
+    lines = [l.strip() for l in body.splitlines()]
+    for i, l in enumerate(lines):
+        if l == 'return':
+            assert lines[i - 1] == 'timeline.end()', lines[i - 3:i + 1]
