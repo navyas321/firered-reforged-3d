@@ -113,6 +113,18 @@ def test_fill_kind_reads_firered_tiles():
                                                                             parts=[[0, 300]], low=0.0))]
 
 
+def test_fill_kind_takes_the_maps_own_fence_metatiles():
+    # BUG-d154595f: Route 18's picket rail along Cycling Road is metatile 244, a fence in the map's `fence_metatiles` (D-716) but not in the
+    # general tileset's short FENCES list; it was filled with a boulder (a 0.4 hump on the rail's line), not a fence.
+    fm = made_map(['XXX'], tree_metatiles=[5])
+    fm['cells'] = [244, 231, 9]
+    fm['fence_metatiles'] = [244]
+    assert area_rules.fill_kind(fm, 0, 0) == 'fence'      # the map's own fence metatile
+    assert area_rules.fill_kind(fm, 1, 0) == 'fence'      # the general list still holds
+    assert area_rules.fill_kind(fm, 2, 0) == 'rock'       # any other blocked cell stays rock
+    assert area_rules.fill_kind(dict(fm, fence_metatiles=[]), 0, 0) == 'rock'
+
+
 def test_a_fill_stays_off_the_cells_one_walks_on():
     # A wide tree on the blocking cell beside a path: drawn smaller, so it covers less than half of the path cell.
     fm = made_map(['X.'], tree_metatiles=[5])
