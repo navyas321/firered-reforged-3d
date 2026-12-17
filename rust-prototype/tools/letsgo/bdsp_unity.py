@@ -31,9 +31,22 @@ class _NoSound(types.ModuleType):
         raise ImportError('fmod_toolkit.%s: the Brilliant Diamond importer reads no sound, and FMOD is not installed' % name)
 
 
+def _sound_stand_in():
+    """Put the stand-in in place once when fmod_toolkit is not installed. A second call must not ask importlib again: find_spec
+    raises ValueError for the stand-in already in sys.modules (its __spec__ is None), which stopped Setup's Brilliant Diamond
+    import at its second UnityPy use (1.0.0 candidate, 12-17)."""
+    if 'fmod_toolkit' in sys.modules:
+        return
+    try:
+        spec = importlib.util.find_spec('fmod_toolkit')
+    except ValueError:
+        spec = None
+    if spec is None:
+        sys.modules['fmod_toolkit'] = _NoSound('fmod_toolkit')
+
+
 def _unitypy():
-    if importlib.util.find_spec('fmod_toolkit') is None:
-        sys.modules.setdefault('fmod_toolkit', _NoSound('fmod_toolkit'))
+    _sound_stand_in()
     try:
         import UnityPy
         from UnityPy.helpers.MeshHelper import MeshHandler
