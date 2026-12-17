@@ -116,9 +116,9 @@ class Wet(unittest.TestCase):
         self.assertEqual(scenes[0]['sha256'], __import__('hashlib').sha256(open(files[0], 'rb').read()).hexdigest(), "the cut file's hash is set")
         self.assertFalse(wet_rules.apply(folder, 't', fm_of(tiles), log=lambda s: None), "the step ran: the entries name the files")
 
-    def test_a_drawn_water_cell_takes_the_tint_of_the_files_own_water_beside_it(self):
+    def test_a_drawn_water_cell_takes_the_tint_most_of_the_files_own_water_has(self):
         """BUG-1f182ae4, the stills of 12-17: Let's Go tints its water by vertex colour (Pallet's pond: dark teal at 0.9 alpha). A quad drawn with no colour was white and
-        opaque, a light strip beside a dark patch. It takes the colour of the nearest triangle of the water it is copied from."""
+        opaque, a light strip beside a dark patch. It takes the colour most of the water it is copied from has round it."""
         tiles = ['..WW.']
         teal = (0.01, 0.46, 0.57, 0.9)
         folder, files, grid = self.made(range(5), [3], tiles, level=-0.5, tint=teal)
@@ -136,6 +136,13 @@ class Wet(unittest.TestCase):
         self.assertEqual(len(got) % 4, 0)
         for c in got:
             self.assertEqual(tuple(round(x, 3) for x in c), teal)
+
+    def test_the_tint_is_the_one_most_of_the_water_round_the_cell_has_not_the_nearest_faded_triangle(self):
+        """Pallet's pond: the nearest water triangle to the drawn cell is a shore fade at alpha 0.5, the pond round it is 0.9: the quad takes 0.9."""
+        tints = [(0.0, 0.0, (1.0, 1.0, 1.0, 0.5)), (2.0, 0.0, (1.0, 1.0, 1.0, 0.9)), (3.0, 1.0, (1.0, 1.0, 1.0, 0.9)), (2.0, 2.0, (1.0, 1.0, 1.0, 0.9)), (30.0, 0.0, (0.0, 0.5, 0.5, 0.9))]
+        self.assertEqual(wet_rules._common_tint(tints, 0.0, 0.0), (1.0, 1.0, 1.0, 0.9))
+        self.assertEqual(wet_rules._common_tint(tints, 30.0, 0.0), (0.0, 0.5, 0.5, 0.9), "a cell far from the rest takes what is round it")
+        self.assertIsNone(wet_rules._common_tint([], 0.0, 0.0))
 
     def test_the_cut_takes_the_ground_off_a_water_cell_and_leaves_a_boulder_standing_there_whole(self):
         # C39, BUG-85342e11: a boulder's rock material is ground by its kind outside a cave (scenery_kinds.is_ground), but a boulder stands on
