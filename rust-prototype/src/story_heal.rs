@@ -204,10 +204,12 @@ mod tests {
         let mut lead = s.state.party[0].clone();
         lead.hp = lead.stats[0] / 3;
         let all = super::super::story_smoke::bag_heals(&s, &list);
-        assert_eq!(best_heal(&all).map(|h| h.id), Some(revive), "the dearest of the bag's HP items is the MAX REVIVE: {all:?}");
+        // pre-P10 (heals_living) already leaves every revive out of the HP items the walker weighs, so the dearest is the HYPER POTION for a lead that
+        // stands, and a revive is never chosen for a fainted lead either (the game's own switch handles a fainted lead).
+        assert_eq!(best_heal(&all).map(|h| h.id), Some(hyper), "a revive is no HP item the walker weighs: {all:?}");
         let usable = super::super::story_smoke::battle_heals(&s, &list, &lead);
         assert_eq!(best_heal(&usable).map(|h| h.id), Some(hyper), "for a lead that stands the choice is the HYPER POTION: {usable:?}");
         lead.hp = 0;
-        assert!(super::super::story_smoke::battle_heals(&s, &list, &lead).iter().any(|h| h.id == revive), "a fainted Pokemon is the revive's business");
+        assert!(!super::super::story_smoke::battle_heals(&s, &list, &lead).iter().any(|h| h.id == revive), "a fainted lead is the game's own switch, not an item");
     }
 }
