@@ -68,9 +68,9 @@ def test_a_changed_game_file_or_changed_table_recomputes(monkeypatch, tmp_path):
 
 def test_the_key_changes_with_the_importers_code(monkeypatch, tmp_path):
     _romfs(tmp_path)
-    a = import_cache.key('door-table', import_cache.code_digest(), import_cache.romfs_identity(str(tmp_path / 'romfs')))
-    monkeypatch.setattr(import_cache, 'code_digest', lambda: 'another code')
-    b = import_cache.key('door-table', import_cache.code_digest(), import_cache.romfs_identity(str(tmp_path / 'romfs')))
+    a = import_cache.key('door-table', import_cache.door_table_digest(), import_cache.romfs_identity(str(tmp_path / 'romfs')))
+    monkeypatch.setattr(import_cache, 'door_table_digest', lambda: 'another code')
+    b = import_cache.key('door-table', import_cache.door_table_digest(), import_cache.romfs_identity(str(tmp_path / 'romfs')))
     assert a != b
 
 
@@ -130,7 +130,7 @@ def test_the_released_key_changes_with_code_game_files_world_and_mode(monkeypatc
     assert field.released_cache_key(romfs, True) != base
     same = field.released_cache_key(romfs, True)
     assert field.released_cache_key(romfs, True) == same      # nothing changed: the same key
-    monkeypatch.setattr(import_cache, 'code_digest', lambda: 'other code')
+    monkeypatch.setattr(import_cache, 'released_digest', lambda: 'other code')
     assert field.released_cache_key(romfs, True) != same
 
 
