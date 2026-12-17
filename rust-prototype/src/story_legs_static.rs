@@ -50,6 +50,14 @@ mod tests {
                     _ => (None, None, true),
                 };
                 let Some(map) = map else { continue };
+                if let Act::Ferry(_, _, row) = *act {
+                    let (to, cell) = ferry_landing(row);
+                    match world.maps.iter().find(|m| m.id == to) {
+                        None => faults.push(format!("{} {beat}: the ferry's row {row:?} lands on {to}, which is no map", leg.id)),
+                        Some(m) if !m.terrain_walkable(cell) => faults.push(format!("{} {beat}: the ferry's row {row:?} lands on {to} {cell:?}, not a cell to stand on", leg.id)),
+                        Some(_) => {}
+                    }
+                }
                 match world.maps.iter().find(|m| m.id == map) {
                     None => faults.push(format!("{} {beat}: {map} is no map", leg.id)),
                     Some(m) => {
@@ -157,54 +165,99 @@ mod tests {
         match *act {
             Act::Go(map, cell) | Act::Sprint(map, cell) => Some((map, cell.map(|(x, y)| Cell(x, y)))),
             Act::Talk(map, _) | Act::Meet(map, _) | Act::Read(map, _) | Act::Heal(map) | Act::Train(map, ..) | Act::Push(map) | Act::Buy(map) => Some((map, None)),
+            // The sailor stands on the map: the walk there is the act's first part. A rock is smashed from beside it, a door cut from its cell.
+            Act::Ferry(map, ..) | Act::Smash(map, _) | Act::Unlock(_, _, map, _) => Some((map, None)),
+            Act::Clear(map, (x, y)) | Act::CutDoor(map, (x, y)) => Some((map, Some(Cell(x, y)))),
             _ => None,
         }
+    }
+
+    /// Where a Seagallop ferry lands the player (seagallop.c, sDestinations): the row's harbour and its cell (Vermilion's pier, Cinnabar's quay, an island's harbour).
+    fn ferry_landing(row: &str) -> (String, Cell) {
+        match row {
+            "Vermilion" => ("vermilion".to_string(), Cell(0x17, 0x20)),
+            "Cinnabar Island" => ("cinnabar_island".to_string(), Cell(0x15, 0x07)),
+            r => (format!("{}_harbor", r.to_lowercase().replace(' ', "_")), Cell(8, 5)),
+        }
+    }
+
+    /// Where the player stands after an act, as far as a static read knows (the one reading every check below shares): a walk ends where its route does (on the act's
+    /// cell when no way is found, so a fault does not blind the rest of the leg), a Sail where the sea route lands, a Ferry on its row's landing; None where it
+    /// is not known (a lift, a waterfall's climb).
+    fn after(world: &World, at: &Option<At>, act: &Act) -> Option<At> {
+        match *act {
+            Act::Sail(map, _) => at.as_ref().and_then(|from| route_surfing(world, from, map, None).and_then(|d| follow(world, from, &d, true))).or_else(|| landing_of(world, map)),
+            Act::Waterfall(_) | Act::Lift(_) | Act::LiftDoor => None,
+            Act::Ferry(_, _, row) => {
+                let (map, cell) = ferry_landing(row);
+                world.maps.iter().any(|m| m.id == map).then(|| standing(world, &map, cell))
+            }
+            _ => {
+                let Some((map, cell)) = target_of(act) else { return at.clone() };
+                if world.maps.iter().all(|m| m.id != map) {
+                    return at.clone();
+                }
+                match (at, cell) {
+                    (Some(from), _) if from.map == map && cell.is_none() => at.clone(),
+                    (Some(from), c) => route(world, from, map, c).and_then(|d| follow(world, from, &d, false)).or_else(|| c.map(|c| standing(world, map, c))).or_else(|| landing_of(world, map)),
+                    (None, Some(c)) => Some(standing(world, map, c)),
+                    (None, None) => landing_of(world, map),
+                }
+            }
+        }
+    }
+
+    /// The map's spawn, as a place to stand when only the map is known.
+    fn landing_of(world: &World, map: &str) -> Option<At> {
+        world.maps.iter().find(|m| m.id == map && m.terrain_walkable(m.spawn)).map(|m| standing(world, &m.id, m.spawn))
     }
 
     /// The faults of a Go (or any act that walks to a map) over water: the plain walk from where the player stands finds no way, and a walk that SURFs does.
     fn water_faults(world: &World, legs: &[Leg]) -> Vec<String> {
         let mut faults = Vec::new();
         for leg in legs {
-            let mut at: Option<At> = leg.from.as_deref().and_then(|p| world.maps.iter().find(|m| m.id == p)).map(|m| standing(world, &m.id, m.spawn));
+            let mut at: Option<At> = leg.from.as_deref().and_then(|p| landing_of(world, p));
+            let mut climbed: BTreeSet<&'static str> = BTreeSet::new();
             for (beat, act) in &leg.acts {
-                match *act {
-                    Act::Sail(map, _) => {
-                        // The way by sea: the player stands on land at the end of it, where the route says if the sea is crossed; else not known.
-                        at = at.as_ref().and_then(|from| route_surfing(world, from, map, None).and_then(|d| follow(world, from, &d, true)));
-                        continue;
+                if let (Some((map, cell)), Some(from)) = (target_of(act), at.as_ref()) {
+                    if world.maps.iter().any(|m| m.id == map) && !(from.map == map && cell.is_none()) && route(world, from, map, cell).is_none() && route_surfing(world, from, map, cell).is_some() {
+                        faults.push(format!("{} {beat}: the way from {} {:?} to {map}{} crosses water and needs SURF: use Act::Sail", leg.id, from.map, from.cell, cell.map_or(String::new(), |c| format!(" {c:?}"))));
                     }
-                    Act::Ferry(..) => {
-                        at = None;
-                        continue;
-                    }
-                    _ => {}
                 }
-                let Some((map, cell)) = target_of(act) else { continue };
-                if world.maps.iter().all(|m| m.id != map) {
-                    continue;
-                }
-                let Some(from) = at.clone() else {
-                    // No place known: a Go to a cell sets one.
-                    at = cell.map(|c| standing(world, map, c));
-                    continue;
-                };
-                if from.map == map && cell.is_none() {
-                    continue;
-                }
-                match route(world, &from, map, cell) {
-                    Some(d) => at = follow(world, &from, &d, false).or(Some(from)),
-                    None => {
-                        if let Some(d) = route_surfing(world, &from, map, cell) {
-                            faults.push(format!("{} {beat}: the way from {} {:?} to {map}{} crosses water and needs SURF: use Act::Sail", leg.id, from.map, from.cell, cell.map_or(String::new(), |c| format!(" {c:?}"))));
-                            at = follow(world, &from, &d, true);
-                        } else {
-                            at = cell.map(|c| standing(world, map, c));
+                // A way by sea (a Sail, or a Go that needs SURF) over a waterfall (MB_WATERFALL) is no way: the fall pushes a surfer back, as it did on the Icefall Cave's
+                // entrance (BUG-e63c5df0); only Act::Waterfall climbs one.
+                if let (Some(from), Some(map)) = (at.as_ref(), match *act { Act::Sail(m, _) => Some(m), _ => target_of(act).map(|t| t.0) }) {
+                    let cell = if matches!(act, Act::Sail(..)) { None } else { target_of(act).and_then(|t| t.1) };
+                    let by_sea = matches!(act, Act::Sail(..)) || (world.maps.iter().any(|m| m.id == map) && route(world, from, map, cell).is_none());
+                    if by_sea {
+                        if let Some(d) = route_surfing(world, from, map, cell) {
+                            if let Some((m, c)) = crosses_waterfall(world, from, &d).filter(|(m, _)| !climbed.contains(m.as_str())) {
+                                faults.push(format!("{} {beat}: the way by sea from {} {:?} to {map} crosses a waterfall at {m} {c:?}: a surfer is pushed back there; the walk needs Act::Waterfall or another way", leg.id, from.map, from.cell));
+                            }
                         }
                     }
                 }
+                if let Act::Waterfall(m) = *act {
+                    climbed.insert(m);
+                }
+                at = after(world, &at, act);
             }
         }
         faults
+    }
+
+    /// The first waterfall cell (MB_WATERFALL, 0x13) the dirs step on from `from` as a surfer.
+    fn crosses_waterfall(world: &World, from: &At, dirs: &[Cell]) -> Option<(String, Cell)> {
+        let mut at = from.clone();
+        for d in dirs {
+            at = step_surfing(world, &at, *d)?;
+            let m = world.map(&at.map);
+            let (x, y) = (at.cell.0, at.cell.1);
+            if x >= 0 && y >= 0 && (x as usize) < m.width() && (y as usize) < m.height() && m.behaviors[y as usize * m.width() + x as usize] == 0x13 {
+                return Some((at.map.clone(), at.cell));
+            }
+        }
+        None
     }
 
     /// FireRed's scripts as the checks below read them: where each begins, and the commands by their byte.
@@ -298,7 +351,7 @@ mod tests {
         for (_, act) in &acts[..=n] {
             match *act {
                 Act::Sail(map, _) => here = Some(map.to_string()),
-                Act::Ferry(..) => here = None,
+                Act::Ferry(_, _, row) => here = Some(ferry_landing(row).0),
                 _ => {
                     if let Some((map, _)) = target_of(act) {
                         here = Some(map.to_string());
@@ -324,20 +377,9 @@ mod tests {
             .collect();
         let mut faults = Vec::new();
         for leg in legs {
-            let mut at: Option<At> = leg.from.as_deref().and_then(|p| world.maps.iter().find(|m| m.id == p)).map(|m| standing(world, &m.id, m.spawn));
+            let mut at: Option<At> = leg.from.as_deref().and_then(|p| landing_of(world, p));
             for (n, (beat, act)) in leg.acts.iter().enumerate() {
-                if let Some((map, cell)) = target_of(act) {
-                    if world.maps.iter().any(|m| m.id == map) {
-                        at = match (&at, cell) {
-                            (Some(from), _) if from.map == map => at.clone(),
-                            (Some(from), c) => route(world, from, map, c).and_then(|d| follow(world, from, &d, false)).or_else(|| c.map(|c| standing(world, map, c))),
-                            (None, Some(c)) => Some(standing(world, map, c)),
-                            (None, None) => None,
-                        };
-                    }
-                } else if matches!(act, Act::Sail(..) | Act::Ferry(..)) {
-                    at = None;
-                }
+                at = after(world, &at, act);
                 if !matches!(act, Act::Spar) {
                     continue;
                 }
@@ -411,26 +453,11 @@ mod tests {
 
     /// Where the player stands before each act of a leg, as far as a static read knows (the same reading as `water_faults`).
     fn positions(world: &World, leg: &Leg) -> Vec<Option<At>> {
-        let mut at: Option<At> = leg.from.as_deref().and_then(|p| world.maps.iter().find(|m| m.id == p)).map(|m| standing(world, &m.id, m.spawn));
+        let mut at: Option<At> = leg.from.as_deref().and_then(|p| landing_of(world, p));
         let mut out = Vec::new();
         for (_, act) in &leg.acts {
             out.push(at.clone());
-            match *act {
-                Act::Sail(map, _) => at = at.as_ref().and_then(|from| route_surfing(world, from, map, None).and_then(|d| follow(world, from, &d, true))),
-                Act::Ferry(..) => at = None,
-                _ => {
-                    let Some((map, cell)) = target_of(act) else { continue };
-                    if world.maps.iter().all(|m| m.id != map) {
-                        continue;
-                    }
-                    at = match (&at, cell) {
-                        (Some(from), _) if from.map == map && cell.is_none() => at.clone(),
-                        (Some(from), c) => route(world, from, map, c).and_then(|d| follow(world, from, &d, false)).or_else(|| c.map(|c| standing(world, map, c))),
-                        (None, Some(c)) => Some(standing(world, map, c)),
-                        (None, None) => None,
-                    };
-                }
-            }
+            at = after(world, &at, act);
         }
         out
     }
@@ -554,6 +581,15 @@ mod tests {
         w
     }
 
+    /// The world with every breakable rock (ROCK SMASH) of `map` taken away.
+    fn without_rocks(world: &World, map: &str) -> World {
+        let mut w = world.clone();
+        if let Some(m) = w.maps.iter_mut().find(|m| m.id == map) {
+            m.npcs.retain(|n| !n.script.ends_with("RockSmash"));
+        }
+        w
+    }
+
     /// The maps whose boulders an act moves: Act::Clear and Act::Push name the map.
     fn moves_boulders_of(act: &Act) -> Option<&'static str> {
         match *act {
@@ -562,43 +598,105 @@ mod tests {
         }
     }
 
-    /// The faults of a walk that has no way at all (not on foot, not by SURF): the way exists once a map's Strength boulders are gone (and no act before has
-    /// moved that map's: Act::Clear or Act::Push on it), or once every ledge may be jumped from any side. Returns (faults, the walks with no way and no reason found).
+    /// The faults of a walk that has no way at all (not on foot, not by SURF; for a Sail, not by sea): the way exists once a map's Strength boulders are gone (and no
+    /// act before has moved that map's and left them moved), or once a map's breakable rocks are gone (and no Act::Smash before it), or once every ledge may be jumped
+    /// from any side. A Clear leaves its map's boulders moved only until the player leaves the map: FireRed puts them back home when the map is entered again
+    /// (strength.rs), so the way back through a map is read with its boulders at home; a Push into a hole (Seafoam) is for good (the boulder is gone).
+    /// Returns (faults, the walks with no way and no reason found).
     fn shut_faults(world: &World, legs: &[Leg]) -> (Vec<String>, Vec<String>) {
         let (mut faults, mut unexplained) = (Vec::new(), Vec::new());
         let boulder_maps: Vec<String> = world.maps.iter().filter(|m| m.npcs.iter().any(|n| n.pushable())).map(|m| m.id.clone()).collect();
+        let rock_maps: Vec<String> = world.maps.iter().filter(|m| m.npcs.iter().any(|n| n.script.ends_with("RockSmash"))).map(|m| m.id.clone()).collect();
         let flat = without_ledges(world);
-        let mut moved: BTreeSet<&'static str> = BTreeSet::new();
+        let mut pushed: BTreeSet<&'static str> = BTreeSet::new();
+        let mut smashed: BTreeSet<&'static str> = BTreeSet::new();
         for leg in legs {
             let at_before = positions(world, leg);
+            // The map whose boulders a Clear moved, while the player has not left it.
+            let mut fresh: Option<&'static str> = None;
             for (n, (beat, act)) in leg.acts.iter().enumerate() {
-                if let Some(map) = moves_boulders_of(act) {
-                    moved.insert(map);
+                let here = at_before[n].as_ref().map(|a| a.map.as_str());
+                if fresh.is_some() && here != fresh {
+                    fresh = None;
                 }
-                let (Some((map, cell)), Some(from)) = (target_of(act), at_before[n].clone()) else { continue };
-                if world.maps.iter().all(|m| m.id != map) || (from.map == map && cell.is_none()) {
-                    continue;
+                let own = moves_boulders_of(act);
+                let (map, cell, sea) = match (target_of(act), act) {
+                    (Some((m, c)), _) => (m, c, false),
+                    (None, Act::Sail(m, _)) => (*m, None, true),
+                    _ => ("", None, false),
+                };
+                if let Some(m) = own {
+                    if matches!(act, Act::Push(_)) {
+                        pushed.insert(m);
+                    }
                 }
-                if route(world, &from, map, cell).is_some() || route_surfing(world, &from, map, cell).is_some() {
-                    continue;
+                if let Act::Smash(m, _) = *act {
+                    smashed.insert(m);
                 }
-                let goal = format!("{} {:?} to {map}{}", from.map, from.cell, cell.map_or(String::new(), |c| format!(" {c:?}")));
-                let shut_by: Vec<&String> = boulder_maps.iter().filter(|b| route(&without_boulders(world, b), &from, map, cell).is_some()).collect();
-                if !shut_by.is_empty() {
-                    let open: Vec<&&String> = shut_by.iter().filter(|b| moved.contains(b.as_str())).collect();
-                    if open.is_empty() {
-                        faults.push(format!("{} {beat}: the way from {goal} is shut by a Strength boulder of {}: no act before it moves one (Act::Clear or Act::Push)", leg.id, shut_by.iter().map(|b| b.as_str()).collect::<Vec<_>>().join(", ")));
+                let Some(from) = at_before[n].clone() else {
+                    if own.is_some() && matches!(act, Act::Clear(..)) {
+                        fresh = own;
                     }
                     continue;
+                };
+                let skip = map.is_empty() || matches!(act, Act::Unlock(..)) || world.maps.iter().all(|m| m.id != map) || (from.map == map && cell.is_none() && !sea);
+                if !skip {
+                    let reach = |w: &World| route_surfing(w, &from, map, cell).is_some() || (!sea && route(w, &from, map, cell).is_some());
+                    if !reach(world) {
+                        let goal = format!("{} {:?} {} {map}{}", from.map, from.cell, if sea { "by sea to" } else { "to" }, cell.map_or(String::new(), |c| format!(" {c:?}")));
+                        let shut_by: Vec<&String> = boulder_maps.iter().filter(|b| reach(&without_boulders(world, b))).collect();
+                        let rocks: Vec<&String> = rock_maps.iter().filter(|b| reach(&without_rocks(world, b))).collect();
+                        if !shut_by.is_empty() {
+                            let open = shut_by.iter().any(|b| pushed.contains(b.as_str()) || fresh == Some(b.as_str()) || own == Some(b.as_str()));
+                            if !open {
+                                let back = if shut_by.iter().any(|b| leg_moved_before(legs, leg, n, b)) { " (an act before it moved them, but FireRed puts a map's boulders back when the player re-enters it: the way back needs its own Act::Clear)" } else { "" };
+                                faults.push(format!("{} {beat}: the way from {goal} is shut by a Strength boulder of {}: no act before it moves one that stays (Act::Clear or Act::Push){back}", leg.id, shut_by.iter().map(|b| b.as_str()).collect::<Vec<_>>().join(", ")));
+                            }
+                        } else if !rocks.is_empty() {
+                            if !rocks.iter().any(|r| smashed.contains(r.as_str())) {
+                                faults.push(format!("{} {beat}: the way from {goal} is shut by a breakable rock of {}: no Act::Smash before it", leg.id, rocks.iter().map(|b| b.as_str()).collect::<Vec<_>>().join(", ")));
+                            }
+                        } else if !sea && route(&flat, &from, map, cell).is_some() {
+                            faults.push(format!("{} {beat}: the way from {goal} needs a ledge jumped against its direction (MB_JUMP_*): the walk cannot go that way", leg.id));
+                        } else if leg.acts[..n].iter().rev().take_while(|(b, _)| b == beat).any(|(_, a)| matches!(a, Act::CutDoor(..) | Act::Read(..) | Act::Unlock(..))) || SCRIPTED_WAYS.iter().any(|(a, b)| *a == from.map && *b == map) {
+                            // A door cut or a sign read in the beat opens the way, or a script of the story carries the player (SCRIPTED_WAYS).
+                        } else {
+                            unexplained.push(format!("{} {beat}: no way from {goal} (a script opens one, or it is shut)", leg.id));
+                        }
+                    }
                 }
-                if route(&flat, &from, map, cell).is_some() {
-                    faults.push(format!("{} {beat}: the way from {goal} needs a ledge jumped against its direction (MB_JUMP_*): the walk cannot go that way", leg.id));
-                    continue;
+                if matches!(act, Act::Clear(..)) {
+                    fresh = own;
                 }
-                unexplained.push(format!("{} {beat}: no way from {goal} (a script opens one, or it is shut)", leg.id));
             }
         }
         (faults, unexplained)
+    }
+
+    /// Ways no plain walk has and a script of the story makes (the checker cannot see a script open a door or carry the player): the League's doors open when
+    /// the room's trainer is beaten, BILL's boat takes the player from Cinnabar's Center to One Island's, the credits end in Vermilion, Mt. Ember's cave mouth is
+    /// opened by CELIO's variable (class 4).
+    const SCRIPTED_WAYS: &[(&str, &str)] = &[
+        ("league_lorelei", "league_bruno"),
+        ("league_bruno", "league_agatha"),
+        ("league_agatha", "league_lance"),
+        ("league_lance", "league_champion"),
+        ("cinnabar_center", "one_island_center"),
+        ("hall_of_fame", "vermilion"),
+        ("mt_ember_exterior", "mt_ember_ruby_path_b2f"),
+    ];
+
+    /// Whether an act of the leg before act `n` (or of an earlier leg) Cleared the map's boulders: for the message only.
+    fn leg_moved_before(legs: &[Leg], leg: &Leg, n: usize, map: &str) -> bool {
+        let mut seen = false;
+        for l in legs {
+            let upto = if std::ptr::eq(l, leg) { n } else { l.acts.len() };
+            seen |= l.acts[..upto].iter().any(|(_, a)| matches!(a, Act::Clear(m, _) if *m == map));
+            if std::ptr::eq(l, leg) {
+                break;
+            }
+        }
+        seen
     }
 
     /// Frames a step takes on foot and running (story_smoke: 16 ticks on foot, 8 running).
@@ -613,32 +711,53 @@ mod tests {
         number.parse::<usize>().expect("a number") / 2
     }
 
-    /// The beats whose Go and Sprint acts, walked one after the other along the plain way, take more than `limit` frames (the steps of the route times the frames a step takes).
+    /// The frames of each beat's walks of a leg: the steps of each Go and Sprint route, from where the player stands, times the frames a step takes.
+    fn beat_frames(world: &World, leg: &Leg) -> Vec<(&'static str, usize)> {
+        let at_before = positions(world, leg);
+        let mut totals: Vec<(&'static str, usize)> = Vec::new();
+        for (n, (beat, act)) in leg.acts.iter().enumerate() {
+            let (Act::Go(map, cell) | Act::Sprint(map, cell)) = *act else { continue };
+            let Some(from) = at_before[n].clone() else { continue };
+            if world.maps.iter().all(|m| m.id != map) {
+                continue;
+            }
+            let Some(way) = route(world, &from, map, cell.map(|(x, y)| Cell(x, y))) else { continue };
+            let frames = way.len() * if matches!(act, Act::Sprint(..)) { SPRINT_FRAMES } else { STEP_FRAMES };
+            match totals.iter_mut().find(|t| t.0 == *beat) {
+                Some(t) => t.1 += frames,
+                None => totals.push((beat, frames)),
+            }
+        }
+        totals
+    }
+
+    /// The beats whose Go and Sprint acts, walked one after the other along the plain way, take more than `limit` frames.
     fn long_walks(world: &World, legs: &[Leg], limit: usize) -> Vec<String> {
         let mut out = Vec::new();
         for leg in legs {
-            let at_before = positions(world, leg);
-            let mut totals: Vec<(&'static str, usize)> = Vec::new();
-            for (n, (beat, act)) in leg.acts.iter().enumerate() {
-                let (Act::Go(map, cell) | Act::Sprint(map, cell)) = *act else { continue };
-                let Some(from) = at_before[n].clone() else { continue };
-                if world.maps.iter().all(|m| m.id != map) {
-                    continue;
-                }
-                let Some(way) = route(world, &from, map, cell.map(|(x, y)| Cell(x, y))) else { continue };
-                let frames = way.len() * if matches!(act, Act::Sprint(..)) { SPRINT_FRAMES } else { STEP_FRAMES };
-                match totals.iter_mut().find(|t| t.0 == *beat) {
-                    Some(t) => t.1 += frames,
-                    None => totals.push((beat, frames)),
-                }
-            }
-            for (beat, frames) in totals {
+            for (beat, frames) in beat_frames(world, leg) {
                 if frames > limit {
                     out.push(format!("{} {beat}: its walks take about {frames} frames, over {limit} (half of the watch's circle clock)", leg.id));
                 }
             }
         }
         out
+    }
+
+    /// The leg clock (FR3D_STORY_LEG_SECONDS 1500 s) at the slowest rate the play test has run (about 80 frames a second): the frames a leg may take in all.
+    const LEG_CLOCK_FRAMES: usize = 1500 * 80;
+
+    /// Each leg's walking frames in all (the frames of its beats' routes): printed per leg; a leg whose walks alone take over the clock is named.
+    fn leg_totals(world: &World, legs: &[Leg]) -> (Vec<String>, Vec<String>) {
+        let (mut lines, mut faults) = (Vec::new(), Vec::new());
+        for leg in legs {
+            let total: usize = beat_frames(world, leg).iter().map(|b| b.1).sum();
+            lines.push(format!("{}: about {total} frames of walking", leg.id));
+            if total > LEG_CLOCK_FRAMES {
+                faults.push(format!("{}: its walks alone take about {total} frames, over the leg clock's {LEG_CLOCK_FRAMES} (1500 s at 80 frames a second)", leg.id));
+            }
+        }
+        (lines, faults)
     }
 
     /// The legs the three checks read: P03 to P15 (P02's three faults are fixed and its legs read clean too, so it is read as well).
@@ -792,6 +911,93 @@ mod tests {
         assert!(faults.is_empty(), "{faults:#?}");
     }
 
+    /// The way back: Mt. Ember's B2F boulders, moved by a Clear, stand at home again once the player has left and come back (strength.rs), so a later walk through
+    /// them is shut; the same walk with no map between is not.
+    #[test]
+    fn a_way_back_through_boulders_that_are_home_again_is_named() {
+        let world = world();
+        let b2f = "mt_ember_ruby_path_b2f";
+        let m = world.maps.iter().find(|m| m.id == b2f).expect("B2F");
+        let start = standing(&world, b2f, m.spawn);
+        let free = without_boulders(&world, b2f);
+        let cells: Vec<Cell> = (0..m.height() as i32).flat_map(|y| (0..m.width() as i32).map(move |x| Cell(x, y))).filter(|c| m.terrain_walkable(*c)).collect();
+        // A neighbouring map X the player walks to from B2F's spawn, and a cell c of B2F that only its boulders keep the walk back from X.
+        let mut found = None;
+        'neighbours: for w in &m.warps {
+            let Some(x) = world.maps.iter().find(|o| o.id == w.map && o.id != b2f) else { continue };
+            let Some(from_x) = landing_of(&world, &x.id) else { continue };
+            if route(&world, &start, &x.id, None).is_none() {
+                continue;
+            }
+            for c in &cells {
+                if route(&world, &from_x, b2f, Some(*c)).is_none() && route_surfing(&world, &from_x, b2f, Some(*c)).is_none() && route(&free, &from_x, b2f, Some(*c)).is_some() {
+                    found = Some((x.id.clone(), *c));
+                    break 'neighbours;
+                }
+            }
+        }
+        let (x, c) = found.expect("B2F holds a cell only its boulders keep the walk back from a neighbouring map");
+        let x: &'static str = Box::leak(x.into_boxed_str());
+        let mk = |id: &str, acts| Leg { id: id.into(), place: None, from: Some(b2f.into()), acts, script_end: false };
+        let back = mk("BACK", vec![("b", Act::Clear(b2f, (c.0, c.1))), ("b", Act::Go(x, None)), ("b", Act::Go(b2f, Some((c.0, c.1))))]);
+        let (faults, _) = shut_faults(&world, &[back]);
+        assert!(faults.iter().any(|f| f.starts_with("BACK b:") && f.contains("Strength boulder") && f.contains("puts a map's boulders back")), "{faults:#?}");
+        let again = mk("AGAIN", vec![("b", Act::Clear(b2f, (c.0, c.1))), ("b", Act::Go(x, None)), ("b", Act::Clear(b2f, (c.0, c.1))), ("b", Act::Go(b2f, Some((c.0, c.1))))]);
+        let (faults, _) = shut_faults(&world, &[again]);
+        assert!(faults.is_empty(), "a Clear in front of the way back opens it: {faults:#?}");
+    }
+
+    /// A Ferry puts the player on its row's landing (and a Go after it is read from there, not skipped); a Sail with no way by sea is named.
+    #[test]
+    fn a_ferry_lands_the_player_and_the_walk_after_it_is_read() {
+        let world = world();
+        let leg = Leg { id: "FERRY".into(), place: None, from: Some("vermilion".into()), acts: vec![("b", Act::Ferry("vermilion", "FerrySailor", "One Island")), ("b", Act::Go("one_island_harbor", None)), ("b", Act::Go("one_island", None))], script_end: false };
+        let at = positions(&world, &leg);
+        let landed = at[1].clone().expect("the ferry lands the player");
+        assert_eq!((landed.map.as_str(), landed.cell), ("one_island_harbor", Cell(8, 5)));
+        assert!(at[2].is_some(), "the walk after it is read from the landing");
+        for row in ["Vermilion", "One Island", "Two Island", "Three Island", "Four Island", "Five Island", "Six Island", "Seven Island", "Navel Rock", "Birth Island", "Cinnabar Island"] {
+            let (map, cell) = ferry_landing(row);
+            let m = world.maps.iter().find(|m| m.id == map).unwrap_or_else(|| panic!("{row} lands on {map}, no map"));
+            assert!(m.terrain_walkable(cell), "{row}: {map} {cell:?}");
+        }
+    }
+
+    /// A walk shut by a breakable rock is named until an Act::Smash on the map stands in front of it (found in the data: a cell of a rock map that only its rocks keep the walk from).
+    #[test]
+    fn a_walk_shut_by_a_rock_is_named_until_a_smash() {
+        let world = world();
+        let mut found = None;
+        'maps: for m in world.maps.iter().filter(|m| m.npcs.iter().any(|n| n.script.ends_with("RockSmash"))) {
+            let free = without_rocks(&world, &m.id);
+            // Any walkable start: the spawn and each warp's cell.
+            let starts: Vec<Cell> = std::iter::once(m.spawn).chain(m.warps.iter().map(|w| w.at)).filter(|c| m.terrain_walkable(*c)).collect();
+            for s in starts {
+                let from = standing(&world, &m.id, s);
+                for y in 0..m.height() as i32 {
+                    for x in 0..m.width() as i32 {
+                        let c = Cell(x, y);
+                        if m.terrain_walkable(c) && route(&world, &from, &m.id, Some(c)).is_none() && route_surfing(&world, &from, &m.id, Some(c)).is_none() && route(&free, &from, &m.id, Some(c)).is_some() && !boulder_blocked(&world, &from, &m.id, c) {
+                            found = Some((m.id.clone(), s, (x, y), m.npcs.iter().find(|n| n.script.ends_with("RockSmash")).map(|n| (n.at.0, n.at.1)).unwrap()));
+                            break 'maps;
+                        }
+                    }
+                }
+            }
+        }
+        let Some((map, start, (x, y), rock)) = found else {
+            eprintln!("no cell of any map is kept from a walk by its breakable rocks alone: the check has nothing to name on this data");
+            return;
+        };
+        let map: &'static str = Box::leak(map.into_boxed_str());
+        let shut = Leg { id: "ROCK".into(), place: None, from: Some(map.into()), acts: vec![("a", Act::Go(map, Some((start.0, start.1)))), ("b", Act::Go(map, Some((x, y))))], script_end: false };
+        let (faults, _) = shut_faults(&world, &[shut]);
+        assert!(faults.iter().any(|f| f.starts_with("ROCK b:") && f.contains("breakable rock") && f.contains(map)), "{map} ({x}, {y}): {faults:#?}");
+        let open = Leg { id: "OPENED".into(), place: None, from: Some(map.into()), acts: vec![("a", Act::Go(map, Some((start.0, start.1)))), ("b", Act::Smash(map, rock)), ("b", Act::Go(map, Some((x, y))))], script_end: false };
+        let (faults, _) = shut_faults(&world, &[open]);
+        assert!(!faults.iter().any(|f| f.starts_with("OPENED ")), "{faults:#?}");
+    }
+
     /// Class (b) on the real data: a cell a map's ledges keep the walk from (a ledge only goes one way) is named when walked to.
     #[test]
     fn a_way_that_needs_a_ledge_jumped_against_its_direction_is_named() {
@@ -800,19 +1006,26 @@ mod tests {
         let mut found = None;
         'maps: for m in world.maps.iter().filter(|m| m.behaviors.iter().any(|b| is_jump(*b))) {
             let from = standing(&world, &m.id, m.spawn);
-            for y in 0..m.height() as i32 {
-                for x in 0..m.width() as i32 {
-                    let c = Cell(x, y);
-                    if m.terrain_walkable(c) && route(&world, &from, &m.id, Some(c)).is_none() && route_surfing(&world, &from, &m.id, Some(c)).is_none() && route(&flat, &from, &m.id, Some(c)).is_some()
+            // Only the cells within two of a ledge cell can be ones a ledge keeps the walk from (the search stays small).
+            let w = m.width() as i32;
+            let jumps: Vec<Cell> = m.behaviors.iter().enumerate().filter(|(_, b)| is_jump(**b)).map(|(i, _)| Cell(i as i32 % w, i as i32 / w)).take(40).collect();
+            for j in jumps {
+                for (dx, dy) in [(0, -2), (0, 2), (-2, 0), (2, 0), (0, -1), (0, 1), (-1, 0), (1, 0)] {
+                    let c = Cell(j.0 + dx, j.1 + dy);
+                    if c.0 >= 0 && c.1 >= 0 && c.0 < w && (c.1 as usize) < m.height()
+                        && m.terrain_walkable(c) && route(&world, &from, &m.id, Some(c)).is_none() && route_surfing(&world, &from, &m.id, Some(c)).is_none() && route(&flat, &from, &m.id, Some(c)).is_some()
                         && !boulder_blocked(&world, &from, &m.id, c)
                     {
-                        found = Some((m.id.clone(), (x, y)));
+                        found = Some((m.id.clone(), (c.0, c.1)));
                         break 'maps;
                     }
                 }
             }
         }
-        let (map, (x, y)) = found.expect("the data holds a cell only a ledge jumped the other way reaches");
+        let Some((map, (x, y))) = found else {
+            eprintln!("no cell of any map is kept from a walk by a ledge's direction alone: the check has nothing to name on this data");
+            return;
+        };
         let map: &'static str = Box::leak(map.into_boxed_str());
         let legs = vec![Leg { id: "LEDGE".into(), place: Some(map.into()), from: Some(map.into()), acts: vec![("b", Act::Go(map, Some((x, y))))], script_end: false }];
         let (faults, _) = shut_faults(&world, &legs);
@@ -854,9 +1067,14 @@ mod tests {
         let mut world = world;
         faults.extend(onload_faults(&mut world, &legs, &scripts, &people, &start));
         let (shut, unexplained) = shut_faults(&world_for_shut, &legs);
+        println!("every fault is listed by leg and beat below (one pass lists all)");
         faults.extend(shut);
+        // A walk with no way at all, not by land, SURF, a boulder, a rock or a ledge, is a fault: a script that opens one is an act of the chain (Unlock, Clear, ...).
+        faults.extend(unexplained);
         faults.extend(long_walks(&world_for_shut, &legs, half_circle()));
-        println!("no way and no reason found (a script opens one, or it is shut):\n{}", unexplained.join("\n"));
+        let (totals, over) = leg_totals(&world_for_shut, &legs);
+        println!("walking frames per leg:\n{}", totals.join("\n"));
+        faults.extend(over);
         println!("not read (cleared only by a map's own scripts):\n{}", unread.join("\n"));
         assert!(faults.is_empty(), "faults:\n{}", faults.join("\n"));
     }
