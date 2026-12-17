@@ -205,7 +205,7 @@ pub(super) const BEATS: &[Beat] = &[
     Beat {
         name: "One Master Trainer beaten (the game's own, master_trainers.rs)",
         reached: |w| w.session.state.masters.won.contains_key(&1), // Route 4's MASTER_001 is kind 1 (master_trainers.rs): the Book takes only a win (record_win)
-        acts: &[Act::Heal("vermilion_center"), Act::Go("route4", None), Act::Talk("route4", "Master_001")],
+        acts: &[Act::Heal("vermilion_center"), Act::Go("route4", Some((21, 10))), Act::Talk("route4", "Master_001")],
     },
     // ---- P15: MELTAN, the Power Plant's ball after the Hall of Fame (Route 10 on foot, the plant's door by SURF).
     Beat {
@@ -220,6 +220,16 @@ pub(super) const BEATS: &[Beat] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// P14 round 131 (BUG-74c0dfab): Route 4 is two halves with Mt. Moon's solid columns 22-29 between them; MASTER_001's talk cell (21, 10) is in the west half.
+    /// `Go("route4", None)` meant "anywhere on Route 4" and the nearest cell from Vermilion is the EAST edge from Cerulean, so the Talk planned a way round by Route 2's
+    /// Cut trees (hidden from the world's copy until Route 2 loads) and looped. The Go names the cell, as only the Go act opens a Cut tree on the way.
+    #[test]
+    fn the_master_trainer_beat_goes_to_the_west_half_of_route_4_by_name() {
+        let beat = BEATS.iter().find(|b| b.name.starts_with("One Master Trainer beaten")).unwrap();
+        let acts: Vec<String> = beat.acts.iter().map(|a| format!("{a:?}")).collect();
+        assert!(acts.iter().any(|a| a.contains("Go(\"route4\", Some((21, 10)))")), "the walk names the talk cell (21, 10): {acts:?}");
+    }
 
     /// P10 round 112 (BUG-03a01da5): the saved state has Victory Road's switches at 0, so the way out needs the 3F's boulder down the hole and the
     /// 2F's second switch pressed (as story_smoke_league.rs does) before the walk to the Plateau.
