@@ -669,7 +669,7 @@ pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (22, "INTIMIDATE: battle_util.c 1775 (ON_SWITCHIN), 2220 (INTIMIDATE1, the battle's start), 2291 (INTIMIDATE2, a switch-in); 1699 is the Pokemon Tower GHOST battle's stop (built, `battle::Ghost`)"),
     (56, "CUTE CHARM: battle_util.c 2065 (ABILITYEFFECT_ON_DAMAGE), with the love it gives at CANCELLER_IN_LOVE (1463); today's form (AB-1): 3 in 10, on_damage_ability_today, data/abilities.ts 798-808"),
     (28, "SYNCHRONIZE: battle_util.c 2186 (MOVEEND_SYNCHRONIZE_TARGET), 2202 (MOVEEND_SYNCHRONIZE_ATTACKER); SetMoveEffect's marker 2376-2386; today's form (AB-1): a bad poison is passed on as a bad poison, data/abilities.ts 4859-4866"),
-    (30, "NATURAL CURE: battle_script_commands.c 9203 (switchoutabilities), done by Battle::switch_out_abilities for the switch action (BattleScript_DoSwitchOut) and SHIFT (BattleScript_FaintedMonTryChoose); the command is not in the engine, so BATON PASS (BattleScript_EffectBatonPass) and ROAR / WHIRLWIND (BattleScript_SuccessForceOut) each bring it when built; battle_ai_switch_items.c 149 is the trainers' switching, not built (no trainer switches yet)"),
+    (30, "NATURAL CURE: battle_script_commands.c 9203 (switchoutabilities), done by Battle::switch_out_abilities for the switch action (BattleScript_DoSwitchOut) and SHIFT (BattleScript_FaintedMonTryChoose); the command is not in the engine, so BATON PASS (BattleScript_EffectBatonPass) and ROAR / WHIRLWIND (BattleScript_SuccessForceOut) each bring it when built; battle_ai_switch_items.c 141-187 is the trainers' switching: built for a double battle (foe_ai.rs, should_switch_if_natural_cure); a single battle's trainer has the design's cases (Battle::foe_acts, TA-10)"),
     (50, "RUN AWAY: battle_main.c 3015 (IsRunningFromBattleImpossible), 4246 (TryRunFromBattle)"),
     (9, "STATIC: battle_util.c 2035 (ABILITYEFFECT_ON_DAMAGE); today's form (AB-1): 3 in 10, on_damage_ability_today, data/abilities.ts 4537-4545"),
     (27, "EFFECT SPORE: battle_util.c 1997 (ABILITYEFFECT_ON_DAMAGE); today's form (AB-1): random(100), 11 sleep, 10 paralysis, 9 poison, none to a GRASS user, on_damage_ability_today, data/abilities.ts 1161-1175"),
@@ -8524,6 +8524,38 @@ fn modulate_by_type_effectiveness(table: &[(u8, u8, u8)], atk: u8, def: [u8; 2],
     var
 }
 
+/// AI_TypeCalc (battle_script_commands.c 1513-1553): the result flags of move `id` against a target known only by its two types and its
+/// ability (a party Pokemon's, or a battler's `species` and `ability`): STRUGGLE none; a GROUND move at LEVITATE missed and no effect; else the
+/// chart walked with TYPE_FORESIGHT's mark passed over (the AI never stops at it); WONDER GUARD then turns a move that is not super effective
+/// (or is both super and not very effective) into no effect, when the move has power.
+pub(crate) fn ai_type_calc(data: &BattleData, id: &str, types: [u8; 2], ability: u8) -> Result<u8, String> {
+    if id == "MOVE_STRUGGLE" {
+        return Ok(0);
+    }
+    let mv = move_of(data, id)?;
+    let mut flags = 0u8;
+    if ability == 26 && mv.move_type == 4 {
+        flags = MISSED | DOESNT_AFFECT_FOE;
+    } else {
+        let mut damage = 0i64;
+        for (atk, def, mul) in type_table(data)? {
+            if atk == FORESIGHT || atk != mv.move_type {
+                continue;
+            }
+            if def == types[0] {
+                modulate(&mut damage, &mut flags, mul, u32::from(mv.power));
+            }
+            if def == types[1] && types[0] != types[1] {
+                modulate(&mut damage, &mut flags, mul, u32::from(mv.power));
+            }
+        }
+    }
+    if ability == 25 && (flags & SUPER_EFFECTIVE == 0 || flags & (SUPER_EFFECTIVE | NOT_VERY_EFFECTIVE) == (SUPER_EFFECTIVE | NOT_VERY_EFFECTIVE)) && mv.power != 0 {
+        flags |= DOESNT_AFFECT_FOE;
+    }
+    Ok(flags)
+}
+
 /// BL-3150: the Pokemon a trainer sends in, of `candidates` (its Pokemon able to come in, in party order): FireRed's
 /// GetMostSuitableMonToSwitchInto (battle_ai_switch_items.c 428-543, a single battle) and OpponentHandleChoosePokemon's
 /// fallback (battle_controller_opponent.c 1414-1435), under both rule sets. The leaving battler is `b.mons[side]`
@@ -8545,8 +8577,15 @@ pub fn most_suitable_switch_in(b: &Battle, data: &BattleData, side: usize, candi
 /// which is the "not either battler's party index" and "not the other's chosen one" of FireRed's (a place already filled this
 /// turn is on the field by then). The party slot to send in; None when nobody is left (the caller never asks then).
 pub fn double_foe_replacement(b: &mut Battle, data: &BattleData, battler: usize) -> Result<Option<usize>, String> {
+    double_foe_suitable(b, data, battler, &[])
+}
+
+/// `double_foe_replacement` for a choice made before the turn (AI_TrySwitchOrUseItem's GetMostSuitableMonToSwitchInto): the party slots in
+/// `picked` are the ones the trainer's other place has already chosen to send in (monToSwitchIntoId of both its battlers), so they are not
+/// candidates.
+pub fn double_foe_suitable(b: &mut Battle, data: &BattleData, battler: usize, picked: &[usize]) -> Result<Option<usize>, String> {
     let side = battle::side_of(battler);
-    let slots = b.reserve(side);
+    let slots: Vec<usize> = b.reserve(side).into_iter().filter(|s| !picked.contains(s)).collect();
     if slots.is_empty() {
         return Ok(None);
     }
@@ -9626,6 +9665,264 @@ pub(crate) mod tests {
         let line = b.log.iter().position(|l| l == "ITEM LINE").expect("item line");
         let hit = b.log.iter().position(|l| l.contains("used POUND")).expect("a move");
         assert!(line < hit, "{:?}", b.log);
+    }
+
+    /// BUG-4153765a: the trainer of a double battle chooses to switch (AI_TrySwitchOrUseItem, battle_ai_switch_items.c). THUNDERBOLT last
+    /// landed on its left place; the Pokemon in its party that THUNDERBOLT cannot touch and that has a move super effective at the one that
+    /// used it is sent in (FindMonWithFlagsAndSuperEffective, `Random() % 2` for each such move): the choice is `DoubleAction::Switch`, the turn
+    /// says "withdrew" and "sent out" before any move, the one that left is back in its party place, and the kind is noted for the POKeDEX. With
+    /// nobody in reserve it never switches, and so never draws.
+    #[test]
+    fn the_trainer_of_a_double_battle_switches_to_a_team_mate_that_shrugs_off_the_last_hit() {
+        let (d, all) = data();
+        let _ = DATA.set(Some(all.clone()));
+        let build = |seed: u32, reserve: bool| {
+            let mine = vec![mon(&d, "Pikachu", 30, &["MOVE_POUND"], &all), mon(&d, "Pidgey", 30, &["MOVE_POUND"], &all)];
+            let mut foes = vec![mon(&d, "Rattata", 30, &["MOVE_POUND"], &all), mon(&d, "Spearow", 30, &["MOVE_POUND"], &all)];
+            if reserve {
+                foes.push(mon(&d, "Geodude", 30, &["MOVE_EARTHQUAKE"], &all));
+            }
+            let mut b = Battle::from_double(&d, mine, foes, seed).unwrap();
+            for i in 0..4 {
+                (b.mons[i].stats[0], b.mons[i].hp, b.mons[i].stats[3]) = (999, 999, if i % 2 == 1 { 90 } else { 10 });
+            }
+            b.foe_label = "TRAINER".into();
+            b.last_landed[1] = Some("MOVE_THUNDERBOLT".into());
+            b.last_hit_by[1] = Some(0);
+            b
+        };
+        let pound = |t: usize| battle::DoubleAction::Move { slot: 0, target: Some(t) };
+        let mut switched = 0;
+        for seed in 0..64 {
+            let mut b = build(seed, true);
+            let acts = b.foe_double_choices(&d).unwrap();
+            assert!(matches!(acts[1], battle::DoubleAction::Move { .. }), "the right place has nothing to leave for: {acts:?}");
+            if acts[0] != battle::DoubleAction::Switch(2) {
+                assert!(matches!(acts[0], battle::DoubleAction::Move { .. }), "{acts:?}");
+                continue;
+            }
+            switched += 1;
+            assert_eq!(b.foe_picks[1], Some(2));
+            b.play_double(&d, [pound(1), acts[0].clone(), pound(3), acts[1].clone()]).unwrap();
+            let at = |needle: &str| b.log.iter().position(|l| l == needle).unwrap_or_else(|| panic!("{needle}: {:?}", b.log));
+            let (out, sent, hit) = (at("TRAINER withdrew RATTATA!"), at("TRAINER sent out GEODUDE!"), b.log.iter().position(|l| l.contains("used POUND")).unwrap());
+            assert!(out < sent && sent < hit, "{:?}", b.log);
+            assert_eq!((b.mons[1].species.as_str(), b.party_active[1], b.party_order[1][0].species.as_str()), ("Geodude", 2, "Rattata"));
+            assert!(b.mons[1].hp < 999, "the player's POUND at place 1 hit the newcomer: {:?}", b.log);
+            assert_eq!(b.foe_sent_out.len(), 1);
+            assert_eq!(b.foe_sent_out[0].0, "Geodude");
+        }
+        assert!(switched > 8 && switched < 56, "the draw `Random() % 2` decides: {switched} of 64");
+        // Nobody to come in: no switch and no draw.
+        let mut b = build(5, false);
+        let before = b.rng.calls;
+        let acts = b.foe_double_choices(&d).unwrap();
+        assert!(acts.iter().all(|a| matches!(a, battle::DoubleAction::Move { .. })), "{acts:?}");
+        assert_eq!(b.foe_picks, [None; 4]);
+        assert!(b.rng.calls > before, "the moves are still chosen");
+    }
+
+    /// BUG-4153765a: the trainer of a double battle uses an item (ShouldUseItem): a FULL RESTORE under a quarter of the HP, taken out of its place
+    /// in the bag (which keeps its count: `validMons > (itemsNo - i) + 1` skips the later places), runs in the turn before any move: "used",
+    /// the HP up, "restored health!" for the battler it was chosen for; a POTION is not used while the battler is above a quarter and more
+    /// than 20 HP are not missing, and is used when more are.
+    #[test]
+    fn the_trainer_of_a_double_battle_uses_an_item_on_its_battler() {
+        let (d, all) = data();
+        let _ = DATA.set(Some(all.clone()));
+        let build = |item: &str| {
+            let team = |names: &[&str]| names.iter().map(|n| mon(&d, n, 30, &["MOVE_POUND"], &all)).collect::<Vec<_>>();
+            let mut b = Battle::from_double(&d, team(&["Pikachu", "Pidgey"]), team(&["Rattata", "Spearow"]), 7).unwrap();
+            for i in 0..4 {
+                (b.mons[i].stats[0], b.mons[i].hp, b.mons[i].stats[3]) = (999, 999, if i % 2 == 1 { 90 } else { 10 });
+            }
+            b.foe_label = "TRAINER".into();
+            b.foe_item_slots[0] = battle::FoeItem::from_constant(item);
+            b.foe_items_no = 1;
+            b
+        };
+        let pound = |t: usize| battle::DoubleAction::Move { slot: 0, target: Some(t) };
+        let mut b = build("ITEM_FULL_RESTORE");
+        b.mons[1].hp = 100;
+        b.mons[1].status = 3; // asleep
+        let acts = b.foe_double_choices(&d).unwrap();
+        assert_eq!(acts[0], battle::DoubleAction::TrainerItem { item: battle::FoeItem::from_constant("ITEM_FULL_RESTORE").unwrap(), flags: 0 }, "{acts:?}");
+        assert!(matches!(acts[1], battle::DoubleAction::Move { .. }), "the bag is empty for the right place: {acts:?}");
+        assert!(b.foe_item_slots.iter().all(Option::is_none) && b.foe_items_no == 1, "out of its place, the count stays");
+        b.play_double(&d, [pound(1), acts[0].clone(), pound(3), acts[1].clone()]).unwrap();
+        let at = |needle: &str| b.log.iter().position(|l| l == needle).unwrap_or_else(|| panic!("{needle}: {:?}", b.log));
+        let (used, restored, hit) = (at("TRAINER used FULL RESTORE!"), at("Foe RATTATA's FULL RESTORE restored health!"), b.log.iter().position(|l| l.contains("used POUND")).unwrap());
+        assert!(used < restored && restored < hit, "{:?}", b.log);
+        assert_eq!((b.mons[1].status, b.mons[1].hp > 100), (0, true), "healed and awake: {:?}", b.log);
+        // A POTION: not at 960 of 999 (39 missing is more than 20, it IS used); at 990 (9 missing) it is not.
+        let mut b = build("ITEM_POTION");
+        b.mons[1].hp = 990;
+        let acts = b.foe_double_choices(&d).unwrap();
+        assert!(matches!(acts[0], battle::DoubleAction::Move { .. }) && b.foe_item_slots[0].is_some(), "{acts:?}");
+        b.mons[1].hp = 960;
+        let acts = b.foe_double_choices(&d).unwrap();
+        assert!(matches!(acts[0], battle::DoubleAction::TrainerItem { .. }) && b.foe_item_slots[0].is_none(), "{acts:?}");
+        // The item is a first-group action: the player's partner's move comes after it too.
+        b.play_double(&d, [pound(1), acts[0].clone(), pound(3), acts[1].clone()]).unwrap();
+        assert!(b.log.iter().any(|l| l == "Foe RATTATA's POTION restored health!"), "{:?}", b.log);
+        // A battler that is not the trainer's cannot be given the trainer's item.
+        let mut b = build("ITEM_POTION");
+        let item = battle::DoubleAction::TrainerItem { item: battle::FoeItem::from_constant("ITEM_POTION").unwrap(), flags: 0 };
+        assert!(b.play_double(&d, [item, pound(0), pound(1), pound(2)]).is_err());
+    }
+
+    /// BUG-4153765a: every kind of item ShouldUseItem knows (battle_ai_switch_items.c 562-674), each read from the item's own row of the
+    /// effect table: a cure only when the item cures what the battler has (an ANTIDOTE does not wake a sleeper), X items and DIRE HIT only on the
+    /// battler's first turn, GUARD SPEC on its first turn and with no mist, an item with no row passed over, and an item of a kind the AI
+    /// does not know ending the whole walk.
+    #[test]
+    fn the_trainer_of_a_double_battle_uses_each_kind_of_item_as_firered_does() {
+        let (d, all) = data();
+        let _ = DATA.set(Some(all.clone()));
+        let core = crate::core::Data::source();
+        let item = |name: &str| battle::FoeItem::from_data(&core, core.ids[name]).unwrap_or_else(|| panic!("{name}"));
+        // The rows the six items a trainer carries are typed with are the table's own.
+        for c in ["ITEM_POTION", "ITEM_SUPER_POTION", "ITEM_HYPER_POTION", "ITEM_MAX_POTION", "ITEM_FULL_RESTORE", "ITEM_FULL_HEAL"] {
+            let (typed, made) = (battle::FoeItem::from_constant(c).unwrap(), item(c));
+            assert_eq!((typed.row.as_ref().map(|r| r[..6].to_vec()), typed.heal, typed.cure), (made.row.as_ref().map(|r| r[..6].to_vec()), made.heal, made.cure), "{c}");
+            assert_eq!(typed.row.as_ref().unwrap().get(6), made.row.as_ref().unwrap().get(6), "{c}");
+        }
+        let build = |items: &[&str]| {
+            let team = |names: &[&str]| names.iter().map(|n| mon(&d, n, 30, &["MOVE_POUND"], &all)).collect::<Vec<_>>();
+            let mut b = Battle::from_double(&d, team(&["Pikachu", "Pidgey"]), team(&["Rattata", "Spearow"]), 7).unwrap();
+            for i in 0..4 {
+                (b.mons[i].stats[0], b.mons[i].hp, b.mons[i].stats[3]) = (999, 999, if i % 2 == 1 { 90 } else { 10 });
+            }
+            b.foe_label = "TRAINER".into();
+            for (i, n) in items.iter().enumerate() {
+                b.foe_item_slots[i] = Some(item(n));
+            }
+            b.foe_items_no = items.len() as u8;
+            b
+        };
+        let pound = |t: usize| battle::DoubleAction::Move { slot: 0, target: Some(t) };
+        let used = |b: &mut Battle| -> Option<(String, u8)> {
+            match b.foe_double_choices(&d).unwrap()[0].clone() {
+                battle::DoubleAction::TrainerItem { item, flags } => Some((item.name, flags)),
+                _ => None,
+            }
+        };
+        let play = |b: &mut Battle| {
+            let acts = b.foe_double_choices(&d).unwrap();
+            b.play_double(&d, [pound(1), acts[0].clone(), pound(3), acts[1].clone()]).unwrap();
+        };
+        // A cure is for what the item cures: an ANTIDOTE does not wake a sleeper, an AWAKENING does; FULL HEAL cures all.
+        let mut b = build(&["ITEM_ANTIDOTE"]);
+        b.mons[1].status = 3;
+        assert_eq!(used(&mut b), None);
+        assert!(b.foe_item_slots[0].is_some(), "kept");
+        b.mons[1].status = 8; // poisoned
+        assert_eq!(used(&mut b), Some(("ANTIDOTE".into(), 0x10)));
+        let mut b = build(&["ITEM_ANTIDOTE"]);
+        b.mons[1].status = 8;
+        play(&mut b);
+        assert!(b.log.iter().any(|l| l == "Foe RATTATA's ANTIDOTE cured poison!"), "{:?}", b.log);
+        assert_eq!(b.mons[1].status, 0);
+        let mut b = build(&["ITEM_AWAKENING"]);
+        b.mons[1].status = 3;
+        b.mons[1].status2 |= 1 << 27;
+        assert_eq!(used(&mut b), Some(("AWAKENING".into(), 0x20)));
+        let mut b = build(&["ITEM_AWAKENING"]);
+        b.mons[1].status = 3;
+        b.mons[1].status2 |= 1 << 27;
+        play(&mut b);
+        assert!(b.log.iter().any(|l| l == "Foe RATTATA's AWAKENING woke it from its sleep!"), "{:?}", b.log);
+        assert_eq!((b.mons[1].status, b.mons[1].status2 & (1 << 27)), (0, 0));
+        let mut b = build(&["ITEM_PARALYZE_HEAL"]);
+        b.mons[1].status = 64;
+        b.mons[1].status2 |= 2; // confused as well: this item does not cure it
+        assert_eq!(used(&mut b), Some(("PARALYZE HEAL".into(), 0x2)));
+        let mut b = build(&["ITEM_PARALYZE_HEAL"]);
+        b.mons[1].status = 64;
+        b.mons[1].status2 |= 2;
+        play(&mut b);
+        assert_eq!((b.mons[1].status, b.mons[1].status2 & 7), (0, 2), "{:?}", b.log);
+        let mut b = build(&["ITEM_FULL_HEAL"]);
+        b.mons[1].status = 16;
+        assert_eq!(used(&mut b), Some(("FULL HEAL".into(), 0x8)));
+        // X items: the first turn only, every stat the row names (flags), the stage up, the line by the lowest.
+        let mut b = build(&["ITEM_X_ATTACK"]);
+        b.first_turn[1] = 0;
+        assert_eq!(used(&mut b), None);
+        let mut b = build(&["ITEM_X_ATTACK"]);
+        b.first_turn[1] = 2;
+        assert_eq!(used(&mut b), Some(("X ATTACK".into(), 0x1)), "{:?}", b.foe_double_choices(&d));
+        let mut b = build(&["ITEM_X_ATTACK"]);
+        let before = b.mons[1].stages[0];
+        play(&mut b);
+        assert_eq!(b.mons[1].stages[0], before + 1);
+        assert!(b.log.iter().any(|l| l == "Using X ATTACK, the ATTACK of Foe RATTATA rose!"), "{:?}", b.log);
+        for (n, flags, stage) in [("ITEM_X_DEFEND", 0x2, 1usize), ("ITEM_X_SPEED", 0x4, 2), ("ITEM_X_SPECIAL", 0x8, 3), ("ITEM_X_ACCURACY", 0x20, 5)] {
+            let mut b = build(&[n]);
+            let before = b.mons[1].stages[stage];
+            assert_eq!(used(&mut b), Some((n.trim_start_matches("ITEM_").replace('_', " "), flags)), "{n}");
+            let mut b = build(&[n]);
+            play(&mut b);
+            assert_eq!(b.mons[1].stages[stage], before + 1, "{n}");
+        }
+        let mut b = build(&["ITEM_DIRE_HIT"]);
+        assert_eq!(used(&mut b), Some(("DIRE HIT".into(), 0x80)));
+        let mut b = build(&["ITEM_DIRE_HIT"]);
+        play(&mut b);
+        assert!(b.mons[1].status2 & (1 << 20) != 0 && b.log.iter().any(|l| l == "Foe RATTATA used DIRE HIT to hustle!"), "{:?}", b.log);
+        // GUARD SPEC: the first turn and no mist on the side; the side's mist is set (the line is the double battle's, see double_foe_item).
+        let mut b = build(&["ITEM_GUARD_SPEC"]);
+        b.mist_turns[1] = 3;
+        assert_eq!(used(&mut b), None);
+        let mut b = build(&["ITEM_GUARD_SPEC"]);
+        b.first_turn[1] = 0;
+        assert_eq!(used(&mut b), None);
+        let mut b = build(&["ITEM_GUARD_SPEC"]);
+        assert_eq!(used(&mut b), Some(("GUARD SPEC".into(), 0)));
+        let mut b = build(&["ITEM_GUARD_SPEC"]);
+        play(&mut b);
+        assert_eq!(b.mist_turns[1], 4, "set to 5, one turn gone at the end of the turn");
+        assert!(b.log.iter().any(|l| l == "Foe RATTATA is getting pumped!"), "{:?}", b.log);
+        // An item with no row is passed over (FULL RESTORE after it is used); one of a kind the AI does not know (ETHER) ends the walk.
+        let mut b = build(&["ITEM_REPEL", "ITEM_FULL_RESTORE"]);
+        b.mons[1].hp = 100;
+        assert_eq!(used(&mut b), Some(("FULL RESTORE".into(), 0)));
+        let mut b = build(&["ITEM_ETHER", "ITEM_FULL_RESTORE"]);
+        b.mons[1].hp = 100;
+        assert_eq!(used(&mut b), None, "the walk ended at the ETHER");
+        assert!(b.foe_item_slots[1].is_some());
+    }
+
+    /// BUG-4153765a: the POKe FLUTE chosen by a battler of a double battle (BattleScript_UsePokeFlute): at its place in the turn (a first-group
+    /// action) every battler in battle that is not SOUNDPROOF wakes, the lines say so, and a sleeper in the party's reserve wakes too.
+    #[test]
+    fn the_poke_flute_wakes_every_battler_of_a_double_battle() {
+        let (d, all) = data();
+        let _ = DATA.set(Some(all.clone()));
+        let team = |names: &[&str]| names.iter().map(|n| mon(&d, n, 30, &["MOVE_POUND"], &all)).collect::<Vec<_>>();
+        let mut b = Battle::from_double(&d, team(&["Pikachu", "Pidgey", "Rattata"]), team(&["Rattata", "Spearow"]), 7).unwrap();
+        for i in 0..4 {
+            (b.mons[i].stats[0], b.mons[i].hp, b.mons[i].stats[3]) = (999, 999, if i % 2 == 1 { 90 } else { 10 });
+            b.mons[i].status = 4; // asleep
+        }
+        b.mons[3].ability = 43; // SOUNDPROOF keeps the sleep
+        b.mons[2].status2 |= 1 << 27; // a NIGHTMARE
+        b.party_order[0][2].status = 4;
+        let pound = |t: usize| battle::DoubleAction::Move { slot: 0, target: Some(t) };
+        let flute = battle::DoubleAction::Flute { player: "RED".into(), item: "POKe FLUTE".into() };
+        b.play_double(&d, [flute, pound(0), pound(1), pound(2)]).unwrap();
+        assert_eq!(b.log[0], "RED played the POKe FLUTE.", "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l.contains("awoke")), "{:?}", b.log);
+        assert_eq!([b.mons[0].status & 7, b.mons[1].status & 7, b.mons[2].status & 7], [0, 0, 0], "{:?}", b.log);
+        assert!(b.mons[3].status & 7 != 0, "SOUNDPROOF stays asleep");
+        assert_eq!(b.mons[2].status2 & (1 << 27), 0, "the NIGHTMARE goes with the sleep");
+        assert_eq!(b.party_order[0][2].status, 0, "the one in the reserve wakes too");
+        let first_move = b.log.iter().position(|l| l.contains("used POUND")).unwrap();
+        assert!(first_move > 1, "the flute plays before any move: {:?}", b.log);
+        // A foe's place cannot play it.
+        let mut b = Battle::from_double(&d, team(&["Pikachu", "Pidgey"]), team(&["Rattata", "Spearow"]), 7).unwrap();
+        let flute = battle::DoubleAction::Flute { player: "RED".into(), item: "POKe FLUTE".into() };
+        assert!(b.play_double(&d, [pound(1), flute, pound(3), pound(2)]).is_err());
     }
 
     /// Both sides' replacements in a double battle, through the engine (B-8, battle_script_commands.c 4647-4870, battle_util.c 1144-1222):

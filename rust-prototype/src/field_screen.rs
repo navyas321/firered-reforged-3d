@@ -1473,6 +1473,15 @@ fn start_double_battle(
     field.trainer_label = t.label(session.state.rival_name());
     // The rules' own lines for the trainer ("X withdrew Y!", "X sent out Z!", "X used a POTION!") say its label, as a single battle's do.
     battle.battle.foe_label = field.trainer_label.clone();
+    // The trainer's bag as BattleAI_HandleItemUseBeforeAISetup fills battleHistory (battle_ai_script_commands.c 276-283): its items in order,
+    // none left out, and the count they started at; the AI's ShouldUseItem takes each from its place.
+    battle.battle.foe_item_slots = Default::default();
+    battle.battle.foe_items_no = 0;
+    for id in t.items.iter().filter(|id| **id != 0).take(4) {
+        let at = usize::from(battle.battle.foe_items_no);
+        battle.battle.foe_item_slots[at] = firered_native_prototype::battle::FoeItem::from_data(&session.data, *id);
+        battle.battle.foe_items_no += 1;
+    }
     // sText_Trainer1WantsToBattle and sText_Trainer1SentOutTwoPkmn (battle_message.c 388, 392, chosen at 1615).
     battle.opening = vec![
         format!("{}\nwould like to battle!", field.trainer_label),
@@ -1522,6 +1531,12 @@ fn double_in_battle(field: &mut Field, screen: &mut super::battle_screen::Screen
     for slot in std::mem::take(&mut screen.battle.switched_out) {
         if let (Some(out), Some(pmon)) = (screen.battle.party_order[0].get(slot), session.state.party.get_mut(slot)) {
             out.sync_to_pokemon(pmon);
+        }
+    }
+    // The kinds the trainer sent in by its own choice (AI_TrySwitchOrUseItem's switch) are seen, as the ones it sends in for a faint are.
+    for (species, personality) in std::mem::take(&mut screen.battle.foe_sent_out) {
+        if let Some(kind) = session.data.ids.get(&format!("SPECIES_{}", species.to_ascii_uppercase())).copied() {
+            let _ = session.state.pokedex.set_seen(kind, personality);
         }
     }
     screen.party_slot = screen.battle.party_active[0];
