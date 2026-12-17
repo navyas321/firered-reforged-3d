@@ -44,7 +44,7 @@ pub(super) const BEATS: &[Beat] = &[
     // (data check of 12-16: a flood fill of the room with its boulders as walls reaches 18 cells and no way to B4F; a search over the boulders finds
     // the way in 53 steps). A walk with `Go` stands there; `Clear` pushes them aside, to the cell above the ladder (5, 18, not the warp: `clear` never steps onto one).
     Beat { name: "The Ruby Path's RUBY", reached: |w| has_item(w.session, "ITEM_RUBY"), acts: &[Act::Clear("mt_ember_ruby_path_b2f", (13, 8)), Act::Clear("mt_ember_ruby_path_b3f", (5, 18)), Act::Go("mt_ember_ruby_path_b5f", None), Act::Take("Ruby")] },
-    Beat { name: "The RAINBOW PASS from CELIO", reached: |w| has_item(w.session, "ITEM_RAINBOW_PASS"), acts: &[Act::Sail("one_island_center", None), Act::Talk("one_island_center", "Celio")] },
+    Beat { name: "The RAINBOW PASS from CELIO", reached: |w| has_item(w.session, "ITEM_RAINBOW_PASS"), acts: &[Act::Go("mt_ember_ruby_path_b3f", None), Act::Go("mt_ember_ruby_path_b2f", None), Act::Go("mt_ember_ruby_path_b1f", None), Act::Sail("one_island_center", None), Act::Talk("one_island_center", "Celio")] },
     // ---- P03: Four Island's Icefall Cave: the Rockets of its back room beaten, LORELEI's HM07.
     Beat {
         name: "The ferry from One Island to Four Island",
@@ -127,6 +127,14 @@ mod tests {
         for who in ["Grunt1", "Grunt2"] {
             assert!(beat.acts.iter().any(|a| matches!(a, Act::Talk("mt_ember_exterior", w) if *w == who)), "{who} is talked to");
         }
+    }
+
+    /// P02.8 (BUG-4ef4e95e): the way back from the RUBY is walked a floor at a time (B3F, B2F, B1F), then sailed, never as one plan from B5F.
+    #[test]
+    fn the_way_back_from_the_ruby_goes_floor_by_floor() {
+        let beat = BEATS.iter().find(|b| b.name == "The RAINBOW PASS from CELIO").expect("the beat");
+        let maps: Vec<&str> = beat.acts.iter().filter_map(|a| match a { Act::Go(m, None) | Act::Sail(m, None) => Some(*m), _ => None }).collect();
+        assert_eq!(maps, ["mt_ember_ruby_path_b3f", "mt_ember_ruby_path_b2f", "mt_ember_ruby_path_b1f", "one_island_center"]);
     }
 
     /// P05 reads the Rocket Warehouse's door before it goes in: the door is a sign of the meadow (FiveIsland_Meadow map.json bg_events, the
