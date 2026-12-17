@@ -2530,7 +2530,7 @@ pub(super) fn drive(
         }
         Act::Grant(item) => {
             let sess = &mut *session;
-            match sess.data.ids.get(*item).copied() {
+            match sess.data.ids.get(item).copied() {
                 Some(id) => {
                     sess.state.bag.add(&sess.data, &mut sess.state.events, id, 1);
                     sm.note(format!("GRANT: {item} put in the bag (a stretch of the game the walker does not play)"));
