@@ -69,7 +69,7 @@
     "tanoby_ruins_weepth_chamber",
     "three_island_dunsparce_tunnel"
   ],
-  "changes": "The Sevii Islands' caves, made by rule from a donor cave, wore the donor's most widespread steep picture on their walls: a grey column block (Mt. Ember's summit path, the Ember Spa, Lost Cave and others) or a ground picture. Their walls now wear the donor's own rock cliff picture, are as high as its cliffs, and their tops wear its cliff top.",
+  "changes": "The Sevii Islands' caves, made by rule from a donor cave, wore the donor's most widespread steep picture on their walls: a grey column block (Mt. Ember's summit path, the Ember Spa, Lost Cave and others) or a ground picture. Their walls now wear the donor's own rock cliff picture, stand two to three tiles high (as tall as the donor's tallest cliffs, never lower than a person), and their tops wear its cliff top.",
   "gains": "the Sevii caves' walls look like cave rock instead of a flat grey slab",
   "at": "1.0.0"
 }
