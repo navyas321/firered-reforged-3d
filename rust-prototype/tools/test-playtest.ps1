@@ -980,7 +980,7 @@ throw "$Mode failed: the result says it did not pass (kept: *.failed-1.* in $d)"
 '@
     $prWt = Join-Path $top 'paired-wt'; $prBaseWt = Join-Path $top 'paired-base-wt'; $prBaseCi = Join-Path $top 'paired-base-ci'; $prData = Join-Path $top 'paired-data'
     New-Item -ItemType Directory -Force (Join-Path $prWt 'rust-prototype\tools'), (Join-Path $prBaseWt 'rust-prototype\tools'), (Join-Path $prBaseCi 'data'), $prData | Out-Null
-    foreach ($f in 'playtest.ps1', 'pc-lock.ps1', 'exe-stamp.ps1', 'tour-plan.ps1', 'stutter_paired.py') { Copy-Item -Force (Join-Path $here $f) (Join-Path $prWt 'rust-prototype\tools') }
+    foreach ($f in 'playtest.ps1', 'pc-lock.ps1', 'exe-stamp.ps1', 'run-shaders.ps1', 'tour-plan.ps1', 'stutter_paired.py') { Copy-Item -Force (Join-Path $here $f) (Join-Path $prWt 'rust-prototype\tools') }
     $fakeStutter | Set-Content -Encoding ascii (Join-Path $prWt 'rust-prototype\tools\run-smoke.ps1')
     $fakeStutter | Set-Content -Encoding ascii (Join-Path $prBaseWt 'rust-prototype\tools\run-smoke.ps1')
     '{ "legs": [], "checks": [ { "id": "C03", "title": "the stutter, paired", "written": true, "mode": "stutter-smoke", "arguments": ["--stutter-smoke"], "env": {}, "paired": true }, { "id": "C04", "title": "on an install copy", "written": true, "mode": "ride-smoke", "arguments": ["--ride-smoke"], "env": {}, "needs_assets": true } ] }' | Set-Content -Encoding ascii (Join-Path $prWt 'rust-prototype\playtest-route.json')
