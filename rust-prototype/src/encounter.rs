@@ -285,6 +285,15 @@ pub fn forced_movement(behavior: u16) -> bool {
     matches!(behavior, 0x40..=0x48 | 0x50..=0x57 | 0x13 | 0x23)
 }
 
+/// The wild foe of the kinds check (`--battle-looks-kind`): the Pokemon the game makes for the kind. UNOWN is made as the game makes it (a Tanoby
+/// chamber's slot: `fr_forms::unown::wild`, here the second chamber's first slot, the letter C), every other kind by `create_land_mon`.
+pub fn create_kind_proof_mon(data: &crate::core::Data, state: &mut crate::core::State, name: &str, level: u8) -> Result<crate::core::Pokemon, String> {
+    if name.eq_ignore_ascii_case("unown") {
+        return crate::fr_forms::unown::wild(data, state, 1, 0, level);
+    }
+    create_land_mon(data, state, name, level)
+}
+
 /// GenerateWildMon -> CreateMonWithNature. Unown requires its separate generator.
 pub fn create_land_mon(
     data: &crate::core::Data,
@@ -647,6 +656,19 @@ pub(crate) mod tests {
         assert_eq!(modifiers.flute, 1);
         assert!(modifiers.cleanse_tag);
         assert!(!modifiers.cycling);
+    }
+
+    #[test]
+    fn the_kinds_check_makes_unown_as_the_game_does_and_every_other_kind_as_a_land_mon() {
+        let core = crate::core::Data::source();
+        let mut state = crate::core::State::new(&core, 42, 1234);
+        assert!(create_land_mon(&core, &mut state, "UNOWN", 4).is_err());
+        let unown = create_kind_proof_mon(&core, &mut state, "UNOWN", 4).unwrap();
+        assert_eq!(unown.species, core.id("SPECIES_UNOWN").unwrap());
+        assert_eq!(crate::fr_forms::unown::key(crate::fr_forms::unown::letter(unown.personality)), "unown_c");
+        let deoxys = create_kind_proof_mon(&core, &mut state, "DEOXYS", 4).unwrap();
+        assert_eq!(deoxys.species, core.id("SPECIES_DEOXYS").unwrap());
+        assert!(create_kind_proof_mon(&core, &mut state, "MISSING", 4).is_err());
     }
 
     #[test]
