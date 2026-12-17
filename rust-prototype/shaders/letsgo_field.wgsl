@@ -423,15 +423,29 @@ fn water_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
 #ifdef VERTEX_COLORS
     vc = in.color;
 #endif
-    // The importer's tone for this sea (the glb's base colour lifted toward the in-game surface, times its first picture) is the sea's look as it was:
-    // the wave pictures only move light and dark across it (Let's Go's raw deep/base colours read as a saturated violet here).
+    // S2b (coordinator on water-exe2, Route 19: a flat pale grey-lavender floor): a SEA BLUE clearly bluer and darker than the sky, looking down near the
+    // camera the water is deepest and bluest, toward the horizon it lightens (view-angle term); light and dark bands move over it (two crossing sine
+    // waves on world position, normal-driven so the sun glints ride them), seen at the camera's distance; the importer's tone still sets the hue family.
     let tone = (*pbr_input).material.base_color.rgb;
-    let ripple = smoothstep(0.25, 0.75, w);
-    let col = tone * mix(0.72, 1.18, ripple) * vc.rgb;
+    let wp = in.world_position.xyz;
+    let ndv = saturate(dot(normalize((*pbr_input).N), normalize((*pbr_input).V)));
+    let fres = pow(1.0 - ndv, 2.5);
+    let b1 = sin(dot(wp.xz, vec2<f32>(1.3, 0.7)) + t * 0.9 + 1.6 * sin(dot(wp.xz, vec2<f32>(-0.6, 1.1)) + t * 0.5));
+    let b2 = sin(dot(wp.xz, vec2<f32>(-0.8, 1.5)) * 1.7 - t * 0.7);
+    let bands = 0.5 + 0.25 * b1 + 0.25 * b2;
+    let deep = vec3<f32>(0.03, 0.18, 0.46);
+    let shallow = mix(vec3<f32>(0.14, 0.42, 0.72), tone * vec3<f32>(0.7, 0.9, 1.0), 0.3);
+    let lift = clamp(0.15 + 0.7 * fres + 0.35 * (smoothstep(0.25, 0.75, w) - 0.5), 0.0, 1.0);
+    var col = mix(deep, shallow, lift);
+    col = col * mix(0.78, 1.22, bands);
+    col = col * mix(vec3<f32>(1.0), vc.rgb, 0.35);
     (*pbr_input).material.base_color = vec4<f32>(col, vc.a);
     if ((lg.flags & F_T4) != 0u) {
         let n = textureSample(t4_tex, t4_smp, uv * 2.0 + s1 * t).xy * 2.0 - 1.0;
-        (*pbr_input).N = normalize((*pbr_input).N + vec3<f32>(n.x, 0.0, n.y) * 0.25);
+        let nb = vec2<f32>(b1 - b2, b1 + b2) * 0.12;
+        (*pbr_input).N = normalize((*pbr_input).N + vec3<f32>(n.x * 0.35 + nb.x, 0.0, n.y * 0.35 + nb.y));
+    } else {
+        (*pbr_input).N = normalize((*pbr_input).N + vec3<f32>(b1 - b2, 0.0, b1 + b2) * 0.12);
     }
     (*pbr_input).material.perceptual_roughness = 0.18;
 }
