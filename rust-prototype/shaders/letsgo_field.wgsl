@@ -166,6 +166,7 @@ const F_SCENT_KEEP: u32 = 2097152u;
 const F_SCENT_OBJECT: u32 = 4194304u;
 // Leaves (letsgo_material.rs F_LEAVES, D-862): a tree, hedge or potted plant, cleared whole in front of the lens at any height.
 const F_LEAVES: u32 = 8388608u;
+const F_POOL: u32 = 33554432u;
 // The same bit marks exactly the Pokemon materials (letsgo_material::keeps_painted_darks: kind CHAR, a shader starting "Poke"):
 // the colour-pop rule below is theirs.
 const F_POKEMON: u32 = 262144u;
@@ -401,6 +402,8 @@ fn char_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
 // speeds (calmed: WATER_SPEED), their mix picks the colour between its deep and base colours, the mesh's vertex colour (teal out at sea, white and
 // clearer at the shore, its alpha the sheet's edge) tints it, its normal map gives small moving glints, and the surface is glossy.
 const WATER_SPEED: f32 = 0.1;
+const WATER_KNEE: f32 = 0.62;
+const WATER_PEAK: f32 = 0.82;
 fn water_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
 #ifdef VERTEX_UVS_A
     let uv = in.uv;
@@ -441,7 +444,15 @@ fn water_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
     var col = mix(deep, shallow, lift);
     col = col * mix(0.78, 1.22, bands);
     col = col * mix(vec3<f32>(1.0), vc.rgb, 0.35);
-    (*pbr_input).material.base_color = vec4<f32>(col, vc.a);
+    var alpha = vc.a;
+    if ((lg.flags & F_POOL) != 0u) {
+        // A room's pool: a lighter, clearer tone than the sea (turquoise), see-through to its floor and sides, the same moving bands and soft highlight.
+        let pool_deep = vec3<f32>(0.10, 0.52, 0.66);
+        let pool_shallow = vec3<f32>(0.34, 0.80, 0.88);
+        col = mix(pool_deep, pool_shallow, 0.35 + 0.65 * lift) * mix(0.88, 1.12, bands);
+        alpha = 0.72;
+    }
+    (*pbr_input).material.base_color = vec4<f32>(col, alpha);
     if ((lg.flags & F_T4) != 0u) {
         let n = textureSample(t4_tex, t4_smp, uv * 2.0 + s1 * t).xy * 2.0 - 1.0;
         let nb = vec2<f32>(b1 - b2, b1 + b2) * 0.12 * calm;
@@ -449,7 +460,7 @@ fn water_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
     } else {
         (*pbr_input).N = normalize((*pbr_input).N + vec3<f32>(b1 - b2, 0.0, b1 + b2) * 0.12 * calm);
     }
-    (*pbr_input).material.perceptual_roughness = 0.18;
+    (*pbr_input).material.perceptual_roughness = 0.3;
 }
 
 // S2c: the foam (Let's Go's wave kind) reads as white foam on the new water: its picture's light and dark kept, pulled toward white, its edge breathing
@@ -598,6 +609,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         out.color = vec4<f32>(foliage_shading(in, pbr_input), pbr_input.material.base_color.a);
     } else {
         out.color = apply_pbr_lighting(pbr_input);
+        if (lg.kind == KIND_WATER) {
+            // The sun's highlight on the sea is soft: the brightest channel is rolled off toward WATER_PEAK (never pure white over an area), the hue kept,
+            // so a grazing streak reads as a pale blue glint instead of a white slab.
+            let m = max(out.color.r, max(out.color.g, out.color.b));
+            if (m > WATER_KNEE) {
+                let capped = WATER_KNEE + (WATER_PEAK - WATER_KNEE) * (1.0 - exp(-(m - WATER_KNEE) * 2.5));
+                out.color = vec4<f32>(out.color.rgb * (capped / m), out.color.a);
+            }
+        }
     }
     if (lg.kind != KIND_SKY && on && !toon) {
         let ndv = saturate(dot(normalize(pbr_input.N), normalize(pbr_input.V)));

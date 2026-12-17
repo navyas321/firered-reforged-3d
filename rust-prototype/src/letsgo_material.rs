@@ -53,6 +53,8 @@ const F_SCENT_OBJECT: u32 = 4194304;
 const F_LEAVES: u32 = 8388608;
 /// An overlay decal (`is_overlay_decal`): only the pipeline reads this bit (its depth bias), the shader never does.
 const F_DECAL: u32 = 16777216;
+/// A room's pool surface (`pool_water`): the sea's water look in a lighter pool tone (letsgo_field.wgsl).
+const F_POOL: u32 = 33554432;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -912,6 +914,58 @@ pub(super) fn swap(
         if kind == KIND_GAS {
             gas_entity(&mut c, entity, shading.effects);
         }
+    }
+}
+
+/// A room's pool (Misty's gym, presentation.rs RC-27) takes the sea's water look: its ripples, body and soft highlight, in a lighter pool tone, see-through to the
+/// pool's floor and sides. The surface is built by the game over the room's water cells (not a mesh of the room model), so no glTF extras mark it for `swap`;
+/// this gives each such surface one shared field material of the water kind, without textures (the shader's own bands and ripples).
+pub(super) fn pool_water(
+    mut c: Commands,
+    pools: Query<Entity, (With<super::presentation::PoolWater>, Without<LgSeen>)>,
+    mut field: ResMut<Assets<FieldMaterial>>,
+    fade_buffer: Res<FadeBuffer>,
+    p: Res<Preferences>,
+    mut shared: Local<Option<Handle<FieldMaterial>>>,
+) {
+    for entity in &pools {
+        let handle = shared.get_or_insert_with(|| {
+            field.add(FieldMaterial {
+                base: StandardMaterial { base_color: Color::srgba(0.55, 0.85, 0.92, 0.8), perceptual_roughness: 0.3, reflectance: 0.5, alpha_mode: AlphaMode::Blend, ..default() },
+                extension: LgExt {
+                    p: LgParams {
+                        kind: KIND_WATER,
+                        flags: F_POOL | if p.letsgo_shading { F_ON } else { 0 },
+                        discard: 0.,
+                        light_ref: LIGHT_REF,
+                        shadow: Vec4::ONE,
+                        rim_color: Vec4::ONE,
+                        rim: Vec4::ZERO,
+                        base: Vec4::ONE,
+                        deep: Vec4::ONE,
+                        scroll_a: Vec4::new(0.6, 0.4, -0.5, 0.7),
+                        scroll_b: Vec4::ZERO,
+                        tune: TUNE,
+                        white: Vec4::ZERO,
+                        stripe: Vec4::ZERO,
+                        stripe_field: Vec4::ZERO,
+                        stripe_edge: Vec4::ZERO,
+                        stripe_middle: Vec4::ZERO,
+                    },
+                    t0: None,
+                    t1: None,
+                    t2: None,
+                    t3: None,
+                    t4: None,
+                    t5: None,
+                    cloud: None,
+                    fade: fade_buffer.0.clone(),
+                },
+            })
+        });
+        c.entity(entity)
+            .remove::<MeshMaterial3d<StandardMaterial>>()
+            .insert((MeshMaterial3d(handle.clone()), LgSeen, bevy::light::NotShadowReceiver));
     }
 }
 

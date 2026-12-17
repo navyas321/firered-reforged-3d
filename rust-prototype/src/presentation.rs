@@ -2981,6 +2981,9 @@ fn spawn_slot_machines(c: &mut Commands, a: &Art, m: &firered_native_prototype::
         block(c, a, Vec3::new(x, 1.16, z), Vec3::new(0.5, 0.1, 0.5), GOLD);
     }
 }
+/// A room's pool surface: `letsgo_material::pool_water` gives it the water look.
+#[derive(Component)]
+pub(super) struct PoolWater;
 /// Quads gathered into one mesh, their texture laid in world space (`per` cells to a repeat).
 #[derive(Default)]
 struct Quads {
@@ -3196,15 +3199,15 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     // edges (in the floor's own picture) going down to it.
     if !plan.water.is_empty() {
         const DEPTH: f32 = 0.3;
+        // The pool's floor and the sides down to it, seen through the water.
+        const BED: f32 = 0.9;
         let mut surface = Quads::default();
-        let mut net = Quads::default();
         let mut edges = Quads::default();
+        let mut bed = Quads::default();
         for cell in &plan.water {
             let r = Rect::of_cell(*cell);
             surface.floor(r, -DEPTH, 1.);
-            if let Some(w) = &look.water {
-                net.floor(r, -DEPTH + 0.002, w.cells);
-            }
+            bed.floor(r, -BED, 1.);
             for (d, n) in [(Cell(1, 0), Vec3::NEG_X), (Cell(-1, 0), Vec3::X), (Cell(0, 1), Vec3::NEG_Z), (Cell(0, -1), Vec3::Z)] {
                 let o = cell.offset(d);
                 if !plan.floor.contains(&o) {
@@ -3212,18 +3215,17 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
                 }
                 let (x, z) = (r.lo[0] + (r.hi[0] - r.lo[0]) * (d.0 as f32 + 1.) / 2., r.lo[1] + (r.hi[1] - r.lo[1]) * (d.1 as f32 + 1.) / 2.);
                 let along = if d.0 != 0 { Vec3::new(0., 0., 0.5) } else { Vec3::new(0.5, 0., 0.) };
-                let (lo, hi) = (Vec3::new(x, -DEPTH, z) - along, Vec3::new(x, -DEPTH, z) + along);
-                let up = Vec3::new(0., DEPTH, 0.);
-                edges.quad([lo, hi, hi + up, lo + up], n, [[0., 0.], [1., 0.], [1., 0.3], [0., 0.3]]);
+                let (lo, hi) = (Vec3::new(x, -BED, z) - along, Vec3::new(x, -BED, z) + along);
+                let up = Vec3::new(0., BED, 0.);
+                edges.quad([lo, hi, hi + up, lo + up], n, [[0., 0.], [1., 0.], [1., 0.9], [0., 0.9]]);
             }
         }
         // stills10-cerulean-gym-no-pool: the room's own water (Let's Go's pool); a room made before the import gave it one (Setup not run again)
         // has no `water` in its rooms.json and keeps the field's water colour.
-        surface.spawn(c, meshes, look.water.as_ref().map_or_else(|| a.colors[WATER].clone(), |w| w.body.clone()));
-        // The net map's ripples lie over the body as added light (Let's Go's WaterNetTex01), only where the room has its own water.
-        if let Some(w) = &look.water {
-            net.spawn(c, meshes, w.net.clone());
+        if let Some(e) = surface.spawn(c, meshes, look.water.as_ref().map_or_else(|| a.colors[WATER].clone(), |w| w.body.clone())) {
+            c.entity(e).insert(PoolWater);
         }
+        bed.spawn(c, meshes, look.floor.0.clone());
         edges.spawn(c, meshes, look.floor.0.clone());
     }
     // A floor cell whose behaviour the player must see: FireRed's own picture of that cell on the room's floor.

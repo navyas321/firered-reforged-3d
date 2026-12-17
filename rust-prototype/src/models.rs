@@ -2768,8 +2768,13 @@ fn scene_ready(
         Role::Portrait(i) => RenderLayers::layer(super::portraits::LAYER_BASE + i),
         _ => RenderLayers::layer(0),
     };
+    let field_swimmer = !matches!(root.role, Role::Battle(_) | Role::Sheet | Role::SheetField | Role::Portrait(_));
     for child in children.iter_descendants(event.entity) {
         c.entity(child).insert(layers.clone());
+        // A swimmer or tuber on the field casts no shadow: it would lie on the sea bed seen through the water (owner 12-17).
+        if field_swimmer && firered_native_prototype::swim::lies(&root.key) {
+            c.entity(child).insert(bevy::light::NotShadowCaster);
+        }
         // Parts Let's Go shows only in special moves (the importer marks them, D-36) start hidden.
         if extras.get(child).is_ok_and(|x| x.value.contains("lg_hidden")) {
             c.entity(child).insert(Visibility::Hidden);
@@ -2864,6 +2869,75 @@ fn attach_clips(
         }
     }
     true
+}
+
+/// The soft ring round a swimmer on the water (owner 12-17, "swimmers swim"): a flat translucent ring at the waterline round his hip, widening and fading
+/// with the swell. One per lying swimmer; it follows him and goes when he leaves the water.
+#[derive(Component)]
+pub(super) struct SwimRing(Entity);
+
+fn ring_mesh() -> Mesh {
+    use bevy::mesh::{Indices, PrimitiveTopology};
+    // Three radii (inner and outer edges clear, the middle faint) in 24 steps: a ring with no hard edge.
+    const STEPS: usize = 24;
+    let radii = [(0.55_f32, 0.0_f32), (0.85, 0.42), (1.2, 0.0)];
+    let mut pos = Vec::new();
+    let mut col = Vec::new();
+    for (r, a) in radii {
+        for i in 0..STEPS {
+            let t = i as f32 / STEPS as f32 * std::f32::consts::TAU;
+            pos.push([r * t.cos(), 0., r * t.sin()]);
+            col.push([1., 1., 1., a]);
+        }
+    }
+    let mut idx = Vec::new();
+    for band in 0..2 {
+        for i in 0..STEPS {
+            let (a, b) = ((band * STEPS + i) as u32, (band * STEPS + (i + 1) % STEPS) as u32);
+            let (c2, d) = (a + STEPS as u32, b + STEPS as u32);
+            idx.extend([a, c2, b, b, c2, d]);
+        }
+    }
+    let normals = vec![[0., 1., 0.]; pos.len()];
+    Mesh::new(PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
+        .with_inserted_indices(Indices::U32(idx))
+}
+
+pub(super) fn swim_rings(
+    mut c: Commands,
+    time: Res<Time>,
+    catalog: Res<Catalog>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut shared: Local<Option<(Handle<Mesh>, Handle<StandardMaterial>)>>,
+    swimmers: Query<(Entity, &Character, &GlobalTransform, &Visibility), Without<SwimRing>>,
+    mut rings: Query<(Entity, &SwimRing, &mut Transform), With<SwimRing>>,
+) {
+    let (mesh, material) = shared.get_or_insert_with(|| {
+        (
+            meshes.add(ring_mesh()),
+            materials.add(StandardMaterial { base_color: Color::srgba(0.9, 0.97, 1., 0.55), unlit: true, alpha_mode: AlphaMode::Blend, double_sided: true, cull_mode: None, ..default() }),
+        )
+    }).clone();
+    let t = time.elapsed_secs();
+    let mut has = HashSet::new();
+    for (ring, owner, mut at) in &mut rings {
+        let Ok((_, root, global, shown)) = swimmers.get(owner.0) else { c.entity(ring).despawn(); continue };
+        if !root.swimming || *shown == Visibility::Hidden { c.entity(ring).despawn(); continue };
+        let hip = global.transform_point(Vec3::new(0., catalog.height(&root.key) * 0.5, 0.));
+        let swell = 1. + 0.08 * (t * 1.6 + (owner.0.to_bits() % 97) as f32).sin();
+        *at = Transform::from_translation(Vec3::new(hip.x, hip.y + 0.02, hip.z)).with_scale(Vec3::splat(swell));
+        has.insert(owner.0);
+    }
+    for (e, root, global, shown) in &swimmers {
+        if root.swimming && *shown != Visibility::Hidden && !has.contains(&e) {
+            let hip = global.transform_point(Vec3::new(0., catalog.height(&root.key) * 0.5, 0.));
+            c.spawn((SwimRing(e), Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), Transform::from_translation(Vec3::new(hip.x, hip.y + 0.02, hip.z)), bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+        }
+    }
 }
 
 /// Models whose scene was ready before their clip list: attach the clips once it is loaded.
@@ -3004,7 +3078,7 @@ pub(super) fn update(
                             let cell = firered_native_prototype::Cell(at[0].round() as i32, at[1].round() as i32);
                             if let Some(depth) = firered_native_prototype::swim::sink(s.world.map(&s.game.map), cell, catalog.height(&root.key)) {
                                 let surface = scenery.surface(p.letsgo_scenery, &s.game.map, at[0], at[1]);
-                                if firered_native_prototype::swim::lies(&root.key) {
+                                if firered_native_prototype::swim::pose(&root.key, true) == firered_native_prototype::swim::Pose::Lying {
                                     let (y, back) = firered_native_prototype::swim::lie_origin(surface, catalog.height(&root.key));
                                     transform.translation.y = y + firered_native_prototype::swim::bob(now, f32::from(id));
                                     lying = Some(back);

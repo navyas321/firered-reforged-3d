@@ -33,6 +33,19 @@ pub fn lies(key: &str) -> bool {
     let k = key.to_ascii_lowercase();
     k.contains("swimmer") || k.contains("tuber")
 }
+/// How a person (model key `key`) is drawn this frame; `on_water` is whether his cell is water (the draw site asks this and nothing else).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pose {
+    /// Not on water: his own drawing, untouched.
+    Land,
+    /// On water but not a swimmer or tuber (a Lapras rider, a person who wades): sunk to the water line, upright.
+    Sunk,
+    /// A swimmer or tuber on water: lying forward at the surface, with the soft ring round him.
+    Lying,
+}
+pub fn pose(key: &str, on_water: bool) -> Pose {
+    if !on_water { Pose::Land } else if lies(key) { Pose::Lying } else { Pose::Sunk }
+}
 /// Where a lying person's origin (his feet) goes so that his hip is at `surface`: (its height, how far behind the hip along his facing, metres).
 pub fn lie_origin(surface: f32, height: f32) -> (f32, f32) {
     let hip = height.max(0.5) * HIP;
@@ -92,5 +105,18 @@ mod tests {
         let hip = 1.65 * HIP;
         assert!((y - (-0.5 - hip * LIE_PITCH.cos())).abs() < 1e-6 && back > 0.7 * hip, "feet under the surface, behind the hip: {y} {back}");
         assert!(y > -0.5 - hip, "less sunk than standing at the hip");
+    }
+
+    /// The pose chosen at the draw site for (kind, on_water): a swimmer or tuber lies only on water; the same kind on land, and any other kind, never lie.
+    #[test]
+    fn the_pose_follows_the_kind_and_the_cell() {
+        for kind in ["tr0036_00_swimmerm", "tr0037_02_swimmerf", "TUBER_M_WATER"] {
+            assert_eq!(pose(kind, true), Pose::Lying, "{kind} on water");
+            assert_eq!(pose(kind, false), Pose::Land, "{kind} on land");
+        }
+        for kind in ["tr0033_00_woman", "red", "lapras", "seagallop"] {
+            assert_ne!(pose(kind, true), Pose::Lying, "{kind} on water");
+            assert_eq!(pose(kind, false), Pose::Land, "{kind} on land");
+        }
     }
 }
