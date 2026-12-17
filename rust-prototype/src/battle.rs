@@ -1013,7 +1013,7 @@ pub fn base_damage_in(
 }
 /// `base_damage_in` with REFLECT (physical branch) or LIGHT SCREEN (special branch) up on the defender's side,
 /// not for a critical hit: the damage halved after the burn's halving, before the weather (pokemon.c 2541-2548,
-/// 2591-2598; doubles' two thirds not built). `screen` says the matching screen is up.
+/// 2591-2598; a double battle's two thirds are `Doubles`). `screen` says the matching screen is up.
 #[allow(clippy::too_many_arguments)]
 pub fn base_damage_screened(
     attacker: &Mon,
@@ -4416,7 +4416,7 @@ impl Battle {
         self.mons[side].moves.iter().position(|m| m == id)
     }
     /// A Pokémon comes in on `side`: SwitchInClearSetData without BATON PASS (battle_main.c 2329-2431; BATON PASS,
-    /// which keeps some of this, is not built). The field calls this for every send-in. In order:
+    /// which keeps some of this, is `enter_passing`). The field calls this for every send-in. In order:
     /// - the one coming in: every stat stage back to 0 (6 here), status2 and status3 to 0 (confusion, the lock and
     ///   the rampage, FORESIGHT, the sports, LEECH SEED on it, out of reach, a sure hit on it);
     /// - the other battlers: escape prevention, the sure hit and infatuation with this side, and a wrap this side

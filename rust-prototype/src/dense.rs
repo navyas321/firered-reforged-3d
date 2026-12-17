@@ -602,9 +602,9 @@ mod tests {
     #[test]
     fn the_particles_follow_the_games_clock() {
         let mut app = App::new();
-        let path = std::env::temp_dir().join(format!("fr3d-dense-clock-test-config-{}.ini", firered_native_prototype::test_run_id()));
+        let path = firered_native_prototype::TestPath::new(format!("fr3d-dense-clock-test-config-{}.ini", firered_native_prototype::test_run_id()));
         let _ = std::fs::remove_file(&path);
-        app.insert_resource(super::super::Preferences::load(path)).insert_resource(Time::<EffectSimulation>::default()).add_systems(Update, follow_clock);
+        app.insert_resource(super::super::Preferences::load(path.to_path_buf())).insert_resource(Time::<EffectSimulation>::default()).add_systems(Update, follow_clock);
         app.update();
         assert_eq!(app.world().resource::<Time<EffectSimulation>>().relative_speed(), 1.);
         app.world_mut().resource_mut::<super::super::Preferences>().game_speed = 4;

@@ -72,8 +72,8 @@ mod tests {
         serde_json::from_slice(&std::fs::read(file.with_extension("camera.json")).unwrap()).unwrap()
     }
 
-    fn dir(name: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("fr3d-still-camera-{name}-{}", firered_native_prototype::test_run_id()));
+    fn dir(name: &str) -> firered_native_prototype::TestPath {
+        let d = firered_native_prototype::TestPath::new(format!("fr3d-still-camera-{name}-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&d).unwrap();
         d
     }
@@ -84,7 +84,8 @@ mod tests {
         let at = Transform::from_xyz(5., 3., 9.).looking_at(Vec3::new(5., 0.4, 2.), Vec3::Y);
         let projection = Projection::Perspective(PerspectiveProjection { fov: 60_f32.to_radians(), aspect_ratio: 16. / 9., near: 0.05, far: 700., ..default() });
         let mut w = world_with(projection.clone(), at);
-        let still = dir("perspective").join("tour-route3-n.png");
+        let folder = dir("perspective");
+        let still = folder.join("tour-route3-n.png");
         write(&mut w, &still);
         let got = read(&still);
         let g = GlobalTransform::from(at);
@@ -103,7 +104,8 @@ mod tests {
 
     #[test]
     fn an_orthographic_view_says_its_kind_and_its_scale_near_and_far() {
-        let still = dir("ortho").join("a.png");
+        let folder = dir("ortho");
+        let still = folder.join("a.png");
         let ortho = OrthographicProjection::default_3d();
         let mut w = world_with(Projection::Orthographic(ortho.clone()), Transform::from_xyz(0., 24., 22.).looking_at(Vec3::ZERO, Vec3::Y));
         write(&mut w, &still);
@@ -115,7 +117,8 @@ mod tests {
 
     #[test]
     fn a_still_with_no_active_scene_camera_removes_the_old_line_of_that_name() {
-        let still = dir("ortho_gone").join("a.png");
+        let folder = dir("ortho_gone");
+        let still = folder.join("a.png");
         let mut w = world_with(Projection::Orthographic(OrthographicProjection::default_3d()), Transform::from_xyz(0., 24., 22.).looking_at(Vec3::ZERO, Vec3::Y));
         write(&mut w, &still);
         assert!(still.with_extension("camera.json").exists());
