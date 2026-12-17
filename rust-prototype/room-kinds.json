@@ -376,7 +376,8 @@
    "class": "piece",
    "letsgo": [
     "shelf"
-   ]
+   ],
+   "repeat": true
   },
   "kitchen": {
    "class": "piece",

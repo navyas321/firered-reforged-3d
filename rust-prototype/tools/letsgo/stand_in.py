@@ -570,6 +570,67 @@ def made_faces(fm, ground, looks, is_wall, holes=(), beds=()):
     return dict(floor=floor, wall=wall)
 
 
+# BUG-eb1fffef: a Kanto cave's own cliff picture. Let's Go names the cliff pictures of its caves cliffNNN_..._<area>
+# (cliff002_01_r020d01_grd003 in Mt. Moon and the Seafoam Islands, cliff001_03_r011d01_grd004_03 in Diglett's Cave); its gate
+# models (cavegate01_*_com), floors (grd*) and crystals are no cliff, whatever they cover steeply.
+CAVE_CLIFF = re.compile(r'^cliff\d+_')
+
+
+def cave_cliff_looks(mat_tris):
+    """BUG-eb1fffef: a cave's own rock, from its scenes' faces [(material, triangle)] (tiles): of the materials in a cave cliff's
+    picture (CAVE_CLIFF), the one on the most steep area, and how high its steep faces stand over their cells (the median of
+    each cell's reach, as donor_looks measures a donor's walls). Returns dict(wall=material, wall_height=tiles); a cave that
+    draws no cliff stops the import by name (SeviiError)."""
+    area, cells = {}, {}
+    for mat, t in mat_tris:
+        if CAVE_CLIFF.match(mat) and _normal_y(t) < 1.0 - FLOOR_NORMAL:
+            area[mat] = area.get(mat, 0.0) + _area(t)
+    if not area:
+        raise SeviiError('the cave draws no cliff (no steep face in a cliffNNN_ picture)')
+    wall = max(sorted(area), key=area.get)
+    for mat, t in mat_tris:
+        if mat == wall and _normal_y(t) < 1.0 - FLOOR_NORMAL:
+            c = (math.floor(sum(v[0] for v in t) / 3 + 0.5), math.floor(sum(v[2] for v in t) / 3 + 0.5))
+            lo, hi = cells.get(c, (math.inf, -math.inf))
+            cells[c] = (min(lo, min(v[1] for v in t)), max(hi, max(v[1] for v in t)))
+    return dict(wall=wall, wall_height=statistics.median(hi - lo for lo, hi in cells.values()))
+
+
+def rock_least(ground, x, z):
+    """BUG-eb1fffef: how high cell (x, z)'s rock top must stand to count as drawn: the highest ground over the cell plus twice the
+    importer's cover threshold (world_fit.HIGH). The cover count takes each triangle's ground at its centroid
+    (wall_faces.drawn_samples), so the cell is sampled finely (an eighth of a tile) and at the centroids of either way of cutting its
+    top into two triangles: a spike of ground between coarser samples left a triangle of the top under the threshold."""
+    import world_fit
+    pts = [(i / 8 - .5, j / 8 - .5) for i in range(9) for j in range(9)] + [(a / 6, b / 6) for a in (-1, 1) for b in (-1, 1)]
+    return max(ground(x + dx, z + dz) for dx, dz in pts) + 2 * world_fit.HIGH
+
+
+def rock_faces(cells, open_sides, ground, height, least):
+    """BUG-eb1fffef: the cave's own rock on the blocked cells its scenes leave bare, as the Sevii caves' rock walls are made
+    (SV-4: a top and the sides one meets, in the cave's cliff picture). `cells`: the cells; `open_sides`: {cell: [(dx, dz)]}, the
+    sides of each that meet a cell one walks on and show nothing. Each side stands on the ground of the cell it faces
+    (`ground(x, z)`, sampled a quarter of a tile into that cell, so a cell whose own ground is the rock's top never lifts it) up to
+    the cell's top; the top covers the whole cell, `height` over the highest ground its sides stand on (its own ground when it has
+    no such side), and never under `least(x, z)` (how high the cell must be drawn to show: its own ground's highest sample plus the
+    importer's cover threshold, so what is made counts as drawn). Returns {'wall': [quad]} as made_faces does."""
+    quads = []
+    for x, z in sorted(cells):
+        sides = sorted(open_sides.get((x, z), ()))
+        feet = {}
+        for sx, sz in sides:
+            # the side's two corners, seen from the cell it meets (counter-clockwise from outside), as made_faces lays them
+            a = (x + sx * .5 - sz * .5, z + sz * .5 + sx * .5)
+            b = (x + sx * .5 + sz * .5, z + sz * .5 - sx * .5)
+            feet[(sx, sz)] = [(p, ground(p[0] + sx * .25, p[1] + sz * .25)) for p in (a, b)]
+        base = max((y for f in feet.values() for _, y in f), default=ground(x, z))
+        top = max(base + height, least(x, z))
+        quads.append([(x + dx, top, z + dz) for dx, dz in ((-.5, -.5), (-.5, .5), (.5, .5), (.5, -.5))])     # facing up
+        for (sx, sz), ((a, ya), (b, yb)) in sorted(feet.items()):
+            quads.append([(a[0], ya, a[1]), (b[0], yb, b[1]), (b[0], top, b[1]), (a[0], top, a[1])])
+    return dict(wall=quads)
+
+
 def write_faces(path, faces, pictures, rates):
     """The faces as one glb: a mesh per kind ('floor', 'wall') in its picture (`pictures[kind]`, a png) mapped at the donor's
     own rate (`rates[kind]`, picture units to a tile): a floor by its x and z, a wall by its length along and its height."""

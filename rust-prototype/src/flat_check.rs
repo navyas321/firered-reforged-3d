@@ -321,7 +321,7 @@ pub(crate) mod tests {
     /// the picture is captured only then; a picture that cannot be written (its folder does not exist) fails the run, naming the file.
     #[test]
     fn a_still_is_captured_only_once_its_file_is_written() {
-        let dir = std::env::temp_dir().join("fr3d-flat-check-save-test");
+        let dir = std::env::temp_dir().join(format!("fr3d-flat-check-save-test-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("saved-still.png");
         // A still left by an earlier run is removed first (only "not there" is not an error), so the file below is this run's.
@@ -340,7 +340,7 @@ pub(crate) mod tests {
     #[test]
     #[should_panic(expected = "could not be saved")]
     fn a_still_that_cannot_be_saved_fails_the_run() {
-        let file = std::env::temp_dir().join("fr3d-flat-check-no-such-folder").join("deeper").join("lost-still.png");
+        let file = std::env::temp_dir().join(format!("fr3d-flat-check-no-such-folder-{}", firered_native_prototype::test_run_id())).join("deeper").join("lost-still.png");
         let mut app = App::new();
         let still = app.world_mut().spawn_empty().observe(on_captured(file)).id();
         app.world_mut().trigger(ScreenshotCaptured { entity: still, image: a_picture() });
@@ -412,7 +412,7 @@ pub(crate) mod tests {
     fn a_flat_picture_fails_the_verdict_and_a_real_still_does_not() {
         let _store = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let (w, h) = (320usize, 180usize);
-        let dir = std::env::temp_dir().join("fr3d-flat-check-test");
+        let dir = std::env::temp_dir().join(format!("fr3d-flat-check-test-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("smoke-result.json");
         let says_passed = || serde_json::json!({ "passed": true, "checks": [] }).to_string();
@@ -445,7 +445,7 @@ pub(crate) mod tests {
         assert!(!record(&dir.join("menu.png"), Some(&menu), w, h, Kind::Screen), "a plain menu is not a blank screen");
         assert!(record(&dir.join("blank-screen.png"), Some(&vec![0u8; w * h * 4]), w, h, Kind::Screen), "a black screen is blank");
         // Another folder's result is never judged by these pictures (the store is by folder, so tests and runs do not meet).
-        let other = std::env::temp_dir().join("fr3d-flat-check-test-other");
+        let other = std::env::temp_dir().join(format!("fr3d-flat-check-test-other-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&other).unwrap();
         crate::smoke_report::write(other.join("smoke-result.json"), says_passed()).unwrap();
         assert_eq!(serde_json::from_slice::<serde_json::Value>(&std::fs::read(other.join("smoke-result.json")).unwrap()).unwrap()["passed"], true);

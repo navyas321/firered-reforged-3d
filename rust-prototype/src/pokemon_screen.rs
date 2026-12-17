@@ -649,9 +649,10 @@ pub(super) fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rule
         Mode::Forget(_) if team.deleter => vec![p(a, "CHOOSE"), p(b, "CANCEL")],
         Mode::Forget(_) => vec![p(a, "FORGET"), p(b, "BACK")],
         Mode::ForgetAsk(..) => vec![p(firered_native_prototype::list_move::YES_NO.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "NO")],
-        Mode::TeachAsk(_) | Mode::TeachStop(_) | Mode::SwitchAsk(_) => vec![p(firered_native_prototype::list_move::YES_NO.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "NO")],
+        Mode::TeachAsk(_) | Mode::TeachStop(_) | Mode::SwitchAsk(_) | Mode::MailSend(_) | Mode::MailLose(_) => vec![p(firered_native_prototype::list_move::YES_NO.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "NO")],
+        Mode::MailWriting => Vec::new(),
         Mode::UseItem if team.give => vec![p(a, "GIVE"), p(b, "BACK"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
-        Mode::ItemMenu(_) | Mode::HmMenu(_) => vec![p(team_screen::ACTIONS_SHAPE.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "BACK")],
+        Mode::ItemMenu(_) | Mode::MailMenu(_) | Mode::HmMenu(_) => vec![p(team_screen::ACTIONS_SHAPE.keys(pad_ui), "CHOOSE"), p(a, "OK"), p(b, "BACK")],
         Mode::Choose => {
             let mut bar = vec![p(a, "CHOOSE"), p(b, "CANCEL"), p(lb, "PREVIOUS"), p(rb, "NEXT")];
             // D-566: a trade's chooser offers the boxes too.
@@ -698,6 +699,11 @@ pub(super) fn help(team: &Team, data: &Data, party: &[Pokemon]) -> String {
             firered_native_prototype::held_items::already_pages(&name, &held)[1].clone()
         }
         Mode::ItemMenu(_) => "Do what with an item?".into(),
+        // party_menu.c PARTY_MSG_DO_WHAT_WITH_MAIL (gText_DoWhatWithMail).
+        Mode::MailMenu(_) => firered_native_prototype::mail::DO_WHAT_WITH_MAIL_LINE.into(),
+        Mode::MailWriting => String::new(),
+        Mode::MailSend(_) => firered_native_prototype::mail::SEND_TO_PC_LINE.into(),
+        Mode::MailLose(_) => firered_native_prototype::mail::MESSAGE_LOST_LINE.into(),
         Mode::HmMenu(_) => "Use which move?".into(),
         Mode::TeachAsk(_) | Mode::TeachStop(_) => {
             let (name, mv) = team.teaching.map_or_else(Default::default, |(slot, _, mv)| (party.get(slot).map(|m| super::battle_screen::party_name_of(data, m)).unwrap_or_default(), move_name(data, mv)));
@@ -1098,7 +1104,7 @@ pub(super) fn draw(
                             let lines = &shown.panel[2..];
                             match team.mode {
                                 // Moves: a type chip, the move's name and its PP.
-                                Mode::List | Mode::Actions(_) | Mode::ItemMenu(_) | Mode::HmMenu(_) | Mode::SwitchAsk(_) | Mode::Choose | Mode::UseItem | Mode::TeachAsk(_) | Mode::TeachStop(_) => {
+                                Mode::List | Mode::Actions(_) | Mode::ItemMenu(_) | Mode::MailMenu(_) | Mode::HmMenu(_) | Mode::SwitchAsk(_) | Mode::MailSend(_) | Mode::MailLose(_) | Mode::MailWriting | Mode::Choose | Mode::UseItem | Mode::TeachAsk(_) | Mode::TeachStop(_) => {
                                     // The move being taught, above the Pokemon's own: its type, class, name, numbers and FireRed's line.
                                     if let Some(id) = teaching {
                                         let (power, accuracy) = power_accuracy(data, id);
@@ -1289,18 +1295,24 @@ pub(super) fn draw(
                                     parts::panel_button_with(r, &kit, label, k == i, accent, (Button, team_screen::Hit(k)));
                                 }
                             });
+                        } else if let Mode::MailMenu(i) = team.mode {
+                            p.spawn(parts::choice_node(team_screen::ACTIONS_SHAPE)).with_children(|r| {
+                                for (k, label) in team_screen::MAIL_MENU.iter().enumerate() {
+                                    parts::panel_button_with(r, &kit, label, k == i, accent, (Button, team_screen::Hit(k)));
+                                }
+                            });
                         } else if let Mode::HmMenu(i) = team.mode {
                             p.spawn(parts::choice_node(firered_native_prototype::list_move::Shape::Column)).with_children(|r| {
                                 for (k, field_move) in team.hm_moves.iter().enumerate() {
                                     parts::panel_button_with(r, &kit, firered_native_prototype::field_move::FIELD_MOVES[*field_move].1, k == i, accent, (Button, team_screen::Hit(k)));
                                 }
                             });
-                        } else if let Mode::TeachAsk(yes) | Mode::TeachStop(yes) | Mode::ForgetAsk(_, yes) | Mode::SwitchAsk(yes) = team.mode {
+                        } else if let Mode::TeachAsk(yes) | Mode::TeachStop(yes) | Mode::ForgetAsk(_, yes) | Mode::SwitchAsk(yes) | Mode::MailSend(yes) | Mode::MailLose(yes) = team.mode {
                             p.spawn(parts::choice_node(firered_native_prototype::list_move::YES_NO)).with_children(|r| {
                                 parts::panel_button(r, &kit, "YES", yes, accent);
                                 parts::panel_button(r, &kit, "NO", !yes, accent);
                             });
-                        } else if !matches!(team.mode, Mode::Summary(_) | Mode::MovesMenu(_) | Mode::Forget(_) | Mode::Remember(_) | Mode::RememberForget(..) | Mode::Choose | Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..)) {
+                        } else if !matches!(team.mode, Mode::Summary(_) | Mode::MovesMenu(_) | Mode::Forget(_) | Mode::Remember(_) | Mode::RememberForget(..) | Mode::Choose | Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..) | Mode::MailWriting) {
                             p.spawn(parts::choice_node(team_screen::ACTIONS_SHAPE)).with_children(|r| {
                                 for (i, a) in team.list().iter().enumerate() {
                                     parts::panel_button_with(r, &kit, a.label(), team.mode == Mode::Actions(i), accent, (Button, team_screen::Hit(i)));

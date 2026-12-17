@@ -73,7 +73,7 @@ mod tests {
     }
 
     fn dir(name: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("fr3d-still-camera-{name}"));
+        let d = std::env::temp_dir().join(format!("fr3d-still-camera-{name}-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&d).unwrap();
         d
     }

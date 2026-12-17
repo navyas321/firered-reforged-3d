@@ -4040,6 +4040,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     for (x, z), v in lowered.items():
         if heights['cover'][z][x] < 0.5:
             heights['cover'][z][x] = v
+    if cave and not stand:
+        rock = cave_rock(mid, fm, out, entries_out, heights, models.work, log)
+        if rock:
+            entries_out.append(rock)
     # Measured from what was made: every blocked cell is covered (a Let's Go thing or fill, cover 0.5 or more) or left to the
     # game's own filler (the game stands one on each cell the file leaves under half covered); a cell that is neither is bare.
     blocked = {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'X'}
@@ -4201,6 +4205,54 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print):
     log(f"{mid}: ground by class (SV-3): " + ', '.join(f'{c} {len(quads[c])} cells in {pic}' for c, (pic, _) in sorted(pics.items()))
         + (f"; rock walls (SV-4) in {looks['wall']} {looks['wall_height']:.2f} high, {len(walls)} faces" if walls else ''))
     return dict(path='letsgo/%s' % os.path.basename(dst), source='made by rule (SV-3) from bin/archive/field/%s/%s.gfpak' % (rec['area'], rec['name']),
+                sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
+
+
+def cave_rock(mid, fm, out, scenes, heights, work, log=print):
+    """BUG-eb1fffef: a cave drawn from its own Let's Go scene shows its own rock on every blocked cell its scenes leave bare, where
+    the game stood the kit's small tree (world_fill.rs fillers: a cave's filler is its undergrowth), so trees stood in caves
+    (Seafoam Islands B3F's ice). The cells are those the game would fill: a side that meets a cell one walks on and shows
+    nothing (wall_faces.sides, the walls file's own rule, over every scene written so far) or a cell under half covered; never
+    a way out (wall_faces.exit_cell: the cave mouth stands there), a warp or a sign. Each is drawn as the Sevii caves' rock is
+    (SV-4, stand_in.rock_faces): a top and its bare sides, in the cave's own cliff picture at its own rate, as high as its own
+    cliffs stand (stand_in.cave_cliff_looks). The cells count as covered from then on (the game's filler stays off them, and the
+    walls file, made from the scenes, no longer lists them). Returns the scene, or None when no cell is bare."""
+    ground = lambda x, z: terrain.sample(heights['res'], heights['grid'], x, z)
+    entry = dict(scenes=list(scenes), cave=True)
+    samples = wall_faces.map_samples(out, entry, fm, ground, bridge_cover)
+    cells, open_sides, low = wall_faces.bare_rock(fm, samples, heights['cover'])
+    dst = os.path.join(out, '%s_rock.glb' % mid)
+    if not cells:
+        if os.path.exists(dst):
+            os.remove(dst)
+        log(f'{mid}: cave rock: no blocked cell is bare')
+        return None
+    tris, holder = [], {}
+    for s in scenes:
+        path = os.path.join(out, os.path.basename(s['path']))
+        if s.get('fills') or any(k in os.path.basename(path) for k in ('_walk.', '_wet.', '_water.')):
+            continue
+        for m_, t, _ in stand_in.glb_faces(path):
+            tris.append((m_, t))
+            holder.setdefault(m_, path)
+    try:
+        looks = stand_in.cave_cliff_looks(tris)
+    except stand_in.SeviiError as e:
+        raise stand_in.SeviiError(f'{mid}: {e}')
+    faces = [f for p in sorted(set(holder.values())) for f in stand_in.glb_faces(p)]
+    dest = os.path.join(work, 'cave_rock')
+    os.makedirs(dest, exist_ok=True)
+    picture = stand_in.material_picture(holder[looks['wall']], looks['wall'], os.path.join(dest, '%s_cliff.png' % mid))
+    if picture is None:
+        raise stand_in.SeviiError(f"{mid}: the cave's cliff {looks['wall']} wears no picture")
+
+    made = stand_in.rock_faces(cells, open_sides, ground, looks['wall_height'], lambda x, z: stand_in.rock_least(ground, x, z))
+    stand_in.write_faces(dst, made, dict(wall=picture), dict(wall=stand_in.picture_rate(faces, looks['wall'])))
+    for x, z in cells:
+        heights['cover'][z][x] = 1.0
+    log(f"{mid}: cave rock: {len(cells)} bare blocked cell(s) ({sum(len(v) for v in open_sides.values())} side(s) showing nothing, "
+        f"{len(low)} under half covered) drawn in its own cliff {looks['wall']}, {looks['wall_height']:.2f} high")
+    return dict(path='letsgo/%s' % os.path.basename(dst), source="cave rock: the cave's own cliff on the blocked cells its scenes leave bare",
                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
 
 
@@ -4875,12 +4927,14 @@ def unmade_without_files(out, order, named):
 
 
 def water_pass(out, log=print):
-    """The wet rules (wet_rules.py) on every map of `out` that has a height file and a scenery entry, frozen or not, after the whole run's parts."""
+    """The wet rules (wet_rules.py) on every map of `out` that has a height file and a scenery entry, frozen or not, after the whole run's parts;
+    then the water's top at each of its water cells, as the rules left its files (wet_rules.record_tops, BUG-6d255100)."""
     manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
     maps_ = world()
     for mid in manifest:
         if mid in maps_ and os.path.exists(os.path.join(out, mid + '_height.json')):
             wet_rules.apply(out, mid, maps_[mid], log=log, maps=maps_)
+            wet_rules.record_tops(out, mid, maps_[mid], log=log)
 
 
 def in_whole_order(out, order):

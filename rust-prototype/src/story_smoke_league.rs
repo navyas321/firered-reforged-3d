@@ -17,6 +17,29 @@ use super::story_smoke::{Act, Beat, Goal, Seen, has_item, healthy, won};
 /// The Champion's highest Pokemon is 63 and LANCE's 60: the lead trains to this at the Plateau before the League.
 const LEAGUE_LEVEL: u8 = 60;
 
+/// The League's rooms in their order, who stands in each, and the flag his defeat sets (include/constants/flags.h 1244-1248:
+/// FLAG_DEFEATED_LORELEI 0x4B8 to FLAG_DEFEATED_LANCE 0x4BB; each room's door opens on it, PokemonLeague_LoreleisRoom scripts.inc 15).
+const ROOMS: [(&str, &str, u16); 4] = [("league_lorelei", "Lorelei", 0x4b8), ("league_bruno", "Bruno", 0x4b9), ("league_agatha", "Agatha", 0x4ba), ("league_lance", "Lance", 0x4bb)];
+const CHAMPION_ROOM: &str = "league_champion";
+
+/// The League walked again after a loss in it. A white-out in the League wakes the player at the Plateau's Center (FireRed's DoWhiteOut,
+/// overworld.c 250-252, also clears the four's defeat flags: EventScript_ResetEliteFour, hall_of_fame.inc 24-36), and the act in hand is
+/// still the room the fight was lost in (K20.2 on f7d0450, LANCE: "on the way to league_lance ... first steps None", for the rest of the
+/// clock): no way leads there at once, the rooms are walked one after another. From `here`, toward the room the act names (`act_map`):
+/// the next room in order, or the one who stands in this room while his defeat flag is not set. None when the act's own room is the
+/// next one (the act plays as written), or the act is not in the League.
+pub(super) fn league_detour(here: &str, act_map: &str, defeated: impl Fn(u16) -> bool) -> Option<Act> {
+    let order = |m: &str| ROOMS.iter().position(|r| r.0 == m).or_else(|| (m == CHAMPION_ROOM).then_some(ROOMS.len()));
+    let target = order(act_map)?;
+    let next = match ROOMS.iter().position(|r| r.0 == here) {
+        Some(h) if !defeated(ROOMS[h].2) => return (h < target).then_some(Act::Talk(ROOMS[h].0, ROOMS[h].1)),
+        Some(h) => h + 1,
+        None if here == CHAMPION_ROOM => return None,
+        None => 0,
+    };
+    (next < target).then(|| Act::Go(ROOMS[next].0, None))
+}
+
 /// A line the game (or a battle) said, lower case, a line break a space.
 fn said(w: &Seen, words: &str) -> bool {
     w.said.iter().any(|l| l.contains(words))
@@ -95,7 +118,11 @@ pub(super) const BEATS: &[Beat] = &[
     enter!("LANCE's room", "league_lance"),
     beaten!("LANCE beaten (one of his three Megas)", "league_lance", "Lance", "TRAINER_ELITE_FOUR_LANCE"),
     // ---- The Champion: the room's scene walks the player in and the rival fights at once; OAK comes in, and the way goes on to the Hall of Fame.
-    Beat { name: "The Champion's room, the rival fought", reached: |w| won(w.session, "TRAINER_CHAMPION_FIRST_CHARMANDER"), acts: &[Act::Go("league_champion", None)] },
+    // The rival's win is read with the game-clear flag too: EnterHallOfFame's EventScript_SetDefeatedEliteFourFlagsVars calls
+    // EventScript_ResetEliteFour (hall_of_fame.inc 1-3, 24-36), which clears TRAINER_CHAMPION_FIRST_*, and the HALL OF FAME's script runs on to
+    // Pallet Town with no free frame between, so the trainer flag alone was never seen (K20.5 on 7b2f8a9: the Champion beaten, the credits rolled,
+    // and the run stood at Pallet Town on this beat).
+    Beat { name: "The Champion's room, the rival fought", reached: |w| won(w.session, "TRAINER_CHAMPION_FIRST_CHARMANDER") || w.session.state.events.flag_get(0x82c), acts: &[Act::Go("league_champion", None)] },
     // A beat is reached only on a frame with no line, script or fade (`story_smoke::beat_is_reached`), and EnterHallOfFame's script runs on through the
     // HALL OF FAME's pages and the warp to the Plateau's door, and DoCredits' through the roll and the warp to Pallet Town, with no such frame on the Hall's
     // or the Plateau's map: so these two beats name what the game keeps, FLAG_SYS_GAME_CLEAR (0x82C, set by EnterHallOfFame) and the credits' last line
@@ -109,6 +136,37 @@ pub(super) const BEATS: &[Beat] = &[
 
 #[cfg(test)]
 mod tests {
+    /// K20.2 on f7d0450: LANCE won, the player woke at the Plateau's Center with the act still LANCE's Talk, and no way led to his room at
+    /// once. The rooms are walked again in order: each one's trainer fought while his defeat flag is clear (FireRed's white-out clears them),
+    /// a room whose trainer is beaten walked through; the act's own room plays the act as written, and outside the League nothing changes.
+    /// K20.5 (BUG-a6694cc2 again): the Hall of Fame clears the Champion's trainer flag before the next free frame, so the rival's beat also
+    /// holds on FLAG_SYS_GAME_CLEAR (0x82C), which the same script sets. Read from this file's own text, as the Hall's test does.
+    #[test]
+    fn the_champion_s_beat_holds_after_the_hall_of_fame_clears_his_trainer_flag() {
+        let src = include_str!("story_smoke_league.rs").replace("\r\n", "\n");
+        let beat = src.lines().find(|l| l.contains("name: \"The Champion's room, the rival fought\"")).expect("the Champion's beat");
+        assert!(beat.contains("won(w.session, \"TRAINER_CHAMPION_FIRST_CHARMANDER\")") && beat.contains("flag_get(0x82c)"), "{beat}");
+    }
+
+    #[test]
+    fn after_a_loss_in_the_league_its_rooms_are_walked_again_in_order() {
+        use super::{Act, league_detour};
+        let none = |_: u16| false;
+        let first_three = |f: u16| (0x4b8..=0x4ba).contains(&f);
+        let show = |a: Option<Act>| format!("{a:?}");
+        assert_eq!(show(league_detour("indigo_center", "league_lance", none)), show(Some(Act::Go("league_lorelei", None))));
+        assert_eq!(show(league_detour("league_lorelei", "league_lance", none)), show(Some(Act::Talk("league_lorelei", "Lorelei"))));
+        assert_eq!(show(league_detour("league_lorelei", "league_lance", first_three)), show(Some(Act::Go("league_bruno", None))), "the white-out left the flags set");
+        assert_eq!(show(league_detour("league_agatha", "league_lance", first_three)), show(None::<Act>), "the act's own room: the act as written");
+        assert_eq!(show(league_detour("league_lance", "league_lance", none)), show(None::<Act>));
+        // The first walk through the League: every beat's act is the next room, or the trainer of the room the player stands in.
+        assert_eq!(show(league_detour("indigo_center", "league_lorelei", none)), show(None::<Act>));
+        assert_eq!(show(league_detour("league_lorelei", "league_lorelei", none)), show(None::<Act>));
+        assert_eq!(show(league_detour("league_lorelei", "league_bruno", |f| f == 0x4b8)), show(None::<Act>));
+        assert_eq!(show(league_detour("league_lance", "league_champion", |f| f <= 0x4bb)), show(None::<Act>));
+        assert_eq!(show(league_detour("viridian_gym", "viridian_gym", none)), show(None::<Act>), "not the League");
+    }
+
     /// K18.1 (BUG-d8e47611): "Pallet Town by sea" is reached on Pallet's water at (10, 19), height 1. From there no way on foot goes to
     /// Viridian City and the way by sea does (it lands and walks on), so the Viridian beat sails.
     #[test]
