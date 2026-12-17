@@ -1,23 +1,79 @@
-## FireRed Reforged 3D for Windows
+## FireRed Reforged 3D 1.0.0 for Windows
 
-Pokémon FireRed, remade from scratch as a 3D game for your PC.
+Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole story: Pallet Town to the Hall of Fame, then the Sevii Islands and MEWTWO. Rooms and scenery are still being fitted, so some places draw plain blocks where Let's Go's scenery is not in yet.
 
-**Install:** download **FireRed-Reforged-3D-Setup.exe** below and open it. Setup walks you through it: choose a folder, point it at your own copies of the games if you have them (none are included), and click **Install**, then **Play now**.
+**Install:** download **FireRed-Reforged-3D-Setup.exe** below and open it. Setup walks you through it: choose a folder, point it at your own files if you have them, and click **Install**, then **Play now**. If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
+### What you get
 
-### What's new in 0.20.6: saves after Cinnabar load again
+- **The whole of FireRed's story.** Name yourself and your rival, choose your first Pokémon, win the eight badges, beat the Elite Four and your rival, enter the Hall of Fame, then go on to the Sevii Islands. Every town, route, cave, gym and building of Kanto opens and can be walked on foot from your bedroom.
+- **FireRed's own rules.** The same people, wild Pokémon, odds, catch and damage numbers, and all 354 moves in FireRed's own battle scripts, with double battles as FireRed plays them. One setting switches the whole game between Modern rules and FireRed original.
+- **Battles right where you stand.** No cut to a battle screen: a wild Pokémon or a trainer takes you on in the world, and you walk on from the same spot. Every move has its own look, and FireRed's sound cues.
+- **Wild Pokémon live in the world.** They walk and fly in the grass where you can see them, and you walk into one to battle it.
+- **Let's Go's look.** All 151 Pokémon as animated 3D models, Let's Go's own model of every person, and Let's Go's scenery and furniture across Kanto and the Sevii Islands, made from your own copy of the game. Rooms are built from Let's Go's furniture on FireRed's floor plans.
+- **Caves with real rock.** Caves wear their own rock. The Sevii Islands' caves, Seafoam Islands B4F and Cerulean Cave B1F, which Let's Go does not draw as FireRed has them, are made from a cave's floor and rock walls two to three tiles high.
+- **A Pokémon that follows you**, riding, fishing, the BICYCLE, and CUT, FLASH and FLY with no Pokémon that knows them (Modern rules; the badge and its HM are still needed).
+- **A camera you control.** Third person, turned with the mouse or the right stick. It rises over a wall behind you and fades a tree so you still see yourself. Coming out of a door, the camera keeps behind RED instead of dropping inside the building he left.
+- **Doors that open.** Let's Go's doors open as RED walks in; every FireRed door of a drawn building has one.
+- **Screens and lights.** Monitors, signs and lights glow and animate.
+- **Tickets and ships.** The Eon Ticket and the other tickets open their ships (the Hall of Fame's and Celio's), as in FireRed.
+- **A start screen, three saves and an autosave.** CONTINUE plays on from your newest save.
+- **Made for a controller, sharp on any screen.** Xbox and PlayStation controllers work with no setup; borderless fullscreen draws at your screen's resolution up to 4K.
+- **One file to install, and fast updates.** Download one file and open it; Setup builds the Let's Go pieces from your own games (none are included). An update rebuilds only the maps and rooms the new version changes, and keeps your saves and settings. To update, open the new setup and click **Update**.
+- **An automatic play test** plays the story, photographs the maps and writes down faults; if the game ever closes by itself, the next start says so and offers to report it.
 
-- Saves: a game saved on Cinnabar Island after BILL's scene (or anywhere after it) loads again. FireRed parks the ferry off the island's edge until you sail, and the game refused any save holding a person off its map; it now keeps such a person where FireRed put it. Saves that would not load in 0.20.5 load in 0.20.6, nothing lost.
-- The story: a directional stairs lands you on it and is taken only its own way, a warp pad lands you on the pad (Silph Co.'s CARD KEY floor), an exit mat is taken only its arrow's way, and a Strength boulder pushed down a hole in the Seafoam Islands stays gone until Route 20 resets the puzzle.
-- Doors: every FireRed door whose building is drawn has a Let's Go door, doors and gate leaves are drawn from both sides, and the three doorways that were bare slabs (Route 16's gate, the Safari Zone entrance, the Celadon Mansion's back door) have a door in a stone frame.
-- Rooms: Five Island's Rocket Warehouse and LORELEI's house are built (her dolls rest on her furniture), Silph Co.'s floors and the Warehouse have their telephones, gatehouse counters are counters end to end, the S.S. ANNE's deck has no ship chairs over where you walk, a room's floor is never the lawn round its house, and the Underground Path's stairs and the Power Plant's boulder read their pictures the right way up.
-- Outdoors: no tree or boulder stands in the sea: Let's Go's trees over FireRed's sea are gone, the land a Let's Go map draws past its edge onto a neighbour's sea is cut, and no earth floor shows through a river (the pit under the Nugget Bridge) or as planks under Cinnabar's sea. Trees, hedges and boulders on reshaped ground stand on it, 69 buildings sit on the ground at their doors (Saffron's east gate and the cave mouths of Mt. Moon, Rock Tunnel, Diglett's Cave and Victory Road no longer float), Route 12's boardwalk is walked on, not under, and blocked cells that showed nothing are drawn.
-- Caves: every rock side is drawn, a cave's way out is never a wall and no rock stands in an opening, thin floor cracks are ground, and the Sevii caves have no half-tile risers.
-- Camera: stepping out under a gatehouse's porch (Route 7's east gate) no longer looks straight down: the camera passes under eaves and porches over cells you walk on.
-- Battles: FLAMETHROWER and 94 other moves draw Let's Go's effect pictures whole, mirrored the way Let's Go draws them (no hard-edged patch), and 107 moves play their picture sheets one frame at a time. A move's wash tints the backdrop, never the Pokemon; a Poke Ball darkens as it clicks; field poison's pulse comes before a battle opens; the Hall of Fame draws each member in its own look and shiny colours; the trade scene's models stand to the end.
-- Start and controls: the window stays hidden until the loading screen is whole, and SELECT is named as your device names it.
-- Setup keeps the Brilliant Diamond models when Let's Go's are made again without their files.
-- Tests and tools only, nothing a player sees: the play test's walker and state maker (GIOVANNI's Mega gifts carried past the Hideout), and C09's slow-frame rule.
+### Fixes that matter
 
-**Updating:** open the new setup and click **Update**. Setup brings your Let's Go pieces up to date. Your saves and settings are kept.
+- Saves made after BILL's scene on Cinnabar load again.
+- Two crashes are gone: one on the field's first frame with the mouse camera off, one when the display held a frame for over a second.
+- You can no longer be trapped on stairs (S.S. ANNE captain's office, Pokémon Tower).
+- Warps follow FireRed's rule: Seafoam's boulder puzzle, the Dotted Hole, the Pokémon Mansion and Victory Road can be finished.
+- Setup finishes the Let's Go step on every map, and says what went wrong with a file it cannot copy or when memory runs out.
+- A white-out resets the Elite Four, as in FireRed.
+- Saffron City's Gym no longer stands over a street cell, and Route 16's upper gate and Route 18's gate have a building round both doors.
+- Double battles: the foe trainer switches and uses items as FireRed's AI does, and the POKé FLUTE is a battler's action.
+- Under the Modern rules ALLY SWITCH, GASTRO ACID and PSYCHO SHIFT work.
+
+### What you need
+
+- A Windows PC.
+- Your own files, all optional: a copy of Pokémon FireRed you made from a cartridge you own (USA, original or Rev 1, a .gba file), and a copy of Pokémon: Let's Go, Pikachu! or Eevee! you made from a game you own, with its update 1.0.2 and the keys file from the same Switch. FireRed adds the battle sprites, the music and the sounds. Let's Go adds the 3D characters, the scenery and the Poké Balls. A copy of Pokémon Brilliant Diamond (with its update 1.3.0 and the same keys file) adds 3D models for the Pokémon from number 152 on and the seven Poké Balls Let's Go lacks.
+- Without any of them the game plays with simpler 3D characters and textures, and no battle sprites, music or sounds.
+- No game files are included in this download, and none are asked for or shared here.
+
+### Known problems
+
+**Faults we know of:**
+
+- Maps: Here and there a place is drawn wrong: Pallet Town's pond water shows a darker patch beside a lighter strip, Route 18 has a grass hump on its east edge, Lavender has a tan block beside its south exit, Celadon City is missing the row of houses beside its Gym, and Cerulean City a house beside its Mart.
+- Game: In play-test runs, two long checks did not finish in time: the one that plays every move's look in battle, and the controller check through the team screen and the boxes.
+- Game: The game can pause for a moment as you cross from one map into the next.
+- Story: The Icefall Cave's ice puzzle has not been walked through by a test run.
+- Story: Some of what comes after the credits has not been played through yet: the second League run, the Trainer Tower, ARTICUNO, Navel Rock and Birth Island, the Master Trainers and MELTAN.
+- Free play: In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop.
+- Maps: 31 of 56 borders between outdoor maps still have a step in the ground height; the biggest, Route 21 into Cinnabar Island, is a step you can see.
+- Maps: In the Safari Zone you can step slightly into one fence base.
+- Maps: On Route 16, one cell beside the gate building is a wall you cannot see: you stop with nothing in front of you. In the Safari Zone, two or three cells block you with nothing drawn there.
+- Maps: About two dozen trees on 15 maps (Routes 8, 9 and 10, Celadon and others) have branches that hang at head height over a cell you walk on: you walk into the branches and they draw through RED.
+
+**Not built yet:**
+
+- Story: Where [the table](#how-far-you-can-go-today) says *Not played through yet*, the story is in the game and the automatic play test has not played it through, so expect faults there. Saffron City's gates open when you hand a guard the TEA.
+- Sevii Islands: Let's Go has no Sevii Islands, so they are made from Let's Go's pieces by rule. Their 67 caves (Mt. Ember's paths, the Ember Spa, Icefall Cave and the rest) take a Let's Go cave's floor and walls: rock walls two to three tiles high on the cells you cannot walk on, the floor cut in, and no ceiling. Berry Forest and Pattern Bush are simple ground with trees. Out of doors, the cells you cannot walk on are low, flat-topped blocks of cliff, and the sea beside some islands is a flat lilac colour.
+- Game: The help system, the quest log and Teachy TV are coming in a later version.
+- Battle: Seven kinds of Poké Ball look like the nearest-coloured ball (a NEST BALL looks like a PREMIER BALL) unless you also give Setup your Pokémon Brilliant Diamond files.
+
+**Left out on purpose:**
+
+- Link: Cable Club trades and battles, the Union Room, the Trade Center and Colosseum rooms, wireless minigames, Berry Crush, Mystery Gift, the e-Reader trainers, and easy chat outside MAIL are left out; the Pokémon Centers' upstairs says so.
+- Pokémon: With the FireRed original rules, 206 of the 386 Pokémon cannot be obtained: they need Johto or Hoenn sources, a trade or the clock, none of which one FireRed cartridge has. The Modern rules reach all 386.
+- Pokémon: Galarian forms and 26 of the Mega Evolutions are left out.
+- Story: A legendary Pokémon you have beaten does not come back.
+
+### Report a problem
+
+Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. Then open **New issue** on the project's Issues page, choose **Report a problem**, and paste the report. [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
+
+### What comes in 1.x
+
+1.0.x releases fix faults. 1.x.0 releases add features, each planned whole and followed by a fix release or two: the rest of the rooms and scenery, the places named under Known problems, and what the Pokédex and the Pokémon screens still lack.
