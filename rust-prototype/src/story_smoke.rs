@@ -2476,9 +2476,18 @@ pub(super) fn drive(
             } else if sm.met.is_some_and(|t| sm.act_t < t + MEET_WAIT) {
                 // The press is taken or not: wait for the climb before pressing again.
             } else if s.game.map != map {
-                // On the way to the map: by sea (the foot of the fall is water), as Sail goes.
+                // On the way to the map: by sea (the foot of the fall is water), as Sail goes, with the jump onto the water as Sail does it (P03, BUG-b598c2a0: from the town's quay the press was an arrow only).
                 if let Some(d) = route_surfing(&s.world, &at, map, None).and_then(|w| w.first().copied()) {
-                    keys.press(arrow(d, &p));
+                    let wet = |c: Cell| s.world.destination(&at.map, c).is_some_and(|(m, to)| firered_native_prototype::surfable_behavior(s.world.map(&m).behavior(to)));
+                    if s.game.surf.is_none() && !wet(at.cell) && wet(at.cell.offset(d)) {
+                        if s.game.facing != d {
+                            keys.press(arrow(d, &p));
+                        } else if sm.frames % 14 == 0 {
+                            keys.press(KeyCode::Space);
+                        }
+                    } else {
+                        keys.press(arrow(d, &p));
+                    }
                 }
             } else {
                 let feet = waterfall_feet(s.world.map(map));

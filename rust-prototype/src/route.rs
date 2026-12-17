@@ -398,6 +398,16 @@ mod tests {
         assert!(route_surfing(&w, &at(Cell(17, 21)), e, Some(Cell(16, 21))).is_some());
         assert!(route_surfing(&w, &pond, e, Some(Cell(17, 21))).is_some(), "down the fall to the water below");
     }
+    /// P03, BUG-b598c2a0: Act::Waterfall pressed arrows only from Four Island's quay at (38, 23): the first step onto the water is a jump (face it, press A),
+    /// so the walk must know where its way leaves the land. From the quay a way by sea to the entrance exists and its first step is onto water from land.
+    #[test]
+    fn the_way_by_sea_from_four_island_s_quay_starts_with_a_jump_onto_the_water() {
+        let w = world();
+        let from = At { map: "four_island".into(), cell: Cell(38, 23), elevation: w.map("four_island").elevation(Cell(38, 23)) };
+        let path = route_surfing(&w, &from, "icefall_cave_entrance", None).expect("a way by sea to the entrance");
+        let wet = |c: Cell| surfable_behavior(w.map("four_island").behavior(c));
+        assert!(!wet(from.cell) && wet(from.cell.offset(path[0])), "the first step leaves the land for the water: {:?}", path[0]);
+    }
     /// The Rocket Hideout's B4F (0.17.0): the stairs side does not join the barrier side (FireRed's map; the LIFT KEY from the grunt by the
     /// stairs and the lift from B1F lead to the side where the two grunts at the barrier stand), so no way leads from the stairs at 11,15
     /// to a cell beside either of them on this floor; from the lift's side, one does.
