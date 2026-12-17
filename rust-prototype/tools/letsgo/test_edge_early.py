@@ -156,3 +156,50 @@ def test_import_map_signals_after_the_kept_file_and_no_step_after_it_writes_the_
     after = '\n'.join(lines[sig + 1:fn.end_lineno])
     for bad in ("heights['grid'] =", "heights['holes'] =", 'lower_pond_beds(grid', 'grid[j][i] ='):
         assert bad not in after, 'a step after the signal writes %s: the snapshot would not be final' % bad
+
+
+# The one real map: what the maps beside it would read at the signal is what the final files say (needs your own Let's Go files).
+REAL = r'''
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+import import_letsgo_field as f
+snap = {}
+real_import, real_edge = f.import_map, f.write_edge
+def sig(r):
+    return json.dumps(r, sort_keys=True, default=repr)
+def import_map(mid, rows, maps, models, out, *a, **k):
+    snap['models'] = models
+    return real_import(mid, rows, maps, models, out, *a, **k)
+def write_edge(out, mid, heights):
+    real_edge(out, mid, heights)
+    snap['edge'] = json.load(open(f.edge_paths(out, mid)[0]))
+    snap['kept'] = sig(f.read_kept(out, mid, snap['models']))
+    snap['kept_file'] = open(f.kept_path(out, mid), 'rb').read()
+f.import_map, f.write_edge = import_map, write_edge
+os.makedirs(os.environ['FR3D_LETSGO_WORK'], exist_ok=True)
+f.hand_over_doors(sys.argv[2], os.environ['FR3D_LETSGO_WORK'])
+f.main(sys.argv[2], sys.argv[3], os.environ['FR3D_LETSGO_WORK'], only=sys.argv[4:])
+mid = sys.argv[4]
+out = sys.argv[3]
+final = json.load(open(os.path.join(out, mid + '_height.json')))
+assert snap, 'the signal was never given'
+assert set(snap['edge']) == set(k for k in f.HEIGHT_READS if k in final), (sorted(snap['edge']), sorted(final))
+for k in snap['edge']:
+    assert snap['edge'][k] == final[k], 'edge key %s differs from the final height file' % k
+assert snap['kept_file'] == open(f.kept_path(out, mid), 'rb').read()
+assert snap['kept'] == sig(f.read_kept(out, mid, snap['models'])), 'read_kept differs'
+print('EQUAL', len(snap['kept']))
+'''
+
+
+def test_on_one_real_map_the_edge_snapshot_and_read_kept_equal_the_final_files(tmp_path):
+    romfs = os.environ.get('FIRERED_LETSGO_ROMFS')
+    if not romfs or not os.path.isdir(romfs):
+        import pytest
+        pytest.skip("needs your own Let's Go files (FIRERED_LETSGO_ROMFS)")
+    script = tmp_path / 'real.py'
+    script.write_text(REAL, encoding='utf-8')
+    out, work = tmp_path / 'out', tmp_path / 'work'
+    env = dict(os.environ, FR3D_LETSGO_FIELD_BASE='0', FR3D_LETSGO_FIELD_TOTAL='1', FR3D_LETSGO_WORK=str(work), FR3D_LETSGO_NO_WALLS='1')
+    r = subprocess.run([sys.executable, '-I', '-u', str(script), HERE, romfs, str(out), 'one_island'], env=env, capture_output=True, text=True, timeout=1500)
+    assert r.returncode == 0 and 'EQUAL' in r.stdout, (r.stdout[-800:], r.stderr[-800:])
