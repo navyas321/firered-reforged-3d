@@ -109,8 +109,10 @@ $RunsDir = Join-Path $PT 'runs'
 $BriefsDir = Join-Path $PT 'briefs'
 $WaitingDir = Join-Path $PT 'waiting'
 $Folders = @('open', 'taken', 'fixed', 'closed')
-$LegSeconds = 840
-$RunTimeout = 1140
+# The leg clock (audit 12-16): 1500 s once the stall watch reads wall time (story_watch STUCK_SECONDS, story_smoke BEAT_SECONDS), so a
+# stalled walker stops in under 5 min and a whole League fits one run; the run timeout stays 300 s past it.
+$LegSeconds = 1500
+$RunTimeout = 1800
 $MaxLegRuns = 12
 # No default assets folder (find picture-tools-silent-fallback-to-output-smoke, 12-10): the old default, tail-wt's output-smoke, has building boxes without a roof height,
 # so the game panicked at models.rs:1968 on an outdoor map, after a PC slot was spent. A run that names no -Assets stops here, before any game starts, and says what to name.
@@ -942,6 +944,26 @@ function Get-RunOutcome($Job) {
             $o.env_fault = "the run passed without the end beat ""$($Job.end)"" (is it in the game's beat list?)"
         }
     }
+    # D-1148 (owner 12-16, "resume the leg from the last place reached"): the PLACE the run stood in, not the last beat. A run the watcher ended as
+    # `stuck` with the game free (its text says: script running false, locked false, battle false) keeps the state the game stood in
+    # (story-fault-state.json) and the act it stood at (the progress's `act`, as a clock cut's resume has) as the leg's resume, so a walker-only fix
+    # plays on from that act (FR3D_STORY_AFTER the last beat reached, FR3D_STORY_ACT the act), not a whole beat back (P02: Kindle Road, 31,000
+    # frames, replayed after rounds 90 and 91). Any other fault, or a game not free, falls back to the last beat's state below.
+    if ($o.ending -and $o.ending.kind -eq 'stuck' -and -not $o.resume_state) {
+        $faultState = Join-Path $dir 'story-fault-state.json'
+        $actNow = "$(Pick $prog @('act') '')"
+        if ("$($o.ending.text)" -match 'script running false' -and "$($o.ending.text)" -match 'locked false' -and "$($o.ending.text)" -match 'battle false' -and $actNow -match '^\d+$' -and (Test-Path -LiteralPath $faultState)) {
+            $o.resume_state = $faultState
+            $o['resume_progress'] = [pscustomobject]@{ map = "$(Pick $prog @('map') '')"; cell = (Get-CellText (Pick $prog @('cell'))); act = $actNow; label = ''; train_to = "$(Pick $prog @('train_to') '')" }
+        }
+    }
+    # Otherwise a run that ended in a fault after reaching a beat keeps that beat's state
+    # (story-state-NN.json of the last beat reached) as the leg's resume, so a walker-only fix plays on from there, not from the leg's start.
+    if ($o.ending -and $o.ending.kind -ne 'device-lost' -and -not $o.resume_state -and @($o.reached).Count) {
+        $ixLast = [array]::IndexOf(@($o.beats), "$(@($o.reached)[-1])")
+        $stLast = if ($ixLast -ge 0) { Join-Path $dir ('story-state-{0:D2}.json' -f ($ixLast + 1)) } else { '' }
+        if ($stLast -and (Test-Path -LiteralPath $stLast)) { $o.resume_state = $stLast }
+    }
     return [pscustomobject]$o
 }
 
@@ -1055,7 +1077,7 @@ function Get-PreflightBuilds {
     if ($Preflight -or $Skip -or $Seeds -or $Tour -or $Census) { return @(& $make 'the build') }
     if ($Round) { if ($NoLegs -or -not $buildExe) { return @() }; return @(& $make "the round's build") }
     if ($Check -or $Prove) {
-        $route = @(Get-Route)
+        $route = Get-Route   # (Get-Route returns the array itself: @() around it would nest it and no check row would match)
         $f = $null
         $ids = if ($Check) { @($Id -split '[,;\s]+' | Where-Object { $_ }) } else { $f = Find-Record $Id; if ($f) { @("$($f.Rec.leg)") } else { @() } }
         $checks = @($route | Where-Object { $_.kind -eq 'check' -and $ids -contains $_.id })
@@ -1571,6 +1593,13 @@ function Apply-LegRow($T, $Row, $Oc, $Job, [string]$EndId) {
     Set-Prop $Row 'reached_beats' (@($Row.reached_beats) + @($Oc.reached))
     if ($Oc.ending) {
         Set-Prop $Row 'state' 'bug'; Set-Prop $Row 'bug' $EndId
+        # D-1148: the last beat reached stays the leg's resume; -Release -Leg then plays the leg on from there (a row with a resume state is `partial`).
+        if ($Oc.resume_state) {
+            # The place the run stood in (a stuck run with the game free): the last beat reached before it (this run's, else the one it began after) and the act.
+            $placeProg = if ($Oc.PSObject.Properties['resume_progress']) { $Oc.resume_progress } else { $null }
+            $afterBeat = if (@($Oc.reached).Count) { "$(@($Oc.reached)[-1])" } else { "$($Job.after)" }
+            Set-Prop $Row 'resume_state' (Copy-Resume $Oc $Job); Set-Prop $Row 'resume_after' $afterBeat; Set-Prop $Row 'resume_progress' $placeProg
+        }
         return
     }
     if ($Oc.reached_end) {
@@ -1701,12 +1730,47 @@ function Wait-FirstLifeSign($Job, [string]$Dir, [datetime]$Since) {
 # A resume state belongs to the build that wrote it (12-10: K05 resumed on 6c05e96 from a state the pin build 17fb4c6 wrote, with Pewter's story var
 # at 0, and circled Pewter's Gym Guide). A round on another build does not resume from it: the file is marked void by name (<file>.void, as the
 # states folder already does) and the leg plays from its start state.
+# D-1148: the files of the play test itself. A resume written by another build is kept when the two builds differ in these files alone (a walker or
+# state-maker fix: the game's own code is the same, so the state is still what the game makes); any other changed file of the game (`$script:GameFiles`) voids it, as before (12-10).
+$script:PlaytestOnlyFiles = @(
+    '^rust-prototype/src/story_smoke[^/]*\.rs$', '^rust-prototype/app-base/src/story_smoke[^/]*\.rs$',
+    '^rust-prototype/src/(story_watch|state_maker|story_route|story_legs_static|route)\.rs$',
+    '^rust-prototype/story-order-result\.json$', '^rust-prototype/playtest-[^/]*$', '^rust-prototype/tools/(test-)?playtest[^/]*\.ps1$'
+)
+# The files that can change what the game does (P02 slowness report, 12-17, fix 3): the ones the build stamp counts (build.rs PATHS: src, shaders, app,
+# app-base, build.rs, Cargo.toml, Cargo.lock) and the game's real data under data/ (the made data files; a provenance file records where a file came
+# from and changes nothing the game plays). A change in any other file (.gitattributes, a tool script, a document, a recipe) is not the game.
+$script:GameFiles = @(
+    '^rust-prototype/(src|shaders|app|app-base)/', '^rust-prototype/(build\.rs|Cargo\.toml|Cargo\.lock)$',
+    '^rust-prototype/data/(?![^/]*provenance\.json$).+$'
+)
+function Test-PlaytestOnlyDiff([string]$From, [string]$To) {
+    if (-not $From -or -not $To) { return $false }
+    $oldErr = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $names = @(& git -C $Wt diff --name-only $From $To 2>$null)
+        if ($LASTEXITCODE -ne 0) { return $false }
+    } finally { $ErrorActionPreference = $oldErr }
+    foreach ($n in $names) {
+        $n = "$n".Trim()
+        if (-not $n) { continue }
+        # Only a file of the game itself can void a resume (and not one of the play test's own, listed above).
+        if (-not (@($script:GameFiles | Where-Object { $n -match $_ }).Count)) { continue }
+        if (-not (@($script:PlaytestOnlyFiles | Where-Object { $n -match $_ }).Count)) { return $false }
+    }
+    return $true
+}
 function Void-ForeignResumes {
     Use-Table {
         param($t)
         foreach ($r in @($t.rows | Where-Object { $_.kind -eq 'leg' -and $_.state -eq 'partial' -and "$($_.resume_state)" -and (-not $Only -or $Only -contains $_.id) })) {
             if (-not "$($r.commit)") { throw "leg $($r.id) is partial with a resume state but its row names no build: cannot tell whether $($r.resume_state) is this build's" }
             if ("$($r.commit)" -eq $script:RoundStamp) { continue }
+            if (Test-PlaytestOnlyDiff "$($r.commit)" "$($script:RoundStamp)") {
+                Say "round: leg $($r.id): resume state $($r.resume_state) was written by build $($r.commit), the round's build is $($script:RoundStamp): they differ in play-test files only, kept"
+                continue
+            }
             $from = "$($r.resume_state)"
             $voided = "its resume file $from was already gone"
             if (Test-Path -LiteralPath $from) {
@@ -2734,7 +2798,7 @@ function Invoke-OneCheck($Rr, $Build) {
         $hold = Enter-PcLock -Slot build -Job "playtest $cid cargo test"
         try {
             $env:TGT = "$(Pick $raw @('target') (Join-Path $FB 'check-target'))"
-            $out = & "$env:ProgramFiles\Git\bin\bash.exe" (Join-Path $FB 'workhorse-tools\warm-test.sh') ($Wt -replace '\\', '/') ($log -replace '\\', '/') 2>&1 | Out-String
+            $out = & "$env:ProgramFiles\Git\bin\bash.exe" (Join-Path $Wt 'rust-prototype\tools\warm-test.sh') ($Wt -replace '\\', '/') ($log -replace '\\', '/') 2>&1 | Out-String
         } finally { Exit-PcLock $hold }
         $text = if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Raw } else { '' }
         if (-not $text -or $text -notmatch '(?m)^exit \d+') { return @{ verdict = "${cid}: NOT A RESULT, the test run left no verdict in $log"; record = ''; passed = $false; env_fault = $true } }

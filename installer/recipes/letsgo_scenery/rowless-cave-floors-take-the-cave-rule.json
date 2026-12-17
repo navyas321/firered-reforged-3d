@@ -1,0 +1,10 @@
+{
+  "id": "rowless-cave-floors-take-the-cave-rule",
+  "areas": [
+    "cerulean_cave_b1f",
+    "seafoam_islands_b4f"
+  ],
+  "changes": "Seafoam Islands B4F and Cerulean Cave B1F, which have no Let's Go floor of their own (Let's Go redrew both), were drawn in the kit's plain sand blocks. They are now made by the Sevii caves' rule on FireRed's layout, in the pictures of their own cave's sibling floor: cave floor and rock walls two to three tiles high, ladders and the way-out glow, the water as ponds.",
+  "gains": "Seafoam B4F and Cerulean Cave B1F look like the cave they belong to instead of plain blocks on a flat orange ground",
+  "at": "1.0.0"
+}

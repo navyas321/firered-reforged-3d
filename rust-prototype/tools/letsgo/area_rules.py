@@ -469,6 +469,53 @@ def seam_cuts(kind, beyond_seam):
 KEEP_BEYOND = ('ground', 'water', 'bridge', 'rock')     # what a map still draws of a carried model past its own cells
 
 
+DECOR_MARGIN = 0.5      # a cell is under a part when the part's box covers at least this much of it (cells) on both axes
+
+
+def footprint_cells(bbox, margin=DECOR_MARGIN):
+    """The cells a box stands on: those it covers by at least `margin` of a cell on both axes (a cell centre is at its integer, so a cell spans x-0.5..x+0.5)."""
+    x0, x1, z0, z1 = bbox
+    out = []
+    for cz in range(math.floor(z0 + 0.5), math.floor(z1 + 0.5) + 1):
+        for cx in range(math.floor(x0 + 0.5), math.floor(x1 + 0.5) + 1):
+            if min(x1, cx + 0.5) - max(x0, cx - 0.5) >= margin and min(z1, cz + 0.5) - max(z0, cz - 0.5) >= margin:
+                out.append((cx, cz))
+    return out
+
+
+DECOR_MAPS = ('celadon', 'saffron_connection')     # BUG-c2364d7b: the maps the rule is proven on (census, 12-17); Vermilion, Lavender and Cinnabar are not, for after 1.0.0
+
+
+def decor_buildings(parts, fm, gone, placed, door_nodes, node_of, entry_cells, why=None):
+    """BUG-c2364d7b (the node rule, 157c9778bd, stopped the Gym and the Center carrying the houses round them): the keys of the building parts that
+    SF-4 left out ("no door found") and no placed building took, under a building node no door of the model hangs under (`door_nodes`; `node_of`
+    reads a part's), that are Let's Go's own houses of FireRed's blocked cells. The parts are judged as the houses they make (building_clusters: boxes
+    within a quarter tile), by the cluster's whole box, all or none (a wall is a slab thinner than half a cell, a roof a lid: only together do they
+    stand on cells): every cell the box stands on is inside the map, is a blocking cell (`X`: a house over water does not stay) and is no entry.
+    A building over a cell one walks on, at an entry, or in the water stays out as SF-4 says (the Fighting Dojo's walls over (38, 12))."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    cand = []
+    for p in parts:
+        if p['kind'] != 'building' or p['key'] not in gone or p['key'] in placed:
+            continue
+        node = node_of(p)
+        if node is None or node in door_nodes:
+            if why is not None:
+                why.append(('node', node, [round(c, 1) for c in p['bbox']]))
+            continue
+        cand.append(p)
+    out = set()
+    for cl in building_clusters(cand):
+        box = (min(p['bbox'][0] for p in cl), max(p['bbox'][1] for p in cl), min(p['bbox'][2] for p in cl), max(p['bbox'][3] for p in cl))
+        cells = footprint_cells(box)
+        bad = [(x, z) for x, z in cells if not (0 <= x < w and 0 <= z < h and fm['tiles'][z][x] == 'X' and (x, z) not in entry_cells)]
+        if cells and not bad:
+            out |= {p['key'] for p in cl}
+        elif why is not None:
+            why.append(('cluster', len(cl), [round(c, 1) for c in box], len(cells), bad[:4]))
+    return out
+
+
 def parts_beyond(parts, inside):
     """CE-9: of a model carried to a second map (drawn by two maps), the keys of the pieces that stand on no cell of THIS map
     (by the piece's footprint centre): a building, door, sign, tree or prop belongs to exactly one map, the one whose cells it
@@ -605,7 +652,7 @@ def prop_off_ground(t, ground, lift=None):
     return d if abs(d) > PROP_ON_GROUND else None
 
 
-def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=False):
+def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=False, thing_dy=None):
     """SF-5: every thing standing on a cell one walks on is taken away: a tree or prop whose middle stands on such a
     cell; then (WR-4) the things whose triangles cover half or more of such a cell, the worst first, until none does;
     a fence with no FireRed fence run to be fitted onto (world_fit.best_run) is a fence FireRed does not have; a
@@ -637,7 +684,7 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
             gone.append(t)
         else:
             rest.append(t)
-    samples = [standing_samples_of(t, ground, lift) for t in rest]
+    samples = [standing_samples_of(t, ground, lift, thing_dy) for t in rest]
     alive = [True] * len(rest)
     while True:
         share = {}
@@ -728,6 +775,7 @@ def in_the_sky(kind, top, ground_max, reach=SKY_REACH):
 
 
 SILL_BAND = 0.35      # R-15: the lowest vertices of a building (within this of its lowest point, model units) are its foundation
+EAVE_BAND = 0.3       # BUG-85342e11: an eave this close under head height over a cell one walks on is raised clear of it (sill_dy)
 SILL_LIFT_MAX = 0.6   # R-15: a building is lifted at most this (after scaling) above the ground at its door, so it never floats away from a steep hill
 
 
@@ -741,6 +789,7 @@ def sill_dy(parts, src_face, dst_face, k, ground, low, walk=None):
     their doorstep (Saffron's east gate stand-in, the cave mouths of Mt. Moon, Rock Tunnel, Diglett's Cave and Victory Road)."""
     at_door = ground(dst_face[0], dst_face[1]) - k * low
     top = at_door
+    every = at_door      # R-15's lift (every foundation vertex), the most the eaves below may raise it back to
     for p in parts:
         for n, tri in p['tris']:
             if scenery_kinds.kind(n) == 'walk':
@@ -748,9 +797,28 @@ def sill_dy(parts, src_face, dst_face, k, ground, low, walk=None):
             for v in tri:
                 if v[1] - low <= SILL_BAND:
                     x, z = dst_face[0] + k * (v[0] - src_face[0]), dst_face[1] + k * (v[2] - src_face[1])
+                    every = max(every, ground(x, z) - k * low)
                     if walk is None or walk(x, z):
                         top = max(top, ground(x, z) - k * low)
-    return min(top, at_door + SILL_LIFT_MAX)
+    top = min(top, at_door + SILL_LIFT_MAX)
+    if walk is not None and top < min(every, at_door + SILL_LIFT_MAX):
+        # BUG-85342e11 (Fuchsia's shop): R-15a's lower lift must not take an eave that overhangs a cell one walks on under head height: a vertex
+        # over such a cell that R-15a's lift leaves within EAVE_BAND under head height raises the lift, only as far as clears it by a hair, and
+        # never past R-15's lift (the ground behind it still does not float the building).
+        need = top
+        for p in parts:
+            for n, tri in p['tris']:
+                if scenery_kinds.kind(n) == 'walk':
+                    continue
+                for v in tri:
+                    x, z = dst_face[0] + k * (v[0] - src_face[0]), dst_face[1] + k * (v[2] - src_face[1])
+                    if not walk(x, z):
+                        continue
+                    h = k * v[1] + top - ground(x, z)
+                    if world_fit.HEAD - EAVE_BAND < h < world_fit.HEAD:
+                        need = max(need, world_fit.HEAD + 0.02 - (k * v[1] - ground(x, z)))
+        top = min(need, every, at_door + SILL_LIFT_MAX)
+    return top
 
 
 def walked(fm):
@@ -1175,12 +1243,49 @@ def inside(fm, t):
     return -0.5 <= x <= w - 0.5 and -0.5 <= z <= h - 0.5
 
 
-def standing_samples_of(t, ground, lift=None):
+def foot_of(t):
+    """Q1: (x, y, z, part) of the vertex a thing stands on (tiles): the lowest vertex (then least x, z) of the parts that hold its foot, as
+    scenery_kinds.standing_pieces names it: a tree's trunk (a `miki` material), a boulder's rock, else every part."""
+    held = [p for p in t['parts'] if any('miki' in (n or '').lower() for n, _ in p['tris'])] if t['kind'] == 'tree' else []
+    if not held and t['kind'] == 'rock':
+        held = [p for p in t['parts'] if any(scenery_kinds.kind(n) == 'rock' for n, _ in p['tris'])]
+    best = None
+    for p in held or t['parts']:
+        for _, tri in p['tris']:
+            for x, y, z in tri:
+                if best is None or (y, x, z) < best[:3]:
+                    best = (y, x, z, p)
+    y, x, z, p = best
+    return x, y, z, p
+
+
+def thing_move(t, s, tx, tz, lift, stand_at, thing_lift):
+    """Q1: how far (tiles) gf2glb draws a tree, hedge or boulder `t` above where the model has it: the one move of the part that holds its foot.
+    On FireRed's ground (or reshaped ground the model drew) that part is seated on the ground the game draws (`stand_at`, model units; None where
+    the model has no ground of its own); else it moves as gf2glb moves any part: by `lift` at the part's middle, and, for a solid part, by
+    `thing_lift` there too (what stands on ground the levelling reshaped moves with it). The middle is the mean of the part's own vertices.
+    `s`: model units per tile; (tx, tz): the model's root, tiles."""
+    fx, fy, fz, fp = foot_of(t)
+    if stand_at is not None:
+        g = stand_at((fx - tx) / s, (fz - tz) / s)
+        if g is not None:
+            return g * s - fy
+    if lift is None and thing_lift is None:
+        return 0.0
+    vs = {(x, z) for _, tri in fp['tris'] for x, _, z in tri}
+    mx = (sum(v[0] for v in vs) / len(vs) - tx) / s
+    mz = (sum(v[1] for v in vs) / len(vs) - tz) / s
+    return ((lift(mx, mz) if lift else 0.0) + (thing_lift(mx, mz) if thing_lift else 0.0)) * s
+
+
+def standing_samples_of(t, ground, lift=None, thing_dy=None):
     """lift(x, z): how far the importer moves a part up whose middle is there (FireRed's ground, a seam's offset),
-    so standing is measured where the part will be drawn."""
+    so standing is measured where the part will be drawn. `thing_dy(t)` (Q1): a tree, hedge or boulder moves whole, by one move for every part."""
     out = set()
+    whole = thing_dy(t) if thing_dy is not None and t['kind'] in ('tree', 'rock', 'prop') and any(
+        scenery_kinds.standing_piece(n) for p in t['parts'] for n, _ in p['tris']) else None
     for p in t['parts']:
-        out |= standing_samples(p, ground, lift(*p['centre']) if lift else 0.0)
+        out |= standing_samples(p, ground, whole if whole is not None else (lift(*p['centre']) if lift else 0.0))
     return out
 
 

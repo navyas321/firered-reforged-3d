@@ -12,6 +12,9 @@ use firered_native_prototype::Cell;
 /// The League's second teams are the first's level or more: the lead trains to this before the Plateau.
 const SECOND_LEAGUE_LEVEL: u8 = 65;
 
+/// FLAG_GAME_GIFT_MELTAN (game-flags.json): the Power Plant's ball taken.
+const FLAG_GAME_GIFT_MELTAN: u16 = 0x0C5;
+
 fn flag(w: &Seen, n: u16) -> bool {
     w.session.state.events.flag_get(n)
 }
@@ -91,7 +94,10 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| w.s.game.map == "vermilion",
         acts: &[Act::Go("one_island_harbor", None), Act::Ferry("one_island_harbor", "Sailor", "Vermilion")],
     },
-    Beat { name: "Cerulean City, the way to its cave", reached: |w| w.s.game.map == "cerulean", acts: &[Act::Go("cerulean", None)] },
+    Beat { name: "Cerulean City, the way to its cave", reached: |w| w.s.game.map == "cerulean", acts: &[Act::Fly("cerulean")] },
+    // The state P08 leaves has the team fainted (MEWTWO 0 HP, the lead at level 54 and the others at 0; P09.3, 12-17): the cave's wild PARASECT (level 55, SPORE) whited the run out and
+    // the way back from One Island's Center failed (BUG-35ff0440). The team is healed at Cerulean's Center first (a healthy lead at level 100 keeps the MAX REPEL's wilds away).
+    Beat { name: "The team healed at Cerulean's Pokémon Center", reached: |w| w.s.game.map == "cerulean_center" && healthy(w.session), acts: &[Act::Heal("cerulean_center")] },
     Beat { name: "Cerulean Cave's 1F", reached: |w| w.s.game.map == "cerulean_cave_1f", acts: &[Act::Sail("cerulean_cave_1f", None)] },
     Beat { name: "Cerulean Cave's 2F", reached: |w| w.s.game.map == "cerulean_cave_2f", acts: &[Act::Sail("cerulean_cave_2f", None)] },
     Beat { name: "Cerulean Cave's B1F", reached: |w| w.s.game.map == "cerulean_cave_b1f", acts: &[Act::Sail("cerulean_cave_b1f", None)] },
@@ -100,20 +106,26 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| flag(w, 0x2BC),
         acts: &[Act::Sail("cerulean_cave_b1f", Some("Mewtwo")), Act::Talk("cerulean_cave_b1f", "Mewtwo")],
     },
-    // ---- P10: out of the cave and on to Viridian City, Route 23 by SURF and Victory Road (its switches as the League half left them:
+    // ---- P10: out of the cave and on to Viridian City, Route 23 by SURF and Victory Road (its switches all at 0 in the saved state, so pressed again:
     // a boulder already on its switch is not pushed again, story_smoke_boulders.rs), the League again; its second teams (the Elite Four's
     // and the Champion's levels are higher), then the Hall of Fame.
-    Beat { name: "Viridian City again, out of Cerulean Cave", reached: |w| w.s.game.map == "viridian", acts: &[Act::Sail("cerulean", None), Act::Go("viridian", None)] },
+    Beat { name: "Viridian City again, out of Cerulean Cave", reached: |w| w.s.game.map == "viridian", acts: &[Act::Sail("cerulean", None), Act::Fly("viridian")] },
     Beat {
         name: "The Indigo Plateau again, through Victory Road",
         reached: |w| w.s.game.map == "indigo_plateau" || w.s.game.map == "indigo_center",
         acts: &[
+            Act::Heal("viridian_center"),
             Act::Sail("victory_road_1f", None),
             Act::Push("victory_road_1f"),
             Act::Go("victory_road_2f", None),
             Act::Push("victory_road_2f"),
             Act::Go("victory_road_3f", None),
             Act::Push("victory_road_3f"),
+            // The way out is behind the 2F's second barrier: the 3F's (33, 18) down the hole, then the 2F's switch (story_smoke_league.rs; P10 round 112,
+            // BUG-03a01da5: the saved state has all four switch variables at 0, so every switch is pressed again and the 2F's second one was left).
+            Act::Go("victory_road_3f", Some((32, 17))),
+            Act::Push("victory_road_3f"),
+            Act::Push("victory_road_2f"),
             Act::Go("indigo_plateau", None),
         ],
     },
@@ -133,22 +145,23 @@ pub(super) const BEATS: &[Beat] = &[
     Beat {
         name: "The ferry from Vermilion City to Seven Island",
         reached: |w| landed(w, "seven_island"),
-        acts: &[Act::Go("vermilion", None), Act::Ferry("vermilion", "FerrySailor", "Seven Island")],
+        acts: &[Act::Fly("vermilion"), Act::Heal("vermilion_center"), Act::Ferry("vermilion", "FerrySailor", "Seven Island")],
     },
-    Beat { name: "The Trainer Tower's lobby", reached: |w| w.s.game.map == "trainer_tower_lobby", acts: &[Act::Go("trainer_tower_lobby", None), Act::Heal("trainer_tower_lobby")] },
+    // The lobby is across the water from Seven Island's town (the static leg check, P11: a Go there crosses water, which needs SURF): it is sailed to.
+    Beat { name: "The Trainer Tower's lobby", reached: |w| w.s.game.map == "trainer_tower_lobby", acts: &[Act::Sail("trainer_tower_lobby", None), Act::Heal("trainer_tower_lobby")] },
     Beat { name: "The Trainer Tower's roof, one mode", reached: |w| w.s.game.map == "trainer_tower_roof", acts: &[Act::Go("trainer_tower_roof", None)] },
     // ---- P12: the Seagallop home, Fuchsia City, ARTICUNO by SURF (the witness is the flag the first visit also sets; a state that has
     // it passes at once).
     Beat {
         name: "The ferry from Seven Island to Vermilion City",
         reached: |w| w.s.game.map == "vermilion",
-        acts: &[Act::Go("seven_island_harbor", None), Act::Ferry("seven_island_harbor", "Sailor", "Vermilion")],
+        acts: &[Act::Sail("seven_island_harbor", None), Act::Ferry("seven_island_harbor", "Sailor", "Vermilion")],
     },
-    Beat { name: "Fuchsia City, the way to the Seafoam Islands", reached: |w| w.s.game.map == "fuchsia", acts: &[Act::Go("fuchsia", None)] },
+    Beat { name: "Fuchsia City, the way to the Seafoam Islands", reached: |w| w.s.game.map == "fuchsia", acts: &[Act::Fly("fuchsia")] },
     Beat {
         name: "ARTICUNO fought in the Seafoam Islands",
         reached: |w| flag(w, 0x2BE),
-        acts: &[Act::Sail("seafoam_islands_b4f", Some("Articuno")), Act::Talk("seafoam_islands_b4f", "Articuno")],
+        acts: &[Act::Heal("fuchsia_center"), Act::Sail("seafoam_islands_b4f", Some("Articuno")), Act::Talk("seafoam_islands_b4f", "Articuno")],
     },
     // HO-OH, LUGIA and DEOXYS: a catch sets FLAG_FOUGHT_* (0x2F3, 0x2F2, 0x2E4), a win sets the flew-away flag instead (0x2F6, 0x2F5,
     // 0x2F7: NavelRock_Summit scripts.inc 70/75, NavelRock_Base 65/70, BirthIsland_Exterior 92/97); the smoke wins, so either is the beat.
@@ -159,7 +172,7 @@ pub(super) const BEATS: &[Beat] = &[
     Beat {
         name: "The ferry from Vermilion City to Navel Rock",
         reached: |w| landed(w, "navel_rock"),
-        acts: &[Act::Go("vermilion", None), Act::Ferry("vermilion", "FerrySailor", "Navel Rock")],
+        acts: &[Act::Fly("vermilion"), Act::Heal("vermilion_center"), Act::Ferry("vermilion", "FerrySailor", "Navel Rock")],
     },
     Beat { name: "HO-OH fought on Navel Rock's summit", reached: |w| flag(w, 0x2F3) || flag(w, 0x2F6), acts: &[Act::Go("navel_rock_summit", Some((9, 12)))] },
     Beat {
@@ -172,7 +185,7 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| w.s.game.map == "vermilion",
         acts: &[Act::Go("navel_rock_harbor", None), Act::Ferry("navel_rock_harbor", "Sailor", "Vermilion")],
     },
-    Beat { name: "The ferry from Vermilion City to Birth Island", reached: |w| landed(w, "birth_island"), acts: &[Act::Ferry("vermilion", "FerrySailor", "Birth Island")] },
+    Beat { name: "The ferry from Vermilion City to Birth Island", reached: |w| landed(w, "birth_island"), acts: &[Act::Heal("vermilion_center"), Act::Ferry("vermilion", "FerrySailor", "Birth Island")] },
     Beat {
         name: "Navel Rock and Birth Island (the tickets as the game gives them: check first)",
         reached: |w| flag(w, 0x2E4) || flag(w, 0x2F7),
@@ -190,19 +203,33 @@ pub(super) const BEATS: &[Beat] = &[
     Beat {
         name: "One Master Trainer beaten (the game's own, master_trainers.rs)",
         reached: |w| w.session.state.masters.won.contains_key(&1), // Route 4's MASTER_001 is kind 1 (master_trainers.rs): the Book takes only a win (record_win)
-        acts: &[Act::Go("route4", None), Act::Talk("route4", "Master_001")],
+        acts: &[Act::Heal("vermilion_center"), Act::Go("route4", None), Act::Talk("route4", "Master_001")],
     },
     // ---- P15: MELTAN, the Power Plant's ball after the Hall of Fame (Route 10 on foot, the plant's door by SURF).
     Beat {
         name: "MELTAN met (PR #458)",
-        reached: |w| w.session.data.ids.get("SPECIES_MELTAN").is_some_and(|id| w.session.state.party.iter().any(|m| m.species == *id)),
-        acts: &[Act::Go("route10", None), Act::Sail("power_plant", None), Act::Take("PowerPlantMeltan")],
+        // The witness is the gift's own flag, not a party member: a team already of six (five kinds, the EGG, CELIO's starter) sends MELTAN to the PC
+        // (OwnScene_PowerPlant_Meltan_ToPC), and both ways end at OwnScene_PowerPlant_Meltan_SetGiven, which sets FLAG_GAME_GIFT_MELTAN (0x0C5).
+        reached: |w| flag(w, FLAG_GAME_GIFT_MELTAN) || w.session.data.ids.get("SPECIES_MELTAN").is_some_and(|id| w.session.state.party.iter().any(|m| m.species == *id)),
+        acts: &[Act::Heal("route4_center"), Act::Go("route10", None), Act::Sail("power_plant", None), Act::Take("PowerPlantMeltan")],
     },
 ];
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// P10 round 112 (BUG-03a01da5): the saved state has Victory Road's switches at 0, so the way out needs the 3F's boulder down the hole and the
+    /// 2F's second switch pressed (as story_smoke_league.rs does) before the walk to the Plateau.
+    #[test]
+    fn the_second_victory_road_beat_presses_the_2f_s_second_switch_before_the_plateau() {
+        let beat = BEATS.iter().find(|b| b.name == "The Indigo Plateau again, through Victory Road").unwrap();
+        let acts: Vec<String> = beat.acts.iter().map(|a| format!("{a:?}")).collect();
+        let last_2f_push = acts.iter().rposition(|a| a.contains("Push(\"victory_road_2f\")")).unwrap();
+        let last_3f_push = acts.iter().rposition(|a| a.contains("Push(\"victory_road_3f\")")).unwrap();
+        assert!(last_3f_push < last_2f_push, "the 3F's boulder goes down the hole first: {acts:?}");
+        assert!(acts[last_2f_push + 1].contains("indigo_plateau"), "the walk to the Plateau follows: {acts:?}");
+    }
 
     #[test]
     fn the_beat_names_are_unique_and_none_is_empty() {
@@ -252,5 +279,84 @@ mod tests {
             (num, awakened) = (t.num, t.awakened);
         }
         assert!(awakened, "the eleventh touch wakes DEOXYS");
+    }
+
+    /// P11 (the static leg check): the Trainer Tower's lobby cannot be walked to from Seven Island's town; it takes SURF, so the beat sails there.
+    #[test]
+    fn the_trainer_towers_lobby_is_sailed_to_because_no_walk_reaches_it() {
+        use firered_native_prototype::route::{route, route_surfing, At};
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let from = |map: &str| {
+            let cell = world.map(map).spawn;
+            At { map: map.into(), cell, elevation: world.map(map).elevation(cell) }
+        };
+        let at = from("seven_island");
+        assert!(route(&world, &at, "trainer_tower_lobby", None).is_none(), "no walk from Seven Island's town to the lobby");
+        assert!(route_surfing(&world, &at, "trainer_tower_lobby", None).is_some(), "a player with SURF reaches it");
+        let beat = BEATS.iter().find(|b| b.name == "The Trainer Tower's lobby").unwrap();
+        assert!(beat.acts.iter().any(|a| matches!(a, Act::Sail("trainer_tower_lobby", None))));
+        assert!(!beat.acts.iter().any(|a| matches!(a, Act::Go("trainer_tower_lobby", _))), "no Go over the water");
+    }
+
+    /// P15 (the pre-read): MELTAN goes to the PC when the team is full, so the beat's witness is the gift's flag, which both of the scene's ways set.
+    #[test]
+    fn the_meltan_beat_is_witnessed_by_the_gift_flag_because_a_full_team_sends_it_to_the_pc() {
+        fn find<'a>(v: &'a serde_json::Value, key: &str, want: &str) -> Option<&'a serde_json::Value> {
+            match v {
+                serde_json::Value::Object(o) => if o.get(key).and_then(|x| x.as_str()) == Some(want) { Some(v) } else { o.values().find_map(|x| find(x, key, want)) },
+                serde_json::Value::Array(a) => a.iter().find_map(|x| find(x, key, want)),
+                _ => None,
+            }
+        }
+        let scenes: serde_json::Value = serde_json::from_str(include_str!("../own-scenes.json")).unwrap();
+        let commands = |label: &str| -> Vec<String> {
+            find(&scenes, "label", label).map(|r| r["commands"].as_array().unwrap().iter().map(|c| c.as_str().unwrap().to_string()).collect()).unwrap_or_default()
+        };
+        assert!(commands("OwnScene_PowerPlant_Meltan_ToPC").iter().any(|c| c == "goto OwnScene_PowerPlant_Meltan_SetGiven"), "the PC way reaches the flag");
+        assert!(commands("OwnScene_PowerPlant_Meltan_SetGiven").iter().any(|c| c == "setflag FLAG_GAME_GIFT_MELTAN"), "and it sets it");
+        assert!(commands("OwnScene_PowerPlant_Meltan_Party").iter().any(|c| c.contains("SetGiven")), "the party way reaches it too");
+        let flags: serde_json::Value = serde_json::from_str(include_str!("../game-flags.json")).unwrap();
+        let row = find(&flags, "name", "FLAG_GAME_GIFT_MELTAN").expect("the flag is a flag of the game");
+        assert_eq!(row["number"], format!("0x{FLAG_GAME_GIFT_MELTAN:03X}"), "the beat's number is the flag's own");
+    }
+
+    /// P10 to P15 each heal at a Center before their first wild area or trainer fight (P09.3: the state P08 leaves has the team fainted and the cave's wild
+    /// PARASECT whited the run out). The Fly beats are reached on arrival, so a heal never follows a Fly in the same beat as the beat's only act: it is in the
+    /// act list before the first act that walks to the fights, in the beat the name gives.
+    #[test]
+    fn every_leg_after_p09_heals_before_its_first_fights() {
+        let first_heal_before = |beat: &str, fight_act: &dyn Fn(&Act) -> bool| {
+            let b = BEATS.iter().find(|b| b.name == beat).unwrap_or_else(|| panic!("no beat {beat}"));
+            let heal = b.acts.iter().position(|a| matches!(a, Act::Heal(_))).unwrap_or_else(|| panic!("{beat}: no Heal"));
+            let fight = b.acts.iter().position(|a| fight_act(a)).unwrap_or_else(|| panic!("{beat}: no walk to the fights"));
+            assert!(heal < fight, "{beat}: the heal comes after the walk");
+        };
+        first_heal_before("The Indigo Plateau again, through Victory Road", &|a| matches!(a, Act::Sail("victory_road_1f", _)));
+        first_heal_before("The ferry from Vermilion City to Seven Island", &|a| matches!(a, Act::Ferry(..)));
+        first_heal_before("ARTICUNO fought in the Seafoam Islands", &|a| matches!(a, Act::Sail("seafoam_islands_b4f", _)));
+        first_heal_before("The ferry from Vermilion City to Navel Rock", &|a| matches!(a, Act::Ferry(..)));
+        first_heal_before("The ferry from Vermilion City to Birth Island", &|a| matches!(a, Act::Ferry(..)));
+        first_heal_before("One Master Trainer beaten (the game's own, master_trainers.rs)", &|a| matches!(a, Act::Go("route4", _)));
+        first_heal_before("MELTAN met (PR #458)", &|a| matches!(a, Act::Go("route10", _)));
+    }
+
+    /// Every Act::Fly of this file's beats names a town of Kanto whose section the FLY map has a fly spot for, from any Kanto town's FLY map (the towns are visited by the
+    /// time the leg reaches them), and the spot is a cell to stand on: the walker's Fly lands where the game's FLY does (town_map::fly_destination).
+    #[test]
+    fn every_fly_of_the_beats_lands_on_a_towns_fly_spot() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut seen = 0;
+        for b in BEATS {
+            for a in b.acts {
+                let Act::Fly(to) = *a else { continue };
+                seen += 1;
+                let section = firered_native_prototype::town_map::section_of(&world, to).unwrap_or_else(|| panic!("{to} has no map section"));
+                let from = firered_native_prototype::town_map::section_of(&world, "vermilion").unwrap();
+                let dest = firered_native_prototype::town_map::fly_destination(&world, from, section, |_| true).unwrap_or_else(|e| panic!("FLY to {to} ({section}) from Vermilion: {e:?}"));
+                assert!(world.map(&dest.map).terrain_walkable(dest.cell), "{to}: the fly spot {} {:?} is not a cell to stand on", dest.map, dest.cell);
+                assert!(firered_native_prototype::town_map::allows_fly(&world, &dest.map), "{to}: the player flies to a map FLY works on");
+            }
+        }
+        assert!(seen >= 5, "the beats hold {seen} Fly acts");
     }
 }

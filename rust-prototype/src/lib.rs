@@ -75,12 +75,14 @@ pub mod added_items;
 pub mod added_species;
 pub mod master_trainers;
 pub mod added_moves;
+pub mod ally_switch;
 pub mod mega;
 pub mod mega_teams;
 pub mod shiny;
 pub mod crash_log;
 pub mod size;
 pub mod ai_smart;
+pub mod foe_ai;
 pub mod sleep_look;
 pub mod league;
 pub mod battle;
@@ -90,6 +92,59 @@ pub mod door_anim;
 pub mod doors;
 pub mod engine;
 pub mod engine_items;
+/// A test's own folder or file in the temp folder, deleted when the test ends (when the guard is dropped; kept when the test panics, so a failure
+/// can be looked at). `new` takes the whole name, which carries `test_run_id()`: the pid and a counter, one name per call, so tests run side by
+/// side in one process, and suites run at once on one PC, never share a path. It reads as the path (`Deref`), so `dir.join(..)`, `&dir` and
+/// `dir.display()` work as they did; a place that wants an owned `PathBuf` takes `dir.to_path_buf()`.
+pub struct TestPath(std::path::PathBuf);
+
+impl TestPath {
+    pub fn new(name: impl AsRef<str>) -> Self {
+        Self(std::env::temp_dir().join(name.as_ref()))
+    }
+}
+
+impl std::ops::Deref for TestPath {
+    type Target = std::path::PathBuf;
+    fn deref(&self) -> &std::path::PathBuf {
+        &self.0
+    }
+}
+
+impl AsRef<std::path::Path> for TestPath {
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for TestPath {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            let _ = std::fs::remove_dir_all(&self.0);
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+}
+
+/// A name part for a test's own folder or file in the temp folder: the process id and a number that counts up in the process. Tests run side
+/// by side in one process, so a name made from the pid alone is one folder for every test that picks it (two tests of one map made one, and
+/// create_dir_all failed now and then); this is one per call. Call it once per test and keep the path.
+pub fn test_run_id() -> String {
+    static RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    format!("{}-{}", std::process::id(), RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+}
+
+#[cfg(test)]
+mod test_run_id_tests {
+    /// Two calls (two tests of one process) never name the same folder, and each name still carries the pid (a leftover is traced to its run).
+    #[test]
+    fn every_call_names_its_own_folder() {
+        let (a, b) = (super::test_run_id(), super::test_run_id());
+        assert_ne!(a, b);
+        assert!(a.starts_with(&format!("{}-", std::process::id())) && b.starts_with(&format!("{}-", std::process::id())));
+    }
+}
+
 #[cfg(test)]
 mod hm_census;
 #[cfg(test)]
@@ -123,6 +178,7 @@ pub mod game_flags;
 pub mod gym_beams;
 pub mod gym_gates;
 pub mod held_items;
+pub mod mail;
 pub mod item_picture;
 pub mod intro;
 pub mod item_use;
@@ -302,6 +358,14 @@ pub const MB_SIGNPOST: u16 = 0x84;
 /// The Rocket Hideout's spinner floor (metatile_behaviors.h MB_SPIN_RIGHT .. MB_SPIN_DOWN, MB_STOP_SPINNING).
 pub const MB_SPIN_RIGHT: u16 = 0x54;
 pub const MB_STOP_SPINNING: u16 = 0x58;
+/// MB_ICE and MB_TRICK_HOUSE_PUZZLE_8_FLOOR (metatile_behaviors.h): the floors FireRed's ForcedMovement_Slip keeps the player moving on
+/// (sForcedMovementFuncs rows MetatileBehavior_IsTrickHouseSlipperyFloor and _IsIce_2: IsIce_2 is exactly MB_ICE).
+pub const MB_ICE: u16 = 0x23;
+pub const MB_TRICK_HOUSE_SLIPPERY: u16 = 0x48;
+/// Whether the floor is one the player slips on.
+pub fn is_slippery(behavior: u16) -> bool {
+    behavior == MB_ICE || behavior == MB_TRICK_HOUSE_SLIPPERY
+}
 /// The way a spinner tile pushes the player (MetatileBehavior_IsSpinRight, _Left, _Up, _Down); None for any other tile.
 pub fn spin_direction(behavior: u16) -> Option<Cell> {
     match behavior {
@@ -1478,6 +1542,10 @@ pub struct Game {
     /// The way the spinner floor is carrying the player (FireRed's PLAYER_AVATAR_FLAG_FORCED with its lastSpinTile): set when a
     /// step ends on a spinner tile, kept over the plain floor between, ended by a stopping tile or a wall.
     spin: Option<Cell>,
+    /// ForcedMovement_Slip: a step ended on ice (MB_ICE or the Trick House's slippery floor) and the player is not his own: the next step is taken the way he was
+    /// moving (his facing), whatever key is held, until a step ends on another floor or a wall or a person is ahead. Not set by a warp: FireRed's
+    /// PlayerAllowForcedMovementIfMovingSameDirection takes the controls away only when a step was under way.
+    slip: bool,
     /// A spin step began since the field last asked: it plays the spin's sound (PlaySpinSound).
     pub spun: bool,
     /// WATERFALL is carrying him up (waterfall.rs, Task_UseWaterfall): he walks north, a tile at a time, while he stands on a waterfall.
@@ -1540,6 +1608,7 @@ impl Game {
             dynamic_warp: None,
             fell: false,
             spin: None,
+            slip: false,
             spun: false,
             climbing: false,
             map: id.into(),
@@ -1941,6 +2010,7 @@ impl Game {
             self.map = to_map;
             self.position = to;
             self.spin = None;
+            self.slip = false;
             self.warps = self.warps.wrapping_add(1);
             // Clear door thresholds; stair destinations stay on the original warp coordinate.
             let (cell, facing) = if pad { (self.position, None) } else { arrival_cell(world, &self.map, self.position) };
@@ -1977,6 +2047,11 @@ impl Game {
         } else if behavior == MB_STOP_SPINNING {
             self.spin = None;
         }
+        self.slip = is_slippery(behavior);
+    }
+    /// Whether the ice is carrying the player on (ForcedMovement_Slip).
+    pub fn slipping(&self) -> bool {
+        self.slip
     }
     /// Whether the spinner floor is carrying the player on.
     pub fn spinning(&self) -> bool {
@@ -2015,6 +2090,8 @@ impl Game {
             Some(d) => (d, 8, true),
             None => match surf::current_direction(world.map(&self.map).behavior(self.position)).filter(|_| self.surf.is_some()) {
                 Some(d) => (d, surf::CURRENT_TICKS, false),
+                // ForcedMovement_Slip: on ice the player goes on the way he was moving (DoForcedMovementInCurrentDirection(PlayerWalkFast): the fast walk, no spin, no sound).
+                None if self.slip && self.surf.is_none() && is_slippery(world.map(&self.map).behavior(self.position)) => (self.facing, 8, false),
                 None => return false,
             },
         };
@@ -2027,7 +2104,10 @@ impl Game {
         self.last_collision = collision(world, &self.map, self.position, self.collision_elevation(world), d);
         let ahead = world.destination(&self.map, self.position.offset(d));
         let Some((target, to)) = ahead.filter(|_| self.last_collision == Collision::None) else {
+            // A wall or a person ahead ends the forced movement (DoForcedMovement: collision, ForcedMovement_None): the keys are read again. (A ledge ahead is jumped
+            // by FireRed and the slide goes on; no ice cell of any map has a ledge in front of it, as with the spinners, so it is not built.)
             self.spin = None;
+            self.slip = false;
             return false;
         };
         self.facing = d;
@@ -4620,6 +4700,76 @@ mod tests {
         assert!([NORTH, SOUTH, EAST, WEST].contains(&d));
     }
 
+    /// BUG-1ce5b11d: ice carries the player on (FireRed's ForcedMovement_Slip, field_player_avatar.c 330: MB_ICE, the Icefall Cave). One key press that steps onto an ice
+    /// cell from a plain one slides him over every ice cell in that direction until the cell ahead is a wall or a person, or the floor after the ice is plain: the
+    /// keys held meanwhile change nothing. On plain floor a step is one cell.
+    #[test]
+    fn ice_carries_the_player_on_until_a_wall_or_plain_floor() {
+        let world = world();
+        let mut slid = 0;
+        // The ice of the game is on two maps. FireRed jumps a ledge ahead of a forced step (DoForcedMovement: COLLISION_LEDGE_JUMP) and keeps the slide; no ice cell has a
+        // ledge (MB_JUMP_*) beside it on any map and neither map holds a ledge at all, so the case cannot occur and is not built. The bicycle is not asked about by
+        // ForcedMovement_Slip (bike.c has no ice): the slide is the same on it, and is run below with the bicycle (B1F allows cycling, the Hall of Fame does not).
+        let ice_maps: Vec<&str> = world.maps.iter().filter(|m| m.behaviors.iter().any(|b| is_slippery(*b))).map(|m| m.id.as_str()).collect();
+        assert_eq!(ice_maps, ["hall_of_fame", "icefall_cave_b1f"], "the maps with a slippery floor");
+        for id in &ice_maps {
+            let m = world.map(id);
+            assert!(!m.behaviors.iter().any(|b| (0x38..=0x3b).contains(b)), "{id} holds no ledge, so no ledge stands ahead of a slide");
+        }
+        assert!(world.map("icefall_cave_b1f").allow_cycling && !world.map("hall_of_fame").allow_cycling);
+        for bike in [false, true] {
+        for id in ["icefall_cave_b1f"] {
+            let m = world.map(id);
+            let (w, h) = (m.width() as i32, m.height() as i32);
+            for y in 0..h {
+                for x in 0..w {
+                    let from = Cell(x, y);
+                    if m.behavior(from) == MB_ICE || !m.terrain_walkable(from) {
+                        continue;
+                    }
+                    for d in [NORTH, SOUTH, EAST, WEST] {
+                        let first = from.offset(d);
+                        if !m.in_bounds(first) || m.behavior(first) != MB_ICE {
+                            continue;
+                        }
+                        let mut g = Game::new(&world, id);
+                        g.position = from;
+                        g.facing = d;
+                        g.mount = bike.then(riding::Mount::bicycle);
+                        g.update_elevation(&world);
+                        if collision(&world, id, from, g.collision_elevation(&world), d) != Collision::None {
+                            continue;
+                        }
+                        // The slide the rule gives: one step onto the ice, then on while the cell is ice and the way ahead is open.
+                        let mut want = first;
+                        while is_slippery(m.behavior(want)) {
+                            let e = world.map(id).elevation(want);
+                            if collision(&world, id, want, e, d) != Collision::None {
+                                break;
+                            }
+                            want = want.offset(d);
+                        }
+                        g.tick(&world, Input { direction: Some(d), run: false, interact: false });
+                        let mut ticks = 0;
+                        // The key stays held: it must change nothing while the ice carries him.
+                        while g.motion.is_some() || g.slip {
+                            g.tick(&world, Input { direction: Some(d), run: false, interact: false });
+                            ticks += 1;
+                            assert!(ticks < 4000, "the ice never lets him go on {id} from {from:?} {d:?}");
+                            if g.motion.is_none() && !g.slip {
+                                break;
+                            }
+                        }
+                        assert_eq!(g.position, want, "{id}: from {from:?} {d:?} the ice carries him to {want:?}");
+                        slid += 1;
+                    }
+                }
+            }
+        }
+        }
+        assert!(slid > 0, "the Icefall Cave's ice was slid on");
+    }
+
     /// R-5: the Rocket Hideout's spinner floor from the data. RED comes down B1F's stairs and, pressing only the four keys through
     /// the game's own step (Game::tick: the spin, the slide over plain floor, the stopping tiles, the walls), finds the way down
     /// on B2F and then on B3F. The tile counts are the data's (B2F 42 arrows and 12 stops, B3F 16 and 6).
@@ -5234,7 +5384,7 @@ mod data_file_tests {
     /// there; unset (a player's game) it reads the copy beside its exe, else the working folder's.
     #[test]
     fn the_running_game_reads_the_one_data_set_when_it_is_named() {
-        let dir = std::env::temp_dir().join(format!("fr3d-data-file-{}", std::process::id()));
+        let dir = crate::TestPath::new(format!("fr3d-data-file-{}", crate::test_run_id()));
         std::fs::create_dir_all(dir.join("data")).unwrap();
         std::fs::write(dir.join("data").join("world.json"), "{}").unwrap();
         let made = Path::new("made-folder");

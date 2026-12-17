@@ -2141,7 +2141,7 @@ mod tests {
     // D-513, the real path: the importer's file in an assets folder -> the loader -> the rules the game gives each tick
     // -> Viridian Forest's big patch. The numbers here are the file's (made up for the test, above the old ceiling of 16).
     fn forest_with_file(max_out: usize, stay: f32) -> (World, SpawnRules) {
-        let dir = std::env::temp_dir().join(format!("fr3d-spawns-test-{}-{max_out}", std::process::id()));
+        let dir = crate::TestPath::new(format!("fr3d-spawns-test-{}-{max_out}", crate::test_run_id()));
         std::fs::create_dir_all(dir.join("letsgo")).unwrap();
         let text = format!(r#"{{"source": "t", "maps": {{"viridian_forest": {{"zone": "z", "max_out": {max_out}, "stay_secs": {stay}}}, "route1": {{"zone": "r", "max_out": 0, "stay_secs": 0}}}}}}"#);
         std::fs::write(dir.join("letsgo").join("spawns.json"), text).unwrap();

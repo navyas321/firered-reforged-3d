@@ -6,7 +6,7 @@
 use super::ui_icons::{Icon, Icons};
 use super::ui_parts::{self as parts, Kit};
 use super::ui_tokens::{self as t, Accent, Fonts};
-use super::{field_screen, persistence};
+use super::{field_screen, persistence, team_screen};
 use bevy::prelude::*;
 use firered_native_prototype::easy_chat_flow::{Phase, View};
 
@@ -39,9 +39,10 @@ fn cell(p: &mut ChildSpawnerCommands, kit: &Kit, text: &str, selected: bool, sof
     });
 }
 
-pub(super) fn draw(mut c: Commands, mut state: ResMut<EasyChatDraw>, field: Res<field_screen::Field>, session: Res<persistence::Session>, fonts: Option<Res<Fonts>>, icons: Option<Res<Icons>>) {
+pub(super) fn draw(mut c: Commands, mut state: ResMut<EasyChatDraw>, field: Res<field_screen::Field>, team: Res<team_screen::Team>, session: Res<persistence::Session>, fonts: Option<Res<Fonts>>, icons: Option<Res<Icons>>) {
     let state = &mut *state;
-    let Some(view) = field.easy_chat_view(&session) else {
+    // The screen a script asked for, or the one that writes a mail the POKéMON screen gave (Team::mail_job).
+    let Some(view) = field.easy_chat_view(&session).or_else(|| team.mail_view()) else {
         if let Some(root) = state.root.take() {
             c.entity(root).despawn();
         }
@@ -61,7 +62,7 @@ pub(super) fn draw(mut c: Commands, mut state: ResMut<EasyChatDraw>, field: Res<
     let root = c
         .spawn((
             Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), flex_direction: FlexDirection::Column, ..default() },
-            GlobalZIndex(t::MENU_Z),
+            GlobalZIndex(t::MENU_Z + 1),
         ))
         .with_children(|root| {
             parts::screen_backdrop(root);
@@ -80,6 +81,11 @@ pub(super) fn draw(mut c: Commands, mut state: ResMut<EasyChatDraw>, field: Res<
                     for r in 0..view.rows {
                         p.spawn(Node { column_gap: px(8.), ..default() }).with_children(|row| {
                             for col in 0..view.columns {
+                                // The MAIL's tenth place is not there (nine words in two columns by five rows).
+                                if r * view.columns + col >= view.places.len() {
+                                    row.spawn(Node { width: px(205.), height: px(CELL_H), ..default() });
+                                    continue;
+                                }
                                 let text = view.places.get(r * view.columns + col).map(String::as_str).unwrap_or("");
                                 let here = view.row == r as i32 && view.col == col as i32;
                                 let shown = if text.is_empty() { "----------" } else { text };

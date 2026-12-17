@@ -294,11 +294,13 @@ def test_d595_a_pinned_building_is_fitted_about_its_door_face_or_becomes_a_stand
         area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, kx=1.0, kz=1.0, walked_only=True: ([] if kx <= 0.85 and kz == 1.0 else [(0, 0)], 0.0)
         got = imp.place_building(Models(), [(rec, door, 'own')], gym, fm, lambda x, z: 0.0, log=lambda *x: None, pinned=True)
         assert got is not None and got['cells'] == [] and got['axis'] == (0.85, 1.0), got
-        # nothing within 15% clears it: D-617, the entry is never left undrawn: the building that covers the fewest cells at its best fit is kept, its cells listed; nothing is cut
+        # nothing within 15% clears it: D-617, the entry is never left undrawn: the building that covers the fewest cells at its best fit is kept, its cells listed.
+        # The one cell has no free walkable cell beside it (a one-cell map), which the cut by pieces needs (D-1152: an edge cell, never a tunnel), so nothing is cut
+        fm1 = dict(tiles=['.'], behaviors=[0])
         area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, kx=1.0, kz=1.0, walked_only=True: ([(0, 0)], 0.0)
         logged = []
-        kept = imp.place_building(Models(), [(rec, door, 'own')], gym, fm, lambda x, z: 0.0, log=logged.append, pinned=True)
-        assert kept is not None and kept['cells'] == [(0, 0)], kept
+        kept = imp.place_building(Models(), [(rec, door, 'own')], gym, fm1, lambda x, z: 0.0, log=logged.append, pinned=True)
+        assert kept is not None and kept['cells'] == [(0, 0)] and not kept.get('cut'), kept
         assert any('STAND-IN' in l for l in logged) and any('keeps the building' in l for l in logged)
         # a door cell is never a fault: the cell the building covers is a door's
         fm2 = dict(tiles=['..'], behaviors=[0, 96])
@@ -352,3 +354,82 @@ def test_a_building_is_the_parts_under_its_own_node_not_whatever_its_box_touches
     imp._BUILDINGS.clear()
     assert keep == {(1, 0), (1, 1), (2, 0), (4, 0)}, keep
     assert imp.building_node(dojo[0]) == 'town011_00_obj/bldg_kakutou' and imp.building_node(shed[0]) is None
+
+
+def test_the_models_own_boxes_carry_the_node_a_building_is_told_by():
+    """BUG-268a6413: building_of reads a part's node from Models.boxes, the boxes kept for every model (and handed to a run's parts). They
+    held key, kind and box only, so every part's node was None and the rule above never held in a real import: Saffron's Gym took the
+    Fighting Dojo's walls, which stand on (38, 12), and town004_00's house took the Pokemon Center beside it."""
+    def part(key, x0, x1, path, kind='building'):
+        return dict(key=key, kind=kind, bbox=(x0, x1, 0.0, 3.0), path=path, tris=[], centre=((x0 + x1) / 2, 1.5))
+    house = [part((1, 0), 0.0, 6.0, 'town004_00_obj/house/house_wall01'), part((1, 1), 0.0, 6.0, 'town004_00_obj/house/house_roof'),
+             part((2, 0), 1.0, 2.0, 'town004_00_obj/house/com_doorway/f52c', 'door')]
+    pc = [part((3, 0), 6.05, 11.0, 'town004_00_obj/bldg_pc/roof_pc'), part((3, 1), 6.05, 11.0, 'town004_00_obj/bldg_pc/window_pc')]
+    models = imp.Models('no romfs is read', 'no work folder is written')
+    rec = imp.ModelRecord(area='area04', name='town004_00', root=(0.0, 0.0, imp.SCALE), lane_map=None, lane_log=print, lane=None,
+                          doors=[], aparts=house + pc)
+    rec.models = models
+    assert [b['path'] for b in models.boxes(rec)] == [p['path'] for p in house + pc]
+    door = dict(node='com_doorway', centre=(1.5, 3.0), bbox=(1.0, 2.0, 2.9, 3.0), parts=[(2, 0)], opening='down')
+    imp._BUILDINGS.clear()
+    keep = imp.building_of(models, rec, door)
+    imp._BUILDINGS.clear()
+    assert keep == {(1, 0), (1, 1), (2, 0)}, keep        # the Center touches the house (a twentieth of a cell apart) and is not in it
+    # A door under a door node of its own beside its building (Cerulean's gym: town004_00_obj/com_doorway03/doorway_01_gym beside bldg_gym)
+    # names no building: the building is the one its box touches, and the Center against the gym is still another building.
+    gym = [part((4, 0), 12.0, 18.0, 'town004_00_obj/bldg_gym/gym_wall'), part((5, 0), 14.0, 15.0, 'town004_00_obj/com_doorway03/doorway_01_gym', 'door')]
+    pc2 = [part((6, 0), 18.05, 22.0, 'town004_00_obj/bldg_pc/roof_pc')]
+    rec2 = imp.ModelRecord(area='area04', name='town004_00', root=(0.0, 0.0, imp.SCALE), lane_map=None, lane_log=print, lane=None,
+                           doors=[], aparts=gym + pc2)
+    rec2.models = models
+    door2 = dict(node='doorway_01_gym', centre=(14.5, 3.0), bbox=(14.0, 15.0, 2.9, 3.0), parts=[(5, 0)], opening='down')
+    keep2 = imp.building_of(models, rec2, door2)
+    imp._BUILDINGS.clear()
+    assert keep2 == {(4, 0), (5, 0)}, keep2
+    # A model whose top node is the building itself (Bill's house: masaki_house_group/...) names that building's own groups, not other
+    # buildings: touching decides, and the windows and corner blocks stay with the door's house.
+    bill = [part((7, 0), 30.0, 36.0, 'masaki_house_group/masaki_house_window_group/w'), part((7, 1), 30.0, 36.0, 'masaki_house_group/masaki_house_kado_block_group/k'),
+            part((8, 0), 31.0, 32.0, 'masaki_house_group/door_light/doorway_01', 'door')]
+    rec3 = imp.ModelRecord(area='area04', name='road025_00', root=(0.0, 0.0, imp.SCALE), lane_map=None, lane_log=print, lane=None,
+                           doors=[], aparts=bill)
+    rec3.models = models
+    door3 = dict(node='doorway_01', centre=(31.5, 3.0), bbox=(31.0, 32.0, 2.9, 3.0), parts=[(8, 0)], opening='down')
+    keep3 = imp.building_of(models, rec3, door3)
+    imp._BUILDINGS.clear()
+    assert keep3 == {(7, 0), (7, 1), (8, 0)}, keep3
+
+
+def test_c2364d7b_a_house_of_blocked_cells_that_no_entry_carries_is_drawn_where_the_model_has_it():
+    """Celadon's rows of houses beside the Gym and the Mansion (0.20.5 drew them with the Gym that touched them; the node rule, 157c9778bd, stopped
+    that and SF-4 left them out as buildings with no door): a house of cells that all block, with no entry on them and no door of the model under its
+    node, stays, walls with roof (judged as one house by its whole box: a wall is thinner than half a cell); a house over a cell one walks on, over
+    water, at an entry, under a door's node, already placed, or with no node of its own stays out, and roofs alone are never a house the rule keeps
+    when their walls are not."""
+    fm = rows_map('town', ['.' * 30 for _ in range(4)] + ['.' + 'X' * 28 + '.' for _ in range(3)] + ['.' * 30 for _ in range(3)])
+    fm['tiles'][5] = fm['tiles'][5][:20] + 'W' * 4 + fm['tiles'][5][24:]
+    def part(key, box, path):
+        return dict(key=key, kind='building', bbox=box, path=path, tris=[], centre=((box[0] + box[1]) / 2, (box[2] + box[3]) / 2))
+    node_of = imp.building_node
+    # house A, cells (2..5, 4..6): a front wall slab thinner than half a cell, side walls, and the roof lid over all
+    A = [part((1, 0), (1.6, 5.4, 6.3, 6.5), 'town_obj/houseA/wall'), part((1, 1), (1.6, 1.8, 3.6, 6.5), 'town_obj/houseA/wall'),
+         part((1, 2), (1.5, 5.5, 3.5, 6.5), 'town_obj/houseA/roof')]
+    walls_only = A[:2]
+    assert area_rules.footprint_cells((1.6, 5.4, 6.3, 6.5)) == [], 'a slab alone stands on no cell: the cluster is what is judged'
+    over_walk = [part((2, 0), (10.6, 13.4, 2.6, 6.4), 'town_obj/houseB/wall')]       # row 3 is walked on
+    over_water = [part((3, 0), (19.6, 22.4, 3.6, 6.4), 'town_obj/houseW/wall')]      # (20..23, 5) is water
+    at_door = [part((4, 0), (25.6, 27.4, 3.6, 6.4), 'town_obj/houseC/wall')]
+    no_node = [part((5, 0), (6.6, 8.4, 3.6, 6.4), 'town_obj')]
+    placed = [part((6, 0), (14.6, 16.4, 3.6, 6.4), 'town_obj/houseD/wall')]
+    entry = [part((7, 0), (16.6, 17.4, 3.6, 6.4), 'town_obj/houseE/wall')]
+    allp = A + over_walk + over_water + at_door + no_node + placed + entry
+    gone = {p['key'] for p in allp}
+    got = area_rules.decor_buildings(allp, fm, gone, {(6, 0)}, {'town_obj/houseC'}, node_of, {(17, 5)})
+    assert got == {(1, 0), (1, 1), (1, 2)}, got
+    assert area_rules.decor_buildings(A, fm, set(), set(), set(), node_of, set()) == set(), 'a part SF-4 did not take is not this rule\'s'
+    assert area_rules.decor_buildings(A, fm, gone, set(), set(), node_of, {(3, 5)}) == set(), 'an entry under the house keeps all of it out'
+    assert area_rules.footprint_cells((1.6, 4.4, 0.6, 3.4)) == [(x, z) for z in (1, 2, 3) for x in (2, 3, 4)]
+
+
+def test_c2364d7b_the_rule_runs_on_the_maps_it_is_proven_on_only():
+    assert area_rules.DECOR_MAPS == ('celadon', 'saffron_connection')
+    assert not {'vermilion', 'lavender', 'cinnabar_island', 'cerulean'} & set(area_rules.DECOR_MAPS)

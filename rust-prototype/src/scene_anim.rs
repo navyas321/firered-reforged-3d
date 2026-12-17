@@ -3,7 +3,9 @@
 //! rooms.json (`scene.anim`). Here the sidecar is read, and one system plays it: time = seconds since the scene instance was ready (`SceneInstanceReady`), at the
 //! file's fps, wrapped at its frame count; a texture-slot-1 UV translate (`TexNN_Translate_U/V`, `tex01_U/V`) is written to the
 //! animated material's `uv_transform` (the first texture is the one the field material draws from the glTF's base colour).
-//! Played: those tracks. Listed in the log and not played: tracks of another texture slot, `Transparent`, `Emissive_Intensity`, rotate, scale and colour.
+//! Also played (BUG-96368d14): `Transparent` (the material's alpha, drawn blended while it moves) and `Emissive_Intensity` (how strongly the
+//! material's own picture glows: its emissive colour is that strength and its emissive picture the base colour's).
+//! Listed in the log and not played: tracks of another texture slot, rotate, scale and colour.
 
 use bevy::gltf::GltfMaterialName;
 use bevy::prelude::*;
@@ -44,6 +46,10 @@ impl Track {
 pub struct MatAnim {
     pub u: Option<Track>,
     pub v: Option<Track>,
+    /// `Transparent`: the material's alpha, 0 to 1.
+    pub alpha: Option<Track>,
+    /// `Emissive_Intensity`: the strength of the glow of the material's own picture.
+    pub glow: Option<Track>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -56,6 +62,29 @@ pub struct SceneAnimData {
 }
 
 impl SceneAnimData {
+    /// What a material of the clip looks like `seconds` in: its UV offset, and when it has the tracks its alpha and glow, written to `base`
+    /// (alpha: the base colour's alpha, the material blended; glow: the emissive colour that strength, the emissive picture the base colour's).
+    /// Returns whether `base` changed.
+    pub fn apply(&self, material: &str, seconds: f64, base: &mut StandardMaterial) -> bool {
+        let Some(m) = self.materials.get(material) else { return false };
+        let frame = ((seconds * self.fps as f64) % self.frames as f64) as f32;
+        let before = (base.uv_transform, base.base_color, base.emissive, base.alpha_mode);
+        if let Some(offset) = self.offset(material, seconds) {
+            base.uv_transform = bevy::math::Affine2::from_translation(offset);
+        }
+        if let Some(t) = &m.alpha {
+            base.base_color = base.base_color.with_alpha(t.value(frame).clamp(0., 1.));
+            base.alpha_mode = AlphaMode::Blend;
+        }
+        if let Some(t) = &m.glow {
+            let g = t.value(frame).max(0.);
+            base.emissive = LinearRgba::new(g, g, g, 1.);
+            if base.emissive_texture.is_none() {
+                base.emissive_texture = base.base_color_texture.clone();
+            }
+        }
+        before != (base.uv_transform, base.base_color, base.emissive, base.alpha_mode)
+    }
     /// The UV offset of a material at `seconds` since the scene instance was ready; None when the file has nothing of that material.
     pub fn offset(&self, material: &str, seconds: f64) -> Option<Vec2> {
         let m = self.materials.get(material)?;
@@ -87,9 +116,15 @@ pub fn parse(text: &str) -> Result<SceneAnimData, String> {
     for (m, tracks) in mats {
         for (name, t) in tracks.as_object().ok_or_else(|| format!("{m}: tracks are not an object"))? {
             let kind = t["kind"].as_u64().filter(|k| (2..=3).contains(k)).ok_or_else(|| format!("{m} {name}: kind {}", t["kind"]))? as u8;
-            let Some(axis) = slot_one_uv(name) else {
-                out.unplayed.push((m.clone(), name.clone()));
-                continue;
+            let lower = name.to_ascii_lowercase();
+            let axis = match slot_one_uv(name) {
+                Some(axis) => axis,
+                None if lower == "transparent" => 'A',
+                None if lower == "emissive_intensity" => 'G',
+                None => {
+                    out.unplayed.push((m.clone(), name.clone()));
+                    continue;
+                }
             };
             let mut keys = Vec::new();
             for k in t["keys"].as_array().ok_or_else(|| format!("{m} {name}: no keys"))? {
@@ -106,7 +141,12 @@ pub fn parse(text: &str) -> Result<SceneAnimData, String> {
                 return Err(format!("{m} {name}: {} values in a clip of {frames} frames, or a frame not at its place", keys.len()));
             }
             let entry = out.materials.entry(m.clone()).or_default();
-            *(if axis == 'U' { &mut entry.u } else { &mut entry.v }) = Some(Track { kind, keys });
+            *(match axis {
+                'U' => &mut entry.u,
+                'V' => &mut entry.v,
+                'A' => &mut entry.alpha,
+                _ => &mut entry.glow,
+            }) = Some(Track { kind, keys });
         }
     }
     Ok(out)
@@ -201,11 +241,12 @@ pub(super) fn play(
                 Target::Play => {}
             }
             let handle = &material.expect("a Play target has its field material").0;
-            let offset = r.data.offset(name, now - b.start).unwrap_or_else(|| panic!("scene animation: material {name} is bound but not in the clip"));
-            let want = bevy::math::Affine2::from_translation(offset);
-            let current = field.get(handle).unwrap_or_else(|| panic!("scene animation: the field material of {name} on {entity:?} is not in Assets<FieldMaterial>"));
-            if current.base.uv_transform != want {
-                field.get_mut(handle).expect("the material was just read").base.uv_transform = want;
+            let mut wanted = field.get(handle).unwrap_or_else(|| panic!("scene animation: the field material of {name} on {entity:?} is not in Assets<FieldMaterial>")).base.clone();
+            if !r.data.materials.contains_key(name) {
+                panic!("scene animation: material {name} is bound but not in the clip");
+            }
+            if r.data.apply(name, now - b.start, &mut wanted) {
+                field.get_mut(handle).expect("the material was just read").base = wanted;
             }
         }
     }
@@ -224,13 +265,35 @@ mod tests {
     }
 
     #[test]
-    fn only_slot_one_uv_tracks_are_played_and_the_rest_are_listed() {
+    fn the_slot_one_uv_tracks_the_alpha_and_the_glow_are_played_and_the_rest_are_listed() {
         let d = data();
         assert_eq!(d.materials["wave_com"].u.as_ref().unwrap().keys, vec![(0, 0.0), (50, 1.0), (99, 2.0)]);
         assert!(d.materials["wave_com"].v.is_none());
         let mut un = d.unplayed.clone();
         un.sort();
-        assert_eq!(un, vec![("wave_com".to_string(), "Tex02_Translate_U".to_string()), ("wave_com".to_string(), "Transparent".to_string())]);
+        assert_eq!(un, vec![("wave_com".to_string(), "Tex02_Translate_U".to_string())]);
+        assert_eq!(d.materials["wave_com"].alpha.as_ref().unwrap().keys, vec![(0, 0.0), (99, 1.0)], "Transparent is played now");
+    }
+
+    /// BUG-96368d14: a screen's `Transparent` track fades its alpha and a lamp's `Emissive_Intensity` track makes it glow, as Let's Go plays them.
+    #[test]
+    fn transparent_fades_the_alpha_and_emissive_intensity_makes_the_picture_glow() {
+        let d = parse(r#"{"frames":4,"fps":4,"materials":{"lamp":{"Emissive_Intensity":{"kind":2,"keys":[[0,0.4],[1,0.6],[2,1.0],[3,0.6]]}},"screen":{"Transparent":{"kind":3,"keys":[[0,0.0],[3,1.0]]}}}}"#).unwrap();
+        assert!(d.unplayed.is_empty());
+        let mut lamp = StandardMaterial { base_color_texture: Some(Handle::default()), ..default() };
+        assert!(d.apply("lamp", 0., &mut lamp));
+        assert_eq!(lamp.emissive, LinearRgba::new(0.4, 0.4, 0.4, 1.), "the glow's strength is the track's value");
+        assert_eq!(lamp.emissive_texture, lamp.base_color_texture, "the picture that glows is the material's own");
+        assert!(d.apply("lamp", 0.5, &mut lamp));
+        assert_eq!(lamp.emissive, LinearRgba::new(1., 1., 1., 1.));
+        assert_eq!(lamp.alpha_mode, AlphaMode::Opaque, "a glowing lamp is not made see-through");
+        let mut screen = StandardMaterial::default();
+        assert!(d.apply("screen", 0.5, &mut screen));
+        assert!((screen.base_color.alpha() - 2. / 3.).abs() < 1e-5, "alpha {}", screen.base_color.alpha());
+        assert_eq!(screen.alpha_mode, AlphaMode::Blend, "a fading screen is drawn blended");
+        assert_eq!(screen.emissive, StandardMaterial::default().emissive, "no glow track, no glow");
+        assert!(!d.apply("screen", 0.5, &mut screen), "nothing changed, nothing written");
+        assert!(!d.apply("nothing", 0.5, &mut screen));
     }
 
     #[test]

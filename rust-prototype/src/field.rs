@@ -193,7 +193,7 @@ pub fn has_all_kanto_mons(caught: impl Fn(u16) -> bool) -> bool {
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
 /// rematch questions (vs_seeker.rs), whether a trainer has been fought, the Pokemon `seteventmon` names, the party's count, the Mystery Gift card's check, the double battle's two-Pokemon check and its refusal line. tools/
 /// test_script_coverage.py reads this list.
-pub const VM_SPECIALS: [&str; 71] = [
+pub const VM_SPECIALS: [&str; 74] = [
     "DisplayBerryPowderVendorMenu",
     "PrintPlayerBerryPowderAmount",
     "RemoveBerryPowderVendorMenu",
@@ -269,6 +269,10 @@ pub const VM_SPECIALS: [&str; 71] = [
     "MegaRuleOn",
     "PartyHasFullFriendship",
     "PartyHasAerodactyl",
+    // BUG-96db4d66: the ships' flags and the received flags that come with CELIO's tickets (an own script may not set FireRed's flags).
+    "SetEventTicketFlags",
+    "Script_TryGainNewFanFromCounter",
+    "Script_UpdateTrainerFanClubGameClear",
 ];
 impl Data {
     pub fn source() -> Self {
@@ -1381,10 +1385,19 @@ impl Vm {
                         return Ok(None);
                     }
                     // Script_UpdateTrainerFanClubGameClear: the Hall of Fame's own script calls it as the game is cleared (hall_of_fame.inc
-                    // EventScript_SetDefeatedEliteFourFlagsVars). The Fan Club is not in the game; the two tickets of the event islands
-                    // come here (AL-4a, AL-4b).
+                    // EventScript_SetDefeatedEliteFourFlagsVars): the two tickets of the event islands (AL-4a, AL-4b) and the Fan Club's first fans.
                     "Script_UpdateTrainerFanClubGameClear" => {
-                        state.give_event_tickets(core);
+                        crate::fan_club::game_clear(core, state)?;
+                        return Ok(None);
+                    }
+                    // Script_TryGainNewFanFromCounter: each League room's script, once its trainer is beaten (VAR_0x8004 the room's counter).
+                    "Script_TryGainNewFanFromCounter" => {
+                        crate::fan_club::try_gain_from_counter(state)?;
+                        return Ok(None);
+                    }
+                    // BUG-96db4d66: CELIO's tickets open the two ships as the Hall of Fame's do (State::set_event_ticket_flags).
+                    "SetEventTicketFlags" => {
+                        state.set_event_ticket_flags();
                         return Ok(None);
                     }
                     // D-570(1): the pier sailor's answer once the S.S. ANNE has left: 1 when he lets the player onto the empty dock.
@@ -3343,6 +3356,43 @@ pub(crate) mod tests {
         assert_eq!(state.events.var_get(scene_var).unwrap(), 0);
     }
 
+    /// The diploma (hall-of-fame-pc-diploma): FireRed's game designer in the Celadon Condominiums asks to see a finished Kanto POKeDEX
+    /// (HasAllKantoMons: every kind but MEW, tested by the script itself, not by the Hall of Fame) and only then congratulates and shows
+    /// the diploma (`special ShowDiploma`). 149 of the 150 kinds he tests: his request and no diploma; all 150: the congratulation, then the diploma.
+    #[test]
+    fn the_designer_shows_the_diploma_only_for_a_finished_kanto_pokedex() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let run = |caught: u16| {
+            let mut state = State::new(&core, 5, 9);
+            for species in 1..=caught {
+                state.pokedex.set_caught(species, 1).unwrap();
+            }
+            let mut vm = Vm::start(&field, "CeladonCity_Condominiums_3F_EventScript_Designer").unwrap();
+            let (mut shown, mut specials) = (Vec::new(), Vec::new());
+            for _ in 0..512 {
+                match vm.run(&field, &core, &mut state, 64).unwrap() {
+                    Step::End => return (shown, specials),
+                    Step::Host(Host::Message(a)) => shown.push(a),
+                    Step::Host(Host::Special { name, destination }) => {
+                        specials.push(name);
+                        state.events.var_set(destination.unwrap_or(0x800d), 0).unwrap();
+                    }
+                    _ => {}
+                }
+            }
+            panic!("the designer's script did not end");
+        };
+        let ask = field.labels["CeladonCity_Condominiums_3F_Text_ImGameDesignerShowMeFinishedPokedex"];
+        let congratulate = field.labels["CeladonCity_Condominiums_3F_Text_CompletedPokedexCongratulations"];
+        let (shown, specials) = run(149);
+        assert_eq!(shown, [ask], "149 kinds: he asks to see a finished POKeDEX");
+        assert!(!specials.iter().any(|s| s == "ShowDiploma"), "no diploma yet");
+        let (shown, specials) = run(150);
+        assert_eq!(shown, [congratulate], "all 150 (no MEW needed): the congratulation");
+        assert_eq!(specials.iter().filter(|s| *s == "ShowDiploma").count(), 1, "and the diploma, once");
+    }
+
     /// AL-4a, AL-4b through the Hall of Fame's own script (EventScript_SetDefeatedEliteFourFlagsVars): under FireRed original and under Modern
     /// the MYSTICTICKET and the AURORATICKET are in the Bag afterwards, once (a second Hall of Fame gives no more), not before.
     #[test]
@@ -3356,6 +3406,8 @@ pub(crate) mod tests {
             assert!(!state.bag.has(&core, mystic, 1) && !state.bag.has(&core, aurora, 1), "not before");
             run_dex_script(&field, &core, &mut state, "EventScript_SetDefeatedEliteFourFlagsVars");
             assert!(state.bag.has(&core, mystic, 1) && state.bag.has(&core, aurora, 1), "{rules:?}: both after");
+            // BUG-dfcffbc5: with the tickets come the ships' flags (FLAG_ENABLE_SHIP_NAVEL_ROCK, _BIRTH_ISLAND) and the received flags: without them Vermilion's sailor never offers the islands
+            assert!([0x84A, 0x84B, 0x2A7, 0x2A8].iter().all(|f| state.events.flag_get(*f)), "{rules:?}: the ships' flags come with the tickets");
             run_dex_script(&field, &core, &mut state, "EventScript_SetDefeatedEliteFourFlagsVars");
             let count = |item| state.bag.pockets.iter().flatten().filter(|s| s.item == item).map(|s| s.quantity).sum::<u16>();
             assert_eq!((count(mystic), count(aurora)), (1, 1), "{rules:?}: once");

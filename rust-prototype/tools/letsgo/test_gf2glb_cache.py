@@ -45,7 +45,7 @@ def test_a_lightened_model_reads_back_the_same_parts_and_buildings():
     wparts, aparts, doors = whole['wparts'], models.aparts(whole), [dict(d) for d in whole['doors']]
     models.lighten(whole)
     assert models.light(whole) and models.get(*key) is whole, 'the same record, light'
-    assert whole['boxes'] == [dict(key=p['key'], kind=p['kind'], bbox=p['bbox']) for p in aparts]
+    assert whole['boxes'] == [dict(key=p['key'], kind=p['kind'], bbox=p['bbox'], path=p.get('path')) for p in aparts]
     imp._BUILDINGS.clear()
     assert [(sorted(imp.building_of(models, whole, d)), imp.building_area(models, whole, d)) for d in whole['doors']] == want
     assert models.light(whole), 'its buildings are read from the boxes alone'

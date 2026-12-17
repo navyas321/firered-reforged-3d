@@ -162,6 +162,10 @@ pub struct Part {
     /// Turns the copies make round their circle over the look (a ring of stars that orbits: 1 is one full turn).
     #[serde(default)]
     pub spin: f32,
+    /// A colour of its own (0 to 255) in place of the type's: the wave MUDDY WATER sweeps is the colour of mud (AnimTask_CreateSurfWave's argument),
+    /// not the water type's.
+    #[serde(default)]
+    pub rgb: Option<[u8; 3]>,
 }
 
 impl Part {
@@ -176,6 +180,7 @@ impl Part {
     /// The colour the part is drawn in, from the type's own colour `tint`: washed toward white by `white`, or, for a dark part,
     /// darkened to a third (it takes light away; no white).
     pub fn colour(&self, tint: [f32; 3]) -> [f32; 3] {
+        let tint = self.rgb.map_or(tint, |c| [f32::from(c[0]) / 255., f32::from(c[1]) / 255., f32::from(c[2]) / 255.]);
         if self.additive() {
             let k = self.white.clamp(0., 1.);
             [tint[0] + (1. - tint[0]) * k, tint[1] + (1. - tint[1]) * k, tint[2] + (1. - tint[2]) * k]
@@ -789,8 +794,12 @@ mod tests {
             assert!(["soft", "spark", "ring", "puff", "streak", "drop", "shard", "leaf"].contains(&m.picture.as_str()), "{t}");
         }
         assert_eq!(looks.types.len(), 18);
+        // (A FireRed move whose script draws no picture has no parts but the wave its task sweeps: MO-1, move-o1.json `screen`.)
+        let o1: serde_json::Value = serde_json::from_str(include_str!("../move-o1.json")).unwrap();
+        let big: serde_json::Value = serde_json::from_str(include_str!("../move-big.json")).unwrap();
         for (id, row) in &looks.moves {
-            assert!(!row.parts.is_empty(), "{id}");
+            let bare = o1["moves"][id.as_str()]["screen"].as_bool() == Some(true) && big["moves"].get(id.as_str()).is_none() && o1["moves"][id.as_str().to_owned()]["like"].is_null();
+            assert!(!row.parts.is_empty() || bare, "{id}");
         }
         // Three steps of strength make three different looks: the stronger, the larger its biggest part (and the strongest the most particles), and
         // its step is the one its power gives (MO-14 to MO-17).
@@ -893,6 +902,38 @@ mod tests {
         assert_eq!(anchor("them.center"), None);
     }
 
+    /// D-1170: CURSE, EXTRASENSORY, IRON DEFENSE and MAGNITUDE (FireRed scripts that play screen tasks only) drew nothing in the battle-looks
+    /// smoke of the installed 1.0.0 candidate: each now has pieces of its own (tools/build_move_parts.py OWN_FORMS), and each piece is in time.
+    #[test]
+    fn curse_extrasensory_iron_defense_and_magnitude_have_a_look_that_draws() {
+        let looks = looks();
+        for id in ["MOVE_CURSE", "MOVE_EXTRASENSORY", "MOVE_IRON_DEFENSE", "MOVE_MAGNITUDE"] {
+            let row = looks.row(id).unwrap();
+            assert!(row.parts.len() >= 3, "{id}: {} parts", row.parts.len());
+            check_pieces(id, &row.parts).unwrap();
+        }
+    }
+
+    /// BUG-6f193802: a move whose script draws no picture has no generic pieces (MO-1): FLASH, HAZE and HARDEN play their
+    /// screen tasks alone, SURF and MUDDY WATER the wave their task sweeps; MUDDY WATER's wave is mud-coloured and SURF's the type's own.
+    #[test]
+    fn a_script_that_draws_no_picture_has_no_parts_but_the_swept_wave() {
+        let looks = looks();
+        for id in ["MOVE_FLASH", "MOVE_HAZE", "MOVE_HARDEN"] {
+            assert!(looks.row(id).unwrap().parts.is_empty(), "{id}");
+        }
+        let colour = |id: &str| looks.row(id).unwrap().parts.iter().map(|p| match p {
+            Piece::Mesh(m) => m.rgb,
+            Piece::Emitter(_) => None,
+        }).collect::<Vec<_>>();
+        assert_eq!(colour("MOVE_SURF"), vec![None, None]);
+        assert_eq!(colour("MOVE_MUDDY_WATER"), vec![Some([226, 190, 96]); 2]);
+        let water = [0.25, 0.5, 1.];
+        let mud = looks.row("MOVE_MUDDY_WATER").unwrap().parts.iter().find_map(|p| if let Piece::Mesh(m) = p { Some(m.colour(water)) } else { None }).unwrap();
+        let sea = looks.row("MOVE_SURF").unwrap().parts.iter().find_map(|p| if let Piece::Mesh(m) = p { Some(m.colour(water)) } else { None }).unwrap();
+        assert!(mud[2] < sea[2] && mud[0] > sea[0], "the mud wave is yellow-brown, the sea's is blue: {mud:?} {sea:?}");
+    }
+
     /// The census of the 536 moves' looks (reports/critical-missing-0173.md item 10), from the files the game ships: a move has its OWN
     /// look when it is a signature move of move-big.json, or when no other move has exactly its look: its forms (move-o1.json `forms`)
     /// where they are more than the plain hit, its forms and its steps (move-o1.json `steps`: the lunges, dips, fades and turns its script
@@ -921,7 +962,9 @@ mod tests {
             if big["moves"].get(id).is_some() {
                 own.push(name);
             } else if forms == ["splat"] || forms == ["glow"] {
-                if steps.is_empty() {
+                // a move whose script draws no picture and plays screen tasks only (FLASH, HAZE, HARDEN, SURF's wave) is not a plain hit:
+                // the screen task (data/move-screen-tasks.json) is its animation
+                if steps.is_empty() && m["screen"].as_bool() != Some(true) {
                     generic.push(name);
                 } else if by_look[&(forms, steps)] == 1 {
                     own.push(name);
@@ -940,33 +983,33 @@ mod tests {
         println!("moves: {} own, {} family, {} generic hit: {generic:?}", own.len(), family.len(), generic.len());
         println!("own: {own:?}");
         println!("family: {family:?}");
-        // Today's census (#698: FireRed's own animation scripts decide, no hand table gives a move a form; the `glow` stand-ins are counted
-        // as generic, not hidden as family). Every move not in these two lists shares a family look.
+        // Today's census (#698: FireRed's own animation scripts decide, no hand table gives a move a form). The generic hit is POUND, DOUBLE SLAP
+        // (FireRed's scripts for them draw only the hit splat) and MIRROR MOVE (FireRed runs POUND's script for it); PURSUIT, DEFOG and DOUBLE HIT
+        // have a look of their own since D-1164 (tools/build_move_parts.py OWN_FORMS), and so do CURSE, EXTRASENSORY, IRON DEFENSE and MAGNITUDE since D-1170 (PSYSHOCK follows them out of a shared look). Every other move draws a picture of its own
+        // kind or plays a screen task, never the `glow` stand-in. Every move not in these two lists shares a family look.
         let generic_today = [
-            "ASSIST", "AUTOTOMIZE", "BARRAGE", "BATON_PASS", "BLOCK", "BULLDOZE", "CONVERSION", "CONVERSION_2", "DEFOG", "DESTINY_BOND",
-            "DOUBLE_HIT", "DOUBLE_SLAP", "DOUBLE_TEAM", "ENDURE", "FLASH", "FOCUS_ENERGY", "FOLLOW_ME", "GRUDGE", "HAIL", "HARDEN", "HAZE",
-            "IMPRISON", "IRON_DEFENSE", "LOCK_ON", "MAGNITUDE", "MIRROR_MOVE", "MUDDY_WATER", "NIGHTMARE", "NIGHT_SHADE", "POUND",
-            "PURSUIT", "RAIN_DANCE", "ROLE_PLAY", "SKILL_SWAP", "SPITE", "SURF", "WATER_SPORT",
+            "DOUBLE_SLAP", "MIRROR_MOVE", "POUND",
         ];
         let own_today = [
-            "AEROBLAST", "AROMATHERAPY", "BELCH", "BLAST_BURN", "BLIZZARD", "BODY_SLAM", "BOOMBURST", "BOUNCE", "BRAVE_BIRD",
-            "BRICK_BREAK", "BURN_UP", "CAMOUFLAGE", "CIRCLE_THROW", "CLOSE_COMBAT", "CRABHAMMER", "CROSS_CHOP", "CURSE", "DIVE",
-            "DOOM_DESIRE", "DOUBLE_EDGE", "DRACO_METEOR", "DRAGON_ASCENT", "DRAGON_RUSH", "DREAM_EATER", "DRILL_PECK", "DYNAMIC_PUNCH",
-            "EARTHQUAKE", "EGG_BOMB", "ENCORE", "ERUPTION", "EXPLOSION", "EXTREME_SPEED", "FAINT_ATTACK", "FAKE_OUT", "FEATHER_DANCE",
-            "FIRE_BLAST", "FIRE_PUNCH", "FIRE_SPIN", "FISSURE", "FLAIL", "FLARE_BLITZ", "FOCUS_BLAST", "FOCUS_PUNCH", "FRENZY_PLANT",
-            "FUTURE_SIGHT", "GIGA_IMPACT", "GUILLOTINE", "GUNK_SHOT", "HAMMER_ARM", "HEADBUTT", "HEAD_SMASH", "HEAL_BELL", "HI_JUMP_KICK",
-            "HORN_DRILL", "HURRICANE", "HYDRO_CANNON", "HYDRO_PUMP", "HYPER_BEAM", "ICE_BEAM", "INFERNO", "INGRAIN", "IRON_TAIL",
-            "JUMP_KICK", "KINESIS", "LAST_RESORT", "LEAF_STORM", "LOVELY_KISS", "LUSTER_PURGE", "MEDITATE", "MEGAHORN", "MEGA_KICK",
-            "MEMENTO", "METEOR_MASH", "METRONOME", "MIND_READER", "MINIMIZE", "MIST_BALL", "ODOR_SLEUTH", "ORIGIN_PULSE", "OUTRAGE",
-            "OVERHEAT", "PECK", "PETAL_DANCE", "PLAY_ROUGH", "POWDER_SNOW", "POWER_WHIP", "PRECIPICE_BLADES", "PRESENT", "PSYCHO_BOOST",
-            "QUICK_ATTACK", "RAPID_SPIN", "REFRESH", "RETURN", "REVERSAL", "ROCK_SMASH", "SACRED_FIRE", "SEISMIC_TOSS", "SELF_DESTRUCT",
-            "SHEER_COLD", "SILVER_WIND", "SKULL_BASH", "SKY_ATTACK", "SMELLING_SALT", "SNATCH", "SOLAR_BEAM", "SPIT_UP", "SPLASH",
-            "STONE_EDGE", "STRENGTH", "SUBMISSION", "SUBSTITUTE", "SUPERPOWER", "SWAGGER", "SWALLOW", "SWEET_KISS", "TAUNT", "THRASH",
-            "THUNDER", "TRANSFORM", "TWISTER", "UPROAR", "VITAL_THROW", "VOLT_TACKLE", "WATER_PULSE", "WATER_SPOUT", "WEATHER_BALL",
-            "WILL_O_WISP", "WITHDRAW", "WOOD_HAMMER", "WRAP", "ZAP_CANNON",
+            "AEROBLAST", "AROMATHERAPY", "ASSIST", "BELCH", "BIND", "BLAST_BURN", "BLIZZARD", "BODY_SLAM", "BOOMBURST", "BOUNCE",
+            "BRAVE_BIRD", "BRICK_BREAK", "BURN_UP", "CAMOUFLAGE", "CIRCLE_THROW", "CLOSE_COMBAT", "CRABHAMMER", "CROSS_CHOP", "CURSE",
+            "DEFOG", "DIVE", "DOOM_DESIRE", "DOUBLE_EDGE", "DOUBLE_HIT", "DRACO_METEOR", "DRAGON_ASCENT", "DRAGON_RUSH", "DREAM_EATER", "DYNAMIC_PUNCH",
+            "EARTHQUAKE", "EGG_BOMB", "ENCORE", "ERUPTION", "EXPLOSION", "EXTRASENSORY", "EXTREME_SPEED", "FAINT_ATTACK", "FAKE_OUT", "FEATHER_DANCE",
+            "FIRE_BLAST", "FIRE_PUNCH", "FIRE_SPIN", "FISSURE", "FLAIL", "FLARE_BLITZ", "FOCUS_BLAST", "FOCUS_PUNCH", "FOLLOW_ME",
+            "FRENZY_PLANT", "FUTURE_SIGHT", "GIGA_IMPACT", "GUILLOTINE", "GUNK_SHOT", "HAIL", "HAMMER_ARM", "HEADBUTT", "HEAD_SMASH",
+            "HEAL_BELL", "HI_JUMP_KICK", "HORN_DRILL", "HURRICANE", "HYDRO_CANNON", "HYDRO_PUMP", "HYPER_BEAM", "ICE_BEAM", "INFERNO",
+            "INGRAIN", "IRON_DEFENSE", "IRON_TAIL", "JUMP_KICK", "KINESIS", "LAST_RESORT", "LEAF_STORM", "LOVELY_KISS", "LUSTER_PURGE", "MAGNITUDE", "MEDITATE",
+            "MEGAHORN", "MEGA_KICK", "MEMENTO", "METEOR_MASH", "METRONOME", "MIND_READER", "MINIMIZE", "MIST_BALL", "ODOR_SLEUTH",
+            "ORIGIN_PULSE", "OUTRAGE", "OVERHEAT", "PECK", "PETAL_DANCE", "PLAY_ROUGH", "POWDER_SNOW", "POWER_WHIP",
+            "PRECIPICE_BLADES", "PRESENT", "PSYCHO_BOOST", "PSYCH_UP", "PSYSHOCK", "PURSUIT", "QUICK_ATTACK", "RAIN_DANCE", "RAPID_SPIN", "REFRESH",
+            "RETURN", "REVERSAL", "ROCK_SMASH", "SACRED_FIRE", "SEISMIC_TOSS", "SELF_DESTRUCT", "SHEER_COLD", "SILVER_WIND",
+            "SKULL_BASH", "SKY_ATTACK", "SMELLING_SALT", "SNATCH", "SOLAR_BEAM", "SPIT_UP", "SPLASH", "STONE_EDGE", "STRENGTH",
+            "SUBMISSION", "SUBSTITUTE", "SUPERPOWER", "SWAGGER", "SWALLOW", "SWEET_KISS", "TAUNT", "THRASH", "THUNDER", "TRANSFORM",
+            "TWISTER", "UPROAR", "VITAL_THROW", "VOLT_TACKLE", "WATER_PULSE", "WATER_SPOUT", "WEATHER_BALL", "WILL_O_WISP",
+            "WITHDRAW", "WOOD_HAMMER", "WRAP", "ZAP_CANNON",
         ];
         assert_eq!(generic, generic_today, "the moves that fall to the generic hit");
         assert_eq!(own, own_today, "the moves with a look of their own");
-        assert_eq!((own.len(), family.len(), generic.len()), (131, 368, 37));
+        assert_eq!((own.len(), family.len(), generic.len()), (143, 390, 3));
     }
 }

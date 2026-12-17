@@ -139,7 +139,8 @@ pub(super) fn drive(
         if scene.active.is_none() && !battle.active && !roamers.touched() {
             let facing = s.game.facing;
             let water = s.game.position.offset(facing);
-            let ground = scenery.ground(p.letsgo_scenery, &s.game.map, water.0 as f32, water.1 as f32);
+            // BUG-6d255100: on the surface of the water the map draws there, as the surfer (Scenery::stand), never on the bed under it.
+            let ground = scenery.stand(p.letsgo_scenery, s.world.map(&s.game.map), water.0 as f32, water.1 as f32);
             let base = Vec3::new(water.0 as f32, ground + 0.03, water.1 as f32);
             let ring = materials.add(StandardMaterial {
                 base_color: Color::srgba(1., 1., 1., 0.),

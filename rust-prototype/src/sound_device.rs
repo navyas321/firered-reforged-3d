@@ -226,7 +226,7 @@ mod tests {
     #[test]
     fn a_hidden_or_test_run_opens_no_sound_device() {
         let real_before = OPENED.load(Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("fr3d-device-{}", std::process::id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-device-{}", firered_native_prototype::test_run_id()));
         for (silent, visible, focused) in [(true, true, true), (true, false, false), (false, false, true), (false, true, false), (false, false, false)] {
             let mut sound = SoundPlayer::new(dir.clone(), silent);
             sound.opener = counting_opener;
@@ -242,7 +242,7 @@ mod tests {
         }
         assert_eq!(FAKE_OPENS.load(Ordering::Relaxed), 0, "a device was asked for in a test run or a hidden window");
         // The control: a player's shown, focused window asks (the swapped layer answers with no device).
-        let mut sound = SoundPlayer::new(dir, false);
+        let mut sound = SoundPlayer::new(dir.to_path_buf(), false);
         sound.opener = counting_opener;
         follow(&mut sound, true, true);
         assert_eq!(FAKE_OPENS.load(Ordering::Relaxed), 1);

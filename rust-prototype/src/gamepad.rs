@@ -2403,7 +2403,7 @@ mod tests {
         assert!(keys_for(Ctx::Battle { over: false }, Source::Stick(Dir::Up), false, &mut cursor).is_empty());
         assert!(keys_for(Ctx::Battle { over: true }, Source::Button(BATTLE_MEGA_BUTTON), false, &mut cursor).is_empty());
         // A saved game speed is ignored and dropped on the next save (D-24).
-        let dir = std::env::temp_dir().join(format!("fr3d-speed-{}", std::process::id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-speed-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let ini = dir.join("config.ini");
         std::fs::write(&ini, "[Prototype]\ngame_speed=4\nroaming=1\n").unwrap();

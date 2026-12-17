@@ -60,4 +60,24 @@ mod tests {
         assert_eq!(stars(Records { berries_picked: 199, jumps_in_row: 200, ..fame }, national), 3);
         assert_eq!(row(3), ("STARS".to_string(), "***".to_string()));
     }
+
+    /// The card as the game gives it, from a save's own records (trainer_card.rs builds `Records` the same way): no star before the HALL OF FAME,
+    /// one for entering it (`enter_hall_of_fame`, GAME_STAT_ENTERED_HOF), a second for the Kanto POKeDEX (150 kinds, MEW not needed);
+    /// the National one is the third (the first test); the 200 berries and 200 jumps star is never given (their minigames are not in the game, `row` shows no star for 0).
+    #[test]
+    fn a_save_earns_its_stars_in_the_order_firered_counts_them() {
+        let core = crate::core::Data::source();
+        let mut state = crate::core::State::new(&core, 5, 9);
+        let stars = |s: &crate::core::State| {
+            stars(Records { hall_of_fame: s.hall_of_fame_entries() > 0, ..Default::default() }, |n| s.pokedex.caught_national(n))
+        };
+        assert_eq!(stars(&state), 0, "a new game");
+        state.enter_hall_of_fame();
+        assert_eq!(stars(&state), 1, "the HALL OF FAME");
+        for species in 1..=150 {
+            state.pokedex.set_caught(species, 1).unwrap();
+        }
+        assert_eq!(stars(&state), 2, "the Kanto POKeDEX without MEW");
+        assert_eq!(row(0).1, "", "no stars, no marks");
+    }
 }

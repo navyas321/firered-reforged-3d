@@ -13,7 +13,7 @@
 //! Beats named here are walked by the legs S01 (to the METEORITE on Two Island), S02 (to LOSTELLE at home) and S03 (back on Cinnabar Island). Not yet
 //! played: this half is written from the scripts, as the Marsh, Volcano and League halves were, and the play test is what first walks it; a beat
 //! that cannot be reached is a bug record, not a reason to change the beat.
-use super::story_smoke::{Act, Beat, all_beaten_on, has_item};
+use super::story_smoke::{Act, Beat, has_item};
 
 /// A beat that is a way into a map, walked on foot.
 macro_rules! into {
@@ -36,11 +36,17 @@ const VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F: u16 = 0x4076;
 const FLAG_RESCUED_LOSTELLE: u16 = 0x2A3;
 
 pub(super) const BEATS: &[Beat] = &[
-    // ---- S01: the ferry from Vermilion City, One Island's Pokemon Center (BILL's METEORITE and CELIO's TRI-PASS), the METEORITE to Two Island.
+    // ---- S01: with BILL from Cinnabar Island, One Island's Pokemon Center (BILL's METEORITE and CELIO's TRI-PASS), the METEORITE to Two Island.
+    // S01 starts where K17 ends: BILL's offer declined, he waits in Cinnabar's Center. Vermilion's sailor has no SEAGALLOP before One
+    // Island's Center has been seen (VermilionCity scripts.inc 52-74), and Cinnabar is no walk from Vermilion (S01.1, round 65, stood at
+    // Cinnabar's gym with "no way to vermilion"). BILL asked again sails (CinnabarIsland_PokemonCenter_1F scripts.inc 29-50: YES sets
+    // VAR_MAP_SCENE_CINNABAR_ISLAND_2 to 1 and warps out, where Cinnabar's frame script boards the SEAGALLOP to One Island). BILL's
+    // scenes walk on to One Island's Center without a stop (S01.2, round 66, stood there with the METEORITE and the TRI-PASS): any One
+    // Island map is the beat.
     Beat {
-        name: "The ferry from Vermilion City to One Island",
-        reached: |w| w.s.game.map == "one_island_harbor" || w.s.game.map == "one_island",
-        acts: &[Act::Go("vermilion", None), Act::Ferry("vermilion", "FerrySailor", "One Island")],
+        name: "With BILL from Cinnabar Island to One Island",
+        reached: |w| w.s.game.map.starts_with("one_island"),
+        acts: &[Act::Answer(true), Act::Talk("cinnabar_center", "Bill")],
     },
     Beat {
         name: "One Island's Pokemon Center: the METEORITE and the TRI-PASS",
@@ -68,6 +74,12 @@ pub(super) const BEATS: &[Beat] = &[
     reached: |w| w.session.state.events.var_get(VAR_MAP_SCENE_THREE_ISLAND) == Ok(4), acts: &[Act::Go("three_island", Some(BIKERS_ROW))] },
     into!("Into the Berry Forest", "berry_forest"),
     Beat { name: "LOSTELLE met in the Berry Forest, her HYPNO fought", reached: |w| w.session.state.events.flag_get(FLAG_RESCUED_LOSTELLE), acts: &[Act::Talk("berry_forest", "Lostelle")] },
+    // Berry Forest is on Three Island: the Game Corner is on Two Island, a ferry away (the static leg check, S02: no walk from the forest to it).
+    Beat {
+        name: "The ferry from Three Island back to Two Island",
+        reached: |w| w.s.game.map == "two_island_harbor" || w.s.game.map == "two_island",
+        acts: &[Act::Go("three_island_harbor", None), Act::Ferry("three_island_harbor", "Sailor", "Two Island")],
+    },
     Beat {
         name: "The METEORITE handed to the Joyful Game Corner's owner",
         reached: |w| !has_item(w.session, "ITEM_METEORITE") && matches!(w.session.state.events.var_get(VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F), Ok(v) if v >= 2),
@@ -84,26 +96,39 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| w.s.game.map == "one_island_harbor" || w.s.game.map == "one_island",
         acts: &[Act::Go("two_island_harbor", None), Act::Ferry("two_island_harbor", "Sailor", "One Island")],
     },
-    Beat { name: "Kindle Road walked and its trainers fought", reached: |w| all_beaten_on(w, "kindle_road"), acts: &[Act::Go("kindle_road", None), Act::Spar] },
-    into!("Into Mt. Ember's exterior", "mt_ember_exterior"),
+    // Kindle Road is crossed by sea (OneIsland_KindleRoad's layout: from One Island's edge at x 0 to 2, y 130 to 133, the sea to the beach at
+    // y 116 to 121, land to y 52 and the sea again to y 19; Mt. Ember's door is at (11, 6) and the Ember Spa's at (15, 58)). Its trainers
+    // are not the leg's (playtest-route.json S03 proofs: MOLTRES, HM06, BILL's scenes); those whose sight the way crosses fight as it goes
+    // (S03.1 on 2ce805f, BUG-09b5c65e: sparring every one, the walk stood at the islet SWIMMER Abigail (17, 132) stands on, no way on foot).
+    // Healed at One Island's Center first, as a player does before the road and the mountain: S03.2 met MOLTRES after seven battles with
+    // MEWTWO's CONFUSION spent.
+    Beat {
+        name: "Into Mt. Ember's exterior",
+        reached: |w| w.s.game.map == "mt_ember_exterior",
+        acts: &[Act::Heal("one_island_center"), Act::Sail("mt_ember_exterior", None)],
+    },
+    // MtEmber_Exterior's boulders at (22, 45) and (17, 46) stand between the way in from Kindle Road and the summit path's door (14, 24);
+    // MtEmber_Summit's four at (8, 10), (8, 11), (9, 12) and (10, 12) between its door and MOLTRES (9, 6). STRENGTH pushes them aside.
     Beat {
         name: "MOLTRES fought on Mt. Ember's summit",
         reached: |w| w.session.state.events.flag_get(FLAG_FOUGHT_MOLTRES),
-        acts: &[Act::Go("mt_ember_summit", None), Act::Talk("mt_ember_summit", "Moltres")],
+        acts: &[Act::Clear("mt_ember_exterior", (14, 25)), Act::Go("mt_ember_summit", None), Act::Clear("mt_ember_summit", (9, 7)), Act::Talk("mt_ember_summit", "Moltres")],
     },
     Beat {
         name: "The Ember Spa's HM06",
         reached: |w| has_item(w.session, "ITEM_HM06"),
-        acts: &[Act::Go("kindle_road_ember_spa", None), Act::Talk("kindle_road_ember_spa", "RockSmashMan")],
+        acts: &[Act::Sail("kindle_road_ember_spa", None), Act::Talk("kindle_road_ember_spa", "RockSmashMan")],
     },
     // BILL's scene in One Island's Center (OneIsland_PokemonCenter_1F/scripts.inc 413-489): with the Center's scene at 2 (set when the
     // METEORITE is handed over, TwoIsland_JoyfulGameCorner/scripts.inc 152) each trigger at x 12, y 6 to 9 starts it. It sets the Center's
     // scene to 3 and Cinnabar's to 3 and sails RED with BILL to Cinnabar Island, whose return scene (CinnabarIsland/scripts.inc 65-77) sets
-    // 4. The ferry offers Vermilion only from 4 on (seagallop.inc 4), so the leg ends on Cinnabar, as FireRed's story does.
+    // 4. The ferry offers Vermilion only from 4 on (seagallop.inc 4), so the leg ends on Cinnabar, as FireRed's story does. A beat is
+    // seen only on a free frame, and the scenes run on from BILL's to Cinnabar's with none: the beat is 3 or the 4 that follows it (S03.3
+    // on 551e570 stood on Cinnabar at (21, 7) with the scene at 4, MOLTRES, HM06 and BILL's flags all set, waiting for the 3).
     Beat {
         name: "BILL's scene in One Island's Center",
-        reached: |w| w.session.state.events.var_get(VAR_MAP_SCENE_CINNABAR_ISLAND) == Ok(3),
-        acts: &[Act::Go("one_island_center", Some((12, 8)))],
+        reached: |w| matches!(w.session.state.events.var_get(VAR_MAP_SCENE_CINNABAR_ISLAND), Ok(v) if v >= 3),
+        acts: &[Act::Sail("one_island", None), Act::Go("one_island_center", Some((12, 8)))],
     },
     // The scene sails RED to Cinnabar Island and Cinnabar's return scene runs: a script carries the player, no act is needed (the leg ends there).
     Beat {
@@ -177,8 +202,48 @@ mod tests {
         assert!(at("Into Two Island's Joyful Game Corner: the owner asks after LOSTELLE") < at("Three Island's bikers fought"));
     }
 
+    /// S02 (the static leg check): the Berry Forest is on Three Island and the Game Corner on Two Island, with no way between them but the ferry, so a beat
+    /// sails back from Three Island's harbour between the rescue and the METEORITE's hand-over.
+    #[test]
+    fn the_meteorite_is_carried_home_by_the_ferry_from_three_island() {
+        use firered_native_prototype::route::{route, route_surfing, At};
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let cell = world.map("berry_forest").spawn;
+        let at = At { map: "berry_forest".into(), cell, elevation: world.map("berry_forest").elevation(cell) };
+        assert!(route(&world, &at, "two_island_game_corner", None).is_none() && route_surfing(&world, &at, "two_island_game_corner", None).is_none(), "no way from the forest to the Game Corner on foot or by sea");
+        assert!(route(&world, &at, "three_island_harbor", None).is_some(), "the harbour is a walk from the forest");
+        let at_i = |n: &str| BEATS.iter().position(|b| b.name == n).unwrap();
+        let ferry = at_i("The ferry from Three Island back to Two Island");
+        assert!(at_i("LOSTELLE met in the Berry Forest, her HYPNO fought") < ferry && ferry < at_i("The METEORITE handed to the Joyful Game Corner's owner"));
+        assert!(BEATS[ferry].acts.iter().any(|a| matches!(a, Act::Ferry("three_island_harbor", "Sailor", "Two Island"))));
+    }
+
+    /// S01 sails with BILL from Cinnabar's Center (round 65): his YES sets the scene Cinnabar's frame script boards the SEAGALLOP by.
+    #[test]
+    fn s01_sails_with_bill_from_cinnabar_s_center() {
+        use firered_native_prototype::field::Data as Scripts;
+        const VAR_MAP_SCENE_CINNABAR_ISLAND_2: u16 = 0x408A; // vars.h 190
+        let s = Scripts::source();
+        let fr = &s.bytes[..s.firered_len];
+        let setvar = s.handlers.iter().position(|h| h == "ScrCmd_setvar").unwrap() as u8;
+        let a = s.label("CinnabarIsland_PokemonCenter_1F_EventScript_Bill").unwrap() as usize;
+        let h = |b: &[u8], i: usize| u16::from_le_bytes([b[i], b[i + 1]]);
+        assert!(fr[a..a + 160].windows(5).any(|x| x[0] == setvar && h(x, 1) == VAR_MAP_SCENE_CINNABAR_ISLAND_2 && h(x, 3) == 1), "BILL's YES sets the sail's scene");
+        assert!(matches!(BEATS[0].acts, [Act::Answer(true), Act::Talk("cinnabar_center", "Bill")]));
+    }
+
     /// The bikers are started by stepping on triggers, not by a trainer's sight (BUG-737c1749): the walk's goal is a battle trigger at scene 3,
     /// and the island's way north is shut by a whole row of the scene-2 triggers below it, so the walk steps on one first.
+    /// S03.3 on 551e570: BILL's scene (Cinnabar's scene 3) and Cinnabar's return scene (4) run with no free frame between them, so BILL's
+    /// beat is seen at 4 as well; read from this file's own text, as the league's Hall of Fame test reads its beats.
+    #[test]
+    fn bill_s_scene_is_seen_after_cinnabar_s_return_scene_too() {
+        let src = include_str!("story_smoke_sevii.rs").replace("\r\n", "\n");
+        let at = src.find("name: \"BILL's scene in One Island's Center\"").expect("BILL's beat");
+        let reached = src[at..].lines().nth(1).unwrap_or_default();
+        assert!(reached.contains("VAR_MAP_SCENE_CINNABAR_ISLAND") && reached.contains("Ok(v) if v >= 3"), "{reached}");
+    }
+
     #[test]
     fn the_bikers_are_met_on_their_trigger_rows() {
         let data = firered_native_prototype::actors::Data::source();

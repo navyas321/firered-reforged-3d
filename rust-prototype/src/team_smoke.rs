@@ -1825,9 +1825,9 @@ pub(super) fn drive(
             let notice = session.notice.as_ref().map(|n| n.0.clone()).unwrap_or_default();
             sm.check("Enter on YES saves and closes the menu", !menu.open && notice.contains("Saving is off for this run"), format!("open {}, notice {notice:?}", menu.open));
             // Saving on, to a file of this run's own that already exists: SAVE asks the overwrite question.
-            let path = std::env::temp_dir().join(format!("fr3d-team-smoke-{}.json", std::process::id()));
+            let path = firered_native_prototype::TestPath::new(format!("fr3d-team-smoke-{}.json", firered_native_prototype::test_run_id()));
             let _ = std::fs::write(&path, "{}");
-            session.save_for_test(Some(path));
+            session.save_for_test(Some(path.to_path_buf()));
             session.notice = None;
             keys.press(KeyCode::Enter);
             sm.step = 31;
@@ -1863,7 +1863,7 @@ pub(super) fn drive(
         }
         34 => {
             let notice = session.notice.as_ref().map(|n| n.0.clone()).unwrap_or_default();
-            let path = std::env::temp_dir().join(format!("fr3d-team-smoke-{}.json", std::process::id()));
+            let path = firered_native_prototype::TestPath::new(format!("fr3d-team-smoke-{}.json", firered_native_prototype::test_run_id()));
             let written = std::fs::metadata(&path).map_or(0, |m| m.len());
             fits(sm, "the text box with the saved line", &text, &layout);
             sm.check("YES again saves: <name> saved the game.", !menu.open && notice == format!("{} saved the game.", session.state.player_name()) && written > 2, format!("open {}, notice {notice:?}, file {written} bytes", menu.open));

@@ -1,0 +1,10 @@
+{
+  "id": "decor-houses-stay",
+  "areas": [
+    "celadon",
+    "saffron_connection"
+  ],
+  "changes": "A house of Let's Go's town model that stands only on cells FireRed blocks, with no entry and no door of the model under its node, is drawn where the model has it, walls with roof (judged as one house by its whole box). The node rule (building-takes-only-its-own-node) stopped the Gym and the Center carrying such houses, and a building with no door was left out: Celadon's north row of houses (x 33-45, z 8-11) and Saffron's connection road lost them. A house over a cell one walks on, over water or at an entry stays out as before (the Fighting Dojo's walls over (38, 12))",
+  "gains": "Celadon's row of houses north of the Center is drawn again (as in 0.20.5), and Saffron's connection road keeps the houses on its blocked cells",
+  "at": "1.0.0"
+}

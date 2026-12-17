@@ -102,9 +102,6 @@ STUB_GROUPS = {
     'DIVE (the field moves)': {
         'dofieldeffect FLDEFF_USE_DIVE': 'no dive scene',
     },
-    'the slot machines': {
-        'dofieldeffect FLDEFF_SMILEY_FACE_ICON': "the smiley icon over RED's head before a slot machine plays (CeladonCity_GameCorner): not drawn, the machine plays all the same",
-    },
 }
 STUBS = {name: f'{group}: {why}' for group, names in STUB_GROUPS.items() for name, why in names.items()}
 # Names the runner has whose arm DOES NOTHING (empty, or only reads its operands, or answers a constant) and whose lack no player
@@ -570,8 +567,9 @@ class Coverage(unittest.TestCase):
         names = [n for n, _, _ in rows]
         self.assertEqual(len(names), len(set(names)))
         self.assertEqual(sorted(set(names)), sorted(set(self.reached) | set(self.uses)), 'the table names exactly what the walk reached, and each field effect started')
-        # A stand-in field effect is its own row with its status: the slot machines' smiley over RED's head.
-        self.assertEqual(dict((n, s) for n, s, _ in rows)['dofieldeffect FLDEFF_SMILEY_FACE_ICON'], 'stand-in')
+        # The slot machines' smiley over RED's head is built (BUG-ab167c6f): its row says so, and it is no stand-in any more.
+        self.assertEqual(dict((n, s) for n, s, _ in rows)['dofieldeffect FLDEFF_SMILEY_FACE_ICON'], 'built')
+        self.assertNotIn('dofieldeffect FLDEFF_SMILEY_FACE_ICON', STUBS)
         # The gate says no UNPORTED name exists; the table agrees, and each map's walk reaches only what the whole walk did.
         self.assertEqual([n for n, status, _ in rows if status == 'UNPORTED'], [])
         every_map = {m for _, _, maps in rows for m in maps}

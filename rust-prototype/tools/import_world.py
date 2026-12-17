@@ -518,11 +518,21 @@ def tree_layer(refs):
     return lower if all((r&0x3ff)==0 for r in upper) else upper
 TREE_LAYERS={tree_layer(metatile_layers('primary/general')[i]) for i in TREE_ANCHOR}
 assert all(t&0x3ff<640 for layer in TREE_LAYERS for t in layer)
-def is_tree_layer(layer):
+# BUG-c4a18854 (look|berry_forest|trees-as-dirt-blocks): the forests' own trees. Berry Forest's and Viridian Forest's tilesets (Pattern Bush is
+# drawn with Viridian Forest's) draw their big round trees with their own tiles, not the general tileset's, so none of their metatiles matched
+# the anchor and on a map the kit alone draws every tree cell got the kit's stone (Berry Forest a maze of raised dirt blocks, Pattern Bush the
+# same). A secondary tileset's own anchors are matched in that tileset alone, as KIND_ANCHORS' are (its layers draw its own tiles), by the same
+# rule (is_tree_layer). The numbers are the census's (every blocked cell of no kind on a map the kit alone draws, outdoors: these forests' and
+# nothing else), each looked at in FireRed's own tiles: the crowns' top edge (8 to 10), the two rows of crowns (16 to 18, 24 to 26), the trunks
+# (32 to 34) and the trunks' feet in their shadow (35 to 37), given from 0 (the map's numbers are 640 more).
+TREE_ANCHORS={'secondary/berry_forest':[8,9,10,16,17,18,24,25,26,32,33,34,35,36,37],
+              'secondary/viridian_forest':[8,9,10,16,17,18,24,25,26,32,33,34,35,36,37]}
+def is_tree_layer(layer,own=frozenset()):
     """A tree layer matches an anchor's when every tile of it that is not blank (tile 0) is the anchor's, tile for
     tile, and at least 3 of the 4 are: a tree's right half whose top-right tile is left blank (0xb5 in the general
-    tileset) is still the tree (the build session's review, F1)."""
-    for anchor in TREE_LAYERS:
+    tileset) is still the tree (the build session's review, F1). `own`: the tree layers of the metatile's own secondary tileset's
+    anchors (TREE_ANCHORS), for a metatile of that tileset."""
+    for anchor in TREE_LAYERS|own:
         same=sum(1 for t,a in zip(layer,anchor) if t==a)
         if same>=3 and all(t==a or (t&0x3ff)==0 for t,a in zip(layer,anchor)):
             return True
@@ -545,8 +555,9 @@ def tree_metatiles(primary,secondary):
     """Every metatile number of a map with these two tilesets that draws a tree (secondary numbers from 640)."""
     key=(primary,secondary)
     if key not in _trees:
+        own=frozenset(tree_layer(metatile_layers(secondary)[i]) for i in TREE_ANCHORS.get(secondary,[]))
         out=[i for i,refs in enumerate(metatile_layers(primary)) if is_tree_layer(tree_layer(refs))]
-        out+=[640+i for i,refs in enumerate(metatile_layers(secondary)) if is_tree_layer(tree_layer(refs))]
+        out+=[640+i for i,refs in enumerate(metatile_layers(secondary)) if is_tree_layer(tree_layer(refs),own)]
         _trees[key]=out
     return _trees[key]
 

@@ -184,7 +184,7 @@ def test_no_map_with_a_row_and_no_kanto_map_is_made_by_the_sevii_rules():
     # SV-B: the 28 islands under the open sky, none with a row either, and a whole run makes both (sevii_made)
     isles = field.sevii_islands(maps)
     assert len(isles) == 28 and not set(isles) & set(field.plan()) and all(stand_in.has_sky(maps[m]) for m in isles)
-    assert field.sevii_made(maps) == made_ + isles
+    assert field.sevii_made(maps) == made_ + field.rowless_caves(maps) + isles
 
 
 def test_the_map_lies_where_the_donors_sea_covers_every_water_cell_of_it():
@@ -369,6 +369,90 @@ def test_a_cave_fireRed_switches_to_a_second_layout_is_made_in_each():
     x, z = prospector['at']
     assert first['tiles'][z][x] == 'X' and dug['tiles'][z][x] != 'X'          # rock in the first layout, the tunnel's floor in the second
     assert stand_in.warp_looks(dug) and stand_in.cave_water(dug) == stand_in.cave_water(first) == set()
+
+
+def test_the_rowless_cave_floors_are_made_by_the_cave_rule_from_their_own_caves_sibling_floor():
+    # BUG-273812b1 (D-1136): Seafoam B4F and Cerulean Cave B1F keep no Let's Go row (D-899) and were drawn as the kit's plain blocks. They are
+    # made by the Sevii caves' rule on FireRed's layout (SV-3, SV-4), and their donor is the model of a floor of their own cave that has a row.
+    import import_letsgo_field as field
+    maps = field.world()
+    rows = field.plan()
+    assert field.rowless_caves(maps) == ['cerulean_cave_b1f', 'seafoam_islands_b4f']
+    assert not set(field.rowless_caves(maps)) & set(rows) and set(field.rowless_caves(maps)) == set(field.NO_LETSGO_ROW)
+    assert not set(field.rowless_caves(maps)) & set(field.sevii_maps(maps)), 'a Kanto cave, not a Sevii one: the Sevii test sets stay as they were'
+    for floor, sibling in (('seafoam_islands_b4f', 'seafoam_islands_b3f'), ('cerulean_cave_b1f', 'cerulean_cave_1f')):
+        area, model = stand_in.donor(maps[floor])[:2]
+        assert any(r['area'] == area and r['model'] == model for r in rows[sibling]), (floor, area, model)
+        assert not stand_in.has_sky(maps[floor])
+
+
+def test_each_layout_of_every_cave_the_rule_makes_has_the_water_make_sevii_checks_and_a_current_is_water():
+    # D-1136: make_sevii stops a cave whose second layout has other water cells than its first (SV-10, SV-11). Seafoam B4F's second layout
+    # (its currents stopped) has them as still water: 15 of its 322 water cells are currents there, and 173 are in the first layout, tiles that read as floor
+    # ('.', behaviours 0x50 to 0x53), which cave_water left out: 149 and 307 cells that differed, and the made cave stopped the import.
+    import import_letsgo_field as field
+    maps = field.world()
+    for m in field.sevii_maps(maps) + field.rowless_caves(maps):
+        first, *others = [stand_in.cave_water(lfm) for _, lfm in stand_in.layouts(maps[m])]
+        assert all(o == first for o in others), (m, 'other water cells than its first layout')
+    fm = maps['seafoam_islands_b4f']
+    w = len(fm['tiles'][0])
+    currents = {(i % w, i // w) for i, b in enumerate(fm['behaviors']) if b in stand_in.MB_CURRENTS}
+    assert len(currents) == 173 and currents - {tuple(x['at']) for x in fm['warps']} <= stand_in.cave_water(fm), 'a current is water in the first layout'
+    # none of the 67 Sevii caves has a current cell: the rule leaves them as they were
+    assert not [m for m in field.sevii_maps(maps) if any(b in stand_in.MB_CURRENTS for b in maps[m]['behaviors'])]
+
+
+def test_a_caves_wall_is_the_donors_cliff_never_its_columns_or_ground_and_its_top_is_a_cliff_top():
+    # BUG-9880a27e (D-1136): the wall picture was the material with the most steep area of any kind: Victory Road's column block (284 against the
+    # best cliff's 51), Cerulean's a ground picture. SV-4 says the donor's largest rock/cliff material, its rock top on the wall's top.
+    flat = lambda x, z, y: [((x - .5, y, z - .5), (x + .5, y, z + .5), (x + .5, y, z - .5)), ((x - .5, y, z - .5), (x - .5, y, z + .5), (x + .5, y, z + .5))]
+    wall = lambda x, z, h: [((x - .5, 0, z), (x + .5, 0, z), (x + .5, h, z)), ((x - .5, 0, z), (x + .5, h, z), (x - .5, h, z))]
+    tris = [('rockfloor', t) for x in range(4) for t in flat(x, 0, 0.0)] + [('cliff01_com_rock', t) for t in flat(5, 5, 1.0)] + [('cliff02_top', t) for t in flat(6, 5, 1.0) + flat(7, 5, 1.0)]
+    tris += [('column01_01', t) for x in range(6) for t in wall(x, 3, 4.0)] + [('cliff01_com_rock', t) for x in range(2) for t in wall(x, 8, 1.0)]
+    assert stand_in.donor_looks(tris)['wall'] == 'column01_01', 'the outdoor reading is unchanged'
+    looks = stand_in.donor_looks(tris, cliffs=True)
+    assert looks['wall'] == 'cliff01_com_rock' and looks['wall_height'] == stand_in.CAVE_WALL_MIN and looks['top'] == 'cliff02_top'      # (the donor's cliffs stand 1.0: D-1159 raises them to the lowest)
+    try:
+        stand_in.donor_looks([t for t in tris if not t[0].startswith('cliff')], cliffs=True)
+    except stand_in.SeviiError as e:
+        assert 'cliff' in str(e)
+    else:
+        raise AssertionError('a donor with no cliff material must stop the import')
+    # the made faces: the wall runs' tops are their own kind, the sides stay the wall's
+    fm = made(['XX.', 'XXX'], 'secondary/cave')
+    faces = stand_in.made_faces(fm, lambda x, z: 0.0, dict(wall_height=1.0, top='t'), lambda x, z: fm['tiles'][z][x] == 'X')
+    plain = stand_in.made_faces(fm, lambda x, z: 0.0, dict(wall_height=1.0), lambda x, z: fm['tiles'][z][x] == 'X')
+    assert len(faces['top']) == 5 and len(faces['wall']) == len(plain['wall']) - 5 and faces['floor'] == plain['floor'] and 'top' not in plain
+
+
+def test_a_stand_in_caves_wall_height_is_the_donors_ninetieth_percentile_run_clamped_to_two_to_three_tiles():
+    # D-1159: stacked steep faces per cell, the union of their spans: a gap between two faces (a ledge) is not counted
+    assert stand_in.cliff_run([(0.0, 1.0), (0.5, 1.5), (3.0, 3.5)]) == 2.0
+    assert stand_in.cliff_run([]) == 0.0 and stand_in.cliff_run([(1.0, 1.0)]) == 0.0
+    h = stand_in.raised_wall_height
+    assert h([0.8] * 10) == 2.0 and h([1.0]) == 2.0, 'low cliffs are raised to 2.0'
+    assert h([4.0] * 10) == 3.0, 'tall cliffs stop at 3.0'
+    assert h([2.4] * 9 + [9.0]) == 3.0, 'one tall cell lifts the 90th percentile over the clamp'
+    assert abs(h([1.0] * 5 + [2.5] * 4 + [2.6]) - 2.5) < 0.1 and h([2.5] * 10) == 2.5, 'inside the clamp the run is the 90th percentile'
+    assert abs(h([0.0] + [2.2] * 9 + [8.0]) - 2.2) < 1e-9, 'one outlier either way does not move it'
+    try:
+        h([])
+    except stand_in.SeviiError:
+        pass
+    else:
+        raise AssertionError('no run, no height')
+    # a donor whose cell stands 2 high over 5 cells and 2.8 over 5 more: the 90th percentile is 2.8
+    wall = lambda x, z, lo, hi: [((x - .5, lo, z), (x + .5, lo, z), (x + .5, hi, z)), ((x - .5, lo, z), (x + .5, hi, z), (x - .5, hi, z))]
+    flat = [((0, 0, 0), (0, 0, 1), (1, 0, 0))]
+    tris = [('rockfloor', t) for t in flat] + [('cliff01_com_rock', t) for x in range(5) for t in wall(x, 0, 0.0, 2.0)] + [('cliff01_com_rock', t) for x in range(5, 10) for t in wall(x, 0, 0.0, 2.8)]
+    assert abs(stand_in.donor_looks(tris, cliffs=True)['wall_height'] - 2.8) < 1e-9
+    assert stand_in.donor_looks(tris)['wall_height'] == statistics_median([2.0] * 5 + [2.8] * 5), 'the outdoor reading is the median still'
+
+
+def statistics_median(v):
+    import statistics
+    return statistics.median(v)
 
 if __name__ == '__main__':
     for name, f in list(globals().items()):

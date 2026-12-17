@@ -320,7 +320,7 @@ pub(super) fn switch_targets(screen: &Screen, session: &super::persistence::Sess
         .party
         .iter()
         .enumerate()
-        .filter(|(i, m)| *i != screen.party_slot && m.hp > 0)
+        .filter(|(i, m)| !screen.is_out(*i) && m.hp > 0)
         .map(|(i, _)| i)
         .collect()
 }
@@ -483,13 +483,20 @@ impl Screen {
     /// chooser, the stat boosters act on the one in battle at once.
     fn choose_item(&mut self, item: u16, session: &mut super::persistence::Session) {
         use firered_native_prototype::item_use as iu;
-        let note = match iu::battle_bag(&session.data, item) {
+        // A double battle is a trainer's: no ball, and the doll does not work (FireRed's "not the time" line); the flute does.
+        let kind = match iu::battle_bag(&session.data, item) {
+            iu::BattleBag::Ball | iu::BattleBag::Doll if self.battle.double => iu::BattleBag::NotBuilt,
+            other => other,
+        };
+        let note = match kind {
             iu::BattleBag::ToPokemon => {
-                self.team = Some(TeamPick { forced: false, cursor: self.party_slot, note: None, baton: None, item: Some(item) });
+                let cursor = if self.battle.double { self.battle.party_active[self.chooser()] } else { self.party_slot };
+                self.team = Some(TeamPick { forced: false, cursor, note: None, baton: None, item: Some(item) });
                 return;
             }
             iu::BattleBag::StatBooster => {
-                self.use_item_now(item, self.party_slot, 0, session);
+                let slot = if self.battle.double { self.battle.party_active[self.chooser()] } else { self.party_slot };
+                self.use_item_now(item, slot, 0, session);
                 return;
             }
             // CH-2: a ball chosen in the BAG is the throw (the one code path of the ball button).
@@ -512,6 +519,13 @@ impl Screen {
                 let player = session.state.player_name().to_string();
                 self.bag = None;
                 self.error.clear();
+                // In a double battle the flute is the choosing battler's action for the turn, played at its place in the order (everyone in
+                // battle wakes: BattleScript_UsePokeFlute); the foe's two choose as the turn plays.
+                if self.battle.double {
+                    let chooser = self.chooser();
+                    self.double_chosen(chooser, DoubleAction::Flute { player, item: name });
+                    return;
+                }
                 match self.battle.use_poke_flute(&player, &name) {
                     Ok(()) => {
                         if let Err(e) = self.battle.enemy_turn(&self.data) {
@@ -632,14 +646,21 @@ impl Screen {
         if state.party.get(slot).is_none() {
             return;
         }
-        let active = slot == self.party_slot;
+        // The place on the field that holds this party slot: battler 0 in a single battle, either of the player's two in a double.
+        let place = if self.battle.double {
+            self.battle.battlers().find(|&b| firered_native_prototype::battle::side_of(b) == 0 && self.battle.party_active[b] == slot)
+        } else {
+            (slot == self.party_slot).then_some(0)
+        };
+        let active = place.is_some();
+        let at = place.unwrap_or(0);
         // The party's data and the battle's: the one in battle is written to its party slot first (FireRed keeps them
         // in step all the time), and what the item changes is changed in both.
         if active {
-            self.battle.mons[0].sync_to_pokemon(&mut state.party[slot]);
+            self.battle.mons[at].sync_to_pokemon(&mut state.party[slot]);
         }
         let name = party_name_of(data, &state.party[slot]);
-        let mut battler = active.then(|| iu::Battler::of(&self.battle.mons[0], self.battle.mist_turns[0], self.battle.split));
+        let mut battler = active.then(|| iu::Battler::of(&self.battle.mons[at], self.battle.mist_turns[0], self.battle.split));
         let shedinja = data.ids.get("SPECIES_SHEDINJA") == Some(&state.party[slot].species);
         let wont = (kind == iu::Kind::HpEv && shedinja) || iu::would_do_nothing(data, item, &state.party[slot], mv, battler.as_ref());
         // X items and GUARD SPEC act on the battler: with none (a Pokemon on the bench) they do nothing.
@@ -652,11 +673,11 @@ impl Screen {
         }
         let hp_before = state.party[slot].hp;
         // The battler's HP as the bar shows it now: the bar runs from here (BattleScript_ItemRestoreHP's healthbarupdate).
-        let shown_before = active.then(|| self.battle.mons[0].hp);
+        let shown_before = active.then(|| self.battle.mons[at].hp);
         let hp_full = hp_before == state.party[slot].stats[0];
         let out = iu::apply(data, item, &mut state.party[slot], mv, battler.as_mut());
         if let Some(b) = battler {
-            b.write_to(&mut self.battle.mons[0]);
+            b.write_to(&mut self.battle.mons[at]);
             self.battle.mist_turns[0] = b.mist_turns;
         }
         if !iu::is_flute(data, item) {
@@ -683,6 +704,19 @@ impl Screen {
         }
         // The HP the item gave runs up the bar at FireRed's pace on its own beat, before the item's line and the foe's turn
         // (BattleScript_ItemRestoreHP: healthbarupdate, datahpupdate, then the message); never left for the next hit's bar to find.
+        if self.battle.double {
+            // A double battle's item is the chooser's action for the turn: used up now (the bag worked it out), said when its place in the
+            // turn's order comes (`Battle::double_item`). A Pokemon on the bench goes back to its place in the party order as it is now.
+            let bar = shown_before.zip(place).and_then(|(from, b)| (self.battle.mons[b].hp != from).then_some((b, from, self.battle.mons[b].hp)));
+            if place.is_none() {
+                if let (Ok(fresh), Some(place)) = (firered_native_prototype::battle::Mon::from_pokemon(&self.data, data, &state.party[slot]), self.battle.party_order[0].get_mut(slot)) {
+                    *place = fresh;
+                }
+            }
+            let chooser = self.chooser();
+            self.double_chosen(chooser, DoubleAction::Item { lines, bar });
+            return;
+        }
         if let Some(from) = shown_before {
             let (to, max) = (self.battle.mons[0].hp, self.battle.mons[0].stats[0]);
             if to != from {
@@ -747,18 +781,35 @@ impl Screen {
         team.cursor = slot;
         let name = party_name(session, slot);
         let out = self.battle.battlers().any(|b| firered_native_prototype::battle::side_of(b) == 0 && self.battle.party_active[b] == slot);
+        // A switch the battler chooses for the turn (not a place filled after a faint): the one the partner picked is not offered twice,
+        // and a battler that is trapped cannot leave (HandleTurnActionSelectionState).
+        let choosing = !team.forced && self.double_pick.is_some();
+        let battler = self.double_pick.as_ref().map_or(0, |p| p.battler);
+        let partner_picked = self.double_pick.as_ref().is_some_and(|p| matches!(&p.chosen[(battler / 2) ^ 1], Some(DoubleAction::Switch(s)) if *s == slot));
         team.note = if out {
             Some(format!("{name} is already in battle!"))
         } else if m.hp == 0 {
             Some(if m.is_egg { "An EGG can't battle!".to_string() } else { format!("{name} has no energy left to battle!") })
         } else if firered_native_prototype::battle::Mon::from_pokemon(&self.data, &session.data, m).is_err() {
             Some(format!("{name} can't battle yet."))
+        } else if choosing && partner_picked {
+            Some(format!("{name} has already been\nselected."))
+        } else if choosing {
+            self.battle.switch_blocked_double(battler)
         } else {
             None
         };
         if team.note.is_none() {
-            self.switch_to = Some((slot, true));
             self.team = None;
+            if choosing {
+                // The one coming in is the team's Pokemon as it stands now (experience it got from the bench), as `fill_double_place` has it.
+                if let (Ok(fresh), Some(place)) = (firered_native_prototype::battle::Mon::from_pokemon(&self.data, &session.data, m), self.battle.party_order[0].get_mut(slot)) {
+                    *place = fresh;
+                }
+                self.double_chosen(battler, DoubleAction::Switch(slot));
+                return;
+            }
+            self.switch_to = Some((slot, true));
         }
     }
     /// A single battle's turn whose move is chosen for the player (battle_main.c HandleTurnActionSelectionState, 3118-3160): a locked move
@@ -845,6 +896,13 @@ impl Screen {
     /// again.
     fn double_play(&mut self, pick: DoublePick) {
         let [Some(first), Some(second)] = pick.chosen else { return };
+        self.battle.player_picks = [None; 4];
+        if let DoubleAction::Switch(slot) = first {
+            self.battle.player_picks[0] = Some(slot);
+        }
+        if let DoubleAction::Switch(slot) = second {
+            self.battle.player_picks[2] = Some(slot);
+        }
         let foes = match self.battle.foe_double_choices(&self.data) {
             Ok(foes) => foes,
             Err(e) => {
@@ -888,6 +946,10 @@ impl Screen {
             }
         }
     }
+    /// Whether a double battle's turn is asking a battler for its command (a move's target is not being aimed): the Team and Bag buttons act.
+    fn double_choosing(&self) -> bool {
+        self.integrated && self.battle.winner.is_none() && self.double_pick.as_ref().is_some_and(|p| p.aiming.is_none())
+    }
     fn double_chosen(&mut self, battler: usize, action: DoubleAction) {
         if let Some(p) = self.double_pick.as_mut() {
             p.chosen[battler / 2] = Some(action);
@@ -919,6 +981,10 @@ impl Screen {
         if pick.aiming.is_some() {
             pick.aiming = None;
         } else if pick.battler == 2 && !self.battle.absent[0] {
+            // An item is used up when it is chosen (the bag has worked it out): that choice cannot be taken back.
+            if matches!(pick.chosen[0], Some(DoubleAction::Item { .. })) {
+                return;
+            }
             pick.chosen = [None, None];
             pick.battler = 0;
             self.double_advance();
@@ -993,9 +1059,18 @@ impl Screen {
             return;
         }
         match action {
-            // A double battle's switches and items are not on the engine yet (D-3: `DoubleAction::Switch`).
-            Action::Team | Action::Bag if self.battle.double => {
-                self.error = "Switching and items are not on the double battles yet.".into();
+            // A double battle's switch and item are the battler's choice for the turn (`DoubleAction::Switch`, `DoubleAction::Item`).
+            Action::Team if self.battle.double => {
+                if self.double_choosing() && self.team.is_none() && self.bag.is_none() && !self.duel {
+                    if let Some(&first) = switch_targets(self, session).first() {
+                        self.team = Some(TeamPick { forced: false, cursor: first, note: None, baton: None, item: None });
+                    }
+                }
+            }
+            Action::Bag if self.battle.double => {
+                if self.double_choosing() && self.team.is_none() && self.bag.is_none() && !self.duel {
+                    self.bag = Some(BagPick { note: None, ..self.bag_memory.clone() });
+                }
             }
             Action::Move(slot) if self.battle.double => self.double_move(slot),
             Action::Mega => {
@@ -3839,7 +3914,7 @@ mod tests {
             // Left out: MOVE_UNAVAILABLE (a marker, no move); an added move under FireRed's rules (added_moves: Modern's tables alone hold it,
             // and nothing offers it under FireRed's); and under Modern's, an added move the engine does not build yet (engine.rs ADDED_NOT_ON_ENGINE:
             // it plays as "But it failed!" and is in neither battle table).
-            let not_on_engine = ["MOVE_ALLY_SWITCH", "MOVE_GASTRO_ACID", "MOVE_PSYCHO_SHIFT"];
+            let not_on_engine: [&str; 0] = []; // every added move is on the engine now
             for (name, id) in s.data.ids.iter().filter(|(k, _)| k.starts_with("MOVE_") && k.as_str() != "MOVE_NONE" && k.as_str() != firered_native_prototype::engine::MOVE_UNAVAILABLE
                 && !(firered_native_prototype::added_moves::is_added(k) && (!modern || not_on_engine.contains(&k.as_str())))) {
                 let core = s.data.moves.get(id).map(|m| m.pp);
@@ -3898,8 +3973,8 @@ mod tests {
     fn session(choice: Option<usize>) -> super::super::persistence::Session {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "pallet");
-        let path = std::env::temp_dir().join(format!("fr3d-practice-{}-{choice:?}-none.json", std::process::id()));
-        let mut s = super::super::persistence::Session::open_with_seed(path, false, &mut game, &world, 7);
+        let path = firered_native_prototype::TestPath::new(format!("fr3d-practice-{}-{choice:?}-none.json", firered_native_prototype::test_run_id()));
+        let mut s = super::super::persistence::Session::open_with_seed(path.to_path_buf(), false, &mut game, &world, 7);
         if let Some(c) = choice {
             super::super::slice_start::give(&mut s, c).unwrap();
         }
@@ -4014,6 +4089,60 @@ mod tests {
             screen.act(Action::Team, &mut s);
             assert!(screen.team.is_none(), "wild {wild}: the battle is over");
         }
+    }
+
+    /// BUG-ab30c292: in a double battle the Team button opens the chooser for the battler asking (it said "Switching and items are not on the
+    /// double battles yet"), the pick is that battler's action, the partner may not pick the same Pokemon, and the BAG opens too.
+    #[test]
+    fn the_team_and_bag_buttons_work_in_a_double_battle() {
+        use firered_native_prototype::battle::{DoubleAction, Mon};
+        let mut s = session(Some(0));
+        let twin = s.state.party[0].clone();
+        s.state.party.extend(std::iter::repeat(twin).take(2));
+        let mut screen = super::Screen::new(true);
+        screen.integrated = true;
+        let mine: Vec<Mon> = s.state.party.iter().map(|p| Mon::from_pokemon(&screen.data, &s.data, p).unwrap()).collect();
+        let foes = mine.clone();
+        screen.battle = firered_native_prototype::battle::Battle::from_double(&screen.data, mine, foes, 5).unwrap();
+        screen.double_begin();
+        screen.act(Action::Team, &mut s);
+        assert!(screen.error.is_empty(), "{:?}", screen.error);
+        assert_eq!(screen.team.as_ref().map(|t| (t.forced, t.cursor)), Some((false, 2)), "the chooser is open on the Pokemon not out");
+        screen.act(Action::Slot(1), &mut s);
+        assert!(screen.team.as_ref().is_some_and(|t| t.note.is_some()), "a Pokemon already out is refused");
+        screen.act(Action::Slot(2), &mut s);
+        assert!(screen.team.is_none());
+        assert_eq!(screen.double_pick.as_ref().map(|p| (p.battler, p.chosen[0].clone())), Some((2, Some(DoubleAction::Switch(2)))));
+        // The partner cannot pick the same one; the BAG opens for it.
+        screen.act(Action::Team, &mut s);
+        screen.act(Action::Slot(2), &mut s);
+        assert!(screen.team.as_ref().and_then(|t| t.note.clone()).is_some_and(|n| n.contains("already been")), "{:?}", screen.team);
+        screen.team = None;
+        screen.act(Action::Bag, &mut s);
+        assert!(screen.bag.is_some() && screen.error.is_empty());
+    }
+
+    /// BUG-4153765a: the POKe FLUTE in a double battle is the asking battler's action (it said "not the time"): the bag closes, the choice
+    /// is `DoubleAction::Flute` and the partner is asked next; nothing is played until the turn runs.
+    #[test]
+    fn the_poke_flute_is_a_double_battlers_action() {
+        use firered_native_prototype::battle::{DoubleAction, Mon};
+        let mut s = session(Some(0));
+        let twin = s.state.party[0].clone();
+        s.state.party.extend(std::iter::repeat(twin).take(2));
+        let mut screen = super::Screen::new(true);
+        screen.integrated = true;
+        let mine: Vec<Mon> = s.state.party.iter().map(|p| Mon::from_pokemon(&screen.data, &s.data, p).unwrap()).collect();
+        let foes = mine.clone();
+        screen.battle = firered_native_prototype::battle::Battle::from_double(&screen.data, mine, foes, 5).unwrap();
+        screen.double_begin();
+        let flute = s.data.ids["ITEM_POKE_FLUTE"];
+        screen.choose_item(flute, &mut s);
+        assert!(screen.error.is_empty() && screen.bag.is_none(), "{:?}", screen.error);
+        let pick = screen.double_pick.as_ref().expect("the partner is asked next");
+        assert_eq!(pick.battler, 2);
+        assert!(matches!(&pick.chosen[0], Some(DoubleAction::Flute { item, .. }) if item.contains("FLUTE")), "{:?}", pick.chosen);
+        assert!(screen.battle.log.is_empty(), "nothing is played before the turn: {:?}", screen.battle.log);
     }
 
     /// The switch screen's direct buttons (the owner's 0.15.0 photo: CHARMELEON in battle carried X, and MANKEY had none): the Pokemon in

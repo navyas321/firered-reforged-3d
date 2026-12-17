@@ -105,7 +105,20 @@ $stopped = $null
 $passed = $true
 if ($leg -eq 'K02' -and $env:FR3D_TEST_K02 -ne 'good') {
     $beats | Select-Object -First 1 | ForEach-Object { $reached = @() }
-    Set-Content -Encoding ascii (Join-Path $dir 'story-fault.json') '{"kind":"stuck","text":"nothing changed for 7200 frames","map":"m1","cell":[1,2],"script_label":"M1_EventScript_X","beat":"C1","act":3,"act_text":"Talk","signature":"stuck|m1|OWN_SIG"}'
+    # D-1148: a run stuck after its first beat (the walker's fault, the game's fine): the beat reached, and its state, are left.
+    if ($env:FR3D_TEST_K02 -eq 'after-one') {
+        $reached = @([ordered]@{ beat = 'C1'; frame = 100; map = 'm1' })
+        Set-Content -Encoding ascii (Join-Path $dir 'story-state-01.json') '{"state":{"map":"m1","position":[2,2]}}'
+    }
+    # D-1148 (the place): a stuck run with the game free (the watcher's own words: script running false, locked false, battle false) leaves the
+    # state the game stood in and the progress with its act.
+    $stuckText = 'nothing changed for 7200 frames'
+    if ($env:FR3D_TEST_K02 -eq 'free-stuck') {
+        $stuckText = 'nothing changed in 7200 frames (38 s): map m1 (1, 2), act 4 of 9 (Talk), script running false [M1_EventScript_X], locked false, battle false, last line x'
+        Set-Content -Encoding ascii (Join-Path $dir 'story-fault-state.json') '{"state":{"map":"m1","position":[1,2]}}'
+        Set-Content -Encoding ascii (Join-Path $dir 'story-progress.json') '{"act":4,"act_text":"Talk","beat":"C1","map":"m1","cell":[1,2],"script_label":"M1_EventScript_X","train_to":null}'
+    }
+    Set-Content -Encoding ascii (Join-Path $dir 'story-fault.json') ('{"kind":"stuck","text":"' + $stuckText + '","map":"m1","cell":[1,2],"script_label":"M1_EventScript_X","beat":"C1","act":3,"act_text":"Talk","signature":"stuck|m1|OWN_SIG"}')
     $stopped = 'C1: not reached in 57600 frames'
     Set-Content -Encoding ascii (Join-Path $dir 'story-stopped.png') 'not really a picture'
     $passed = $false
@@ -676,6 +689,86 @@ try {
     $k1o = & $legRow 'K01'
     Check ((Test-Path $resV) -and $k1o.state -eq 'partial' -and "$($k1o.resume_state)" -eq $resV) "a round for K02 leaves K01's resume state alone (state $($k1o.state))"
 
+    # D-1148 (owner 12-16, "resume the leg from the last place reached"): a run that ends in a fault after a beat keeps that beat's state as the leg's resume
+    # (the row is `bug`; -Release -Leg makes it `partial` and the next round plays on from there, after that beat).
+    $tv = Get-Content -Raw $tpv | ConvertFrom-Json
+    $kk1 = @($tv.rows) | Where-Object { $_.id -eq 'K01' }; $kk2 = @($tv.rows) | Where-Object { $_.id -eq 'K02' }
+    $kk1.state = 'reached'; $kk1.end_state = $endV; $kk1.resume_state = $null
+    $kk2.state = 'not-run'; $kk2.runs = 0; $kk2.start_state = $endV; $kk2.start_after = "$($kk1.end)"; $kk2.start_made = $false; $kk2.resume_state = $null; $kk2.resume_after = $null; $kk2.bug = $null; $kk2.reached_beats = @(); $kk2.outside_count = 0
+    (ConvertTo-Json -InputObject $tv -Depth 12) | Set-Content -Encoding ascii $tpv
+    $env:FR3D_TEST_K02 = 'after-one'
+    [void](Run-Playtest @('-Round', '-Only', 'K02'))
+    $k2s = & $legRow 'K02'
+    Check ($k2s.state -eq 'bug' -and "$($k2s.resume_state)" -ne '' -and (Test-Path "$($k2s.resume_state)") -and "$($k2s.resume_after)" -eq 'C1') "a run stuck after a beat keeps the state of that beat as the leg's resume (row $($k2s.state), resume $($k2s.resume_state) after '$($k2s.resume_after)')"
+    $env:FR3D_TEST_K02 = 'good'
+    [void](Run-Playtest @('-Release', '-Leg', 'K02'))
+    $k2p = & $legRow 'K02'
+    Check ($k2p.state -eq 'partial' -and "$($k2p.resume_state)" -eq "$($k2s.resume_state)") "-Release -Leg turns the stuck leg into a partial one that holds its resume (row $($k2p.state))"
+    [void](Run-Playtest @('-Round', '-Only', 'K02'))
+    $k2r2 = & $legRow 'K02'
+    $k2run = Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'runs') -Recurse -Directory -Filter 'K02_*' | Sort-Object LastWriteTime | Select-Object -Last 1
+    $k2env = Get-Content -Raw (Join-Path $k2run.FullName 'story-env.txt')
+    Check ($k2env -match ('from=' + [regex]::Escape("$($k2s.resume_state)") + ';after=C1;') -and $k2r2.state -eq 'reached') "the leg is played on from the last beat's state, after that beat, and reached ($($k2env.Trim()))"
+    # D-1148, the place (P02 slowness report fix 2): a run stuck with the game free resumes at the ACT it stood at, from the state it stood in, after
+    # the last beat reached before it (here none reached: the beat the run began after).
+    $tv = Get-Content -Raw $tpv | ConvertFrom-Json
+    $kk2 = @($tv.rows) | Where-Object { $_.id -eq 'K02' }
+    $kk2.state = 'not-run'; $kk2.runs = 0; $kk2.start_state = $endV; $kk2.start_after = "$($kk1.end)"; $kk2.start_made = $false; $kk2.resume_state = $null; $kk2.resume_after = $null; $kk2.resume_progress = $null; $kk2.bug = $null; $kk2.reached_beats = @(); $kk2.outside_count = 0
+    (ConvertTo-Json -InputObject $tv -Depth 12) | Set-Content -Encoding ascii $tpv
+    $env:FR3D_TEST_K02 = 'free-stuck'
+    [void](Run-Playtest @('-Round', '-Only', 'K02'))
+    $k2f = & $legRow 'K02'
+    Check ($k2f.state -eq 'bug' -and "$($k2f.resume_state)" -ne '' -and (Test-Path "$($k2f.resume_state)") -and "$($k2f.resume_after)" -eq "$($kk1.end)" -and "$($k2f.resume_progress.act)" -eq '4') "a run stuck with the game free keeps the state it stood in and its act as the leg's resume (row $($k2f.state), after '$($k2f.resume_after)', act '$($k2f.resume_progress.act)')"
+    $env:FR3D_TEST_K02 = 'good'
+    [void](Run-Playtest @('-Release', '-Leg', 'K02'))
+    [void](Run-Playtest @('-Round', '-Only', 'K02'))
+    $k2run = Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'runs') -Recurse -Directory -Filter 'K02_*' | Sort-Object LastWriteTime | Select-Object -Last 1
+    $k2env = Get-Content -Raw (Join-Path $k2run.FullName 'story-env.txt')
+    Check ($k2env -match [regex]::Escape(";after=$($kk1.end);act=4;")) "the leg is played on at that act ($($k2env.Trim()))"
+    # A resume written by another build is kept when the two builds differ in play-test files only, and voided when any other file differs.
+    $srcDir = Join-Path $wt 'rust-prototype\src'; New-Item -ItemType Directory -Force $srcDir | Out-Null
+    Set-Content -Encoding ascii (Join-Path $srcDir 'story_smoke_x.rs') '// a walker fix'
+    & git -c user.name=t -c user.email=t@example.com -C $wt add rust-prototype/src/story_smoke_x.rs
+    & git -c user.name=t -c user.email=t@example.com -C $wt commit -q -m 'a walker-only change'
+    $walkerCommit = (& git -C $wt rev-parse HEAD).Trim()
+    Set-Content -Encoding ascii (Join-Path $srcDir 'field_x.rs') '// a game change'
+    & git -c user.name=t -c user.email=t@example.com -C $wt add rust-prototype/src/field_x.rs
+    & git -c user.name=t -c user.email=t@example.com -C $wt commit -q -m 'a game change'
+    $gameCommit = (& git -C $wt rev-parse HEAD).Trim()
+    $env:FR3D_PLAYTEST_STANDIN_STAMP_FILE = (New-StampFile 'stamp-walker.bin' $walkerCommit)
+    & $setPartial $routeCommit
+    $vw = Run-Playtest @('-Round', '-Only', 'K01')
+    Check ($vw -match 'differ in play-test files only, kept' -and $vw -notmatch 'was written by build .* void' -and -not (Test-Path "$resV.void") -and (Test-Path $resV)) "a resume written by another build is kept when the builds differ in play-test files only"
+    $env:FR3D_PLAYTEST_STANDIN_STAMP_FILE = (New-StampFile 'stamp-game.bin' $gameCommit)
+    & $setPartial $routeCommit
+    $vg = Run-Playtest @('-Round', '-Only', 'K01')
+    Check ($vg -match 'was written by build .* void' -and (Test-Path "$resV.void") -and -not (Test-Path $resV)) "and voided when a game file (src/field_x.rs) differs too"
+    Remove-Item -LiteralPath "$resV.void" -Force -ErrorAction SilentlyContinue
+    & git -C $wt reset -q --hard $routeCommit      # (the game change above is not part of this one)
+    # P02 slowness report fix 3: a change in a file the game does not carry (.gitattributes, a provenance record, a tool script) never voids a resume;
+    # a change in the game's real data does.
+    Set-Content -Encoding ascii (Join-Path $wt '.gitattributes') '* text=auto'
+    New-Item -ItemType Directory -Force (Join-Path $wt 'rust-prototype\data') | Out-Null
+    Set-Content -Encoding ascii (Join-Path $wt 'rust-prototype\data\provenance.json') '{"a":1}'
+    & git -c user.name=t -c user.email=t@example.com -C $wt add .gitattributes rust-prototype/data/provenance.json
+    & git -c user.name=t -c user.email=t@example.com -C $wt commit -q -m 'files the game does not carry'
+    $otherCommit = (& git -C $wt rev-parse HEAD).Trim()
+    $env:FR3D_PLAYTEST_STANDIN_STAMP_FILE = (New-StampFile 'stamp-other.bin' $otherCommit)
+    & $setPartial $routeCommit
+    $vo2 = Run-Playtest @('-Round', '-Only', 'K01')
+    Check ($vo2 -match 'differ in play-test files only, kept' -and -not (Test-Path "$resV.void") -and (Test-Path $resV)) "a resume is kept when only .gitattributes and data/provenance.json differ"
+    Set-Content -Encoding ascii (Join-Path $wt 'rust-prototype\data\world.json') '{"maps":[]}'
+    & git -c user.name=t -c user.email=t@example.com -C $wt add rust-prototype/data/world.json
+    & git -c user.name=t -c user.email=t@example.com -C $wt commit -q -m 'the game data'
+    $dataCommit = (& git -C $wt rev-parse HEAD).Trim()
+    $env:FR3D_PLAYTEST_STANDIN_STAMP_FILE = (New-StampFile 'stamp-data.bin' $dataCommit)
+    & $setPartial $routeCommit
+    $vd = Run-Playtest @('-Round', '-Only', 'K01')
+    Check ($vd -match 'was written by build .* void' -and (Test-Path "$resV.void") -and -not (Test-Path $resV)) "and voided when the game's real data (data/world.json) differs"
+    Remove-Item -LiteralPath "$resV.void" -Force -ErrorAction SilentlyContinue
+    & git -C $wt reset -q --hard $routeCommit
+    $env:FR3D_PLAYTEST_STANDIN_STAMP_FILE = $goodFile
+
     # Checks (piece 9): a fake run-smoke stands in for the game; a check with no smoke says what it owes and is not played.
     @'
 param($Mode, $Arguments, $Exe, $Assets, $RunDir, $Name, $Commit, $TimeoutSeconds)
@@ -933,7 +1026,7 @@ throw "$Mode failed: the result says it did not pass (kept: *.failed-1.* in $d)"
 '@
     $prWt = Join-Path $top 'paired-wt'; $prBaseWt = Join-Path $top 'paired-base-wt'; $prBaseCi = Join-Path $top 'paired-base-ci'; $prData = Join-Path $top 'paired-data'
     New-Item -ItemType Directory -Force (Join-Path $prWt 'rust-prototype\tools'), (Join-Path $prBaseWt 'rust-prototype\tools'), (Join-Path $prBaseCi 'data'), $prData | Out-Null
-    foreach ($f in 'playtest.ps1', 'pc-lock.ps1', 'exe-stamp.ps1', 'tour-plan.ps1', 'stutter_paired.py') { Copy-Item -Force (Join-Path $here $f) (Join-Path $prWt 'rust-prototype\tools') }
+    foreach ($f in 'playtest.ps1', 'pc-lock.ps1', 'exe-stamp.ps1', 'run-shaders.ps1', 'tour-plan.ps1', 'stutter_paired.py') { Copy-Item -Force (Join-Path $here $f) (Join-Path $prWt 'rust-prototype\tools') }
     $fakeStutter | Set-Content -Encoding ascii (Join-Path $prWt 'rust-prototype\tools\run-smoke.ps1')
     $fakeStutter | Set-Content -Encoding ascii (Join-Path $prBaseWt 'rust-prototype\tools\run-smoke.ps1')
     '{ "legs": [], "checks": [ { "id": "C03", "title": "the stutter, paired", "written": true, "mode": "stutter-smoke", "arguments": ["--stutter-smoke"], "env": {}, "paired": true }, { "id": "C04", "title": "on an install copy", "written": true, "mode": "ride-smoke", "arguments": ["--ride-smoke"], "env": {}, "needs_assets": true } ] }' | Set-Content -Encoding ascii (Join-Path $prWt 'rust-prototype\playtest-route.json')
@@ -1055,7 +1148,7 @@ foreach ($c in $naCases) {
     $naA = $c.args
     $naOut = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest @naA -Wt $wt 2>&1 | Out-String
     $naCode = $LASTEXITCODE
-    Check ($naCode -eq $(if ($c.name -eq '-Check') { 1 } else { 3 }) -and $naOut -match 'no assets folder named' -and $naOut -match 'install-copy-0\.19\.4' -and $naOut -match '-Assets') "no -Assets: $($c.name) stops by name, says which folder to name, and starts no game (exit $naCode)"
+    Check ($naCode -eq 3 -and $naOut -match 'no assets folder named' -and $naOut -match 'install-copy-0\.19\.4' -and $naOut -match '-Assets') "no -Assets: $($c.name) stops by name, says which folder to name, and starts no game (exit $naCode)"
 }
 # A run that never reads assets is not refused for lacking -Assets: a -Round -NoLegs (no game, no exe) ends as it does WITH an assets folder: exit 0 and the line 'round: nothing to play' (both runs are checked for exactly those two things).
 $nxWt = Join-Path $top 'na-wt'

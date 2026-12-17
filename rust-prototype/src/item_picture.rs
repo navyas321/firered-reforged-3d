@@ -269,7 +269,7 @@ mod tests {
     /// game shows it blank) and is named; only an item no listing names is drawn.
     #[test]
     fn a_listed_picture_that_is_gone_is_named_and_never_replaced() {
-        let root = std::env::temp_dir().join(format!("fr3d-item-picture-{}", std::process::id()));
+        let root = crate::TestPath::new(format!("fr3d-item-picture-{}", crate::test_run_id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("items/icons")).unwrap();
         std::fs::create_dir_all(root.join("letsgo_items")).unwrap();

@@ -296,7 +296,7 @@ mod tests {
     /// last lines; the file keeps the last ten entries.
     #[test]
     fn a_forced_panic_writes_one_entry_and_the_file_keeps_ten() {
-        let dir = std::env::temp_dir().join(format!("fr3d-crash-log-{}", std::process::id()));
+        let dir = crate::TestPath::new(format!("fr3d-crash-log-{}", crate::test_run_id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let trail: String = (0..30).map(|i| format!("12:00:{i:02} key {i}\n")).collect();
@@ -334,7 +334,7 @@ mod tests {
     /// a marker whose process is still running (a second copy started beside the first) is no crash, and leaves the first copy's marker.
     #[test]
     fn a_marker_is_a_crash_only_when_its_process_is_gone() {
-        let dir = std::env::temp_dir().join(format!("fr3d-running-marker-{}", std::process::id()));
+        let dir = crate::TestPath::new(format!("fr3d-running-marker-{}", crate::test_run_id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let gone = |_: u32| false;
@@ -362,7 +362,7 @@ mod tests {
     /// A panic keeps its log lines for the next start, which writes the entry of the run that ended with them (not the new start's own).
     #[test]
     fn the_run_that_ended_keeps_its_own_log_lines() {
-        let dir = std::env::temp_dir().join(format!("fr3d-saved-log-{}", std::process::id()));
+        let dir = crate::TestPath::new(format!("fr3d-saved-log-{}", crate::test_run_id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         assert!(take_saved_log(&dir).is_empty(), "no panic: nothing kept");
@@ -382,7 +382,7 @@ mod tests {
         fn lines(n: usize) -> Vec<String> {
             (0..80).map(|i| format!("log line {i}")).skip(80 - n).collect()
         }
-        let dir = std::env::temp_dir().join(format!("fr3d-crash-build-{}", std::process::id()));
+        let dir = crate::TestPath::new(format!("fr3d-crash-build-{}", crate::test_run_id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         set_build("0123abcd-commit", "firered=3, letsgo=7");
