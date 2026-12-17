@@ -2,3 +2,5 @@
 installer/recipes/** text eol=lf
 # Python files are stored with LF, as every one in the index is: a branch committed with CRLF made whole-file merge conflicts (gf2glb.py, 12-14).
 *.py text eol=lf
+# Shell scripts run under Git Bash: LF line ends (a CR breaks them).
+*.sh text eol=lf

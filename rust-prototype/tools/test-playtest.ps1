@@ -980,7 +980,7 @@ throw "$Mode failed: the result says it did not pass (kept: *.failed-1.* in $d)"
 '@
     $prWt = Join-Path $top 'paired-wt'; $prBaseWt = Join-Path $top 'paired-base-wt'; $prBaseCi = Join-Path $top 'paired-base-ci'; $prData = Join-Path $top 'paired-data'
     New-Item -ItemType Directory -Force (Join-Path $prWt 'rust-prototype\tools'), (Join-Path $prBaseWt 'rust-prototype\tools'), (Join-Path $prBaseCi 'data'), $prData | Out-Null
-    foreach ($f in 'playtest.ps1', 'pc-lock.ps1', 'exe-stamp.ps1', 'tour-plan.ps1', 'stutter_paired.py') { Copy-Item -Force (Join-Path $here $f) (Join-Path $prWt 'rust-prototype\tools') }
+    foreach ($f in 'playtest.ps1', 'pc-lock.ps1', 'exe-stamp.ps1', 'run-shaders.ps1', 'tour-plan.ps1', 'stutter_paired.py') { Copy-Item -Force (Join-Path $here $f) (Join-Path $prWt 'rust-prototype\tools') }
     $fakeStutter | Set-Content -Encoding ascii (Join-Path $prWt 'rust-prototype\tools\run-smoke.ps1')
     $fakeStutter | Set-Content -Encoding ascii (Join-Path $prBaseWt 'rust-prototype\tools\run-smoke.ps1')
     '{ "legs": [], "checks": [ { "id": "C03", "title": "the stutter, paired", "written": true, "mode": "stutter-smoke", "arguments": ["--stutter-smoke"], "env": {}, "paired": true }, { "id": "C04", "title": "on an install copy", "written": true, "mode": "ride-smoke", "arguments": ["--ride-smoke"], "env": {}, "needs_assets": true } ] }' | Set-Content -Encoding ascii (Join-Path $prWt 'rust-prototype\playtest-route.json')
@@ -1102,7 +1102,7 @@ foreach ($c in $naCases) {
     $naA = $c.args
     $naOut = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest @naA -Wt $wt 2>&1 | Out-String
     $naCode = $LASTEXITCODE
-    Check ($naCode -eq $(if ($c.name -eq '-Check') { 1 } else { 3 }) -and $naOut -match 'no assets folder named' -and $naOut -match 'install-copy-0\.19\.4' -and $naOut -match '-Assets') "no -Assets: $($c.name) stops by name, says which folder to name, and starts no game (exit $naCode)"
+    Check ($naCode -eq 3 -and $naOut -match 'no assets folder named' -and $naOut -match 'install-copy-0\.19\.4' -and $naOut -match '-Assets') "no -Assets: $($c.name) stops by name, says which folder to name, and starts no game (exit $naCode)"
 }
 # A run that never reads assets is not refused for lacking -Assets: a -Round -NoLegs (no game, no exe) ends as it does WITH an assets folder: exit 0 and the line 'round: nothing to play' (both runs are checked for exactly those two things).
 $nxWt = Join-Path $top 'na-wt'
