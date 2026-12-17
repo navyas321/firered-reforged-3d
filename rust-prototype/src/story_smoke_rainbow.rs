@@ -20,6 +20,9 @@ fn landed(w: &Seen, island: &str) -> bool {
     w.s.game.map == island || w.s.game.map.strip_suffix("_harbor") == Some(island)
 }
 
+/// FLAG_SYS_UNLOCKED_TANOBY_RUINS (flags.h): the Tanoby Key's six switches pressed (P07's proof).
+const FLAG_SYS_UNLOCKED_TANOBY_RUINS: u16 = 0x849;
+
 pub(super) const BEATS: &[Beat] = &[
     // ---- P01: OAK's lab, the scene of the National POKeDEX (a player with 60 kinds owned).
     Beat { name: "OAK's lab after the credits: the POKeDEX upgraded", reached: |w| said(w, "was upgraded"), acts: &[Act::Go("lab", None), Act::Talk("lab", "ProfOak")] },
@@ -96,7 +99,9 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| landed(w, "seven_island"),
         acts: &[Act::Sail("five_island_harbor", None), Act::Ferry("five_island_harbor", "Sailor", "Seven Island")],
     },
-    Beat { name: "The Tanoby Key's boulders on their switches", reached: |w| w.s.game.map == "tanoby_key", acts: &[Act::Go("sevault_canyon", None), Act::Go("tanoby_key", None), Act::Push("tanoby_key")] },
+    // The witness is the puzzle's own flag, not the map: the beat's walk (Go) reaches the map at once and a map witness passes the beat before the Push ever runs, so P07's proof
+    // (FLAG_SYS_UNLOCKED_TANOBY_RUINS, set by SevenIsland_SevaultCanyon_TanobyKey EventScript_PuzzleSolved) was never made.
+    Beat { name: "The Tanoby Key's boulders on their switches", reached: |w| w.session.state.events.flag_get(FLAG_SYS_UNLOCKED_TANOBY_RUINS), acts: &[Act::Go("sevault_canyon", None), Act::Go("tanoby_key", None), Act::Push("tanoby_key")] },
     Beat { name: "The Tanoby Ruins", reached: |w| w.s.game.map == "tanoby_ruins", acts: &[Act::Go("tanoby_ruins", None)] },
     // ---- P08: the SAPPHIRE handed to CELIO on One Island: the link with RUBY and SAPPHIRE, and the guard of Cerulean Cave gone.
     Beat {
@@ -163,6 +168,17 @@ mod tests {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let door = world.map("five_isle_meadow").signs.iter().find(|g| g.script.ends_with("WarehouseDoor")).expect("the door's sign");
         assert_eq!(door.at, firered_native_prototype::Cell(12, 21));
+    }
+
+    /// P07's proof is the flag the Tanoby Key's puzzle sets, so the beat that pushes the boulders is witnessed by that flag (a map witness passes on arrival, before the Push).
+    #[test]
+    fn the_tanoby_key_beat_is_witnessed_by_the_puzzle_s_flag_which_is_p07_s_proof() {
+        let route: serde_json::Value = serde_json::from_str(include_str!("../playtest-route.json")).unwrap();
+        let leg = route["legs"].as_array().unwrap().iter().find(|l| l["id"] == "P07").expect("P07");
+        let proof = leg["proofs"].as_array().unwrap().iter().find(|p| p["name"] == "FLAG_SYS_UNLOCKED_TANOBY_RUINS").expect("the proof");
+        assert_eq!(proof["number"], format!("0x{FLAG_SYS_UNLOCKED_TANOBY_RUINS:03X}"));
+        let beat = BEATS.iter().find(|b| b.name == "The Tanoby Key's boulders on their switches").expect("the beat");
+        assert!(beat.acts.iter().any(|a| matches!(a, Act::Push("tanoby_key"))), "it pushes the boulders");
     }
 
     /// P04 opens the Dotted Hole's door with CUT from the party card before it goes down (no walker act used CUT there: a tree was all `way_opener`
