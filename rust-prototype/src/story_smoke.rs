@@ -2231,8 +2231,16 @@ pub(super) fn drive(
         Act::Clear(map, (x, y)) => {
             let target = Cell(x, y);
             if s.game.map != map {
-                if let Some(d) = route(&s.world, &at, map, None).and_then(|way| way.first().copied()) {
-                    keys.press(arrow(d, &p));
+                // P02.5 (BUG-919c222c): a walk with no way said nothing and the stall watch alone stopped it; the act now says which.
+                match route(&s.world, &at, map, None).and_then(|way| way.first().copied()) {
+                    Some(d) => {
+                        if sm.act_t % 600 == 1 {
+                            sm.note(format!("on the way to {map} from {} {:?}: pressing {d:?}, facing {:?}", at.map, at.cell, s.game.facing));
+                        }
+                        keys.press(arrow(d, &p));
+                    }
+                    None if sm.act_t % 600 == 1 => sm.note(format!("no way from {} {:?} to {map}", at.map, at.cell)),
+                    None => {}
                 }
             } else if route(&s.world, &at, map, Some(target)).is_some() {
                 next(sm);
@@ -3515,6 +3523,26 @@ mod tests {
         // With none reached, the first of them, as before.
         let lone = vec![(Cell(22, 35), "MtEmber_Exterior_EventScript_Jocelyn".to_string())];
         assert_eq!(spar_pick(&w, "mt_ember_exterior", &at, &lone).as_deref(), Some("MtEmber_Exterior_EventScript_Jocelyn"));
+    }
+
+    /// P02.5 (BUG-919c222c): the Rockets gone, Mt. Ember's cave is open (MtEmber_Exterior_OnLoad, var 4: setmetatile (42, 39)) and the way from
+    /// (42, 41) to the Ruby Path is the step north, through the cave's warp; the shipped map has no way in.
+    #[test]
+    fn mt_ember_s_cave_is_a_way_in_once_the_map_is_loaded_with_celio_s_scene_done() {
+        use firered_native_prototype::route::route;
+        let core = firered_native_prototype::core::Data::source();
+        let mut w = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut state = firered_native_prototype::core::State::new(&core, 1, 2);
+        state.events.var_set(0x4076, 4).unwrap();
+        let at = At { map: "mt_ember_exterior".into(), cell: Cell(42, 41), elevation: w.map("mt_ember_exterior").elevation(Cell(42, 41)) };
+        let shut = route(&w, &at, "mt_ember_ruby_path_1f", None);
+        let i = w.maps.iter().position(|m| m.id == "mt_ember_exterior").unwrap();
+        let mut ext = w.maps[i].clone();
+        as_entered(&mut ext, &state, &core);
+        assert!(ext.warp_taken_at(Cell(42, 39)).is_some(), "the cave's warp fires once the map is loaded with the scene done");
+        w.maps[i] = ext;
+        let open = route(&w, &at, "mt_ember_ruby_path_1f", None);
+        assert!(open.is_some(), "a way to the cave once it is open (shipped: {shut:?})");
     }
 
     /// K02.2 (12-14): a leg the clock cut while its lead trained after a lost battle plays on training to that level, not to the rule's own level

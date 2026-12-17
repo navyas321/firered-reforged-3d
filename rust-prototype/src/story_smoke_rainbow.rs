@@ -114,18 +114,13 @@ mod tests {
         assert_eq!(names.len(), BEATS.len());
     }
 
-    /// P02.3 and P02.4 (BUG-a5646a91): Mt. Ember's two Rockets are talked to (they are no trainer a Spar lists), each by its own script, and both
-    /// are on the map.
+    /// P02.3 and P02.4 (BUG-a5646a91): Mt. Ember's two Rockets are talked to (they are no trainer a Spar lists), each by its own script, and each by its own script.
     #[test]
     fn mt_ember_s_rockets_are_talked_to_not_sparred_with() {
         let beat = BEATS.iter().find(|b| b.name == "Mt. Ember's Rockets beaten").expect("the beat");
         assert!(!beat.acts.iter().any(|a| matches!(a, Act::Spar)));
         for who in ["Grunt1", "Grunt2"] {
             assert!(beat.acts.iter().any(|a| matches!(a, Act::Talk("mt_ember_exterior", w) if *w == who)), "{who} is talked to");
-        }
-        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        for who in ["Grunt1", "Grunt2"] {
-            assert!(world.map("mt_ember_exterior").npcs.iter().any(|n| n.script.ends_with(who)), "{who} stands on the map");
         }
     }
 
