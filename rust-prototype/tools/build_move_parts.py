@@ -255,6 +255,18 @@ NO_FORM_TAGS = [
 SHOWDOWN_FORMS = {'rightchop': 'fist', 'fist': 'fist', 'foot': 'foot', 'wisp': 'glow', 'mudwisp': 'dust', 'heart': 'hearts', 'mistball': 'mist'}
 
 
+# D-1164 (the moves kinds 152-386 learn, the ones Let's Go has no timeline for): three moves fell to the generic hit (a plain splat or the `glow`
+# stand-in) because FireRed has no script for them (DEFOG, DOUBLE HIT: Showdown's animation of DOUBLE HIT is two plain wisps) or its script draws
+# only the hit splat on a darkened background (PURSUIT: `fadetobg BG_DARK`, `monbg ANIM_TARGET`). Each takes forms of the kit that say what the move
+# does: DOUBLE HIT two crossing slashes (the `cross` form counts two), DEFOG the wind and the mist it clears, PURSUIT the dark shade the target
+# stands in and then the hit.
+OWN_FORMS = {
+    'MOVE_DOUBLE_HIT': ['cross', 'splat'],
+    'MOVE_DEFOG': ['whirl', 'mist'],
+    'MOVE_PURSUIT': ['shade', 'splat'],
+}
+
+
 def added_of(path):
     """move-showdown.json -> {move: {'forms': [...]}}: the forms of the sprites of its Showdown animation, in the order they first appear."""
     if not Path(path).exists():
@@ -267,6 +279,8 @@ def added_of(path):
             raise SystemExit(f'{mid}: the Showdown sprites {unmapped} have no form in SHOWDOWN_FORMS: decide them in tools/build_move_parts.py')
         forms = list(dict.fromkeys(SHOWDOWN_FORMS[n] for n in m['sprites']))
         out[mid] = {'forms': forms}
+    for mid, forms in OWN_FORMS.items():
+        out[mid] = {'forms': list(forms)}
     return out
 
 

@@ -326,6 +326,27 @@ pub(super) fn ask_key(key: KeyCode) -> Option<Press> {
     }
 }
 
+/// A field move has begun from the party card and is still running: its chosen object, a technique's line or scene, DIG, TELEPORT, SWEET SCENT, FLY's town map, the
+/// Dotted Hole's CUT, SURF, WATERFALL, FLASH.
+fn field_move_begun(field: &super::field_screen::Field) -> bool {
+    field.hm_use.is_some()
+        || field.fx.is_some()
+        || field.surf_use.is_some()
+        || field.waterfall_use
+        || field.flash_use
+        || field.dotted_door
+        || field.field_move.is_some()
+        || field.dig.is_some()
+        || field.teleport_use.is_some()
+        || field.sweet_use.is_some()
+        || field.town_map != 0
+}
+
+/// The party card closed because a field move began from it: the menu is not handed back (P04, BUG-096401d7).
+fn leaves_every_menu(back: Option<Back>, team_open: bool, field_move_running: bool) -> bool {
+    back == Some(Back::Team) && !team_open && field_move_running
+}
+
 /// Where the menu returns once a screen it opened closes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Back {
@@ -481,6 +502,13 @@ pub(super) fn controls(
         }
         // The Trainer Tower's timer counts the real seconds while a run is on (HOOK(timer): trainer_tower.rs `Tower::tick`).
         session.state.tower.tick(f64::from(time.delta_secs()));
+    }
+    // A field move used from the party card (CUT, SURF, WATERFALL, FLASH...) ends in the field and leaves every menu, as the BICYCLE and RIDE do (forget_back):
+    // the menu is not handed back, or it reopens over the move's line and a press opens the party list again (P04, BUG-096401d7: the CUT on the Dotted Hole's
+    // door never ran, the game stayed locked). Every way a field move begins from the card is named: the chosen move (STRENGTH, ROCK SMASH, a script's), DIG, TELEPORT,
+    // SWEET SCENT, FLY's town map, the Dotted Hole's CUT, as well as the scenes of CUT, SURF, WATERFALL and FLASH.
+    if leaves_every_menu(menu.back_to, team.open, field_move_begun(&field)) {
+        menu.forget_back();
     }
     // Back from a screen the menu opened.
     match menu.back_to {
@@ -1087,6 +1115,38 @@ pub(super) fn status_word(status: u32) -> Option<&'static str> {
 /// 1240 -> "1,240".
 #[cfg(test)]
 mod tests {
+    /// P04, BUG-096401d7: a field move used from the party card (opened through START) leaves every menu; the menu is handed back only when no move runs.
+    #[test]
+    fn a_field_move_from_the_party_card_does_not_bring_the_start_menu_back() {
+        use super::{leaves_every_menu, Back};
+        assert!(leaves_every_menu(Some(Back::Team), false, true), "CUT began from the card: no menu comes back");
+        assert!(!leaves_every_menu(Some(Back::Team), false, false), "B from the card goes back to the menu");
+        assert!(!leaves_every_menu(Some(Back::Team), true, true), "the card is still open");
+        assert!(!leaves_every_menu(Some(Back::Bag), false, true), "only the party card's way back is dropped");
+    }
+
+    /// Every way a field move begins from the card counts as running (CUT at the Dotted Hole's door, DIG, TELEPORT, SWEET SCENT, FLY, STRENGTH and ROCK SMASH's chosen
+    /// object, SURF, WATERFALL, FLASH): a field with none running counts none.
+    #[test]
+    fn every_field_move_that_begins_from_the_party_card_is_seen_running() {
+        use super::super::field_screen::Field;
+        use super::field_move_begun;
+        assert!(!field_move_begun(&Field::new(0)), "nothing runs");
+        let each: Vec<(&str, Box<dyn Fn(&mut Field)>)> = vec![
+            ("dotted door", Box::new(|f| f.dotted_door = true)),
+            ("chosen object (STRENGTH, ROCK SMASH, CUT)", Box::new(|f| f.field_move = Some((1, 0)))),
+            ("DIG", Box::new(|f| f.dig = Some(firered_native_prototype::escape::Destination { map: "x".into(), cell: firered_native_prototype::Cell(0, 0) }))),
+            ("SWEET SCENT", Box::new(|f| f.sweet_use = Some(firered_native_prototype::field_move::Scent::default()))),
+            ("FLY's town map", Box::new(|f| f.town_map = 1)),
+            ("WATERFALL", Box::new(|f| f.waterfall_use = true)),
+            ("FLASH", Box::new(|f| f.flash_use = true)),
+        ];
+        for (what, set) in each {
+            let mut f = Field::new(0);
+            set(&mut f);
+            assert!(field_move_begun(&f), "{what}");
+        }
+    }
     use super::*;
 
     /// D-185 (BL-3067): the menu's entries and SAVE's YES / NO are in capitals, as FireRed has them.
@@ -1169,7 +1229,7 @@ mod tests {
     fn f5_saves_this_game_s_own_save_or_opens_the_menu() {
         use super::super::files::{Slot, path};
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let base = std::env::temp_dir().join(format!("fr3d-f5-{}", firered_native_prototype::test_run_id()));
+        let base = firered_native_prototype::TestPath::new(format!("fr3d-f5-{}", firered_native_prototype::test_run_id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "pallet");
@@ -1192,7 +1252,7 @@ mod tests {
     fn the_autosave_s_save_is_its_own_only_while_it_holds_that_game() {
         use super::super::files::{Card, Slot, card, path};
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let base = std::env::temp_dir().join(format!("fr3d-autosave-own-{}", firered_native_prototype::test_run_id()));
+        let base = firered_native_prototype::TestPath::new(format!("fr3d-autosave-own-{}", firered_native_prototype::test_run_id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
         // Game A: saved in SAVE 1 and SAVE 2 (one playthrough), then an autosave that remembers SAVE 1.

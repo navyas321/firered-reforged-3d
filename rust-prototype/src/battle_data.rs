@@ -191,6 +191,16 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
         "ENTRAINMENT (Modern's added moves, added-moves-swaps-splits): the user's ability, which the target now has",
     ),
     (
+        "STRINGID_MODERN_ALLY_SWITCH",
+        "{B_ATK_NAME_WITH_PREFIX} and\\n{B_DEF_NAME_WITH_PREFIX} switched places!",
+        "ALLY SWITCH (Modern's added moves): the simulator's line when the two allies trade places (swapPosition, '-swap')",
+    ),
+    (
+        "STRINGID_MODERN_GASTRO_ACID",
+        "{B_DEF_NAME_WITH_PREFIX}'s ability\\nwas suppressed!",
+        "GASTRO ACID (Modern's added moves): the simulator's line when the ability is suppressed (the volatile gastroacid's onStart, '-endability')",
+    ),
+    (
         "STRINGID_MODERN_POWER_SWAP",
         "{B_ATK_NAME_WITH_PREFIX} swapped its\\nATTACK/SP. ATK changes!",
         "POWER SWAP (Modern's added moves, added-moves-swaps-splits): FireRed has no move that swaps stat changes",
@@ -704,6 +714,19 @@ impl BattleData {
             ("waitanimation", &[]),
             ("printstring", &["STRINGID_BUTNOTHINGHAPPENED"]),
             ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("goto", &["BattleScript_MoveEnd"]),
+        ]);
+        // PSYCHO SHIFT (moves.ts psychoshift: onTryHit gives the move the user's status, self.onHit cures the user): `modernown` has given the status
+        // (SetMoveEffect for the target) and cured the user and jumps here; the move's lines, then the status's own script (its line and icon), then
+        // FireRed's "status returned to normal" for the user, with the icons.
+        script(&mut out, "BattleScript_ModernPsychoShift", &[
+            ("attackstring", &[]),
+            ("ppreduce", &[]),
+            ("attackanimation", &[]),
+            ("waitanimation", &[]),
+            ("modernpsychoshift", &["CALL"]),
+            ("modernpsychoshift", &["CURED"]),
+            ("updatestatusicon", &["BS_PLAYER2"]),
             ("goto", &["BattleScript_MoveEnd"]),
         ]);
         out.effects.push(Effect { name: "EFFECT_MODERN_OWN".to_string(), script: "BattleScript_ModernOwn".to_string() });
