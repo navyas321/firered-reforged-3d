@@ -264,6 +264,14 @@ OWN_FORMS = {
     'MOVE_DOUBLE_HIT': ['cross', 'splat'],
     'MOVE_DEFOG': ['whirl', 'mist'],
     'MOVE_PURSUIT': ['shade', 'splat'],
+    # D-1170 (the four the battle-looks smoke of the installed 1.0.0 candidate saw draw nothing): FireRed's scripts for them play screen tasks only
+    # (a sway, a distortion, a metallic shine, a shake of the screen), and the smoke's stage showed no piece for them. Each takes forms that say
+    # what it does: CURSE the dark shade on the foe and the eye that watches it, EXTRASENSORY a ring of pressure and stars, IRON DEFENSE the
+    # glow and ring on the user, MAGNITUDE the dust and rocks the quake throws up.
+    'MOVE_CURSE': ['shade', 'eye'],
+    'MOVE_EXTRASENSORY': ['ring', 'star'],
+    'MOVE_IRON_DEFENSE': ['glow_user', 'ring_user'],
+    'MOVE_MAGNITUDE': ['dust', 'rocks'],
 }
 
 
