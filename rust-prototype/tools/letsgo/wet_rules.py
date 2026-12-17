@@ -649,7 +649,7 @@ def clip_below(poly, ys, level):
     return [w for w, _ in out] if len(out) >= 3 else []
 
 
-def cut_ground(path, level_of, which=GROUND, edges=None, deep=None, above=None, kinds=None):
+def cut_ground(path, level_of, which=GROUND, edges=None, deep=None, above=None, kinds=None, core=None):
     """The file's ground (the materials `which` says of their own name: GROUND, `scenery_kinds.is_ground`) is taken off the cells of `level_of`
     ({(x, z): water level}) where it lies above that level. A triangle that lies on such cells alone goes when its middle is above the level
     (a frozen map's mesh: its index list is made shorter in place, nothing else of the file moves). BUG-28b42c09: a triangle that lies on
@@ -672,6 +672,9 @@ def cut_ground(path, level_of, which=GROUND, edges=None, deep=None, above=None, 
     # BUG-c3924eae (v3, count 2): on a water cell of a pond with added water that Let's Go's own water covers (`above`: {(x, z): level}, the
     # map's own cells of `deep`), a piece of ground over the water's level goes as on any other water cell: nothing but water stands above the water.
     lvl = {**(above or {}), **level_of}
+    # water-above, water-caves: FireRed's own water cells of a pond the game's water covers (`core`, a subset of `above`: not the strip it overruns) have
+    # nothing but water over them either, for a piece wholly on one (Let's Go's cave cliffs and crystals stand in a cave pool's cells).
+    whole = {**(core or {}), **level_of}
     wetset = set(level_of) | set(deep)
     # `kinds`: only the primitives of these Let's Go kinds (gf2glb KIND_*) are cut (W3b: the water sheet and its waves, never a rock named for the sea).
     j, b, start = harbour_rules._read(path)
@@ -718,18 +721,18 @@ def cut_ground(path, level_of, which=GROUND, edges=None, deep=None, above=None, 
                     land = None if not wet or uses.get(nd['mesh'], 0) > 1 else tile_clip.clip_to_cells(corners, near - wet)
                     over = None if land is None else tile_clip.clip_to_cells(corners, wet)
                     if over is None:
-                        # on no water cell, on water cells alone, or one mesh several nodes draw: by its middle, as it always was
+                        # on no water cell, on water cells alone, or one mesh several nodes draw: by its middle, as it always was (a FireRed water cell of a pond the game covers, `core`, is one: `whole`)
                         cx = sum(pos[k][0] for k in ks) / 3
                         cy = sum(pos[k][1] for k in ks) / 3
                         cz = sum(pos[k][2] for k in ks) / 3
                         cell = area_rules.cell_of(cx, cz)
                         if cell in deep and max(pos[k][1] for k in ks) < deep[cell] - BED:
                             dropped += 1
-                        elif cell in level_of and cy > level_of[cell]:
+                        elif cell in whole and cy > whole[cell]:
                             dropped += 1
-                        elif cell in level_of and max(pos[k][1] for k in ks) > level_of[cell] + ABOVE and uses.get(nd['mesh'], 0) <= 1:
+                        elif cell in whole and max(pos[k][1] for k in ks) > whole[cell] + ABOVE and uses.get(nd['mesh'], 0) <= 1:
                             # the middle is at the water but a corner stands over it (a bank's wall on the cell's edge): the part above goes
-                            one = clip_below([(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)], [pos[k][1] for k in ks], level_of[cell])
+                            one = clip_below([(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)], [pos[k][1] for k in ks], whole[cell])
                             dropped += 1
                             split += 1
                             if one:
@@ -1287,7 +1290,7 @@ def apply(out, mid, fm, log=print, maps=None):
     level = {c: lv for c, lv, _ in water}
     edges = []
     inmap = lambda c: 0 <= c[0] < len(fm['tiles'][0]) and 0 <= c[1] < len(fm['tiles'])
-    counts = [cut_ground(f, level, edges=edges, deep=bed, above={c: y for c, y in bed.items() if inmap(c)}) if water or bed else 0 for f in files]
+    counts = [cut_ground(f, level, edges=edges, deep=bed, above={c: y for c, y in bed.items() if inmap(c)}, core={c: y for c, y in bed.items() if inmap(c) and fm['tiles'][c[1]][c[0]] == 'W'}) if water or bed else 0 for f in files]
     cut = sum(counts)
     walls = [cut_submerged(f, bed) if bed else 0 for f in files]
     if bed:
@@ -1320,7 +1323,7 @@ def apply(out, mid, fm, log=print, maps=None):
     # v3 (count 2): a triangle of a mesh several nodes draw is judged by its middle alone; when that lay past the edge W3 then cut it at the edge and left
     # the sliver over the map's own water cells (Pallet (9,19), (10,19): 13 triangles 0.5 over the pond). The cut at the water cells runs again over what W3 left.
     if past and (water or bed):
-        again = [cut_ground(f, level, edges=edges, deep=bed, above={c: y for c, y in bed.items() if inmap(c)}) for f in files]
+        again = [cut_ground(f, level, edges=edges, deep=bed, above={c: y for c, y in bed.items() if inmap(c)}, core={c: y for c, y in bed.items() if inmap(c) and fm['tiles'][c[1]][c[0]] == 'W'}) for f in files]
         past_counts = [a + b for a, b in zip(past_counts, again)]
     changed = [n > 0 or m > 0 for n, m in zip(counts, past_counts)]
     if water or past:

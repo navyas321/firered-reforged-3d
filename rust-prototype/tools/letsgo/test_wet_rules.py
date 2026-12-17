@@ -816,6 +816,25 @@ class Wet(unittest.TestCase):
         self.assertTrue(wet_rules.record_tops(out, 't', fm_of(tiles), log=said.append))
         self.assertNotIn('water_top', held(), 'a map whose files draw no water on its water cells has none')
 
+    def test_nothing_but_water_stands_over_a_pond_cell_the_game_covers_a_rim_and_a_bridge_stay(self):
+        # water-above / water-caves: Let's Go's cave cliff and crystal pieces (ground by their material) stood IN the cave pool's cells (cerulean_cave_1f, 140
+        # triangles over six cells): the pond's cells came as `deep`/`above` only (the game draws the pond's own water, no `level_of`), and a triangle
+        # wholly on such a cell was kept. A cell FireRed counts as water has nothing over its water: the piece is cut there; a rim piece on the cell
+        # beside it, and a bridge (its cells are walkable to FireRed, never water cells) stay: it is the cell's FireRed class that tells a bridge from a rock.
+        folder = tempfile.mkdtemp()
+        grid = [[0.0] * 7]
+        rock = os.path.join(folder, 'rock.glb')
+        rim = os.path.join(folder, 'rim.glb')
+        bridge = os.path.join(folder, 'bridge.glb')
+        hr.write_walk(rock, [((2, 0), 'grass01_com')], {}, [], grid, 1)
+        hr.write_walk(rim, [((1, 0), 'grass01_com')], {}, [], grid, 1)
+        hr.write_walk(bridge, [((4, 0), 'grass01_com')], {}, [], grid, 1)
+        pond = {(2, 0): -0.5, (3, 0): -0.5}
+        self.assertEqual(wet_rules.cut_ground(rock, {}, deep=pond, above=pond, core=pond), 2, 'both triangles over the pond cell are cut')
+        self.assertEqual(wet_rules.cut_ground(rock, {}, deep=pond, above=pond, core=pond), 0, 'cut once')
+        self.assertEqual(wet_rules.cut_ground(rim, {}, deep=pond, above=pond, core=pond), 0, 'a rim piece on the cell beside the water stays')
+        self.assertEqual(wet_rules.cut_ground(bridge, {}, deep=pond, above=pond, core=pond), 0, 'a bridge on cells that are not water cells stays')
+
 
 if __name__ == '__main__':
     unittest.main()
