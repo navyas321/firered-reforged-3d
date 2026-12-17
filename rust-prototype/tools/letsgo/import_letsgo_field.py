@@ -2277,7 +2277,7 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False, ta
     return None
 
 
-def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy):
+def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None):
     """SF-15: a tree standing on a cell FireRed blocks whose crown or branches below head height cover a cell one walks on is
     centred on its cell and scaled down by up to 15% (area_rules.tree_fit); one that no such scale clears is left and logged
     for a decision, never cut. Returns the parts with the fitted trees moved (md['shift'] carries the move to the scene)."""
@@ -2301,6 +2301,15 @@ def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy):
             continue
         where = f'tree at ({tx:.1f}, {tz:.1f})'
         if f['after'] > 0:
+            if trim is not None:
+                # The owner's word (BUG-f7011e49, option A): the crown triangles below head height over a cell one walks on are cut away.
+                tx0, tz0 = md['root'][0], md['root'][1]
+                gone = area_rules.low_crown_cut(t['parts'], fm, lambda x, z, dy=dy: ground_final(x, z) - dy)
+                for tri in gone:
+                    trim.add(area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE))
+                log(f'{mid}: {where} has {f["before"]} cell(s) one walks on under its crown below head height and no scale down to 85% clears them '
+                    f'(best leaves {f["after"]}): {len(gone)} crown triangle(s) below head height over those cells cut away (SF-15 option A)')
+                continue
             log(f'{mid}: {where} has {f["before"]} cell(s) one walks on under its crown below head height and no scale down to 85% clears them '
                 f'(best leaves {f["after"]}): left as it is, for a decision (SF-15)')
             continue
@@ -3638,7 +3647,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         aparts = [p for p in md['aparts'] if p['key'] not in gone]
         if not md['cave'] and north:
             aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints, [c for e in all_entries for c in e['cells']])
-            aparts = tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy)
+            md['trim'] = set()
+            aparts = tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, md['trim'])
         ladder_keep = set()
         if cave:
             # MC-3 under D-899: each FireRed ladder warp to another floor of the cave is paired with the one Let's Go ladder on or within one cell of it and that
@@ -3721,7 +3731,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     return False
             return True
         sky_ground_max = (max(max(row) for row in old) if old else 0.0) + md['offset'] + map_offset
-        def drop(name, c, seam=md['seam'], tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes):
+        trim = md.get('trim') or set()
+        def drop(name, c, seam=md['seam'], tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes, trim=trim):
             x, z = c[0] * s + tx, c[1] * s + tz
             # C39 (Q1, 12-08): a tree, hedge or boulder is judged at a seam by its foot (gf2glb.tri_info's last): the model on the foot's side
             # draws it whole, the other none; anything else by the triangle's middle.
@@ -3730,6 +3741,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 return True
             kind = scenery_kinds.kind(name, cave)
             cell = area_rules.cell_of(x, z)
+            if kind == 'tree' and area_rules.tri_key(c[0], c[1], c[2]) in trim:
+                return True                                                  # SF-15 option A: a crown triangle below head height over a cell one walks on
             if area_rules.in_the_sky(kind, c[2] * s + md['offset'] + map_offset, sky_ground_max):
                 return True                                                  # R-15b: a ground or border triangle above the horizon band
             if scenery_kinds.is_encounter_grass(name) and (cell not in g_cells or cell in kit_grass):
@@ -5245,7 +5258,7 @@ def hand_over_doors(romfs, work, log=print):
     k = None
     if cache:
         keys = sorted((r['area'], r['model'], (r['root'][0], r['root'][1], SCALE)) for rows in plan().values() for r in rows)
-        k = import_cache.key('door-table', import_cache.code_digest(), import_cache.romfs_identity(romfs), keys)
+        k = import_cache.key('door-table', import_cache.door_table_digest(), import_cache.romfs_identity(romfs), keys)
         if import_cache.get_file(cache, 'door-table', k, path):
             os.environ[DOOR_TABLE_ENV] = path
             log(f'door table: the doors of {len(door_table_file.read(path))} models of the table, from the cache (key {k[:12]})')
@@ -5255,6 +5268,7 @@ def hand_over_doors(romfs, work, log=print):
     door_table_file.write(path, table)
     if cache:
         import_cache.put_file(cache, 'door-table', k, path)
+        import_cache.prune(cache, 'door-table')
     os.environ[DOOR_TABLE_ENV] = path
     log(f'door table: the doors of {len(table)} models of the table, made once and handed to the parts')
     log(step_clock.startup_line())
@@ -5274,7 +5288,7 @@ def released_cache_key(romfs, named):
     the world table both read, the maps that are released, and whether the run is an update (a manifest held) or a whole one."""
     tree_data = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'data')      # the released importer reads its own tree's world table
     worlds = sorted({os.path.abspath(register_areas.world_path()), os.path.abspath(os.path.join(tree_data, 'world' + '.json'))})
-    return import_cache.key('released', import_cache.code_digest(), import_cache.romfs_identity(romfs), [_file_digest(w) for w in worlds],
+    return import_cache.key('released', import_cache.released_digest(), import_cache.romfs_identity(romfs), [_file_digest(w) for w in worlds],
                             sorted(m for m, v in MAPS.items() if v.get('released')), bool(named))
 
 
@@ -5314,6 +5328,7 @@ def released_cache_store(cache, k, out, before, named):
         shutil.copyfile(os.path.join(out, 'scenery.json'), os.path.join(tmp, 'scenery.json'))
     try:
         os.rename(tmp, dest)
+        import_cache.prune(cache, 'released')
     except OSError:
         shutil.rmtree(tmp, ignore_errors=True)      # another run stored it first: the same bytes
 
