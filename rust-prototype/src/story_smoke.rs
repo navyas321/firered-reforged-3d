@@ -2257,11 +2257,14 @@ pub(super) fn drive(
             }
         },
         Act::Sail(map, who) => {
-            let found = match who {
-                None => route_surfing(&s.world, &at, map, None),
-                Some(w) => s.world.map(map).npcs.iter().find(|n| n.script.ends_with(w)).and_then(|n| {
-                    [Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)].iter().filter_map(|d| route_surfing(&s.world, &at, map, Some(n.at.offset(*d)))).min_by_key(|r| r.len())
-                }),
+            let found = match sail_route(&s.world, &at, map, *who) {
+                Ok(found) => found,
+                Err(why) => {
+                    if sm.act_t % 600 == 1 {
+                        sm.note(why);
+                    }
+                    None
+                }
             };
             match found {
                 Some(path) if path.is_empty() => next(sm),
@@ -3674,6 +3677,19 @@ fn no_way_to(world: &firered_native_prototype::World, at: &At, map: &str) -> boo
     at.map != map && route(world, at, map, None).is_none()
 }
 
+/// The way by sea of `Act::Sail(map, who)`: to the map (no one named), or to a cell beside the named person. The world's copy of a map holds only
+/// the people who are always there (`World::load` drops every object with a hide flag, ARTICUNO's FLAG_HIDE_ARTICUNO among them; one is in the
+/// world only while the player stands on its map): from another map a person not in the copy is no stop, the sail goes to the MAP (BUG-d61710df: P12
+/// from Fuchsia said "no way by sea" without a search); on the map itself a missing person is a stop, said in its own words.
+fn sail_route(world: &World, at: &At, map: &str, who: Option<&str>) -> Result<Option<Vec<Cell>>, String> {
+    let Some(w) = who else { return Ok(route_surfing(world, at, map, None)) };
+    match world.map(map).npcs.iter().find(|n| n.script.ends_with(w)) {
+        Some(n) => Ok([Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)].iter().filter_map(|d| route_surfing(world, at, map, Some(n.at.offset(*d)))).min_by_key(|r| r.len())),
+        None if at.map != map => Ok(route_surfing(world, at, map, None)),
+        None => Err(format!("no person ..{w} on {map}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// P11 round 121 (BUG-95fd1974): from the Plateau's Center no walk leads to Vermilion City (Route 23's water), a way by sea does; from Viridian City to its own Center a walk does.
@@ -3908,6 +3924,20 @@ mod tests {
         }
         let covers = super::Covers { battle_black: p.black, opening_white: super::opening_white(&p), ..Default::default() };
         assert!(super::lit(covers), "the field after a trainer battle is lit (opening white {}, the stale copy Player::white {})", covers.opening_white, p.white);
+    }
+
+    /// BUG-d61710df (P12 round 129): from Fuchsia (47, 21) the sail to ARTICUNO on B4F said "no way by sea" and searched nothing, because the world's
+    /// copy of B4F lacks him (he has FLAG_HIDE_ARTICUNO). From another map the sail goes to the map; on the map a person who is not there is a stop.
+    #[test]
+    fn a_sail_to_a_person_the_world_hides_goes_to_the_map_and_only_on_the_map_is_he_missing() {
+        let w = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        assert!(w.map("seafoam_islands_b4f").npcs.iter().all(|n| !n.script.ends_with("Articuno")), "the world's copy hides ARTICUNO");
+        let at = At { map: "fuchsia".into(), cell: Cell(47, 21), elevation: w.map("fuchsia").elevation(Cell(47, 21)) };
+        let way = sail_route(&w, &at, "seafoam_islands_b4f", Some("Articuno")).expect("from another map the person is no stop");
+        assert!(way.is_some_and(|p| !p.is_empty()), "a way by sea to the map exists from Fuchsia (47, 21)");
+        let there = At { map: "seafoam_islands_b4f".into(), cell: Cell(15, 10), elevation: w.map("seafoam_islands_b4f").elevation(Cell(15, 10)) };
+        let why = sail_route(&w, &there, "seafoam_islands_b4f", Some("Articuno")).expect_err("on the map a missing person is a stop");
+        assert!(why.contains("no person ..Articuno on seafoam_islands_b4f"), "{why}");
     }
 
     /// A leg cut mid-beat plays on at its saved act (BUG: a resume redid the Heal trip); an act the beat lacks ends the run, no value is the first act.
