@@ -8,9 +8,10 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 
 - **The whole of FireRed's story.** Name yourself and your rival, choose your first Pokémon, win the eight badges, beat the Elite Four and your rival, enter the Hall of Fame, then go on to the Sevii Islands. Every town, route, cave, gym and building of Kanto opens and can be walked on foot from your bedroom.
 - **FireRed's own rules.** The same people, wild Pokémon, odds, catch and damage numbers, and all 354 moves in FireRed's own battle scripts, with double battles as FireRed plays them. One setting switches the whole game between Modern rules and FireRed original.
-- **Battles right where you stand.** No cut to a battle screen: a wild Pokémon or a trainer takes you on in the world, and you walk on from the same spot. Every move has its own look and FireRed's sound cues.
+- **Battles right where you stand.** No cut to a battle screen: a wild Pokémon or a trainer takes you on in the world, and you walk on from the same spot. Almost every move has its own look (three plain hits are listed under Known problems) and FireRed's sound cues.
 - **Wild Pokémon live in the world.** They walk and fly in the grass where you can see them, and you walk into one to battle it.
 - **Let's Go's look.** All 151 Pokémon as animated 3D models, Let's Go's own model of every person, and Let's Go's scenery and furniture across Kanto and the Sevii Islands, made from your own copy of the game. Rooms are built from Let's Go's furniture on FireRed's floor plans.
+- **Caves with real rock.** Caves wear their own rock. The Sevii Islands' caves, Seafoam Islands B4F and Cerulean Cave B1F, which Let's Go does not draw as FireRed has them, are made from a cave's floor and rock walls two to three tiles high.
 - **A Pokémon that follows you**, riding, fishing, the BICYCLE, and CUT, FLASH and FLY with no Pokémon that knows them (Modern rules; the badge and its HM are still needed).
 - **A camera you control.** Third person, turned with the mouse or the right stick. It rises over a wall behind you and fades a tree so you still see yourself. Coming out of a door, the camera keeps behind RED instead of dropping inside the building he left.
 - **Doors that open.** Let's Go's doors open as RED walks in; every FireRed door of a drawn building has one.
@@ -29,6 +30,9 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - Warps follow FireRed's rule: Seafoam's boulder puzzle, the Dotted Hole, the Pokémon Mansion and Victory Road can be finished.
 - Setup finishes the Let's Go step on every map, and says what went wrong with a file it cannot copy or when memory runs out.
 - A white-out resets the Elite Four, as in FireRed.
+- Saffron City's Gym no longer stands over a street cell, and Route 16 and Route 18's gates have a building round both doors.
+- Double battles: the foe trainer switches and uses items as FireRed's AI does, and the POKé FLUTE is a battler's action.
+- Under the Modern rules GASTRO ACID and PSYCHO SHIFT work.
 
 ### What you need
 
@@ -41,11 +45,10 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 
 **Faults we know of:**
 
-- Maps: In Saffron City, the Gym building, which also holds the Fighting Dojo as Let's Go's does, stands over one cell you can walk on.
 - Maps: Here and there a place is drawn wrong: a tree, hedge or rock can stand a little above the ground, the stairs on Silph Co.'s odd floors have no flight of steps drawn, Pallet Town's pond is drawn one cell narrower than FireRed's (so a Pokémon surfing on its east edge looks half on the grass), and at night a dark square shows on the water around a surfing Pokémon.
 - Game: In play-test runs, two long checks did not finish in time: the one that plays every move's look in battle, and the controller check through the team screen and the boxes.
 - Game: The game can pause for a moment as you cross from one map into the next.
-- Story: Two puzzles have not been solved through by a test run: the Dotted Hole and the Tanoby Key.
+- Story: Three puzzles have not been solved through by a test run: the Icefall Cave's ice, the Dotted Hole and the Tanoby Key.
 - Field moves: ROCK SMASH and WATERFALL in the field have not been played through.
 - Battle: The Elite Four, the Champion and the trainers of islands 4 to 7 have not been fought in a test run, so a battle there may misbehave.
 - Pokémon: Breeding, the Four Island Day Care and hatching have not been played through.
@@ -54,15 +57,17 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - Maps: 26 of 56 borders between outdoor maps have a step in the ground height.
 - Maps: In the Safari Zone you can step slightly into one fence base.
 - Maps: On Route 16, one cell beside the gate building is a wall you cannot see: you stop with nothing in front of you. In the Safari Zone, two or three cells block you with nothing drawn there.
+- Caves: The ice in the Icefall Cave is walked like any floor: you do not slide on it, so its puzzle is skipped.
+- Maps: About 23 trees on 15 maps (Routes 8, 9 and 10, Celadon and others) have branches that hang at head height over a cell you walk on: you walk into the branches and they draw through RED.
+- Battle: DEFOG, DOUBLE HIT and PURSUIT play a plain hit instead of a look of their own.
 
 **Not built yet:**
 
 - Story: Where [the table](#how-far-you-can-go-today) says *Not played through yet*, the story is in the game and the automatic play test has not played it through, so expect faults there. Saffron City's gates open when you hand a guard the TEA.
-- Caves: Two cave floors, Seafoam Islands B4F and Cerulean Cave B1F, are drawn in plain blocks: Let's Go drew these floors differently, so its scenery cannot be laid on FireRed's.
-- Sevii Islands: Let's Go has no Sevii Islands, so they are made from Let's Go's pieces by rule. Their 67 caves (Mt. Ember's paths, the Ember Spa, Icefall Cave and the rest) take a Let's Go cave's floor and walls: low walls on the cells you cannot walk on, the floor cut in, and no ceiling. Berry Forest and Pattern Bush are simple ground with trees.
+- Sevii Islands: Let's Go has no Sevii Islands, so they are made from Let's Go's pieces by rule. Their 67 caves (Mt. Ember's paths, the Ember Spa, Icefall Cave and the rest) take a Let's Go cave's floor and walls: rock walls two to three tiles high on the cells you cannot walk on, the floor cut in, and no ceiling. Berry Forest and Pattern Bush are simple ground with trees.
 - Game: The help system, the quest log and Teachy TV are coming in a later version.
 - Battle: Seven kinds of Poké Ball look like the nearest-coloured ball (a NEST BALL looks like a PREMIER BALL) unless you also give Setup your Pokémon Brilliant Diamond files.
-- Battle: With the Modern rules, ALLY SWITCH, GASTRO ACID and PSYCHO SHIFT are not built: they say "But it failed!".
+- Battle: With the Modern rules, ALLY SWITCH is not built: it says "But it failed!".
 
 **Left out on purpose:**
 
