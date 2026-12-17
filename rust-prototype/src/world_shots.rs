@@ -29,6 +29,8 @@
 //!   its opening (`door_anim::Door::step`: 0 shut, 3 open), as the picture of a door mid-way through its animation needs;
 //! - `face`: optional, a compass direction in degrees like `look`: the player faces it instead of the way the camera looks (a picture of him
 //!   coming out of a door towards the camera: `look` 0, `face` 180);
+//! - `card`: optional, true opens the Trainer Card over the field for this shot (the card as the START menu opens it: the save's name, money and
+//!   the badges the shot's `flags` set, 0x820 to 0x827), with `window` true for the whole window; the next shot has it shut again;
 //! - `lit`: optional, true or false sets FLASH's light (FLAG_SYS_FLASH_ACTIVE) before the shot: a dark map is lit or dark.
 //!
 //! - `must`: optional, in words what the picture must show (the design's "must show" column). The game ignores it; whoever reads the
@@ -77,6 +79,8 @@ pub(super) struct Shot {
     pub door: Option<(Cell, u32)>,
     /// The compass direction the player faces, when it is not the camera's (`look`).
     pub face: Option<f32>,
+    /// The Trainer Card is open over the field in this picture (the card as the START menu opens it, its badges the shot's `flags`).
+    pub card: bool,
 }
 
 /// The camera override a shot asks for: the boom's length, never shortened by scenery.
@@ -213,6 +217,7 @@ pub(super) fn parse(text: &str) -> Result<Vec<Shot>, String> {
                 },
                 flags: s["flags"].as_array().map(|a| a.iter().filter_map(|v| v.as_u64()).map(|v| v as u16).collect()).unwrap_or_default(),
                 face: s["face"].as_f64().map(|v| v as f32),
+                card: s["card"].as_bool().unwrap_or(false),
             })
         })
         .collect()
@@ -370,6 +375,7 @@ pub(super) fn drive(
     mut hour: ResMut<super::daynight_scene::HourPin>,
     mut view: ResMut<ViewOverride>,
     mut follow: ResMut<super::follow_field::Follow>,
+    mut card: ResMut<super::trainer_card::TrainerCard>,
     target: Res<display::SceneTarget>,
     time: Res<Time<Real>>,
     mut exit: MessageWriter<AppExit>,
@@ -409,6 +415,8 @@ pub(super) fn drive(
         for flag in &shot.flags {
             session.state.events.flag_set(*flag);
         }
+        // The Trainer Card is up for the shots that ask for it and shut for every other (a card shot does not carry into the next).
+        card.open = shot.card;
         // Every shot, on a new map or on the one he stands on, goes through the one move function (BL-2935): a step under way is cancelled, the
         // free-movement body is rebuilt from the tile, the height and the facing are the place's own. (A shot on the same map once only set the two
         // positions and left the rest of the last shot's state standing.)
@@ -629,14 +637,16 @@ mod tests {
         assert!(files >= 3, "the three 0.19.0 look designs ship their shots files");
     }
 
-    /// The README's eight slots (`tools/readme-slots.json`): eight of them, and each slot taken by shots has at least two candidates in `shots/readme.json`
-    /// (the best-looking is chosen; the hero photo three), unless it reuses a picture we already have.
+    /// The README's slots (`tools/readme-slots.json`): the hero photo, the grid of eight and the Trainer Card and Setup pair under it (D-1149), every one
+    /// marked for a retake; each slot taken by shots has at least two candidates in `shots/readme.json` (the best-looking is chosen; the hero photo
+    /// three), unless it reuses a picture we already have.
     #[test]
     fn the_readme_slots_have_candidates() {
         let slots: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("tools/readme-slots.json")).unwrap()).unwrap();
         let shots: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("shots/readme.json")).unwrap()).unwrap();
         let slots = slots.as_array().unwrap();
-        assert_eq!(slots.len(), 9, "the README holds the hero photo and a grid of eight");
+        assert_eq!(slots.len(), 11, "the README holds the hero photo, a grid of eight and the Trainer Card and Setup pair");
+        assert!(slots.iter().all(|s| s["retake"].as_bool() == Some(true)), "every picture is retaken for 1.0.0, none reused from 12-08");
         for slot in slots {
             let n = slot["slot"].as_u64().unwrap();
             let have = shots.as_array().unwrap().iter().filter(|s| s["slot"].as_u64() == Some(n)).count();
@@ -645,9 +655,52 @@ mod tests {
                 assert!(have >= need, "slot {n} has {have} candidate(s), it needs at least {need}");
             }
         }
-        let hero: Vec<&str> = shots.as_array().unwrap().iter().filter(|s| s["slot"].as_u64() == Some(0)).filter_map(|s| s["follower"].as_str()).collect();
-        assert_eq!(hero, ["PIKACHU", "BULBASAUR", "CHARMANDER", "EEVEE"], "the hero photo's candidates are the owner's four followers");
+        let mut hero: Vec<&str> = shots.as_array().unwrap().iter().filter(|s| s["slot"].as_u64() == Some(0)).filter_map(|s| s["follower"].as_str()).collect();
+        hero.sort_unstable();
+        hero.dedup();
+        assert_eq!(hero, ["BULBASAUR", "CHARMANDER", "EEVEE", "PIKACHU"], "the hero photo's candidates are the owner's four followers (D-660)");
         assert!(shots.as_array().unwrap().iter().all(|s| s["window"].as_bool() == Some(true)), "every README picture keeps the HUD (the whole window, not the bare scene)");
+    }
+
+    /// The README candidates are taken in one pass at whatever hour the PC's clock says, so every one names its own: by day (10 to 15) except the night slot (6),
+    /// which is 20 or 21; each stands on ground the player can stand on (a ride on a map that allows cycling, a surf on water, a room indoors), the slots 5, 7 and 8
+    /// are the places the design names, and the Trainer Card's (slot 9) open the card with badges.
+    #[test]
+    fn the_readme_candidates_stand_on_ground_at_their_own_hour() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let text = std::fs::read_to_string(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("shots/readme.json")).unwrap();
+        let shots = parse(&text).unwrap();
+        let raw: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let mut seen = std::collections::HashSet::new();
+        for (shot, r) in shots.iter().zip(raw.as_array().unwrap()) {
+            let (slot, at) = (r["slot"].as_u64().unwrap(), format!("{} (slot {})", shot.name, r["slot"]));
+            seen.insert(slot);
+            let map = world.maps.iter().find(|m| m.id == shot.map).unwrap_or_else(|| panic!("{at}: no map {}", shot.map));
+            let cell = Cell(shot.x.round() as i32, shot.z.round() as i32);
+            let hour = shot.hour.unwrap_or_else(|| panic!("{at}: no hour of its own (the PC's clock would choose the light)"));
+            if slot == 6 {
+                assert!(hour == 20. || hour == 21., "{at}: the night picture is taken at 20 or 21, not {hour}");
+            } else {
+                assert!((10. ..=15.).contains(&hour), "{at}: a day picture is taken between 10 and 15, not {hour}");
+            }
+            if shot.surf.is_some() {
+                assert!(firered_native_prototype::surfable_behavior(map.behavior(cell)), "{at}: {cell:?} is not water");
+            } else {
+                assert!(map.terrain_walkable(cell), "{at}: {cell:?} of {} is not a cell to stand on", shot.map);
+            }
+            if shot.ride.is_some() {
+                assert!(map.allow_cycling && !map.indoor, "{at}: {} does not allow riding", shot.map);
+            }
+            if slot == 9 {
+                assert!(shot.card && shot.window, "{at}: the Trainer Card shot opens the card in the whole window");
+                assert!(shot.flags.len() >= 4 && shot.flags.iter().all(|f| (0x820..0x828).contains(f)), "{at}: its badges are flags 0x820 to 0x827: {:?}", shot.flags);
+            } else {
+                assert!(!shot.card, "{at}: only slot 9 shows the card");
+            }
+        }
+        for slot in [0u64, 1, 2, 4, 5, 6, 7, 8, 9] {
+            assert!(seen.contains(&slot), "slot {slot} has candidates");
+        }
     }
 
     /// A shot with `follower` set has the game's own follower rules draw the Pokemon beside the player: the party's one Pokemon follows (the
@@ -721,6 +774,7 @@ mod tests {
         .init_resource::<ViewOverride>()
         .init_resource::<super::super::daynight_scene::HourPin>()
         .init_resource::<super::super::follow_field::Follow>()
+        .init_resource::<super::super::trainer_card::TrainerCard>()
         .insert_resource(display::SceneTarget(Handle::default()))
         .init_resource::<Time<Real>>()
         .init_resource::<ClearColor>()
@@ -841,6 +895,7 @@ mod tests {
         .init_resource::<ViewOverride>()
         .init_resource::<super::super::daynight_scene::HourPin>()
         .init_resource::<super::super::follow_field::Follow>()
+        .init_resource::<super::super::trainer_card::TrainerCard>()
         .insert_resource(display::SceneTarget(Handle::default()))
         .init_resource::<Time<Real>>()
         .init_resource::<ClearColor>()

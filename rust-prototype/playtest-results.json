@@ -1,6 +1,6 @@
 {
     "about":  "The automatic play test (tools/playtest.ps1, design/PLAYTEST-0.18.0.md): each leg and check of its table, as it stands. Written by playtest.ps1 -Publish; read by tests/readme_facts.rs.",
-    "published":  "2026-12-10",
+    "published":  "2026-12-15",
     "rows":  [
                  {
                      "id":  "K01",
@@ -28,8 +28,8 @@
                      "kind":  "leg",
                      "state":  "reached",
                      "made_start":  false,
-                     "commit":  "17fb4c6dc59cf14afd0fd6b3c0b51a7f8b320dff",
-                     "date":  "2026-12-10",
+                     "commit":  "a79354b19b48f591db3e3ec273a1cfd4832ef0d1",
+                     "date":  "2026-12-14",
                      "proofs":  [
                                     {
                                         "kind":  "flag",
@@ -40,16 +40,23 @@
                                         "kind":  "flag",
                                         "name":  "FLAG_DEFEATED_BROCK",
                                         "number":  "0x4B0"
+                                    },
+                                    {
+                                        "kind":  "var",
+                                        "name":  "VAR_MAP_SCENE_ROUTE22",
+                                        "number":  "0x4054",
+                                        "value":  2,
+                                        "note":  "the rival's early fight on Route 22 sets it to 2 (Route22/scripts.inc 45); Oak's lab set 1 (PalletTown_ProfessorOaksLab/scripts.inc 682) and Cerulean sets 2 only for a player who skipped the fight (CeruleanCity/scripts.inc 38), after this leg ends, so 2 at Brock's badge is the fight"
                                     }
                                 ]
                  },
                  {
                      "id":  "K03",
                      "kind":  "leg",
-                     "state":  "bug",
-                     "made_start":  false,
-                     "commit":  "17fb4c6dc59cf14afd0fd6b3c0b51a7f8b320dff",
-                     "date":  "2026-12-10",
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "549df22524dc9450e801efe2254a5ac99c1e282a",
+                     "date":  "2026-12-14",
                      "proofs":  [
                                     {
                                         "kind":  "any",
@@ -64,9 +71,7 @@
                                                       }
                                                   ]
                                     }
-                                ],
-                     "bug":  "BUG-74870235",
-                     "cause":  "nothing changed in 7200 frames: map mt_moon_1f (35, 12), act 2 of 2 (Take(\"DomeFossil\")), script running false [MtMoon_1F_OnTransition], locked false, battle..."
+                                ]
                  },
                  {
                      "id":  "K04",
@@ -86,128 +91,442 @@
                  {
                      "id":  "K05",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "a79354b19b48f591db3e3ec273a1cfd4832ef0d1",
+                     "date":  "2026-12-14",
+                     "proofs":  [
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_GOT_SS_TICKET",
+                                        "number":  "0x234"
+                                    },
+                                    {
+                                        "kind":  "var",
+                                        "name":  "VAR_MAP_SCENE_CERULEAN_CITY_RIVAL",
+                                        "number":  "0x4052",
+                                        "value":  1,
+                                        "note":  "the rival fought and gone at the Nugget Bridge's end (CeruleanCity/scripts.inc 56)"
+                                    }
+                                ]
                  },
                  {
                      "id":  "K06",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "8017965a93b05bc2cb1c253113f5bd1036c20e59",
+                     "date":  "2026-12-14",
+                     "proofs":  [
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_GOT_HM01",
+                                        "number":  "0x237"
+                                    },
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_BADGE03_GET",
+                                        "number":  "0x822"
+                                    },
+                                    {
+                                        "kind":  "var",
+                                        "name":  "VAR_MAP_SCENE_S_S_ANNE_2F_CORRIDOR",
+                                        "number":  "0x405B",
+                                        "value":  1,
+                                        "note":  "the rival fought and gone on the ship's 2F corridor (SSAnne_2F_Corridor/scripts.inc 49)"
+                                    }
+                                ]
                  },
                  {
                      "id":  "K07",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "549df22524dc9450e801efe2254a5ac99c1e282a",
+                     "date":  "2026-12-14",
+                     "proofs":  [
+                                    {
+                                        "kind":  "map",
+                                        "map":  "celadon_center"
+                                    }
+                                ]
                  },
                  {
                      "id":  "K08",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "98d44e0538c20ed0561df0c39c6078eed9478192",
+                     "date":  "2026-12-14",
+                     "proofs":  [
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_HIDE_CELADON_ROCKETS",
+                                        "number":  "0x05F",
+                                        "note":  "RocketHideout_B4F/scripts.inc 33: GIOVANNI's defeat hides the Rockets of Celadon"
+                                    },
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_HIDE_SILPH_SCOPE",
+                                        "number":  "0x037",
+                                        "note":  "GIOVANNI's defeat clears it (scripts.inc 32) and taking the scope sets it again (`removeobject`, line 38): set at the end beat, the scope in the bag"
+                                    }
+                                ]
                  },
                  {
                      "id":  "K09",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "98d44e0538c20ed0561df0c39c6078eed9478192",
+                     "date":  "2026-12-14",
+                     "proofs":  [
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_BADGE04_GET",
+                                        "number":  "0x823"
+                                    }
+                                ]
                  },
                  {
                      "id":  "K10",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "c2a1aa4c87166bc39b2bc92b88180fdfe341afb6",
+                     "date":  "2026-12-15",
+                     "proofs":  [
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_RESCUED_MR_FUJI",
+                                        "number":  "0x23C"
+                                    },
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_GOT_POKE_FLUTE",
+                                        "number":  "0x23D"
+                                    },
+                                    {
+                                        "kind":  "var",
+                                        "name":  "VAR_MAP_SCENE_POKEMON_TOWER_2F",
+                                        "number":  "0x405D",
+                                        "value":  1,
+                                        "note":  "the rival fought on 2F (PokemonTower_2F/scripts.inc 43)"
+                                    },
+                                    {
+                                        "kind":  "var",
+                                        "name":  "VAR_MAP_SCENE_POKEMON_TOWER_6F",
+                                        "number":  "0x4059",
+                                        "value":  1,
+                                        "note":  "the GHOST on 6F unveiled by the SILPH SCOPE and calmed (PokemonTower_6F/scripts.inc 27); without the scope it is never set: the player is pushed back"
+                                    }
+                                ]
                  },
                  {
                      "id":  "K11",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "5bc9b9f57a0794c3e805f9de59e0cf458116ec5a",
+                     "date":  "2026-12-15",
+                     "proofs":  [
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_BADGE05_GET",
+                                        "number":  "0x824"
+                                    },
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_WOKE_UP_ROUTE_12_SNORLAX",
+                                        "number":  "0x253",
+                                        "note":  "Route 12's SNORLAX woken with the POKe FLUTE (Route12/scripts.inc 29)"
+                                    },
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_HIDE_ROUTE_12_SNORLAX",
+                                        "number":  "0x054"
+                                    },
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_HIDE_ROUTE_16_SNORLAX",
+                                        "number":  "0x080",
+                                        "note":  "Route 16's SNORLAX is gone too (FireRed keeps no WOKE_UP flag for it)"
+                                    }
+                                ]
                  },
                  {
                      "id":  "K12",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "a79354b19b48f591db3e3ec273a1cfd4832ef0d1",
+                     "date":  "2026-12-14",
+                     "proofs":  [
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_GOT_HM03",
+                                        "number":  "0x239"
+                                    },
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_GOT_HM04",
+                                        "number":  "0x23A"
+                                    }
+                                ]
                  },
                  {
                      "id":  "K13",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "a79354b19b48f591db3e3ec273a1cfd4832ef0d1",
+                     "date":  "2026-12-14",
+                     "proofs":  [
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_GOT_TEA",
+                                        "number":  "0x2A6"
+                                    },
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_GOT_TM29_FROM_MR_PSYCHIC",
+                                        "number":  "0x245"
+                                    }
+                                ]
                  },
                  {
                      "id":  "K14",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "daa9c04461277971a024e6434201b7975426081f",
+                     "date":  "2026-12-15",
+                     "proofs":  [
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_GOT_LAPRAS_FROM_SILPH",
+                                        "number":  "0x246"
+                                    },
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_GOT_MASTER_BALL_FROM_SILPH",
+                                        "number":  "0x250"
+                                    },
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_HIDE_SAFFRON_ROCKETS",
+                                        "number":  "0x03E"
+                                    },
+                                    {
+                                        "kind":  "var",
+                                        "name":  "VAR_MAP_SCENE_SILPH_CO_7F",
+                                        "number":  "0x405C",
+                                        "value":  1,
+                                        "note":  "the rival fought on 7F and gone (SilphCo_7F/scripts.inc 57)"
+                                    }
+                                ]
                  },
                  {
                      "id":  "K15",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "c2a1aa4c87166bc39b2bc92b88180fdfe341afb6",
+                     "date":  "2026-12-15",
+                     "proofs":  [
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_BADGE06_GET",
+                                        "number":  "0x825"
+                                    },
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_FOUGHT_ZAPDOS",
+                                        "number":  "0x2BF"
+                                    }
+                                ]
                  },
                  {
                      "id":  "K16",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "03e3c638ae23ec3dcba1c3d23dbd2cf7f8659cbe",
+                     "date":  "2026-12-15",
+                     "proofs":  [
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_HIDE_POKEMON_MANSION_B1F_SECRET_KEY",
+                                        "number":  "0x1A8"
+                                    }
+                                ]
                  },
                  {
                      "id":  "K17",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "3d12dd7080ba35944a0c3e2548223661731ebb10",
+                     "date":  "2026-12-15",
+                     "proofs":  [
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_BADGE07_GET",
+                                        "number":  "0x826"
+                                    },
+                                    {
+                                        "kind":  "var",
+                                        "name":  "VAR_MAP_SCENE_CINNABAR_ISLAND",
+                                        "number":  "0x4071",
+                                        "min":  1,
+                                        "note":  "FireRed sets 1 when BLAINE is beaten (CinnabarIsland_Gym/scripts.inc 61) and 2 once the offer is declined (CinnabarIsland/scripts.inc 141)"
+                                    }
+                                ]
                  },
                  {
                      "id":  "S01",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  false,
+                     "commit":  "2ce805f6ad9ad19fc4c0d45f452390e805ac2777",
+                     "date":  "2026-12-15",
+                     "proofs":  [
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_SYS_SEVII_MAP_123",
+                                        "number":  "0x845"
+                                    },
+                                    {
+                                        "kind":  "var",
+                                        "name":  "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F",
+                                        "number":  "0x4076",
+                                        "min":  1,
+                                        "note":  "FireRed sets 1 when BILL gives the METEORITE (OneIsland_PokemonCenter_1F/scripts.inc 117); S01 ends on the ferry to Two Island with the METEORITE still held: the owner takes it only once LOSTELLE is rescued (S02)"
+                                    }
+                                ]
                  },
                  {
                      "id":  "S02",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "2ce805f6ad9ad19fc4c0d45f452390e805ac2777",
+                     "date":  "2026-12-15",
+                     "proofs":  [
+                                    {
+                                        "kind":  "var",
+                                        "name":  "VAR_MAP_SCENE_THREE_ISLAND",
+                                        "number":  "0x407B",
+                                        "min":  4,
+                                        "note":  "FireRed sets 4 once the bikers are beaten (ThreeIsland/scripts.inc 260)"
+                                    },
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_RESCUED_LOSTELLE",
+                                        "number":  "0x2A3"
+                                    },
+                                    {
+                                        "kind":  "var",
+                                        "name":  "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F",
+                                        "number":  "0x4076",
+                                        "min":  2,
+                                        "note":  "TwoIsland_JoyfulGameCorner scripts.inc 152 sets 2 when the owner takes the METEORITE, after LOSTELLE is rescued"
+                                    },
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_GOT_MOON_STONE_FROM_JOYFUL_GAME_CORNER",
+                                        "number":  "0x2FB"
+                                    }
+                                ]
                  },
                  {
                      "id":  "S03",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "b2f8131d4861a9224571401ef1e392c8aea09a46",
+                     "date":  "2026-12-15",
+                     "proofs":  [
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_FOUGHT_MOLTRES",
+                                        "number":  "0x2BD"
+                                    },
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_GOT_HM06",
+                                        "number":  "0x2EF"
+                                    },
+                                    {
+                                        "kind":  "var",
+                                        "name":  "VAR_MAP_SCENE_CINNABAR_ISLAND",
+                                        "number":  "0x4071",
+                                        "value":  4,
+                                        "note":  "BILL brings the player back to Cinnabar (OneIsland_PokemonCenter_1F/scripts.inc 485 sets 3) and the scene there sets 4 (CinnabarIsland/scripts.inc 73); Vermilion is offered only from 4 on (seagallop.inc 4)"
+                                    },
+                                    {
+                                        "kind":  "var",
+                                        "name":  "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F",
+                                        "number":  "0x4076",
+                                        "value":  3,
+                                        "note":  "BILL's 'We should head back to KANTO' scene sets 3 (OneIsland_PokemonCenter_1F/scripts.inc 483); at 2 his scene plays again whenever the player walks into the Center (P02's stop, BUG-48bc5fcc: CELIO's talk turned into BILL's ferry to Cinnabar)"
+                                    },
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_HIDE_ONE_ISLAND_POKECENTER_BILL",
+                                        "number":  "0x072"
+                                    }
+                                ]
                  },
                  {
                      "id":  "K18",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "6f111e8c5c1e4e2b31f010d6bafb6816092eb968",
+                     "date":  "2026-12-15",
+                     "proofs":  [
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_BADGE08_GET",
+                                        "number":  "0x827"
+                                    },
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_GOT_TM26_FROM_GIOVANNI",
+                                        "number":  "0x298"
+                                    }
+                                ]
                  },
                  {
                      "id":  "K19",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "bug",
+                     "made_start":  true,
+                     "commit":  "7e8fc0224271ef321bed28cf8ce5e442910f416d",
+                     "date":  "2026-12-15",
+                     "proofs":  [
+                                    {
+                                        "kind":  "var",
+                                        "name":  "VAR_MAP_SCENE_ROUTE23",
+                                        "number":  "0x405F",
+                                        "value":  8,
+                                        "note":  "FireRed copies each guard's number into the variable (route23.inc 99-111); the last of the seven guards is the EARTHBADGE's, number 8"
+                                    },
+                                    {
+                                        "kind":  "map",
+                                        "map":  "indigo_center"
+                                    },
+                                    {
+                                        "kind":  "var",
+                                        "name":  "VAR_MAP_SCENE_ROUTE22",
+                                        "number":  "0x4054",
+                                        "value":  4,
+                                        "note":  "the rival leaves Route 22 (Route22/scripts.inc 195); the four Victory Road variables are set back to 0 each time Route 23 is entered (Route23/scripts.inc 5-11), so they are not read here"
+                                    }
+                                ],
+                     "bug":  "BUG-a8d01daf",
+                     "cause":  "nothing changed in 7200 frames: map victory_road_3f (5, 7), act 2 of 2 (Go(\"indigo_plateau\", None)), script running false [VictoryRoad_3F_EventScript_FloorSw..."
                  },
                  {
                      "id":  "K20",
@@ -226,49 +545,16 @@
                  {
                      "id":  "P02",
                      "kind":  "leg",
-                     "state":  "bug",
-                     "made_start":  true,
-                     "commit":  "e258a46fa8b862c702f00f1f543923c1cf2a14ae",
-                     "date":  "2026-12-09",
-                     "proofs":  [
-                                    {
-                                        "kind":  "var",
-                                        "name":  "VAR_MAP_SCENE_MT_EMBER_EXTERIOR",
-                                        "number":  "0x407F",
-                                        "min":  2,
-                                        "note":  "FireRed sets 2 at the password scene (MtEmber_Exterior/scripts.inc 106)"
-                                    },
-                                    {
-                                        "kind":  "flag",
-                                        "name":  "FLAG_GOT_RUBY",
-                                        "number":  "0x2DD"
-                                    },
-                                    {
-                                        "kind":  "flag",
-                                        "name":  "FLAG_SYS_SEVII_MAP_4567",
-                                        "number":  "0x846"
-                                    }
-                                ],
-                     "bug":  "BUG-48bc5fcc",
-                     "cause":  "nothing changed in 7200 frames: map cinnabar_island (21, 7), act 2 of 2 (Talk(\"one_island_center\", \"Celio\")), script running false [CinnabarIsland_EventScrip..."
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
                  },
                  {
                      "id":  "P03",
                      "kind":  "leg",
-                     "state":  "bug",
-                     "made_start":  true,
-                     "commit":  "e258a46fa8b862c702f00f1f543923c1cf2a14ae",
-                     "date":  "2026-12-09",
-                     "proofs":  [
-                                    {
-                                        "kind":  "var",
-                                        "name":  "VAR_MAP_SCENE_ICEFALL_CAVE_BACK",
-                                        "number":  "0x4080",
-                                        "value":  1
-                                    }
-                                ],
-                     "bug":  "BUG-0c4286c8",
-                     "cause":  "nothing changed in 7200 frames: map one_island_harbor (8, 5), act 3 of 2 (none), script running false [OneIsland_Harbor_EventScript_Sailor], locked false, ba..."
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
                  },
                  {
                      "id":  "P04",
@@ -467,8 +753,8 @@
                      "id":  "C15",
                      "kind":  "check",
                      "state":  "bug",
-                     "commit":  "b5bd295e6192c1253c8126c792109fe5fb84a078",
-                     "date":  "2026-12-07",
+                     "commit":  "98d44e0538c20ed0561df0c39c6078eed9478192",
+                     "date":  "2026-12-14",
                      "bug":  "BUG-166059b4",
                      "cause":  "C15 (Y on the team screen opens the BOXES on a controller): pad-smoke: no end after 1140 s (stopped)"
                  },
