@@ -79,6 +79,8 @@ pub enum ShowEvent {
     /// `form` is the model key it wears beyond its kind's own (a Mega Evolution's, `_shiny` after it for a shiny one): None for a
     /// Pokemon that is not in a form, and so for every Pokemon of a battle without the Mega Evolution rule.
     SwitchInAnim { side: u8, name: String, species: String, level: u16, hp: u16, max: u16, status: u32, ball: u16, form: Option<String> },
+    /// ALLY SWITCH (`Battle::swap_battlers`): the Pokemon of the two allied places `a` and `b` trade places on the stage.
+    SwapPlaces { a: u8, b: u8 },
     /// The catch's five beats (WS-5): the throw (the ball item's number), one rock per shake, then the click or the
     /// break-out.
     BallThrow { ball: u16 },
@@ -130,7 +132,7 @@ impl ShowEvent {
             Self::SwitchInAnim { .. } => "switchinanim",
             Self::Fanfare { .. } => "fanfare",
             Self::Effect { .. } => "playse",
-            Self::ExpBar { .. } | Self::AwayChanged { .. } | Self::LevelUpStats { .. } => return None,
+            Self::ExpBar { .. } | Self::AwayChanged { .. } | Self::LevelUpStats { .. } | Self::SwapPlaces { .. } => return None,
             Self::Line { .. } | Self::PlayFaintCry { .. } | Self::FaintAnimation { .. } | Self::BallThrow { .. } | Self::BallRock | Self::BallClick | Self::BallBreakOut | Self::BallDodged { .. } | Self::MegaEvolve { .. } => return None,
         })
     }

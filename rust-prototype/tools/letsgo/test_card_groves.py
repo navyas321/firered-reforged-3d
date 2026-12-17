@@ -150,9 +150,10 @@ def test_a_seat_that_applies_nowhere_writes_the_file_byte_for_byte_and_one_that_
     # the place it has without the seat, so the confirming import changes only the maps whose pieces move.
     imp, rec, root, work, res, grid, holes = route2('area02', 'road002_1_00')
     tx, tz, s = root
-    lift = lambda x, z: 0.0137 * x - 0.021 * z + 0.3      # every part moves by the change under its middle
+    lift = lambda x, z: 0.0137 * x - 0.021 * z + 0.3      # every part moves by the change under its middle, a standing piece whole (Q1)
     plain, none, some = (os.path.join(work, n) for n in ('plain.glb', 'none.glb', 'some.glb'))
-    gf2glb.convert(rec['tmp'], rec['texdir'], plain, root=root, lift=lift)
+    # Without a seat: the pieces read, as the importer's area scene reads them (its drop), and nothing dropped.
+    gf2glb.convert(rec['tmp'], rec['texdir'], plain, root=root, lift=lift, drop=lambda name, info: False)
     gf2glb.convert(rec['tmp'], rec['texdir'], none, root=root, lift=lift, stand=lambda x, z: None, seat_moves_only=True)
     assert open(plain, 'rb').read() == open(none, 'rb').read(), 'a seat that applies nowhere changes no byte'
     west = lambda x, z: 30.0 if x * s + tx < 8.0 else None      # the feet west of x 8 stand on a ground of 30 (model units)
