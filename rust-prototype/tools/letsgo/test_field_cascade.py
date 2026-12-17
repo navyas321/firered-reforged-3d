@@ -332,3 +332,66 @@ if __name__ == '__main__':
         if name.startswith('test_') and callable(fn):
             fn()
             print('ok', name)
+
+
+# ---- the read signatures (a wet map's readers kept when what they read of it did not change; the cache folder holds them) ----
+
+def signature_update(base, named, source, maps, cache_env, mp, wet=('n',)):
+    """update() with the cache on: returns (files, maps made, the folder after the wet rules were simulated: the wet marker back on the made map)."""
+    mp.setenv('FR3D_LETSGO_CACHE', cache_env)
+    root = tempfile.mkdtemp()
+    out, work = os.path.join(root, 'out'), os.path.join(root, 'work')
+    shutil.copytree(base, out)
+    os.makedirs(work)
+    named, readers = f.update_plan(out, named, ORDER, maps)
+    run = f.with_dependents(named, ORDER, maps)
+    made, lines = [], []
+    c = f.Cascade(out, work, maps, named, readers, ORDER, log=lines.append)
+    c.keep_before()
+    f.clear_maps(out, named)
+    c.hold()
+    for m in run:
+        if c.keep([m], set(made)) is not None:
+            continue
+        make(m, out, source, maps)
+        made.append(m)
+    c.finish()
+    manifest = json.load(open(os.path.join(out, 'scenery.json')))      # the wet rules: a wet file named again, cells of the height raised
+    for m in wet:
+        open(os.path.join(out, m + '_wet.glb'), 'wb').write(b'wet')
+        if not any(s['path'].endswith('_wet.glb') for s in manifest[m]['scenes']):
+            manifest[m]['scenes'].append(dict(path='letsgo/%s_wet.glb' % m))
+        h = json.load(open(os.path.join(out, m + '_height.json')))
+        h['grid'][0][0] += 0.5      # a cell the readers did not read, raised after them
+        json.dump(h, open(os.path.join(out, m + '_height.json'), 'w'))
+    json.dump(manifest, open(os.path.join(out, 'scenery.json'), 'w'), indent=1)
+    c.record()
+    return root, out, made
+
+
+def test_a_wet_maps_readers_are_kept_when_what_they_read_is_what_a_run_with_the_cache_recorded(monkeypatch, tmp_path):
+    cache = str(tmp_path / 'cache')
+    os.makedirs(cache)
+    with MadeUpTable() as maps, tempfile.TemporaryDirectory() as base:
+        base_folder(base, maps, ['n'])
+        # run 1 (no record yet: as today the reader r1 of the wet map n is made again) and its output is run 2's folder
+        root1, out1, made1 = signature_update(base, ['n'], dict(SOURCE, n=dict(SOURCE['n'], top=1.5)), maps, cache, monkeypatch)
+        assert made1 == ['n', 'r1'], 'the first run has no signature: behaves as without the cache'
+        assert os.path.exists(os.path.join(cache, 'read-signatures.json'))
+        # run 2 on run 1's folder: n changes outside the strip r1 reads (its top half): r1 is kept, and the files equal a run that makes it
+        source2 = dict(SOURCE, n=dict(SOURCE['n'], top=1.7))
+        root2, out2, made2 = signature_update(out1, ['n'], source2, maps, cache, monkeypatch)
+        assert made2 == ['n'], 'r1 was made again though what it reads of n did not change: %s' % made2
+        monkeypatch.delenv('FR3D_LETSGO_CACHE')
+        everything, made_all = update(out1, ['n'], source2, maps, cascade=False)
+        assert made_all == ['n', 'r1', 'r2', 'w']
+        mine = folder(out2)
+        for name in ('r1_height.json', 'r2_height.json', 'r1_0.glb', 'w_0.glb', 'w_height.json'):
+            if name in everything:
+                assert mine[name] == everything[name], name
+        # run 3: n's bottom row (the strip r1 reads) changes: r1 and r2 are made
+        source3 = dict(SOURCE, n=dict(SOURCE['n'], bottom=5.0))
+        root3, out3, made3 = signature_update(out2, ['n'], source3, maps, cache, monkeypatch)
+        assert made3[:2] == ['n', 'r1'] and 'r2' in made3, made3
+        for r in (root1, root2, root3):
+            shutil.rmtree(r, ignore_errors=True)

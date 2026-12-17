@@ -2540,6 +2540,16 @@ impl State {
         }
         given
     }
+    /// A Bag that already holds a ticket has its ship's flag and received flag: a save made from v0.17.0 to v0.20.6 was given the ticket (the Hall of
+    /// Fame) with no flag at all, and `give_event_tickets` sets them only when it ADDS the ticket. Run when a save is loaded; a ticket not held changes nothing.
+    pub fn repair_event_ticket_flags(&mut self, data: &Data) {
+        for (name, ship, received) in [("ITEM_MYSTIC_TICKET", 0x84A, 0x2A8), ("ITEM_AURORA_TICKET", 0x84B, 0x2A7)] {
+            if data.ids.get(name).is_some_and(|item| self.bag.has(data, *item, 1)) {
+                self.events.flag_set(ship);
+                self.events.flag_set(received);
+            }
+        }
+    }
     /// BUG-96db4d66: FLAG_ENABLE_SHIP_NAVEL_ROCK and _BIRTH_ISLAND with FLAG_RECEIVED_MYSTIC_TICKET and _AURORA_TICKET, as FireRed's own gift sets them
     /// (post_battle_event_funcs.c 55-63): Vermilion's sailor offers the two islands only with the ship's flag and the ticket.
     pub fn set_event_ticket_flags(&mut self) {

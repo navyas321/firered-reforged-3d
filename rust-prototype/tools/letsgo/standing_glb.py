@@ -199,12 +199,13 @@ def seat_fill(thing, point, ground, out):
     thing itself is placed."""
     x, z = point[0], point[1]
     k = point[2] if len(point) > 2 else 1.0
+    ky = point[3] if len(point) > 3 else 1.0      # a mound's stretch upward (BUG-b63569f9)
     g = Glb(thing)
 
     def placed(ty):
         node = dict(name='fill', translation=[x, ty, z], children=list(g.j['scenes'][g.j.get('scene', 0)]['nodes']))
-        if k != 1.0:
-            node['scale'] = [k, k, k]
+        if k != 1.0 or ky != 1.0:
+            node['scale'] = [k, k * ky, k]
         g.j['nodes'].append(node)
         try:
             got = []

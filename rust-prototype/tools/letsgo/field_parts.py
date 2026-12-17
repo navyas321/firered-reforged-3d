@@ -25,6 +25,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import par  # noqa: E402
+import step_clock  # noqa: E402
 
 FIELD_LINE = re.compile(r'^field: (\S+) \((\d+) of (\d+)\)\s*$')
 MEMORY_LINE = re.compile(r'^field memory: (\S+) (\d+) bytes at most\s*$')     # a part process's own peak, said as each of its maps is made
@@ -198,6 +199,7 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
         running[j] = (proc, reader, part_out, part_work, set(os.listdir(part_out)), memory)
         began[j] = clock()
         say('field timing: part %d (%s) began at %.0f s with %d part(s) already running' % (j, ' '.join(part), began[j] - t_begin, len(running) - 1))
+        say(step_clock.clock_line('part %d (%s)' % (j, ' '.join(part)), 'began', time.time()))
 
     def pump(proc):
         for raw in proc.stdout:
@@ -233,6 +235,7 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
         made_maps.update(parts[j])
         ran[j] = clock() - began[j]
         say('field timing: part %d (%s) ran %.0f s' % (j, ' '.join(parts[j]), ran[j]))
+        say(step_clock.clock_line('part %d (%s)' % (j, ' '.join(parts[j])), 'ended', time.time(), ran[j]))
 
     def look():
         """Adds the time since the last look to the reason a part was held at that look (and to the parts' time running)."""
