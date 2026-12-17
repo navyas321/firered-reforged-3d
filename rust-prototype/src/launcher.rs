@@ -12,7 +12,6 @@ use super::ui_parts::{self as parts, DialogAnswer, Kit};
 use super::ui_tokens::{self as t, Accent, Fonts};
 use super::{Preferences, Simulation};
 use bevy::prelude::*;
-use firered_native_prototype::core::Play;
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,7 +84,7 @@ pub(super) enum Act {
     /// CONTINUE or LOAD: play this save.
     Load(Slot),
     /// NEW GAME (Story) or FREE PLAY (Y-8).
-    New(firered_native_prototype::core::Play),
+    New,
     Quit,
     /// RETURN TO TITLE, saving first (YES) or not (NO).
     Title { save: bool },
@@ -261,8 +260,6 @@ pub(super) struct Launcher {
     click: bool,
     root: Option<Entity>,
     drawn: Option<String>,
-    /// Which new game the entry chosen asks for (NEW GAME: Story; FREE PLAY: Free play), kept through its question.
-    new_play: Play,
     /// The game's folder, when the last run did not end by itself: REPORT A PROBLEM is offered until it is pressed.
     crash_dir: Option<PathBuf>,
     /// The addresses REPORT A PROBLEM opened in a test run, where no browser is ever opened.
@@ -473,7 +470,7 @@ pub(super) fn controls(
                 }
                 (Ask::NewGame | Ask::NewGameOverAutosave(_), Some(true)) => {
                     l.question = None;
-                    l.pending = Some(Act::New(l.new_play));
+                    l.pending = Some(Act::New);
                 }
                 (Ask::Remove(slot, _), Some(true)) => {
                     l.question = None;
@@ -534,11 +531,10 @@ pub(super) fn controls(
                     }
                     // At once with no save; one question when any save exists (section 3): V3-4's when the
                     // AUTOSAVE holds a game no SAVE has, else NEW GAME's own (V3-12).
-                    Some(entry @ (Entry::New | Entry::FreePlay)) => {
-                        l.new_play = if *entry == Entry::New { Play::Story } else { Play::Free };
+                    Some(Entry::New | Entry::FreePlay) => {
                         match files::autosave_only(&l.base, &s.world) {
                             Some(auto) => l.question = Some((Ask::NewGameOverAutosave(files::facts(&auto)), false)),
-                            None if l.newest.is_none() => l.pending = Some(Act::New(l.new_play)),
+                            None if l.newest.is_none() => l.pending = Some(Act::New),
                             None => l.question = Some((Ask::NewGame, false)),
                         }
                     }

@@ -1584,7 +1584,7 @@ pub(super) fn drive(
             }
             return;
         }
-        title.pending = Some(launcher::Act::New(firered_native_prototype::core::Play::Story));
+        title.pending = Some(launcher::Act::New);
         sm.note("NEW GAME (Story)".into());
         return;
     }

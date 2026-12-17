@@ -526,15 +526,18 @@ impl Session {
         session
     }
     /// NEW GAME (H-7): a new game that saves to `save` when the player chooses SAVE; nothing is read or written now.
-    /// It is a Story game (Y-8); `new_game_as` makes a Free play one.
+    /// It is always a Story game (Y-8): FREE PLAY has left the game.
     pub fn new_game(save: PathBuf, game: &mut Game, world: &World) -> Self {
-        Self::new_game_as(save, game, world, Play::Story)
+        let mut session = Self::open_with_seed(save, false, game, world, new_game_seed(&[]));
+        session.state.play = Some(Play::Story);
+        session.active = true;
+        session
     }
-    /// The launcher's NEW GAME or FREE PLAY: the game placed where FireRed begins one (Game::new_game, by the intro
-    /// import, the same for both), then the session as `new_game_as` makes it.
-    pub fn begin(save: PathBuf, game: &mut Game, world: &World, play: Play, intro: &firered_native_prototype::intro::Intro) -> Self {
+    /// The launcher's NEW GAME: the game placed where FireRed begins one (Game::new_game, by the intro import), then the
+    /// session as `new_game` makes it.
+    pub fn begin(save: PathBuf, game: &mut Game, world: &World, intro: &firered_native_prototype::intro::Intro) -> Self {
         *game = Game::new_game(world, intro);
-        Self::new_game_as(save, game, world, play)
+        Self::new_game(save, game, world)
     }
     /// The state-maker's new Story game (state_maker.rs): as NEW GAME starts one, with the seed the recipe names, so the same recipe
     /// makes the same state. `game` is already the new game's (`Game::new_game`).
@@ -562,13 +565,6 @@ impl Session {
         let pending = out.with_extension("pending");
         std::fs::write(&pending, bytes).map_err(|e| e.to_string())?;
         std::fs::rename(pending, out).map_err(|e| e.to_string())
-    }
-    /// NEW GAME (Story) or FREE PLAY (Free play), the save remembering which (Y-8).
-    pub fn new_game_as(save: PathBuf, game: &mut Game, world: &World, play: Play) -> Self {
-        let mut session = Self::open_with_seed(save, false, game, world, new_game_seed(&[]));
-        session.state.play = Some(play);
-        session.active = true;
-        session
     }
     fn apply(&mut self, saved: Save, game: &mut Game, world: &World) {
         // The avatar's state is in the save (0.13.0): he is on the Pokemon he rode while it is still in its slot and has not fainted\n        // (RD-8) and the map allows riding; else on foot. Whatever the running game was riding goes.\n        game.mount = None;
@@ -1534,24 +1530,18 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// V-8 and the planner's one-source ruling: a Story game and a FREE PLAY game begin on the same tile, facing the
-    /// same way, and it is the intro import's start (new_game.c WarpToPlayersRoom); FireRed's is Red's room at (6, 6).
+    /// V-8 and the planner's one-source ruling: a new game begins on the intro import's tile, facing the
+    /// way FireRed does (new_game.c WarpToPlayersRoom); FireRed's is Red's room at (6, 6).
     #[test]
-    fn story_and_free_play_begin_on_the_import_s_start() {
+    fn a_new_game_begins_on_the_import_s_start() {
         let world = world();
         let intro = firered_native_prototype::intro::Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap();
-        let begun: Vec<_> = [Play::Story, Play::Free]
-            .into_iter()
-            .map(|play| {
-                let mut game = Game::new(&world, "pallet");
-                let session = Session::begin(Default::default(), &mut game, &world, play, &intro);
-                assert_eq!(session.state.play(), play);
-                (world.map(&game.map).source.clone(), game.position, game.facing)
-            })
-            .collect();
-        assert_eq!(begun[0], begun[1], "Story and Free play begin on one tile");
+        let mut game = Game::new(&world, "pallet");
+        let session = Session::begin(Default::default(), &mut game, &world, &intro);
+        assert_eq!(session.state.play(), Play::Story);
+        let begun = (world.map(&game.map).source.clone(), game.position, game.facing);
         let start = (intro.start.source.clone(), firered_native_prototype::Cell(intro.start.x, intro.start.y), firered_native_prototype::SOUTH);
-        assert_eq!(begun[0], start, "the import's start");
+        assert_eq!(begun, start, "the import's start");
         assert_eq!(start, ("PalletTown_PlayersHouse_2F".to_string(), firered_native_prototype::Cell(6, 6), firered_native_prototype::SOUTH), "FireRed's");
     }
 
@@ -1563,10 +1553,10 @@ pub(crate) mod tests {
         let world = world();
         let dir = firered_native_prototype::TestPath::new(format!("fr3d-play-{}", firered_native_prototype::test_run_id()));
         let _ = std::fs::create_dir_all(&dir);
-        for play in [Play::Story, Play::Free] {
+        for play in [Play::Story] {
             let save = dir.join(format!("{play:?}.json"));
             let mut game = Game::new(&world, "pallet");
-            let mut session = Session::new_game_as(save.clone(), &mut game, &world, play);
+            let mut session = Session::new_game(save.clone(), &mut game, &world);
             assert_eq!(session.state.play(), play);
             session.save_now(&game).unwrap();
             let mut again = Game::new(&world, "pallet");
@@ -1578,7 +1568,7 @@ pub(crate) mod tests {
         assert_eq!(Session::new_game(dir.join("plain.json"), &mut game, &world).state.play(), Play::Story, "NEW GAME is the story");
         // An older save: the mark removed from the file, as 0.9.0 wrote it.
         let save = dir.join("old.json");
-        let mut session = Session::new_game_as(save.clone(), &mut game, &world, Play::Story);
+        let mut session = Session::new_game(save.clone(), &mut game, &world);
         session.save_now(&game).unwrap();
         let text = std::fs::read_to_string(&save).unwrap();
         let mut json: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -1899,7 +1889,7 @@ pub(crate) mod tests {
         };
         for (rules, flag, want) in [(Rules::modern(), true, 8), (Rules::firered(), false, 16)] {
             let mut game = Game::new(&world, "pallet");
-            let mut session = Session::begin(Default::default(), &mut game, &world, Play::Story, &intro);
+            let mut session = Session::begin(Default::default(), &mut game, &world, &intro);
             session.state.rules = Some(rules);
             session.follow_shoes(&mut game);
             assert_eq!((session.state.has_running_shoes(), ticks(&game)), (flag, want), "{rules:?}");
@@ -1926,7 +1916,7 @@ pub(crate) mod tests {
             g.motion.unwrap().duration
         };
         let mut game = Game::new(&world, "pallet");
-        let mut session = Session::begin(Default::default(), &mut game, &world, Play::Story, &intro);
+        let mut session = Session::begin(Default::default(), &mut game, &world, &intro);
         session.follow_shoes(&mut game);
         assert_eq!(ticks(&game), 8, "Modern: he runs");
         session.switch_rules(&mut game, Rules::firered());
@@ -1945,7 +1935,7 @@ pub(crate) mod tests {
         assert_eq!(ticks(&game), 8, "after the scene he runs");
         // After the scene point the switch keeps them.
         let mut kept = Game::new(&world, "pallet");
-        let mut later = Session::begin(Default::default(), &mut kept, &world, Play::Story, &intro);
+        let mut later = Session::begin(Default::default(), &mut kept, &world, &intro);
         later.follow_shoes(&mut kept);
         later.state.events.flag_set(0x820);
         later.switch_rules(&mut kept, Rules::firered());
@@ -1962,7 +1952,7 @@ pub(crate) mod tests {
         let world = world();
         let intro = firered_native_prototype::intro::Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap();
         let mut game = Game::new(&world, "pallet");
-        let mut session = Session::begin(Default::default(), &mut game, &world, Play::Story, &intro);
+        let mut session = Session::begin(Default::default(), &mut game, &world, &intro);
         session.state.rules = Some(Rules::firered());
         session.follow_shoes(&mut game);
         assert!(!game.running_shoes && !session.shoes_pending(&game), "FireRed original, new game: none, and nothing waits");
