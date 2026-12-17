@@ -272,6 +272,15 @@ OWN_FORMS = {
     'MOVE_EXTRASENSORY': ['ring', 'star'],
     'MOVE_IRON_DEFENSE': ['glow_user', 'ring_user'],
     'MOVE_MAGNITUDE': ['dust', 'rocks'],
+    # The seven that remained bare under MO-1 (the full 536-move battle-looks smoke of the 1.0.0 candidate 3 saw 'its look drew nothing'; none was in the
+    # 315-move list, Let's Go has timelines for them): FireRed plays screen tasks only for them as for the four above.
+    'MOVE_CONFUSION': ['ring_in', 'sparkles'],
+    'MOVE_FAKE_OUT': ['glow', 'splat'],
+    'MOVE_FLASH': ['glow', 'sparkles'],
+    'MOVE_GROWTH': ['ring_user', 'leaves'],
+    'MOVE_HARDEN': ['wall', 'glow_user'],
+    'MOVE_HAZE': ['mist', 'smoke'],
+    'MOVE_PSYCHIC': ['ring_in', 'eye'],
 }
 
 
