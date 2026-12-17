@@ -3681,10 +3681,24 @@ fn run_script_with(b: &mut Battle, data: &BattleData, label: &str, attacker: usi
 pub fn arena_trap_catches(b: &Battle, i: usize) -> bool {
     grounded_in_force(b, i)
 }
-/// The `minimize` flag of Showdown's move (moves.ts: HEAVY SLAM's, 8565) against a MINIMIZED target. FireRed's STOMP does its own in its script;
-/// the other moves Showdown flags (BODY SLAM, DRAGON RUSH, FLYING PRESS, HEAT CRASH, ...) are not built here.
+/// The moves Showdown flags `minimize` (moves.ts flags {.. minimize: 1}: BODY SLAM 1596, DRAGON RUSH 4205, FLYING PRESS 5948, HEAT CRASH 8508,
+/// HEAVY SLAM 8565, MALICIOUS MOONSAULT 10968, STEAMROLLER 17874, STOMP 18047, SUPERCELL SLAM 18460), but STOMP: FireRed's own STOMP does its
+/// double damage and its sure hit in its script (EFFECT_FLINCH_MINIMIZE_HIT), so the flag must not double it again. Only the Modern rules read the
+/// flag for the moves FireRed has (BODY SLAM); a move the game does not carry (FLYING PRESS...) is listed so it is right when it comes.
+const MINIMIZE_FLAGGED: [&str; 8] = [
+    "MOVE_BODY_SLAM",
+    "MOVE_DRAGON_RUSH",
+    "MOVE_FLYING_PRESS",
+    "MOVE_HEAT_CRASH",
+    "MOVE_HEAVY_SLAM",
+    "MOVE_MALICIOUS_MOONSAULT",
+    "MOVE_STEAMROLLER",
+    "MOVE_SUPERCELL_SLAM",
+];
+/// The `minimize` flag of Showdown's move against a MINIMIZED target (minimize's condition, moves.ts 11940-11949): a sure hit and double damage.
 fn minimize_flag_applies(b: &Battle, data: &BattleData, r: &Run) -> bool {
-    data.moves.get(&r.move_id).and_then(|m| m.formula.as_deref()) == Some("heavy_slam") && b.mons[r.foe].status3 & (1 << 8) != 0
+    let heavy = data.moves.get(&r.move_id).and_then(|m| m.formula.as_deref()) == Some("heavy_slam");
+    (heavy || (b.modern_formula && MINIMIZE_FLAGGED.contains(&r.move_id.as_str()))) && b.mons[r.foe].status3 & (1 << 8) != 0
 }
 /// Showdown's Pokemon.isGrounded() (sim/pokemon.ts 2170-2182), in its order: GRAVITY, INGRAIN, SMACK DOWN and an IRON BALL ground a battler; a
 /// FLYING type (ROOST has already taken it off this battler's types, and a ???/FLYING one that used ROOST stays grounded) does not; LEVITATE
@@ -10804,6 +10818,31 @@ pub(crate) mod tests {
         is_power("MOVE_HEAVY_SLAM", "Pidgey", |_| 120, |b| b.autotomized[1] = 1);
         is_power("MOVE_GRASS_KNOT", "Snorlax", |_| 120, |_| {});
         is_power("MOVE_GRASS_KNOT", "Snorlax", |_| 20, |b| b.autotomized[1] = 5);
+    }
+
+    /// BUG-ad309e01: every move Showdown flags `minimize` does double damage to a MINIMIZED target under the Modern rules (BODY SLAM and DRAGON RUSH
+    /// as well as HEAVY SLAM, which alone had it); a move without the flag (TACKLE) and the same move under FireRed's formula do not.
+    #[test]
+    fn every_minimize_flagged_move_doubles_against_a_minimized_target() {
+        let hit = |mv: &str, minimized: bool, modern: bool| {
+            let (mut b, all) = own_battle(&[mv], "Rattata");
+            b.modern_formula = modern;
+            // Both runs hit for certain (LOCK-ON), so the accuracy draw does not change the damage roll that follows it.
+            b.mons[1].status3 |= 0b11 << 3;
+            b.sure_hit_by[1] = Some(0);
+            if minimized {
+                b.mons[1].status3 |= 1 << 8;
+            }
+            run_move(&mut b, &all, 0, 0).unwrap();
+            i32::from(999 - b.mons[1].hp)
+        };
+        for mv in ["MOVE_BODY_SLAM", "MOVE_DRAGON_RUSH", "MOVE_HEAVY_SLAM"] {
+            let (plain, small) = (hit(mv, false, true), hit(mv, true, true));
+            assert!(plain > 0 && small == plain * 2, "{mv}: {plain} then {small} minimized");
+        }
+        let (plain, small) = (hit("MOVE_TACKLE", false, true), hit("MOVE_TACKLE", true, true));
+        assert_eq!(plain, small, "TACKLE has no minimize flag");
+        assert_eq!(hit("MOVE_BODY_SLAM", false, false), hit("MOVE_BODY_SLAM", true, false), "FireRed's BODY SLAM has none");
     }
 
     /// STORED POWER (moves.ts storedpower): 20 and 20 for each stage the user has gained.
