@@ -766,6 +766,48 @@
     "dust",
     "rocks"
    ]
+  },
+  "MOVE_CONFUSION": {
+   "forms": [
+    "ring_in",
+    "sparkles"
+   ]
+  },
+  "MOVE_FAKE_OUT": {
+   "forms": [
+    "glow",
+    "splat"
+   ]
+  },
+  "MOVE_FLASH": {
+   "forms": [
+    "glow",
+    "sparkles"
+   ]
+  },
+  "MOVE_GROWTH": {
+   "forms": [
+    "ring_user",
+    "leaves"
+   ]
+  },
+  "MOVE_HARDEN": {
+   "forms": [
+    "wall",
+    "glow_user"
+   ]
+  },
+  "MOVE_HAZE": {
+   "forms": [
+    "mist",
+    "smoke"
+   ]
+  },
+  "MOVE_PSYCHIC": {
+   "forms": [
+    "ring_in",
+    "eye"
+   ]
   }
  },
  "templates": {
