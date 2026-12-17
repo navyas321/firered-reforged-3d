@@ -905,12 +905,20 @@ pub(super) fn swap(
         if kind == KIND_SKY {
             c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver, SkyPart));
         }
+        if !receives_shadows(kind) {
+            c.entity(entity).insert(bevy::light::NotShadowReceiver);
+        }
         if kind == KIND_GAS {
             gas_entity(&mut c, entity, shading.effects);
         }
     }
 }
 
+/// S1 point 1 / S3 (the owner on Route 19's sea): water takes no hard shadow. A person's or a Pokemon's cast shadow lay on the sea as on a floor; Let's
+/// Go's water (the sheet and its foam) is a see-through surface that the shadows of what stands in it do not mark.
+pub(super) fn receives_shadows(kind: u32) -> bool {
+    !matches!(kind, KIND_WATER | KIND_WAVE)
+}
 /// A gas mesh casts and takes no shadow (D-82 X-3) and is hidden only with `--no-model-effects`.
 fn gas_entity(c: &mut Commands, entity: Entity, effects: bool) {
     c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
@@ -2424,5 +2432,15 @@ mod chain_tests {
         let picture = app.world().resource::<Assets<Image>>().get(&leaf).expect("the leaf");
         assert_eq!(picture.asset_usage, RenderAssetUsages::default(), "it keeps both worlds' usage: no material holds it");
         std::fs::remove_dir_all(&dir).expect("the test removes its own folder");
+    }
+
+    /// S3: water (the sheet and its foam) takes no hard shadow; everything else keeps taking it.
+    #[test]
+    fn water_and_its_foam_take_no_shadows_and_other_kinds_do() {
+        use super::{receives_shadows, KIND_WATER, KIND_WAVE};
+        assert!(!receives_shadows(KIND_WATER) && !receives_shadows(KIND_WAVE));
+        for kind in [0u32, 1, 2, 3, 4, 7, 8, 10] {
+            assert!(receives_shadows(kind), "kind {kind} keeps its shadows");
+        }
     }
 }
