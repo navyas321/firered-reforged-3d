@@ -133,6 +133,17 @@ pub fn pokemon_jump_records() -> String {
     "POKéMON JUMP RECORDS\nJumps in a row: 0\nBest score: 0\nEXCELLENTS in a row: 0".to_string()
 }
 
+/// ShowBattleRecords with VAR_0x8004 0 (battle_records.c 541-555, PrintBattleRecords) of a game that never linked: "{PLAYER}'s BATTLE RESULTS", the
+/// total record (gString_BattleRecords_TotalRecord, each count in a 4-wide field: W:0    L:0    D:0   ), the column heads, and the five opponent
+/// rows (LINK_B_RECORDS_COUNT) of an empty record: seven dashes, then four dashes under each column (PrintOpponentBattleRecord).
+pub fn battle_records(player: &str) -> String {
+    let mut text = format!("{player}'s BATTLE RESULTS\nTOTAL RECORD W:0    L:0    D:0   \nWIN   LOSE   DRAW");
+    for _ in 0..5 {
+        text.push_str("\n-------   ----   ----   ----");
+    }
+    text
+}
+
 /// ShowDodrioBerryPickingRecords (dodrio_berry_picking.c 2996) of a game never played.
 pub fn dodrio_records() -> String {
     "DODRIO BERRY-PICKING RECORDS\nBERRIES picked: 0\nBest score: 0\nBERRIES picked in a row with\nfive players: 0".to_string()
@@ -150,6 +161,19 @@ pub fn berry_crush_rankings() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The Cable Club's board of a game that never linked (battle_records.c PrintBattleRecords): the player's name in the title, W / L / D of 0,
+    /// the column heads and five empty opponent rows.
+    #[test]
+    fn the_cable_club_board_of_a_game_that_never_linked_has_no_records() {
+        let board = battle_records("RED");
+        let lines: Vec<&str> = board.lines().collect();
+        assert_eq!(lines[0], "RED's BATTLE RESULTS");
+        assert!(lines[1].starts_with("TOTAL RECORD W:0 ") && lines[1].contains("L:0 ") && lines[1].contains("D:0"));
+        assert!(lines[2].starts_with("WIN") && lines[2].contains("LOSE") && lines[2].contains("DRAW"));
+        assert_eq!(lines.len(), 3 + 5, "five opponent rows");
+        assert!(lines[3..].iter().all(|l| l.starts_with("-------") && l.matches("----").count() == 4));
+    }
 
     /// The boards of a game never played say 0 for every record, in FireRed's words.
     #[test]

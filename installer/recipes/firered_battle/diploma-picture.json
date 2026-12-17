@@ -1,0 +1,7 @@
+{
+  "id": "diploma-picture",
+  "areas": "all",
+  "changes": "The diploma the game designer of the Celadon Condominiums gives for a complete POKéDEX is now FireRed's own picture (the certificate's frame, both the Kanto and the National one), made from the player's file; the game showed only its words",
+  "gains": "the diploma's picture",
+  "at": "1.0.0"
+}
