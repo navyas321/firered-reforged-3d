@@ -2155,30 +2155,46 @@ pub fn matchup_score(data: &Data, split: bool, c: &Mon, foe: &Mon) -> i32 {
 }
 /// TA-13: one of a trainer's bag items (battle_ai_switch_items.c, AI_TrySwitchOrUseItem): what it restores (`heal`, 0xFFFF all) and whether it
 /// cures a condition.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FoeItem {
     pub name: String,
     pub heal: u16,
     pub cure: bool,
+    /// The item is FULL RESTORE (GetAI_ItemType tests the item's own number for it, battle_ai_switch_items.c 538).
+    pub full_restore: bool,
+    /// The item's row of FireRed's item effect table (gItemEffectTable), the bytes the AI reads in ShouldUseItem; None when the item has no
+    /// row (the AI skips it, battle_ai_switch_items.c 583).
+    pub row: Option<Vec<u8>>,
 }
 impl FoeItem {
-    /// An item by its constant's name ("ITEM_FULL_RESTORE"): the potions and the full heals a trainer carries; none for any other.
+    /// An item by its constant's name ("ITEM_FULL_RESTORE"): the potions and the full heals a trainer carries; none for any other. Its row is
+    /// the one of item_effects.h (a test holds it to the imported table).
     pub fn from_constant(constant: &str) -> Option<FoeItem> {
-        let (heal, cure) = match constant {
-            "ITEM_POTION" => (20, false),
-            "ITEM_SUPER_POTION" => (50, false),
-            "ITEM_HYPER_POTION" => (200, false),
-            "ITEM_MAX_POTION" => (0xFFFF, false),
-            "ITEM_FULL_RESTORE" => (0xFFFF, true),
-            "ITEM_FULL_HEAL" => (0, true),
+        let (heal, cure, row): (u16, bool, [u8; 7]) = match constant {
+            "ITEM_POTION" => (20, false, [0, 0, 0, 0, 0x04, 0, 20]),
+            "ITEM_SUPER_POTION" => (50, false, [0, 0, 0, 0, 0x04, 0, 50]),
+            "ITEM_HYPER_POTION" => (200, false, [0, 0, 0, 0, 0x04, 0, 200]),
+            "ITEM_MAX_POTION" => (0xFFFF, false, [0, 0, 0, 0, 0x04, 0, 0xFF]),
+            "ITEM_FULL_RESTORE" => (0xFFFF, true, [0, 0, 0, 0x3F, 0x04, 0, 0xFF]),
+            "ITEM_FULL_HEAL" => (0, true, [0, 0, 0, 0x3F, 0, 0, 0]),
             _ => return None,
         };
-        Some(FoeItem { name: constant.trim_start_matches("ITEM_").replace('_', " "), heal, cure })
+        let row = if heal == 0 { row[..6].to_vec() } else { row.to_vec() };
+        Some(FoeItem { name: constant.trim_start_matches("ITEM_").replace('_', " "), heal, cure, full_restore: constant == "ITEM_FULL_RESTORE", row: Some(row) })
     }
     /// An item by its number in the game's names table, which holds every kind of constant (id 19 is RATTATA, FLY and FULL RESTORE alike):
     /// only the ITEM_ names count.
     pub fn from_id(ids: &std::collections::HashMap<String, u16>, id: u16) -> Option<FoeItem> {
         ids.iter().find(|(k, v)| k.starts_with("ITEM_") && **v == id).and_then(|(k, _)| FoeItem::from_constant(k))
+    }
+    /// Any item a trainer's bag holds, as the AI sees it: the item's own row of the imported effect table (every kind: potions, cures, X items,
+    /// GUARD SPEC), or none for an item with no row, which the AI passes over. None for a number that is no item.
+    pub fn from_data(data: &crate::core::Data, id: u16) -> Option<FoeItem> {
+        let constant = data.ids.iter().find(|(k, v)| k.starts_with("ITEM_") && **v == id).map(|(k, _)| k.clone())?;
+        let row = data.item_effects.get(&id).cloned();
+        let heal = row.as_ref().map_or(0, |r| if r.get(4).is_some_and(|b| b & 4 != 0) { u16::from(r.get(6 + usize::from(r[4] & 1) + usize::from(r[4] >> 1 & 1)).copied().unwrap_or(0)) } else { 0 });
+        let cure = row.as_ref().is_some_and(|r| r.get(3).is_some_and(|b| b & 0x3F == 0x3F));
+        Some(FoeItem { name: constant.trim_start_matches("ITEM_").replace('_', " "), heal: if heal == 0xFF { 0xFFFF } else { heal }, cure, full_restore: constant == "ITEM_FULL_RESTORE", row })
     }
 }
 /// TA-8: a wild Pokemon under SENSIBLE chooses at random among the moves FireRed's BAD MOVE script lets stand (never a turn wasted while a
@@ -2607,6 +2623,14 @@ pub enum DoubleAction {
     /// FireRed's menus do, item_use.c), so the action carries only what the turn says: the lines, and the HP bar of the battler it healed
     /// (battler, HP before, HP after).
     Item { lines: Vec<String>, bar: Option<(usize, u16, u16)> },
+    /// The POKe FLUTE used as the battler's action (B_ACTION_USE_ITEM with ITEM_POKE_FLUTE; HandleAction_UseItem, battle_main.c 4165-4168): a
+    /// first-group action; when its place in the order comes everyone in battle that is not SOUNDPROOF wakes (`Battle::poke_flute`). The
+    /// player's name and the item's name are the lines' words.
+    Flute { player: String, item: String },
+    /// A trainer's item used on its battler (AI_TrySwitchOrUseItem's ShouldUseItem chose it, battle_ai_switch_items.c 562-674; the item is
+    /// already out of its bag): a first-group action; the item's own script runs when its place in the order comes (`Battle::double_foe_item`).
+    /// `flags` is gBattleStruct->AI_itemFlags as ShouldUseItem set it (the conditions a cure was chosen for).
+    TrainerItem { item: FoeItem, flags: u8 },
     /// An empty place (its Pokemon is down with none left to come in).
     Nothing,
 }
@@ -2687,6 +2711,23 @@ pub struct Battle {
     pub foe_bench: Vec<Mon>,
     #[serde(skip)]
     pub foe_items: Vec<FoeItem>,
+    /// A DOUBLE battle's trainer bag as FireRed keeps it (battleHistory->trainerItems, battle_ai_script_commands.c 262-287): the four slots in
+    /// the trainer's own order, a used item's slot left empty, and `foe_items_no` (battleHistory->itemsNo) the count it started with, which
+    /// never goes down.
+    #[serde(skip)]
+    pub foe_item_slots: [Option<FoeItem>; 4],
+    #[serde(skip)]
+    pub foe_items_no: u8,
+    /// gBattleStruct->monToSwitchIntoId of the trainer's two battlers (1 and 3) while a turn's choices are made: the party slot each has picked
+    /// to send in (None: PARTY_SIZE), which the other one's choices leave out.
+    #[serde(skip)]
+    pub foe_picks: [Option<usize>; 4],
+    /// The party places the player's battlers (0, 2) chose to switch into this turn (gBattleStruct->monToSwitchIntoId of the player's side): the
+    /// player chooses first, and the AI's FindMonWithFlagsAndSuperEffective reads the one of the battler that hit it (after its battlerIn1 = by).
+    pub player_picks: [Option<usize>; 4],
+    /// The kinds the trainer sent in by its own choice (`double_switch`): (kind, personality) for the field to enter in the POKeDEX as seen.
+    #[serde(skip)]
+    pub foe_sent_out: Vec<(String, u32)>,
     #[serde(skip)]
     pub foe_label: String,
     #[serde(skip)]
@@ -3330,6 +3371,11 @@ impl Battle {
             seen: Default::default(),
             foe_bench: Vec::new(),
             foe_items: Vec::new(),
+            foe_item_slots: Default::default(),
+            foe_items_no: 0,
+            foe_picks: [None; 4],
+            player_picks: [None; 4],
+            foe_sent_out: Vec::new(),
             foe_label: String::new(),
             foe_swap: None,
             foe_switched_last: false,
@@ -3531,6 +3577,11 @@ impl Battle {
             seen: Default::default(),
             foe_bench: Vec::new(),
             foe_items: Vec::new(),
+            foe_item_slots: Default::default(),
+            foe_items_no: 0,
+            foe_picks: [None; 4],
+            player_picks: [None; 4],
+            foe_sent_out: Vec::new(),
             foe_label: String::new(),
             foe_swap: None,
             foe_switched_last: false,
@@ -3722,6 +3773,11 @@ impl Battle {
             seen: Default::default(),
             foe_bench: Vec::new(),
             foe_items: Vec::new(),
+            foe_item_slots: Default::default(),
+            foe_items_no: 0,
+            foe_picks: [None; 4],
+            player_picks: [None; 4],
+            foe_sent_out: Vec::new(),
             foe_label: String::new(),
             foe_swap: None,
             foe_switched_last: false,
@@ -4125,26 +4181,33 @@ impl Battle {
     /// "{PLAYER} played the {ITEM}. Now, that's a catchy tune!". The flute is a key item: nothing is used up, and the foe's turn
     /// follows (the caller's `enemy_turn`).
     pub fn use_poke_flute(&mut self, player: &str, item_name: &str) -> Result<(), String> {
+        self.end_action_by_player();
+        self.poke_flute(player, item_name)
+    }
+    /// The POKe FLUTE's script (BattleScript_UsePokeFlute, Cmd_various VARIOUS_CHECK_POKEFLUTE): in a double battle too, every battler in
+    /// battle (all four) that is not SOUNDPROOF wakes, and every sleeping Pokemon of either party that is not in a place.
+    fn poke_flute(&mut self, player: &str, item_name: &str) -> Result<(), String> {
         const SOUNDPROOF: u8 = 43;
         const SLEEP: u32 = 7;
         const NIGHTMARE: u32 = 1 << 27;
-        self.end_action_by_player();
-        let active = self.party_active[0];
-        let mut woke = self.mons[0].status & SLEEP != 0 && self.mons[0].ability != SOUNDPROOF;
+        let on_field = |b: &Battle, side: usize, i: usize| b.battlers().any(|x| side_of(x) == side && b.party_active[x] == i);
+        let mut woke = self.battlers().any(|x| side_of(x) == 0 && self.mons[x].status & SLEEP != 0 && self.mons[x].ability != SOUNDPROOF);
         for (i, m) in self.party_order[0].iter().enumerate() {
-            if i != active && m.status & SLEEP != 0 && m.ability != SOUNDPROOF {
+            if !on_field(self, 0, i) && m.status & SLEEP != 0 && m.ability != SOUNDPROOF {
                 woke = true;
             }
         }
-        for side in 0..2 {
-            if self.mons[side].ability != SOUNDPROOF {
-                self.mons[side].status &= !SLEEP;
-                self.mons[side].status2 &= !NIGHTMARE;
+        for x in self.battlers() {
+            if self.mons[x].ability != SOUNDPROOF {
+                self.mons[x].status &= !SLEEP;
+                self.mons[x].status2 &= !NIGHTMARE;
             }
-            let active = self.party_active[side];
+        }
+        for side in 0..2 {
+            let actives: Vec<usize> = self.battlers().filter(|&x| side_of(x) == side).map(|x| self.party_active[x]).collect();
             let mut healed = 0u8;
             for (i, m) in self.party_order[side].iter_mut().enumerate() {
-                if i != active && m.status & SLEEP != 0 && m.ability != SOUNDPROOF {
+                if !actives.contains(&i) && m.status & SLEEP != 0 && m.ability != SOUNDPROOF {
                     m.status = 0;
                     healed |= 1 << i;
                 }
@@ -4811,6 +4874,7 @@ impl Battle {
     ///   the right when the left is absent; any other move at the target the draw gave.
     pub fn foe_double_choices(&mut self, data: &Data) -> Result<[DoubleAction; 2], String> {
         self.last_ai = None;
+        self.foe_picks = [None; 4];
         let left = self.foe_double_choice(data, 1)?;
         let right = self.foe_double_choice(data, 3)?;
         Ok([left, right])
@@ -4824,7 +4888,19 @@ impl Battle {
         if self.absent[b] || self.mons[b].hp == 0 {
             return Ok(DoubleAction::Nothing);
         }
-        if self.locked_slot(b).is_some() || self.no_usable_move(b) || self.encore_slot(b).is_some() {
+        // HandleTurnActionSelectionState (battle_main.c 3109-3135): a multi-turn move or a recharge is the action with no question asked; else
+        // OpponentHandleChooseAction asks AI_TrySwitchOrUseItem (battle_controller_opponent.c 1337-1342), before any move is chosen (and
+        // before a battler with nothing usable or ENCOREd is given its move).
+        if self.locked_slot(b).is_some() {
+            return Ok(DoubleAction::Move { slot: 0, target: None });
+        }
+        self.foe_picks[b] = None;
+        if !TELLING.with(std::cell::Cell::get) {
+            if let Some(action) = crate::foe_ai::try_switch_or_use_item(self, all, b)? {
+                return Ok(action);
+            }
+        }
+        if self.no_usable_move(b) || self.encore_slot(b).is_some() {
             return Ok(DoubleAction::Move { slot: 0, target: None });
         }
         let views = [self.ai_view_for(b, 0), self.ai_view_for(b, 2)];
@@ -5749,27 +5825,34 @@ impl Battle {
         let mut others: [Option<DoubleAction>; 4] = [None, None, None, None];
         for b in self.battlers() {
             match &actions[b] {
-                DoubleAction::Switch(_) | DoubleAction::Item { .. } if absent[b] => {}
+                DoubleAction::Switch(_) | DoubleAction::Item { .. } | DoubleAction::Flute { .. } | DoubleAction::TrainerItem { .. } if absent[b] => {}
                 DoubleAction::Switch(slot) => {
-                    // HandleTurnActionSelectionState / the party screen's refusals: only the player's battlers choose a switch; the one
-                    // coming in is standing and not out, and not the one the partner already picked; a trapped battler cannot leave.
-                    if side_of(b) != 0 {
-                        return Err(format!("battler {b} is not the player's: only the player's battlers switch by choice"));
-                    }
-                    if !self.reserve(0).contains(slot) {
+                    // HandleTurnActionSelectionState / the party screen's refusals: the one coming in is standing and not out, and not the one
+                    // the partner already picked; a trapped battler of the player cannot leave (the trainer's choice, AI_TrySwitchOrUseItem,
+                    // has asked ShouldSwitch the same questions).
+                    let side = side_of(b);
+                    if !self.reserve(side).contains(slot) {
                         return Err(format!("party slot {slot} cannot come in for battler {b}: it is out, down or not on the side"));
                     }
                     if let Some(DoubleAction::Switch(other)) = actions.get(b ^ 2) {
                         if other == slot && !absent[b ^ 2] {
-                            return Err(format!("{} has already been\nselected.", self.party_order[0][*slot].name.to_uppercase()));
+                            return Err(format!("{} has already been\nselected.", self.party_order[side][*slot].name.to_uppercase()));
                         }
                     }
-                    if let Some(line) = self.switch_blocked_double(b) {
-                        return Err(line);
+                    if side == 0 {
+                        if let Some(line) = self.switch_blocked_double(b) {
+                            return Err(line);
+                        }
                     }
                     others[b] = Some(actions[b].clone());
                 }
-                DoubleAction::Item { .. } => others[b] = Some(actions[b].clone()),
+                DoubleAction::Item { .. } | DoubleAction::Flute { .. } if side_of(b) != 0 => {
+                    return Err(format!("battler {b} is not the player's: only the player's battlers use the bag"));
+                }
+                DoubleAction::TrainerItem { .. } if side_of(b) != 1 => {
+                    return Err(format!("battler {b} is not the trainer's: only the trainer's battlers use its items"));
+                }
+                DoubleAction::Item { .. } | DoubleAction::Flute { .. } | DoubleAction::TrainerItem { .. } => others[b] = Some(actions[b].clone()),
                 DoubleAction::Nothing if absent[b] => {}
                 DoubleAction::Nothing => return Err(format!("battler {b} is standing and has no action")),
                 DoubleAction::Move { .. } if absent[b] => {}
@@ -5825,30 +5908,49 @@ impl Battle {
     /// A switch by choice in a double battle's turn (BattleScript_ActionSwitch, battle_scripts_1.s; the single battle's
     /// path in `field_screen::team_in_battle`): NATURAL CURE (Cmd_switchoutabilities), "X, come back!" and the ball, the one leaving kept as
     /// `left_field` has it in its party place, "Go! Y!", the newcomer's data and send-out, then Cmd_switchineffects (spikes, INTIMIDATE,
-    /// TRACE, the items). It comes in with isFirstTurn as a switch by choice has it, and the player's record of who was out against each foe
-    /// place is added to (UpdateSentPokesToOpponentValue).
+    /// TRACE, the items). It comes in with isFirstTurn as a switch by choice has it. The player's side says STRINGID_RETURNMON and
+    /// STRINGID_SWITCHINMON as "X, come back!" and "Go! Y!" and adds to its record of who was out against each foe place
+    /// (UpdateSentPokesToOpponentValue); the trainer's says "{TRAINER} withdrew X!" and "{TRAINER} sent out Y!" (battle_message.c 1628-1700) and
+    /// resets the record of its own place to the player's battlers in (OpponentSwitchInResetSentPokesToOpponentValue, battle_util.c 254-270,
+    /// 273-278). The kind it sends in is noted for the POKeDEX (`foe_sent_out`).
     fn double_switch(&mut self, all: &'static crate::battle_data::BattleData, battler: usize, slot: usize) -> Result<(), String> {
         let side = side_of(battler);
         if !self.reserve(side).contains(&slot) {
             return Err(format!("party slot {slot} cannot come in for battler {battler}"));
         }
         self.switch_out_abilities(battler);
-        let (out, ball) = (self.mons[battler].name.to_uppercase(), self.mons[battler].poke_ball);
-        self.say(format!("{out}, come back!"), Some("STRINGID_RETURNMON"));
+        let (out, ball) = (self.mons[battler].shown_name(), self.mons[battler].poke_ball);
+        let label = self.foe_label.clone();
+        if side == 0 {
+            self.say(format!("{out}, come back!"), Some("STRINGID_RETURNMON"));
+        } else {
+            self.say(format!("{label} withdrew {out}!"), Some("STRINGID_RETURNMON"));
+        }
         self.show(ShowEvent::ReturnToBall { side: battler as u8, ball });
         let old = self.party_active[battler];
         let came = self.came_in[battler].clone();
         if let Some(place) = self.party_order[side].get_mut(old) {
             *place = self.mons[battler].left_field(came.as_ref().unwrap_or(&*place));
         }
-        self.switched_out.push(old);
+        if side == 0 {
+            self.switched_out.push(old);
+        }
         let mon = self.party_order[side][slot].clone();
-        self.say(format!("Go! {}!", mon.name.to_uppercase()), Some("STRINGID_SWITCHINMON"));
+        if side == 0 {
+            self.say(format!("Go! {}!", mon.name.to_uppercase()), Some("STRINGID_SWITCHINMON"));
+        } else {
+            self.say(format!("{label} sent out {}!", mon.shown_name()), Some("STRINGID_SWITCHINMON"));
+            self.foe_sent_out.push((mon.species.clone(), mon.personality));
+        }
         self.enter(battler, mon);
         self.set_active(battler, slot);
         self.first_turn[battler] = 3;
-        for i in 1..self.mons.len() {
-            self.sent_to[(i & 2) >> 1] |= 1 << slot;
+        if side == 0 {
+            for i in 1..self.mons.len() {
+                self.sent_to[(i & 2) >> 1] |= 1 << slot;
+            }
+        } else {
+            self.reset_sent_to(battler);
         }
         let event = self.switch_in_event(battler);
         self.show(event);
@@ -5856,6 +5958,83 @@ impl Battle {
             trace.push("switchinanim");
         }
         crate::engine::switch_in_effects(self, all, battler)
+    }
+    /// The trainer's item in a double battle's turn (HandleAction_UseItem, battle_main.c 4150-4227, for a battler of the opponent's side: the
+    /// script by the item's kind, battle_scripts_2.s 149-203): ClearFuryCutterDestinyBondGrudge, "{TRAINER} used {ITEM}!", the item's
+    /// effect (Cmd_useitemonopponent: a healing item's HP, which runs up the bar, then "{Foe X}'s {ITEM} restored health!"; a cure's conditions
+    /// gone, said by the lowest condition `flags` names, battle_main.c 4181-4196, from gTrainerItemCuredStatusStringIds), and MOVEEND_CHANGED_ITEMS.
+    fn double_foe_item(&mut self, all: &'static crate::battle_data::BattleData, battler: usize, item: &FoeItem, flags: u8) -> Result<(), String> {
+        self.end_action_by_battler(battler);
+        if self.mons[battler].hp == 0 {
+            return Ok(());
+        }
+        let label = self.foe_label.clone();
+        self.say(format!("{label} used {}!", item.name), Some("STRINGID_TRAINER1USEDITEM"));
+        let who = format!("Foe {}", self.mons[battler].shown_name());
+        let row = item.row.clone().unwrap_or_default();
+        let kind = crate::foe_ai::kind_of(item, &row);
+        let (from, max) = (self.mons[battler].hp, self.mons[battler].stats[0]);
+        // PokemonUseItemEffects (pokemon.c 4056-4260) for the battler: its row's fields in order.
+        crate::foe_ai::use_item_effects(self, battler, &row);
+        let to = self.mons[battler].hp;
+        match kind {
+            crate::foe_ai::Kind::FullRestore | crate::foe_ai::Kind::HealHp(_) => {
+                self.show(ShowEvent::HealthBarUpdate { side: battler as u8, from, to, max, plays: to != from });
+                self.show(ShowEvent::DataHpUpdate { side: battler as u8, from, to, max, substitute: false });
+                self.say(format!("{who}'s {} restored health!", item.name), Some("STRINGID_PKMNSITEMRESTOREDHEALTH"));
+            }
+            crate::foe_ai::Kind::CureCondition => {
+                // The line by the condition: the confusion's bit alone says its own (0), with others also set the sleep's (5); else the lowest bit set.
+                let chooser = if flags & 1 != 0 {
+                    if flags & 0x3E != 0 { 5 } else { 0 }
+                } else {
+                    let (mut f, mut n) = (flags, 0usize);
+                    while f != 0 && f & 1 == 0 {
+                        f >>= 1;
+                        n += 1;
+                    }
+                    n
+                };
+                let (id, tail) = [
+                    ("STRINGID_PKMNSITEMSNAPPEDOUT", "snapped it out of confusion"),
+                    ("STRINGID_PKMNSITEMCUREDPARALYSIS", "cured paralysis"),
+                    ("STRINGID_PKMNSITEMDEFROSTEDIT", "defrosted it"),
+                    ("STRINGID_PKMNSITEMHEALEDBURN", "healed its burn"),
+                    ("STRINGID_PKMNSITEMCUREDPOISON", "cured poison"),
+                    ("STRINGID_PKMNSITEMWOKEIT", "woke it from its sleep"),
+                ][chooser.min(5)];
+                self.say(format!("{who}'s {} {tail}!", item.name), Some(id));
+            }
+            crate::foe_ai::Kind::XStat => {
+                // HandleAction_UseItem (battle_main.c 4196-4217): gStatUpStringIds[4] with the lowest stat the flags name (STAT_ATK + its place), or
+                // [5] (PKMNUSEDXTOGETPUMPED) for DIRE HIT's 0x80.
+                if flags & 0x80 != 0 {
+                    self.say(format!("{who} used {} to hustle!", item.name), Some("STRINGID_PKMNUSEDXTOGETPUMPED"));
+                } else {
+                    let (mut f, mut n) = (flags, 0usize);
+                    while f != 0 && f & 1 == 0 {
+                        f >>= 1;
+                        n += 1;
+                    }
+                    // STAT_ATK + n: 0 ATTACK, 1 DEFENSE, 2 SPEED, 3 SP. ATK, 5 accuracy (gStatNamesTable).
+                    let stat = ["ATTACK", "DEFENSE", "SPEED", "SP. ATK", "SP. DEF", "accuracy"][n.min(5)];
+                    self.say(format!("Using {}, the {stat} of {who} rose!", item.name), Some("STRINGID_USINGITEMSTATOFPKMNROSE"));
+                }
+            }
+            crate::foe_ai::Kind::GuardSpecs => {
+                // HandleAction_UseItem (battle_main.c 4218-4223) chooses gMistUsedStringIds[2] in a double battle, but that table holds two
+                // lines (battle_message.c 1052-1056): the third read is the word after it in the ROM, gFocusEnergyUsedStringIds[0],
+                // STRINGID_PKMNGETTINGPUMPED. FireRed's own double-battle GUARD SPEC line is "{foe} is getting pumped!" (the mist still sets).
+                self.say(format!("{who} is getting pumped!"), Some("STRINGID_PKMNGETTINGPUMPED"));
+            }
+            crate::foe_ai::Kind::NotRecognizable => {}
+        }
+        crate::engine::player_uses_item_as(self, all, battler)
+    }
+    /// The POKe FLUTE chosen by a battler of a double battle, at its place in the turn (`poke_flute`).
+    fn double_flute(&mut self, _all: &'static crate::battle_data::BattleData, battler: usize, player: &str, item_name: &str) -> Result<(), String> {
+        self.end_action_by_battler(battler);
+        self.poke_flute(player, item_name)
     }
     /// A BAG item in a double battle's turn (HandleAction_UseItem, battle_main.c 4150-4172: ClearFuryCutterDestinyBondGrudge, then
     /// BattleScript_PlayerUseItem): the HP the item gave runs up the healed battler's bar, then the item's lines, then the script.
@@ -5924,6 +6103,8 @@ impl Battle {
                 match act {
                     DoubleAction::Switch(to) => self.double_switch(all, actor, to)?,
                     DoubleAction::Item { lines, bar } => self.double_item(all, actor, lines, bar)?,
+                    DoubleAction::Flute { player, item } => self.double_flute(all, actor, &player, &item)?,
+                    DoubleAction::TrainerItem { item, flags } => self.double_foe_item(all, actor, &item, flags)?,
                     _ => {}
                 }
                 self.report_double_faints(&mut turn.reported);
