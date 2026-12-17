@@ -4017,7 +4017,8 @@ pub(super) fn build_ahead_scenery(
         let w = &want[*i];
         let Some(model) = models::npc_key(&w.graphics) else { continue };
         let lift = scenery.ground(preferences.letsgo_scenery, &w.map, w.cell.0 as f32, w.cell.1 as f32);
-        let entity = models::spawn(&mut c, &catalog, model, models::Role::Npc(0), Vec3::new(w.at.x, 0.025 + lift, w.at.z));
+        let y = models::ahead_swim_y(world, &scenery, preferences.letsgo_scenery, &w.map, w.cell.0 as f32, w.cell.1 as f32, model, &catalog, 0.025 + lift);
+        let entity = models::spawn(&mut c, &catalog, model, models::Role::Npc(0), Vec3::new(w.at.x, y, w.at.z));
         c.entity(entity).insert((Geometry, PersonModel(w.key), AheadPerson));
         next.push((w.key, entity));
     }
@@ -5184,13 +5185,14 @@ pub(super) fn rebuild(
         let standing = kept_people.iter().find(|(k, e)| *k == pkey && !claimed.contains(e)).map(|(_, e)| *e);
         if let Some(entity) = standing {
             claimed.push(entity);
-            carry_person(&mut c, &mut roles, entity, 0, at + Vec3::Y * (0.025 + lift));
+            let y = models::npc_key(&p.graphics).map_or(0.025 + lift, |key| models::ahead_swim_y(&s.world, &scenery, preferences.letsgo_scenery, &p.map, at.x - o.x, at.z - o.z, key, &catalog, 0.025 + lift));
+            carry_person(&mut c, &mut roles, entity, 0, Vec3::new(at.x, y, at.z));
             character(&mut c, &a, at, false, 0, Some(entity));
             continue;
         }
         sp.people_made += 1;
         let model = models::npc_key(&p.graphics).filter(|key| catalog.has(key)).map(|key| {
-            let entity = timed!(sp.models, models::spawn(&mut c, &catalog, key, models::Role::Npc(0), at + Vec3::Y * (0.025 + lift)));
+            let entity = timed!(sp.models, { let y = models::ahead_swim_y(&s.world, &scenery, preferences.letsgo_scenery, &p.map, at.x - o.x, at.z - o.z, key, &catalog, 0.025 + lift); models::spawn(&mut c, &catalog, key, models::Role::Npc(0), Vec3::new(at.x, y, at.z)) });
             c.entity(entity).insert((Geometry, PersonModel(pkey)));
             entity
         });

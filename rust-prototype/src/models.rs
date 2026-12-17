@@ -2448,6 +2448,15 @@ pub(super) struct Thing {
     /// From the object's own cell to where it is drawn, in cells (x, z): a doll in the wall row on the piece below it (D-1122).
     pub shift: Vec2,
 }
+/// A person of a map in view but not the one RED stands on (spawned with id 0): on a water cell he is sunk to his chest in that map's own
+/// water, as the people of the current map are. `y` is where he would stand on dry ground; (x, z) is the map's own cell position.
+pub(super) fn ahead_swim_y(world: &firered_native_prototype::World, scenery: &Scenery, enabled: bool, map: &str, x: f32, z: f32, key: &str, catalog: &Catalog, y: f32) -> f32 {
+    let cell = firered_native_prototype::Cell(x.round() as i32, z.round() as i32);
+    match firered_native_prototype::swim::sink(world.map(map), cell, catalog.height(key)) {
+        Some(depth) => scenery.surface(enabled, map, x, z) - depth,
+        None => y,
+    }
+}
 pub(super) fn spawn(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3) -> Entity {
     spawn_sized(c, catalog, key, role, at, 1.)
 }
