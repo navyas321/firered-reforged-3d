@@ -211,6 +211,8 @@ pub(super) struct LooksSmoke {
     shiny_stills: u32,
     /// `--battle-looks-size` (SZ-8): the proof of 0.18.0 part B in a battle: a wild Pidgey made XL (scalar 250) comes out drawn larger; a still of it.
     size_proof: bool,
+    /// `--battle-looks-kind` (D-1164): one wild battle with the foe `--battle-looks-foe` names; its model must be drawn (never FireRed's picture standing in) and, for a kind past 151, come from Brilliant Diamond's files; one still.
+    kind_proof: bool,
     stars_max: usize,
     sparkle_frames: u32,
     done: bool,
@@ -268,6 +270,7 @@ impl LooksSmoke {
             double: args.iter().any(|a| a == "--battle-looks-double"),
             shiny: args.iter().any(|a| a == "--battle-looks-shiny"),
             size_proof: args.iter().any(|a| a == "--battle-looks-size"),
+            kind_proof: args.iter().any(|a| a == "--battle-looks-kind"),
             late: args.iter().any(|a| a == "--battle-looks-late"),
             times: after("--battle-looks-times").map(|l| l.split(',').filter_map(|s| s.trim().parse().ok()).collect()).unwrap_or_default(),
             since: 0.,
@@ -403,7 +406,7 @@ pub(super) fn drive(
     parts: Query<(), With<move_look::LookPart>>,
     characters: Query<(&models::Character, &Transform, &Visibility)>,
     tint: Query<&Visibility, With<move_screen::TintQuad>>,
-    (mats, draw, stars, view, catalog): (Res<super::move_kit::Materials>, Res<move_look::DrawStats>, Query<(), With<super::shiny_sparkle::BattleStar>>, Query<(&Camera, &GlobalTransform), With<super::SceneCamera>>, Option<Res<models::Catalog>>),
+    (mats, draw, stars, view, catalog, boards): (Res<super::move_kit::Materials>, Res<move_look::DrawStats>, Query<(), With<super::shiny_sparkle::BattleStar>>, Query<(&Camera, &GlobalTransform), With<super::SceneCamera>>, Option<Res<models::Catalog>>, Query<&super::battle_stage::BattleBoard>),
     mut exit: MessageWriter<AppExit>,
     loading: super::smoke_clock::Loading,
 ) {
@@ -458,10 +461,10 @@ pub(super) fn drive(
         if sm.shiny && (sm.sparkle_frames == 0 || sm.stars_max == 0) {
             failures.push(format!("the shiny foe's sparkle drew nothing (frames {}, most stars {})", sm.sparkle_frames, sm.stars_max));
         }
-        if !sm.pictures && !sm.shiny && !sm.size_proof && sm.real_look.is_none() {
+        if !sm.pictures && !sm.shiny && !sm.size_proof && !sm.kind_proof && sm.real_look.is_none() {
             failures.push("the real turn (the key, the engine, the director) showed no look".into());
         }
-        if !sm.pictures && !sm.shiny && !sm.size_proof && sm.at < sm.moves.len() {
+        if !sm.pictures && !sm.shiny && !sm.size_proof && !sm.kind_proof && sm.at < sm.moves.len() {
             failures.push(format!("stopped after {} of {} moves", sm.at, sm.moves.len()));
         }
         if let Some(id) = sm.modern.clone() {
@@ -503,6 +506,7 @@ pub(super) fn drive(
             "real_turn_look": sm.real_look,
             "models_checked_on_their_spots": sm.models_checked,
             "pictures": sm.shots,
+            "kind_proof": if sm.kind_proof { serde_json::json!({"notes": sm.shiny_notes}) } else { serde_json::Value::Null },
             "size_proof": if sm.size_proof { serde_json::json!({"notes": sm.shiny_notes}) } else { serde_json::Value::Null },
             "shiny_proof": if sm.shiny { serde_json::json!({"notes": sm.shiny_notes, "sparkle_frames": sm.sparkle_frames, "most_stars_at_once": sm.stars_max}) } else { serde_json::Value::Null },
             "failures": failures,
@@ -725,6 +729,42 @@ pub(super) fn drive(
                         sm.shiny_notes.push(format!("wild foe {} scalar {} class {:?} drawn {:.3} times", foe.species, foe.size, firered_native_prototype::size::Class::of(foe.size), factor));
                         if foe.size != 250 || (factor - 1.19).abs() > 0.01 {
                             sm.failures.push(format!("the foe is not the XL it was made (scalar {})", foe.size));
+                        }
+                        finish(sm, &session, &mut exit);
+                    }
+                }
+                return;
+            }
+            if sm.kind_proof {
+                // D-1164: the foe is out and the buttons are up: the foe's model is drawn, not FireRed's picture; one still; then the facts.
+                if director.player.choosing() && battle.active {
+                    if sm.shiny_stills == 0 {
+                        let name = format!("kind-{}.png", sm.foe.to_lowercase());
+                        crate::flat_check::shoot(&mut c, path.with_file_name(&name));
+                        sm.shots.push(name);
+                        sm.shiny_stills = 1;
+                        sm.phase_frames = 0;
+                    } else if sm.phase_frames > 90 {
+                        let foe = &battle.battle.mons[1];
+                        let key = foe.kind_key();
+                        let held = catalog.as_deref().is_some_and(|c| c.has(&key));
+                        let file = if held { catalog.as_deref().map(|c| c.path(&key)).unwrap_or_default() } else { String::new() };
+                        let drawn = characters.iter().filter(|(ch, _, v)| ch.key == key && **v != Visibility::Hidden).count();
+                        let picture = boards.iter().filter(|b| b.key() == key).count();
+                        let dex = catalog.as_deref().map_or(0, |c| c.dex(&key));
+                        let from_bd = file.contains("/bd") || file.starts_with("bd");
+                        sm.shiny_notes.push(format!("kind {key} dex {dex} model {file:?} model drawn {drawn} FireRed picture drawn {picture} from Brilliant Diamond {from_bd}"));
+                        if !held {
+                            sm.failures.push(format!("{key}: the catalog holds no model of it"));
+                        }
+                        if drawn == 0 {
+                            sm.failures.push(format!("{key}: no model of it is drawn in the battle"));
+                        }
+                        if picture > 0 {
+                            sm.failures.push(format!("{key}: FireRed's picture stands in for its model"));
+                        }
+                        if dex > 151 && !from_bd {
+                            sm.failures.push(format!("{key}: kind {dex} is not drawn from Brilliant Diamond's files ({file})"));
                         }
                         finish(sm, &session, &mut exit);
                     }
