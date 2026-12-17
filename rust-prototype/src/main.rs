@@ -291,6 +291,14 @@ pub(crate) fn smooth_movement_applies(free_active: bool) -> bool {
     !free_active
 }
 
+/// The game that stands behind the launcher is nobody's choice: a player picks a save or a new game on the title, and each pick makes
+/// its own session. So the one behind it writes nothing (QUIT on the title must not leave an AUTOSAVE of it), and the quick start's
+/// 1 / 2 / 3 on the title gives it nothing.
+fn stand_behind_the_launcher(session: &mut persistence::Session, p: &mut Preferences) {
+    session.active = false;
+    p.quick_start = false;
+}
+
 /// How a game is played is read from its save (Y-8), into the values used while playing, never into the player's own
 /// switches: a Story game has FireRed's scripts and the map's scenes and no quick start; a Free play game has the quick
 /// start, and the scripts and scenes as the player's MAP SCENES says (as before 0.10.0). OPTION shows the rows the way
@@ -828,6 +836,9 @@ fn main() {
     let mut title_screen = launcher::Launcher::default();
     if !qa || launcher_smoke || report_smoke || args.iter().any(|a| a == "--launcher") {
         title_screen.open_on(saves.clone(), &world);
+        if !qa {
+            stand_behind_the_launcher(&mut persistence, &mut prefs);
+        }
     }
     if (closed_unexpectedly.is_some() && !qa) || report_smoke {
         title_screen.closed_unexpectedly(base.clone());
@@ -3017,8 +3028,29 @@ mod palette_tests {
 
 #[cfg(test)]
 mod play_tests {
-    use super::{Preferences, follow_play};
+    use super::{Preferences, follow_play, stand_behind_the_launcher};
     use firered_native_prototype::core::Play;
+
+    /// Hole 1 of the FREE PLAY removal: the game behind the launcher is never written (no AUTOSAVE on QUIT from the title, no
+    /// SAVE), and the quick start is off, so 1 / 2 / 3 on the title give it nothing.
+    #[test]
+    fn the_game_behind_the_launcher_is_never_written() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-behind-launcher-{}", firered_native_prototype::test_run_id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let save = dir.join("native-state.json");
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let mut session = crate::persistence::Session::open(save.clone(), true, &mut game, &world);
+        let mut p = Preferences::load(std::env::temp_dir().join("fr3d-no-config-for-launcher.ini"));
+        p.quick_start = true;
+        stand_behind_the_launcher(&mut session, &mut p);
+        assert!(!p.quick_start, "no starter prompt behind the title");
+        assert!(session.save_recovery(&game).is_ok());
+        assert!(session.save_now(&game).is_err(), "SAVE is refused");
+        let written: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert!(written.is_empty(), "nothing written: {written:?}");
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
+    }
 
     /// Y-8 (0.10.0 S-3): a Story game runs FireRed's scripts and the map's scenes and has no quick start; a Free play
     /// game has the quick start, and the scripts only with MAP SCENES on (as before 0.10.0).
