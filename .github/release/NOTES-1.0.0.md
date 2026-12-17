@@ -8,7 +8,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 
 - **The whole of FireRed's story.** Name yourself and your rival, choose your first Pokémon, win the eight badges, beat the Elite Four and your rival, enter the Hall of Fame, then go on to the Sevii Islands. Every town, route, cave, gym and building of Kanto opens and can be walked on foot from your bedroom.
 - **FireRed's own rules.** The same people, wild Pokémon, odds, catch and damage numbers, and all 354 moves in FireRed's own battle scripts, with double battles as FireRed plays them. One setting switches the whole game between Modern rules and FireRed original.
-- **Battles right where you stand.** No cut to a battle screen: a wild Pokémon or a trainer takes you on in the world, and you walk on from the same spot. Almost every move has its own look (three plain hits are listed under Known problems) and FireRed's sound cues.
+- **Battles right where you stand.** No cut to a battle screen: a wild Pokémon or a trainer takes you on in the world, and you walk on from the same spot. Every move has its own look, and FireRed's sound cues.
 - **Wild Pokémon live in the world.** They walk and fly in the grass where you can see them, and you walk into one to battle it.
 - **Let's Go's look.** All 151 Pokémon as animated 3D models, Let's Go's own model of every person, and Let's Go's scenery and furniture across Kanto and the Sevii Islands, made from your own copy of the game. Rooms are built from Let's Go's furniture on FireRed's floor plans.
 - **Caves with real rock.** Caves wear their own rock. The Sevii Islands' caves, Seafoam Islands B4F and Cerulean Cave B1F, which Let's Go does not draw as FireRed has them, are made from a cave's floor and rock walls two to three tiles high.
@@ -45,21 +45,16 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 
 **Faults we know of:**
 
-- Maps: Here and there a place is drawn wrong: a tree, hedge or rock can stand a little above the ground, the stairs on Silph Co.'s odd floors have no flight of steps drawn, Pallet Town's pond is drawn one cell narrower than FireRed's (so a Pokémon surfing on its east edge looks half on the grass), and at night a dark square shows on the water around a surfing Pokémon.
+- Maps: Here and there a place is drawn wrong: a tree, hedge or rock can stand a little above the ground, Pallet Town's pond water shows a darker patch beside a lighter strip, Route 18 has a grass hump on its east edge, and Lavender has a tan block beside its south exit.
 - Game: In play-test runs, two long checks did not finish in time: the one that plays every move's look in battle, and the controller check through the team screen and the boxes.
 - Game: The game can pause for a moment as you cross from one map into the next.
-- Story: Three puzzles have not been solved through by a test run: the Icefall Cave's ice, the Dotted Hole and the Tanoby Key.
-- Field moves: ROCK SMASH and WATERFALL in the field have not been played through.
-- Battle: The Elite Four, the Champion and the trainers of islands 4 to 7 have not been fought in a test run, so a battle there may misbehave.
-- Pokémon: Breeding, the Four Island Day Care and hatching have not been played through.
-- Story: Nothing after the credits has been played through: the National Pokédex, islands 4 to 7, the RUBY and the SAPPHIRE, MEWTWO, the Master Trainers.
+- Story: The Icefall Cave's ice puzzle has not been walked through by a test run.
+- Story: Some of what comes after the credits has not been played through yet: the second League run, the Trainer Tower, ARTICUNO, Navel Rock and Birth Island, the Master Trainers and MELTAN.
 - Free play: In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop.
-- Maps: 26 of 56 borders between outdoor maps have a step in the ground height.
+- Maps: 31 of 56 borders between outdoor maps still have a step in the ground height; two of them, Route 7 into Saffron City and Route 21 into Cinnabar Island, are a step you can see.
 - Maps: In the Safari Zone you can step slightly into one fence base.
 - Maps: On Route 16, one cell beside the gate building is a wall you cannot see: you stop with nothing in front of you. In the Safari Zone, two or three cells block you with nothing drawn there.
-- Caves: The ice in the Icefall Cave is walked like any floor: you do not slide on it, so its puzzle is skipped.
 - Maps: About 23 trees on 15 maps (Routes 8, 9 and 10, Celadon and others) have branches that hang at head height over a cell you walk on: you walk into the branches and they draw through RED.
-- Battle: DEFOG, DOUBLE HIT and PURSUIT play a plain hit instead of a look of their own.
 
 **Not built yet:**
 
