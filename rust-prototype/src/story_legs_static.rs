@@ -524,6 +524,123 @@ mod tests {
         faults
     }
 
+    // ---------------------------------------------------------------------------------------------------------------------------------
+    // Three more of what P02 hit (12-17), read before the legs are played: (a) a walk shut by a Strength boulder that no earlier act moves, (b) a way
+    // that needs a ledge jumped against its direction, (c) a Go beat whose walk is long enough to meet the watch's circle clock.
+    // ---------------------------------------------------------------------------------------------------------------------------------
+
+    /// FireRed's jump behaviours (MB_JUMP_EAST 0x38 to MB_JUMP_SOUTH 0x3b): a cell one only goes over in its own direction.
+    fn is_jump(behavior: u16) -> bool {
+        (0x38..=0x3b).contains(&behavior)
+    }
+
+    /// The world with every pushable boulder of `map` taken away.
+    fn without_boulders(world: &World, map: &str) -> World {
+        let mut w = world.clone();
+        if let Some(m) = w.maps.iter_mut().find(|m| m.id == map) {
+            m.npcs.retain(|n| !n.pushable());
+        }
+        w
+    }
+
+    /// The world with every ledge a plain cell (a jump cell may be walked on from any side).
+    fn without_ledges(world: &World) -> World {
+        let mut w = world.clone();
+        for m in &mut w.maps {
+            for b in m.behaviors.iter_mut().filter(|b| is_jump(**b)) {
+                *b = 0;
+            }
+        }
+        w
+    }
+
+    /// The maps whose boulders an act moves: Act::Clear and Act::Push name the map.
+    fn moves_boulders_of(act: &Act) -> Option<&'static str> {
+        match *act {
+            Act::Clear(map, _) | Act::Push(map) => Some(map),
+            _ => None,
+        }
+    }
+
+    /// The faults of a walk that has no way at all (not on foot, not by SURF): the way exists once a map's Strength boulders are gone (and no act before has
+    /// moved that map's: Act::Clear or Act::Push on it), or once every ledge may be jumped from any side. Returns (faults, the walks with no way and no reason found).
+    fn shut_faults(world: &World, legs: &[Leg]) -> (Vec<String>, Vec<String>) {
+        let (mut faults, mut unexplained) = (Vec::new(), Vec::new());
+        let boulder_maps: Vec<String> = world.maps.iter().filter(|m| m.npcs.iter().any(|n| n.pushable())).map(|m| m.id.clone()).collect();
+        let flat = without_ledges(world);
+        let mut moved: BTreeSet<&'static str> = BTreeSet::new();
+        for leg in legs {
+            let at_before = positions(world, leg);
+            for (n, (beat, act)) in leg.acts.iter().enumerate() {
+                if let Some(map) = moves_boulders_of(act) {
+                    moved.insert(map);
+                }
+                let (Some((map, cell)), Some(from)) = (target_of(act), at_before[n].clone()) else { continue };
+                if world.maps.iter().all(|m| m.id != map) || (from.map == map && cell.is_none()) {
+                    continue;
+                }
+                if route(world, &from, map, cell).is_some() || route_surfing(world, &from, map, cell).is_some() {
+                    continue;
+                }
+                let goal = format!("{} {:?} to {map}{}", from.map, from.cell, cell.map_or(String::new(), |c| format!(" {c:?}")));
+                let shut_by: Vec<&String> = boulder_maps.iter().filter(|b| route(&without_boulders(world, b), &from, map, cell).is_some()).collect();
+                if !shut_by.is_empty() {
+                    let open: Vec<&&String> = shut_by.iter().filter(|b| moved.contains(b.as_str())).collect();
+                    if open.is_empty() {
+                        faults.push(format!("{} {beat}: the way from {goal} is shut by a Strength boulder of {}: no act before it moves one (Act::Clear or Act::Push)", leg.id, shut_by.iter().map(|b| b.as_str()).collect::<Vec<_>>().join(", ")));
+                    }
+                    continue;
+                }
+                if route(&flat, &from, map, cell).is_some() {
+                    faults.push(format!("{} {beat}: the way from {goal} needs a ledge jumped against its direction (MB_JUMP_*): the walk cannot go that way", leg.id));
+                    continue;
+                }
+                unexplained.push(format!("{} {beat}: no way from {goal} (a script opens one, or it is shut)", leg.id));
+            }
+        }
+        (faults, unexplained)
+    }
+
+    /// Frames a step takes on foot and running (story_smoke: 16 ticks on foot, 8 running).
+    const STEP_FRAMES: usize = 16;
+    const SPRINT_FRAMES: usize = 8;
+
+    /// Half of story_watch's CIRCLE_FRAMES: the leg clock ends a walk, so a Go beat should be well inside it. Read from the source, so a change there is seen here.
+    fn half_circle() -> usize {
+        let text = include_str!("story_watch.rs");
+        let line = text.lines().find(|l| l.contains("const CIRCLE_FRAMES: u32")).expect("story_watch.rs holds CIRCLE_FRAMES");
+        let number: String = line.split('=').nth(1).expect("a value").chars().filter(|c| c.is_ascii_digit()).collect();
+        number.parse::<usize>().expect("a number") / 2
+    }
+
+    /// The beats whose Go and Sprint acts, walked one after the other along the plain way, take more than `limit` frames (the steps of the route times the frames a step takes).
+    fn long_walks(world: &World, legs: &[Leg], limit: usize) -> Vec<String> {
+        let mut out = Vec::new();
+        for leg in legs {
+            let at_before = positions(world, leg);
+            let mut totals: Vec<(&'static str, usize)> = Vec::new();
+            for (n, (beat, act)) in leg.acts.iter().enumerate() {
+                let (Act::Go(map, cell) | Act::Sprint(map, cell)) = *act else { continue };
+                let Some(from) = at_before[n].clone() else { continue };
+                if world.maps.iter().all(|m| m.id != map) {
+                    continue;
+                }
+                let Some(way) = route(world, &from, map, cell.map(|(x, y)| Cell(x, y))) else { continue };
+                let frames = way.len() * if matches!(act, Act::Sprint(..)) { SPRINT_FRAMES } else { STEP_FRAMES };
+                match totals.iter_mut().find(|t| t.0 == *beat) {
+                    Some(t) => t.1 += frames,
+                    None => totals.push((beat, frames)),
+                }
+            }
+            for (beat, frames) in totals {
+                if frames > limit {
+                    out.push(format!("{} {beat}: its walks take about {frames} frames, over {limit} (half of the watch's circle clock)", leg.id));
+                }
+            }
+        }
+        out
+    }
+
     /// The legs the three checks read: P03 to P15 (P02's three faults are fixed and its legs read clean too, so it is read as well).
     fn story_legs() -> Vec<Leg> {
         let file = legs_file();
@@ -652,6 +769,75 @@ mod tests {
         assert!(!faults.iter().any(|f| f.starts_with("BELOW ")), "{faults:#?}");
     }
 
+
+    /// Class (a) on the real data: Mt. Ember's Ruby Path B2F, walked to its stairs with no act that moves its boulders, is shut; with Act::Clear before it is not.
+    #[test]
+    fn a_walk_shut_by_a_boulder_no_act_moves_is_named() {
+        let world = world();
+        // Any cell of B2F that a walk from the floor's stairs reaches only without its boulders: found in the data.
+        let b2f = "mt_ember_ruby_path_b2f";
+        let m = world.maps.iter().find(|m| m.id == b2f).expect("B2F");
+        let from = standing(&world, b2f, m.spawn);
+        let free = without_boulders(&world, b2f);
+        let target = (0..m.height() as i32)
+            .flat_map(|y| (0..m.width() as i32).map(move |x| Cell(x, y)))
+            .find(|c| m.terrain_walkable(*c) && route(&world, &from, b2f, Some(*c)).is_none() && route_surfing(&world, &from, b2f, Some(*c)).is_none() && route(&free, &from, b2f, Some(*c)).is_some())
+            .expect("a cell of B2F that only its boulders keep the walk from");
+        let (x, y) = (target.0, target.1);
+        let shut = vec![Leg { id: "SHUT".into(), place: Some(b2f.into()), from: Some(b2f.into()), acts: vec![("b", Act::Go(b2f, Some((x, y))))], script_end: false }];
+        let (faults, _) = shut_faults(&world, &shut);
+        assert!(faults.iter().any(|f| f.starts_with("SHUT b:") && f.contains("Strength boulder") && f.contains(b2f)), "{faults:#?}");
+        let open = vec![Leg { id: "OPEN".into(), place: Some(b2f.into()), from: Some(b2f.into()), acts: vec![("b", Act::Clear(b2f, (x, y))), ("b", Act::Go(b2f, Some((x, y))))], script_end: false }];
+        let (faults, _) = shut_faults(&world, &open);
+        assert!(faults.is_empty(), "{faults:#?}");
+    }
+
+    /// Class (b) on the real data: a cell a map's ledges keep the walk from (a ledge only goes one way) is named when walked to.
+    #[test]
+    fn a_way_that_needs_a_ledge_jumped_against_its_direction_is_named() {
+        let world = world();
+        let flat = without_ledges(&world);
+        let mut found = None;
+        'maps: for m in world.maps.iter().filter(|m| m.behaviors.iter().any(|b| is_jump(*b))) {
+            let from = standing(&world, &m.id, m.spawn);
+            for y in 0..m.height() as i32 {
+                for x in 0..m.width() as i32 {
+                    let c = Cell(x, y);
+                    if m.terrain_walkable(c) && route(&world, &from, &m.id, Some(c)).is_none() && route_surfing(&world, &from, &m.id, Some(c)).is_none() && route(&flat, &from, &m.id, Some(c)).is_some()
+                        && !boulder_blocked(&world, &from, &m.id, c)
+                    {
+                        found = Some((m.id.clone(), (x, y)));
+                        break 'maps;
+                    }
+                }
+            }
+        }
+        let (map, (x, y)) = found.expect("the data holds a cell only a ledge jumped the other way reaches");
+        let map: &'static str = Box::leak(map.into_boxed_str());
+        let legs = vec![Leg { id: "LEDGE".into(), place: Some(map.into()), from: Some(map.into()), acts: vec![("b", Act::Go(map, Some((x, y))))], script_end: false }];
+        let (faults, _) = shut_faults(&world, &legs);
+        assert!(faults.iter().any(|f| f.starts_with("LEDGE b:") && f.contains("ledge jumped against")), "{map} ({x}, {y}): {faults:#?}");
+    }
+
+    fn boulder_blocked(world: &World, from: &At, map: &str, c: Cell) -> bool {
+        world.maps.iter().filter(|m| m.npcs.iter().any(|n| n.pushable())).any(|m| route(&without_boulders(world, &m.id), from, map, Some(c)).is_some())
+    }
+
+    /// Class (c): the frames of a beat's walks are the steps of its routes times the frames a step takes; over the limit is named, under it is not.
+    #[test]
+    fn a_beat_whose_walks_take_too_many_frames_is_named() {
+        let world = world();
+        let leg = |acts| vec![Leg { id: "WALK".into(), place: Some("route1".into()), from: Some("pallet".into()), acts, script_end: false }];
+        let long = leg(vec![("b", Act::Go("route1", None)), ("b", Act::Go("viridian", None))]);
+        let steps = route(&world, &standing(&world, "pallet", world.map("pallet").spawn), "viridian", None).expect("Pallet to Viridian").len();
+        assert!(steps > 10, "{steps}");
+        assert!(long_walks(&world, &long, STEP_FRAMES * steps / 2).iter().any(|f| f.starts_with("WALK b:")), "{:?}", long_walks(&world, &long, STEP_FRAMES * steps / 2));
+        assert!(long_walks(&world, &long, STEP_FRAMES * steps * 4).is_empty());
+        let running = leg(vec![("b", Act::Sprint("viridian", None))]);
+        assert!(long_walks(&world, &running, STEP_FRAMES * steps).is_empty(), "a running walk takes half the frames a step on foot does");
+        assert!(half_circle() > 10_000 && half_circle() <= 36_000, "the watch's circle clock is read from story_watch.rs: {}", half_circle());
+    }
+
     /// The three checks over the legs of the file: what they find is listed by leg and beat (the faults are what the driver is told).
     #[test]
     fn the_legs_read_clean_for_water_spars_and_hidden_people() {
@@ -664,8 +850,13 @@ mod tests {
         faults.extend(spar_faults(&world, &legs, &scripts, &people, &start));
         let (hidden, unread) = hidden_faults(&legs, &scripts, &people, &start);
         faults.extend(hidden);
+        let world_for_shut = world.clone();
         let mut world = world;
         faults.extend(onload_faults(&mut world, &legs, &scripts, &people, &start));
+        let (shut, unexplained) = shut_faults(&world_for_shut, &legs);
+        faults.extend(shut);
+        faults.extend(long_walks(&world_for_shut, &legs, half_circle()));
+        println!("no way and no reason found (a script opens one, or it is shut):\n{}", unexplained.join("\n"));
         println!("not read (cleared only by a map's own scripts):\n{}", unread.join("\n"));
         assert!(faults.is_empty(), "faults:\n{}", faults.join("\n"));
     }
