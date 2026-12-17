@@ -402,6 +402,10 @@ SPECIALS = [
     (r"move\.flags\['failcopycat'\] \|\| move\.isZ", 'EFFECT_MODERN_COPYCAT', ('own', 'copycat')),
     (r"setAbility\('simple'\)", 'EFFECT_MODERN_OWN', (('own', 'simple_beam'), ('line', 'STRINGID_MODERN_SIMPLE_BEAM'))),
     (r"setAbility\(source\.ability, source\)", 'EFFECT_MODERN_OWN', (('own', 'entrainment'), ('line', 'STRINGID_MODERN_ENTRAINMENT'))),
+    # GASTRO ACID: the target's ability suppressed (volatileStatus 'gastroacid'; the engine drops the ability to none, the party's own comes back on leaving).
+    (r"volatileStatus: 'gastroacid',", 'EFFECT_MODERN_OWN', (('own', 'gastro_acid'), ('line', 'STRINGID_MODERN_GASTRO_ACID'))),
+    # PSYCHO SHIFT: the user's status given to the target (onTryHit: move.status = source.status), the user's cured; FireRed's own line for that.
+    (r"move\.status = source\.status;", 'EFFECT_MODERN_OWN', (('own', 'psycho_shift'), ('line', 'STRINGID_PKMNSTATUSNORMAL'))),
     # SWITCHEROO: the simulator writes TRICK's code again with its own name: FireRed's TRICK, Dark.
     (r"'\[from\] move: Switcheroo'", 'EFFECT_TRICK', ('same_as', 'MOVE_TRICK')),
     (r"target\.setType\('Water'\)", 'EFFECT_MODERN_OWN', (('own', 'soak'), ('line', 'STRINGID_MODERN_SOAK'))),
