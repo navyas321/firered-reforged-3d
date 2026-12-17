@@ -199,8 +199,8 @@ mod tests {
     fn world() -> World {
         World::load(&firered_native_prototype::game_data("world.json")).unwrap()
     }
-    fn folder(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("fr3d-saves-{name}-{}", firered_native_prototype::test_run_id()));
+    fn folder(name: &str) -> firered_native_prototype::TestPath {
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-saves-{name}-{}", firered_native_prototype::test_run_id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

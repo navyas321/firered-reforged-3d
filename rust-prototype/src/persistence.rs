@@ -1061,7 +1061,7 @@ pub(crate) mod tests {
     fn quitting_asks_only_when_the_save_is_old_and_the_game_has_changed() {
         use super::super::launcher::{Act, Launcher};
         let world = world();
-        let base = std::env::temp_dir().join(format!("fr3d-quit-{}", firered_native_prototype::test_run_id()));
+        let base = firered_native_prototype::TestPath::new(format!("fr3d-quit-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&base).unwrap();
         let mut game = Game::new(&world, "pallet");
         let mut session = Session::open_with_seed(base.join("quit.json"), true, &mut game, &world, 5);
@@ -1100,7 +1100,7 @@ pub(crate) mod tests {
     #[test]
     fn the_games_time_of_day_is_saved_and_an_older_save_comes_back_at_ten() {
         let world = world();
-        let save = std::env::temp_dir().join(format!("fr3d-daytime-{}.json", firered_native_prototype::test_run_id()));
+        let save = firered_native_prototype::TestPath::new(format!("fr3d-daytime-{}.json", firered_native_prototype::test_run_id()));
         let mut game = Game::new(&world, "pallet");
         let mut session = Session::open_with_seed(save.clone(), true, &mut game, &world, 5);
         assert_eq!(session.state.day_time, 10 * 3600, "a new game starts at ten in the morning");
@@ -1126,7 +1126,7 @@ pub(crate) mod tests {
         let mut later = older;
         later.state.day_time += 3600;
         assert_eq!(before, later.content_mark(&running));
-        let _ = std::fs::remove_file(save);
+        let _ = std::fs::remove_file(save.to_path_buf());
     }
     /// R6 (0.13.0, the owner's ruling): the avatar's state is in the save. A save taken while riding loads on the same Pokemon when it is
     /// still in its slot (its kind and personality) and has not fainted; a save in which it fainted or left the party loads on foot (RD-8),
@@ -1135,7 +1135,7 @@ pub(crate) mod tests {
     fn a_save_taken_while_riding_loads_on_the_same_pokemon_or_on_foot() {
         use firered_native_prototype::riding::Mount;
         let world = world();
-        let save = std::env::temp_dir().join(format!("fr3d-ride-{}.json", firered_native_prototype::test_run_id()));
+        let save = firered_native_prototype::TestPath::new(format!("fr3d-ride-{}.json", firered_native_prototype::test_run_id()));
         let mut game = Game::new(&world, "route1");
         let mut session = Session::open_with_seed(save.clone(), true, &mut game, &world, 5);
         let data = &session.data;
@@ -1165,7 +1165,7 @@ pub(crate) mod tests {
         let mut running = Game::new(&world, "route1");
         let _ = Session::open(save.clone(), true, &mut running, &world);
         assert!(running.mount.is_none(), "a Pokemon that left the party is not ridden after a load");
-        let _ = std::fs::remove_file(save);
+        let _ = std::fs::remove_file(save.to_path_buf());
     }
     /// BL-3113 (D-296 RB-4, RB-5): a save made before 0.7.4 by the quick start (the choice never recorded, the rival's
     /// ball wrong for CHARMANDER and SQUIRTLE) loads with VAR_STARTER_MON set and the lab right; a new quick start
@@ -1176,7 +1176,7 @@ pub(crate) mod tests {
         let world = world();
         let actors = firered_native_prototype::actors::Data::source();
         for (choice, var, old_rival_ball) in [(0, 0, 0x2A), (1, 2, 0x28), (2, 1, 0x29)] {
-            let save = std::env::temp_dir().join(format!("fr3d-starter-{}-{choice}.json", firered_native_prototype::test_run_id()));
+            let save = firered_native_prototype::TestPath::new(format!("fr3d-starter-{}-{choice}.json", firered_native_prototype::test_run_id()));
             let mut game = Game::new(&world, "pallet");
             let mut session = Session::open_with_seed(save.clone(), true, &mut game, &world, 5);
             super::super::slice_start::give(&mut session, choice).unwrap();
@@ -1198,7 +1198,7 @@ pub(crate) mod tests {
             for kind in firered_native_prototype::starter::BY_VAR {
                 assert_eq!(loaded.state.events.flag_get(ball_flag(&actors, kind).unwrap()), kind == mine || kind == rival, "choice {choice}: {kind}");
             }
-            let _ = std::fs::remove_file(save);
+            let _ = std::fs::remove_file(save.to_path_buf());
         }
     }
 
@@ -1214,9 +1214,9 @@ pub(crate) mod tests {
             m.objects.retain(|o| !o.script.ends_with("Ball"));
         }
         for choice in 0..3 {
-            let save = std::env::temp_dir().join(format!("fr3d-unsettled-{}-{choice}.json", firered_native_prototype::test_run_id()));
+            let save = firered_native_prototype::TestPath::new(format!("fr3d-unsettled-{}-{choice}.json", firered_native_prototype::test_run_id()));
             let mut game = Game::new(&world, "pallet");
-            let mut session = Session::open_with_seed(save, true, &mut game, &world, 5);
+            let mut session = Session::open_with_seed(save.to_path_buf(), true, &mut game, &world, 5);
             super::super::slice_start::give(&mut session, choice).unwrap();
             // As 0.7.3 left it: the choice not recorded.
             session.state.events.var_set(VAR_STARTER_MON, 0).unwrap();
@@ -1238,14 +1238,14 @@ pub(crate) mod tests {
         let world = world();
         for name in ["v0.2.0-save-a.json", "v0.2.0-save-b.json"] {
             let fixture = std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("tests/fixtures").join(name);
-            let copy = std::env::temp_dir().join(format!("fr3d-{}-{name}", firered_native_prototype::test_run_id()));
+            let copy = firered_native_prototype::TestPath::new(format!("fr3d-{}-{name}", firered_native_prototype::test_run_id()));
             std::fs::copy(&fixture, &copy).unwrap_or_else(|e| panic!("{name}: {e}"));
             let mut game = Game::new(&world, "pallet");
             let session = Session::open_with_seed(copy.clone(), true, &mut game, &world, 1);
             assert!(session.error.is_empty(), "{name}: {}", session.error);
             assert!(!session.state.party.is_empty(), "{name}: the team");
             assert!(world.maps.iter().any(|m| m.id == game.map), "{name}: the position");
-            let _ = std::fs::remove_file(copy);
+            let _ = std::fs::remove_file(copy.to_path_buf());
         }
     }
 
@@ -1267,13 +1267,13 @@ pub(crate) mod tests {
             let file = std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("tests/fixtures").join(name);
             let card = read_summary(&file, &data, &world).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert_eq!((card.place.as_str(), card.badges, card.play_seconds), (place, badges, seconds), "{name}: its card");
-            let copy = std::env::temp_dir().join(format!("fr3d-owner-{}-{name}", firered_native_prototype::test_run_id()));
+            let copy = firered_native_prototype::TestPath::new(format!("fr3d-owner-{}-{name}", firered_native_prototype::test_run_id()));
             std::fs::copy(&file, &copy).unwrap();
             let mut game = Game::new(&world, "pallet");
             let session = Session::open_with_seed(copy.clone(), true, &mut game, &world, 1);
             assert!(session.error.is_empty(), "{name}: {}", session.error);
             let _ = std::fs::remove_file(previous_of(&copy).unwrap_or_default());
-            let _ = std::fs::remove_file(copy);
+            let _ = std::fs::remove_file(copy.to_path_buf());
         }
     }
 
@@ -1317,7 +1317,7 @@ pub(crate) mod tests {
         for (what, change) in cases {
             let mut json = raw.clone();
             change(json["actors"]["cerulean_center"].as_array_mut().unwrap());
-            let copy = std::env::temp_dir().join(format!("fr3d-wrong-{}-{}.json", firered_native_prototype::test_run_id(), what.len()));
+            let copy = firered_native_prototype::TestPath::new(format!("fr3d-wrong-{}-{}.json", firered_native_prototype::test_run_id(), what.len()));
             std::fs::write(&copy, serde_json::to_vec(&json).unwrap()).unwrap();
             let refused = read_summary(&copy, &data, &world);
             let _ = std::fs::remove_file(&copy);
@@ -1349,7 +1349,7 @@ pub(crate) mod tests {
                 {"local_id": 3, "at": [20, 7], "movement": 10},
                 {"local_id": SEAGALLOP, "at": [parked.0, parked.1], "movement": 9},
             ]);
-            let copy = std::env::temp_dir().join(format!("fr3d-parked-{}-{n}.json", firered_native_prototype::test_run_id()));
+            let copy = firered_native_prototype::TestPath::new(format!("fr3d-parked-{}-{n}.json", firered_native_prototype::test_run_id()));
             std::fs::write(&copy, serde_json::to_vec(&json).unwrap()).unwrap();
             let card = read_summary(&copy, &data, &world);
             assert!(card.is_ok(), "{parked:?}: {:?}", card.err());
@@ -1387,13 +1387,13 @@ pub(crate) mod tests {
         names.sort();
         assert!(names.len() >= 11, "the kept saves: {names:?}");
         for name in names {
-            let copy = std::env::temp_dir().join(format!("fr3d-kept-{}-{name}", firered_native_prototype::test_run_id()));
+            let copy = firered_native_prototype::TestPath::new(format!("fr3d-kept-{}-{name}", firered_native_prototype::test_run_id()));
             std::fs::copy(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("tests/fixtures").join(&name), &copy).unwrap();
             let mut game = Game::new(&world, "pallet");
             let session = Session::open_with_seed(copy.clone(), true, &mut game, &world, 1);
             assert!(session.error.is_empty(), "{name}: {}", session.error);
             let _ = std::fs::remove_file(previous_of(&copy).unwrap_or_default());
-            let _ = std::fs::remove_file(copy);
+            let _ = std::fs::remove_file(copy.to_path_buf());
         }
     }
 
@@ -1426,7 +1426,7 @@ pub(crate) mod tests {
         let world = world();
         let fixtures = ["v0.10.0-save.json", "v0.15.0-save.json", "v0.17.0-save.json", "v0.17.4-save.json"];
         for name in fixtures {
-            let copy = std::env::temp_dir().join(format!("fr3d-carry-{}-{name}", firered_native_prototype::test_run_id()));
+            let copy = firered_native_prototype::TestPath::new(format!("fr3d-carry-{}-{name}", firered_native_prototype::test_run_id()));
             std::fs::copy(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("tests/fixtures").join(name), &copy).unwrap_or_else(|e| panic!("{name}: {e}"));
             let mut game = Game::new(&world, "pallet");
             let mut session = Session::open_with_seed(copy.clone(), true, &mut game, &world, 1);
@@ -1441,13 +1441,13 @@ pub(crate) mod tests {
             assert!(again.error.is_empty(), "{name} (saved again): {}", again.error);
             assert_eq!(kept(&again, &game2), expected(), "{name}: after the tip saved it");
             let _ = std::fs::remove_file(previous_of(&copy).unwrap_or_default());
-            let _ = std::fs::remove_file(copy);
+            let _ = std::fs::remove_file(copy.to_path_buf());
         }
         // A save the tip wrote itself, from a game that holds the same things.
-        let own = std::env::temp_dir().join(format!("fr3d-carry-{}-tip.json", firered_native_prototype::test_run_id()));
+        let own = firered_native_prototype::TestPath::new(format!("fr3d-carry-{}-tip.json", firered_native_prototype::test_run_id()));
         let mut game = Game::new(&world, "pallet");
         let mut session = Session::open_with_seed(own.clone(), true, &mut game, &world, 3);
-        let from = std::env::temp_dir().join(format!("fr3d-carry-{}-from.json", firered_native_prototype::test_run_id()));
+        let from = firered_native_prototype::TestPath::new(format!("fr3d-carry-{}-from.json", firered_native_prototype::test_run_id()));
         std::fs::copy(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("tests/fixtures/v0.17.4-save.json"), &from).unwrap();
         let mut loaded_game = Game::new(&world, "pallet");
         let loaded = Session::open_with_seed(from.clone(), true, &mut loaded_game, &world, 1);
@@ -1475,7 +1475,7 @@ pub(crate) mod tests {
     fn a_damaged_save_loads_from_its_previous_file() {
         use super::super::files::{Card, Slot, card, path, previous};
         let world = world();
-        let base = std::env::temp_dir().join(format!("fr3d-damaged-{}", firered_native_prototype::test_run_id()));
+        let base = firered_native_prototype::TestPath::new(format!("fr3d-damaged-{}", firered_native_prototype::test_run_id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
         let save = path(&base, Slot::Manual(1));
@@ -1511,7 +1511,7 @@ pub(crate) mod tests {
     fn an_unreadable_save_is_written_over_with_no_copy() {
         use super::super::files::{Card, Slot, card, path};
         let world = world();
-        let base = std::env::temp_dir().join(format!("fr3d-unreadable-{}", firered_native_prototype::test_run_id()));
+        let base = firered_native_prototype::TestPath::new(format!("fr3d-unreadable-{}", firered_native_prototype::test_run_id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
         let save = path(&base, Slot::Manual(1));
@@ -1561,7 +1561,7 @@ pub(crate) mod tests {
     #[test]
     fn the_save_remembers_story_or_free_play() {
         let world = world();
-        let dir = std::env::temp_dir().join(format!("fr3d-play-{}", firered_native_prototype::test_run_id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-play-{}", firered_native_prototype::test_run_id()));
         let _ = std::fs::create_dir_all(&dir);
         for play in [Play::Story, Play::Free] {
             let save = dir.join(format!("{play:?}.json"));
@@ -1591,7 +1591,7 @@ pub(crate) mod tests {
         loaded.save_now(&again).unwrap();
         let mut third = Game::new(&world, "pallet");
         assert_eq!(Session::open(save, true, &mut third, &world).state.play(), Play::Free, "never turned into a Story save");
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
     }
 
     /// Y-6 (0.10.0 S-3): the save keeps the player's and the rival's names; a save without them says RED and BLUE; a
@@ -1599,7 +1599,7 @@ pub(crate) mod tests {
     #[test]
     fn the_save_keeps_the_names() {
         let world = world();
-        let dir = std::env::temp_dir().join(format!("fr3d-names-{}", firered_native_prototype::test_run_id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-names-{}", firered_native_prototype::test_run_id()));
         let _ = std::fs::create_dir_all(&dir);
         let save = dir.join("named.json");
         let mut game = Game::new(&world, "pallet");
@@ -1612,7 +1612,7 @@ pub(crate) mod tests {
         assert_eq!((loaded.state.player_name(), loaded.state.rival_name()), ("FIRE", "GARY"));
         assert_eq!(read_summary(&save, &loaded.data, &world).unwrap().player, "FIRE");
         assert_eq!(loaded.data.trainer(326).unwrap().label(loaded.state.rival_name()), "RIVAL GARY");
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
     }
 
     #[test]
@@ -1637,7 +1637,7 @@ pub(crate) mod tests {
     pub(crate) fn a_save_made_under_one_preset_loads_under_the_other_with_every_pokemon_unchanged() {
         use firered_native_prototype::core::{BoxPokemon, OtId, Pokemon, Rules, State};
         let world = world();
-        let path = std::env::temp_dir().join(format!("fr3d-preset-swap-{}.json", firered_native_prototype::test_run_id()));
+        let path = firered_native_prototype::TestPath::new(format!("fr3d-preset-swap-{}.json", firered_native_prototype::test_run_id()));
         let _ = std::fs::remove_file(&path);
         // Every Pokemon of the team as the save writes it (level, HP, status, nature, moves, EVs, IVs and the rest) and the boxes' forms, without the PP
         // and the stats: both are worked out from the rules' numbers (a preset's base stats and PP, MP-1), so a Pokemon's numbers move with the preset by
@@ -1718,7 +1718,7 @@ pub(crate) mod tests {
     pub(crate) fn the_hit_points_keep_in_step_with_the_most_hp_when_the_rules_change() {
         use firered_native_prototype::core::{OtId, Pokemon, Rules};
         let world = world();
-        let path = std::env::temp_dir().join(format!("fr3d-hp-swap-{}-{:?}.json", firered_native_prototype::test_run_id(), std::thread::current().id()));
+        let path = firered_native_prototype::TestPath::new(format!("fr3d-hp-swap-{}-{:?}.json", firered_native_prototype::test_run_id(), std::thread::current().id()));
         for (from, to) in [(Rules::modern(), Rules::firered()), (Rules::firered(), Rules::modern())] {
             for start in [Some(1u16), Some(20), None] {
                 let _ = std::fs::remove_file(&path);
@@ -1756,7 +1756,7 @@ pub(crate) mod tests {
     pub(crate) fn autosave_follows_the_rules_and_a_0_6_0_save_takes_its_preset() {
         use firered_native_prototype::core::Rules;
         let world = world();
-        let dir = std::env::temp_dir().join(format!("fr3d-autosave-{}-{:?}", firered_native_prototype::test_run_id(), std::thread::current().id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-autosave-{}-{:?}", firered_native_prototype::test_run_id(), std::thread::current().id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("native-state.json");
@@ -1794,7 +1794,7 @@ pub(crate) mod tests {
     fn the_three_saves_share_one_autosave_that_remembers_its_save() {
         use super::super::files::{Slot, path};
         let world = world();
-        let base = std::env::temp_dir().join(format!("fr3d-autosave-one-{}", firered_native_prototype::test_run_id()));
+        let base = firered_native_prototype::TestPath::new(format!("fr3d-autosave-one-{}", firered_native_prototype::test_run_id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
         assert_eq!(recovery_path(&path(&base, Slot::Manual(2))), path(&base, Slot::Autosave));
@@ -1822,7 +1822,7 @@ pub(crate) mod tests {
     fn saving_over_another_game_leaves_nothing_of_it() {
         use super::super::files::{Slot, path, previous};
         let world = world();
-        let base = std::env::temp_dir().join(format!("fr3d-save-choice-{}", firered_native_prototype::test_run_id()));
+        let base = firered_native_prototype::TestPath::new(format!("fr3d-save-choice-{}", firered_native_prototype::test_run_id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
         // Game A in SAVE 1, saved twice (so it has a previous file).
@@ -1974,7 +1974,7 @@ pub(crate) mod tests {
         session.follow_shoes(&mut game);
         assert!(game.running_shoes && session.state.has_running_shoes() && !session.shoes_pending(&game), "Modern to Original keeps them");
         // An old save: it ran (`running_shoes` on in every save before the split) and has no flag.
-        let save = std::env::temp_dir().join(format!("fr3d-shoes-{}-{:?}.json", firered_native_prototype::test_run_id(), std::thread::current().id()));
+        let save = firered_native_prototype::TestPath::new(format!("fr3d-shoes-{}-{:?}.json", firered_native_prototype::test_run_id(), std::thread::current().id()));
         for (shoes, kept) in [(true, true), (false, false)] {
             let mut game = Game::new(&world, "pallet");
             let mut old = Session::open_with_seed(save.clone(), true, &mut game, &world, 5);

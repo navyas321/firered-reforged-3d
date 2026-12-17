@@ -3584,7 +3584,7 @@ mod tests {
         let mut game = firered_native_prototype::Game::new(&world, "pallet");
         let pages = vec!["A line that prints a letter at a time.".to_string()];
         game.dialogue = Some(("TEST".to_string(), pages.clone(), 0));
-        let dir = std::env::temp_dir().join(format!("fr3d-take-still-{}", firered_native_prototype::test_run_id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-take-still-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut sm = StorySmoke::new(true, dir.join("story-smoke-result.json"), dir.join("saves"));
         sm.still_due = Some(0);
@@ -3659,7 +3659,7 @@ mod tests {
     /// by `forget_due_still`, which main.rs runs before `drive`, so `take_still` has nothing due on it.
     #[test]
     fn a_frame_drive_leaves_early_has_no_due_still() {
-        let dir = std::env::temp_dir().join(format!("fr3d-forget-still-{}", firered_native_prototype::test_run_id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-forget-still-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut sm = StorySmoke::new(true, dir.join("story-smoke-result.json"), dir.join("saves"));
         sm.still_due = Some(3);

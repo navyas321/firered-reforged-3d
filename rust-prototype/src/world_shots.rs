@@ -656,8 +656,8 @@ mod tests {
         assert_eq!(shots[0].follower.as_deref(), Some("PIKACHU"));
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "cerulean");
-        let path = std::env::temp_dir().join(format!("fr3d-shot-follower-{}.json", firered_native_prototype::test_run_id()));
-        let mut session = super::super::persistence::Session::open_with_seed(path, false, &mut game, &world, 7);
+        let path = firered_native_prototype::TestPath::new(format!("fr3d-shot-follower-{}.json", firered_native_prototype::test_run_id()));
+        let mut session = super::super::persistence::Session::open_with_seed(path.to_path_buf(), false, &mut game, &world, 7);
         let mut trail = Trail::default();
         let head = [22., 20.];
         with_follower(&mut session, "PIKACHU", &mut trail, "cerulean", head, 0.).unwrap();
@@ -689,7 +689,7 @@ mod tests {
         use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "pallet");
-        let dir = std::env::temp_dir().join(format!("fr3d-shot-drawn-{}", firered_native_prototype::test_run_id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-shot-drawn-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let session = super::super::persistence::Session::open_with_seed(dir.join("save.json"), false, &mut game, &world, 7);
         let shots = parse(r#"[{"name": "a", "map": "pallet", "x": 12, "z": 8, "look": 0, "pitch": 0.42},
@@ -808,7 +808,7 @@ mod tests {
         use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "pallet");
-        let dir = std::env::temp_dir().join(format!("fr3d-shot-same-map-{}", firered_native_prototype::test_run_id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-shot-same-map-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let session = super::super::persistence::Session::open_with_seed(dir.join("save.json"), false, &mut game, &world, 7);
         let shots = parse(r#"[{"name": "a", "map": "pallet", "x": 12, "z": 8, "look": 0, "pitch": 0.42},
@@ -906,8 +906,8 @@ mod tests {
         assert_eq!(shots[0].surf.as_deref(), Some("LAPRAS"));
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "route19");
-        let path = std::env::temp_dir().join(format!("fr3d-shot-surf-{}.json", firered_native_prototype::test_run_id()));
-        let mut session = super::super::persistence::Session::open_with_seed(path, false, &mut game, &world, 7);
+        let path = firered_native_prototype::TestPath::new(format!("fr3d-shot-surf-{}.json", firered_native_prototype::test_run_id()));
+        let mut session = super::super::persistence::Session::open_with_seed(path.to_path_buf(), false, &mut game, &world, 7);
         // Route 19's first rows are Fuchsia's beach (land); row 20 is open sea.
         game.position = Cell(10, 1);
         assert!(on_water(&mut session, "LAPRAS", &mut game, &world).is_err(), "land is no water to surf on");
