@@ -114,6 +114,7 @@ pub(super) const BEATS: &[Beat] = &[
         name: "The Indigo Plateau again, through Victory Road",
         reached: |w| w.s.game.map == "indigo_plateau" || w.s.game.map == "indigo_center",
         acts: &[
+            Act::Heal("viridian_center"),
             Act::Sail("victory_road_1f", None),
             Act::Push("victory_road_1f"),
             Act::Go("victory_road_2f", None),
@@ -139,7 +140,7 @@ pub(super) const BEATS: &[Beat] = &[
     Beat {
         name: "The ferry from Vermilion City to Seven Island",
         reached: |w| landed(w, "seven_island"),
-        acts: &[Act::Fly("vermilion"), Act::Ferry("vermilion", "FerrySailor", "Seven Island")],
+        acts: &[Act::Fly("vermilion"), Act::Heal("vermilion_center"), Act::Ferry("vermilion", "FerrySailor", "Seven Island")],
     },
     // The lobby is across the water from Seven Island's town (the static leg check, P11: a Go there crosses water, which needs SURF): it is sailed to.
     Beat { name: "The Trainer Tower's lobby", reached: |w| w.s.game.map == "trainer_tower_lobby", acts: &[Act::Sail("trainer_tower_lobby", None), Act::Heal("trainer_tower_lobby")] },
@@ -155,7 +156,7 @@ pub(super) const BEATS: &[Beat] = &[
     Beat {
         name: "ARTICUNO fought in the Seafoam Islands",
         reached: |w| flag(w, 0x2BE),
-        acts: &[Act::Sail("seafoam_islands_b4f", Some("Articuno")), Act::Talk("seafoam_islands_b4f", "Articuno")],
+        acts: &[Act::Heal("fuchsia_center"), Act::Sail("seafoam_islands_b4f", Some("Articuno")), Act::Talk("seafoam_islands_b4f", "Articuno")],
     },
     // HO-OH, LUGIA and DEOXYS: a catch sets FLAG_FOUGHT_* (0x2F3, 0x2F2, 0x2E4), a win sets the flew-away flag instead (0x2F6, 0x2F5,
     // 0x2F7: NavelRock_Summit scripts.inc 70/75, NavelRock_Base 65/70, BirthIsland_Exterior 92/97); the smoke wins, so either is the beat.
@@ -166,7 +167,7 @@ pub(super) const BEATS: &[Beat] = &[
     Beat {
         name: "The ferry from Vermilion City to Navel Rock",
         reached: |w| landed(w, "navel_rock"),
-        acts: &[Act::Fly("vermilion"), Act::Ferry("vermilion", "FerrySailor", "Navel Rock")],
+        acts: &[Act::Fly("vermilion"), Act::Heal("vermilion_center"), Act::Ferry("vermilion", "FerrySailor", "Navel Rock")],
     },
     Beat { name: "HO-OH fought on Navel Rock's summit", reached: |w| flag(w, 0x2F3) || flag(w, 0x2F6), acts: &[Act::Go("navel_rock_summit", Some((9, 12)))] },
     Beat {
@@ -179,7 +180,7 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| w.s.game.map == "vermilion",
         acts: &[Act::Go("navel_rock_harbor", None), Act::Ferry("navel_rock_harbor", "Sailor", "Vermilion")],
     },
-    Beat { name: "The ferry from Vermilion City to Birth Island", reached: |w| landed(w, "birth_island"), acts: &[Act::Ferry("vermilion", "FerrySailor", "Birth Island")] },
+    Beat { name: "The ferry from Vermilion City to Birth Island", reached: |w| landed(w, "birth_island"), acts: &[Act::Heal("vermilion_center"), Act::Ferry("vermilion", "FerrySailor", "Birth Island")] },
     Beat {
         name: "Navel Rock and Birth Island (the tickets as the game gives them: check first)",
         reached: |w| flag(w, 0x2E4) || flag(w, 0x2F7),
@@ -197,7 +198,7 @@ pub(super) const BEATS: &[Beat] = &[
     Beat {
         name: "One Master Trainer beaten (the game's own, master_trainers.rs)",
         reached: |w| w.session.state.masters.won.contains_key(&1), // Route 4's MASTER_001 is kind 1 (master_trainers.rs): the Book takes only a win (record_win)
-        acts: &[Act::Go("route4", None), Act::Talk("route4", "Master_001")],
+        acts: &[Act::Heal("vermilion_center"), Act::Go("route4", None), Act::Talk("route4", "Master_001")],
     },
     // ---- P15: MELTAN, the Power Plant's ball after the Hall of Fame (Route 10 on foot, the plant's door by SURF).
     Beat {
@@ -205,7 +206,7 @@ pub(super) const BEATS: &[Beat] = &[
         // The witness is the gift's own flag, not a party member: a team already of six (five kinds, the EGG, CELIO's starter) sends MELTAN to the PC
         // (OwnScene_PowerPlant_Meltan_ToPC), and both ways end at OwnScene_PowerPlant_Meltan_SetGiven, which sets FLAG_GAME_GIFT_MELTAN (0x0C5).
         reached: |w| flag(w, FLAG_GAME_GIFT_MELTAN) || w.session.data.ids.get("SPECIES_MELTAN").is_some_and(|id| w.session.state.party.iter().any(|m| m.species == *id)),
-        acts: &[Act::Go("route10", None), Act::Sail("power_plant", None), Act::Take("PowerPlantMeltan")],
+        acts: &[Act::Heal("route4_center"), Act::Go("route10", None), Act::Sail("power_plant", None), Act::Take("PowerPlantMeltan")],
     },
 ];
 
@@ -300,6 +301,26 @@ mod tests {
         let flags: serde_json::Value = serde_json::from_str(include_str!("../game-flags.json")).unwrap();
         let row = find(&flags, "name", "FLAG_GAME_GIFT_MELTAN").expect("the flag is a flag of the game");
         assert_eq!(row["number"], format!("0x{FLAG_GAME_GIFT_MELTAN:03X}"), "the beat's number is the flag's own");
+    }
+
+    /// P10 to P15 each heal at a Center before their first wild area or trainer fight (P09.3: the state P08 leaves has the team fainted and the cave's wild
+    /// PARASECT whited the run out). The Fly beats are reached on arrival, so a heal never follows a Fly in the same beat as the beat's only act: it is in the
+    /// act list before the first act that walks to the fights, in the beat the name gives.
+    #[test]
+    fn every_leg_after_p09_heals_before_its_first_fights() {
+        let first_heal_before = |beat: &str, fight_act: &dyn Fn(&Act) -> bool| {
+            let b = BEATS.iter().find(|b| b.name == beat).unwrap_or_else(|| panic!("no beat {beat}"));
+            let heal = b.acts.iter().position(|a| matches!(a, Act::Heal(_))).unwrap_or_else(|| panic!("{beat}: no Heal"));
+            let fight = b.acts.iter().position(|a| fight_act(a)).unwrap_or_else(|| panic!("{beat}: no walk to the fights"));
+            assert!(heal < fight, "{beat}: the heal comes after the walk");
+        };
+        first_heal_before("The Indigo Plateau again, through Victory Road", &|a| matches!(a, Act::Sail("victory_road_1f", _)));
+        first_heal_before("The ferry from Vermilion City to Seven Island", &|a| matches!(a, Act::Ferry(..)));
+        first_heal_before("ARTICUNO fought in the Seafoam Islands", &|a| matches!(a, Act::Sail("seafoam_islands_b4f", _)));
+        first_heal_before("The ferry from Vermilion City to Navel Rock", &|a| matches!(a, Act::Ferry(..)));
+        first_heal_before("The ferry from Vermilion City to Birth Island", &|a| matches!(a, Act::Ferry(..)));
+        first_heal_before("One Master Trainer beaten (the game's own, master_trainers.rs)", &|a| matches!(a, Act::Go("route4", _)));
+        first_heal_before("MELTAN met (PR #458)", &|a| matches!(a, Act::Go("route10", _)));
     }
 
     /// Every Act::Fly of this file's beats names a town of Kanto whose section the FLY map has a fly spot for, from any Kanto town's FLY map (the towns are visited by the
