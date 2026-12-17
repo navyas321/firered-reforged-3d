@@ -11,7 +11,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - **Battles right where you stand.** No cut to a battle screen: a wild Pokémon or a trainer takes you on in the world, and you walk on from the same spot. Every move has its own look and FireRed's sound cues.
 - **Wild Pokémon live in the world.** They walk and fly in the grass where you can see them, and you walk into one to battle it.
 - **Let's Go's look.** All 151 Pokémon as animated 3D models, Let's Go's own model of every person, and Let's Go's scenery and furniture across Kanto and the Sevii Islands, made from your own copy of the game. Rooms are built from Let's Go's furniture on FireRed's floor plans.
-- **A Pokémon that follows you**, riding, fishing, the BICYCLE, and CUT, FLASH and FLY with no HMs needed (Modern rules).
+- **A Pokémon that follows you**, riding, fishing, the BICYCLE, and CUT, FLASH and FLY with no Pokémon that knows them (Modern rules; the badge and its HM are still needed).
 - **A camera you control.** Third person, turned with the mouse or the right stick. It rises over a wall behind you and fades a tree so you still see yourself. Coming out of a door, the camera keeps behind RED instead of dropping inside the building he left.
 - **Doors that open.** Let's Go's doors open as RED walks in; every FireRed door of a drawn building has one.
 - **Screens and lights.** Monitors, signs and lights glow and animate.
