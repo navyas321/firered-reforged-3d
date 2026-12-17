@@ -7,6 +7,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 ### What is new in 1.0.1
 
 - **Seven moves show their effect in battle.** CONFUSION, FAKE OUT, FLASH, GROWTH, HARDEN, HAZE and PSYCHIC drew nothing when used; each now has its own look.
+- **Event tickets work on older saves.** A save from 0.17.0 to 0.20.6 that holds an event ticket can now sail to Navel Rock and Birth Island.
 
 (Draft: lists only what is merged on the line. Each further fix is added here when it merges; nothing is promised for the open ones.)
 
