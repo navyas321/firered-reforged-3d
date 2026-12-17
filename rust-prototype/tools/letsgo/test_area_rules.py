@@ -381,3 +381,26 @@ def test_mc11_census_no_rock_of_victory_roads_floors_is_a_face_of_a_stone():
             small = [(r['key'], len(r['tris'])) for r in rocks if len(r['tris']) < 12]
             assert not small, (mid, small[:5])
             models.cache.clear()
+
+
+def test_a_rock_bank_that_reaches_a_walkable_cell_at_all_is_dropped_but_a_tree_is_not():
+    """BUG-d154595f / BUG-b63569f9: a rock bank (fill at the blocked cell (4, 2)) reaches a quarter into the walkable cell (3, 2) beside it and stands 0.4
+    above the road there: under half of the cell, so the half rule kept it as a hump. A bank goes at the first sample; a tree fill reaching as far stays."""
+    import import_letsgo_field as imp
+    fm = made_map(['X' * 8 for _ in range(5)][:2] + ['XXX.XXXX'] + ['X' * 8] * 2)
+    strip = [(3.2, 0.5, 1.8), (3.7, 0.5, 1.8), (3.7, 0.5, 2.2)]      # over the walkable cell (3, 2), 0.5 wide, 0.4 over a ground of 0.1
+    assert 0 < len({s for s in world_fit.low_samples(strip, 0.1, world_fit.HEAD) if (s[0] // world_fit.SUB, s[1] // world_fit.SUB) == (3, 2)}) < world_fit.SUB * world_fit.SUB / 2
+    tris = [((4, 2), strip)]
+    assert imp.fills_on_ways(fm, lambda x, z: 0.1, set(), [], tris) == set(), 'the half rule alone leaves it'
+    assert imp.fills_on_ways(fm, lambda x, z: 0.1, set(), [], tris, banks={(4, 2)}) == {(4, 2)}
+    assert imp.fills_on_ways(fm, lambda x, z: 0.1, set(), [], tris, banks={(9, 9)}) == set(), 'another fill is a bank, not this one'
+
+
+def test_bank_fill_cells_are_the_fills_of_rock_and_soil_alone(monkeypatch):
+    import import_letsgo_field as imp
+    mats = {'bank.glb': ['rock01_com_grass01_com', 'rock01_com_soil08_com'], 'tree.glb': ['tree06_01'], 'mixed.glb': ['rock01_com_grass01_com', 'tree004_sha']}
+    monkeypatch.setattr(imp.world_fit, 'glb_triangles', lambda tmp, materials=False: [(0, m, [(0, 0, 0)] * 3) for m in mats[tmp]])
+    monkeypatch.setattr(imp.scenery_kinds, 'is_standing', lambda m, cave=False: True)
+    sources = [('bank.glb', [(17.0, 0.0, 3.0, 1.0)]), ('tree.glb', [(5.0, 0.0, 5.0, 1.0)]), ('mixed.glb', [(8.0, 0.0, 8.0, 1.0)])]
+    assert imp.bank_fill_cells(sources, False) == {(17, 3)}
+    assert imp.bank_fill_cells(sources, True) == set(), 'a cave has no bank'

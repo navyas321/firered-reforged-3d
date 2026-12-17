@@ -1148,13 +1148,17 @@ def water_on_tiles(tri, wet):
     return False
 
 
-def fills_on_ways(fm, ground, ways, other_tris, fill_tris):
+def fills_on_ways(fm, ground, ways, other_tris, fill_tris, banks=frozenset()):
     """S-3, measured as drawn: the fills to drop so that none stands on a cell one walks on or covers a way in. A cell
     is covered when half or more of its samples hold geometry between HIGH and head height (any height above HIGH on a
     way in), counting the other scenes' things as they are drawn; of the fills that reach into it the one with the most
     samples goes first, until no cell is covered by a fill. Door cells (where a building stands) are not counted.
     `fill_tris`: [(cell, triangle)] of the fills' scene, each triangle with the cell of the fill that emitted it (`fill_triangles`): a
-    fill owns the triangles it emitted, whichever cell they stand over. Returns the set of fill cells to drop."""
+    fill owns the triangles it emitted, whichever cell they stand over. Returns the set of fill cells to drop.
+    `banks`: the cells of fills that are a rock or soil bank (`bank_fill_cells`): a bank is the rim of a blocked cell, never a thing one walks past, so
+    it is dropped as soon as ANY of its samples stands on a cell one walks on, not only at half the cell (BUG-d154595f: a rock bank over a blocked cell
+    reached a quarter into the walkable cell beside it and stood 0.25 to 0.5 above the road as a hump; BUG-b63569f9: Lavender's soil bank beside the
+    south exit). A dropped fill leaves the game's own filler on the blocked cell."""
     SUB = world_fit.SUB
     half = SUB * SUB / 2
     doors = {tuple(wp['at']) for wp in fm.get('warps', [])}
@@ -1172,6 +1176,9 @@ def fills_on_ways(fm, ground, ways, other_tris, fill_tris):
     for cell, tri in fill_tris:
         add(tri, tuple(cell))
     dropped = set()
+    for ss in low.values():
+        for owners in ss.values():
+            dropped |= {o for o in owners if o is not None and o in banks}
     while True:
         worst = None
         for table in (low, far):
@@ -1227,6 +1234,19 @@ def fill_triangles(sources, cave):
             _THING_TRIS[tmp] = [t for _, m_, t in world_fit.glb_triangles(tmp, materials=True) if scenery_kinds.is_standing(m_, cave)]
         for x, y, z, k in places:
             out += [((round(x), round(z)), [(v[0] * k + x, v[1] * k + y, v[2] * k + z) for v in tri]) for tri in _THING_TRIS[tmp]]
+    return out
+
+
+def bank_fill_cells(sources, cave):
+    """The cells of the fills that are a bank: a thing whose every standing piece is of a rock or soil material (rock01_*), with no tree, hedge or boulder
+    of its own. `sources` as `fill_triangles` takes them."""
+    out = set()
+    if cave:      # a cave's rock is its own wall (stand_in), not a rim of blocked cells: no bank
+        return out
+    for tmp, places in sources:
+        mats = {str(m_) for _, m_, t in world_fit.glb_triangles(tmp, materials=True) if scenery_kinds.is_standing(m_, cave)}
+        if mats and all(m.startswith('rock01') for m in mats):
+            out |= {(round(x), round(z)) for x, y, z, k in places}
     return out
 
 
@@ -4025,7 +4045,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # of each thing's own file at each place (no scene is merged to be measured); the scene is merged once, after.
         ways = area_rules.ways_in(fm)
         others = [t for p_, m_, t in mat_tris if scenery_kinds.is_standing(m_, cave) and not world_fit.walk_through(p_)]
-        dropped = fills_on_ways(fm, ground_final, ways, others, fill_triangles(sources, cave))
+        dropped = fills_on_ways(fm, ground_final, ways, others, fill_triangles(sources, cave), bank_fill_cells(sources, cave))
         if dropped:
             for f in heights['fill']:
                 if tuple(f['cell']) in dropped:
