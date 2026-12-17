@@ -45,16 +45,16 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 
 **Faults we know of:**
 
-- Maps: Here and there a place is drawn wrong: a tree, hedge or rock can stand a little above the ground, Pallet Town's pond water shows a darker patch beside a lighter strip, Route 18 has a grass hump on its east edge, and Lavender has a tan block beside its south exit.
+- Maps: Here and there a place is drawn wrong: Pallet Town's pond water shows a darker patch beside a lighter strip, Route 18 has a grass hump on its east edge, and Lavender has a tan block beside its south exit.
 - Game: In play-test runs, two long checks did not finish in time: the one that plays every move's look in battle, and the controller check through the team screen and the boxes.
 - Game: The game can pause for a moment as you cross from one map into the next.
 - Story: The Icefall Cave's ice puzzle has not been walked through by a test run.
 - Story: Some of what comes after the credits has not been played through yet: the second League run, the Trainer Tower, ARTICUNO, Navel Rock and Birth Island, the Master Trainers and MELTAN.
 - Free play: In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop.
-- Maps: 31 of 56 borders between outdoor maps still have a step in the ground height; two of them, Route 7 into Saffron City and Route 21 into Cinnabar Island, are a step you can see.
+- Maps: 31 of 56 borders between outdoor maps still have a step in the ground height; the biggest, Route 21 into Cinnabar Island, is a step you can see.
 - Maps: In the Safari Zone you can step slightly into one fence base.
 - Maps: On Route 16, one cell beside the gate building is a wall you cannot see: you stop with nothing in front of you. In the Safari Zone, two or three cells block you with nothing drawn there.
-- Maps: About 23 trees on 15 maps (Routes 8, 9 and 10, Celadon and others) have branches that hang at head height over a cell you walk on: you walk into the branches and they draw through RED.
+- Maps: About two dozen trees on 15 maps (Routes 8, 9 and 10, Celadon and others) have branches that hang at head height over a cell you walk on: you walk into the branches and they draw through RED.
 
 **Not built yet:**
 
