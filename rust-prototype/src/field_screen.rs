@@ -1389,6 +1389,83 @@ fn start_trainer_battle(
     battle.learn.clear();
     Ok(())
 }
+/// How a trainer's battle played out in `headless_trainer_fight`: whether the player's team won, and, for a loss, who beat it and with how many of
+/// the trainer's Pokemon still standing (or the engine's own error).
+#[cfg(test)]
+pub(super) struct Fought {
+    pub won: bool,
+    pub why: String,
+    pub turns: u32,
+}
+
+/// A trainer's single battle played by the battle code alone (no window, no director, no keys): the team the state holds against the trainer's
+/// party, the field's own steps between turns (`team_in_battle`, `next_foe`: the replacements, the foe's next Pokemon, the experience), the
+/// move the story smoke's walker would press (`story_smoke::best_move`) and the first Pokemon able when the chooser opens. The caller keeps the team
+/// as it was (the fight changes HP, PP, experience).
+#[cfg(test)]
+pub(super) fn headless_trainer_fight(session: &mut Session, trainer: u16) -> Result<Fought, String> {
+    use super::battle_screen::{Action, Screen};
+    let mut field = Field::new(0);
+    let mut screen = Screen::new(true);
+    start_trainer_battle(&mut field, &mut screen, session, trainer)?;
+    let (mut turns, mut idle) = (0u32, 0u32);
+    for _ in 0..20_000 {
+        field.wild_party_slot = field.trainer_party_slot;
+        sync_trainer_bench(&mut field, &mut screen.battle, session);
+        team_in_battle(&mut field, &mut screen, session);
+        field.trainer_party_slot = field.wild_party_slot;
+        next_foe(&mut field, &mut screen, session, false);
+        screen.learn.clear();
+        screen.evolve_after.clear();
+        if !screen.error.is_empty() {
+            return Ok(Fought { won: false, why: format!("the battle stopped with an error: {}", screen.error), turns });
+        }
+        match screen.battle.winner {
+            Some(0) if field.trainer_bench.is_empty() => return Ok(Fought { won: true, why: String::new(), turns }),
+            Some(1) => {
+                let foe = &screen.battle.mons[1];
+                let left = field.trainer_bench.len() + usize::from(foe.hp > 0);
+                return Ok(Fought { won: false, why: format!("lost to {} L{} ({left} of the trainer's {} Pokemon still standing)", foe.name, foe.level, field.trainer_party_len), turns });
+            }
+            _ => {}
+        }
+        if let Some(ask) = screen.use_next.as_mut().filter(|u| u.answer.is_none()) {
+            ask.answer = Some(true);
+            continue;
+        }
+        if screen.team.is_some() {
+            let party = session.state.party.len();
+            match (0..party).find(|&i| screen.sendable(i, session)) {
+                Some(slot) => screen.act(Action::Slot(slot), session),
+                None => return Ok(Fought { won: false, why: "the chooser is open and no Pokemon can be sent in".into(), turns }),
+            }
+            continue;
+        }
+        if screen.battle.winner.is_some() || screen.double_pick.is_some() {
+            idle += 1;
+            if idle > 50 {
+                return Ok(Fought { won: false, why: format!("the battle stood still (winner {:?})", screen.battle.winner), turns });
+            }
+            continue;
+        }
+        idle = 0;
+        if screen.auto_move(session, true) {
+            turns += 1;
+            continue;
+        }
+        let slot = match super::story_smoke::best_move(&screen) {
+            KeyCode::Digit2 => 1,
+            KeyCode::Digit3 => 2,
+            KeyCode::Digit4 => 3,
+            KeyCode::Digit5 => return Ok(Fought { won: false, why: "no move left that can hurt the foe".into(), turns }),
+            _ => 0,
+        };
+        screen.act(Action::Move(slot), session);
+        turns += 1;
+    }
+    Ok(Fought { won: false, why: "the battle went on past 20000 steps".into(), turns })
+}
+
 /// R-2 D-7 (C-6, B-1): a double trainer battle (trainerbattle mode 4: trainerbattle_double, one trainer with both Pokemon out). Each
 /// side's first two able Pokemon in party order are the two places (`Battle::from_double`; SetBattlePartyIds,
 /// battle_controllers.c 290-352): the player's from the team, the trainer's from its party. The rest of the trainer's party (none,

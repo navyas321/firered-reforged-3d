@@ -104,6 +104,7 @@ mod story_smoke_volcano;
 #[allow(dead_code)]
 mod story_route;
 mod story_legs_static;
+mod story_winnable;
 mod story_watch;
 mod story_smoke_rainbow;
 mod menu_repeat;
