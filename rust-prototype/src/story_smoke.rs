@@ -2257,7 +2257,7 @@ pub(super) fn drive(
             }
         },
         Act::Sail(map, who) => {
-            let found = match sail_route(&s.world, &at, map, *who) {
+            let found = match sail_route(&s.world, &at, map, who) {
                 Ok(found) => found,
                 Err(why) => {
                     if sm.act_t % 600 == 1 {
@@ -3681,7 +3681,7 @@ fn no_way_to(world: &firered_native_prototype::World, at: &At, map: &str) -> boo
 /// the people who are always there (`World::load` drops every object with a hide flag, ARTICUNO's FLAG_HIDE_ARTICUNO among them; one is in the
 /// world only while the player stands on its map): from another map a person not in the copy is no stop, the sail goes to the MAP (BUG-d61710df: P12
 /// from Fuchsia said "no way by sea" without a search); on the map itself a missing person is a stop, said in its own words.
-fn sail_route(world: &World, at: &At, map: &str, who: Option<&str>) -> Result<Option<Vec<Cell>>, String> {
+fn sail_route(world: &firered_native_prototype::World, at: &At, map: &str, who: Option<&str>) -> Result<Option<Vec<Cell>>, String> {
     let Some(w) = who else { return Ok(route_surfing(world, at, map, None)) };
     match world.map(map).npcs.iter().find(|n| n.script.ends_with(w)) {
         Some(n) => Ok([Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)].iter().filter_map(|d| route_surfing(world, at, map, Some(n.at.offset(*d)))).min_by_key(|r| r.len())),
