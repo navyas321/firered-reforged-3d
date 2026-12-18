@@ -194,6 +194,8 @@ pub(super) struct HighTriangle {
     pub corners: [Vec3; 3],
     /// Its lowest corner in its map's frame.
     pub low: f32,
+    /// Where it is: the middle of its corners in its map's frame, (x, z) (C12: the fault line names it, so a picture is not needed to find the part).
+    pub at: (f32, f32),
 }
 
 /// A drawn ground part and what `note` kept of it.
@@ -229,6 +231,12 @@ impl SkyBand {
     }
 }
 
+/// Whether a point of a map's frame lies over its own height grid (a sample's cell spans half a cell either side of its middle).
+pub(super) fn inside(h: &models::Heights, x: f32, z: f32) -> bool {
+    let (w, d) = (h.columns() as f32 / h.res(), h.rows() as f32 / h.res());
+    x >= -0.5 && x <= w - 0.5 && z >= -0.5 && z <= d - 0.5
+}
+
 /// The highest ground of a map's height grid: the ground the game stands people on (`Scenery::ground`) at every sample.
 pub(super) fn top_ground(scenery: &models::Scenery, map: &str) -> Option<f32> {
     let h = scenery.heights.get(map)?;
@@ -243,7 +251,11 @@ pub(super) fn top_ground(scenery: &models::Scenery, map: &str) -> Option<f32> {
 }
 
 /// The triangles of a mesh (a triangle list) that lie wholly above `top` once taken to the map's frame by `to_map`.
-pub(super) fn high_triangles(mesh: &Mesh, to_map: bevy::math::Affine3A, top: f32) -> Result<Vec<HighTriangle>, String> {
+///
+/// C12: a triangle is high only where it is over the ground UNDER it: `ground(x, z)` is the map's ground at a point of the map's frame, None where
+/// the map has none (beyond its own grid: a neighbour's rise is the neighbour's, as its `_fills` are). A triangle is high when its lowest corner is
+/// above the ground under its middle and each of its corners; the map's highest ground (`top`) only skips the triangles that cannot be.
+pub(super) fn high_triangles(mesh: &Mesh, to_map: bevy::math::Affine3A, top: f32, ground: &dyn Fn(f32, f32) -> Option<f32>) -> Result<Vec<HighTriangle>, String> {
     if mesh.primitive_topology() != bevy::mesh::PrimitiveTopology::TriangleList {
         return Err(format!("a {:?}, not a triangle list", mesh.primitive_topology()));
     }
@@ -260,9 +272,13 @@ pub(super) fn high_triangles(mesh: &Mesh, to_map: bevy::math::Affine3A, top: f32
         for (k, &i) in t.iter().enumerate() {
             corners[k] = Vec3::from(*positions.get(i).ok_or_else(|| format!("index {i} past its {} positions", positions.len()))?);
         }
-        let low = corners.iter().map(|p| to_map.transform_point3(*p).y).fold(f32::INFINITY, f32::min);
-        if low > top {
-            out.push(HighTriangle { corners, low });
+        let in_map = corners.map(|p| to_map.transform_point3(p));
+        let low = in_map.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
+        let at = ((in_map[0].x + in_map[1].x + in_map[2].x) / 3., (in_map[0].z + in_map[1].z + in_map[2].z) / 3.);
+        // Judged only where its middle is over the map's own ground; a corner that overhangs the grid takes the middle's ground.
+        let under = ground(at.0, at.1).map(|mid| in_map.iter().map(|p| ground(p.x, p.z).unwrap_or(mid)).fold(mid, f32::max));
+        if low > top && under.is_some_and(|g| low > g) {
+            out.push(HighTriangle { corners, low, at });
         }
     }
     Ok(out)
@@ -293,6 +309,9 @@ pub(super) fn note(
     let Some(kinds) = sky.kinds.as_ref() else { return };
     for (e, mesh, material, name) in &new {
         let Some(material) = material.filter(|m| kinds.is_ground(letsgo_name(&m.0))) else { continue };
+        if name.is_some_and(|n| is_decoration(n.as_str())) || is_decoration(&material.0) {
+            continue;
+        }
         // The scene it is part of, and its place in the scene (its transform and those of the nodes above it, up to the root).
         let (mut rel, mut at) = (bevy::math::Affine3A::IDENTITY, e);
         let scene = loop {
@@ -328,7 +347,7 @@ pub(super) fn note(
         let cached = sky.read.get(&key).cloned();
         let high = match (cached, meshes.get(&mesh.0)) {
             (Some(h), _) => h,
-            (None, Some(m)) => match high_triangles(m, to_map, top) {
+            (None, Some(m)) => match high_triangles(m, to_map, top, &|x, z| scenery.heights.get(&scene.0).filter(|h| inside(h, x, z)).map(|_| scenery.ground(true, &scene.0, x, z))) {
                 Ok(h) => {
                     sky.read.insert(key, h.clone());
                     h
@@ -373,6 +392,11 @@ pub(super) fn in_view(clip: [Vec4; 3], far: f32) -> bool {
     true
 }
 
+/// Grass decoration (a card or a tuft stands up from the ground by design, C12) is not ground for this check: parts named `__cards` or `__tufts`.
+pub(super) fn is_decoration(part: &str) -> bool {
+    part.contains("__cards") || part.contains("__tufts")
+}
+
 /// What a picture found: (map, part, the highest of its triangles in the sky, how many, its map's highest ground). Pure: the parts drawn,
 /// each with its world transform; the camera's clip-from-world, its far plane and the eye's height.
 pub(super) fn in_the_sky<'a>(drawn: impl Iterator<Item = (&'a Noted, &'a GlobalTransform)>, clip_from_world: Mat4, far: f32, eye: f32) -> Vec<String> {
@@ -386,12 +410,15 @@ pub(super) fn in_the_sky<'a>(drawn: impl Iterator<Item = (&'a Noted, &'a GlobalT
                 world.iter().all(|p| p.y > eye) && in_view(world.map(|p| clip_from_world * p.extend(1.)), far)
             })
             .collect();
-        if let Some(highest) = seen.iter().map(|t| t.low).reduce(f32::max) {
+        if let Some(highest) = seen.iter().copied().reduce(|a, b| if b.low > a.low { b } else { a }) {
             out.push(format!(
-                "{} {}: {} triangle(s) in view above the horizon, the highest with its lowest corner at {highest:.2}, over its map's highest ground {:.2}",
+                "{} {}: {} triangle(s) in view above the horizon, the highest with its lowest corner at {:.2} (at x {:.1}, z {:.1} of the map), over its map's highest ground {:.2}",
                 n.map,
                 n.part,
                 seen.len(),
+                highest.low,
+                highest.at.0,
+                highest.at.1,
                 n.top
             ));
         }
@@ -644,6 +671,41 @@ mod tests {
         let faults = faults_of(&unread.join("result.json"));
         assert!(faults.iter().any(|f| f.contains("not read, so not checked: route3 area_soil/soil|soil01")), "{faults:?}");
         FAULTS.lock().unwrap().retain(|(f, _)| ![&seen, &away, &unread].iter().any(|d| f.starts_with(d)));
+    }
+
+    fn plain_mesh(positions: Vec<[f32; 3]>) -> Mesh {
+        Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    }
+
+    /// C12: a ground triangle is in the sky only when it is over the ground UNDER it (not over its map's highest sample), and only where its map
+    /// has ground: a scene's parts that lie over a rise (the neighbour's, or its own) are not in the sky. The fault line names where.
+    #[test]
+    fn a_triangle_is_high_over_the_ground_under_it_and_names_where() {
+        // A map 4 x 4 whose ground is 1 on the west half and 6 on the east half (x >= 2): its highest ground (top) is 6.
+        let ground = |x: f32, z: f32| if (-0.5..=3.5).contains(&x) && (-0.5..=3.5).contains(&z) { Some(if x >= 2. { 6. } else { 1. }) } else { None };
+        let tri = |x: f32, y: f32, z: f32| vec![[x, y, z], [x + 1., y, z], [x, y + 0.5, z + 1.]];
+        let mesh = plain_mesh([tri(0.5, 3., 1.), tri(2.5, 6.5, 1.), tri(2.5, 7.5, 1.), tri(5., 9., 1.)].concat());
+        let got = high_triangles(&mesh, bevy::math::Affine3A::IDENTITY, 6., &ground).unwrap();
+        // 1: y 3 over ground 1 (west half), but under the map's highest 6: not listed by the old bound; it IS over its own ground.
+        // 2: y 6.5 over ground 6 under it: over the highest ground, and over its own too.
+        // 3: y 7.5 likewise. 4: x 5, beyond the grid (ground None): a neighbour's, not judged.
+        let lows: Vec<f32> = got.iter().map(|t| t.low).collect();
+        assert_eq!(lows, vec![6.5, 7.5], "only triangles over the highest ground reach the check (the map's top skips the rest), and none beyond the grid: {lows:?}");
+        // A triangle over its own ground at a hump the highest sample does not name: the ground under it is above it.
+        let hump = |x: f32, z: f32| if (-0.5..=3.5).contains(&x) && (-0.5..=3.5).contains(&z) { Some(if x >= 2. { 7. } else { 1. }) } else { None };
+        let under = high_triangles(&plain_mesh(tri(2.5, 6.5, 1.)), bevy::math::Affine3A::IDENTITY, 6., &hump).unwrap();
+        assert!(under.is_empty(), "6.5 is under the ground 7 beneath it: not in the sky");
+        let place = got.first().unwrap();
+        assert!((place.at.0 - 8.5 / 3.).abs() < 1e-5 && (place.at.1 - 4. / 3.).abs() < 1e-5, "its middle in the map's frame: {:?}", place.at);
+    }
+
+    /// C12: grass decoration stands up from the ground by design and is not ground for the check.
+    #[test]
+    fn cards_and_tufts_are_not_ground_for_the_sky_band() {
+        assert!(is_decoration("grass01_com__cards/grass01|route3_tree_edge"));
+        assert!(is_decoration("area_ground__tufts/grass01|x"));
+        assert!(!is_decoration("area_ground/grass01|route3_tree_edge"));
+        assert!(!is_decoration("road005_00_step_001/road|x"));
     }
 
     /// The frustum test clips: a triangle wider than the view whose corners are all outside it is in view; one wholly behind the eye is not.
