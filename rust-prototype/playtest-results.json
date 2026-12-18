@@ -1,6 +1,6 @@
 {
     "about":  "The automatic play test (tools/playtest.ps1, design/PLAYTEST-0.18.0.md): each leg and check of its table, as it stands. Written by playtest.ps1 -Publish; read by tests/readme_facts.rs.",
-    "published":  "2026-12-15",
+    "published":  "2026-12-18",
     "rows":  [
                  {
                      "id":  "K01",
@@ -501,9 +501,9 @@
                  {
                      "id":  "K19",
                      "kind":  "leg",
-                     "state":  "bug",
+                     "state":  "reached",
                      "made_start":  true,
-                     "commit":  "7e8fc0224271ef321bed28cf8ce5e442910f416d",
+                     "commit":  "d3c43cff7a9cdd570445980df105a5a5de5913bc",
                      "date":  "2026-12-15",
                      "proofs":  [
                                     {
@@ -524,121 +524,367 @@
                                         "value":  4,
                                         "note":  "the rival leaves Route 22 (Route22/scripts.inc 195); the four Victory Road variables are set back to 0 each time Route 23 is entered (Route23/scripts.inc 5-11), so they are not read here"
                                     }
-                                ],
-                     "bug":  "BUG-a8d01daf",
-                     "cause":  "nothing changed in 7200 frames: map victory_road_3f (5, 7), act 2 of 2 (Go(\"indigo_plateau\", None)), script running false [VictoryRoad_3F_EventScript_FloorSw..."
+                                ]
                  },
                  {
                      "id":  "K20",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "e5c00d0877b7e57a969eba4194c10dc67c9d19a6",
+                     "date":  "2026-12-16",
+                     "proofs":  [
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_SYS_GAME_CLEAR",
+                                        "number":  "0x82C"
+                                    },
+                                    {
+                                        "kind":  "var",
+                                        "name":  "VAR_MAP_SCENE_POKEMON_LEAGUE",
+                                        "number":  "0x4068",
+                                        "value":  0,
+                                        "note":  "the Hall of Fame's script resets the Elite Four: the five FLAG_DEFEATED_* are clear again and this is 0 (hall_of_fame.inc 24-36)"
+                                    },
+                                    {
+                                        "kind":  "var",
+                                        "name":  "VAR_MAP_SCENE_PALLET_TOWN_OAK",
+                                        "number":  "0x4050",
+                                        "value":  2,
+                                        "note":  "the National POKeDEX scene waits (hall_of_fame.inc 11)"
+                                    }
+                                ],
+                     "proof_older_than":  "afab4e00fa8b3348674bd873d10a7e04935c740f"
                  },
                  {
                      "id":  "P01",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "40cc78e6c002f4b5899325f99bf54a29e61e5f6a",
+                     "date":  "2026-12-17",
+                     "proofs":  [
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_SYS_NATIONAL_DEX",
+                                        "number":  "0x840"
+                                    },
+                                    {
+                                        "kind":  "var",
+                                        "name":  "VAR_NATIONAL_DEX",
+                                        "number":  "0x404E",
+                                        "value":  25176,
+                                        "note":  "OAK's upgrade is EnableNationalPokedex (event_data.c 99-105: VAR_NATIONAL_DEX 0x6258 with the flag and the dex's mark); CELIO's gemstone request reads IsNationalPokedexEnabled, which needs all three (OneIsland_PokemonCenter_1F scripts.inc 207-208)"
+                                    }
+                                ]
                  },
                  {
                      "id":  "P02",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "6cd199f670857c7ad1bb3456ec6fdcba572a1e1e",
+                     "date":  "2026-12-17",
+                     "proofs":  [
+                                    {
+                                        "kind":  "var",
+                                        "name":  "VAR_MAP_SCENE_MT_EMBER_EXTERIOR",
+                                        "number":  "0x407F",
+                                        "min":  2,
+                                        "note":  "FireRed sets 2 at the password scene (MtEmber_Exterior/scripts.inc 106)"
+                                    },
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_GOT_RUBY",
+                                        "number":  "0x2DD"
+                                    },
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_SYS_SEVII_MAP_4567",
+                                        "number":  "0x846"
+                                    },
+                                    {
+                                        "kind":  "var",
+                                        "name":  "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F",
+                                        "number":  "0x4076",
+                                        "value":  5,
+                                        "note":  "CELIO sets 5 as he gives the RAINBOW PASS (OneIsland_PokemonCenter_1F/scripts.inc 321); the Seagallop's sailors offer Four to Seven Island only from 5 on (seagallop.inc 3, 24, 65: P03's stop, BUG-0c4286c8)"
+                                    }
+                                ]
                  },
                  {
                      "id":  "P03",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "fc77bf8b08f3c93ef319e550ba1a37cf38783d95",
+                     "date":  "2026-12-17",
+                     "proofs":  [
+                                    {
+                                        "kind":  "var",
+                                        "name":  "VAR_MAP_SCENE_ICEFALL_CAVE_BACK",
+                                        "number":  "0x4080",
+                                        "value":  1
+                                    }
+                                ]
                  },
                  {
                      "id":  "P04",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "c58be7756501985e4e1ccbfe88fa496b7715cdb0",
+                     "date":  "2026-12-17",
+                     "proofs":  [
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE",
+                                        "number":  "0x2E3"
+                                    }
+                                ]
                  },
                  {
                      "id":  "P05",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "c58be7756501985e4e1ccbfe88fa496b7715cdb0",
+                     "date":  "2026-12-17",
+                     "proofs":  [
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_UNLOCKED_ROCKET_WAREHOUSE",
+                                        "number":  "0x2D6"
+                                    },
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_DEFEATED_ROCKETS_IN_WAREHOUSE",
+                                        "number":  "0x2D5"
+                                    },
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_RECOVERED_SAPPHIRE",
+                                        "number":  "0x2DC"
+                                    }
+                                ]
                  },
                  {
                      "id":  "P06",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "4ab734da2d154c33a7708c265d4174d44dd33b9d",
+                     "date":  "2026-12-17",
+                     "proofs":  [
+                                    {
+                                        "kind":  "var",
+                                        "name":  "VAR_MAP_SCENE_FIVE_ISLAND_LOST_CAVE_ROOM10",
+                                        "number":  "0x4083",
+                                        "value":  1
+                                    },
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_GOT_TOGEPI_EGG",
+                                        "number":  "0x2DA"
+                                    }
+                                ]
                  },
                  {
                      "id":  "P07",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "d83cde686b572bb9df6145df70cc495bdc1f9238",
+                     "date":  "2026-12-17",
+                     "proofs":  [
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_SYS_UNLOCKED_TANOBY_RUINS",
+                                        "number":  "0x849"
+                                    }
+                                ]
                  },
                  {
                      "id":  "P08",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "d83cde686b572bb9df6145df70cc495bdc1f9238",
+                     "date":  "2026-12-17",
+                     "proofs":  [
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_SYS_CAN_LINK_WITH_RS",
+                                        "number":  "0x844"
+                                    },
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_HIDE_CERULEAN_CAVE_GUARD",
+                                        "number":  "0x05C"
+                                    },
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_HIDE_LORELEI_IN_HER_HOUSE",
+                                        "number":  "0x08C"
+                                    },
+                                    {
+                                        "kind":  "var",
+                                        "name":  "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F",
+                                        "number":  "0x4076",
+                                        "value":  6,
+                                        "note":  "CELIO sets 6 as he takes the SAPPHIRE (OneIsland_PokemonCenter_1F/scripts.inc 279); the Center's next entry makes it 7 (scripts.inc 29)"
+                                    }
+                                ]
                  },
                  {
                      "id":  "P09",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "bfb874240827107c45417261ea96628517d4af53",
+                     "date":  "2026-12-17",
+                     "proofs":  [
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_FOUGHT_MEWTWO",
+                                        "number":  "0x2BC"
+                                    }
+                                ]
                  },
                  {
                      "id":  "P10",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "5ef3da2959de94a462513fdf1fc2bb25da046bfe",
+                     "date":  "2026-12-18",
+                     "proofs":  [
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_SYS_GAME_CLEAR",
+                                        "number":  "0x82C",
+                                        "note":  "the same proof as K20's cannot tell a second clear from the first: piece 8 reads the Hall of Fame's record count"
+                                    },
+                                    {
+                                        "kind":  "var",
+                                        "name":  "VAR_MAP_SCENE_POKEMON_LEAGUE",
+                                        "number":  "0x4068",
+                                        "value":  0
+                                    },
+                                    {
+                                        "kind":  "var",
+                                        "name":  "VAR_MAP_SCENE_PALLET_TOWN_OAK",
+                                        "number":  "0x4050",
+                                        "value":  3,
+                                        "note":  "the Hall of Fame readies OAK's scene (2) only while the National POKeDEX is off (hall_of_fame.inc 5-6, 11; field.rs oak_gives_the_national_pokedex_at_sixty_kinds_and_not_at_fifty_nine): P01 turned it on and left 3 (PalletTown/scripts.inc 73), so the second clear keeps 3"
+                                    }
+                                ]
                  },
                  {
                      "id":  "P11",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "e2ea1914d727f69147770548f6788dc12f82177f",
+                     "date":  "2026-12-18",
+                     "proofs":  [
+                                    {
+                                        "kind":  "var",
+                                        "name":  "VAR_MAP_SCENE_TRAINER_TOWER",
+                                        "number":  "0x4082",
+                                        "value":  1,
+                                        "note":  "FireRed sets 1 when a challenge begins and 0 when it ends (TrainerTower_Lobby/scripts.inc 184, 91): piece 8 settles which end the roof is read at"
+                                    }
+                                ]
                  },
                  {
                      "id":  "P12",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "e2ea1914d727f69147770548f6788dc12f82177f",
+                     "date":  "2026-12-17",
+                     "proofs":  [
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_FOUGHT_ARTICUNO",
+                                        "number":  "0x2BE"
+                                    }
+                                ]
                  },
                  {
                      "id":  "P13",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "e2ea1914d727f69147770548f6788dc12f82177f",
+                     "date":  "2026-12-17",
+                     "proofs":  [
+                                    {
+                                        "kind":  "any",
+                                        "note":  "caught sets FLAG_FOUGHT_LUGIA, beaten sets FLAG_LUGIA_FLEW_AWAY (NavelRock_Base scripts.inc 65, 70)",
+                                        "flags":  [
+                                                      {
+                                                          "name":  "FLAG_FOUGHT_LUGIA",
+                                                          "number":  "0x2F2"
+                                                      },
+                                                      {
+                                                          "name":  "FLAG_LUGIA_FLEW_AWAY",
+                                                          "number":  "0x2F5"
+                                                      }
+                                                  ]
+                                    },
+                                    {
+                                        "kind":  "any",
+                                        "note":  "caught sets FLAG_FOUGHT_HO_OH, beaten sets FLAG_HO_OH_FLEW_AWAY (NavelRock_Summit scripts.inc 70, 75)",
+                                        "flags":  [
+                                                      {
+                                                          "name":  "FLAG_FOUGHT_HO_OH",
+                                                          "number":  "0x2F3"
+                                                      },
+                                                      {
+                                                          "name":  "FLAG_HO_OH_FLEW_AWAY",
+                                                          "number":  "0x2F6"
+                                                      }
+                                                  ]
+                                    },
+                                    {
+                                        "kind":  "any",
+                                        "note":  "caught sets FLAG_FOUGHT_DEOXYS, beaten sets FLAG_DEOXYS_FLEW_AWAY (BirthIsland_Exterior scripts.inc 92, 97)",
+                                        "flags":  [
+                                                      {
+                                                          "name":  "FLAG_FOUGHT_DEOXYS",
+                                                          "number":  "0x2E4"
+                                                      },
+                                                      {
+                                                          "name":  "FLAG_DEOXYS_FLEW_AWAY",
+                                                          "number":  "0x2F7"
+                                                      }
+                                                  ]
+                                    }
+                                ]
                  },
                  {
                      "id":  "P14",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "c512e2659657407cdfa5cf3a9293dc2994b268eb",
+                     "date":  "2026-12-17",
+                     "proofs":  [
+
+                                ]
                  },
                  {
                      "id":  "P15",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "c512e2659657407cdfa5cf3a9293dc2994b268eb",
+                     "date":  "2026-12-17",
+                     "proofs":  [
+
+                                ]
                  },
                  {
                      "id":  "C01",
