@@ -495,8 +495,11 @@ def test_c2364d7b_a_house_is_never_a_follower_when_it_is_not_a_decor_house_or_no
 
 
 def test_c2364d7b_the_rule_runs_on_the_maps_it_is_proven_on_only():
-    assert area_rules.DECOR_MAPS == ('celadon', 'saffron_connection')
-    assert not {'vermilion', 'lavender', 'cinnabar_island', 'cerulean'} & set(area_rules.DECOR_MAPS)
+    # CHANGED (BUG-c2364d7b, option A decided 12-18): the old assertion kept Cerulean out of the list because its house beside the Mart was not yet measured
+    # ('Cerulean needs the same debug line'); the 1.1.0 files and the rule's own run on Cerulean's real parts (test_cerulean_decor.py) now say it follows the
+    # Mart squeezed by at most 10%, so Cerulean joins; Vermilion, Lavender and Cinnabar stay out until a census.
+    assert area_rules.DECOR_MAPS == ('celadon', 'cerulean', 'saffron_connection')
+    assert not {'vermilion', 'lavender', 'cinnabar_island'} & set(area_rules.DECOR_MAPS)
 
 
 # --- BUG-c2364d7b, Celadon (12-17): a decor house on cells FireRed blocks stays; it is left out only on cells one walks on or as a duplicate ---------

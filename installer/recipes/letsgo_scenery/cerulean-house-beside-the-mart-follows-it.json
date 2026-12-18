@@ -1,0 +1,9 @@
+{
+  "id": "cerulean-house-beside-the-mart-follows-it",
+  "areas": [
+    "cerulean"
+  ],
+  "changes": "Cerulean City's decorative house beside the Poke Mart was left out, with rock where it stood. It is now drawn with the Mart's move, up to a tenth narrower, standing on the blocked ground beside the Mart",
+  "gains": "Cerulean City's house beside its Mart is drawn, a little narrower than Let's Go's",
+  "at": "1.2.0"
+}
