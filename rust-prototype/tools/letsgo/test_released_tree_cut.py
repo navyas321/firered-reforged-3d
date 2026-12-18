@@ -235,7 +235,7 @@ def test_the_step_cuts_route_1s_low_crown_in_the_files_own_units(tmp_path):
     assert all(_r(t) in kept for n, t in raw_named if n == 'miki'), 'the trunk stays'
 
 
-def test_the_row_of_1_2_1_makes_the_cut_again_on_the_released_maps_from_the_rule():
+def test_the_row_of_1_2_2_makes_the_cut_again_on_the_released_maps_from_the_rule():
     row = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery', 'released-maps-tree-cut-lands-on-the-trees.json')
     j = json.load(open(row, encoding='utf-8'))
-    assert j['at'] == '1.2.1' and j['areas'] == released_trees.released_ids(ilf.MAPS)
+    assert j['at'] == '1.2.2' and j['areas'] == released_trees.released_ids(ilf.MAPS)
