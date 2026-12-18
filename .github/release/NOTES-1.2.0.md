@@ -11,6 +11,10 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Fence cells that were left bare are drawn.** A cell where FireRed has a fence post or rail was left empty when a wide sea rock's box lay over it though the rock did not; eleven maps had such a cell (Route 21 North's west shore, Route 11 and others). The cell now gets its fence.
 - **Route 5's fences stand on the ground.** They stood nine tiles up in the sky, seen from Cerulean City's south edge; they stand on the road's edge now.
 
+**Trees**
+
+- **Broadleaf trees take their colour from their own picture.** The crown of a small tree showed flat bright green with dark slashes; every broadleaf tree's crown on 51 maps now gets its colour from its own picture by height, with no black wedges and no neon green.
+
 **Setup: what your Update remakes**
 
 Your saves and settings are kept. Click **Update** in the new setup; these changes are in the made files, so Setup remakes the maps they touch from your own game files (an update that finds none has nothing to remake):
@@ -18,9 +22,10 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - Fences: Cerulean City, Route 4, Route 5, Route 8, Route 10, Route 11, Route 14, Route 17, Route 21 North, Saffron City, Vermilion City and Viridian City.
 - Route 5: the lift of its fences.
 
+No remake is needed for the trees' colour: it is in the game, not in the made files.
+
 **Coming in 1.2.0 (not merged yet: this list is edited as each one merges and is removed from here when it is written above)**
 
-- The small tree's crown: flat bright green with dark slashes on 37 maps, fixed.
 - Leaves.
 - The README: a whole update, with new pictures.
 
@@ -53,7 +58,6 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 
 **Faults we know of:**
 
-- Maps: A small tree whose crown shows flat bright green with dark slashes appears on 37 maps (the same as in 1.0.0); it is fixed next.
 - Game: In play-test runs, two long checks did not finish in time: the one that plays every move's look in battle, and the controller check through the team screen and the boxes.
 - Game: The game can pause for a moment as you cross from one map into the next.
 - Story: The Icefall Cave's ice puzzle has not been walked through by a test run.
