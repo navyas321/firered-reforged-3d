@@ -36,6 +36,11 @@ time.sleep(end_after)
 if os.environ.get('FAKE_ORPHAN') == '1':      # a pool worker: holds this part's output pipe, carries the parent id on its command line
     import subprocess; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)', 'parent_pid=%d' % os.getpid()])
 if code:
+    # FAKE_WAIT_BEGAN: fail only once that map has begun (the ORDER the test pins, not a clock: a loaded machine starts it late)
+    waited = os.environ.get('FAKE_WAIT_BEGAN')
+    stop = time.time() + 120
+    while waited and not os.path.exists(os.path.join(os.environ['FAKE_LOG'], waited + '.began')) and time.time() < stop:
+        time.sleep(0.05)
     sys.exit(code)
 json.dump(dict(edge, extra='final'), open(os.path.join(out, m + '_height.json'), 'w'))
 json.dump({m: {'heights': m + '_height.json'}}, open(os.path.join(out, 'scenery.json'), 'w'))
@@ -114,7 +119,7 @@ def test_it_is_on_by_default():
 
 
 def test_a_part_that_fails_after_its_signal_still_fails_the_run():
-    r = run([['a'], ['b']], {'b': {'a'}}, env={'FAKE_a': '0.3,1.5,3', 'FAKE_b': '0,5,0'})
+    r = run([['a'], ['b']], {'b': {'a'}}, env={'FAKE_a': '0.3,0.3,3', 'FAKE_b': '0,30,0', 'FAKE_WAIT_BEGAN': 'b'})
     assert r['err'] is not None and r['err'].returncode == 3
     assert r['began']('b') is not None, 'b had started on the signal'
     assert r['ended']('b') is None, 'and was ended with the run'

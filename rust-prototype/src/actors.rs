@@ -1161,7 +1161,10 @@ impl Actors {
             if !a.present || a.task.is_some() {
                 continue;
             }
-            if around.frozen && !(a.object.local_id == around.selected && a.walk.stepping()) {
+            // A pushed boulder's step always runs to its end: the lock does not hold a boulder half-moved (its "leaving" cell
+            // would stay, and no later push would ever begin: Victory Road 3F's switch boulder).
+            let pushed = a.walk.stepping() && crate::mew_truck::is_pushable_script(&a.object.script);
+            if around.frozen && !pushed && !(a.object.local_id == around.selected && a.walk.stepping()) {
                 continue;
             }
             let (mut walk, mut at, mut face) = (a.walk.clone(), a.at, a.facing);
@@ -2746,5 +2749,29 @@ mod tests {
                 assert_eq!(state.has_running_shoes(), !scene, "{rules:?}: the flag is the player's only without the scene");
             }
         }
+    }
+
+    /// A boulder pushed is moved to the end of its step whatever the room is doing: with a script's lock or words open (the room's people
+    /// stand still) the step was never counted down, the boulder stayed half-moved ("leaving" its old cell) for good, and the push's own
+    /// test (a boulder that is not leaving) could never pass again (Victory Road 3F's switch boulder).
+    #[test]
+    fn a_pushed_boulder_always_ends_its_step_even_while_the_room_is_held() {
+        let data = Data::source();
+        let scripts = Scripts::source();
+        let mut world = World::load(&crate::game_data("world.json")).unwrap();
+        let mut actors = Actors::default();
+        actors.load_fixture(&data, "victory_road_3f", &mut world);
+        let mut game = Game::new(&world, "victory_road_3f");
+        let b = actors.actors.iter().position(|a| a.object.script == "EventScript_StrengthBoulder" && a.present).expect("a boulder");
+        let from = actors.actors[b].at;
+        assert!(actors.push_boulder(from, WEST));
+        for _ in 0..200 {
+            let around = Around { world: &world, frozen: true, selected: 0 };
+            actors.tick(&scripts, &mut game, &around).unwrap();
+        }
+        actors.sync_fixture(&mut world);
+        let a = &actors.actors[b];
+        assert_eq!(a.at, from.offset(WEST));
+        assert!(!a.walk.stepping() && a.also().is_none(), "the push never ended: still leaving {:?}", a.also());
     }
 }
