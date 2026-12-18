@@ -41,9 +41,16 @@ def test_a_passing_clip_a_clip_with_its_rate_and_a_clip_inside_the_range_have_no
     assert S.choose_hop_over({}, slide=lambda *a: 99.0) is None
 
 
-def test_a_made_steady_clip_is_given_no_hop_over_by_the_importer(tmp_path=None):
+def test_a_made_steady_clip_is_given_no_hop_over_by_the_importer():
     with tempfile.TemporaryDirectory() as d:
         walk, run = os.path.join(d, 'walk.glb'), os.path.join(d, 'run.glb')
-        ts.make_glb(walk, ts.CYCLE, clip='Walk')
+        ts.make_glb(walk, [(t_, y, z * S.WALK_CELLS_S) for t_, y, z in ts.CYCLE], clip='Walk')   # stride 3.73: a FireRed walk plays it at rate 1
         ts.make_glb(run, ts.CYCLE, clip='Run')     # held at 3.0 today but given its true rate (clip_rate): nothing to hop for
         assert 'hop_over' not in S.measure_glb(walk) and 'hop_over' not in S.measure_glb(run)
+
+
+def test_the_foot_slide_tool_does_not_measure_a_pace_the_game_hops_at():
+    import foot_slide as F
+    assert F.hops_at({'hop_over': WALK}, WALK) and F.hops_at({'hop_over': WALK}, RUN)
+    assert not F.hops_at({'hop_over': RUN}, WALK) and F.hops_at({'hop_over': RUN}, RUN)
+    assert not F.hops_at({}, RUN) and not F.hops_at({'hop_over': 0}, RUN) and not F.hops_at({'hop_over': WALK}, None)

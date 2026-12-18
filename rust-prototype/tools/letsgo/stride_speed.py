@@ -631,6 +631,7 @@ def measure_glb(path):
     run], and 'clip_warp' [null, {dur, knots}, {dur, knots}] only for a clip that slides over the bound as it is}. A clip with no planted foot (a flier, a crawler, no clip) has 0: the game then keeps the recorded clip_speed."""
     rig = Rig(path)
     speed, start, warp, edge = [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [None, None, None], [0.0, 0.0, 0.0]
+    measured = {}
     for i, clip in ((1, 'Walk'), (2, 'Run')):
         if clip in rig.clips and rig.feet():
             dur, _, paths = rig.foot_paths(clip)
@@ -641,9 +642,13 @@ def measure_glb(path):
                 w = choose_warp(paths, dur)
                 if w:
                     warp[i] = dict(dur=w['dur'], knots=w['knots'])
+                measured[clip] = (dur, paths, stride, gains_of_knots(w['knots']) if w else None)
                 if i == 2:   # Run only: its pace is FireRed's own run; a wild Pokemon's Walk pace is its roam speed, which is not known here
                     edge[i] = choose_rate_edge(paths, dur, RUN_CELLS_S, stride) or 0.0
     out = dict(stride_speed=speed, plant_start_s=start)
+    hop = choose_hop_over(measured, edges=edge)
+    if hop:
+        out['hop_over'] = round(hop, 3)   # the lowest FireRed pace this kind's feet cannot keep: the game hops it there and above (gait.rs hops)
     if any(edge):
         out['clip_rate'] = edge   # [0, 0, Run's]: the highest rate the Run clip may be played at (gait.rs choose_edged)
     if any(warp):
@@ -699,8 +704,27 @@ def gait_for(walk, run, pace, edges=None):
 
 
 def choose_hop_over(clips, bound=SLIDE_BOUND_CM, edges=None, slide=None):
-    """STUB (foot-hop): the lowest of FireRed's two paces (WALK_CELLS_S, RUN_CELLS_S) at which the clip the game plays is held below its true rate
-    and its feet slide over `bound`; None when there is none. `clips` = {'Walk': (dur, paths, stride), 'Run': ...}."""
+    """The lowest of FireRed's two paces (WALK_CELLS_S, RUN_CELLS_S) at which the clip the game plays is held below its true rate (the cap
+    RATE_EDGE, or the written `edges`) and its feet slide over `bound` there: a pace the feet cannot keep. The game then hops the kind on its
+    standing clip at that pace and above (gait::hops). None when there is none. `clips` = {'Walk': (dur, paths, stride[, gains]), 'Run': ...}:
+    `gains` is the clip's time curve (clip_warp) when it has one, which the slide is measured through. `slide(paths, dur, ground, rate)` is
+    slide_cm unless a test stands one in."""
+    def stride_of(name):
+        return (clips.get(name) or (0, 0, 0))[2] or 0
+    for pace in (WALK_CELLS_S, RUN_CELLS_S):
+        clip, rate, listed = gait_for(stride_of('Walk'), stride_of('Run'), pace, edges=edges)
+        data = clips.get('Walk' if clip == 1 else 'Run')
+        if not listed or not data or not data[2] or rate >= pace / data[2] - 1e-6:
+            continue
+        dur, paths, _stride = data[:3]
+        if slide:
+            s = slide(paths, dur, pace, rate)
+        elif len(data) > 3 and data[3] is not None:
+            s = slide_cm_warped(paths, dur, pace, rate, data[3])
+        else:
+            s = slide_cm(paths, dur, pace, rate)
+        if s is not None and s > bound:
+            return pace
     return None
 
 

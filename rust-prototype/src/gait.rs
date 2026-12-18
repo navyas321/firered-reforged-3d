@@ -64,10 +64,10 @@ pub fn choose_edged(stride: [f32; 3], edge: [f32; 3], pace: f32) -> Choice {
     }
 }
 
-/// STUB (foot-hop): whether a model whose importer wrote `hop_over` (the lowest FireRed pace its feet cannot keep, 0 = none) hops on its
-/// standing clip at `pace` instead of playing a Walk or Run clip.
-pub fn hops(_hop_over: f32, _pace: Option<f32>) -> bool {
-    false
+/// Whether a model whose importer wrote `hop_over` (the lowest FireRed pace its feet cannot keep, 0 = none) hops on its standing clip at `pace`
+/// instead of playing a Walk or Run clip: at that pace and above (a hundredth of a tile a second of slack for the pace the importer wrote).
+pub fn hops(hop_over: f32, pace: Option<f32>) -> bool {
+    hop_over.is_finite() && hop_over > 0. && pace.is_some_and(|p| p.is_finite() && p + 0.01 >= hop_over)
 }
 
 /// While a movement goes on the clip it plays is kept as long as its rate is inside RATE_LO / KEEP_BAND ..= RATE_HI *

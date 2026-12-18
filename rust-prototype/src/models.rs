@@ -344,6 +344,10 @@ impl Catalog {
             _ => Movement::Walk(speed),
         })
     }
+    /// Whether this kind's follower hops on its standing clip at `pace` (the importer's `hop_over`, gait::hops).
+    pub(super) fn hops(&self, key: &str, pace: Option<f32>) -> bool {
+        self.entry(key).is_some_and(|m| firered_native_prototype::gait::hops(m.hop_over, pace))
+    }
     /// Local fix: NPC spawns must skip models that are not in the manifest (no Let's Go dump present).
     pub(super) fn has(&self, key: &str) -> bool {
         self.entry(key).is_some()
@@ -2773,9 +2777,9 @@ fn clip_warps(v: &serde_json::Value) -> [Option<firered_native_prototype::gait::
         firered_native_prototype::gait::Warp::new(w["dur"].as_f64()? as f32, knots)
     })
 }
-/// STUB (foot-hop): the manifest's `hop_over`.
-fn hop_over_pace(_v: &serde_json::Value) -> f32 {
-    0.
+/// The manifest's `hop_over`: the lowest FireRed pace (tiles a second) at which the kind hops (0 = never).
+fn hop_over_pace(v: &serde_json::Value) -> f32 {
+    v.as_f64().map(|x| x as f32).filter(|x| x.is_finite() && *x > 0.).unwrap_or(0.)
 }
 /// The manifest's `clip_rate`: the highest rate the Walk and Run clips may be played at (0 = the usual edge).
 fn clip_rates(v: &serde_json::Value) -> [f32; 3] {
@@ -3239,8 +3243,9 @@ pub(super) fn update(
                     root.mover = Default::default();
                     continue;
                 };
+                let hopping = catalog.hops(&root.key, follow.pace);
                 let hop = match catalog.movement(&root.key) {
-                    Some(firered_native_prototype::roam::Movement::Walk(_)) => 0.,
+                    Some(firered_native_prototype::roam::Movement::Walk(_)) if !hopping => 0.,
                     _ if d.moving => (d.gone.fract() * std::f32::consts::PI).sin() * firered_native_prototype::follower::HOP,
                     _ => 0.,
                 };
@@ -3448,8 +3453,9 @@ pub(super) fn update(
             },
             // Its walking clip plays while the trail moves, at the player's own pace; a kind with no walking clip hops on its idle.
             Role::Follower => match catalog.movement(&root.key) {
-                Some(firered_native_prototype::roam::Movement::Walk(_)) | None => (follow.drawn.is_some_and(|d| d.moving), follow.pace),
-                Some(_) => (false, None),
+                Some(firered_native_prototype::roam::Movement::Walk(_)) | None if !catalog.hops(&root.key, follow.pace) => (follow.drawn.is_some_and(|d| d.moving), follow.pace),
+                // a kind that hops (no walking clip, or feet that cannot keep the pace: `hop_over`) stands on its idle clip and lifts
+                _ => (false, None),
             },
             Role::Battle(_) | Role::Trainer(_) | Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) | Role::Mount => (false, None),
         };
