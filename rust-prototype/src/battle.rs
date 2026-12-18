@@ -2744,6 +2744,9 @@ pub struct Battle {
     pub foe_sent_out: Vec<(String, u32)>,
     #[serde(skip)]
     pub foe_label: String,
+    /// The class of the trainer fought (Trainer::rank): the song of the battle and of its win follow it (music.rs theme).
+    #[serde(skip)]
+    pub foe_rank: crate::core::FoeRank,
     #[serde(skip)]
     pub foe_swap: Option<usize>,
     #[serde(skip)]
@@ -3401,6 +3404,7 @@ impl Battle {
             player_picks: [None; 4],
             foe_sent_out: Vec::new(),
             foe_label: String::new(),
+            foe_rank: Default::default(),
             foe_swap: None,
             foe_switched_last: false,
             legendary: false,
@@ -3610,6 +3614,7 @@ impl Battle {
             player_picks: [None; 4],
             foe_sent_out: Vec::new(),
             foe_label: String::new(),
+            foe_rank: Default::default(),
             foe_swap: None,
             foe_switched_last: false,
             legendary: false,
@@ -3809,6 +3814,7 @@ impl Battle {
             player_picks: [None; 4],
             foe_sent_out: Vec::new(),
             foe_label: String::new(),
+            foe_rank: Default::default(),
             foe_swap: None,
             foe_switched_last: false,
             legendary: false,
