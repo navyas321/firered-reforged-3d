@@ -472,7 +472,7 @@ def drop_duplicate_sheets(files, level=None):
     return dropped
 
 
-COVER_N = 8        # the samples across a cell that say whether a sheet covers it whole
+COVER_N = 8        # the samples across a cell that say whether a sheet covers it whole; the outer ones lie 1/16 in from the edge, so a sheet up to 0.06 short of an edge (donor sheets end a hair short) still covers the cell
 
 
 def _sheet_cover(path):
