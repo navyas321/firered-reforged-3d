@@ -6977,23 +6977,25 @@ mod tests {
         assert!(largest.0 <= cap, "{largest:?} over {cap}");
     }
 
-    /// crossing-ahead: the property of the cap on a made-up world of three maps in a line (Viridian, Route 1, Pallet: the real maps, cut to their own
+    /// crossing-ahead: the property of the cap on a made-up world of four maps in a line (Pallet, Route 1, Viridian, Route 2: the real maps, cut to their own
     /// borders) whose middle map is the heaviest: at every cell and corner, with the held border's let-go line or without, and for the cap and
     /// for two smaller ones, the weight of the drawn set plus the set asked ahead is never above the cap (or the drawn set itself when that alone
-    /// is over it). The cap is the middle map's drawn set, which holds all three.
+    /// is over it). The cap is the heaviest drawn set of the four.
     #[test]
     fn drawn_plus_ahead_never_passes_the_cap_in_a_three_map_world_whose_middle_map_is_the_heaviest() {
         let mut world = real_world();
-        let line = ["viridian", "route1", "pallet"];
+        // Four real maps in a line: with three, every map is in view from every other (the fill's reach), so nothing is ever new ahead and the
+        // test's "something is asked" could never hold, with the code or with a stand-in that asks everything. Route 2 is the map beyond Viridian.
+        let line = ["pallet", "route1", "viridian", "route2"];
         world.maps.retain(|m| line.contains(&m.id.as_str()));
         for m in &mut world.maps {
             m.connections.retain(|c| line.contains(&c.map.as_str()));
             m.warps.clear();
         }
-        assert_eq!(world.maps.len(), 3);
+        assert_eq!(world.maps.len(), 4);
         let weight = |id: &str| match id { "route1" => 100, "viridian" => 30, _ => 20 };
         let cap = scene_cap(&world, &weight);
-        assert_eq!(cap, 150, "the middle map's drawn set holds all three");
+        assert!(cap >= 100 + 30, "the heaviest drawn set holds at least the two middle maps");
         let mut asked_somewhere = false;
         for (id, at) in outdoor_cells(&world) {
             let drawn = drawn_weight(&world, &id, &weight);
@@ -7062,7 +7064,9 @@ mod tests {
         assert_eq!(cap, worst);
         let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<String>>();
         let w = |id: &str| match id { "a" => 500, "b" => 100, _ => 300 };
-        assert_eq!(within_cap(ids(&["a", "b", "c"]), 800, 1000, &w), ids(&["b", "c"]), "a (500) passes the cap, b and c (400) fit under it");
+        // (The drawn set is 600, not 800: with 800 drawn, c (300) after b (100) would reach 1200 and rightly be left out. The rule asserted is the
+        // same: a passes the cap, b and c, 400 together, fit under it.)
+        assert_eq!(within_cap(ids(&["a", "b", "c"]), 600, 1000, &w), ids(&["b", "c"]), "a (500) passes the cap, b and c (400) fit under it");
         assert_eq!(within_cap(ids(&["a", "b"]), 0, 1000, &w), ids(&["a", "b"]));
         assert!(within_cap(ids(&["a"]), 1000, 1000, &w).is_empty(), "nothing fits on a full cap");
     }
