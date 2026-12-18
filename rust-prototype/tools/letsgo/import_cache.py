@@ -33,7 +33,7 @@ DOOR_TABLE_DATA = ('letsgo_roots.json', 'letsgo_kinds.json')
 RELEASED_DATA = ('letsgo_roots.json', 'letsgo_kinds.json')
 # (c) Bump a version when you cannot tell whether a change reaches the step (dynamic code, a file the lists do not name, a changed pinned input):
 DOOR_TABLE_CACHE_VERSION = 1
-RELEASED_CACHE_VERSION = 1
+RELEASED_CACHE_VERSION = 2      # 2: released_tree_cut cut nothing (c7f94c15); a result cached before is made again
 # (b) The door table: import_letsgo_field.door_table and plan, and what they call.
 DOOR_TABLE_FUNCTIONS = (
     # area_rules
@@ -150,6 +150,18 @@ DOOR_TABLE_FUNCTIONS = (
 
 # The released step: the pinned released importer (every file of tools/letsgo_released, hashed whole), then its rewrites in import_letsgo_field and mips.
 RELEASED_FUNCTIONS = (
+    # the released maps' tree cut (c7f94c15)
+    ('area_rules', 'cell_of'),
+    ('area_rules', 'low_crown_cut'),
+    ('area_rules', 'stacked'),
+    ('area_rules', 'things'),
+    ('area_rules', 'walkable'),
+    ('import_letsgo_field', 'released_root'),
+    ('import_letsgo_field', 'released_tree_cut'),
+    ('import_letsgo_field', 'released_tree_doomed'),
+    ('released_trees', 'cut_triangles'),
+    ('released_trees', 'released_ids'),
+    ('world_fit', 'low_samples'),
     # area_rules
     ('area_rules', 'model_parts'),
     ('area_rules', 'object_of'),

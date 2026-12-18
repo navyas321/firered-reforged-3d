@@ -166,3 +166,76 @@ def test_a_tree_standing_on_a_walkable_cell_of_a_released_map_loses_its_low_crow
     raw = [t for _, t in open_high['tris']]
     out = released_trees.cut_triangles(_glb_of(raw), ilf.released_tree_doomed([open_high], fm, ground))
     assert _kept_triangles(out) == [_r(t) for t in raw], 'a crown above head height is not cut'
+
+
+# ---- c7f94c15: the frame. The released files hold Let's Go units (100 a tile); a map's model is placed at its own root (Route 1's is not Pallet Town's) ----
+
+ROUTE1_ROOT = (-8.86, 40.09, 0.01)       # Pallet Town's (-8.86, 0.09) moved 40 tiles north: letsgo_released.same_frame over Pallet's 'up' connection to Route 1 (40 rows)
+
+
+def test_a_released_maps_root_is_the_one_the_released_importer_places_it_at():
+    import importlib.util
+    fms = ilf.world()
+    assert ilf.released_root('pallet', fms) == (-8.86, 0.09, 0.01)
+    got = ilf.released_root('route1', fms)
+    assert [round(c, 4) for c in got] == [round(c, 4) for c in ROUTE1_ROOT], got
+    # and it is what the released importer itself computes (its same_frame over the same world table)
+    spec = importlib.util.spec_from_file_location('released_importer_for_root', os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'letsgo_released', 'import_letsgo_field.py'))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    want = mod.same_frame(fms, mod.PALLET, 'pallet', 'route1')
+    assert [round(c, 4) for c in got] == [round(c, 4) for c in want], (got, want)
+
+
+def _raw_of(tile_tris, root):
+    tx, tz, s = root
+    return [tuple(((v[0] - tx) / s, v[1] / s, (v[2] - tz) / s) for v in t) for t in tile_tris]
+
+
+def _placed(raw_tris_by_name, root):
+    """The parts the importer reads a model as at `root`: each raw vertex x s + root (world_fit.Placed)."""
+    tx, tz, s = root
+    tris = [(n, tuple((v[0] * s + tx, v[1] * s, v[2] * s + tz) for v in t)) for n, t in raw_tris_by_name]
+    xs = [v[0] for _, t in tris for v in t]
+    zs = [v[2] for _, t in tris for v in t]
+    return dict(key=(0, 0), kind='tree', tris=tris, bbox=(min(xs), max(xs), min(zs), max(zs)), centre=((min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2))
+
+
+def test_the_step_cuts_route_1s_low_crown_in_the_files_own_units(tmp_path):
+    """The step on a made-up Route 1 tree: a walkable cell of the real Route 1 walk file, a crown at head height over it, the file holding raw units
+    placed at Route 1's own root. The old step placed the model at Pallet Town's root and compared tiles with raw units: it cut nothing."""
+    import area_rules
+    fms = ilf.world()
+    fm = fms['route1']
+    cell = next((x, z) for z in range(10, 30) for x in range(6, 14) if area_rules.walkable(fm, x, z) and all(area_rules.walkable(fm, x + dx, z + dz) for dx in (-1, 0, 1) for dz in (-1, 0, 1)))
+    tree = _tree(cell[0] + 0.5, cell[1] + 0.5, 1.0)                     # tile frame: a crown at 1.0 over open ground
+    raw_named = [(n, _raw_of([t], ROUTE1_ROOT)[0]) for n, t in tree['tris']]
+    (tmp_path / 'route1_0.glb').write_bytes(_glb_of([t for _, t in raw_named]))
+    for mid in ('pallet', 'route1'):
+        h, w = len(fms[mid]['tiles']), len(fms[mid]['tiles'][0])
+        json.dump(dict(res=1, grid=[[0.0] * w for _ in range(h)]), open(tmp_path / (mid + '_height.json'), 'w'))
+
+    class Models:
+        def get(self, area, name, root):
+            return dict(name=name, root=root)
+
+        def aparts(self, rec):
+            return [_placed(raw_named, rec['root'])] if rec['name'] == ilf.RELEASED_MODEL['route1'] else []
+
+    before = (tmp_path / 'route1_0.glb').read_bytes()
+    ilf.released_tree_cut(str(tmp_path), Models(), fms, log=lambda *a: None)
+    after = (tmp_path / 'route1_0.glb').read_bytes()
+    assert after != before, 'Route 1 trees lost nothing: the cut missed every triangle'
+    kept = _kept_triangles(after)
+    raw = [_r(t) for _, t in raw_named]
+    crown = [_r(t) for n, t in raw_named if n == 'happa']
+    gone = [t for t in raw if t not in kept]
+    assert gone and all(t in crown for t in gone), 'only crown triangles go'
+    assert len(gone) == len(crown), 'every low crown triangle over the open ground goes'
+    assert all(_r(t) in kept for n, t in raw_named if n == 'miki'), 'the trunk stays'
+
+
+def test_the_row_of_1_2_1_makes_the_cut_again_on_the_released_maps_from_the_rule():
+    row = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery', 'released-maps-tree-cut-lands-on-the-trees.json')
+    j = json.load(open(row, encoding='utf-8'))
+    assert j['at'] == '1.2.1' and j['areas'] == released_trees.released_ids(ilf.MAPS)
