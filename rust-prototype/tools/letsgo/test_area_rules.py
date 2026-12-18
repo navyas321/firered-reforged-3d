@@ -459,6 +459,28 @@ def test_r15a_does_not_lower_an_eave_under_head_height_over_a_cell_one_walks_on(
     assert lift(1.45)[0] == 0.12, 'never past R-15\'s lift'
 
 
+def test_a_fence_cell_nothing_touches_is_not_covered():
+    # BUG-6e58efa6: three blocked cells with a FireRed fence metatile (231, the general list) and cover 1.0 (set by a building's box): the one no triangle touches is named;
+    # the one a triangle lies on and the one a triangle's box only reaches the edge of keep their cover.
+    fm = made_map(['XXX'])
+    fm['cells'] = [231, 231, 231]
+    cover = [[1.0, 1.0, 1.0]]
+    boxes = [(-0.4, 0.4, -0.4, 0.4)]            # a triangle over cell 0
+    assert area_rules.fence_cells_nothing_touches(fm, cover, boxes) == [(1, 0), (2, 0)]
+    assert area_rules.fence_cells_nothing_touches(fm, cover, boxes + [(0.5, 1.5, 0, 0.2)]) == [(2, 0)], 'a triangle over cell 1 touches it'
+    # a box that only reaches the cell's edge (x 0.5) does not touch cell 1 ... but one that reaches 0.51 does
+    assert area_rules.fence_cells_nothing_touches(fm, cover, [(-0.4, 0.5, 0, 0)]) == [(1, 0), (2, 0)]
+    assert area_rules.fence_cells_nothing_touches(fm, cover, [(-0.4, 0.51, 0, 0)]) == [(2, 0)]
+
+
+def test_a_cell_with_a_real_triangle_or_no_cover_or_another_kind_is_left_alone():
+    fm = made_map(['XXX'], tree_metatiles=[5])
+    fm['cells'] = [231, 5, 231]
+    # cell 1 is a tree cell (not a fence); cell 2 has cover under half already; cell 0 is covered and touched
+    cover = [[1.0, 1.0, 0.3]]
+    assert area_rules.fence_cells_nothing_touches(fm, cover, [(-0.4, 0.4, -0.4, 0.4)]) == []
+
+
 # --- BUG-b63569f9 (D-1174, D-1175): a bare stone cell stands a mound, not a flat slab -------------------------------------------------
 
 def rock_slab(centre, width, high, depth=None, key=(0, 1)):
@@ -545,3 +567,15 @@ def test_a_foreign_rock_on_a_stone_cell_is_rock_all_over():
     mat = dict(maps=[('Rock_tex', 0)], values={})
     assert g.choose('FieldRockShader01', mat, None, 1.0, 0.0)[0] == 'GroundTex01'
     assert g.choose('FieldRockShader01', mat, None, 1.0, 0.0, rock_all=True)[0] == 'Rock_tex'
+
+
+def test_ground_under_a_covered_fence_cell_is_not_something_drawn_there():
+    # Saffron Connection (45..47,22): asphalt lay under cells a box covered and a fence stands on in FireRed; the asphalt counted as a triangle that touches them.
+    ground = ('asphalt1', 'asphalt01_area07', [(-0.4, 0, -0.4), (0.4, 0, -0.4), (0.4, 0, 0.4)])
+    post = ('fence', 'fence01_01_area07_2', [(1.6, 0, -0.1), (1.9, 0, -0.1), (1.9, 0.5, 0.1)])
+    boxes = area_rules.standing_boxes([ground, post])
+    assert boxes == [(1.6, 1.9, -0.1, 0.1)], 'only the standing triangle is kept'
+    fm = made_map(['XXX'])
+    fm['cells'] = [231, 231, 231]
+    assert area_rules.fence_cells_nothing_touches(fm, [[1.0, 1.0, 1.0]], area_rules.standing_boxes([ground])) == [(0, 0), (1, 0), (2, 0)]
+    assert area_rules.fence_cells_nothing_touches(fm, [[1.0, 1.0, 1.0]], boxes) == [(0, 0), (1, 0)]
