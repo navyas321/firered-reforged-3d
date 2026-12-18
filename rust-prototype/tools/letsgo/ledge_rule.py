@@ -42,3 +42,16 @@ def model_steps(grid, res, x, z, d):
     cell's), so the fall it finds lies before the ledge cell's middle: Cerulean's model steps a quarter cell inside the upper cell. A plain
     slope falls across the jump itself as well, so it is the model's step already by `ledge_stepped` and never reaches here."""
     return sample(res, grid, x - d[0], z - d[1]) > sample(res, grid, x + d[0], z + d[1])
+
+
+CLIFF_MATERIAL = 'cliff'      # Let's Go's cliff pieces wear materials named cliff01_com_..., cliff02_com_..., cliff03_com_...
+
+
+def covered_ledge_cells(ledges, cliff_centres):
+    """The ledge cells a Let's Go cliff piece lies over (BUG-247379e8): `ledges` is [(x, z, d)] (a map's cells with a jump behaviour) and
+    `cliff_centres` the (x, z) middles, in tiles, of the triangles of cliff material of the map's scenes. A cell is covered when one such
+    middle falls inside it (the cell (x, z) holds x <= cx < x + 1 and z <= cz < z + 1, as world_fit's cells do). Returns [[x, z]] sorted: the
+    cells where the game must not draw its own cliff face over Let's Go's piece. A cell that is no ledge is never listed."""
+    inside = {(int(cx // 1), int(cz // 1)) for cx, cz in cliff_centres}
+    return sorted([x, z] for x, z, _ in ledges if (x, z) in inside)
+
