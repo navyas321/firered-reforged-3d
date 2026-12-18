@@ -54,3 +54,38 @@ def test_the_foot_slide_tool_does_not_measure_a_pace_the_game_hops_at():
     assert F.hops_at({'hop_over': WALK}, WALK) and F.hops_at({'hop_over': WALK}, RUN)
     assert not F.hops_at({'hop_over': RUN}, WALK) and F.hops_at({'hop_over': RUN}, RUN)
     assert not F.hops_at({}, RUN) and not F.hops_at({'hop_over': 0}, RUN) and not F.hops_at({'hop_over': WALK}, None)
+
+
+# ---- the hop rule uses the strides the game uses: the recorded clip speed where a clip has no measured stride (FOOT-HOP-BOUND option C) ----
+
+def test_a_kind_whose_game_clip_is_a_recorded_run_has_no_hop_over_whatever_its_walk_does():
+    # gardevoir: Walk stride 0.497 would slide 32 cm held at 3.0, but it has no Run foot to measure; the game plays Run from its recorded 4.2
+    # (0.89 at a walk, 1.78 at a run), a clip nobody has measured and the rule does not touch
+    table = {(round(WALK, 2), 3.0): 32.0, (round(RUN, 2), 3.0): 42.6}
+    assert S.choose_hop_over(clips_of(0.497, 0), slide=slide_by(table), recorded=[0, 0.497, 4.2]) is None
+    # the same model without the recorded speeds (an older import): the Walk clip at its cap is all there is to see, as before
+    assert S.choose_hop_over(clips_of(0.497, 0), slide=slide_by(table)) == WALK
+
+
+def test_a_recorded_speed_does_not_change_a_kind_whose_both_clips_are_measured():
+    table = {(round(WALK, 2), 3.0): 27.8, (round(RUN, 2), 3.0): 40.7}
+    assert S.choose_hop_over(clips_of(0.303, 0.603), slide=slide_by(table), recorded=[0, 0.303, 0.603]) == WALK     # nincada
+    table = {(round(WALK, 2), 3.0): 5.8, (round(RUN, 2), 3.0): 8.73}
+    assert S.choose_hop_over(clips_of(0.101, 0.626), slide=slide_by(table), recorded=[0, 0.1, 0.6]) == RUN           # trapinch
+
+
+def test_a_recorded_speed_stands_in_for_a_missing_stride_in_the_choice_of_the_clip_only():
+    # a Walk with a measured stride 0.5 and a Run with none, recorded 40 m/s: the Run clip is far outside the range at both paces (rate 0.09,
+    # 0.19), so the game plays the Walk at its cap and the Walk's slide counts
+    table = {(round(WALK, 2), 3.0): 10.0, (round(RUN, 2), 3.0): 12.0}
+    assert S.choose_hop_over(clips_of(0.5, 0), slide=slide_by(table), recorded=[0, 0.5, 40.0]) == WALK
+
+
+def test_the_importers_measure_passes_the_recorded_speeds_so_a_run_the_game_plays_is_not_hopped_for():
+    with tempfile.TemporaryDirectory() as d:
+        walk = os.path.join(d, 'walk.glb')
+        ts.make_glb(walk, ts.CYCLE, clip='Walk')    # stride 1.0, held at 3.0 at a follower's pace: slides over 6 cm
+        assert S.measure_glb(walk)['hop_over'] == round(WALK, 3)                                    # nothing recorded: as before
+        assert 'hop_over' not in S.measure_glb(walk, recorded=[0, 1.0, 4.2])               # the game plays Run (0.89 / 1.78)
+        assert 'hop_over' not in S.import_fields(walk, 'k', recorded=[0, 1.0, 4.2])
+        assert S.import_fields(walk, 'k')['hop_over'] == round(WALK, 3)

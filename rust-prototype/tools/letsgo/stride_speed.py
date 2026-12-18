@@ -626,7 +626,7 @@ def start_phase(paths, dur):
     return round(best * dur / n, 4)
 
 
-def measure_glb(path):
+def measure_glb(path, recorded=None):
     """What the importers write into a made model's data: {'stride_speed': [0, walk, run] m/s, 'plant_start_s': [0, walk,
     run], and 'clip_warp' [null, {dur, knots}, {dur, knots}] only for a clip that slides over the bound as it is}. A clip with no planted foot (a flier, a crawler, no clip) has 0: the game then keeps the recorded clip_speed."""
     rig = Rig(path)
@@ -656,7 +656,7 @@ def measure_glb(path):
     return out
 
 
-def import_fields(path, label=''):
+def import_fields(path, label='', recorded=None):
     """measure_glb for an importer: a model whose clips cannot be read is imported without the two fields (the game then
     plays its recorded clip speeds), and says so."""
     try:
@@ -703,7 +703,7 @@ def gait_for(walk, run, pace, edges=None):
     return clip, min(rate, edge_of(clip)), True
 
 
-def choose_hop_over(clips, bound=SLIDE_BOUND_CM, edges=None, slide=None):
+def choose_hop_over(clips, bound=SLIDE_BOUND_CM, edges=None, slide=None, recorded=None):
     """The lowest of FireRed's two paces (WALK_CELLS_S, RUN_CELLS_S) at which the clip the game plays is held below its true rate (the cap
     RATE_EDGE, or the written `edges`) and its feet slide over `bound` there: a pace the feet cannot keep. The game then hops the kind on its
     standing clip at that pace and above (gait::hops). None when there is none. `clips` = {'Walk': (dur, paths, stride[, gains]), 'Run': ...}:
