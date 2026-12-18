@@ -16,6 +16,11 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Broadleaf trees take their colour from their own picture.** The crown of a small tree showed flat bright green with dark slashes; every broadleaf tree's crown on 51 maps now gets its colour from its own picture by height, with no black wedges and no neon green.
 - **Broadleaf trees' leaves are the right way up.** The leaf shapes of every broadleaf tree's crown were upside down (the solid part of the picture landed on the wrong cards, so a crown looked heavy and its holes were in the wrong places); they turn over now, on every map with such trees. This is in the game, not in the made files.
 - **Trees fitted to their cells on eight more maps.** A tree standing beside a path could hang its crown or low branches below head height over a cell you walk on, so you walked into leaves on Pewter City, Route 2, Route 3, Route 4, Route 22, Cerulean City, Viridian City and Viridian Forest. The fit that centres a tree on its cell and trims a crown that hangs over the path now runs there too.
+- **Trees on a walkable cell lose their low crown, on 28 maps.** A tree standing on a cell you can walk on, beside a path, could hang its branches through your head; its low crown is now cut wherever its middle stands, on Pallet Town, Route 1 and 26 more maps (listed under Setup below).
+
+**Sea**
+
+- **The sea goes on past a map's open edge where FireRed's border is sea.** The flat lime-green strips of grass beyond a sea route's open edge are sea now.
 
 **Camera and ground**
 
@@ -25,8 +30,6 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 
 - **Less of a pause when you walk from one map into the next.** Walking over a border used to stop the game for a moment while the next maps' scenery files were read. While you walk toward a border, the game now reads ahead only what the place you are about to enter needs, and keeps the border it already holds. The pause is reduced, not gone: a short one can still show on the slowest computers.
 - **You no longer walk into cave rock.** In Rock Tunnel, Victory Road, Mt. Moon, Seafoam Islands, Cerulean Cave and the Diglett's Cave entrances, steep pieces of cliff and rock columns stood on cells you walk on, so you were drawn inside the rock; Setup now keeps only the floor there.
-- **Trees on a walkable cell lose their low crown, on 28 maps.** A tree standing on a cell you can walk on, beside a path, could hang its branches through your head; its low crown is now cut wherever its middle stands, on Pallet Town, Route 1 and 27 more maps (listed under Setup below).
-- **The sea goes on past a map's open edge where FireRed's border is sea.** The flat lime-green strips of grass beyond a sea route's open edge are sea now.
 
 **Battle**
 
@@ -52,10 +55,6 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - Music: the Gym Leader, Elite Four and Champion battle songs and the win song (made from your FireRed file; no map is remade).
 
 No remake is needed for the trees' colour and leaves, the crossing, the sea past a map's edge, the roads and lawns, the battle pieces or Setup's log: they are in the game or in Setup, not in the made files.
-
-**May still land before the cut (not merged yet: the list is trimmed at the cut and each one that merges moves up to What's new)**
-
-- The README: a whole update, with new pictures.
 
 ### What you get
 
