@@ -248,3 +248,21 @@ def test_the_game_plays_a_clip_at_its_written_rate_and_the_tools_gait_mirrors_it
     assert clip == 2 and rate == 4.95, 'a faster true rate is held at the written edge'
     assert S.gait_for(0.0, 1.515, pace, edges=[0, 0, 0])[1] == S.RATE_EDGE, 'no written edge: the edge'
     assert S.gait_for(0.0, 1.515, pace, edges=[0, 0, 2.0])[1] == S.RATE_EDGE, 'an edge below the usual one is not read'
+
+
+# ---- the flier rule (foot-slide-rate): a foot that never comes near the ground has no stance ----
+
+def lifted(keys, height):
+    return [(t, y + height, z) for t, y, z in keys]
+
+
+def test_a_foot_whose_lowest_point_stays_high_has_no_stance_and_a_low_one_keeps_its_stride():
+    with tempfile.TemporaryDirectory() as d:
+        flier, floater, walker = (os.path.join(d, n) for n in ('flier.glb', 'floater.glb', 'walker.glb'))
+        make_glb(flier, lifted(CYCLE, 1.6))          # pidgeot_mega's feet: 1.6 m up the whole cycle
+        make_glb(floater, lifted(CYCLE, 0.2))        # a kind that floats low keeps today's behaviour
+        make_glb(walker, CYCLE)
+        assert S.measure_glb(flier)['stride_speed'][1] == 0.0, 'no foot on the ground, no stride (the game keeps the recorded speed)'
+        assert 'clip_warp' not in S.measure_glb(flier)
+        assert abs(S.measure_glb(floater)['stride_speed'][1] - 1.0) < 0.05
+        assert abs(S.measure_glb(walker)['stride_speed'][1] - 1.0) < 0.05

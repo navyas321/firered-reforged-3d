@@ -214,7 +214,12 @@ def hit_frames(rows):
 
 # ---- S4: the manifest entry ----
 
-def manifest_entry(variant, kept, clips, numbers=None, hits=None, speed=None, female_hits=None, dex_height_m=None, own_m=None, drawn_m=None):
+def measured_fields(glb_bytes, key=''):
+    """STUB (foot-slide-rate): the fields stride_speed.import_fields writes for a made model."""
+    return {}
+
+
+def manifest_entry(variant, kept, clips, numbers=None, hits=None, speed=None, female_hits=None, dex_height_m=None, own_m=None, drawn_m=None, measures=None):
     """The entry of one variant in the manifest, in the shape of Let's Go's (key, file, sha256, shiny_file, shiny_sha256, source, clips, clip_speed,
     ...) so the game reads it the same way. kept: keep_looks' answer; clips: write_model's report ({role: dict(code, frames, rate, seconds, ...)});
     speed: {role: metres a second} from bdsp_clips.travel_speed for Idle, Walk and Run; numbers/hits: S3's rows of this (kind, form).
