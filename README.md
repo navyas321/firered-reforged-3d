@@ -21,6 +21,7 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 - **FireRed's story, from the start.** NEW GAME begins with Professor Oak's welcome: you name yourself and your rival, choose your first Pokémon in Oak's lab, and play FireRed's story on from there, with each scene's own music and fades. The story is written through Mt. Moon, Cerulean City and the S.S. ANNE, Misty's CASCADEBADGE, LT. SURGE's THUNDERBADGE, Lavender Town's POKéMON TOWER, ERIKA's RAINBOWBADGE and KOGA's SOULBADGE, and on to Saffron, Cinnabar, the League and the Hall of Fame, the Sevii Islands and MEWTWO; [how far you can go today](#how-far-you-can-go-today) says how far the automatic play test has played it through. Teleport pads, spin tiles and holes bring you in the way FireRed does, lifts take your floor choice, and the legendary Pokémon waiting in the world start their battles. FREE PLAY is the open game: every area is open, and you choose a first Pokémon to start with.
 - **The Sevii Islands in full 3D, for the first time.** FireRed's islands across the sea have only ever been flat maps in FireRed and LeafGreen; Let's Go left them out. Here you sail to them and walk One Island to Seven Island in the same 3D world as Kanto, with their caves, their people and their wild Pokémon where FireRed puts them, and their land made from Let's Go's own pieces. [How far you can go today](#how-far-you-can-go-today) says how much of them is done.
 - **A world that holds together.** The sea stands at one height along every coast and the rivers run at their banks; shore foam stays at the shore; grass is cut from its own tufts; cliffs are made of real cliff pieces; a Pokémon or a trainer in the water lies along the surface.
+- **Doors, lights and tickets.** Let's Go's doors open as RED walks in, and every FireRed door of a drawn building has one; monitors, signs and lights glow and animate; the Eon Ticket and the other tickets open their ships, as in FireRed.
 - **Almost every move has its own look and sound.** Each of FireRed's moves plays its own beat in battle: the attacker's lunge or step, Let's Go's own effects where Let's Go has the move, and FireRed's own sound cues, screen shakes and flashes at FireRed's frames.
 - **Battles happen right where you stand.** There is no cut away to a separate battle screen: when a wild Pokémon or a trainer takes you on, the battle plays out on that very spot in the world, on the route's own ground with its grass, trees and sky around you, and after a win you walk on from that same spot. Each turn plays in FireRed's order and pace, the HP bar runs down at FireRed's speed, Let's Go's own Poké Ball opens, rocks and clicks, and the experience bar fills after a win. A battle opens the way Let's Go opens it, in FireRed's reds and oranges; a trainer stands behind their Pokémon and throws each ball; and the lines wait for your button where FireRed's do.
 - **Wild Pokémon live in the world.** No battles out of nowhere: each route's wild Pokémon walk and fly in its tall grass where you can see them, as many and as often as Let's Go has them, and you walk into one to battle it. Now and then one steps out of the grass and goes back. They are the same Pokémon FireRed puts in that grass. FireRed's hidden encounters are one setting away.
@@ -183,8 +184,19 @@ Battle music and the fixed Let's Go models are made from your own files during s
 
 **What doesn't work yet?**
 
-- Saffron City's gates open when you hand a guard the TEA.
+Faults we know of:
+
+- A small tree whose crown draws flat bright green with dark slashes shows on 37 maps. One fence cell on Route 21 North's west shore is bare, and in the Safari Zone you can step slightly into one fence base, and two or three cells block you with nothing drawn there.
+- The game can pause for a moment as you cross from one map into the next.
 - In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop.
+- Part of what comes after the credits has not been played through yet: the second League run, the Trainer Tower, ARTICUNO, Navel Rock and Birth Island, the Master Trainers and MELTAN. The ice puzzle in Icefall Cave has not been walked through either.
+
+Not built yet:
+
+- The Sevii Islands are made from Let's Go's pieces by rule. Out of doors, the cells you cannot walk on are low, flat-topped blocks, and the sea beside some islands is a flat lilac colour; their caves take a Let's Go cave's floor and walls with no ceiling.
+- The help system, the quest log and Teachy TV.
+- Seven kinds of Poké Ball look like the nearest-coloured ball unless you also give Setup your Pokémon Brilliant Diamond files.
+- Left out on purpose: Cable Club trades and battles and the other link features, Galarian forms and 26 of the Mega Evolutions.
 
 The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
 
