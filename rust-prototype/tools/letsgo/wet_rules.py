@@ -449,10 +449,60 @@ def bank_material(files, top_level):
     return (src[own], name) if name else None
 
 
-def bank_faces(tiles, levels, ground):
+SIDE_REACH = 0.6    # W8: the land's own side stands up to this far inside the land cell from the shared line (Route 21 North's islets: 0.39)
+SIDE_UV = 3.0       # W8: the land's own sides take their picture top-down, u = x / 3 and v = -z / 3 (tiles): a bank face laid here takes the same
+
+
+def own_side_index(tris):
+    """The steep triangles (|normal y| < 0.3) of the land's own sides, [(material, triangle)] -> {cell: [triangle]} by the cells their box touches. Water,
+    waves and standing pieces are no side."""
+    out = {}
+    for mat, tri in tris:
+        own = (mat or '').split('|')[0]
+        if scenery_kinds.kind(own) == 'water' or scenery_kinds.standing_piece(own) is not None:
+            continue
+        a, b, c = tri
+        u = [b[k] - a[k] for k in range(3)]
+        v = [c[k] - a[k] for k in range(3)]
+        n = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+        ln = math.sqrt(n[0] ** 2 + n[1] ** 2 + n[2] ** 2)
+        if ln < 1e-9 or abs(n[1]) / ln >= 0.3:
+            continue
+        for cx in range(int(math.floor(min(p[0] for p in tri))), int(math.floor(max(p[0] for p in tri))) + 1):
+            for cz in range(int(math.floor(min(p[2] for p in tri))), int(math.floor(max(p[2] for p in tri))) + 1):
+                out.setdefault((cx, cz), []).append(tri)
+    return out
+
+
+def own_side_foot(index, ends, d):
+    """How low the land's own side reaches under the land edge `ends` (the face's two ends; `d` = (dx, dz), from the water toward the land): the lowest
+    y of the steep triangles that stand within SIDE_REACH inside the land cell from the shared line and cover part of the edge; None when there is none."""
+    (ax, az), (bx, bz) = ends
+    dx, dz = d
+    line = ax * abs(dx) + az * abs(dz)            # the shared line's coordinate across the edge
+    lo, hi = sorted((az * abs(dx) + ax * abs(dz), bz * abs(dx) + bx * abs(dz)))   # the edge's extent along it
+    cells = {(int(math.floor(x)), int(math.floor(z))) for x in (ax + dx * 0.3, bx + dx * 0.3) for z in (az + dz * 0.3, bz + dz * 0.3)}
+    seen, foot = [], None
+    for cell in cells:
+        for tri in index.get(cell, []):
+            if any(tri is s for s in seen):
+                continue
+            seen.append(tri)
+            across = [(p[0] * abs(dx) + p[2] * abs(dz) - line) * (dx + dz) for p in tri]   # inside the land cell: > 0
+            along = [p[2] * abs(dx) + p[0] * abs(dz) for p in tri]
+            if min(across) < -0.1 or max(across) > SIDE_REACH or min(along) > hi - 0.05 or max(along) < lo + 0.05:
+                continue
+            y = min(p[1] for p in tri)
+            foot = y if foot is None else min(foot, y)
+    return foot
+
+
+def bank_faces(tiles, levels, ground, sides=None):
     """W8 (BUG-c3924eae, v3, count 4): [(a, b, top_a, top_b, bottom, (dx, dz))]: for each land cell beside a FireRed water cell whose drawn ground stands over
     the water, a vertical face on the cells' shared line from the ground's edge down to SHORE_DOWN under the water. `levels`: {(x, z): the water's level}
-    of the map's water cells; `ground`: GroundAt.at. The face looks toward the water."""
+    of the map's water cells; `ground`: GroundAt.at. The face looks toward the water. `sides(ends, (dx, dz))`: how low the land's own side reaches there
+    (`own_side_foot`) or None: an edge whose own side reaches the water or below gets no face (it would double the side), one whose side stops above
+    the water gets a face from the side's foot down."""
     w, h = len(tiles[0]), len(tiles)
     out = []
     for (cx, cz), lv in sorted(levels.items()):
@@ -469,6 +519,11 @@ def bank_faces(tiles, levels, ground):
             if all(t is None for t in tops):
                 continue
             tops = [lv if t is None else t for t in tops]
+            foot = sides(ends, (dx, dz)) if sides else None
+            if foot is not None:
+                if foot <= lv + 0.02:
+                    continue
+                tops = [min(t, foot) for t in tops]
             if max(tops) <= lv + 0.05:
                 continue
             out.append((ends[0], ends[1], tops[0], tops[1], lv - SHORE_DOWN, (dx, dz)))
@@ -492,7 +547,7 @@ def write_bank(path, faces, src, name):
         flip = (nrm[0] * -dx + nrm[1] * -dz) < 0
         for x, y, z in quad:
             pos.append((x, y, z))
-            uvs.append((0.5 * (x * abs(dz) + z * abs(dx)), 0.5 * y))
+            uvs.append((x / SIDE_UV, -z / SIDE_UV))
         idx += ([base, base + 2, base + 1, base, base + 3, base + 2] if flip else [base, base + 1, base + 2, base, base + 2, base + 3])
     normals = []
     for (a, c, ta, tc, bot, (dx, dz)) in faces:
@@ -1395,7 +1450,8 @@ def apply(out, mid, fm, log=print, maps=None):
         drawn = GroundAt(files)
         # Where the files draw no ground at the land edge (a piece a later step of the import adds), the grid's height there is the edge's top.
         top_at = lambda x, z: drawn.at(x, z) or [terrain.sample(res, heights['grid'], x, z)]
-        faces = bank_faces(fm['tiles'], levels, top_at) if material else []
+        own = own_side_index([(m, tri) for f in files for _, m, tri in world_fit.glb_triangles(f, materials=True)])
+        faces = bank_faces(fm['tiles'], levels, top_at, lambda ends, d: own_side_foot(own, ends, d)) if material else []
         if faces:
             dst = os.path.join(out, BANK_FILE % mid)
             info = write_bank(dst, faces, *material)

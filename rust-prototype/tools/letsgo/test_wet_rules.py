@@ -236,7 +236,8 @@ class Wet(unittest.TestCase):
         dry = ground_scene(folder, [0], [[0.0] * 8])
         g = gf2glb.GLB()
         mi = g.material('block04_area02', None, False, True, color=(0.5, 0.4, 0.3, 1.0), extras=None)
-        pos = [(0.5, -1.0, -0.5), (0.5, -1.0, 0.5), (0.5, 0.0, 0.5), (0.5, 0.0, -0.5)]
+        # the wall only gives the face its material: it stands well inside the land (x -0.3), not as a side of the land's own at the shared line x 0.5 (that edge would get no face)
+        pos = [(-0.3, -1.0, -0.5), (-0.3, -1.0, 0.5), (-0.3, 0.0, 0.5), (-0.3, 0.0, -0.5)]
         prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(1.0, 0.0, 0.0)] * 4, 'VEC3'), TEXCOORD_0=g.acc([(0.0, 0.0)] * 4, 'VEC2')),
                     indices=g.acc([0, 1, 2, 0, 2, 3], 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
         g.j['meshes'].append(dict(primitives=[prim]))
@@ -890,6 +891,41 @@ class Wet(unittest.TestCase):
             low[cx] = min(low.get(cx, 9), min(v[1] for v in tri))
         self.assertAlmostEqual(low[4], -0.8, places=2, msg="the bed under the rock's cell lies where every other cell's does")
 
+
+    def test_an_islet_with_its_own_side_gets_no_bank_face_and_an_edge_with_no_side_keeps_its_face(self):
+        # Route 21 North's islets: the land's own side already goes down under the water; a bank face on the cell line doubled it into a dark box.
+        tiles = ['..W.']
+        levels = {(2, 0): -0.5}
+        ground = lambda x, z: [0.28]
+        tri = lambda *p: tuple(p)
+        own = wet_rules.own_side_index([('cliff06_com_sand01_com|x', tri((1.1, 0.0, -0.5), (1.1, 0.0, 0.5), (1.1, -0.72, 0.5)))])
+        faces = wet_rules.bank_faces(tiles, levels, ground, lambda ends, d: wet_rules.own_side_foot(own, ends, d))
+        self.assertEqual([f[5] for f in faces], [(1, 0)], "the edge toward x=3 has no side: it keeps its face; the edge at x=1.5, whose own side (x 1.1) reaches -0.72, has none")
+        bare = wet_rules.bank_faces(tiles, levels, ground, lambda ends, d: wet_rules.own_side_foot({}, ends, d))
+        self.assertEqual(sorted(f[5] for f in bare), [(-1, 0), (1, 0)], "with no sides of its own both edges keep their face")
+
+    def test_a_side_that_stops_above_the_water_gets_a_face_from_its_foot_down(self):
+        tiles = ['..W.']
+        own = wet_rules.own_side_index([('cliff06_com_sand01_com|x', ((1.1, 0.0, -0.5), (1.1, 0.0, 0.5), (1.1, -0.2, 0.5)))])
+        faces = wet_rules.bank_faces(tiles, {(2, 0): -0.5}, lambda x, z: [0.28], lambda ends, d: wet_rules.own_side_foot(own, ends, d))
+        west = [f for f in faces if f[5] == (-1, 0)]
+        self.assertEqual(len(west), 1)
+        self.assertAlmostEqual(max(west[0][2], west[0][3]), -0.2, delta=1e-6, msg="the face starts where the own side ends")
+
+    def test_a_bank_face_takes_its_picture_the_way_the_lands_own_sides_do_and_in_the_banks_material(self):
+        # The land's own sides are mapped top-down (u = x / 3, v = -z / 3: every height the same streak of the earth); the face was mapped
+        # (0.5 x, 0.5 y) and showed another part of the picture: Pallet's slate-blue wall, the zigzag.
+        folder = tempfile.mkdtemp()
+        soil = os.path.join(folder, 'soil.glb')
+        hr.write_walk(soil, [((0, 0), 'soil05_com')], {}, [], [[0.0] * 8], 1)
+        wall = os.path.join(folder, 'wall.glb')
+        wet_rules.write_bank(wall, [((6.5, 16.0), (6.5, 17.0), 0.0, 0.1, -0.8, (1, 0))], soil, 'soil05_com')
+        tris = hr.triangles_uv(wall)
+        self.assertEqual({m.split('|')[0] for m, _, _ in tris}, {'soil05_com'})
+        for _, tri, uv in tris:
+            for (x, y, z), (u, v) in zip(tri, uv):
+                self.assertAlmostEqual(u, x / 3.0, places=5)
+                self.assertAlmostEqual(v, -z / 3.0, places=5, msg="no height in the picture's v")
 
 if __name__ == '__main__':
     unittest.main()
