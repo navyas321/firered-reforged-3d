@@ -36,6 +36,8 @@ pub(super) struct Roamers {
     contact: Option<(u32, f32)>,
     /// The roaming Pokémon whose battle is running.
     pub in_battle: Option<u32>,
+    /// A film take with no battle in its plan (reel.rs): a Pokemon that touches RED starts nothing, so the take can go on.
+    pub no_touch: bool,
     /// Roaming runs on the current map: the step path skips its hidden encounter roll there.
     pub applies: bool,
     /// Battles started by touching a roaming Pokémon (for the smoke test).
@@ -73,6 +75,7 @@ impl Roamers {
             entities: HashMap::new(),
             contact: None,
             in_battle: None,
+            no_touch: false,
             applies: false,
             battles: 0,
             cost_us: 0.,
@@ -300,7 +303,7 @@ pub(super) fn update(
                 }
                 roamers.prev.remove(&id);
             }
-            RoamEvent::Contact(id) => roamers.contact = Some((id, TURN_BEFORE_BATTLE)),
+            RoamEvent::Contact(id) if !roamers.no_touch => roamers.contact = Some((id, TURN_BEFORE_BATTLE)),
         }
     }
     // The touched Pokémon has turned: start its battle (the same one a step encounter starts).

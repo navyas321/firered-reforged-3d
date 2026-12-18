@@ -568,7 +568,7 @@ pub(super) fn drive(
     field: Res<field_screen::Field>,
     prefs: Res<super::Preferences>,
     mut exit: MessageWriter<AppExit>,
-    (loaded, fade, battle): (Res<super::scenery_loaded::SceneryLoaded>, Res<super::fade::Fade>, Res<battle_screen::Screen>),
+    (loaded, fade, battle, mut roamers): (Res<super::scenery_loaded::SceneryLoaded>, Res<super::fade::Fade>, Res<battle_screen::Screen>, ResMut<super::roaming::Roamers>),
     loading: super::smoke_clock::Loading,
     mut sound: ResMut<SoundCapture>,
 ) {
@@ -653,6 +653,7 @@ pub(super) fn drive(
             match start {
                 Ok(face) => {
                     rs.check("the shot is set up: story state, follower, start cell", true, format!("{:?} facing {face:?}", shot.start));
+                    roamers.no_touch = contact_off(shot);
                     s.place(shot.start.0, shot.start.1, face);
                     rs.planned = walk_steps(&s.world, shot).0.map_or(0, |steps| planned_frames(steps, shot, rs.tail_frames));
                     rs.stage = Stage::Drawn;
@@ -754,6 +755,12 @@ pub(super) fn asks_a_frame(stage: Stage, tail_left: u32) -> bool {
 /// The take ends when its tail is filmed and every frame asked is on disk or lost.
 pub(super) fn take_ends(tail_left: u32, answered: u32, asked: u32) -> bool {
     tail_left == 0 && answered == asked
+}
+
+/// The film mode's own setting: a shot with no battle in its plan is filmed with roamer contact off (a touch would open a battle the shot
+/// has no part for and stop the walk under it); a battle shot keeps it, its battle opens by a touch.
+pub(super) fn contact_off(shot: &Shot) -> bool {
+    !shot.battle
 }
 
 /// The frames a shot is planned to take: its way at the walk's pace (3 cells a second), the camera's turn, the event and the tail.
@@ -1389,5 +1396,18 @@ mod tests {
         assert!(!stray_battle(Stage::Walk, &Event::None, false));
         assert!(!stray_battle(Stage::Walk, &Event::Chase { species: "SPECIES_PIDGEY", level: 3, at: Cell(15, 10) }, true));
         assert!(!stray_battle(Stage::Battle, &Event::None, true));
+    }
+
+    /// Under --reel a shot with no battle runs with roamer contact off (route1-wild: a RATTATA touched RED and a battle covered the walk);
+    /// the shots with a battle keep contact, and the roamers still roam where the shot asks.
+    #[test]
+    fn a_shot_without_a_battle_films_with_contact_off_and_a_battle_shot_keeps_it() {
+        for shot in &SHOTS {
+            assert_eq!(contact_off(shot), !shot.battle, "{}", shot.name);
+        }
+        let by = |n: &str| SHOTS.iter().find(|s| s.name == n).unwrap();
+        assert!(contact_off(by("route1-wild")) && contact_off(by("pallet-pond")));
+        assert!(!contact_off(by("route1-battle")) && !contact_off(by("gym-move")));
+        assert!(by("route1-wild").roaming, "the wild Pokemon still roam in the grass");
     }
 }
