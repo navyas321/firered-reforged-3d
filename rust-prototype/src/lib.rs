@@ -464,8 +464,6 @@ pub fn mats(map: &Map) -> Vec<Mat> {
 pub enum Service {
     /// A Pokémon Center nurse or Mom: their original script heals the team.
     Heal,
-    /// A clerk behind a shop counter: Poké Balls topped up to 10, free, until the shop arrives.
-    Balls,
 }
 
 impl Map {
@@ -479,7 +477,6 @@ impl Map {
         match npc.graphics.as_str() {
             "OBJ_EVENT_GFX_NURSE" if self.behind_counter(npc.at) => Some(Service::Heal),
             "OBJ_EVENT_GFX_MOM" => Some(Service::Heal),
-            "OBJ_EVENT_GFX_CLERK" if self.behind_counter(npc.at) => Some(Service::Balls),
             _ => None,
         }
     }
@@ -1481,8 +1478,6 @@ pub struct Game {
     /// one, also at a warp that lands on the map it started on (FireRed's LoadMapFromWarp runs at every warp).
     pub warps: u32,
     pub pending_script: Option<(String, String)>,
-    /// A shop clerk was talked to with story scripts off: the field tops Poké Balls up (its name).
-    pub pending_clerk: Option<String>,
     /// A hidden item was pressed: the field puts its flag, item and quantity where its script reads them.
     pub pending_hidden: Option<HiddenItem>,
     /// A PC was booted up (A in front of an MB_PC tile): the boxes open after FireRed's line (BL-3011).
@@ -1625,7 +1620,6 @@ impl Game {
             script_locked: false,
             warps: 0,
             pending_script: None,
-            pending_clerk: None,
             pending_hidden: None,
             pending_pc: false,
             allow_diagonal: false,
@@ -2209,7 +2203,7 @@ impl Game {
         let q = if m.behavior(q) == MB_COUNTER && !m.npcs.iter().any(|n| n.at == q) { q.offset(self.facing) } else { q };
         self.interact_at(world, q);
         // Nothing of the cell's own answered: the water in front of him (GetInteractedWaterScript comes last).
-        if !self.script_locked && self.dialogue.is_none() && self.pending_clerk.is_none() && !self.pending_pc && self.pending_hidden.is_none() {
+        if !self.script_locked && self.dialogue.is_none() && !self.pending_pc && self.pending_hidden.is_none() {
             self.interact_water(world);
         }
     }
@@ -2230,10 +2224,6 @@ impl Game {
                 let speaker = if crate::actors::Data::is_inanimate(&n.graphics) { SPEAKER_FROM_SCRIPT.to_owned() } else { n.name.clone() };
                 self.pending_script = Some((script, speaker));
                 self.script_locked = true;
-                return;
-            }
-            if service == Some(Service::Balls) {
-                self.pending_clerk = Some(n.name.clone());
                 return;
             }
             let mut lines = n.lines.clone();
@@ -3303,7 +3293,8 @@ mod tests {
         assert_eq!(g.pending_script.as_ref().map(|s| s.0.as_str()), Some("PalletTown_PlayersHouse_1F_EventScript_MomHeal"));
         for map in ["viridian_mart", "pewter_mart", "cerulean_mart", "celadon_dept_store_2f"] {
             let (m, n) = find(map, "OBJ_EVENT_GFX_CLERK");
-            assert_eq!(m.service(n), Some(Service::Balls), "{map}");
+            // The clerk is no free service any more: the shop's own script serves the player.
+            assert_eq!(m.service(n), None, "{map}");
         }
         // Route 1's clerk hands a Potion out in the open: no counter, no service.
         let m = w.map("route1");
@@ -3312,7 +3303,7 @@ mod tests {
         // Shoppers in a Mart are not clerks.
         let m = w.map("viridian_mart");
         assert!(m.npcs.iter().filter(|n| n.graphics != "OBJ_EVENT_GFX_CLERK").all(|n| m.service(n).is_none()));
-        // Facing the counter: the nurse behind it runs her script, the clerk tops up.
+        // Facing the counter: the nurse behind it runs her script; the clerk runs the shop's own script (the story path).
         let mut g = Game::new(&w, "viridian_center");
         g.position = Cell(7, 4);
         g.facing = Cell(0, -1);
@@ -3321,9 +3312,10 @@ mod tests {
         let mut g = Game::new(&w, "viridian_mart");
         g.position = Cell(4, 3);
         g.facing = Cell(-1, 0);
+        g.field_scripts = true;
         g.interact(&w);
-        assert_eq!(g.pending_clerk.as_deref(), Some("Clerk"));
-        assert!(g.dialogue.is_none() && g.pending_script.is_none());
+        assert!(g.dialogue.is_none());
+        assert_eq!(g.pending_script.as_ref().map(|s| s.0.as_str()), Some("ViridianCity_Mart_EventScript_Clerk"));
         // Facing a Pokemon Center's PC boots it up (BL-3011); facing a wall does not.
         let mut g = Game::new(&w, "viridian_center");
         g.position = Cell(11, 2);
