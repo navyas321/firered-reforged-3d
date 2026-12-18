@@ -497,6 +497,125 @@ def drop_duplicate_sheets(files, level=None, lakes=()):
     return dropped
 
 
+def shift_water(path, old, dy, reach=0.3):
+    """water-body (one level per body): moves the water of the file `path` that stands at `old` (the world height of a primitive's middle within `reach` of it: the
+    sheet, its waves' foam, a rock named for the sea) up by `dy`, in place; every other primitive stays. A primitive whose positions another primitive of the file
+    that stays shares is not moved: it is named in the error (loud, never half moved). Returns the number of primitives moved."""
+    j, b, start = harbour_rules._read(path)
+    b = bytearray(b)
+    children = {c for nd in j['nodes'] for c in nd.get('children', [])}
+    roots = j['scenes'][j.get('scene', 0)]['nodes'] if 'scenes' in j else [i for i in range(len(j['nodes'])) if i not in children]
+    moves, stays = {}, set()
+    stack = [(r, [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) for r in roots]
+    seen_mesh = {}
+    while stack:
+        i, parent = stack.pop()
+        nd = j['nodes'][i]
+        m = world_fit.mat_mul(parent, world_fit.node_matrix(nd))
+        if 'mesh' in nd:
+            seen_mesh[nd['mesh']] = seen_mesh.get(nd['mesh'], 0) + 1
+            for p in j['meshes'][nd['mesh']]['primitives']:
+                acc = p['attributes']['POSITION']
+                mat = j['materials'][p['material']] if 'material' in p else {}
+                own = mat.get('name', '').split('|')[0]
+                lg = ((mat.get('extras') or {}).get('lg') or {}).get('kind')
+                water = scenery_kinds.is_water(own) or lg in (gf2glb.KIND_WATER, gf2glb.KIND_WAVE) or own.startswith('wave')
+                ys = [m[1][0] * x + m[1][1] * y + m[1][2] * z + m[1][3] for x, y, z in harbour_rules._accessor(j, bytes(b), start, acc)]
+                if water and ys and abs(sum(ys) / len(ys) - old) <= reach:
+                    moves[acc] = dy / m[1][1]
+                else:
+                    stays.add(acc)
+        for c in nd.get('children', []):
+            stack.append((c, m))
+    if any(seen_mesh.get(k, 0) > 1 for k in {nd['mesh'] for nd in j['nodes'] if 'mesh' in nd} if any(p['attributes']['POSITION'] in moves for p in j['meshes'][k]['primitives'])):
+        raise ValueError('%s: a water mesh several nodes draw cannot be moved by one number' % path)
+    if moves.keys() & stays:
+        raise ValueError('%s: positions shared by water that moves and a primitive that stays: accessors %s' % (path, sorted(moves.keys() & stays)))
+    for acc, d in moves.items():
+        a = j['accessors'][acc]
+        v = j['bufferViews'][a['bufferView']]
+        off = start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
+        stride = v.get('byteStride', 12)
+        for k in range(a['count']):
+            o = off + k * stride + 4
+            b[o:o + 4] = struct.pack('<f', struct.unpack_from('<f', b, o)[0] + d)
+        if 'min' in a:
+            a['min'][1] += d
+            a['max'][1] += d
+    if moves:
+        js = json.dumps(j, separators=(',', ':')).encode()
+        js += b' ' * ((4 - len(js) % 4) % 4)
+        binary = bytes(b[start:])
+        head = struct.pack('<II', len(js), 0x4E4F534A) + js
+        total = 12 + len(head) + 8 + len(binary)
+        open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+    return len(moves)
+
+
+def water_bodies(maps):
+    """water-body: the groups of maps whose water cells ('W') meet across a border (the cell across, on the connected map, is water too): [set of map ids], only
+    the groups of two maps or more. `maps`: the maps by id (tiles, connections), the importer's own `border_sea_cells` reading of a border."""
+    parent = {}
+
+    def find(a):
+        while parent.setdefault(a, a) != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    water = {mid: {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'W'} for mid, fm in maps.items() if fm.get('tiles')}
+    for mid, cells in water.items():
+        for x, z in cells:
+            for a, c in ((1, 0), (0, 1)):
+                if (x + a, z + c) in cells:
+                    parent[find((mid, x, z))] = find((mid, x + a, z + c))
+    for mid, fm in maps.items():
+        if mid not in water:
+            continue
+        w, d = len(fm['tiles'][0]), len(fm['tiles'])
+        for c in fm.get('connections', []):
+            nb = c['map']
+            if nb not in water:
+                continue
+            nw, nd = len(maps[nb]['tiles'][0]), len(maps[nb]['tiles'])
+            if c['direction'] in ('up', 'down'):
+                z, nz = (0, nd - 1) if c['direction'] == 'up' else (d - 1, 0)
+                pairs = [((x, z), (x - c['offset'], nz)) for x in range(w)]
+            else:
+                x, nx = (0, nw - 1) if c['direction'] == 'left' else (w - 1, 0)
+                pairs = [((x, z), (nx, z - c['offset'])) for z in range(d)]
+            for (ax, az), (bx, bz) in pairs:
+                if (ax, az) in water[mid] and (bx, bz) in water[nb]:
+                    parent[find((mid, ax, az))] = find((nb, bx, bz))
+    groups = {}
+    for key in list(parent):
+        groups.setdefault(find(key), set()).add(key[0])
+    return [g for g in groups.values() if len(g) > 1]
+
+
+def body_moves(bodies, record):
+    """water-body (one level per body): {map: {old level: new level}} for the bodies that are a lake on high ground, not the sea. `record[map]` = dict(sea=the
+    sea level the rules held (height file `sea_level`) or None, lakes=the lifted levels (`lake_levels`), low=the lowest ground under any of the map's water
+    cells, or None). A map is a sea map when its held sea level is not under all its water's ground (the sea has a bed under it: `low` <= `sea`); a body with a
+    sea map is the sea (Route 12: the rule that holds it at the datum stays) and nothing moves. A body with no sea map and a lifted lake has ONE level, the lowest
+    of its lakes (the water stands under every bank): every level of its maps (a plateau's pool still held at the datum under the ground, a lake a few hundredths
+    off) goes to it."""
+    out = {}
+    for body in bodies:
+        recs = {m: record[m] for m in body if m in record}
+        if any(r.get('sea') is not None and r.get('low') is not None and r['low'] <= r['sea'] for r in recs.values()):
+            continue
+        lakes = sorted({lv for r in recs.values() for lv in (r.get('lakes') or [])})
+        if not lakes:
+            continue
+        one = lakes[0]
+        for m, r in recs.items():
+            levels = list(r.get('lakes') or []) + ([r['sea']] if r.get('sea') is not None else [])
+            moved = {lv: one for lv in levels if abs(lv - one) > 1e-9}
+            if moved:
+                out[m] = moved
+    return out
+
+
 COVER_N = 8        # the samples across a cell that say whether a sheet covers it whole; the outer ones lie 1/16 in from the edge, so a sheet up to 0.06 short of an edge (donor sheets end a hair short) still covers the cell
 
 
@@ -669,7 +788,16 @@ SHORE_DOWN = 0.3     # W8: a bank face runs down to this far under the water
 BANK_FILE = '%s_bank.glb'
 
 
-def bank_material(files, top_level):
+BED_REFUSED = ('sign', 'bridge', 'fence', 'paving', 'building', 'door', 'prop', 'tree', 'water')   # kinds (scenery_kinds.kind) a bed never wears: a prop's picture
+
+
+def bed_wears(own):
+    """BUG-18d92d0a (water-bed-ground): whether a material may be a bed's: ground, cliff, soil, sand or rock; never a prop's picture (a signboard under Route 19's sea, a
+    bridge, a fence, a tile, a cave's ceiling `tenjo*`)."""
+    return scenery_kinds.kind(own) not in BED_REFUSED and not own.startswith('tenjo') and scenery_kinds.standing_piece(own) in (None, 'boulder')
+
+
+def bank_material(files, top_level, bed=False):
     """(file, material name) of the face Let's Go itself draws a bank with on this map: the commonest steep (|normal y| < 0.3) triangle's material that is no
     water, wave or sea rock and reaches down to the water's level; None when the map has none."""
     import collections
@@ -679,6 +807,8 @@ def bank_material(files, top_level):
         for _, mat, t in world_fit.glb_triangles(f, materials=True):
             own = (mat or '').split('|')[0]
             if scenery_kinds.kind(own) == 'water' or scenery_kinds.standing_piece(own) is not None or min(v[1] for v in t) > top_level + 0.1:
+                continue
+            if bed and not bed_wears(own):
                 continue
             n = [(t[1][k] - t[0][k]) for k in range(3)], [(t[2][k] - t[0][k]) for k in range(3)]
             nx, ny, nz = (n[0][1] * n[1][2] - n[0][2] * n[1][1], n[0][2] * n[1][0] - n[0][0] * n[1][2], n[0][0] * n[1][1] - n[0][1] * n[1][0])
@@ -1704,12 +1834,12 @@ def bed_step(out, mid, fm, files, entry, heights, res, got, cells, log):
     # Only under FireRed's water cells (never under the land beside the pond), in the pond's own bed material: the bank material Let's Go draws the
     # pond's walls and floor with (never the grass of the shore).
     wet = lambda c: fm['tiles'][c[1]][c[0]] == 'W'
-    own_bed = bank_material(files, max(bed_levels.values())) if bed_levels else None
+    own_bed = bank_material(files, max(bed_levels.values()), bed=True) if bed_levels else None
     rates_bed = dict(got['rates'])
     if own_bed:
         rates_bed[own_bed[1]] = ((1.0, 0.0, 0.0, 1.0), own_bed[0])
     for c in sorted(c for c in bed_levels if inmap(c) and wet(c)):
-        near = [k for k in land if land[k] in got['rates']]
+        near = [k for k in land if land[k] in got['rates'] and bed_wears(land[k].split('|')[0])]      # the nearest land's GROUND: never its tiles (Celadon's paving)
         if not own_bed and not near:
             break
         k = min(sorted(near), key=lambda q: (math.hypot(q[0] - c[0], q[1] - c[1]), q)) if near else None

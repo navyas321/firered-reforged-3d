@@ -39,6 +39,7 @@ HELPER_SUFFIX = '__scale'
 PLANT_TOL_M = 0.012    # a sole point is planted within this of the lowest point of any foot over the cycle
 SOLE_BAND_M = 0.03     # the vertices of a foot that count as its sole: within this of its lowest in the bind pose
 SAMPLES = 120          # per cycle
+FLIER_LOW_M = 0.25     # a foot whose lowest sole point stays above this (metres) through the whole clip never stands on the ground
 # The playback the game allows without a word (design rule 4).
 RATE_LO, RATE_HI, RATE_EDGE = 0.6, 2.5, 3.0
 # FireRed's own step speeds in cells a second: 16 ticks a step (a walk), 8 ticks (a run), at 59.73 ticks a second.
@@ -257,8 +258,8 @@ def foot_stance(sole_heights, sole_mean, dur):
     `sole_heights` is [points, SAMPLES] (the height of each sole point), `sole_mean` [SAMPLES, 3] the middle of the sole."""
     n = SAMPLES
     low, high = float(sole_heights.min()), float(sole_heights.max())
-    if high - low < MIN_FOOT_LIFT_M:
-        return None
+    if high - low < MIN_FOOT_LIFT_M or low > FLIER_LOW_M:
+        return None   # a foot that never comes near the ground (a flier's) has no stance
     dt = dur / n
     y = sole_mean[:, 1]
     vy = (np.roll(y, -1) - np.roll(y, 1)) / (2 * dt)
@@ -625,11 +626,12 @@ def start_phase(paths, dur):
     return round(best * dur / n, 4)
 
 
-def measure_glb(path):
+def measure_glb(path, recorded=None):
     """What the importers write into a made model's data: {'stride_speed': [0, walk, run] m/s, 'plant_start_s': [0, walk,
     run], and 'clip_warp' [null, {dur, knots}, {dur, knots}] only for a clip that slides over the bound as it is}. A clip with no planted foot (a flier, a crawler, no clip) has 0: the game then keeps the recorded clip_speed."""
     rig = Rig(path)
-    speed, start, warp = [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [None, None, None]
+    speed, start, warp, edge = [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [None, None, None], [0.0, 0.0, 0.0]
+    measured = {}
     for i, clip in ((1, 'Walk'), (2, 'Run')):
         if clip in rig.clips and rig.feet():
             dur, _, paths = rig.foot_paths(clip)
@@ -640,35 +642,93 @@ def measure_glb(path):
                 w = choose_warp(paths, dur)
                 if w:
                     warp[i] = dict(dur=w['dur'], knots=w['knots'])
+                measured[clip] = (dur, paths, stride, gains_of_knots(w['knots']) if w else None)
+                if i == 2:   # Run only: its pace is FireRed's own run; a wild Pokemon's Walk pace is its roam speed, which is not known here
+                    edge[i] = choose_rate_edge(paths, dur, RUN_CELLS_S, stride) or 0.0
     out = dict(stride_speed=speed, plant_start_s=start)
+    hop = choose_hop_over(measured, edges=edge, recorded=recorded)
+    if hop:
+        out['hop_over'] = round(hop, 3)   # the lowest FireRed pace this kind's feet cannot keep: the game hops it there and above (gait.rs hops)
+    if any(edge):
+        out['clip_rate'] = edge   # [0, 0, Run's]: the highest rate the Run clip may be played at (gait.rs choose_edged)
     if any(warp):
         out['clip_warp'] = warp   # [None, Walk's, Run's]: the clips that slide are played through their curve (gait.rs)
     return out
 
 
-def import_fields(path, label=''):
+def import_fields(path, label='', recorded=None):
     """measure_glb for an importer: a model whose clips cannot be read is imported without the two fields (the game then
-    plays its recorded clip speeds), and says so."""
+    plays its recorded clip speeds), and says so. `recorded` = the entry's clip_speed [Idle, Walk, Run] (see choose_hop_over)."""
     try:
-        return measure_glb(path)
+        return measure_glb(path, recorded=recorded)
     except Exception as e:  # one model must not stop the import of the others
         print('%s: stride speed not measured (%s)' % (label, str(e)[:100] or type(e).__name__), flush=True)
         return {}
 
 
-def gait_for(walk, run, pace):
+RATE_TRUE_MAX = 10.0    # the fastest true rate whose slide the tool measures (foot_slide.py states none beyond it)
+
+
+def choose_rate_edge(paths, dur, pace, stride, bound=SLIDE_BOUND_CM, slide=None):
+    """The highest playback rate (`clip_rate`) a clip may be played at, when the game's usual cap RATE_EDGE holds it back wrongly: the clip's
+    true rate (pace / stride, what choose plays when it is not capped) is above RATE_EDGE (up to RATE_TRUE_MAX, the most whose slide is
+    measured), the foot slides over `bound` at RATE_EDGE and stands (within `bound` and less) at the true rate. Otherwise None: the clip
+    plays as it did. The edge is the true rate rounded up to three places, so at this pace the clip is not capped. `slide(paths, dur, ground,
+    rate)` is slide_cm unless a test stands one in."""
+    slide = slide or slide_cm
+    if not stride or not pace or pace <= 0:
+        return None
+    true = pace / stride
+    if not RATE_EDGE < true <= RATE_TRUE_MAX:
+        return None
+    at_edge, at_true = slide(paths, dur, pace, RATE_EDGE), slide(paths, dur, pace, true)
+    if at_edge is None or at_true is None or at_edge <= bound or at_true > bound or at_true >= at_edge:
+        return None
+    return math.ceil(true * 1000) / 1000
+
+
+def gait_for(walk, run, pace, edges=None):
     """The clip and playback rate for a movement at `pace` (cells, metres, a second) from the two stride speeds (0 =
     none): (clip index 1 Walk / 2 Run, rate, listed). Mirrors src/gait.rs. The clip whose rate is inside RATE_LO..RATE_HI
     and nearer 1; if neither is inside, the nearer to 1 at its true rate up to RATE_EDGE, and `listed` is True."""
     cands = [(c, pace / s) for c, s in ((1, walk), (2, run)) if s > 0]
     if not cands:
         return 1, 1.0, False
+    edge_of = lambda clip: max(RATE_EDGE, (edges or [0, 0, 0])[clip] or 0)   # a written edge lifts the clip's cap, never lowers it
     inside = [c for c in cands if RATE_LO <= c[1] <= RATE_HI]
     if inside:
         clip, rate = min(inside, key=lambda c: abs(math.log(c[1])))
         return clip, rate, False
     clip, rate = min(cands, key=lambda c: abs(math.log(c[1])))
-    return clip, min(rate, RATE_EDGE), True
+    return clip, min(rate, edge_of(clip)), True
+
+
+def choose_hop_over(clips, bound=SLIDE_BOUND_CM, edges=None, slide=None, recorded=None):
+    """The lowest of FireRed's two paces (WALK_CELLS_S, RUN_CELLS_S) at which the clip the game plays is held below its true rate (the cap
+    RATE_EDGE, or the written `edges`) and its feet slide over `bound` there: a pace the feet cannot keep. The game then hops the kind on its
+    standing clip at that pace and above (gait::hops). None when there is none. `clips` = {'Walk': (dur, paths, stride[, gains]), 'Run': ...}:
+    `gains` is the clip's time curve (clip_warp) when it has one, which the slide is measured through. `slide(paths, dur, ground, rate)` is
+    slide_cm unless a test stands one in. `recorded` = the entry's clip_speed [Idle, Walk, Run]: the game takes it as a clip's stride where the clip
+    has no measured one (models.rs stride_speeds), so the clip it plays at a pace is chosen from it too; a clip picked on a recorded speed has no
+    planted foot to measure and is left alone."""
+    rec = (list(recorded or []) + [0, 0, 0])[:3]
+    def stride_of(name):
+        return (clips.get(name) or (0, 0, 0))[2] or 0
+    for pace in (WALK_CELLS_S, RUN_CELLS_S):
+        clip, rate, listed = gait_for(stride_of('Walk') or rec[1] or 0, stride_of('Run') or rec[2] or 0, pace, edges=edges)
+        data = clips.get('Walk' if clip == 1 else 'Run')
+        if not listed or not data or not data[2] or rate >= pace / data[2] - 1e-6:
+            continue
+        dur, paths, _stride = data[:3]
+        if slide:
+            s = slide(paths, dur, pace, rate)
+        elif len(data) > 3 and data[3] is not None:
+            s = slide_cm_warped(paths, dur, pace, rate, data[3])
+        else:
+            s = slide_cm(paths, dur, pace, rate)
+        if s is not None and s > bound:
+            return pace
+    return None
 
 
 def clip_rows(path, recorded, key=''):

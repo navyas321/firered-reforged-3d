@@ -1,0 +1,10 @@
+{
+  "id": "harbour-blocks-show-no-side-over-the-water",
+  "areas": [
+    "ssanne_exterior",
+    "vermilion"
+  ],
+  "changes": "The side faces of the concrete block under the quay and the pier, which stood over water FireRed has no bank beside, are no longer drawn (a lime-green bar stood on the water at Vermilion's pier)",
+  "gains": "no lime-green bar standing on the water at Vermilion's pier and the S.S. Anne's dock",
+  "at": "1.2.0"
+}

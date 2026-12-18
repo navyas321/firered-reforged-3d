@@ -1,0 +1,9 @@
+{
+  "id": "viridian-forest-canopy-shade-card-is-not-drawn",
+  "areas": [
+    "viridian_forest"
+  ],
+  "changes": "Viridian Forest's canopy was a flat grey sheet with the sky showing through it, high above the trees: the picture of the canopy's shade, which Let's Go's forest shows only on the ground, drawn where the model keeps it. A shadow picture that stands more than a tile over the ground is no longer drawn",
+  "gains": "Viridian Forest has no flat grey sheet overhead; you see the trees' own leaves and the sky",
+  "at": "1.2.0"
+}

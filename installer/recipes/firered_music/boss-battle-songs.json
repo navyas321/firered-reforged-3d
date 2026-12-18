@@ -1,0 +1,7 @@
+{
+  "id": "boss-battle-songs",
+  "areas": "all",
+  "changes": "The songs of the fights with a Gym Leader, an Elite Four member and the Champion, and the song after beating a Gym Leader or the Champion",
+  "gains": "the music of the fights with Gym Leaders, the Elite Four and the Champion",
+  "at": "1.2.0"
+}

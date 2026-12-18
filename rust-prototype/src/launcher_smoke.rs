@@ -273,8 +273,7 @@ pub(super) fn drive(
         0 => {
             if sm.t == 60 {
                 let entries = launcher::entries(title.newest, false);
-                // Y-8 (S-3): FREE PLAY under NEW GAME.
-                sm.check("a first start shows NEW GAME, FREE PLAY, OPTION and QUIT", title.open && entries == [launcher::Entry::New, launcher::Entry::FreePlay, launcher::Entry::Option, launcher::Entry::Quit], format!("open {}, {entries:?}", title.open));
+                sm.check("a first start shows NEW GAME, OPTION and QUIT", title.open && entries == [launcher::Entry::New, launcher::Entry::Option, launcher::Entry::Quit], format!("open {}, {entries:?}", title.open));
                 shot(sm, &mut c, "launcher-fresh");
             } else if sm.t == 80 {
                 // The mouse (H-14): over NEW GAME, the first entry here, then a left click.
@@ -308,12 +307,6 @@ pub(super) fn drive(
                 let ok = names.0.as_ref().is_some_and(|n| !n.is_empty() && n.chars().count() <= firered_native_prototype::intro::NAME_LENGTH)
                     && names.1.as_deref() == Some("GARY");
                 sm.check(WELCOME_NAMES, ok, format!("{names:?}"));
-            }
-            if session.state.play() == firered_native_prototype::core::Play::Free && session.state.party.is_empty() {
-                if sm.t % 30 == 0 {
-                    keys.press(KeyCode::Digit1);
-                }
-                return;
             }
             let want = if sm.step == 1 { 1 } else { 2 };
             if !menu.open && menu.asking.is_none() && !file(want).exists() {

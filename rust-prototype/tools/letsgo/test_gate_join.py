@@ -207,3 +207,33 @@ def test_the_parts_of_a_mirrored_placement_land_on_the_reflected_world_points():
     out = F.mirrored_parts([dict(tris=[tri])], pl, 0, plane)[0]['tris'][0][1]
     for v, m in zip((tri[1][0], tri[1][2], tri[1][1]), out):
         assert abs(world(m)[0] - (2 * plane - world(v)[0])) < 1e-9 and abs(world(m)[1] - world(v)[1]) < 1e-9 and m[1] == v[1]
+
+
+def _gate_entry(cell, kind='gate'):
+    return dict(map='m', kind=kind, cells=[cell])
+
+
+def test_two_doors_on_one_row_are_one_building_when_the_blocked_cells_above_and_below_the_open_row_join_them():
+    # BUG-70e70b97, the real cause (the route16 one-map log: the pair (20,13)/(27,13) is dropped at one_building=False): both entries are on one row, so the
+    # box their cells span is that row alone, and Route 16's lower gate has an open (sealed) row between its two end walls (X....X): the walk over blocked
+    # cells never reaches the other door. The blocked rows of the gatehouse above and below join them. FireRed's gatehouse is 6 wide and 4 deep.
+    import import_letsgo_field as ilf
+    fm = dict(tiles=ROWS)
+    a, b = _gate_entry((2, 2)), _gate_entry((9, 2))
+    assert ilf.one_building(fm, a, b), 'the gatehouse rows above and below the open row make it one building'
+    open_ground = dict(tiles=['..............', '..............', '...X....X.....', '..............', '..............'])
+    assert not ilf.one_building(open_ground, a, b), 'two end walls with open ground round them are not one building'
+    solid_row = dict(tiles=['..............', '..............', '..XXXXXXXX....', '..............', '..............'])
+    assert ilf.one_building(solid_row, a, b), 'a row of blocked cells between the doors still joins them (as before)'
+    assert not ilf.one_building(fm, a, dict(_gate_entry((9, 2)), map='other')), 'another map: never'
+    far = dict(tiles=['XXXXXXXXXXXXXX', 'X............X', 'X..X....X....X', 'X............X', 'XXXXXXXXXXXXXX'])
+    assert not ilf.one_building(far, a, b), 'a wall two rows away is another building: only the row beside the doors counts'
+
+
+def test_the_setup_row_names_route16_the_one_map_where_a_pair_of_doors_is_newly_one_building():
+    # measured over every map's entries (world_fit.entries): of the pairs of entries of one map, only Route 16's (20,13)/(27,13) changes outdoors
+    # (the pairs the check also changes are inside Saffron's Gym and the Celadon Condo, which this importer does not make).
+    import json
+    row = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
+                                      'route16-lower-gate-doors-are-one-building-for-the-join.json'), encoding='utf-8'))
+    assert row['areas'] == ['route16'] and row['at'] == '1.2.0'

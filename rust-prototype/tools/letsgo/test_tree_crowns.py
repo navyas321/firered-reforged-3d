@@ -195,6 +195,28 @@ def test_two_standing_pieces_of_one_part_set_down_by_different_heights_stop_with
     scenery_kinds.refuse_clash(set(), 'forest')
 
 
+def test_the_standing_clash_message_names_each_piece_its_foot_in_cells_and_its_seat():
+    trees = [place_tree(tree_shape(), yaw, at) for yaw, at in FOREST[:2]]
+    tris, cols, truth = batch(trees)
+    owner = tree_crowns.owners(tris, cols)
+    pos = [tuple(c[:3]) for c in cols[0]]
+    pieces = scenery_kinds.standing_pieces(tris, lambda v: pos[v], owner)
+    second = len(trees[0][0])
+    comps = gf2glb.components(len(pos), [t[2] for t in tris] + [(0, second, second + 1)])
+    ground = {(pos[p['foot']][0], pos[p['foot']][2]): pos[p['foot']][1] + (7.0 if 0 in p['verts'] else 0.0) for p in pieces if p['foot'] is not None}
+    _, _, clash = scenery_kinds.standing_seats(pieces, pos, comps, lambda x, z: ground[(x, z)])
+    with pytest.raises(scenery_kinds.StandingClash) as e:
+        scenery_kinds.refuse_clash(clash, 'forest', root=(100.0, 200.0, 1.0))
+    text = str(e.value)
+    assert text.startswith('StandingClash(forest): 1 part(s) hold two standing pieces set down by different heights (C39)'), text
+    assert text.count('trunk') == 2, 'each of the two pieces is named by its kind: ' + text
+    for p in pieces:
+        if p['foot'] is not None:
+            x, y, z = pos[p['foot']]
+            assert f'foot cell ({round(x + 100.0)}, {round(z + 200.0)})' in text, text
+    assert 'seat +7' in text and 'seat +0' in text, 'and the height each would be set down by: ' + text
+
+
 def test_a_crown_two_trees_of_one_class_fit_falls_back_to_the_nearest_trunk():
     # Two trees turned half a turn about the middle between them, each with a card on that middle that the half turn keeps: a's card fits
     # b as well as a.

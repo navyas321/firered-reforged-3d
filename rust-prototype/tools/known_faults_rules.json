@@ -1,19 +1,17 @@
 {
   "about": "Internal map for tools/known_faults_sync.py (not public wording). Every play-test queue record and every open board row is either an entry of docs/known-faults.json or not a fault a player can meet (tooling, process, pictures owed). First matching rule wins.",
   "approved": {
-    "route16-gate-invisible-wall": "owner D-1155: approved as known for 1.0.x",
-    "trees-at-head-height": "owner D-1155: approved as known for 1.0.x",
+    "safari-invisible-cells": "owner D-1155: approved as known for 1.0.x",
     "kinds-out-of-reach-original": "owner D-1153: approved as known for 1.0.0",
-    "free-play-trainers-and-marts": "owner D-1153: approved as known for 1.0.0",
     "generic-move-looks": "owner D-1153: approved as known for 1.0.0 (the seven balls with no model)",
     "safari-fence-base-cell": "owner D-1153: approved as known for 1.0.0 (the Safari Zone's cell (40,6), D-1124)"
   },
   "queue_signature": [
     {"match": "^beat-timeout\\|icefall_cave_entrance\\|OwnScene_RepelAgain_Max$", "not_a_fault": "the play-test walker surfing at (17,20)-(17,21) in the Icefall Cave entrance met the repel prompt over and over (test record, not a game fault)"},
     {"match": "^look\\|icefall_cave_1f\\|ice-does-not-slide$", "not_a_fault": "fixed by #1223: the player slides on the Icefall Cave's ice"},
-    {"match": "^look\\|trees-left-for-decision\\|", "entry": "trees-at-head-height"},
+    {"match": "^look\\|trees-left-for-decision\\|", "not_a_fault": "fixed by #1294 and #1298: the low-crown cut runs on every tree"},
     {"match": "^move-looks-generic-fallback-kinds-152-386$", "not_a_fault": "fixed by #1220: DEFOG, DOUBLE HIT and PURSUIT have looks"},
-    {"match": "^look\\|invisible_walls\\|", "entry": "route16-gate-invisible-wall"},
+    {"match": "^look\\|invisible_walls\\|", "entry": "safari-invisible-cells"},
     {"match": "^modern-added-moves-not-on-engine$", "not_a_fault": "fixed by #1218 and #1219: the three added moves are on the engine"},
     {"match": "^water-left-after-wet-cut$", "entry": "dark-or-block-looks"},
     {"match": "^look\\|P[0-9]+\\|sheet-to-read$|^look\\|K[0-9]+\\|sheet-to-read$", "not_a_fault": "a look sheet waiting to be read, not a fault; the faults it shows are filed as rows"},

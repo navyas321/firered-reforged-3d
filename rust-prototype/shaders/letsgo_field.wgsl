@@ -169,6 +169,8 @@ const F_LEAVES: u32 = 8388608u;
 const F_POOL: u32 = 33554432u;
 // A Let's Go grass card (letsgo_material.rs is_grass_card): lit by its own normal on both faces.
 const F_CARD: u32 = 67108864u;
+// A flat ground or paving piece (letsgo_material.rs F_FLAT): the camera-line fade below never thins it.
+const F_FLAT: u32 = 134217728u;
 // The same bit marks exactly the Pokemon materials (letsgo_material::keeps_painted_darks: kind CHAR, a shader starting "Poke"):
 // the colour-pop rule below is theirs.
 const F_POKEMON: u32 = 262144u;
@@ -178,6 +180,7 @@ const KIND_WAVE: u32 = 6u;
 const KIND_SKY: u32 = 7u;
 const KIND_CHAR: u32 = 8u;
 const KIND_GAS: u32 = 10u;
+const KIND_FIRE: u32 = 9u;
 const F_T2: u32 = 4u;
 const F_T4: u32 = 16u;
 const F_T5: u32 = 32u;
@@ -189,6 +192,10 @@ const GAS_GAIN: f32 = 1.6;
 const GAS_NEAR_SIDE: f32 = 0.2;
 const GAS_SPEED_A: vec2<f32> = vec2<f32>(0.035, -0.06);
 const GAS_SPEED_B: vec2<f32> = vec2<f32>(-0.05, -0.1);
+// The flame's v runs 0 at the tip to 1 at the base (Charmander: v against height -1.000). The pictures are read at uv + speed * time, so a positive y
+// moves their content toward v = 0, the tip: the flame flows up.
+const FIRE_SPEED_A: vec2<f32> = vec2<f32>(0.0, 0.4);
+const FIRE_SPEED_B: vec2<f32> = vec2<f32>(0.05, 0.7);
 const PI: f32 = 3.141592653589793;
 const LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
 // In a cast shadow a surface reads at most this far round the light table (the shadow-colour band).
@@ -317,20 +324,21 @@ fn pokemon_colour(col: vec3<f32>, in: VertexOutput, turn: f32) -> vec3<f32> {
 // is what made leaf cards read as dark shards), the light falls off over a wide soft step, and the shaded
 // side is the colour tinted by the material's own shadow colour at the same brightness as Let's Go's.
 fn foliage_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
-    let col = pbr_input.material.base_color.rgb;
     var p = pbr_input;
     p.N = normalize(in.world_normal);
     let l = char_light(p);
+    var col = pbr_input.material.base_color.rgb;
     if (lg.kind == KIND_TREE && (lg.flags & F_T1) != 0u) {
-        // Let's Go's tree shader: the colour comes from its ramp (Texture02, bright at the top for full sun,
-        // deeper green lower down), looked up by how far round from the sun the canopy's rounded normal is.
-        // The importer baked the ramp's middle plus the leaf's detail into the base colour: the detail is
-        // kept, softened, over the ramp's colour for this light.
-        let v = mix(0.2, 0.6, smoothstep(0.1, 0.9, l.turn));
-        let ramp = textureSampleLevel(t1_tex, t1_smp, vec2<f32>(0.5, v), 0.0).rgb;
-        let mid = textureSampleLevel(t1_tex, t1_smp, vec2<f32>(0.5, 0.5), 0.0).rgb;
-        let detail = (col - mid) * 0.5;
-        return max(ramp + detail, vec3<f32>(0.0)) * (l.full / lg.light_ref);
+        // Let's Go's tree shader: the crown is painted by height from its ramp (Texture02, light at the top,
+        // deep at the foot), read at the model's second coordinates with v counted from the bottom. The importer
+        // baked the ramp's middle plus the leaf's detail into the base colour: the detail is kept at half strength.
+        var at = vec2<f32>(0.5, 0.5);
+#ifdef VERTEX_UVS_B
+        at = vec2<f32>(in.uv_b.x, 1.0 - clamp(in.uv_b.y, 0.0, 1.0));
+#endif
+        let ramp = textureSampleLevel(t1_tex, t1_smp, at, 0.0).rgb;
+        let mid = textureSampleLevel(t1_tex, t1_smp, vec2<f32>(at.x, 0.5), 0.0).rgb;
+        col = max(ramp + (col - mid) * 0.5, vec3<f32>(0.0));
     }
     let lit = 1.0 - smoothstep(0.3, 0.7, l.turn);
     let s = lg.shadow.rgb;
@@ -507,6 +515,31 @@ fn gas(in: VertexOutput, pbr_input: PbrInput, is_front: bool) -> vec4<f32> {
     let alpha = GAS_ALPHA * mask * edge * side * (0.45 + 0.55 * smoke);
     return vec4<f32>(col * lg.light_ref * GAS_GAIN, alpha);
 }
+// A flame (KIND_FIRE, BUG-3e9810ab: Charmander's tail was one flat pale picture). Its two pictures (t0, t1) slide; their mean is the heat, which chooses
+// from the base (outer, red) to the deep (core, yellow) colour; its shape picture (t2) is the see-through. letsgo_material::fire_mix is this rule.
+fn fire(in: VertexOutput) -> vec4<f32> {
+#ifdef VERTEX_UVS_A
+    let uv = in.uv;
+#else
+    let uv = vec2<f32>(0.0);
+#endif
+    let t = globals.time;
+    var a = 0.5;
+    var b = 0.5;
+    var shape = 1.0;
+    if ((lg.flags & F_T0) != 0u) {
+        a = textureSample(t0_tex, t0_smp, uv + FIRE_SPEED_A * t).r;
+    }
+    if ((lg.flags & F_T1) != 0u) {
+        b = textureSample(t1_tex, t1_smp, uv + FIRE_SPEED_B * t).r;
+    }
+    if ((lg.flags & F_T2) != 0u) {
+        shape = textureSample(t2_tex, t2_smp, uv).r;
+    }
+    let col = mix(lg.base.rgb, lg.deep.rgb, saturate(0.5 * (a + b)));
+    return vec4<f32>(col * lg.light_ref, saturate(shape));
+}
+
 #endif
 
 @fragment
@@ -543,7 +576,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // S-12: scenery on the line from the camera to the player (above his waist) is thinned to about 15 percent by a dither.
     // BUG-3d7a0fff (cutaway::fades): never water or its waves: RED surfs on it, his carrier standing on the ground under it, so the water
     // lay in the band above his waist and the dither cut a square hole round him in it, about three tiles wide, down to the dark bed.
-    if (fade_data.a.w > 0.0 && lg.kind != KIND_CHAR && lg.kind != KIND_SKY && lg.kind != KIND_WATER && lg.kind != KIND_WAVE) {
+    if (fade_data.a.w > 0.0 && lg.kind != KIND_CHAR && lg.kind != KIND_SKY && lg.kind != KIND_WATER && lg.kind != KIND_WAVE && lg.kind != KIND_FIRE && (lg.flags & F_FLAT) == 0u) {
         let eye = fade_data.a.xyz;
         let head = fade_data.b.xyz;
         let line = head - eye;
@@ -581,6 +614,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var out: FragmentOutput;
     if (lg.kind == KIND_GAS) {
         out.color = main_pass_post_lighting_processing(pbr_input, gas(in, pbr_input, is_front));
+        return out;
+    }
+    if (lg.kind == KIND_FIRE) {
+        out.color = main_pass_post_lighting_processing(pbr_input, fire(in));
         return out;
     }
     let on = (lg.flags & F_ON) != 0u;

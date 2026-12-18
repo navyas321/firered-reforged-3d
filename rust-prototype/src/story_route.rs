@@ -142,6 +142,17 @@ pub(super) struct Give {
     /// Its friendship, 0 to 255 (the kind's own base when none is named): EVO_FRIENDSHIP_DAY and _NIGHT need 220.
     #[serde(default)]
     pub friendship: Option<u8>,
+    /// All six IVs at this value (31 for a made team); none keeps the kind's own draw (`Pokemon::create`).
+    #[serde(default)]
+    pub ivs: Option<u8>,
+    #[serde(default)]
+    pub evs: Option<[u8; 6]>,
+    /// The item it holds, by the decomp's name.
+    #[serde(default)]
+    pub held_item: Option<String>,
+    /// Exactly these four moves, in this order (the walker presses them in it); `teach` fills the last slots backwards instead.
+    #[serde(default)]
+    pub moves: Option<Vec<String>>,
 }
 
 /// What the leg's play would have given, applied by the state-maker when a bug blocks the leg (and the proofs of the leg hold in the state it
@@ -173,6 +184,9 @@ pub(super) struct Makes {
     /// The team, replacing the one the state in held.
     #[serde(default)]
     pub party: Option<Vec<Give>>,
+    /// Items taken out of the bag (the bag's own `remove`, all of each): the mirror of `items` (a start with no revives).
+    #[serde(default)]
+    pub items_none: Vec<String>,
     #[serde(default)]
     pub money: Option<u32>,
     /// The Pokemon Center last healed at, by its map.

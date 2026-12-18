@@ -1,0 +1,10 @@
+{
+  "id": "a-plateau-river-stays-at-its-bank-with-its-model",
+  "areas": [
+    "route10",
+    "route23"
+  ],
+  "changes": "A model's own river or lake on high ground (Route 10, Route 23) is carried up with its model again, like the rest of it; since 1.1.0 every model's own water was held at the sea's level, which left these rivers 3 to 10 under the ground. Water that goes on across a map border is still the sea and stays at its level.",
+  "gains": "the rivers of Route 10 and Route 23 are drawn at their banks again",
+  "at": "1.2.0"
+}

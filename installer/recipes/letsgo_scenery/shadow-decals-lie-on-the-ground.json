@@ -1,0 +1,10 @@
+{
+  "id": "shadow-decals-lie-on-the-ground",
+  "areas": [
+    "saffron",
+    "saffron_connection"
+  ],
+  "changes": "A ground shadow's picture was laid at the model's own flat height, so over a sloped ground parts of it lay under the grass and showed as thin broken lines; each of its corners is now laid on the ground the game draws, two centimetres over it",
+  "gains": "no thin dotted black lines on the grass where a shadow lies on a slope in Saffron City and its roads",
+  "at": "1.2.0"
+}

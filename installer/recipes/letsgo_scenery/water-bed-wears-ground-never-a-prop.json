@@ -1,0 +1,16 @@
+{
+  "id": "water-bed-wears-ground-never-a-prop",
+  "areas": [
+    "celadon",
+    "fuchsia",
+    "route12",
+    "route13",
+    "route14",
+    "route18",
+    "route19",
+    "seafoam_islands_b3f"
+  ],
+  "changes": "The floor under the water on these maps was drawn in the picture of a prop: a signboard under Route 19's sea (a faint tiled lettering showed under all of it), a bridge under Routes 12 and 13, a fence under Routes 14 and 18, tiles under Celadon's and Fuchsia's ponds, a cave ceiling under Seafoam Islands B3F. It now wears the ground, cliff, soil, sand or rock of the shore",
+  "gains": "The floor under the water is ground, with no signboard lettering, bridge planks, fence or tiles showing through the sea",
+  "at": "1.2.0"
+}
