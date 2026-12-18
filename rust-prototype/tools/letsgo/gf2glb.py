@@ -653,6 +653,16 @@ def decoration_texture(m, mat, texdir):
     return name
 
 
+def reads_second_set(name):
+    """STUB (tests first): a baked grass picture read by the model's second coordinates."""
+    return name.endswith('__cards')
+
+
+def recut_cards(glb, m, texdir):
+    """STUB (tests first)."""
+    return 0
+
+
 # Let's Go field shader families -> FieldMaterial kinds (src/letsgo_material.rs)
 KIND_PLAIN, KIND_GROUND, KIND_CLIFF, KIND_TREE, KIND_BLEND2, KIND_WATER, KIND_WAVE, KIND_SKY = 0, 1, 2, 3, 4, 5, 6, 7
 # slot order: base (StandardMaterial), t1..t5, cloud
@@ -1642,7 +1652,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             mat = m['materials'][mi]
             tn = tree_texture(m, mat, texdir) if s == 'TREE' else (tex_name(m, mat, s) if s else None)
             decor = decoration_texture(m, mat, texdir)     # S-18: a card whose shape is its own alpha picture
-            if decor and decor.endswith('__cards') and 4 not in cols:
+            if decor and reads_second_set(decor) and 4 not in cols:
                 decor = None                               # BL-3289: no second coordinates to read the atlas by
             if decor:
                 tn = decor
