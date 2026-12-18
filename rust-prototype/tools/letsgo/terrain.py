@@ -505,19 +505,20 @@ class DrawnGround:
         return min(heights, key=lambda v: abs(v - g)) if heights else g
 
 
-def settle_bare_grid(grid, holes, bare, tol=0.05):
+def settle_bare_grid(grid, holes, bare, tol=0.05, skip=()):
     """BUG-65bc14c9 (lavender-slab): the grid at a sample the map's files no longer draw (`bare`: bare_samples, now marked in `holes`) holds the height of the
     piece a rule took away (Lavender's raised strips: 0.1 to 0.4 over the road), and the game draws its own ground there AT that height: a lawn
     block standing on the road. Each such sample takes the height of the nearest sample of its column that is no hole (then of its row), as the
-    heightmap's own hole rule does. Returns [(j, i, old, new)] for the samples that moved by more than `tol` (the grid is changed in place)."""
+    heightmap's own hole rule does. `skip`: samples never read as that ground (the samples under the removed strips: their grid is the strip's height too).
+    Returns [(j, i, old, new)] for the samples that moved by more than `tol` (the grid is changed in place)."""
     H, W = len(grid), len(grid[0])
     out = []
     for j, i in bare:
-        col = [k for k in range(H) if not holes[k][i]]
+        col = [k for k in range(H) if not holes[k][i] and (k, i) not in skip]
         if col:
             new = grid[min(col, key=lambda k: abs(k - j))][i]
         else:
-            row = [k for k in range(W) if not holes[j][k]]
+            row = [k for k in range(W) if not holes[j][k] and (j, k) not in skip]
             if not row:
                 continue
             new = grid[j][min(row, key=lambda k: abs(k - i))]

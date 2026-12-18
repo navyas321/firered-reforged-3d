@@ -4495,8 +4495,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         for j, i in bare:
             holes[j][i] = True
         # BUG-65bc14c9 (lavender-slab): the grid there still holds the height of the piece a rule took away: the ground beside it instead
+        # (BUG-65bc14c9, again: the samples a removed strip stood on are mostly holes BEFORE bare_samples runs, the reshaped ground's footprint, so `bare`
+        # was empty on Lavender and nothing moved: every hole sample under a removed strip is settled, bare or not)
         under = terrain.samples_under(strip_boxes, res, w, h)
-        moved = terrain.settle_bare_grid(grid, holes, [b for b in bare if b in under])
+        moved = terrain.settle_bare_grid(grid, holes, sorted(s for s in under if holes[s[0]][s[1]]), skip=under)
         if moved:
             log(f'{mid}: {len(moved)} sample(s) of the game ground the grid held at a removed piece\'s height take the ground beside them (BUG-65bc14c9)')
         log(f'{mid}: {len(bare)} dry sample(s) nothing of the map draws, drawn by the game (BUG-7fe14cbb)'
