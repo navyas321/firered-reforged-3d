@@ -17,6 +17,11 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Broadleaf trees' leaves are the right way up.** The leaf shapes of every broadleaf tree's crown were upside down (the solid part of the picture landed on the wrong cards, so a crown looked heavy and its holes were in the wrong places); they turn over now, on every map with such trees. This is in the game, not in the made files.
 - **Trees fitted to their cells on eight more maps.** A tree standing beside a path could hang its crown or low branches below head height over a cell you walk on, so you walked into leaves on Pewter City, Route 2, Route 3, Route 4, Route 22, Cerulean City, Viridian City and Viridian Forest. The fit that centres a tree on its cell and trims a crown that hangs over the path now runs there too.
 
+**Crossing and caves**
+
+- **Less of a pause when you walk from one map into the next.** Walking over a border used to stop the game for a moment while the next maps' scenery files were read. While you walk toward a border, the files that crossing will bring into view are now read ahead of it, for the nearest border only.
+- **You no longer walk into cave rock.** In Rock Tunnel, Victory Road, Mt. Moon, Seafoam Islands, Cerulean Cave and the Diglett's Cave entrances, steep pieces of cliff and rock columns stood on cells you walk on, so you were drawn inside the rock; Setup now keeps only the floor there.
+
 **Battle**
 
 - **FLASH and HAZE fill the screen as FireRed's do, and CONFUSION shakes the attacker too.** FLASH's light and HAZE's fog were drawn on one of the two Pokémon; they now fill the middle of the frame, and CONFUSION draws its piece on the attacker as well as the target, as FireRed's scripts do.
@@ -31,6 +36,7 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 
 - Trees: Cerulean City, Pewter City, Route 2, Route 3, Route 4, Route 22, Viridian City and Viridian Forest.
 - Fences: Cerulean City, Route 4, Route 5, Route 8, Route 10, Route 11, Route 14, Route 17, Route 21 North, Saffron City, Vermilion City and Viridian City.
+- Caves: Cerulean Cave 1F and 2F, Diglett's Cave (B1F and both entrances), Mt. Moon (1F, B1F, B2F), Rock Tunnel (1F, B1F), Seafoam Islands (1F, B1F, B2F, B3F), Victory Road (1F, 2F, 3F).
 - Route 5: the lift of its fences.
 
 No remake is needed for the trees' colour and leaves, the battle pieces or Setup's log: they are in the game or in Setup, not in the made files.
@@ -39,8 +45,6 @@ No remake is needed for the trees' colour and leaves, the battle pieces or Setup
 
 - Gym Leader, Elite Four and Champion songs in battle.
 - FREE PLAY taken out.
-- The pause when you cross from one map into the next.
-- Rock in caves.
 - The README: a whole update, with new pictures.
 
 ### What you get
@@ -75,9 +79,7 @@ No remake is needed for the trees' colour and leaves, the battle pieces or Setup
 - Game: In play-test runs, two long checks did not finish in time: the one that plays every move's look in battle, and the controller check through the team screen and the boxes.
 - Maps: Flat lime-green strips of land stand where FireRed has sea past a map's open edge (Route 19, Route 20 and Vermilion City's harbour show it most; Cinnabar Island and Routes 12, 13, 14, 16, 17, 18 and 21 are named by the same rule); beyond them the sea gives way to sky.
 - Game: A few Pokémon that follow you slide their feet when you run.
-- Game: The game can pause for a moment as you cross from one map into the next.
 - Battle: Every trainer battle plays the ordinary trainer song; Gym Leaders, the Elite Four and the Champion have no song of their own yet.
-- Maps: In six caves (Rock Tunnel 1F, Victory Road, the Diglett's Cave entrances) pieces of cliff hang below head height over cells you can walk on, so you walk through rock.
 - Maps: On Route 1 and in Pallet Town some tree crowns hang low over cells you can walk on, so you walk into leaves.
 - Story: The Icefall Cave's ice puzzle has not been walked through by a test run.
 - Story: Some of what comes after the credits has not been played through yet: the second League run, the Trainer Tower, ARTICUNO, Navel Rock and Birth Island, the Master Trainers and MELTAN.
