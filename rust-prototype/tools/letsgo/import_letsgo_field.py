@@ -428,6 +428,16 @@ def no_step_pairs(fm):
     return out
 
 
+def cave_floor(fm, m, root):
+    """BUG-3d511dda: a cave model's one floor (terrain.cave_floor) over the cells FireRed walks: two cells are joined when side by side, both walked on,
+    neither a ledge, and no_step_pairs does not part them."""
+    tiles = fm['tiles']
+    apart = no_step_pairs(fm)
+    joined = lambda a, b: (area_rules.walkable(fm, *a) and area_rules.walkable(fm, *b) and tiles[a[1]][a[0]] != 'L' and tiles[b[1]][b[0]] != 'L'
+                           and frozenset((a, b)) not in apart)
+    return terrain.cave_floor(m, root, len(tiles[0]), len(tiles), lambda x, z: area_rules.walkable(fm, x, z), joined)
+
+
 def ledge_touch(tiles, stairs=()):
     """The cells beside a ledge cell: the ledge's own lip and the taper of its drop (ledge_ground) are made there, so they are part of the
     ledge and no riser between ground FireRed puts on one level. CE-4: rock stairs (`stairs`, stairs_cells) count as a ledge: their
@@ -3250,9 +3260,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         root = (r['root'][0], r['root'][1], SCALE)
         lane_map = dict(fm, ends=lane_fit.ends(fm, maps)) if MAPS.get(mid, {}).get('lane') else None      # R17: a lane map's model is fitted to FireRed's lane
         rec = models.get(r['area'], r['model'], root, lane=lane_map, log=log)
+        floor = cave_floor(fm, rec['m'], root) if r['cave'] else None      # BUG-3d511dda: ONE floor for the height map and SF-10's floor keys
         res, grid, holes = terrain.heightmap(rec['m'], root, w, h, holes=True, cave=r['cave'], along_rows=bool(MAPS.get(mid, {}).get('own_ground')),
-                                            walkable=(lambda x, z, fm=fm: area_rules.walkable(fm, x, z)) if r['cave'] else None)
-        md_list.append(dict(row=r, area=r['area'], rec=rec, root=root, seam=seam, cave=r['cave'], res=res, grid=grid, holes=holes))
+                                            walkable=(lambda x, z, fm=fm: area_rules.walkable(fm, x, z)) if r['cave'] else None, floor=floor)
+        md_list.append(dict(row=r, area=r['area'], rec=rec, root=root, seam=seam, cave=r['cave'], res=res, grid=grid, holes=holes, floor=floor))
     lane = None
     if MAPS.get(mid, {}).get('lane'):
         lane = next(md['rec']['lane'] for md in md_list if md['rec'].get('lane'))
@@ -4209,7 +4220,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                                     things=[t for t in kept if t['kind'] in FILL_KINDS], rocks=area_rules.boulders(aparts)))
         kept_trees += [[round(t['centre'][0], 2), round(t['centre'][1], 2)] for t in kept if t['kind'] == 'tree']
         skip = gone | culled | placed
-        floor_keys = terrain.floor_face_keys(m) if md['cave'] else set()
+        floor_keys = terrain.floor_face_keys(m, md['root'], md['floor']) if md['cave'] else set()
         bend_fn = None
         if bent and terrace is not None:
             def bend_fn(x, z, y, floor, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset, t=terrace):
