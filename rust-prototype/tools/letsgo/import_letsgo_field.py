@@ -4665,7 +4665,10 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print):
     templates = cliff_mesh.band_templates(stand_in.glb_faces(measured, detail=True)) if 'top' in looks else {}      # BUG-a30905d0: the donor's own cliff pieces (cliff_01, _02, _03)
     meshes_ = {}
     if templates:
-        made_, meshes_, grid_ = cliff_mesh.mesh_faces(fm, ground, looks, rock, templates, made_faces=stand_in.made_faces, wall_runs=stand_in.wall_runs)
+        ways_ = area_rules.ways_in(fm)      # a door or a warp in a wall keeps its flat face: the sides facing a way in stand plain (no lean, no bend, no lip's overhang)
+        plain_ = {(x, z, (dx, dz)) for z in range(h) for x in range(w) if rock(x, z) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)) if (x + dx, z + dz) in ways_}
+        made_, meshes_, grid_ = cliff_mesh.mesh_faces(fm, ground, looks, rock, templates, made_faces=stand_in.made_faces, wall_runs=stand_in.wall_runs,
+                                                      grass=lambda x_, z_: stand_in.cell_class(fm, x_, z_) == 'grass', plain=plain_)      # BUG-a30905d0: only a lowest band on grass wears the green piece
         log(f"{mid}: the walls are the donor's cliff pieces on one band grid: {grid_['n']} bands of {grid_['bh']:.3f} to the wall height, {grid_['steps']} sides between walls of two heights, {sum(len(v) for v in meshes_.values())} triangles")
     else:
         made_ = stand_in.terraced_faces(fm, ground, looks, rock)      # the donor has no cliff pieces: the hillside in terraces (made_faces' one face when it has one cliff picture)

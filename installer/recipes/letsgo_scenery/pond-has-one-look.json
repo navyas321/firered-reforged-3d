@@ -32,5 +32,5 @@
  ],
  "changes": "Wherever FireRed water has Let's Go's own water sheet and the water this game adds side by side, the water is now one surface. The added water takes the sheet's vertex colour (it had none, so it drew as a dark rectangle), stops at the sheet's edge instead of lying over it, and the bed ground and the bank wall that stood under or inside the sheet are cut so the two are not two looks (Pallet Town's pond: a dark rectangle, a line of land across it and a light strip beside it). A shore wall or a pier's side with land on one side, and anything that rises above the water, stays. 26 maps carry added water (five_isle_meadow and the dock ssanne_exterior are named too: the bank-wall cut reaches them): route17, route12, route20, route23, route18, vermilion, route21_north, route21_south, route10, route13, cerulean_cave_1f, route25, cerulean, cinnabar_island, route6, fuchsia, route16, route24, route11, route14, route22, celadon, viridian, pallet, seafoam_islands_b3f, route4; the dock (ssanne_exterior) is kept from the first form of the row.",
  "gains": "a pond or a river is one unbroken water surface of one colour, with no dark rectangle, no line of land across it and no lighter strip beside it",
- "at": "1.0.1"
+ "at": "1.1.0"
 }

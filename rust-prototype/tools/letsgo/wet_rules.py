@@ -735,10 +735,60 @@ def bank_material(files, top_level):
     return (src[own], name) if name else None
 
 
-def bank_faces(tiles, levels, ground):
+SIDE_REACH = 0.6    # W8: the land's own side stands up to this far inside the land cell from the shared line (Route 21 North's islets: 0.39)
+SIDE_UV = 3.0       # W8: the land's own sides take their picture top-down, u = x / 3 and v = -z / 3 (tiles): a bank face laid here takes the same
+
+
+def own_side_index(tris):
+    """The steep triangles (|normal y| < 0.3) of the land's own sides, [(material, triangle)] -> {cell: [triangle]} by the cells their box touches. Water,
+    waves and standing pieces are no side."""
+    out = {}
+    for mat, tri in tris:
+        own = (mat or '').split('|')[0]
+        if scenery_kinds.kind(own) == 'water' or scenery_kinds.standing_piece(own) is not None:
+            continue
+        a, b, c = tri
+        u = [b[k] - a[k] for k in range(3)]
+        v = [c[k] - a[k] for k in range(3)]
+        n = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+        ln = math.sqrt(n[0] ** 2 + n[1] ** 2 + n[2] ** 2)
+        if ln < 1e-9 or abs(n[1]) / ln >= 0.3:
+            continue
+        for cx in range(int(math.floor(min(p[0] for p in tri))), int(math.floor(max(p[0] for p in tri))) + 1):
+            for cz in range(int(math.floor(min(p[2] for p in tri))), int(math.floor(max(p[2] for p in tri))) + 1):
+                out.setdefault((cx, cz), []).append(tri)
+    return out
+
+
+def own_side_foot(index, ends, d):
+    """How low the land's own side reaches under the land edge `ends` (the face's two ends; `d` = (dx, dz), from the water toward the land): the lowest
+    y of the steep triangles that stand within SIDE_REACH inside the land cell from the shared line and cover part of the edge; None when there is none."""
+    (ax, az), (bx, bz) = ends
+    dx, dz = d
+    line = ax * abs(dx) + az * abs(dz)            # the shared line's coordinate across the edge
+    lo, hi = sorted((az * abs(dx) + ax * abs(dz), bz * abs(dx) + bx * abs(dz)))   # the edge's extent along it
+    cells = {(int(math.floor(x)), int(math.floor(z))) for x in (ax + dx * 0.3, bx + dx * 0.3) for z in (az + dz * 0.3, bz + dz * 0.3)}
+    seen, foot = [], None
+    for cell in cells:
+        for tri in index.get(cell, []):
+            if any(tri is s for s in seen):
+                continue
+            seen.append(tri)
+            across = [(p[0] * abs(dx) + p[2] * abs(dz) - line) * (dx + dz) for p in tri]   # inside the land cell: > 0
+            along = [p[2] * abs(dx) + p[0] * abs(dz) for p in tri]
+            if min(across) < -0.1 or max(across) > SIDE_REACH or min(along) > hi - 0.05 or max(along) < lo + 0.05:
+                continue
+            y = min(p[1] for p in tri)
+            foot = y if foot is None else min(foot, y)
+    return foot
+
+
+def bank_faces(tiles, levels, ground, sides=None):
     """W8 (BUG-c3924eae, v3, count 4): [(a, b, top_a, top_b, bottom, (dx, dz))]: for each land cell beside a FireRed water cell whose drawn ground stands over
     the water, a vertical face on the cells' shared line from the ground's edge down to SHORE_DOWN under the water. `levels`: {(x, z): the water's level}
-    of the map's water cells; `ground`: GroundAt.at. The face looks toward the water."""
+    of the map's water cells; `ground`: GroundAt.at. The face looks toward the water. `sides(ends, (dx, dz))`: how low the land's own side reaches there
+    (`own_side_foot`) or None: an edge whose own side reaches the water or below gets no face (it would double the side), one whose side stops above
+    the water gets a face from the side's foot down."""
     w, h = len(tiles[0]), len(tiles)
     out = []
     for (cx, cz), lv in sorted(levels.items()):
@@ -755,6 +805,11 @@ def bank_faces(tiles, levels, ground):
             if all(t is None for t in tops):
                 continue
             tops = [lv if t is None else t for t in tops]
+            foot = sides(ends, (dx, dz)) if sides else None
+            if foot is not None:
+                if foot <= lv + 0.02:
+                    continue
+                tops = [min(t, foot) for t in tops]
             if max(tops) <= lv + 0.05:
                 continue
             out.append((ends[0], ends[1], tops[0], tops[1], lv - SHORE_DOWN, (dx, dz)))
@@ -778,7 +833,7 @@ def write_bank(path, faces, src, name):
         flip = (nrm[0] * -dx + nrm[1] * -dz) < 0
         for x, y, z in quad:
             pos.append((x, y, z))
-            uvs.append((0.5 * (x * abs(dz) + z * abs(dx)), 0.5 * y))
+            uvs.append((x / SIDE_UV, -z / SIDE_UV))
         idx += ([base, base + 2, base + 1, base, base + 3, base + 2] if flip else [base, base + 1, base + 2, base, base + 2, base + 3])
     normals = []
     for (a, c, ta, tc, bot, (dx, dz)) in faces:
@@ -1217,12 +1272,51 @@ def runs_across(tiles, tri):
     return out > 2.0 * max(along, 1e-6) and out > 0.5
 
 
-def take_foam(path, tiles, beyond=frozenset()):
+def _water_sheets(files):
+    """A function (x, z) -> True when a water sheet (the water kind, KIND_WATER) of `files` lies under the point seen from above."""
+    index = {}
+    for f in files:
+        if not os.path.exists(f):
+            continue
+        kinds = {m.get('name', '').split('|')[0]: ((m.get('extras') or {}).get('lg') or {}).get('kind') for m in harbour_rules._read(f)[0].get('materials', [])}
+        for _, mat, t in world_fit.glb_triangles(f, materials=True):
+            if kinds.get((mat or '').split('|')[0]) != gf2glb.KIND_WATER:
+                continue
+            for gx in range(math.floor(min(v[0] for v in t)), math.floor(max(v[0] for v in t)) + 1):
+                for gz in range(math.floor(min(v[2] for v in t)), math.floor(max(v[2] for v in t)) + 1):
+                    index.setdefault((gx, gz), []).append(t)
+    return lambda x, z: any(_height_on(t, x, z) is not None for t in index.get((math.floor(x), math.floor(z)), ()))
+
+
+def foam_beside_things(path, scene_files, level):
+    """A harbour's foam (the wave-kind triangles of `path`) that the dock's own test keeps (a piece no higher than the sea's level stays only where no water sheet lies under it: there it is the surface) (harbour_rules.lone_foam: a foam outline is lone unless
+    a drawn thing stands in the water within BESIDE of it; harbour_rules.in_the_water names those things in the files `scene_files`, the sea's own
+    materials left out), as a function of a triangle's corners: True for foam beside a thing. `level`: the sea's level (the height file's `water`)."""
+    sea_names = set()
+    for f in scene_files:
+        if os.path.exists(f):
+            sea_names |= {m.get('name', '').split('|')[0] for m in harbour_rules._read(f)[0].get('materials', [])
+                          if ((m.get('extras') or {}).get('lg') or {}).get('kind') == gf2glb.KIND_WATER}
+    wave = {m.get('name', '').split('|')[0] for m in harbour_rules._read(path)[0].get('materials', []) if ((m.get('extras') or {}).get('lg') or {}).get('kind') == gf2glb.KIND_WAVE}
+    tris = [t for _, mat, t in world_fit.glb_triangles(path, materials=True) if (mat or '').split('|')[0] in wave]
+    parts = [dict(mats=['wave_com'], verts=t, group=0, first=i) for i, t in enumerate(tris)]
+    drawn = harbour_rules.in_the_water([f for f in scene_files if f != path and os.path.exists(f)], level, sea_names)
+    lone = harbour_rules.lone_foam(parts, drawn, level)
+    sheets = _water_sheets(scene_files)
+    # a piece at the sea's level (harbour_rules.FLAT) is foam like any other and goes; one with no water sheet under it is the surface there, and stays
+    stay = {tuple(tuple(round(c, 3) for c in v) for v in t) for i, t in enumerate(tris)
+            if (max(v[1] for v in t) > level + harbour_rules.FLAT and (0, i) not in lone)
+            or (max(v[1] for v in t) <= level + harbour_rules.FLAT and not sheets(sum(v[0] for v in t) / 3, sum(v[2] for v in t) / 3))}
+    return lambda tri: tuple(tuple(round(c, 3) for c in v) for v in tri) in stay
+
+
+def take_foam(path, tiles, beside=None, beyond=frozenset()):
     """W5 (BUG-1f182ae4): Let's Go's shore foam (a part of a water-kind material, E6's rule, not a name: the wave kind, FieldWaterShader02, whose
     pieces rise over the water) stands at ITS shore. Where FireRed's water is wider than Let's Go's the cut leaves a ribbon of it standing in
     open water (Pallet's pond: 8 triangles at x 8.7 to 8.9, up to 0.22 over the water, across a pond that runs to x 10.5). On FireRed's water
     cells foam stays only in the shore half of a shore cell (`shore_quarter`): a triangle is cut at the quarter cells' edges (tile_clip, in a
     plane where the quarter cells are the unit squares: s = 2x + 0.5) and the pieces off the shore half go; a triangle wholly in it stays whole.
+    `beside`: a harbour's foam that rings a drawn thing stays whole wherever it lies (see `foam_beside_things`); a function of a triangle's corners. `beyond`: the connected maps' water cells (`past_water`), where a map's edge is no shore.
     Returns (triangles taken or cut, the foam's area taken off in square cells)."""
     j, b, start = harbour_rules._read(path)
     b = bytearray(b)
@@ -1261,6 +1355,9 @@ def take_foam(path, tiles, beyond=frozenset()):
                         # no area over the ground (a curtain standing on a line): it draws nothing, and on a quarter's edge no side is its own
                         changed = True
                         dropped += 1
+                        continue
+                    if beside is not None and beside([pos[k] for k in ks]):
+                        keep += ks
                         continue
                     if runs_across(tiles, [pos[k] for k in ks]):
                         changed = True
@@ -1608,7 +1705,8 @@ def bank_step(out, mid, fm, files, entry, heights, res, water, log, skip_present
     drawn = GroundAt(files)
     # Where the files draw no ground at the land edge (a piece a later step of the import adds), the grid's height there is the edge's top.
     top_at = lambda x, z: drawn.at(x, z) or [terrain.sample(res, heights['grid'], x, z)]
-    faces = bank_faces(fm['tiles'], levels, top_at) if material else []
+    own = own_side_index([(m, tri) for f in files for _, m, tri in world_fit.glb_triangles(f, materials=True)])
+    faces = bank_faces(fm['tiles'], levels, top_at, lambda ends, d: own_side_foot(own, ends, d)) if material else []
     if faces and skip_present:
         walls = []
         for f in files:
@@ -1682,10 +1780,11 @@ def apply(out, mid, fm, log=print, maps=None):
     water = [] if heights.get('water') is not None else got['water']
     past = past_levels(fm, maps, files, heights, got['sea']) if maps is not None else {}
     # W5: shore foam stands at its shore (take_foam), whatever else the step does on this map.
-    sea = heights.get('water') is not None      # a harbour's sea and its foam are the harbour rules' (E6)
+    sea = False      # a harbour's foam too stands only in the shore half of a shore cell (its height file naming a sea level no longer skips it)
     foam_before = [] if sea else foam_triangles(files)
     beyond = past_water(fm, maps) if maps is not None else set()
-    foam = [0 if sea else take_foam(f, fm['tiles'], beyond)[0] for f in files]
+    level = heights.get('water')     # a harbour's sea level: its foam that rings a drawn thing stays (the dock's own test), the rest follows the shore half
+    foam = [0 if sea else take_foam(f, fm['tiles'], foam_beside_things(f, files, level) if level is not None else None, beyond)[0] for f in files]
     strips = [] if sea else shore_strips(fm['tiles'], foam_before, foam_triangles(files))
     if any(foam) or strips:
         for e, f, n in zip(entry['scenes'], files, foam):
