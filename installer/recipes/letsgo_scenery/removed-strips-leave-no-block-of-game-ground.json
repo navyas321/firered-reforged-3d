@@ -1,0 +1,9 @@
+{
+  "id": "removed-strips-leave-no-block-of-game-ground",
+  "areas": [
+    "lavender"
+  ],
+  "changes": "Where Lavender's flat road strips were taken away (the 1.2.0 row), the game drew its own lawn at the strips' old height: a lime block two steps high on the purple road beside the south houses. The ground there now takes the height of the road beside it",
+  "gains": "Lavender Town's road beside the south houses is level, with no lime block standing on it",
+  "at": "1.2.1"
+}
