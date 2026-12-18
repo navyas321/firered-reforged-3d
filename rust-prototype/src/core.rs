@@ -107,7 +107,26 @@ pub struct Trainer {
     #[serde(default)]
     pub items: Vec<u16>,
 }
+/// What a trainer's class makes of his battle's music (pokemon.c GetBattleBGM and battle_main.c's win music, both by trainerClass): the Champion's own
+/// song, the Gym Leaders' and the Elite Four's, or the ordinary trainer's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FoeRank {
+    #[default]
+    Ordinary,
+    Leader,
+    EliteFour,
+    Champion,
+}
 impl Trainer {
+    /// The rank of the trainer's class, read from the class the imported data holds (`cls`, FireRed's trainer_class_names.h: LEADER, ELITE FOUR, CHAMPION).
+    pub fn rank(&self) -> FoeRank {
+        match self.cls.as_str() {
+            "LEADER" => FoeRank::Leader,
+            "ELITE FOUR" => FoeRank::EliteFour,
+            "CHAMPION" => FoeRank::Champion,
+            _ => FoeRank::Ordinary,
+        }
+    }
     /// GetTrainerMoneyToGive: the class's base times the last Pokémon's level times 4, twice that in a
     /// double battle.
     pub fn prize(&self) -> u32 {
@@ -1732,8 +1751,8 @@ pub struct State {
     /// The REPEL kind used last (REPEL AGAIN asks "use another?" for it when it wears off). 0: none yet.
     #[serde(default, skip_serializing_if = "is_zero_item")]
     pub last_repel: u16,
-    /// Y-8 (0.10.0 S-3): how this game is played, Story or Free play. A save made before 0.10.0 has none and is Free
-    /// play for good (A-18, D-145): it is never turned into a Story save.
+    /// How this game is played: always Story now. A save made before 0.10.0 has none, and a save made in the old Free play
+    /// mode says Free; both are turned into a Story save when loaded (`persistence::to_story`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub play: Option<Play>,
     /// Y-6 (0.10.0 S-3): the player's and the rival's names, chosen in Oak's welcome. A save without them says
@@ -1880,9 +1899,9 @@ impl DayCare {
     }
 }
 
-/// Y-8: the two ways to play, remembered by the save. Story: every new game; FireRed's scripts and the map's scenes
-/// run, nothing is given early (Y-9). Free play: the game as before 0.10.0: no story scripts, the quick start's team,
-/// the services.
+/// How a game is played, remembered by the save. Story: FireRed's scripts and the map's scenes run, nothing is given
+/// early. `Free` is the old mode that has left the game: it only names what an old save said, and a loaded save never
+/// stays one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Play {
     #[default]
@@ -2358,7 +2377,7 @@ pub struct FieldPoison {
     pub poisoned: usize,
     pub fainted: Vec<usize>,
 }
-/// The player's and the rival's names when none was chosen (a save from before 0.10.0, FREE PLAY): FireRed's RED and
+/// The player's and the rival's names when none was chosen (a save from before 0.10.0): FireRed's RED and
 /// BLUE. Every shown line reads State::player_name / rival_name, never these words (the names' search test).
 pub const DEFAULT_PLAYER_NAME: &str = "RED"; // name-source: FireRed's default player name
 pub const DEFAULT_RIVAL_NAME: &str = "BLUE"; // name-source: FireRed's default rival name
@@ -2441,9 +2460,9 @@ impl State {
     }
     /// The player's own switch from Modern to FireRed original (D-557): before the aide's scene point (BROCK not yet beaten, FLAG_BADGE01_GET;
     /// the aide's trigger cells are not live before it) the shoes the rules gave are taken back, so FireRed's scene plays and gives them;
-    /// after it they stay. A Free play game has no story to play the scene in and keeps them. Never run by a load. True when taken back.
+    /// after it they stay. Never run by a load. True when taken back.
     pub fn take_back_rules_shoes(&mut self) -> bool {
-        if self.play() != Play::Story || !self.has_running_shoes() || self.events.flag_get(0x820) {
+        if !self.has_running_shoes() || self.events.flag_get(0x820) {
             return false;
         }
         self.events.flag_clear(FLAG_SYS_B_DASH);
@@ -2885,10 +2904,6 @@ impl State {
     /// The rival's name ({RIVAL}); BLUE when none was chosen.
     pub fn rival_name(&self) -> &str {
         self.rival_name.as_deref().unwrap_or(DEFAULT_RIVAL_NAME)
-    }
-    /// Y-8: how this game is played; a save with none (made before 0.10.0) is Free play.
-    pub fn play(&self) -> Play {
-        self.play.unwrap_or(Play::Free)
     }
     /// CapeBrinkGetMoveToTeachLeadPokemon (field_specials.c 2219-2268): (the tutor number, the party slot, how many moves it knows) of the Pokemon the
     /// tutor offers his move to, or None. FireRed original looks at the lead only; Modern at the first Pokemon of the party that qualifies (the player

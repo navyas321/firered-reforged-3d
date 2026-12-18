@@ -58,6 +58,9 @@ pub(super) struct TeamSmoke {
     /// Kinds run without their model (--no-models: all of them; --hide-model a,b: those).
     no_models: bool,
     hidden: Vec<String>,
+    /// Step 30 to 34's save file: made ONCE and kept here (a TestPath dropped at the end of its step deleted the file before SAVE asked, and a second
+    /// test_run_id() named another file for step 34 to read: BUG-853b795e).
+    save_path: Option<PathBuf>,
     /// Added to every picture's name in those runs.
     suffix: String,
     /// `--evolution-strip`: after the evolution check, the evolution scene's pictures, step by step, for a few kinds and a stop.
@@ -1825,9 +1828,9 @@ pub(super) fn drive(
             let notice = session.notice.as_ref().map(|n| n.0.clone()).unwrap_or_default();
             sm.check("Enter on YES saves and closes the menu", !menu.open && notice.contains("Saving is off for this run"), format!("open {}, notice {notice:?}", menu.open));
             // Saving on, to a file of this run's own that already exists: SAVE asks the overwrite question.
-            let path = firered_native_prototype::TestPath::new(format!("fr3d-team-smoke-{}.json", firered_native_prototype::test_run_id()));
+            let path = sm.save_path.get_or_insert_with(|| std::env::temp_dir().join(format!("fr3d-team-smoke-{}.json", firered_native_prototype::test_run_id()))).clone();
             let _ = std::fs::write(&path, "{}");
-            session.save_for_test(Some(path.to_path_buf()));
+            session.save_for_test(Some(path));
             session.notice = None;
             keys.press(KeyCode::Enter);
             sm.step = 31;
@@ -1863,7 +1866,7 @@ pub(super) fn drive(
         }
         34 => {
             let notice = session.notice.as_ref().map(|n| n.0.clone()).unwrap_or_default();
-            let path = firered_native_prototype::TestPath::new(format!("fr3d-team-smoke-{}.json", firered_native_prototype::test_run_id()));
+            let path = sm.save_path.take().unwrap_or_default();
             let written = std::fs::metadata(&path).map_or(0, |m| m.len());
             fits(sm, "the text box with the saved line", &text, &layout);
             sm.check("YES again saves: <name> saved the game.", !menu.open && notice == format!("{} saved the game.", session.state.player_name()) && written > 2, format!("open {}, notice {notice:?}, file {written} bytes", menu.open));

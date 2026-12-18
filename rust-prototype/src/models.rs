@@ -132,6 +132,9 @@ pub(super) struct Model {
     stride: [f32; 3],
     /// The moment (seconds) of the Walk and Run clips at which a foot has just been planted: where a walk starts.
     plant: [f32; 3],
+    /// The highest rate the Walk and Run clips may be played at (`clip_rate`, [Idle, Walk, Run]; 0 = the usual edge): written by the importer for a
+    /// clip whose true rate is above it and stands the foot there (gait::choose_edged).
+    edge: [f32; 3],
     /// The Walk and Run clips that slide as they are, with the curve they are played through (gait::Warp; the importer's `clip_warp`).
     warp: [Option<firered_native_prototype::gait::Warp>; 3],
     /// Length of the Idle clip in seconds, from the importer (1.4 for older imports).
@@ -1068,6 +1071,25 @@ impl Scenery {
             None => [h.water_top.get(&cell).map(|top| top + h.moved_at(x, z)), h.water].into_iter().flatten().reduce(f32::max)?,
         };
         Some(level + self.scene_level(map))
+    }
+    /// The level of a map's sea, on the level its scene stands at: the height most of the water its own files draw stands at (`Heights::water_top`),
+    /// else its harbour's sea (`Heights::water`); None where the map draws no water it knows of, or the Let's Go scenery is off. The border fill's
+    /// sea (`presentation::fill_kind`) lies at it.
+    pub fn sea_level(&self, enabled: bool, map: &str) -> Option<f32> {
+        if !enabled {
+            return None;
+        }
+        let h = self.heights.get(map)?;
+        let mut counts: Vec<(u32, usize)> = Vec::new();
+        for top in h.water_top.values() {
+            let key = (top * 100.).round() as i32 as u32;
+            match counts.iter_mut().find(|(k, _)| *k == key) {
+                Some(c) => c.1 += 1,
+                None => counts.push((key, 1)),
+            }
+        }
+        let common = counts.iter().max_by_key(|(k, n)| (*n, *k)).map(|(k, _)| *k as i32 as f32 / 100.);
+        common.or(h.water).map(|level| level + self.scene_level(map))
     }
     /// BUG-6d255100: what the player stands on (and a cast rod's bobber floats on) at a map-local position of `map`: on a water cell of
     /// FireRed's (he surfs there), the surface of the water the map draws (`afloat`): he, his carrier and the camera stand on it, as FireRed
@@ -2767,6 +2789,7 @@ pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
         stride: stride_speeds(entry, speeds),
         plant: triple(&entry["plant_start_s"]),
         warp: clip_warps(&entry["clip_warp"]),
+        edge: clip_rates(&entry["clip_rate"]),
         idle_s: entry["idle_s"].as_f64().filter(|s| *s > 0.1).unwrap_or(1.4) as f32,
         float_m: entry["float_m"].as_f64().unwrap_or(0.) as f32,
         field_idle: entry["field_idle"].as_bool().unwrap_or(false),
@@ -2815,6 +2838,10 @@ fn clip_warps(v: &serde_json::Value) -> [Option<firered_native_prototype::gait::
         let knots: Vec<(f32, f32)> = w["knots"].as_array()?.iter().map(|k| Some((k.get(0)?.as_f64()? as f32, k.get(1)?.as_f64()? as f32))).collect::<Option<_>>()?;
         firered_native_prototype::gait::Warp::new(w["dur"].as_f64()? as f32, knots)
     })
+}
+/// The manifest's `clip_rate`: the highest rate the Walk and Run clips may be played at (0 = the usual edge).
+fn clip_rates(v: &serde_json::Value) -> [f32; 3] {
+    triple(v)
 }
 /// Three numbers of a manifest entry's list (0 where missing or not a number).
 fn triple(v: &serde_json::Value) -> [f32; 3] {
@@ -3489,9 +3516,9 @@ pub(super) fn update(
             Role::Battle(_) | Role::Trainer(_) | Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) | Role::Mount => (false, None),
         };
         let moving = going && enabled && p.character_animation && !still && !battle.active;
-        let stride = catalog.0.get(&root.key).map_or([0.; 3], |m| m.stride);
+        let (stride, edge) = catalog.0.get(&root.key).map_or(([0.; 3], [0.; 3]), |m| (m.stride, m.edge));
         let mut mover = std::mem::take(&mut root.mover);
-        mover.advance(time.delta_secs() * game_speed, moving, pace.map(|v| v * game_speed), stride);
+        mover.advance_edged(time.delta_secs() * game_speed, moving, pace.map(|v| v * game_speed), stride, edge);
         root.motion = mover.clip;
         root.rate = mover.rate;
         root.mover = mover;
@@ -5335,6 +5362,17 @@ mod tests {
         assert!((w[1].as_ref().unwrap().clip_fraction(0.7) - 0.5).abs() < 1e-6);
         assert!(super::clip_warps(&j(r#"{}"#)).iter().all(Option::is_none), "an import from before it");
         assert!(super::clip_warps(&j(r#"[null, {"dur": "x", "knots": 3}]"#)).iter().all(Option::is_none));
+    }
+    /// foot-slide-rate: the manifest's `clip_rate` is the highest rate a clip may be played at; missing, short, zero, negative and text entries are "none".
+    #[test]
+    fn a_clip_rate_is_read_only_when_it_is_a_usable_number() {
+        let j = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+        assert_eq!(super::clip_rates(&j(r#"[0, 0, 4.95]"#)), [0., 0., 4.95]);
+        assert_eq!(super::clip_rates(&j(r#"{}"#)), [0.; 3], "an import from before it");
+        assert_eq!(super::clip_rates(&j(r#"[0, "x", -1.0]"#)), [0.; 3]);
+        assert_eq!(super::clip_rates(&j(r#"[0, 6.5]"#)), [0., 6.5, 0.]);
+        let entry = j(r#"{"file": "models/ariados/ariados.glb", "clip_rate": [0, 0, 4.95]}"#);
+        assert_eq!(super::model_from_entry(&entry).edge, [0., 0., 4.95], "the catalog holds it");
     }
     use std::collections::HashMap;
     /// BL-3183: a model's stride speeds are the importer's measured ones, the recorded speeds where a clip has none, and

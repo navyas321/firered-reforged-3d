@@ -824,6 +824,40 @@ pub fn kit_tree(x: i32, z: i32, kinds: usize) -> (usize, usize) {
     (seed, (seed / 7 + (x / 2 * 3 + z / 2).unsigned_abs() as usize) % kinds.max(1))
 }
 
+/// Whether a metatile of `m` (its number without the collision bits) is WATER: the cells of the map that show it are all water cells (`W`); a block
+/// the map shows nowhere (Route 16's border) is judged by the other maps of the same primary tileset, which share the numbers below 0x280. A block
+/// no map shows as water, or one shown as water and as land, is not water.
+pub fn block_is_water(world: &firered_native_prototype::World, m: &Map, block: u16) -> bool {
+    let judge = |map: &Map| -> Option<bool> {
+        let (mut wet, mut dry) = (false, false);
+        for (&c, ch) in map.cells.iter().zip(map.tiles.iter().flat_map(|row| row.bytes())) {
+            if c & 0x3ff == block {
+                if ch == b'W' {
+                    wet = true;
+                } else {
+                    dry = true;
+                }
+            }
+        }
+        (wet || dry).then_some(wet && !dry)
+    };
+    if let Some(own) = judge(m) {
+        return own;
+    }
+    if block >= 0x280 {
+        return false;
+    }
+    let mut wet = false;
+    for other in world.maps.iter().filter(|o| !o.indoor && o.tilesets.first() == m.tilesets.first()) {
+        match judge(other) {
+            Some(true) => wet = true,
+            Some(false) => return false,
+            None => {}
+        }
+    }
+    wet
+}
+
 /// One cell of the border fill (S2, SW-5): `at` in the frame the maps are placed in; `owner` the index in `around`
 /// of the map whose border pattern it shows, `local` the cell in that map's frame; `tree` (seed, kind) when a kit tree
 /// stands on it.
@@ -833,6 +867,8 @@ pub struct FillCell {
     pub owner: usize,
     pub local: (i32, i32),
     pub tree: Option<(usize, usize)>,
+    /// FireRed's border block here is WATER (`border_is_sea`): the fill cell is sea, not grass.
+    pub sea: bool,
 }
 
 /// The border fill around the maps drawn (`drawn`, ids): every cell outside them, out to `FILL` from the nearest,
@@ -876,6 +912,7 @@ pub fn border_cells(world: &firered_native_prototype::World, drawn: &[String], a
         let (lx, lz) = (x - ox, z - oz);
         lx >= 0 && lz >= 0 && lx < w && lz < h
     });
+    let mut water: std::collections::HashMap<(usize, u16), bool> = std::collections::HashMap::new();
     for z in lo.1..hi.1 {
         for x in lo.0..hi.0 {
             if inside(x, z) {
@@ -896,8 +933,9 @@ pub fn border_cells(world: &firered_native_prototype::World, drawn: &[String], a
             let (i, m, ox, oz, _, _) = *r;
             let (lx, lz) = (x - ox, z - oz);
             let block = m.border[(lx.rem_euclid(2) + 2 * lz.rem_euclid(2)) as usize] & 0x3ff;
-            let tree = (!modelled(&m.id) && is_tree(m, block) && lx.rem_euclid(2) == 0 && lz.rem_euclid(2) == 0).then(|| kit_tree(lx, lz, kinds));
-            out.push(FillCell { at: (x, z), owner: i, local: (lx, lz), tree });
+            let sea = *water.entry((i, block)).or_insert_with(|| block_is_water(world, m, block));
+            let tree = (!sea && !modelled(&m.id) && is_tree(m, block) && lx.rem_euclid(2) == 0 && lz.rem_euclid(2) == 0).then(|| kit_tree(lx, lz, kinds));
+            out.push(FillCell { at: (x, z), owner: i, local: (lx, lz), tree, sea });
         }
     }
     out
@@ -942,6 +980,54 @@ pub fn people_in_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The border fill of one map alone: its fill cells, all owned by it.
+    fn fill_of(world: &firered_native_prototype::World, id: &str) -> Vec<FillCell> {
+        border_cells(world, &[id.to_string()], &[(id.to_string(), bevy::math::Vec3::ZERO)], &|_| false, 3)
+    }
+
+    /// BUG-5d7e1a40: where FireRed's border block is the sea (0x1d9: Route 19, Route 20, Vermilion and the other sea routes) the fill past an open edge
+    /// is sea, not grass: every cell of such a map's fill says so, and none of them stands a tree.
+    #[test]
+    fn a_map_whose_border_is_the_sea_has_a_sea_fill() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        for id in ["route12", "route13", "route14", "route16", "route17", "route18", "route19", "route20", "route21_north", "route21_south", "cinnabar_island", "vermilion"] {
+            assert_eq!(world.map(id).border, vec![473; 4], "{id}: FireRed's border is the sea block");
+            let cells = fill_of(&world, id);
+            assert!(!cells.is_empty(), "{id}: no fill");
+            let grass = cells.iter().filter(|c| !c.sea).count();
+            assert_eq!(grass, 0, "{id}: {grass} of {} fill cells are grass where FireRed's border is the sea", cells.len());
+            assert!(cells.iter().all(|c| c.tree.is_none()), "{id}: a tree stands in the sea");
+        }
+    }
+
+    /// Route 16 (and One Island): the border is the sea block, but no cell of the map's own shows that block. Its fill is judged sea from the
+    /// border and the other maps of the same tileset, not from its own cells.
+    #[test]
+    fn a_sea_border_map_whose_own_cells_hold_no_sea_block_has_a_sea_fill() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("route16");
+        assert_eq!(m.border, vec![473; 4]);
+        assert!(!m.cells.iter().any(|c| c & 0x3ff == 473), "premise: Route 16 draws no block 473 of its own");
+        assert!(block_is_water(&world, m, 473), "block 473 is water by the other maps");
+        let cells = fill_of(&world, "route16");
+        assert!(!cells.is_empty() && cells.iter().all(|c| c.sea), "Route 16's fill is sea");
+        assert!(!block_is_water(&world, m, 20), "a tree block is not water");
+    }
+
+    /// A map whose border is trees (land) keeps its grass fill.
+    #[test]
+    fn a_map_whose_border_is_land_keeps_its_grass_fill() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut checked = 0;
+        for m in world.maps.iter().filter(|m| !m.indoor && m.border.len() == 4 && m.border.iter().all(|&b| is_tree(m, b & 0x3ff))) {
+            let cells = fill_of(&world, &m.id);
+            assert!(cells.iter().all(|c| !c.sea), "{}: a land border (blocks {:?}) gave a sea fill", m.id, m.border);
+            checked += 1;
+        }
+        assert!(checked >= 15, "{checked} maps checked");
+        assert!(fill_of(&world, "pallet").iter().any(|c| c.tree.is_some()), "Pallet Town's trees stand in its fill");
+    }
 
     /// stills11-caves-no-exits (the 40 caves of stills-11 the kit alone draws: Lost Cave 15, Navel Rock 8, Mt. Ember 13, Icefall Cave 4): every warp on a ladder cell
     /// gets the kit's ladder on that cell, every cave door its mouth in that cell walked into from the open side, and every arrow warp its

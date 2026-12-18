@@ -42,6 +42,12 @@ pub struct Choice {
 /// rate is inside RATE_LO..=RATE_HI the one nearest rate 1; none inside: the nearest at its true rate, kept between
 /// RATE_FLOOR and RATE_EDGE. A model that has no stride speed at all plays Walk at rate 1 (as it always did).
 pub fn choose(stride: [f32; 3], pace: f32) -> Choice {
+    choose_edged(stride, [0.; 3], pace)
+}
+
+/// `choose` with each clip's own edge (`edge`: [Idle, Walk, Run], the importer's `clip_rate`): a clip whose true rate is above RATE_EDGE is played at
+/// it up to its edge when that is above RATE_EDGE, else up to RATE_EDGE. The edge is written only for a clip that stands its planted foot there.
+pub fn choose_edged(stride: [f32; 3], edge: [f32; 3], pace: f32) -> Choice {
     let pace = if pace.is_finite() && pace > 0. { pace } else { TICKS_HZ / 16. };
     let cands: Vec<(usize, f32)> = [1usize, 2].into_iter().filter(|c| stride[*c] > 0.).map(|c| (c, pace / stride[c])).collect();
     let nearest = |it: &[(usize, f32)]| it.iter().copied().min_by(|a, b| a.1.ln().abs().total_cmp(&b.1.ln().abs()));
@@ -50,7 +56,10 @@ pub fn choose(stride: [f32; 3], pace: f32) -> Choice {
         return Choice { clip, rate, listed: false };
     }
     match nearest(&cands) {
-        Some((clip, rate)) => Choice { clip, rate: rate.clamp(RATE_FLOOR, RATE_EDGE), listed: true },
+        Some((clip, rate)) => {
+            let hi = Some(edge[clip]).filter(|e| e.is_finite() && *e > RATE_EDGE).unwrap_or(RATE_EDGE);
+            Choice { clip, rate: rate.clamp(RATE_FLOOR, hi), listed: true }
+        }
         None => Choice { clip: 1, rate: 1., listed: false },
     }
 }
@@ -60,7 +69,11 @@ pub fn choose(stride: [f32; 3], pace: f32) -> Choice {
 /// wobbling at the edge of the range, does not swap the clip; the player's walk becoming his run does, because the other
 /// clip is then the one that suits).
 pub fn keep_or_choose(stride: [f32; 3], pace: f32, playing: Option<usize>) -> Choice {
-    let best = choose(stride, pace);
+    keep_or_choose_edged(stride, [0.; 3], pace, playing)
+}
+/// `keep_or_choose` with each clip's own edge (`choose_edged`).
+pub fn keep_or_choose_edged(stride: [f32; 3], edge: [f32; 3], pace: f32, playing: Option<usize>) -> Choice {
+    let best = choose_edged(stride, edge, pace);
     if let Some(clip) = playing.filter(|c| (1..=2).contains(c) && stride[*c] > 0.) {
         let rate = pace / stride[clip];
         if rate.is_finite() && (RATE_LO / KEEP_BAND..=RATE_HI * KEEP_BAND).contains(&rate) && (best.listed || rate.ln().abs() <= best.rate.ln().abs() + KEEP_MARGIN) {
@@ -134,6 +147,10 @@ impl Mover {
     /// warp). `pace`: that movement's pace (None: not known, the last one stands, else a walking step's). Returns
     /// whether the clip changed (Idle to Walk or Run, Walk and Run, or back to Idle).
     pub fn advance(&mut self, dt: f32, going: bool, pace: Option<f32>, stride: [f32; 3]) -> bool {
+        self.advance_edged(dt, going, pace, stride, [0.; 3])
+    }
+    /// `advance` for a model with written edges (`choose_edged`).
+    pub fn advance_edged(&mut self, dt: f32, going: bool, pace: Option<f32>, stride: [f32; 3], edge: [f32; 3]) -> bool {
         self.quiet = if going { 0. } else { self.quiet + dt.max(0.) };
         let before = self.clip;
         if self.quiet >= GRACE_S {
@@ -145,7 +162,7 @@ impl Mover {
             None if self.pace <= 0. => self.pace = TICKS_HZ / 16.,
             None => {}
         }
-        let c = keep_or_choose(stride, self.pace, (self.clip != 0).then_some(self.clip));
+        let c = keep_or_choose_edged(stride, edge, self.pace, (self.clip != 0).then_some(self.clip));
         self.clip = c.clip;
         self.rate = c.rate;
         before != self.clip
@@ -207,6 +224,27 @@ mod tests {
         assert!(c.listed && (c.rate - 0.466).abs() < 0.01, "{c:?}");
         let c = choose([0., 0.2, 0.4], 1.5); // 7.5 and 3.75: capped at the edge
         assert!(c.listed && c.rate == RATE_EDGE && c.clip == 2, "{c:?}");
+    }
+
+    /// foot-slide-rate: a Run clip whose true rate is above the edge (ariados: stride 1.515 against a run of 7.466, 4.93x) is played at its
+    /// true rate when the importer wrote an edge for it, up to that edge; without one it is capped at RATE_EDGE as before.
+    #[test]
+    fn a_clip_with_a_written_edge_is_played_at_its_true_rate_up_to_it_and_one_without_is_capped_as_before() {
+        let run = step_pace(1., 8);
+        let stride = [0., 0., 1.515];
+        let c = choose_edged(stride, [0., 0., 4.95], run);
+        assert!(c.listed && c.clip == 2 && (c.rate - run / 1.515).abs() < 1e-4, "{c:?}");
+        let c = choose_edged([0., 0., 0.5], [0., 0., 4.95], run); // 14.9x: held at the written edge
+        assert!(c.listed && c.clip == 2 && c.rate == 4.95, "{c:?}");
+        for edge in [[0.; 3], [0., 0., 2.0], [0., 0., f32::NAN], [0., 0., -1.]] {
+            let c = choose_edged(stride, edge, run);
+            assert!(c.listed && c.clip == 2 && c.rate == RATE_EDGE, "{edge:?}: {c:?}");
+        }
+        // a clip inside the usual range is played as before, edge or not
+        assert_eq!(choose_edged(RED, [0., 0., 4.95], step_pace(1., 8)), choose(RED, step_pace(1., 8)));
+        // the edge belongs to its own clip: Walk's edge does not lift Run's cap
+        let c = choose_edged(stride, [0., 4.95, 0.], run);
+        assert!(c.rate == RATE_EDGE, "{c:?}");
     }
 
     #[test]

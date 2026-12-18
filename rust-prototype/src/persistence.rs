@@ -15,6 +15,8 @@
 //! - `save_format`: missing means 1 (v0.2.0); 2 added nicknames and saved_at; this version writes 3 (the game's time of
 //!   day, `State::day_time`, 0.20.0). Older
 //!   formats are upgraded on load. A file that cannot be read is kept untouched and reported.
+//! - An old save made in the removed Free play mode (it says Free, or has no mark) is turned into a story save when it
+//!   is loaded (`to_story`, in `Session::apply`), keeping the team, Bag, PC boxes, money and POKeDEX; no copy of it is made.
 //! - One bag: the Route 1 Potion of the scripts-off game goes straight into the real bag.
 //! - The guard against a failed write (V3-5 of the launcher design, D-281): a save is written beside the old
 //!   one and swapped in when whole, and SAVE 1 to SAVE 3 keep the one previous file (`<save>.bak`) until the
@@ -37,6 +39,11 @@ pub const SAVE_LINE_FRAMES: f32 = 60.;
 pub const NOTE_FRAMES: f32 = 240.;
 
 /// V3-5: the line when a save could not be read and its previous file was loaded instead.
+/// FREE PLAY has left the game (D-1178, D-1183): what a player sees when an old save is turned into a story save. It promises no copy of
+/// the old file (D-1184).
+pub(super) const CONVERTED_LINE: &str = "FREE PLAY has left the game, so this save is now a story game. Your team, your BAG, your PC boxes, your money and your POK\u{e9}DEX are all here, and you are at home in PALLET TOWN.";
+const CONVERTED_GO_ON: &str = "The story goes on from PROF. OAK's POK\u{e9}DEX: head north.";
+const CONVERTED_START: &str = "The story starts here: head north.";
 pub(super) const DAMAGED_LINE: &str = "This save was damaged. The last good one was loaded.";
 
 /// The save format this version writes.
@@ -96,6 +103,8 @@ pub(super) struct Session {
     pub(super) actor_initialized: bool,
     path: PathBuf,
     pub(super) active: bool,
+    /// The game was an old save turned into a story save at load (`to_story`): the card is up once, in the field.
+    pub(super) converted: bool,
     /// The save file could not be read at start: its previous file is not replaced by it at the next save.
     unreadable: bool,
     /// Which file the unreadable one is (SAVE's menu moves between saves, V3-7).
@@ -239,7 +248,10 @@ pub(super) fn new_game_seed(args: &[String]) -> u32 {
 
 /// FireRed draws the trainer ID's low half at the start of a new game; take it from the seed.
 fn new_state(data: &Data, seed: u32) -> State {
-    State::new(data, seed, (seed.rotate_left(13) & 0xffff) as u16)
+    let mut state = State::new(data, seed, (seed.rotate_left(13) & 0xffff) as u16);
+    // Every game this version makes is a story game: it is never taken for an old save when it is loaded again.
+    state.play = Some(Play::Story);
+    state
 }
 
 /// What a launcher card shows for a save that reads (BL-3014 T1).
@@ -269,6 +281,105 @@ fn settle_starter(data: &Data, actors: &firered_native_prototype::actors::Data, 
         }
         Err(e) => Some(format!("[saves] the starter record could not be settled ({e}); the save loads as it was")),
     }
+}
+
+/// FREE PLAY has left the game (D-1178, D-1183): a save whose `play` is not "Story" (it says "Free", or has no mark: every save
+/// from before 0.10.0) is turned into a story save when it is loaded. Kept as saved: the team, boxes, Bag, money, Pokedex, play
+/// time, rules, trainer ID, time of day, the Hall of Fame, the saved people, every flag and var the save has, and the names.
+/// Nothing is given. Returns whether it converted. The story stands after the Pokedex (every line only raises what FireRed has set
+/// by then, so a save with real story progress is not changed by it), and the player wakes at home in Pallet Town.
+fn to_story(saved: &mut Save, data: &Data, world: &World) -> Result<bool, String> {
+    if saved.state.play == Some(Play::Story) {
+        return Ok(false);
+    }
+    // FireRed's names (include/constants/flags.h, vars.h; SYS_FLAGS is 0x800).
+    const FLAG_HIDE_OAK_IN_HIS_LAB: u16 = 0x02B;
+    const FLAG_HIDE_OAK_IN_PALLET_TOWN: u16 = 0x02C;
+    const FLAG_HIDE_RIVAL_IN_LAB: u16 = 0x02D;
+    const FLAG_HIDE_PEWTER_CITY_GYM_GUIDE: u16 = 0x02E;
+    const FLAG_HIDE_POKEDEX: u16 = 0x03A;
+    const FLAG_HIDE_PEWTER_CITY_RUNNING_SHOES_GUY: u16 = 0x092;
+    const FLAG_BEAT_RIVAL_IN_OAKS_LAB: u16 = 0x258;
+    const FLAG_PALLET_LADY_NOT_BLOCKING_SIGN: u16 = 0x291;
+    const FLAG_VISITED_OAKS_LAB: u16 = 0x2CF;
+    const FLAG_BADGE01_GET: u16 = 0x820;
+    const FLAG_SYS_POKEMON_GET: u16 = 0x828;
+    const FLAG_SYS_POKEDEX_GET: u16 = 0x829;
+    const VAR_MAP_SCENE_PALLET_TOWN_OAK: u16 = 0x4050;
+    const VAR_MAP_SCENE_VIRIDIAN_CITY_OLD_MAN: u16 = 0x4051;
+    const VAR_MAP_SCENE_ROUTE22: u16 = 0x4054;
+    const VAR_MAP_SCENE_PALLET_TOWN_PROFESSOR_OAKS_LAB: u16 = 0x4055;
+    const VAR_MAP_SCENE_VIRIDIAN_CITY_MART: u16 = 0x4057;
+    const VAR_MAP_SCENE_PALLET_TOWN_RIVALS_HOUSE: u16 = 0x4058;
+    const VAR_MAP_SCENE_PEWTER_CITY: u16 = 0x406C;
+    const VAR_MAP_SCENE_POKEMON_CENTER_TEALA: u16 = 0x407C;
+    let raise = |state: &mut State, var: u16, at_least: u16| -> Result<(), String> {
+        if state.events.var_get(var)? < at_least {
+            state.events.var_set(var, at_least)?;
+        }
+        Ok(())
+    };
+    let state = &mut saved.state;
+    // 1. Never initialised: FireRed's first field frame, here and not at the first frame of the loaded game, which would run it
+    // after step 3 and hide Oak again. An initialised save is not reset: its hide flags are its own.
+    if !saved.actor_initialized {
+        let field = firered_native_prototype::field::Data::source();
+        let mut reset = firered_native_prototype::field::Vm::start(&field, "EventScript_ResetAllMapFlags")?;
+        let had_brock = state.events.flag_get(FLAG_BADGE01_GET);
+        if reset.run(&field, data, state, 1024)? != firered_native_prototype::field::Step::End {
+            return Err("Map initialization did not finish".into());
+        }
+        if had_brock {
+            // PewterCity_Gym DefeatedBrock: the reset would hide the aide for good.
+            raise(state, VAR_MAP_SCENE_PEWTER_CITY, 1)?;
+            state.events.flag_set(FLAG_HIDE_PEWTER_CITY_GYM_GUIDE);
+            state.events.flag_clear(FLAG_HIDE_PEWTER_CITY_RUNNING_SHOES_GUY);
+        }
+        saved.actor_initialized = true;
+    }
+    if state.party.is_empty() {
+        // 2. The story's own start: Oak stops him at Pallet's north edge and the lab gives the first Pokemon.
+        state.events.var_set(VAR_MAP_SCENE_PALLET_TOWN_OAK, 0)?;
+        state.events.var_set(VAR_MAP_SCENE_PALLET_TOWN_PROFESSOR_OAKS_LAB, 0)?;
+        state.events.flag_set(FLAG_HIDE_OAK_IN_HIS_LAB);
+    } else {
+        // 3. After the Pokedex.
+        for flag in [FLAG_SYS_POKEMON_GET, FLAG_SYS_POKEDEX_GET, FLAG_HIDE_OAK_IN_PALLET_TOWN, FLAG_HIDE_RIVAL_IN_LAB, FLAG_HIDE_POKEDEX, FLAG_BEAT_RIVAL_IN_OAKS_LAB, FLAG_PALLET_LADY_NOT_BLOCKING_SIGN, FLAG_VISITED_OAKS_LAB] {
+            state.events.flag_set(flag);
+        }
+        state.events.flag_clear(FLAG_HIDE_OAK_IN_HIS_LAB);
+        for (var, at_least) in [
+            (VAR_MAP_SCENE_PALLET_TOWN_OAK, 1),
+            (VAR_MAP_SCENE_PALLET_TOWN_PROFESSOR_OAKS_LAB, 6),
+            (VAR_MAP_SCENE_VIRIDIAN_CITY_MART, 2),
+            (VAR_MAP_SCENE_VIRIDIAN_CITY_OLD_MAN, 1),
+            (VAR_MAP_SCENE_PALLET_TOWN_RIVALS_HOUSE, 1),
+            (VAR_MAP_SCENE_ROUTE22, 1),
+            (VAR_MAP_SCENE_POKEMON_CENTER_TEALA, 1),
+        ] {
+            raise(state, var, at_least)?;
+        }
+        // The starter record, after FLAG_SYS_POKEMON_GET (it returns at once without it).
+        firered_native_prototype::starter::settle(data, &firered_native_prototype::actors::Data::source(), state)?;
+        // OAK'S PARCEL is delivered (the lab removes it).
+        if let Some(parcel) = data.ids.get("ITEM_OAKS_PARCEL").copied() {
+            while state.bag.has(data, parcel, 1) && state.bag.remove(data, parcel, 1) {}
+        }
+        if let Some(fame) = state.fame_checker.as_mut() {
+            fame.catch_up(&data.fame, &state.events);
+        }
+    }
+    // 4 and 5. His house, on foot, facing Mom; the wake-up place is home, and no warp of the old place stays.
+    let (map, cell) = world.respawn(1)?;
+    state.respawn = 1;
+    state.escape_warp = None;
+    state.dynamic_warp = None;
+    state.map = map.clone();
+    state.position = [cell.0, cell.1];
+    saved.exploration_fixture = Position { map, cell, facing: firered_native_prototype::NORTH, running_shoes: saved.exploration_fixture.running_shoes, mount: None };
+    // 6. Marked.
+    state.play = Some(Play::Story);
+    Ok(true)
 }
 
 fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
@@ -463,6 +574,7 @@ impl Session {
             save_failed: false,
             party_lent: false,
             box_naming: None,
+            converted: false,
         };
         // A new game is Modern: AUTOSAVE on (H-16). A loaded save sets it from its own rules.
         session.autosave = session.state.rules().autosave();
@@ -492,8 +604,10 @@ impl Session {
             None
         };
         if let Some(saved) = save {
-            session.apply(saved, game, world);
-            session.loaded_from = Some(session.path.clone());
+            match session.apply(saved, game, world) {
+                Ok(()) => session.loaded_from = Some(session.path.clone()),
+                Err(e) => session.error = format!("Your save could not be turned into a story game ({e}). It was not changed."),
+            }
         }
         // No question at start any more (the launcher design v2, H-17): CONTINUE loads the newest save and
         // LOAD GAME the others, the autosave among them.
@@ -518,23 +632,28 @@ impl Session {
                 // trainer ID); another game saved there since is asked about first (V3-3), not overwritten.
                 let own = !session.path.exists()
                     || read_save(&session.path, &session.data, world).is_ok_and(|s| s.state.trainer_id == saved.state.trainer_id);
-                session.apply(saved, game, world);
-                session.loaded_from = own.then(|| session.path.clone());
+                match session.apply(saved, game, world) {
+                    Ok(()) => session.loaded_from = own.then(|| session.path.clone()),
+                    Err(e) => session.error = format!("The autosave could not be turned into a story game ({e}). It was not changed."),
+                }
             }
             Err(e) => session.error = format!("The autosave could not be read ({e})."),
         }
         session
     }
     /// NEW GAME (H-7): a new game that saves to `save` when the player chooses SAVE; nothing is read or written now.
-    /// It is a Story game (Y-8); `new_game_as` makes a Free play one.
+    /// It is always a Story game (Y-8): FREE PLAY has left the game.
     pub fn new_game(save: PathBuf, game: &mut Game, world: &World) -> Self {
-        Self::new_game_as(save, game, world, Play::Story)
+        let mut session = Self::open_with_seed(save, false, game, world, new_game_seed(&[]));
+        session.state.play = Some(Play::Story);
+        session.active = true;
+        session
     }
-    /// The launcher's NEW GAME or FREE PLAY: the game placed where FireRed begins one (Game::new_game, by the intro
-    /// import, the same for both), then the session as `new_game_as` makes it.
-    pub fn begin(save: PathBuf, game: &mut Game, world: &World, play: Play, intro: &firered_native_prototype::intro::Intro) -> Self {
+    /// The launcher's NEW GAME: the game placed where FireRed begins one (Game::new_game, by the intro import), then the
+    /// session as `new_game` makes it.
+    pub fn begin(save: PathBuf, game: &mut Game, world: &World, intro: &firered_native_prototype::intro::Intro) -> Self {
         *game = Game::new_game(world, intro);
-        Self::new_game_as(save, game, world, play)
+        Self::new_game(save, game, world)
     }
     /// The state-maker's new Story game (state_maker.rs): as NEW GAME starts one, with the seed the recipe names, so the same recipe
     /// makes the same state. `game` is already the new game's (`Game::new_game`).
@@ -563,14 +682,10 @@ impl Session {
         std::fs::write(&pending, bytes).map_err(|e| e.to_string())?;
         std::fs::rename(pending, out).map_err(|e| e.to_string())
     }
-    /// NEW GAME (Story) or FREE PLAY (Free play), the save remembering which (Y-8).
-    pub fn new_game_as(save: PathBuf, game: &mut Game, world: &World, play: Play) -> Self {
-        let mut session = Self::open_with_seed(save, false, game, world, new_game_seed(&[]));
-        session.state.play = Some(play);
-        session.active = true;
-        session
-    }
-    fn apply(&mut self, saved: Save, game: &mut Game, world: &World) {
+    /// Loads `saved` as the running game. A save FREE PLAY or an older version made (no `play` mark, or "Free") is first turned into a story
+    /// save (`to_story`); where that fails nothing is loaded and the save file is untouched.
+    fn apply(&mut self, mut saved: Save, game: &mut Game, world: &World) -> Result<(), String> {
+        self.converted = to_story(&mut saved, &self.data, world)?;
         // The avatar's state is in the save (0.13.0): he is on the Pokemon he rode while it is still in its slot and has not fainted\n        // (RD-8) and the map allows riding; else on foot. Whatever the running game was riding goes.\n        game.mount = None;
         // A running sky is over: a load puts him on the ground where the save was made (flight.rs FL-13).
         game.sky = None;
@@ -615,6 +730,16 @@ impl Session {
         self.autosave = self.state.rules().autosave();
         self.actors = saved.actors;
         self.actor_initialized = saved.actor_initialized;
+        Ok(())
+    }
+    /// The card for a game just turned into a story game: the pages for the field's text box, `None` for any other game. It is up
+    /// each time an old file is loaded; once the game has been saved the file is an ordinary story save.
+    pub(super) fn converted_card(&self) -> Option<Vec<String>> {
+        if !self.converted {
+            return None;
+        }
+        let last = if self.state.party.is_empty() { CONVERTED_START } else { CONVERTED_GO_ON };
+        Some(vec![CONVERTED_LINE.into(), last.into()])
     }
     /// One bag (T1): the scripts-off game's Route 1 Potion goes into the real bag when picked up.
     fn absorb_fixture_items(&mut self, game: &Game) {
@@ -628,6 +753,7 @@ impl Session {
     fn store(&mut self, path: &Path, game: &Game) -> Result<(), String> {
         self.absorb_fixture_items(game);
         let position = Position::capture(game);
+        self.state.play = Some(Play::Story);
         self.state.map = position.map.clone();
         self.state.position = [position.cell.0, position.cell.1];
         self.state.escape_warp = game.escape_warp.as_ref().map(|(map, c)| firered_native_prototype::core::EscapeWarp { map: map.clone(), cell: [c.0, c.1] });
@@ -727,6 +853,7 @@ impl Session {
     fn save_of(&self, game: &Game, saved_at: u64) -> Save {
         let position = Position::capture(game);
         let mut state = self.state.clone();
+        state.play = Some(Play::Story);
         state.map = position.map.clone();
         state.position = [position.cell.0, position.cell.1];
         state.escape_warp = game.escape_warp.as_ref().map(|(map, c)| firered_native_prototype::core::EscapeWarp { map: map.clone(), cell: [c.0, c.1] });
@@ -1376,6 +1503,134 @@ pub(crate) mod tests {
         }
     }
 
+    // ---- FREE PLAY removal, step 4: the conversion (D-1178, D-1183) ----
+
+    fn fixture(name: &str) -> Save {
+        read_save(&std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("tests/fixtures").join(name), &Data::source(), &world()).unwrap()
+    }
+    /// Step 3 of the conversion: where FireRed stands after the Pokedex (flags and vars by FireRed's names).
+    fn assert_after_the_pokedex(state: &State, what: &str) {
+        for (flag, name) in [
+            (0x828, "POKEMON_GET"), (0x829, "POKEDEX_GET"), (0x02C, "HIDE_OAK_IN_PALLET_TOWN"), (0x02D, "HIDE_RIVAL_IN_LAB"), (0x03A, "HIDE_POKEDEX"),
+            (0x258, "BEAT_RIVAL_IN_OAKS_LAB"), (0x291, "PALLET_LADY_NOT_BLOCKING_SIGN"), (0x2CF, "VISITED_OAKS_LAB"),
+        ] {
+            assert!(state.events.flag_get(flag), "{what}: FLAG_{name}");
+        }
+        assert!(!state.events.flag_get(0x02B), "{what}: Oak is in his lab");
+        for (var, at_least, name) in [
+            (0x4050, 1, "PALLET_TOWN_OAK"), (0x4055, 6, "PALLET_TOWN_PROFESSOR_OAKS_LAB"), (0x4057, 2, "VIRIDIAN_CITY_MART"), (0x4051, 1, "VIRIDIAN_CITY_OLD_MAN"),
+            (0x4058, 1, "PALLET_TOWN_RIVALS_HOUSE"), (0x4054, 1, "ROUTE22"), (0x407C, 1, "POKEMON_CENTER_TEALA"),
+        ] {
+            assert!(state.events.var_get(var).unwrap() >= at_least, "{what}: VAR_MAP_SCENE_{name}");
+        }
+    }
+    fn assert_at_home(saved: &Save, world: &World, what: &str) {
+        let (map, cell) = world.respawn(1).unwrap();
+        assert_eq!((saved.exploration_fixture.map.as_str(), saved.exploration_fixture.cell, saved.exploration_fixture.facing), (map.as_str(), cell, firered_native_prototype::NORTH), "{what}: home, facing Mom");
+        assert_eq!((map.as_str(), cell), ("home", Cell(8, 5)), "{what}: FireRed's heal location 1");
+        assert!(saved.exploration_fixture.mount.is_none(), "{what}: on foot");
+        assert_eq!((saved.state.respawn, saved.state.escape_warp.is_none(), saved.state.dynamic_warp.is_none()), (1, true, true), "{what}: wakes at home");
+        assert_eq!(saved.state.play, Some(Play::Story), "{what}: marked");
+    }
+
+    #[test]
+    fn an_unmarked_0_2_0_save_becomes_a_story_save() {
+        let (world, data) = (world(), Data::source());
+        for name in ["v0.2.0-save-a.json", "v0.2.0-save-b.json"] {
+            let mut saved = fixture(name);
+            assert_eq!(saved.state.play, None, "{name}: no mark");
+            assert!(!saved.actor_initialized, "{name}: never initialised");
+            let (team, bag_before) = (saved.state.party.len(), serde_json::to_value(&saved.state.bag).unwrap());
+            assert!(to_story(&mut saved, &data, &world).unwrap(), "{name}: converted");
+            assert!(saved.actor_initialized, "{name}");
+            if team > 0 {
+                assert_after_the_pokedex(&saved.state, name);
+            }
+            assert_eq!((saved.state.party.len(), serde_json::to_value(&saved.state.bag).unwrap()), (team, bag_before), "{name}: team and Bag kept");
+            assert_at_home(&saved, &world, name);
+            assert!(!to_story(&mut saved, &data, &world).unwrap(), "{name}: converted once");
+        }
+    }
+
+    /// What 0.10.0 to 1.0.0's quick start made: `slice_start::give` on a new game (never initialised, Oak's lab flag never cleared).
+    fn quick_start_save(play: Option<Play>) -> Save {
+        let (world, mut game) = (world(), Game::new(&world(), "pallet"));
+        let mut session = Session::new_game(Default::default(), &mut game, &world);
+        crate::slice_start::give(&mut session, 1).unwrap();
+        let mut saved = session.save_of(&game, 0);
+        saved.state.play = play;
+        saved
+    }
+
+    #[test]
+    fn a_quick_start_free_play_save_becomes_a_story_save() {
+        let (world, data) = (world(), Data::source());
+        let owner = fixture("pre-0.18.0-owner-save-2.json");
+        for play in [Some(Play::Free), None] {
+            let mut saved = quick_start_save(play);
+            assert!(!saved.actor_initialized);
+            assert!(to_story(&mut saved, &data, &world).unwrap());
+            assert_after_the_pokedex(&saved.state, "quick start");
+            // The values the owner's real story save holds for the same flags.
+            for flag in [0x828, 0x829, 0x02C, 0x02D, 0x03A, 0x258, 0x291, 0x2CF, 0x02B] {
+                assert_eq!(saved.state.events.flag_get(flag), owner.state.events.flag_get(flag), "flag {flag:#x} as the owner's story save has it");
+            }
+            assert_eq!(saved.state.party.len(), 1, "the starter stays");
+            assert_at_home(&saved, &world, "quick start");
+        }
+    }
+
+    #[test]
+    fn a_free_play_save_played_with_map_scenes_keeps_its_progress() {
+        let (world, data) = (world(), Data::source());
+        let mut saved = fixture("pre-0.18.0-owner-save-2.json");
+        assert!(saved.actor_initialized);
+        saved.state.play = Some(Play::Free);
+        let before = (serde_json::to_value(&saved.state.events).unwrap(), serde_json::to_value(&saved.actors).unwrap(), serde_json::to_value(&saved.state.party).unwrap());
+        assert!(to_story(&mut saved, &data, &world).unwrap());
+        let after = (serde_json::to_value(&saved.state.events).unwrap(), serde_json::to_value(&saved.actors).unwrap(), serde_json::to_value(&saved.state.party).unwrap());
+        assert_eq!(before, after, "flags, vars, badges, saved people and team identical");
+        assert_at_home(&saved, &world, "owner save 2");
+    }
+
+    #[test]
+    fn a_free_play_save_inside_silph_co_wakes_at_home() {
+        let (world, data) = (world(), Data::source());
+        let mut saved = quick_start_save(Some(Play::Free));
+        saved.exploration_fixture.map = "silph_co_7f".into();
+        saved.state.map = "silph_co_7f".into();
+        saved.state.respawn = 7;
+        saved.state.escape_warp = Some(firered_native_prototype::core::EscapeWarp { map: "saffron_city".into(), cell: [10, 10] });
+        saved.state.dynamic_warp = Some(firered_native_prototype::core::EscapeWarp { map: "saffron_city".into(), cell: [11, 10] });
+        assert!(to_story(&mut saved, &data, &world).unwrap());
+        assert_at_home(&saved, &world, "silph co");
+    }
+
+    #[test]
+    fn a_free_play_save_with_no_pokemon_starts_the_story() {
+        let (world, data) = (world(), Data::source());
+        let (mut game, ) = (Game::new(&world, "pallet"),);
+        let mut session = Session::new_game(Default::default(), &mut game, &world);
+        let mut saved = session.save_of(&game, 0);
+        saved.state.play = None;
+        saved.state.events.var_set(0x4050, 1).unwrap();
+        assert!(saved.state.party.is_empty());
+        assert!(to_story(&mut saved, &data, &world).unwrap());
+        assert_eq!((saved.state.events.var_get(0x4050).unwrap(), saved.state.events.var_get(0x4055).unwrap(), saved.state.events.flag_get(0x02B)), (0, 0, true), "Oak stops him and the lab gives the first Pokemon");
+        assert!(!saved.state.events.flag_get(0x828), "no Pokemon is given");
+        assert_at_home(&saved, &world, "no pokemon");
+    }
+
+    /// A save with Brock's badge that was never initialised (the test-made fixtures): the reset must not hide the aide for good.
+    #[test]
+    fn a_never_initialised_save_with_brock_keeps_the_aide() {
+        let (world, data) = (world(), Data::source());
+        let mut saved = quick_start_save(None);
+        saved.state.events.flag_set(0x820);
+        assert!(to_story(&mut saved, &data, &world).unwrap());
+        assert!(saved.state.events.var_get(0x406C).unwrap() >= 1 && saved.state.events.flag_get(0x02E) && !saved.state.events.flag_get(0x092));
+    }
+
     /// The standing rule (D-923): every saved game kept in tests/fixtures (one per released minor version, and the owner's own) loads at
     /// the tip, whichever version wrote it. A release adds the save its own build writes (tests/fixtures/v<version>-save-*.json).
     #[test]
@@ -1421,6 +1676,12 @@ pub(crate) mod tests {
         (vec![1, 4], [true, false, true, false], [true, true], "pallet".into(), Cell(11, 10), Cell(0, -1), true)
     }
 
+    /// What the four unmarked fixtures hold once FREE PLAY has left the game (D-1183): the same team, Bag and flags, at home facing Mom.
+    fn expected_converted() -> (Vec<u16>, [bool; 4], [bool; 2], String, Cell, Cell, bool) {
+        let (team, bag, flags, _, _, _, shoes) = expected();
+        (team, bag, flags, "home".into(), Cell(8, 5), Cell(0, -1), shoes)
+    }
+
     /// A save must load in every later version (0.18.2): a save written by each released format still loads at this tip with
     /// its team, Bag, flags and place, loads again after the tip saves it, and a save the tip itself wrote loads too.
     #[test]
@@ -1433,7 +1694,9 @@ pub(crate) mod tests {
             let mut game = Game::new(&world, "pallet");
             let mut session = Session::open_with_seed(copy.clone(), true, &mut game, &world, 1);
             assert!(session.error.is_empty(), "{name}: {}", session.error);
-            assert_eq!(kept(&session, &game), expected(), "{name}: what the old save held");
+            assert_eq!(kept(&session, &game), expected_converted(), "{name}: what the old save held, now a story save at home");
+            assert!(session.converted, "{name}: the card is up");
+            assert_after_the_pokedex(&session.state, name);
             // The tip saves it again (written in this version's format) and the new file loads to the same.
             session.save_now(&game).unwrap_or_else(|e| panic!("{name}: saving again: {e}"));
             let written: serde_json::Value = serde_json::from_slice(&std::fs::read(&copy).unwrap()).unwrap();
@@ -1441,7 +1704,8 @@ pub(crate) mod tests {
             let mut game2 = Game::new(&world, "pallet");
             let again = Session::open_with_seed(copy.clone(), true, &mut game2, &world, 2);
             assert!(again.error.is_empty(), "{name} (saved again): {}", again.error);
-            assert_eq!(kept(&again, &game2), expected(), "{name}: after the tip saved it");
+            assert_eq!(kept(&again, &game2), expected_converted(), "{name}: after the tip saved it");
+            assert!(!again.converted, "{name}: an ordinary story save now");
             let _ = std::fs::remove_file(previous_of(&copy).unwrap_or_default());
             let _ = std::fs::remove_file(copy.to_path_buf());
         }
@@ -1464,7 +1728,7 @@ pub(crate) mod tests {
         let mut game3 = Game::new(&world, "pallet");
         let reread = Session::open_with_seed(own.clone(), true, &mut game3, &world, 4);
         assert!(reread.error.is_empty(), "the tip's own save: {}", reread.error);
-        assert_eq!(kept(&reread, &game3), expected(), "the tip's own save");
+        assert_eq!(kept(&reread, &game3), expected_converted(), "the tip's own save (of the converted game: the place is home)");
         for f in [own, from] {
             let _ = std::fs::remove_file(f);
         }
@@ -1571,64 +1835,96 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// V-8 and the planner's one-source ruling: a Story game and a FREE PLAY game begin on the same tile, facing the
-    /// same way, and it is the intro import's start (new_game.c WarpToPlayersRoom); FireRed's is Red's room at (6, 6).
+    /// V-8 and the planner's one-source ruling: a new game begins on the intro import's tile, facing the
+    /// way FireRed does (new_game.c WarpToPlayersRoom); FireRed's is Red's room at (6, 6).
     #[test]
-    fn story_and_free_play_begin_on_the_import_s_start() {
+    fn a_new_game_begins_on_the_import_s_start() {
         let world = world();
         let intro = firered_native_prototype::intro::Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap();
-        let begun: Vec<_> = [Play::Story, Play::Free]
-            .into_iter()
-            .map(|play| {
-                let mut game = Game::new(&world, "pallet");
-                let session = Session::begin(Default::default(), &mut game, &world, play, &intro);
-                assert_eq!(session.state.play(), play);
-                (world.map(&game.map).source.clone(), game.position, game.facing)
-            })
-            .collect();
-        assert_eq!(begun[0], begun[1], "Story and Free play begin on one tile");
+        let mut game = Game::new(&world, "pallet");
+        let session = Session::begin(Default::default(), &mut game, &world, &intro);
+        assert_eq!(session.state.play, Some(Play::Story));
+        let begun = (world.map(&game.map).source.clone(), game.position, game.facing);
         let start = (intro.start.source.clone(), firered_native_prototype::Cell(intro.start.x, intro.start.y), firered_native_prototype::SOUTH);
-        assert_eq!(begun[0], start, "the import's start");
+        assert_eq!(begun, start, "the import's start");
         assert_eq!(start, ("PalletTown_PlayersHouse_2F".to_string(), firered_native_prototype::Cell(6, 6), firered_native_prototype::SOUTH), "FireRed's");
     }
 
     // Test 13: two new games differ; --seed repeats.
-    /// Y-8 (0.10.0 S-3): NEW GAME is a Story game and FREE PLAY a Free play one, and the save remembers which; a save
-    /// made before 0.10.0 (no mark) loads as Free play and stays so when saved again (A-18).
+    /// D-1183: a save marked Free play, or with no mark (made before 0.10.0), is a story save once it is loaded, and stays one when saved
+    /// again; NEW GAME is the story.
     #[test]
-    fn the_save_remembers_story_or_free_play() {
+    fn a_free_play_or_unmarked_save_becomes_a_story_save_and_stays_one() {
         let world = world();
         let dir = firered_native_prototype::TestPath::new(format!("fr3d-play-{}", firered_native_prototype::test_run_id()));
         let _ = std::fs::create_dir_all(&dir);
-        for play in [Play::Story, Play::Free] {
-            let save = dir.join(format!("{play:?}.json"));
-            let mut game = Game::new(&world, "pallet");
-            let mut session = Session::new_game_as(save.clone(), &mut game, &world, play);
-            assert_eq!(session.state.play(), play);
-            session.save_now(&game).unwrap();
-            let mut again = Game::new(&world, "pallet");
-            let loaded = Session::open(save.clone(), true, &mut again, &world);
-            assert!(loaded.error.is_empty(), "{}", loaded.error);
-            assert_eq!(loaded.state.play(), play, "kept by the save");
-        }
         let mut game = Game::new(&world, "pallet");
-        assert_eq!(Session::new_game(dir.join("plain.json"), &mut game, &world).state.play(), Play::Story, "NEW GAME is the story");
-        // An older save: the mark removed from the file, as 0.9.0 wrote it.
-        let save = dir.join("old.json");
-        let mut session = Session::new_game_as(save.clone(), &mut game, &world, Play::Story);
-        session.save_now(&game).unwrap();
-        let text = std::fs::read_to_string(&save).unwrap();
-        let mut json: serde_json::Value = serde_json::from_str(&text).unwrap();
-        json["state"].as_object_mut().unwrap().remove("play");
-        std::fs::write(&save, serde_json::to_string(&json).unwrap()).unwrap();
-        let mut again = Game::new(&world, "pallet");
-        let mut loaded = Session::open(save.clone(), true, &mut again, &world);
-        assert!(loaded.error.is_empty(), "{}", loaded.error);
-        assert_eq!((loaded.state.play, loaded.state.play()), (None, Play::Free), "a save before 0.10.0 is Free play");
-        loaded.save_now(&again).unwrap();
-        let mut third = Game::new(&world, "pallet");
-        assert_eq!(Session::open(save, true, &mut third, &world).state.play(), Play::Free, "never turned into a Story save");
+        assert_eq!(Session::new_game(dir.join("plain.json"), &mut game, &world).state.play, Some(Play::Story), "NEW GAME is the story");
+        for (what, mark) in [("unmarked", None), ("Free", Some("Free"))] {
+            let save = dir.join(format!("{what}.json"));
+            let mut session = Session::new_game(save.clone(), &mut game, &world);
+            session.save_now(&game).unwrap();
+            let text = std::fs::read_to_string(&save).unwrap();
+            let mut json: serde_json::Value = serde_json::from_str(&text).unwrap();
+            match mark {
+                Some(m) => json["state"]["play"] = serde_json::json!(m),
+                None => {
+                    json["state"].as_object_mut().unwrap().remove("play");
+                }
+            }
+            std::fs::write(&save, serde_json::to_string(&json).unwrap()).unwrap();
+            let mut again = Game::new(&world, "pallet");
+            let mut loaded = Session::open(save.clone(), true, &mut again, &world);
+            assert!(loaded.error.is_empty(), "{}", loaded.error);
+            assert_eq!((loaded.state.play, loaded.converted), (Some(Play::Story), true), "{what}: a story save at load");
+            // Nothing is written at load: the file is still the old one.
+            let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(&save).unwrap()).unwrap();
+            assert_eq!(raw["state"].get("play").and_then(|p| p.as_str()), mark, "{what}: the old file is untouched until a save");
+            loaded.save_now(&again).unwrap();
+            let mut third = Game::new(&world, "pallet");
+            let reloaded = Session::open(save, true, &mut third, &world);
+            assert_eq!((reloaded.state.play, reloaded.converted), (Some(Play::Story), false), "{what}: converted once");
+        }
         let _ = std::fs::remove_dir_all(dir.to_path_buf());
+    }
+
+    /// A save this version writes is never converted when it is loaded: it stands where it was saved, with no card.
+    #[test]
+    fn a_save_this_version_writes_is_never_converted() {
+        let world = world();
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-never-converted-{}", firered_native_prototype::test_run_id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let save = dir.join("native-state.json");
+        let mut game = Game::new(&world, "pallet");
+        let mut session = Session::new_game(save.clone(), &mut game, &world);
+        game.position = Cell(10, 12);
+        session.save_now(&game).unwrap();
+        let mut again = Game::new(&world, "pallet");
+        let loaded = Session::open(save, true, &mut again, &world);
+        assert_eq!((again.map.as_str(), again.position, loaded.converted, loaded.converted_card()), ("pallet", Cell(10, 12), false, None));
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
+    }
+
+    /// The card shows for a converted save only, says the story goes on from the Pokedex (or starts), and promises no copy of the old file (D-1184).
+    #[test]
+    fn the_card_shows_for_a_converted_save_only() {
+        let world = world();
+        let mut game = Game::new(&world, "pallet");
+        let mut session = Session::new_game(Default::default(), &mut game, &world);
+        assert!(session.converted_card().is_none(), "a new game has no card");
+        let mut saved = quick_start_save(Some(Play::Free));
+        session.apply(saved.clone(), &mut game, &world).unwrap();
+        let card = session.converted_card().expect("an old save: the card").join(" ");
+        assert!(card.contains("head north") && card.contains("POK\u{e9}DEX"), "{card}");
+        for word in ["copy", "kept beside", "free-play-"] {
+            assert!(!card.contains(word), "no promise of a copy: {card}");
+        }
+        saved.state.party.clear();
+        saved.state.play = None;
+        session.apply(saved, &mut game, &world).unwrap();
+        assert!(session.converted_card().unwrap().join(" ").contains("The story starts here"));
+        session.apply(quick_start_save(Some(Play::Story)), &mut game, &world).unwrap();
+        assert!(session.converted_card().is_none(), "a story save has no card");
     }
 
     /// Y-6 (0.10.0 S-3): the save keeps the player's and the rival's names; a save without them says RED and BLUE; a
@@ -1936,7 +2232,7 @@ pub(crate) mod tests {
         };
         for (rules, flag, want) in [(Rules::modern(), true, 8), (Rules::firered(), false, 16)] {
             let mut game = Game::new(&world, "pallet");
-            let mut session = Session::begin(Default::default(), &mut game, &world, Play::Story, &intro);
+            let mut session = Session::begin(Default::default(), &mut game, &world, &intro);
             session.state.rules = Some(rules);
             session.follow_shoes(&mut game);
             assert_eq!((session.state.has_running_shoes(), ticks(&game)), (flag, want), "{rules:?}");
@@ -1963,7 +2259,7 @@ pub(crate) mod tests {
             g.motion.unwrap().duration
         };
         let mut game = Game::new(&world, "pallet");
-        let mut session = Session::begin(Default::default(), &mut game, &world, Play::Story, &intro);
+        let mut session = Session::begin(Default::default(), &mut game, &world, &intro);
         session.follow_shoes(&mut game);
         assert_eq!(ticks(&game), 8, "Modern: he runs");
         session.switch_rules(&mut game, Rules::firered());
@@ -1982,7 +2278,7 @@ pub(crate) mod tests {
         assert_eq!(ticks(&game), 8, "after the scene he runs");
         // After the scene point the switch keeps them.
         let mut kept = Game::new(&world, "pallet");
-        let mut later = Session::begin(Default::default(), &mut kept, &world, Play::Story, &intro);
+        let mut later = Session::begin(Default::default(), &mut kept, &world, &intro);
         later.follow_shoes(&mut kept);
         later.state.events.flag_set(0x820);
         later.switch_rules(&mut kept, Rules::firered());
@@ -1999,7 +2295,7 @@ pub(crate) mod tests {
         let world = world();
         let intro = firered_native_prototype::intro::Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap();
         let mut game = Game::new(&world, "pallet");
-        let mut session = Session::begin(Default::default(), &mut game, &world, Play::Story, &intro);
+        let mut session = Session::begin(Default::default(), &mut game, &world, &intro);
         session.state.rules = Some(Rules::firered());
         session.follow_shoes(&mut game);
         assert!(!game.running_shoes && !session.shoes_pending(&game), "FireRed original, new game: none, and nothing waits");
