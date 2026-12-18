@@ -7009,6 +7009,49 @@ mod tests {
         assert!(asked_somewhere, "the made-up world asks something ahead at some cell");
     }
 
+    /// crossing-ahead: a cap that BINDS, on a real map with two outdoor borders (the first found whose borders bring different new maps). The new
+    /// maps of border A weigh 1000 each, everything else 1, and the cap is the drawn set plus exactly border B's new maps. At A's edge none of A's maps
+    /// is asked (they do not fit), the drawn set is untouched (nothing asked is drawn already) and nothing of B's is asked in their place (the
+    /// nearest border only); at B's edge all of B's maps are asked: the lighter border on the same map still is.
+    #[test]
+    fn a_border_whose_maps_do_not_fit_under_the_cap_asks_nothing_and_a_lighter_border_of_the_same_map_is_still_asked() {
+        let world = real_world();
+        let edge = |m: &firered_native_prototype::Map, d: &str| {
+            let (w, h) = (m.width() as i32, m.height() as i32);
+            match d { "up" => (w / 2, 0), "down" => (w / 2, h - 1), "left" => (0, h / 2), _ => (w - 1, h / 2) }
+        };
+        let mut found = None;
+        'maps: for m in world.maps.iter().filter(|m| !m.indoor) {
+            let borders: Vec<&firered_native_prototype::Connection> = m.connections.iter().filter(|c| !world.map(&c.map).indoor).collect();
+            for a in &borders {
+                for b in &borders {
+                    if a.direction == b.direction || a.map == b.map {
+                        continue;
+                    }
+                    let (na, nb) = (scene_maps_via(&world, &m.id, &a.map, &|_| true), scene_maps_via(&world, &m.id, &b.map, &|_| true));
+                    if !na.is_empty() && !nb.is_empty() && na.iter().all(|x| !nb.contains(x)) {
+                        found = Some((m, a.clone(), na, b.clone(), nb));
+                        break 'maps;
+                    }
+                }
+            }
+        }
+        let (m, a, new_a, b, new_b) = found.expect("a map whose two borders bring different new maps");
+        let weight = |id: &str| if new_a.iter().any(|x| x == id) { 1000 } else { 1 };
+        let drawn = drawn_weight(&world, &m.id, &weight);
+        let cap = drawn + new_b.len() as u64;
+        let drawn_set: Vec<String> = in_view(&world, &m.id).0.into_iter().map(|(id, _)| id).collect();
+        let at_a = edge(m, &a.direction);
+        let (via, maps) = files_ahead_plan(&world, &m.id, at_a, None, 0, drawn, cap, &weight, &|_| true).expect("outdoors");
+        assert_eq!(via.as_deref(), Some(a.map.as_str()), "{}: at {a:?}'s edge the nearest border is A", m.id);
+        assert!(maps.is_empty(), "{}: A's maps {new_a:?} weigh {} over a room of {}: none asked, got {maps:?}", m.id, new_a.iter().map(|x| weight(x)).sum::<u64>(), cap - drawn);
+        assert!(maps.iter().all(|x| !drawn_set.contains(x)), "nothing already drawn is asked");
+        assert_eq!(drawn_weight(&world, &m.id, &weight), drawn, "the drawn set is the same weight as before");
+        let (via, maps) = files_ahead_plan(&world, &m.id, edge(m, &b.direction), None, 0, drawn, cap, &weight, &|_| true).expect("outdoors");
+        assert_eq!(via.as_deref(), Some(b.map.as_str()));
+        assert_eq!(maps, new_b, "{}: at B's edge the lighter border's maps all fit and are asked", m.id);
+    }
+
     /// crossing-ahead: the cap is the heaviest drawn set; a map that would pass it is left out and a lighter one after it is taken.
     #[test]
     fn the_cap_is_the_heaviest_drawn_set_and_a_map_over_it_is_skipped() {
