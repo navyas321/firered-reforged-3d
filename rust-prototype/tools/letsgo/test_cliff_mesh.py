@@ -380,3 +380,20 @@ def test_a_way_in_beside_a_post_keeps_the_sides_flat_at_every_row():
     for a, b in _split(es, pts):
         count[frozenset((a, b))] = count.get(frozenset((a, b)), 0) + 1
     assert [e for e, k in count.items() if k == 1 and not all(abs(p[1]) < 1e-6 for p in e)] == []
+
+
+def test_in_a_way_one_cell_wide_no_wall_vertex_is_more_than_a_tenth_inside_the_walked_cells():
+    cells = {(x, z) for x in range(2, 8) for z in (2, 4)}      # two walls, one cell thick, and the walked cells (2..7, 3) between them
+    fm = dict(tiles=['.' * 11 for _ in range(7)])
+    t, (made, meshes, grid) = build(fm, lambda x, z: (x, z) in cells)
+    inside = [p for p in _verts(meshes) if 1.5 < p[0] < 7.5 and 2.5 + 0.10 + 1e-6 < p[2] < 3.5 - 0.10 - 1e-6]
+    assert inside == [], 'wall vertices well inside the way: %s' % sorted(inside)[:4]
+    # and the walls are closed and the corridor does not change the foot's stand-off elsewhere: the outer faces of the same walls stand 0.0 to 0.2 outside
+    tris = [verts for ts in meshes.values() for verts, _ in ts] + [[q[0], q[1], q[2]] for q in made['top']] + [[q[0], q[2], q[3]] for q in made['top']]
+    es, pts = _edges(tris)
+    count = {}
+    for a, b in _split(es, pts):
+        count[frozenset((a, b))] = count.get(frozenset((a, b)), 0) + 1
+    assert [e for e, k in count.items() if k == 1 and not all(abs(p[1]) < 1e-6 for p in e)] == []
+    foot_out = [1.5 - p[2] for p in _verts(meshes) if abs(p[1]) < 1e-6 and abs(p[0] - 4.5) < 1e-6 and p[2] < 1.5]
+    assert foot_out and all(-1e-6 <= d <= 0.2 + 1e-6 for d in foot_out)

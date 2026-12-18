@@ -193,6 +193,7 @@ def _pick(x, z, side, g, n):
 KNOT_U = (-0.5, -0.375, -0.125, 0.0, 0.125, 0.375, 0.5)      # where a side's path has a point: its two ends, the middle, and one pair between each
 FOOT_OUT, LEAN = -0.10, 0.28                                  # tiles: the foot row's offset into the wall (negative: outside the cell), and how much more each row has per band
 LID_IN = 0.30                                                 # tiles: the lid row's offset (a wall one cell thick keeps a lid 0.20 wide)
+NARROW_FOOT = -0.05                                           # a way one cell wide (a wall side on each edge of the walked cell): the foot may stand this far out at most
 OUTER_FOOT = -0.20                                            # the foot row at an outer corner: the rounded foot then ends 0.05 outside the cell's square
 
 
@@ -200,7 +201,7 @@ def _wander(post, g, salt, values):
     return values[_pick(2 * post['key'][0], 2 * post['key'][1], (0, 0), g + salt, 3)]
 
 
-def _posts(ranges, plain):
+def _posts(ranges, plain, narrow=frozenset()):
     """{(2 cx, 2 cz): post} for each grid corner where a wall side ends. kind: 'straight' (one normal, or a side's end at the map's edge), 'outer' (two sides of one
     cell), 'inner' (two sides of two cells). A post is PLAIN (every offset 0: today's flat shape) when the sides at it differ in (first band, past the last), when one
     is a side toward a lower wall, when a side's faced cell is in `plain` (a way in), or when its sides are none of the three kinds."""
@@ -222,7 +223,7 @@ def _posts(ranges, plain):
             kind, flat = 'plain', True
         normals = sorted(set(sides))
         lo, up = ranges[ends[0]][:2]
-        out[key] = dict(key=key, C=(key[0] / 2, key[1] / 2), kind=kind, plain=flat, lo=lo, up=up, dirv=(sum(n[0] for n in normals), sum(n[1] for n in normals)))
+        out[key] = dict(key=key, C=(key[0] / 2, key[1] / 2), kind=kind, plain=flat, narrow=any(e in narrow for e in ends), lo=lo, up=up, dirv=(sum(n[0] for n in normals), sum(n[1] for n in normals)))
     return out
 
 
@@ -240,8 +241,10 @@ def _row_offset(post, lo, up, r):
         o = LID_IN + _wander(post, up, 0, (-0.10, 0.0, 0.10))
         return o - LIP if r == 'lip' else o
     if r == 0 and post['kind'] == 'outer':
-        return OUTER_FOOT
-    return FOOT_OUT + LEAN * r / (up - lo) + _wander(post, lo + r, 0, (-0.10, 0.0, 0.10))
+        o = OUTER_FOOT
+    else:
+        o = FOOT_OUT + LEAN * r / (up - lo) + _wander(post, lo + r, 0, (-0.10, 0.0, 0.10))
+    return max(o, NARROW_FOOT) if post['narrow'] else o      # a way one cell wide: no joint stands more than this far out
 
 
 def _row_height(post, lo, up, r, bh):
@@ -388,7 +391,10 @@ def mesh_faces(fm, ground, looks, is_wall, templates, holes=(), beds=(), made_fa
             b = (x + sx * .5 + sz * .5, z + sz * .5 - sx * .5)
             lo = min(math.floor(min(ground(*a), ground(*b)) / bh + 1e-9), hi[(x, z)] - 1)
             ranges[(x, z, (sx, sz))] = (lo, hi[(x, z)], True)
-    posts = _posts(ranges, set(plain))
+    # a side whose walked cell has a wall side on its opposite edge too (a way one cell wide): the foot stands little outside and the foot band's relief is halved,
+    # so the hero does not brush rock on both sides
+    narrow = {(x, z, side) for (x, z, side), (_, _, grounded) in ranges.items() if grounded and 0 <= x + 2 * side[0] < w and 0 <= z + 2 * side[1] < h and is_wall(x + 2 * side[0], z + 2 * side[1])}
+    posts = _posts(ranges, set(plain), narrow)
     meshes = {}
     # the lids: a cell's lid is a fan of quads round its middle over a ring of 24 points: each of its 4 edges has 6 segments, the lid row's knots on an open side, else
     # evenly spaced between the edge's two corner points (a corner is the lid row's point of the post there, else the grid corner)
@@ -436,6 +442,8 @@ def mesh_faces(fm, ground, looks, is_wall, templates, holes=(), beds=(), made_fa
             if posts[tuple(round(2 * c) for c in _end(x, z, side, sign))]['plain']:
                 return False      # a plain post: the face is flat there, whatever the cell beside it does
             r = ranges.get((x + sign * tx, z + sign * tz, side))
+            if ((x + sign * tx, z + sign * tz, side) in narrow) != ((x, z, side) in narrow):
+                return False      # a seam between a narrow side and a wide one: the relief there is different on each, so both are flat at it
             # the band must be of the same height there too: a side's top band stops at its lip, so the one beside it must be a top band as well
             return r is not None and r[0] <= g < r[1] and (g == r[1] - 1) == (g == up - 1)
         for g in range(lo, up):
@@ -448,7 +456,7 @@ def mesh_faces(fm, ground, looks, is_wall, templates, holes=(), beds=(), made_fa
                     a = min(1.0, abs(u) / 0.5)
                     edge = _prof(var['edge'], s) if ends[1 if u > 0 else -1] else 0.0      # a seam between two sides in one plane: the common outline; a corner: the plane
                     pa, pb = _along(below, u), _along(above, u)
-                    off = (1 - a) * rel + a * edge
+                    off = ((1 - a) * rel + a * edge) * (0.5 if (x, z, side) in narrow else 1.0)
                     tri.append(tuple(pa[i] + (pb[i] - pa[i]) * s + (off * sx if i == 0 else off * sz if i == 2 else 0.0) for i in range(3)))
                 meshes.setdefault(mat, []).append((tri, list(uv)))
     return made, meshes, dict(n=n, bh=bh, steps=steps)
