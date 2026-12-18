@@ -626,6 +626,7 @@ def _mix(rows, corners, ws, normal=False, floats=True):
     return out
 
 
+SHEET_RIM = 3   # W3c: the land cells within this many cells of a kept pond's water cells lose the game's sheet
 BED_DEPTH = 0.3   # W7e: the flat bed under a pond lies this far under its water: exactly where the bank faces (W8, SHORE_DOWN) end, so no slit stands between a bank's foot and the bed
 BED_FILE = '%s_bed.glb'
 BED = 0.6        # W7: how far under a FireRed water cell's water a piece of ground lies before it is a bed the cut takes (a step: more than the water is deep to walk in)
@@ -1228,6 +1229,29 @@ def take_trees(path, level_of, ground, kinds=('tree',)):
         g.save(path)
     return (feet if dropped else []), kept
 
+def raise_to_feet(flat, levels, files):
+    """SLIT (water-pond): a face of the files standing on a bed cell's edge (the game's own cliff pieces in the pond, which end above SHORE_DOWN) whose foot lies
+    more than 0.02 over the bed leaves a dark gap between foot and bed: the cell's bed is raised to that foot (never above 0.05 under the water)."""
+    for f in files:
+        for _, mat, t in world_fit.glb_triangles(f, materials=True):
+            if scenery_kinds.kind((mat or '').split('|')[0]) == 'water':
+                continue
+            ux, uy, uz = (t[1][i] - t[0][i] for i in range(3))
+            vx, vy, vz = (t[2][i] - t[0][i] for i in range(3))
+            n = (uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
+            if abs(n[1]) / (math.sqrt(sum(c * c for c in n)) + 1e-12) >= 0.3:
+                continue
+            mx, mz, foot = sum(v[0] for v in t) / 3, sum(v[2] for v in t) / 3, min(v[1] for v in t)
+            for a in (-1, 0, 1):
+                for b in (-1, 0, 1):
+                    c = (round(mx) + a, round(mz) + b)
+                    if c not in flat:
+                        continue
+                    on_edge = (abs(abs(mx - c[0]) - 0.5) < 0.05 and abs(mz - c[1]) < 0.5) or (abs(abs(mz - c[1]) - 0.5) < 0.05 and abs(mx - c[0]) < 0.5)
+                    if on_edge and foot - flat[c] > 0.02 and foot < levels[c] - 0.05:
+                        flat[c] = round(foot, 3)
+
+
 def apply(out, mid, fm, log=print, maps=None):
     """The step on one map of `out`: the raised cells' samples set in its height file and their ground written as `<map>_wet.glb`; the water cells
     drawn as `<map>_water.glb` in the map's own water material, with the pond sheet and the ground above the water level taken off them; both
@@ -1304,16 +1328,17 @@ def apply(out, mid, fm, log=print, maps=None):
     # W3c (owner 12-17, the strip across Pallet's pond): the game's sheet overran a kept pond by a strip over the land beside it (Pallet row 16, 0.4 north
     # of the bank), so water showed on both sides of the bank face and the face stood across the water. On a map that keeps a pond (`bed`), the sheet and
     # waves are cut to the water cells: nothing of them lies over a land cell beside the water.
-    rim = set()
+    rim = set()      # RIM: the sheet's overrun reaches two cells out on Pallet (and Route 21 North); three are cut
     if bed:
         wh, ww = len(fm['tiles']), len(fm['tiles'][0])
         for (x, z), t in ((c, fm['tiles'][c[1]][c[0]]) for c in bed if 0 <= c[0] < ww and 0 <= c[1] < wh):
             if t != 'W':
                 continue
-            for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                n = (x + dx, z + dz)
-                if 0 <= n[0] < ww and 0 <= n[1] < wh and fm['tiles'][n[1]][n[0]] != 'W':
-                    rim.add(n)
+            for dx in range(-SHEET_RIM, SHEET_RIM + 1):
+                for dz in range(-SHEET_RIM, SHEET_RIM + 1):
+                    n = (x + dx, z + dz)
+                    if 0 <= n[0] < ww and 0 <= n[1] < wh and fm['tiles'][n[1]][n[0]] != 'W':
+                        rim.add(n)
     rim_counts = [cut_ground(f, {c: float('-inf') for c in rim}, WATER_SHEET, edges=edges, kinds={gf2glb.KIND_WATER, gf2glb.KIND_WAVE}) if rim else 0 for f in files]
     past_counts = [a + b for a, b in zip(past_counts, rim_counts)]
 
@@ -1410,6 +1435,7 @@ def apply(out, mid, fm, log=print, maps=None):
             k = min(sorted(near), key=lambda q: (math.hypot(q[0] - c[0], q[1] - c[1]), q)) if near else None
             quads.append((c, own_bed[1] if own_bed else land[k]))
             flat[c] = round(bed_levels[c] - BED_DEPTH, 3)
+        raise_to_feet(flat, bed_levels, files)
         dst = os.path.join(out, BED_FILE % mid)
         info = harbour_rules.write_walk(dst, quads, rates_bed, files, heights['grid'], res, flat=flat)
         if info:

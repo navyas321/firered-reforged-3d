@@ -816,6 +816,45 @@ class Wet(unittest.TestCase):
         self.assertTrue(wet_rules.record_tops(out, 't', fm_of(tiles), log=said.append))
         self.assertNotIn('water_top', held(), 'a map whose files draw no water on its water cells has none')
 
+    def test_the_sheets_overrun_two_cells_out_is_cut_too(self):
+        # Pallet and Route 21 North on the last import: the sheet also lay over land cells two cells from the pond ((5, 15), (6, 15)...), not only the cell
+        # beside it. Nothing of the game's sheet is left over any land cell near a kept pond.
+        tiles = ['...WWW.']
+        folder = tempfile.mkdtemp()
+        dry = ground_scene(folder, [0, 1, 2, 6], [[0.0] * 9])
+        bed = os.path.join(folder, 'bed.glb')
+        hr.write_walk(bed, [((3, 0), 'grass01_com')], {}, [], [[-2.0] * 9], 1)
+        water = water_scene(folder, [1, 2, 3, 4], -0.5)
+        json.dump(dict(res=1, width=7, height=1, grid=[[0.0] * 9], ponds=[], buildings=[]), open(os.path.join(folder, 't_height.json'), 'w'))
+        json.dump({'t': dict(scenes=[dict(path='letsgo/' + os.path.basename(p)) for p in (dry, bed, water)])}, open(os.path.join(folder, 'scenery.json'), 'w'))
+        self.assertTrue(wet_rules.apply(folder, 't', fm_of(tiles), log=lambda s: None))
+        xs = [p[0] for _, tri, _ in hr.triangles_uv(water) for p in tri]
+        self.assertTrue(xs, "the sheet over the pond's own cells stays")
+        self.assertGreaterEqual(min(xs), 2.5 - 1e-6, "no water over the land cells 1 and 2")
+
+    def test_a_bed_rises_to_the_foot_of_a_face_that_ends_above_it_so_no_gap_stands_between(self):
+        # SLIT on Route 21 North: the game's own cliff pieces in a pond end above the flat bed (0.3 under the water): a dark gap. The cell's bed is raised to the foot.
+        tiles = ['..WWW.']
+        folder = tempfile.mkdtemp()
+        dry = ground_scene(folder, [0, 1, 5], [[0.0] * 8])
+        wall = os.path.join(folder, 'wall.glb')
+        soil = os.path.join(folder, 'soil.glb')
+        hr.write_walk(soil, [((0, 0), 'soil05_com')], {}, [], [[0.0] * 8], 1)
+        wet_rules.write_bank(wall, [((1.5, -0.5), (1.5, 0.5), 0.0, 0.0, -0.6, (1, 0))], soil, 'soil05_com')
+        bed = os.path.join(folder, 'bed.glb')
+        hr.write_walk(bed, [((2, 0), 'grass01_com'), ((3, 0), 'grass01_com')], {}, [], [[-2.0] * 8], 1)
+        water = water_scene(folder, [2, 3], -0.5)
+        json.dump(dict(res=1, width=6, height=1, grid=[[0.0] * 8], ponds=[], buildings=[]), open(os.path.join(folder, 't_height.json'), 'w'))
+        json.dump({'t': dict(scenes=[dict(path='letsgo/' + os.path.basename(p)) for p in (dry, wall, bed, water)])}, open(os.path.join(folder, 'scenery.json'), 'w'))
+        wet_rules.apply(folder, 't', fm_of(tiles), log=lambda s: None)
+        floor = os.path.join(folder, 't_bed.glb')
+        low = {}
+        for _, tri, _ in hr.triangles_uv(floor):
+            cx = round(sum(v[0] for v in tri) / 3)
+            low[cx] = min(low.get(cx, 9), min(v[1] for v in tri))
+        self.assertAlmostEqual(low[2], -0.6, places=2, msg="the bed beside the face is raised to its foot")
+        self.assertAlmostEqual(low[3], -0.8, places=2, msg="a cell with no such face keeps the flat bed")
+
 
 if __name__ == '__main__':
     unittest.main()
