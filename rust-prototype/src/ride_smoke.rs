@@ -609,15 +609,21 @@ enum Talk {
     Press,
     Started,
     GiveUp,
+    Replace,
 }
 
-fn talk_move(quiet_for: u32, t: u32, started: bool) -> Talk {
+/// Whether RED is at the cell a talk put him on: the cell, and in free movement (`body`) the body within a quarter of a cell of its middle.
+fn at_talk_place(cell: Cell, want: Cell, body: Option<[f32; 2]>) -> bool {
+    cell == want && body.is_none_or(|b| (b[0] - want.0 as f32).abs() <= 0.25 && (b[1] - want.1 as f32).abs() <= 0.25)
+}
+
+fn talk_move(quiet_for: u32, t: u32, started: bool, in_place: bool) -> Talk {
     if started {
         Talk::Started
     } else if t > 600 {
         Talk::GiveUp
     } else if quiet_for >= 10 && (quiet_for - 10) % 20 == 0 {
-        Talk::Press
+        if in_place { Talk::Press } else { Talk::Replace }
     } else {
         Talk::Wait
     }
@@ -1391,6 +1397,9 @@ pub(super) fn drive(
                     Some((c, face)) => {
                         let id = s.game.map.clone();
                         s.place(&id, c, Some(face));
+                        for k in [KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight] {
+                            keys.release(k);
+                        }
                     }
                     None => {
                         sm.check("someone to talk to", false, format!("{script}: person {person:?}"));
@@ -1401,7 +1410,9 @@ pub(super) fn drive(
                 // BUG-62b49e98: the key goes in only while the field is quiet, again every 20 frames, until the talk has started.
                 let started = s.game.dialogue.is_some() || s.game.script_locked || s.game.pending_script.is_some();
                 if field.active() || started { sm.free_for = 0 } else { sm.free_for += 1 }
-                match talk_move(sm.free_for, sm.t, started) {
+                // C04 (BUG-e7cb81e4): RED may stand off the talk cell (a walk's arrow key stayed down over the uncounted map-load frames).
+                let in_place = found.is_none_or(|(c, _)| at_talk_place(s.game.position, c, s.free_active.then_some(s.free.position)));
+                match talk_move(sm.free_for, sm.t, started, in_place) {
                     Talk::Press => keys.press(KeyCode::Space),
                     Talk::Started => {
                         sm.free_for = 0;
@@ -1411,6 +1422,15 @@ pub(super) fn drive(
                         sm.check("the talk started", false, format!("{script}: no dialogue or script after 600 frames"));
                         sm.free_for = 0;
                         sm.next();
+                    }
+                    Talk::Replace => {
+                        if let Some((c, face)) = found {
+                            let id = s.game.map.clone();
+                            s.place(&id, c, Some(face));
+                            for k in [KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight] {
+                                keys.release(k);
+                            }
+                        }
                     }
                     Talk::Wait => {}
                 }
@@ -2895,13 +2915,34 @@ mod tests {
     /// (Route 5's second talk) or while the arrival scene played (Four Island) was lost, and the smoke went on as though the man had spoken.
     #[test]
     fn a_talk_presses_on_quiet_frames_every_twenty_until_it_starts() {
-        assert_eq!(talk_move(0, 5, true), Talk::Started, "a dialogue or script is up: the talk has started");
-        assert_eq!(talk_move(30, 200, true), Talk::Started);
-        assert!((1..600).all(|t| talk_move(0, t, false) == Talk::Wait), "no key while the field is busy, however long");
-        let pressed: Vec<u32> = (0..100).filter(|q| talk_move(*q, 300, false) == Talk::Press).collect();
+        assert_eq!(talk_move(0, 5, true, true), Talk::Started, "a dialogue or script is up: the talk has started");
+        assert_eq!(talk_move(30, 200, true, true), Talk::Started);
+        assert!((1..600).all(|t| talk_move(0, t, false, true) == Talk::Wait), "no key while the field is busy, however long");
+        let pressed: Vec<u32> = (0..100).filter(|q| talk_move(*q, 300, false, true) == Talk::Press).collect();
         assert_eq!(pressed, vec![10, 30, 50, 70, 90], "from the tenth quiet frame, every twenty");
-        assert_eq!(talk_move(10, 601, false), Talk::GiveUp, "a talk that never starts is reported after 600 frames");
-        assert_eq!(talk_move(10, 600, false), Talk::Press);
+        assert_eq!(talk_move(10, 601, false, true), Talk::GiveUp, "a talk that never starts is reported after 600 frames");
+        assert_eq!(talk_move(10, 600, false, true), Talk::Press);
+    }
+
+    /// C04 on 1.2.0 (BUG-e7cb81e4): Route 5's second talk never started because RED stood one cell west of where he was put (the walk's arrow key
+    /// was still down while the map's people were rebuilt), two cells from the man, out of A's reach in free movement. A talk whose key is due while
+    /// RED is not at the talk cell puts him there again first, and presses only once he is.
+    #[test]
+    fn a_talk_puts_red_back_at_the_talk_cell_before_it_presses() {
+        assert_eq!(talk_move(10, 300, false, false), Talk::Replace, "not at the cell: put there again, no key");
+        assert_eq!(talk_move(30, 300, false, false), Talk::Replace);
+        assert_eq!(talk_move(10, 300, false, true), Talk::Press, "at the cell: the key goes in");
+        assert_eq!(talk_move(11, 300, false, false), Talk::Wait, "between the due frames nothing is done");
+        assert_eq!(talk_move(0, 300, false, false), Talk::Wait, "never while the field is busy");
+        assert_eq!(talk_move(10, 300, true, false), Talk::Started, "a started talk is a started talk wherever he stands");
+        assert_eq!(talk_move(10, 601, false, false), Talk::GiveUp);
+        // Where he stands counts only when the cell, and in free movement the body, are the talk's (A reaches 1.3 cells).
+        let c = Cell(4, 5);
+        assert!(at_talk_place(Cell(4, 5), c, None), "the grid: the cell");
+        assert!(!at_talk_place(Cell(3, 5), c, None), "one cell west of it");
+        assert!(at_talk_place(Cell(4, 5), c, Some([4.0, 5.0])));
+        assert!(at_talk_place(Cell(4, 5), c, Some([4.2, 5.1])), "a little off the middle still reaches");
+        assert!(!at_talk_place(Cell(4, 5), c, Some([4.45, 5.0])), "the body half a cell off is too far from the man");
     }
 
     /// BUG-62b49e98: FireRed's arrival scene on Four Island (the rival's, FourIsland_EventScript_RivalScene) runs out before the man is talked to.
