@@ -11,7 +11,7 @@ def pad(b, n=4):
     return b + bytes((-len(b)) % n)
 
 
-def make_glb(path, keys, with_foot=True):
+def make_glb(path, keys, with_foot=True, clip='Walk'):
     """A skinned triangle on the node LFoot (child of Origin); the clip 'Walk' moves LFoot through `keys`, a list of
     (time, y, z)."""
     chunks, views, accessors = bytearray(), [], []
@@ -37,7 +37,7 @@ def make_glb(path, keys, with_foot=True):
         'nodes': [{'name': 'root', 'children': [1, 3]}, {'name': 'Origin', 'children': [2]}, {'name': name}, {'name': 'mesh', 'mesh': 0, 'skin': 0}],
         'meshes': [{'primitives': [{'attributes': {'POSITION': pos, 'JOINTS_0': jts, 'WEIGHTS_0': wts}}]}],
         'skins': [{'joints': [2], 'inverseBindMatrices': ibm}],
-        'animations': [{'name': 'Walk', 'channels': [{'sampler': 0, 'target': {'node': 2, 'path': 'translation'}}],
+        'animations': [{'name': clip, 'channels': [{'sampler': 0, 'target': {'node': 2, 'path': 'translation'}}],
                         'samplers': [{'input': times, 'output': trans, 'interpolation': 'LINEAR'}]}],
         'accessors': accessors, 'bufferViews': views, 'buffers': [{'byteLength': len(chunks)}],
     }
@@ -193,3 +193,58 @@ if __name__ == '__main__':
         if name.startswith('test_'):
             fn()
             print('ok', name)
+
+
+# ---- clip_rate (foot-slide-rate): a Run clip the game would play at the edge 3.0 though its true rate is higher ----
+
+def fake_slide(table):
+    """A stand-in for slide_cm: the slide (cm) at each rate in `table`, keyed by rate rounded to 2 places."""
+    return lambda paths, dur, ground, rate: table.get(round(rate, 2))
+
+
+def test_the_true_rate_is_kept_only_when_it_stands_the_foot_and_the_edge_does_not():
+    pace = S.RUN_CELLS_S
+    true = pace / 1.515            # ariados' Run: stride 1.515 against FireRed's run, 4.93x
+    ok = fake_slide({3.0: 18.57, round(true, 2): 1.66})
+    edge = S.choose_rate_edge(None, 1.0, pace, 1.515, slide=ok)
+    assert edge is not None and true <= edge < true + 0.001, edge          # rounded up: the game's rate at this pace is not clamped
+    # skitty's Run: already under the bound at the edge (5.43), worse at the true rate (6.68): left as it is
+    assert S.choose_rate_edge(None, 1.0, pace, pace / 6.745, slide=fake_slide({3.0: 5.43, 6.74: 6.68, 6.75: 6.68})) is None
+    # over the bound at the edge and worse at the true rate: left as it is
+    assert S.choose_rate_edge(None, 1.0, pace, 1.515, slide=fake_slide({3.0: 12.0, round(true, 2): 20.0})) is None
+    # over the bound at the edge, better at the true rate but still over the bound: left as it is
+    assert S.choose_rate_edge(None, 1.0, pace, 1.515, slide=fake_slide({3.0: 12.0, round(true, 2): 8.0})) is None
+    # the true rate is inside the range the game plays without a word, or beyond what the tool can measure (over 10x): nothing
+    assert S.choose_rate_edge(None, 1.0, pace, pace / 2.0, slide=fake_slide({3.0: 12.0, 2.0: 1.0})) is None
+    assert S.choose_rate_edge(None, 1.0, pace, pace / 12.0, slide=fake_slide({3.0: 12.0, 12.0: 1.0})) is None
+    # a clip without a stride has no true rate
+    assert S.choose_rate_edge(None, 1.0, pace, None, slide=ok) is None
+
+
+def test_a_run_clip_of_a_slow_stride_is_written_with_the_rate_that_stands_its_foot_and_a_walk_clip_or_a_steady_run_is_not():
+    with tempfile.TemporaryDirectory() as d:
+        run = os.path.join(d, 'run.glb')
+        walk = os.path.join(d, 'walk.glb')
+        make_glb(run, CYCLE, clip='Run')          # stride 1.0 against a run of 7.47: 7.47x, played at 3.0 today
+        make_glb(walk, CYCLE, clip='Walk')
+        got = S.measure_glb(run)
+        assert abs(got['stride_speed'][2] - 1.0) < 0.05
+        rates = got.get('clip_rate')
+        assert rates is not None and rates[0] == 0 and rates[1] == 0 and abs(rates[2] - S.RUN_CELLS_S / got['stride_speed'][2]) < 0.01, got
+        rig = S.Rig(run)
+        dur, _, paths = rig.foot_paths('Run')
+        assert S.slide_cm(paths, dur, S.RUN_CELLS_S, S.RUN_CELLS_S / got['stride_speed'][2]) <= S.SLIDE_BOUND_CM
+        assert S.slide_cm(paths, dur, S.RUN_CELLS_S, S.RATE_EDGE) > S.SLIDE_BOUND_CM, 'at the edge the foot slid'
+        assert 'clip_rate' not in S.measure_glb(walk), 'a Walk clip is not touched'
+
+
+def test_the_game_plays_a_clip_at_its_written_rate_and_the_tools_gait_mirrors_it():
+    pace = S.RUN_CELLS_S
+    clip, rate, listed = S.gait_for(0.0, 1.515, pace)
+    assert clip == 2 and rate == S.RATE_EDGE and listed, 'today: the edge'
+    clip, rate, listed = S.gait_for(0.0, 1.515, pace, edges=[0, 0, 4.95])
+    assert clip == 2 and abs(rate - pace / 1.515) < 1e-6 and listed, rate     # the true rate, below the written edge
+    clip, rate, listed = S.gait_for(0.0, 0.5, pace, edges=[0, 0, 4.95])
+    assert clip == 2 and rate == 4.95, 'a faster true rate is held at the written edge'
+    assert S.gait_for(0.0, 1.515, pace, edges=[0, 0, 0])[1] == S.RATE_EDGE, 'no written edge: the edge'
+    assert S.gait_for(0.0, 1.515, pace, edges=[0, 0, 2.0])[1] == S.RATE_EDGE, 'an edge below the usual one is not read'

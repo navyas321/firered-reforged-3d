@@ -656,7 +656,12 @@ def import_fields(path, label=''):
         return {}
 
 
-def gait_for(walk, run, pace):
+def choose_rate_edge(paths, dur, pace, stride, bound=SLIDE_BOUND_CM, slide=None):
+    """STUB (foot-slide-rate): the highest playback rate a clip may be played at, when it is above RATE_EDGE and stands the planted foot."""
+    return None
+
+
+def gait_for(walk, run, pace, edges=None):
     """The clip and playback rate for a movement at `pace` (cells, metres, a second) from the two stride speeds (0 =
     none): (clip index 1 Walk / 2 Run, rate, listed). Mirrors src/gait.rs. The clip whose rate is inside RATE_LO..RATE_HI
     and nearer 1; if neither is inside, the nearer to 1 at its true rate up to RATE_EDGE, and `listed` is True."""

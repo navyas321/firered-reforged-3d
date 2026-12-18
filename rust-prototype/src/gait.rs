@@ -55,6 +55,12 @@ pub fn choose(stride: [f32; 3], pace: f32) -> Choice {
     }
 }
 
+/// STUB (foot-slide-rate): `choose` with each clip's own edge (`edge`: [Idle, Walk, Run], a value above RATE_EDGE lets that clip be
+/// played up to it; anything else keeps RATE_EDGE).
+pub fn choose_edged(stride: [f32; 3], _edge: [f32; 3], pace: f32) -> Choice {
+    choose(stride, pace)
+}
+
 /// While a movement goes on the clip it plays is kept as long as its rate is inside RATE_LO / KEEP_BAND ..= RATE_HI *
 /// KEEP_BAND and not much further from 1 than the other clip's would be (a stick tilted a little more or less, or
 /// wobbling at the edge of the range, does not swap the clip; the player's walk becoming his run does, because the other
@@ -207,6 +213,27 @@ mod tests {
         assert!(c.listed && (c.rate - 0.466).abs() < 0.01, "{c:?}");
         let c = choose([0., 0.2, 0.4], 1.5); // 7.5 and 3.75: capped at the edge
         assert!(c.listed && c.rate == RATE_EDGE && c.clip == 2, "{c:?}");
+    }
+
+    /// foot-slide-rate: a Run clip whose true rate is above the edge (ariados: stride 1.515 against a run of 7.466, 4.93x) is played at its
+    /// true rate when the importer wrote an edge for it, up to that edge; without one it is capped at RATE_EDGE as before.
+    #[test]
+    fn a_clip_with_a_written_edge_is_played_at_its_true_rate_up_to_it_and_one_without_is_capped_as_before() {
+        let run = step_pace(1., 8);
+        let stride = [0., 0., 1.515];
+        let c = choose_edged(stride, [0., 0., 4.95], run);
+        assert!(c.listed && c.clip == 2 && (c.rate - run / 1.515).abs() < 1e-4, "{c:?}");
+        let c = choose_edged([0., 0., 0.5], [0., 0., 4.95], run); // 14.9x: held at the written edge
+        assert!(c.listed && c.clip == 2 && c.rate == 4.95, "{c:?}");
+        for edge in [[0.; 3], [0., 0., 2.0], [0., 0., f32::NAN], [0., 0., -1.]] {
+            let c = choose_edged(stride, edge, run);
+            assert!(c.listed && c.clip == 2 && c.rate == RATE_EDGE, "{edge:?}: {c:?}");
+        }
+        // a clip inside the usual range is played as before, edge or not
+        assert_eq!(choose_edged(RED, [0., 0., 4.95], step_pace(1., 8)), choose(RED, step_pace(1., 8)));
+        // the edge belongs to its own clip: Walk's edge does not lift Run's cap
+        let c = choose_edged(stride, [0., 4.95, 0.], run);
+        assert!(c.rate == RATE_EDGE, "{c:?}");
     }
 
     #[test]
