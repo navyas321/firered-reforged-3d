@@ -300,6 +300,9 @@ enum Step {
     SetupCards,
     /// Hold a key for this many frames (a direction to fly).
     Hold(KeyCode, u32),
+    /// Hold a key until he has moved this many cells from where the hold began and stands still (C01: a hold by frames is not by the game's clock,
+    /// and on the grid a new direction first turns him in place); a hold that never moves him fails by name after 600 frames.
+    HoldMoves(KeyCode, u32),
     /// Hold a key until the game answers: a line comes up or the map changes (not a fixed count, so the walk's length does not matter). A step
     /// the game refuses with no line (`refusal`) fails by name; the world's edge is such a refusal, so the hold always ends.
     HoldUntilAnswer(KeyCode),
@@ -620,6 +623,25 @@ fn talk_move(quiet_for: u32, t: u32, started: bool) -> Talk {
     }
 }
 
+/// What a HoldMoves step does on a frame (C01): the key is held until `gone` cells are behind him and he stands still; after 600 frames of it he
+/// never moved.
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum Held {
+    Press,
+    Moved,
+    NeverMoved,
+}
+
+fn hold_move(gone: u32, want: u32, still: bool, t: u32) -> Held {
+    if gone >= want && still {
+        Held::Moved
+    } else if t > 600 {
+        Held::NeverMoved
+    } else {
+        Held::Press
+    }
+}
+
 fn daycare_script() -> Vec<Step> {
     const MAN: &str = "Route5_PokemonDayCare_EventScript_DaycareMan";
     const DELETER: &str = "FuchsiaCity_House3_EventScript_MoveDeleter";
@@ -823,7 +845,7 @@ fn follower_script() -> Vec<Step> {
     v.extend([Step::Hold(KeyCode::ArrowUp, 50), Step::Wait(40), Step::Check("follower: drawn just behind him"), Step::Shot("ride-follower-01-behind")]);
     v.extend([Step::Place("pallet", 12, 2, Cell(0, -1)), Step::Scenery, Step::Hold(KeyCode::ArrowUp, 120), Step::Wait(60),
         Step::Check("follower: kept up across the map border"), Step::Shot("ride-follower-02-border")]);
-    v.extend([Step::Place("home", 3, 4, Cell(0, 1)), Step::Scenery, Step::Hold(KeyCode::ArrowRight, 30), Step::Wait(40),
+    v.extend([Step::Place("home", 3, 4, Cell(0, 1)), Step::Scenery, Step::HoldMoves(KeyCode::ArrowRight, 2), Step::Wait(40),
         Step::Check("follower: through a door"), Step::Shot("ride-follower-03-indoors")]);
     v.extend([Step::Place("route1", 2, 4, Cell(0, 1)), Step::Scenery, Step::HoldUntilJump(KeyCode::ArrowDown, "ride-follower-04-ledge"), Step::Wait(60), Step::Check("follower: over a ledge")]);
     v.extend([Step::Place("route1", 11, 8, Cell(0, -1)), Step::Scenery, Step::GrassUntilBattle, Step::Wait(10), Step::Check("follower: put away in a battle"), Step::Shot("ride-follower-05-battle"),
@@ -2309,6 +2331,21 @@ pub(super) fn drive(
                 keys.press(k);
             }
         }
+        Step::HoldMoves(k, cells) => {
+            if sm.t == 1 {
+                sm.cell_from = Some(s.game.position);
+            }
+            let from = sm.cell_from.unwrap_or(s.game.position);
+            let gone = ((s.game.position.0 - from.0).abs() + (s.game.position.1 - from.1).abs()) as u32;
+            match hold_move(gone, cells, s.game.motion.is_none(), sm.t) {
+                Held::Press => keys.press(k),
+                Held::Moved => sm.next(),
+                Held::NeverMoved => {
+                    sm.check("he moved under the hold", false, format!("{k:?} held for 600 frames and he moved {gone} of {cells} cells from {from:?}, now at {:?} on {}", s.game.position, s.game.map));
+                    sm.next();
+                }
+            }
+        }
         Step::HoldUntilAnswer(k) => {
             if sm.t == 1 {
                 sm.cell_from = Some(s.game.position);
@@ -2835,6 +2872,23 @@ mod tests {
         assert!(file.exists(), "the capture observer wrote the picture");
         assert!(!holds(&mut sm, asked(&mut app)), "written and noted: the script goes on");
         assert!(sm.unsaved.is_empty());
+    }
+
+    /// C01: the door check of the follower script holds until he has moved (his first step after a Place that turns him comes 7 ticks late and the
+    /// room's frames are fast); the hold ends only when he has moved the cells asked and stands still, and a hold that moves him nowhere is reported.
+    #[test]
+    fn a_hold_ends_on_the_game_s_answer_not_on_a_frame_count() {
+        assert_eq!(hold_move(0, 2, true, 31), Held::Press, "30 frames gone and he has only turned: still holding");
+        assert_eq!(hold_move(1, 2, false, 40), Held::Press);
+        assert_eq!(hold_move(2, 2, false, 50), Held::Press, "two cells but still walking: not yet");
+        assert_eq!(hold_move(2, 2, true, 60), Held::Moved);
+        assert_eq!(hold_move(0, 2, true, 600), Held::Press);
+        assert_eq!(hold_move(0, 2, true, 601), Held::NeverMoved);
+        assert_eq!(hold_move(2, 2, true, 700), Held::Moved, "arriving wins over the budget");
+        let door = follower_script();
+        let at = door.iter().position(|s| matches!(s, Step::Place("home", 3, 4, _))).expect("the Place into the house");
+        assert!(matches!(door[at + 2], Step::HoldMoves(KeyCode::ArrowRight, 2)), "the door check's walk is a HoldMoves");
+        assert!(!door[at..at + 4].iter().any(|s| matches!(s, Step::Hold(KeyCode::ArrowRight, 30))), "no hold by frames after the turn");
     }
 
     /// BUG-62b49e98: a talk starts only once the field is quiet and is pressed for again until it starts: the key pressed while a map was being rebuilt
