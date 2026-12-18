@@ -3988,7 +3988,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, shift=md['shift'], skip_parts=skip,
                               open_cut=cuts, cut_ground=cut_ground,
                               band=band, band_ground=(lambda n, cave=md['cave']: ground_material(n, cave)) if band else None,
-                              flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, bridge_move=md.get('bridge_move'), soft=scenery_kinds.is_soft_card if md['cave'] else scenery_kinds.is_shadow_decal, leave_out=gf2glb.is_edge_card if md['cave'] else None,
+                              flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, bridge_move=md.get('bridge_move'), soft=scenery_kinds.soft_of(md['cave']), leave_out=gf2glb.is_edge_card if md['cave'] else None,
                               bridge_band=(lambda x, z, tx=tx, tz=tz: seam_walk(x * s + tx, z * s + tz) / s) if seam_walk else None,
                               thing_lift=thing_lift, stand=stand_at, authored=authored_at, seat_moves_only=not firered, bend=bend_fn, collapsed=collapsed_fn if bend_fn else None, floor_face=(lambda n, ny, cave=md['cave']: scenery_kinds.is_floor_face(n, ny, cave)) if bent else None,
                               is_ground=((lambda n, cave=md['cave']: scenery_kinds.is_floor_or_wall(n, cave)) if bent else
@@ -4233,6 +4233,14 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # are rock cells as any other, covered by what the mouth's own triangles cover and filled where it leaves them under half covered.
     for x, z in world_fit.line_pieces(fm, node_tris, cave) | world_fit.building_cells(fm, world_fit.body_boxes(mats_by_scene)):
         heights['cover'][z][x] = 1.0
+    # BUG-6e58efa6: a cell FireRed gives a fence that nothing the scenes draw touches is not covered, whatever a box above said: the fill plans its
+    # fence there (the planner skips a cell under cover only when something stands on it).
+    bare_fence = area_rules.fence_cells_nothing_touches(
+        fm, heights['cover'], area_rules.standing_boxes(mat_tris))
+    for x, z in bare_fence:
+        heights['cover'][z][x] = 0.0
+    if bare_fence:
+        log(f'{mid}: {len(bare_fence)} fence cell(s) FireRed blocks that nothing drawn touches were held covered by a box: uncovered so the fence fill is planned')
     # D-260: a blocked cell whose side one meets it from shows nothing there is under half covered, whatever the rest of the cell holds:
     # it gets a thing of the area's own below, like a cell the models leave bare. Cells that are fully covered by what they are (fence,
     # sign, building, bridge rail: cover 1.0 above) count whole.
@@ -4335,7 +4343,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     # C39: each tree, hedge and boulder of the thing has its foot at height 0 (gf2glb `stand`; a card of a trunkless tree
                     # keeps its height over the thing's lowest vertex instead); the rest keeps its height over the thing's lowest ground.
                     gf2glb.convert(rec['tmp'], rec['texdir'], tmp, root=froot, skip_parts=skip,
-                                   lift=lambda x, z, low=src['low']: -low / SCALE, stand=lambda x, z: 0.0,
+                                   lift=lambda x, z, low=src['low']: -low / SCALE, stand=lambda x, z: 0.0, soft=scenery_kinds.soft_of(cave),
                                    authored=lambda x, z, low=src['low']: low / SCALE, rock_all=key[2])      # a card keeps its height over the thing's lowest vertex (area_rules `low`, of every part): it stands on the ground only if it holds that vertex
                     made_things[key] = tmp
                 placed_at[key] = []

@@ -173,6 +173,12 @@ def is_soft_card(name):
     return bool(re.search(r'^bm_comlight', (name or '').lower()))
 
 
+def soft_of(cave):
+    """The test for a material written blended by its own alpha: a cave's light cards, outdoors a ground shadow's picture. One place, so a map's
+    scenes and the fill things made from its models cannot differ (the fills were cut at one half: black squares round a tree's foot)."""
+    return is_soft_card if cave else is_shadow_decal
+
+
 def is_shadow_decal(name):
     """BUG-37debd39: a shadow decal (shadow01_01_2, shadow01_forest; not the cave floors' shadowtable) is a soft shadow picture: blended by its own alpha,
     as a cut-out at 0.5 it was a thin hard outline square on the grass (Saffron and its connection)."""
