@@ -185,15 +185,8 @@ def plan(fm, files, grid, res):
         if group & drawn:
             keep_cells |= group
     deep = {c: y for c, y in deep.items() if c in keep_cells}
-    # W7b: the water this step draws stops where Let's Go's own sheet already covers the cell (two see-through sheets on top of each other draw a darker
-    # stripe): the quad is the bounding box of the cell's samples no source water covers.
-    trim = {}
-    for c, _, _ in water:
-        free = [(j, i) for j, i in _cell_samples(c[0], c[1], res) if (_top(layers, j, i) or (0, '', ''))[1] != 'water']
-        if free and len(free) < res * res:
-            js, is_ = [j for j, _ in free], [i for _, i in free]
-            trim[c] = (min(is_) / res - 0.5, (max(is_) + 1) / res - 0.5, min(js) / res - 0.5, (max(js) + 1) / res - 0.5)
-    trim = refine_trim(trim, files)
+    # W7b (water-join): no quad is ever shrunk. The water this step draws takes its cell whole and Let's Go's sheet is cut off the cell at its edges (apply), so
+    # every join of the two lies on a cell line: no bare strip and no two see-through sheets on top of each other.
     # W7c: the bed lies under the whole of the sheet, not only under FireRed's water cells: the cells of the map beside a kept pond that Let's Go's water
     # also covers (the sheet overruns the pond by a strip), and, at the map's edge, the cells past it that the pond runs on into (the connected map draws its
     # own water there; what is cut is only ground lying more than BED under the water, never land above it).
@@ -226,7 +219,7 @@ def plan(fm, files, grid, res):
     for c, lv in sorted(shore_levels(level, tops, walk_dry, shallow).items()):
         if c in material:
             raised.append((c, lv, material[c]))
-    return dict(raised=raised, lowland=lowland, dry=dry, water=water, rates=rates, layers=layers, sea=sea, deep=deep, trim=trim, land=dict(material))
+    return dict(raised=raised, lowland=lowland, dry=dry, water=water, rates=rates, layers=layers, sea=sea, deep=deep, land=dict(material))
 
 
 def past_water(fm, maps):
@@ -244,57 +237,6 @@ def past_water(fm, maps):
             for xb in range(wb):
                 if tiles[zb][xb] == 'W':
                     out.add({'down': (xb + off, h + zb), 'up': (xb + off, zb - hb), 'left': (xb - wb, zb + off), 'right': (w + xb, zb + off)}[c['direction']])
-    return out
-
-
-def refine_trim(trim, files):
-    """W7b, exact (v3, count 1: two surfaces): the trim a cell's quad gets is cut by the sample grid (a sheet ending 0.14 into a cell left the quad starting 0.14
-    early: a strip of two sheets). Each side of the box moves to the sheet's real edge on the cell's middle line, found by stepping 0.01 across the
-    quarter of the cell the grid left to the quad: `trim` {(x, z): (x0, x1, z0, z1)} -> the same with the sides at the sheet."""
-    if not trim:
-        return trim
-    cells = {}
-    for f in files:
-        for t in _body_triangles(f):
-            for cx in range(math.floor(min(v[0] for v in t) + 0.5), math.floor(max(v[0] for v in t) + 0.5) + 1):
-                for cz in range(math.floor(min(v[2] for v in t) + 0.5), math.floor(max(v[2] for v in t) + 0.5) + 1):
-                    cells.setdefault((cx, cz), []).append(t)
-
-    def covered(x, z):
-        for (ax, _, az), (bx, _, bz), (cx_, _, cz_) in cells.get(area_rules.cell_of(x, z), []):
-            d = (bz - cz_) * (ax - cx_) + (cx_ - bx) * (az - cz_)
-            if d == 0:
-                continue
-            l1 = ((bz - cz_) * (x - cx_) + (cx_ - bx) * (z - cz_)) / d
-            l2 = ((cz_ - az) * (x - cx_) + (ax - cx_) * (z - cz_)) / d
-            if min(l1, l2, 1 - l1 - l2) >= -1e-9:
-                return True
-        return False
-    out = {}
-    for (cx, cz), (x0, x1, z0, z1) in trim.items():
-        mx, mz = (x0 + x1) / 2, (z0 + z1) / 2
-        step = 0.01
-        for _ in range(60):          # x0 moves east while the sheet covers the point just inside it
-            if x0 + step < x1 and covered(x0 + step, mz) and x0 < cx + 0.5:
-                x0 += step
-            else:
-                break
-        for _ in range(60):
-            if x1 - step > x0 and covered(x1 - step, mz) and x1 > cx - 0.5:
-                x1 -= step
-            else:
-                break
-        for _ in range(60):
-            if z0 + step < z1 and covered(mx, z0 + step) and z0 < cz + 0.5:
-                z0 += step
-            else:
-                break
-        for _ in range(60):
-            if z1 - step > z0 and covered(mx, z1 - step) and z1 > cz - 0.5:
-                z1 -= step
-            else:
-                break
-        out[(cx, cz)] = (round(x0, 4), round(x1, 4), round(z0, 4), round(z1, 4))
     return out
 
 
@@ -380,7 +322,7 @@ def source_color(src, name):
     return seen.most_common(1)[0][0] if seen else None
 
 
-def write_water(path, cells, rates, trim=None):
+def write_water(path, cells, rates):
     """`<map>_water.glb`: a flat quad per water cell at its level, in the water material of the file it was taken from, copied whole (its picture(s),
     sampler(s) and Let's Go extras: the game draws it as it draws that file's own water). `cells`: [((x, z), level, material name)]. The
     picture rate of the material over the ground sets the quad's texture coordinates, as for the ground quads. Returns the manifest info."""
@@ -397,7 +339,7 @@ def write_water(path, cells, rates, trim=None):
         pos, uvs, idx = [], [], []
         for (cx, cz), level in items:
             base = len(pos)
-            x0, x1, z0, z1 = (trim or {}).get((cx, cz), (cx - 0.5, cx + 0.5, cz - 0.5, cz + 0.5))
+            x0, x1, z0, z1 = cx - 0.5, cx + 0.5, cz - 0.5, cz + 0.5
             for x, z in ((x0, z0), (x1, z0), (x1, z1), (x0, z1)):
                 pos.append((x, level, z))
                 uvs.append((rate[0] * x + rate[1] * z, rate[2] * x + rate[3] * z))
@@ -1879,6 +1821,19 @@ def apply(out, mid, fm, log=print, maps=None):
             y, name = min(sorted(got['sea'][near]), key=lambda t: t[1])
             water.append((c, y, name))
             log('%s: wet rules water-cover: water cell %s had no sheet, one is laid at %s' % (mid, c, y))
+    # water-join: one sheet per FireRed water cell. A cell Let's Go's water does not cover whole (its triangles under 1 - COVER_WHOLE of the cell) is an added cell
+    # like any other: one quad over all of it, and Let's Go's sheet is cut off every added cell at the cell's edges (the quad's and the cut's edge are the same line).
+    if heights.get('water') is None and got['sea']:
+        have = {c for c, _, _ in water}
+        for c, area in sorted(sheet_area(files, fm['tiles']).items()):
+            if c not in have and area < 1 - COVER_WHOLE:
+                near = min(sorted(got['sea']), key=lambda k: (math.hypot(k[0] - c[0], k[1] - c[1]), k))
+                y, name = min(sorted(got['sea'][near]), key=lambda t: t[1])
+                water.append((c, y, name))
+                log('%s: wet rules water-join: water cell %s is covered %.4f by Let\'s Go\'s water, one whole quad is laid at %s' % (mid, c, area, y))
+    if water:
+        whole_counts = [cut_ground(f, {c: float('-inf') for c, _, _ in water}, WATER_SHEET, edges=edges, kinds={gf2glb.KIND_WATER}) for f in files]
+        past_counts = [a + b for a, b in zip(past_counts, whole_counts)]
     changed = [n > 0 or m > 0 for n, m in zip(counts, past_counts)]
     if water or past:
         # After the cuts: the ground the map's files still draw, for the pieces standing on its water cells and past the edge (take_trees).
@@ -1905,7 +1860,7 @@ def apply(out, mid, fm, log=print, maps=None):
         if ch:
             e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
     for name, make in ((names[0], lambda dst: harbour_rules.write_walk(dst, [(c, m) for c, _, m in got['raised']], got['rates'], files, heights['grid'], res)),
-                       (names[1], lambda dst: write_water(dst, water, got['rates'], got.get('trim')) if water else None)):
+                       (names[1], lambda dst: write_water(dst, water, got['rates']) if water else None)):
         dst = os.path.join(out, name)
         info = make(dst)
         if info:
@@ -1961,6 +1916,47 @@ def apply(out, mid, fm, log=print, maps=None):
 
 # BUG-6d255100: where on a water cell the water's top is read: the cell's middle, else the highest of four points a quarter of a cell in.
 TOP_POINTS = ((0.0, 0.0), (-0.25, -0.25), (0.25, -0.25), (-0.25, 0.25), (0.25, 0.25))
+
+
+COVER_WHOLE = 1e-4        # water-join: a FireRed water cell keeps Let's Go's water only when its triangles cover at least 1 - this of the cell
+
+
+def _clip_square(poly, x0, x1, z0, z1):
+    """A polygon of (x, z) points cut to the rectangle (Sutherland-Hodgman)."""
+    for axis, bound, keep_less in ((0, x0, False), (0, x1, True), (1, z0, False), (1, z1, True)):
+        out = []
+        for k, p in enumerate(poly):
+            q = poly[k - 1]
+            pin = p[axis] <= bound if keep_less else p[axis] >= bound
+            qin = q[axis] <= bound if keep_less else q[axis] >= bound
+            if pin != qin:
+                t = (bound - q[axis]) / (p[axis] - q[axis])
+                out.append((q[0] + t * (p[0] - q[0]), q[1] + t * (p[1] - q[1])))
+            if pin:
+                out.append(p)
+        poly = out
+        if not poly:
+            break
+    return poly
+
+
+def sheet_area(files, tiles):
+    """{(x, z): area} of the water sheet (kind 5, never foam) of `files` over each FireRed water cell of `tiles`: every body triangle cut to the cell, the
+    areas added. 1.0 is exactly one sheet over all of it; under 1 a part is bare; over 1 two sheets lie on each other."""
+    wet = {(x, z) for z, row in enumerate(tiles) for x, ch in enumerate(row) if ch == 'W'}
+    out = {c: 0.0 for c in wet}
+    for path in files:
+        if not os.path.exists(path):
+            continue
+        for t in _body_triangles(path):
+            poly = [(v[0], v[2]) for v in t]
+            for cx in range(math.floor(min(p[0] for p in poly) + 0.5), math.floor(max(p[0] for p in poly) + 0.5) + 1):
+                for cz in range(math.floor(min(p[1] for p in poly) + 0.5), math.floor(max(p[1] for p in poly) + 0.5) + 1):
+                    if (cx, cz) in wet:
+                        c = _clip_square(poly, cx - 0.5, cx + 0.5, cz - 0.5, cz + 0.5)
+                        if len(c) >= 3:
+                            out[(cx, cz)] += abs(sum(c[k - 1][0] * c[k][1] - c[k][0] * c[k - 1][1] for k in range(len(c)))) / 2
+    return out
 
 
 def _body_triangles(path):
