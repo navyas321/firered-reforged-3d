@@ -214,7 +214,7 @@ def hit_frames(rows):
 
 # ---- S4: the manifest entry ----
 
-def measured_fields(glb_bytes, key=''):
+def measured_fields(glb_bytes, key='', recorded=None):
     """The fields stride_speed.import_fields writes for a made model (stride_speed, plant_start_s, and clip_warp / clip_rate where a clip
     needs them), measured as Let's Go's importer measures its own: the speed the ground must pass for a planted foot to stand still. A model
     whose clips cannot be read has none (the game plays its recorded clip_speed), and says so; one kind never fails the run."""
@@ -224,7 +224,7 @@ def measured_fields(glb_bytes, key=''):
         p = os.path.join(scratch, 'measure.glb')
         with open(p, 'wb') as f:
             f.write(glb_bytes)
-        return stride_speed.import_fields(p, key)
+        return stride_speed.import_fields(p, key, recorded=recorded)
 
 
 def manifest_entry(variant, kept, clips, numbers=None, hits=None, speed=None, female_hits=None, dex_height_m=None, own_m=None, drawn_m=None, measures=None):
