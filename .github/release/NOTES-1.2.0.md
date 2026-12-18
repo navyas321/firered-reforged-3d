@@ -27,6 +27,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 
 **Sea**
 
+- **The sea floor no longer shows a signpost, a bridge, a fence or floor tiles.** Seen through the water, the floor was drawn with props and paving of the town beside it; it is now ground, sand or rock.
 - **The sea goes on past a map's open edge where FireRed's border is sea.** The flat lime-green strips of grass beyond a sea route's open edge are sea now.
 
 **Camera and ground**
@@ -72,6 +73,7 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - Lavender Town: the strips on its road.
 - Celadon City: the houses beside its Gym.
 - Cerulean City: the house beside its Mart.
+- The sea floor: Celadon City, Fuchsia City, Routes 12, 13, 14, 18 and 19, Seafoam Islands B3F.
 - Vermilion City and the S.S. Anne's dock: the sides of the harbour blocks.
 - Cliffs and rock at map borders: Cerulean City, Cinnabar Island, Fuchsia City, Lavender Town, Pallet Town, Pewter City, Routes 3, 4, 7, 11, 13, 14, 21 North, 21 South, 22, 23 and 24, Saffron Connection, Vermilion City and Viridian City.
 - Saffron City and the road to it: the shadows on the ground.
@@ -109,7 +111,7 @@ No remake is needed for the trees' colour and leaves, the crossing, the sea past
 
 **Faults we know of:**
 
-- Maps: Here and there a place is drawn wrong: Route 4 has flat sand patches on its grass and a half-sunk rock, Route 24's riverbank ends in a flat tongue over the water, the sea floor under Route 19 and some other seas shows the wrong picture, Charmander's tail flame is a flat pink shard and Bulbasaur looks pale; a few other places are still drawn wrong here and there.
+- Maps: Here and there a place is drawn wrong: Route 4 has flat sand patches on its grass and a half-sunk rock, Route 24's riverbank ends in a flat tongue over the water, Charmander's tail flame is a flat pink shard and Bulbasaur looks pale; a few other places are still drawn wrong here and there.
 - Game: In play-test runs, two long checks did not finish in time: the one that plays every move's look in battle, and the controller check through the team screen and the boxes.
 - Game: The game can still pause for a moment as you cross from one map into the next: the pause is shorter than it was, but a short one can still show.
 - Story: The Icefall Cave's ice puzzle has not been walked through by a test run.
