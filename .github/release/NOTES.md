@@ -12,20 +12,21 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - **Route borders meet smoothly.** The ground now meets the next map's ground along the whole border, with no step where two routes join.
 - **Stone cells stand as mounds.** Cells of stone that showed as flat slabs now stand as mounds.
 - **Trees no longer hang over your path.** Branches that hung at head height over a cell you walk on, on Routes 8, 9 and 10, Celadon City and other maps, are cut back, so you no longer walk into them.
+- **The S.S. Anne dock is repaired.** The walkway toward the ship was a row of thin spikes, and a jetty had cut-off planks; both are whole now, and two empty foam outlines on the open water are gone.
+- **Shadows on the grass are soft.** In Saffron City and on the road below it, thin black outline squares lay on the grass; the tree and sign shadows are drawn as soft shadows now.
+- **Rivers run at their own level.** The rivers of Route 24, Cerulean City, Route 25 and Route 4 sit at their own height, not at the sea's.
+- **Swimmers swim.** A Pokémon or a trainer in the water now swims, and does not stand on the surface.
+- **The sea's surface.** The water of the sea and of the dock is redrawn with FireRed's own look.
+- **Cerulean Gym's pool** is water again.
+- **The Sevii Islands' cliffs.** Cliffs on the islands outdoors are drawn as walls, not as flat ground.
+- **Jump ledges look like ledges.** On 37 maps a jump ledge was drawn as a flat tan slab; where the model already has a cliff there, the slab is gone.
 
 Coming (each line is struck if its fix does not make the cut):
 
 - [coming] **Cerulean City's burgled house shows its hole.** The break-in at the back of the house is drawn: an opening in the back wall.
 - [coming] **Back doors of buildings have an opening.** A building you can walk into from behind now has a doorway cut in its back wall, with a dark inside, and not a shut wall.
 - [coming] **Towns get their decoration houses back.** Houses Let's Go draws beside a town's buildings, on cells FireRed does not let you walk on, were left out of some towns: Celadon City, Cerulean City, Fuchsia City, Vermilion City, Saffron City and some of the Sevii islands show them again.
-- [coming] **The S.S. Anne dock is repaired.** The walkway toward the ship was a row of thin spikes, and a jetty had cut-off planks; both are whole now, and two empty foam outlines on the open water are gone.
-- [coming] **Shadows on the grass are soft.** In Saffron City and on the road below it, thin black outline squares lay on the grass; the tree and sign shadows are drawn as soft shadows now.
-- [coming] **Rivers run at their own level.** The rivers of Route 24, Cerulean City, Route 25 and Route 4 sit at their own height, not at the sea's.
-- [coming] **Swimmers swim.** A Pokémon or a trainer in the water now swims, and does not stand on the surface.
-- [coming] **The sea's surface.** The water of the sea and of the dock is redrawn with FireRed's own look.
-- [coming] **Cerulean Gym's pool** is water again.
 - [coming] **Pallet Town's pond** is drawn as one water, with no darker patch beside a lighter strip.
-- [coming] **The Sevii Islands' cliffs.** Cliffs on the islands outdoors are drawn as walls, not as flat ground.
 
 (Draft: the lines above Coming are merged on the line. Each Coming line is added to the list above when its fix merges; nothing is promised for them until then.)
 
