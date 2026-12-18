@@ -48,5 +48,5 @@
   ],
   "changes": "A blocked cell whose FireRed metatile is stone (a rock face or cliff foot the map's own model leaves bare) was filled with one boulder standing on the flat ground, which read as a flat sand slab with rocks sitting on it (Lavender Town's south edge). The cell now takes a mound: Let's Go's one rock stretched upward, so a run of stone cells reads as natural stone ground. 44 maps are named, 7206 stone cells that carry a fill (largest: route23 1301, route3 749, route9 602, route10 540).",
   "gains": "a bare stone cell is drawn as a rock mound, not a flat slab with a single rock on it",
-  "at": "1.0.1"
+  "at": "1.1.0"
 }

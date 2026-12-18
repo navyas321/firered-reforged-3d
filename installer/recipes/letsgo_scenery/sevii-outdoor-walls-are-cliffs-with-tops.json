@@ -22,5 +22,5 @@
   ],
   "changes": "The blocked cells of the Sevii islands' outdoor maps were drawn as flat-topped boxes of the wall's side picture laid flat; they now take the donor's cliff wall and its cliff top at the caves' height (D-1159, 2 to 3 tiles)",
   "gains": "the walls beside the paths on the Sevii islands read as cliffs, with a cliff top, as the Sevii caves' do",
-  "at": "1.0.1"
+  "at": "1.1.0"
 }
