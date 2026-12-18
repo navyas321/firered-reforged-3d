@@ -646,7 +646,7 @@ def measure_glb(path, recorded=None):
                 if i == 2:   # Run only: its pace is FireRed's own run; a wild Pokemon's Walk pace is its roam speed, which is not known here
                     edge[i] = choose_rate_edge(paths, dur, RUN_CELLS_S, stride) or 0.0
     out = dict(stride_speed=speed, plant_start_s=start)
-    hop = choose_hop_over(measured, edges=edge)
+    hop = choose_hop_over(measured, edges=edge, recorded=recorded)
     if hop:
         out['hop_over'] = round(hop, 3)   # the lowest FireRed pace this kind's feet cannot keep: the game hops it there and above (gait.rs hops)
     if any(edge):
@@ -658,9 +658,9 @@ def measure_glb(path, recorded=None):
 
 def import_fields(path, label='', recorded=None):
     """measure_glb for an importer: a model whose clips cannot be read is imported without the two fields (the game then
-    plays its recorded clip speeds), and says so."""
+    plays its recorded clip speeds), and says so. `recorded` = the entry's clip_speed [Idle, Walk, Run] (see choose_hop_over)."""
     try:
-        return measure_glb(path)
+        return measure_glb(path, recorded=recorded)
     except Exception as e:  # one model must not stop the import of the others
         print('%s: stride speed not measured (%s)' % (label, str(e)[:100] or type(e).__name__), flush=True)
         return {}
@@ -708,11 +708,14 @@ def choose_hop_over(clips, bound=SLIDE_BOUND_CM, edges=None, slide=None, recorde
     RATE_EDGE, or the written `edges`) and its feet slide over `bound` there: a pace the feet cannot keep. The game then hops the kind on its
     standing clip at that pace and above (gait::hops). None when there is none. `clips` = {'Walk': (dur, paths, stride[, gains]), 'Run': ...}:
     `gains` is the clip's time curve (clip_warp) when it has one, which the slide is measured through. `slide(paths, dur, ground, rate)` is
-    slide_cm unless a test stands one in."""
+    slide_cm unless a test stands one in. `recorded` = the entry's clip_speed [Idle, Walk, Run]: the game takes it as a clip's stride where the clip
+    has no measured one (models.rs stride_speeds), so the clip it plays at a pace is chosen from it too; a clip picked on a recorded speed has no
+    planted foot to measure and is left alone."""
+    rec = (list(recorded or []) + [0, 0, 0])[:3]
     def stride_of(name):
         return (clips.get(name) or (0, 0, 0))[2] or 0
     for pace in (WALK_CELLS_S, RUN_CELLS_S):
-        clip, rate, listed = gait_for(stride_of('Walk'), stride_of('Run'), pace, edges=edges)
+        clip, rate, listed = gait_for(stride_of('Walk') or rec[1] or 0, stride_of('Run') or rec[2] or 0, pace, edges=edges)
         data = clips.get('Walk' if clip == 1 else 'Run')
         if not listed or not data or not data[2] or rate >= pace / data[2] - 1e-6:
             continue

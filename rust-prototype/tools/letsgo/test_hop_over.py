@@ -89,3 +89,13 @@ def test_the_importers_measure_passes_the_recorded_speeds_so_a_run_the_game_play
         assert 'hop_over' not in S.measure_glb(walk, recorded=[0, 1.0, 4.2])               # the game plays Run (0.89 / 1.78)
         assert 'hop_over' not in S.import_fields(walk, 'k', recorded=[0, 1.0, 4.2])
         assert S.import_fields(walk, 'k')['hop_over'] == round(WALK, 3)
+
+
+def test_every_importer_that_measures_a_model_hands_over_the_recorded_clip_speeds():
+    here = os.path.dirname(os.path.abspath(__file__))
+    for name, call in (('bdsp_import.py', 'st.measured_fields('), ('import_letsgo_pokemon.py', 'stride_speed.import_fields('),
+                       ('import_letsgo_trainers.py', 'stride_speed.import_fields(')):
+        with open(os.path.join(here, name), encoding='utf-8') as f:
+            src = f.read()
+        i = src.index(call)
+        assert 'recorded=' in src[i:src.index('\n', i)], '%s measures a model without the recorded clip speeds: the hop rule would judge clips the game does not play' % name
