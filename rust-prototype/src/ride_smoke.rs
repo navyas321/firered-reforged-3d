@@ -801,10 +801,13 @@ fn look19_script() -> Vec<Step> {
 /// 0.18.0 (owner find C9, `FR3D_RIDE_SMOKE=trainerlook`): BEN's sight on Route 3: he walks up to the player and the battle begins; stills of the
 /// walk-up and of the battle's opening (ride-trainer-*.png) are read by the look read for "the shoes of another character model" (the shoes
 /// are a look; the checks are that he is unseen before, and that each walk-up picture is taken at its own point of the sighting, the camera still).
+/// Where C17 starts RED on Route 3 (before and after the scripts are on): out of every trainer's sight, because the run has the scripts on from its first frame.
+const TRAINER_START: Cell = Cell(22, 5);
+
 fn trainer_script() -> Vec<Step> {
     // Out of every Route 3 trainer's sight (BEN at 17,4 looks down two tiles; GREG at 25,4 likewise; COLTON's line is row 6 west of 16) and more
     // than three tiles from where BEN's sight ends, so the place after it is made at once (the camera cuts, it does not ease) and BEN is in the picture.
-    let mut v = vec![Step::Wait(40), Step::SetupTrainer, Step::Wait(60), Step::ScriptsOn, Step::Place("route3", 22, 5, Cell(-1, 0)), Step::Scenery, Step::Check("no trainer has seen him yet"), Step::Shot("ride-trainer-01-before")];
+    let mut v = vec![Step::Wait(40), Step::SetupTrainer, Step::Wait(60), Step::ScriptsOn, Step::Place("route3", TRAINER_START.0, TRAINER_START.1, Cell(-1, 0)), Step::Scenery, Step::Check("no trainer has seen him yet"), Step::Shot("ride-trainer-01-before")];
     // BEN's sighting pictured at its own points, each on the frame the scene is there with the camera still: his "!", his walk up, his talk.
     v.extend([Step::IntoSight, Step::SightShot(Sight::Exclaim, "ride-trainer-02-walkup-exclaim"), Step::SightShot(Sight::Walking, "ride-trainer-03-walkup-walking"), Step::SightShot(Sight::Talk, "ride-trainer-04-walkup-talk")]);
     v.extend([Step::TalkUntilBattle, Step::Wait(20), Step::Shot("ride-trainer-08-battle"), Step::Wait(60), Step::Shot("ride-trainer-09-battle-later")]);
@@ -2019,7 +2022,7 @@ pub(super) fn drive(
             p.wild_encounters = false;
             p.roaming = false;
             member(&mut session, "SPECIES_CHARMANDER");
-            s.place("route3", Cell(17, 5), Some(Cell(0, -1)));
+            s.place("route3", TRAINER_START, Some(Cell(-1, 0)));
             sm.next();
         }
         Step::SetupFollower => {
@@ -2902,6 +2905,25 @@ mod tests {
         assert_eq!(pressed, vec![10, 30, 50, 70, 90], "from the tenth quiet frame, every twenty");
         assert_eq!(talk_move(10, 601, false), Talk::GiveUp, "a talk that never starts is reported after 600 frames");
         assert_eq!(talk_move(10, 600, false), Talk::Press);
+    }
+
+    /// C17 on 1.2.0 (BUG-1f0365ce): the run has the scripts on from its first frame, so where Setup puts RED must be out of every Route 3 trainer's
+    /// sight: it was (17, 5), the first cell of the Youngster's (17, 4, looking down two cells), who saw him at once and was done before the check
+    /// "no trainer has seen him yet". A trainer sees along a row or a column for as many cells as his sight (any way, wanderers included).
+    #[test]
+    fn the_trainer_check_starts_red_out_of_every_trainers_sight() {
+        let actors = firered_native_prototype::actors::Data::source();
+        for o in actors.maps["route3"].objects.iter().filter(|o| o.trainer_type != 0) {
+            let (dx, dy) = ((TRAINER_START.0 - o.at.0).abs(), (TRAINER_START.1 - o.at.1).abs());
+            let seen = (dx == 0 && dy <= i32::from(o.trainer_sight)) || (dy == 0 && dx <= i32::from(o.trainer_sight));
+            assert!(!seen, "trainer {} at {:?} (sight {}) sees the start {:?}", o.local_id, o.at, o.trainer_sight, TRAINER_START);
+        }
+        let script = trainer_script();
+        let setup = script.iter().position(|s| matches!(s, Step::SetupTrainer)).unwrap();
+        let first_place = script[setup..].iter().find_map(|s| if let Step::Place(m, x, y, _) = s { Some((*m, *x, *y)) } else { None }).unwrap();
+        assert_eq!(first_place, ("route3", TRAINER_START.0, TRAINER_START.1), "the script's own placement after the scripts are on is the same cell");
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        assert!(world.map("route3").terrain_walkable(TRAINER_START), "a cell he can stand on");
     }
 
     /// BUG-62b49e98: FireRed's arrival scene on Four Island (the rival's, FourIsland_EventScript_RivalScene) runs out before the man is talked to.
