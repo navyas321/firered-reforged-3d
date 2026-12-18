@@ -136,3 +136,4 @@ def common_fit(pa, pb, face_a, face_b, axis, max_slope=MAX_SLOPE):
     if abs(slope) > max_slope:
         return None
     return dict(mid=(pa['dy'] + pb['dy']) / 2.0, slope=slope)
+
