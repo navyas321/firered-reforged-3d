@@ -241,3 +241,24 @@ def test_the_rule_that_sets_a_water_level_records_it_in_the_height_file():
     assert field.record_water_levels({'grid': []}, [(8.37, True), (-0.5, False)]) == {'grid': [], 'sea_level': -0.5, 'lake_levels': [8.37]}
     assert field.record_water_levels({}, [(8.37, True), (8.371, True)]) == {'lake_levels': [8.37, 8.371]}
     assert field.record_water_levels({}, []) == {}, "no water file written: nothing recorded"
+
+
+def test_a_model_s_own_water_on_a_plateau_lifts_with_its_model_but_the_sea_stays_at_the_datum():
+    """Route 10 and Route 23 at 1.1.0 (82c6932af3 kept every model's own water at the datum: `water_lift=0.0`): the river of a model that rose over the plateau
+    lies at the datum 9.75 under its bank. Inner water (no border where the water goes on) lifts with its model, as `area_sea_lift` has it; a joined sea or a
+    model that did not rise stays; a model with no water of its own has none to place."""
+    assert field.own_water_lift(True, 8.87, False) is None, "Route 10 (a plateau river): the water lifts with its model"
+    assert field.own_water_lift(True, 8.87, True) == 0.0, "water that goes on across a border is the sea: the datum"
+    assert field.own_water_lift(True, 0.3, False) == 0.0, "a model that did not rise over the plateau keeps its sea at the datum"
+    assert field.own_water_lift(False, 8.87, False) is None
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
+    assert "water_lift=own_water_lift(" in src and "water_lift=0.0 if md.get('own_sea') else None" not in src
+
+
+def test_the_setup_row_names_route_10_and_route_23_only():
+    """Measured (no import) on the 1.1.0 made files: the maps whose lowest ground under their water cells is more than 1.0 over the held level and whose water
+    is not joined across a border are Route 10 (ground 7.75 over water -0.03) and Route 23 (1.38 over -0.5); Route 4's pool is joined (a body step's)."""
+    import json
+    row = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
+                       'a-plateau-river-stays-at-its-bank-with-its-model.json')
+    assert sorted(json.load(open(row, encoding='utf-8'))['areas']) == ['route10', 'route23']
