@@ -1440,13 +1440,39 @@ def low_crown_cut(parts, fm, ground):
     The trunk, the rest of the crown and the cell FireRed blocks stay."""
     cut = []
     for p in parts:
-        for n, tri in p['tris']:
-            if 'miki' in (n or '').lower():
-                continue
+        crown = [tri for n, tri in p['tris'] if 'miki' not in (n or '').lower()]
+        hit = []
+        for tri in crown:
             g = ground(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
-            if any(walkable(fm, sx // world_fit.SUB, sz // world_fit.SUB) for sx, sz in world_fit.low_samples(tri, g)):
-                cut.append(tri)
+            hit.append(any(walkable(fm, sx // world_fit.SUB, sz // world_fit.SUB) for sx, sz in world_fit.low_samples(tri, g)))
+        # BUG-70e70b97: a leaf card (a vertex-joined group of at most CARD_TRIANGLES triangles) goes whole when any triangle of it is cut: a bush on the
+        # edge of a walkable cell left the other half of its cards lying about. A larger joined group is a crown surface and keeps the triangle-level cut.
+        group = _vertex_groups(crown)
+        size = {}
+        for gi in group:
+            size[gi] = size.get(gi, 0) + 1
+        taken = {gi for gi, h in zip(group, hit) if h and size[gi] <= CARD_TRIANGLES}
+        cut.extend(tri for tri, h, gi in zip(crown, hit, group) if h or gi in taken)
     return cut
+
+
+CARD_TRIANGLES = 8       # BUG-70e70b97: the most triangles of one leaf card (a folded quad has four); a joined group above it is a crown surface
+
+
+def _vertex_groups(tris):
+    """For each triangle (tiles) the index of its vertex-joined group: triangles that share a corner (to a tenth of a millimetre) are one group."""
+    parent = {}
+
+    def find(a):
+        while parent.setdefault(a, a) != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    keys = [[(round(v[0], 4), round(v[1], 4), round(v[2], 4)) for v in tri] for tri in tris]
+    for ks in keys:
+        for k in ks[1:]:
+            parent[find(k)] = find(ks[0])
+    return [find(ks[0]) for ks in keys]
 
 
 def fence_cut(parts, fm, ground, free=()):
