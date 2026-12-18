@@ -3586,6 +3586,10 @@ impl Drop for Slow {
 }
 const AHEAD_NEAR: i32 = 8;
 const AHEAD_DROP: i32 = 12;
+/// How far from a border (tiles) the player has to be for the Let's Go scene FILES of the maps across it to be asked for (crossing-ahead):
+/// twice `AHEAD_NEAR`, so they have landed by the time the pieces are made at `AHEAD_NEAR`; let go beyond `AHEAD_FAR_DROP` (no thrash at the line).
+const AHEAD_FAR: i32 = 2 * AHEAD_NEAR;
+const AHEAD_FAR_DROP: i32 = AHEAD_FAR + 4;
 /// The most one frame spends making terrain ahead (milliseconds); a slice stops after the row in which it passes this, and a row
 /// of a map's ground costs well under a millisecond.
 const AHEAD_SLICE_MS: f32 = 2.0;
@@ -4905,13 +4909,23 @@ pub(super) fn in_view(world: &firered_native_prototype::World, start: &str) -> (
     let around = all.into_iter().filter(|m| shown.iter().any(|d| gap(*d, rect(m)) <= 2 * FILL)).collect();
     (drawn, around)
 }
+/// The maps whose scene files are asked ahead for a player at `at` on `map`: the maps in view of each neighbour across a border he is
+/// within `limit` tiles of, that are not in view of `map` (`plan_for`'s rule), that `has_scene` says have scene files. Nothing indoors.
+fn scene_maps_ahead(world: &firered_native_prototype::World, map: &str, at: (i32, i32), limit: i32, has_scene: &dyn Fn(&str) -> bool) -> Vec<String> {
+    if world.map(map).indoor {
+        return Vec::new();
+    }
+    plan_for(world, map, at, limit, has_scene).into_iter().map(|(id, _)| id).collect()
+}
 /// Holds the Let's Go scenes of the maps drawn (`in_view`: the player's map, its connections, and the maps within the fill's reach
 /// of those, D-347) and lets go of the rest the frame the map changes (BL-3287, held-map-set). Runs before `rebuild`, so every map
-/// it draws is held. A crossing asks for the maps newly drawn at once, all of them, read off the main thread; they lie at least a
-/// map away, past the connection the player walks into;
+/// it draws is held. A crossing takes over the files already asked ahead (`SceneResidency::ask_ahead`, crossing-ahead) and asks for
+/// the rest at once, read off the main thread; they lie at least a map away, past the connection the player walks into;
 /// a way through (a door, a cave mouth) asks for the map it leads to when it is taken, behind its fade (`SceneResidency::pending`).
-/// Nothing is read ahead of a border. Inside a building none is drawn, but the outdoor maps drawn when it was entered stay held
-/// (`SceneResidency::kept`, held-map-set-door-lift): going back out reads nothing, so the fade lifts when the place is built.
+/// While the player is within `AHEAD_FAR` tiles of a border (let go beyond `AHEAD_FAR_DROP`) the files of the maps a crossing there would
+/// bring into view are asked for, so the crossing frame asks for none of them. Inside a building none is drawn, but the outdoor maps
+/// drawn when it was entered stay held (`SceneResidency::kept`, held-map-set-door-lift): going back out reads nothing, so the fade
+/// lifts when the place is built.
 pub(super) fn keep_scenes(
     s: Res<Simulation>,
     scenery: Res<models::Scenery>,
@@ -4919,25 +4933,36 @@ pub(super) fn keep_scenes(
     preferences: Res<Preferences>,
     server: Res<AssetServer>,
     mut last: Local<Option<(String, bool)>>,
+    mut last_at: Local<Option<(String, (i32, i32), bool)>>,
 ) {
     let _slow = Slow::new("keep_scenes");
     let key = (s.game.map.clone(), preferences.letsgo_scenery);
-    if last.as_ref() == Some(&key) {
+    let load = |p: &str| models::load_scenery_glb(&server, p);
+    if last.as_ref() != Some(&key) {
+        *last = Some(key);
+        let now: Vec<String> = if preferences.letsgo_scenery { in_view(&s.world, &s.game.map).0.into_iter().map(|(id, _)| id).collect() } else { Vec::new() };
+        // Inside: the outdoor set of the place the building was entered from (the drawn set when the last map was outdoor, else what was kept).
+        let also: Vec<String> = if !preferences.letsgo_scenery || !s.world.map(&s.game.map).indoor {
+            Vec::new()
+        } else if !held.for_map.is_empty() && !s.world.map(&held.for_map).indoor {
+            held.now.clone()
+        } else {
+            held.kept.clone()
+        };
+        held.keep(&now, &also, &scenery.scenes, &load);
+        held.for_map = s.game.map.clone();
+        *last_at = None;
+    }
+    // Ahead: only when the player's place changed (the plan reads the world's map data, not a frame's work to repeat standing still).
+    let at = (s.game.position.0, s.game.position.1);
+    let state = (s.game.map.clone(), at, preferences.letsgo_scenery);
+    if last_at.as_ref() == Some(&state) {
         return;
     }
-    *last = Some(key);
-    let load = |p: &str| models::load_scenery_glb(&server, p);
-    let now: Vec<String> = if preferences.letsgo_scenery { in_view(&s.world, &s.game.map).0.into_iter().map(|(id, _)| id).collect() } else { Vec::new() };
-    // Inside: the outdoor set of the place the building was entered from (the drawn set when the last map was outdoor, else what was kept).
-    let also: Vec<String> = if !preferences.letsgo_scenery || !s.world.map(&s.game.map).indoor {
-        Vec::new()
-    } else if !held.for_map.is_empty() && !s.world.map(&held.for_map).indoor {
-        held.now.clone()
-    } else {
-        held.kept.clone()
-    };
-    held.keep(&now, &also, &scenery.scenes, &load);
-    held.for_map = s.game.map.clone();
+    *last_at = Some(state);
+    let limit = if held.ahead.is_empty() { AHEAD_FAR } else { AHEAD_FAR_DROP };
+    let maps = if preferences.letsgo_scenery { scene_maps_ahead(&s.world, &s.game.map, at, limit, &|id| scenery.scenes.contains_key(id)) } else { Vec::new() };
+    held.ask_ahead(&maps, &scenery.scenes, &load);
 }
 pub(super) fn rebuild(
     mut c: Commands,
@@ -6751,6 +6776,46 @@ mod tests {
         // A map no crossing from Pallet Town brings into view (Cerulean City) adds none of its own people.
         let far: Vec<&String> = world.map("cerulean").npcs.iter().filter(|n| table.is_person(&n.graphics)).map(|n| &n.graphics).filter(|g| !wanted.contains(g)).collect();
         assert!(far.iter().all(|g| !asked.contains(g)), "{far:?}");
+    }
+
+    /// crossing-ahead: for every outdoor map and every border, the maps asked ahead are exactly the maps in view of the neighbour minus the maps in
+    /// view of the map; nothing is asked beyond `AHEAD_FAR` of a border, at the far end of a map, or indoors; and the largest set is bounded.
+    #[test]
+    fn ahead_scene_files_are_the_maps_a_crossing_brings_into_view() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let (mut checked, mut largest) = (0, (0, String::new()));
+        for m in world.maps.iter().filter(|m| !m.indoor && !m.connections.is_empty()) {
+            let here: Vec<String> = in_view(&world, &m.id).0.into_iter().map(|(id, _)| id).collect();
+            let (w, h) = (m.width() as i32, m.height() as i32);
+            for c in m.connections.iter().filter(|c| !world.map(&c.map).indoor) {
+                // standing on the border's edge, in the middle of it
+                let at = match c.direction.as_str() { "up" => (w / 2, 0), "down" => (w / 2, h - 1), "left" => (0, h / 2), _ => (w - 1, h / 2) };
+                let got = scene_maps_ahead(&world, &m.id, at, AHEAD_FAR, &|_| true);
+                let mut want: Vec<String> = in_view(&world, &c.map).0.into_iter().map(|(id, _)| id).filter(|id| !here.contains(id) && !world.map(id).indoor).collect();
+                assert!(want.iter().all(|id| got.contains(id)), "{} -> {}: asked {got:?}, wanted at least {want:?}", m.id, c.map);
+                want.sort();
+                assert!(got.iter().all(|id| !here.contains(id)), "{}: a map already drawn is asked ahead: {got:?}", m.id);
+                if got.len() > largest.0 {
+                    largest = (got.len(), m.id.clone());
+                }
+                checked += 1;
+            }
+            // far from every border: nothing
+            let far = scene_maps_ahead(&world, &m.id, (w / 2, h / 2), -1, &|_| true);
+            assert!(far.is_empty(), "{}: asked ahead beyond the limit: {far:?}", m.id);
+        }
+        assert!(checked > 40, "borders checked: {checked}");
+        println!("largest set asked ahead at one place: {} maps (at {})", largest.0, largest.1);
+        assert!(largest.0 <= 16, "memory bound: {largest:?}");
+        // Indoors there is no crossing.
+        let inside = world.maps.iter().find(|m| m.indoor).unwrap();
+        assert!(scene_maps_ahead(&world, &inside.id, (0, 0), AHEAD_FAR, &|_| true).is_empty());
+    }
+
+    /// crossing-ahead: the far ask comes before the pieces are made (`AHEAD_NEAR`), and the let-go line is beyond it, so standing at the line does not thrash.
+    #[test]
+    fn ahead_files_are_asked_before_the_pieces_and_let_go_with_a_margin() {
+        assert!(AHEAD_FAR > AHEAD_NEAR && AHEAD_FAR_DROP > AHEAD_FAR);
     }
 
     /// The reviewer's question about `border_cells`: the trees wanted have one key each (the map owning the cell, the cell, the

@@ -1995,8 +1995,29 @@ pub(super) struct SceneResidency {
     pub kept: Vec<String>,
     /// The map the held scenes were last chosen for (set by `presentation::keep_scenes`).
     pub for_map: String,
+    /// The scene files of the maps a crossing from the player's map will bring into view, asked for while he walks toward the border
+    /// (`ask_ahead`, crossing-ahead): held apart from `handles`, so `keep` finds them loaded at the crossing and asks for nothing,
+    /// and so a map that is not drawn is never counted as held (`kept`, `awaits_pieces`, `failed`, `pending` read `handles` only).
+    pub ahead: HashMap<String, Vec<Handle<Scene>>>,
 }
 impl SceneResidency {
+    /// Holds ahead exactly the scene files of `maps` (those that have any and are not held already) and lets go of the other maps held
+    /// ahead. Asks for a map once however many frames it is called: a map already held ahead, or already drawn, is not asked for
+    /// again. Returns the maps asked for by this call, in the order of `maps`.
+    pub fn ask_ahead(&mut self, maps: &[String], paths: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>) -> Vec<String> {
+        self.ahead.retain(|id, _| maps.contains(id));
+        let mut asked = Vec::new();
+        for id in maps {
+            if self.handles.contains_key(id) || self.ahead.contains_key(id) {
+                continue;
+            }
+            if let Some(files) = paths.get(id).filter(|f| !f.is_empty()) {
+                self.ahead.insert(id.clone(), files.iter().map(|f| load(f)).collect());
+                asked.push(id.clone());
+            }
+        }
+        asked
+    }
     /// Holds exactly the `now` maps' scenes (those that have any) and those of the `also` maps already held, and lets go of the rest. A map
     /// already held is not asked for again; an `also` map not held is not asked for.
     pub fn keep(&mut self, now: &[String], also: &[String], paths: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>) {
@@ -2004,7 +2025,13 @@ impl SceneResidency {
         self.now = now.to_vec();
         self.kept = also.iter().filter(|id| !now.contains(id) && self.handles.contains_key(*id)).cloned().collect();
         for id in now {
-            if let (false, Some(files)) = (self.handles.contains_key(id), paths.get(id)) {
+            if self.handles.contains_key(id) {
+                continue;
+            }
+            if let Some(held) = self.ahead.remove(id) {
+                // asked ahead while the player walked toward the border: the crossing takes them over and asks for nothing
+                self.handles.insert(id.clone(), held);
+            } else if let Some(files) = paths.get(id) {
                 self.handles.insert(id.clone(), files.iter().map(|f| load(f)).collect());
             }
         }
@@ -4594,6 +4621,52 @@ mod tests {
         held.keep(&ids(&["viridian", "route1", "route2"]), &[], &paths, &load);
         assert_eq!(asked.get(), 5, "going back out reads nothing");
         assert!(held.kept.is_empty() && !held.handles.contains_key("center"));
+    }
+
+    /// crossing-ahead: the files asked ahead are held apart, asked once however many frames, taken over by the crossing without a second
+    /// ask, and let go when the player walks back from the border.
+    #[test]
+    fn ahead_files_are_asked_once_and_the_crossing_asks_none_of_them_again() {
+        use super::SceneResidency;
+        use bevy::prelude::Handle;
+        use std::cell::Cell;
+        let paths: std::collections::HashMap<String, Vec<String>> = [("route1", 1), ("viridian", 2), ("route2", 1), ("empty", 0)]
+            .into_iter().map(|(m, n)| (m.to_string(), (0..n).map(|i| format!("letsgo/{m}_{i}.glb")).collect())).collect();
+        let asked = Cell::new(0);
+        let load = |_: &str| { asked.set(asked.get() + 1); Handle::default() };
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut held = SceneResidency::default();
+        held.keep(&ids(&["route1"]), &[], &paths, &load);
+        assert_eq!(asked.get(), 1);
+        // Walking toward the border: viridian (2 files) and route2 (1) are asked for; a map with no files is not.
+        assert_eq!(held.ask_ahead(&ids(&["viridian", "route2", "empty", "route1"]), &paths, &load), ids(&["viridian", "route2"]));
+        assert_eq!(asked.get(), 4);
+        assert!(!held.handles.contains_key("viridian"), "held ahead is not drawn: not in handles");
+        // Every later frame: asked for nothing again.
+        assert!(held.ask_ahead(&ids(&["viridian", "route2"]), &paths, &load).is_empty());
+        assert_eq!(asked.get(), 4);
+        // The crossing frame: the new map's set is taken over, nothing is asked.
+        held.keep(&ids(&["viridian", "route1"]), &[], &paths, &load);
+        assert_eq!(asked.get(), 4, "the crossing frame asked for none of the files held ahead");
+        assert_eq!(held.handles["viridian"].len(), 2);
+        assert!(!held.ahead.contains_key("viridian") && held.ahead.contains_key("route2"));
+        // route2 is no longer a crossing's reach (the new map's plan): let go.
+        held.ask_ahead(&[], &paths, &load);
+        assert!(held.ahead.is_empty());
+    }
+
+    /// crossing-ahead: walking back from the border lets go of what was asked, and asking again is a new ask (the hysteresis is in the caller's limit).
+    #[test]
+    fn ahead_files_are_let_go_when_the_player_walks_back() {
+        use super::SceneResidency;
+        use bevy::prelude::Handle;
+        let paths: std::collections::HashMap<String, Vec<String>> = [("route1".to_string(), vec!["a.glb".to_string()])].into_iter().collect();
+        let load = |_: &str| Handle::default();
+        let mut held = SceneResidency::default();
+        assert_eq!(held.ask_ahead(&["route1".to_string()], &paths, &load).len(), 1);
+        assert!(held.ask_ahead(&[], &paths, &load).is_empty());
+        assert!(held.ahead.is_empty());
+        assert_eq!(held.ask_ahead(&["route1".to_string()], &paths, &load).len(), 1);
     }
 
     /// look-viridian-forest-drawn-without-trees: a map whose scene files have not been asked for is awaited (the rebuild stays dirty); once `keep`
