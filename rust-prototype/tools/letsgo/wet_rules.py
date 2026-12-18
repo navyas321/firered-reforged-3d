@@ -531,12 +531,31 @@ def runs_across(tiles, tri):
     return out > 2.0 * max(along, 1e-6) and out > 0.5
 
 
-def take_foam(path, tiles):
+def foam_beside_things(path, scene_files, level):
+    """A harbour's foam (the wave-kind triangles of `path`) that the dock's own test keeps (a piece no higher than the sea's level is the sea's own surface, which the test never takes) (harbour_rules.lone_foam: a foam outline is lone unless
+    a drawn thing stands in the water within BESIDE of it; harbour_rules.in_the_water names those things in the files `scene_files`, the sea's own
+    materials left out), as a function of a triangle's corners: True for foam beside a thing. `level`: the sea's level (the height file's `water`)."""
+    sea_names = set()
+    for f in scene_files:
+        if os.path.exists(f):
+            sea_names |= {m.get('name', '').split('|')[0] for m in harbour_rules._read(f)[0].get('materials', [])
+                          if ((m.get('extras') or {}).get('lg') or {}).get('kind') == gf2glb.KIND_WATER}
+    wave = {m.get('name', '').split('|')[0] for m in harbour_rules._read(path)[0].get('materials', []) if ((m.get('extras') or {}).get('lg') or {}).get('kind') == gf2glb.KIND_WAVE}
+    tris = [t for _, mat, t in world_fit.glb_triangles(path, materials=True) if (mat or '').split('|')[0] in wave]
+    parts = [dict(mats=['wave_com'], verts=t, group=0, first=i) for i, t in enumerate(tris)]
+    drawn = harbour_rules.in_the_water([f for f in scene_files if f != path and os.path.exists(f)], level, sea_names)
+    lone = harbour_rules.lone_foam(parts, drawn, level)
+    stay = {tuple(tuple(round(c, 3) for c in v) for v in t) for i, t in enumerate(tris) if (0, i) not in lone}
+    return lambda tri: tuple(tuple(round(c, 3) for c in v) for v in tri) in stay
+
+
+def take_foam(path, tiles, beside=None):
     """W5 (BUG-1f182ae4): Let's Go's shore foam (a part of a water-kind material, E6's rule, not a name: the wave kind, FieldWaterShader02, whose
     pieces rise over the water) stands at ITS shore. Where FireRed's water is wider than Let's Go's the cut leaves a ribbon of it standing in
     open water (Pallet's pond: 8 triangles at x 8.7 to 8.9, up to 0.22 over the water, across a pond that runs to x 10.5). On FireRed's water
     cells foam stays only in the shore half of a shore cell (`shore_quarter`): a triangle is cut at the quarter cells' edges (tile_clip, in a
     plane where the quarter cells are the unit squares: s = 2x + 0.5) and the pieces off the shore half go; a triangle wholly in it stays whole.
+    `beside`: a harbour's foam that rings a drawn thing stays whole wherever it lies (see `foam_beside_things`); a function of a triangle's corners.
     Returns (triangles taken or cut, the foam's area taken off in square cells)."""
     j, b, start = harbour_rules._read(path)
     b = bytearray(b)
@@ -575,6 +594,9 @@ def take_foam(path, tiles):
                         # no area over the ground (a curtain standing on a line): it draws nothing, and on a quarter's edge no side is its own
                         changed = True
                         dropped += 1
+                        continue
+                    if beside is not None and beside([pos[k] for k in ks]):
+                        keep += ks
                         continue
                     if runs_across(tiles, [pos[k] for k in ks]):
                         changed = True
@@ -857,7 +879,8 @@ def apply(out, mid, fm, log=print, maps=None):
     # W5: shore foam stands at its shore (take_foam), whatever else the step does on this map.
     sea = False      # a harbour's foam too stands only in the shore half of a shore cell (its height file naming a sea level no longer skips it)
     foam_before = [] if sea else foam_triangles(files)
-    foam = [0 if sea else take_foam(f, fm['tiles'])[0] for f in files]
+    level = heights.get('water')     # a harbour's sea level: its foam that rings a drawn thing stays (the dock's own test), the rest follows the shore half
+    foam = [0 if sea else take_foam(f, fm['tiles'], foam_beside_things(f, files, level) if level is not None else None)[0] for f in files]
     strips = [] if sea else shore_strips(fm['tiles'], foam_before, foam_triangles(files))
     if any(foam) or strips:
         for e, f, n in zip(entry['scenes'], files, foam):
