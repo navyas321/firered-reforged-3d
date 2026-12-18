@@ -2941,6 +2941,32 @@ def released_cut_cards(out, models, log=print):
                 log(f'{f}: {gf2glb.recut_cards(os.path.join(out, f), rec["m"], rec["texdir"])} grass card material(s) cut from their own tufts')
 
 
+def released_tree_cut(out, models, fms, log=print):
+    """relfit (BUG-c7f94c15): the trees of each released map get the low-crown cut every other map's trees have (area_rules.low_crown_cut: the crown
+    triangles below head height over a cell one walks on), taken out of the file's index buffers (released_trees.cut_triangles); nothing else of the files
+    changes. Measured where the tree is drawn, on the map's own ground (<map>_height.json). No scale or move: the cut alone."""
+    import released_trees
+    for mid in released_trees.released_ids(MAPS):
+        rec = models.get('area02', RELEASED_MODEL[mid], (RELEASED_ROOT[0], RELEASED_ROOT[1], SCALE))
+        hj = json.load(open(os.path.join(out, mid + '_height.json'), encoding='utf-8'))
+        ground = lambda x, z, hj=hj: terrain.sample(hj['res'], hj['grid'], x, z)
+        cut = set()
+        for t in area_rules.things(models.aparts(rec)):
+            if t['kind'] != 'tree' or area_rules.walkable(fms[mid], *area_rules.cell_of(*t['centre'])):
+                continue
+            for tri in area_rules.low_crown_cut(t['parts'], fms[mid], ground):
+                cut.add((round(sum(v[0] for v in tri) / 3, 2), round(sum(v[2] for v in tri) / 3, 2), round(max(v[1] for v in tri), 2)))
+        doomed = lambda tri, cut=cut: (round(sum(v[0] for v in tri) / 3, 2), round(sum(v[2] for v in tri) / 3, 2), round(max(v[1] for v in tri), 2)) in cut
+        for f in sorted(os.listdir(out)):
+            if re.fullmatch(re.escape(mid) + r'_\d+\.glb', f):
+                path = os.path.join(out, f)
+                before = open(path, 'rb').read()
+                after = released_trees.cut_triangles(before, doomed)
+                if after != before:
+                    open(path, 'wb').write(after)
+                    log(f'{f}: crown triangles below head height over a cell one walks on cut away (relfit)')
+
+
 def released_door_panels(out, models, fms, log=print):
     """The door panels of each released map (add_door_panels), each a door step of its own: a map whose step fails keeps its entry as the
     released importer wrote it (no door scene, no records) and the next map is still done."""
@@ -5797,6 +5823,7 @@ def main(romfs, out, work, only=None, log=print):
                     if held:      # the released importer starts its manifest empty: the entries of the maps this run does not make stay
                         json.dump(keep_entries(held, json.load(open(path_, encoding='utf-8'))), open(path_, 'w', encoding='utf-8'), indent=1)
                 released_cut_cards(out, Models(romfs, work), log=lambda *a: print(*a, flush=True))
+                released_tree_cut(out, Models(romfs, work), world(), log=lambda *a: print(*a, flush=True))
                 # The released importer writes its pictures as PNG with no chain: they are written again with their chains and ramps clamped, as
                 # every other picture of the game (mips.py, row scenery-textures-decoded); nothing else of the released files changes.
                 for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
