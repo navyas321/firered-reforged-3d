@@ -218,9 +218,10 @@ pub(super) const SHOTS: [Shot; 9] = [
     },
     Shot {
         name: "sevii",
-        start: ("four_island", Cell(9, 12)),
-        // North along the west edge of the plateau to (9, 10), then east along it to (17, 10): ten steps by the game's own way-finding
-        // (read from a probe of the real world data, 12-18), the cliff wall south of him.
+        // (9, 12), where the first probe put him, is a cell the map blocks (the plateau's wall): he stood inside it. (10, 12) is open (found by the
+        // table's own check against the world data, 12-18): north along the west edge of the plateau to (10, 10), then east along it to (17, 10): nine
+        // steps by the game's own way-finding, the cliff wall south of him.
+        start: ("four_island", Cell(10, 12)),
         waypoints: &[("four_island", Cell(17, 10))],
         hour: 12.,
         follower: Some("SPECIES_PIKACHU"),
@@ -1381,13 +1382,15 @@ mod tests {
         assert!(!asks_a_frame(Stage::Setup, 0) && !asks_a_frame(Stage::Drawn, 0) && !asks_a_frame(Stage::Done, 0));
         const LAG: u32 = 3;
         let (mut asked, mut tail_left, mut ended_at) = (0u32, 30u32, None);
+        let mut asked_at: Vec<u32> = vec![];
         for tick in 1..=200u32 {
             if asks_a_frame(Stage::Tail, tail_left) {
                 asked += 1;
+                asked_at.push(tick);
             }
             tail_left = tail_left.saturating_sub(1);
             // The saver answers every frame LAG ticks after it was asked.
-            let saved = asked.saturating_sub(LAG);
+            let saved = asked_at.iter().filter(|t| **t + LAG <= tick).count() as u32;
             if take_ends(tail_left, saved, asked) {
                 ended_at = Some(tick);
                 break;
@@ -1395,7 +1398,7 @@ mod tests {
         }
         let tick = ended_at.expect("the take never ended");
         assert_eq!(asked, 30, "the tail's own frames and no more");
-        assert!(tick <= 30 + 2, "ended at tick {tick}");
+        assert!(tick <= 30 + LAG, "ended at tick {tick}");
     }
 
     /// A take that runs more than a few seconds past its plan stops itself, so a broken one cannot fill the disk.
