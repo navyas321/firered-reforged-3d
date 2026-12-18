@@ -1502,6 +1502,13 @@ def fence_cells_nothing_touches(fm, cover, tri_boxes):
     (which stands only under cover 0.5) drew its fence: Route 8 (21..25,13), Saffron Connection (45..47,22) stood bare, the same in 1.0.0.
     `tri_boxes`: [(x0, x1, z0, z1)] of every triangle. A big triangle's box touches many cells: such a cell counts as touched (the safe way:
     its cover stays)."""
+    touched = touched_cells(fm, tri_boxes)
+    return [(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row)
+            if c == 'X' and cover[z][x] >= 0.5 and not touched[z][x] and fill_kind(fm, x, z) == 'fence']
+
+
+def touched_cells(fm, tri_boxes):
+    """A grid (rows of booleans, as the map's tiles) of the cells a triangle's xz box overlaps (`tri_boxes`: [(x0, x1, z0, z1)])."""
     h, w = len(fm['tiles']), len(fm['tiles'][0])
     touched = [[False] * w for _ in range(h)]
     for x0, x1, z0, z1 in tri_boxes:
@@ -1510,8 +1517,18 @@ def fence_cells_nothing_touches(fm, cover, tri_boxes):
             row = touched[z]
             for x in range(max(0, math.floor(x0 - 0.5) + 1), min(w - 1, math.ceil(x1 + 0.5) - 1) + 1):
                 row[x] = True
+    return touched
+
+
+def fence_cells_a_fill_piece_touches(fm, cover, fill_boxes):
+    """The blocked cells FireRed gives a fence (fill_kind) that a Let's Go fill piece lies on although no fence was drawn on them, as [(x, z)]:
+    the cover is under 0.5 (the planner found no fence piece to stand there, or the cell was lowered) and a piece standing on the cell's square
+    (`fill_boxes`: the xz boxes of the standing triangles of the map's fills scene) covers it. The game stands its plain filler fence on every
+    cell under half covered: a white fence beside the rock or stair fill (Saffron Connection (22,1), (27,0)). A cell nothing touches keeps its
+    fence, a cell with a drawn piece has its cover already."""
+    touched = touched_cells(fm, fill_boxes)
     return [(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row)
-            if c == 'X' and cover[z][x] >= 0.5 and not touched[z][x] and fill_kind(fm, x, z) == 'fence']
+            if c == 'X' and cover[z][x] < 0.5 and touched[z][x] and fill_kind(fm, x, z) == 'fence']
 
 
 def fill_kind(fm, x, z):

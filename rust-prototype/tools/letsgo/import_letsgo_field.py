@@ -2931,6 +2931,16 @@ def map_door_panels(mid, placed, models, out, log, fm):
     return None, dict(failed=why)
 
 
+def released_cut_cards(out, models, log=print):
+    """GRASS-TUFTS C: the grass cards of each released map's model files are cut as every other map's (gf2glb.recut_cards: the released importer
+    has none of the card rules), from the model the map was made from. Run before the pictures are written again with their chains."""
+    for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
+        rec = models.get('area02', RELEASED_MODEL[mid], (RELEASED_ROOT[0], RELEASED_ROOT[1], SCALE))
+        for f in sorted(os.listdir(out)):
+            if re.fullmatch(re.escape(mid) + r'_\d+\.glb', f):
+                log(f'{f}: {gf2glb.recut_cards(os.path.join(out, f), rec["m"], rec["texdir"])} grass card material(s) cut from their own tufts')
+
+
 def released_door_panels(out, models, fms, log=print):
     """The door panels of each released map (add_door_panels), each a door step of its own: a map whose step fails keeps its entry as the
     released importer wrote it (no door scene, no records) and the next map is still done."""
@@ -4511,6 +4521,15 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     for (x, z), v in lowered.items():
         if heights['cover'][z][x] < 0.5:
             heights['cover'][z][x] = v
+    # A fence cell a Let's Go fill piece lies on (a rock or stair fill of its neighbour) is covered by it: the game stands its plain white filler fence
+    # only where nothing of Let's Go's is (Saffron Connection (22,1), (27,0)).
+    if sources and os.path.exists(fills_path):
+        piece_fence = area_rules.fence_cells_a_fill_piece_touches(
+            fm, heights['cover'], area_rules.standing_boxes(world_fit.glb_triangles(fills_path, materials=True)))
+        for x, z in piece_fence:
+            heights['cover'][z][x] = 1.0
+        if piece_fence:
+            log(f'{mid}: {len(piece_fence)} fence cell(s) a fill piece lies on were left to the game filler: covered by the piece')
     if cave and not stand:
         rock = cave_rock(mid, fm, out, entries_out, heights, models.work, log)
         if rock:
@@ -5777,6 +5796,7 @@ def main(romfs, out, work, only=None, log=print):
                     subprocess.run([sys.executable, '-I', '-u', released, romfs, out], check=True)
                     if held:      # the released importer starts its manifest empty: the entries of the maps this run does not make stay
                         json.dump(keep_entries(held, json.load(open(path_, encoding='utf-8'))), open(path_, 'w', encoding='utf-8'), indent=1)
+                released_cut_cards(out, Models(romfs, work), log=lambda *a: print(*a, flush=True))
                 # The released importer writes its pictures as PNG with no chain: they are written again with their chains and ramps clamped, as
                 # every other picture of the game (mips.py, row scenery-textures-decoded); nothing else of the released files changes.
                 for mid in sorted(m for m, v in MAPS.items() if v.get('released')):

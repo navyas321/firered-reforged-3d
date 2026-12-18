@@ -95,6 +95,47 @@ class Wet(unittest.TestCase):
         self.assertEqual(got['raised'], [((2, 0), 0.0, 'grass01_com')])
         self.assertEqual(got['dry'], set())
 
+    def kinded(self, folder, quads, name='kinded.glb'):
+        """A ground file whose materials carry Let's Go kinds: quads [(x, material, kind, y)], one cell each, with a picture rate."""
+        g = gf2glb.GLB()
+        by = {}
+        for x, mat, kind, y in quads:
+            by.setdefault((mat, kind), []).append((x, y))
+        prims = []
+        for (mat, kind), cells in sorted(by.items()):
+            mi = g.material(mat, None, False, True, extras=dict(kind=kind, shader='FieldGroundShader01', tex=[], cloud=-1))
+            pos, uvs, idx = [], [], []
+            for x, y in cells:
+                b = len(pos)
+                for dx, dz in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)):
+                    pos.append((x + dx, y, dz))
+                    uvs.append((0.25 * (x + dx), 0.25 * dz))
+                idx += [b, b + 2, b + 1, b, b + 3, b + 2]
+            prims.append(dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * len(pos), 'VEC3'), TEXCOORD_0=g.acc(uvs, 'VEC2')),
+                              indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mi, mode=4))
+        g.j['meshes'].append(dict(primitives=prims))
+        g.j['nodes'].append(dict(name='land', mesh=0))
+        g.j['scenes'][0]['nodes'].append(0)
+        path = os.path.join(folder, name)
+        g.save(path)
+        return path
+
+    def test_a_raised_cell_wears_the_ground_never_a_card_lying_on_it(self):
+        # GRASS-TUFTS E: the dry cells beside the water have a grass card (kind 4, higher) over the ground (kind 1): the raised cell wears the ground.
+        tiles = ['.....']
+        folder = tempfile.mkdtemp()
+        grid = [[0.0] * 7]
+        land = self.kinded(folder, [(x, 'grass01_com', 1, 0.0) for x in range(5)] + [(x, 'grass_s03', 4, 0.05) for x in (1, 3)])
+        files = [land, water_scene(folder, [2], 0.5)]
+        got = wet_rules.plan(fm_of(tiles), files, grid, 1)
+        self.assertEqual([m for _, _, m in got['raised']], ['grass01_com'])
+        # A cell with only a kind-0 deck beside it still gives the deck.
+        folder = tempfile.mkdtemp()
+        land = self.kinded(folder, [(x, 'grass01_com', 1, 0.0) for x in (0, 2, 4)] + [(x, 'bridge01_com', 0, 0.0) for x in (1, 3)])
+        files = [land, water_scene(folder, [2], 0.5)]
+        got = wet_rules.plan(fm_of(tiles), files, grid, 1)
+        self.assertEqual([m for _, _, m in got['raised']], ['bridge01_com'])
+
     def test_a_walkable_cell_among_water_cells_is_raised_to_the_water_not_to_the_bed_beside_it(self):
         # water-flood (Seafoam B3F): the pool's cells are FireRed water over a bed ground at -2.0; a walkable cell in the pool took that bed's level and stayed under the
         # sheet. Neighbours that are FireRed water are a bed, not land to take a level from: with no land beside it the cell comes up to the water's own level.
@@ -935,6 +976,68 @@ class Wet(unittest.TestCase):
         return path
 
     POND = ['.......', '.WWWWW.', '.WWWWW.', '.WWWWW.', '.......']
+
+    def sliver_file(self, tris, material='grass01_com'):
+        """A scene file of flat triangles (corners (x, y, z)) in one material, for the sliver rule."""
+        folder = tempfile.mkdtemp()
+        g = gf2glb.GLB()
+        mi = g.material(material, None, False, True, color=(0.4, 0.7, 0.3, 1.0), extras=dict(kind=1, shader='FieldGroundShader01', tex=[], cloud=-1))
+        pos = [v for t in tris for v in t]
+        n = len(pos)
+        prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * n, 'VEC3'), TEXCOORD_0=g.acc([(0.0, 0.0)] * n, 'VEC2')),
+                    indices=g.acc(list(range(n)), 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
+        g.j['meshes'].append(dict(primitives=[prim]))
+        g.j['nodes'].append(dict(name='n', mesh=0))
+        g.j['scenes'][0]['nodes'].append(0)
+        path = os.path.join(folder, 'ground.glb')
+        g.save(path)
+        return path
+
+    def test_a_ground_ribbon_narrower_than_005_over_open_water_is_dropped_and_thin_pieces_that_are_not_over_open_water_stay(self):
+        # Route 24 (18,39): a grass01_com triangle 0.02 wide, 9 up, hung over a water cell (a thin green ribbon in the air). Ground that thin over
+        # OPEN water goes; the same thin triangle over land, a wide one over water, and a thin one in the shore half of a shore cell or across a
+        # water and a land cell (a kerb, a shore edge) stay.
+        tiles = ['.....', '.WWW.', '.WWW.', '.WWW.', '.....']
+        ribbon = lambda x, z, w=0.02: [(x, 9.4, z), (x + 0.9, 9.4, z), (x + 0.45, 9.4, z + w)]
+        wide = [(1.8, 9.4, 1.8), (2.4, 9.4, 1.8), (2.1, 9.4, 2.3)]
+        cases = {
+            'open water (2.0, 2.0)': (ribbon(1.55, 2.0), 1),
+            'land (0, 0)': (ribbon(-0.4, 0.0), 0),
+            'wide over open water': (wide, 0),
+            'shore half of a shore cell (1, 1)': (ribbon(0.55, 0.6), 0),
+            'across a water cell and a land cell': (ribbon(0.2, 2.0), 0),
+        }
+        for name, (tri, dropped) in cases.items():
+            path = self.sliver_file([tri])
+            self.assertEqual(wet_rules.take_slivers(path, tiles), dropped, name)
+            self.assertEqual(len(hr.triangles_uv(path)), 1 - dropped, name)
+        # Route 24 (18,39): the ribbon is tilted (a ramp 0.1 high over 0.25) and lies at the map's south edge, over water that goes on into the
+        # connected map: it goes when `beyond` holds the cells past the edge, and stays when they are land (nothing is known to be water there)
+        edge = ['.WW', '.WW', '.WW']
+        tilted = [(1.52, 9.475, 2.25), (1.5, 9.435, 2.375), (1.5, 9.365, 2.5)]      # Route 24 (17.52, 9.475, 39.25) ... as the file has it
+        path = self.sliver_file([tilted])
+        self.assertEqual(wet_rules.take_slivers(path, edge, {(1, 3), (2, 3)}), 1, "tilted ribbon at the edge over a neighbour's water")
+        path = self.sliver_file([tilted])
+        self.assertEqual(wet_rules.take_slivers(path, edge, frozenset()), 0, "past the edge unknown: stays")
+        # an upright thin face (a kerb or a pier's edge in a ground material: S.S. Anne's pier has 562 of them) stays over open water
+        upright = [(1.55, 0.0, 2.0), (2.45, 0.0, 2.0), (2.0, 0.025, 2.0)]
+        path = self.sliver_file([upright])
+        self.assertEqual(wet_rules.take_slivers(path, tiles), 0, "upright: stays")
+        # a thin triangle of a material that is not ground (a plank, a kerb) stays over open water
+        path = self.sliver_file([ribbon(1.55, 2.0)], material='wood01_com')
+        self.assertEqual(wet_rules.take_slivers(path, tiles), 0, "not ground")
+
+    def test_apply_drops_the_ribbon_over_the_river_and_names_the_file_in_the_entry(self):
+        # Route 24: the ribbon goes through apply() too (the step's other parts have nothing to do on this map), and the entry's hash is set again.
+        tiles = ['.....', '.WWW.', '.WWW.', '.WWW.', '.....']
+        path = self.sliver_file([[(1.55, 9.4, 2.0), (2.45, 9.4, 2.0), (2.0, 9.4, 2.02)]])
+        folder = os.path.dirname(path)
+        json.dump(dict(res=1, width=5, height=5, grid=[[0.0] * 6 for _ in range(6)], ponds=[], buildings=[]), open(os.path.join(folder, 't_height.json'), 'w'))
+        json.dump({'t': dict(scenes=[dict(path='letsgo/ground.glb', sha256='old')])}, open(os.path.join(folder, 'scenery.json'), 'w'))
+        wet_rules.apply(folder, 't', fm_of(tiles), log=lambda s: None)
+        self.assertEqual(len(hr.triangles_uv(path)), 0, "the ribbon is gone")
+        got = json.load(open(os.path.join(folder, 'scenery.json')))['t']['scenes'][0]['sha256']
+        self.assertEqual(got, __import__('hashlib').sha256(open(path, 'rb').read()).hexdigest(), "the entry's hash is set again")
 
     def test_foam_at_a_map_edge_where_a_connected_map_draws_water_on_is_not_the_shore_and_goes(self):
         # Pallet's pond runs on into Route 21 North: 8 pieces of Let's Go's foam stood inside that one body at the join (the model's pond ended there).
