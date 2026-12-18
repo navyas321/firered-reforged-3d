@@ -430,11 +430,15 @@ class Wet(unittest.TestCase):
         # Route 24 (18,39): the ribbon is tilted (a ramp 0.1 high over 0.25) and lies at the map's south edge, over water that goes on into the
         # connected map: it goes when `beyond` holds the cells past the edge, and stays when they are land (nothing is known to be water there)
         edge = ['.WW', '.WW', '.WW']
-        tilted = [(1.5, 9.475, 2.25), (1.5, 9.435, 2.375), (1.5, 9.365, 2.5)]
+        tilted = [(1.52, 9.475, 2.25), (1.5, 9.435, 2.375), (1.5, 9.365, 2.5)]      # Route 24 (17.52, 9.475, 39.25) ... as the file has it
         path = self.sliver_file([tilted])
         self.assertEqual(wet_rules.take_slivers(path, edge, {(1, 3), (2, 3)}), 1, "tilted ribbon at the edge over a neighbour's water")
         path = self.sliver_file([tilted])
         self.assertEqual(wet_rules.take_slivers(path, edge, frozenset()), 0, "past the edge unknown: stays")
+        # an upright thin face (a kerb or a pier's edge in a ground material: S.S. Anne's pier has 562 of them) stays over open water
+        upright = [(1.55, 0.0, 2.0), (2.45, 0.0, 2.0), (2.0, 0.025, 2.0)]
+        path = self.sliver_file([upright])
+        self.assertEqual(wet_rules.take_slivers(path, tiles), 0, "upright: stays")
         # a thin triangle of a material that is not ground (a plank, a kerb) stays over open water
         path = self.sliver_file([ribbon(1.55, 2.0)], material='wood01_com')
         self.assertEqual(wet_rules.take_slivers(path, tiles), 0, "not ground")

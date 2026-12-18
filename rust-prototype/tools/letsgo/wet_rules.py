@@ -586,7 +586,7 @@ def open_water_quarter(qx, qz, tiles, beyond):
 
 def take_slivers(path, tiles, beyond=frozenset()):
     """Water-dress (Route 24 (18,39): a thin green ribbon hanging in the air over the river): a triangle of Let's Go's GROUND (the materials
-    `scenery_kinds.is_ground` says, at any tilt) whose shortest height across is under SLIVER (0.05 tile) and
+    `scenery_kinds.is_ground` says, lying or tilted: its normal over 0.3 up, so a thin upright face, a kerb or a pier's edge, is not one) whose shortest height across is under SLIVER (0.05 tile) and
     whose three corners all lie in the open-water part of FireRed's water (`open_water_quarter`: no shore half, no land; past the map's edge
     only where a connected map's water is, `beyond`) is ground across a gap, not ground: it goes (the file's index list is made shorter in place). A thin piece over land, in the
     shore half of a shore cell or across the shore, and a piece of any other material (a plank, a kerb: not ground) stay. Returns the number
@@ -620,7 +620,7 @@ def take_slivers(path, tiles, beyond=frozenset()):
                     cross = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
                     norm = math.sqrt(sum(q * q for q in cross))
                     longest = max(math.dist(a, b2), math.dist(b2, c), math.dist(c, a))
-                    thin = norm > 0 and longest > 0 and norm / longest < SLIVER
+                    thin = norm > 0 and longest > 0 and norm / longest < SLIVER and abs(cross[1]) / norm > 0.3
                     if thin and all(open_water_quarter(int(math.floor(2 * q[0] + 1.0)), int(math.floor(2 * q[2] + 1.0)), tiles, beyond) for q in (a, b2, c)):
                         gone += 1
                     else:
