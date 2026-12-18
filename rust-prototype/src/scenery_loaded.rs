@@ -15,6 +15,7 @@
 use super::*;
 use bevy::asset::LoadState;
 use bevy::scene::SceneInstance;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Resource, Default)]
 pub(super) struct SceneryLoaded {
@@ -32,6 +33,9 @@ pub(super) struct SceneryLoaded {
     pub waiting: Vec<String>,
     /// What can never load: a scene file that failed, named.
     pub failed: Vec<String>,
+    /// One line per scenery.json entry of the map in view, with its state (`entry_line`): worked out only while pictures are being shot, so a picture that
+    /// shows less than it should names which state lied.
+    pub entries: Vec<String>,
 }
 
 impl SceneryLoaded {
@@ -56,6 +60,75 @@ fn standard_pictures(m: &StandardMaterial) -> impl Iterator<Item = &Handle<Image
     [&m.base_color_texture, &m.normal_map_texture, &m.metallic_roughness_texture, &m.emissive_texture, &m.occlusion_texture].into_iter().flatten()
 }
 
+/// What a drawn glTF mesh still waits for before it is drawn the way the game draws it: a mesh that carries Let's Go material extras and has not been
+/// given its field material (`letsgo_material::swap` leaves it so while the file's textures are held for it and not all taken, and until the swap
+/// has run once). It draws with the plain glTF material meanwhile: the sea as a flat sheet or not at all, a hedge without its leaves. The count and
+/// the first names (the material's own name), empty when every such mesh has been swapped.
+fn swap_waiting<'a>(names: impl Iterator<Item = Option<&'a str>>) -> Option<String> {
+    let names: Vec<&str> = names.map(|n| n.unwrap_or("a material")).collect();
+    if names.is_empty() {
+        return None;
+    }
+    let first: Vec<&str> = names.iter().take(3).copied().collect();
+    Some(format!("{} meshes still to be given their Let's Go material ({})", names.len(), first.join(", ")))
+}
+
+/// One scenery.json entry of a map and what state it stands in, for the log of a shot: the file, whether it loaded with what it needs, whether its scene
+/// entity was made, whether it is shown, and how many of its meshes have not been given their Let's Go material (the sea's FieldMaterial, a hedge's leaves).
+pub(super) fn entry_line(map: &str, i: usize, file: &str, loaded: bool, made: Option<bool>, unswapped: Option<usize>) -> String {
+    let yn = |b: bool| if b { "yes" } else { "no" };
+    format!(
+        "scenery {map}[{i}] {file}: loaded {}, entity made {}, visible {}, material swapped {}",
+        yn(loaded),
+        yn(made.is_some()),
+        made.map_or("-", yn),
+        unswapped.map_or("-".to_string(), |n| if n == 0 { "yes".to_string() } else { format!("no ({n} meshes still plain)") })
+    )
+}
+
+/// The glTF meshes that carry Let's Go extras and have not been given their field material (no marker yet), with their material.
+type UnswappedMeshes<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, Option<&'static bevy::gltf::GltfMaterialName>, &'static MeshMaterial3d<StandardMaterial>),
+    (With<bevy::gltf::GltfMaterialExtras>, Without<letsgo_material::LgSeen>, Without<letsgo_material::LgUnswappable>),
+>;
+
+/// The unswapped meshes under the scene roots of the given drawn scenes, grouped by scene: the names of those still to be swapped (hidden ones
+/// included: a scene held hidden for its textures is exactly what a shot waits for) and the names of those whose glTF material failed to load
+/// (`dead`: it can never be swapped). A mesh under any other scene (a person's model, a neighbour outside the drawn set) is not counted.
+#[allow(clippy::type_complexity)]
+fn owned_unswapped(
+    meshes: &UnswappedMeshes,
+    parents: &Query<&ChildOf>,
+    owners: &Query<&presentation::LetsGoScene>,
+    drawn: &HashSet<(String, usize)>,
+    material_failed: impl Fn(&Handle<StandardMaterial>) -> bool,
+) -> HashMap<(String, usize), (Vec<Option<String>>, Vec<String>)> {
+    let mut out: HashMap<(String, usize), (Vec<Option<String>>, Vec<String>)> = HashMap::new();
+    for (entity, name, material) in meshes.iter() {
+        let mut at = entity;
+        let owner = loop {
+            if let Ok(o) = owners.get(at) {
+                break Some((o.0.clone(), o.1));
+            }
+            match parents.get(at) {
+                Ok(p) => at = p.parent(),
+                Err(_) => break None,
+            }
+        };
+        let Some(key) = owner.filter(|k| drawn.contains(k)) else { continue };
+        let name = name.map(|n| n.0.clone());
+        let e = out.entry(key).or_default();
+        if material_failed(&material.0) {
+            e.1.push(name.unwrap_or_else(|| "a material".to_string()));
+        } else {
+            e.0.push(name);
+        }
+    }
+    out
+}
+
 /// Works the verdict out each frame, after the place is built (`rebuild`), its scenes given their pieces and fitted.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn track(
@@ -73,6 +146,12 @@ pub(super) fn track(
     roots: Query<(&SceneRoot, Has<SceneInstance>, Option<&presentation::MapPiece>, Option<&presentation::LetsGoScene>)>,
     pieces: Query<&presentation::MapPiece>,
     deferred: Query<(), (With<presentation::Deferred>, Without<presentation::AheadPiece>)>,
+    listing: (
+        Option<Res<super::world_shots::WorldShots>>,
+        UnswappedMeshes,
+        Query<&ChildOf>,
+        Query<&presentation::LetsGoScene>,
+    ),
     drawn_assets: (
         Query<(&Mesh3d, Option<&MeshMaterial3d<StandardMaterial>>, Option<&MeshMaterial3d<letsgo_material::FieldMaterial>>)>,
         Res<Assets<Mesh>>,
@@ -84,6 +163,9 @@ pub(super) fn track(
     let map = s.game.map.clone();
     let mut waiting: Vec<String> = Vec::new();
     let mut failed: Vec<String> = Vec::new();
+    let (shots, unswapped_q, parents, owners) = listing;
+    let mut entries: Vec<String> = Vec::new();
+    let listing = shots.as_deref().is_some_and(|w| w.active());
     if s.dirty {
         waiting.push("the place is not built".to_string());
     }
@@ -143,6 +225,30 @@ pub(super) fn track(
     let here = s.world.map(&map);
     // The maps in the picture: every map in view outdoors, the room itself indoors.
     let drawn: Vec<String> = if here.indoor { vec![map.clone()] } else { presentation::in_view(&s.world, &map).0.into_iter().map(|(id, _)| id).collect() };
+    // Only the scenes of the maps counted as drawn hold the verdict (never a person's model or a neighbour's scene outside the set).
+    let mut drawn_scenes: HashSet<(String, usize)> = HashSet::new();
+    if preferences.letsgo_scenery && !here.indoor {
+        for id in drawn.iter().filter(|id| scenery.scenes.contains_key(id.as_str())) {
+            for i in 0..scenery.scenes[id.as_str()].len() {
+                if !(presentation::scene_gone(&scenery, &field, &session, &preferences, id, i) || scenery.off_layout(id, i, s.world.map(id).layout_showing())) {
+                    drawn_scenes.insert((id.clone(), i));
+                }
+            }
+        }
+    }
+    let owned = owned_unswapped(&unswapped_q, &parents, &owners, &drawn_scenes, |h| matches!(server.load_state(h), LoadState::Failed(_)));
+    for ((id, i), (_, dead)) in owned.iter().filter(|(_, (_, dead))| !dead.is_empty()) {
+        let file = scenery.scenes[id.as_str()].get(*i).cloned().unwrap_or_default();
+        for name in dead {
+            let line = format!("{file} (the material {name} failed to load)");
+            if !failed.contains(&line) {
+                failed.push(line);
+            }
+        }
+    }
+    if let Some(line) = swap_waiting(owned.values().flat_map(|(plain, _)| plain.iter().map(|n| n.as_deref()))) {
+        waiting.push(line);
+    }
     if preferences.letsgo_scenery && !here.indoor {
         if residency.for_map != map {
             waiting.push("the scenes are not chosen for this map".to_string());
@@ -152,6 +258,12 @@ pub(super) fn track(
                 // (SV-10: a scene made for another layout than the one the map shows is not drawn: nothing waits for it)
                 if presentation::scene_gone(&scenery, &field, &session, &preferences, id, i) || scenery.off_layout(id, i, s.world.map(id).layout_showing()) {
                     continue;
+                }
+                if listing {
+                    let handle = residency.handles.get(id.as_str()).and_then(|hs| hs.get(i));
+                    let shown = scenes.iter().find(|(sc, _, _)| sc.0 == *id && sc.1 == i).map(|(_, _, v)| *v != Visibility::Hidden);
+                    let plain = shown.map(|_| owned.get(&(id.clone(), i)).map_or(0, |(p, d)| p.len() + d.len()));
+                    entries.push(entry_line(id, i, file, handle.is_some_and(|h| server.is_loaded_with_dependencies(h)), shown, plain));
                 }
                 match residency.handles.get(id.as_str()).and_then(|hs| hs.get(i)) {
                     None => waiting.push(format!("{file} (not asked for yet)")),
@@ -190,6 +302,9 @@ pub(super) fn track(
         }
     }
     let loaded = waiting.is_empty() && failed.is_empty();
+    if listing && out.entries != entries {
+        out.entries = entries;
+    }
     // The upload: noted when everything has loaded, true once the render side says it has taken all of it (gpu_uploads).
     let now = uploads.as_deref().copied().unwrap_or_default();
     if loaded && !(out.loaded && out.map == map) {
@@ -209,6 +324,7 @@ mod tests {
     use super::*;
     use bevy::asset::{io::Reader, AssetLoader, LoadContext};
     use bevy::scene::ScenePlugin;
+    use bevy::ecs::system::RunSystemOnce;
 
     /// Stands in for the glTF reader only: every `.glb` of the fixture folder is a scene of one named mesh part, labelled `Scene0` as the
     /// real reader labels it. The asset server, the load states, the scene spawner and every system of the game are the real ones.
@@ -413,5 +529,93 @@ mod tests {
         settle(&mut app);
         assert!(!in_flight(app.world().resource::<Assets<Image>>(), &server, &asked), "a picture that failed to load (no reader here) is not waited for for ever");
         assert!(app.world().resource::<SceneryLoaded>().is(route), "false once nothing is on its way: {:?}", app.world().resource::<SceneryLoaded>().waiting);
+    }
+
+    /// The log of a shot names each entry's state, so the state that lied is read, not guessed.
+    #[test]
+    fn an_entry_line_names_each_state() {
+        assert_eq!(
+            entry_line("pallet", 3, "pallet_water.glb", true, Some(true), Some(0)),
+            "scenery pallet[3] pallet_water.glb: loaded yes, entity made yes, visible yes, material swapped yes"
+        );
+        assert_eq!(
+            entry_line("pallet", 3, "pallet_water.glb", true, Some(false), Some(2)),
+            "scenery pallet[3] pallet_water.glb: loaded yes, entity made yes, visible no, material swapped no (2 meshes still plain)"
+        );
+        assert_eq!(
+            entry_line("pallet", 0, "pallet_0.glb", false, None, None),
+            "scenery pallet[0] pallet_0.glb: loaded no, entity made no, visible -, material swapped -"
+        );
+    }
+
+    /// A scene held for its textures, or a mesh whose swap has not run, is not "loaded": it draws with the plain glTF material (the pond's sea
+    /// missing, the hedge row bare). Both are the same state in the world: a glTF mesh with Let's Go extras and no `LgSeen`.
+    #[test]
+    fn a_mesh_waiting_for_its_lets_go_material_is_not_loaded() {
+        assert_eq!(swap_waiting(std::iter::empty()), None, "nothing waits: loaded");
+        assert_eq!(
+            swap_waiting([Some("sea_com"), None].into_iter()).as_deref(),
+            Some("2 meshes still to be given their Let's Go material (sea_com, a material)")
+        );
+        let mut app = App::new();
+        let held = app.world_mut().spawn((MeshMaterial3d::<StandardMaterial>::default(), bevy::gltf::GltfMaterialExtras { value: "{}".into() }, bevy::gltf::GltfMaterialName("sea_com".into()))).id();
+        let waiting = |app: &mut App| {
+            app.world_mut()
+                .run_system_once(|q: Query<Option<&bevy::gltf::GltfMaterialName>, (With<MeshMaterial3d<StandardMaterial>>, With<bevy::gltf::GltfMaterialExtras>, Without<letsgo_material::LgSeen>, Without<letsgo_material::LgUnswappable>)>| {
+                    swap_waiting(q.iter().map(|n| n.map(|n| n.0.as_str())))
+                })
+                .unwrap()
+        };
+        assert!(waiting(&mut app).is_some_and(|l| l.contains("sea_com")), "a held scene's mesh: not loaded");
+        app.world_mut().entity_mut(held).insert(letsgo_material::LgSeen);
+        assert_eq!(waiting(&mut app), None, "swapped: loaded");
+        app.world_mut().entity_mut(held).remove::<letsgo_material::LgSeen>().insert(letsgo_material::LgUnswappable);
+        assert_eq!(waiting(&mut app), None, "a mesh that can never be swapped is named by the swap's own error, not waited for");
+    }
+
+    /// A world with a scene root of map `id` (index 0) holding one unswapped mesh (Let's Go extras, plain material, no marker), and one such mesh
+    /// under a person's model that is no map's scene. `scene_visibility` is the scene's own (a scene held for its textures is hidden).
+    fn world_with_unswapped(id: &str, scene_visibility: Visibility, material: Handle<StandardMaterial>) -> (App, Entity, Entity) {
+        let mut app = App::new();
+        let scene = app.world_mut().spawn((presentation::LetsGoScene(id.to_string(), 0), scene_visibility)).id();
+        let part = |app: &mut App, parent: Entity, material: Handle<StandardMaterial>| {
+            app.world_mut()
+                .spawn((ChildOf(parent), MeshMaterial3d(material), bevy::gltf::GltfMaterialExtras { value: "{}".into() }, bevy::gltf::GltfMaterialName("hedge".into())))
+                .id()
+        };
+        let mesh = part(&mut app, scene, material.clone());
+        let person = app.world_mut().spawn_empty().id();
+        part(&mut app, person, material);
+        (app, scene, mesh)
+    }
+
+    fn owned_of(app: &mut App, drawn: &[(&str, usize)], failed: bool) -> HashMap<(String, usize), (Vec<Option<String>>, Vec<String>)> {
+        let drawn: HashSet<(String, usize)> = drawn.iter().map(|(m, i)| (m.to_string(), *i)).collect();
+        app.world_mut()
+            .run_system_once(move |m: UnswappedMeshes, p: Query<&ChildOf>, o: Query<&presentation::LetsGoScene>| owned_unswapped(&m, &p, &o, &drawn, |_| failed))
+            .unwrap()
+    }
+
+    /// A hidden unswapped mesh of a drawn map waits (a scene held hidden for its textures is what the shot waits for); one under a scene outside
+    /// the drawn set, or under no map's scene (a person), does not.
+    #[test]
+    fn only_unswapped_meshes_of_drawn_scenes_hold_the_shot() {
+        let (mut app, _scene, _mesh) = world_with_unswapped("pallet", Visibility::Hidden, Handle::default());
+        let drawn = owned_of(&mut app, &[("pallet", 0)], false);
+        assert_eq!(drawn.len(), 1, "only the drawn map's scene is counted, not the person's mesh");
+        assert_eq!(drawn[&("pallet".to_string(), 0)].0, vec![Some("hedge".to_string())], "the hidden mesh of a drawn map waits");
+        assert!(swap_waiting(drawn.values().flat_map(|(p, _)| p.iter().map(|n| n.as_deref()))).is_some_and(|l| l.contains("hedge")));
+        let outside = owned_of(&mut app, &[("route1", 0)], false);
+        assert!(outside.is_empty(), "a scene outside the drawn set does not hold the shot: {outside:?}");
+    }
+
+    /// A mesh whose glTF material failed to load can never be swapped: it is counted as failed at once, not waited for.
+    #[test]
+    fn a_mesh_whose_material_failed_to_load_is_failed_not_waiting() {
+        let (mut app, _scene, _mesh) = world_with_unswapped("pallet", Visibility::Inherited, Handle::default());
+        let owned = owned_of(&mut app, &[("pallet", 0)], true);
+        let (plain, dead) = &owned[&("pallet".to_string(), 0)];
+        assert!(plain.is_empty(), "not a wait");
+        assert_eq!(dead, &vec!["hedge".to_string()], "named as failed");
     }
 }
