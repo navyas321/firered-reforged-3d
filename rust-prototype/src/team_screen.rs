@@ -1962,6 +1962,26 @@ mod tests {
         assert!(crossed, "the walk crossed onto Route 1");
     }
 
+    /// BUG-54744fcb: through a door (another map, no connection between the two) the field's look puts the Pokemon on the cell behind him, the
+    /// one opposite his facing; over a map's edge it is carried across as before.
+    #[test]
+    fn the_fields_look_after_a_door_puts_it_behind_him() {
+        use super::super::follow_field;
+        use firered_native_prototype::{Cell, Game, SOUTH, World, follower};
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = Game::new(&world, "pallet");
+        let mut trail = follower::Trail::default();
+        follow_field::look(&mut trail, &world, &game, [game.position.0 as f32, game.position.1 as f32]);
+        assert!(!world.map("pallet").connections.iter().any(|c| c.map == "pewter"), "pallet and pewter are not joined by an edge");
+        game.map = "pewter".into();
+        game.position = Cell(6, 8);
+        game.facing = SOUTH;
+        follow_field::look(&mut trail, &world, &game, [6., 8.]);
+        assert_eq!(trail.map(), "pewter");
+        assert!((trail.at()[0] - 6.).hypot(trail.at()[1] - 7.) < 1e-3, "on the cell behind him, one north of him: {:?}", trail.at());
+        assert_eq!(trail.facing(), [0., 1.], "turned the way he is");
+    }
+
     #[test]
     fn the_actions_summary_switch_nickname_and_back() {
         let mut t = Team::default();

@@ -72,6 +72,11 @@ pub(super) fn look(trail: &mut Trail, world: &World, game: &Game, head: [f32; 2]
         .then(|| trail.head().filter(|_| world.map(trail.map()).connections.iter().any(|c| c.map == game.map)))
         .flatten()
         .map(|last| [game.position.0 as f32 - (last[0] + game.facing.0 as f32), game.position.1 as f32 - (last[1] + game.facing.1 as f32)]);
+    // A door, stairs or warp (another map, no seam, a trail already begun): it stands on the cell behind him, not inside him (BUG-54744fcb).
+    if seam.is_none() && trail.map() != game.map && trail.head().is_some() {
+        trail.through_door(&game.map, head, [game.facing.0 as f32, game.facing.1 as f32]);
+        return;
+    }
     trail.observe(&game.map, head, game.motion.as_ref().is_some_and(|m| m.jump), seam);
 }
 
