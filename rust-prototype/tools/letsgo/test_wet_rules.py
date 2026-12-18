@@ -1581,6 +1581,51 @@ class RecordedLevels(unittest.TestCase):
         self.assertEqual(got[1], [], 'the plurality level (0.26) wins, nothing recorded')
 
 
+class OneLevelPerBody(unittest.TestCase):
+    """BUG-18d92d0a part 4/5: water that goes on across a border is ONE body; a body on high ground has one level (Route 4's pool held at the datum under 8.7 of
+    ground, Cerulean 8.378, Route 24 8.392 and 8.453), a body that is the sea keeps the datum (Route 12)."""
+
+    def maps(self):
+        def m(mid, rows, conns):
+            return dict(id=mid, tiles=rows, connections=conns)
+        return {
+            'four': m('four', ['..', '.W'], [dict(direction='right', map='ceru', offset=0)]),
+            'ceru': m('ceru', ['W.', 'W.'], [dict(direction='left', map='four', offset=0), dict(direction='up', map='tf', offset=0)]),
+            'tf': m('tf', ['.W', '.W'], [dict(direction='down', map='ceru', offset=0)]),
+            'alone': m('alone', ['W.', '..'], []),
+        }
+
+    def test_maps_whose_water_meets_across_a_border_are_one_body(self):
+        maps = self.maps()
+        # four (1,1) is water and ceru's left column (0,0), (0,1) is water: four's right border row 1 meets ceru's left border row 1.
+        self.assertEqual(sorted(sorted(b) for b in wet_rules.water_bodies(maps)), [['ceru', 'four']])
+        maps['ceru']['tiles'] = ['WW', 'WW']      # ceru's top row (0, 0) and (1, 0) is water, tf's bottom row (1, 1) is water: tf's down border meets ceru's up
+        maps['tf']['tiles'] = ['.W', '.W']
+        self.assertEqual(sorted(sorted(b) for b in wet_rules.water_bodies(maps)), [['ceru', 'four', 'tf']])
+
+    def test_a_body_on_high_ground_gets_the_lowest_of_its_lakes_whatever_held_the_datum(self):
+        record = {'four': dict(sea=-0.5, lakes=[], low=8.74), 'ceru': dict(sea=None, lakes=[8.378], low=8.3), 'tf': dict(sea=None, lakes=[8.392, 8.453], low=8.3)}
+        moves = wet_rules.body_moves([{'four', 'ceru', 'tf'}], record)
+        self.assertEqual(moves, {'four': {-0.5: 8.378}, 'tf': {8.392: 8.378, 8.453: 8.378}})
+
+    def test_a_body_with_a_sea_map_is_the_sea_and_nothing_moves(self):
+        record = {'r12': dict(sea=-0.5, lakes=[], low=-1.2), 'r13': dict(sea=-0.5, lakes=[0.3], low=-0.9)}
+        self.assertEqual(wet_rules.body_moves([{'r12', 'r13'}], record), {})
+
+    def test_a_body_with_no_lifted_lake_is_left_alone(self):
+        self.assertEqual(wet_rules.body_moves([{'a', 'b'}], {'a': dict(sea=-0.5, lakes=[], low=8.0), 'b': dict(sea=-0.5, lakes=[], low=8.0)}), {})
+
+    def test_shift_water_moves_the_water_at_the_old_level_and_nothing_else(self):
+        folder = tempfile.mkdtemp()
+        low = water_scene(folder, [0, 1], -0.5, name='low.glb')
+        high = shutil.copy(water_scene(folder, [0, 1], 8.2, name='high.glb'), os.path.join(folder, 'other.glb'))
+        self.assertEqual(wet_rules.shift_water(low, -0.5, 8.878), 1)
+        ys = lambda f: sorted({round(v[1], 3) for t in wet_rules._body_triangles(f) for v in t})
+        self.assertEqual(ys(low), [8.378])
+        self.assertEqual(wet_rules.shift_water(high, -0.5, 8.878), 0, 'a file whose water is not at the old level is not moved')
+        self.assertEqual(ys(high), [8.2])
+
+
 class BareCells(unittest.TestCase):
     """water-cover (BARE): a FireRed water cell no sheet covers gets one at the map's level."""
 

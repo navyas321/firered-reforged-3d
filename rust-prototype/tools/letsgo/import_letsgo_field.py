@@ -5663,6 +5663,34 @@ def made_maps(named, cascade, released_ran):
     return sorted(made)
 
 
+def one_level_per_body(out, manifest, maps_, log=print):
+    """BUG-18d92d0a (parts 4 and 5): water that goes on across a border is ONE body (`wet_rules.water_bodies`), and a body on high ground has ONE level: every
+    map of it whose water the import left at another level (a plateau's pool held at the datum under the ground: Route 4; a lake a few hundredths off:
+    Route 24) has that water moved to the body's lowest lake (`wet_rules.body_moves`, which leaves a body that is the sea alone). Runs over what the run left in
+    `out`, before the wet rules, because only then is every map's recorded level known (the import makes Route 4 before Cerulean). The moved maps' height
+    files record the new level (`lake_levels`; `sea_level` goes where it was moved)."""
+    have = {m: fm for m, fm in maps_.items() if m in manifest and os.path.exists(os.path.join(out, m + '_height.json'))}
+    heights, record = {}, {}
+    for m, fm in have.items():
+        h = heights[m] = json.load(open(os.path.join(out, m + '_height.json'), encoding='utf-8'))
+        cells = [(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'W']
+        low = min((min(terrain.sample(h['res'], h['grid'], x + dx, z + dz) for dx in (-0.5, 0.0, 0.5) for dz in (-0.5, 0.0, 0.5)) for x, z in cells), default=None) if h.get('grid') else None
+        record[m] = dict(sea=h.get('sea_level'), lakes=h.get('lake_levels') or [], low=low)
+    moves = wet_rules.body_moves(wet_rules.water_bodies(have), record)
+    for m in sorted(moves):
+        for old, new in sorted(moves[m].items()):
+            moved = sum(wet_rules.shift_water(os.path.join(out, os.path.basename(e['path'])), old, new - old) for e in manifest[m]['scenes'] if os.path.exists(os.path.join(out, os.path.basename(e['path']))))
+            log(f'{m}: water-body: one level for the water that goes on across a border: {old:.3f} to {new:.3f} ({moved} water primitive(s) moved)')
+        h = heights[m]
+        lakes = sorted({moves[m].get(lv, lv) for lv in record[m]['lakes']} | ({moves[m][record[m]['sea']]} if record[m]['sea'] in moves[m] else set()))
+        if record[m]['sea'] in moves[m]:
+            h.pop('sea_level', None)
+        h['lake_levels'] = lakes
+        with open(os.path.join(out, m + '_height.json') + '.part', 'w', encoding='utf-8') as f:
+            json.dump(h, f)
+        os.replace(os.path.join(out, m + '_height.json') + '.part', os.path.join(out, m + '_height.json'))
+
+
 def water_pass(out, log=print, mids=None):
     """The wet rules (wet_rules.py) on every map of `out` that has a height file and a scenery entry, frozen or not, after the whole run's parts
     (`mids`: only these maps, the ones the run made; None is every map);
@@ -5670,6 +5698,7 @@ def water_pass(out, log=print, mids=None):
     manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
     maps_ = world()
     todo = [m for m in manifest if (mids is None or m in mids) and m in maps_ and os.path.exists(os.path.join(out, m + '_height.json'))]
+    one_level_per_body(out, manifest, maps_, log=log)
     for k, mid in enumerate(todo, 1):
         end_step_line(f'field: wet rules {mid} ({k} of {len(todo)})')
         t0 = time.time()
