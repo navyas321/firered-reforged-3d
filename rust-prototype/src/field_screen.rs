@@ -4233,6 +4233,8 @@ pub(super) fn update(
             }
             let Field { data, actors, .. } = &mut *field;
             let sim = &mut *simulation;
+            // BUG-c7b2fd22: the people keep off wild roaming Pokemon as the Pokemon keep off them (roaming.rs `blocked`)
+            actors.wild = roamers.state.roamers.iter().flat_map(|r| [r.cell, r.from]).collect();
             let around = hold.around(&sim.world, frozen, selected);
             actors.tick(data, &mut sim.game, &around)?;
         }
