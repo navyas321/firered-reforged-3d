@@ -120,6 +120,17 @@ class Wet(unittest.TestCase):
         wet_rules.apply(folder, 't', fm_of(tiles), log=lines.append)
         self.assertTrue(any('water-flood' in l and '(1, 0)' in l for l in lines), lines)
 
+    def test_an_inland_cell_that_is_itself_a_dip_at_the_shore_is_not_low_ground(self):
+        # Vermilion (24, 25): its inland cell (25, 25) is a flooded edge cell too, raised by the same rule: the pair is a quay between two waters, not a dyke.
+        tiles = ['W..W']
+        folder = tempfile.mkdtemp()
+        grid = [[-0.5, -1.0, -1.0, -0.5, 0.0, 0.0]]
+        ground = ground_scene(folder, range(4), grid)
+        water = water_scene(folder, [0, 3], -0.5)
+        got = wet_rules.plan(fm_of(tiles), [ground, water], grid, 1)
+        self.assertEqual(sorted(c for c, _, _ in got['raised']), [(1, 0), (2, 0)])
+        self.assertEqual(got['lowland'], [])
+
     def test_a_pond_of_walkable_cells_is_resolved_outward_one_ring_at_a_time(self):
         tiles = ['.....']
         _, files, grid = self.made(range(5), [1, 2, 3], tiles)

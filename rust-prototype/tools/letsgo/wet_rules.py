@@ -97,6 +97,7 @@ def plan(fm, files, grid, res):
     # water's level in its own ground, as a cell under water is. When that land is also below the water, raising the edge would build a dyke round low ground and the
     # water's level is what is wrong: the cell is left and named in `lowland` (cell, its level, the land inland's lowest, the water's).
     lowland, taken = [], {c for c, _, _ in raised}
+    dips = {}
     for (x, z) in sorted(walkable - taken - wet):
         if fm['tiles'][z][x] == 'W' or (x, z) not in level or (x, z) not in material:
             continue
@@ -108,16 +109,16 @@ def plan(fm, files, grid, res):
                 if tops:
                     marks.append(max(tops))
                     ic = (x - a, z - b)
-                    inland.append(level[ic] if ic in level and 0 <= ic[0] < w and 0 <= ic[1] < h and fm['tiles'][ic[1]][ic[0]] != 'W' else None)
-        if not marks or level[(x, z)] >= min(marks) - 0.05:
-            continue
-        wl = min(marks)
-        known = [v for v in inland if v is not None]
-        if known and min(known) < wl - 0.05:
-            lowland.append(((x, z), round(level[(x, z)], 3), round(min(known), 3), round(wl, 3)))
-        elif known:
-            level[(x, z)] = wl
-            raised.append(((x, z), round(wl, 3), material[(x, z)]))
+                    inland.append(ic if ic in level and 0 <= ic[0] < w and 0 <= ic[1] < h and fm['tiles'][ic[1]][ic[0]] != 'W' else None)
+        if marks and level[(x, z)] < min(marks) - 0.05:
+            dips[(x, z)] = (min(marks), [c for c in inland if c is not None])
+    for c, (wl, inland) in sorted(dips.items()):
+        # an inland cell that is itself a dip is raised by this same rule: it is not low ground
+        low = [level[i] for i in inland if i not in dips and level[i] < wl - 0.05]
+        if low:
+            lowland.append((c, round(level[c], 3), round(min(low), 3), round(wl, 3)))
+        elif inland:
+            raised.append((c, round(wl, 3), material[c]))
     missing = sorted({m for _, _, m in raised if m not in rates})
     if missing:
         raise ValueError("%s: the ground material(s) %s of the raised cells have no picture rate in the files" % (fm.get('id', '?'), missing))
