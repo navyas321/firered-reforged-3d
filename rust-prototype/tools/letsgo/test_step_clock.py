@@ -109,7 +109,14 @@ def test_main_marks_every_phase_of_a_run_in_order_and_ends_the_last_before_each_
     body = body[:body.index('\n    maps = world()')]
     phases = [l.split("'")[1] for l in body.splitlines() if l.strip().startswith('timeline.to(') and "'" in l]
     assert phases[:4] == ['door pictures', 'update plan', 'released importer and its rewrites', 'clear the maps to be made']
-    assert 'door table' in phases and 'walls' in phases and 'water pass' in phases and 'whole order' in phases
+    # water-walls-order: the 'water pass' and 'walls' marks moved into water_then_walls (called with step=timeline.to), so main no longer
+    # spells them; the helper's own step(...) calls are read here and must stay in the order water pass, then walls.
+    helper = src[src.index('\ndef water_then_walls('):]
+    helper = helper[:helper.index('\ndef water_pass(')]
+    marks = [l.split("'")[1] for l in helper.splitlines() if l.strip().startswith('step(')]
+    assert marks == ['water pass', 'walls'], marks
+    assert 'step=timeline.to' in body
+    assert 'door table' in phases and 'whole order' in phases
     # every `return` of main's whole-run branch is preceded by timeline.end()
     lines = [l.strip() for l in body.splitlines()]
     for i, l in enumerate(lines):
