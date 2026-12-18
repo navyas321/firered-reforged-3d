@@ -1232,7 +1232,7 @@ def take_trees(path, level_of, ground, kinds=('tree',)):
     return (feet if dropped else []), kept
 
 WATER_THINGS = ('tree', 'hedge', 'boulder')   # water-things: the standing pieces taken from a water cell with no ground over the sheet; bridges, ships, roofs and walls stay by kind
-BED_NEAR = 2   # W7f: a bed under the water cells within this many cells of a cell that is not water (the surface shows through only there)
+BED_NEAR = 3   # W7f: a bed under the water cells within this many cells of a cell that is not water (the surface shows through only there)
 
 
 def bedless_near(fm, files):

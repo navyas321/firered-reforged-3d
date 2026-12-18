@@ -872,7 +872,7 @@ class Wet(unittest.TestCase):
         else:
             self.assertFalse(os.path.exists(bank), "an edge that already has a steep face gets no second one")
 
-    def test_a_sheet_with_no_ground_under_it_gets_a_bed_within_two_cells_of_land_and_not_further_out(self):
+    def test_a_sheet_with_no_ground_under_it_gets_a_bed_within_three_cells_of_land_and_not_further_out(self):
         # water-bedless: a translucent sheet over no ground at all draws black; the surface shows through only near the shore (its alpha is 0.9 further out).
         # Water cells with no bed a player can see through to must be 0; open-sea cells with no bed, not seen, are left as they are.
         folder = tempfile.mkdtemp()
@@ -881,14 +881,14 @@ class Wet(unittest.TestCase):
         water = water_scene(folder, [2, 3, 4, 5, 6], -0.5)
         json.dump(dict(res=1, width=7, height=1, grid=[[0.0] * 9], ponds=[], buildings=[]), open(os.path.join(folder, 't_height.json'), 'w'))
         json.dump({'t': dict(scenes=[dict(path='letsgo/' + os.path.basename(p)) for p in (dry, water)])}, open(os.path.join(folder, 'scenery.json'), 'w'))
-        self.assertEqual(sorted(wet_rules.bedless_near(fm_of(tiles), [dry, water])), [(2, 0), (3, 0)], 'cells 1 and 2 away from land; 3 and further are open sea')
+        self.assertEqual(sorted(wet_rules.bedless_near(fm_of(tiles), [dry, water])), [(2, 0), (3, 0), (4, 0)], 'cells 1, 2 and 3 away from land; 4 and further are open sea')
         wet_rules.apply(folder, 't', fm_of(tiles), log=lambda s: None)
         bed = os.path.join(folder, 't_bed.glb')
         self.assertTrue(os.path.exists(bed), 'the bed is a file of the map')
         cells = {int(math.floor(sum(p[0] for p in tri[1]) / 3 + 0.5)) for tri in hr.triangles_uv(bed)}
-        self.assertEqual(cells, {2, 3})
+        self.assertEqual(cells, {2, 3, 4})
         # ground under a cell is a bed already: no second one
-        both = ground_scene(folder, [0, 1, 2, 3], [[0.0] * 9])
+        both = ground_scene(folder, [0, 1, 2, 3, 4], [[0.0] * 9])
         self.assertEqual(wet_rules.bedless_near(fm_of(tiles), [both, water]), {})
 
     def test_things_on_water_cells_trees_hedges_and_boulders_are_taken_bridges_ships_roofs_walls_and_fences_stay_by_kind(self):
