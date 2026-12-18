@@ -436,6 +436,12 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
                 cx.log(&format!("import note not written: {e}"));
             }
         }
+        // BUG-6d8abaac: an update can add these models again by itself only from files Setup remembers.
+        if result.is_ok() {
+            if let Err(e) = crate::choices::remember_bdsp(&plan.dir, bd) {
+                cx.log(&format!("file locations not remembered: {e}"));
+            }
+        }
         cx.mark("Brilliant Diamond: ended");
         finish_part(&mut cx, index, result, if nothing { ALREADY_ADDED } else { "The Pokémon beyond the first 151 are ready." });
         index += 1;

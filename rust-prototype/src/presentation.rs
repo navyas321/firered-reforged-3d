@@ -4473,6 +4473,31 @@ pub(super) struct LetsGoScene(pub String, pub usize);
 /// the GPU (#732, `cpu_copies`).
 #[derive(Resource, Default)]
 pub(super) struct SettledMeshes(pub std::collections::HashSet<AssetId<Mesh>>, pub HashMap<AssetId<Mesh>, (Vec3, Vec3)>);
+/// BUG route19-sea: a scene file read a second time (the material code asks for it again when a texture it waits for was let go) puts the
+/// file's raw meshes back under the SAME asset ids and makes the scene again (`AssetEvent<Scene>::Modified`). Those meshes are not moved
+/// any more, so the ids are taken out of `SettledMeshes` and the new instance's `settle` moves them once more (not zero times, not twice).
+pub(super) fn unsettle_modified_scenes(
+    mut events: MessageReader<AssetEvent<Scene>>,
+    scenes: Res<Assets<Scene>>,
+    mut settled: ResMut<SettledMeshes>,
+) {
+    for event in events.read() {
+        if let AssetEvent::Modified { id } = event {
+            if let Some(scene) = scenes.get(*id) {
+                unsettle_scene_meshes(scene, &mut settled);
+            }
+        }
+    }
+}
+/// The meshes the scene asset's own entities draw are raw again: forget that they were moved.
+pub(super) fn unsettle_scene_meshes(scene: &Scene, settled: &mut SettledMeshes) {
+    let mut world_meshes = scene.world.try_query::<&Mesh3d>();
+    if let Some(q) = world_meshes.as_mut() {
+        for m in q.iter(&scene.world) {
+            settled.0.remove(&m.0.id());
+        }
+    }
+}
 /// C32 (#742): a Let's Go scene of a map the harmonic correction moved (`models::Heights::moved`, `Scenery::fit_edges`) stood on the ground as
 /// it was before; once the scene's entities are made, every vertex of its meshes is moved up by the correction under it, in the map's frame
 /// (`settle_positions`). It is the same field the ground took, so what stood on the ground (the path's stones, rocks, tufts, a building's
@@ -7714,6 +7739,87 @@ mod seam_tint_tests {
         let (root, _) = scene(&mut w, &never, &shared);
         let e = run(&mut w, root).expect_err("a lone mesh never settled and not in Assets<Mesh> is an error");
         assert!(e.contains("not settled yet, is not in Assets<Mesh>"), "{e}");
+    }
+    /// BUG route19-sea: a scene file read a second time puts its raw meshes back under the same asset ids and makes the scene again. The
+    /// second `settle` must lift them once more: exactly one lift (0.5), not zero (the sea sheet staying under its lifted bed) and not two
+    /// (1.0). A scene asset that is not the one modified leaves its meshes settled.
+    #[test]
+    fn a_scene_read_again_has_its_raw_meshes_moved_once_more() {
+        use bevy::asset::RenderAssetUsages;
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::mesh::{Indices, PrimitiveTopology};
+        use bevy::prelude::*;
+        fn tri() -> Mesh {
+            Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[1., 0., 1.], [2., 0., 1.], [1., 0., 2.]])
+                .with_inserted_indices(Indices::U32(vec![0, 1, 2]))
+        }
+        fn run(world: &mut World, root: Entity) {
+            world
+                .run_system_once(
+                    move |mut c: Commands,
+                          roots: Query<&super::LetsGoScene>,
+                          children: Query<&Children>,
+                          mut parts: Query<(&mut Transform, Option<&ChildOf>)>,
+                          drawn: Query<&Mesh3d>,
+                          scenery: Res<super::models::Scenery>,
+                          mut meshes: ResMut<Assets<Mesh>>,
+                          mut settled: ResMut<super::SettledMeshes>| {
+                        let scene = roots.get(root).unwrap();
+                        super::settle(root, scene, &mut c, &children, &mut parts, &drawn, &scenery, &mut meshes, &mut settled).unwrap();
+                    },
+                )
+                .unwrap();
+        }
+        let mut w = World::new();
+        let mut scenery = super::models::Scenery::default();
+        let mut h = super::models::Heights::new(1, 6, 6, vec![0.; 36]);
+        h.moved = vec![0.5; 36];
+        scenery.heights.insert("route1".into(), h);
+        w.insert_resource(scenery);
+        w.insert_resource(super::SettledMeshes::default());
+        w.init_resource::<Messages<AssetEvent<Scene>>>();
+        w.insert_resource(Assets::<Mesh>::default());
+        w.insert_resource(Assets::<Scene>::default());
+        let sea = w.resource_mut::<Assets<Mesh>>().add(tri());
+        let other = w.resource_mut::<Assets<Mesh>>().add(tri());
+        // The scene assets: one file draws `sea`, another draws `other`.
+        let mut sea_file = World::new();
+        sea_file.spawn(Mesh3d(sea.clone()));
+        let mut other_file = World::new();
+        other_file.spawn(Mesh3d(other.clone()));
+        let sea_scene = w.resource_mut::<Assets<Scene>>().add(Scene::new(sea_file));
+        let _other_scene = w.resource_mut::<Assets<Scene>>().add(Scene::new(other_file));
+        let root_a = w.spawn((super::LetsGoScene("route1".into(), 0), Transform::default())).id();
+        let node_a = w.spawn((Transform::default(), ChildOf(root_a))).id();
+        w.spawn((Transform::default(), ChildOf(node_a), Mesh3d(sea.clone())));
+        let root_b = w.spawn((super::LetsGoScene("route1".into(), 1), Transform::default())).id();
+        let node_b = w.spawn((Transform::default(), ChildOf(root_b))).id();
+        w.spawn((Transform::default(), ChildOf(node_b), Mesh3d(other.clone())));
+        let ys = |w: &World, id: AssetId<Mesh>| -> Vec<f32> {
+            match w.resource::<Assets<Mesh>>().get(id).unwrap().attribute(Mesh::ATTRIBUTE_POSITION) {
+                Some(bevy::mesh::VertexAttributeValues::Float32x3(p)) => p.iter().map(|v| v[1]).collect(),
+                _ => panic!("no positions"),
+            }
+        };
+        run(&mut w, root_a);
+        run(&mut w, root_b);
+        assert_eq!(ys(&w, sea.id()), vec![0.5; 3]);
+        assert_eq!(ys(&w, other.id()), vec![0.5; 3]);
+        // The sea's file is read again: Bevy puts the raw meshes back under the same ids and says the scene asset was modified.
+        w.resource_mut::<Assets<Mesh>>().insert(sea.id(), tri()).unwrap();
+        w.resource_mut::<Assets<Mesh>>().insert(other.id(), tri()).unwrap();
+        // Without the message nothing is known: a settle now would skip them (the fault).
+        w.write_message(AssetEvent::<Scene>::Modified { id: sea_scene.id() });
+        w.run_system_once(super::unsettle_modified_scenes).unwrap();
+        run(&mut w, root_a);
+        assert_eq!(ys(&w, sea.id()), vec![0.5; 3], "the raw sea mesh is lifted exactly once: not left at 0 and not lifted twice");
+        // The other scene's file was not read again: its mesh, put back raw here, is not settled again by a settle of its own scene.
+        run(&mut w, root_b);
+        assert_eq!(ys(&w, other.id()), vec![0.; 3], "a scene asset that was not modified keeps its meshes marked settled");
+        // Nothing more happens on a further settle of the same scene.
+        run(&mut w, root_a);
+        assert_eq!(ys(&w, sea.id()), vec![0.5; 3]);
     }
     /// C32 (map-seam-lines): the two sides of a border wear one tint: both maps ask for the shared edge tint and get the same colour, and at the
     /// edge the blend gives that tint itself (equal, not nearly equal).

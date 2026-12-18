@@ -33,7 +33,11 @@
     {"match": "^look\\|route3\\|trainer-bike-harbour-follower-verify$", "not_a_fault": "gone: verified on the line"},
     {"match": "^look\\|any\\|setup-copy-errors-all-say-drive-disconnected$", "not_a_fault": "fixed by #1184: Setup names the file that failed to copy"},
     {"match": "^check\\|C(06|13|15)\\|game-died$", "entry": "game-stops-in-test-runs"},
-    {"match": "^check\\|C18\\|", "not_a_fault": "gone: verified on the line"}
+    {"match": "^check\\|C18\\|", "not_a_fault": "gone: verified on the line"},
+    {"match": "^seed\\|state-maker\\|post-game-starts-party-and-flags$", "not_a_fault": "tooling: the state-maker's starts for the after-credits legs, not something a player meets"},
+    {"match": "^fault\\|boss-battles-play-the-trainer-song$", "not_a_fault": "fixed in 1.2.0: Gym Leaders, the Elite Four and the Champion fight to their own songs"},
+    {"match": "^fault\\|wild-pokemon-feet-slide-over-6cm-1\\.1\\.0$", "not_a_fault": "fixed in 1.2.0 (run speed and hop); the Brilliant Diamond models gain it once Setup has the Brilliant Diamond files (1.2.1)"},
+    {"match": "^fault\\|setup-update-does-not-remake-brilliant-diamond-models$", "not_a_fault": "fixed in 1.2.1: Setup remembers the Brilliant Diamond files (chosen once)"}
   ],
   "queue_kind": {
     "look": {"entry": "dark-or-block-looks"},
