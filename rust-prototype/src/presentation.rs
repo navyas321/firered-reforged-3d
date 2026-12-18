@@ -1756,9 +1756,9 @@ fn water_material(materials: &mut Assets<StandardMaterial>, server: &AssetServer
         })
     };
     materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(28, 128, 196, 230),
+        base_color: Color::srgba_u8(20, 96, 172, 235),
         normal_map_texture: kit_has("sea01_com_n.png").then(|| server.load_with_settings("letsgo/kit/sea01_com_n.png".to_owned(), repeat)),
-        perceptual_roughness: 0.05,
+        perceptual_roughness: 0.12,
         reflectance: 0.9,
         alpha_mode: AlphaMode::Blend,
         uv_transform: bevy::math::Affine2::from_scale(Vec2::splat(WATER_TILE)),
@@ -2857,16 +2857,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                         );
                     }
                 }
-                if tile == b'W' && (x + z) % 3 == 0 {
-                    let wave = block(
-                        c,
-                        &a,
-                        p + Vec3::new(0., 0.018, 0.),
-                        Vec3::new(0.45, 0.015, 0.08),
-                        GLASS,
-                    );
-                    c.entity(wave).insert((NotShadowCaster, NotShadowReceiver));
-                }
+                // S1 point 2: the old block world's wave marks (a dash on every third water cell) are gone: they floated 0.52 over an overlay map's sea.
             }
         }
     }
@@ -2990,6 +2981,9 @@ fn spawn_slot_machines(c: &mut Commands, a: &Art, m: &firered_native_prototype::
         block(c, a, Vec3::new(x, 1.16, z), Vec3::new(0.5, 0.1, 0.5), GOLD);
     }
 }
+/// A room's pool surface: `letsgo_material::pool_water` gives it the water look.
+#[derive(Component)]
+pub(super) struct PoolWater;
 /// Quads gathered into one mesh, their texture laid in world space (`per` cells to a repeat).
 #[derive(Default)]
 struct Quads {
@@ -3205,15 +3199,15 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     // edges (in the floor's own picture) going down to it.
     if !plan.water.is_empty() {
         const DEPTH: f32 = 0.3;
+        // The pool's floor and the sides down to it, seen through the water.
+        const BED: f32 = 0.9;
         let mut surface = Quads::default();
-        let mut net = Quads::default();
         let mut edges = Quads::default();
+        let mut bed = Quads::default();
         for cell in &plan.water {
             let r = Rect::of_cell(*cell);
             surface.floor(r, -DEPTH, 1.);
-            if let Some(w) = &look.water {
-                net.floor(r, -DEPTH + 0.002, w.cells);
-            }
+            bed.floor(r, -BED, 1.);
             for (d, n) in [(Cell(1, 0), Vec3::NEG_X), (Cell(-1, 0), Vec3::X), (Cell(0, 1), Vec3::NEG_Z), (Cell(0, -1), Vec3::Z)] {
                 let o = cell.offset(d);
                 if !plan.floor.contains(&o) {
@@ -3221,18 +3215,17 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
                 }
                 let (x, z) = (r.lo[0] + (r.hi[0] - r.lo[0]) * (d.0 as f32 + 1.) / 2., r.lo[1] + (r.hi[1] - r.lo[1]) * (d.1 as f32 + 1.) / 2.);
                 let along = if d.0 != 0 { Vec3::new(0., 0., 0.5) } else { Vec3::new(0.5, 0., 0.) };
-                let (lo, hi) = (Vec3::new(x, -DEPTH, z) - along, Vec3::new(x, -DEPTH, z) + along);
-                let up = Vec3::new(0., DEPTH, 0.);
-                edges.quad([lo, hi, hi + up, lo + up], n, [[0., 0.], [1., 0.], [1., 0.3], [0., 0.3]]);
+                let (lo, hi) = (Vec3::new(x, -BED, z) - along, Vec3::new(x, -BED, z) + along);
+                let up = Vec3::new(0., BED, 0.);
+                edges.quad([lo, hi, hi + up, lo + up], n, [[0., 0.], [1., 0.], [1., 0.9], [0., 0.9]]);
             }
         }
         // stills10-cerulean-gym-no-pool: the room's own water (Let's Go's pool); a room made before the import gave it one (Setup not run again)
         // has no `water` in its rooms.json and keeps the field's water colour.
-        surface.spawn(c, meshes, look.water.as_ref().map_or_else(|| a.colors[WATER].clone(), |w| w.body.clone()));
-        // The net map's ripples lie over the body as added light (Let's Go's WaterNetTex01), only where the room has its own water.
-        if let Some(w) = &look.water {
-            net.spawn(c, meshes, w.net.clone());
+        if let Some(e) = surface.spawn(c, meshes, look.water.as_ref().map_or_else(|| a.colors[WATER].clone(), |w| w.body.clone())) {
+            c.entity(e).insert(PoolWater);
         }
+        bed.spawn(c, meshes, look.floor.0.clone());
         edges.spawn(c, meshes, look.floor.0.clone());
     }
     // A floor cell whose behaviour the player must see: FireRed's own picture of that cell on the room's floor.
@@ -4026,7 +4019,8 @@ pub(super) fn build_ahead_scenery(
         let w = &want[*i];
         let Some(model) = models::npc_key(&w.graphics) else { continue };
         let lift = scenery.ground(preferences.letsgo_scenery, &w.map, w.cell.0 as f32, w.cell.1 as f32);
-        let entity = models::spawn(&mut c, &catalog, model, models::Role::Npc(0), Vec3::new(w.at.x, 0.025 + lift, w.at.z));
+        let y = models::ahead_swim_y(world, &scenery, preferences.letsgo_scenery, &w.map, w.cell.0 as f32, w.cell.1 as f32, model, &catalog, 0.025 + lift);
+        let entity = models::spawn(&mut c, &catalog, model, models::Role::Npc(0), Vec3::new(w.at.x, y, w.at.z));
         c.entity(entity).insert((Geometry, PersonModel(w.key), AheadPerson));
         next.push((w.key, entity));
     }
@@ -5193,13 +5187,14 @@ pub(super) fn rebuild(
         let standing = kept_people.iter().find(|(k, e)| *k == pkey && !claimed.contains(e)).map(|(_, e)| *e);
         if let Some(entity) = standing {
             claimed.push(entity);
-            carry_person(&mut c, &mut roles, entity, 0, at + Vec3::Y * (0.025 + lift));
+            let y = models::npc_key(&p.graphics).map_or(0.025 + lift, |key| models::ahead_swim_y(&s.world, &scenery, preferences.letsgo_scenery, &p.map, at.x - o.x, at.z - o.z, key, &catalog, 0.025 + lift));
+            carry_person(&mut c, &mut roles, entity, 0, Vec3::new(at.x, y, at.z));
             character(&mut c, &a, at, false, 0, Some(entity));
             continue;
         }
         sp.people_made += 1;
         let model = models::npc_key(&p.graphics).filter(|key| catalog.has(key)).map(|key| {
-            let entity = timed!(sp.models, models::spawn(&mut c, &catalog, key, models::Role::Npc(0), at + Vec3::Y * (0.025 + lift)));
+            let entity = timed!(sp.models, { let y = models::ahead_swim_y(&s.world, &scenery, preferences.letsgo_scenery, &p.map, at.x - o.x, at.z - o.z, key, &catalog, 0.025 + lift); models::spawn(&mut c, &catalog, key, models::Role::Npc(0), Vec3::new(at.x, y, at.z)) });
             c.entity(entity).insert((Geometry, PersonModel(pkey)));
             entity
         });
@@ -7367,5 +7362,32 @@ mod exit_light_tests {
         let m = exit_material();
         assert!(m.unlit);
         assert!(matches!(m.alpha_mode, AlphaMode::Add), "{:?}", m.alpha_mode);
+    }
+
+    /// S1 point 2 (the owner on Route 19's sea): the old block world's wave marks (a block 0.45 x 0.015 x 0.08 on every third water cell) floated
+    /// 0.52 over an overlay map's sea, 395 of them on Route 19. A map drawn from Let's Go's terrain has water cells and spawns none.
+    #[test]
+    fn an_overlay_map_with_water_cells_spawns_no_wave_marks() {
+        use bevy::ecs::system::RunSystemOnce;
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let map = world.map("route19").clone();
+        assert!(map.tiles.iter().any(|r| r.contains('W')), "Route 19 has water cells");
+        let mut bevy_world = bevy::ecs::world::World::new();
+        bevy_world.insert_resource(Assets::<Mesh>::default());
+        let mut art = Art::default();
+        art.colors = vec![Handle::default(); 64];
+        let preferences = Preferences::load(std::path::PathBuf::from("no-such-preferences.ini"));
+        let kit = models::Kit::default();
+        let ground = models::Heights::new(1, map.tiles[0].len() + 1, map.tiles.len() + 1, vec![0.; (map.tiles[0].len() + 1) * (map.tiles.len() + 1)]);
+        let marks = bevy_world
+            .run_system_once(move |mut c: Commands, mut meshes: ResMut<Assets<Mesh>>| {
+                spawn_map_blocks(&mut c, &art, &mut meshes, &map, &preferences, &kit, Some(&ground), false);
+            })
+            .map(|_| ())
+            .ok();
+        assert!(marks.is_some());
+        let mut q = bevy_world.query::<&Transform>();
+        let n = q.iter(&bevy_world).filter(|t| (t.scale - Vec3::new(0.45, 0.015, 0.08)).abs().max_element() < 1e-6).count();
+        assert_eq!(n, 0, "no wave mark floats over the water of an overlay map");
     }
 }
