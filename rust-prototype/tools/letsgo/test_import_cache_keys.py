@@ -14,7 +14,7 @@ import step_reach  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 F = 'import_letsgo_field'
 DOOR_ROOTS = [(F, 'door_table'), (F, 'plan')]
-RELEASED_ROOTS = [(F, 'add_roof_heights'), (F, 'released_door_panels'), (F, 'world'), ('mips', 'rewrite_glb'), ('mips', 'rehash_manifest'),
+RELEASED_ROOTS = [(F, 'released_tree_cut'), (F, 'add_roof_heights'), (F, 'released_door_panels'), (F, 'world'), ('mips', 'rewrite_glb'), ('mips', 'rehash_manifest'),
                   (F, 'released_cache_restore'), (F, 'released_cache_store'), (F, 'released_cache_snapshot'), (F, 'keep_entries')]
 
 

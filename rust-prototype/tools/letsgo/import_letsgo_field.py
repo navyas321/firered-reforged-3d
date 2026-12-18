@@ -3078,16 +3078,48 @@ def released_cut_cards(out, models, log=print):
                 log(f'{f}: {gf2glb.recut_cards(os.path.join(out, f), rec["m"], rec["texdir"])} grass card material(s) cut from their own tufts')
 
 
-def released_tree_doomed(parts, fm, ground):
-    """relfit: which triangles of a released map's model are cut. `parts` are the model's parts (area_rules.model_parts), `fm` the map's walk file, `ground(x, z)` the
-    map's ground where it is drawn. Every tree gives up the crown triangles low_crown_cut names, wherever its middle stands (trees cause D; the first design left a tree on a cell one walks on alone). Returns the predicate `doomed(tri)` that released_trees.cut_triangles takes: a triangle is named as the file shows it (middle x and z, top, a hundredth)."""
-    cut = set()
+RELEASED_FRAME = {'pallet': None, 'route1': 'pallet'}      # the map whose Let's Go frame a released map shares (tools/letsgo_released MAPS: frame_of)
+
+
+def released_root(mid, fms):
+    """c7f94c15: the root (tx, tz, scale) the released importer places `mid`'s model at: Pallet Town's own, a map that shares its frame at that root moved
+    by FireRed's connection between them (letsgo_released.same_frame). Route 1's is not Pallet Town's: it lies 40 tiles north."""
+    tx, tz, scale = RELEASED_ROOT[0], RELEASED_ROOT[1], SCALE
+    frm = RELEASED_FRAME[mid]
+    if frm is None:
+        return (tx, tz, scale)
+    tx, tz, scale = released_root(frm, fms)
+    a, b = fms[frm], fms[mid]
+    for c in a['connections']:
+        if c['map'] != mid:
+            continue
+        ox, oz = {'up': (c['offset'], -len(b['tiles'])), 'down': (c['offset'], len(a['tiles'])),
+                  'left': (-len(b['tiles'][0]), c['offset']), 'right': (len(a['tiles'][0]), c['offset'])}[c['direction']]
+        return (tx - ox, tz - oz, scale)
+    raise ValueError(f'{mid} is not connected to {frm}: no shared Let\'s Go frame')
+
+
+def released_tree_doomed(parts, fm, ground, root=(0.0, 0.0, 1.0)):
+    """relfit: which triangles of a released map's model are cut. `parts` are the model's parts (area_rules.model_parts) placed at `root` (tx, tz, scale: tiles), `fm` the
+    map's walk file, `ground(x, z)` the map's ground where it is drawn. Every tree gives up the crown triangles low_crown_cut names, wherever its middle stands (trees cause
+    D; the first design left a tree on a cell one walks on alone). Returns the predicate `doomed(tri)` that released_trees.cut_triangles takes. The FILE holds the model's own
+    units (a tile is 100), so a triangle of the file is placed at `root` (x * scale + tx, y * scale, z * scale + tz) before it is looked for (c7f94c15: the keys were tiles and
+    the file's triangles raw units, so nothing matched). A triangle is the same one when its middle and top agree to a thousandth of a tile."""
+    tx, tz, s = root
+    cut = {}
     for t in area_rules.things(parts):
         if t['kind'] != 'tree':
             continue
         for tri in area_rules.low_crown_cut(t['parts'], fm, ground):
-            cut.add(area_rules.tri_key(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3, max(v[1] for v in tri)))
-    return lambda tri: area_rules.tri_key(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3, max(v[1] for v in tri)) in cut
+            k = (sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3, max(v[1] for v in tri))
+            cut.setdefault((round(k[0] * 20), round(k[1] * 20), round(k[2] * 20)), []).append(k)
+
+    def doomed(tri):
+        k = (sum(v[0] for v in tri) / 3 * s + tx, sum(v[2] for v in tri) / 3 * s + tz, max(v[1] for v in tri) * s)
+        b = (round(k[0] * 20), round(k[1] * 20), round(k[2] * 20))
+        return any(abs(m[0] - k[0]) < 1e-3 and abs(m[1] - k[1]) < 1e-3 and abs(m[2] - k[2]) < 1e-3
+                   for dx in (-1, 0, 1) for dz in (-1, 0, 1) for dy in (-1, 0, 1) for m in cut.get((b[0] + dx, b[1] + dz, b[2] + dy), ()))
+    return doomed
 
 
 def released_tree_cut(out, models, fms, log=print):
@@ -3096,10 +3128,11 @@ def released_tree_cut(out, models, fms, log=print):
     changes. Measured where the tree is drawn, on the map's own ground (<map>_height.json). No scale or move: the cut alone. Which triangles: released_tree_doomed."""
     import released_trees
     for mid in released_trees.released_ids(MAPS):
-        rec = models.get('area02', RELEASED_MODEL[mid], (RELEASED_ROOT[0], RELEASED_ROOT[1], SCALE))
+        root = released_root(mid, fms)
+        rec = models.get('area02', RELEASED_MODEL[mid], root)
         hj = json.load(open(os.path.join(out, mid + '_height.json'), encoding='utf-8'))
         ground = lambda x, z, hj=hj: terrain.sample(hj['res'], hj['grid'], x, z)
-        doomed = released_tree_doomed(models.aparts(rec), fms[mid], ground)
+        doomed = released_tree_doomed(models.aparts(rec), fms[mid], ground, root)
         for f in sorted(os.listdir(out)):
             if re.fullmatch(re.escape(mid) + r'_\d+\.glb', f):
                 path = os.path.join(out, f)
