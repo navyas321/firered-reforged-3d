@@ -626,7 +626,6 @@ def _mix(rows, corners, ws, normal=False, floats=True):
     return out
 
 
-SHEET_RIM = 3   # W3c: the land cells within this many cells of a kept pond's water cells lose the game's sheet
 BED_DEPTH = 0.3   # W7e: the flat bed under a pond lies this far under its water: exactly where the bank faces (W8, SHORE_DOWN) end, so no slit stands between a bank's foot and the bed
 BED_FILE = '%s_bed.glb'
 BED = 0.6        # W7: how far under a FireRed water cell's water a piece of ground lies before it is a bed the cut takes (a step: more than the water is deep to walk in)
@@ -1327,18 +1326,12 @@ def apply(out, mid, fm, log=print, maps=None):
     past_counts = [a + b for a, b in zip(past_counts, rect_counts)]
     # W3c (owner 12-17, the strip across Pallet's pond): the game's sheet overran a kept pond by a strip over the land beside it (Pallet row 16, 0.4 north
     # of the bank), so water showed on both sides of the bank face and the face stood across the water. On a map that keeps a pond (`bed`), the sheet and
-    # waves are cut to the water cells: nothing of them lies over a land cell beside the water.
-    rim = set()      # RIM: the sheet's overrun reaches two cells out on Pallet (and Route 21 North); three are cut
+    # waves are cut to the water cells: nothing of them lies over any cell that is not water, at any distance.
+    rim = set()
     if bed:
         wh, ww = len(fm['tiles']), len(fm['tiles'][0])
-        for (x, z), t in ((c, fm['tiles'][c[1]][c[0]]) for c in bed if 0 <= c[0] < ww and 0 <= c[1] < wh):
-            if t != 'W':
-                continue
-            for dx in range(-SHEET_RIM, SHEET_RIM + 1):
-                for dz in range(-SHEET_RIM, SHEET_RIM + 1):
-                    n = (x + dx, z + dz)
-                    if 0 <= n[0] < ww and 0 <= n[1] < wh and fm['tiles'][n[1]][n[0]] != 'W':
-                        rim.add(n)
+        # No distance bound: the sheet of a kept-pond map lies over no cell that is not water, however far from the pond it overran (the importer's count NONWETALL says so).
+        rim = {(x, z) for z in range(wh) for x in range(ww) if fm['tiles'][z][x] != 'W'}
     rim_counts = [cut_ground(f, {c: float('-inf') for c in rim}, WATER_SHEET, edges=edges, kinds={gf2glb.KIND_WATER, gf2glb.KIND_WAVE}) if rim else 0 for f in files]
     past_counts = [a + b for a, b in zip(past_counts, rim_counts)]
 
