@@ -75,8 +75,8 @@ pub(super) fn cost_between(before: Cost, now: Cost) -> (f32, Option<f32>) {
 /// import, memory paged out) or on something outside the process; its line names the stall and the render frame beside it. C09 failed so at
 /// 9d039ccf (MOVE_BULLET_SEED's first frame, 140 ms, the kit's own part 0.03 ms, beside 242 stalls of up to 8 s) and at 02041f38 (MOVE_WILL_O_WISP's
 /// first frame, 73 ms, this process at 0 ms of CPU and the PC 2% busy). With no CPU numbers (not Windows) the wall time alone.
-fn outside_the_kit(made: u32, look_frame: u32, cpu_ms: Option<f32>) -> Option<String> {
-    if made == 0 && look_frame != 1 {
+fn outside_the_kit(made: u32, pieces_made: bool, look_frame: u32, cpu_ms: Option<f32>) -> Option<String> {
+    if made == 0 && (look_frame != 1 || !pieces_made) {
         return Some("nothing built in it".into());
     }
     let cpu = cpu_ms?;
@@ -466,18 +466,27 @@ mod tests {
     /// 73 ms with this process at 0 ms of CPU (the PC 2% busy), waited outside the process; the kit's own part of it was 0.03 ms.
     #[test]
     fn a_slow_first_frame_is_the_kits_only_when_the_process_worked_through_it() {
-        assert!(outside_the_kit(0, 1, Some(0.)).is_some_and(|why| why.contains("0 ms of CPU")));
+        assert!(outside_the_kit(0, true, 1, Some(0.)).is_some_and(|why| why.contains("0 ms of CPU")));
         // Three of Windows' clock ticks (about 15.6 ms each) are not over the bar; four are.
-        assert!(outside_the_kit(0, 1, Some(46.875)).is_some());
-        assert_eq!(outside_the_kit(0, 1, Some(62.5)), None);
+        assert!(outside_the_kit(0, true, 1, Some(46.875)).is_some());
+        assert_eq!(outside_the_kit(0, true, 1, Some(62.5)), None);
         // A shared material made during a look, worked through, fails on any frame of it.
-        assert_eq!(outside_the_kit(1, 7, Some(125.)), None);
-        assert!(outside_the_kit(1, 7, Some(15.625)).is_some());
+        assert_eq!(outside_the_kit(1, true, 7, Some(125.)), None);
+        assert!(outside_the_kit(1, true, 7, Some(15.625)).is_some());
         // A later frame that built nothing is outside whatever its CPU (the kit made nothing in it).
-        assert!(outside_the_kit(0, 2, Some(400.)).is_some_and(|why| why.contains("nothing built")));
+        assert!(outside_the_kit(0, true, 2, Some(400.)).is_some_and(|why| why.contains("nothing built")));
         // No CPU numbers (not Windows; on Windows the run fails by name): the wall time alone, as before.
-        assert_eq!(outside_the_kit(0, 1, None), None);
-        assert_eq!(outside_the_kit(2, 9, None), None);
+        assert_eq!(outside_the_kit(0, true, 1, None), None);
+        assert_eq!(outside_the_kit(2, true, 9, None), None);
+    }
+
+    /// C09 (BUG-2636598a) at 1.1.0: five first frames of 72 to 456 ms with 0 shared materials made and "pieces made this frame: false" (the PC 100% busy
+    /// with test runs beside the game) failed the run: a first frame that built nothing (no material, no pieces) is outside the kit whatever its CPU.
+    #[test]
+    fn a_first_frame_that_made_no_pieces_and_no_material_is_outside_the_kit() {
+        assert!(outside_the_kit(0, false, 1, Some(400.)).is_some_and(|why| why.contains("nothing built")), "a busy PC's CPU is no work of the kit's");
+        assert_eq!(outside_the_kit(0, true, 1, Some(400.)), None, "its pieces were made in it and the process worked through it: the kit's");
+        assert_eq!(outside_the_kit(1, false, 1, Some(400.)), None, "a material made in it: the kit's");
     }
 
     /// A run ends only when every still it asked for has been written: the first one not yet back holds the run, in the order asked.
@@ -1205,7 +1214,7 @@ pub(super) fn drive(
                     // Built something in this frame (a shared material, or the look's pieces on its first frame) and worked through it: it
                     // fails. Otherwise the stall is outside the kit, reported with why and not failed (`outside_the_kit`).
                     // `cost` is None only on the run's first frame (no reading before it), which never has a look, or after the named failure above.
-                    let outside = outside_the_kit(made, sm.look_frame, cost.map(|(cpu_ms, _)| cpu_ms));
+                    let outside = outside_the_kit(made, draw.spawned, sm.look_frame, cost.map(|(cpu_ms, _)| cpu_ms));
                     let spent = match cost {
                         Some((cpu_ms, Some(pc_busy))) => format!("; this process used {cpu_ms:.0} ms of CPU in it, the whole PC was {pc_busy:.0}% busy (both in Windows' clock ticks, about 15.6 ms)"),
                         Some((cpu_ms, None)) => format!("; this process used {cpu_ms:.0} ms of CPU in it (in Windows' clock ticks, about 15.6 ms)"),

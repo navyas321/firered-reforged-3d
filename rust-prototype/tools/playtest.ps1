@@ -531,8 +531,8 @@ function Add-Fault($F, $Ctx) {
         $rec = $found.Rec
         Set-Prop $rec 'seen' (@($rec.seen) + @($seen))
         Set-Prop $rec 'count' ([int]$rec.count + 1)
-        # A loss after its record was closed is never hidden in the closed record: it comes back open.
-        $came = (($found.Folder -eq 'fixed') -and (Test-HoldsFix $rec "$($Ctx.commit)")) -or ($lostOne -and $found.Folder -eq 'closed')
+        # A fault (a loss, a failed check) seen after its record was closed is never hidden in the closed record: it comes back open (C09, BUG-2636598a).
+        $came = (($found.Folder -eq 'fixed') -and (Test-HoldsFix $rec "$($Ctx.commit)")) -or ($found.Folder -eq 'closed')
         # A record that never came back has no came_back: @($null) would carry a null row in front of the first one.
         if ($came) { Set-Prop $rec 'came_back' (@($rec.came_back | Where-Object { $null -ne $_ }) + @($seen)) }
         Save-Json $found.Path $rec
