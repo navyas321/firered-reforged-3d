@@ -407,11 +407,28 @@ pub fn ledge_face_quad(m: &Map, cx: f32, cz: f32, step: f32) -> Option<bool> {
 
 /// What the ground drawing asks for a quad centred at (`cx`, `cz`): `ledge_face_quad`, on a map whose ground says it is drawn by FireRed's cells (`walked_ground`) and
 /// for a quad inside the map (the quad on the foot side of a jump edge is in a plain cell, not in a ledge cell, and is answered here too).
-pub fn ground_quad_ledge_face(m: &Map, walked_ground: bool, cx: f32, cz: f32, step: f32) -> Option<bool> {
+pub fn ground_quad_ledge_face(m: &Map, covered: &std::collections::HashSet<(i32, i32)>, walked_ground: bool, cx: f32, cz: f32, step: f32) -> Option<bool> {
     if !walked_ground || !m.in_bounds(Cell(cx.round() as i32, cz.round() as i32)) {
         return None;
     }
-    ledge_face_quad(m, cx, cz, step)
+    let face = ledge_face_quad(m, cx, cz, step);
+    // BUG-247379e8: a ledge cell Let's Go's own cliff piece lies over is cliffed by that piece: the game draws no face of its own there.
+    if face == Some(true) && ledge_face_owner(m, cx, cz).is_some_and(|c| covered.contains(&c)) {
+        return Some(false);
+    }
+    face
+}
+
+/// The ledge cell whose jump edge the quad centred at (`cx`, `cz`) is the face of (`ledge_face_quad` said `Some(true)`): the cell itself, or the one beside it that drops onto this cell.
+pub fn ledge_face_owner(m: &Map, cx: f32, cz: f32) -> Option<(i32, i32)> {
+    let (x, z) = (cx.round() as i32, cz.round() as i32);
+    if ledge_drop(m, x, z).is_some() {
+        return Some((x, z));
+    }
+    [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter().find_map(|d| {
+        let (lx, lz) = (x - d.0, z - d.1);
+        if ledge_drop(m, lx, lz) == Some(d) { Some((lx, lz)) } else { None }
+    })
 }
 
 /// D-360 (the cut's section 3): on a map with no ground heights of its own (dressed with the kit), the ground is not
@@ -1941,11 +1958,11 @@ mod tests {
         let mut m = map(&["XLLX", "...."], vec![1; 8]);
         m.behaviors = vec![0, MB_JUMP_SOUTH, MB_JUMP_SOUTH, 0, 0, 0, 0, 0];
         let step = 0.25;
-        assert_eq!(ground_quad_ledge_face(&m, true, 1.0, 0.625, step), Some(true), "the foot side, in a '.' cell");
-        assert_eq!(ground_quad_ledge_face(&m, true, 1.0, 0.375, step), Some(true), "the ledge side");
-        assert_eq!(ground_quad_ledge_face(&m, true, 1.0, 0.875, step), None, "the foot below the face is the caller's rule");
-        assert_eq!(ground_quad_ledge_face(&m, false, 1.0, 0.625, step), None, "a ground file that does not say walked_ground keeps the quad's own rise");
-        assert_eq!(ground_quad_ledge_face(&m, true, -1.0, 0.375, step), None, "outside the map");
+        assert_eq!(ground_quad_ledge_face(&m, &Default::default(), true, 1.0, 0.625, step), Some(true), "the foot side, in a '.' cell");
+        assert_eq!(ground_quad_ledge_face(&m, &Default::default(), true, 1.0, 0.375, step), Some(true), "the ledge side");
+        assert_eq!(ground_quad_ledge_face(&m, &Default::default(), true, 1.0, 0.875, step), None, "the foot below the face is the caller's rule");
+        assert_eq!(ground_quad_ledge_face(&m, &Default::default(), false, 1.0, 0.625, step), None, "a ground file that does not say walked_ground keeps the quad's own rise");
+        assert_eq!(ground_quad_ledge_face(&m, &Default::default(), true, -1.0, 0.375, step), None, "outside the map");
         // Every L cell of FireRed's real maps has a jump behaviour, so ledge_face_quad's named stop is never reached by the game's data.
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         for map in &world.maps {
@@ -1955,6 +1972,19 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_ledge_cell_a_lets_go_cliff_piece_covers_draws_no_face_of_the_games_own() {
+        // BUG-247379e8: Let's Go's own cliff piece is the cliff on a covered ledge cell; the game's cliff-picture face over it drew a flat tan top.
+        let mut m = map(&[".", "L", "."], vec![1; 3]);
+        m.behaviors = vec![0, MB_JUMP_SOUTH, 0];
+        let step = 0.25;
+        let covered: std::collections::HashSet<(i32, i32)> = [(0, 1)].into_iter().collect();
+        assert_eq!(ground_quad_ledge_face(&m, &covered, true, 0.0, 1.375, step), Some(false), "the jump edge's quad in the covered cell");
+        assert_eq!(ground_quad_ledge_face(&m, &covered, true, 0.0, 1.625, step), Some(false), "the foot-side quad of the same edge");
+        assert_eq!(ground_quad_ledge_face(&m, &Default::default(), true, 0.0, 1.375, step), Some(true), "an uncovered ledge keeps today's face");
+        assert_eq!(ground_quad_ledge_face(&m, &Default::default(), true, 0.0, 1.625, step), Some(true), "its foot side too");
     }
 
     #[test]

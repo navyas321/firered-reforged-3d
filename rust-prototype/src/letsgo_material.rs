@@ -53,6 +53,8 @@ const F_SCENT_OBJECT: u32 = 4194304;
 const F_LEAVES: u32 = 8388608;
 /// An overlay decal (`is_overlay_decal`): only the pipeline reads this bit (its depth bias), the shader never does.
 const F_DECAL: u32 = 16777216;
+/// A room's pool surface (`pool_water`): the sea's water look in a lighter pool tone (letsgo_field.wgsl).
+const F_POOL: u32 = 33554432;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -833,10 +835,11 @@ pub(super) fn swap(
             flags &= !(1 << 1);
         }
         let discard = lg["discard"].as_f64().unwrap_or(0.) as f32;
-        let discard = if matches!(base.alpha_mode, AlphaMode::Mask(_)) { discard.clamp(0.0, 0.6).max(if discard > 0. { 0.35 } else { 0. }) } else { 0. };
+        let discard = if kind == KIND_WATER { 0. } else if matches!(base.alpha_mode, AlphaMode::Mask(_)) { discard.clamp(0.0, 0.6).max(if discard > 0. { 0.35 } else { 0. }) } else { 0. };
         let scroll: Vec<f32> = lg["scroll"].as_array().into_iter().flatten().filter_map(|x| x.as_f64()).map(|x| x as f32).collect();
         let sc = |i: usize| *scroll.get(i).unwrap_or(&0.);
         let mut std = base.clone();
+        std.alpha_mode = whole_water(kind, std.alpha_mode);
         if eye {
             std.reflectance = 0.;
         }
@@ -905,18 +908,84 @@ pub(super) fn swap(
         if kind == KIND_SKY {
             c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver, SkyPart));
         }
+        if !receives_shadows(kind) {
+            c.entity(entity).insert(bevy::light::NotShadowReceiver);
+        }
         if kind == KIND_GAS {
             gas_entity(&mut c, entity, shading.effects);
         }
     }
 }
 
+/// A room's pool (Misty's gym, presentation.rs RC-27) takes the sea's water look: its ripples, body and soft highlight, in a lighter pool tone, see-through to the
+/// pool's floor and sides. The surface is built by the game over the room's water cells (not a mesh of the room model), so no glTF extras mark it for `swap`;
+/// this gives each such surface one shared field material of the water kind, without textures (the shader's own bands and ripples).
+pub(super) fn pool_water(
+    mut c: Commands,
+    pools: Query<Entity, (With<super::presentation::PoolWater>, Without<LgSeen>)>,
+    mut field: ResMut<Assets<FieldMaterial>>,
+    fade_buffer: Res<FadeBuffer>,
+    p: Res<Preferences>,
+    mut shared: Local<Option<Handle<FieldMaterial>>>,
+) {
+    for entity in &pools {
+        let handle = shared.get_or_insert_with(|| {
+            field.add(FieldMaterial {
+                base: StandardMaterial { base_color: Color::srgba(0.55, 0.85, 0.92, 0.8), perceptual_roughness: 0.3, reflectance: 0.5, alpha_mode: AlphaMode::Blend, ..default() },
+                extension: LgExt {
+                    p: LgParams {
+                        kind: KIND_WATER,
+                        flags: F_POOL | if p.letsgo_shading { F_ON } else { 0 },
+                        discard: 0.,
+                        light_ref: LIGHT_REF,
+                        shadow: Vec4::ONE,
+                        rim_color: Vec4::ONE,
+                        rim: Vec4::ZERO,
+                        base: Vec4::ONE,
+                        deep: Vec4::ONE,
+                        scroll_a: Vec4::new(0.6, 0.4, -0.5, 0.7),
+                        scroll_b: Vec4::ZERO,
+                        tune: TUNE,
+                        white: Vec4::ZERO,
+                        stripe: Vec4::ZERO,
+                        stripe_field: Vec4::ZERO,
+                        stripe_edge: Vec4::ZERO,
+                        stripe_middle: Vec4::ZERO,
+                    },
+                    t0: None,
+                    t1: None,
+                    t2: None,
+                    t3: None,
+                    t4: None,
+                    t5: None,
+                    cloud: None,
+                    fade: fade_buffer.0.clone(),
+                },
+            })
+        });
+        c.entity(entity)
+            .remove::<MeshMaterial3d<StandardMaterial>>()
+            .insert((MeshMaterial3d(handle.clone()), LgSeen, bevy::light::NotShadowReceiver));
+    }
+}
+
+/// S1 point 1 / S3 (the owner on Route 19's sea): water takes no hard shadow. A person's or a Pokemon's cast shadow lay on the sea as on a floor; Let's
+/// Go's water (the sheet and its foam) is a see-through surface that the shadows of what stands in it do not mark.
+pub(super) fn receives_shadows(kind: u32) -> bool {
+    !matches!(kind, KIND_WATER | KIND_WAVE)
+}
 /// A gas mesh casts and takes no shadow (D-82 X-3) and is hidden only with `--no-model-effects`.
 fn gas_entity(c: &mut Commands, entity: Entity, effects: bool) {
     c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
     if !effects {
         c.entity(entity).insert(Visibility::Hidden);
     }
+}
+
+/// S2: Let's Go draws its water blended (its shader mixes the wave pictures over what lies under it); the converter's glb says MASK, which cut the sheet
+/// into holes (what lay under it showed through a wave-shaped lattice, and a pond whose bed was cut showed the void). The water is drawn whole.
+pub(crate) fn whole_water(kind: u32, mode: AlphaMode) -> AlphaMode {
+    if kind == KIND_WATER && matches!(mode, AlphaMode::Mask(_)) { AlphaMode::Blend } else { mode }
 }
 
 /// The blend a Brilliant Diamond material is drawn with, which glTF cannot say: `extras.lg.blend`, written by tools/letsgo/bdsp_reader.py from
@@ -2424,5 +2493,18 @@ mod chain_tests {
         let picture = app.world().resource::<Assets<Image>>().get(&leaf).expect("the leaf");
         assert_eq!(picture.asset_usage, RenderAssetUsages::default(), "it keeps both worlds' usage: no material holds it");
         std::fs::remove_dir_all(&dir).expect("the test removes its own folder");
+    }
+
+    /// S3: water (the sheet and its foam) takes no hard shadow; everything else keeps taking it.
+    #[test]
+    fn water_and_its_foam_take_no_shadows_and_other_kinds_do() {
+        use super::{receives_shadows, whole_water, KIND_WATER, KIND_WAVE};
+        use bevy::prelude::AlphaMode;
+        assert_eq!(whole_water(KIND_WATER, AlphaMode::Mask(0.5)), AlphaMode::Blend, "the sea is drawn whole, not cut into holes");
+        assert_eq!(whole_water(KIND_WAVE, AlphaMode::Mask(0.5)), AlphaMode::Mask(0.5), "foam keeps its cut-out");
+        assert!(!receives_shadows(KIND_WATER) && !receives_shadows(KIND_WAVE));
+        for kind in [0u32, 1, 2, 3, 4, 7, 8, 10] {
+            assert!(receives_shadows(kind), "kind {kind} keeps its shadows");
+        }
     }
 }

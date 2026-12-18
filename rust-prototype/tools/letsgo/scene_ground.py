@@ -592,3 +592,97 @@ def shear_y(path, axis, plane, slope):
             mm = ([min(v[c] for v in pos) for c in range(3)], [max(v[c] for v in pos) for c in range(3)])
             done[acc] = prim["attributes"]["POSITION"] = _add(j, blob, raw, "VEC3", 5126, 34962, len(pos), mm)
     _write(path, j, blob)
+
+
+def dark_pocket(path, face, side, depth, floor, height, half=0.5, shade=(0.02, 0.02, 0.02)):
+    """BUG-2071c0c1: the dark inside of an opening cut into a building's wall: a floor-to-`height` box of four dark quads (back, two sides, top), open to the
+    front, `depth` cells deep from the wall face `face` (x, z in tiles) along `side` (the unit step into the wall), `half` cells either side of its middle.
+    Written into the glb under its root node (the building's `letsgo_root`: model units on tile coordinates), one dark material, both sides drawn."""
+    j, blob = _read(path)
+    root_i = next(i for i, n in enumerate(j["nodes"]) if n.get("name") == "letsgo_root")
+    tx, _, tz = j["nodes"][root_i].get("translation", [0.0, 0.0, 0.0])
+    sc = j["nodes"][root_i].get("scale", [1.0])[0]
+    fx, fz = face
+    sx, sz = side
+    px, pz = -sz, sx      # along the wall
+    def pt(u, v, y):      # u along the wall from the face's middle, v into the wall
+        return (fx + px * u + sx * v, y, fz + pz * u + sz * v)
+    y0, y1 = floor, floor + height
+    quads = [(pt(-half, depth, y0), pt(half, depth, y0), pt(half, depth, y1), pt(-half, depth, y1)),
+             (pt(-half, 0, y0), pt(-half, depth, y0), pt(-half, depth, y1), pt(-half, 0, y1)),
+             (pt(half, 0, y0), pt(half, depth, y0), pt(half, depth, y1), pt(half, 0, y1)),
+             (pt(-half, 0, y1), pt(half, 0, y1), pt(half, depth, y1), pt(-half, depth, y1))]
+    pos, idx = [], []
+    for q in quads:
+        base = len(pos)
+        for x, y, z in q:
+            pos.append(((x - tx) / sc, y / sc, (z - tz) / sc))
+        idx += [base, base + 1, base + 2, base, base + 2, base + 3]
+    flat = lambda vs: b"".join(struct.pack("<%df" % len(v), *v) for v in vs)
+    mm = ([min(p[k] for p in pos) for k in range(3)], [max(p[k] for p in pos) for k in range(3)])
+    attrs = dict(POSITION=_add(j, blob, flat(pos), "VEC3", 5126, 34962, len(pos), mm),
+                 NORMAL=_add(j, blob, flat([(0.0, 1.0, 0.0)] * len(pos)), "VEC3", 5126, 34962, len(pos)),
+                 TEXCOORD_0=_add(j, blob, flat([(0.0, 0.0)] * len(pos)), "VEC2", 5126, 34962, len(pos)))
+    ind = _add(j, blob, struct.pack("<%dH" % len(idx), *idx), "SCALAR", 5123, 34963, len(idx))
+    j.setdefault("materials", []).append(dict(name="dark_inside", doubleSided=True, pbrMetallicRoughness=dict(
+        baseColorFactor=[shade[0], shade[1], shade[2], 1.0], metallicFactor=0.0, roughnessFactor=1.0)))
+    j["meshes"].append(dict(name="dark_inside", primitives=[dict(attributes=attrs, indices=ind, material=len(j["materials"]) - 1)]))
+    j["nodes"].append(dict(name="dark_inside", mesh=len(j["meshes"]) - 1))
+    j["nodes"][root_i].setdefault("children", []).append(len(j["nodes"]) - 1)
+    _write(path, j, blob)
+
+
+def mirror_glb(path, axis, plane):
+    """BUG-70e70b97 (a gate with ONE door of its own, drawn again from its other door): a placed building's glb reflected in the plane `axis` (0 = x, 2 = z) =
+    `plane` (tile coordinates). Positions are reflected, normals flip along the axis, tangents too (and their handedness), and the triangles' winding turns so
+    the faces still face outward. Heights and picture coordinates stay."""
+    j, blob = _read(path)
+    root = next((n for n in j["nodes"] if n.get("name") == "letsgo_root"), None)
+    if root is None:
+        raise SystemExit(f"scene_ground: {path} has no letsgo_root node: the building is not mirrored")
+    tx, _, tz = root.get("translation", [0.0, 0.0, 0.0])
+    sc = root.get("scale", [1.0])[0]
+    origin = tx if axis == 0 else tz
+    c = 0 if axis == 0 else 2
+    body = bytes(blob)
+    drawn = {nd["mesh"] for nd in j["nodes"] if "mesh" in nd}
+    done_attr, done_idx = {}, {}
+    for mi, mesh in enumerate(j["meshes"]):
+        if mi not in drawn:
+            continue
+        for prim in mesh["primitives"]:
+            attrs = prim["attributes"]
+            for k in ("POSITION", "NORMAL", "TANGENT"):
+                if k not in attrs:
+                    continue
+                acc = attrs[k]
+                if (k, acc) in done_attr:
+                    attrs[k] = done_attr[(k, acc)]
+                    continue
+                if j["accessors"][acc]["componentType"] != 5126:
+                    raise SystemExit(f"scene_ground: the part has {k} that is not floats: not mirrored")
+                vs = [list(v) for v in scene_fit._accessor(j, body, acc)]
+                for v in vs:
+                    if k == "POSITION":
+                        v[c] = 2.0 * (plane - origin) / sc - v[c]
+                    else:
+                        v[c] = -v[c]
+                        if k == "TANGENT":
+                            v[3] = -v[3]
+                raw = b"".join(struct.pack("<%df" % len(v), *v) for v in vs)
+                mm = ([min(v[i] for v in vs) for i in range(3)], [max(v[i] for v in vs) for i in range(3)]) if k == "POSITION" else None
+                kind = {3: "VEC3", 4: "VEC4"}[len(vs[0])]
+                done_attr[(k, acc)] = attrs[k] = _add(j, blob, raw, kind, 5126, 34962, len(vs), mm)
+            if "indices" in prim:
+                acc = prim["indices"]
+                if acc not in done_idx:
+                    idx = [i[0] for i in scene_fit._accessor(j, body, acc)]
+                    for t in range(0, len(idx) - 2, 3):
+                        idx[t + 1], idx[t + 2] = idx[t + 2], idx[t + 1]
+                    done_idx[acc] = _add(j, blob, struct.pack("<%dI" % len(idx), *idx), "SCALAR", 5125, 34963, len(idx))
+                prim["indices"] = done_idx[acc]
+            else:
+                n = len(scene_fit._accessor(j, body, attrs["POSITION"]))
+                idx = [i for t in range(0, n - 2, 3) for i in (t, t + 2, t + 1)]
+                prim["indices"] = _add(j, blob, struct.pack("<%dI" % len(idx), *idx), "SCALAR", 5125, 34963, len(idx))
+    _write(path, j, blob)
