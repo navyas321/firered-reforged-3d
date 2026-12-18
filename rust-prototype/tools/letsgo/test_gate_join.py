@@ -207,3 +207,28 @@ def test_the_parts_of_a_mirrored_placement_land_on_the_reflected_world_points():
     out = F.mirrored_parts([dict(tris=[tri])], pl, 0, plane)[0]['tris'][0][1]
     for v, m in zip((tri[1][0], tri[1][2], tri[1][1]), out):
         assert abs(world(m)[0] - (2 * plane - world(v)[0])) < 1e-9 and abs(world(m)[1] - world(v)[1]) < 1e-9 and m[1] == v[1]
+
+
+def test_a_west_copy_cut_over_its_own_sealed_row_still_mirrors_but_not_one_cut_over_a_cell_one_walks_on():
+    # BUG-70e70b97, candidate 1: Route 16's lower gate stood over (23,13), a cell of the sealed row (22..25, 13: free). Its placement is cut over that
+    # cell. A cut over the free cells alone leaves the copy clean, so it may be mirrored for the other door; a cut over a cell anyone can reach, or
+    # cells still covered, keeps today's refusal.
+    free = {(22, 13), (23, 13), (24, 13), (25, 13), (20, 13), (27, 13)}
+    assert J.mirror_source_ok(dict(cells=[], cut=[(23, 13)]), free), 'cut over the sealed row only: mirrors'
+    assert J.mirror_source_ok(dict(cells=[], cut=[]), free) and J.mirror_source_ok(dict(cells=[]), free)
+    assert not J.mirror_source_ok(dict(cells=[], cut=[(23, 13), (30, 9)]), free), 'a cut over a cell one can reach: refused as before'
+    assert not J.mirror_source_ok(dict(cells=[(24, 12)], cut=[]), free), 'a covered walkable cell: refused as before'
+    assert not J.mirror_source_ok(None, free)
+
+
+def test_a_copy_that_fits_only_below_full_size_is_stretched_within_a_cap_that_reaches_the_plane():
+    # BUG-70e70b97, candidate 2: the sealed row makes the lower gate fit at 0.8, so each half is 2.15 long from its door, not 2.69. To reach the plane
+    # (23.5, past it by the margin) it needs 1.40 of its placed size; the cap of D-595 (15%) counts against the model's FULL size: 0.8 * 1.40 = 1.12.
+    plane = 23.5
+    s = J.stretch_for_placed(20.5, 20.5 + 2.69 * 0.8, plane, 'low', scale=0.8)
+    assert s is not None and 1.39 < s < 1.42, 'the half reaches the plane'
+    assert 0.8 * s <= J.STRETCH_MAX, 'and stays within 15% of the model'
+    assert J.stretch_for_placed(26.5, 26.5 - 2.69 * 0.8, plane, 'high', scale=0.8) == s
+    assert J.stretch_for_placed(20.5, 20.5 + 2.69 * 0.5, plane, 'low', scale=0.5) is None, 'at half size the whole model would be stretched over 15%: refused'
+    assert J.stretch_for_placed(20.5, 23.19, plane, 'low', scale=1.0) == J.stretch_needed(20.5, 23.19, plane, 'low'), 'full size: unchanged'
+    assert J.stretch_for_placed(20.5, 24.0, plane, 'low', scale=0.8) == 1.0, 'a half that reaches the plane is left'
