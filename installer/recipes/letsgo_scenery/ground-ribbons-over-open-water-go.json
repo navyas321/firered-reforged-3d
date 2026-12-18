@@ -1,0 +1,17 @@
+{
+  "id": "ground-ribbons-over-open-water-go",
+  "areas": [
+    "route24",
+    "route25",
+    "route11",
+    "route18",
+    "route14",
+    "route12",
+    "route20",
+    "cinnabar_island",
+    "cerulean_cave_1f"
+  ],
+  "changes": "Let's Go's ground triangles narrower than 0.05 of a tile that lie or tilt over the open part of FireRed's water (not its shore half, not land, and past a map's edge only where the connected map's water is) are taken off: Route 24 hung a thin green ribbon in the air at the foot of the bridge. Thin upright faces (kerbs, a pier's edge) and every other material stay.",
+  "gains": "no thin green ribbon hanging over the river at Route 24's bridge, and no ground slivers over open water",
+  "at": "1.1.0"
+}
