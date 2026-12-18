@@ -13,9 +13,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import script_songs  # noqa: E402
 import test_script_coverage as cov  # noqa: E402
 
-# Songs a script asks for that Setup does not render yet: Seven Island's (267) and the Champion's room's scene song (312: its script is not
-# walked yet). Render one (import_music.py: MAP_SONGS, recipe up) before its script is walked.
-NOT_RENDERED_YET = {267, 312}
+# Songs a script asks for that Setup does not render yet: Seven Island's (267). The Champion's room's scene song (312) was named here until Setup began
+# to render it (import_music.py, row "boss-battle-songs": MUS_VICTORY_GYM_LEADER is also the song after a Gym Leader's and the Champion's battle), so it
+# leaves this list. Render one (import_music.py: MAP_SONGS, recipe up) before its script is walked.
+NOT_RENDERED_YET = {267}
 
 
 class ScriptSongs(unittest.TestCase):

@@ -107,7 +107,26 @@ pub struct Trainer {
     #[serde(default)]
     pub items: Vec<u16>,
 }
+/// What a trainer's class makes of his battle's music (pokemon.c GetBattleBGM and battle_main.c's win music, both by trainerClass): the Champion's own
+/// song, the Gym Leaders' and the Elite Four's, or the ordinary trainer's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FoeRank {
+    #[default]
+    Ordinary,
+    Leader,
+    EliteFour,
+    Champion,
+}
 impl Trainer {
+    /// The rank of the trainer's class, read from the class the imported data holds (`cls`, FireRed's trainer_class_names.h: LEADER, ELITE FOUR, CHAMPION).
+    pub fn rank(&self) -> FoeRank {
+        match self.cls.as_str() {
+            "LEADER" => FoeRank::Leader,
+            "ELITE FOUR" => FoeRank::EliteFour,
+            "CHAMPION" => FoeRank::Champion,
+            _ => FoeRank::Ordinary,
+        }
+    }
     /// GetTrainerMoneyToGive: the class's base times the last Pokémon's level times 4, twice that in a
     /// double battle.
     pub fn prize(&self) -> u32 {
