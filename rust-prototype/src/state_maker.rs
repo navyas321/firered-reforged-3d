@@ -242,7 +242,7 @@ fn route_recipe(spec: &str, has_state_in: bool, world: &World) -> Result<Recipe,
         recipe.steps.push(step_of(makes, &format!("leg {l}")));
         level = makes.team.as_ref().map(team_level).transpose()?.or(level);
         place = makes.place.as_ref().map(|p| p.map.clone()).or(place);
-        party = makes.party.as_ref().map(|p| p.iter().map(|g| Give { species: g.species.clone(), level: g.level, teach: g.teach.clone(), friendship: g.friendship , ..Default::default() }).collect()).or(party);
+        party = makes.party.as_ref().map(|p| p.iter().map(|g| Give { species: g.species.clone(), level: g.level, teach: g.teach.clone(), friendship: g.friendship, ivs: g.ivs, evs: g.evs, held_item: g.held_item.clone(), moves: g.moves.clone() }).collect()).or(party);
         recipe.money = makes.money.or(recipe.money);
         recipe.hour = makes.hour.or(recipe.hour);
         recipe.healed_at = makes.healed_at.clone().or(recipe.healed_at.take());
@@ -418,6 +418,27 @@ impl Maker<'_> {
         if events.var_get(id)? != *value {
             events.var_set(id, *value)?;
             self.changes.push(format!("var {name} {number} = {value}"));
+        }
+        Ok(())
+    }
+
+    /// Every one of the item taken out of the bag by the bag's own `remove`; none in the bag is no error.
+    fn item_none(&mut self, name: &str) -> Result<(), String> {
+        let Session { data, state, .. } = &mut *self.session;
+        let id = data.id(name)?;
+        let mut taken = 0u32;
+        for pocket in &state.bag.pockets {
+            taken += pocket.iter().filter(|slot| slot.item == id).map(|slot| u32::from(slot.quantity)).sum::<u32>();
+        }
+        while taken > 0 {
+            let n = taken.min(u32::from(u16::MAX)) as u16;
+            if !state.bag.remove(data, id, n) {
+                return Err(format!("the bag cannot give up {n} {name}"));
+            }
+            taken -= u32::from(n);
+        }
+        if taken == 0 {
+            self.changes.push(format!("item {name} none"));
         }
         Ok(())
     }
@@ -609,6 +630,9 @@ impl Maker<'_> {
         for row in &step.items {
             self.item(row).map_err(at)?;
         }
+        for name in &step.items_none {
+            self.item_none(name).map_err(at)?;
+        }
         for key in &step.trainers {
             self.trainer(key).map_err(at)?;
         }
@@ -751,8 +775,26 @@ impl Maker<'_> {
                 moves[slot] = id;
                 mon.set_moves(data, moves);
             }
+            if let Some(moves) = &give.moves {
+                let ids = moves.iter().map(|n| data.id(n)).collect::<Result<Vec<u16>, String>>()?;
+                let four: [u16; 4] = ids.try_into().map_err(|_| format!("{} Lv{}: `moves` names exactly four moves", give.species, give.level))?;
+                mon.set_moves(data, four);
+            }
             if let Some(friendship) = give.friendship {
                 mon.set_friendship(friendship);
+            }
+            if let Some(iv) = give.ivs {
+                mon.ivs = [iv; 6];
+            }
+            if let Some(evs) = give.evs {
+                mon.evs = evs;
+            }
+            if let Some(item) = &give.held_item {
+                mon.held_item = data.id(item)?;
+            }
+            if give.ivs.is_some() || give.evs.is_some() {
+                mon.recalculate(data)?;
+                mon.hp = mon.stats[0];
             }
             let personality = mon.personality;
             state.give_mon(data, mon)?;
@@ -1496,7 +1538,9 @@ mod tests {
     /// The seeds of the legs after the Hall of Fame, made over a new game and read back the way the game loads them.
     fn made_seed(id: &str) -> Session {
         let (world, intro) = (world(), intro());
-        let out = folder(&format!("after-credits-{id}")).join(format!("{id}.json"));
+        // The folder is a guard that removes itself when dropped: it lives as long as the seed is read.
+        let dir = folder(&format!("after-credits-{id}"));
+        let out = dir.join(format!("{id}.json"));
         make("new", &route_spec(id), &out, None, None, None, &world, &intro).unwrap_or_else(|e| panic!("{id}: {e}"));
         let mut game = Game::new(&world, "pallet");
         let session = Session::open(out, true, &mut game, &world);
@@ -1520,14 +1564,15 @@ mod tests {
     /// (P10) or HYPER and MAX POTIONs (P11, and the seeds after it) and no revives (Fixer 4's simulations: Lv85 wins, Lv70 does not).
     #[test]
     fn the_league_and_tower_seeds_hold_the_team_and_the_bag_their_legs_need() {
-        let six = ["SPECIES_GYARADOS", "SPECIES_MEWTWO", "SPECIES_SNORLAX", "SPECIES_ZAPDOS", "SPECIES_DRAGONITE", "SPECIES_GENGAR"];
+        // party_names gives the species as the data names it (species_id_name: no SPECIES_ prefix).
+        let six = ["GYARADOS", "MEWTWO", "SNORLAX", "ZAPDOS", "DRAGONITE", "GENGAR"];
         for id in ["P10", "P11", "P12", "P13", "P14", "P15"] {
             let s = made_seed(id);
             let d = &s.data;
             // P14 and the seed after it: the same six with BULBASAUR Lv100 (the Master Trainer's leg) in GENGAR's place.
             let mut want: Vec<(String, u8)> = six.iter().map(|n| (n.to_string(), 100)).collect();
             if matches!(id, "P14" | "P15") {
-                want[5] = ("SPECIES_BULBASAUR".to_string(), 100);
+                want[5] = ("BULBASAUR".to_string(), 100);
             }
             assert_eq!(party_names(&s), want, "{id}");
             for m in &s.state.party {
