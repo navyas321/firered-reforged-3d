@@ -8,6 +8,8 @@ It is still being made. The game is built from Pallet Town to Vermilion City as 
 
 <sub>Cerulean City, your Pokémon beside you</sub>
 
+<!-- GIF SLOT: docs/screenshots/readme-opening.gif, the reel's opening (Fixer 2 films it). Not written until the file exists. -->
+
 [![Latest release](https://img.shields.io/github/v/release/navyas321/firered-reforged-3d?label=download)](https://github.com/navyas321/firered-reforged-3d/releases/latest)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-blue)
 
@@ -18,6 +20,7 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 - **FireRed's real rules, in 3D.** The same towns and routes laid out as FireRed's maps, the same people where FireRed puts them, the same wild Pokémon in the same grass with the same odds, and the same catch and damage numbers, checked against the original game's code. Battles are FireRed's own: an engine plays FireRed's battle scripts, for every one of its 354 moves, and double battles follow FireRed's rules too (SPIKES, PERISH SONG, SNATCH, MAGIC COAT, METRONOME and the rest). Under the Modern rules most of the newer moves the Pokémon learn there play by today's rules on the same engine too, among them ACROBATICS, BUG BITE, FLING, FINAL GAMBIT, COPYCAT and POWER TRICK. A move the game cannot fully play yet fails cleanly ("But it failed!") instead of stopping the battle.
 - **FireRed's story, from the start.** NEW GAME begins with Professor Oak's welcome: you name yourself and your rival, choose your first Pokémon in Oak's lab, and play FireRed's story on from there, with each scene's own music and fades. The story is written through Mt. Moon, Cerulean City and the S.S. ANNE, Misty's CASCADEBADGE, LT. SURGE's THUNDERBADGE, Lavender Town's POKéMON TOWER, ERIKA's RAINBOWBADGE and KOGA's SOULBADGE, and on to Saffron, Cinnabar, the League and the Hall of Fame, the Sevii Islands and MEWTWO; [how far you can go today](#how-far-you-can-go-today) says how far the automatic play test has played it through. Teleport pads, spin tiles and holes bring you in the way FireRed does, lifts take your floor choice, and the legendary Pokémon waiting in the world start their battles. FREE PLAY is the open game: every area is open, and you choose a first Pokémon to start with.
 - **The Sevii Islands in full 3D, for the first time.** FireRed's islands across the sea have only ever been flat maps in FireRed and LeafGreen; Let's Go left them out. Here you sail to them and walk One Island to Seven Island in the same 3D world as Kanto, with their caves, their people and their wild Pokémon where FireRed puts them, and their land made from Let's Go's own pieces. [How far you can go today](#how-far-you-can-go-today) says how much of them is done.
+- **A world that holds together.** The sea stands at one height along every coast and the rivers run at their banks; shore foam stays at the shore; grass is cut from its own tufts; cliffs are made of real cliff pieces; a Pokémon or a trainer in the water lies along the surface.
 - **Almost every move has its own look and sound.** Each of FireRed's moves plays its own beat in battle: the attacker's lunge or step, Let's Go's own effects where Let's Go has the move, and FireRed's own sound cues, screen shakes and flashes at FireRed's frames.
 - **Battles happen right where you stand.** There is no cut away to a separate battle screen: when a wild Pokémon or a trainer takes you on, the battle plays out on that very spot in the world, on the route's own ground with its grass, trees and sky around you, and after a win you walk on from that same spot. Each turn plays in FireRed's order and pace, the HP bar runs down at FireRed's speed, Let's Go's own Poké Ball opens, rocks and clicks, and the experience bar fills after a win. A battle opens the way Let's Go opens it, in FireRed's reds and oranges; a trainer stands behind their Pokémon and throws each ball; and the lines wait for your button where FireRed's do.
 - **Wild Pokémon live in the world.** No battles out of nowhere: each route's wild Pokémon walk and fly in its tall grass where you can see them, as many and as often as Let's Go has them, and you walk into one to battle it. Now and then one steps out of the grass and goes back. They are the same Pokémon FireRed puts in that grass. FireRed's hidden encounters are one setting away.
@@ -100,7 +103,7 @@ The areas that are not done can still be walked: every place from Pallet Town to
 6. Click **Play now**. Next time, start the game from the Start menu or the desktop shortcut.
 
 - **Add or change game files later:** open **FireRed Reforged 3D Setup** from the Start menu.
-- **Update:** download the newer setup and open it. Your save, settings and added files stay.
+- **Update:** download the newer setup and open it. Your save, settings and added files stay. If you added Let's Go, Setup remakes the maps the new version changed from your own game files, which takes a while.
 - **Uninstall:** Windows Settings → Apps → Installed apps → FireRed Reforged 3D → Uninstall. Setup asks whether to keep your save.
 
 ## Your game files
