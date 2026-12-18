@@ -4577,11 +4577,22 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     clock.mark('fill_pool')
     # BUG-b63569f9 (D-1174, M-1): an outdoor stone cell Let's Go leaves bare takes a mound (a whole rock stretched up to MOUND_HIGH); a cave's cells, and a
     # cell D-260 lowered (it already holds a Let's Go thing), keep today's fill.
-    mound_cells = set()
-    if not cave and not fm.get('indoor'):
-        stone = set(fm.get('stone_metatiles') or [])
-        mound_cells = {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row)
-                       if ch == 'X' and (fm['cells'][z * w + x] & 0x3ff) in stone and (x, z) not in lowered}
+    mound_cells = area_rules.mound_cells(fm, lowered) if not cave else set()
+    # BUG-70e70b97: a blocked cell of no kind a player meets takes the mound where what stands over it is under half covered. Cover is measured again
+    # without a lake's water sheet (the water pass trims it to the water's own cells later: Fuchsia's strip south of the lake was held covered by it); a
+    # cell a line piece or a building holds keeps what it has. A cell something real covers (a wall, a crown, a cliff) is left alone.
+    kindless = mound_cells - {c for c in mound_cells if (fm['cells'][c[1] * w + c[0]] & 0x3ff) in set(fm.get('stone_metatiles') or [])}
+    if kindless:
+        dry = world_fit.cover([t for p_, m_, t in mat_tris if scenery_kinds.kind(m_, cave) != 'water' and not world_fit.walk_through(p_)],
+                              ground_cover, w, h)
+        held = set(world_fit.line_pieces(fm, node_tris, cave)) | set(world_fit.building_cells(fm, world_fit.body_boxes(mats_by_scene)))
+        bare = {c for c in kindless if dry[c[1]][c[0]] < 0.5 and c not in held}
+        mound_cells -= kindless - bare
+        forced = [c for c in sorted(bare) if heights['cover'][c[1]][c[0]] >= 0.5]
+        for x, z in forced:
+            lowered[(x, z)] = heights['cover'][z][x]
+            heights['cover'][z][x] = 0.49
+        log(f"{mid}: blocked cells of no kind a player meets: {len(kindless)}, bare {len(bare)}, held covered by a lake's water sheet or a crown {len(forced)}: they take a mound (BUG-70e70b97)")
     heights['fill'] = area_rules.fill(fm, heights['cover'], things_by_model, rocks_by_model,
                                       ground=lambda x, z: terrain.sample(res, grid, x, z), min_rock=area_rules.ROCK_WHOLE if north else 0.0, strict=map_generation(mid) >= 4,
                                       more=rest_of_the_area, mound=mound_cells)

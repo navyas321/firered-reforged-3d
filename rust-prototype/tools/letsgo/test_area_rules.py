@@ -662,3 +662,43 @@ def test_a_model_ground_map_with_reshaped_ground_still_moves_things_by_the_groun
 
 def test_a_firered_ground_map_with_a_bent_floor_asks_for_no_second_move():
     assert not area_rules.wants_thing_lift(True, None, True)
+
+
+# --- BUG-70e70b97 (gaps-new-cells): a blocked cell of no kind that a player meets takes a mound ------------------------------------------
+
+def kindless_map(rows, cells):
+    fm = stone_map(rows, cells)
+    fm['behaviors'] = [0] * len(cells)
+    fm['map_type'] = 'MAP_TYPE_CITY'
+    fm['signs'], fm['props'] = [], []
+    return fm
+
+
+def test_a_kindless_blocked_cell_beside_a_walked_cell_is_a_mound_cell():
+    # Fuchsia's strip (metatile 824: no kind), Viridian Forest (643) and Route 2 (232): FireRed blocks them, nothing of Let's Go's stands on them.
+    fm = kindless_map(['..X', '.XX', 'XXX'], [1, 1, 824, 1, 105, 232, 1, 643, 1])
+    got = area_rules.kindless_beside_walk(fm)
+    # (1,1) is a stone cell (105): the stone rule has it; (2,2) touches no walked cell: nobody meets it
+    assert got == {(2, 0), (2, 1), (0, 2), (1, 2)}, got
+
+
+def test_a_cave_or_an_indoor_map_has_no_kindless_mound_cells():
+    fm = kindless_map(['..X', '.XX', 'XXX'], [1, 1, 824, 1, 105, 232, 1, 643, 1])
+    assert area_rules.kindless_beside_walk(dict(fm, map_type='MAP_TYPE_UNDERGROUND')) == set()
+    assert area_rules.kindless_beside_walk(dict(fm, indoor=True)) == set()
+
+
+def test_the_mound_cells_are_stone_cells_not_lowered_plus_every_kindless_cell_a_player_meets():
+    # a D-260 lowered stone cell keeps today's fill (BUG-b63569f9), but a lowered KINDLESS cell (Route 2 (12,2): a 0.22 rock under tree crowns) takes the mound
+    fm = kindless_map(['..X', '.XX', 'XXX'], [1, 1, 824, 1, 105, 232, 1, 643, 1])
+    assert area_rules.mound_cells(fm, lowered={}) == {(1, 1), (2, 0), (2, 1), (0, 2), (1, 2)}
+    assert area_rules.mound_cells(fm, lowered={(1, 1): 1.0, (2, 1): 1.0}) == {(2, 0), (2, 1), (0, 2), (1, 2)}
+
+
+def test_the_setup_row_names_the_three_maps_measured_on_the_1_2_0_made_files():
+    # measured (fixer3-runs/gaps/row-maps.json): the maps with a kindless blocked cell beside a walkable cell that the 1.2.0 report lists bare or its walls file lists
+    import json
+    here = os.path.dirname(os.path.abspath(__file__))
+    row = json.load(open(os.path.join(here, '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
+                                      'blocked-cells-of-no-kind-beside-a-path-take-a-mound.json'), encoding='utf-8'))
+    assert row['at'] == '1.2.1' and sorted(row['areas']) == ['fuchsia', 'route2', 'viridian_forest']

@@ -1739,6 +1739,39 @@ def fill_kind(fm, x, z):
     return 'rock'
 
 
+def kindless_beside_walk(fm):
+    """BUG-70e70b97 (gaps-new-cells): the blocked cells of no kind (FireRed's metatile is no tree, fence, stone, bush or signpost, so the game's own filler stands
+    nothing on it: world_fill.rs, D-716) that touch a cell one walks on (8 neighbours): the player meets them, and they showed bare ground or a 0.22 pebble
+    (Fuchsia's strip south of the lake, Viridian Forest's (1,9), Route 2's (12,2)). They take a mound like a stone cell. Outdoors only (a cave's rock has its own rule)."""
+    if fm.get('indoor') or fm.get('map_type') == 'MAP_TYPE_UNDERGROUND':
+        return set()
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    stone, bush = set(fm.get('stone_metatiles') or []), set(fm.get('bush_metatiles') or [])
+    out = set()
+    for z in range(h):
+        for x in range(w):
+            if fm['tiles'][z][x] != 'X':
+                continue
+            mid = fm['cells'][z * w + x] & 0x3ff
+            if mid in stone or mid in bush or fill_kind(fm, x, z) != 'rock' or fm['behaviors'][z * w + x] == 0x84:
+                continue
+            if any(walkable(fm, x + a, z + b) for a in (-1, 0, 1) for b in (-1, 0, 1) if a or b):
+                out.add((x, z))
+    return out
+
+
+def mound_cells(fm, lowered=()):
+    """BUG-b63569f9 + BUG-70e70b97: the cells that take a mound: the outdoor stone cells a D-260 lowering did not touch (they already hold a Let's Go thing), and
+    every blocked cell of no kind a player meets (`kindless_beside_walk`), lowered or not."""
+    if fm.get('indoor') or fm.get('map_type') == 'MAP_TYPE_UNDERGROUND':
+        return set()
+    w = len(fm['tiles'][0])
+    stone = set(fm.get('stone_metatiles') or [])
+    cells = {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row)
+             if ch == 'X' and (fm['cells'][z * w + x] & 0x3ff) in stone and (x, z) not in lowered}
+    return cells | kindless_beside_walk(fm)
+
+
 def cell_fit(t):
     """R6: the scale that makes a thing at most FILL_WIDEST cells across (1.0 when it already is): the widest side of its parts' boxes."""
     side = max(max(p['bbox'][1] - p['bbox'][0], p['bbox'][3] - p['bbox'][2]) for p in t['parts'])
