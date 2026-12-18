@@ -733,6 +733,68 @@ pub(super) fn glb_info(path: &std::path::Path) -> Result<GlbInfo, String> {
     Ok(info)
 }
 /// How many textures a glb file holds, from its JSON chunk alone (the file's pictures and meshes are not read).
+/// The donor's cliff pictures (the 1.0.0 look of Kanto's cliffs: the rock picture 3.5 times longer than it is wide). Let's Go's cliff pieces carry two sets of
+/// picture coordinates: the ground's (set 0: top-down, a steep face squeezed to a sliver of the picture) and the donor's own side set (TEXCOORD_1: about
+/// 1.0 of the picture per metre up and 0.5 along, the picture upright with v turned over, as the Sevii cliffs read it). A material marked `side_uv` 1 whose
+/// name starts `cliff` is drawn from the side set on its side faces; tops and every other material keep set 0.
+pub(super) fn wants_side_uv(lg: &serde_json::Value, material_name: Option<&str>) -> bool {
+    lg["side_uv"].as_u64() == Some(1) && material_name.is_some_and(|n| n.starts_with("cliff"))
+}
+/// A face is a side when its normal is closer to the horizontal than to the vertical (|ny| < SIDE_NORMAL_Y).
+const SIDE_NORMAL_Y: f32 = 0.6;
+/// The picture coordinates of a cliff mesh with the side set read on its side faces: `uv1` as (u1, 1 - v1) for each vertex that only side faces use; a vertex
+/// a top (or a vertex shared by a side and a top) uses keeps its `uv0`. Same length as `uv0`; computed from the two sets each time, so doing it again changes nothing.
+pub(super) fn side_uv_from_second_set(positions: &[[f32; 3]], uv0: &[[f32; 2]], uv1: &[[f32; 2]], indices: &[u32]) -> Vec<[f32; 2]> {
+    let mut side = vec![false; positions.len()];
+    let mut top = vec![false; positions.len()];
+    for tri in indices.chunks_exact(3) {
+        let p: Vec<Vec3> = tri.iter().map(|&i| Vec3::from(positions[i as usize])).collect();
+        let n = (p[1] - p[0]).cross(p[2] - p[0]);
+        let len = n.length();
+        if len < 1e-12 {
+            continue;
+        }
+        let flags = if n.y.abs() / len < SIDE_NORMAL_Y { &mut side } else { &mut top };
+        for &i in tri {
+            flags[i as usize] = true;
+        }
+    }
+    (0..uv0.len()).map(|i| if side[i] && !top[i] && i < uv1.len() { [uv1[i][0], 1.0 - uv1[i][1]] } else { uv0[i] }).collect()
+}
+/// Gives the cliff meshes their side picture (`wants_side_uv`, `side_uv_from_second_set`), once per entity, as soon as its mesh is loaded.
+#[derive(Component)]
+pub(super) struct SideUvSeen;
+pub(super) fn side_uv_cliffs(
+    mut c: Commands,
+    drawn: Query<(Entity, &Mesh3d, &GltfMaterialExtras, Option<&bevy::gltf::GltfMaterialName>), Without<SideUvSeen>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    use bevy::mesh::{Indices, VertexAttributeValues as V};
+    for (entity, mesh, extras, name) in &drawn {
+        let wanted = serde_json::from_str::<serde_json::Value>(&extras.value).is_ok_and(|j| wants_side_uv(&j["lg"], name.map(|n| n.0.as_str())));
+        if !wanted {
+            c.entity(entity).insert(SideUvSeen);
+            continue;
+        }
+        let Some(m) = meshes.get(&mesh.0) else { continue };
+        let (Some(V::Float32x3(pos)), Some(V::Float32x2(uv0)), Some(V::Float32x2(uv1))) =
+            (m.attribute(Mesh::ATTRIBUTE_POSITION), m.attribute(Mesh::ATTRIBUTE_UV_0), m.attribute(Mesh::ATTRIBUTE_UV_1)) else {
+            c.entity(entity).insert(SideUvSeen);
+            continue;
+        };
+        let idx: Vec<u32> = match m.indices() {
+            Some(Indices::U32(v)) => v.clone(),
+            Some(Indices::U16(v)) => v.iter().map(|&i| i as u32).collect(),
+            None => (0..pos.len() as u32).collect(),
+        };
+        let new = side_uv_from_second_set(pos, uv0, uv1, &idx);
+        if let Some(m) = meshes.get_mut(&mesh.0) {
+            m.insert_attribute(Mesh::ATTRIBUTE_UV_0, new);
+        }
+        c.entity(entity).insert(SideUvSeen);
+    }
+}
+
 #[cfg(test)]
 fn glb_texture_count(path: &std::path::Path) -> usize {
     glb_info(path).map_or(0, |i| i.count)
@@ -2577,5 +2639,60 @@ mod chain_tests {
         for kind in [0u32, 1, 2, 3, 4, 7, 8, 10] {
             assert!(receives_shadows(kind), "kind {kind} keeps its shadows");
         }
+    }
+}
+
+#[cfg(test)]
+mod side_uv_tests {
+    use super::{side_uv_from_second_set, wants_side_uv};
+
+    fn lg(side: u64) -> serde_json::Value {
+        serde_json::json!({"kind": 1, "side_uv": side})
+    }
+
+    /// kanto-cliff-uv: only a material the importer marked `side_uv` 1 and named `cliff...` is drawn from the side set; rock, ground and an unmarked cliff are not.
+    #[test]
+    fn only_a_marked_cliff_material_takes_the_side_set() {
+        assert!(wants_side_uv(&lg(1), Some("cliff01_com_grass01_com")));
+        assert!(!wants_side_uv(&lg(0), Some("cliff01_com_grass01_com")), "a cliff not marked keeps set 0");
+        assert!(!wants_side_uv(&lg(1), Some("rock01_com_soil01_com")), "a marked rock is not a cliff");
+        assert!(!wants_side_uv(&lg(1), Some("grass01_com_soil01_com")));
+        assert!(!wants_side_uv(&lg(1), None));
+    }
+
+    /// A wall facing +z (a side) takes (u1, 1 - v1); a floor triangle (a top) keeps set 0; a vertex a side and a top both use keeps set 0 too.
+    #[test]
+    fn a_side_face_reads_the_second_set_and_a_top_keeps_the_first() {
+        let pos = vec![
+            [0., 0., 0.], [1., 0., 0.], [0., 1., 0.],      // 0..2: a wall in the plane z=0 (normal along z)
+            [5., 0., 0.], [6., 0., 0.], [5., 0., 1.],      // 3..5: a floor (normal up)
+            [9., 0., 0.], [10., 0., 0.], [9., 1., 0.], [9., 0., 1.],   // 6..9: 6 is shared by a wall (6,7,8) and a floor (6,9,7)
+        ];
+        let uv0: Vec<[f32; 2]> = (0..pos.len()).map(|i| [i as f32 * 0.01, 0.9]).collect();
+        let uv1: Vec<[f32; 2]> = (0..pos.len()).map(|i| [0.5 * i as f32, 0.25]).collect();
+        let idx = [0, 1, 2, 3, 5, 4, 6, 7, 8, 6, 9, 7];
+        let out = side_uv_from_second_set(&pos, &uv0, &uv1, &idx);
+        assert_eq!(out.len(), uv0.len());
+        for i in 0..3 {
+            assert_eq!(out[i], [0.5 * i as f32, 0.75], "the wall's vertex {i}: (u1, 1 - v1)");
+        }
+        for i in 3..6 {
+            assert_eq!(out[i], uv0[i], "the floor's vertex {i} keeps set 0");
+        }
+        assert_eq!(out[6], uv0[6], "a vertex a top also uses keeps set 0");
+        assert_eq!(out[7], uv0[7], "the other floor/wall shared vertex keeps set 0");
+        assert_eq!(out[8], [0.5 * 8., 0.75], "the wall's own vertex takes the side set");
+    }
+
+    /// Doing it twice on the same two sets gives the same result (a mesh two entities draw is not turned twice).
+    #[test]
+    fn the_side_picture_is_the_same_when_done_again() {
+        let pos = vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]];
+        let uv0 = vec![[0.1, 0.1], [0.2, 0.1], [0.1, 0.2]];
+        let uv1 = vec![[0.0, 0.0], [0.5, 0.0], [0.0, 1.0]];
+        let once = side_uv_from_second_set(&pos, &uv0, &uv1, &[0, 1, 2]);
+        let twice = side_uv_from_second_set(&pos, &once, &uv1, &[0, 1, 2]);
+        assert_eq!(once, twice);
+        assert_eq!(once[2], [0.0, 0.0]);
     }
 }
