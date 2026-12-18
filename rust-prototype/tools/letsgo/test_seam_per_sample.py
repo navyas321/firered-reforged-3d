@@ -112,8 +112,10 @@ def test_the_frozen_importer_levels_by_the_live_seam_blend():
     code = ("import sys; sys.path.insert(0, %r); import import_letsgo_field as f, terrain; "
             "print(f.edge_level.__module__, f.blend_edges.__module__, terrain.__file__)" % released)
     env = {k: v for k, v in os.environ.items() if k != 'PYTHONPATH'}
-    out = subprocess.run([sys.executable, '-I', '-c', code], capture_output=True, text=True, env=env, cwd=released)
-    assert out.returncode == 0, out.stderr[-600:]
+    out = subprocess.run([sys.executable, '-I', '-c', code], capture_output=True, text=True, env=env, cwd=released, timeout=120)
+    # The message names the exit code and both streams: a child that ends with exit 1 and nothing printed (a process that could not start or load
+    # under memory pressure) once failed this test with an empty message and nothing to read.
+    assert out.returncode == 0, f"exit {out.returncode}; stdout {out.stdout[-300:]!r}; stderr {out.stderr[-600:]!r}"
     mod_a, mod_b, terrain_file = out.stdout.split(None, 2)
     assert (mod_a, mod_b) == ('seam_blend', 'seam_blend'), out.stdout
     assert os.path.samefile(os.path.dirname(terrain_file.strip()), released), terrain_file
