@@ -4171,6 +4171,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 return True                                                  # FireRed's ground (D-184)
             if harbour_drop is not None and harbour_drop(name, cell):
                 return True                                                  # R3: land ends where walking ends
+            if len(c) > 3 and harbour_rules.skirt_over_water(name, [(k[0] * s + tx, k[1] * s + tz) for k in c[3]], fm['tiles']):
+                return True                                                  # BUG-1aadb31e: the harbour block's side over FireRed water (a lime bar)
             if cave and kind == 'rock' and cell in exit_cut and (round(c[0], 3), round(c[1], 3), round(c[2], 3)) not in floor_keys:
                 return True                                                  # stills10: a wall over a way out FireRed draws open is cut
             if cave and kind == 'rock' and area_rules.walkable(fm, *cell) and (round(c[0], 3), round(c[1], 3), round(c[2], 3)) not in floor_keys:
@@ -4940,8 +4942,11 @@ def make_ship(mid, rows, models, out, work, wet=None):
     # own truck cells (55..57, 1..3 of the dock), drawn by the game (truck_draw.rs) where STRENGTH moves it (D-570(1)).
     # R3: the pier's walk surfaces end where walking ends (the dock's water cells within two of a walkable one).
     pier_far = harbour_rules.drop_far_land(world()[mid])
+    pier_tiles = world()[mid]['tiles']
+    # BUG-1aadb31e: the block's side faces over FireRed water (a lime bar on the water) are not drawn.
     gf2glb.convert(pier['tmp'], pier['texdir'], pier_dst, root=root,
-                   drop=lambda n, c, tx=root[0], tz=root[1]: 'truck' in n.lower() or pier_far(n, area_rules.cell_of(c[0] * SCALE + tx, c[1] * SCALE + tz)))
+                   drop=lambda n, c, tx=root[0], tz=root[1]: 'truck' in n.lower() or pier_far(n, area_rules.cell_of(c[0] * SCALE + tx, c[1] * SCALE + tz))
+                   or harbour_rules.skirt_over_water(n, [(k[0] * SCALE + tx, k[1] * SCALE + tz) for k in c[3]], pier_tiles))
     sea = models.get(spec['sea'][0], spec['sea'][1], root)
     sea_dst = os.path.join(out, '%s_sea.glb' % mid)
     gf2glb.convert(sea['tmp'], sea['texdir'], sea_dst, root=root,
@@ -5112,6 +5117,8 @@ def make_exterior(mid, models, out):
                                    if dry_cell(*cell))
             return False
         mx, mz = area_rules.cell_of(c[0] * s + root[0], c[1] * s + root[1])
+        if harbour_rules.skirt_over_water(name, [(k[0] * s + root[0], k[1] * s + root[1]) for k in c[3]], tiles):
+            return True                                                      # BUG-1aadb31e: the block's side over FireRed water
         if harbour_rules.stands_on_walk(name, (mx, mz), walking):
             census['off_walk'] += 1
             return True
