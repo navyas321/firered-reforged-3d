@@ -7,5 +7,5 @@
   ],
   "changes": "A ground shadow's picture (shadow01) was written as a cut-out at one half, which drew a thin hard black outline square on the grass round the player in Saffron City and on the road below it. It is now written blended by its own transparency, as the soft light cards are.",
   "gains": "tree and sign shadows on the grass are soft shadows, with no black outline squares",
-  "at": "1.0.1"
+  "at": "1.1.0"
 }
