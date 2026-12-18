@@ -74,6 +74,7 @@ No remake is needed for the trees' colour and leaves, the battle pieces or Setup
 
 - Game: In play-test runs, two long checks did not finish in time: the one that plays every move's look in battle, and the controller check through the team screen and the boxes.
 - Maps: Flat lime-green strips of land stand where FireRed has sea past a map's open edge (Route 19, Route 20 and Vermilion City's harbour show it most; Cinnabar Island and Routes 12, 13, 14, 16, 17, 18 and 21 are named by the same rule); beyond them the sea gives way to sky.
+- Game: A few Pokémon that follow you slide their feet when you run.
 - Game: The game can pause for a moment as you cross from one map into the next.
 - Battle: Every trainer battle plays the ordinary trainer song; Gym Leaders, the Elite Four and the Champion have no song of their own yet.
 - Maps: In six caves (Rock Tunnel 1F, Victory Road, the Diglett's Cave entrances) pieces of cliff hang below head height over cells you can walk on, so you walk through rock.
