@@ -1,0 +1,7 @@
+{
+  "id": "run-clips-played-at-the-rate-that-stands-the-foot",
+  "areas": "all",
+  "changes": "A Pokémon whose run clip travels very little for each loop (it needs to play five to eight times as fast to keep its feet still on the ground) was held at three times, so its feet slid over the ground. Setup now measures each such clip and writes the rate that keeps the feet still, only where that rate stands the foot and the usual cap does not. ARIADOS, LOTAD, TOGEPI and LARVITAR are the four that change; every other model is written as before.",
+  "gains": "ARIADOS, LOTAD, TOGEPI and LARVITAR running with their feet on the ground instead of sliding over it",
+  "at": "1.2.0"
+}

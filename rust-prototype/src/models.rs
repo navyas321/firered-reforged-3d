@@ -2769,9 +2769,9 @@ fn clip_warps(v: &serde_json::Value) -> [Option<firered_native_prototype::gait::
         firered_native_prototype::gait::Warp::new(w["dur"].as_f64()? as f32, knots)
     })
 }
-/// STUB (foot-slide-rate): the manifest's `clip_rate`.
-fn clip_rates(_v: &serde_json::Value) -> [f32; 3] {
-    [0.; 3]
+/// The manifest's `clip_rate`: the highest rate the Walk and Run clips may be played at (0 = the usual edge).
+fn clip_rates(v: &serde_json::Value) -> [f32; 3] {
+    triple(v)
 }
 /// Three numbers of a manifest entry's list (0 where missing or not a number).
 fn triple(v: &serde_json::Value) -> [f32; 3] {
@@ -3446,9 +3446,9 @@ pub(super) fn update(
             Role::Battle(_) | Role::Trainer(_) | Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) | Role::Mount => (false, None),
         };
         let moving = going && enabled && p.character_animation && !still && !battle.active;
-        let stride = catalog.0.get(&root.key).map_or([0.; 3], |m| m.stride);
+        let (stride, edge) = catalog.0.get(&root.key).map_or(([0.; 3], [0.; 3]), |m| (m.stride, m.edge));
         let mut mover = std::mem::take(&mut root.mover);
-        mover.advance(time.delta_secs() * game_speed, moving, pace.map(|v| v * game_speed), stride);
+        mover.advance_edged(time.delta_secs() * game_speed, moving, pace.map(|v| v * game_speed), stride, edge);
         root.motion = mover.clip;
         root.rate = mover.rate;
         root.mover = mover;
