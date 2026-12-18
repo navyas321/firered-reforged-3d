@@ -119,6 +119,7 @@ mod darkness;
 mod battle_start;
 mod versus_backdrop;
 mod scenery_fit;
+mod crossing_log;
 mod gpu_uploads;
 mod scenery_loaded;
 mod softlock;
@@ -1254,6 +1255,8 @@ fn main() {
         // of a few frames no longer outlasted a step (BL-3019).
         .insert_resource(MaxFps(args.iter().position(|a| a == "--max-fps").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<f64>().ok()).filter(|n| *n >= 1.)))
         .add_systems(Last, max_fps)
+        .add_systems(Last, crossing_log::frame_end)
+        .add_systems(bevy::app::SpawnScene, (crossing_log::spawn_start.before(bevy::scene::scene_spawner), crossing_log::spawn_end.after(bevy::scene::scene_spawner_system)))
         .insert_resource(smoke::Replay::new(
             smoke,
             base.join("smoke-result.json"),

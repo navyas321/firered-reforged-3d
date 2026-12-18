@@ -3652,6 +3652,7 @@ impl Drop for Slow {
     fn drop(&mut self) {
         let ms = self.1.elapsed().as_secs_f32() * 1000.;
         super::title_gate::system_time(self.0, ms);
+        super::crossing_log::note_system(self.0, ms);
         if ms > 3. {
             eprintln!("[SLOW] t={:.3} {} {ms:.1} ms", super::stutter_smoke::seconds(), self.0);
         }
@@ -4492,6 +4493,8 @@ pub(super) fn settle_scene(
     mut settled: ResMut<SettledMeshes>,
 ) {
     let root = event.entity;
+    let timed = std::time::Instant::now();
+    super::crossing_log::note_scene_ready(children.iter_descendants(root).count());
     // This observer is attached only to the roots `spawn` makes with a LetsGoScene, so a root without one is a fault of the caller.
     let Ok(scene) = roots.get(root) else {
         eprintln!("[settle] ERROR: SceneInstanceReady on {root:?}, which has no LetsGoScene; nothing settled");
@@ -4505,6 +4508,7 @@ pub(super) fn settle_scene(
         Ok(None) => {}
         Err(e) => eprintln!("[settle] ERROR {} scene {}: {e}; the scene is left as it was imported", scene.0, scene.1),
     }
+    super::crossing_log::note_system("settle", timed.elapsed().as_secs_f32() * 1000.);
 }
 /// C32 (#742): what `settle` did to one scene, measured: the mesh assets its entities draw, the bytes of those it moved in place this time
 /// before and after (settle-after-release: a mesh already settled is not read), the
@@ -5101,6 +5105,7 @@ pub(super) fn keep_scenes(
         return;
     }
     let pending = held.pending(&s.game.map, &|h| models::load_over(&server, h));
+    super::crossing_log::note_pending(pending);
     let weight = |id: &str| scenery.loaded_bytes.get(id).copied().unwrap_or(0);
     let cap = *cap.get_or_insert_with(|| scene_cap(&s.world, &weight));
     let drawn: u64 = held.now.iter().map(|id| weight(id)).sum();
@@ -5367,6 +5372,7 @@ pub(super) fn rebuild(
     // SW-14: how long making the world took (the commands it queued, not the frame they are applied in).
     let ms = started.elapsed().as_secs_f32() * 1000.;
     if crossing {
+        super::crossing_log::arm(&m.id);
         eprintln!("[S1] crossed into {}: {} map(s) kept, {} made, {ms:.1} ms [parts: scene-queue {t_scene:.1} ({made_scenes} spawned), geometry {t_geo:.1}, border-fill {t_border:.1}]", m.id, drawn.len(), maps.len() - drawn.len().min(maps.len()));
     } else if !inside {
         eprintln!("[S1] full rebuild at {}: {} map(s) made, {ms:.1} ms", m.id, maps.len());
