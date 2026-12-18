@@ -174,3 +174,40 @@ def test_a_border_pair_needs_water_on_both_sides_and_follows_the_offset():
     a2 = _sea_map('a2', ['..W', '..W'], [dict(direction='right', map='c', offset=1)])
     c = _sea_map('c', ['....', 'W...', '....'], [dict(direction='left', map='a2', offset=-1)])
     assert field.border_sea_cells(a2, {'a2': a2, 'c': c}) == set(), "the water across is on the other row (offset 1: a's row 1 meets c's row 0)"
+
+
+def test_a_flat_island_at_minus_2_62_beside_the_sea_at_minus_0_5_comes_up_to_the_shore_height():
+    """Cinnabar's land stood flat at -2.62 (Route 20's old sea level) beside water at the sea's -0.5: the land comes up to the sea plus the bank, on either ground."""
+    shore = -0.5 + field.BANK
+    off = _flood(-2.24, shore, firered=False)       # a model map (Cinnabar is one: a town with no ledge cells): the lift is dropped, the model's own shore meets its sea
+    assert off == 0.0 and shore + off >= shore - 1e-9
+    off = _flood(0.0, -2.62, firered=True)           # FireRed's ground: the whole flat shore is raised until its lowest sample stands at the bank
+    assert abs((-2.62 + off) - shore) < 1e-6 and -2.62 + off >= shore - 1e-9
+
+
+def _real_maps():
+    import json
+    path = os.path.join(HERE, '..', '..', 'data', 'world.json')
+    return {m['id']: m for m in json.load(open(path, encoding='utf-8'))['maps']}
+
+
+def test_the_sea_across_cinnabars_two_borders_is_one_sea_that_never_lifts():
+    """Cinnabar joins Route 21 South on its top edge and Route 20 on its right edge (the map data's own connections and water cells): the water on both sides
+    of each border is sea, whatever the neighbour's model rose or sank."""
+    maps = _real_maps()
+    cin, r20, r21 = maps['cinnabar_island'], maps['route20'], maps['route21_south']
+    assert {(c['direction'], c['map'], c['offset']) for c in cin['connections']} == {('up', 'route21_south', 0), ('right', 'route20', 0)}
+    top = {(x, 0) for x, ch in enumerate(cin['tiles'][0]) if ch == 'W' and r21['tiles'][-1][x] == 'W'}
+    right = {(len(cin['tiles'][0]) - 1, z) for z, row in enumerate(cin['tiles']) if row[-1] == 'W' and r20['tiles'][z][0] == 'W'}
+    assert top and right
+    sea = field.border_sea_cells(cin, maps)
+    assert top <= sea and right <= sea, "every water cell on a border with water across it is sea, on Cinnabar's side"
+    assert {(x, len(r21['tiles']) - 1) for x, _ in top} <= field.border_sea_cells(r21, maps), "and on Route 21 South's side"
+    assert {(0, z) for _, z in right} <= field.border_sea_cells(r20, maps), "and on Route 20's side"
+    for rose in (-2.24, 0.0, 0.76, 8.87):
+        assert field.area_sea_lift(rose, sea=True) == 0.0
+
+
+def test_inner_water_whose_model_sits_lower_stays_at_the_datum():
+    """A pond below its surroundings (its model went down): the plateau rule lifts only what rose above it, so the water is never moved down either."""
+    assert field.area_sea_lift(-2.15) == 0.0 and field.area_sea_lift(-0.4) == 0.0 and field.area_sea_lift(field.PLATEAU) == 0.0
