@@ -2399,7 +2399,17 @@ def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None):
             continue
         tx, tz = (sum(p['centre'][i] for p in parts) / len(parts) for i in (0, 1))
         if area_rules.walkable(fm, round(tx), round(tz)):
-            continue            # SF-5 takes a tree whose middle stands on a cell one walks on
+            # SF-5 takes a tree whose middle stands on a cell one walks on; its crown is still cut where it hangs below head height over a
+            # walkable cell (BUG-f7011e49 cause D: the cut was only reached from the blocked-cell branch below).
+            if trim is not None:
+                dy = thing_dy(t)
+                gone = area_rules.low_crown_cut(t['parts'], fm, lambda x, z, dy=dy: ground_final(x, z) - dy)
+                tx0, tz0 = md['root'][0], md['root'][1]
+                for tri in gone:
+                    trim.add(area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE))
+                if gone:
+                    log(f'{mid}: tree at ({tx:.1f}, {tz:.1f}) stands on a cell one walks on: {len(gone)} crown triangle(s) below head height over cells one walks on cut away (SF-15 option A)')
+            continue
         # Q1: measured where the tree is drawn: the ground the game draws under each triangle, the tree moved whole by its foot's move.
         dy = thing_dy(t)
         f = area_rules.tree_fit(t['parts'], fm, lambda x, z, dy=dy: ground_final(x, z) - dy, free, strict=map_generation(mid) >= 4)
@@ -2974,11 +2984,10 @@ def released_cut_cards(out, models, log=print):
 
 def released_tree_doomed(parts, fm, ground):
     """relfit: which triangles of a released map's model are cut. `parts` are the model's parts (area_rules.model_parts), `fm` the map's walk file, `ground(x, z)` the
-    map's ground where it is drawn. A tree standing on a cell FireRed blocks gives up the crown triangles low_crown_cut names; a tree on a cell one walks on is left
-    alone. Returns the predicate `doomed(tri)` that released_trees.cut_triangles takes: a triangle is named as the file shows it (middle x and z, top, a hundredth)."""
+    map's ground where it is drawn. Every tree gives up the crown triangles low_crown_cut names, wherever its middle stands (trees cause D; the first design left a tree on a cell one walks on alone). Returns the predicate `doomed(tri)` that released_trees.cut_triangles takes: a triangle is named as the file shows it (middle x and z, top, a hundredth)."""
     cut = set()
     for t in area_rules.things(parts):
-        if t['kind'] != 'tree' or area_rules.walkable(fm, *area_rules.cell_of(*t['centre'])):
+        if t['kind'] != 'tree':
             continue
         for tri in area_rules.low_crown_cut(t['parts'], fm, ground):
             cut.add(area_rules.tri_key(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3, max(v[1] for v in tri)))
