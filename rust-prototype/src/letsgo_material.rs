@@ -58,6 +58,13 @@ const F_DECAL: u32 = 16777216;
 const F_POOL: u32 = 33554432;
 /// A Let's Go grass card (`is_grass_card`): lit by its own normal on both faces, casts no shadow (letsgo_field.wgsl).
 const F_CARD: u32 = 67108864;
+/// A flat ground or paving piece (`is_flat_ground`): the camera-line fade (S-12) never thins it (letsgo_field.wgsl, cutaway::fades_piece).
+const F_FLAT: u32 = 134217728;
+/// Whether a field material (gf2glb's "<name>|<texture>") is ground or paving by the importer's kinds table (`scenery_kinds.kind`).
+fn is_flat_ground(material: &str) -> bool {
+    static KINDS: std::sync::OnceLock<sky_band::Kinds> = std::sync::OnceLock::new();
+    KINDS.get_or_init(|| sky_band::Kinds::load().expect("letsgo_kinds.json reads")).is_ground(sky_band::letsgo_name(material))
+}
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -920,6 +927,7 @@ pub(super) fn swap(
         if shader.starts_with("FieldEncGrassShader") { flags |= F_GRASS; }
         if lg["building"].as_u64() == Some(1) { flags |= F_BUILDING; }
         if lg["foliage"].as_u64() == Some(1) { flags |= F_LEAVES; }
+        if material_name.is_some_and(|n| is_flat_ground(&n.0)) { flags |= F_FLAT; }
         flags = tree_bits(kind, shader, flags);
         let discard = lg["discard"].as_f64().unwrap_or(0.) as f32;
         let discard = if kind == KIND_WATER { 0. } else if matches!(base.alpha_mode, AlphaMode::Mask(_)) { discard.clamp(0.0, 0.6).max(if discard > 0. { 0.35 } else { 0. }) } else { 0. };
@@ -2301,6 +2309,18 @@ pub(super) fn clear_near_eye(
 #[cfg(test)]
 mod card_tests {
     use super::*;
+
+    #[test]
+    fn ground_and_paving_are_flat_and_a_wall_a_roof_or_a_bench_is_not() {
+        for n in ["tile01_01_area07|tile01_01_area07", "asphalt01_area07|asphalt01", "grass01_com_soil01_com"] {
+            assert!(is_flat_ground(n), "{n} is flat ground or paving");
+        }
+        for n in ["wall01_01_area010|wall01_01_area010", "roof01_area04|roof01", "house01_area06", "roadbench02_area07|roadbench02", "tree_a"] {
+            assert!(!is_flat_ground(n), "{n} is not");
+        }
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains(&format!("const F_FLAT: u32 = {}u;", F_FLAT)), "the shader holds F_FLAT with Rust's value");
+    }
 
     #[test]
     fn a_grass_card_is_a_cut_two_sided_grass_shader() {

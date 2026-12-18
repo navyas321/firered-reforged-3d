@@ -628,8 +628,8 @@ pub(super) fn drive(
         if !session.error.is_empty() {
             return lr.fail(format!("the load at {:.1} minutes: {}", lr.seconds / 60., session.error), s, &mut exit);
         }
-        // The rest of the launcher's Load (main.rs): the game is played as its save says, the field and the battle start over, the player is placed.
-        super::follow_play(&mut p, session.state.play());
+        // The rest of the launcher's Load (main.rs): the field and the battle start over, the player is placed. The run keeps the values it
+        // started with (a test run is scripts-off, or as its switches say).
         field.reset_world(s);
         *field = field_screen::Field::new(session.state.rng.next16());
         battle.active = false;

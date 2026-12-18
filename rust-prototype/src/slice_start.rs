@@ -1,4 +1,5 @@
-//! Playable-slice quick start (Settings Y / `quick_start`, default on).
+//! Playable-slice quick start (Settings Y / `quick_start`). It is off for a player's game (a game always runs the
+//! story); only the smoke modes switch it on.
 //! With an empty party the player picks a starter (1/2/3); the save is then put in the
 //! source post-Pokedex state so Oak's escort, the lab scenes and the parcel errand are
 //! skipped and Pallet Town / Route 1 play freely: wild grass encounters, battles, catching.
