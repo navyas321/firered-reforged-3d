@@ -293,8 +293,9 @@ def make_kind(job):
         ops.append(('pop', 'stride_speed'))
         ops.append(('pop', 'clip_warp'))   # a curve made by an older stance rule is never kept
         ops.append(('pop', 'clip_rate'))
+        ops.append(('pop', 'hop_over'))
         ops.append(('pop', 'plant_start_s'))
-        ops.append(('update', stride_speed.import_fields(dst, key)))
+        ops.append(('update', stride_speed.import_fields(dst, key, recorded=[info['native_speed'].get(c, 0) for c in ('Idle', 'Walk', 'Run')])))
         # Riding (RD-1, RD-4, RD-6): the speed the ride walk goes at (metres a second at the size drawn: the Origin's travel
         # in the clip, Let's Go's own) and the size factor a rider is drawn at beside it (the model's own scale over the
         # people's 0.01, so a rider of a Pokemon drawn smaller than it was made is smaller by as much).

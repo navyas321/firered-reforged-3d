@@ -103,6 +103,12 @@ def summarise(rows, bound):
     )
 
 
+def hops_at(entry, pace):
+    """Whether the game hops this kind at `pace` instead of playing a clip (its `hop_over`, gait.rs hops): such a pace is not measured."""
+    over = entry.get('hop_over') or 0
+    return bool(over) and pace is not None and pace + 0.01 >= over
+
+
 def pace_for(entry, clip, S):
     """The ground speed a clip is measured at: a person's walk and run are FireRed's own step speeds; a wild Pokemon's walk is its
     manifest roam_speed (a Pokemon has no Run row)."""
@@ -129,6 +135,10 @@ def rows_for(models_dir, entry, step, S, bound=DEFAULT_BOUND_CM):
     for idx, clip in ((1, 'Walk'), (2, 'Run')):
         row = dict(key=entry['key'], clip=clip, recorded=round(recorded[idx], 3))
         pace = pace_for(entry, clip, S)
+        if hops_at(entry, pace):
+            row.update(pace=round(pace, 3), note='the game hops at this pace', verdict='hops')
+            out.append(row)
+            continue
         if clip not in measured or not measured[clip][3] or pace is None:
             row.update(note='no planted foot' if clip in measured else ('no clip' if clip not in rig.clips else 'not walked'), verdict='unmeasured')
             out.append(row)

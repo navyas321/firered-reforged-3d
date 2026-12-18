@@ -598,6 +598,28 @@ fn gym_script() -> Vec<Step> {
     ]
 }
 
+/// What a TalkTo step does on a frame (BUG-62b49e98): the key is pressed only on frames the field has been quiet (nothing rebuilding, no scene), every 20
+/// frames from the tenth quiet one, until a dialogue or a script has started; a talk that never starts fails after 600 frames.
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum Talk {
+    Wait,
+    Press,
+    Started,
+    GiveUp,
+}
+
+fn talk_move(quiet_for: u32, t: u32, started: bool) -> Talk {
+    if started {
+        Talk::Started
+    } else if t > 600 {
+        Talk::GiveUp
+    } else if quiet_for >= 10 && (quiet_for - 10) % 20 == 0 {
+        Talk::Press
+    } else {
+        Talk::Wait
+    }
+}
+
 fn daycare_script() -> Vec<Step> {
     const MAN: &str = "Route5_PokemonDayCare_EventScript_DaycareMan";
     const DELETER: &str = "FuchsiaCity_House3_EventScript_MoveDeleter";
@@ -615,7 +637,7 @@ fn daycare_script() -> Vec<Step> {
     v.extend([Step::TalkTo(WOMAN), Step::Wait(60), Step::Shot("ride-daycare-08-woman-asks"), Step::Mash]);
     v.extend([Step::Check("four island: two POKeMON left with the woman, the team down to one, a score of 70")]);
     v.extend([Step::WalkUntilEggWaiting, Step::Check("four island: the Day Care has counted steps and the man has an egg")]);
-    v.extend([Step::Place("four_island", 12, 13, Cell(0, -1)), Step::Scenery, Step::TalkTo(MAN4), Step::Wait(60), Step::Shot("ride-daycare-09-man-has-an-egg"), Step::Mash]);
+    v.extend([Step::Place("four_island", 12, 13, Cell(0, -1)), Step::Scenery, Step::Wait(120), Step::Mash, Step::TalkTo(MAN4), Step::Wait(60), Step::Shot("ride-daycare-09-man-has-an-egg"), Step::Mash]);
     v.extend([Step::Check("four island: the man gives the egg, a PIDGEY egg in the team")]);
     v.extend([Step::SetEggCycles(1), Step::Place("four_island_day_care", 6, 6, Cell(0, -1)), Step::Scenery, Step::WalkUntilHatch, Step::HatchScene, Step::Wait(30)]);
     v.extend([Step::Check("four island: the egg hatched, a PIDGEY of level 5 and no egg left"), Step::Wait(10)]);
@@ -1342,16 +1364,34 @@ pub(super) fn drive(
                 })
             });
             if sm.t == 1 {
+                sm.free_for = 0;
                 match found {
                     Some((c, face)) => {
                         let id = s.game.map.clone();
                         s.place(&id, c, Some(face));
                     }
-                    None => sm.check("someone to talk to", false, format!("{script}: person {person:?}")),
+                    None => {
+                        sm.check("someone to talk to", false, format!("{script}: person {person:?}"));
+                        sm.next();
+                    }
                 }
-            } else if sm.t == 20 {
-                keys.press(KeyCode::Space);
-                sm.next();
+            } else {
+                // BUG-62b49e98: the key goes in only while the field is quiet, again every 20 frames, until the talk has started.
+                let started = s.game.dialogue.is_some() || s.game.script_locked || s.game.pending_script.is_some();
+                if field.active() || started { sm.free_for = 0 } else { sm.free_for += 1 }
+                match talk_move(sm.free_for, sm.t, started) {
+                    Talk::Press => keys.press(KeyCode::Space),
+                    Talk::Started => {
+                        sm.free_for = 0;
+                        sm.next();
+                    }
+                    Talk::GiveUp => {
+                        sm.check("the talk started", false, format!("{script}: no dialogue or script after 600 frames"));
+                        sm.free_for = 0;
+                        sm.next();
+                    }
+                    Talk::Wait => {}
+                }
             }
         }
         Step::Mash => {
@@ -2795,6 +2835,30 @@ mod tests {
         assert!(file.exists(), "the capture observer wrote the picture");
         assert!(!holds(&mut sm, asked(&mut app)), "written and noted: the script goes on");
         assert!(sm.unsaved.is_empty());
+    }
+
+    /// BUG-62b49e98: a talk starts only once the field is quiet and is pressed for again until it starts: the key pressed while a map was being rebuilt
+    /// (Route 5's second talk) or while the arrival scene played (Four Island) was lost, and the smoke went on as though the man had spoken.
+    #[test]
+    fn a_talk_presses_on_quiet_frames_every_twenty_until_it_starts() {
+        assert_eq!(talk_move(0, 5, true), Talk::Started, "a dialogue or script is up: the talk has started");
+        assert_eq!(talk_move(30, 200, true), Talk::Started);
+        assert!((1..600).all(|t| talk_move(0, t, false) == Talk::Wait), "no key while the field is busy, however long");
+        let pressed: Vec<u32> = (0..100).filter(|q| talk_move(*q, 300, false) == Talk::Press).collect();
+        assert_eq!(pressed, vec![10, 30, 50, 70, 90], "from the tenth quiet frame, every twenty");
+        assert_eq!(talk_move(10, 601, false), Talk::GiveUp, "a talk that never starts is reported after 600 frames");
+        assert_eq!(talk_move(10, 600, false), Talk::Press);
+    }
+
+    /// BUG-62b49e98: FireRed's arrival scene on Four Island (the rival's, FourIsland_EventScript_RivalScene) runs out before the man is talked to.
+    #[test]
+    fn the_arrival_scene_on_four_island_is_played_out_before_the_man_is_talked_to() {
+        let script = daycare_script();
+        let place = script.iter().position(|s| matches!(s, Step::Place("four_island", _, _, _))).expect("the Place onto Four Island");
+        let talk = script.iter().position(|s| matches!(s, Step::TalkTo(t) if t.contains("FourIsland_EventScript_DaycareMan"))).expect("the talk with the man");
+        assert!(place < talk);
+        assert!(script[place..talk].iter().any(|s| matches!(s, Step::Mash)), "a Mash plays the scene out");
+        assert!(script[place..talk].iter().any(|s| matches!(s, Step::Wait(n) if *n >= 120)), "after a wait long enough for the scene to start");
     }
 
     /// C04's Four Island half: the pair the setup leaves has a score of 70 (a male and a female of one kind, of two trainers) with FireRed's own rules

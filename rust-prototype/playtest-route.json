@@ -1202,7 +1202,18 @@
           {"name": "FLAG_FOUGHT_MEWTWO", "number": "0x2BC"}
         ],
         "vars": [],
-        "items": [],
+        "items": [
+          {"item": "ITEM_FULL_RESTORE", "quantity": 4}
+        ],
+        "items_none": ["ITEM_REVIVE", "ITEM_MAX_REVIVE"],
+        "party": [
+          {"species": "SPECIES_GYARADOS", "level": 100, "friendship": 255, "ivs": 31, "evs": [252, 252, 6, 0, 0, 0], "held_item": "ITEM_LEFTOVERS", "moves": ["MOVE_WATERFALL", "MOVE_EARTHQUAKE", "MOVE_ROCK_SLIDE", "MOVE_STRENGTH"]},
+          {"species": "SPECIES_MEWTWO", "level": 100, "friendship": 255, "ivs": 31, "evs": [252, 0, 6, 0, 252, 0], "held_item": "ITEM_LEFTOVERS", "moves": ["MOVE_PSYCHIC", "MOVE_ICE_BEAM", "MOVE_THUNDERBOLT", "MOVE_SHADOW_BALL"]},
+          {"species": "SPECIES_SNORLAX", "level": 100, "friendship": 255, "ivs": 31, "evs": [252, 252, 6, 0, 0, 0], "held_item": "ITEM_LEFTOVERS", "moves": ["MOVE_BODY_SLAM", "MOVE_EARTHQUAKE", "MOVE_ROCK_SLIDE", "MOVE_BRICK_BREAK"]},
+          {"species": "SPECIES_ZAPDOS", "level": 100, "friendship": 255, "ivs": 31, "evs": [252, 0, 6, 0, 252, 0], "held_item": "ITEM_LEFTOVERS", "moves": ["MOVE_THUNDERBOLT", "MOVE_DRILL_PECK", "MOVE_ICE_BEAM", "MOVE_SHADOW_BALL"]},
+          {"species": "SPECIES_DRAGONITE", "level": 100, "friendship": 255, "ivs": 31, "evs": [252, 252, 6, 0, 0, 0], "held_item": "ITEM_LEFTOVERS", "moves": ["MOVE_DRAGON_CLAW", "MOVE_EARTHQUAKE", "MOVE_ROCK_SLIDE", "MOVE_THUNDER_PUNCH"]},
+          {"species": "SPECIES_GENGAR", "level": 100, "friendship": 255, "ivs": 31, "evs": [4, 0, 0, 252, 252, 0], "held_item": "ITEM_LEFTOVERS", "moves": ["MOVE_SHADOW_BALL", "MOVE_THUNDERBOLT", "MOVE_PSYCHIC", "MOVE_ICE_BEAM"]}
+        ],
         "place": {"map": "cerulean_cave_b1f"},
         "healed_at": "cerulean_center"
       }
@@ -1238,7 +1249,10 @@
           {"name": "VAR_MAP_SCENE_POKEMON_LEAGUE", "number": "0x4068", "value": 0},
           {"name": "VAR_MAP_SCENE_PALLET_TOWN_OAK", "number": "0x4050", "value": 3, "note": "was 2, K20's value: with the National POKeDEX on the Hall of Fame leaves P01's 3 (hall_of_fame.inc 5-6); at 2 OAK's rating scene (PalletTown/scripts.inc 38) meets the next leg in Pallet Town (the whiteout place, healed_at home) and plays the National POKeDEX scene again"}
         ],
-        "items": [],
+        "items": [
+          {"item": "ITEM_HYPER_POTION", "quantity": 10},
+          {"item": "ITEM_MAX_POTION", "quantity": 10}
+        ],
         "place": {"map": "hall_of_fame"},
         "healed_at": "home"
       }
@@ -1260,7 +1274,9 @@
         }
       ],
       "makes": {
-        "flags": [],
+        "flags": [
+          {"name": "FLAG_FOUGHT_ARTICUNO", "number": "0x2BE", "state": "clear", "note": "K16's walk fought ARTICUNO already; the made start for P12 readies the fight again (P12's own makes set it after)"}
+        ],
         "vars": [
           {"name": "VAR_MAP_SCENE_TRAINER_TOWER", "number": "0x4082", "value": 1}
         ],
@@ -1330,6 +1346,14 @@
         ],
         "vars": [],
         "items": [],
+        "party": [
+          {"species": "SPECIES_GYARADOS", "level": 100, "friendship": 255, "ivs": 31, "evs": [252, 252, 6, 0, 0, 0], "held_item": "ITEM_LEFTOVERS", "moves": ["MOVE_WATERFALL", "MOVE_EARTHQUAKE", "MOVE_ROCK_SLIDE", "MOVE_STRENGTH"]},
+          {"species": "SPECIES_MEWTWO", "level": 100, "friendship": 255, "ivs": 31, "evs": [252, 0, 6, 0, 252, 0], "held_item": "ITEM_LEFTOVERS", "moves": ["MOVE_PSYCHIC", "MOVE_ICE_BEAM", "MOVE_THUNDERBOLT", "MOVE_SHADOW_BALL"]},
+          {"species": "SPECIES_SNORLAX", "level": 100, "friendship": 255, "ivs": 31, "evs": [252, 252, 6, 0, 0, 0], "held_item": "ITEM_LEFTOVERS", "moves": ["MOVE_BODY_SLAM", "MOVE_EARTHQUAKE", "MOVE_ROCK_SLIDE", "MOVE_BRICK_BREAK"]},
+          {"species": "SPECIES_ZAPDOS", "level": 100, "friendship": 255, "ivs": 31, "evs": [252, 0, 6, 0, 252, 0], "held_item": "ITEM_LEFTOVERS", "moves": ["MOVE_THUNDERBOLT", "MOVE_DRILL_PECK", "MOVE_ICE_BEAM", "MOVE_SHADOW_BALL"]},
+          {"species": "SPECIES_DRAGONITE", "level": 100, "friendship": 255, "ivs": 31, "evs": [252, 252, 6, 0, 0, 0], "held_item": "ITEM_LEFTOVERS", "moves": ["MOVE_DRAGON_CLAW", "MOVE_EARTHQUAKE", "MOVE_ROCK_SLIDE", "MOVE_THUNDER_PUNCH"]},
+          {"species": "SPECIES_BULBASAUR", "level": 100, "friendship": 255, "ivs": 31, "evs": [252, 252, 6, 0, 0, 0], "held_item": "ITEM_LEFTOVERS", "moves": ["MOVE_RAZOR_LEAF", "MOVE_VINE_WHIP", "MOVE_SLEEP_POWDER", "MOVE_SOLAR_BEAM"]}
+        ],
         "place": {"map": "birth_island_exterior"},
         "healed_at": "vermilion_center"
       }
