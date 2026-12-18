@@ -182,8 +182,8 @@ impl Trail {
 
     /// The player came through a door, stairs or a warp onto `head` on `map`, turned `facing` (a unit vector, x then z): the Pokemon is not
     /// drawn inside him but on the cell behind him, the one opposite his facing, turned the way he is.
-    pub fn through_door(&mut self, map: &str, head: [f32; 2], _facing: [f32; 2]) {
-        self.observe(map, head, false, None);
+    pub fn through_door(&mut self, map: &str, head: [f32; 2], facing: [f32; 2]) {
+        self.seed(map, [head[0] - facing[0], head[1] - facing[1]], head);
     }
 
     /// Works out where the Pokemon is: `gap` of the way back from the head, and drops the way behind it.
@@ -538,12 +538,12 @@ mod tests {
     }
 
     #[test]
-    fn a_door_starts_it_at_the_player_and_a_map_edge_carries_it_across() {
+    fn a_look_with_no_seam_starts_it_at_the_player_and_a_map_edge_carries_it_across() {
         let mut t = Trail::default();
         t.reset("a", [5., 5.]);
         walk(&mut t, [5., 5.], [5., 4.], false);
         t.observe("b", [2., 2.], false, None);
-        assert_eq!((t.map(), t.at()), ("b", [2., 2.]), "a door: it comes through with him");
+        assert_eq!((t.map(), t.at()), ("b", [2., 2.]), "a look with no seam (a scene's, a still's): it starts where he is; a door of the field goes through through_door");
         let mut t = Trail::default();
         t.reset("a", [5., 1.]);
         walk(&mut t, [5., 1.], [5., 0.], false);
