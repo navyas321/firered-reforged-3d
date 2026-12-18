@@ -4348,7 +4348,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # BUG-6e58efa6: a cell FireRed gives a fence that nothing the scenes draw touches is not covered, whatever a box above said: the fill plans its
     # fence there (the planner skips a cell under cover only when something stands on it).
     bare_fence = area_rules.fence_cells_nothing_touches(
-        fm, heights['cover'], area_rules.standing_boxes(mat_tris))
+        fm, heights['cover'], area_rules.standing_triangles(mat_tris))
     for x, z in bare_fence:
         heights['cover'][z][x] = 0.0
     if bare_fence:
