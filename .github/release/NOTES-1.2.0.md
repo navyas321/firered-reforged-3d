@@ -8,6 +8,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 
 **Towns and fences**
 
+- **The lime-green bar on the water by Vermilion's pier is gone.** The sides of the concrete blocks under the quay and the pier stood over the sea as a green bar, at Vermilion's pier and the S.S. Anne's dock; they are no longer drawn.
 - **Celadon City's row of houses beside the Gym is back.** It stands a little shallower, on the cells behind the Gym.
 - **Fence cells that were left bare are drawn.** A cell where FireRed has a fence post or rail was left empty when a wide sea rock's box lay over it though the rock did not; eleven maps had such a cell (Route 21 North's west shore, Route 11 and others). The cell now gets its fence.
 - **You no longer walk through fences.** A fence piece standing over a cell you can walk through is cut away where FireRed opens the cell, in Celadon City, Cerulean City, Routes 7, 8, 10 and 18 and Saffron City.
@@ -69,6 +70,7 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - Route 16: its lower gate.
 - Lavender Town: the strips on its road.
 - Celadon City: the houses beside its Gym.
+- Vermilion City and the S.S. Anne's dock: the sides of the harbour blocks.
 - Cliffs and rock at map borders: Cerulean City, Cinnabar Island, Fuchsia City, Lavender Town, Pallet Town, Pewter City, Routes 3, 4, 7, 11, 13, 14, 21 North, 21 South, 22, 23 and 24, Saffron Connection, Vermilion City and Viridian City.
 - Saffron City and the road to it: the shadows on the ground.
 - Pokémon: the Brilliant Diamond models Setup makes from your Brilliant Diamond files (their run speed is measured now), and Let's Go's mega Pidgeot and mega Aerodactyl, and the hop of the followers whose feet cannot keep the pace (the Brilliant Diamond models and Let's Go's own).
