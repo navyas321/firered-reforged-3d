@@ -194,6 +194,15 @@
    "white": 0.4,
    "pulse": true
   },
+  "glow_mid": {
+   "kind": "mesh",
+   "shape": "glow",
+   "path": "mid",
+   "r": 0.8,
+   "life": 16,
+   "white": 0.6,
+   "pulse": true
+  },
   "splat": {
    "kind": "mesh",
    "shape": "ring",
@@ -411,6 +420,21 @@
    "count": 4,
    "blend": "alpha"
   },
+  "smoke_mid": {
+   "kind": "emitter",
+   "picture": "puff",
+   "path": "mid",
+   "size": [
+    0.12,
+    0.3
+   ],
+   "life": 0.6,
+   "speed": 0.3,
+   "spread": 60,
+   "gravity": -0.5,
+   "count": 4,
+   "blend": "alpha"
+  },
   "dust": {
    "kind": "emitter",
    "picture": "puff",
@@ -430,6 +454,20 @@
    "kind": "emitter",
    "picture": "spark",
    "path": "at_target",
+   "size": [
+    0.07,
+    0.03
+   ],
+   "life": 0.6,
+   "speed": 0.4,
+   "spread": 180,
+   "gravity": -0.2,
+   "count": 3
+  },
+  "sparkles_mid": {
+   "kind": "emitter",
+   "picture": "spark",
+   "path": "mid",
    "size": [
     0.07,
     0.03
@@ -572,6 +610,21 @@
    "kind": "emitter",
    "picture": "soft",
    "path": "at_target",
+   "size": [
+    0.15,
+    0.35
+   ],
+   "life": 0.8,
+   "speed": 0.2,
+   "spread": 180,
+   "gravity": 0.0,
+   "count": 3,
+   "blend": "alpha"
+  },
+  "mist_mid": {
+   "kind": "emitter",
+   "picture": "soft",
+   "path": "mid",
    "size": [
     0.15,
     0.35
@@ -769,6 +822,7 @@
   },
   "MOVE_CONFUSION": {
    "forms": [
+    "glow_user",
     "ring_in",
     "sparkles"
    ]
@@ -781,8 +835,8 @@
   },
   "MOVE_FLASH": {
    "forms": [
-    "glow",
-    "sparkles"
+    "glow_mid",
+    "sparkles_mid"
    ]
   },
   "MOVE_GROWTH": {
@@ -799,8 +853,8 @@
   },
   "MOVE_HAZE": {
    "forms": [
-    "mist",
-    "smoke"
+    "mist_mid",
+    "smoke_mid"
    ]
   },
   "MOVE_PSYCHIC": {
