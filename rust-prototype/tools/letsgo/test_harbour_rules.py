@@ -153,6 +153,28 @@ class BridgeWhole(unittest.TestCase):
         self.assertEqual(hr.undecked([(0, 0), (2, 0), (3, 0), (1, 1)], deck), [(1, 1), (3, 0)])
 
 
+class Skirt(unittest.TestCase):
+    """BUG-1aadb31e: a vertical side face of the block under a quay goes where a FireRed water cell is beside it, stays between land cells."""
+    TILES = ['....', '....', 'WWWW', 'WWWW']          # land rows 0-1, water rows 2-3 (cells x 0-3, z 0-3)
+    NAME = 'block01_area09_grass01_com'
+
+    def test_a_face_over_water_goes_and_a_face_over_land_stays(self):
+        # a face standing along z = 1.5 (the land/water border), x 0.2 .. 2.8: land on one side, water on the other
+        self.assertTrue(hr.skirt_over_water(self.NAME, [(0.2, 1.5), (2.8, 1.5), (0.2, 1.5)], self.TILES))
+        # a face in the middle of a land row (z = 0.0): land cells both sides
+        self.assertFalse(hr.skirt_over_water(self.NAME, [(0.2, 0.0), (2.8, 0.0), (0.2, 0.0)], self.TILES))
+        # a face standing mid-cell (z = 1.0) with the water cell 0.75 beyond (z = 1.75 is cell 2): the cell is read from the outer edge, not the middle
+        self.assertTrue(hr.skirt_over_water(self.NAME, [(0.0, 1.0), (3.0, 1.0), (3.0, 1.0)], self.TILES))
+        # a face deep in the water (water both sides) goes too
+        self.assertTrue(hr.skirt_over_water(self.NAME, [(0.2, 3.0), (2.8, 3.0), (0.2, 3.0)], self.TILES))
+
+    def test_only_the_block_material_and_only_a_vertical_face_is_judged(self):
+        over = [(0.2, 1.5), (2.8, 1.5), (0.2, 1.5)]
+        self.assertFalse(hr.skirt_over_water('grass01_com_soil01_com', over, self.TILES), "another material stays")
+        self.assertFalse(hr.skirt_over_water(self.NAME, [(0.2, 1.5), (2.8, 1.5), (1.5, 2.5)], self.TILES), "a flat triangle (the block's top) stays")
+        self.assertFalse(hr.skirt_over_water(self.NAME, [(0.2, 1.5), (0.2, 1.5), (0.2, 1.5)], self.TILES), "no length, no face")
+
+
 if __name__ == '__main__':
     unittest.main()
 
