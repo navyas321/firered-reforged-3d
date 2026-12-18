@@ -5023,7 +5023,7 @@ pub(super) fn keep_scenes(
     let cap = *cap.get_or_insert_with(|| scene_cap(&s.world, &weight));
     let drawn: u64 = held.now.iter().map(|id| weight(id)).sum();
     let plan = if preferences.letsgo_scenery {
-        ahead_plan(&s.world, &s.game.map, at, held.ahead_via.as_deref(), drawn, cap, &weight, &|id| scenery.scenes.contains_key(id))
+        files_ahead_plan(&s.world, &s.game.map, at, held.ahead_via.as_deref(), drawn, cap, &weight, &|id| scenery.scenes.contains_key(id))
     } else {
         Some((None, Vec::new()))
     };
@@ -5035,7 +5035,7 @@ pub(super) fn keep_scenes(
 /// let-go line): the neighbour of the nearest border and the maps that fit under `cap` with the `drawn` weight, nearest ring first. None indoors:
 /// what is held stays as it is, so going back out reads nothing.
 #[allow(clippy::too_many_arguments)]
-fn ahead_plan(world: &firered_native_prototype::World, map: &str, at: (i32, i32), held_via: Option<&str>, drawn: u64, cap: u64, weight: &dyn Fn(&str) -> u64, has_scene: &dyn Fn(&str) -> bool) -> Option<(Option<String>, Vec<String>)> {
+fn files_ahead_plan(world: &firered_native_prototype::World, map: &str, at: (i32, i32), held_via: Option<&str>, drawn: u64, cap: u64, weight: &dyn Fn(&str) -> u64, has_scene: &dyn Fn(&str) -> bool) -> Option<(Option<String>, Vec<String>)> {
     if world.map(map).indoor {
         return None;
     }
@@ -6873,7 +6873,7 @@ mod tests {
         out
     }
     fn plan_at(world: &firered_native_prototype::World, map: &str, at: (i32, i32), held_via: Option<&str>) -> (Option<String>, Vec<String>) {
-        ahead_plan(world, map, at, held_via, 0, u64::MAX, &|_| 1, &|_| true).expect("outdoors")
+        files_ahead_plan(world, map, at, held_via, 0, u64::MAX, &|_| 1, &|_| true).expect("outdoors")
     }
 
     /// crossing-ahead: at every cell the maps asked ahead are those in view of the neighbour across the NEAREST border within the ask line, minus
@@ -6962,7 +6962,7 @@ mod tests {
         for (id, at) in outdoor_cells(&world) {
             let drawn = drawn_weight(&world, &id, &weight);
             for held in [None, Some(world.map(&id).connections[0].map.clone())] {
-                let (_, maps) = ahead_plan(&world, &id, at, held.as_deref(), drawn, cap, &weight, &|_| true).unwrap();
+                let (_, maps) = files_ahead_plan(&world, &id, at, held.as_deref(), drawn, cap, &weight, &|_| true).unwrap();
                 let total = drawn + maps.iter().map(|m| weight(m)).sum::<u64>();
                 assert!(total <= cap.max(drawn), "{id} {at:?}: drawn {drawn} + ahead {maps:?} = {total} over the cap {cap}");
                 if total > largest.0 {
@@ -6995,7 +6995,7 @@ mod tests {
     fn indoors_ask_nothing_new_and_a_crossing_waits_for_the_drawn_set() {
         let world = real_world();
         let inside = world.maps.iter().find(|m| m.indoor).unwrap();
-        assert!(ahead_plan(&world, &inside.id, (0, 0), None, 0, u64::MAX, &|_| 1, &|_| true).is_none());
+        assert!(files_ahead_plan(&world, &inside.id, (0, 0), None, 0, u64::MAX, &|_| 1, &|_| true).is_none());
         let mut held = models::SceneResidency::default();
         held.for_map = "pallet".into();
         held.now = vec!["pallet".into()];

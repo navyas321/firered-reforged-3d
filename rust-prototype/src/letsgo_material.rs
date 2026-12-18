@@ -1865,6 +1865,8 @@ mod texture_count_tests {
     /// and kept and the crossing does not read the file a second time; one not held anywhere does not count.
     #[test]
     fn a_file_held_ahead_of_a_border_is_a_held_file() {
+        use bevy::asset::{AssetApp, AssetServer, Handle};
+        use bevy::scene::Scene;
         let mut app = bevy::app::App::new();
         app.add_plugins((bevy::app::TaskPoolPlugin::default(), bevy::asset::AssetPlugin::default()));
         app.init_asset::<Scene>();
