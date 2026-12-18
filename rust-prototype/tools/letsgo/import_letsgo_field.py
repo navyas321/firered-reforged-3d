@@ -2427,6 +2427,11 @@ def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None):
     return [moved.get(p['key'], p) for p in aparts]
 
 
+def cave_rock_maps(maps, rows_by_map):
+    """The maps whose cave rock the floor-key rule reaches: made by this importer, with a table row that is a cave."""
+    return []      # STUB
+
+
 def footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints=None, entry_cells=()):
     """SF-14: a building no door places (the model's own gate, lab or house left where it is) whose walls stand on cells FireRed
     walks is fitted to its footprint (area_rules.footprint_fit): shifted up to two cells and scaled along one axis by up to 15%,
