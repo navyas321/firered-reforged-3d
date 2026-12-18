@@ -1008,6 +1008,15 @@ def record_water_levels(heights, written):
     return heights
 
 
+def own_water_lift(own_sea, off, joined):
+    """SF-9h / BUG-18d92d0a: where a model's own water body (a sea sheet of its mesh) goes: 0.0 keeps it at the datum (the sea never moves), None lets it take the
+    model's lift with the rest of the model. The plateau rule of `area_sea_lift`: a model that rose over PLATEAU takes its INNER water with it (a river or lake on
+    high ground: Route 10, Route 23); water that goes on across a border (`joined`) is the sea and stays."""
+    if not own_sea:
+        return None
+    return None if area_sea_lift(off, sea=joined) > 0 else 0.0
+
+
 def border_sea_cells(fm, maps):
     """THE SEA IS ONE PLANE (Route 12): the water cells of `fm` that are sea: every four-neighbour group of its water cells ('W') that holds a cell on a border
     where the cell across it, on the connected map, is water too. Water on both sides of a border is one body of water: it never lifts with a model (the plateau
@@ -4205,7 +4214,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                       if md['cave'] else (lambda n, ny: seam_cut_material(n))) if cuts else None
         band = (lambda x, z, tx=tx, tz=tz: blend_at(fm, band_residuals, x * s + tx, z * s + tz) / s) if band_residuals else None
         gf2glb.SEATED[0] = 0
-        info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, water_lift=0.0 if md.get('own_sea') else None, shift=md['shift'], skip_parts=skip,
+        info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, water_lift=own_water_lift(md.get('own_sea'), (bridge_o if firered else md['offset'] + map_offset), bool(border_sea_cells(fm, maps) & set(W_cells))), shift=md['shift'], skip_parts=skip,
                               open_cut=cuts, cut_ground=cut_ground,
                               band=band, band_ground=(lambda n, cave=md['cave']: ground_material(n, cave)) if band else None,
                               flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, bridge_move=md.get('bridge_move'), soft=scenery_kinds.soft_of(md['cave']), leave_out=gf2glb.is_edge_card if md['cave'] else None,
