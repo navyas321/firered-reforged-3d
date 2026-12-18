@@ -18,15 +18,16 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - **Swimmers swim.** A Pokémon or a trainer in the water now swims, and does not stand on the surface.
 - **The sea's surface.** The water of the sea and of the dock is redrawn with FireRed's own look.
 - **Cerulean Gym's pool** is water again.
-- **The Sevii Islands' cliffs.** Cliffs on the islands outdoors are drawn as walls, not as flat ground.
+- **The Sevii Islands' cliffs.** Cliffs on the islands outdoors are drawn as walls with Let's Go's own cliff pieces, not as flat ground, and their edges and corners now curve like natural rock, with no dark green bars along them.
 - **No invisible wall beside Route 16's lower gate.** One cell beside the gate building stopped you with nothing in front of you; the building is now drawn to its middle, so the wall is there to see.
 - **A pushed boulder is no longer left stuck.** On Victory Road 3F the switch boulder could be pushed once and then never again, so the barrier stayed shut; it can be pushed again now.
 - **Jump ledges look like ledges.** On 37 maps a jump ledge was drawn as a flat tan slab; where the model already has a cliff there, the slab is gone.
+- **Back doors have an opening.** A building you can walk into from behind now has a doorway cut in its back wall, with a dark inside, and Celadon's decorative houses keep their walls. Route 10's back opening is drawn.
+- **Fences on Route 8 and Saffron's connection.** Cells there that FireRed fences, and that nothing drew, now have their fence.
+- **Shore foam stays at the shore.** On the harbour maps the foam is drawn only where water meets land or something standing in it, not as stray outlines on open water.
 
 Coming (each line is struck if its fix does not make the cut):
 
-- [coming] **Cerulean City's burgled house shows its hole.** The break-in at the back of the house is drawn: an opening in the back wall.
-- [coming] **Back doors of buildings have an opening.** A building you can walk into from behind now has a doorway cut in its back wall, with a dark inside, and not a shut wall.
 - [coming] **Towns get their decoration houses back.** Houses Let's Go draws beside a town's buildings, on cells FireRed does not let you walk on, were left out of some towns: Celadon City, Cerulean City, Fuchsia City, Vermilion City, Saffron City and some of the Sevii islands show them again.
 - [coming] **Pallet Town's pond** is drawn as one water, with no darker patch beside a lighter strip.
 
