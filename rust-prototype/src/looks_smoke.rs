@@ -213,6 +213,10 @@ pub(super) struct LooksSmoke {
     size_proof: bool,
     /// `--battle-looks-kind` (D-1164): one wild battle with the foe `--battle-looks-foe` names; its model must be drawn (never FireRed's picture standing in) and, for a kind past 151, come from Brilliant Diamond's files; one still.
     kind_proof: bool,
+    /// `--battle-looks-foe A,B,C`: the kinds played in turn in this one game (a kinds run); `foe` is the one in turn, `kind_at` its place.
+    foes: Vec<String>,
+    kind_at: usize,
+    kind_results: Vec<KindResult>,
     stars_max: usize,
     sparkle_frames: u32,
     done: bool,
@@ -253,12 +257,14 @@ impl LooksSmoke {
         if enabled {
             super::stutter_smoke::start_stall_probe();
         }
+        let foes = parse_foes(after("--battle-looks-foe").as_deref());
         Self {
             result: enabled.then_some(result),
             moves,
             pictures: named.is_some() || sheet,
             sheet,
-            foe: after("--battle-looks-foe").unwrap_or_else(|| "CATERPIE".into()).to_uppercase(),
+            foe: foes[0].clone(),
+            foes,
             modern: args.iter().any(|a| a == "--battle-looks-modern").then(|| only.clone().unwrap_or_default().split(',').next().unwrap_or_default().trim().to_string()).filter(|m| !m.is_empty()),
             lead: after("--battle-looks-lead").map(|s| s.to_uppercase()),
             level: after("--battle-looks-level").map(|s| match s.parse::<u8>() {
@@ -282,8 +288,8 @@ impl LooksSmoke {
 
 /// The foes of a kinds run: `--battle-looks-foe A,b,C` names several kinds, played in turn in one game; one name is a list of one.
 fn parse_foes(arg: Option<&str>) -> Vec<String> {
-    let _ = arg;
-    Vec::new()
+    let list: Vec<String> = arg.unwrap_or("CATERPIE").split(',').map(|n| n.trim().to_uppercase()).filter(|n| !n.is_empty()).collect();
+    if list.is_empty() { vec!["CATERPIE".into()] } else { list }
 }
 
 /// What a kind's battle showed (D-1164): read in `Phase::Opening` and judged by `kind_verdict`.
@@ -299,8 +305,21 @@ struct KindFacts {
 
 /// The faults of one kind, in today's wording (the key first); none = the kind passes.
 fn kind_verdict(f: &KindFacts) -> Vec<String> {
-    let _ = f;
-    Vec::new()
+    let key = &f.key;
+    let mut reasons = Vec::new();
+    if !f.held {
+        reasons.push(format!("{key}: the catalog holds no model of it"));
+    }
+    if f.drawn == 0 {
+        reasons.push(format!("{key}: no model of it is drawn in the battle"));
+    }
+    if f.picture > 0 {
+        reasons.push(format!("{key}: FireRed's picture stands in for its model"));
+    }
+    if f.dex > 151 && !f.from_bd {
+        reasons.push(format!("{key}: kind {} is not drawn from Brilliant Diamond's files ({})", f.dex, f.file));
+    }
+    reasons
 }
 
 /// One kind's result: its note (today's text), and the faults it had (its own, so one cannot end the run).
@@ -318,14 +337,56 @@ enum Next {
 
 /// What follows the kind at `at`: the next kind of the list, or the end. A kind's faults never end the run.
 fn next_kind(foes: &[String], at: usize) -> Next {
-    let _ = (foes, at);
-    Next::Done
+    match foes.get(at + 1) {
+        Some(name) => Next::Another(name.clone()),
+        None => Next::Done,
+    }
+}
+
+/// Ends the wild battle of the kind just judged and starts the next kind's turn (`Phase::Begin` waits for the battle to be gone first).
+/// False when that was the last kind: the caller finishes the run.
+fn kind_advance(sm: &mut LooksSmoke, battle: &mut battle_screen::Screen) -> bool {
+    match next_kind(&sm.foes, sm.kind_at) {
+        Next::Another(name) => {
+            sm.kind_at += 1;
+            sm.foe = name;
+            sm.shiny_stills = 0;
+            sm.phase = Phase::Begin;
+            sm.phase_frames = 0;
+            // The player wins: the game's own end-of-battle systems run (the tests end a battle this way).
+            battle.battle.winner = Some(0);
+            battle.active = false;
+            true
+        }
+        Next::Done => false,
+    }
+}
+
+/// The kinds of the list not yet played, from the one at `kind_at` on (the one in turn included).
+fn kinds_left(sm: &LooksSmoke) -> String {
+    sm.foes.iter().skip(sm.kind_at).cloned().collect::<Vec<_>>().join(",")
+}
+
+/// A fault that stops a kind before its facts are read (no foe, no battle, out of time), in a run of several kinds: it is that kind's result and the
+/// next kind is played. True when another kind began; false = the last kind (or a run of one): the caller records the fault the old way and finishes.
+fn kind_gives_up(sm: &mut LooksSmoke, battle: &mut battle_screen::Screen, reason: String) -> bool {
+    if !sm.kind_proof || sm.foes.len() < 2 {
+        return false;
+    }
+    let key = firered_native_prototype::battle::kind_key_of(&sm.foe);
+    sm.kind_results.push(KindResult { key: key.clone(), dex: 0, note: String::new(), reasons: vec![format!("{key}: {reason}")] });
+    kind_advance(sm, battle)
 }
 
 /// The report's `kind_proof` (the old key `notes`, one line a kind in the order played, and `results`) and the run's failures (every kind's faults).
 fn kind_report(results: &[KindResult]) -> (serde_json::Value, Vec<String>) {
-    let _ = results;
-    (serde_json::Value::Null, Vec::new())
+    let notes: Vec<&str> = results.iter().filter(|r| !r.note.is_empty()).map(|r| r.note.as_str()).collect();
+    let rows: Vec<serde_json::Value> = results
+        .iter()
+        .map(|r| serde_json::json!({"key": r.key, "dex": r.dex, "pass": r.reasons.is_empty(), "note": r.note, "reasons": r.reasons}))
+        .collect();
+    let failures = results.iter().flat_map(|r| r.reasons.iter().cloned()).collect();
+    (serde_json::json!({"notes": notes, "results": rows}), failures)
 }
 
 /// The first still the run asked for whose capture has not come back (`recorded` says whether a still's file is written), if any.
@@ -555,6 +616,11 @@ pub(super) fn drive(
             line.push_str(&format!("; {}", super::stutter_smoke::machine_beside(from, to)));
         }
         let mut failures = sm.failures.clone();
+        let (kind_json, kind_failures) = kind_report(&sm.kind_results);
+        failures.extend(kind_failures);
+        if sm.kind_proof && sm.kind_results.len() < sm.foes.len() && !sm.failures.is_empty() {
+            failures.push(format!("kinds not played: {}", kinds_left(sm)));
+        }
         if !session.error.is_empty() {
             failures.push(format!("the game said: {}", session.error));
         }
@@ -612,7 +678,7 @@ pub(super) fn drive(
             "real_turn_look": sm.real_look,
             "models_checked_on_their_spots": sm.models_checked,
             "pictures": sm.shots,
-            "kind_proof": if sm.kind_proof { serde_json::json!({"notes": sm.shiny_notes}) } else { serde_json::Value::Null },
+            "kind_proof": if sm.kind_proof { kind_json } else { serde_json::Value::Null },
             "size_proof": if sm.size_proof { serde_json::json!({"notes": sm.shiny_notes}) } else { serde_json::Value::Null },
             "shiny_proof": if sm.shiny { serde_json::json!({"notes": sm.shiny_notes, "sparkle_frames": sm.sparkle_frames, "most_stars_at_once": sm.stars_max}) } else { serde_json::Value::Null },
             "failures": failures,
@@ -623,7 +689,19 @@ pub(super) fn drive(
         sm.done = true;
         exit.write(if passed { AppExit::Success } else { AppExit::error() });
     };
-    if sm.frames > 400_000 || (sm.phase != Phase::Moves && sm.phase_frames > 6000) {
+    // A kinds run (several kinds in one game): a kind that runs out of time in its battle is that kind's fault and the next kind is played.
+    if sm.kind_proof && sm.foes.len() > 1 && sm.phase == Phase::Opening && sm.phase_frames > 6000 && sm.frames <= 400_000 + 3_000 * sm.foes.len() as u32 {
+        let reason = format!(
+            "ran out of time in the battle: active {} choosing {} waiting for a button {} lines {:?}",
+            battle.active, director.player.choosing(), director.waiting_for_button(), director.player.shown
+        );
+        if !kind_gives_up(sm, &mut battle, reason.clone()) {
+            sm.failures.push(format!("{}: {reason}", firered_native_prototype::battle::kind_key_of(&sm.foe)));
+            finish(sm, &session, &mut exit);
+        }
+        return;
+    }
+    if sm.frames > 400_000 + 3_000 * sm.foes.len() as u32 || (sm.phase != Phase::Moves && sm.phase_frames > 6000) {
         sm.failures.push(format!(
             "ran out of time in {:?} at move {}: battle active {} choosing {} waiting for a button {} lines {:?}",
             sm.phase, sm.at, battle.active, director.player.choosing(), director.waiting_for_button(), director.player.shown
@@ -710,6 +788,12 @@ pub(super) fn drive(
             }
         }
         Phase::Begin => {
+            // A battle that will not end after the end was asked ends the run, naming the kinds not yet played (none is skipped silently).
+            if sm.kind_proof && sm.kind_at > 0 && battle.active && sm.phase_frames > 600 {
+                sm.failures.push(format!("the battle of the kind before {} would not end", sm.foe));
+                finish(sm, &session, &mut exit);
+                return;
+            }
             if battle.active || !director.player.idle_or_done() || sm.phase_frames < 20 {
                 return;
             }
@@ -807,8 +891,10 @@ pub(super) fn drive(
                 match firered_native_prototype::encounter::create_kind_proof_mon(data, state, &foe, sm.level.unwrap_or(3)) {
                     Ok(m) => Some(m),
                     Err(e) => {
-                        sm.failures.push(format!("no wild foe {foe}: {e}"));
-                        finish(sm, &session, &mut exit);
+                        if !kind_gives_up(sm, &mut battle, format!("no wild foe {foe}: {e}")) {
+                            sm.failures.push(format!("no wild foe {foe}: {e}"));
+                            finish(sm, &session, &mut exit);
+                        }
                         return;
                     }
                 }
@@ -817,8 +903,10 @@ pub(super) fn drive(
             };
             let foe = if sm.shiny || sm.size_proof { "PIDGEY".to_string() } else { foe };
             if let Err(e) = field_screen::begin_wild_battle_as(&foe, sm.level.unwrap_or(3), 0, firered_native_prototype::battle::Ghost::None, made, &mut field, &mut s, &mut session, &mut battle) {
-                sm.failures.push(format!("the battle did not start: {e}"));
-                finish(sm, &session, &mut exit);
+                if !kind_gives_up(sm, &mut battle, format!("the battle did not start: {e}")) {
+                    sm.failures.push(format!("the battle did not start: {e}"));
+                    finish(sm, &session, &mut exit);
+                }
                 return;
             }
             // A foe that lasts and does not hurt: the run is about the looks.
@@ -871,18 +959,12 @@ pub(super) fn drive(
                         let picture = boards.iter().filter(|b| b.key() == key).count();
                         let dex = catalog.as_deref().map_or(0, |c| c.dex(&key));
                         let from_bd = file.contains("/bd") || file.starts_with("bd");
-                        sm.shiny_notes.push(format!("kind {key} dex {dex} model {file:?} model drawn {drawn} FireRed picture drawn {picture} from Brilliant Diamond {from_bd}"));
-                        if !held {
-                            sm.failures.push(format!("{key}: the catalog holds no model of it"));
-                        }
-                        if drawn == 0 {
-                            sm.failures.push(format!("{key}: no model of it is drawn in the battle"));
-                        }
-                        if picture > 0 {
-                            sm.failures.push(format!("{key}: FireRed's picture stands in for its model"));
-                        }
-                        if dex > 151 && !from_bd {
-                            sm.failures.push(format!("{key}: kind {dex} is not drawn from Brilliant Diamond's files ({file})"));
+                        let note = format!("kind {key} dex {dex} model {file:?} model drawn {drawn} FireRed picture drawn {picture} from Brilliant Diamond {from_bd}");
+                        sm.shiny_notes.push(note.clone());
+                        let reasons = kind_verdict(&KindFacts { key: key.clone(), dex, file: file.clone(), held, drawn, picture, from_bd });
+                        sm.kind_results.push(KindResult { key, dex, note, reasons });
+                        if kind_advance(sm, &mut battle) {
+                            return;
                         }
                         finish(sm, &session, &mut exit);
                     }
