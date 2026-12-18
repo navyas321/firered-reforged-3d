@@ -1219,6 +1219,62 @@ class CoverCells(unittest.TestCase):
         self.assertAlmostEqual(self.area(b, -0.5, 0.5), 0.0, delta=0.05)
 
 
+class RecordedLevels(unittest.TestCase):
+    """The rule that sets a water level records it in the map's height file (`sea_level`: the sea held at the datum; `lake_levels`: each lake the plateau rule
+    lifted); the cover step reads it: a copy at a lifted lake's level is kept (water on a plateau is never the copy left underground), else the copy at the
+    recorded sea level, else the most common level (and the highest, then the first file) as before."""
+
+    def made(self, specs, **record):
+        folder = tempfile.mkdtemp()
+        files = []
+        for k, (cells, level) in enumerate(specs):
+            os.makedirs(os.path.join(folder, str(k)))
+            files.append(water_scene(os.path.join(folder, str(k)), cells, level, flip=bool(k % 2)))
+        return folder, files, record
+
+    def levels(self, files):
+        return [sorted({round(v[1], 3) for t in wet_rules._body_triangles(f) for v in t}) for f in files]
+
+    def run_apply(self, specs, **record):
+        folder = tempfile.mkdtemp()
+        names = []
+        for k, (cells, level) in enumerate(specs):
+            os.makedirs(os.path.join(folder, str(k)))
+            names.append(shutil.copy(water_scene(os.path.join(folder, str(k)), cells, level, flip=bool(k % 2)), os.path.join(folder, 'f%d.glb' % k)))
+        tiles = ['.' + 'W' * 5]      # the last water cell has no sheet: the step has work to do
+        json.dump(dict(res=1, width=6, height=1, grid=[[0.0] * 8], ponds=[], buildings=[], **record), open(os.path.join(folder, 't_height.json'), 'w'))
+        json.dump({'t': dict(scenes=[dict(path='letsgo/' + os.path.basename(q)) for q in names])}, open(os.path.join(folder, 'scenery.json'), 'w'))
+        wet_rules.apply(folder, 't', fm_of(tiles), log=lambda m: None)
+        return self.levels(names)
+
+    def test_a_lifted_lake_is_kept_against_a_copy_left_underground_in_either_file_order(self):
+        for order in ((8.37, -0.5), (-0.5, 8.37)):
+            _, files, _ = self.made([([0, 1], order[0]), ([0, 1], order[1])])
+            wet_rules.drop_duplicate_sheets(files, None, lakes=[8.37])
+            wet_rules.cover_cells(files, None, lakes=[8.37])
+            kept = [k for k, lv in enumerate(self.levels(files)) if lv]
+            self.assertEqual([order[k] for k in kept], [8.37], order)
+
+    def test_a_lifted_lake_is_kept_by_the_cover_step_even_when_the_copy_below_has_more_triangles(self):
+        _, files, _ = self.made([([0, 1, 2, 3], -0.5), ([0, 1], 8.37)])
+        wet_rules.cover_cells(files, None, lakes=[8.37])
+        self.assertEqual(self.levels(files)[1], [8.37])
+        self.assertEqual(wet_rules.cover_cells([], None, lakes=[8.37]), 0)
+
+    def test_the_recorded_sea_level_keeps_its_copy_though_a_stray_higher_one_has_more_triangles(self):
+        got = self.run_apply([([1, 2, 3, 4], 0.26), ([1, 2], -0.5)], sea_level=-0.5)
+        self.assertEqual(got[1], [-0.5], 'the sea-level sheet is kept over its cells')
+        self.assertEqual(got[0], [0.26], 'the stray keeps the cells nothing else covers')
+
+    def test_the_height_files_lake_level_is_read_by_apply(self):
+        got = self.run_apply([([1, 2], -0.5), ([1, 2], 8.37)], lake_levels=[8.37])
+        self.assertEqual(got, [[], [8.37]])
+
+    def test_with_nothing_recorded_the_most_common_level_decides_as_before(self):
+        got = self.run_apply([([1, 2, 3, 4], 0.26), ([1, 2], -0.5)])
+        self.assertEqual(got[1], [], 'the plurality level (0.26) wins, nothing recorded')
+
+
 class BareCells(unittest.TestCase):
     """water-cover (BARE): a FireRed water cell no sheet covers gets one at the map's level."""
 

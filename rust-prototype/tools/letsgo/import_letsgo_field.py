@@ -988,6 +988,19 @@ def area_sea_lift(offset, laid=False, seam=0.0, sea=False):
     return 0.0 if laid or sea else (offset if offset > PLATEAU else 0.0)
 
 
+def record_water_levels(heights, written):
+    """The rule that sets a water level records it in the map's height file, for the wet rules' cover step to read: `sea_level` (the sea held at the datum) and
+    `lake_levels` (each lake the plateau rule, or a river's bank lift, raised: where a copy left underground must not be the one kept). `written`: [(level,
+    lifted)] of the water files the map was given. Nothing written, nothing recorded."""
+    sea = sorted({round(lv, 3) for lv, up in written if not up})
+    lakes = sorted({round(lv, 3) for lv, up in written if up})
+    if sea:
+        heights['sea_level'] = sea[0]
+    if lakes:
+        heights['lake_levels'] = lakes
+    return heights
+
+
 def border_sea_cells(fm, maps):
     """THE SEA IS ONE PLANE (Route 12): the water cells of `fm` that are sea: every four-neighbour group of its water cells ('W') that holds a cell on a border
     where the cell across it, on the connected map, is water too. Water on both sides of a border is one body of water: it never lifts with a model (the plateau
@@ -4094,6 +4107,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             os.path.join(out, os.path.basename(e['path'])), materials=True)]))
         entries_out.append(sevii_ground(mid, fm, models, stand[0]['rec'], lambda x, z: terrain.sample(res, grid, x, z), out, built, log))
     sea_levels = []      # R1b: the flat plane of each water file written for this map
+    water_written = []   # the level each area water file was given, and whether the plateau rule (or a river's bank) lifted it: `record_water_levels`
     # SF-9: water cells the models leave dry take the water files of the models' areas.
     # (`dry`, `under_bridge`: read before the scenes, above)
     if dry or under_bridge:
@@ -4131,6 +4145,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (area_, name),
                                         sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
                 log(mid, 'water from', area_, name, info)
+                if not laid:
+                    water_written.append((SEA_LEVEL + down, abs(down) > 1e-9))
                 lvl = _sea_level(dst, mid)
                 if lvl is not None:
                     sea_levels.append(lvl)
@@ -4517,6 +4533,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         low = wet_rules.lowest_water([os.path.join(out, os.path.basename(e['path'])) for e in entries_out], heights)
         if low is not None and low < min(min(row) for row in heights['grid']):
             heights['water_floor'] = round(low, 3)
+    record_water_levels(heights, water_written)
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
     clock.mark('census')
     if mid in SHIPS:

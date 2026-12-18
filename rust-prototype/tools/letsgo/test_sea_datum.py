@@ -234,3 +234,10 @@ def test_the_maps_lift_comes_first_so_a_flat_island_far_under_the_sea_is_no_long
         else:
             assert [c for c, _, _, _ in got['lowland']] == [(3, 0)], "unlifted, the edge cell is named"
             assert got['raised'] == [], "and not raised into a dyke by W1b or by the shore rule"
+
+
+def test_the_rule_that_sets_a_water_level_records_it_in_the_height_file():
+    assert field.record_water_levels({}, [(-0.5, False), (-0.5, False)]) == {'sea_level': -0.5}
+    assert field.record_water_levels({'grid': []}, [(8.37, True), (-0.5, False)]) == {'grid': [], 'sea_level': -0.5, 'lake_levels': [8.37]}
+    assert field.record_water_levels({}, [(8.37, True), (8.371, True)]) == {'lake_levels': [8.37, 8.371]}
+    assert field.record_water_levels({}, []) == {}, "no water file written: nothing recorded"
