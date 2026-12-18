@@ -25,11 +25,11 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - **Back doors have an opening.** A building you can walk into from behind now has a doorway cut in its back wall, with a dark inside, and Celadon's decorative houses keep their walls. Route 10's back opening is drawn.
 - **Fences on Route 8 and Saffron's connection.** Cells there that FireRed fences, and that nothing drew, now have their fence.
 - **Shore foam stays at the shore.** On the harbour maps the foam is drawn only where water meets land or something standing in it, not as stray outlines on open water.
+- **Waters that join meet at one level.** Where two maps are joined by water (Pallet Town's pond and Route 21 North's water), the surface is one level across the join, with no strip of land across it.
 
 Coming (each line is struck if its fix does not make the cut):
 
-- [coming] **Towns get their decoration houses back.** Houses Let's Go draws beside a town's buildings, on cells FireRed does not let you walk on, were left out of some towns: Celadon City, Cerulean City, Fuchsia City, Vermilion City, Saffron City and some of the Sevii islands show them again.
-- [coming] **Pallet Town's pond** is drawn as one water, with no darker patch beside a lighter strip.
+- [coming] **Towns get their decoration houses back.** Houses Let's Go draws beside a town's b- [coming] **Pallet Town's pond** is drawn as one water, with no darker patch beside a lighter strip.
 
 (Draft: the lines above Coming are merged on the line. Each Coming line is added to the list above when its fix merges; nothing is promised for them until then.)
 
