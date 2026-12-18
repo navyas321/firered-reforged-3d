@@ -449,6 +449,71 @@ class Wet(unittest.TestCase):
         j = wet_rules.harbour_rules._read(out)[0]
         self.assertEqual([m['extras']['lg']['kind'] for m in j['materials']], [6], "in the model's own foam material")
 
+    def harbour(self, quads, rock=None, level=-0.6, sheet=False):
+        """A harbour map in a folder: a foam file (`quads`), and a rock standing in the sea at (x, z) when `rock`; the height file names the sea level `level`; with `sheet` a water sheet covers the whole map at it."""
+        folder = tempfile.mkdtemp()
+        path = self.foam_file(folder, quads)
+        scenes = [dict(path='letsgo/foam.glb')]
+        if rock:
+            g = gf2glb.GLB()
+            mi = g.material('searock01_com', None, False, True, color=(1, 1, 1, 1.0), extras=dict(kind=0, shader='FieldRockShader', tex=[], cloud=-1))
+            x, z = rock
+            pos = [(x - 0.2, -0.8, z), (x + 0.2, -0.8, z), (x, 0.4, z + 0.1)]
+            prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 0.0, 1.0)] * 3, 'VEC3'), TEXCOORD_0=g.acc([(0, 0), (1, 0), (0, 1)], 'VEC2')),
+                        indices=g.acc([0, 1, 2], 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
+            g.j['meshes'].append(dict(primitives=[prim]))
+            g.j['nodes'].append(dict(name='rock', mesh=0))
+            g.j['scenes'][0]['nodes'].append(0)
+            g.save(os.path.join(folder, 'rock.glb'))
+            scenes.append(dict(path='letsgo/rock.glb'))
+        if sheet:
+            g = gf2glb.GLB()
+            mi = g.material('sea_com', None, False, True, color=(0.35, 0.5, 0.95, 1.0), extras=SHADER)
+            pos = [(-0.5, level, -0.5), (6.5, level, -0.5), (6.5, level, 4.5), (-0.5, level, 4.5)]
+            prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * 4, 'VEC3'), TEXCOORD_0=g.acc([(0, 0), (1, 0), (1, 1), (0, 1)], 'VEC2')),
+                        indices=g.acc([0, 2, 1, 0, 3, 2], 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
+            g.j['meshes'].append(dict(primitives=[prim]))
+            g.j['nodes'].append(dict(name='sea', mesh=0))
+            g.j['scenes'][0]['nodes'].append(0)
+            g.save(os.path.join(folder, 'sea.glb'))
+            scenes.append(dict(path='letsgo/sea.glb'))
+        json.dump(dict(res=1, width=7, height=5, grid=[[0.0] * 9 for _ in range(7)], ponds=[], buildings=[], water=level), open(os.path.join(folder, 't_height.json'), 'w'))
+        json.dump({'t': dict(scenes=scenes)}, open(os.path.join(folder, 'scenery.json'), 'w'))
+        return folder, path
+
+    def test_a_harbour_map_whose_height_file_names_a_sea_level_has_its_loose_foam_cut_to_the_shore_half_like_any_other(self):
+        # The six harbour maps (S.S. Anne's dock, Kindle Road, Tanoby Ruins ...) kept Let's Go's foam wherever its own shore was: the step skipped
+        # them for the foam. Foam stands in the shore half of a shore cell on every map, unless a drawn thing stands in the water beside it.
+        folder, path = self.harbour([(1.0, 5.0, 0.55, 0.9),      # along the north shore, in its shore half
+                                     (2.0, 4.0, 1.9, 2.4)])      # in the middle of the water, along nothing
+        self.assertEqual(len(wet_rules.foam_triangles([path])), 4)
+        wet_rules.apply(folder, 't', fm_of(self.POND), log=lambda s: None)
+        tris = [t for _, _, t in wet_rules.world_fit.glb_triangles(path, materials=True)]
+        self.assertTrue(tris and all(0.5 < v[2] < 0.95 for t in tris for v in t), "only the strip along the shore is left")
+
+    def test_a_foam_ring_round_a_rock_on_a_harbour_map_stays_where_it_is(self):
+        # The dock's own test (harbour_rules.lone_foam): foam within one tile of a drawn thing in the water is a ring round it, not loose.
+        folder, path = self.harbour([(2.5, 3.5, 1.9, 2.4),      # round the rock, in open water
+                                     (4.0, 4.4, 1.6, 1.9)],     # loose, in open water, a tile and more from it
+                                    rock=(3.0, 2.2))
+        wet_rules.apply(folder, 't', fm_of(self.POND), log=lambda s: None)
+        tris = [t for _, _, t in wet_rules.world_fit.glb_triangles(path, materials=True)]
+        self.assertEqual(sum(1 for t in tris if all(1.8 < v[2] < 2.5 and 2.4 < v[0] < 3.6 for v in t)), 2, "the ring round the rock is whole")
+        self.assertFalse([t for t in tris if all(v[0] > 3.95 for v in t)], "the loose foam in open water is gone")
+
+    def test_a_flat_foam_streak_in_open_water_on_a_harbour_map_goes_and_one_with_no_sheet_under_it_stays(self):
+        # A foam piece lying at the sea's level is foam like any other: out of the shore half it goes, unless no water sheet lies under it (it is the
+        # surface there, and taking it would leave a hole in the sea).
+        streaks = [(1.0, 5.0, 0.55, 0.9), (3.0, 3.4, 1.7, 2.0)]      # along the north shore, and in open water
+        folder, path = self.harbour(streaks, level=-0.47, sheet=True)
+        wet_rules.apply(folder, 't', fm_of(self.POND), log=lambda s: None)
+        tris = [t for _, _, t in wet_rules.world_fit.glb_triangles(path, materials=True)]
+        self.assertTrue(tris and all(0.5 < v[2] < 0.95 for t in tris for v in t), "only the strip along the shore is left")
+        folder, path = self.harbour(streaks, level=-0.47, sheet=False)
+        wet_rules.apply(folder, 't', fm_of(self.POND), log=lambda s: None)
+        tris = [t for _, _, t in wet_rules.world_fit.glb_triangles(path, materials=True)]
+        self.assertTrue([t for t in tris if all(1.6 < v[2] < 2.1 for v in t)], "no sheet under the streak in open water: it is the surface, it stays")
+
     def test_a_strip_is_written_in_a_foam_material_whose_name_carries_a_picture_suffix(self):
         # The foam triangles name their material as world_fit.glb_triangles does, cut at "|" (a Let's Go material is "wave_com|<picture>"); write_foam looks the
         # file's own material up by that label (the first import of the 27 maps stopped in it: StopIteration).
