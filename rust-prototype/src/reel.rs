@@ -8,15 +8,16 @@
 //! once every frame asked for is on disk; a frame that could not be saved, or a shot that does not end in time, fails it (the result is
 //! `reel-result.json`, exit 1).
 //!
-//! A shot is a table entry (`SHOTS`). The battle, trade and gym shots of the plan are not scripted yet (the plan is under review): they
-//! are named in `UNSCRIPTED` and refused, named.
+//! A shot is a table entry (`SHOTS`): a start, waypoints, and an `Event` after them (the chase of a wild Pokemon and its battle, a talk that
+//! starts a trade or a trainer's battle). A battle shot's first move is chosen by the key a player presses; frames.txt marks `hit` where the move's
+//! look reaches its hit, the frame the cut is made on.
 use super::bill_smoke::{arrow, film_dir, hold, walk, ARROWS, PROMO_SIZE};
-use super::{field_screen, persistence, Simulation};
+use super::{battle_director, battle_screen, evolution_screen, field_screen, persistence, team_screen, Simulation};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use firered_native_prototype::core::{OtId, Pokemon};
 use firered_native_prototype::route::{route, At};
-use firered_native_prototype::{Cell, World};
+use firered_native_prototype::{Cell, World, EAST, NORTH};
 use std::path::PathBuf;
 
 /// A place a shot walks to: a map and a cell on it.
@@ -31,6 +32,19 @@ pub(super) enum Sound {
     Music,
 }
 
+/// What a shot does after its waypoints.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Event {
+    /// Nothing: the camera turn and the tail.
+    None,
+    /// A wild Pokemon is put in the grass and RED chases it by its live cell (route.rs asked again every frame: it moves); the battle starts
+    /// on contact, the first move is chosen by key, and the shot's cut is made on the move's hit (`hit` in frames.txt).
+    Chase { species: &'static str, level: u8, at: Cell },
+    /// RED walks to `stand`, turns to `face` and talks (A): a trainer's battle (then as above) or a script: REYLEY's trade, whose scene is
+    /// marked `scene-start` and `scene-end` in frames.txt.
+    Talk { stand: Cell, face: Cell },
+}
+
 /// One shot of the reel. The shot is filmed as a whole take (it ends when it has walked its last waypoint, turned and filmed `tail` more
 /// frames) and cut by `frames.txt`; `cut_seconds` is the length the cut keeps (the sum with the cards and BILL's is checked against 60 to 90 s).
 pub(super) struct Shot {
@@ -42,13 +56,22 @@ pub(super) struct Shot {
     pub hour: f32,
     /// The species of the Pokemon that follows him, if one does.
     pub follower: Option<&'static str>,
-    /// Wild Pokemon walk in the grass (the setting `roaming`); no battle is ever started (`wild_encounters` stays off).
+    /// Wild Pokemon walk in the grass (the setting `roaming`, which runs only with `wild_encounters` on: no wild battle starts but by touching one).
     pub roaming: bool,
     /// After the last waypoint the camera turns: the key a player turns it with (E or Q, p.orbit) held for this many frames.
     pub turn: Option<(KeyCode, u32)>,
     /// Frames filmed after the last waypoint is reached (and the turn is over).
     pub tail: u32,
     pub cut_seconds: u32,
+    pub event: Event,
+    /// A Pokemon put in the team after the follower (the trade's ABRA).
+    pub party_extra: Option<&'static str>,
+    /// The lead's only move (a water move for the gym shot); None leaves the moves of its level.
+    pub lead_move: Option<&'static str>,
+    /// Frames the event may take (the chase, the battle's opening, the trade's scene): counted in the take's bound.
+    pub event_frames: u32,
+    /// A battle's shot (a wild one, a gym's): the reel's Gym Leader theme starts on the cut into the first of them.
+    pub battle: bool,
     /// What the take's sound is: the sounds and cries of the walk (the music off), or the music alone (a quiet scene filmed for its tune, no pictures).
     pub sound: Sound,
     /// The run fails when it has not ended after this many frames of the game's own (a shot that never arrives is named, not waited on).
@@ -57,7 +80,7 @@ pub(super) struct Shot {
 
 /// The shots whose script is settled. Pallet's pond: RED on the east bank walks west along it (the hero cells of the pond cameras). Four
 /// Island: RED walks up to the cliff wall (the sevii-terrace camera's cell). Route 1: from Pallet over the border into the grass.
-pub(super) const SHOTS: [Shot; 7] = [
+pub(super) const SHOTS: [Shot; 9] = [
     Shot {
         name: "pallet-pond",
         start: ("pallet", Cell(12, 18)),
@@ -70,6 +93,11 @@ pub(super) const SHOTS: [Shot; 7] = [
         tail: 30,
         cut_seconds: 6,
         sound: Sound::Effects,
+        event: Event::None,
+        party_extra: None,
+        lead_move: None,
+        event_frames: 0,
+        battle: false,
         max_frames: 4000,
     },
     Shot {
@@ -83,6 +111,11 @@ pub(super) const SHOTS: [Shot; 7] = [
         tail: 30,
         cut_seconds: 5,
         sound: Sound::Effects,
+        event: Event::None,
+        party_extra: None,
+        lead_move: None,
+        event_frames: 0,
+        battle: false,
         max_frames: 6000,
     },
     // The headline of 1.1, the sea: down Vermilion's quay with the harbour on his right (the water-vermilion-harbour camera's cell is (8, 21)).
@@ -97,6 +130,11 @@ pub(super) const SHOTS: [Shot; 7] = [
         tail: 60,
         cut_seconds: 5,
         sound: Sound::Effects,
+        event: Event::None,
+        party_extra: None,
+        lead_move: None,
+        event_frames: 0,
+        battle: false,
         max_frames: 4000,
     },
     // A second follower walk in another place: Cerulean's street, from the south road up to the row of the Pokemon Center and east along it.
@@ -111,7 +149,72 @@ pub(super) const SHOTS: [Shot; 7] = [
         tail: 30,
         cut_seconds: 5,
         sound: Sound::Effects,
+        event: Event::None,
+        party_extra: None,
+        lead_move: None,
+        event_frames: 0,
+        battle: false,
         max_frames: 4000,
+    },
+    // The trade of Route 2's house (the scene of PR #525, as team_smoke plays it): an ABRA in the team, RED talks to REYLEY (A), answers YES,
+    // picks the ABRA, the scene runs and its last line ends it.
+    Shot {
+        name: "trade",
+        start: ("route2_house", Cell(7, 6)),
+        waypoints: &[],
+        hour: 12.,
+        follower: Some("SPECIES_PIKACHU"),
+        roaming: false,
+        turn: None,
+        tail: 30,
+        cut_seconds: 6,
+        sound: Sound::Effects,
+        event: Event::Talk { stand: Cell(7, 3), face: NORTH },
+        party_extra: Some("ABRA"),
+        lead_move: None,
+        event_frames: 2400,
+        battle: false,
+        max_frames: 4000,
+    },
+    // The wild battle of Route 1: a PIDGEY put in the grass, RED chases its live cell, the battle opens where they meet, the first move is chosen
+    // by key; frames.txt marks the move's hit.
+    Shot {
+        name: "route1-battle",
+        start: ("route1", Cell(15, 14)),
+        waypoints: &[],
+        hour: 12.,
+        follower: Some("SPECIES_PIKACHU"),
+        roaming: true,
+        turn: None,
+        tail: 45,
+        cut_seconds: 8,
+        sound: Sound::Effects,
+        event: Event::Chase { species: "Pidgey", level: 3, at: Cell(15, 10) },
+        party_extra: None,
+        lead_move: None,
+        event_frames: 1800,
+        battle: true,
+        max_frames: 6000,
+    },
+    // A gym battle with the pool beside it: Cerulean's gym, the swimmer LUIS at (10, 12) is talked to from (9, 12); the lead has WATER GUN only;
+    // frames.txt marks the move's hit.
+    Shot {
+        name: "gym-move",
+        start: ("cerulean_gym", Cell(8, 17)),
+        waypoints: &[],
+        hour: 12.,
+        follower: Some("SPECIES_PIKACHU"),
+        roaming: false,
+        turn: None,
+        tail: 45,
+        cut_seconds: 5,
+        sound: Sound::Effects,
+        event: Event::Talk { stand: Cell(9, 12), face: EAST },
+        party_extra: None,
+        lead_move: Some("MOVE_WATER_GUN"),
+        event_frames: 2400,
+        battle: true,
+        max_frames: 5000,
     },
     Shot {
         name: "sevii",
@@ -128,46 +231,41 @@ pub(super) const SHOTS: [Shot; 7] = [
         tail: 60,
         cut_seconds: 6,
         sound: Sound::Effects,
+        event: Event::None,
+        party_extra: None,
+        lead_move: None,
+        event_frames: 0,
+        battle: false,
         max_frames: 4000,
     },
-    // The music takes (one unbroken tune under the reel's cuts; the owner picks which, PLAN.md section b): RED stands on a map and the game plays
-    // its tune, 80 s (a reel of 61 s and a tail), sounds off, no pictures. Pallet's tune is the town tune that opens the reel.
+    // The music take (the reel's tunes are the game's own, D-1266: the Title theme under the world shots, the Gym Leader battle theme from the
+    // cut into the battles): RED stands on a map and the game's own sound engine is asked for the song named by `--song MUS_...` (`song_command`), for
+    // `--seconds` seconds, sounds off, no pictures. The song's file must be rendered (the music import's MAP_SONGS names MUS_TITLE and MUS_VS_GYM_LEADER).
     Shot {
-        name: "music-pallet",
+        name: "music",
         start: ("pallet", Cell(12, 18)),
         waypoints: &[],
         hour: 8.,
         follower: None,
         roaming: false,
         turn: None,
-        tail: 80 * 30,
+        tail: 0,
         cut_seconds: 0,
         sound: Sound::Music,
-        max_frames: 3000,
-    },
-    Shot {
-        name: "music-route1",
-        start: ("route1", Cell(15, 8)),
-        waypoints: &[],
-        hour: 12.,
-        follower: None,
-        roaming: false,
-        turn: None,
-        tail: 80 * 30,
-        cut_seconds: 0,
-        sound: Sound::Music,
-        max_frames: 3000,
+        event: Event::None,
+        party_extra: None,
+        lead_move: None,
+        event_frames: 0,
+        battle: false,
+        max_frames: 6000,
     },
 ];
 
-/// The plan's other shots, named so that asking for one says why it does not run.
-const UNSCRIPTED: [&str; 3] = ["route1-battle", "trade", "gym-move"];
-
 /// Round the table's shots in the reel (cut lengths from the reference study, REVIEW-REFERENCE.md: no shot over 8 s): the game's own closing
-/// card (3 s, closing_card.rs; the name is drawn over the pond shot, no title card), the BILL take's cut (12 s, three cuts of 4 s, bill_smoke's own
-/// mode), and the trade (6 s), the gym move (5 s) and the wild battle (8 s), whose shots are not scripted yet.
+/// card (3 s, closing_card.rs; the name is drawn over the pond shot, no title card) and the BILL take's cut (12 s, three cuts of 4 s,
+/// bill_smoke's own mode).
 #[cfg(test)]
-const OTHER_SECONDS: u32 = 3 + 12 + 6 + 5 + 8;
+const OTHER_SECONDS: u32 = 3 + 12;
 /// Frames a second of the reel (the film's `--fps`).
 #[cfg(test)]
 const REEL_FPS: u32 = 30;
@@ -176,6 +274,58 @@ const REEL_FPS: u32 = 30;
 pub(super) struct Film {
     pub shot: &'static Shot,
     pub dir: PathBuf,
+    /// A music take's song (its number in the game's song table, from `--song MUS_...`) and its length in frames (`--seconds`).
+    pub song: Option<u16>,
+    pub tail_frames: Option<u32>,
+}
+
+/// The music take's `--song <MUS_...>` and `--seconds <n>`: both come with the music shot and with no other, the song is one of FireRed's own
+/// (the song table's name), the length is a whole number of seconds from 1 to 150 (the take's frame bound).
+pub(super) fn music_args(args: &[String], shot: &Shot, fps: f64) -> Result<(Option<u16>, Option<u32>), String> {
+    let value = |flag: &str| args.iter().position(|a| a == flag).map(|i| args.get(i + 1).filter(|v| !v.starts_with("--")).cloned());
+    let (song, seconds) = (value("--song"), value("--seconds"));
+    if shot.sound != Sound::Music {
+        return if song.is_some() || seconds.is_some() { Err(format!("--reel {}: --song and --seconds are the music take's (--reel music)", shot.name)) } else { Ok((None, None)) };
+    }
+    let name = song.ok_or("--reel music: no --song <MUS_name> (the song the game's sound engine plays)")?.ok_or("--song: no song name after it")?;
+    let number = firered_native_prototype::sound::song_number(&name).filter(|_| name.starts_with("MUS_")).ok_or_else(|| format!("--song {name}: not one of FireRed's songs (MUS_...)"))?;
+    let seconds = seconds.ok_or("--reel music: no --seconds <n> (how long the take is)")?.ok_or("--seconds: no number after it")?;
+    let seconds: u32 = seconds.parse().ok().filter(|n| (1..=150).contains(n)).ok_or_else(|| format!("--seconds {seconds}: not a whole number of seconds from 1 to 150"))?;
+    Ok((Some(number), Some((f64::from(seconds) * fps).round() as u32)))
+}
+
+/// What the music take asks of the game's sound engine: the song played at once and kept (a script's `playbgm`), which the music system plays
+/// as FireRed's overworld keeps a script's song (script_music.rs).
+pub(super) fn song_command(song: u16) -> super::script_music::Cmd {
+    super::script_music::Cmd::Play { song, save: true }
+}
+
+/// Ticks the song files count in a beat (MIDI ppqn of mus_title.mid and mus_vs_gym_leader.mid, sound/songs/midi), four beats a bar (both songs
+/// are 4/4, one tempo from tick 0), the length of a beat in microseconds (the files' only tempo event): Title 140 beats a minute, Gym Leader 186.
+pub(super) const TICKS_PER_BEAT: u32 = 24;
+pub(super) const BEATS_PER_BAR: u32 = 4;
+pub(super) const TITLE_BEAT_MICROS: u32 = 428_571;
+pub(super) const GYM_LEADER_BEAT_MICROS: u32 = 322_580;
+
+/// Seconds a number of the song's ticks last at a beat of `beat_micros` microseconds.
+pub(super) fn ticks_seconds(ticks: u32, beat_micros: u32) -> f64 {
+    f64::from(ticks) * f64::from(beat_micros) / 1e6 / f64::from(TICKS_PER_BEAT)
+}
+
+/// A bar's seconds at a beat of `beat_micros` microseconds (four beats of 24 ticks).
+pub(super) fn bar_seconds(beat_micros: u32) -> f64 {
+    ticks_seconds(BEATS_PER_BAR * TICKS_PER_BEAT, beat_micros)
+}
+
+/// The bar line nearest to `seconds` (a whole number of bars from the song's start).
+pub(super) fn nearest_bar_line(seconds: f64, bar: f64) -> f64 {
+    (seconds / bar).round() * bar
+}
+
+/// The frame count nearest to a bar line when the reel's world shots would end at `frames` (at `fps` frames a second): the cut into the battles
+/// is made there, so the Title theme ends on a bar line within half a frame.
+pub(super) fn join_frames(frames: u32, fps: u32, bar: f64) -> u32 {
+    (nearest_bar_line(f64::from(frames) / f64::from(fps), bar) * f64::from(fps)).round() as u32
 }
 
 /// `--reel <shot>`: None without it. The shot must be one of SHOTS; `--promo <folder>` and `--fps <a number above 0>` must come with it
@@ -183,12 +333,11 @@ pub(super) struct Film {
 pub(super) fn film(args: &[String]) -> Result<Option<Film>, String> {
     let Some(i) = args.iter().position(|a| a == "--reel") else { return Ok(None) };
     let name = args.get(i + 1).filter(|a| !a.starts_with("--")).ok_or("--reel: no shot name after it")?;
-    if UNSCRIPTED.contains(&name.as_str()) {
-        return Err(format!("--reel {name}: the shot is not scripted yet (the plan is under review); scripted: {:?}", SHOTS.map(|s| s.name)));
-    }
     let shot = SHOTS.iter().find(|s| s.name == name).ok_or_else(|| format!("--reel {name}: no such shot; scripted: {:?}", SHOTS.map(|s| s.name)))?;
     let dir = film_dir(args, &[]).map_err(|e| format!("--reel {name}: {e}"))?.ok_or_else(|| format!("--reel {name}: no --promo <folder> to put the frames in"))?;
-    Ok(Some(Film { shot, dir }))
+    let fps = args.iter().position(|a| a == "--fps").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<f64>().ok()).unwrap_or(30.);
+    let (song, tail_frames) = music_args(args, shot, fps)?;
+    Ok(Some(Film { shot, dir, song, tail_frames }))
 }
 
 /// The frame's file: five digits from 1.
@@ -218,7 +367,10 @@ pub(super) fn set_prefs(prefs: &mut super::Preferences, shot: &Shot) {
     prefs.third_person = true;
     prefs.letsgo_scenery = true;
     prefs.roaming = shot.roaming;
-    prefs.wild_encounters = false;
+    // Roaming runs only with wild encounters on (roaming.rs); no wild battle starts but by touching a roaming Pokemon.
+    prefs.wild_encounters = shot.roaming;
+    // The scripts and the people's scenes are on, as a player has them (the trade is a script, the gym's trainers see him).
+    (prefs.field_scripts, prefs.actor_scenes) = (true, true);
 }
 
 /// Every take (BILL's too) is filmed with the HUD hidden (the place chip and the prompt bar; text boxes stay); a run not filming keeps its own.
@@ -351,6 +503,10 @@ enum Stage {
     /// RED is set down; the frames begin once his map is drawn.
     Drawn,
     Walk,
+    /// The shot's event (reel::act): the chase of a roamer, a talk, then a battle or the trade's scene.
+    Chase,
+    Talk,
+    Battle,
     Turn,
     Tail,
     Done,
@@ -375,11 +531,22 @@ pub(super) struct ReelState {
     checks: Vec<serde_json::Value>,
     /// Where the take's pieces are, by frame number, for the cut: `frames.txt`.
     marks: Vec<(String, u32)>,
+    /// The arrow held last frame (act continues the hold), whether this frame counts (not a loading one), the roamer chased, the move chosen,
+    /// the talk begun, the trade scene seen.
+    was: Option<KeyCode>,
+    /// The music take's song, asked of the sound engine once, and its length in frames.
+    song: Option<u16>,
+    tail_frames: Option<u32>,
+    counted: bool,
+    chase: Option<u32>,
+    moved: bool,
+    talked: bool,
+    scene: bool,
 }
 
 impl ReelState {
     pub fn new(film: Option<&Film>, result: PathBuf) -> Self {
-        Self { film: film.map(|f| (f.shot, f.dir.clone())), result: film.map(|_| result), ..default() }
+        Self { film: film.map(|f| (f.shot, f.dir.clone())), result: film.map(|_| result), song: film.and_then(|f| f.song), tail_frames: film.and_then(|f| f.tail_frames), ..default() }
     }
     fn check(&mut self, name: &str, ok: bool, detail: String) {
         if !ok {
@@ -405,6 +572,7 @@ pub(super) fn drive(
 ) {
     let Some(path) = rs.result.clone() else { return };
     let rs = &mut *rs;
+    rs.counted = false;
     let Some((shot, dir)) = rs.film.clone() else { return };
     if rs.stage == Stage::Done {
         return;
@@ -414,10 +582,12 @@ pub(super) fn drive(
         return;
     }
     rs.t += 1;
-    for k in ARROWS {
+    rs.counted = true;
+    for k in ARROWS.into_iter().chain([KeyCode::Space, KeyCode::Digit1]) {
         keys.release(k);
     }
     let was = rs.held.take();
+    rs.was = was;
     if rs.t > shot.max_frames {
         let detail = format!("stopped in {:?} on {} at {:?}, waypoint {}: frames {} asked, {} saved", rs.stage, s.game.map, s.game.position, rs.at_waypoint, rs.asked, rs.saved);
         rs.check("the shot ends in time", false, detail);
@@ -425,7 +595,7 @@ pub(super) fn drive(
         return;
     }
     // Every frame of the shot from the first drawn one is saved, but one the fade covers wholly.
-    if matches!(rs.stage, Stage::Walk | Stage::Turn | Stage::Tail) && fade.alpha() < 1. {
+    if matches!(rs.stage, Stage::Walk | Stage::Chase | Stage::Talk | Stage::Battle | Stage::Turn | Stage::Tail) && fade.alpha() < 1. {
         rs.asked += 1;
         sound.film(rs.asked);
         if shot.sound == Sound::Music {
@@ -458,6 +628,18 @@ pub(super) fn drive(
                         other => Err(format!("FOLLOW gave {other:?}")),
                     }
                 })
+            })
+            .and_then(|()| {
+                // The trade's ABRA, after the follower; the lead's only move, where the shot says.
+                if let Some(name) = shot.party_extra {
+                    let mon = firered_native_prototype::encounter::create_land_mon(data, state, name, 8)?;
+                    state.party.push(mon);
+                }
+                if let Some(mv) = shot.lead_move {
+                    let id = *data.ids.get(mv).ok_or_else(|| format!("no {mv} in the data"))?;
+                    state.party.first_mut().ok_or("no lead")?.set_moves(data, [id, 0, 0, 0]);
+                }
+                Ok(())
             });
             let start = first_step(&s.world, shot).and_then(|face| done.map(|()| face));
             match start {
@@ -481,8 +663,13 @@ pub(super) fn drive(
         }
         Stage::Walk => {
             let Some(&(map, cell)) = shot.waypoints.get(rs.at_waypoint) else {
-                (rs.turn_left, rs.tail_left) = (shot.turn.map_or(0, |t| t.1), shot.tail);
-                rs.stage = if rs.turn_left > 0 { Stage::Turn } else { Stage::Tail };
+                (rs.turn_left, rs.tail_left) = (shot.turn.map_or(0, |t| t.1), rs.tail_frames.unwrap_or(shot.tail));
+                rs.stage = match shot.event {
+                    Event::Chase { .. } => Stage::Chase,
+                    Event::Talk { .. } => Stage::Talk,
+                    Event::None if rs.turn_left > 0 => Stage::Turn,
+                    Event::None => Stage::Tail,
+                };
                 return;
             };
             if s.game.map == map && s.game.position == cell && !s.game.busy() {
@@ -509,6 +696,8 @@ pub(super) fn drive(
                 rs.stage = Stage::Tail;
             }
         }
+        // The event's stages are `act`'s.
+        Stage::Chase | Stage::Talk | Stage::Battle => {}
         Stage::Tail => {
             rs.tail_left = rs.tail_left.saturating_sub(1);
             if rs.tail_left == 0 && rs.saved + rs.unsaved.len() as u32 == rs.asked {
@@ -520,6 +709,148 @@ pub(super) fn drive(
             }
         }
         Stage::Done => {}
+    }
+}
+
+/// The move's look has reached its hit (the frame the cut of a battle shot is made on): its own clock is running (the attacker's clip has let
+/// it go) and has passed the row's hit (`Look::hit_secs`, ML-12).
+pub(super) fn look_hit(l: &battle_director::Look) -> bool {
+    l.delay <= 0. && l.t >= l.hit_secs
+}
+
+/// The cell a roaming Pokemon is on as it is drawn (`Roamer::pos`, in tiles): the nearest one.
+pub(super) fn roamer_cell(pos: [f32; 2]) -> Cell {
+    Cell(pos[0].round() as i32, pos[1].round() as i32)
+}
+
+/// The shot's event: the chase of a roamer, a talk (a trainer's battle or REYLEY's trade), the battle's first move by key, the trade's scene.
+/// It runs after `drive` and only on the frames `drive` counted.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn act(
+    mut rs: ResMut<ReelState>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    s: Res<Simulation>,
+    session: Res<persistence::Session>,
+    field: Res<field_screen::Field>,
+    prefs: Res<super::Preferences>,
+    mut roamers: ResMut<super::roaming::Roamers>,
+    (battle, director, evo, team): (Res<battle_screen::Screen>, Res<battle_director::Director>, Res<evolution_screen::Evolution>, Res<team_screen::Team>),
+    mut exit: MessageWriter<AppExit>,
+    mut music: ResMut<super::script_music::ScriptMusic>,
+) {
+    let Some(path) = rs.result.clone() else { return };
+    let rs = &mut *rs;
+    let Some((shot, _)) = rs.film.clone() else { return };
+    // The music take asks the engine for its song once its walk has begun.
+    if rs.counted {
+        if let Some(song) = rs.song.take() {
+            music.command(song_command(song), s.world.map(&s.game.map).music);
+        }
+    }
+    if !rs.counted || !matches!(rs.stage, Stage::Chase | Stage::Talk | Stage::Battle) {
+        return;
+    }
+    let was = rs.was;
+    // A battle, once it has begun, from either start (a roamer touched, a trainer talked to).
+    if battle.active && matches!(rs.stage, Stage::Chase | Stage::Talk) {
+        rs.marks.push(("battle-start".into(), rs.asked));
+        rs.stage = Stage::Battle;
+    }
+    match rs.stage {
+        Stage::Chase => {
+            let Event::Chase { species, level, at } = shot.event else { return };
+            // The roamer is put in the grass once (the rules let it walk on from there), then chased by the cell it is on now.
+            let Some(id) = rs.chase else {
+                rs.chase = Some(roamers.state.place(species, level, at, firered_native_prototype::roam::Movement::Walk(1.5)));
+                return;
+            };
+            let Some(cell) = roamers.state.get(id).map(|r| roamer_cell(r.pos())) else {
+                rs.check("the roamer is there to chase", false, format!("roamer {id} is gone"));
+                finish(rs, &path, &session, &mut exit);
+                return;
+            };
+            if s.game.position != cell {
+                match walk(&s, &prefs, shot.start.0, Some(cell)) {
+                    Ok(k) => hold(&mut keys, was, &mut rs.held, k),
+                    Err(e) => {
+                        rs.check("the chase finds a way to the roamer", false, e);
+                        finish(rs, &path, &session, &mut exit);
+                    }
+                }
+            }
+        }
+        Stage::Talk => {
+            let Event::Talk { stand, face } = shot.event else { return };
+            // REYLEY's trade, from the first line on: A passes a line or answers YES, the chooser's cursor goes down to the ABRA, the scene runs
+            // and its last line waits for A.
+            if team.open && team.mode == team_screen::Mode::Choose {
+                let abra = session.state.party.len().saturating_sub(1);
+                keys.press(if team.cursor != abra { KeyCode::ArrowDown } else { KeyCode::Space });
+                return;
+            }
+            if let Some(run) = &evo.run {
+                if !rs.scene {
+                    rs.scene = true;
+                    rs.marks.push(("scene-start".into(), rs.asked));
+                }
+                if matches!(run.phase, evolution_screen::Phase::Done) && rs.t % 8 == 0 {
+                    keys.press(KeyCode::Space);
+                }
+                return;
+            }
+            if rs.scene && s.game.dialogue.is_none() && !s.game.script_locked {
+                rs.marks.push(("scene-end".into(), rs.asked));
+                rs.stage = Stage::Tail;
+                return;
+            }
+            if s.game.dialogue.is_some() || s.game.script_locked {
+                if field.waits_for_button() && rs.t % 8 == 0 {
+                    keys.press(KeyCode::Space);
+                }
+                return;
+            }
+            if s.game.busy() || field.active() || field.entering() {
+                return;
+            }
+            // Walk to the spot, turn to the person, and talk (A, again every half second until the talk begins).
+            if s.game.position != stand {
+                match walk(&s, &prefs, shot.start.0, Some(stand)) {
+                    Ok(k) => hold(&mut keys, was, &mut rs.held, k),
+                    Err(e) => {
+                        rs.check("the shot walks to the person it talks to", false, e);
+                        finish(rs, &path, &session, &mut exit);
+                    }
+                }
+            } else if s.game.facing != face {
+                match arrow(face, &prefs) {
+                    Ok(k) => hold(&mut keys, was, &mut rs.held, k),
+                    Err(e) => {
+                        rs.check("the shot turns to the person it talks to", false, e);
+                        finish(rs, &path, &session, &mut exit);
+                    }
+                }
+            } else if !rs.talked || rs.t % 15 == 0 {
+                rs.talked = true;
+                keys.press(KeyCode::Space);
+            }
+        }
+        Stage::Battle => {
+            // FireRed's own text waits on a press; the first move is chosen by its key once the buttons are up; the cut is made on the hit.
+            if director.waiting_for_button() && rs.t % 8 == 0 {
+                keys.press(KeyCode::Space);
+            }
+            if !rs.moved && battle.active && director.player.choosing() {
+                rs.moved = true;
+                keys.press(KeyCode::Digit1);
+                rs.marks.push(("move-chosen".into(), rs.asked));
+            }
+            if rs.moved && director.player.look.as_ref().is_some_and(look_hit) {
+                rs.marks.push(("hit".into(), rs.asked));
+                rs.tail_left = shot.tail;
+                rs.stage = Stage::Tail;
+            }
+        }
+        _ => {}
     }
 }
 
@@ -596,8 +927,8 @@ mod tests {
         assert!(film(&args(&["--reel"])).is_err_and(|e| e.contains("no shot name")));
         assert!(film(&args(&["--reel", "--promo", &d, "--fps", "30"])).is_err_and(|e| e.contains("no shot name")));
         assert!(film(&args(&["--reel", "nowhere", "--promo", &d, "--fps", "30"])).is_err_and(|e| e.contains("no such shot")));
-        for name in UNSCRIPTED {
-            assert!(film(&args(&["--reel", name, "--promo", &d, "--fps", "30"])).is_err_and(|e| e.contains("not scripted yet")), "{name}");
+        for name in ["route1-battle", "trade", "gym-move"] {
+            assert!(film(&args(&["--reel", name, "--promo", &d, "--fps", "30"])).is_ok_and(|f| f.is_some_and(|f| f.shot.name == name)), "{name}");
         }
         assert!(film(&args(&["--reel", "pallet-pond", "--fps", "30"])).is_err_and(|e| e.contains("no --promo")));
         assert!(film(&args(&["--reel", "pallet-pond", "--promo", &d])).is_err_and(|e| e.contains("no --fps")));
@@ -608,21 +939,79 @@ mod tests {
         assert_eq!((f.shot.name, f.dir), ("pallet-pond", dir.to_path_buf()));
     }
 
+    /// The steps of a shot's way: start, each waypoint, then the event's cell (the roamer's cell, the spot beside the person). None when a
+    /// leg has no way.
+    fn walk_steps(world: &World, shot: &Shot) -> (Option<usize>, (&'static str, Cell)) {
+        let (mut map, mut cell) = shot.start;
+        let mut steps = 0usize;
+        let mut legs: Vec<Spot> = shot.waypoints.to_vec();
+        match shot.event {
+            Event::None => {}
+            Event::Chase { at, .. } => legs.push((shot.start.0, at)),
+            Event::Talk { stand, .. } => legs.push((shot.start.0, stand)),
+        }
+        for (to_map, to_cell) in legs {
+            let at = At { map: map.to_string(), cell, elevation: world.map(map).elevation(cell) };
+            match route(world, &at, to_map, Some(to_cell)) {
+                Some(w) => steps += w.len(),
+                None => return (None, (map, cell)),
+            }
+            (map, cell) = (to_map, to_cell);
+        }
+        (Some(steps), (map, cell))
+    }
+
+    /// The move's look is at its hit when its own clock runs (the attacker's clip has let it go) and has passed the row's hit; not before, not
+    /// while the delay is still counting down.
+    #[test]
+    fn a_looks_hit_is_when_its_own_clock_has_passed_the_rows_hit() {
+        let look = |t: f32, delay: f32| battle_director::Look { serial: 1, side: 0, target: 1, move_id: "MOVE_WATER_GUN".into(), at_self: false, charging: false, turn: 0, t, length: 1.2, row_length: 1.2, hit_secs: 0.5, delay };
+        assert!(!look_hit(&look(0.49, 0.)));
+        assert!(look_hit(&look(0.5, 0.)));
+        assert!(look_hit(&look(0.9, 0.)));
+        assert!(!look_hit(&look(0.9, 0.3)), "the delay is still counting");
+    }
+
+    /// The roamer is chased by the cell it is drawn on: the nearest tile of its position between two.
+    #[test]
+    fn a_roamers_cell_is_the_nearest_tile_of_where_it_is_drawn() {
+        assert_eq!(roamer_cell([15., 10.]), Cell(15, 10));
+        assert_eq!(roamer_cell([15.4, 9.6]), Cell(15, 10));
+        assert_eq!(roamer_cell([15.6, 9.4]), Cell(16, 9));
+    }
+
+    /// A talk starts where the person is: the person of the shot's map stands on the spot RED stands at, one step toward the way he faces
+    /// (REYLEY north of (7, 3), the swimmer east of (9, 12)); the trade has its ABRA to offer and the gym shot its water move.
+    #[test]
+    fn a_talk_is_at_the_person_it_faces_and_the_trade_has_its_abra() {
+        let people = firered_native_prototype::actors::Data::source();
+        let mut talks = 0;
+        for shot in &SHOTS {
+            let Event::Talk { stand, face } = shot.event else { continue };
+            talks += 1;
+            let map = people.maps.get(shot.start.0).unwrap_or_else(|| panic!("no people on {}", shot.start.0));
+            let there = Cell(stand.0 + face.0, stand.1 + face.1);
+            assert!(map.objects.iter().any(|o| o.at == there), "{}: nobody stands at {there:?} on {}", shot.name, shot.start.0);
+        }
+        assert_eq!(talks, 2);
+        let trade = SHOTS.iter().find(|s| s.name == "trade").unwrap();
+        assert_eq!(trade.party_extra, Some("ABRA"));
+        assert!(people.maps["route2_house"].objects.iter().any(|o| o.at == Cell(7, 2) && o.script == "Route2_House_EventScript_Reyley"));
+        assert_eq!(SHOTS.iter().find(|s| s.name == "gym-move").unwrap().lead_move, Some("MOVE_WATER_GUN"));
+        assert!(SHOTS.iter().filter(|s| matches!(s.event, Event::Chase { .. })).count() == 1 && SHOTS.iter().any(|s| s.roaming && matches!(s.event, Event::Chase { .. })), "the chase runs where roaming is on");
+    }
+
     /// Every cell a shot names is one the game's own way-finding walks: from the start through every waypoint (across map borders too)
     /// there is a way, and the first step is one it can turn to. The Route 1 wild Pokemon of the plan stand in the grass there.
     #[test]
     fn every_shots_waypoints_are_walkable_in_the_games_own_way_finding() {
         let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        assert_eq!(SHOTS.len(), 7);
+        assert_eq!(SHOTS.len(), 9);
         for shot in &SHOTS {
-            let (mut map, mut cell) = shot.start;
-            for (to_map, to_cell) in shot.waypoints {
-                let at = At { map: map.to_string(), cell, elevation: world.map(map).elevation(cell) };
-                let way = route(&world, &at, to_map, Some(*to_cell));
-                assert!(way.as_ref().is_some_and(|w| !w.is_empty()), "{}: no way from {map} {cell:?} to {to_map} {to_cell:?}", shot.name);
-                (map, cell) = (to_map, *to_cell);
-            }
+            let (steps, end) = walk_steps(&world, shot);
+            assert!(steps.is_some(), "{}: a way through every waypoint and to the event's cell", shot.name);
             assert!(first_step(&world, shot).is_ok_and(|f| f.is_some() == !shot.waypoints.is_empty()), "{}", shot.name);
+            let _ = end;
         }
     }
 
@@ -652,7 +1041,8 @@ mod tests {
             let (music, sounds) = if shot.sound == Sound::Music { (10, 0) } else { (0, 10) };
             assert!(p.music && p.music_volume == music && p.sound_volume == sounds, "{}: one layer at its normal level, the other off", shot.name);
             assert!(!p.free_move && !p.menu && !p.quick_start, "{}: grid movement, no menu, no starter to choose", shot.name);
-            assert!(p.hud_hidden && p.third_person && p.letsgo_scenery && !p.wild_encounters, "{}", shot.name);
+            assert!(p.hud_hidden && p.third_person && p.letsgo_scenery && p.wild_encounters == shot.roaming, "{}", shot.name);
+            assert!(p.field_scripts && p.actor_scenes, "{}: the scripts and the people's scenes are on", shot.name);
             assert_eq!(p.roaming, shot.roaming, "{}", shot.name);
             assert_eq!(hour(&args(&[]), Some(shot)), Some(shot.hour));
             assert_eq!(hour(&args(&["--hour", "6.5"]), Some(shot)), Some(6.5));
@@ -717,14 +1107,8 @@ mod tests {
         let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         assert!(!SHOTS.is_empty());
         for shot in &SHOTS {
-            let (mut map, mut cell) = shot.start;
-            let mut steps = 0usize;
-            for (to_map, to_cell) in shot.waypoints {
-                let at = At { map: map.to_string(), cell, elevation: world.map(map).elevation(cell) };
-                steps += route(&world, &at, to_map, Some(*to_cell)).unwrap().len();
-                (map, cell) = (to_map, *to_cell);
-            }
-            let take = steps as u32 * REEL_FPS / 3 + shot.turn.map_or(0, |t| t.1) + shot.tail;
+            let steps = walk_steps(&world, shot).0.unwrap();
+            let take = steps as u32 * REEL_FPS / 3 + shot.turn.map_or(0, |t| t.1) + shot.tail + shot.event_frames;
             assert!(take < shot.max_frames, "{}: {steps} steps, a take of about {take} frames, the bound {}", shot.name, shot.max_frames);
             assert!(shot.cut_seconds * REEL_FPS <= take + REEL_FPS, "{}: the cut {} s is longer than the take of {take} frames", shot.name, shot.cut_seconds);
         }
@@ -822,16 +1206,70 @@ mod tests {
         assert!((step_seconds(30.) - 1. / 30.).abs() < 1e-12 && (step_seconds(60.) - 1. / 60.).abs() < 1e-12);
     }
 
-    /// The reel's sound is in two layers: every picture shot has its sounds and cries and no music; the music takes (one unbroken tune under the
-    /// cuts) have the music and no sounds, stand where they are set down, and last longer than the whole reel.
+    /// The reel's sound is in two layers: every picture shot has its sounds and cries and no music; the music take has the music and no sounds,
+    /// stands where it is set down, and its song and length are asked for by `--song` and `--seconds`, never by the table.
     #[test]
     fn the_music_is_its_own_take_and_the_picture_shots_carry_none() {
         let music: Vec<_> = SHOTS.iter().filter(|s| s.sound == Sound::Music).collect();
-        assert!(music.len() >= 1 && SHOTS.iter().any(|s| s.sound == Sound::Effects));
+        assert_eq!(music.len(), 1);
+        assert!(SHOTS.iter().filter(|s| s.sound == Sound::Effects).count() == SHOTS.len() - 1);
         for shot in music {
-            assert!(shot.waypoints.is_empty() && shot.follower.is_none() && shot.cut_seconds == 0, "{}", shot.name);
-            assert!(shot.tail > reel_frames() + 3 * REEL_FPS && shot.max_frames > shot.tail, "{}: a tune longer than the reel", shot.name);
+            assert!(shot.waypoints.is_empty() && shot.follower.is_none() && shot.cut_seconds == 0 && shot.tail == 0, "{}", shot.name);
+            assert!(shot.max_frames >= 150 * REEL_FPS, "{}: the longest take (150 s) fits the bound", shot.name);
         }
+    }
+
+    /// The music take plays a NAMED song through the game's own sound engine: `--song MUS_TITLE` is that song's number in the table, the command
+    /// given to the engine plays it at once, and the engine then answers it for the field (script_music.rs), whatever the map's own song is.
+    #[test]
+    fn the_music_take_asks_the_sound_engine_for_the_song_it_is_named_by() {
+        let shot = SHOTS.iter().find(|s| s.name == "music").unwrap();
+        let (song, frames) = music_args(&args(&["--song", "MUS_TITLE", "--seconds", "40"]), shot, 30.).unwrap();
+        assert_eq!(song, firered_native_prototype::sound::song_number("MUS_TITLE"));
+        assert_eq!(frames, Some(1200));
+        let gym = music_args(&args(&["--song", "MUS_VS_GYM_LEADER", "--seconds", "22"]), shot, 30.).unwrap().0.unwrap();
+        assert_ne!(gym, song.unwrap());
+        let mut engine = super::super::script_music::ScriptMusic::new();
+        engine.command(song_command(gym), 301);
+        assert_eq!(engine.field_song(301), (gym, true), "the engine plays the named song, not the map's 301");
+        for bad in [&["--seconds", "40"][..], &["--song", "MUS_TITLE"], &["--song", "NOT_A_SONG", "--seconds", "9"], &["--song", "SE_SELECT", "--seconds", "9"], &["--song", "MUS_TITLE", "--seconds", "0"], &["--song", "MUS_TITLE", "--seconds", "151"], &["--song", "MUS_TITLE", "--seconds", "x"]] {
+            assert!(music_args(&args(bad), shot, 30.).is_err(), "{bad:?}");
+        }
+        let walk = SHOTS.iter().find(|s| s.name == "pallet-pond").unwrap();
+        assert!(music_args(&args(&["--song", "MUS_TITLE"]), walk, 30.).is_err(), "a picture shot has no song of its own");
+        assert_eq!(music_args(&args(&[]), walk, 30.).unwrap(), (None, None));
+    }
+
+    /// The bar arithmetic of the join (D-1267): the songs' files give 24 ticks a beat, four beats a bar and the beat's microseconds; the Title
+    /// theme's bar is 1.714284 s and the Gym Leader theme's 1.290320 s; a cut point rounds to the nearest bar line, and the reel's world
+    /// shots (every shot before the first battle, BILL's 12 s with them) end on one, within half a frame.
+    #[test]
+    fn a_cut_is_put_on_the_nearest_bar_line_of_the_title_theme() {
+        assert!((ticks_seconds(24, TITLE_BEAT_MICROS) - 0.428_571).abs() < 1e-9);
+        assert!((bar_seconds(TITLE_BEAT_MICROS) - 1.714_284).abs() < 1e-9);
+        assert!((bar_seconds(GYM_LEADER_BEAT_MICROS) - 1.290_32).abs() < 1e-9);
+        let bar = bar_seconds(TITLE_BEAT_MICROS);
+        assert_eq!(nearest_bar_line(0., bar), 0.);
+        assert!((nearest_bar_line(39., bar) - 23. * bar).abs() < 1e-9, "39 s is 22.75 bars: the 23rd line");
+        assert!((nearest_bar_line(1.2, bar) - bar).abs() < 1e-9 && nearest_bar_line(0.8, bar) == 0.);
+        let world = SHOTS.iter().take_while(|s| !s.battle).map(|s| s.cut_seconds).sum::<u32>() + 12;
+        assert_eq!(world, 39, "the world shots and BILL's cut");
+        let frames = join_frames(world * REEL_FPS, REEL_FPS, bar);
+        assert_eq!(frames, 1183);
+        assert!((f64::from(frames) / 30. - 23. * bar).abs() <= 0.5 / 30., "the cut is within half a frame of the bar line");
+        let pond = SHOTS.iter().find(|s| s.name == "pallet-pond").unwrap();
+        assert!(pond.cut_seconds * REEL_FPS + (frames - world * REEL_FPS) <= 8 * REEL_FPS, "the pond takes the extra frames and stays under 8 s");
+    }
+
+    /// The reel's order: the world shots (Title theme), then every battle shot together and what follows to the closing card (Gym Leader
+    /// theme), so the switch of tunes is the one cut into the first battle.
+    #[test]
+    fn the_battle_shots_sit_together_after_the_world_shots() {
+        let names: Vec<_> = SHOTS.iter().filter(|s| s.sound == Sound::Effects).map(|s| s.name).collect();
+        let first = SHOTS.iter().position(|s| s.battle).unwrap();
+        assert!(SHOTS[..first].iter().all(|s| !s.battle));
+        assert_eq!(&names[first..], ["route1-battle", "gym-move", "sevii"], "the battles, then the Sevii shot the closing card lifts out of");
+        assert_eq!(&names[..first], ["pallet-pond", "route1-wild", "vermilion-pier", "cerulean-walk", "trade"]);
     }
 
     /// A shot's camera turn is a key a player turns the camera with and less than a whole turn at the game's rate (1.6 radians a second, one

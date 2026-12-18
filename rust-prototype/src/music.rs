@@ -143,6 +143,8 @@ pub(super) const MAP_SONGS: [(u16, &str); 45] = [
     (290, "song-290"),
     // 0.24.0 (recipe 13): MUS_VS_MEWTWO, the song of the battle with MEWTWO in Cerulean Cave.
     (340, "song-340"),
+    // The promo reel's two tunes (reel.rs, D-1266): MUS_TITLE and MUS_VS_GYM_LEADER, asked for by number by the film mode's music take; no map plays them.
+    (278, "song-278"), (296, "song-296"),
 ];
 
 /// MUS_NONE: a map that has no song (Birth Island's outside and harbour); the game is silent there until a script asks for one.

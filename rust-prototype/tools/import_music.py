@@ -98,6 +98,10 @@ MAP_SONGS+=[295,345,290]
 # Recipe 13: MUS_VS_MEWTWO (340), the song StartLegendaryBattle plays for MEWTWO in Cerulean Cave (music.rs MEWTWO_SONG); the cave's own song,
 # MUS_ROCKET_HIDEOUT (274), is rendered already.
 MAP_SONGS+=[340]
+# The promo reel's two tunes (D-1266): MUS_TITLE (278), the Title Screen theme, and MUS_VS_GYM_LEADER (296), the Gym Leader battle theme; the film mode's
+# music take (reel.rs, `--reel music --song MUS_TITLE`) asks the game's sound engine for them. No map plays either; a game install made before this
+# line renders them by running this stage again (no recipe number was added: the installer's fixtures are the coordinator's).
+MAP_SONGS+=[278,296]
 # Recipe 8's scene songs include jingles shorter than a map's loop (MUS_JIGGLYPUFF is a few seconds): any length over a
 # second is believable for them; 10 s stopped Setup's music on the player's own file (0.11.0). script_songs.py reads the
 # MAP_SONGS lines above as written, so they stay plain lists.
