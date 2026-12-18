@@ -8,6 +8,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 
 **Towns and fences**
 
+- **Cerulean City's house beside the Mart is back.** It was missing from the street; it stands there again.
 - **The lime-green bar on the water by Vermilion's pier is gone.** The sides of the concrete blocks under the quay and the pier stood over the sea as a green bar, at Vermilion's pier and the S.S. Anne's dock; they are no longer drawn.
 - **Celadon City's row of houses beside the Gym is back.** It stands a little shallower, on the cells behind the Gym.
 - **Fence cells that were left bare are drawn.** A cell where FireRed has a fence post or rail was left empty when a wide sea rock's box lay over it though the rock did not; eleven maps had such a cell (Route 21 North's west shore, Route 11 and others). The cell now gets its fence.
@@ -70,6 +71,7 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - Route 16: its lower gate.
 - Lavender Town: the strips on its road.
 - Celadon City: the houses beside its Gym.
+- Cerulean City: the house beside its Mart.
 - Vermilion City and the S.S. Anne's dock: the sides of the harbour blocks.
 - Cliffs and rock at map borders: Cerulean City, Cinnabar Island, Fuchsia City, Lavender Town, Pallet Town, Pewter City, Routes 3, 4, 7, 11, 13, 14, 21 North, 21 South, 22, 23 and 24, Saffron Connection, Vermilion City and Viridian City.
 - Saffron City and the road to it: the shadows on the ground.
@@ -107,7 +109,7 @@ No remake is needed for the trees' colour and leaves, the crossing, the sea past
 
 **Faults we know of:**
 
-- Maps: Here and there a place is drawn wrong: Pallet Town's pond water shows a darker patch beside a lighter strip, and Cerulean City a house beside its Mart.
+- Maps: Here and there a place is drawn wrong: Pallet Town's pond water shows a darker patch beside a lighter strip.
 - Game: In play-test runs, two long checks did not finish in time: the one that plays every move's look in battle, and the controller check through the team screen and the boxes.
 - Game: The game can still pause for a moment as you cross from one map into the next: the pause is shorter than it was, but a short one can still show.
 - Story: The Icefall Cave's ice puzzle has not been walked through by a test run.
