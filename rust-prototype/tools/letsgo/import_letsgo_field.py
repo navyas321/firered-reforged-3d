@@ -5758,6 +5758,15 @@ def one_level_per_body(out, manifest, maps_, log=print):
         os.replace(os.path.join(out, m + '_height.json') + '.part', os.path.join(out, m + '_height.json'))
 
 
+def water_then_walls(out, mids, log=print, step=lambda name: None):
+    """BUG-18d92d0a part 6: the wet rules (water_pass) edit the scenes (a bed, a bank, cut sheets, raised land), and <map>_walls.json is read from the scenes as
+    written, so the walls are written AFTER the water pass over the same maps, in every path of the import."""
+    step('water pass')
+    water_pass(out, log=print, mids=mids)
+    step('walls')
+    write_walls(out, mids, log=log)
+
+
 def water_pass(out, log=print, mids=None):
     """The wet rules (wet_rules.py) on every map of `out` that has a height file and a scenery entry, frozen or not, after the whole run's parts
     (`mids`: only these maps, the ones the run made; None is every map);
@@ -6072,10 +6081,7 @@ def main(romfs, out, work, only=None, log=print):
                 cascade.finish()
             field_parts.finish_collecting()      # FR3D_FIELD_COLLECT=1: the maps that stopped, listed together, exit 4
             made = made_maps(named, cascade, released_ran)
-            timeline.to('walls')
-            write_walls(out, made, log=log)      # the maps made here: the others' walls are the folder's (made_maps)
-            timeline.to('water pass')
-            water_pass(out, log=print, mids=made)
+            water_then_walls(out, made, log=log, step=timeline.to)      # the maps made here: the others' walls are the folder's (made_maps); walls after the wet rules
             if cascade:
                 cascade.record()
             timeline.to('whole order')
@@ -6105,8 +6111,8 @@ def main(romfs, out, work, only=None, log=print):
         if cascade:
             cascade.finish()
         field_parts.finish_collecting()      # FR3D_FIELD_COLLECT=1: the maps that stopped, listed together, exit 4
-        timeline.to('water pass')
-        water_pass(out, log=print, mids=made_maps(named, cascade, released_ran))
+        # each part wrote the walls of its own maps before this water pass: written again over the maps made, now that the wet rules have edited their scenes
+        water_then_walls(out, made_maps(named, cascade, released_ran), log=log, step=timeline.to)
         if cascade:
             cascade.record()
         timeline.to('whole order')
