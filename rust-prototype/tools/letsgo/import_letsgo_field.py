@@ -47,6 +47,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, mips, standing_glb  # noqa: E402
 import stand_in  # noqa: E402
+import cliff_mesh  # noqa: E402
 import scene_ground  # noqa: E402
 import gate_join  # noqa: E402
 import tile_clip  # noqa: E402
@@ -3987,7 +3988,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, shift=md['shift'], skip_parts=skip,
                               open_cut=cuts, cut_ground=cut_ground,
                               band=band, band_ground=(lambda n, cave=md['cave']: ground_material(n, cave)) if band else None,
-                              flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, bridge_move=md.get('bridge_move'), soft=scenery_kinds.is_soft_card if md['cave'] else scenery_kinds.is_shadow_decal, leave_out=gf2glb.is_edge_card if md['cave'] else None,
+                              flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, bridge_move=md.get('bridge_move'), soft=scenery_kinds.soft_of(md['cave']), leave_out=gf2glb.is_edge_card if md['cave'] else None,
                               bridge_band=(lambda x, z, tx=tx, tz=tz: seam_walk(x * s + tx, z * s + tz) / s) if seam_walk else None,
                               thing_lift=thing_lift, stand=stand_at, authored=authored_at, seat_moves_only=not firered, bend=bend_fn, collapsed=collapsed_fn if bend_fn else None, floor_face=(lambda n, ny, cave=md['cave']: scenery_kinds.is_floor_face(n, ny, cave)) if bent else None,
                               is_ground=((lambda n, cave=md['cave']: scenery_kinds.is_floor_or_wall(n, cave)) if bent else
@@ -4232,6 +4233,14 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # are rock cells as any other, covered by what the mouth's own triangles cover and filled where it leaves them under half covered.
     for x, z in world_fit.line_pieces(fm, node_tris, cave) | world_fit.building_cells(fm, world_fit.body_boxes(mats_by_scene)):
         heights['cover'][z][x] = 1.0
+    # BUG-6e58efa6: a cell FireRed gives a fence that nothing the scenes draw touches is not covered, whatever a box above said: the fill plans its
+    # fence there (the planner skips a cell under cover only when something stands on it).
+    bare_fence = area_rules.fence_cells_nothing_touches(
+        fm, heights['cover'], area_rules.standing_boxes(mat_tris))
+    for x, z in bare_fence:
+        heights['cover'][z][x] = 0.0
+    if bare_fence:
+        log(f'{mid}: {len(bare_fence)} fence cell(s) FireRed blocks that nothing drawn touches were held covered by a box: uncovered so the fence fill is planned')
     # D-260: a blocked cell whose side one meets it from shows nothing there is under half covered, whatever the rest of the cell holds:
     # it gets a thing of the area's own below, like a cell the models leave bare. Cells that are fully covered by what they are (fence,
     # sign, building, bridge rail: cover 1.0 above) count whole.
@@ -4334,7 +4343,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     # C39: each tree, hedge and boulder of the thing has its foot at height 0 (gf2glb `stand`; a card of a trunkless tree
                     # keeps its height over the thing's lowest vertex instead); the rest keeps its height over the thing's lowest ground.
                     gf2glb.convert(rec['tmp'], rec['texdir'], tmp, root=froot, skip_parts=skip,
-                                   lift=lambda x, z, low=src['low']: -low / SCALE, stand=lambda x, z: 0.0,
+                                   lift=lambda x, z, low=src['low']: -low / SCALE, stand=lambda x, z: 0.0, soft=scenery_kinds.soft_of(cave),
                                    authored=lambda x, z, low=src['low']: low / SCALE, rock_all=key[2])      # a card keeps its height over the thing's lowest vertex (area_rules `low`, of every part): it stands on the ground only if it holds that vertex
                     made_things[key] = tmp
                 placed_at[key] = []
@@ -4550,7 +4559,13 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print):
 
     measured, faces, _ = measured_of(rec)
     looks = stand_in.outdoor_looks([(m_, t) for m_, t, _ in faces])      # BUG-a30905d0: the donor's cliff and its cliff top, as the caves' walls
-    made_ = stand_in.terraced_faces(fm, ground, looks, rock)      # BUG-a30905d0: the donor's hillside in terraces (made_faces' one face when the donor has one cliff picture)
+    templates = cliff_mesh.band_templates(stand_in.glb_faces(measured, detail=True)) if 'top' in looks else {}      # BUG-a30905d0: the donor's own cliff pieces (cliff_01, _02, _03)
+    meshes_ = {}
+    if templates:
+        made_, meshes_, grid_ = cliff_mesh.mesh_faces(fm, ground, looks, rock, templates, made_faces=stand_in.made_faces, wall_runs=stand_in.wall_runs)
+        log(f"{mid}: the walls are the donor's cliff pieces on one band grid: {grid_['n']} bands of {grid_['bh']:.3f} to the wall height, {grid_['steps']} sides between walls of two heights, {sum(len(v) for v in meshes_.values())} triangles")
+    else:
+        made_ = stand_in.terraced_faces(fm, ground, looks, rock)      # the donor has no cliff pieces: the hillside in terraces (made_faces' one face when it has one cliff picture)
     walls, tops = made_['wall'], made_.get('top')
     faces_out = {'floor_' + c: q for c, q in quads.items()}
     pics, pictures, rates = {}, {}, {}
@@ -4562,11 +4577,11 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print):
         pics.update(got)
         pictures.update({'floor_' + c: os.path.join(rec_['texdir'], pic + '.png') for c, (pic, _) in got.items()})
         rates.update({'floor_' + c: stand_in.picture_rate(faces_, m_) for c, (_, m_) in got.items()})
-    if walls:
+    if walls or meshes_:
         faces_out['wall'] = walls
         pictures['wall'] = stand_in.material_picture(measured, looks['wall'], os.path.join(work, '%s_%s_cliff.png' % (rec['area'], rec['name'])))
         rates['wall'] = stand_in.picture_rate(faces, looks['wall'])
-    if walls and tops:
+    if (walls or meshes_) and tops:
         faces_out['top'] = tops
         pictures['top'] = stand_in.material_picture(measured, looks['top'], os.path.join(work, '%s_%s_cliff_top.png' % (rec['area'], rec['name'])))
         rates['top'] = stand_in.picture_rate(faces, looks['top'])
@@ -4577,7 +4592,8 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print):
                 pictures[kind] = stand_in.material_picture(measured, mat_, os.path.join(work, '%s_%s_%s.png' % (rec['area'], rec['name'], kind)))
                 rates[kind] = stand_in.picture_rate(faces, mat_)
     dst = os.path.join(out, '%s_ground.glb' % mid)
-    stand_in.write_faces(dst, faces_out, pictures, rates)
+    mesh_pictures = {m_: stand_in.named_picture(measured, m_, os.path.join(work, '%s_%s_mesh%d.png' % (rec['area'], rec['name'], n_))) for n_, m_ in enumerate(sorted(meshes_))}
+    stand_in.write_faces(dst, faces_out, pictures, rates, meshes_, mesh_pictures)
     log(f"{mid}: ground by class (SV-3): " + ', '.join(f'{c} {len(quads[c])} cells in {pic}' for c, (pic, _) in sorted(pics.items()))
         + (f"; rock walls (SV-4) in {looks['wall']} {looks['wall_height']:.2f} high, {len(walls)} faces" if walls else ''))
     return dict(path='letsgo/%s' % os.path.basename(dst), source='made by rule (SV-3) from bin/archive/field/%s/%s.gfpak' % (rec['area'], rec['name']),
