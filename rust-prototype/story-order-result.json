@@ -553,6 +553,13 @@
     "why": "no branch of the script that does something stands behind a gate"
   },
   {
+    "beat": "The Icefall Cave's HM07 taken over the ice, its waterfall climbed to the pond",
+    "map": "icefall_cave_1f",
+    "result": "no gated branch",
+    "who": "ItemHM07",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
     "beat": "LORELEI's HM07 (WATERFALL)",
     "map": "icefall_cave_back",
     "result": "no gated branch",
