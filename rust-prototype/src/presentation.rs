@@ -4976,7 +4976,8 @@ fn within_cap(maps: Vec<String>, drawn: u64, cap: u64, weight: &dyn Fn(&str) -> 
 /// the rest at once, read off the main thread; they lie at least a map away, past the connection the player walks into;
 /// a way through (a door, a cave mouth) asks for the map it leads to when it is taken, behind its fade (`SceneResidency::pending`).
 /// While the player is within `AHEAD_FAR` tiles of a border (let go beyond `AHEAD_FAR_DROP`) the files of the maps a crossing there would
-/// bring into view are asked for, so the crossing frame asks for none of them. Inside a building none is drawn, but the outdoor maps
+/// bring into view are asked for (the nearest border's only, each border with its own lines, and only what fits under the cap of the worst
+/// place today), so the crossing frame takes them over and asks for none of them; on a small map it asks the NEXT border's, once the drawn set is in. Inside a building none is drawn, but the outdoor maps
 /// drawn when it was entered stay held (`SceneResidency::kept`, held-map-set-door-lift): going back out reads nothing, so the fade
 /// lifts when the place is built.
 pub(super) fn keep_scenes(
