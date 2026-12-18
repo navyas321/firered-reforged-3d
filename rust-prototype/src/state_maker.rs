@@ -1521,10 +1521,15 @@ mod tests {
     #[test]
     fn the_league_and_tower_seeds_hold_the_team_and_the_bag_their_legs_need() {
         let six = ["SPECIES_GYARADOS", "SPECIES_MEWTWO", "SPECIES_SNORLAX", "SPECIES_ZAPDOS", "SPECIES_DRAGONITE", "SPECIES_GENGAR"];
-        for id in ["P10", "P11", "P12", "P13", "P15"] {
+        for id in ["P10", "P11", "P12", "P13", "P14", "P15"] {
             let s = made_seed(id);
             let d = &s.data;
-            assert_eq!(party_names(&s), six.iter().map(|n| (n.to_string(), 100)).collect::<Vec<_>>(), "{id}");
+            // P14 and the seed after it: the same six with BULBASAUR Lv100 (the Master Trainer's leg) in GENGAR's place.
+            let mut want: Vec<(String, u8)> = six.iter().map(|n| (n.to_string(), 100)).collect();
+            if matches!(id, "P14" | "P15") {
+                want[5] = ("SPECIES_BULBASAUR".to_string(), 100);
+            }
+            assert_eq!(party_names(&s), want, "{id}");
             for m in &s.state.party {
                 assert_eq!((m.ivs, m.held_item), ([31; 6], d.ids["ITEM_LEFTOVERS"]), "{id}: a made team's IVs and held item");
             }
@@ -1535,15 +1540,12 @@ mod tests {
         }
         let p10 = made_seed("P10");
         assert!(p10.state.bag.has(&p10.data, p10.data.ids["ITEM_FULL_RESTORE"], 4), "P10: four FULL RESTOREs");
-        for id in ["P11", "P12", "P13", "P15"] {
+        for id in ["P11", "P12", "P13", "P14", "P15"] {
             let s = made_seed(id);
             for item in ["ITEM_HYPER_POTION", "ITEM_MAX_POTION"] {
                 assert!(s.state.bag.has(&s.data, s.data.ids[item], 10), "{id}: ten {item}");
             }
         }
-        // P14 also holds the Lv100 BULBASAUR its leg needs (a Master Trainer fought with it).
-        let p14 = made_seed("P14");
-        assert!(party_names(&p14).contains(&("SPECIES_BULBASAUR".to_string(), 100)), "P14: {:?}", party_names(&p14));
     }
 
     /// No seed of the legs after the credits holds a weak team: five members or more, the weakest Lv85 or higher (the tower and League legs win from 85).
