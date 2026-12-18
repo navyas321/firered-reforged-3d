@@ -629,6 +629,50 @@ mod tests {
         assert_eq!(route.leg("P02").unwrap().makes.healed_at.as_deref(), Some("one_island_center"), "the review: P02 talks to CELIO in One Island's Center");
     }
 
+    /// BUG-d61710df (P12 round 129): a state made past K16 must hold what a PLAYED K16 leaves (K16.end.json): ARTICUNO fought (the flag the beat
+    /// "ARTICUNO fought on B4F" is witnessed by) and hidden, both Seafoam currents stopped, the boulders pushed down. With the flag at 0 the P12 beat
+    /// "ARTICUNO fought in the Seafoam Islands" is not passed at once and its Sail act looked ARTICUNO up in a world that hides him.
+    #[test]
+    fn k16_s_makes_hold_what_a_played_k16_leaves_of_the_seafoam_islands() {
+        let leg = route().leg("K16").expect("K16");
+        let set: Vec<u16> = leg.makes.flags.iter().filter(|f| f.wanted()).map(|f| f.id()).collect();
+        for (name, n) in [
+            ("FLAG_FOUGHT_ARTICUNO", 0x2BE),
+            ("FLAG_HIDE_ARTICUNO", 0x082),
+            ("FLAG_STOPPED_SEAFOAM_B3F_CURRENT", 0x2D2),
+            ("FLAG_STOPPED_SEAFOAM_B4F_CURRENT", 0x2D3),
+            ("FLAG_HIDE_SEAFOAM_1F_BOULDER_1", 0x040),
+            ("FLAG_HIDE_SEAFOAM_B2F_BOULDER_2", 0x045),
+            ("FLAG_HIDE_SEAFOAM_B3F_BOULDER_3", 0x048),
+            ("FLAG_HIDE_SEAFOAM_B3F_BOULDER_5", 0x04A),
+        ] {
+            assert!(set.contains(&n), "K16's makes lack {name} ({n:#x}): a played K16 leaves it set");
+        }
+    }
+
+    /// Round 128/131 (the coordinator's call 12-17): a state made from K20's makes is a finished game's: it holds HM02 and the visited flag of every town an
+    /// `Act::Fly` of the chain names, else the walker's Fly falls back to a walk across Kanto (no state held HM02, Fuchsia's or Indigo's flag).
+    #[test]
+    fn an_after_credits_start_can_fly_to_every_town_the_legs_name() {
+        use super::super::story_smoke::{chain, Act};
+        let makes = &route().leg("K20").expect("K20").makes;
+        assert!(makes.items.iter().any(|i| i.item == "ITEM_HM02"), "K20's makes give HM02 (FLY): the technique is on with it and the badge");
+        let set: Vec<u16> = makes.flags.iter().filter(|f| f.wanted()).map(|f| f.id()).collect();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let town_map = world.town_map.as_ref().expect("the town map");
+        let mut named = 0;
+        for beat in chain() {
+            for act in beat.acts {
+                let Act::Fly(to) = act else { continue };
+                let section = firered_native_prototype::town_map::section_of(&world, to).unwrap_or_else(|| panic!("{to} has no map section"));
+                let flag = town_map.visited_flag.get(section).unwrap_or_else(|| panic!("{section} ({to}) has no visited flag"));
+                assert!(set.contains(flag), "K20's makes lack the visited flag {flag:#x} of {to} ({section}): the Fly in \"{}\" cannot go there", beat.name);
+                named += 1;
+            }
+        }
+        assert!(named >= 4, "the chain names its Fly towns ({named})");
+    }
+
     /// The proofs read a state as FireRed's scripts leave it: a flag set or clear, one of two flags, a variable's value or floor, the map.
     #[test]
     fn a_proof_holds_when_the_state_says_so_and_says_what_it_found_when_not() {
