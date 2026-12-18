@@ -337,15 +337,16 @@ impl From<&LgExt> for LgKey {
 }
 
 /// BUG-3e9810ab (Charmander's flame was a flat pale shard): the colour and see-through of a Let's Go flame (KIND_FIRE, the FireCore material:
-/// Blend0Tex, Blend1Tex and LerpTex, the colours BaseColor0 and LayerColor0 the importer writes as `base_color` and `deep_color`). Two scrolled
-/// pictures give the flame's heat (their mean, as the gas mixes its two smoke pictures); the heat chooses between the deep (outer, red) colour
-/// and the base (core, yellow) colour; the LerpTex picture is the flame's shape: its value is the see-through (0 = nothing). The shader's
-/// `fire()` (letsgo_field.wgsl) is this rule: `mix(deep, base, saturate(0.5 * (a + b)))` and `saturate(shape)`.
+/// Blend0Tex, Blend1Tex and LerpTex, and the colours the importer writes as `base_color` = BaseColor0, the OUTER colour (Charmander: red) and
+/// `deep_color` = LayerColor0, the CORE colour (yellow); 50 of the 52 flame materials are so). Two scrolled pictures give the flame's heat (their
+/// mean, as the gas mixes its two smoke pictures); the heat runs from the outer colour (none) to the core colour (full); the LerpTex picture is
+/// the flame's shape: its value is the see-through (0 = nothing). The shader's `fire()` (letsgo_field.wgsl) is this rule:
+/// `mix(base, deep, saturate(0.5 * (a + b)))` and `saturate(shape)`.
 #[allow(dead_code)]
-pub(super) fn fire_mix(a: f32, b: f32, shape: f32, base: [f32; 3], deep: [f32; 3]) -> [f32; 4] {
+pub(super) fn fire_mix(a: f32, b: f32, shape: f32, outer: [f32; 3], core: [f32; 3]) -> [f32; 4] {
     let heat = (0.5 * (a + b)).clamp(0., 1.);
-    let mix = |d: f32, b: f32| d + (b - d) * heat;
-    [mix(deep[0], base[0]), mix(deep[1], base[1]), mix(deep[2], base[2]), shape.clamp(0., 1.)]
+    let mix = |o: f32, c: f32| o + (c - o) * heat;
+    [mix(outer[0], core[0]), mix(outer[1], core[1]), mix(outer[2], core[2]), shape.clamp(0., 1.)]
 }
 
 /// A Let's Go material that is an overlay decal by its own material data: BlendMode 5 (`values.BlendMode`, written as `extras.lg.blend5`;
@@ -1860,28 +1861,34 @@ mod tests {
         assert_eq!(tree_bits(2, "FieldTreeShader02", 0b111), 0b111, "another kind comes back as given");
     }
 
-    /// BUG-3e9810ab: a flame's colour is the deep colour at no heat and the base colour at full heat, in between by the mean of its two
-    /// pictures; its see-through is its shape picture (nothing where the shape is 0). Charmander's flame was drawn as one flat pale picture.
+    /// BUG-3e9810ab: a flame's colour is the OUTER colour (BaseColor0, written as `base_color`: red) at no heat and the CORE colour (LayerColor0,
+    /// `deep_color`: yellow) at full heat, in between by the mean of its two pictures; its see-through is its shape picture (nothing where the
+    /// shape is 0). Charmander's real colours (the 1.1.0 model's FireCore): 50 of the 52 flame materials carry the red in `base_color`.
     #[test]
     fn a_flame_mixes_its_two_colours_by_heat_and_is_see_through_by_its_shape() {
-        let base = [1.0, 0.9, 0.3];
-        let deep = [0.8, 0.1, 0.0];
-        assert_eq!(fire_mix(1., 1., 1., base, deep), [1.0, 0.9, 0.3, 1.0], "full heat: the core colour, whole");
-        assert_eq!(fire_mix(0., 0., 1., base, deep), [0.8, 0.1, 0.0, 1.0], "no heat: the outer colour");
-        let mid = fire_mix(1., 0., 1., base, deep);
-        assert!((mid[0] - 0.9).abs() < 1e-6 && (mid[1] - 0.5).abs() < 1e-6 && (mid[2] - 0.15).abs() < 1e-6, "half heat is half way: {mid:?}");
-        assert_eq!(fire_mix(1., 1., 0., base, deep)[3], 0., "no shape, no flame");
-        assert_eq!(fire_mix(2., 2., 2., base, deep), [1.0, 0.9, 0.3, 1.0], "pictures read beyond 1 are held at 1");
+        let outer = [1.0, 0.0542, 0.0103];
+        let core = [0.871, 0.617, 0.0];
+        assert_eq!(fire_mix(1., 1., 1., outer, core), [0.871, 0.617, 0.0, 1.0], "full heat: the yellow core, whole");
+        assert_eq!(fire_mix(0., 0., 1., outer, core), [1.0, 0.0542, 0.0103, 1.0], "no heat: the red outer colour");
+        let mid = fire_mix(1., 0., 1., outer, core);
+        assert!((mid[0] - 0.9355).abs() < 1e-4 && (mid[1] - 0.3356).abs() < 1e-4 && (mid[2] - 0.00515).abs() < 1e-4, "half heat is half way: {mid:?}");
+        assert_eq!(fire_mix(1., 1., 0., outer, core)[3], 0., "no shape, no flame");
+        assert_eq!(fire_mix(2., 2., 2., outer, core), [0.871, 0.617, 0.0, 1.0], "pictures read beyond 1 are held at 1");
     }
 
-    /// The shader's `fire()` is that rule, and a KIND_FIRE material is drawn by it (the gas has its own branch the same way).
+    /// The shader's `fire()` is that rule, and a KIND_FIRE material is drawn by it (the gas has its own branch the same way). X
     #[test]
     fn the_shader_draws_a_flame_by_the_same_rule() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         let body = shader.split("fn fire(").nth(1).expect("a fire() function").split("\n}\n").next().unwrap();
-        assert!(body.contains("mix(lg.deep.rgb, lg.base.rgb, saturate(0.5 * (a + b)))"), "the heat mix");
+        assert!(body.contains("mix(lg.base.rgb, lg.deep.rgb, saturate(0.5 * (a + b)))"), "the heat mix: outer (base) to core (deep)");
         assert!(body.contains("saturate(shape)"), "the shape is the see-through");
         assert!(shader.contains("if (lg.kind == KIND_FIRE) {"), "a flame is drawn by fire()");
+        for name in ["FIRE_SPEED_A", "FIRE_SPEED_B"] {
+            let line = shader.lines().find(|l| l.starts_with(&format!("const {name}"))).expect("the speed constant");
+            let y: f32 = line.split("vec2<f32>(").nth(1).unwrap().split(',').nth(1).unwrap().trim().trim_end_matches(");").parse().unwrap();
+            assert!(y > 0., "{name}: the pictures flow up the flame (v falls to the tip): {line}");
+        }
     }
 
     /// The shader paints a crown by height (the ramp read at the second coordinates, v from the picture's bottom), the leaf detail at half

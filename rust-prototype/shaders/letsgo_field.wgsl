@@ -192,8 +192,10 @@ const GAS_GAIN: f32 = 1.6;
 const GAS_NEAR_SIDE: f32 = 0.2;
 const GAS_SPEED_A: vec2<f32> = vec2<f32>(0.035, -0.06);
 const GAS_SPEED_B: vec2<f32> = vec2<f32>(-0.05, -0.1);
-const FIRE_SPEED_A: vec2<f32> = vec2<f32>(0.0, -0.4);
-const FIRE_SPEED_B: vec2<f32> = vec2<f32>(0.05, -0.7);
+// The flame's v runs 0 at the tip to 1 at the base (Charmander: v against height -1.000). The pictures are read at uv + speed * time, so a positive y
+// moves their content toward v = 0, the tip: the flame flows up.
+const FIRE_SPEED_A: vec2<f32> = vec2<f32>(0.0, 0.4);
+const FIRE_SPEED_B: vec2<f32> = vec2<f32>(0.05, 0.7);
 const PI: f32 = 3.141592653589793;
 const LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
 // In a cast shadow a surface reads at most this far round the light table (the shadow-colour band).
@@ -514,7 +516,7 @@ fn gas(in: VertexOutput, pbr_input: PbrInput, is_front: bool) -> vec4<f32> {
     return vec4<f32>(col * lg.light_ref * GAS_GAIN, alpha);
 }
 // A flame (KIND_FIRE, BUG-3e9810ab: Charmander's tail was one flat pale picture). Its two pictures (t0, t1) slide; their mean is the heat, which chooses
-// between the deep (outer) and the base (core) colour; its shape picture (t2) is the see-through. letsgo_material::fire_mix is this rule.
+// from the base (outer, red) to the deep (core, yellow) colour; its shape picture (t2) is the see-through. letsgo_material::fire_mix is this rule.
 fn fire(in: VertexOutput) -> vec4<f32> {
 #ifdef VERTEX_UVS_A
     let uv = in.uv;
@@ -534,7 +536,7 @@ fn fire(in: VertexOutput) -> vec4<f32> {
     if ((lg.flags & F_T2) != 0u) {
         shape = textureSample(t2_tex, t2_smp, uv).r;
     }
-    let col = mix(lg.deep.rgb, lg.base.rgb, saturate(0.5 * (a + b)));
+    let col = mix(lg.base.rgb, lg.deep.rgb, saturate(0.5 * (a + b)));
     return vec4<f32>(col * lg.light_ref, saturate(shape));
 }
 
