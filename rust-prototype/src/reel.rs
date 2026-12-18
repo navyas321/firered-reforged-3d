@@ -294,10 +294,10 @@ pub(super) fn music_args(args: &[String], shot: &Shot, fps: f64) -> Result<(Opti
     Ok((Some(number), Some((f64::from(seconds) * fps).round() as u32)))
 }
 
-/// What the music take asks of the game's sound engine: the song played at once and kept (a script's `playbgm`), which the music system plays
-/// as FireRed's overworld keeps a script's song (script_music.rs).
+/// What the music take asks of the game's sound engine: the song played at once (a script's `playbgm`, not saved: the save's own song stays
+/// as it was, so the engine's map-sync leaves the playing song alone), which the music system plays as FireRed's overworld keeps a script's song.
 pub(super) fn song_command(song: u16) -> super::script_music::Cmd {
-    super::script_music::Cmd::Play { song, save: true }
+    super::script_music::Cmd::Play { song, save: false }
 }
 
 /// Ticks the song files count in a beat (MIDI ppqn of mus_title.mid and mus_vs_gym_leader.mid, sound/songs/midi), four beats a bar (both songs
@@ -1230,7 +1230,10 @@ mod tests {
         let gym = music_args(&args(&["--song", "MUS_VS_GYM_LEADER", "--seconds", "22"]), shot, 30.).unwrap().0.unwrap();
         assert_ne!(gym, song.unwrap());
         let mut engine = super::super::script_music::ScriptMusic::new();
+        engine.sync("pallet", 301, false, 0);
+        assert_eq!(engine.field_song(301), (301, false), "before the command the map's own song plays");
         engine.command(song_command(gym), 301);
+        engine.sync("pallet", 301, false, 0);
         assert_eq!(engine.field_song(301), (gym, true), "the engine plays the named song, not the map's 301");
         for bad in [&["--seconds", "40"][..], &["--song", "MUS_TITLE"], &["--song", "NOT_A_SONG", "--seconds", "9"], &["--song", "SE_SELECT", "--seconds", "9"], &["--song", "MUS_TITLE", "--seconds", "0"], &["--song", "MUS_TITLE", "--seconds", "151"], &["--song", "MUS_TITLE", "--seconds", "x"]] {
             assert!(music_args(&args(bad), shot, 30.).is_err(), "{bad:?}");
