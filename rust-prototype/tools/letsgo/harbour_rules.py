@@ -38,6 +38,32 @@ def near_water_cells(fm, near=NEAR):
             and any((x + dx, z + dz) in walk for dx in range(-near, near + 1) for dz in range(-near, near + 1))}
 
 
+SKIRT_MATERIAL = 'block01_area09_grass01'   # the harbour's concrete block under a quay or pier: its sides are named for grass (kind ground)
+SKIRT_STEP = 0.75                           # cells either side of a face's middle, outward from its outer edge
+
+
+def skirt_over_water(name, corners, tiles):
+    """BUG-1aadb31e (the lime bar on the water): a vertical side face of the harbour's block (material `block01_area09_grass01*`, three
+    corners (x, z) in cells, in a line) with a FireRed water cell beside it, judged from the face's outer edge: the cells `SKIRT_STEP` either
+    side of its middle (across the line), never its middle. FireRed has no grass bank there, so the face goes; between land cells it stays."""
+    if not (name or '').lower().startswith(SKIRT_MATERIAL):
+        return False
+    (ax, az), (bx, bz), (cx, cz) = corners
+    if abs((bx - ax) * (cz - az) - (cx - ax) * (bz - az)) > 1e-4:
+        return False                                   # a flat triangle: the block's top or bottom
+    ends = max(((p, q) for p in corners for q in corners), key=lambda pq: (pq[0][0] - pq[1][0]) ** 2 + (pq[0][1] - pq[1][1]) ** 2)
+    (px, pz), (qx, qz) = ends
+    length = math.hypot(qx - px, qz - pz)
+    if length < 1e-6:
+        return False
+    mx, mz, nx, nz = (px + qx) / 2, (pz + qz) / 2, -(qz - pz) / length, (qx - px) / length
+    for sign in (1, -1):
+        x, z = area_rules.cell_of(mx + sign * SKIRT_STEP * nx, mz + sign * SKIRT_STEP * nz)
+        if 0 <= z < len(tiles) and 0 <= x < len(tiles[z]) and tiles[z][x] == 'W':
+            return True
+    return False
+
+
 def place_from_warps(fm, like):
     """E2 (LOOK-ssanne-exterior.md): where the dock stands in its town, from FireRed's own warps: for each warp of `fm` to the map `like`, its
     cell minus the cell it leads to; they must all agree. The result is the shift of the dock's root from the town's root, in cells."""
