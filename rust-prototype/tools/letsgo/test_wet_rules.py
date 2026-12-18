@@ -941,7 +941,7 @@ class Wet(unittest.TestCase):
         wall = os.path.join(folder, 'wall.glb')
         soil = os.path.join(folder, 'soil.glb')
         hr.write_walk(soil, [((0, 0), 'soil05_com')], {}, [], [[0.0] * 8], 1)
-        wet_rules.write_bank(wall, [((1.5, -0.5), (1.5, 0.5), -0.4, -0.4, -0.6, (1, 0))], soil, 'soil05_com')
+        wet_rules.write_bank(wall, [((1.47, -0.5), (1.47, 0.5), 0.0, 0.0, -0.6, (1, 0))], soil, 'soil05_com')
         bed = os.path.join(folder, 'bed.glb')
         hr.write_walk(bed, [((2, 0), 'grass01_com'), ((3, 0), 'grass01_com')], {}, [], [[-2.0] * 8], 1)
         water = water_scene(folder, [2, 3], -0.5)
@@ -954,6 +954,32 @@ class Wet(unittest.TestCase):
             cx = round(sum(v[0] for v in tri) / 3)
             low[cx] = min(low.get(cx, 9), min(v[1] for v in tri))
         self.assertAlmostEqual(low[2], -0.6, places=2, msg="the bed beside the face is raised to its foot")
+        self.assertAlmostEqual(low[3], -0.8, places=2, msg="a cell with no such face keeps the flat bed")
+
+    def test_pallets_real_north_bank_face_and_its_bed_meet_at_the_foot(self):
+        # The face stands inside the land cell (x 1.47: a face exactly on the cell's edge, 1.5, reads as standing on the water cell and the above-water rule cuts it). Pallet's real numbers: face -0.80..+0.17, water -0.50, bed -0.80 (the face ends 0.67 over the water): the game's own cliff pieces in a pond end above the flat bed (0.3 under the water): a dark gap. The cell's bed is raised to the foot.
+        tiles = ['..WWW.']
+        folder = tempfile.mkdtemp()
+        dry = ground_scene(folder, [0, 1, 5], [[0.0] * 8])
+        wall = os.path.join(folder, 'wall.glb')
+        soil = os.path.join(folder, 'soil.glb')
+        hr.write_walk(soil, [((0, 0), 'soil05_com')], {}, [], [[0.0] * 8], 1)
+        wet_rules.write_bank(wall, [((1.47, -0.5), (1.47, 0.5), 0.17, 0.17, -0.8, (1, 0))], soil, 'soil05_com')
+        bed = os.path.join(folder, 'bed.glb')
+        hr.write_walk(bed, [((2, 0), 'grass01_com'), ((3, 0), 'grass01_com')], {}, [], [[-2.0] * 8], 1)
+        water = water_scene(folder, [2, 3], -0.5)
+        json.dump(dict(res=1, width=6, height=1, grid=[[0.0] * 8], ponds=[], buildings=[]), open(os.path.join(folder, 't_height.json'), 'w'))
+        json.dump({'t': dict(scenes=[dict(path='letsgo/' + os.path.basename(p)) for p in (dry, wall, bed, water)])}, open(os.path.join(folder, 'scenery.json'), 'w'))
+        wet_rules.apply(folder, 't', fm_of(tiles), log=lambda s: None)
+        floor = os.path.join(folder, 't_bed.glb')
+        low = {}
+        for _, tri, _ in hr.triangles_uv(floor):
+            cx = round(sum(v[0] for v in tri) / 3)
+            low[cx] = min(low.get(cx, 9), min(v[1] for v in tri))
+        self.assertAlmostEqual(low[2], -0.8, places=2, msg="Pallet: the bed beside the face stands at its foot")
+        faces = [tri for _, tri, _ in hr.triangles_uv(wall)]
+        self.assertTrue(faces, "the face is kept")
+        self.assertAlmostEqual(max(v[1] for tri in faces for v in tri), 0.17, places=2, msg="and not cut down to the water")
         self.assertAlmostEqual(low[3], -0.8, places=2, msg="a cell with no such face keeps the flat bed")
 
     def test_a_rock_named_for_the_sea_is_not_the_water_so_the_bed_is_laid_under_the_real_water_and_meets_the_banks_foot(self):
