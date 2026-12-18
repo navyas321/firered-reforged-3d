@@ -2432,6 +2432,32 @@ def cave_rock_maps(maps, rows_by_map):
     return sorted(m for m, v in maps.items() if not v.get('released') and m in rows_by_map and any(r['cave'] for r in rows_by_map[m]))
 
 
+def wants_footprint_fits(cave, north):
+    """SF-14: the footprint fit runs on the maps that take the `north` rules and are not caves."""
+    return bool(not cave and north)
+
+
+def wants_tree_fits(cave, north):
+    """SF-15 and its crown cut: the tree fit runs on a map that is not a cave."""
+    return not cave
+
+
+def tree_fit_maps(maps, rows_by_map):
+    """The maps the tree fit newly reaches: made by this importer, not `north`, not a cave (the maps `north` already carries are in the row of 1.1.0)."""
+    return sorted(m for m, v in maps.items() if not v.get('released') and not v.get('north') and m in rows_by_map and not any(r['cave'] for r in rows_by_map[m]))
+
+
+def scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprints, entry_cells, thing_dy, north):
+    """The two fits of a map's scene, in the order they always ran: buildings to their footprints, then trees (md['trim'] carries the cut)."""
+    cave = md['cave']
+    if wants_footprint_fits(cave, north):
+        aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints, entry_cells)
+    if wants_tree_fits(cave, north):
+        md['trim'] = set()
+        aparts = tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, md['trim'])
+    return aparts
+
+
 def footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints=None, entry_cells=()):
     """SF-14: a building no door places (the model's own gate, lab or house left where it is) whose walls stand on cells FireRed
     walks is fitted to its footprint (area_rules.footprint_fit): shifted up to two cells and scaled along one axis by up to 15%,
@@ -3958,10 +3984,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         thing_dy = lambda t, lift=lift, stand_at=stand_at, thing_lift=thing_lift, tx=tx, tz=tz: area_rules.thing_move(t, s, tx, tz, lift, stand_at, thing_lift)
         aparts = [p for p in md['aparts'] if p['key'] not in gone]
         aparts = [area_rules.moved_part(p, follow[p['key']]) if p['key'] in follow else p for p in aparts]      # a decor house stands where it follows
-        if not md['cave'] and north:
-            aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints, [c for e in all_entries for c in e['cells']])
-            md['trim'] = set()
-            aparts = tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, md['trim'])
+        aparts = scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprints, [c for e in all_entries for c in e['cells']], thing_dy, north)
         ladder_keep = set()
         if cave:
             # MC-3 under D-899: each FireRed ladder warp to another floor of the cave is paired with the one Let's Go ladder on or within one cell of it and that
@@ -5228,6 +5251,13 @@ def make_sevii(mid, fm, models, out, log=print):
                 models=[])
 
 
+def end_step_line(line):
+    """A line Setup's log shows as it comes ("field: ..."): the steps after the last map print one per map, so a long step never looks like a stuck import (a
+    1.1.0 release test printed nothing for 1461 s after the last map). A part of a whole run says nothing: its parent says it."""
+    if os.environ.get('FR3D_LETSGO_FIELD_BASE') is None:
+        print(line, flush=True)
+
+
 def write_walls(out, mids=None, log=print):
     """D-260: <map>_walls.json for every map of scenery.json (or `mids`), from the scenes as written: the blocked cells that still
     show nothing on a side one meets them from. The game stands its own filler on each (models.rs reads the file, world_fill.rs
@@ -5235,9 +5265,9 @@ def write_walls(out, mids=None, log=print):
     empty list is none (a run that made only a harbour once wrote every map's walls again because its list of table maps was empty)."""
     maps = world()
     manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
-    for mid in list(manifest) if mids is None else mids:
-        if mid not in manifest or not os.path.exists(os.path.join(out, mid + '_height.json')):
-            continue
+    todo = [m for m in (list(manifest) if mids is None else mids) if m in manifest and os.path.exists(os.path.join(out, m + '_height.json'))]
+    for k, mid in enumerate(todo, 1):
+        end_step_line(f'field: walls {mid} ({k} of {len(todo)})')
         hj = json.load(open(os.path.join(out, mid + '_height.json'), encoding='utf-8'))
         fm = maps[mid]
         if manifest[mid].get('cave'):
@@ -5552,12 +5582,13 @@ def water_pass(out, log=print, mids=None):
     then the water's top at each of its water cells, as the rules left its files (wet_rules.record_tops, BUG-6d255100)."""
     manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
     maps_ = world()
-    for mid in manifest:
-        if mids is not None and mid not in mids:
-            continue
-        if mid in maps_ and os.path.exists(os.path.join(out, mid + '_height.json')):
-            wet_rules.apply(out, mid, maps_[mid], log=log, maps=maps_)
-            wet_rules.record_tops(out, mid, maps_[mid], log=log)
+    todo = [m for m in manifest if (mids is None or m in mids) and m in maps_ and os.path.exists(os.path.join(out, m + '_height.json'))]
+    for k, mid in enumerate(todo, 1):
+        end_step_line(f'field: wet rules {mid} ({k} of {len(todo)})')
+        t0 = time.time()
+        wet_rules.apply(out, mid, maps_[mid], log=log, maps=maps_)
+        wet_rules.record_tops(out, mid, maps_[mid], log=log)
+        end_step_line(f'field: wet rules {mid} took {time.time() - t0:.1f} s')
 
 
 def in_whole_order(out, order):
