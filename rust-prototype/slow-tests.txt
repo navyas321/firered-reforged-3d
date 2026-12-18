@@ -8,3 +8,4 @@ lib engine_sweep::soak_every_engine_move
 lib engine_sweep::soak_modern
 lib engine_sweep::soak_every_engine_move_modern
 lib ma0::tests::show_events_drop_no_script_command_modern
+bin field_screen::trainer_census::slow_every_trainer_battle_ends
