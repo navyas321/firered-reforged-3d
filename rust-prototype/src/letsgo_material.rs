@@ -7,6 +7,7 @@
 //! (Let's Go's own shading, BL-2946, D-48). Also gives every texture mipmaps and anisotropic filtering,
 //! which removes the distant shimmer.
 use super::*;
+use bevy::math::Affine2;
 use bevy::gltf::{GltfAssetLabel, GltfMaterialExtras};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
@@ -1132,6 +1133,13 @@ pub(super) fn plain_broadleaf_trees(
         }
         c.entity(entity).insert(PlainSeen);
     }
+}
+
+/// The picture transform a material is drawn with: a Let's Go broadleaf tree (FieldTreeShader04 or 05) reads its leaf picture from the
+/// bottom (v -> 1 - v), after any transform the file gave; every other material keeps the one it has.
+fn leaf_uv_transform(shader: &str, current: Affine2) -> Affine2 {
+    let _ = shader;
+    current // STUB
 }
 
 /// How far the camera's view of the player is faded through scenery (S-12): the radius round the line from the eye to the
@@ -2847,5 +2855,43 @@ mod plain_tree_tests {
         app.update();
         app.update();
         assert_eq!(app.world().resource::<Edits>().0, before, "no mesh is written again");
+    }
+}
+
+#[cfg(test)]
+mod leaf_from_bottom_tests {
+    use super::*;
+
+    /// A broadleaf tree's leaf picture is read from the bottom: a card's (u, v) reads the picture at (u, 1 - v); the transform is on the
+    /// material, so no mesh is written and a mesh shared by many trees is read the same by all of them.
+    #[test]
+    fn a_broadleaf_crown_reads_its_leaf_picture_from_the_bottom() {
+        for shader in ["FieldTreeShader04", "FieldTreeShader05"] {
+            let t = leaf_uv_transform(shader, Affine2::IDENTITY);
+            let p = t.transform_point2(Vec2::new(0.25, 0.1));
+            assert!((p - Vec2::new(0.25, 0.9)).length() < 1e-6, "{shader}: {p:?}");
+        }
+    }
+
+    /// Conifers, hedges, plants and trunks keep the transform they have; a transform the file gave is kept, the flip comes after it.
+    #[test]
+    fn nothing_but_a_broadleaf_crown_is_flipped_and_a_files_own_transform_is_kept() {
+        let own = Affine2::from_scale_angle_translation(Vec2::new(2.0, 3.0), 0.0, Vec2::new(0.5, 0.0));
+        for shader in ["FieldTreeShader02", "FieldTreeShader01", "FieldObjectShader", "FieldGrassShader04", ""] {
+            assert_eq!(leaf_uv_transform(shader, own), own, "{shader:?} is left as it is");
+        }
+        let flipped = leaf_uv_transform("FieldTreeShader05", own);
+        let p = own.transform_point2(Vec2::new(0.25, 0.1));
+        assert!((flipped.transform_point2(Vec2::new(0.25, 0.1)) - Vec2::new(p.x, 1.0 - p.y)).length() < 1e-6);
+    }
+
+    /// The ramp is read at the second coordinates, not the leaf picture's: the shader's ramp block never reads `in.uv `, so the flip cannot move it.
+    #[test]
+    fn the_ramp_block_does_not_read_the_first_coordinates() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let body = shader.split("fn foliage_shading(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        let block = body.split("F_T1").nth(1).unwrap().split("let lit").next().unwrap();
+        assert!(!block.contains("in.uv "), "{block}");
+        assert!(!block.contains("in.uv)"), "{block}");
     }
 }
