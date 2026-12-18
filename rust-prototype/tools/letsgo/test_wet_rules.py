@@ -18,6 +18,36 @@ import wet_rules  # noqa: E402
 SHADER = dict(kind=5, shader='FieldOceanShader07', tex=[], cloud=-1)
 
 
+def water_cover(paths, cell):
+    """The area of every water-material triangle of `paths` that lies on the cell (a unit square about its centre), added up: 1.0 = exactly one sheet over all of it."""
+    def clip(poly, lo, hi, axis):
+        out = []
+        for i, a in enumerate(poly):
+            b = poly[(i + 1) % len(poly)]
+            ia, ib = a[axis] >= lo, b[axis] >= lo
+            if ia != ib:
+                u = (lo - a[axis]) / (b[axis] - a[axis])
+                out.append((a[0] + u * (b[0] - a[0]), a[1] + u * (b[1] - a[1])))
+            if ib:
+                out.append(b)
+        return out
+    area = 0.0
+    for path in paths:
+        for mat, tri, _ in hr.triangles_uv(path):
+            if not mat.startswith('sea_com'):
+                continue
+            poly = [(v[0], v[2]) for v in tri]
+            for axis, lo, hi in ((0, cell[0] - 0.5, cell[0] + 0.5), (1, cell[1] - 0.5, cell[1] + 0.5)):
+                poly = clip(poly, lo, hi, axis)
+                poly = [(-x, y) if axis == 0 else (x, -y) for x, y in poly]
+                poly = clip(poly, -hi, -lo, axis)
+                poly = [(-x, y) if axis == 0 else (x, -y) for x, y in poly]
+                if len(poly) < 3:
+                    break
+            if len(poly) >= 3:
+                area += abs(sum(poly[i][0] * poly[(i + 1) % len(poly)][1] - poly[(i + 1) % len(poly)][0] * poly[i][1] for i in range(len(poly)))) / 2
+    return area
+
 def fm_of(rows):
     return dict(id='t', tiles=rows, cells=[0] * (len(rows) * len(rows[0])), map_type='MAP_TYPE_CITY')
 
@@ -476,19 +506,100 @@ class Wet(unittest.TestCase):
         self.assertIn('COLOR_0', prim['attributes'], "the added water has the sheet's vertex colour")
         self.assertEqual(wet_rules.source_color(water, 'sea_com'), (1.0, 1.0, 1.0, 0.898))
 
-    def test_the_added_water_stops_where_the_sheet_beside_it_already_covers_the_cell(self):
-        # BUG-c3924eae (W7b): the sheet ends 0.1 into cell 3; two see-through sheets drew a darker stripe where they overlapped.
+    def _whole_run(self, tiles, scenes, res=2):
+        """Runs apply on a temp folder; -> (folder, [sheet files], added file or None)."""
+        folder = tempfile.mkdtemp()
+        dry = ground_scene(folder, [i for i, ch in enumerate(tiles[0]) if ch != 'W'], [[0.0] * (len(tiles[0]) * res)] * res)
+        sheets = scenes(folder)
+        json.dump(dict(res=res, width=len(tiles[0]), height=1, grid=[[0.0] * (len(tiles[0]) * res)] * res, ponds=[], buildings=[]), open(os.path.join(folder, 't_height.json'), 'w'))
+        json.dump({'t': dict(scenes=[dict(path='letsgo/' + os.path.basename(p)) for p in [dry] + sheets])}, open(os.path.join(folder, 'scenery.json'), 'w'))
+        wet_rules.apply(folder, 't', fm_of(tiles), log=lambda s: None)
+        added = os.path.join(folder, 't_water.glb')
+        return folder, sheets, (added if os.path.exists(added) else None)
+
+    def _xs(self, path, cell):
+        """(min x, max x) of the water triangle parts lying over the cell's own columns, by the triangles' corners that touch it."""
+        xs = [v[0] for mat, tri, _ in hr.triangles_uv(path) if mat.startswith('sea_com') for v in tri]
+        return (min(xs), max(xs)) if xs else None
+
+    def test_the_added_water_takes_its_cell_whole_and_the_sheet_is_cut_off_it(self):
+        # Replaces test_the_added_water_stops_where_the_sheet_beside_it_already_covers_the_cell, which pinned plan()'s `trim` (the box a cell's quad was shrunk
+        # to). The trim no longer exists: shrinking the quad left a bare strip or two sheets whenever the sheet's edge was not on the sample line. One sheet per
+        # cell now: the quad is the whole cell and Let's Go's sheet is cut off it at the cell's edge.
+        folder, sheets, added = self._whole_run(['..WWW.'], lambda f: [water_scene(f, [2, 3], -0.5, east=3.1)])
+        self.assertIsNotNone(added)
+        self.assertNotIn('trim', wet_rules.plan(fm_of(['..WWW.']), [ground_scene(tempfile.mkdtemp(), [0, 1, 5], [[0.0] * 12] * 2), sheets[0]], [[0.0] * 12] * 2, 2))
+        self.assertAlmostEqual(self._xs(added, (3, 0))[0], 2.5, places=3)
+        self.assertAlmostEqual(water_cover([added], (4, 0)), 1.0, delta=0.0001, msg="cell 4 (no sheet) keeps its whole quad")
+        self.assertLessEqual(self._xs(sheets[0], (3, 0))[1], 2.5 + 1e-4, "the sheet is cut off cell 3")
+        self.assertAlmostEqual(water_cover([sheets[0], added], (3, 0)), 1.0, delta=0.0001)
+
+    def test_a_slanted_sheet_edge_leaves_neither_a_bare_part_nor_two_sheets(self):
+        def scenes(f):
+            path = os.path.join(f, 'slant.glb')
+            g = gf2glb.GLB()
+            mi = g.material('sea_com', None, False, True, color=(0.35, 0.5, 0.95, 1.0), extras=SHADER)
+            pos = [(1.5, -0.5, -0.5), (2.5, -0.5, -0.5), (2.5, -0.5, 0.5), (1.5, -0.5, 0.5), (2.5, -0.5, -0.5), (3.3, -0.5, -0.5), (2.5, -0.5, 0.3)]
+            idx = [0, 2, 1, 0, 3, 2, 4, 6, 5]
+            prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * 7, 'VEC3'), TEXCOORD_0=g.acc([(0.25 * p[0], 0.25 * p[2]) for p in pos], 'VEC2')),
+                        indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
+            g.j['meshes'].append(dict(primitives=[prim]))
+            g.j['nodes'].append(dict(name='water', mesh=0))
+            g.j['scenes'][0]['nodes'].append(0)
+            g.save(path)
+            return [path]
+        folder, sheets, added = self._whole_run(['..WWW.'], scenes)
+        self.assertIsNotNone(added)
+        self.assertAlmostEqual(water_cover(sheets + [added], (3, 0)), 1.0, delta=0.0001)
+        self.assertAlmostEqual(water_cover(sheets, (3, 0)), 0.0, delta=0.0001, msg="the sheet has no part left on the cell the quad takes")
+
+    def test_a_cell_the_sheet_all_but_covers_is_added_whole_though_every_sample_sees_water(self):
+        folder, sheets, added = self._whole_run(['..WWW.'], lambda f: [water_scene(f, [2, 3], -0.5, east=3.45)])
+        self.assertIsNotNone(added)
+        self.assertAlmostEqual(self._xs(added, (3, 0))[0], 2.5, places=3)
+        self.assertLessEqual(self._xs(sheets[0], (3, 0))[1], 2.5 + 1e-4)
+        self.assertAlmostEqual(water_cover(sheets + [added], (3, 0)), 1.0, delta=0.0001)
+
+    def test_a_cell_the_water_covers_whole_keeps_it_and_two_files_that_tile_a_cell_count_as_whole(self):
+        folder, sheets, added = self._whole_run(['..WWW.'], lambda f: [water_scene(f, [2, 3, 4], -0.5)])
+        self.assertIsNone(added, "a sheet over every cell whole: no quad")
+        self.assertAlmostEqual(self._xs(sheets[0], (3, 0))[0], 1.5, places=3)
+        self.assertAlmostEqual(self._xs(sheets[0], (3, 0))[1], 4.5, places=3)
+
+        def tile(f):
+            out = []
+            for name, x0, x1 in (('a.glb', 1.5, 2.9), ('b.glb', 2.9, 4.5)):
+                path = os.path.join(f, name)
+                g = gf2glb.GLB()
+                mi = g.material('sea_com', None, False, True, color=(0.35, 0.5, 0.95, 1.0), extras=SHADER)
+                pos = [(x0, -0.5, -0.5), (x1, -0.5, -0.5), (x1, -0.5, 0.5), (x0, -0.5, 0.5)]
+                prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * 4, 'VEC3'), TEXCOORD_0=g.acc([(0.25 * p[0], 0.25 * p[2]) for p in pos], 'VEC2')),
+                            indices=g.acc([0, 2, 1, 0, 3, 2], 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
+                g.j['meshes'].append(dict(primitives=[prim]))
+                g.j['nodes'].append(dict(name='water', mesh=0))
+                g.j['scenes'][0]['nodes'].append(0)
+                g.save(path)
+                out.append(path)
+            return out
+        folder, sheets, added = self._whole_run(['..WWW.'], tile)
+        self.assertIsNone(added, "two files that tile the cells exactly count as whole: no quad")
+        self.assertAlmostEqual(self._xs(sheets[0], (3, 0))[1], 2.9, places=3, msg="neither file is cut")
+
+    def test_a_sheet_that_starts_past_the_sample_line_leaves_no_bare_strip_beside_the_added_water(self):
+        # The canal mouth on Route 21 North (water-join): the added water ends at the sample line and Let's Go's sheet starts 0.09 past it: the bed showed in
+        # a strip 0.09 wide, bank to bank. After the step every point of every water cell has exactly one sheet over it.
         tiles = ['..WWW.']
         folder = tempfile.mkdtemp()
         dry = ground_scene(folder, [0, 1, 5], [[0.0] * 12] * 2)
-        water = water_scene(folder, [2, 3], -0.5, east=3.1)
-        got = wet_rules.plan(fm_of(tiles), [dry, water], [[0.0] * 12] * 2, 2)
-        self.assertIn((3, 0), got['trim'], "the cell the sheet half covers is trimmed")
-        x0, x1, z0, z1 = got['trim'][(3, 0)]
-        self.assertAlmostEqual(x0, 3.1, places=1, msg="the quad starts where the sheet ends, not at the sample grid's line (0.1 of two sheets)")
-        self.assertAlmostEqual(x1, 3.5)
-        self.assertNotIn((2, 0), got['trim'], "a cell the sheet covers whole draws no quad at all")
-        self.assertNotIn((4, 0), got['trim'], "a cell the sheet does not touch keeps its whole quad")
+        water = water_scene(folder, [2, 3], -0.5, east=2.9)
+        json.dump(dict(res=2, width=6, height=1, grid=[[0.0] * 12] * 2, ponds=[], buildings=[]), open(os.path.join(folder, 't_height.json'), 'w'))
+        json.dump({'t': dict(scenes=[dict(path='letsgo/' + os.path.basename(p)) for p in (dry, water)])}, open(os.path.join(folder, 'scenery.json'), 'w'))
+        self.assertTrue(wet_rules.apply(folder, 't', fm_of(tiles), log=lambda s: None))
+        added = os.path.join(folder, 't_water.glb')
+        self.assertTrue(os.path.exists(added))
+        sheets = [water, added]
+        for cell in ((2, 0), (3, 0), (4, 0)):
+            self.assertAlmostEqual(water_cover(sheets, cell), 1.0, delta=0.0001, msg="water cell %s: no bare part and no part under two sheets" % (cell,))
 
     def test_a_pond_bank_wall_with_water_on_both_sides_is_cut_and_one_with_land_beside_it_stays(self):
         # BUG-c3924eae (W7d): Pallet's pond kept its bank wall standing in the water at x 8.92 (block04_area02): the line across the pond.
