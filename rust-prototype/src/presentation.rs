@@ -4474,20 +4474,83 @@ pub(super) struct LetsGoScene(pub String, pub usize);
 #[derive(Resource, Default)]
 pub(super) struct SettledMeshes(pub std::collections::HashSet<AssetId<Mesh>>, pub HashMap<AssetId<Mesh>, (Vec3, Vec3)>);
 /// BUG route19-sea: a scene file read a second time (the material code asks for it again when a texture it waits for was let go) puts the
-/// file's raw meshes back under the SAME asset ids and makes the scene again (`AssetEvent<Scene>::Modified`). Those meshes are not moved
-/// any more, so the ids are taken out of `SettledMeshes` and the new instance's `settle` moves them once more (not zero times, not twice).
+/// file's raw meshes back under the SAME asset ids (`AssetEvent<Scene>::Modified`). Those meshes are not moved any more, so the ids are taken
+/// out of `SettledMeshes`; and the instances that are alive are lifted again at once (`relift_lone_meshes`), because Bevy's scene spawner drops
+/// the `Modified` of a scene it added a few frames ago and then never makes the scene again (1.2.1: Route 19's sea sheet stayed raw under its
+/// lifted bed). If Bevy does make the scene again, its `settle` finds the lone meshes settled and skips them: each is lifted once per read,
+/// whichever runs first.
 pub(super) fn unsettle_modified_scenes(
     mut events: MessageReader<AssetEvent<Scene>>,
     scenes: Res<Assets<Scene>>,
     mut settled: ResMut<SettledMeshes>,
+    mut c: Commands,
+    roots: Query<(Entity, &LetsGoScene, &SceneRoot)>,
+    children: Query<&Children>,
+    mut parts: Query<(&mut Transform, Option<&ChildOf>)>,
+    drawn: Query<&Mesh3d>,
+    scenery: Res<models::Scenery>,
+    mut meshes: ResMut<Assets<Mesh>>,
 ) {
     for event in events.read() {
         if let AssetEvent::Modified { id } = event {
             if let Some(scene) = scenes.get(*id) {
                 unsettle_scene_meshes(scene, &mut settled);
+                for (root, letsgo, handle) in &roots {
+                    if handle.0.id() != *id {
+                        continue;
+                    }
+                    match relift_lone_meshes(root, letsgo, &mut c, &children, &mut parts, &drawn, &scenery, &mut meshes, &mut settled) {
+                        Ok(n) if n > 0 => eprintln!("[settle] {} scene {}: read again, {n} lone mesh(es) lifted again at once", letsgo.0, letsgo.1),
+                        Ok(_) => {}
+                        Err(e) => eprintln!("[settle] ERROR {} scene {}: read again, {e}; the lone meshes are left as they were read", letsgo.0, letsgo.1),
+                    }
+                }
             }
         }
     }
+}
+/// The lone-mesh half of `settle` for an instance that is alive: every mesh one entity of it draws and that is not settled is moved in place
+/// by the map's correction, once. The things drawn by shared meshes are NOT moved (a kept instance has them moved already). Returns how many
+/// meshes it lifted; 0 for a map that was not moved.
+pub(super) fn relift_lone_meshes(
+    root: Entity,
+    scene: &LetsGoScene,
+    c: &mut Commands,
+    children: &Query<&Children>,
+    parts: &mut Query<(&mut Transform, Option<&ChildOf>)>,
+    drawn: &Query<&Mesh3d>,
+    scenery: &models::Scenery,
+    meshes: &mut Assets<Mesh>,
+    settled: &mut SettledMeshes,
+) -> Result<usize, String> {
+    let Some(h) = scenery.heights.get(scene.0.as_str()).filter(|h| !h.moved.is_empty()) else { return Ok(0) };
+    let to_root = scenery.scene_transform(&scene.0, Vec3::ZERO).compute_affine();
+    let found: Vec<(Entity, AssetId<Mesh>)> = children.iter_descendants(root).filter_map(|e| drawn.get(e).ok().map(|m| (e, m.0.id()))).collect();
+    let mut uses: HashMap<AssetId<Mesh>, usize> = HashMap::new();
+    for (_, id) in &found {
+        *uses.entry(*id).or_default() += 1;
+    }
+    let mut alone: Vec<(Entity, AssetId<Mesh>, bevy::math::Affine3A)> = Vec::new();
+    for (e, id) in found {
+        if uses[&id] != 1 || settled.0.contains(&id) {
+            continue;
+        }
+        let (rel, _) = place_in_scene(e, root, parts)?;
+        let mesh = meshes.get(id).ok_or_else(|| format!("mesh {id:?}, drawn by the scene and not settled yet, is not in Assets<Mesh>"))?;
+        if !matches!(mesh.attribute(Mesh::ATTRIBUTE_POSITION), Some(bevy::mesh::VertexAttributeValues::Float32x3(_))) {
+            return Err(format!("mesh {id:?} has no Float32x3 positions to move"));
+        }
+        alone.push((e, id, to_root * rel));
+    }
+    let moved = |x: f32, z: f32| h.moved_at(x, z);
+    let mut lifted = 0;
+    for (e, id, to_map) in alone {
+        settle_mesh(meshes.get_mut(id).ok_or_else(|| format!("mesh {id:?} is not in Assets<Mesh>"))?, to_map, &moved)?;
+        settled.0.insert(id);
+        c.entity(e).remove::<bevy::camera::primitives::Aabb>();
+        lifted += 1;
+    }
+    Ok(lifted)
 }
 /// The meshes the scene asset's own entities draw are raw again: forget that they were moved.
 pub(super) fn unsettle_scene_meshes(scene: &Scene, settled: &mut SettledMeshes) {
@@ -7820,6 +7883,107 @@ mod seam_tint_tests {
         // Nothing more happens on a further settle of the same scene.
         run(&mut w, root_a);
         assert_eq!(ys(&w, sea.id()), vec![0.5; 3]);
+    }
+    /// BUG route19-sea (1.2.1): Bevy drops the `Modified` of a scene it added a few frames ago, so the instance is NOT made again and `settle`
+    /// never runs for it: its meshes, put back raw under the same ids, must be lifted at once, on the live instance, by `unsettle_modified_scenes`.
+    /// Shared things (moved whole by transform) are not moved a second time.
+    mod relift {
+        use bevy::asset::RenderAssetUsages;
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::mesh::{Indices, PrimitiveTopology};
+        use bevy::prelude::*;
+        fn tri(x: f32) -> Mesh {
+            Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[x, 0., 1.], [x + 1., 0., 1.], [x, 0., 2.]])
+                .with_inserted_indices(Indices::U32(vec![0, 1, 2]))
+        }
+        struct Fix {
+            w: World,
+            root: Entity,
+            sea: Handle<Mesh>,
+            things: [Entity; 2],
+        }
+        /// One live instance of a scene file drawing a lone `sea` mesh and a shared mesh twice (two things whose transforms the first settle moved
+        /// by 0.5), the sea settled (lifted by 0.5), then the file is read again: the raw sea is back under its id, `Modified` is sent.
+        fn read_again() -> Fix {
+            let mut w = World::new();
+            let mut scenery = super::super::models::Scenery::default();
+            let mut h = super::super::models::Heights::new(1, 6, 6, vec![0.; 36]);
+            h.moved = vec![0.5; 36];
+            scenery.heights.insert("route1".into(), h);
+            w.insert_resource(scenery);
+            w.insert_resource(super::super::SettledMeshes::default());
+            w.init_resource::<Messages<AssetEvent<Scene>>>();
+            w.insert_resource(Assets::<Mesh>::default());
+            w.insert_resource(Assets::<Scene>::default());
+            let sea = w.resource_mut::<Assets<Mesh>>().add(tri(1.));
+            let shared = w.resource_mut::<Assets<Mesh>>().add(tri(5.));
+            let mut file = World::new();
+            file.spawn(Mesh3d(sea.clone()));
+            let scene = w.resource_mut::<Assets<Scene>>().add(Scene::new(file));
+            let root = w.spawn((super::super::LetsGoScene("route1".into(), 1), SceneRoot(scene.clone()), Transform::default())).id();
+            let node_a = w.spawn((Transform::default(), ChildOf(root))).id();
+            let node_b = w.spawn((Transform::from_xyz(0., 0.5, 1.), ChildOf(root))).id();
+            w.entity_mut(node_a).insert(Transform::from_xyz(0., 0.5, 0.));
+            w.spawn((Transform::default(), ChildOf(node_a), Mesh3d(sea.clone())));
+            let t1 = w.spawn((Transform::from_xyz(0., 0.5, 0.), ChildOf(node_a), Mesh3d(shared.clone()))).id();
+            let t2 = w.spawn((Transform::from_xyz(0., 0.5, 0.), ChildOf(node_b), Mesh3d(shared.clone()))).id();
+            // The first settle (the instance's own): the sea is lifted once and marked settled.
+            run_settle(&mut w, root);
+            // Read again: the raw sea is back under the same id.
+            w.resource_mut::<Assets<Mesh>>().insert(sea.id(), tri(1.)).unwrap();
+            w.write_message(AssetEvent::<Scene>::Modified { id: scene.id() });
+            Fix { w, root, sea, things: [t1, t2] }
+        }
+        fn run_settle(w: &mut World, root: Entity) {
+            w.run_system_once(
+                move |mut c: Commands,
+                      roots: Query<&super::super::LetsGoScene>,
+                      children: Query<&Children>,
+                      mut parts: Query<(&mut Transform, Option<&ChildOf>)>,
+                      drawn: Query<&Mesh3d>,
+                      scenery: Res<super::super::models::Scenery>,
+                      mut meshes: ResMut<Assets<Mesh>>,
+                      mut settled: ResMut<super::super::SettledMeshes>| {
+                    let scene = roots.get(root).unwrap();
+                    super::super::settle(root, scene, &mut c, &children, &mut parts, &drawn, &scenery, &mut meshes, &mut settled).unwrap();
+                },
+            )
+            .unwrap();
+        }
+        fn ys(w: &World, id: AssetId<Mesh>) -> Vec<f32> {
+            match w.resource::<Assets<Mesh>>().get(id).unwrap().attribute(Mesh::ATTRIBUTE_POSITION) {
+                Some(bevy::mesh::VertexAttributeValues::Float32x3(p)) => p.iter().map(|v| v[1]).collect(),
+                _ => panic!("no positions"),
+            }
+        }
+        /// (a) The scene is not made again: the raw sea is lifted once, at once, by the modified-scene system alone.
+        #[test]
+        fn a_raw_mesh_put_back_is_lifted_at_once_though_the_scene_is_not_made_again() {
+            let mut f = read_again();
+            assert_eq!(ys(&f.w, f.sea.id()), vec![0.; 3], "read again: raw");
+            f.w.run_system_once(super::super::unsettle_modified_scenes).unwrap();
+            assert_eq!(ys(&f.w, f.sea.id()), vec![0.5; 3], "lifted exactly once, with no settle after it");
+            f.w.run_system_once(super::super::unsettle_modified_scenes).unwrap();
+            assert_eq!(ys(&f.w, f.sea.id()), vec![0.5; 3], "a further run with no new message lifts nothing");
+        }
+        /// (b) The scene is made again too (Bevy did not drop the event): the instance's `settle` finds the mesh lifted and skips it. The order is the game's own: Update (the modified-scene system) runs before the SpawnScene schedule that makes the scene again.
+        #[test]
+        fn a_scene_made_again_after_the_relift_lifts_nothing_twice() {
+            let mut f = read_again();
+            f.w.run_system_once(super::super::unsettle_modified_scenes).unwrap();
+            run_settle(&mut f.w, f.root);
+            assert_eq!(ys(&f.w, f.sea.id()), vec![0.5; 3]);
+        }
+        /// (c) The things moved whole by transform are not moved a second time by the relift.
+        #[test]
+        fn the_things_drawn_by_shared_meshes_are_not_moved_again() {
+            let mut f = read_again();
+            let before: Vec<f32> = f.things.iter().map(|e| f.w.get::<Transform>(*e).unwrap().translation.y).collect();
+            f.w.run_system_once(super::super::unsettle_modified_scenes).unwrap();
+            let after: Vec<f32> = f.things.iter().map(|e| f.w.get::<Transform>(*e).unwrap().translation.y).collect();
+            assert_eq!(before, after, "a kept instance's shared things stay where the first settle put them");
+        }
     }
     /// C32 (map-seam-lines): the two sides of a border wear one tint: both maps ask for the shared edge tint and get the same colour, and at the
     /// edge the blend gives that tint itself (equal, not nearly equal).
