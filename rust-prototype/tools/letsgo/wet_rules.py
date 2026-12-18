@@ -855,7 +855,7 @@ def apply(out, mid, fm, log=print, maps=None):
     water = [] if heights.get('water') is not None else got['water']
     past = past_levels(fm, maps, files, heights, got['sea']) if maps is not None else {}
     # W5: shore foam stands at its shore (take_foam), whatever else the step does on this map.
-    sea = heights.get('water') is not None      # a harbour's sea and its foam are the harbour rules' (E6)
+    sea = False      # a harbour's foam too stands only in the shore half of a shore cell (its height file naming a sea level no longer skips it)
     foam_before = [] if sea else foam_triangles(files)
     foam = [0 if sea else take_foam(f, fm['tiles'])[0] for f in files]
     strips = [] if sea else shore_strips(fm['tiles'], foam_before, foam_triangles(files))

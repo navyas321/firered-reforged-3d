@@ -449,6 +449,20 @@ class Wet(unittest.TestCase):
         j = wet_rules.harbour_rules._read(out)[0]
         self.assertEqual([m['extras']['lg']['kind'] for m in j['materials']], [6], "in the model's own foam material")
 
+    def test_a_harbour_map_whose_height_file_names_a_sea_level_has_its_foam_cut_to_the_shore_half_like_any_other(self):
+        # The six harbour maps (S.S. Anne's dock, Kindle Road, Tanoby Ruins ...) kept Let's Go's foam wherever its own shore was: the step skipped
+        # them for the foam. Foam stands in the shore half of a shore cell on every map.
+        folder = tempfile.mkdtemp()
+        path = self.foam_file(folder, [(1.0, 5.0, 0.55, 0.9),      # along the north shore, in its shore half
+                                       (2.0, 4.0, 1.9, 2.4)])      # in the middle of the water, along nothing
+        grid = [[0.0] * 9 for _ in range(7)]
+        json.dump(dict(res=1, width=7, height=5, grid=grid, ponds=[], buildings=[], water=-0.47), open(os.path.join(folder, 't_height.json'), 'w'))
+        json.dump({'t': dict(scenes=[dict(path='letsgo/' + os.path.basename(path))])}, open(os.path.join(folder, 'scenery.json'), 'w'))
+        self.assertEqual(len(wet_rules.foam_triangles([path])), 4)
+        wet_rules.apply(folder, 't', fm_of(self.POND), log=lambda s: None)
+        tris = [t for _, _, t in wet_rules.world_fit.glb_triangles(path, materials=True)]
+        self.assertTrue(tris and all(0.5 < v[2] < 0.95 for t in tris for v in t), "only the strip along the shore is left")
+
     def test_a_strip_is_written_in_a_foam_material_whose_name_carries_a_picture_suffix(self):
         # The foam triangles name their material as world_fit.glb_triangles does, cut at "|" (a Let's Go material is "wave_com|<picture>"); write_foam looks the
         # file's own material up by that label (the first import of the 27 maps stopped in it: StopIteration).
