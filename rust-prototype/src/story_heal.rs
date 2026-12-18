@@ -44,6 +44,16 @@ mod tests {
     const SUPER: Heal = Heal { id: 22, price: 700 };
     const HYPER: Heal = Heal { id: 21, price: 1200 };
 
+    /// P10 second League: 27,000 at the Plateau's Mart buys nine FULL RESTORE (3000) toward the League's want of 12, where the story's want of 5 stopped at five.
+    #[test]
+    fn the_leagues_want_buys_nine_full_restores_with_27000() {
+        const FULL_RESTORE: Heal = Heal { id: 19, price: 3000 };
+        const MAX_POTION: Heal = Heal { id: 20, price: 2500 };
+        let sold = [MAX_POTION, FULL_RESTORE];
+        assert_eq!(buy_plan(&sold, 27000, 0, super::super::story_buy::LEAGUE_WANT), Some((19, 9)));
+        assert_eq!(buy_plan(&sold, 27000, 0, super::super::story_buy::WANT), Some((19, 5)));
+    }
+
     /// D-1014: under half the HP is hurt; exactly half is not; a fainted lead (HP 0) is not an item's business.
     #[test]
     fn the_lead_is_hurt_under_half_its_hp_and_still_up() {
@@ -172,5 +182,34 @@ mod tests {
         let screen = app.world().resource::<super::super::battle_screen::Screen>();
         assert!(healed, "the lead was never healed:\n{}", trace.join("\n"));
         assert!(screen.bag.is_none() && screen.team.is_none(), "no BAG or chooser is left open:\n{}", trace.join("\n"));
+    }
+
+    /// BUG-6e35eef6 (round 127, Trainer Tower 6F): the lead under half its HP, a bag with a MAX REVIVE (4000, the dearest "healing" item) and
+    /// HYPER POTIONs. A revive does nothing for a Pokemon that stands ("It won't have any effect."), so the walker chose it for ever from the
+    /// BAG and the battle stood 7200 frames. The healing items it may choose from are the ones that do something for the lead.
+    #[test]
+    fn a_revive_is_no_healing_item_for_a_lead_that_stands() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let path = firered_native_prototype::TestPath::new(format!("fr3d-revive-{}.json", firered_native_prototype::test_run_id()));
+        let mut s = super::super::persistence::Session::open_with_seed(path.to_path_buf(), false, &mut game, &world, 7);
+        super::super::slice_start::give(&mut s, 0).unwrap();
+        let (revive, hyper) = (s.data.ids["ITEM_MAX_REVIVE"], s.data.ids["ITEM_HYPER_POTION"]);
+        {
+            let super::super::persistence::Session { data, state, .. } = &mut s;
+            let firered_native_prototype::core::State { bag, events, .. } = &mut *state;
+            assert!(bag.add(data, events, revive, 5) && bag.add(data, events, hyper, 5));
+        }
+        let list = super::super::battle_screen::battle_items(&s, 0);
+        let mut lead = s.state.party[0].clone();
+        lead.hp = lead.stats[0] / 3;
+        let all = super::super::story_smoke::bag_heals(&s, &list);
+        // pre-P10 (heals_living) already leaves every revive out of the HP items the walker weighs, so the dearest is the HYPER POTION for a lead that
+        // stands, and a revive is never chosen for a fainted lead either (the game's own switch handles a fainted lead).
+        assert_eq!(best_heal(&all).map(|h| h.id), Some(hyper), "a revive is no HP item the walker weighs: {all:?}");
+        let usable = super::super::story_smoke::battle_heals(&s, &list, &lead);
+        assert_eq!(best_heal(&usable).map(|h| h.id), Some(hyper), "for a lead that stands the choice is the HYPER POTION: {usable:?}");
+        lead.hp = 0;
+        assert!(!super::super::story_smoke::battle_heals(&s, &list, &lead).iter().any(|h| h.id == revive), "a fainted lead is the game's own switch, not an item");
     }
 }

@@ -968,16 +968,106 @@ def water_cut(tx, tz, cells, extent):
     return cut
 
 
-def area_sea_lift(offset, laid=False, seam=0.0):
-    """SF-9e (BUG-588436be): how far (tiles) an area's water file (SF-9: `sea_*`, `river_*` of the model's area folder) moves with the model it
-    is the water of, given how far the map moved that model's bridges (CE-3: the map's offset, S-1 / WR-7's level to its neighbours). The
-    sea, a file of its own, stayed at Let's Go's level while its model went down: Route 13's road013_00 went down 2.15, and its sea lay 1.15
-    over its shores and over its own bridge, the walkway one walks at the seam with Route 12 (RED seen through the water, his cap above it);
-    Cinnabar's (2.69) and Route 20's (2.19) the same. Down, the sea goes down with it. Up, it stays where it was, under the model's ground
-    (raised with the model it would lie on the model's own water). A laid sea (SV-8: stand_in.SEAS, a Sevii stand-in's) keeps its own level.
-    SF-9f: `seam` (tiles), what the map's seams did to its ground at a point (`seam_fields`' low): the sea goes down with that too, by the same
-    rule, never up past its own level."""
-    return 0.0 if laid else min(0.0, offset + seam)
+SEA_LEVEL = -0.5      # Let's Go's sea, in every area's sea file: the datum
+PLATEAU = 0.5      # a map whose model went up more than this takes its water up with it (the plateau rule); anything less leaves the water where Let's Go put it
+
+
+def draws_sea(md):
+    """SF-9h: whether a model carries a sea of its own (a water body of the water kind among its materials)."""
+    return any(scenery_kinds.is_water(mt['name'] or '') and (mt.get('shader') or '').startswith('FieldWaterShader0')
+               for mt in md['rec']['m']['materials'])
+
+
+def area_sea_lift(offset, laid=False, seam=0.0, sea=False):
+    """SF-9h (BUG-18d92d0a): THE SEA NEVER MOVES. An area's water file stands at Let's Go's own level (the sea's -0.5) on every map, whatever the model
+    under it did: SF-9e sent it down with its model and SF-9f bent it down further at the seams, which cut the one sea of Kanto into pieces
+    at four levels (Route 19 to Route 20: a step of 2.07). Where land would be flooded the LAND comes up (`flood_lift`), never the sea. The one
+    exception is the plateau rule: a model that went up by more than PLATEAU takes its water with it, but only INNER water (a lake on a plateau): `sea` (the
+    model's water reaches or connects to a border where the water goes on across it, `border_sea_cells`) never lifts. A laid sea (SV-8) keeps its own level.
+    `seam` is not read: the seams' bend of the sea is gone."""
+    return 0.0 if laid or sea else (offset if offset > PLATEAU else 0.0)
+
+
+def record_water_levels(heights, written):
+    """The rule that sets a water level records it in the map's height file, for the wet rules' cover step to read: `sea_level` (the sea held at the datum) and
+    `lake_levels` (each lake the plateau rule, or a river's bank lift, raised: where a copy left underground must not be the one kept). `written`: [(level,
+    lifted)] of the water files the map was given. Nothing written, nothing recorded."""
+    sea = sorted({round(lv, 3) for lv, up in written if not up})
+    lakes = sorted({round(lv, 3) for lv, up in written if up})
+    if sea:
+        heights['sea_level'] = sea[0]
+    if lakes:
+        heights['lake_levels'] = lakes
+    return heights
+
+
+def border_sea_cells(fm, maps):
+    """THE SEA IS ONE PLANE (Route 12): the water cells of `fm` that are sea: every four-neighbour group of its water cells ('W') that holds a cell on a border
+    where the cell across it, on the connected map, is water too. Water on both sides of a border is one body of water: it never lifts with a model (the plateau
+    rule is for water wholly inside one map: a lake on a plateau). `maps`: the maps by id (tiles); a map it does not hold is no neighbour."""
+    water = {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'W'}
+    w, d = len(fm['tiles'][0]), len(fm['tiles'])
+    touching = set()
+    for c in fm['connections']:
+        nb = maps.get(c['map'])
+        if not nb or not nb.get('tiles'):
+            continue
+        nw, nd = len(nb['tiles'][0]), len(nb['tiles'])
+        across = lambda x, z: nb['tiles'][z][x] == 'W' if 0 <= x < nw and 0 <= z < nd else False       # noqa: E731
+        if c['direction'] in ('up', 'down'):
+            z, nz = (0, nd - 1) if c['direction'] == 'up' else (d - 1, 0)
+            touching |= {(x, z) for x in range(w) if (x, z) in water and across(x - c['offset'], nz)}
+        else:
+            x, nx = (0, nw - 1) if c['direction'] == 'left' else (w - 1, 0)
+            touching |= {(x, z) for z in range(d) if (x, z) in water and across(nx, z - c['offset'])}
+    sea, todo = set(), list(touching)
+    while todo:
+        cell = todo.pop()
+        if cell in sea:
+            continue
+        sea.add(cell)
+        todo += [n for n in ((cell[0] + 1, cell[1]), (cell[0] - 1, cell[1]), (cell[0], cell[1] + 1), (cell[0], cell[1] - 1)) if n in water and n not in sea]
+    return sea
+
+
+def level_with_sea(fm, grid, res, maps, made, log, later, sea):
+    """edge_level, then SF-9h's flood_lift: no level is measured on water, and a map whose levelled land would stand under the sea has its
+    level changed (land up, never the sea down) and the edges measured again against it. `sea`: None (no area sea on this map) or
+    dict(level, firered)."""
+    water = {k: set(map(tuple, area_rules.cells_of(m, 'W'))) for k, m in maps.items()}
+    offset, residuals = edge_level(fm, grid, res, maps, made, log, later, water=water)
+    if sea is None:
+        return offset, residuals
+    walk = {(x, z) for z in range(len(fm['tiles'])) for x in range(len(fm['tiles'][0]))
+            if area_rules.walkable(fm, x, z) and fm['tiles'][z][x] != 'W' and fm['tiles'][z][x] != 'L'}
+    new = flood_lift(grid, res, offset, sea['level'], water.get(fm['id'], set()), walk, sea['firered'])
+    if abs(new - offset) > 1e-9:
+        log(f"{fm['id']}: SF-9h land under the sea after its level {offset:+.3f}: the level is {new:+.3f} (the sea stays at {sea['level']})")
+        offset, residuals = edge_level(fm, grid, res, maps, made, log, later, water=water, fixed=new)
+    return offset, residuals
+
+
+BANK = 0.12      # S-17's rim: how far the land at a shore stands over the water's top
+
+
+def flood_lift(grid, res, offset, sea, water, walk, firered):
+    """SF-9h (BUG-18d92d0a): the land comes up to the sea, never the sea down to the land. If at `offset` (the map's level, added to `grid`'s
+    samples) any walkable, dry cell (`walk`) beside a water cell of the sea (`water`) has a sample under `sea + BANK`, the map's offset is
+    changed: to 0.0 on a model map (Let's Go's shore then meets Let's Go's sea as made), and on FireRed's own ground (`firered`) by what lifts
+    the lowest such sample to `sea + BANK`. Returns the new offset; `offset` itself where nothing is flooded."""
+    low = None
+    for (x, z) in walk:
+        if not any((x + a, z + b) in water for a in (-1, 0, 1) for b in (-1, 0, 1) if a or b):
+            continue
+        for j in range(z * res, z * res + res):
+            for i in range(x * res, x * res + res):
+                if 0 <= j < len(grid) and 0 <= i < len(grid[0]):
+                    v = grid[j][i] + offset
+                    if v < sea + BANK and (low is None or v < low):
+                        low = v
+    if low is None:
+        return offset
+    return offset + (sea + BANK - low) if firered else 0.0
 
 
 def river_bank_lift(name, rim_lifts):
@@ -1052,9 +1142,9 @@ def seam_fields(fm, seam, res):
 
 
 def sea_cells(cells, model_wet, down):
-    """SF-9e: the cells an area's water file is cut to (`water_cut`): `cells`, and where the sea went down with its model (`down`, area_sea_lift)
-    not the cells the model's own water covers: that water went down with the model too, and two waters at one level flicker."""
-    return set(cells) - set(model_wet) if down else set(cells)
+    """The cells an area's water file is cut to (`water_cut`): `cells`, always (SF-9h: the sea no longer goes down with its model, so no model's own
+    water is left to flicker against a second sheet; a model's own sea is brought to the datum itself, `water_lift`)."""
+    return set(cells)
 
 
 def water_on_tiles(tri, wet):
@@ -1182,6 +1272,8 @@ def join_heights(models, res, w, h, rows=3):
         if k == 0:
             continue
         diffs = []
+        if md.get('own_sea') and any(o.get('own_sea') for o in models[:k]):
+            continue        # SF-9h: two models that draw the sea are not shifted against each other: the sea is one level
         for j in range(H):
             for i in range(W):
                 x, z = pos(i, j)
@@ -3001,6 +3093,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 md['seas'] = [sea] if k == 0 else []
                 md['sea_root'] = sea_root
             log(f'{mid}: no sea in its own model: it lies on the sea {sea[0]}/{sea[1]} laid at ({sea_root[0]:g}, {sea_root[1]:g}) (SV-8)')
+    def sea_rule(firered_ground):
+        """SF-9h: the sea the map's land must stand over (None where the map draws no area sea, a laid sea or a Sevii stand-in keeps its own)."""
+        if laid_sea or stand or not area_rules.cells_of(fm, 'W') or not any(water_files(models.field, md['area']) for md in md_list):
+            return None
+        return dict(level=SEA_LEVEL, firered=firered_ground)
     cave = any(md['cave'] for md in md_list)
     closed = set()
     if cave:
@@ -3010,6 +3107,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     cave_warps = ladder_places(fm) if cave else []
     if md_list:
         res = md_list[0]['res']
+        for md in md_list:
+            md['own_sea'] = draws_sea(md)
         own_grid = join_heights(md_list, res, w, h)
         flat, n_ledges = ledges_unstepped(fm, res, own_grid)
         # MC-2: a cave's floor is always the model's own; D-740: so is a town's (its ledges are raised ledges, ledge_ground)
@@ -3040,7 +3139,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 # R24: a deck's own steps dive under the terrain at a bridge's end (Route 24's north end: 0.6 below the ground, a pit one walked
                 # into): the walking surface is the deck where it is above FireRed's ground there, else the ground.
                 new[j][i] = max(new[j][i], round(y + dshift, 3)) if north else round(y + dshift, 3)
-        offset, residuals = edge_level(fm, new, res, maps, made, log, later)
+        offset, residuals = level_with_sea(fm, new, res, maps, made, log, later, sea_rule(True))
         bridge_o = offset + dshift
         new = [[round(v + offset, 3) for v in row] for row in new]
         blend_edges(fm, new, res, residuals)
@@ -3053,7 +3152,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # S-1: a model's own ground is levelled to its neighbours like FireRed's (the same edge_level, the same
         # blend); S-2: its ledges are given FireRed's drop. Where that reshapes the ground, the model's ground is
         # taken away and the game draws the height map there (the holes below), one level kept as an offset.
-        offset, residuals = edge_level(fm, own_grid, res, maps, made, log, later)
+        offset, residuals = level_with_sea(fm, own_grid, res, maps, made, log, later, sea_rule(False))
         map_offset = offset
         grid = [[round(v + offset, 3) for v in row] for row in own_grid]
         level = [row[:] for row in grid]
@@ -3131,7 +3230,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     dry = set(W_cells) if not firered or stand or laid_sea else set()
     model_wet = set()
     for md in md_list:
-        mask = terrain.water_mask([md['rec']['m']], md['root'], w, h, md['res'])
+        mask = terrain.water_mask([md['rec']['m']], md['root'], w, h, md['res'], bodies_only=True)
         model_wet |= {(i // md['res'], j // md['res']) for j, row in enumerate(mask) for i, v in enumerate(row) if v}
     dry -= model_wet
     under_bridge = bridge_cells - model_wet
@@ -3751,7 +3850,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     stand_grid = grid
     if firered and md_list:
         stand_grid = [row[:] for row in grid]
-        lower_pond_beds(stand_grid, res, area_rules.ponds(fm, lambda x, z: terrain.sample(res, grid, x, z)))
+        if laid_sea:
+            # SF-9h: a map on a laid sea has its beds under that sea (SV-8, `sea_beds`); the sea never moves, so its plane is SEA_LEVEL
+            lower_pond_beds(stand_grid, res, harbour_rules.one_water(True, area_rules.ponds(fm, lambda x, z: terrain.sample(res, grid, x, z)), [SEA_LEVEL])[1])
+        else:
+            lower_pond_beds(stand_grid, res, area_rules.ponds(fm, lambda x, z: terrain.sample(res, grid, x, z)))
     clock.mark('buildings')
     edge_squares = neighbour_ground_squares(fm, maps, made, later)      # D-1016 (a); BUG-7fe14cbb: the later neighbours' cells too
     # Pass 3, every model's own scene: SF-5, SF-8, SF-9, SF-10, ground; without the buildings placed above.
@@ -3985,7 +4088,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                       if md['cave'] else (lambda n, ny: ground_material(n))) if cuts else None
         band = (lambda x, z, tx=tx, tz=tz: blend_at(fm, band_residuals, x * s + tx, z * s + tz) / s) if band_residuals else None
         gf2glb.SEATED[0] = 0
-        info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, shift=md['shift'], skip_parts=skip,
+        info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, water_lift=0.0 if md.get('own_sea') else None, shift=md['shift'], skip_parts=skip,
                               open_cut=cuts, cut_ground=cut_ground,
                               band=band, band_ground=(lambda n, cave=md['cave']: ground_material(n, cave)) if band else None,
                               flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, bridge_move=md.get('bridge_move'), soft=scenery_kinds.soft_of(md['cave']), leave_out=gf2glb.is_edge_card if md['cave'] else None,
@@ -4004,6 +4107,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             os.path.join(out, os.path.basename(e['path'])), materials=True)]))
         entries_out.append(sevii_ground(mid, fm, models, stand[0]['rec'], lambda x, z: terrain.sample(res, grid, x, z), out, built, log))
     sea_levels = []      # R1b: the flat plane of each water file written for this map
+    water_written = []   # the level each area water file was given, and whether the plateau rule (or a river's bank) lifted it: `record_water_levels`
     # SF-9: water cells the models leave dry take the water files of the models' areas.
     # (`dry`, `under_bridge`: read before the scenes, above)
     if dry or under_bridge:
@@ -4018,7 +4122,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 # SF-9e (BUG-588436be): the sea goes down with its model, as the model's bridges do (CE-3); a laid sea keeps its own level (SV-8)
                 laid = bool(stand) or 'sea_root' in md
                 off = bridge_o if firered else md.get('offset', 0.0) + map_offset
-                down = area_sea_lift(off, laid=laid)
+                # Route 12: water that goes on across a border is the sea of the whole coast and stays at the datum
+                joined = bool(border_sea_cells(fm, maps) & {c for c in W_cells if not area_rules.beyond(md['seam'], *c)}) if 'seam' in md else False
+                down = area_sea_lift(off, laid=laid, sea=joined)
                 # BUG-18d92d0a: a river's water file lifts with its bank (river_bank_lift), up as well as down; a sea keeps the rule above
                 river_up = None
                 if not laid and 'grid' in md and md.get('res'):
@@ -4028,13 +4134,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     if river_up is not None:
                         down = river_up
                         log(f"{mid}: {area_}/{name} lifts with its bank by {river_up:.3f} over {len(rim)} rim cells (river_bank_lift)")
-                # SF-9f (BUG-4952e9cf): and by what the seams did to the ground under and beside it, at each of its corners (the lesser of WR-7's
-                # blend there and the least change within a cell): it meets the neighbour's sea at the edge and stands under the walk beside it
-                sea_band = None
-                if seam_low is not None and not laid and river_up is None:
-                    def sea_band(x, z, tx=tx, tz=tz, off=off, down=down):
-                        at_x, at_z = x * SCALE + tx, z * SCALE + tz
-                        return (area_sea_lift(off, seam=min(blend_at(fm, band_residuals or [], at_x, at_z), seam_low(at_x, at_z))) - down) / SCALE
+                sea_band = None      # SF-9h: no seam bend of the sea
                 # the sea kept by triangle lies only on FireRed's water cells (and under its bridges) inside the map, on every map
                 cut = water_cut(tx, tz, sea_cells(set(W_cells) | set(under_bridge) | wet_land_cells(fm), model_wet, down), (w, h))
                 info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root_, drop=drop, cut=cut, lift=(lambda x, z, d=down / SCALE: d) if down else None,
@@ -4045,6 +4145,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (area_, name),
                                         sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
                 log(mid, 'water from', area_, name, info)
+                if not laid:
+                    water_written.append((SEA_LEVEL + down, abs(down) > 1e-9))
                 lvl = _sea_level(dst, mid)
                 if lvl is not None:
                     sea_levels.append(lvl)
@@ -4440,6 +4542,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         low = wet_rules.lowest_water([os.path.join(out, os.path.basename(e['path'])) for e in entries_out], heights)
         if low is not None and low < min(min(row) for row in heights['grid']):
             heights['water_floor'] = round(low, 3)
+    record_water_levels(heights, water_written)
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
     clock.mark('census')
     if mid in SHIPS:
