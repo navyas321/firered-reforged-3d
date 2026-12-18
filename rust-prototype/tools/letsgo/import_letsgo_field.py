@@ -4283,6 +4283,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         entries_out.insert(md_list.index(md), dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (md['area'], md['row']['model']),
                                                    sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
         log(mid, md['row']['model'], info)
+        for line in gf2glb.FOLD_LINES:
+            log(line)
+        del gf2glb.FOLD_LINES[:]
         if gf2glb.SEATED[0]:
             log(f'{mid} {md["row"]["model"]}: C39b: {gf2glb.SEATED[0]} part(s) set down on the ground the levelling reshaped')
     if stand:

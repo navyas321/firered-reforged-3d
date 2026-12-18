@@ -411,14 +411,28 @@ class CardNoGround(Exception):
         self.x, self.z, self.why = x, z, why
 
 
+FOLDED = [0]      # C39c: the card fragments the last standing_seats joined into one seat (the caller zeroes it before, reads it after)
+
 class StandingClash(Exception):
     """Two standing pieces of one part set down by different heights (standing_seats' third value): the part cannot follow both."""
 
 
-def refuse_clash(clash, where):
-    """The importers' answer to standing_seats' clash: a named stop, never a print and on."""
+def refuse_clash(clash, where, root=None):
+    """The importers' answer to standing_seats' clash: a named stop, never a print and on. `clash` from standing_seats is {part: [(kind, (x, z) of the
+    piece's foot in model units, the seat it would get)]}: the message names each piece (card, trunk, or its own kind), its foot as a map cell when
+    `root` (tx, tz, scale) is given (model units otherwise) and the height it would be set down by, so the next failure says what it is."""
     if clash:
-        raise StandingClash(f'StandingClash({where}): {len(clash)} part(s) hold two standing pieces set down by different heights (C39)')
+        text = f'StandingClash({where}): {len(clash)} part(s) hold two standing pieces set down by different heights (C39)'
+        if isinstance(clash, dict):
+            parts = []
+            for r, pieces in sorted(clash.items()):
+                names = []
+                for kind, (x, z), dy in pieces:
+                    at = f'cell ({round(x * root[2] + root[0])}, {round(z * root[2] + root[1])})' if root else f'model place ({x:.3f}, {z:.3f})'
+                    names.append(f'{kind} foot {at} seat {dy:+.3f}')
+                parts.append(f'part {r}: ' + ', '.join(names))
+            text += ': ' + '; '.join(parts[:6]) + (f'; and {len(parts) - 6} more' if len(parts) > 6 else '')
+        raise StandingClash(text)
 
 
 def piece_feet(pieces):
@@ -460,15 +474,38 @@ def standing_seats(pieces, pos, comps, stand, authored=None):
                 seat[i] = (g - a, None, None)
             else:
                 seat[i] = (g - y, y, g)
-    dy, exact, clash = {}, {}, set()
+    dy, exact, clash, setter = {}, {}, {}, {}
+    # Cards of one part (Route 2): the part is one tree whose cards the crown cut (SF-15) left apart in the DRAWN list, so
+    # its pieces are fragments of one tree and not two standing things: the part takes the seat of its lowest card (the lowest foot, then the
+    # first piece) and the fragments move with it. A card against a trunk, or two trunks, still clash.
+    lowest_card, other_in_part, cards_in = {}, set(), {}
     for i, p in enumerate(pieces):
         own = i if p['foot'] is not None else p['follows']
         if own not in seat:
             continue
-        d = seat[own][0]
         for v in p['verts']:
-            if dy.setdefault(owner[v], d) != d:
-                clash.add(owner[v])
+            r = owner[v]
+            if not p['card']:
+                other_in_part.add(r)
+            elif i in seat:
+                cards_in.setdefault(r, set()).add(i)
+                key = (pos[p['foot']][1], i)
+                if r not in lowest_card or key < lowest_card[r][0]:
+                    lowest_card[r] = (key, seat[i][0])
+    FOLDED[0] += sum(len(c) - 1 for r, c in cards_in.items() if r not in other_in_part)
+    for i, p in enumerate(pieces):
+        own = i if p['foot'] is not None else p['follows']
+        if own not in seat:
+            continue
+        for v in p['verts']:
+            r = owner[v]
+            d = lowest_card[r][1] if p['card'] and r not in other_in_part else seat[own][0]
+            who = (('card' if p['card'] else 'trunk' if pieces[own]['kind'] == 'tree' else pieces[own]['kind']), tuple(pos[pieces[own]['foot']][i] for i in (0, 2)), d)
+            if dy.setdefault(r, d) != d:
+                clash.setdefault(r, [setter[r]])
+                if who not in clash[r]:
+                    clash[r].append(who)
+            setter.setdefault(r, who)
         if p['foot'] is not None and not p['card']:
             _, y, g = seat[i]
             for v in p['verts']:

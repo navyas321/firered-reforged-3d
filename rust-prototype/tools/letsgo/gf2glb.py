@@ -52,6 +52,11 @@ def read_file(path):
 
 
 _FITTED = {}
+def fold_line(glb, group, k):
+    """C39c: the import log's line for a mesh group whose card fragments of one part were given one seat (scenery_kinds.FOLDED): the maps that print it are the ones the fix changes."""
+    return f'{glb}, group {group}: C39c: {k} card fragment(s) of one part take one seat'
+
+FOLD_LINES = []      # C39c: fold_line of each group of the last converts, for the import's log (import_letsgo_field writes and empties it)
 SEATED = [0]      # C39b: the parts the last convert set down by seat_moves_only (`stand`), for the import's log; no file holds it
 
 
@@ -1446,13 +1451,16 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             seated = set()
             if stand is not None:
                 try:
+                    scenery_kinds.FOLDED[0] = 0
                     seats, exact, clash = scenery_kinds.standing_seats(drawn_pieces, pos, comps, stand, authored)
                 except scenery_kinds.CardNoGround as e:
                     tx_, tz_, sc_ = root if root else (0.0, 0.0, 1.0)
                     raise scenery_kinds.CardNoGround(e.x, e.z, e.why, f'; node {os.path.basename(mdl_path)} mesh {grp["mesh"]} (group {gi}), '
                                                      f'cell ({round(e.x * sc_ + tx_)}, {round(e.z * sc_ + tz_)})') from None
                 dy.update(seats)
-                scenery_kinds.refuse_clash(clash, f'{os.path.basename(out)}, group {gi}')
+                if scenery_kinds.FOLDED[0]:
+                    FOLD_LINES.append(fold_line(os.path.basename(out), gi, scenery_kinds.FOLDED[0]))
+                scenery_kinds.refuse_clash(clash, f'{os.path.basename(out)}, group {gi}', root)
                 seated = set(seats)
             if drawn_pieces is not None:
                 # Q1 (BUG-85342e11): a piece the seat leaves moves whole, as the part that holds its foot (its crown with it).
