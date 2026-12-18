@@ -264,3 +264,30 @@ def test_the_wide_rock_fence_row_is_what_the_shipped_files_say():
     import fence_row_maps
     found = {m for m, (tri, box) in fence_row_maps.maps_reached(folder).items() if set(tri) - set(box)}
     assert sorted(found | {'route11'}) == sorted(_wide_rock_row()['areas'])
+
+
+SKY_FENCE_MAPS = ['route5']
+
+
+def _sky_fence_row():
+    import json
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery')
+    return json.load(open(os.path.join(root, 'fences-and-things-lifted-once-on-firered-ground.json'), encoding='utf-8'))
+
+
+def test_the_lifted_once_row_names_the_maps_whose_fences_were_lifted_twice():
+    row = _sky_fence_row()
+    assert row['at'] == '1.2.0'
+    assert sorted(row['areas']) == SKY_FENCE_MAPS
+
+
+def test_the_lifted_once_row_is_what_the_shipped_files_say():
+    """With the made files of a shipped 1.0.0 install (FIRERED_SHIPPED_LETSGO = its assets/letsgo): the maps with half or more of their fence
+    vertices more than 3 over their own ground (Route 5: 99.9 percent, the double move of thing_lift on FireRed ground). A map the rule reaches
+    that the row misses keeps its old files."""
+    folder = os.environ.get('FIRERED_SHIPPED_LETSGO')
+    if not folder:
+        print('skipped: FIRERED_SHIPPED_LETSGO is not set: needs the made files of a 1.0.0 install')
+        return
+    import fence_high_maps
+    assert sorted(fence_high_maps.maps_with_high_fences(folder)) == sorted(_sky_fence_row()['areas'])
