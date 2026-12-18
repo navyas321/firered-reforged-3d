@@ -27,6 +27,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 
 **Camera and ground**
 
+- **No more thin dotted black lines on the grass in Saffron City and on the road to it.** The shadows under trees and props lay at a flat height, so over a slope parts of them showed through the grass as broken lines; they now lie on the ground.
 - **Roads and lawns no longer turn see-through near the camera.** The fade that lets you see yourself through what stands between you and the camera also thinned flat ground and paving, which looked like smeared, see-through sheets (Saffron Connection shows it most). Roads, pavements and lawns are left whole now; walls, roofs, trees and props still fade.
 
 **Crossing and caves**
@@ -63,6 +64,7 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - Route 5: the lift of its fences.
 - Route 16: its lower gate.
 - Lavender Town: the strips on its road.
+- Saffron City and the road to it: the shadows on the ground.
 - Pokémon: the Brilliant Diamond models Setup makes from your Brilliant Diamond files (their run speed is measured now), and Let's Go's mega Pidgeot and mega Aerodactyl, and the hop of the followers whose feet cannot keep the pace (the Brilliant Diamond models and Let's Go's own).
 - Music: the Gym Leader, Elite Four and Champion battle songs and the win song (made from your FireRed file; no map is remade).
 
