@@ -172,6 +172,8 @@ fn unattended(args: &[String], source: payload::Source, registry: &system::Regis
     let result_path = arg_value(args, "--result").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("fr3d-setup-result.json"));
     // `causes` is each part's own `cause` (the last error line of the helper that stopped it, empty when none did), by part; a part with one gets a
     // "cause" field in the result, so what stopped Setup is in the file and not only in the log.
+    // What the update could not add again (set once the plan is made): the result names it beside the parts (BUG-6d8abaac, 1.2.1's update).
+    let not_added: std::cell::RefCell<Vec<String>> = std::cell::RefCell::new(Vec::new());
     let write_with = |ok: bool, parts: Vec<(String, String, String)>, causes: Vec<String>| {
         let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', " ");
         let items: Vec<String> = parts
@@ -182,7 +184,7 @@ fn unattended(args: &[String], source: payload::Source, registry: &system::Regis
                 format!("{{\"part\":\"{}\",\"state\":\"{}\",\"message\":\"{}\"{cause}}}", esc(t), esc(st), esc(m))
             })
             .collect();
-        let _ = std::fs::write(&result_path, format!("{{\"ok\":{ok},\"dir\":\"{}\",\"parts\":[{}]}}\n", esc(&dir.to_string_lossy()), items.join(",")));
+        let _ = std::fs::write(&result_path, format!("{{\"ok\":{ok},\"dir\":\"{}\",\"parts\":[{}]{}}}\n", esc(&dir.to_string_lossy()), items.join(","), choices::not_added_json(&not_added.borrow())));
         i32::from(!ok)
     };
     let write = |ok: bool, parts: Vec<(String, String, String)>| write_with(ok, parts, Vec::new());
@@ -276,9 +278,11 @@ fn unattended(args: &[String], source: payload::Source, registry: &system::Regis
         again: install::Again { firered: flag("--again"), letsgo: flag("--again"), bdsp: flag("--again") },
         fullscreen: flag("--fullscreen").then_some(true),
         source,
+        not_added_again: Vec::new(),
     };
     // D-58: what an update can add again from the files Setup remembers, as the window does.
-    let (plan, _missing) = choices::with_remembered(plan);
+    let (plan, missing) = choices::with_remembered(plan);
+    *not_added.borrow_mut() = missing;
     let job = install::start(plan, || {});
     // A run whose helper makes no progress AT ALL for STALL (no new line, no file written, no processor time used) is
     // ended with a message instead of waiting for ever (BL-2936). A long step that keeps working is never ended.

@@ -5688,6 +5688,14 @@ pub(super) fn animate(
             near: 0.05,
             ..default()
         });
+        // What this frame drew with, for a tour still's camera record (world_shots): the real transform, the boom used and the one asked for.
+        view.seen = Some(super::world_shots::SeenCamera::of(
+            &camera.0,
+            target + shake,
+            60_f32.to_radians(),
+            (boom, view.boom.unwrap_or(frame_boom)),
+            (pitch + rig.3, pitch),
+        ));
         return;
     }
     if close.0 {
