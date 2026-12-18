@@ -1,0 +1,3647 @@
+{
+ "about": "MA-2 (MM-4): the added moves that are FireRed effects with numbers, as rows of its move table; Modern only (MM-1). Made by tools/modern_class_a.py from the pinned simulator (51d66c4); \"left\": the others and why.",
+ "left": {
+  "MOVE_ALLY_SWITCH": "code of its own in the simulator",
+  "MOVE_GASTRO_ACID": "code of its own in the simulator",
+  "MOVE_PSYCHO_SHIFT": "code of its own in the simulator"
+ },
+ "rows": {
+  "MOVE_ACID_SPRAY": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "extra_stat_changes": [
+    {
+     "chance": 0,
+     "stages": -2,
+     "stat": 5,
+     "user": false
+    }
+   ],
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "ACID SPRAY",
+   "power": 40,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "acidspray",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_POISON"
+  },
+  "MOVE_ACROBATICS": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "formula": "acrobatics",
+   "from": "gen9",
+   "name": "ACROBATICS",
+   "power": 55,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "acrobatics",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_FLYING"
+  },
+  "MOVE_ACUPRESSURE": {
+   "accuracy": 0,
+   "effect": "EFFECT_MODERN_ON_HIT",
+   "flags": [
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "ACUPRESSURE",
+   "own": "acupressure",
+   "power": 0,
+   "pp": 30,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "acupressure",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_NORMAL"
+  },
+  "MOVE_AFTER_YOU": {
+   "accuracy": 0,
+   "bypass_substitute": true,
+   "effect": "EFFECT_MODERN_OWN",
+   "flags": [],
+   "from": "gen9",
+   "line": "STRINGID_MODERN_AFTER_YOU",
+   "name": "AFTER YOU",
+   "own": "after_you",
+   "power": 0,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "afteryou",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_NORMAL"
+  },
+  "MOVE_AIR_SLASH": {
+   "accuracy": 95,
+   "effect": "EFFECT_FLINCH_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "AIR SLASH",
+   "power": 75,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 30,
+   "showdown": "airslash",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_FLYING"
+  },
+  "MOVE_AQUA_JET": {
+   "accuracy": 100,
+   "effect": "EFFECT_QUICK_ATTACK",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "AQUA JET",
+   "power": 40,
+   "pp": 20,
+   "priority": 1,
+   "secondaryEffectChance": 0,
+   "showdown": "aquajet",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_WATER"
+  },
+  "MOVE_AQUA_RING": {
+   "accuracy": 0,
+   "effect": "EFFECT_MODERN_OWN",
+   "flags": [
+    "FLAG_SNATCH_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "line": "STRINGID_MODERN_AQUA_RING",
+   "name": "AQUA RING",
+   "own": "aqua_ring",
+   "power": 0,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "aquaring",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_WATER"
+  },
+  "MOVE_AQUA_TAIL": {
+   "accuracy": 90,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "AQUA TAIL",
+   "power": 90,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "aquatail",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_WATER"
+  },
+  "MOVE_ASSURANCE": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "formula": "assurance",
+   "from": "gen9",
+   "name": "ASSURANCE",
+   "power": 60,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "assurance",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_DARK"
+  },
+  "MOVE_AURORA_VEIL": {
+   "accuracy": 0,
+   "effect": "EFFECT_MODERN_OWN",
+   "flags": [
+    "FLAG_SNATCH_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "line": "STRINGID_MODERN_AURORA_VEIL",
+   "name": "AURORA VEIL",
+   "own": "aurora_veil",
+   "power": 0,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "auroraveil",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_ICE"
+  },
+  "MOVE_AUTOTOMIZE": {
+   "accuracy": 0,
+   "after": "autotomize",
+   "effect": "EFFECT_SPEED_UP_2",
+   "flags": [
+    "FLAG_SNATCH_AFFECTED"
+   ],
+   "from": "gen8bdsp",
+   "name": "AUTOTOMIZE",
+   "power": 0,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "autotomize",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_STEEL"
+  },
+  "MOVE_AVALANCHE": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "formula": "avalanche",
+   "from": "gen9",
+   "name": "AVALANCHE",
+   "power": 60,
+   "pp": 10,
+   "priority": -4,
+   "secondaryEffectChance": 0,
+   "showdown": "avalanche",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_ICE"
+  },
+  "MOVE_BABY_DOLL_EYES": {
+   "accuracy": 100,
+   "effect": "EFFECT_ATTACK_DOWN",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_MAGIC_COAT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "BABY-DOLL EYES",
+   "power": 0,
+   "pp": 30,
+   "priority": 1,
+   "secondaryEffectChance": 0,
+   "showdown": "babydolleyes",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_FAIRY"
+  },
+  "MOVE_BELCH": {
+   "accuracy": 90,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_FAILS_COPYCAT",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "BELCH",
+   "power": 120,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "belch",
+   "target": "MOVE_TARGET_SELECTED",
+   "test": "ate_berry",
+   "type": "TYPE_POISON"
+  },
+  "MOVE_BOOMBURST": {
+   "accuracy": 100,
+   "bypass_substitute": true,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_SOUND",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "BOOMBURST",
+   "power": 140,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "boomburst",
+   "target": "MOVE_TARGET_FOES_AND_ALLY",
+   "type": "TYPE_NORMAL"
+  },
+  "MOVE_BRAVE_BIRD": {
+   "accuracy": 100,
+   "effect": "EFFECT_DOUBLE_EDGE",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "BRAVE BIRD",
+   "power": 120,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "bravebird",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_FLYING"
+  },
+  "MOVE_BRINE": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "formula": "brine",
+   "from": "gen9",
+   "name": "BRINE",
+   "power": 65,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "brine",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_WATER"
+  },
+  "MOVE_BUG_BITE": {
+   "accuracy": 100,
+   "after": "steal_eat",
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "BUG BITE",
+   "power": 60,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "bugbite",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_BUG"
+  },
+  "MOVE_BUG_BUZZ": {
+   "accuracy": 100,
+   "bypass_substitute": true,
+   "effect": "EFFECT_SPECIAL_DEFENSE_DOWN_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_SOUND",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "BUG BUZZ",
+   "power": 90,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 10,
+   "showdown": "bugbuzz",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_BUG"
+  },
+  "MOVE_BULLDOZE": {
+   "accuracy": 100,
+   "effect": "EFFECT_SPEED_DOWN_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "BULLDOZE",
+   "power": 60,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 100,
+   "showdown": "bulldoze",
+   "target": "MOVE_TARGET_FOES_AND_ALLY",
+   "type": "TYPE_GROUND"
+  },
+  "MOVE_BULLET_PUNCH": {
+   "accuracy": 100,
+   "effect": "EFFECT_QUICK_ATTACK",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_PUNCH",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "BULLET PUNCH",
+   "power": 40,
+   "pp": 30,
+   "priority": 1,
+   "secondaryEffectChance": 0,
+   "showdown": "bulletpunch",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_STEEL"
+  },
+  "MOVE_BURN_UP": {
+   "accuracy": 100,
+   "after": "burn_up",
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen8bdsp",
+   "name": "BURN UP",
+   "power": 130,
+   "pp": 5,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "burnup",
+   "target": "MOVE_TARGET_SELECTED",
+   "test": "fire_type",
+   "thaws_user": true,
+   "type": "TYPE_FIRE"
+  },
+  "MOVE_CELEBRATE": {
+   "accuracy": 0,
+   "effect": "EFFECT_SPLASH",
+   "flags": [
+    "FLAG_FAILS_COPYCAT"
+   ],
+   "from": "gen9",
+   "line": "STRINGID_MODERN_CELEBRATE",
+   "name": "CELEBRATE",
+   "power": 0,
+   "pp": 40,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "celebrate",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_NORMAL"
+  },
+  "MOVE_CHARGE_BEAM": {
+   "accuracy": 90,
+   "effect": "EFFECT_HIT",
+   "extra_stat_changes": [
+    {
+     "chance": 70,
+     "stages": 1,
+     "stat": 4,
+     "user": true
+    }
+   ],
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "CHARGE BEAM",
+   "power": 50,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "chargebeam",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_ELECTRIC"
+  },
+  "MOVE_CIRCLE_THROW": {
+   "accuracy": 90,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_FAILS_COPYCAT",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "force_switch": true,
+   "from": "gen9",
+   "name": "CIRCLE THROW",
+   "power": 60,
+   "pp": 10,
+   "priority": -6,
+   "secondaryEffectChance": 0,
+   "showdown": "circlethrow",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_FIGHTING"
+  },
+  "MOVE_CLEAR_SMOG": {
+   "accuracy": 0,
+   "clear_target_stages": true,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "CLEAR SMOG",
+   "power": 50,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "clearsmog",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_POISON"
+  },
+  "MOVE_CLOSE_COMBAT": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "extra_stat_changes": [
+    {
+     "chance": 0,
+     "stages": -1,
+     "stat": 2,
+     "user": true
+    },
+    {
+     "chance": 0,
+     "stages": -1,
+     "stat": 5,
+     "user": true
+    }
+   ],
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "CLOSE COMBAT",
+   "power": 120,
+   "pp": 5,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "closecombat",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_FIGHTING"
+  },
+  "MOVE_COIL": {
+   "accuracy": 0,
+   "effect": "EFFECT_ATTACK_UP",
+   "extra_stat_changes": [
+    {
+     "chance": 0,
+     "stages": 1,
+     "stat": 2,
+     "user": true
+    },
+    {
+     "chance": 0,
+     "stages": 1,
+     "stat": 6,
+     "user": true
+    }
+   ],
+   "flags": [
+    "FLAG_SNATCH_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "COIL",
+   "power": 0,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "coil",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_POISON"
+  },
+  "MOVE_COPYCAT": {
+   "accuracy": 0,
+   "effect": "EFFECT_MODERN_COPYCAT",
+   "flags": [
+    "FLAG_FAILS_COPYCAT"
+   ],
+   "from": "gen9",
+   "name": "COPYCAT",
+   "own": "copycat",
+   "power": 0,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "copycat",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_NORMAL"
+  },
+  "MOVE_COTTON_GUARD": {
+   "accuracy": 0,
+   "effect": "EFFECT_DEFENSE_UP_3",
+   "flags": [
+    "FLAG_SNATCH_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "COTTON GUARD",
+   "power": 0,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "cottonguard",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_GRASS"
+  },
+  "MOVE_CROSS_POISON": {
+   "accuracy": 100,
+   "effect": "EFFECT_POISON_TAIL",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "CROSS POISON",
+   "power": 70,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 10,
+   "showdown": "crosspoison",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_POISON"
+  },
+  "MOVE_DARK_PULSE": {
+   "accuracy": 100,
+   "effect": "EFFECT_FLINCH_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_PULSE",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "DARK PULSE",
+   "power": 80,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 20,
+   "showdown": "darkpulse",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_DARK"
+  },
+  "MOVE_DAZZLING_GLEAM": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "DAZZLING GLEAM",
+   "power": 80,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "dazzlinggleam",
+   "target": "MOVE_TARGET_BOTH",
+   "type": "TYPE_FAIRY"
+  },
+  "MOVE_DEFOG": {
+   "accuracy": 0,
+   "bypass_substitute": true,
+   "effect": "EFFECT_MODERN_DEFOG",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_MAGIC_COAT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "DEFOG",
+   "own": "defog",
+   "power": 0,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "defog",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_FLYING"
+  },
+  "MOVE_DISARMING_VOICE": {
+   "accuracy": 0,
+   "bypass_substitute": true,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_SOUND",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "DISARMING VOICE",
+   "power": 40,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "disarmingvoice",
+   "target": "MOVE_TARGET_BOTH",
+   "type": "TYPE_FAIRY"
+  },
+  "MOVE_DISCHARGE": {
+   "accuracy": 100,
+   "effect": "EFFECT_PARALYZE_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "DISCHARGE",
+   "power": 80,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 30,
+   "showdown": "discharge",
+   "target": "MOVE_TARGET_FOES_AND_ALLY",
+   "type": "TYPE_ELECTRIC"
+  },
+  "MOVE_DOUBLE_HIT": {
+   "accuracy": 90,
+   "effect": "EFFECT_DOUBLE_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "DOUBLE HIT",
+   "power": 35,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "doublehit",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_NORMAL"
+  },
+  "MOVE_DRACO_METEOR": {
+   "accuracy": 90,
+   "effect": "EFFECT_OVERHEAT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "DRACO METEOR",
+   "power": 130,
+   "pp": 5,
+   "priority": 0,
+   "secondaryEffectChance": 100,
+   "showdown": "dracometeor",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_DRAGON"
+  },
+  "MOVE_DRAGON_ASCENT": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "extra_stat_changes": [
+    {
+     "chance": 0,
+     "stages": -1,
+     "stat": 2,
+     "user": true
+    },
+    {
+     "chance": 0,
+     "stages": -1,
+     "stat": 5,
+     "user": true
+    }
+   ],
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "DRAGON ASCENT",
+   "power": 120,
+   "pp": 5,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "dragonascent",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_FLYING"
+  },
+  "MOVE_DRAGON_HAMMER": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "DRAGON HAMMER",
+   "power": 90,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "dragonhammer",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_DRAGON"
+  },
+  "MOVE_DRAGON_PULSE": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_PULSE",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "DRAGON PULSE",
+   "power": 85,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "dragonpulse",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_DRAGON"
+  },
+  "MOVE_DRAGON_RUSH": {
+   "accuracy": 75,
+   "effect": "EFFECT_FLINCH_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "DRAGON RUSH",
+   "power": 100,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 20,
+   "showdown": "dragonrush",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_DRAGON"
+  },
+  "MOVE_DRAGON_TAIL": {
+   "accuracy": 90,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_FAILS_COPYCAT",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "force_switch": true,
+   "from": "gen9",
+   "name": "DRAGON TAIL",
+   "power": 60,
+   "pp": 10,
+   "priority": -6,
+   "secondaryEffectChance": 0,
+   "showdown": "dragontail",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_DRAGON"
+  },
+  "MOVE_DRAINING_KISS": {
+   "accuracy": 100,
+   "drain": [
+    3,
+    4
+   ],
+   "effect": "EFFECT_ABSORB",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "DRAINING KISS",
+   "power": 50,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "drainingkiss",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_FAIRY"
+  },
+  "MOVE_DRAIN_PUNCH": {
+   "accuracy": 100,
+   "effect": "EFFECT_ABSORB",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_PUNCH",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "DRAIN PUNCH",
+   "power": 75,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "drainpunch",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_FIGHTING"
+  },
+  "MOVE_DRILL_RUN": {
+   "accuracy": 95,
+   "effect": "EFFECT_HIGH_CRITICAL",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "DRILL RUN",
+   "power": 80,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "drillrun",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_GROUND"
+  },
+  "MOVE_DUAL_CHOP": {
+   "accuracy": 90,
+   "effect": "EFFECT_DOUBLE_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen8bdsp",
+   "name": "DUAL CHOP",
+   "power": 40,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "dualchop",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_DRAGON"
+  },
+  "MOVE_EARTH_POWER": {
+   "accuracy": 100,
+   "effect": "EFFECT_SPECIAL_DEFENSE_DOWN_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "EARTH POWER",
+   "power": 90,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 10,
+   "showdown": "earthpower",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_GROUND"
+  },
+  "MOVE_ECHOED_VOICE": {
+   "accuracy": 100,
+   "bypass_substitute": true,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_SOUND",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "formula": "echoed_voice",
+   "from": "gen9",
+   "name": "ECHOED VOICE",
+   "power": 40,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "echoedvoice",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_NORMAL"
+  },
+  "MOVE_EERIE_IMPULSE": {
+   "accuracy": 100,
+   "effect": "EFFECT_SPECIAL_ATTACK_DOWN_2",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_MAGIC_COAT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "EERIE IMPULSE",
+   "power": 0,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "eerieimpulse",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_ELECTRIC"
+  },
+  "MOVE_ELECTRIC_TERRAIN": {
+   "accuracy": 0,
+   "effect": "EFFECT_MODERN_OWN",
+   "flags": [
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "line": "STRINGID_MODERN_ELECTRIC_TERRAIN",
+   "name": "ELECTRIC TERRAIN",
+   "own": "electric_terrain",
+   "power": 0,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "electricterrain",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_ELECTRIC"
+  },
+  "MOVE_ELECTRO_BALL": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "formula": "electro_ball",
+   "from": "gen9",
+   "name": "ELECTRO BALL",
+   "power": 1,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "electroball",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_ELECTRIC"
+  },
+  "MOVE_ENERGY_BALL": {
+   "accuracy": 100,
+   "effect": "EFFECT_SPECIAL_DEFENSE_DOWN_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "ENERGY BALL",
+   "power": 90,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 10,
+   "showdown": "energyball",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_GRASS"
+  },
+  "MOVE_ENTRAINMENT": {
+   "accuracy": 100,
+   "effect": "EFFECT_MODERN_OWN",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_MAGIC_COAT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "line": "STRINGID_MODERN_ENTRAINMENT",
+   "name": "ENTRAINMENT",
+   "own": "entrainment",
+   "power": 0,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "entrainment",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_NORMAL"
+  },
+  "MOVE_FAIRY_WIND": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "FAIRY WIND",
+   "power": 40,
+   "pp": 30,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "fairywind",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_FAIRY"
+  },
+  "MOVE_FEINT": {
+   "accuracy": 100,
+   "breaks_protect": true,
+   "effect": "EFFECT_QUICK_ATTACK",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_FAILS_COPYCAT",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "FEINT",
+   "power": 30,
+   "pp": 10,
+   "priority": 2,
+   "secondaryEffectChance": 0,
+   "showdown": "feint",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_NORMAL"
+  },
+  "MOVE_FELL_STINGER": {
+   "accuracy": 100,
+   "after": "fell_stinger",
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "FELL STINGER",
+   "power": 50,
+   "pp": 25,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "fellstinger",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_BUG"
+  },
+  "MOVE_FINAL_GAMBIT": {
+   "accuracy": 100,
+   "effect": "EFFECT_MODERN_FIXED",
+   "flags": [
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "FINAL GAMBIT",
+   "own": "final_gambit",
+   "power": 1,
+   "pp": 5,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "finalgambit",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_FIGHTING"
+  },
+  "MOVE_FIRE_FANG": {
+   "accuracy": 95,
+   "effect": "EFFECT_BURN_HIT",
+   "extra_secondaries": [
+    {
+     "chance": 10,
+     "effect": "flinch"
+    }
+   ],
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "FIRE FANG",
+   "power": 65,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 10,
+   "showdown": "firefang",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_FIRE"
+  },
+  "MOVE_FLAME_CHARGE": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "extra_stat_changes": [
+    {
+     "chance": 0,
+     "stages": 1,
+     "stat": 3,
+     "user": true
+    }
+   ],
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "FLAME CHARGE",
+   "power": 50,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "flamecharge",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_FIRE"
+  },
+  "MOVE_FLARE_BLITZ": {
+   "accuracy": 100,
+   "effect": "EFFECT_THAW_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "FLARE BLITZ",
+   "power": 120,
+   "pp": 15,
+   "priority": 0,
+   "recoil": [
+    33,
+    100
+   ],
+   "secondaryEffectChance": 10,
+   "showdown": "flareblitz",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_FIRE"
+  },
+  "MOVE_FLASH_CANNON": {
+   "accuracy": 100,
+   "effect": "EFFECT_SPECIAL_DEFENSE_DOWN_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "FLASH CANNON",
+   "power": 80,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 10,
+   "showdown": "flashcannon",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_STEEL"
+  },
+  "MOVE_FLING": {
+   "accuracy": 100,
+   "after": "fling",
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "formula": "fling",
+   "from": "gen9",
+   "name": "FLING",
+   "power": 1,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "fling",
+   "target": "MOVE_TARGET_SELECTED",
+   "test": "fling",
+   "type": "TYPE_DARK"
+  },
+  "MOVE_FLOWER_SHIELD": {
+   "accuracy": 0,
+   "effect": "EFFECT_MODERN_FLOWER_SHIELD",
+   "flags": [],
+   "from": "gen8bdsp",
+   "name": "FLOWER SHIELD",
+   "own": "flower_shield",
+   "power": 0,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "flowershield",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_FAIRY"
+  },
+  "MOVE_FOCUS_BLAST": {
+   "accuracy": 70,
+   "effect": "EFFECT_SPECIAL_DEFENSE_DOWN_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "FOCUS BLAST",
+   "power": 120,
+   "pp": 5,
+   "priority": 0,
+   "secondaryEffectChance": 10,
+   "showdown": "focusblast",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_FIGHTING"
+  },
+  "MOVE_FORCE_PALM": {
+   "accuracy": 100,
+   "effect": "EFFECT_PARALYZE_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "FORCE PALM",
+   "power": 60,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 30,
+   "showdown": "forcepalm",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_FIGHTING"
+  },
+  "MOVE_FOUL_PLAY": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "FOUL PLAY",
+   "offensive_pokemon": "target",
+   "power": 95,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "foulplay",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_DARK"
+  },
+  "MOVE_FREEZE_DRY": {
+   "accuracy": 100,
+   "effect": "EFFECT_FREEZE_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "formula": "freeze_dry",
+   "from": "gen9",
+   "name": "FREEZE-DRY",
+   "power": 70,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 10,
+   "showdown": "freezedry",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_ICE"
+  },
+  "MOVE_FROST_BREATH": {
+   "accuracy": 90,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "FROST BREATH",
+   "power": 60,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "frostbreath",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_ICE",
+   "will_crit": true
+  },
+  "MOVE_GIGA_IMPACT": {
+   "accuracy": 90,
+   "effect": "EFFECT_RECHARGE",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "GIGA IMPACT",
+   "power": 150,
+   "pp": 5,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "gigaimpact",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_NORMAL"
+  },
+  "MOVE_GRASSY_TERRAIN": {
+   "accuracy": 0,
+   "effect": "EFFECT_MODERN_OWN",
+   "flags": [
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "line": "STRINGID_MODERN_GRASSY_TERRAIN",
+   "name": "GRASSY TERRAIN",
+   "own": "grassy_terrain",
+   "power": 0,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "grassyterrain",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_GRASS"
+  },
+  "MOVE_GRASS_KNOT": {
+   "accuracy": 100,
+   "effect": "EFFECT_LOW_KICK",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "GRASS KNOT",
+   "power": 1,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "grassknot",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_GRASS"
+  },
+  "MOVE_GRAVITY": {
+   "accuracy": 0,
+   "effect": "EFFECT_MODERN_OWN",
+   "flags": [
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "line": "STRINGID_MODERN_GRAVITY",
+   "name": "GRAVITY",
+   "own": "gravity",
+   "power": 0,
+   "pp": 5,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "gravity",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_PSYCHIC"
+  },
+  "MOVE_GUARD_SPLIT": {
+   "accuracy": 0,
+   "effect": "EFFECT_MODERN_OWN",
+   "flags": [
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "line": "STRINGID_MODERN_GUARD_SPLIT",
+   "name": "GUARD SPLIT",
+   "own": "guard_split",
+   "power": 0,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "guardsplit",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_PSYCHIC"
+  },
+  "MOVE_GUARD_SWAP": {
+   "accuracy": 0,
+   "bypass_substitute": true,
+   "effect": "EFFECT_MODERN_OWN",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "line": "STRINGID_MODERN_GUARD_SWAP",
+   "name": "GUARD SWAP",
+   "own": "guard_swap",
+   "power": 0,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "guardswap",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_PSYCHIC"
+  },
+  "MOVE_GUNK_SHOT": {
+   "accuracy": 80,
+   "effect": "EFFECT_POISON_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "GUNK SHOT",
+   "power": 120,
+   "pp": 5,
+   "priority": 0,
+   "secondaryEffectChance": 30,
+   "showdown": "gunkshot",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_POISON"
+  },
+  "MOVE_GYRO_BALL": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "formula": "gyro_ball",
+   "from": "gen9",
+   "name": "GYRO BALL",
+   "power": 1,
+   "pp": 5,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "gyroball",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_STEEL"
+  },
+  "MOVE_HAMMER_ARM": {
+   "accuracy": 90,
+   "effect": "EFFECT_HIT",
+   "extra_stat_changes": [
+    {
+     "chance": 0,
+     "stages": -1,
+     "stat": 3,
+     "user": true
+    }
+   ],
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_PUNCH",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "HAMMER ARM",
+   "power": 100,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "hammerarm",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_FIGHTING"
+  },
+  "MOVE_HEAD_SMASH": {
+   "accuracy": 80,
+   "effect": "EFFECT_RECOIL",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "HEAD SMASH",
+   "power": 150,
+   "pp": 5,
+   "priority": 0,
+   "recoil": [
+    1,
+    2
+   ],
+   "secondaryEffectChance": 0,
+   "showdown": "headsmash",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_ROCK"
+  },
+  "MOVE_HEALING_WISH": {
+   "accuracy": 0,
+   "effect": "EFFECT_MODERN_ON_HIT",
+   "flags": [
+    "FLAG_SNATCH_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "HEALING WISH",
+   "own": "healing_wish",
+   "power": 0,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "healingwish",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_PSYCHIC"
+  },
+  "MOVE_HEAL_PULSE": {
+   "accuracy": 0,
+   "effect": "EFFECT_MODERN_ON_HIT",
+   "flags": [
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_MAGIC_COAT_AFFECTED",
+    "FLAG_PULSE",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "HEAL PULSE",
+   "own": "heal_pulse",
+   "power": 0,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "healpulse",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_PSYCHIC"
+  },
+  "MOVE_HEAVY_SLAM": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "formula": "heavy_slam",
+   "from": "gen9",
+   "name": "HEAVY SLAM",
+   "power": 1,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "heavyslam",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_STEEL"
+  },
+  "MOVE_HEX": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "formula": "hex",
+   "from": "gen9",
+   "name": "HEX",
+   "power": 65,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "hex",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_GHOST"
+  },
+  "MOVE_HIGH_HORSEPOWER": {
+   "accuracy": 95,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "HIGH HORSEPOWER",
+   "power": 95,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "highhorsepower",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_GROUND"
+  },
+  "MOVE_HONE_CLAWS": {
+   "accuracy": 0,
+   "effect": "EFFECT_ATTACK_UP",
+   "extra_stat_changes": [
+    {
+     "chance": 0,
+     "stages": 1,
+     "stat": 6,
+     "user": true
+    }
+   ],
+   "flags": [
+    "FLAG_SNATCH_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "HONE CLAWS",
+   "power": 0,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "honeclaws",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_DARK"
+  },
+  "MOVE_HURRICANE": {
+   "accuracy": 70,
+   "effect": "EFFECT_CONFUSE_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "formula": "hurricane",
+   "from": "gen9",
+   "name": "HURRICANE",
+   "power": 110,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 30,
+   "showdown": "hurricane",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_FLYING"
+  },
+  "MOVE_ICE_FANG": {
+   "accuracy": 95,
+   "effect": "EFFECT_FREEZE_HIT",
+   "extra_secondaries": [
+    {
+     "chance": 10,
+     "effect": "flinch"
+    }
+   ],
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "ICE FANG",
+   "power": 65,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 10,
+   "showdown": "icefang",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_ICE"
+  },
+  "MOVE_ICE_SHARD": {
+   "accuracy": 100,
+   "effect": "EFFECT_QUICK_ATTACK",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "ICE SHARD",
+   "power": 40,
+   "pp": 30,
+   "priority": 1,
+   "secondaryEffectChance": 0,
+   "showdown": "iceshard",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_ICE"
+  },
+  "MOVE_ICICLE_CRASH": {
+   "accuracy": 90,
+   "effect": "EFFECT_FLINCH_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "ICICLE CRASH",
+   "power": 85,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 30,
+   "showdown": "iciclecrash",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_ICE"
+  },
+  "MOVE_INCINERATE": {
+   "accuracy": 100,
+   "after": "burn_item",
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "INCINERATE",
+   "power": 60,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "incinerate",
+   "target": "MOVE_TARGET_BOTH",
+   "type": "TYPE_FIRE"
+  },
+  "MOVE_INFERNO": {
+   "accuracy": 50,
+   "effect": "EFFECT_BURN_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "INFERNO",
+   "power": 100,
+   "pp": 5,
+   "priority": 0,
+   "secondaryEffectChance": 100,
+   "showdown": "inferno",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_FIRE"
+  },
+  "MOVE_INFESTATION": {
+   "accuracy": 100,
+   "effect": "EFFECT_TRAP",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "INFESTATION",
+   "power": 20,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 100,
+   "showdown": "infestation",
+   "target": "MOVE_TARGET_SELECTED",
+   "trap_line": "STRINGID_MODERN_TRAP_INFESTATION",
+   "type": "TYPE_BUG"
+  },
+  "MOVE_IRON_HEAD": {
+   "accuracy": 100,
+   "effect": "EFFECT_FLINCH_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "IRON HEAD",
+   "power": 80,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 30,
+   "showdown": "ironhead",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_STEEL"
+  },
+  "MOVE_LASER_FOCUS": {
+   "accuracy": 0,
+   "effect": "EFFECT_MODERN_OWN",
+   "flags": [
+    "FLAG_SNATCH_AFFECTED"
+   ],
+   "from": "gen8bdsp",
+   "line": "STRINGID_MODERN_LASER_FOCUS",
+   "name": "LASER FOCUS",
+   "own": "laser_focus",
+   "power": 0,
+   "pp": 30,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "laserfocus",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_NORMAL"
+  },
+  "MOVE_LAST_RESORT": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "LAST RESORT",
+   "power": 140,
+   "pp": 5,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "lastresort",
+   "target": "MOVE_TARGET_SELECTED",
+   "test": "last_resort",
+   "type": "TYPE_NORMAL"
+  },
+  "MOVE_LAVA_PLUME": {
+   "accuracy": 100,
+   "effect": "EFFECT_BURN_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "LAVA PLUME",
+   "power": 80,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 30,
+   "showdown": "lavaplume",
+   "target": "MOVE_TARGET_FOES_AND_ALLY",
+   "type": "TYPE_FIRE"
+  },
+  "MOVE_LEAFAGE": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "LEAFAGE",
+   "power": 40,
+   "pp": 40,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "leafage",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_GRASS"
+  },
+  "MOVE_LEAF_STORM": {
+   "accuracy": 90,
+   "effect": "EFFECT_OVERHEAT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "LEAF STORM",
+   "power": 130,
+   "pp": 5,
+   "priority": 0,
+   "secondaryEffectChance": 100,
+   "showdown": "leafstorm",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_GRASS"
+  },
+  "MOVE_LEAF_TORNADO": {
+   "accuracy": 90,
+   "effect": "EFFECT_ACCURACY_DOWN_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED"
+   ],
+   "from": "gen8bdsp",
+   "name": "LEAF TORNADO",
+   "power": 65,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 50,
+   "showdown": "leaftornado",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_GRASS"
+  },
+  "MOVE_LIFE_DEW": {
+   "accuracy": 0,
+   "bypass_substitute": true,
+   "effect": "EFFECT_MODERN_ON_HIT",
+   "flags": [
+    "FLAG_SNATCH_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "LIFE DEW",
+   "own": "life_dew",
+   "power": 0,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "lifedew",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_WATER"
+  },
+  "MOVE_LIQUIDATION": {
+   "accuracy": 100,
+   "effect": "EFFECT_DEFENSE_DOWN_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "LIQUIDATION",
+   "power": 85,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 20,
+   "showdown": "liquidation",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_WATER"
+  },
+  "MOVE_LOW_SWEEP": {
+   "accuracy": 100,
+   "effect": "EFFECT_SPEED_DOWN_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "LOW SWEEP",
+   "power": 65,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 100,
+   "showdown": "lowsweep",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_FIGHTING"
+  },
+  "MOVE_LUNGE": {
+   "accuracy": 100,
+   "effect": "EFFECT_ATTACK_DOWN_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "LUNGE",
+   "power": 80,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 100,
+   "showdown": "lunge",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_BUG"
+  },
+  "MOVE_MAGIC_ROOM": {
+   "accuracy": 0,
+   "effect": "EFFECT_MODERN_OWN",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "line": "STRINGID_MODERN_MAGIC_ROOM",
+   "name": "MAGIC ROOM",
+   "own": "magic_room",
+   "power": 0,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "magicroom",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_PSYCHIC"
+  },
+  "MOVE_MAGNETIC_FLUX": {
+   "accuracy": 0,
+   "bypass_substitute": true,
+   "effect": "EFFECT_MODERN_ON_HIT",
+   "flags": [
+    "FLAG_SNATCH_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "MAGNETIC FLUX",
+   "own": "magnetic_flux",
+   "power": 0,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "magneticflux",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_ELECTRIC"
+  },
+  "MOVE_MAGNET_RISE": {
+   "accuracy": 0,
+   "effect": "EFFECT_MODERN_OWN",
+   "flags": [
+    "FLAG_SNATCH_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "line": "STRINGID_MODERN_MAGNET_RISE",
+   "name": "MAGNET RISE",
+   "own": "magnet_rise",
+   "power": 0,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "magnetrise",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_ELECTRIC"
+  },
+  "MOVE_METAL_BURST": {
+   "accuracy": 100,
+   "effect": "EFFECT_MODERN_FIXED",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "METAL BURST",
+   "own": "metal_burst",
+   "power": 1,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "metalburst",
+   "target": "MOVE_TARGET_SELECTED",
+   "test": "metal_burst",
+   "type": "TYPE_STEEL"
+  },
+  "MOVE_MISTY_TERRAIN": {
+   "accuracy": 0,
+   "effect": "EFFECT_MODERN_OWN",
+   "flags": [
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "line": "STRINGID_MODERN_MISTY_TERRAIN",
+   "name": "MISTY TERRAIN",
+   "own": "misty_terrain",
+   "power": 0,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "mistyterrain",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_FAIRY"
+  },
+  "MOVE_MOONBLAST": {
+   "accuracy": 100,
+   "effect": "EFFECT_SPECIAL_ATTACK_DOWN_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "MOONBLAST",
+   "power": 95,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 30,
+   "showdown": "moonblast",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_FAIRY"
+  },
+  "MOVE_NASTY_PLOT": {
+   "accuracy": 0,
+   "effect": "EFFECT_SPECIAL_ATTACK_UP_2",
+   "flags": [
+    "FLAG_SNATCH_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "NASTY PLOT",
+   "power": 0,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "nastyplot",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_DARK"
+  },
+  "MOVE_NIGHT_SLASH": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIGH_CRITICAL",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "NIGHT SLASH",
+   "power": 70,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "nightslash",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_DARK"
+  },
+  "MOVE_NOBLE_ROAR": {
+   "accuracy": 100,
+   "bypass_substitute": true,
+   "effect": "EFFECT_ATTACK_DOWN",
+   "extra_stat_changes": [
+    {
+     "chance": 0,
+     "stages": -1,
+     "stat": 4,
+     "user": false
+    }
+   ],
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_MAGIC_COAT_AFFECTED",
+    "FLAG_SOUND",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "NOBLE ROAR",
+   "power": 0,
+   "pp": 30,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "nobleroar",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_NORMAL"
+  },
+  "MOVE_NUZZLE": {
+   "accuracy": 100,
+   "effect": "EFFECT_PARALYZE_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "NUZZLE",
+   "power": 20,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 100,
+   "showdown": "nuzzle",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_ELECTRIC"
+  },
+  "MOVE_ORIGIN_PULSE": {
+   "accuracy": 85,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_PULSE",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "ORIGIN PULSE",
+   "power": 110,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "originpulse",
+   "target": "MOVE_TARGET_BOTH",
+   "type": "TYPE_WATER"
+  },
+  "MOVE_PAYBACK": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "formula": "payback",
+   "from": "gen9",
+   "name": "PAYBACK",
+   "power": 50,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "payback",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_DARK"
+  },
+  "MOVE_PETAL_BLIZZARD": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "PETAL BLIZZARD",
+   "power": 90,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "petalblizzard",
+   "target": "MOVE_TARGET_FOES_AND_ALLY",
+   "type": "TYPE_GRASS"
+  },
+  "MOVE_PHANTOM_FORCE": {
+   "accuracy": 100,
+   "breaks_protect": true,
+   "effect": "EFFECT_MODERN_PHANTOM",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "PHANTOM FORCE",
+   "own": "phantom_force",
+   "power": 90,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "phantomforce",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_GHOST"
+  },
+  "MOVE_PLAY_NICE": {
+   "accuracy": 0,
+   "bypass_substitute": true,
+   "effect": "EFFECT_ATTACK_DOWN",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_MAGIC_COAT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "PLAY NICE",
+   "power": 0,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "playnice",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_NORMAL"
+  },
+  "MOVE_PLAY_ROUGH": {
+   "accuracy": 90,
+   "effect": "EFFECT_ATTACK_DOWN_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "PLAY ROUGH",
+   "power": 90,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 10,
+   "showdown": "playrough",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_FAIRY"
+  },
+  "MOVE_PLUCK": {
+   "accuracy": 100,
+   "after": "steal_eat",
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "PLUCK",
+   "power": 60,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "pluck",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_FLYING"
+  },
+  "MOVE_POISON_JAB": {
+   "accuracy": 100,
+   "effect": "EFFECT_POISON_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "POISON JAB",
+   "power": 80,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 30,
+   "showdown": "poisonjab",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_POISON"
+  },
+  "MOVE_POWER_GEM": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "POWER GEM",
+   "power": 80,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "powergem",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_ROCK"
+  },
+  "MOVE_POWER_SPLIT": {
+   "accuracy": 0,
+   "effect": "EFFECT_MODERN_OWN",
+   "flags": [
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "line": "STRINGID_MODERN_POWER_SPLIT",
+   "name": "POWER SPLIT",
+   "own": "power_split",
+   "power": 0,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "powersplit",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_PSYCHIC"
+  },
+  "MOVE_POWER_SWAP": {
+   "accuracy": 0,
+   "bypass_substitute": true,
+   "effect": "EFFECT_MODERN_OWN",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "line": "STRINGID_MODERN_POWER_SWAP",
+   "name": "POWER SWAP",
+   "own": "power_swap",
+   "power": 0,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "powerswap",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_PSYCHIC"
+  },
+  "MOVE_POWER_TRICK": {
+   "accuracy": 0,
+   "effect": "EFFECT_MODERN_OWN",
+   "flags": [
+    "FLAG_SNATCH_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "line": "STRINGID_MODERN_POWER_TRICK",
+   "name": "POWER TRICK",
+   "own": "power_trick",
+   "power": 0,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "powertrick",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_PSYCHIC"
+  },
+  "MOVE_POWER_UP_PUNCH": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "extra_stat_changes": [
+    {
+     "chance": 0,
+     "stages": 1,
+     "stat": 1,
+     "user": true
+    }
+   ],
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_PUNCH",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen8bdsp",
+   "name": "POWER-UP PUNCH",
+   "power": 40,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "poweruppunch",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_FIGHTING"
+  },
+  "MOVE_POWER_WHIP": {
+   "accuracy": 85,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "POWER WHIP",
+   "power": 120,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "powerwhip",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_GRASS"
+  },
+  "MOVE_PRECIPICE_BLADES": {
+   "accuracy": 85,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "PRECIPICE BLADES",
+   "power": 120,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "precipiceblades",
+   "target": "MOVE_TARGET_BOTH",
+   "type": "TYPE_GROUND"
+  },
+  "MOVE_PSYCHO_CUT": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIGH_CRITICAL",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "PSYCHO CUT",
+   "power": 70,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "psychocut",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_PSYCHIC"
+  },
+  "MOVE_PSYSHOCK": {
+   "accuracy": 100,
+   "defensive_stat": "def",
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "PSYSHOCK",
+   "power": 80,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "psyshock",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_PSYCHIC"
+  },
+  "MOVE_QUASH": {
+   "accuracy": 100,
+   "effect": "EFFECT_MODERN_OWN",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED"
+   ],
+   "from": "gen9",
+   "line": "STRINGID_MODERN_QUASH",
+   "name": "QUASH",
+   "own": "quash",
+   "power": 0,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "quash",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_DARK"
+  },
+  "MOVE_QUICK_GUARD": {
+   "accuracy": 0,
+   "effect": "EFFECT_MODERN_OWN",
+   "flags": [
+    "FLAG_SNATCH_AFFECTED"
+   ],
+   "from": "gen9",
+   "line": "STRINGID_MODERN_QUICK_GUARD",
+   "name": "QUICK GUARD",
+   "own": "quick_guard",
+   "power": 0,
+   "pp": 15,
+   "priority": 3,
+   "secondaryEffectChance": 0,
+   "showdown": "quickguard",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_FIGHTING"
+  },
+  "MOVE_QUIVER_DANCE": {
+   "accuracy": 0,
+   "effect": "EFFECT_SPECIAL_ATTACK_UP",
+   "extra_stat_changes": [
+    {
+     "chance": 0,
+     "stages": 1,
+     "stat": 5,
+     "user": true
+    },
+    {
+     "chance": 0,
+     "stages": 1,
+     "stat": 3,
+     "user": true
+    }
+   ],
+   "flags": [
+    "FLAG_SNATCH_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "QUIVER DANCE",
+   "power": 0,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "quiverdance",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_BUG"
+  },
+  "MOVE_RAGE_POWDER": {
+   "accuracy": 0,
+   "effect": "EFFECT_FOLLOW_ME",
+   "flags": [
+    "FLAG_FAILS_COPYCAT"
+   ],
+   "from": "gen9",
+   "name": "RAGE POWDER",
+   "own": "rage_powder",
+   "power": 0,
+   "pp": 20,
+   "priority": 2,
+   "secondaryEffectChance": 0,
+   "showdown": "ragepowder",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_BUG"
+  },
+  "MOVE_RAZOR_SHELL": {
+   "accuracy": 95,
+   "effect": "EFFECT_DEFENSE_DOWN_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "RAZOR SHELL",
+   "power": 75,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 50,
+   "showdown": "razorshell",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_WATER"
+  },
+  "MOVE_REFLECT_TYPE": {
+   "accuracy": 0,
+   "bypass_substitute": true,
+   "effect": "EFFECT_MODERN_OWN",
+   "flags": [
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "line": "STRINGID_MODERN_REFLECT_TYPE",
+   "name": "REFLECT TYPE",
+   "own": "reflect_type",
+   "power": 0,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "reflecttype",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_NORMAL"
+  },
+  "MOVE_ROCK_CLIMB": {
+   "accuracy": 85,
+   "effect": "EFFECT_CONFUSE_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED"
+   ],
+   "from": "gen8bdsp",
+   "name": "ROCK CLIMB",
+   "power": 90,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 20,
+   "showdown": "rockclimb",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_NORMAL"
+  },
+  "MOVE_ROCK_POLISH": {
+   "accuracy": 0,
+   "effect": "EFFECT_SPEED_UP_2",
+   "flags": [
+    "FLAG_SNATCH_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "ROCK POLISH",
+   "power": 0,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "rockpolish",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_ROCK"
+  },
+  "MOVE_ROOST": {
+   "accuracy": 0,
+   "effect": "EFFECT_RESTORE_HP",
+   "flags": [
+    "FLAG_SNATCH_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "ROOST",
+   "power": 0,
+   "pp": 5,
+   "priority": 0,
+   "roost": true,
+   "secondaryEffectChance": 0,
+   "showdown": "roost",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_FLYING"
+  },
+  "MOVE_ROUND": {
+   "accuracy": 100,
+   "bypass_substitute": true,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_SOUND",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "formula": "round",
+   "from": "gen9",
+   "name": "ROUND",
+   "power": 60,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "round",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_NORMAL"
+  },
+  "MOVE_SCALD": {
+   "accuracy": 100,
+   "effect": "EFFECT_THAW_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "SCALD",
+   "power": 80,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 30,
+   "showdown": "scald",
+   "target": "MOVE_TARGET_SELECTED",
+   "thaws_target": true,
+   "type": "TYPE_WATER"
+  },
+  "MOVE_SEED_BOMB": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "SEED BOMB",
+   "power": 80,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "seedbomb",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_GRASS"
+  },
+  "MOVE_SHADOW_CLAW": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIGH_CRITICAL",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "SHADOW CLAW",
+   "power": 70,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "shadowclaw",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_GHOST"
+  },
+  "MOVE_SHADOW_SNEAK": {
+   "accuracy": 100,
+   "effect": "EFFECT_QUICK_ATTACK",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "SHADOW SNEAK",
+   "power": 40,
+   "pp": 30,
+   "priority": 1,
+   "secondaryEffectChance": 0,
+   "showdown": "shadowsneak",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_GHOST"
+  },
+  "MOVE_SHELL_SMASH": {
+   "accuracy": 0,
+   "effect": "EFFECT_ATTACK_UP_2",
+   "extra_stat_changes": [
+    {
+     "chance": 0,
+     "stages": -1,
+     "stat": 2,
+     "user": true
+    },
+    {
+     "chance": 0,
+     "stages": 2,
+     "stat": 4,
+     "user": true
+    },
+    {
+     "chance": 0,
+     "stages": -1,
+     "stat": 5,
+     "user": true
+    },
+    {
+     "chance": 0,
+     "stages": 2,
+     "stat": 3,
+     "user": true
+    }
+   ],
+   "flags": [
+    "FLAG_SNATCH_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "SHELL SMASH",
+   "power": 0,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "shellsmash",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_NORMAL"
+  },
+  "MOVE_SIMPLE_BEAM": {
+   "accuracy": 100,
+   "effect": "EFFECT_MODERN_OWN",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_MAGIC_COAT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "line": "STRINGID_MODERN_SIMPLE_BEAM",
+   "name": "SIMPLE BEAM",
+   "own": "simple_beam",
+   "power": 0,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "simplebeam",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_NORMAL"
+  },
+  "MOVE_SMACK_DOWN": {
+   "accuracy": 100,
+   "after": "smack_down",
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "SMACK DOWN",
+   "power": 50,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "smackdown",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_ROCK"
+  },
+  "MOVE_SNARL": {
+   "accuracy": 95,
+   "bypass_substitute": true,
+   "effect": "EFFECT_SPECIAL_ATTACK_DOWN_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_SOUND"
+   ],
+   "from": "gen9",
+   "name": "SNARL",
+   "power": 55,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 100,
+   "showdown": "snarl",
+   "target": "MOVE_TARGET_BOTH",
+   "type": "TYPE_DARK"
+  },
+  "MOVE_SOAK": {
+   "accuracy": 100,
+   "effect": "EFFECT_MODERN_OWN",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_MAGIC_COAT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "line": "STRINGID_MODERN_SOAK",
+   "name": "SOAK",
+   "own": "soak",
+   "power": 0,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "soak",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_WATER"
+  },
+  "MOVE_SPIKY_SHIELD": {
+   "accuracy": 0,
+   "after": "spiky_shield",
+   "effect": "EFFECT_PROTECT",
+   "flags": [
+    "FLAG_FAILS_COPYCAT"
+   ],
+   "from": "gen9",
+   "name": "SPIKY SHIELD",
+   "power": 0,
+   "pp": 10,
+   "priority": 4,
+   "secondaryEffectChance": 0,
+   "showdown": "spikyshield",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_GRASS"
+  },
+  "MOVE_STEALTH_ROCK": {
+   "accuracy": 0,
+   "effect": "EFFECT_SPIKES",
+   "flags": [
+    "FLAG_MAGIC_COAT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "line": "STRINGID_MODERN_STEALTH_ROCK",
+   "name": "STEALTH ROCK",
+   "power": 0,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "stealthrock",
+   "side_condition": "stealthrock",
+   "target": "MOVE_TARGET_OPPONENTS_FIELD",
+   "type": "TYPE_ROCK"
+  },
+  "MOVE_STICKY_WEB": {
+   "accuracy": 0,
+   "effect": "EFFECT_SPIKES",
+   "flags": [
+    "FLAG_MAGIC_COAT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "line": "STRINGID_MODERN_STICKY_WEB",
+   "name": "STICKY WEB",
+   "power": 0,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "stickyweb",
+   "side_condition": "stickyweb",
+   "target": "MOVE_TARGET_OPPONENTS_FIELD",
+   "type": "TYPE_BUG"
+  },
+  "MOVE_STOMPING_TANTRUM": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "formula": "stomping_tantrum",
+   "from": "gen9",
+   "name": "STOMPING TANTRUM",
+   "power": 75,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "stompingtantrum",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_GROUND"
+  },
+  "MOVE_STONE_EDGE": {
+   "accuracy": 80,
+   "effect": "EFFECT_HIGH_CRITICAL",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "STONE EDGE",
+   "power": 100,
+   "pp": 5,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "stoneedge",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_ROCK"
+  },
+  "MOVE_STORED_POWER": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "formula": "stored_power",
+   "from": "gen9",
+   "name": "STORED POWER",
+   "power": 20,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "storedpower",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_PSYCHIC"
+  },
+  "MOVE_STRENGTH_SAP": {
+   "accuracy": 100,
+   "effect": "EFFECT_MODERN_ON_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_MAGIC_COAT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "STRENGTH SAP",
+   "own": "strength_sap",
+   "power": 0,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "strengthsap",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_GRASS"
+  },
+  "MOVE_STRUGGLE_BUG": {
+   "accuracy": 100,
+   "effect": "EFFECT_SPECIAL_ATTACK_DOWN_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "STRUGGLE BUG",
+   "power": 50,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 100,
+   "showdown": "strugglebug",
+   "target": "MOVE_TARGET_BOTH",
+   "type": "TYPE_BUG"
+  },
+  "MOVE_SUCKER_PUNCH": {
+   "accuracy": 100,
+   "effect": "EFFECT_QUICK_ATTACK",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "SUCKER PUNCH",
+   "power": 70,
+   "pp": 5,
+   "priority": 1,
+   "secondaryEffectChance": 0,
+   "showdown": "suckerpunch",
+   "target": "MOVE_TARGET_SELECTED",
+   "test": "target_attacking",
+   "type": "TYPE_DARK"
+  },
+  "MOVE_SWITCHEROO": {
+   "accuracy": 100,
+   "effect": "EFFECT_TRICK",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_FAILS_COPYCAT"
+   ],
+   "from": "gen9",
+   "name": "SWITCHEROO",
+   "power": 0,
+   "pp": 10,
+   "priority": 0,
+   "same_as": "MOVE_TRICK",
+   "secondaryEffectChance": 0,
+   "showdown": "switcheroo",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_DARK"
+  },
+  "MOVE_TAILWIND": {
+   "accuracy": 0,
+   "effect": "EFFECT_MODERN_OWN",
+   "flags": [
+    "FLAG_SNATCH_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "line": "STRINGID_MODERN_TAILWIND",
+   "name": "TAILWIND",
+   "own": "tailwind",
+   "power": 0,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "tailwind",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_FLYING"
+  },
+  "MOVE_TEARFUL_LOOK": {
+   "accuracy": 0,
+   "effect": "EFFECT_ATTACK_DOWN",
+   "extra_stat_changes": [
+    {
+     "chance": 0,
+     "stages": -1,
+     "stat": 4,
+     "user": false
+    }
+   ],
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_MAGIC_COAT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "TEARFUL LOOK",
+   "power": 0,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "tearfullook",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_NORMAL"
+  },
+  "MOVE_THROAT_CHOP": {
+   "accuracy": 100,
+   "after": "throat_chop",
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "THROAT CHOP",
+   "power": 80,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 100,
+   "showdown": "throatchop",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_DARK"
+  },
+  "MOVE_THUNDER_FANG": {
+   "accuracy": 95,
+   "effect": "EFFECT_PARALYZE_HIT",
+   "extra_secondaries": [
+    {
+     "chance": 10,
+     "effect": "flinch"
+    }
+   ],
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "THUNDER FANG",
+   "power": 65,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 10,
+   "showdown": "thunderfang",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_ELECTRIC"
+  },
+  "MOVE_TOXIC_SPIKES": {
+   "accuracy": 0,
+   "effect": "EFFECT_SPIKES",
+   "flags": [
+    "FLAG_MAGIC_COAT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "line": "STRINGID_MODERN_TOXIC_SPIKES",
+   "name": "TOXIC SPIKES",
+   "power": 0,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "toxicspikes",
+   "side_condition": "toxicspikes",
+   "target": "MOVE_TARGET_OPPONENTS_FIELD",
+   "type": "TYPE_POISON"
+  },
+  "MOVE_TOXIC_THREAD": {
+   "accuracy": 100,
+   "effect": "EFFECT_MODERN_TOXIC_THREAD",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_MAGIC_COAT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "TOXIC THREAD",
+   "own": "toxic_thread",
+   "power": 0,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "toxicthread",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_POISON"
+  },
+  "MOVE_TRICK_ROOM": {
+   "accuracy": 0,
+   "effect": "EFFECT_MODERN_OWN",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "line": "STRINGID_MODERN_TRICK_ROOM",
+   "name": "TRICK ROOM",
+   "own": "trick_room",
+   "power": 0,
+   "pp": 5,
+   "priority": -7,
+   "secondaryEffectChance": 0,
+   "showdown": "trickroom",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_PSYCHIC"
+  },
+  "MOVE_U_TURN": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "U-TURN",
+   "power": 70,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "self_switch": true,
+   "showdown": "uturn",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_BUG"
+  },
+  "MOVE_VACUUM_WAVE": {
+   "accuracy": 100,
+   "effect": "EFFECT_QUICK_ATTACK",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "VACUUM WAVE",
+   "power": 40,
+   "pp": 30,
+   "priority": 1,
+   "secondaryEffectChance": 0,
+   "showdown": "vacuumwave",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_FIGHTING"
+  },
+  "MOVE_VENOM_DRENCH": {
+   "accuracy": 100,
+   "effect": "EFFECT_MODERN_ON_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_MAGIC_COAT_AFFECTED"
+   ],
+   "from": "gen8bdsp",
+   "name": "VENOM DRENCH",
+   "own": "venom_drench",
+   "power": 0,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "venomdrench",
+   "target": "MOVE_TARGET_BOTH",
+   "type": "TYPE_POISON"
+  },
+  "MOVE_VENOSHOCK": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "formula": "venoshock",
+   "from": "gen9",
+   "name": "VENOSHOCK",
+   "power": 65,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "venoshock",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_POISON"
+  },
+  "MOVE_VOLT_SWITCH": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "VOLT SWITCH",
+   "power": 70,
+   "pp": 20,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "self_switch": true,
+   "showdown": "voltswitch",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_ELECTRIC"
+  },
+  "MOVE_WIDE_GUARD": {
+   "accuracy": 0,
+   "effect": "EFFECT_MODERN_OWN",
+   "flags": [
+    "FLAG_SNATCH_AFFECTED"
+   ],
+   "from": "gen9",
+   "line": "STRINGID_MODERN_WIDE_GUARD",
+   "name": "WIDE GUARD",
+   "own": "wide_guard",
+   "power": 0,
+   "pp": 10,
+   "priority": 3,
+   "secondaryEffectChance": 0,
+   "showdown": "wideguard",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_ROCK"
+  },
+  "MOVE_WILD_CHARGE": {
+   "accuracy": 100,
+   "effect": "EFFECT_RECOIL",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "WILD CHARGE",
+   "power": 90,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "wildcharge",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_ELECTRIC"
+  },
+  "MOVE_WONDER_ROOM": {
+   "accuracy": 0,
+   "effect": "EFFECT_MODERN_OWN",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "line": "STRINGID_MODERN_WONDER_ROOM",
+   "name": "WONDER ROOM",
+   "own": "wonder_room",
+   "power": 0,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "wonderroom",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_PSYCHIC"
+  },
+  "MOVE_WOOD_HAMMER": {
+   "accuracy": 100,
+   "effect": "EFFECT_DOUBLE_EDGE",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "WOOD HAMMER",
+   "power": 120,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "woodhammer",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_GRASS"
+  },
+  "MOVE_WORK_UP": {
+   "accuracy": 0,
+   "effect": "EFFECT_ATTACK_UP",
+   "extra_stat_changes": [
+    {
+     "chance": 0,
+     "stages": 1,
+     "stat": 4,
+     "user": true
+    }
+   ],
+   "flags": [
+    "FLAG_SNATCH_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "WORK UP",
+   "power": 0,
+   "pp": 30,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "workup",
+   "target": "MOVE_TARGET_USER",
+   "type": "TYPE_NORMAL"
+  },
+  "MOVE_WORRY_SEED": {
+   "accuracy": 100,
+   "effect": "EFFECT_MODERN_OWN",
+   "flags": [
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_MAGIC_COAT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "line": "STRINGID_MODERN_WORRY_SEED",
+   "name": "WORRY SEED",
+   "own": "worry_seed",
+   "power": 0,
+   "pp": 10,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "worryseed",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_GRASS"
+  },
+  "MOVE_X_SCISSOR": {
+   "accuracy": 100,
+   "effect": "EFFECT_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME",
+    "FLAG_KINGS_ROCK_AFFECTED"
+   ],
+   "from": "gen9",
+   "name": "X-SCISSOR",
+   "power": 80,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 0,
+   "showdown": "xscissor",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_BUG"
+  },
+  "MOVE_ZEN_HEADBUTT": {
+   "accuracy": 90,
+   "effect": "EFFECT_FLINCH_HIT",
+   "flags": [
+    "FLAG_MAKES_CONTACT",
+    "FLAG_MIRROR_MOVE_AFFECTED",
+    "FLAG_PROTECT_AFFECTED",
+    "FLAG_METRONOME"
+   ],
+   "from": "gen9",
+   "name": "ZEN HEADBUTT",
+   "power": 80,
+   "pp": 15,
+   "priority": 0,
+   "secondaryEffectChance": 20,
+   "showdown": "zenheadbutt",
+   "target": "MOVE_TARGET_SELECTED",
+   "type": "TYPE_PSYCHIC"
+  }
+ }
+}
