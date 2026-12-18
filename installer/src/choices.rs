@@ -355,7 +355,13 @@ mod tests {
         std::fs::write(dir.join("assets/models/bd0152/bd0152.glb"), b"glb").unwrap();
         std::fs::write(dir.join("assets/models/slice-models.json"), r#"[{"key": "chikorita", "file": "models/bd0152/bd0152.glb", "source": "bdsp"}]"#).unwrap();
         let n = notes::note("bdsp_pokemon", vec![], "");
-        notes::write(dir, &[if older { n.made_before_rows(1) } else { n }]).unwrap();
+        // Everything else is current, so only this group is a question.
+        item_listing(dir, "letsgo_items");
+        item_listing(dir, "firered_items");
+        let others = ["letsgo_pokemon", "letsgo_scenery", "letsgo_people", "letsgo_rooms", "letsgo_items", "firered_music", "firered_battle", "firered_items"];
+        let mut all: Vec<_> = others.iter().map(|g| notes::note(g, vec![], "")).collect();
+        all.push(if older { n.made_before_rows(1) } else { n });
+        notes::write(dir, &all).unwrap();
     }
 
     /// BUG-6d8abaac: Setup remembers the Brilliant Diamond game and update, and keeps the keys file.
