@@ -4846,6 +4846,26 @@ mod tests {
         assert_eq!(app.world().resource::<Assets<Scene>>().len(), 3, "a left the set: its 2 scenes are gone, b's 3 stay");
         assert!(held.handles["b"].iter().all(|h| app.world().resource::<Assets<Scene>>().contains(h)));
     }
+    /// crossing-ahead: the weight of a map's held scenes is worked out once, when the manifest is read, from the files' sizes on disk: the sum over its
+    /// scene files times `LOADED_FACTOR`; a map is not weighed twice and nothing is read from disk again.
+    #[test]
+    fn a_maps_loaded_weight_is_its_files_sizes_times_the_loaded_factor() {
+        use super::{scenery_from, LOADED_FACTOR};
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-weights-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        std::fs::write(dir.join("letsgo/a_0.glb"), vec![0u8; 1000]).unwrap();
+        std::fs::write(dir.join("letsgo/a_1.glb"), vec![0u8; 250]).unwrap();
+        std::fs::write(dir.join("letsgo/b_0.glb"), vec![0u8; 40]).unwrap();
+        let manifest = serde_json::json!({
+            "a": {"scenes": [{"path": "letsgo/a_0.glb"}, {"path": "letsgo/a_1.glb"}]},
+            "b": {"scenes": [{"path": "letsgo/b_0.glb"}]},
+        });
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"));
+        assert_eq!(sc.loaded_bytes["a"], 1250 * LOADED_FACTOR);
+        assert_eq!(sc.loaded_bytes["b"], 40 * LOADED_FACTOR);
+        assert_eq!(sc.loaded_bytes.len(), 2);
+    }
     /// Row door-opening-animation: the door records of a made manifest through the loader the game uses: the map that has them gets its records, the
     /// scene that holds the panels and its doors' cells with their sounds; a map with none (an install made before the records) has no door open.
     #[test]
