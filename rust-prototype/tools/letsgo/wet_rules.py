@@ -73,13 +73,19 @@ def plan(fm, files, grid, res):
         lands = [t[2] for t in (_top(layers, j, i) for j, i in _cell_samples(x, z, res)) if t is not None and t[1] == 'land']
         if lands:
             material[(x, z)] = max(sorted(set(lands)), key=lands.count)
+    body_names = {n for n, (_, path) in rates.items() if scenery_kinds.is_water(n.split('|')[0]) and _kind(path, n) == gf2glb.KIND_WATER}
     raised, todo = [], set(wet)
     while todo:
         ring = []
         for (x, z) in sorted(todo):
             near = [(x + a, z + b) for a in (-1, 0, 1) for b in (-1, 0, 1) if (a or b) and (x + a, z + b) in level and (x + a, z + b) in material]
             if near:
-                ring.append(((x, z), min(level[c] for c in near), material[sorted(near, key=lambda c: (math.hypot(c[0] - x, c[1] - z), c))[0]]))
+                # water-flood: a neighbour that is FireRed water is a bed, not land: its level is not the land's. With land beside the cell the level is the land's lowest;
+                # with none, the water's own level over the cell (the highest sample of the sheet there), else the old lowest.
+                land = [c for c in near if fm['tiles'][c[1]][c[0]] != 'W']
+                tops = [yy for j, i in _cell_samples(x, z, res) for yy, cls, nm in layers.get((j, i), []) if cls == 'water' and nm in body_names]
+                lv = min(level[c] for c in land) if land else (max(tops) if tops else min(level[c] for c in near))
+                ring.append(((x, z), lv, material[sorted(near, key=lambda c: (math.hypot(c[0] - x, c[1] - z), c))[0]]))
         if not ring:
             raise ValueError("%s: the walkable cells %s are under water and no cell with a ground of its own of Let's Go's is next to them: nothing to take their level and ground from" % (fm.get('id', '?'), sorted(todo)[:4]))
         for c, lv, mat in ring:

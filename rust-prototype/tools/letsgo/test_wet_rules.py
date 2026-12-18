@@ -65,6 +65,26 @@ class Wet(unittest.TestCase):
         self.assertEqual(got['raised'], [((2, 0), 0.0, 'grass01_com')])
         self.assertEqual(got['dry'], set())
 
+    def test_a_walkable_cell_among_water_cells_is_raised_to_the_water_not_to_the_bed_beside_it(self):
+        # water-flood (Seafoam B3F): the pool's cells are FireRed water over a bed ground at -2.0; a walkable cell in the pool took that bed's level and stayed under the
+        # sheet. Neighbours that are FireRed water are a bed, not land to take a level from: with no land beside it the cell comes up to the water's own level.
+        tiles = ['WW.WW']
+        folder = tempfile.mkdtemp()
+        grid = [[-2.0] * 7]
+        ground = ground_scene(folder, range(5), grid)
+        water = water_scene(folder, [2], 0.5)
+        got = wet_rules.plan(fm_of(tiles), [ground, water], grid, 1)
+        self.assertEqual(got['raised'], [((2, 0), 0.5, 'grass01_com')])
+
+    def test_land_beside_a_water_cell_still_gives_the_level_when_a_bed_is_also_beside_it(self):
+        tiles = ['W..WW']
+        folder = tempfile.mkdtemp()
+        grid = [[-2.0, 0.0, 0.0, -2.0, -2.0, -2.0, -2.0]]
+        ground = ground_scene(folder, range(5), grid)
+        water = water_scene(folder, [2], 0.5)
+        got = wet_rules.plan(fm_of(tiles), [ground, water], grid, 1)
+        self.assertEqual(got['raised'][0][1], 0.0, 'cell 1 is land: the cell takes its level, as before')
+
     def test_a_pond_of_walkable_cells_is_resolved_outward_one_ring_at_a_time(self):
         tiles = ['.....']
         _, files, grid = self.made(range(5), [1, 2, 3], tiles)
