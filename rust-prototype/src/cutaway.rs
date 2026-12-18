@@ -30,6 +30,13 @@ pub fn fades(kind: u32) -> bool {
     !UNFADED_KINDS.contains(&kind)
 }
 
+/// Whether a piece of this material kind is faded, given whether it is flat ground or paving (a road, a pavement, a lawn: the importer's
+/// kinds `ground` and `paving`, the shader's `F_FLAT`). Stub: not yet read.
+pub fn fades_piece(kind: u32, flat: bool) -> bool {
+    let _ = flat;
+    fades(kind)
+}
+
 fn smoothstep(lo: f32, hi: f32, x: f32) -> f32 {
     let t = ((x - lo) / (hi - lo)).clamp(0., 1.);
     t * t * (3. - 2. * t)
@@ -95,6 +102,23 @@ mod tests {
             assert!(shader.contains(&format!("const {name}: u32 = {kind}u;")), "{name} is {kind}");
         }
         assert_eq!(line.matches("lg.kind != ").count(), UNFADED_KINDS.len(), "and no other kind: {line}");
+    }
+
+    /// The fade spares flat ground and paving: a road or a lawn between the camera and RED rarely hides him, and thinned it reads as a
+    /// see-through smeared sheet (Saffron Connection at the game's own camera, saffron-default-46-19). A wall, roof, tree or prop on the line is
+    /// faded as before.
+    #[test]
+    fn flat_ground_and_paving_on_the_camera_line_are_not_faded_but_a_wall_is() {
+        for kind in [0, 1, 2, 3, 4, 9, 10] {
+            assert!(!fades_piece(kind, true), "kind {kind}: a flat ground or paving piece is never faded");
+            assert!(fades_piece(kind, false), "kind {kind}: anything else is faded as before");
+        }
+        for kind in [5, 6, 7, 8] {
+            assert!(!fades_piece(kind, false) && !fades_piece(kind, true), "kind {kind} is never faded");
+        }
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let line = shader.lines().skip_while(|l| !l.contains("// S-12: scenery on the line")).find(|l| l.trim_start().starts_with("if (fade_data.a.w > 0.0")).expect("the S-12 test");
+        assert!(line.contains("(lg.flags & F_FLAT) == 0u"), "the shader leaves a flat ground or paving piece unfaded: {line}");
     }
 
     /// A point of a house roof/wall a given way along and off the line.
