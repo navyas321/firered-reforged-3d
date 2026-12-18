@@ -92,6 +92,32 @@ def plan(fm, files, grid, res):
             level[c], material[c] = lv, mat
             raised.append((c, round(lv, 3), mat))
             todo.discard(c)
+    # water-flood (W1b): a walkable land cell at the edge of a FireRed water cell whose ground lies under that water's level (Vermilion's quay edge, 0.1 to 0.8
+    # under the sea). When the land one cell further inland (across from the water) is not below the water, the edge cell is a dip at the shore: it is raised to the
+    # water's level in its own ground, as a cell under water is. When that land is also below the water, raising the edge would build a dyke round low ground and the
+    # water's level is what is wrong: the cell is left and named in `lowland` (cell, its level, the land inland's lowest, the water's).
+    lowland, taken = [], {c for c, _, _ in raised}
+    for (x, z) in sorted(walkable - taken - wet):
+        if fm['tiles'][z][x] == 'W' or (x, z) not in level or (x, z) not in material:
+            continue
+        marks, inland = [], []
+        for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            n = (x + a, z + b)
+            if 0 <= n[0] < w and 0 <= n[1] < h and fm['tiles'][n[1]][n[0]] == 'W':
+                tops = [yy for j, i in _cell_samples(n[0], n[1], res) for yy, cls, nm in layers.get((j, i), []) if cls == 'water' and nm in body_names]
+                if tops:
+                    marks.append(max(tops))
+                    ic = (x - a, z - b)
+                    inland.append(level[ic] if ic in level and 0 <= ic[0] < w and 0 <= ic[1] < h and fm['tiles'][ic[1]][ic[0]] != 'W' else None)
+        if not marks or level[(x, z)] >= min(marks) - 0.05:
+            continue
+        wl = min(marks)
+        known = [v for v in inland if v is not None]
+        if known and min(known) < wl - 0.05:
+            lowland.append(((x, z), round(level[(x, z)], 3), round(min(known), 3), round(wl, 3)))
+        elif known:
+            level[(x, z)] = wl
+            raised.append(((x, z), round(wl, 3), material[(x, z)]))
     missing = sorted({m for _, _, m in raised if m not in rates})
     if missing:
         raise ValueError("%s: the ground material(s) %s of the raised cells have no picture rate in the files" % (fm.get('id', '?'), missing))
@@ -170,7 +196,7 @@ def plan(fm, files, grid, res):
                             n = (x + dx * k + (side if dx == 0 else 0), z + dz * k + (side if dz == 0 else 0))
                             if not (0 <= n[0] < w and 0 <= n[1] < h):
                                 deep.setdefault(n, y)
-    return dict(raised=raised, dry=dry, water=water, rates=rates, layers=layers, sea=sea, deep=deep, trim=trim, land=dict(material))
+    return dict(raised=raised, lowland=lowland, dry=dry, water=water, rates=rates, layers=layers, sea=sea, deep=deep, trim=trim, land=dict(material))
 
 
 def past_water(fm, maps):
@@ -1602,6 +1628,8 @@ def apply(out, mid, fm, log=print, maps=None):
     files = [os.path.join(out, os.path.basename(e['path'])) for e in entry['scenes']]
     res = heights['res']
     got = plan(dict(fm, id=mid), files, heights['grid'], res)
+    for c, lo, inland, wl in got['lowland']:
+        log('%s: wet rules water-flood: land cell %s lies at %s under the water %s beside it and the land inland of it at %s is under it too: left as it is (the water\'s level is in question)' % (mid, c, lo, wl, inland))
     # A harbour's height file names the sea level (`water`): its water is the harbour rules' (R1b, R3), the game draws that sea itself.
     water = [] if heights.get('water') is not None else got['water']
     past = past_levels(fm, maps, files, heights, got['sea']) if maps is not None else {}

@@ -85,6 +85,41 @@ class Wet(unittest.TestCase):
         got = wet_rules.plan(fm_of(tiles), [ground, water], grid, 1)
         self.assertEqual(got['raised'][0][1], 0.0, 'cell 1 is land: the cell takes its level, as before')
 
+    def test_a_dip_at_the_shore_is_raised_to_the_water_when_the_land_inland_is_not_below_it(self):
+        # water-flood (Vermilion): a land cell at the water's edge lay 0.1 .. 0.8 under the sea beside it while the land one cell further in was dry: a dip at the shore.
+        tiles = ['..W']
+        folder = tempfile.mkdtemp()
+        grid = [[0.0, -1.0, -0.5, 0.0, 0.0]]
+        ground = ground_scene(folder, range(3), grid)
+        water = water_scene(folder, [2], -0.5)
+        got = wet_rules.plan(fm_of(tiles), [ground, water], grid, 1)
+        self.assertIn(((1, 0), -0.5, 'grass01_com'), got['raised'], "the edge cell comes up to the water's level, in the land's ground")
+        self.assertEqual(got['lowland'], [])
+
+    def test_land_that_is_low_inland_too_is_left_alone_and_named(self):
+        # water-flood (Cinnabar): the edge cell and the land behind it are both under the sea's level: raising the edge would build a dyke round low ground. The
+        # water's level is what is wrong there: the cells are left as they are and named (plan's 'lowland': cell, its level, the land inland's, the water's).
+        tiles = ['..W']
+        folder = tempfile.mkdtemp()
+        grid = [[-1.0, -1.0, -0.5, 0.0, 0.0]]
+        ground = ground_scene(folder, range(3), grid)
+        water = water_scene(folder, [2], -0.5)
+        got = wet_rules.plan(fm_of(tiles), [ground, water], grid, 1)
+        self.assertEqual([c for c, _, _ in got['raised']], [])
+        self.assertEqual(got['lowland'], [((1, 0), -1.0, -1.0, -0.5)])
+
+    def test_apply_logs_the_low_ground_it_leaves_by_cell(self):
+        tiles = ['..W']
+        folder = tempfile.mkdtemp()
+        grid = [[-1.0, -1.0, -0.5, 0.0, 0.0]]
+        ground = ground_scene(folder, range(3), grid)
+        water = water_scene(folder, [2], -0.5)
+        json.dump(dict(res=1, width=3, height=1, grid=grid, ponds=[], buildings=[]), open(os.path.join(folder, 't_height.json'), 'w'))
+        json.dump({'t': dict(scenes=[dict(path='letsgo/' + os.path.basename(q)) for q in (ground, water)])}, open(os.path.join(folder, 'scenery.json'), 'w'))
+        lines = []
+        wet_rules.apply(folder, 't', fm_of(tiles), log=lines.append)
+        self.assertTrue(any('water-flood' in l and '(1, 0)' in l for l in lines), lines)
+
     def test_a_pond_of_walkable_cells_is_resolved_outward_one_ring_at_a_time(self):
         tiles = ['.....']
         _, files, grid = self.made(range(5), [1, 2, 3], tiles)
