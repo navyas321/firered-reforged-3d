@@ -75,3 +75,17 @@ def test_the_jump_zone_runs_from_the_cells_middle_to_the_landing_cells_middle_an
     assert ledge_rule.spanning_ledge_cells(cell, full(3.0, 66.2), ground) == []             # past the landing cell's middle
     assert ledge_rule.spanning_ledge_cells(cell, full(3.45, 65.5), ground) == [[3, 65]]     # within half a cell across
     assert ledge_rule.spanning_ledge_cells(cell, full(3.6, 65.5), ground) == []             # the next cell across
+
+
+# The Setup row names exactly the maps whose list changes under the spanning rule. Measured (no import) by running the line's old rule
+# (covered_ledge_cells) and the new one (spanning_ledge_cells) over each ledge map's made scenes and height file of the 1.1.0 install:
+# 16 maps change; the other 20 maps the row used to name (every map with ledges) keep their list as it was.
+LEDGE_ROW_MAPS = ['celadon', 'fuchsia', 'mt_moon_b2f', 'pewter', 'route10', 'route14', 'route15', 'route22', 'route24', 'route25', 'route3',
+                  'route4', 'route6', 'route7', 'route9', 'viridian']
+
+
+def test_the_setup_row_names_exactly_the_maps_whose_ledge_list_changes():
+    row = os.path.join(HERE, '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery', 'ledge-cells-list-only-where-the-piece-spans-the-drop.json')
+    import json
+    areas = json.load(open(row, encoding='utf-8'))['areas']
+    assert sorted(areas) == sorted(LEDGE_ROW_MAPS)
