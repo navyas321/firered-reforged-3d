@@ -1391,6 +1391,14 @@ def foot_of(t):
     return x, y, z, p
 
 
+def wants_thing_lift(firered, reshaped, bent):
+    """Whether a solid part that is not seated (a fence, a lamp, a bench) moves a second time by the ground's change under its middle
+    (`thing_lift`) on top of `lift`: on a model-ground map whose ground was reshaped or bent, where `lift` is only the map's constant offset.
+    Never on a FireRed-ground map: there `lift` is already FireRed's ground minus the model's under the part's middle, the whole change, and a
+    second one moved Route 5's fences up by twice the change, 9 over their ground and in the sky seen from Cerulean."""
+    return not firered and (reshaped is not None or bent)
+
+
 def thing_move(t, s, tx, tz, lift, stand_at, thing_lift):
     """Q1: how far (tiles) gf2glb draws a tree, hedge or boulder `t` above where the model has it: the one move of the part that holds its foot.
     On FireRed's ground (or reshaped ground the model drew) that part is seated on the ground the game draws (`stand_at`, model units; None where
