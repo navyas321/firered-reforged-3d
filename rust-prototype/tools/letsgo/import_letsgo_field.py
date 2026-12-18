@@ -4511,6 +4511,15 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     for (x, z), v in lowered.items():
         if heights['cover'][z][x] < 0.5:
             heights['cover'][z][x] = v
+    # A fence cell a Let's Go fill piece lies on (a rock or stair fill of its neighbour) is covered by it: the game stands its plain white filler fence
+    # only where nothing of Let's Go's is (Saffron Connection (22,1), (27,0)).
+    if sources and os.path.exists(fills_path):
+        piece_fence = area_rules.fence_cells_a_fill_piece_touches(
+            fm, heights['cover'], area_rules.standing_boxes(world_fit.glb_triangles(fills_path, materials=True)))
+        for x, z in piece_fence:
+            heights['cover'][z][x] = 1.0
+        if piece_fence:
+            log(f'{mid}: {len(piece_fence)} fence cell(s) a fill piece lies on were left to the game filler: covered by the piece')
     if cave and not stand:
         rock = cave_rock(mid, fm, out, entries_out, heights, models.work, log)
         if rock:

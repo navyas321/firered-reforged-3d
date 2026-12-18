@@ -481,6 +481,23 @@ def test_a_cell_with_a_real_triangle_or_no_cover_or_another_kind_is_left_alone()
     assert area_rules.fence_cells_nothing_touches(fm, cover, [(-0.4, 0.4, -0.4, 0.4)]) == []
 
 
+def test_a_fence_cell_a_fill_piece_lies_on_is_not_left_to_the_game_filler():
+    # Saffron Connection (22,1) and (27,0): fence cells (metatiles 246 and 244, in the map's fence_metatiles) the planner drew no fence on (cover under half),
+    # with a rock fill piece of the stairs lying on them: the game stood its plain white filler fence beside the rock.
+    fm = made_map(['XXXX'], fence_metatiles=[246, 244])
+    fm['cells'] = [246, 244, 246, 5]
+    cover = [[0.0, 0.49, 0.0, 0.0]]
+    rock = [(-0.4, 0.4, -0.4, 0.4), (0.7, 1.6, 0.0, 0.3)]      # a piece on cell 0 and one across cells 1 and 2 (to x 1.6 reaches cell 2's square)
+    assert area_rules.fence_cells_a_fill_piece_touches(fm, cover, rock) == [(0, 0), (1, 0), (2, 0)]
+    # a fence cell nothing touches still gets its fence (the game's filler); a cell of another kind (5) is not a fence cell
+    assert area_rules.fence_cells_a_fill_piece_touches(fm, cover, [(-0.4, 0.4, -0.4, 0.4)]) == [(0, 0)]
+    assert area_rules.fence_cells_a_fill_piece_touches(fm, cover, [(2.6, 3.4, 0, 0)]) == []
+    # a cell with a real piece drawn on it (cover 1.0 once drawn) is unchanged
+    assert area_rules.fence_cells_a_fill_piece_touches(fm, [[1.0, 1.0, 1.0, 1.0]], rock) == []
+    # a box that only reaches a cell's edge does not touch it
+    assert area_rules.fence_cells_a_fill_piece_touches(fm, cover, [(-0.4, 0.5, 0, 0)]) == [(0, 0)]
+
+
 # --- BUG-b63569f9 (D-1174, D-1175): a bare stone cell stands a mound, not a flat slab -------------------------------------------------
 
 def rock_slab(centre, width, high, depth=None, key=(0, 1)):
