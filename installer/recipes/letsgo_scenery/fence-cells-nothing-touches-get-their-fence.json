@@ -1,0 +1,11 @@
+{
+  "id": "fence-cells-nothing-touches-get-their-fence",
+  "areas": [
+    "route8",
+    "saffron",
+    "saffron_connection"
+  ],
+  "changes": "A blocked cell FireRed gives a fence that nothing the area draws touches was held covered by a building's or bridge's box, so no fence was planned there and neither a Let's Go piece nor the game's own filler drew it: Route 8 (21..25,13) and Saffron Connection (45..47,22) stood bare. Such a cell is now uncovered and gets the area's fence fill. The ground under a covered cell (asphalt, paving) no longer counts as something drawn there, and a tree's or sign's shadow picture in the area's fills is written blended by its own transparency, as the area's own shadows already are, so no black squares lie round it.",
+  "gains": "a post or railing FireRed has on a cell is drawn there, not left as a gap",
+  "at": "1.0.1"
+}
