@@ -76,6 +76,29 @@ def test_a_card_with_no_authored_ground_under_it_stops_by_name():
         seats(None)
 
 
+def cut_tree():
+    """One small tree drawn as two cards that only a third triangle joins (the part is one), at x 0 (foot y 0.5) and x 3 (foot y 0.2, the lower).
+    The low-crown cut (SF-15) takes that third triangle: the drawn list holds the two cards alone, so the tree is two pieces in one part."""
+    pos = [(0.0, 0.5, 0.0), (0.4, 0.5, 0.0), (0.0, 1.0, 0.0), (3.0, 0.2, 0.0), (3.4, 0.2, 0.0), (3.0, 0.7, 0.0), (1.5, 1.5, 0.0)]
+    a, b, joint = (CARD, CARD_SHADER, (0, 1, 2)), (CARD, CARD_SHADER, (3, 4, 5)), (CARD, CARD_SHADER, (2, 5, 6))
+    return pos, [a, b, joint], [a, b]
+
+
+def test_a_cut_card_tree_of_one_part_is_not_a_clash_and_the_part_takes_the_lowest_cards_seat():
+    pos, whole, drawn = cut_tree()
+    comps = gf2glb.components(len(pos), [t[2] for t in whole])
+    assert len([c for c in comps if len(c) > 1]) == 1, 'the joining triangle makes the tree one part'
+    pieces = scenery_kinds.standing_pieces(drawn, lambda v: pos[v], {})
+    assert len(pieces) == 2 and all(p['card'] for p in pieces), 'with that triangle cut the tree is two pieces'
+    stand, authored = (lambda x, z: 10.0 + x), (lambda x, z: 0.5)
+    dy, exact, clash = scenery_kinds.standing_seats(pieces, pos, comps, stand, authored)
+    part = {v: ci for ci, comp in enumerate(comps) for v in comp}
+    assert not clash, 'two fragments of one cut card tree are one tree: no clash'
+    assert dy[part[0]] == dy[part[3]] == 13.0 - 0.5, "the part moves together, by the seat of its lowest card (foot y 0.2, at x 3)"
+    assert exact == {}
+    scenery_kinds.refuse_clash(clash, 'route2')
+
+
 def test_the_census_judges_the_grove_of_a_node_as_one_piece_on_its_lowest_vertex():
     pos, tris = grove()
     got = scenery_kinds.standing_pieces(tris, lambda v: pos[v], {})

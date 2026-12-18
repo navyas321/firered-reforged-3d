@@ -461,14 +461,31 @@ def standing_seats(pieces, pos, comps, stand, authored=None):
             else:
                 seat[i] = (g - y, y, g)
     dy, exact, clash = {}, {}, set()
+    # Cards of one part (Route 2): the part is one tree whose cards the crown cut (SF-15) left apart in the DRAWN list, so
+    # its pieces are fragments of one tree and not two standing things: the part takes the seat of its lowest card (the lowest foot, then the
+    # first piece) and the fragments move with it. A card against a trunk, or two trunks, still clash.
+    lowest_card, other_in_part = {}, set()
     for i, p in enumerate(pieces):
         own = i if p['foot'] is not None else p['follows']
         if own not in seat:
             continue
-        d = seat[own][0]
         for v in p['verts']:
-            if dy.setdefault(owner[v], d) != d:
-                clash.add(owner[v])
+            r = owner[v]
+            if not p['card']:
+                other_in_part.add(r)
+            elif i in seat:
+                key = (pos[p['foot']][1], i)
+                if r not in lowest_card or key < lowest_card[r][0]:
+                    lowest_card[r] = (key, seat[i][0])
+    for i, p in enumerate(pieces):
+        own = i if p['foot'] is not None else p['follows']
+        if own not in seat:
+            continue
+        for v in p['verts']:
+            r = owner[v]
+            d = lowest_card[r][1] if p['card'] and r not in other_in_part else seat[own][0]
+            if dy.setdefault(r, d) != d:
+                clash.add(r)
         if p['foot'] is not None and not p['card']:
             _, y, g = seat[i]
             for v in p['verts']:
