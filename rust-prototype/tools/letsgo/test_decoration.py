@@ -238,12 +238,29 @@ TUFT_MAPS = [
     'seafoam_islands_b2f', 'seafoam_islands_b3f', 'ssanne_exterior', 'vermilion']
 
 
-def test_the_wide_rock_fence_row_names_every_map_whose_bare_fence_cell_the_rule_reaches():
-    # The row names the maps the triangle rule changes beyond the box rule's own row (Route 8, Saffron, Saffron Connection): Route 11 (66,12)
-    # and Route 21 North (3,14), where a wide sea rock's box, not its triangle, lay over the cell. A map the rule reaches that the row misses
-    # keeps the old files on an update; add it here and to the row together.
+WIDE_ROCK_FENCE_MAPS = ['cerulean', 'route10', 'route11', 'route14', 'route17', 'route21_north', 'route4', 'route5', 'route8', 'saffron', 'vermilion', 'viridian']
+
+
+def _wide_rock_row():
     import json
     root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery')
-    row = json.load(open(os.path.join(root, 'fence-cells-under-a-wide-rock-box-get-their-fence.json'), encoding='utf-8'))
+    return json.load(open(os.path.join(root, 'fence-cells-under-a-wide-rock-box-get-their-fence.json'), encoding='utf-8'))
+
+
+def test_the_wide_rock_fence_row_names_the_maps_the_triangle_rule_reaches():
+    row = _wide_rock_row()
     assert row['at'] == '1.1.1'
-    assert sorted(row['areas']) == ['route11', 'route21_north']
+    assert sorted(row['areas']) == WIDE_ROCK_FENCE_MAPS
+
+
+def test_the_wide_rock_fence_row_is_what_the_shipped_files_say():
+    """With the made files of a shipped 1.0.0 install (FIRERED_SHIPPED_LETSGO = its assets/letsgo): the maps with a fence cell the old box test
+    called touched and the triangle test does not (cerulean (6,30), route21_north (3,14) and 14 more cells, ... 11 maps), plus route11, whose
+    (66,12) the box test already reached but the 1.1.0 row did not name. A map the rule reaches that the row misses keeps its old files."""
+    folder = os.environ.get('FIRERED_SHIPPED_LETSGO')
+    if not folder:
+        print('skipped: FIRERED_SHIPPED_LETSGO is not set: needs the made files of a 1.0.0 install')
+        return
+    import fence_row_maps
+    found = {m for m, (tri, box) in fence_row_maps.maps_reached(folder).items() if set(tri) - set(box)}
+    assert sorted(found | {'route11'}) == sorted(_wide_rock_row()['areas'])
