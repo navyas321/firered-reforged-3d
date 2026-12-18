@@ -2434,12 +2434,12 @@ def wants_footprint_fits(cave, north):
 
 def wants_tree_fits(cave, north):
     """SF-15 and its crown cut: the tree fit runs on a map that is not a cave."""
-    return bool(not cave and north)      # STUB: the old gate
+    return not cave
 
 
 def tree_fit_maps(maps, rows_by_map):
     """The maps the tree fit newly reaches: made by this importer, not `north`, not a cave (the maps `north` already carries are in the row of 1.1.0)."""
-    return []      # STUB
+    return sorted(m for m, v in maps.items() if not v.get('released') and not v.get('north') and m in rows_by_map and not any(r['cave'] for r in rows_by_map[m]))
 
 
 def scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprints, entry_cells, thing_dy, north):
