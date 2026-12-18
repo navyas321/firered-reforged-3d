@@ -135,6 +135,9 @@ pub(super) struct Model {
     /// The highest rate the Walk and Run clips may be played at (`clip_rate`, [Idle, Walk, Run]; 0 = the usual edge): written by the importer for a
     /// clip whose true rate is above it and stands the foot there (gait::choose_edged).
     edge: [f32; 3],
+    /// The lowest FireRed pace (tiles a second) at which this kind's feet cannot keep the ground (`hop_over`; 0 = none): a follower at or above it hops
+    /// on its standing clip (gait::hops).
+    hop_over: f32,
     /// The Walk and Run clips that slide as they are, with the curve they are played through (gait::Warp; the importer's `clip_warp`).
     warp: [Option<firered_native_prototype::gait::Warp>; 3],
     /// Length of the Idle clip in seconds, from the importer (1.4 for older imports).
@@ -340,6 +343,10 @@ impl Catalog {
             "static" => Movement::Static,
             _ => Movement::Walk(speed),
         })
+    }
+    /// Whether this kind's follower hops on its standing clip at `pace` (the importer's `hop_over`, gait::hops).
+    pub(super) fn hops(&self, key: &str, pace: Option<f32>) -> bool {
+        self.entry(key).is_some_and(|m| firered_native_prototype::gait::hops(m.hop_over, pace))
     }
     /// Local fix: NPC spawns must skip models that are not in the manifest (no Let's Go dump present).
     pub(super) fn has(&self, key: &str) -> bool {
@@ -2790,6 +2797,7 @@ pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
         plant: triple(&entry["plant_start_s"]),
         warp: clip_warps(&entry["clip_warp"]),
         edge: clip_rates(&entry["clip_rate"]),
+        hop_over: hop_over_pace(&entry["hop_over"]),
         idle_s: entry["idle_s"].as_f64().filter(|s| *s > 0.1).unwrap_or(1.4) as f32,
         float_m: entry["float_m"].as_f64().unwrap_or(0.) as f32,
         field_idle: entry["field_idle"].as_bool().unwrap_or(false),
@@ -2838,6 +2846,10 @@ fn clip_warps(v: &serde_json::Value) -> [Option<firered_native_prototype::gait::
         let knots: Vec<(f32, f32)> = w["knots"].as_array()?.iter().map(|k| Some((k.get(0)?.as_f64()? as f32, k.get(1)?.as_f64()? as f32))).collect::<Option<_>>()?;
         firered_native_prototype::gait::Warp::new(w["dur"].as_f64()? as f32, knots)
     })
+}
+/// The manifest's `hop_over`: the lowest FireRed pace (tiles a second) at which the kind hops (0 = never).
+fn hop_over_pace(v: &serde_json::Value) -> f32 {
+    v.as_f64().map(|x| x as f32).filter(|x| x.is_finite() && *x > 0.).unwrap_or(0.)
 }
 /// The manifest's `clip_rate`: the highest rate the Walk and Run clips may be played at (0 = the usual edge).
 fn clip_rates(v: &serde_json::Value) -> [f32; 3] {
@@ -3301,8 +3313,9 @@ pub(super) fn update(
                     root.mover = Default::default();
                     continue;
                 };
+                let hopping = catalog.hops(&root.key, follow.pace);
                 let hop = match catalog.movement(&root.key) {
-                    Some(firered_native_prototype::roam::Movement::Walk(_)) => 0.,
+                    Some(firered_native_prototype::roam::Movement::Walk(_)) if !hopping => 0.,
                     _ if d.moving => (d.gone.fract() * std::f32::consts::PI).sin() * firered_native_prototype::follower::HOP,
                     _ => 0.,
                 };
@@ -3510,8 +3523,9 @@ pub(super) fn update(
             },
             // Its walking clip plays while the trail moves, at the player's own pace; a kind with no walking clip hops on its idle.
             Role::Follower => match catalog.movement(&root.key) {
-                Some(firered_native_prototype::roam::Movement::Walk(_)) | None => (follow.drawn.is_some_and(|d| d.moving), follow.pace),
-                Some(_) => (false, None),
+                Some(firered_native_prototype::roam::Movement::Walk(_)) | None if !catalog.hops(&root.key, follow.pace) => (follow.drawn.is_some_and(|d| d.moving), follow.pace),
+                // a kind that hops (no walking clip, or feet that cannot keep the pace: `hop_over`) stands on its idle clip and lifts
+                _ => (false, None),
             },
             Role::Battle(_) | Role::Trainer(_) | Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) | Role::Mount => (false, None),
         };
@@ -5373,6 +5387,18 @@ mod tests {
         assert_eq!(super::clip_rates(&j(r#"[0, 6.5]"#)), [0., 6.5, 0.]);
         let entry = j(r#"{"file": "models/ariados/ariados.glb", "clip_rate": [0, 0, 4.95]}"#);
         assert_eq!(super::model_from_entry(&entry).edge, [0., 0., 4.95], "the catalog holds it");
+    }
+    /// foot-hop: the manifest's `hop_over` is a pace in tiles a second; missing, zero, negative and text are "none".
+    #[test]
+    fn a_hop_over_is_read_only_when_it_is_a_usable_pace() {
+        let j = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+        assert_eq!(super::hop_over_pace(&j("3.733")), 3.733);
+        for none in ["0", "-1.0", "\"x\"", "null", "[3.7]", "1e39"] {
+            assert_eq!(super::hop_over_pace(&j(none)), 0., "{none}");
+        }
+        let entry = j(r#"{"file": "models/nincada/nincada.glb", "hop_over": 3.733}"#);
+        assert_eq!(super::model_from_entry(&entry).hop_over, 3.733, "the catalog holds it");
+        assert_eq!(super::model_from_entry(&j(r#"{"file": "models/x/x.glb"}"#)).hop_over, 0., "an import from before it");
     }
     use std::collections::HashMap;
     /// BL-3183: a model's stride speeds are the importer's measured ones, the recorded speeds where a clip has none, and
