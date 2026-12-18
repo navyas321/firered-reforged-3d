@@ -28,6 +28,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 
 **Camera and ground**
 
+- **Cliffs and rock faces no longer stand over the next map's ground at the border.** A map's cliff and rock faces were cut at its edge only over ground and paving, so they could rise over cells of the map next to it (Saffron Connection's cliffs stood on 75 cells you walk on in Route 8); they are now cut at the edge like the ground.
 - **No more thin dotted black lines on the grass in Saffron City and on the road to it.** The shadows under trees and props lay at a flat height, so over a slope parts of them showed through the grass as broken lines; they now lie on the ground.
 - **Roads and lawns no longer turn see-through near the camera.** The fade that lets you see yourself through what stands between you and the camera also thinned flat ground and paving, which looked like smeared, see-through sheets (Saffron Connection shows it most). Roads, pavements and lawns are left whole now; walls, roofs, trees and props still fade.
 
@@ -65,6 +66,7 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - Route 5: the lift of its fences.
 - Route 16: its lower gate.
 - Lavender Town: the strips on its road.
+- Cliffs and rock at map borders: Cerulean City, Cinnabar Island, Fuchsia City, Lavender Town, Pallet Town, Pewter City, Routes 3, 4, 7, 11, 13, 14, 21 North, 21 South, 22, 23 and 24, Saffron Connection, Vermilion City and Viridian City.
 - Saffron City and the road to it: the shadows on the ground.
 - Pokémon: the Brilliant Diamond models Setup makes from your Brilliant Diamond files (their run speed is measured now), and Let's Go's mega Pidgeot and mega Aerodactyl, and the hop of the followers whose feet cannot keep the pace (the Brilliant Diamond models and Let's Go's own).
 - Music: the Gym Leader, Elite Four and Champion battle songs and the win song (made from your FireRed file; no map is remade).
