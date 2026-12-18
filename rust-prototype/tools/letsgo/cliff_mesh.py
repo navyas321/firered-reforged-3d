@@ -155,7 +155,13 @@ def band_templates(detail):
         templates[band] = variants
     # the outline every band has where one cell's piece meets the next one in the same plane: ONE function for all bands and variants (whichever two meet, they agree)
     every = [v for vs in templates.values() for v in vs]
-    rows = sorted({sv for v in every for sv, _ in v['middle']})
+    # the outline is straight between the rows EVERY variant has a vertex on at a cell's side edge (u = +-0.5): then whichever two variants meet, each one's own vertices lie
+    # on the same straight pieces and the seam has no hairline crack (a row only some variants have would be a bend the others cut across)
+    common = None
+    for v in every:
+        seam = {round(q[1], 3) for _, p, _ in v['pieces'] for q in p if abs(abs(q[0]) - 0.5) < 1e-6}
+        common = seam if common is None else common & seam
+    rows = sorted({0.0, 1.0} | {r for r in (common or ()) if 0 < r < 1})
     edge = [(sv, sum(_prof(v['middle'], sv) for v in every) / len(every)) for sv in rows]
     for v in every:
         v['edge'] = edge
@@ -309,35 +315,37 @@ def _knots(posts, ranges, cell, bh, r):
 
 
 def _lip_knots(posts, ranges, cell, bh):
-    """The lip row's 7 points: the lid row's, moved 0.12 out and 0.12 lower, so the bevel between them is 0.12 high and 0.12 deep. Straight parts move along the
-    side's outward normal; an outer corner's three knots at each end move together by the one vector that puts its end segment 0.12 out (along the corner's diagonal),
-    which keeps the rounding's own shape. A plain post's end does not move (the bevel there is a vertical face)."""
+    """The lip row's 7 points (x, y, z): straight parts are the lid row's moved 0.12 out along the side's normal and 0.12 lower, so the bevel is 0.12 high and 0.12
+    deep (normal y 0.71). At a plain post's end, and over an outer corner's rounding (the end knot and the two next to it), the lip row IS the lid row: the rounding
+    is only 0.08 to 0.16 long, shorter than the bevel is deep, and a bevel squeezed into it would be steeper than FLOOR_NORMAL (write_faces would then write
+    it as a wall face and its picture would smear). So no bevel is made there: the wall's top band reaches the lid."""
     x, z, side = cell
     lo, up, _ = ranges[cell]
     sx, sz = side
     lid = _knots(posts, ranges, cell, bh, 'lid')
     move = [(LIP * sx, LIP * sz)] * len(lid)
+    flat = set()
     for i, sign in ((0, -1), (len(lid) - 1, 1)):
         cx, cz = _end(x, z, side, sign)
         post = posts[(round(2 * cx), round(2 * cz))]
-        j = (1, 2, 3) if i == 0 else (5, 4, 3)       # the knots between this end and the next one that moves with the side
         if post['plain']:
-            mv = (0.0, 0.0)
+            flat.add(i)
         elif post['kind'] == 'outer':
-            ln = math.hypot(*post['dirv'])
-            ex, ez = post['dirv'][0] / ln, post['dirv'][1] / ln
-            dx, dz = lid[i][0] - lid[j[0]][0], lid[i][2] - lid[j[0]][2]
-            d = math.hypot(dx, dz) or 1.0
-            nx, nz = dz / d, -dx / d
-            if nx * sx + nz * sz < 0:
-                nx, nz = -nx, -nz
-            k = LIP / (nx * ex + nz * ez)
-            mv = (ex * k, ez * k)
-            move[j[0]] = mv
+            flat.update((i, 1, 2) if i == 0 else (i, 5, 4))
         else:
-            mv = (LIP * post['dirv'][0], LIP * post['dirv'][1])
-        move[i] = mv
-    return [(p[0] + mx, up * bh - LIP, p[2] + mz) for p, (mx, mz) in zip(lid, move)]
+            move[i] = (LIP * post['dirv'][0], LIP * post['dirv'][1])
+    if 2 in flat or 4 in flat:
+        # next to a rounding the lid row can jog (its offsets differ from the middle's): the middle knot goes out along the miter of its two segments' normals, so the
+        # bevel is 0.12 deep across each of them
+        ns = []
+        for a, b in ((2, 3), (3, 4)):
+            dx, dz = lid[b][0] - lid[a][0], lid[b][2] - lid[a][2]
+            ln = math.hypot(dx, dz) or 1.0
+            nx, nz = dz / ln, -dx / ln
+            ns.append((nx, nz) if nx * sx + nz * sz >= 0 else (-nx, -nz))
+        d = 1 + ns[0][0] * ns[1][0] + ns[0][1] * ns[1][1]
+        move[3] = (LIP * (ns[0][0] + ns[1][0]) / d, LIP * (ns[0][1] + ns[1][1]) / d)
+    return [(p[0] + (0.0 if k in flat else mx), up * bh - (0.0 if k in flat else LIP), p[2] + (0.0 if k in flat else mz)) for k, (p, (mx, mz)) in enumerate(zip(lid, move))]
 
 
 def _along(knots, u):
@@ -347,6 +355,12 @@ def _along(knots, u):
             f = (u - KNOT_U[i - 1]) / (KNOT_U[i] - KNOT_U[i - 1])
             return tuple(knots[i - 1][c] + (knots[i][c] - knots[i - 1][c]) * f for c in range(3))
     return knots[-1]
+
+
+def _slope3(a, b, c):
+    ux, uy, uz, vx, vy, vz = b[0] - a[0], b[1] - a[1], b[2] - a[2], c[0] - a[0], c[1] - a[1], c[2] - a[2]
+    nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+    return abs(ny) / (math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0)
 
 
 def _cross_y(a, b, c):
@@ -426,7 +440,18 @@ def mesh_faces(fm, ground, looks, is_wall, templates, holes=(), beds=(), made_fa
         lid, lip = _knots(posts, ranges, cell, bh, 'lid'), _knots(posts, ranges, cell, bh, 'lip')
         for k in range(len(KNOT_U) - 1):
             q = [lip[k], lip[k + 1], lid[k + 1], lid[k]]
-            made[lidkind].append(q if _cross_y(q[0], q[1], q[2]) > 0 else q[::-1])
+            if q[0] == q[3] and q[1] == q[2]:
+                continue      # the lip row is the lid row there: no bevel
+            # the quad faces up, and starts at the corner whose first three points give the steepest-up normal: write_faces reads a quad by those
+            best = None
+            for r in range(4):
+                for c in (q[r:] + q[:r], (q[r:] + q[:r])[::-1]):
+                    ny = _cross_y(c[0], c[1], c[2])
+                    if ny > 0:
+                        n3 = _slope3(c[0], c[1], c[2])
+                        if best is None or n3 > best[0]:
+                            best = (n3, c)
+            made[lidkind].append(best[1])
     for (x, z, side), (lo, up, grounded) in sorted(ranges.items()):
         sx, sz = side
         tx, tz = -sz, sx

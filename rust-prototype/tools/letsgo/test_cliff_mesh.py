@@ -52,7 +52,8 @@ def _edges(tris):
     for t in tris:
         k = [key(p) for p in t]
         for i in range(3):
-            es.append((k[i], k[(i + 1) % 3]))
+            if k[i] != k[(i + 1) % 3]:      # a zero-length edge (a bevel quad that is a triangle) is no edge
+                es.append((k[i], k[(i + 1) % 3]))
             pts[k[i]] = 1
     return es, list(pts)
 
@@ -101,7 +102,6 @@ def test_all_bands_of_a_map_stand_on_one_grid_and_the_walls_are_the_donors_heigh
     t, (made, meshes, grid) = build(fm, is_wall)
     ys = [p[1] for tris in meshes.values() for verts, _ in tris for p in verts] + [p[1] for quad in made['top'] for p in quad]      # the sides and the lids with their lips
     assert abs(max(ys) - 2.9) < 1e-6 and abs(min(ys)) < 1e-6
-    assert max(p[1] for tris in meshes.values() for verts, _ in tris for p in verts) < 2.9 - 0.1      # the sides end under the lip
     lid = {round(q[1], 6) for quad in made['top'] if len({round(p[1], 6) for p in quad}) == 1 for q in quad}      # the lids lie flat; the lips are not flat
     assert lid == {round(grid['n'] * grid['bh'], 6)}
     # a joint is where one band's pieces end and the next's begin: every cell's sides have the same joints (a post's joints may stand a little off the grid level,
@@ -331,6 +331,10 @@ def test_inner_joints_stand_within_eight_hundredths_of_their_level_and_not_all_o
 def test_the_side_picture_faces_down_almost_nowhere_and_every_lip_quad_is_a_bevel_twelve_hundredths_high():
     fm, is_wall = block(2, 8, 2, 6)
     t, (made, meshes, grid) = build(fm, is_wall)
+    _lips_are_bevels(made)
+    ls = {(x, z) for x in range(1, 6) for z in range(1, 3)} | {(x, z) for x in range(1, 3) for z in range(3, 7)}
+    _lips_are_bevels(build(dict(tiles=['.' * 8 for _ in range(8)]), lambda x, z: (x, z) in ls)[1][0])      # an L: inner and outer corners
+    _lips_are_bevels(build(dict(tiles=['.' * 11 for _ in range(7)]), lambda x, z: (x, z) in {(x, z) for x in range(2, 8) for z in (2, 4)})[1][0])      # a way one cell wide
     area = down = 0.0
     for ts in meshes.values():
         for verts, _ in ts:
@@ -339,17 +343,19 @@ def test_the_side_picture_faces_down_almost_nowhere_and_every_lip_quad_is_a_beve
             if n[1] < -0.5:
                 down += a
     assert down / area < 0.01, down / area
+
+
+def _lips_are_bevels(made):
     lips = [q for q in made['top'] if len({round(p[1], 6) for p in q}) > 1]
-    assert len(lips) == 6 * 2 * (7 + 5)          # 6 quads on each of the block's 24 sides' worth of edge: 2 x (7 + 5) cells
+    assert lips
     for q in lips:
         assert abs(max(p[1] for p in q) - min(p[1] for p in q) - 0.12) < 1e-6
         a, b, c = q[0], q[1], q[2]
         ux, uy, uz, vx, vy, vz = b[0] - a[0], b[1] - a[1], b[2] - a[2], c[0] - a[0], c[1] - a[1], c[2] - a[2]
         nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
         ln = math.sqrt(nx * nx + ny * ny + nz * nz)
-        # (the lid's rounding at an outer corner is only 0.08 to 0.16 long, shorter than the bevel is deep: the few quads there face up but do not all keep the slope)
-        near_corner = min(math.dist((a[0], a[2]), c) for c in ((1.5, 1.5), (1.5, 6.5), (8.5, 1.5), (8.5, 6.5))) < 0.65
-        assert (0.1 <= ny / ln) if near_corner else (0.65 <= ny / ln <= 0.80), 'a lip quad with normal y %.2f at %s' % (ny / ln, (round(a[0], 2), round(a[2], 2)))
+        # every quad, corners too: under FLOOR_NORMAL (0.65) write_faces would write it as a wall face and its picture would smear
+        assert ny / ln >= 0.65, 'a lip quad with normal y %.2f at %s' % (ny / ln, (round(a[0], 2), round(a[2], 2)))
 
 
 def test_a_post_between_two_lid_heights_stands_on_the_cell_plane_at_every_row():
@@ -397,3 +403,37 @@ def test_in_a_way_one_cell_wide_no_wall_vertex_is_more_than_a_tenth_inside_the_w
     assert [e for e, k in count.items() if k == 1 and not all(abs(p[1]) < 1e-6 for p in e)] == []
     foot_out = [1.5 - p[2] for p in _verts(meshes) if abs(p[1]) < 1e-6 and abs(p[0] - 4.5) < 1e-6 and p[2] < 1.5]
     assert foot_out and all(-1e-6 <= d <= 0.2 + 1e-6 for d in foot_out)
+
+
+def _kit_donor_path():
+    import pytest
+    path = next((p for p in KIT_DONOR if p and os.path.exists(p)), None)
+    if path is None:
+        pytest.skip('the kit donor glb is not here')
+    return path
+
+
+def test_with_the_kits_real_donor_the_walls_close_at_every_seam_corner_and_step_and_the_picture_is_not_squeezed():
+    """The real donor's pieces differ from one variant to the next, so two sides that meet in one plane must share their outline exactly (no hairline cracks that sparkle)."""
+    t = cliff_mesh.band_templates(stand_in.glb_faces(_kit_donor_path(), detail=True))
+    cells = {(x, z) for x in range(1, 7) for z in range(1, 3)} | {(x, z) for x in range(1, 3) for z in range(3, 8)} | {(x, z) for x in range(8, 10) for z in range(1, 3)}
+    fm = dict(tiles=['.' * 12 for _ in range(10)])
+    bh = 2.55 / 3
+    ground = lambda x, z: bh if (math.floor(x + .5), math.floor(z + .5)) == (3, 1) else 0.0      # one cell a band higher: a step
+    looks = dict(floor='f', wall='m', top='t', wall_height=2.55)
+    made, meshes, grid = cliff_mesh.mesh_faces(fm, ground, looks, lambda x, z: (x, z) in cells, t, made_faces=stand_in.made_faces, wall_runs=stand_in.wall_runs)
+    tris = [verts for ts in meshes.values() for verts, _ in ts] + [[q[0], q[1], q[2]] for q in made['top']] + [[q[0], q[2], q[3]] for q in made['top']]
+    es, pts = _edges(tris)
+    count = {}
+    for a, b in _split(es, pts):
+        count[frozenset((a, b))] = count.get(frozenset((a, b)), 0) + 1
+    wide = [e for e, k in count.items() if k == 1 and not all(abs(p[1]) < 1e-6 for p in e) and math.dist(*e) > 0.001]
+    assert wide == [], '%d open edges wider than 0.001, the first %s' % (len(wide), sorted(wide[0]) if wide else '')
+    # the picture per tile: no face squeezed to a line, and the picture runs about 1 along the height and 0.5 along the side
+    ratios = []
+    for ts in meshes.values():
+        for verts, uv in ts:
+            a = cliff_mesh._normal(verts)[1]
+            if a > 1e-9:
+                ratios.append(abs((uv[1][0] - uv[0][0]) * (uv[2][1] - uv[0][1]) - (uv[2][0] - uv[0][0]) * (uv[1][1] - uv[0][1])) / 2 / a)
+    assert min(ratios) >= 0.05, min(ratios)
