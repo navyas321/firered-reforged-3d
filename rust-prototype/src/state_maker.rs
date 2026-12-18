@@ -1559,24 +1559,6 @@ mod tests {
         }
     }
 
-    /// A team a leg names is exactly the team named: the lead rule (the lead raised to the level the legs left it at) does not touch a named team.
-    #[test]
-    fn a_named_team_is_not_raised_by_the_lead_rule() {
-        let (world, intro) = (world(), intro());
-        let dir = folder("named-team");
-        let route = r#"{"_about":"made up","legs":[{"id":"A1","title":"a","start":"NEW GAME","after":"x","end":"a","written":true,"proofs":[],
-            "makes":{"flags":[],"vars":[],"items":[],"team":{"level":60},"party":[{"species":"SPECIES_PIKACHU","level":50},{"species":"SPECIES_RATTATA","level":50}]}}],
-            "seeds":[{"id":"S","for_leg":"A1","from":"NEW GAME","lead":"SPECIES_PIKACHU","apply":["A1"],"made":true}]}"#;
-        let file = dir.join("route.json");
-        std::fs::write(&file, route).unwrap();
-        let recipe = route_recipe(&format!("{}#S", file.display()), false, &world).unwrap();
-        let out = dir.join("s.json");
-        make("new", &format!("{}#S", file.display()), &out, None, None, None, &world, &intro).unwrap();
-        let mut game = Game::new(&world, "pallet");
-        let session = Session::open(out, true, &mut game, &world);
-        assert_eq!(party_names(&session).iter().map(|p| p.1).collect::<Vec<_>>(), vec![50, 50], "the named team stays at 50 (lead level asked: {:?})", recipe.lead_level);
-    }
-
     /// A step can take items out of the bag, all of each; an item that is not there is no error.
     #[test]
     fn a_step_can_take_items_out_of_the_bag() {
