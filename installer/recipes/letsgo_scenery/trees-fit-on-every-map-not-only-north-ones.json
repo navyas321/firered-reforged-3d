@@ -1,0 +1,16 @@
+{
+  "id": "trees-fit-on-every-map-not-only-north-ones",
+  "areas": [
+    "cerulean",
+    "pewter",
+    "route2",
+    "route22",
+    "route3",
+    "route4",
+    "viridian",
+    "viridian_forest"
+  ],
+  "changes": "SF-15's tree fit (centre a tree on its blocked cell, scale to 85%, else cut the crown triangles that hang below head height over a cell one walks on) ran only on the maps that take the north rules; it now runs on these maps too",
+  "gains": "no crown or branch through the player's head where a tree stands beside a path on these maps",
+  "at": "1.2.0"
+}

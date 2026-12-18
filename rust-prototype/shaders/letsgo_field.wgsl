@@ -317,20 +317,21 @@ fn pokemon_colour(col: vec3<f32>, in: VertexOutput, turn: f32) -> vec3<f32> {
 // is what made leaf cards read as dark shards), the light falls off over a wide soft step, and the shaded
 // side is the colour tinted by the material's own shadow colour at the same brightness as Let's Go's.
 fn foliage_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
-    let col = pbr_input.material.base_color.rgb;
     var p = pbr_input;
     p.N = normalize(in.world_normal);
     let l = char_light(p);
+    var col = pbr_input.material.base_color.rgb;
     if (lg.kind == KIND_TREE && (lg.flags & F_T1) != 0u) {
-        // Let's Go's tree shader: the colour comes from its ramp (Texture02, bright at the top for full sun,
-        // deeper green lower down), looked up by how far round from the sun the canopy's rounded normal is.
-        // The importer baked the ramp's middle plus the leaf's detail into the base colour: the detail is
-        // kept, softened, over the ramp's colour for this light.
-        let v = mix(0.2, 0.6, smoothstep(0.1, 0.9, l.turn));
-        let ramp = textureSampleLevel(t1_tex, t1_smp, vec2<f32>(0.5, v), 0.0).rgb;
-        let mid = textureSampleLevel(t1_tex, t1_smp, vec2<f32>(0.5, 0.5), 0.0).rgb;
-        let detail = (col - mid) * 0.5;
-        return max(ramp + detail, vec3<f32>(0.0)) * (l.full / lg.light_ref);
+        // Let's Go's tree shader: the crown is painted by height from its ramp (Texture02, light at the top,
+        // deep at the foot), read at the model's second coordinates with v counted from the bottom. The importer
+        // baked the ramp's middle plus the leaf's detail into the base colour: the detail is kept at half strength.
+        var at = vec2<f32>(0.5, 0.5);
+#ifdef VERTEX_UVS_B
+        at = vec2<f32>(in.uv_b.x, 1.0 - clamp(in.uv_b.y, 0.0, 1.0));
+#endif
+        let ramp = textureSampleLevel(t1_tex, t1_smp, at, 0.0).rgb;
+        let mid = textureSampleLevel(t1_tex, t1_smp, vec2<f32>(at.x, 0.5), 0.0).rgb;
+        col = max(ramp + (col - mid) * 0.5, vec3<f32>(0.0));
     }
     let lit = 1.0 - smoothstep(0.3, 0.7, l.turn);
     let s = lg.shadow.rgb;

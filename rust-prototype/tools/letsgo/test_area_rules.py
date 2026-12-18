@@ -633,3 +633,32 @@ def test_a_thin_triangle_crossing_a_fence_cell_diagonally_touches_it():
     planned = _planned([tri], 6, 6)
     assert (3, 2) not in planned and (2, 1) not in planned and (4, 3) not in planned
     assert (0, 5) in planned and (3, 0) in planned and (1, 3) in planned, 'cells it does not cross are planned'
+
+
+def _fence_move(firered, reshaped, bent, change=8.89):
+    # how far a fence part (a solid part no seat sets down) moves in all, as the importer adds it: `lift` (on a FireRed-ground map, FireRed's
+    # ground minus the model's under the part's middle: the whole change) plus `thing_lift` where the rule asks for one (the same change minus
+    # the map's offset, 0.0 on such a map).
+    lift = change if firered else 0.0
+    thing = change if area_rules.wants_thing_lift(firered, reshaped, bent) else 0.0
+    return lift + thing
+
+
+def test_a_fence_on_a_firered_ground_map_with_reshaped_ground_moves_by_the_change_once():
+    # Route 5 (BUG: fences high in the sky seen from Cerulean): its fence group moved by 17.78 where the ground changed by 8.89, twice.
+    assert _fence_move(True, [[True]], False) == 8.89, 'lift is the whole change on FireRed ground: no second one'
+
+
+def test_a_firered_ground_map_with_no_reshaped_ground_moves_a_fence_by_the_change_once():
+    assert _fence_move(True, None, False) == 8.89
+
+
+def test_a_model_ground_map_with_reshaped_ground_still_moves_things_by_the_ground_change():
+    # there `lift` is only the map's constant offset, and the change under the part comes from thing_lift (guard on the other side)
+    assert area_rules.wants_thing_lift(False, [[True]], False)
+    assert area_rules.wants_thing_lift(False, None, True), 'a cave floor levelled (bent) too'
+    assert not area_rules.wants_thing_lift(False, None, False)
+
+
+def test_a_firered_ground_map_with_a_bent_floor_asks_for_no_second_move():
+    assert not area_rules.wants_thing_lift(True, None, True)
