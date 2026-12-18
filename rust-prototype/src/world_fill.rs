@@ -419,6 +419,24 @@ pub fn ground_quad_ledge_face(m: &Map, covered: &std::collections::HashSet<(i32,
     face
 }
 
+/// How far a covered ledge's quads are set back (tiles, straight down) from the ground the height file gives: Let's Go's cliff piece lies ON that ground's
+/// own step (the grid is read from the same model), so the quad drawn as plain ground there tied with the piece and hid it (Route 10 (3,65): a flat tan
+/// patch, no drop). Set this far back the piece is in front; where a piece does not reach, the ground still stands behind it (no hole).
+pub const LEDGE_SET_BACK: f32 = 0.1;
+
+/// The set-back of the ground quad centred at (`cx`, `cz`): `LEDGE_SET_BACK` where it is a face of a covered ledge cell (the quads the game's own face would
+/// have been drawn on), else nothing.
+pub fn ledge_quad_set_back(m: &Map, covered: &std::collections::HashSet<(i32, i32)>, walked_ground: bool, cx: f32, cz: f32, step: f32) -> f32 {
+    if !walked_ground || !m.in_bounds(Cell(cx.round() as i32, cz.round() as i32)) {
+        return 0.;
+    }
+    if ledge_face_quad(m, cx, cz, step) == Some(true) && ledge_face_owner(m, cx, cz).is_some_and(|c| covered.contains(&c)) {
+        LEDGE_SET_BACK
+    } else {
+        0.
+    }
+}
+
 /// The ledge cell whose jump edge the quad centred at (`cx`, `cz`) is the face of (`ledge_face_quad` said `Some(true)`): the cell itself, or the one beside it that drops onto this cell.
 pub fn ledge_face_owner(m: &Map, cx: f32, cz: f32) -> Option<(i32, i32)> {
     let (x, z) = (cx.round() as i32, cz.round() as i32);
@@ -1985,6 +2003,21 @@ mod tests {
         assert_eq!(ground_quad_ledge_face(&m, &covered, true, 0.0, 1.625, step), Some(false), "the foot-side quad of the same edge");
         assert_eq!(ground_quad_ledge_face(&m, &Default::default(), true, 0.0, 1.375, step), Some(true), "an uncovered ledge keeps today's face");
         assert_eq!(ground_quad_ledge_face(&m, &Default::default(), true, 0.0, 1.625, step), Some(true), "its foot side too");
+    }
+
+    #[test]
+    fn a_covered_ledges_quads_are_set_back_behind_the_piece_and_no_other_quad_is() {
+        // BUG-247379e8, Route 10 (3,65): the face quads of a covered ledge tied with Let's Go's piece lying on the same step; they are set back.
+        let mut m = map(&[".", "L", "."], vec![1; 3]);
+        m.behaviors = vec![0, MB_JUMP_SOUTH, 0];
+        let step = 0.25;
+        let covered: std::collections::HashSet<(i32, i32)> = [(0, 1)].into_iter().collect();
+        assert_eq!(ledge_quad_set_back(&m, &covered, true, 0.0, 1.375, step), LEDGE_SET_BACK, "the jump edge's quad in the covered cell");
+        assert_eq!(ledge_quad_set_back(&m, &covered, true, 0.0, 1.625, step), LEDGE_SET_BACK, "the foot-side quad of the same edge");
+        assert_eq!(ledge_quad_set_back(&m, &Default::default(), true, 0.0, 1.375, step), 0., "an uncovered ledge: its own face, not set back");
+        assert_eq!(ledge_quad_set_back(&m, &covered, true, 0.0, 1.875, step), 0., "the foot below the face is ordinary ground");
+        assert_eq!(ledge_quad_set_back(&m, &covered, false, 0.0, 1.375, step), 0., "a ground file that does not say walked_ground");
+        assert!(LEDGE_SET_BACK > 0.0 && LEDGE_SET_BACK < 0.25);
     }
 
     #[test]
