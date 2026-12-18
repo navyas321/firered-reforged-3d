@@ -10,12 +10,16 @@ def along_samples(res):
     return [(q + 0.5) / res - 0.5 for q in range(res)]
 
 
-def edge_level(fm, grid, res, maps, made, log=print, later=()):
+def edge_level(fm, grid, res, maps, made, log=print, later=(), water=None, fixed=None):
     """WR-7: how much to raise a map's own ground (made with base 0) so it meets the maps already made beside it:
     along each shared edge, the neighbour's height at the edge minus this map's, over the cells open in both maps
     (all the edge's cells if none is open). Several neighbours: the mean, weighted by their cells. Returns
     (offset, [(connection, [(edge cell's coordinate along the edge, residual)])]): what is left after the offset,
-    cell by cell along every shared edge (blend_edges takes it out near the edge, so no step is left at any cell)."""
+    cell by cell along every shared edge (blend_edges takes it out near the edge, so no step is left at any cell).
+    SF-9h: `water` ({map id: its water cells}): no level is measured on water. A pair of edge cells where either is water is left out, and an edge
+    with no dry pair measures nothing (weight 0, as a neighbour that is not made); a sea's bed is dug under its shore, so a level read there
+    dug the neighbour down (Route 20 to a dug bed under Route 19: down 2.06). `fixed`: the offset is this (flood_lift's), the residuals are taken against it."""
+    water = water or {}
     measured = []
     for c in fm['connections']:
         nb = made.get(c['map'])
@@ -40,6 +44,9 @@ def edge_level(fm, grid, res, maps, made, log=print, later=()):
             continue
         edge = world_fit.shared_edge(fm, maps[c['map']], c)
         cells = [(a, b) for a, b, both in edge if both] or [(a, b) for a, b, _ in edge]
+        if water:
+            dry_pair = lambda a, b: tuple(a) not in water.get(fm['id'], ()) and tuple(b) not in water.get(c['map'], ())
+            cells = [(a, b) for a, b in cells if dry_pair(a, b)]
         opposite = world_fit.OPPOSITE[c['direction']]
         diffs = []
         along = []
@@ -67,9 +74,11 @@ def edge_level(fm, grid, res, maps, made, log=print, later=()):
             measured.append((c, sum(diffs) / len(diffs), len(diffs), along, True))
             log(f"{fm['id']}: edge with {c['map']} ({c['direction']}): {len(diffs)} cell(s), the neighbour {sum(diffs) / len(diffs):+.3f} higher")
     if not measured:
-        return 0.0, []
+        return (0.0 if fixed is None else fixed), []
     total = sum(n for _, _, n, _, _ in measured)
     offset = sum(d * n for _, d, n, _, _ in measured) / total if total else 0.0
+    if fixed is not None:
+        offset = fixed
     # What is left after the offset: a made neighbour's difference less the offset; an unmade one's mean less the cell.
     left = [(c, [(k, r - (offset if rel else 0.0)) for k, r in along]) for c, _, _, along, rel in measured]
     return offset, [(c, cells) for c, cells in left if any(abs(r) > 0.005 for _, r in cells)]

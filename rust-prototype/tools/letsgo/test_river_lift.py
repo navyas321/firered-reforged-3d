@@ -21,7 +21,8 @@ def test_a_river_goes_down_with_its_bank_too_and_a_sea_still_never_goes_up():
     assert field.river_bank_lift('river_area04_00', [-1.0, -2.0]) == -1.5
     assert field.river_bank_lift('sea_00', [8.92]) is None
     assert field.river_bank_lift('river_area04_00', []) is None
-    assert field.area_sea_lift(8.92) == 0.0 and field.area_sea_lift(-2.15) == -2.15      # the coast's rule is as it was
+    # the sea's rule: water that goes on across a border never moves; only inner water (a lake on a plateau, whose model rose) rises with its model
+    assert field.area_sea_lift(8.92, sea=True) == 0.0 and field.area_sea_lift(-2.15, sea=True) == 0.0 and field.area_sea_lift(-2.15) == 0.0 and field.area_sea_lift(8.92) == 8.92
 
 
 def test_the_bed_lands_one_and_a_half_under_the_sheet_and_at_the_piers_feet():
@@ -35,4 +36,5 @@ def test_the_bed_lands_one_and_a_half_under_the_sheet_and_at_the_piers_feet():
 def test_the_water_file_loop_uses_the_river_lift_and_gives_a_river_no_seam_band():
     src = open(os.path.join(HERE, 'import_letsgo_field.py'), encoding='utf-8').read()
     assert 'river_up = river_bank_lift(name,' in src and 'down = river_up' in src
-    assert 'and river_up is None:\n                    def sea_band' in src.replace('\r\n', '\n')
+    # the sea's seam band is gone altogether: no water file is bent at a seam, so a river has none either
+    assert 'def sea_band' not in src and 'sea_band = None' in src
