@@ -19,11 +19,11 @@ pub const SCENERY_MOST: f32 = 0.85;
 pub const BUILDING_MOST: f32 = 0.6;
 
 /// The kinds of piece the fade never takes (the importer's material kinds, gf2glb.KIND_*; the shader's KIND_WATER, KIND_WAVE, KIND_SKY and
-/// KIND_CHAR): water (5) and its waves (6), the sky (7), and a person or Pokemon (8). BUG-3d7a0fff: RED surfs on the water and is drawn on
+/// KIND_CHAR, KIND_FIRE): water (5) and its waves (6), the sky (7), a person or Pokemon (8) and a fire Pokemon's flame (9: part of the Pokemon, it follows 8). BUG-3d7a0fff: RED surfs on the water and is drawn on
 /// the ground under it, with his carrier, so the water lay in the band above his waist (`amount`'s `above`): the dither cut a soft-edged
 /// square hole round him in it, about three tiles wide (the strip round the line to his head), down to the dark bed under it: at Route
 /// 23 (10, 95), where that ground is 1.38 under the water. FireRed's surf blob shows nothing of the kind.
-pub const UNFADED_KINDS: [u32; 4] = [5, 6, 7, 8];
+pub const UNFADED_KINDS: [u32; 5] = [5, 6, 7, 8, 9];
 
 /// Whether a piece of this material kind can be faded at all.
 pub fn fades(kind: u32) -> bool {
@@ -88,15 +88,16 @@ mod tests {
         let (eye, head) = ([10., 4.3436, 99.2], [10., 1.37 + 1.15, 95.]);
         let water = [10., 2.75, 97.];
         assert!(amount(eye, head, water, 1., false, false) > 0.8, "the rule by place alone would take the water: {}", amount(eye, head, water, 1., false, false));
-        for kind in [5, 6, 7, 8] {
+        // The flame (kind 9, a fire Pokemon's tail) is part of the Pokemon: it follows kind 8, so a follower's flame is never thinned while its body is not.
+        for kind in [5, 6, 7, 8, 9] {
             assert!(!fades(kind), "kind {kind} is never faded");
         }
-        for kind in [0, 1, 2, 3, 4, 9, 10] {
+        for kind in [0, 1, 2, 3, 4, 10] {
             assert!(fades(kind), "kind {kind} is faded as before");
         }
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         let line = shader.lines().skip_while(|l| !l.contains("// S-12: scenery on the line")).find(|l| l.trim_start().starts_with("if (fade_data.a.w > 0.0")).expect("the S-12 test");
-        for (name, kind) in [("KIND_WATER", 5), ("KIND_WAVE", 6), ("KIND_SKY", 7), ("KIND_CHAR", 8)] {
+        for (name, kind) in [("KIND_WATER", 5), ("KIND_WAVE", 6), ("KIND_SKY", 7), ("KIND_CHAR", 8), ("KIND_FIRE", 9)] {
             assert!(line.contains(&format!("lg.kind != {name}")), "the shader leaves {name} unfaded: {line}");
             assert!(shader.contains(&format!("const {name}: u32 = {kind}u;")), "{name} is {kind}");
         }
@@ -108,11 +109,11 @@ mod tests {
     /// faded as before.
     #[test]
     fn flat_ground_and_paving_on_the_camera_line_are_not_faded_but_a_wall_is() {
-        for kind in [0, 1, 2, 3, 4, 9, 10] {
+        for kind in [0, 1, 2, 3, 4, 10] {
             assert!(!fades_piece(kind, true), "kind {kind}: a flat ground or paving piece is never faded");
             assert!(fades_piece(kind, false), "kind {kind}: anything else is faded as before");
         }
-        for kind in [5, 6, 7, 8] {
+        for kind in [5, 6, 7, 8, 9] {
             assert!(!fades_piece(kind, false) && !fades_piece(kind, true), "kind {kind} is never faded");
         }
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
