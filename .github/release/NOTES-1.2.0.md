@@ -27,6 +27,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 
 **Sea**
 
+- **Route 10's and Route 23's rivers sit at their banks again.** In 1.1.0 they had sunk far below the ground; they lie level with their banks now.
 - **The sea floor no longer shows a signpost, a bridge, a fence or floor tiles.** Seen through the water, the floor was drawn with props and paving of the town beside it; it is now ground, sand or rock.
 - **The sea goes on past a map's open edge where FireRed's border is sea.** The flat lime-green strips of grass beyond a sea route's open edge are sea now.
 
@@ -74,6 +75,7 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - Celadon City: the houses beside its Gym.
 - Cerulean City: the house beside its Mart.
 - The sea floor: Celadon City, Fuchsia City, Routes 12, 13, 14, 18 and 19, Seafoam Islands B3F.
+- The rivers: Route 10 and Route 23.
 - Vermilion City and the S.S. Anne's dock: the sides of the harbour blocks.
 - Cliffs and rock at map borders: Cerulean City, Cinnabar Island, Fuchsia City, Lavender Town, Pallet Town, Pewter City, Routes 3, 4, 7, 11, 13, 14, 21 North, 21 South, 22, 23 and 24, Saffron Connection, Vermilion City and Viridian City.
 - Saffron City and the road to it: the shadows on the ground.
