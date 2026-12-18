@@ -137,12 +137,3 @@ def common_fit(pa, pb, face_a, face_b, axis, max_slope=MAX_SLOPE):
         return None
     return dict(mid=(pa['dy'] + pb['dy']) / 2.0, slope=slope)
 
-
-def mirror_source_ok(pa, free):
-    """BUG-70e70b97 (STUB, rule as it stood in make_join's mirror_fit): whether the placement `pa` of the copy drawn from one door can be mirrored for the other."""
-    return pa is not None and not pa['cells'] and not pa.get('cut')
-
-
-def stretch_for_placed(face, extent, plane, keep, scale=1.0):
-    """BUG-70e70b97 (STUB): the stretch a half placed at `scale` along the door axis needs to reach the plane (None: over the bound)."""
-    return stretch_needed(face, extent, plane, keep)

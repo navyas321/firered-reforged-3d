@@ -209,26 +209,31 @@ def test_the_parts_of_a_mirrored_placement_land_on_the_reflected_world_points():
         assert abs(world(m)[0] - (2 * plane - world(v)[0])) < 1e-9 and abs(world(m)[1] - world(v)[1]) < 1e-9 and m[1] == v[1]
 
 
-def test_a_west_copy_cut_over_its_own_sealed_row_still_mirrors_but_not_one_cut_over_a_cell_one_walks_on():
-    # BUG-70e70b97, candidate 1: Route 16's lower gate stood over (23,13), a cell of the sealed row (22..25, 13: free). Its placement is cut over that
-    # cell. A cut over the free cells alone leaves the copy clean, so it may be mirrored for the other door; a cut over a cell anyone can reach, or
-    # cells still covered, keeps today's refusal.
-    free = {(22, 13), (23, 13), (24, 13), (25, 13), (20, 13), (27, 13)}
-    assert J.mirror_source_ok(dict(cells=[], cut=[(23, 13)]), free), 'cut over the sealed row only: mirrors'
-    assert J.mirror_source_ok(dict(cells=[], cut=[]), free) and J.mirror_source_ok(dict(cells=[]), free)
-    assert not J.mirror_source_ok(dict(cells=[], cut=[(23, 13), (30, 9)]), free), 'a cut over a cell one can reach: refused as before'
-    assert not J.mirror_source_ok(dict(cells=[(24, 12)], cut=[]), free), 'a covered walkable cell: refused as before'
-    assert not J.mirror_source_ok(None, free)
+def _gate_entry(cell, kind='gate'):
+    return dict(map='m', kind=kind, cells=[cell])
 
 
-def test_a_copy_that_fits_only_below_full_size_is_stretched_within_a_cap_that_reaches_the_plane():
-    # BUG-70e70b97, candidate 2: the sealed row makes the lower gate fit at 0.8, so each half is 2.15 long from its door, not 2.69. To reach the plane
-    # (23.5, past it by the margin) it needs 1.40 of its placed size; the cap of D-595 (15%) counts against the model's FULL size: 0.8 * 1.40 = 1.12.
-    plane = 23.5
-    s = J.stretch_for_placed(20.5, 20.5 + 2.69 * 0.8, plane, 'low', scale=0.8)
-    assert s is not None and 1.39 < s < 1.42, 'the half reaches the plane'
-    assert 0.8 * s <= J.STRETCH_MAX, 'and stays within 15% of the model'
-    assert J.stretch_for_placed(26.5, 26.5 - 2.69 * 0.8, plane, 'high', scale=0.8) == s
-    assert J.stretch_for_placed(20.5, 20.5 + 2.69 * 0.5, plane, 'low', scale=0.5) is None, 'at half size the whole model would be stretched over 15%: refused'
-    assert J.stretch_for_placed(20.5, 23.19, plane, 'low', scale=1.0) == J.stretch_needed(20.5, 23.19, plane, 'low'), 'full size: unchanged'
-    assert J.stretch_for_placed(20.5, 24.0, plane, 'low', scale=0.8) == 1.0, 'a half that reaches the plane is left'
+def test_two_doors_on_one_row_are_one_building_when_the_blocked_cells_above_and_below_the_open_row_join_them():
+    # BUG-70e70b97, the real cause (the route16 one-map log: the pair (20,13)/(27,13) is dropped at one_building=False): both entries are on one row, so the
+    # box their cells span is that row alone, and Route 16's lower gate has an open (sealed) row between its two end walls (X....X): the walk over blocked
+    # cells never reaches the other door. The blocked rows of the gatehouse above and below join them. FireRed's gatehouse is 6 wide and 4 deep.
+    import import_letsgo_field as ilf
+    fm = dict(tiles=ROWS)
+    a, b = _gate_entry((2, 2)), _gate_entry((9, 2))
+    assert ilf.one_building(fm, a, b), 'the gatehouse rows above and below the open row make it one building'
+    open_ground = dict(tiles=['..............', '..............', '...X....X.....', '..............', '..............'])
+    assert not ilf.one_building(open_ground, a, b), 'two end walls with open ground round them are not one building'
+    solid_row = dict(tiles=['..............', '..............', '..XXXXXXXX....', '..............', '..............'])
+    assert ilf.one_building(solid_row, a, b), 'a row of blocked cells between the doors still joins them (as before)'
+    assert not ilf.one_building(fm, a, dict(_gate_entry((9, 2)), map='other')), 'another map: never'
+    far = dict(tiles=['XXXXXXXXXXXXXX', 'X............X', 'X..X....X....X', 'X............X', 'XXXXXXXXXXXXXX'])
+    assert not ilf.one_building(far, a, b), 'a wall two rows away is another building: only the row beside the doors counts'
+
+
+def test_the_setup_row_names_route16_the_one_map_where_a_pair_of_doors_is_newly_one_building():
+    # measured over every map's entries (world_fit.entries): of the pairs of entries of one map, only Route 16's (20,13)/(27,13) changes outdoors
+    # (the pairs the check also changes are inside Saffron's Gym and the Celadon Condo, which this importer does not make).
+    import json
+    row = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
+                                      'route16-lower-gate-doors-are-one-building-for-the-join.json'), encoding='utf-8'))
+    assert row['areas'] == ['route16'] and row['at'] == '1.2.0'
