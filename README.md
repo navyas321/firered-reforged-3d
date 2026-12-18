@@ -187,7 +187,9 @@ Battle music and the fixed Let's Go models are made from your own files during s
 Faults we know of:
 
 - In the Safari Zone you can step slightly into one fence base, and two or three cells block you with nothing drawn there.
+- Flat lime-green strips of land stand where FireRed has sea past a map's open edge (Route 19, Route 20 and Vermilion City's harbour show it most; Cinnabar Island and Routes 12, 13, 14, 16, 17, 18 and 21 are named by the same rule); beyond them the sea gives way to sky.
 - The game can pause for a moment as you cross from one map into the next.
+- A few Pokémon that follow you slide their feet when you run.
 - In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop.
 - Part of what comes after the credits has not been played through yet: the second League run, the Trainer Tower, ARTICUNO, Navel Rock and Birth Island, the Master Trainers and MELTAN. The ice puzzle in Icefall Cave has not been walked through either.
 
