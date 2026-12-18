@@ -1091,26 +1091,23 @@ fn lg_blend(lg: &serde_json::Value) -> Result<Option<(AlphaMode, bool)>, String>
 /// Whether a tree is drawn from its second picture as a colour ramp, read by height: a Let's Go broadleaf tree
 /// (FieldTreeShader04 or 05) is, whatever the file's `tex1` says; a conifer (02), a hedge (01) or anything else is not.
 fn uses_ramp(shader: &str) -> bool {
-    let _ = shader;
-    false // STUB
+    matches!(shader, "FieldTreeShader04" | "FieldTreeShader05")
 }
 
-/// A material's flag bits with the ramp bit (bit 1) cleared when the material is a tree that does not use a ramp.
+/// A material's flag bits with the ramp bit (bit 1) cleared when the material is a tree that does not use a ramp: a conifer's
+/// second picture is another colour picture (S-6), read as a ramp it drew the conifers grey-white.
 fn tree_bits(kind: u32, shader: &str, flags: u32) -> u32 {
-    let _ = (kind, shader);
-    flags // STUB
+    if kind == KIND_TREE && !uses_ramp(shader) { flags & !(1 << 1) } else { flags }
 }
 
 /// Whether a mesh of this material takes nothing from its vertex colours (a broadleaf tree: its colour is its ramp's).
 pub(super) fn wants_plain_vertices(lg: &serde_json::Value) -> bool {
-    let _ = lg;
-    false // STUB
+    uses_ramp(lg["shader"].as_str().unwrap_or(""))
 }
 
 /// Takes `ATTRIBUTE_COLOR` off a mesh; true when there was one to take off.
 pub(super) fn plain_vertices(mesh: &mut Mesh) -> bool {
-    let _ = mesh;
-    false // STUB
+    mesh.remove_attribute(Mesh::ATTRIBUTE_COLOR).is_some()
 }
 
 /// Marks a mesh entity `plain_broadleaf_trees` has seen.
@@ -1121,7 +1118,20 @@ pub(super) fn plain_broadleaf_trees(
     drawn: Query<(Entity, &Mesh3d, &GltfMaterialExtras), Without<PlainSeen>>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
-    let _ = (&mut c, &drawn, &mut meshes); // STUB
+    for (entity, mesh, extras) in &drawn {
+        let wanted = serde_json::from_str::<serde_json::Value>(&extras.value).is_ok_and(|j| wants_plain_vertices(&j["lg"]));
+        if !wanted {
+            c.entity(entity).insert(PlainSeen);
+            continue;
+        }
+        let Some(m) = meshes.get(&mesh.0) else { continue };
+        if m.attribute(Mesh::ATTRIBUTE_COLOR).is_some() {
+            if let Some(m) = meshes.get_mut(&mesh.0) {
+                plain_vertices(m);
+            }
+        }
+        c.entity(entity).insert(PlainSeen);
+    }
 }
 
 /// How far the camera's view of the player is faded through scenery (S-12): the radius round the line from the eye to the
@@ -2805,7 +2815,7 @@ mod plain_tree_tests {
         fn count(mut r: MessageReader<AssetEvent<Mesh>>, mut n: ResMut<Edits>) {
             n.0 += r.read().filter(|e| matches!(e, AssetEvent::Modified { .. })).count();
         }
-        app.add_plugins(MinimalPlugins).init_asset::<Mesh>().init_resource::<Edits>().add_systems(Update, (plain_broadleaf_trees, count).chain());
+        app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Mesh>().init_resource::<Edits>().add_systems(Update, (plain_broadleaf_trees, count).chain());
         let (kit, pallet, conifer);
         {
             let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
