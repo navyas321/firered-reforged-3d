@@ -292,6 +292,7 @@ def make_kind(job):
         # measured from the made clips (stride_speed.py); a flier or a crawler has none and keeps clip_speed.
         ops.append(('pop', 'stride_speed'))
         ops.append(('pop', 'clip_warp'))   # a curve made by an older stance rule is never kept
+        ops.append(('pop', 'clip_rate'))
         ops.append(('pop', 'plant_start_s'))
         ops.append(('update', stride_speed.import_fields(dst, key)))
         # Riding (RD-1, RD-4, RD-6): the speed the ride walk goes at (metres a second at the size drawn: the Origin's travel
