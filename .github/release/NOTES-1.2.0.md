@@ -17,14 +17,25 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Broadleaf trees' leaves are the right way up.** The leaf shapes of every broadleaf tree's crown were upside down (the solid part of the picture landed on the wrong cards, so a crown looked heavy and its holes were in the wrong places); they turn over now, on every map with such trees. This is in the game, not in the made files.
 - **Trees fitted to their cells on eight more maps.** A tree standing beside a path could hang its crown or low branches below head height over a cell you walk on, so you walked into leaves on Pewter City, Route 2, Route 3, Route 4, Route 22, Cerulean City, Viridian City and Viridian Forest. The fit that centres a tree on its cell and trims a crown that hangs over the path now runs there too.
 
+**Camera and ground**
+
+- **Roads and lawns no longer turn see-through near the camera.** The fade that lets you see yourself through what stands between you and the camera also thinned flat ground and paving, which looked like smeared, see-through sheets (Saffron Connection shows it most). Roads, pavements and lawns are left whole now; walls, roofs, trees and props still fade.
+
 **Crossing and caves**
 
-- **Less of a pause when you walk from one map into the next.** Walking over a border used to stop the game for a moment while the next maps' scenery files were read. While you walk toward a border, the files that crossing will bring into view are now read ahead of it, for the nearest border only.
+- **Less of a pause when you walk from one map into the next.** Walking over a border used to stop the game for a moment while the next maps' scenery files were read. While you walk toward a border, the game now reads ahead only what the place you are about to enter needs, and keeps the border it already holds. The pause is reduced, not gone: a short one can still show on the slowest computers.
 - **You no longer walk into cave rock.** In Rock Tunnel, Victory Road, Mt. Moon, Seafoam Islands, Cerulean Cave and the Diglett's Cave entrances, steep pieces of cliff and rock columns stood on cells you walk on, so you were drawn inside the rock; Setup now keeps only the floor there.
+- **Trees on a walkable cell lose their low crown, on 28 maps.** A tree standing on a cell you can walk on, beside a path, could hang its branches through your head; its low crown is now cut wherever its middle stands, on Pallet Town, Route 1 and 27 more maps (listed under Setup below).
+- **The sea goes on past a map's open edge where FireRed's border is sea.** The flat lime-green strips of grass beyond a sea route's open edge are sea now.
 
 **Battle**
 
+- **Gym Leaders, the Elite Four and the Champion fight to their own songs.** Their battles and the win song after a Gym Leader or the Champion now play FireRed's own music, not the ordinary trainer song.
 - **FLASH and HAZE fill the screen as FireRed's do, and CONFUSION shakes the attacker too.** FLASH's light and HAZE's fog were drawn on one of the two Pokémon; they now fill the middle of the frame, and CONFUSION draws its piece on the attacker as well as the target, as FireRed's scripts do.
+
+**Free Play**
+
+- **FREE PLAY is taken out.** The option and its limits (trainers only with MAP SCENES on, Mart clerks giving Poké Balls) are gone.
 
 **Setup**
 
@@ -34,17 +45,16 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 
 Your saves and settings are kept. Click **Update** in the new setup; these changes are in the made files, so Setup remakes the maps they touch from your own game files (an update that finds none has nothing to remake):
 
-- Trees: Cerulean City, Pewter City, Route 2, Route 3, Route 4, Route 22, Viridian City and Viridian Forest.
+- Trees: Celadon City, Cerulean City, Fuchsia City, Indigo Plateau, Pallet Town, Pewter City, Routes 1, 2, 3, 4, 8, 9, 10, 11, 14, 15, 18, 22 and 25, the four Safari Zone maps (Center, East, North and West), Saffron City, Saffron Connection, Vermilion City, Viridian City and Viridian Forest.
 - Fences: Cerulean City, Route 4, Route 5, Route 8, Route 10, Route 11, Route 14, Route 17, Route 21 North, Saffron City, Vermilion City and Viridian City.
 - Caves: Cerulean Cave 1F and 2F, Diglett's Cave (B1F and both entrances), Mt. Moon (1F, B1F, B2F), Rock Tunnel (1F, B1F), Seafoam Islands (1F, B1F, B2F, B3F), Victory Road (1F, 2F, 3F).
 - Route 5: the lift of its fences.
+- Music: the Gym Leader, Elite Four and Champion battle songs and the win song (made from your FireRed file; no map is remade).
 
-No remake is needed for the trees' colour and leaves, the battle pieces or Setup's log: they are in the game or in Setup, not in the made files.
+No remake is needed for the trees' colour and leaves, the crossing, the sea past a map's edge, the roads and lawns, the battle pieces or Setup's log: they are in the game or in Setup, not in the made files.
 
 **May still land before the cut (not merged yet: the list is trimmed at the cut and each one that merges moves up to What's new)**
 
-- Gym Leader, Elite Four and Champion songs in battle.
-- FREE PLAY taken out.
 - The README: a whole update, with new pictures.
 
 ### What you get
@@ -77,13 +87,9 @@ No remake is needed for the trees' colour and leaves, the battle pieces or Setup
 **Faults we know of:**
 
 - Game: In play-test runs, two long checks did not finish in time: the one that plays every move's look in battle, and the controller check through the team screen and the boxes.
-- Maps: Flat lime-green strips of land stand where FireRed has sea past a map's open edge (Route 19, Route 20 and Vermilion City's harbour show it most; Cinnabar Island and Routes 12, 13, 14, 16, 17, 18 and 21 are named by the same rule); beyond them the sea gives way to sky.
 - Game: A few Pokémon that follow you slide their feet when you run.
-- Battle: Every trainer battle plays the ordinary trainer song; Gym Leaders, the Elite Four and the Champion have no song of their own yet.
-- Maps: On Route 1 and in Pallet Town some tree crowns hang low over cells you can walk on, so you walk into leaves.
 - Story: The Icefall Cave's ice puzzle has not been walked through by a test run.
 - Story: Some of what comes after the credits has not been played through yet: the second League run, the Trainer Tower, ARTICUNO, Navel Rock and Birth Island, the Master Trainers and MELTAN.
-- Free play: In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop.
 - Maps: In the Safari Zone you can step slightly into one fence base.
 - Maps: In the Safari Zone, two or three cells block you with nothing drawn there.
 
