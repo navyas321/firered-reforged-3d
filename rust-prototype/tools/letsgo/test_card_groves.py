@@ -99,6 +99,18 @@ def test_a_cut_card_tree_of_one_part_is_not_a_clash_and_the_part_takes_the_lowes
     scenery_kinds.refuse_clash(clash, 'route2')
 
 
+def test_the_fragments_joined_in_one_part_are_counted_and_named_in_one_line_per_group():
+    pos, whole, drawn = cut_tree()
+    comps = gf2glb.components(len(pos), [t[2] for t in whole])
+    stand, authored = (lambda x, z: 10.0 + x), (lambda x, z: 0.5)
+    for tris, joined in ((drawn, 1), (whole, 0)):
+        pieces = scenery_kinds.standing_pieces(tris, lambda v: pos[v], {})
+        scenery_kinds.FOLDED[0] = 0
+        scenery_kinds.standing_seats(pieces, pos, comps, stand, authored)
+        assert scenery_kinds.FOLDED[0] == joined, 'one fragment joined when the joining triangle is cut, none when the tree is whole'
+    assert gf2glb.fold_line('route2_5.glb', 58, 1) == 'route2_5.glb, group 58: C39c: 1 card fragment(s) of one part take one seat'
+
+
 def test_the_census_judges_the_grove_of_a_node_as_one_piece_on_its_lowest_vertex():
     pos, tris = grove()
     got = scenery_kinds.standing_pieces(tris, lambda v: pos[v], {})

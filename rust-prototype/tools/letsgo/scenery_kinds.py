@@ -411,6 +411,8 @@ class CardNoGround(Exception):
         self.x, self.z, self.why = x, z, why
 
 
+FOLDED = [0]      # C39c: the card fragments the last standing_seats joined into one seat (the caller zeroes it before, reads it after)
+
 class StandingClash(Exception):
     """Two standing pieces of one part set down by different heights (standing_seats' third value): the part cannot follow both."""
 
@@ -464,7 +466,7 @@ def standing_seats(pieces, pos, comps, stand, authored=None):
     # Cards of one part (Route 2): the part is one tree whose cards the crown cut (SF-15) left apart in the DRAWN list, so
     # its pieces are fragments of one tree and not two standing things: the part takes the seat of its lowest card (the lowest foot, then the
     # first piece) and the fragments move with it. A card against a trunk, or two trunks, still clash.
-    lowest_card, other_in_part = {}, set()
+    lowest_card, other_in_part, cards_in = {}, set(), {}
     for i, p in enumerate(pieces):
         own = i if p['foot'] is not None else p['follows']
         if own not in seat:
@@ -474,9 +476,11 @@ def standing_seats(pieces, pos, comps, stand, authored=None):
             if not p['card']:
                 other_in_part.add(r)
             elif i in seat:
+                cards_in.setdefault(r, set()).add(i)
                 key = (pos[p['foot']][1], i)
                 if r not in lowest_card or key < lowest_card[r][0]:
                     lowest_card[r] = (key, seat[i][0])
+    FOLDED[0] += sum(len(c) - 1 for r, c in cards_in.items() if r not in other_in_part)
     for i, p in enumerate(pieces):
         own = i if p['foot'] is not None else p['follows']
         if own not in seat:
