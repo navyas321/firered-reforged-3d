@@ -977,13 +977,43 @@ def draws_sea(md):
                for mt in md['rec']['m']['materials'])
 
 
-def area_sea_lift(offset, laid=False, seam=0.0):
+def area_sea_lift(offset, laid=False, seam=0.0, sea=False):
     """SF-9h (BUG-18d92d0a): THE SEA NEVER MOVES. An area's water file stands at Let's Go's own level (the sea's -0.5) on every map, whatever the model
     under it did: SF-9e sent it down with its model and SF-9f bent it down further at the seams, which cut the one sea of Kanto into pieces
     at four levels (Route 19 to Route 20: a step of 2.07). Where land would be flooded the LAND comes up (`flood_lift`), never the sea. The one
-    exception is the plateau rule: a model that went up by more than PLATEAU takes its water with it. A laid sea (SV-8) keeps its own level.
+    exception is the plateau rule: a model that went up by more than PLATEAU takes its water with it, but only INNER water (a lake on a plateau): `sea` (the
+    model's water reaches or connects to a border where the water goes on across it, `border_sea_cells`) never lifts. A laid sea (SV-8) keeps its own level.
     `seam` is not read: the seams' bend of the sea is gone."""
-    return 0.0 if laid else (offset if offset > PLATEAU else 0.0)
+    return 0.0 if laid or sea else (offset if offset > PLATEAU else 0.0)
+
+
+def border_sea_cells(fm, maps):
+    """THE SEA IS ONE PLANE (Route 12): the water cells of `fm` that are sea: every four-neighbour group of its water cells ('W') that holds a cell on a border
+    where the cell across it, on the connected map, is water too. Water on both sides of a border is one body of water: it never lifts with a model (the plateau
+    rule is for water wholly inside one map: a lake on a plateau). `maps`: the maps by id (tiles); a map it does not hold is no neighbour."""
+    water = {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'W'}
+    w, d = len(fm['tiles'][0]), len(fm['tiles'])
+    touching = set()
+    for c in fm['connections']:
+        nb = maps.get(c['map'])
+        if not nb or not nb.get('tiles'):
+            continue
+        nw, nd = len(nb['tiles'][0]), len(nb['tiles'])
+        across = lambda x, z: nb['tiles'][z][x] == 'W' if 0 <= x < nw and 0 <= z < nd else False       # noqa: E731
+        if c['direction'] in ('up', 'down'):
+            z, nz = (0, nd - 1) if c['direction'] == 'up' else (d - 1, 0)
+            touching |= {(x, z) for x in range(w) if (x, z) in water and across(x - c['offset'], nz)}
+        else:
+            x, nx = (0, nw - 1) if c['direction'] == 'left' else (w - 1, 0)
+            touching |= {(x, z) for z in range(d) if (x, z) in water and across(nx, z - c['offset'])}
+    sea, todo = set(), list(touching)
+    while todo:
+        cell = todo.pop()
+        if cell in sea:
+            continue
+        sea.add(cell)
+        todo += [n for n in ((cell[0] + 1, cell[1]), (cell[0] - 1, cell[1]), (cell[0], cell[1] + 1), (cell[0], cell[1] - 1)) if n in water and n not in sea]
+    return sea
 
 
 def level_with_sea(fm, grid, res, maps, made, log, later, sea):
@@ -3823,7 +3853,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 # SF-9e (BUG-588436be): the sea goes down with its model, as the model's bridges do (CE-3); a laid sea keeps its own level (SV-8)
                 laid = bool(stand) or 'sea_root' in md
                 off = bridge_o if firered else md.get('offset', 0.0) + map_offset
-                down = area_sea_lift(off, laid=laid)
+                # Route 12: water that goes on across a border is the sea of the whole coast and stays at the datum
+                joined = bool(border_sea_cells(fm, maps) & {c for c in W_cells if not area_rules.beyond(md['seam'], *c)}) if 'seam' in md else False
+                down = area_sea_lift(off, laid=laid, sea=joined)
                 sea_band = None      # SF-9h: no seam bend of the sea
                 # the sea kept by triangle lies only on FireRed's water cells (and under its bridges) inside the map, on every map
                 cut = water_cut(tx, tz, sea_cells(set(W_cells) | set(under_bridge) | wet_land_cells(fm), model_wet, down), (w, h))

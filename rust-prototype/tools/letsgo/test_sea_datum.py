@@ -140,3 +140,37 @@ def test_the_ground_the_standing_pieces_are_set_on_is_the_ground_written_on_a_la
     plain = [row[:] for row in flat]
     field.lower_pond_beds(plain, res, area_rules.ponds(fm, ground))
     assert plain != written, "a pond's own level is not the bed under a laid sea: the old stand grid was wrong"
+
+
+def _sea_map(mid, rows, connections):
+    return dict(id=mid, tiles=rows, cells=[0] * (len(rows) * len(rows[0])), behaviors=[0] * (len(rows) * len(rows[0])), warps=[], connections=connections, props=[])
+
+
+def test_route_twelves_sea_joins_the_coast_so_its_models_never_lift_it():
+    """Route 12's three area models rose 0.76 to 0.88 (the plateau rule took their sheets to 0.26 to 0.38); their water goes on across the border into Route 13."""
+    twelve = _sea_map('r12', ['....', '.WW.', '.WW.', '.WWW'], [dict(direction='down', map='r13', offset=0)])
+    thirteen = _sea_map('r13', ['..W.', '..W.'], [dict(direction='up', map='r12', offset=0)])
+    maps = {'r12': twelve, 'r13': thirteen}
+    sea = field.border_sea_cells(twelve, maps)
+    assert {(1, 1), (2, 2), (2, 3)} <= sea, "the water that reaches the border is sea, and the water joined to it"
+    for rose in (0.76, 0.88, 0.76):
+        assert field.area_sea_lift(rose, sea=True) == 0.0, "its sheet stays at -0.5"
+
+
+def test_a_lake_wholly_inside_a_raised_model_still_rises_with_it():
+    """Ruin Valley's case, unchanged: water that touches no border where the water goes on is inner water, the plateau rule's."""
+    valley = _sea_map('v', ['....', '.WW.', '.WW.', '....'], [dict(direction='down', map='next', offset=0)])
+    nxt = _sea_map('next', ['WWWW'], [dict(direction='up', map='v', offset=0)])
+    maps = {'v': valley, 'next': nxt}
+    assert field.border_sea_cells(valley, maps) == set(), "water on the neighbour's side only: no pair of water both sides"
+    assert field.area_sea_lift(8.87, sea=False) == 8.87
+    assert field.area_sea_lift(0.76) == 0.76, "it rose above the plateau and takes its lake with it"
+
+
+def test_a_border_pair_needs_water_on_both_sides_and_follows_the_offset():
+    a = _sea_map('a', ['..W', '..W'], [dict(direction='right', map='b', offset=1)])
+    b = _sea_map('b', ['W...', 'W...', '....'], [dict(direction='left', map='a', offset=-1)])
+    assert field.border_sea_cells(a, {'a': a, 'b': b}) == {(2, 0), (2, 1)}
+    a2 = _sea_map('a2', ['..W', '..W'], [dict(direction='right', map='c', offset=1)])
+    c = _sea_map('c', ['....', 'W...', '....'], [dict(direction='left', map='a2', offset=-1)])
+    assert field.border_sea_cells(a2, {'a2': a2, 'c': c}) == set(), "the water across is on the other row (offset 1: a's row 1 meets c's row 0)"
