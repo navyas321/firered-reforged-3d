@@ -6977,6 +6977,38 @@ mod tests {
         assert!(largest.0 <= cap, "{largest:?} over {cap}");
     }
 
+    /// crossing-ahead: the property of the cap on a made-up world of three maps in a line (Viridian, Route 1, Pallet: the real maps, cut to their own
+    /// borders) whose middle map is the heaviest: at every cell and corner, with the held border's let-go line or without, and for the cap and
+    /// for two smaller ones, the weight of the drawn set plus the set asked ahead is never above the cap (or the drawn set itself when that alone
+    /// is over it). The cap is the middle map's drawn set, which holds all three.
+    #[test]
+    fn drawn_plus_ahead_never_passes_the_cap_in_a_three_map_world_whose_middle_map_is_the_heaviest() {
+        let mut world = real_world();
+        let line = ["viridian", "route1", "pallet"];
+        world.maps.retain(|m| line.contains(&m.id.as_str()));
+        for m in &mut world.maps {
+            m.connections.retain(|c| line.contains(&c.map.as_str()));
+            m.warps.clear();
+        }
+        assert_eq!(world.maps.len(), 3);
+        let weight = |id: &str| match id { "route1" => 100, "viridian" => 30, _ => 20 };
+        let cap = scene_cap(&world, &weight);
+        assert_eq!(cap, 150, "the middle map's drawn set holds all three");
+        let mut asked_somewhere = false;
+        for (id, at) in outdoor_cells(&world) {
+            let drawn = drawn_weight(&world, &id, &weight);
+            for cap in [cap, cap - 20, cap - 60] {
+                for held in [None, Some(world.map(&id).connections[0].map.clone())] {
+                    let (_, maps) = files_ahead_plan(&world, &id, at, held.as_deref(), 0, drawn, cap, &weight, &|_| true).unwrap();
+                    asked_somewhere |= !maps.is_empty();
+                    let total = drawn + maps.iter().map(|m| weight(m)).sum::<u64>();
+                    assert!(total <= cap.max(drawn), "{id} {at:?} cap {cap}: drawn {drawn} + ahead {maps:?} = {total}");
+                }
+            }
+        }
+        assert!(asked_somewhere, "the made-up world asks something ahead at some cell");
+    }
+
     /// crossing-ahead: the cap is the heaviest drawn set; a map that would pass it is left out and a lighter one after it is taken.
     #[test]
     fn the_cap_is_the_heaviest_drawn_set_and_a_map_over_it_is_skipped() {
@@ -7602,6 +7634,113 @@ mod keep_scenes_tests {
         let (now, kept, ids) = held(&app);
         assert_eq!(now, home, "scenery on again inside: the room is drawn");
         assert!(kept.is_empty() && ids.is_empty(), "scenery on again inside: nothing outdoor comes back: {kept:?} {ids:?}");
+    }
+}
+
+#[cfg(test)]
+mod keep_scenes_ahead_tests {
+    use super::*;
+    use bevy::asset::{io::Reader, AssetLoader, LoadContext};
+    use bevy::scene::ScenePlugin;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// Whether the stand-in reader lets a scene file land (only this test's app reads through it).
+    static OPEN: AtomicBool = AtomicBool::new(false);
+    /// Stands in for the glTF reader only: a `.glb` is an empty scene labelled `Scene0`, and its read does not end while `OPEN` is false. The asset
+    /// server, the load states and `keep_scenes` are the real ones.
+    #[derive(Default)]
+    struct GatedScenes;
+    impl AssetLoader for GatedScenes {
+        type Asset = Scene;
+        type Settings = bevy::gltf::GltfLoaderSettings;
+        type Error = std::io::Error;
+        async fn load(&self, _: &mut dyn Reader, _: &Self::Settings, load: &mut LoadContext<'_>) -> Result<Scene, Self::Error> {
+            while !OPEN.load(Ordering::SeqCst) {
+                bevy::tasks::futures_lite::future::yield_now().await;
+            }
+            load.add_labeled_asset("Scene0".to_string(), Scene::new(bevy::ecs::world::World::new()));
+            Ok(Scene::new(bevy::ecs::world::World::new()))
+        }
+        fn extensions(&self) -> &[&str] {
+            &["glb"]
+        }
+    }
+
+    /// crossing-ahead, `keep_scenes` itself (the real system on the real world data, Bevy's asset server): at Pallet Town's top border, while a
+    /// drawn file is still being read nothing is asked ahead; the frame the drawn set is in, the files of the nearest border (Route 1) are asked,
+    /// and on every frame after the same handles are held: none is asked again.
+    #[test]
+    fn nothing_is_asked_ahead_while_a_drawn_file_is_pending_and_the_nearest_border_is_asked_once_none_is() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let game = firered_native_prototype::Game::new(&world, "pallet");
+        let mut prefs = Preferences::load(Default::default());
+        prefs.letsgo_scenery = true;
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-keep-ahead-test-{}", firered_native_prototype::test_run_id()));
+        let mut scenery = models::Scenery::default();
+        for m in world.maps.iter().filter(|m| !m.indoor) {
+            let file = format!("fx/{}_0.glb", m.id);
+            std::fs::create_dir_all(dir.join(&file).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(&file), b"fixture").unwrap();
+            scenery.scenes.insert(m.id.clone(), vec![file]);
+        }
+        let here: Vec<String> = in_view(&world, "pallet").0.into_iter().map(|(id, _)| id).collect();
+        let mut want: Vec<String> = in_view(&world, "route1").0.into_iter().map(|(id, _)| id).filter(|id| !here.contains(id) && !world.map(id).indoor).collect();
+        want.sort();
+        assert!(!want.is_empty(), "Route 1's view brings maps Pallet Town's does not");
+        let top = Cell(world.map("pallet").width() as i32 / 2, 0);
+        OPEN.store(false, Ordering::SeqCst);
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin { file_path: dir.to_string_lossy().into(), ..default() }, ScenePlugin))
+            .init_asset_loader::<GatedScenes>()
+            .insert_resource(Simulation {
+                went_through: false,
+                free: firered_native_prototype::free::Controller::new(&game),
+                free_vector: [0.; 2],
+                free_active: false,
+                free_prev: None,
+                world: world.clone(),
+                game,
+                displayed: Vec3::ZERO,
+                blend: true,
+                ticks: 0,
+                accumulator: 0.,
+                controls: firered_native_prototype::Input::default(),
+                moving: false,
+                dirty: true,
+            })
+            .insert_resource(prefs)
+            .insert_resource(scenery)
+            .init_resource::<models::SceneResidency>()
+            .add_systems(Update, keep_scenes);
+        app.world_mut().resource_mut::<Simulation>().place("pallet", top, None);
+        let ahead = |app: &App| {
+            let h = app.world().resource::<models::SceneResidency>();
+            let mut ids: Vec<(String, Vec<AssetId<Scene>>)> = h.ahead.iter().map(|(m, hs)| (m.clone(), hs.iter().map(|h| h.id()).collect())).collect();
+            ids.sort();
+            ids
+        };
+        for _ in 0..30 {
+            app.update();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            assert!(ahead(&app).is_empty(), "a drawn file is still being read: nothing is asked ahead");
+        }
+        assert!(!app.world().resource::<models::SceneResidency>().handles.is_empty(), "the drawn set is asked");
+        OPEN.store(true, Ordering::SeqCst);
+        let mut frames = 0;
+        while ahead(&app).is_empty() {
+            app.update();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            frames += 1;
+            assert!(frames < 3000, "the drawn set never came in, or the ahead files were never asked");
+        }
+        let first = ahead(&app);
+        assert_eq!(first.iter().map(|(m, _)| m.clone()).collect::<Vec<_>>(), want, "exactly the nearest border's new maps");
+        assert_eq!(app.world().resource::<models::SceneResidency>().ahead_via.as_deref(), Some("route1"));
+        for _ in 0..20 {
+            app.update();
+            assert_eq!(ahead(&app), first, "the same files are held every frame after: none is asked again");
+        }
+        OPEN.store(false, Ordering::SeqCst);
     }
 }
 
