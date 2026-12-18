@@ -1149,7 +1149,7 @@ def two_sided(mat, mask):
     return bool(mask or mat['values'].get('CullMode', 0) == 2 or scenery_kinds.is_door_sheet(mat['name']))
 
 
-def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
+def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, water_lift=None, shift=None,
             skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, stand=None, authored=None, cut=None, band=None, band_ground=None, crowns=True,
             under=None, bridge_band=None, seat_moves_only=False, rock_all=False):
     """cut(material, ((x, z) of the three corners in model units)) -> None (the face is drawn whole) or the polygons of it to draw, each a list of
@@ -1165,6 +1165,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
     seat, seat_keys: the model's own ground (model units) and the shifted parts that stand on it (the signs): see `apply_shift`.
     flat(name, (centroid x, z, top y, corners), normal y): called for a triangle of a cliff or rock material; True lays the
     triangle's ground picture, not its face's (S-16: a cell one walks on never wears a cliff's face).
+    water_lift (SF-9h): the height (model units) a model's own water body takes in place of `lift`'s (the sea is the datum).
     thing_lift, is_ground: with both, an object that is not ground (a tree, a rock, a building: some material of it
     is not `is_ground(name)`) moves further by thing_lift(x, z) at its middle, where the ground itself was reshaped
     (the ground is never moved by it: its triangles there are `drop`ped and drawn by the game from the height map).
@@ -1335,6 +1336,13 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                             bridged.add(r)
                 exact = {v: y for v, y in exact.items() if owner[v] not in bridged}      # a bridge's own rule holds its parts
                 seated -= bridged
+            if water_lift is not None:
+                # SF-9h: a model's own water body (a sea sheet of its mesh) stays at the datum while the rest of the model takes `lift`.
+                for poly in mesh['polys']:
+                    mat = m['materials'][poly['material']]
+                    if scenery_kinds.is_water(mat['name'] or '') and (mat.get('shader') or '').startswith('FieldWaterShader0'):
+                        for r in {owner[v] for v in poly['faces']}:
+                            dy[r] = water_lift
             floor_v = set()
             if bent and floor_face is not None:
                 nv = cols.get(1)
