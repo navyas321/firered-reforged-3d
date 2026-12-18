@@ -13815,6 +13815,31 @@
    "parts": [
     {
      "kind": "mesh",
+     "shape": "glow",
+     "from": "start",
+     "to": "start",
+     "t0": 0.013,
+     "t1": 0.179,
+     "r": 0.375,
+     "ref": "user",
+     "grow": [
+      1,
+      1
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "pulse": true,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.06
+    },
+    {
+     "kind": "mesh",
      "shape": "ring",
      "from": "end",
      "to": "end",
@@ -13941,56 +13966,6 @@
     },
     {
      "kind": "emitter",
-     "from": "start",
-     "to": "end",
-     "t0": 0.031,
-     "t1": 0.271,
-     "count": 10,
-     "life": 0.188,
-     "speed": 0.3,
-     "spread": 30,
-     "size": [
-      0.1,
-      0.02
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "ref": "user",
-     "aim": "path",
-     "gravity": 0.0,
-     "picture": "ring",
-     "frames": 1,
-     "trail": true,
-     "white": 0.0,
-     "rises": false,
-     "dense": false,
-     "inward": false,
-     "area": 0.0,
-     "ramp": [
-      [
-       144,
-       96,
-       224
-      ],
-      [
-       255,
-       100,
-       170
-      ],
-      [
-       89,
-       35,
-       59
-      ]
-     ],
-     "dense_kind": "sparks",
-     "blend": "add",
-     "min_screen": 0.02
-    },
-    {
-     "kind": "emitter",
      "from": "end",
      "to": "end",
      "t0": 0.625,
@@ -14050,7 +14025,7 @@
    "num": 93,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "dd936c2975b4"
+   "signature": "5f0f9fb7db33"
   },
   "MOVE_CONSTRICT": {
    "recipe": "strike",
@@ -27508,12 +27483,12 @@
     {
      "kind": "mesh",
      "shape": "glow",
-     "from": "end",
-     "to": "end",
-     "t0": 0.356,
-     "t1": 0.8,
-     "r": 0.3,
-     "ref": "target",
+     "from": "mid",
+     "to": "mid",
+     "t0": 0.581,
+     "t1": 0.803,
+     "r": 0.8,
+     "ref": "user",
      "grow": [
       1,
       1
@@ -27532,9 +27507,9 @@
     },
     {
      "kind": "emitter",
-     "from": "end",
-     "to": "end",
-     "t0": 0.369,
+     "from": "mid",
+     "to": "mid",
+     "t0": 0.581,
      "t1": 0.97,
      "count": 3,
      "life": 0.6,
@@ -27548,7 +27523,7 @@
       1,
       0
      ],
-     "ref": "target",
+     "ref": "user",
      "aim": "out",
      "gravity": -0.2,
      "picture": "spark",
@@ -27558,7 +27533,7 @@
      "rises": false,
      "dense": false,
      "inward": false,
-     "area": 0.4,
+     "area": 0.0,
      "ramp": [
       [
        255,
@@ -27640,7 +27615,7 @@
    "num": 148,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "a229472c8cab"
+   "signature": "6415bcbc81ef"
   },
   "MOVE_FLATTER": {
    "recipe": "cloud",
@@ -32796,9 +32771,9 @@
    "parts": [
     {
      "kind": "emitter",
-     "from": "end",
-     "to": "end",
-     "t0": 0.344,
+     "from": "mid",
+     "to": "mid",
+     "t0": 0.581,
      "t1": 0.97,
      "count": 3,
      "life": 0.8,
@@ -32812,7 +32787,7 @@
       1,
       0
      ],
-     "ref": "target",
+     "ref": "user",
      "aim": "out",
      "gravity": 0.0,
      "picture": "soft",
@@ -32822,7 +32797,7 @@
      "rises": false,
      "dense": false,
      "inward": false,
-     "area": 0.4,
+     "area": 0.0,
      "ramp": [
       [
        255,
@@ -32846,9 +32821,9 @@
     },
     {
      "kind": "emitter",
-     "from": "end",
-     "to": "end",
-     "t0": 0.369,
+     "from": "mid",
+     "to": "mid",
+     "t0": 0.581,
      "t1": 0.97,
      "count": 4,
      "life": 0.6,
@@ -32862,7 +32837,7 @@
       1,
       0
      ],
-     "ref": "target",
+     "ref": "user",
      "aim": "out",
      "gravity": -0.5,
      "picture": "puff",
@@ -32872,7 +32847,7 @@
      "rises": false,
      "dense": true,
      "inward": false,
-     "area": 0.4,
+     "area": 0.0,
      "ramp": [
       [
        255,
@@ -32978,7 +32953,7 @@
    "num": 114,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "483ef48dd572"
+   "signature": "96ec776d3dac"
   },
   "MOVE_HEADBUTT": {
    "recipe": "strike",
