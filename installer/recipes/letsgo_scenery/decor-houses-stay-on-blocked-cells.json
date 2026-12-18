@@ -1,0 +1,9 @@
+{
+  "id": "decor-houses-stay-on-blocked-cells",
+  "areas": [
+    "celadon"
+  ],
+  "changes": "Celadon City's decorative houses (the houses Let's Go draws beside the real buildings) are no longer dropped for a roof that reaches over a walkway or an edge that meets a neighbouring building. A house standing on blocked ground stays where it was drawn, or moves with the building it belongs to; it is left out only when it would stand on ground you walk on or when another building already stands on most of its ground.",
+  "gains": "the decorative houses of Celadon City keep their walls",
+  "at": "1.0.1"
+}

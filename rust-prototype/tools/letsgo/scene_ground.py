@@ -594,6 +594,44 @@ def shear_y(path, axis, plane, slope):
     _write(path, j, blob)
 
 
+def dark_pocket(path, face, side, depth, floor, height, half=0.5, shade=(0.02, 0.02, 0.02)):
+    """BUG-2071c0c1: the dark inside of an opening cut into a building's wall: a floor-to-`height` box of four dark quads (back, two sides, top), open to the
+    front, `depth` cells deep from the wall face `face` (x, z in tiles) along `side` (the unit step into the wall), `half` cells either side of its middle.
+    Written into the glb under its root node (the building's `letsgo_root`: model units on tile coordinates), one dark material, both sides drawn."""
+    j, blob = _read(path)
+    root_i = next(i for i, n in enumerate(j["nodes"]) if n.get("name") == "letsgo_root")
+    tx, _, tz = j["nodes"][root_i].get("translation", [0.0, 0.0, 0.0])
+    sc = j["nodes"][root_i].get("scale", [1.0])[0]
+    fx, fz = face
+    sx, sz = side
+    px, pz = -sz, sx      # along the wall
+    def pt(u, v, y):      # u along the wall from the face's middle, v into the wall
+        return (fx + px * u + sx * v, y, fz + pz * u + sz * v)
+    y0, y1 = floor, floor + height
+    quads = [(pt(-half, depth, y0), pt(half, depth, y0), pt(half, depth, y1), pt(-half, depth, y1)),
+             (pt(-half, 0, y0), pt(-half, depth, y0), pt(-half, depth, y1), pt(-half, 0, y1)),
+             (pt(half, 0, y0), pt(half, depth, y0), pt(half, depth, y1), pt(half, 0, y1)),
+             (pt(-half, 0, y1), pt(half, 0, y1), pt(half, depth, y1), pt(-half, depth, y1))]
+    pos, idx = [], []
+    for q in quads:
+        base = len(pos)
+        for x, y, z in q:
+            pos.append(((x - tx) / sc, y / sc, (z - tz) / sc))
+        idx += [base, base + 1, base + 2, base, base + 2, base + 3]
+    flat = lambda vs: b"".join(struct.pack("<%df" % len(v), *v) for v in vs)
+    mm = ([min(p[k] for p in pos) for k in range(3)], [max(p[k] for p in pos) for k in range(3)])
+    attrs = dict(POSITION=_add(j, blob, flat(pos), "VEC3", 5126, 34962, len(pos), mm),
+                 NORMAL=_add(j, blob, flat([(0.0, 1.0, 0.0)] * len(pos)), "VEC3", 5126, 34962, len(pos)),
+                 TEXCOORD_0=_add(j, blob, flat([(0.0, 0.0)] * len(pos)), "VEC2", 5126, 34962, len(pos)))
+    ind = _add(j, blob, struct.pack("<%dH" % len(idx), *idx), "SCALAR", 5123, 34963, len(idx))
+    j.setdefault("materials", []).append(dict(name="dark_inside", doubleSided=True, pbrMetallicRoughness=dict(
+        baseColorFactor=[shade[0], shade[1], shade[2], 1.0], metallicFactor=0.0, roughnessFactor=1.0)))
+    j["meshes"].append(dict(name="dark_inside", primitives=[dict(attributes=attrs, indices=ind, material=len(j["materials"]) - 1)]))
+    j["nodes"].append(dict(name="dark_inside", mesh=len(j["meshes"]) - 1))
+    j["nodes"][root_i].setdefault("children", []).append(len(j["nodes"]) - 1)
+    _write(path, j, blob)
+
+
 def mirror_glb(path, axis, plane):
     """BUG-70e70b97 (a gate with ONE door of its own, drawn again from its other door): a placed building's glb reflected in the plane `axis` (0 = x, 2 = z) =
     `plane` (tile coordinates). Positions are reflected, normals flip along the axis, tangents too (and their handedness), and the triangles' winding turns so
