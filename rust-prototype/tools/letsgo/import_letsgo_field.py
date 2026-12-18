@@ -1017,10 +1017,16 @@ def own_water_lift(own_sea, off, joined):
     return None if area_sea_lift(off, sea=joined) > 0 else 0.0
 
 
-def border_sea_cells(fm, maps):
+def sea_water_to(joined):
+    """BUG-18d92d0a: where a sea body's sheet is put (model units, gf2glb.convert's `water_to`): the datum for water that is the sea, None for a pond or lake."""
+    return SEA_LEVEL / SCALE if joined else None
+
+
+def border_sea_cells(fm, maps, open_edge=False):
     """THE SEA IS ONE PLANE (Route 12): the water cells of `fm` that are sea: every four-neighbour group of its water cells ('W') that holds a cell on a border
     where the cell across it, on the connected map, is water too. Water on both sides of a border is one body of water: it never lifts with a model (the plateau
-    rule is for water wholly inside one map: a lake on a plateau). `maps`: the maps by id (tiles); a map it does not hold is no neighbour."""
+    rule is for water wholly inside one map: a lake on a plateau). `open_edge`: water on an edge row the connected map does not reach is the open sea, too
+    (Route 14). `maps`: the maps by id (tiles); a map it does not hold is no neighbour."""
     water = {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'W'}
     w, d = len(fm['tiles'][0]), len(fm['tiles'])
     touching = set()
@@ -1029,7 +1035,7 @@ def border_sea_cells(fm, maps):
         if not nb or not nb.get('tiles'):
             continue
         nw, nd = len(nb['tiles'][0]), len(nb['tiles'])
-        across = lambda x, z: nb['tiles'][z][x] == 'W' if 0 <= x < nw and 0 <= z < nd else False       # noqa: E731
+        across = lambda x, z: nb['tiles'][z][x] == 'W' if 0 <= x < nw and 0 <= z < nd else open_edge       # noqa: E731  (past the neighbour's rows: the open sea, when asked)
         if c['direction'] in ('up', 'down'):
             z, nz = (0, nd - 1) if c['direction'] == 'up' else (d - 1, 0)
             touching |= {(x, z) for x in range(w) if (x, z) in water and across(x - c['offset'], nz)}
@@ -4214,7 +4220,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                       if md['cave'] else (lambda n, ny: seam_cut_material(n))) if cuts else None
         band = (lambda x, z, tx=tx, tz=tz: blend_at(fm, band_residuals, x * s + tx, z * s + tz) / s) if band_residuals else None
         gf2glb.SEATED[0] = 0
-        info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, water_lift=own_water_lift(md.get('own_sea'), (bridge_o if firered else md['offset'] + map_offset), bool(border_sea_cells(fm, maps) & set(W_cells))), shift=md['shift'], skip_parts=skip,
+        info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, water_lift=own_water_lift(md.get('own_sea'), (bridge_o if firered else md['offset'] + map_offset), bool(border_sea_cells(fm, maps, open_edge=True) & set(W_cells))),
+                              water_to=sea_water_to(bool(md.get('own_sea')) and not stand and 'sea_root' not in md and bool(border_sea_cells(fm, maps, open_edge=True) & set(W_cells))), shift=md['shift'], skip_parts=skip,
                               open_cut=cuts, cut_ground=cut_ground,
                               band=band, band_ground=(lambda n, cave=md['cave']: ground_material(n, cave)) if band else None,
                               flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, bridge_move=md.get('bridge_move'), soft=scenery_kinds.soft_of(md['cave']), leave_out=gf2glb.is_edge_card if md['cave'] else None,
@@ -4249,7 +4256,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 laid = bool(stand) or 'sea_root' in md
                 off = bridge_o if firered else md.get('offset', 0.0) + map_offset
                 # Route 12: water that goes on across a border is the sea of the whole coast and stays at the datum
-                joined = bool(border_sea_cells(fm, maps) & {c for c in W_cells if not area_rules.beyond(md['seam'], *c)}) if 'seam' in md else False
+                joined = bool(border_sea_cells(fm, maps, open_edge=True) & {c for c in W_cells if not area_rules.beyond(md['seam'], *c)}) if 'seam' in md else False
                 down = area_sea_lift(off, laid=laid, sea=joined)
                 # BUG-18d92d0a: a river's water file lifts with its bank (river_bank_lift), up as well as down; a sea keeps the rule above
                 river_up = None
@@ -4263,8 +4270,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 sea_band = None      # SF-9h: no seam bend of the sea
                 # the sea kept by triangle lies only on FireRed's water cells (and under its bridges) inside the map, on every map
                 cut = water_cut(tx, tz, sea_cells(set(W_cells) | set(under_bridge) | wet_land_cells(fm), model_wet, down), (w, h))
-                info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root_, drop=drop, cut=cut, lift=(lambda x, z, d=down / SCALE: d) if down else None,
-                                     band=sea_band, band_ground=(lambda n: scenery_kinds.kind(n) == 'water') if sea_band else None)
+                to_datum = sea_water_to(joined and not laid and river_up is None)      # BUG-18d92d0a: the sea's sheet stands ON the datum, wherever its file was authored
+                info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root_, drop=drop, cut=cut, lift=(lambda x, z, d=down / SCALE: d) if (down or to_datum is not None) else None,
+                                     water_to=to_datum, band=sea_band, band_ground=(lambda n: scenery_kinds.kind(n) == 'water') if sea_band else None)
                 if without_meshes(dst, info):
                     log(mid, 'water from', area_, name, 'no water cell of this map is in it: no scene listed', info)
                     continue
