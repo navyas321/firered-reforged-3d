@@ -186,7 +186,7 @@ Battle music and the fixed Let's Go models are made from your own files during s
 
 Faults we know of:
 
-- A small tree whose crown draws flat bright green with dark slashes shows on 37 maps. One fence cell on Route 21 North's west shore is bare, and in the Safari Zone you can step slightly into one fence base, and two or three cells block you with nothing drawn there.
+- In the Safari Zone you can step slightly into one fence base, and two or three cells block you with nothing drawn there.
 - The game can pause for a moment as you cross from one map into the next.
 - In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop.
 - Part of what comes after the credits has not been played through yet: the second League run, the Trainer Tower, ARTICUNO, Navel Rock and Birth Island, the Master Trainers and MELTAN. The ice puzzle in Icefall Cave has not been walked through either.
