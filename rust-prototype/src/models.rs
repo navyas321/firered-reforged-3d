@@ -6369,3 +6369,95 @@ mod deck_piece_tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 }
+
+/// The shadow of a surfer and his mount (BUG-18d92d0a part 9, the owner's water record): a hard dark shadow of the mount and the rider lay on the
+/// bed seen through the sea, as a swimmer's did before (`SwimRing`, "it would lie on the sea bed seen through the water"). What floats on the water
+/// casts none: the player and the Pokemon he surfs on while he surfs (`surfing`), and every swimmer or tuber (`swim::lies`). Anything else keeps its shadow.
+pub(super) fn casts_shadow(role: &Role, key: &str, surfing: bool) -> bool {
+    if firered_native_prototype::swim::lies(key) && !matches!(role, Role::Battle(_)) {
+        return false;
+    }
+    !(surfing && matches!(role, Role::Player | Role::Mount))
+}
+
+/// Gives each field model's meshes the shadow `casts_shadow` says, each frame (the player and his mount change with his surfing).
+pub(super) fn afloat_casts_no_shadow(
+    mut c: Commands,
+    s: Res<Simulation>,
+    roots: Query<(Entity, &Character)>,
+    children: Query<&Children>,
+    marked: Query<(), With<bevy::light::NotShadowCaster>>,
+) {
+    set_shadows(&mut c, s.game.surf.is_some(), &roots, &children, &marked);
+}
+
+fn set_shadows(c: &mut Commands, surfing: bool, roots: &Query<(Entity, &Character)>, children: &Query<&Children>, marked: &Query<(), With<bevy::light::NotShadowCaster>>) {
+    for (entity, root) in roots {
+        if !matches!(root.role, Role::Player | Role::Mount) || !root.ready {
+            continue;
+        }
+        let casts = casts_shadow(&root.role, &root.key, surfing);
+        for child in children.iter_descendants(entity) {
+            match (casts, marked.contains(child)) {
+                (false, false) => { c.entity(child).insert(bevy::light::NotShadowCaster); }
+                (true, true) => { c.entity(child).remove::<bevy::light::NotShadowCaster>(); }
+                _ => {}
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod afloat_shadow_tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+
+    /// The rule: while he surfs, RED and his mount cast no shadow; ashore, or riding on land, they do; a Pokemon in a battle or a person on the
+    /// land is not touched by it.
+    #[test]
+    fn a_surfer_and_his_mount_cast_no_shadow_on_the_water_but_cast_it_ashore() {
+        assert!(!casts_shadow(&Role::Player, "Player_Red", true), "RED afloat on his mount");
+        assert!(!casts_shadow(&Role::Mount, "Lapras", true), "the mount afloat");
+        assert!(casts_shadow(&Role::Player, "Player_Red", false), "RED ashore");
+        assert!(casts_shadow(&Role::Mount, "Arcanine", false), "a land mount ashore");
+        assert!(casts_shadow(&Role::Npc(3), "Oldman", true), "a person on the land is not the surfer");
+        assert!(casts_shadow(&Role::Battle(0), "Lapras", true), "a battle model keeps its shadow");
+    }
+
+    /// The wiring: the meshes below a surfer's roots get `NotShadowCaster` the frame he surfs, and lose it when he steps ashore.
+    #[test]
+    fn the_meshes_under_the_surfer_and_the_mount_take_and_lose_the_shadow_switch() {
+        use bevy::light::NotShadowCaster;
+        let mut app = App::new();
+        let mut spawn = |key: &str, role: Role| {
+            let mut root = Character::new(key, role);
+            root.ready = true;
+            let mesh = app.world_mut().spawn_empty().id();
+            let mid = app.world_mut().spawn_empty().add_child(mesh).id();
+            let top = app.world_mut().spawn(root).add_child(mid).id();
+            (top, mesh)
+        };
+        let (_, red_mesh) = spawn("Player_Red", Role::Player);
+        let (_, mount_mesh) = spawn("Lapras", Role::Mount);
+        let (_, man_mesh) = spawn("Oldman", Role::Npc(3));
+        let mut surf = |app: &mut App, surfing: bool| {
+            app.world_mut().run_system_once(move |mut c: Commands, roots: Query<(Entity, &Character)>, children: Query<&Children>, marked: Query<(), With<NotShadowCaster>>| {
+                set_shadows(&mut c, surfing, &roots, &children, &marked);
+            }).unwrap();
+        };
+        surf(&mut app, true);
+        assert!(app.world().get::<NotShadowCaster>(red_mesh).is_some(), "his mesh, two levels down");
+        assert!(app.world().get::<NotShadowCaster>(mount_mesh).is_some(), "the mount's mesh");
+        assert!(app.world().get::<NotShadowCaster>(man_mesh).is_none(), "a person on the land keeps it");
+        surf(&mut app, false);
+        assert!(app.world().get::<NotShadowCaster>(red_mesh).is_none(), "ashore: the shadow back");
+        assert!(app.world().get::<NotShadowCaster>(mount_mesh).is_none());
+    }
+
+    /// The system is in the game's schedule.
+    #[test]
+    fn the_system_is_registered_in_the_game() {
+        let main = include_str!("main.rs");
+        assert!(main.contains("models::afloat_casts_no_shadow"), "main.rs adds the system");
+    }
+}
