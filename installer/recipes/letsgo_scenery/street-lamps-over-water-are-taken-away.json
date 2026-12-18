@@ -1,0 +1,9 @@
+{
+  "id": "street-lamps-over-water-are-taken-away",
+  "areas": [
+    "vermilion"
+  ],
+  "changes": "Two street lamps in Vermilion's harbour stood in the water, where FireRed has water and no lamp. A street lamp whose foot is on a water cell is now taken away, as one on a cell you walk on already was",
+  "gains": "No lamp posts standing in the harbour water",
+  "at": "1.2.0"
+}

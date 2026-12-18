@@ -826,6 +826,19 @@ def prop_off_ground(t, ground, lift=None):
     return d if abs(d) > PROP_ON_GROUND else None
 
 
+def is_lamp(t):
+    """Whether a prop thing is a street lamp: every part wears a material named for a lamp (lamp01_town006_area9, streetlamp01_01_area05)."""
+    return t['kind'] == 'prop' and bool(t['parts']) and all(
+        any('lamp' in (n or '').lower() for n, _ in p['tris']) and p['tris'] for p in t['parts'])
+
+
+def lamp_on_water(t, fm, x, z):
+    """BUG-18d92d0a step 7: a lamp whose base (the thing's middle, S-30) is on the cell (x, z) that FireRed draws water on. Water is no cell one walks on,
+    so the cull kept it; a pier's post or a boat's fittings (no lamp material) are left to the harbour rules."""
+    tiles = fm['tiles']
+    return is_lamp(t) and 0 <= z < len(tiles) and 0 <= x < len(tiles[z]) and tiles[z][x] == 'W'
+
+
 def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=False, thing_dy=None):
     """SF-5: every thing standing on a cell one walks on is taken away: a tree or prop whose middle stands on such a
     cell; then (WR-4) the things whose triangles cover half or more of such a cell, the worst first, until none does;
@@ -858,6 +871,8 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
             gone.append(t)      # MC-3: a ladder not in `keep` (kept ones were moved onto a warp) has no FireRed place
         elif t['kind'] in ('tree', 'prop', 'building', 'door') and walkable(fm, x, z):
             gone.append(t)
+        elif lamp_on_water(t, fm, x, z):
+            gone.append(t)      # BUG-18d92d0a step 7: a street lamp whose base stands on a water cell has no FireRed place (Vermilion's harbour)
         elif t['kind'] in ('building', 'door') and orphan_on_walkable(t, fm):
             gone.append(t)
         else:
