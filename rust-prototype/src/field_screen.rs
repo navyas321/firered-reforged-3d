@@ -1394,6 +1394,7 @@ fn start_trainer_battle(
     // TA-10, TA-13: the bench and the bag the battle's SMART trainer switches and uses items from.
     battle.battle.foe_bench = field.trainer_bench.iter().cloned().collect();
     battle.battle.foe_label = field.trainer_label.clone();
+    battle.battle.foe_rank = t.rank();
     battle.battle.foe_items = t
         .items
         .iter()
@@ -1558,6 +1559,7 @@ fn start_double_battle(
     field.trainer_label = t.label(session.state.rival_name());
     // The rules' own lines for the trainer ("X withdrew Y!", "X sent out Z!", "X used a POTION!") say its label, as a single battle's do.
     battle.battle.foe_label = field.trainer_label.clone();
+    battle.battle.foe_rank = t.rank();
     // The trainer's bag as BattleAI_HandleItemUseBeforeAISetup fills battleHistory (battle_ai_script_commands.c 276-283): its items in order,
     // none left out, and the count they started at; the AI's ShouldUseItem takes each from its place.
     battle.battle.foe_item_slots = Default::default();

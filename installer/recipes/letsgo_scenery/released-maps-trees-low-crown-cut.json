@@ -1,0 +1,10 @@
+{
+  "id": "released-maps-trees-low-crown-cut",
+  "areas": [
+    "pallet",
+    "route1"
+  ],
+  "changes": "The low-crown cut that every other map's trees have (the crown triangles that hang below head height over a cell one walks on) is made on the trees of Pallet Town and Route 1, whose files were kept as the first release made them; nothing else of those maps changes",
+  "gains": "no branch or crown through the player's head where a tree stands beside a path in Pallet Town and on Route 1",
+  "at": "1.2.0"
+}
