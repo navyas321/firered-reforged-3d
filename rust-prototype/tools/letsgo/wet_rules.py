@@ -669,7 +669,16 @@ SHORE_DOWN = 0.3     # W8: a bank face runs down to this far under the water
 BANK_FILE = '%s_bank.glb'
 
 
-def bank_material(files, top_level):
+BED_REFUSED = ('sign', 'bridge', 'fence', 'paving', 'building', 'door', 'prop', 'tree', 'water')   # kinds (scenery_kinds.kind) a bed never wears: a prop's picture
+
+
+def bed_wears(own):
+    """BUG-18d92d0a (water-bed-ground): whether a material may be a bed's: ground, cliff, soil, sand or rock; never a prop's picture (a signboard under Route 19's sea, a
+    bridge, a fence, a tile, a cave's ceiling `tenjo*`)."""
+    return scenery_kinds.kind(own) not in BED_REFUSED and not own.startswith('tenjo') and scenery_kinds.standing_piece(own) in (None, 'boulder')
+
+
+def bank_material(files, top_level, bed=False):
     """(file, material name) of the face Let's Go itself draws a bank with on this map: the commonest steep (|normal y| < 0.3) triangle's material that is no
     water, wave or sea rock and reaches down to the water's level; None when the map has none."""
     import collections
@@ -679,6 +688,8 @@ def bank_material(files, top_level):
         for _, mat, t in world_fit.glb_triangles(f, materials=True):
             own = (mat or '').split('|')[0]
             if scenery_kinds.kind(own) == 'water' or scenery_kinds.standing_piece(own) is not None or min(v[1] for v in t) > top_level + 0.1:
+                continue
+            if bed and not bed_wears(own):
                 continue
             n = [(t[1][k] - t[0][k]) for k in range(3)], [(t[2][k] - t[0][k]) for k in range(3)]
             nx, ny, nz = (n[0][1] * n[1][2] - n[0][2] * n[1][1], n[0][2] * n[1][0] - n[0][0] * n[1][2], n[0][0] * n[1][1] - n[0][1] * n[1][0])
@@ -1704,12 +1715,12 @@ def bed_step(out, mid, fm, files, entry, heights, res, got, cells, log):
     # Only under FireRed's water cells (never under the land beside the pond), in the pond's own bed material: the bank material Let's Go draws the
     # pond's walls and floor with (never the grass of the shore).
     wet = lambda c: fm['tiles'][c[1]][c[0]] == 'W'
-    own_bed = bank_material(files, max(bed_levels.values())) if bed_levels else None
+    own_bed = bank_material(files, max(bed_levels.values()), bed=True) if bed_levels else None
     rates_bed = dict(got['rates'])
     if own_bed:
         rates_bed[own_bed[1]] = ((1.0, 0.0, 0.0, 1.0), own_bed[0])
     for c in sorted(c for c in bed_levels if inmap(c) and wet(c)):
-        near = [k for k in land if land[k] in got['rates']]
+        near = [k for k in land if land[k] in got['rates'] and bed_wears(land[k].split('|')[0])]      # the nearest land's GROUND: never its tiles (Celadon's paving)
         if not own_bed and not near:
             break
         k = min(sorted(near), key=lambda q: (math.hypot(q[0] - c[0], q[1] - c[1]), q)) if near else None
