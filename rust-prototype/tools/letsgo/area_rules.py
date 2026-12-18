@@ -1343,6 +1343,24 @@ def low_crown_cut(parts, fm, ground):
     return cut
 
 
+def fence_cut(parts, fm, ground, free=()):
+    """BUG-2601b098 (the owner's word: fences only): the triangles of fence pieces that stand over a cell FireRed walks, where the census would count it: a
+    cell one walks on (not a door's) under at least half of its 16 samples of fence between FireRed's 0.25 and head height, over all the fence `parts` of
+    the map together (world_fit.low_samples, as the census counts). Every fence triangle with a sample in such a cell is taken away; a fence that
+    only spills a sliver onto an open cell beside the cell FireRed blocks keeps it. `ground(x, z)`: where the fence is drawn (tiles). Returns the triangles."""
+    samples, owner = {}, []
+    for p in parts:
+        for n, tri in p['tris']:
+            g = ground(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
+            own = world_fit.low_samples(tri, g)
+            owner.append((tri, own))
+            for sx, sz in own:
+                samples.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), set()).add((sx, sz))
+    free = set(free)
+    cells = {c for c, ss in samples.items() if walkable(fm, *c) and c not in free and len(ss) >= world_fit.SUB ** 2 / 2}
+    return [tri for tri, own in owner if any((sx // world_fit.SUB, sz // world_fit.SUB) in cells for sx, sz in own)]
+
+
 def moved_part(p, f):
     """A copy of part `p` with the fit `f` of footprint_fit applied to its triangles, box and middle (tiles); `moved` lists the fits
     applied to it (cx, cz, kx, kz, dx, dz), which give the same part again from the model's own."""

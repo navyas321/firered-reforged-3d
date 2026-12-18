@@ -1,0 +1,14 @@
+{
+  "id": "fences-stop-where-firered-opens-the-cell",
+  "areas": [
+    "celadon",
+    "route7",
+    "route8",
+    "route10",
+    "route15",
+    "route18"
+  ],
+  "changes": "A fence piece of Let's Go's that stood over cells FireRed lets one walk (so one walked through it) now has those triangles cut away, so a fence ends where FireRed's blocked run ends. Route 17's Cycling Road fence is left as it was.",
+  "gains": "fences you cannot walk through, ending where the blocked cells end",
+  "at": "1.2.0"
+}

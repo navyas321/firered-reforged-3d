@@ -2442,6 +2442,23 @@ def wants_tree_fits(cave, north):
     return not cave
 
 
+FENCE_CUT_SKIP = ('route17',)    # the Cycling Road's fence line stands on open cells by Let's Go's look: the owner's call (BUG-2601b098), not cut
+
+
+def fence_trim_of(md, aparts, fm, ground_final, mid):
+    """BUG-2601b098: the fence triangles that stand over a cell FireRed walks (area_rules.fence_cut), as the keys `drop` looks them up by (a tree's cut
+    is in md['trim']); none on a cave map or on a map in FENCE_CUT_SKIP."""
+    if md['cave'] or mid in FENCE_CUT_SKIP:
+        return set()
+    behaviours = fm.get('behaviors') or []
+    w = len(fm['tiles'][0])
+    free = {(i % w, i // w) for i, b in enumerate(behaviours) if b in area_rules.DOOR_BEHAVIOURS}
+    parts = [p for t in area_rules.things(aparts) if t['kind'] == 'fence' for p in t['parts'] if p['kind'] == 'fence']
+    tx0, tz0 = md['root'][0], md['root'][1]
+    return {area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE)
+            for tri in area_rules.fence_cut(parts, fm, ground_final, free)}
+
+
 def tree_fit_maps(maps, rows_by_map):
     """The maps the tree fit newly reaches: made by this importer, not `north`, not a cave (the maps `north` already carries are in the row of 1.1.0)."""
     return sorted(m for m, v in maps.items() if not v.get('released') and not v.get('north') and m in rows_by_map and not any(r['cave'] for r in rows_by_map[m]))
@@ -2455,6 +2472,9 @@ def scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprint
     if wants_tree_fits(cave, north):
         md['trim'] = set()
         aparts = tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, md['trim'])
+    md['fence_trim'] = fence_trim_of(md, aparts, fm, ground_final, mid)
+    if md['fence_trim']:
+        log(f"{mid}: {len(md['fence_trim'])} fence triangle(s) over cells one walks on cut away (BUG-2601b098)")
     return aparts
 
 
@@ -4068,7 +4088,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             return True
         sky_ground_max = (max(max(row) for row in old) if old else 0.0) + md['offset'] + map_offset
         trim = md.get('trim') or set()
-        def drop(name, c, seam=md['seam'], tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes, trim=trim):
+        fence_trim = md.get('fence_trim') or set()
+        def drop(name, c, seam=md['seam'], tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes, trim=trim, fence_trim=fence_trim):
             x, z = c[0] * s + tx, c[1] * s + tz
             # C39 (Q1, 12-08): a tree, hedge or boulder is judged at a seam by its foot (gf2glb.tri_info's last): the model on the foot's side
             # draws it whole, the other none; anything else by the triangle's middle.
@@ -4079,6 +4100,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             cell = area_rules.cell_of(x, z)
             if kind == 'tree' and area_rules.tri_key(c[0], c[1], c[2]) in trim:
                 return True                                                  # SF-15 option A: a crown triangle below head height over a cell one walks on
+            if kind == 'fence' and area_rules.tri_key(c[0], c[1], c[2]) in fence_trim:
+                return True                                                  # BUG-2601b098: a fence triangle over a cell FireRed walks
             if area_rules.in_the_sky(kind, c[2] * s + md['offset'] + map_offset, sky_ground_max):
                 return True                                                  # R-15b: a ground or border triangle above the horizon band
             if scenery_kinds.is_encounter_grass(name) and (cell not in g_cells or cell in kit_grass):
