@@ -497,7 +497,7 @@ fn first_step(world: &World, shot: &Shot) -> Result<Option<Cell>, String> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
-enum Stage {
+pub(super) enum Stage {
     #[default]
     Setup,
     /// RED is set down; the frames begin once his map is drawn.
@@ -524,6 +524,8 @@ pub(super) struct ReelState {
     at_waypoint: usize,
     turn_left: u32,
     tail_left: u32,
+    /// The frames the shot is planned to take (0 until its way is known).
+    planned: u32,
     /// Frames asked for, frames on disk, and the ones that could not be saved (each fails the run).
     asked: u32,
     saved: u32,
@@ -566,7 +568,7 @@ pub(super) fn drive(
     field: Res<field_screen::Field>,
     prefs: Res<super::Preferences>,
     mut exit: MessageWriter<AppExit>,
-    (loaded, fade): (Res<super::scenery_loaded::SceneryLoaded>, Res<super::fade::Fade>),
+    (loaded, fade, battle): (Res<super::scenery_loaded::SceneryLoaded>, Res<super::fade::Fade>, Res<battle_screen::Screen>),
     loading: super::smoke_clock::Loading,
     mut sound: ResMut<SoundCapture>,
 ) {
@@ -588,14 +590,20 @@ pub(super) fn drive(
     }
     let was = rs.held.take();
     rs.was = was;
-    if rs.t > shot.max_frames {
-        let detail = format!("stopped in {:?} on {} at {:?}, waypoint {}: frames {} asked, {} saved", rs.stage, s.game.map, s.game.position, rs.at_waypoint, rs.asked, rs.saved);
+    if stray_battle(rs.stage, &shot.event, battle.active) {
+        let detail = format!("a wild Pokemon touched RED on {} at {:?}, waypoint {}, in a shot with no battle: frames {} asked, {} saved", s.game.map, s.game.position, rs.at_waypoint, rs.asked, rs.saved);
+        rs.check("no battle starts in a shot with none", false, detail);
+        finish(rs, &path, &session, &mut exit);
+        return;
+    }
+    if rs.t > shot.max_frames || overran(rs.t, rs.planned) {
+        let detail = format!("stopped in {:?} on {} at {:?}, waypoint {}, frame {} of a plan of {}: frames {} asked, {} saved", rs.stage, s.game.map, s.game.position, rs.at_waypoint, rs.t, rs.planned, rs.asked, rs.saved);
         rs.check("the shot ends in time", false, detail);
         finish(rs, &path, &session, &mut exit);
         return;
     }
     // Every frame of the shot from the first drawn one is saved, but one the fade covers wholly.
-    if matches!(rs.stage, Stage::Walk | Stage::Chase | Stage::Talk | Stage::Battle | Stage::Turn | Stage::Tail) && fade.alpha() < 1. {
+    if asks_a_frame(rs.stage, rs.tail_left) && fade.alpha() < 1. {
         rs.asked += 1;
         sound.film(rs.asked);
         if shot.sound == Sound::Music {
@@ -646,6 +654,7 @@ pub(super) fn drive(
                 Ok(face) => {
                     rs.check("the shot is set up: story state, follower, start cell", true, format!("{:?} facing {face:?}", shot.start));
                     s.place(shot.start.0, shot.start.1, face);
+                    rs.planned = walk_steps(&s.world, shot).0.map_or(0, |steps| planned_frames(steps, shot, rs.tail_frames));
                     rs.stage = Stage::Drawn;
                 }
                 Err(e) => {
@@ -700,7 +709,7 @@ pub(super) fn drive(
         Stage::Chase | Stage::Talk | Stage::Battle => {}
         Stage::Tail => {
             rs.tail_left = rs.tail_left.saturating_sub(1);
-            if rs.tail_left == 0 && rs.saved + rs.unsaved.len() as u32 == rs.asked {
+            if take_ends(rs.tail_left, rs.saved + rs.unsaved.len() as u32, rs.asked) {
                 rs.check("every frame of the shot is on disk", rs.unsaved.is_empty() && rs.saved > 0, format!("{} saved of {}: {:?}", rs.saved, rs.asked, rs.unsaved));
                 rs.marks.push(("end".into(), rs.asked));
                 let written = std::fs::write(dir.join("frames.txt"), frames_txt(&rs.marks)).map_err(|e| e.to_string());
@@ -710,6 +719,59 @@ pub(super) fn drive(
         }
         Stage::Done => {}
     }
+}
+
+/// The steps of a shot's way: start, each waypoint, then the event's cell (the roamer's cell, the spot beside the person). None when a
+/// leg has no way.
+pub(super) fn walk_steps(world: &World, shot: &Shot) -> (Option<usize>, (&'static str, Cell)) {
+    let (mut map, mut cell) = shot.start;
+    let mut steps = 0usize;
+    let mut legs: Vec<Spot> = shot.waypoints.to_vec();
+    match shot.event {
+        Event::None => {}
+        Event::Chase { at, .. } => legs.push((shot.start.0, at)),
+        Event::Talk { stand, .. } => legs.push((shot.start.0, stand)),
+    }
+    for (to_map, to_cell) in legs {
+        let at = At { map: map.to_string(), cell, elevation: world.map(map).elevation(cell) };
+        match route(world, &at, to_map, Some(to_cell)) {
+            Some(w) => steps += w.len(),
+            None => return (None, (map, cell)),
+        }
+        (map, cell) = (to_map, to_cell);
+    }
+    (Some(steps), (map, cell))
+}
+
+
+/// Whether the frame of this tick is asked of the screen. Every filmed stage asks one, but the tail's last tick: once the tail is filmed no
+/// more are asked, so the saver can catch up with the frames already asked (it lags a few; asking one every tick kept it behind for ever
+/// and the take never ended).
+pub(super) fn asks_a_frame(stage: Stage, tail_left: u32) -> bool {
+    matches!(stage, Stage::Walk | Stage::Chase | Stage::Talk | Stage::Battle | Stage::Turn | Stage::Tail) && !(stage == Stage::Tail && tail_left == 0)
+}
+
+/// The take ends when its tail is filmed and every frame asked is on disk or lost.
+pub(super) fn take_ends(tail_left: u32, answered: u32, asked: u32) -> bool {
+    tail_left == 0 && answered == asked
+}
+
+/// The frames a shot is planned to take: its way at the walk's pace (3 cells a second), the camera's turn, the event and the tail.
+pub(super) fn planned_frames(steps: usize, shot: &Shot, tail_frames: Option<u32>) -> u32 {
+    steps as u32 * REEL_FPS / 3 + shot.turn.map_or(0, |t| t.1) + tail_frames.unwrap_or(shot.tail) + shot.event_frames
+}
+
+/// A take that runs this long past its plan is stopped by itself (a broken take fills the disk at about 2 MB a frame).
+pub(super) const OVERRUN_FRAMES: u32 = 10 * REEL_FPS;
+
+/// Whether the take, `t` frames old, has run more than a few seconds past its plan (`planned` 0 is not known yet).
+pub(super) fn overran(t: u32, planned: u32) -> bool {
+    planned > 0 && t > planned + OVERRUN_FRAMES
+}
+
+/// A battle running in a shot that has none: a roaming Pokemon touched RED on his walk, and the walk cannot go on under it.
+pub(super) fn stray_battle(stage: Stage, event: &Event, battle_active: bool) -> bool {
+    battle_active && matches!(event, Event::None) && matches!(stage, Stage::Walk | Stage::Turn | Stage::Tail)
 }
 
 /// The move's look has reached its hit (the frame the cut of a battle shot is made on): its own clock is running (the attacker's clip has let
@@ -937,28 +999,6 @@ mod tests {
         }
         let f = film(&args(&["--reel", "pallet-pond", "--promo", &d, "--fps", "30"])).unwrap().unwrap();
         assert_eq!((f.shot.name, f.dir), ("pallet-pond", dir.to_path_buf()));
-    }
-
-    /// The steps of a shot's way: start, each waypoint, then the event's cell (the roamer's cell, the spot beside the person). None when a
-    /// leg has no way.
-    fn walk_steps(world: &World, shot: &Shot) -> (Option<usize>, (&'static str, Cell)) {
-        let (mut map, mut cell) = shot.start;
-        let mut steps = 0usize;
-        let mut legs: Vec<Spot> = shot.waypoints.to_vec();
-        match shot.event {
-            Event::None => {}
-            Event::Chase { at, .. } => legs.push((shot.start.0, at)),
-            Event::Talk { stand, .. } => legs.push((shot.start.0, stand)),
-        }
-        for (to_map, to_cell) in legs {
-            let at = At { map: map.to_string(), cell, elevation: world.map(map).elevation(cell) };
-            match route(world, &at, to_map, Some(to_cell)) {
-                Some(w) => steps += w.len(),
-                None => return (None, (map, cell)),
-            }
-            (map, cell) = (to_map, to_cell);
-        }
-        (Some(steps), (map, cell))
     }
 
     /// The move's look is at its hit when its own clock runs (the attacker's clip has let it go) and has passed the row's hit; not before, not
@@ -1296,5 +1336,58 @@ mod tests {
             assert!(shot.max_frames >= shot.cut_seconds * REEL_FPS * 4, "{}: the bound {} is too tight for {} s", shot.name, shot.max_frames, shot.cut_seconds);
             assert!(shot.max_frames <= 60 * 60 * 2, "{}: the bound is longer than two minutes of frames at 60", shot.name);
         }
+    }
+
+    /// The take that never ended (pallet-pond, route1-wild's tail): a frame was asked every tick, so the saver, a few frames behind, never
+    /// caught up with the count. After the tail's last frame no more are asked, and the take ends once the saver has answered the ones asked.
+    #[test]
+    fn a_take_ends_after_its_tail_even_when_the_saver_lags_a_few_frames() {
+        assert!(asks_a_frame(Stage::Walk, 0) && asks_a_frame(Stage::Tail, 1) && asks_a_frame(Stage::Turn, 0));
+        assert!(!asks_a_frame(Stage::Tail, 0), "the tail is filmed: no more frames");
+        assert!(!asks_a_frame(Stage::Setup, 0) && !asks_a_frame(Stage::Drawn, 0) && !asks_a_frame(Stage::Done, 0));
+        const LAG: u32 = 3;
+        let (mut asked, mut tail_left, mut ended_at) = (0u32, 30u32, None);
+        for tick in 1..=200u32 {
+            if asks_a_frame(Stage::Tail, tail_left) {
+                asked += 1;
+            }
+            tail_left = tail_left.saturating_sub(1);
+            // The saver answers every frame LAG ticks after it was asked.
+            let saved = asked.saturating_sub(LAG);
+            if take_ends(tail_left, saved, asked) {
+                ended_at = Some(tick);
+                break;
+            }
+        }
+        let tick = ended_at.expect("the take never ended");
+        assert_eq!(asked, 30, "the tail's own frames and no more");
+        assert!(tick <= 30 + 2, "ended at tick {tick}");
+    }
+
+    /// A take that runs more than a few seconds past its plan stops itself, so a broken one cannot fill the disk.
+    #[test]
+    fn a_take_past_its_plan_by_ten_seconds_stops_itself() {
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let pond = SHOTS.iter().find(|s| s.name == "pallet-pond").unwrap();
+        let steps = walk_steps(&world, pond).0.unwrap();
+        let planned = planned_frames(steps, pond, None);
+        assert_eq!(planned, steps as u32 * REEL_FPS / 3 + pond.tail);
+        assert!(!overran(0, 0) && !overran(u32::MAX, 0), "a plan not known yet bounds nothing");
+        assert!(!overran(planned + 10 * REEL_FPS, planned));
+        assert!(overran(planned + 10 * REEL_FPS + 1, planned));
+        for shot in &SHOTS {
+            let steps = walk_steps(&world, shot).0.unwrap();
+            assert!(planned_frames(steps, shot, None) + OVERRUN_FRAMES <= shot.max_frames, "{}: the plan's own stop comes before the table's bound", shot.name);
+        }
+    }
+
+    /// route1-wild: a roaming Pokemon touched RED in the grass, a wild battle opened over the walk, and the walk (arrows) waited under it for
+    /// ever. A battle in a shot with none is named at once.
+    #[test]
+    fn a_battle_in_a_shot_without_one_is_named_a_stray() {
+        assert!(stray_battle(Stage::Walk, &Event::None, true) && stray_battle(Stage::Tail, &Event::None, true));
+        assert!(!stray_battle(Stage::Walk, &Event::None, false));
+        assert!(!stray_battle(Stage::Walk, &Event::Chase { species: "SPECIES_PIDGEY", level: 3, at: Cell(15, 10) }, true));
+        assert!(!stray_battle(Stage::Battle, &Event::None, true));
     }
 }
