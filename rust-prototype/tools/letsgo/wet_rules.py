@@ -361,7 +361,7 @@ ROCK_LEVEL = 0.1           # a rock named for the sea laid twice differs by the 
 
 def _sea_prims(path):
     """[(j, bytearray b, start, [(prim, kind, world positions, indices, mesh used by one node alone)])] of a file's primitives whose material is water
-    by its name (scenery_kinds) and whose Let's Go kind is the water sheet (KIND_WATER, 'sheet') or neither it nor foam (a rock named for the sea, 'rock')."""
+    by its name (scenery_kinds) and whose Let's Go kind is the water sheet (KIND_WATER, 'sheet'), the wave's foam ('foam') or neither (a rock named for the sea, 'rock')."""
     j, b, start = harbour_rules._read(path)
     b = bytearray(b)
     children = {c for nd in j['nodes'] for c in nd.get('children', [])}
@@ -381,11 +381,12 @@ def _sea_prims(path):
                 mat = j['materials'][p['material']] if 'material' in p else {}
                 own = mat.get('name', '').split('|')[0]
                 lg = ((mat.get('extras') or {}).get('lg') or {}).get('kind')
-                if not scenery_kinds.is_water(own) or 'indices' not in p or lg == gf2glb.KIND_WAVE or own.startswith('wave'):
+                foam = lg == gf2glb.KIND_WAVE or own.startswith('wave')
+                if not (scenery_kinds.is_water(own) or foam) or 'indices' not in p:
                     continue
                 pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])]
                 idx = [k[0] for k in harbour_rules._accessor(j, bytes(b), start, p['indices'])]
-                out.append((p, 'sheet' if lg == gf2glb.KIND_WATER else 'rock', pos, idx, uses.get(nd['mesh'], 0) <= 1))
+                out.append((p, 'foam' if foam else 'sheet' if lg == gf2glb.KIND_WATER else 'rock', pos, idx, uses.get(nd['mesh'], 0) <= 1))
         for c in nd.get('children', []):
             stack.append((c, m))
     return j, b, start, out
@@ -396,7 +397,7 @@ def drop_duplicate_sheets(files, level=None):
     has two or three sheets at the same level or a hand apart, and a rock named for the sea twice. A triangle of a sheet that another file's sheet
     has too (the same corners in the plane) is kept in ONE file: the one at the map's sea level (`level`, within SHEET_KEEP; None: the level most of
     the sheets lie at), else the highest, among equals the first file; the others' copies are taken out of their index lists in place. A rock named
-    for the sea goes as the second copy only when its corners are the same in the plane and in height (ROCK_LEVEL). Nothing else of a file moves; a
+    for the sea, or a wave's foam, goes as the second copy only when its corners are the same in the plane and in height (ROCK_LEVEL). Nothing else of a file moves; a
     mesh several nodes draw is left. Returns the number of triangles dropped."""
     read = [_sea_prims(f) for f in files]
     sig = lambda pos, ks: tuple(sorted((round(pos[k][0] / SHEET_XZ), round(pos[k][2] / SHEET_XZ)) for k in ks))
@@ -440,7 +441,7 @@ def drop_duplicate_sheets(files, level=None):
                     elif s in keep_file:
                         taken.add((fi, s))
                 else:
-                    s = sig(pos, ks)
+                    s = (kind, sig(pos, ks))
                     for other_fi, other_y in rocks.get(s, []):
                         if other_fi != fi and abs(other_y - y) <= ROCK_LEVEL:
                             gone = True
@@ -1597,7 +1598,7 @@ def apply(out, mid, fm, log=print, maps=None):
     sheets_before = [hashlib.sha256(open(f, 'rb').read()).hexdigest() for f in files]
     dupes = drop_duplicate_sheets(files, heights.get('water'))
     if dupes:
-        log('%s: wet rules water-cover: %d triangle(s) of a sea sheet or sea rock another file of the map draws too taken out' % (mid, dupes))
+        log('%s: wet rules water-cover: %d triangle(s) of a sea sheet or sea rock or foam another file of the map draws too taken out' % (mid, dupes))
     past_counts = [a + (hashlib.sha256(open(f, 'rb').read()).hexdigest() != h) for a, f, h in zip(past_counts, files, sheets_before)]
     # water-cover (BARE): a FireRed water cell the cuts above left with no sheet at all gets a quad at the level of the nearest sea sample, as W2's.
     if heights.get('water') is None and got['sea']:

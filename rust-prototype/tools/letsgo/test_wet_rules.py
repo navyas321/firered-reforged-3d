@@ -954,6 +954,16 @@ class DuplicateSheets(unittest.TestCase):
         other = water_scene(tempfile.mkdtemp(), [3], -2.0, material='searock02_com', extras=rock)
         self.assertEqual(wet_rules.drop_duplicate_sheets([files[0], other]), 0, 'a different rock stays')
 
+    def test_a_waves_foam_is_dropped_only_as_an_exact_copy(self):
+        foam = dict(kind=6, shader='FieldWaterShader02', tex=[], cloud=-1)
+        files = []
+        for k in range(2):
+            folder = tempfile.mkdtemp()
+            files.append(water_scene(folder, [0], -0.5, material='wave_com', extras=foam))
+        self.assertEqual(wet_rules.drop_duplicate_sheets(files), 2)
+        other = water_scene(tempfile.mkdtemp(), [3], -0.5, material='wave_com', extras=foam)
+        self.assertEqual(wet_rules.drop_duplicate_sheets([files[0], other]), 0, 'other foam stays')
+
 
 class BareCells(unittest.TestCase):
     """water-cover (BARE): a FireRed water cell no sheet covers gets one at the map's level."""
@@ -971,6 +981,28 @@ class BareCells(unittest.TestCase):
         self.assertEqual(wet_rules.bare_cells([sheet], fm_of(['.W'])), [], 'covered over a half')
         short = water_scene(tempfile.mkdtemp(), [0, 1], -0.5, east=0.75)
         self.assertEqual(wet_rules.bare_cells([short], fm_of(['.W'])), [(1, 0)])
+
+    def test_apply_lays_a_quad_on_a_water_cell_the_cuts_left_with_no_sheet_at_the_sea_level(self):
+        # (the cut that takes the sheet off a cell inside the map is stood in for by past_rect naming it; cell 3 is dry in Let's Go's files, so the step draws water)
+        folder = tempfile.mkdtemp()
+        tiles = ['.WWW']
+        fm = dict(fm_of(tiles), connections=[dict(direction='right', offset=0, map='n')])
+        maps = dict(t=fm, n=dict(id='n', tiles=['W'], connections=[]))
+        dry = ground_scene(folder, [0, 3], [[0.0] * 8])
+        water = water_scene(folder, [1, 2], -0.5)
+        json.dump(dict(res=1, width=4, height=1, grid=[[0.0] * 4], ponds=[], buildings=[]), open(os.path.join(folder, 't_height.json'), 'w'))
+        json.dump({'t': dict(scenes=[dict(path='letsgo/' + os.path.basename(p)) for p in (dry, water)])}, open(os.path.join(folder, 'scenery.json'), 'w'))
+        real = wet_rules.past_rect
+        wet_rules.past_rect = lambda f, m: {(2, 0)}
+        try:
+            self.assertTrue(wet_rules.apply(folder, 't', fm, log=lambda s: None, maps=maps))
+        finally:
+            wet_rules.past_rect = real
+        added = os.path.join(folder, 't_water.glb')
+        tris = wet_rules._body_triangles(added)
+        xs = sorted({round(sum(v[0] for v in t) / 3) for t in tris})
+        self.assertIn(2, xs, 'a quad on the cell the cut left bare')
+        self.assertEqual({round(v[1], 3) for t in tris for v in t}, {-0.5}, 'at the sea level')
 
 
 if __name__ == '__main__':
