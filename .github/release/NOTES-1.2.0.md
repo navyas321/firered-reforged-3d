@@ -40,6 +40,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 **Pokémon**
 
 - **Pokémon that follow you no longer slide their feet when they run.** A run is now played at the speed their feet cover the ground, so the feet stay planted: Ariados, Lotad, Togepi and Larvitar (from your Brilliant Diamond files) were the worst. Flying Megas (Pidgeot's and Aerodactyl's) no longer beat their wings at three times speed as they walk: they glide at their own pace. The few whose feet cannot keep the pace even then (Nincada, Cradily, Lileep, Slakoth, Wurmple, Aron, Trapinch, Octillery, Slowpoke, Weedle, Lapras, Alolan Exeggutor and Bulbasaur) now hop along beside you instead of sliding.
+- **After a door, your Pokémon stands behind you, not inside you.** Through a door, stairs or a warp it was drawn inside you until your first step; it now stands on the cell behind you.
 - **People who wander keep off a wild Pokémon's cell.** A person pacing about no longer steps onto the cell a wild Pokémon stands on.
 
 **Battle**
