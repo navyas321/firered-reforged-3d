@@ -11,6 +11,7 @@
 //! has no mark and is played over from its start, as before.
 use super::*;
 use super::sound_device::SoundPlayer;
+use firered_native_prototype::core::FoeRank;
 use firered_native_prototype::sound::Clip;
 use std::ops::Range;
 use std::sync::Arc;
@@ -195,6 +196,43 @@ fn legendary_theme(battle: &firered_native_prototype::battle::Battle) -> &'stati
     if battle.legendary_song == MEWTWO_SONG_NUMBER { MEWTWO_SONG } else { LEGEND_SONG }
 }
 
+/// MUS_VS_GYM_LEADER (296): the battle song against a Gym Leader or one of the Elite Four (pokemon.c GetBattleBGM, by trainer class). Setup's music group
+/// renders it as `song-296`; an install without it keeps the ordinary trainer battle's own song.
+pub(super) const GYM_LEADER_SONG: &str = "song-296";
+/// MUS_VS_CHAMPION (299): the battle song against the Champion (GetBattleBGM). An install without `song-299` keeps the ordinary trainer battle's song.
+pub(super) const CHAMPION_SONG: &str = "song-299";
+/// MUS_VICTORY_GYM_LEADER (312): the song after beating a Gym Leader or the Champion (battle_main.c, the win's switch on the trainer class; the Elite Four's
+/// win has the ordinary trainer's). An install without `song-312` keeps the ordinary trainer victory song.
+pub(super) const GYM_LEADER_VICTORY_SONG: &str = "song-312";
+
+/// The song of a trainer battle by the trainer's class: GetBattleBGM's switch (CHAMPION; LEADER and ELITE_FOUR; every other class MUS_VS_TRAINER).
+fn trainer_battle_song(rank: FoeRank) -> &'static str {
+    match rank {
+        FoeRank::Champion => CHAMPION_SONG,
+        FoeRank::Leader | FoeRank::EliteFour => GYM_LEADER_SONG,
+        FoeRank::Ordinary => "battle_trainer",
+    }
+}
+
+/// The song after winning a trainer battle by the trainer's class: LEADER and CHAMPION play MUS_VICTORY_GYM_LEADER, every other class (the Elite Four too)
+/// MUS_VICTORY_TRAINER.
+fn trainer_victory_song(rank: FoeRank) -> &'static str {
+    match rank {
+        FoeRank::Champion | FoeRank::Leader => GYM_LEADER_VICTORY_SONG,
+        FoeRank::EliteFour | FoeRank::Ordinary => "victory_trainer",
+    }
+}
+
+/// A class's song for an install that has not rendered it (Setup's music group, recipe row "boss-battle-songs"): the ordinary trainer's song of the same
+/// moment (battle or victory), as before; every other theme unchanged. `exists` says whether a song's file is there.
+pub(super) fn without_file(theme: &'static str, exists: &dyn Fn(&str) -> bool) -> &'static str {
+    match theme {
+        GYM_LEADER_SONG | CHAMPION_SONG if !exists(theme) => "battle_trainer",
+        GYM_LEADER_VICTORY_SONG if !exists(theme) => "victory_trainer",
+        _ => theme,
+    }
+}
+
 /// The song while riding (bike.c GetOnOffBike: the bike song replaces the map's where Overworld_MusicCanOverrideMapMusic allows):
 /// the bike's song, or silence when Setup has not made it (the music group does not render it yet); None when not riding or the
 /// map keeps its own.
@@ -246,8 +284,8 @@ pub(super) fn theme(song: u16, battle_active: bool, battle: &firered_native_prot
             (true, false) if battle.legendary => legendary_theme(battle),
             (true, false) => "battle_wild",
             (true, true) => "victory_wild",
-            (false, false) => "battle_trainer",
-            (false, true) => "victory_trainer",
+            (false, false) => trainer_battle_song(battle.foe_rank),
+            (false, true) => trainer_victory_song(battle.foe_rank),
         };
     }
     map_song(song)
@@ -304,6 +342,8 @@ pub(super) fn update(
     if theme == LEGEND_SONG && !music.base.join("music").join(format!("{LEGEND_SONG}.wav")).exists() {
         theme = "battle_wild";
     }
+    // An install whose music group has not rendered the Gym Leaders', the Champion's or their victory song yet: the ordinary trainer's.
+    theme = without_file(theme, &|f| music.base.join("music").join(format!("{f}.wav")).exists());
     // An import from before every map had its song (FireRed music recipe 2) has Pallet Town's and Route 1's
     // only: Route 1's song on Route 1, Pallet Town's everywhere else, as before.
     if !battle.active && !from_script && theme != NO_SONG && !music.base.join("music").join(format!("{theme}.wav")).exists() {
@@ -484,7 +524,7 @@ pub(super) fn update(
 
 #[cfg(test)]
 mod tests {
-    use super::{LEGEND_SONG, MEWTWO_SONG, NO_SONG, SoundGate, read_song, theme};
+    use super::{CHAMPION_SONG, FoeRank, GYM_LEADER_SONG, GYM_LEADER_VICTORY_SONG, LEGEND_SONG, MEWTWO_SONG, NO_SONG, SoundGate, read_song, theme, without_file};
 
     /// A two-channel, 16-bit file of `frames` frames at 32768 a second, as Setup records them.
     fn wav(frames: usize) -> Vec<u8> {
@@ -610,6 +650,84 @@ mod tests {
         b.winner = Some(0);
         assert_eq!(theme(300, true, &b, false, true, false), "victory_trainer");
         assert_eq!(theme(291, false, &b, false, true, false), "route1", "back on the field after the battle");
+    }
+
+    /// FireRed picks a trainer battle's song by the trainer's class (pokemon.c GetBattleBGM): MUS_VS_GYM_LEADER (296) for a LEADER and an ELITE_FOUR,
+    /// MUS_VS_CHAMPION (299) for the CHAMPION, MUS_VS_TRAINER (297) for every other class; after the win MUS_VICTORY_GYM_LEADER (312) for a LEADER and the
+    /// CHAMPION, MUS_VICTORY_TRAINER (310) for the rest (battle_main.c 3742-3750). The class is the one the imported trainer data holds.
+    #[test]
+    fn a_trainer_battle_plays_the_song_of_the_trainer_s_class() {
+        let data = Data::source();
+        let by_key = |key: &str| data.trainers.values().find(|t| t.key == key).unwrap_or_else(|| panic!("no trainer {key}"));
+        let mut b = Battle::new(&data, 1);
+        b.is_wild = false;
+        let heard = |b: &mut Battle, key: &str| -> (&'static str, &'static str) {
+            b.foe_rank = by_key(key).rank();
+            b.winner = None;
+            let fight = theme(300, true, b, false, true, false);
+            b.winner = Some(0);
+            let win = theme(300, true, b, false, true, false);
+            (fight, win)
+        };
+        // A Gym Leader: song 296, the win 312.
+        assert_eq!(heard(&mut b, "TRAINER_LEADER_BROCK"), ("song-296", "song-312"));
+        assert_eq!(heard(&mut b, "TRAINER_LEADER_GIOVANNI"), ("song-296", "song-312"));
+        // The Elite Four: song 296, and the ordinary trainer's win (310).
+        for key in ["TRAINER_ELITE_FOUR_LORELEI", "TRAINER_ELITE_FOUR_BRUNO", "TRAINER_ELITE_FOUR_AGATHA", "TRAINER_ELITE_FOUR_LANCE", "TRAINER_ELITE_FOUR_LORELEI_2"] {
+            assert_eq!(heard(&mut b, key), ("song-296", "victory_trainer"), "{key}");
+        }
+        // The Champion, the first fight and the rematches: song 299, the win 312.
+        for key in ["TRAINER_CHAMPION_FIRST_SQUIRTLE", "TRAINER_CHAMPION_FIRST_BULBASAUR", "TRAINER_CHAMPION_FIRST_CHARMANDER", "TRAINER_CHAMPION_REMATCH_SQUIRTLE"] {
+            assert_eq!(heard(&mut b, key), ("song-299", "song-312"), "{key}");
+        }
+        // Every other class, the rival in the lab and a Rocket included: song 297 and the win 310.
+        for t in data.trainers.values().filter(|t| !t.key.starts_with("TRAINER_LEADER_") && !t.key.starts_with("TRAINER_ELITE_FOUR_") && !t.key.starts_with("TRAINER_CHAMPION_")) {
+            assert_eq!(t.rank(), FoeRank::Ordinary, "{} ({})", t.key, t.cls);
+        }
+        let ordinary = data.trainers.values().find(|t| t.cls == "BUG CATCHER").unwrap().key.clone();
+        assert_eq!(heard(&mut b, &ordinary), ("battle_trainer", "victory_trainer"));
+        // Every trainer of a Gym Leader's, an Elite Four's and a Champion's name is that rank, none of the others is (FireRed's class table, not a list of names).
+        for t in data.trainers.values() {
+            let named = [("TRAINER_LEADER_", FoeRank::Leader), ("TRAINER_ELITE_FOUR_", FoeRank::EliteFour), ("TRAINER_CHAMPION_", FoeRank::Champion)];
+            if let Some((_, rank)) = named.iter().find(|(p, _)| t.key.starts_with(p)) {
+                assert_eq!(t.rank(), *rank, "{}", t.key);
+            }
+        }
+        // A battle that was not started from a trainer (no rank set) is an ordinary one.
+        let fresh = Battle::new(&data, 1);
+        assert_eq!(fresh.foe_rank, FoeRank::Ordinary);
+    }
+
+    /// An install whose music group has not rendered the three songs yet (Setup's row "boss-battle-songs") keeps the ordinary trainer's songs, each in its
+    /// own place (the battle's and the win's); a song that is there plays; nothing else changes.
+    #[test]
+    fn a_song_setup_has_not_made_keeps_the_ordinary_trainer_song() {
+        let none = |_: &str| false;
+        assert_eq!(without_file(GYM_LEADER_SONG, &none), "battle_trainer");
+        assert_eq!(without_file(CHAMPION_SONG, &none), "battle_trainer");
+        assert_eq!(without_file(GYM_LEADER_VICTORY_SONG, &none), "victory_trainer");
+        let all = |_: &str| true;
+        for s in [GYM_LEADER_SONG, CHAMPION_SONG, GYM_LEADER_VICTORY_SONG] {
+            assert_eq!(without_file(s, &all), s);
+        }
+        // Only the missing one falls back.
+        let battle_only = |f: &str| f != "song-312";
+        assert_eq!(without_file(GYM_LEADER_SONG, &battle_only), GYM_LEADER_SONG);
+        assert_eq!(without_file(GYM_LEADER_VICTORY_SONG, &battle_only), "victory_trainer");
+        for other in ["battle_trainer", "battle_wild", "victory_trainer", LEGEND_SONG, MEWTWO_SONG, "caught", NO_SONG, "song-308"] {
+            assert_eq!(without_file(other, &none), other);
+        }
+    }
+
+    /// Setup renders the three songs by number, as `song-<number>`, the names the game looks them up by.
+    #[test]
+    fn setup_renders_the_gym_leader_champion_and_victory_songs() {
+        let script = include_str!("../tools/import_music.py");
+        assert!(script.contains("MAP_SONGS+=[296,299,312]"), "import_music.py does not render 296, 299 and 312");
+        assert_eq!(firered_native_prototype::sound::song_number("MUS_VS_GYM_LEADER"), Some(296));
+        assert_eq!(firered_native_prototype::sound::song_number("MUS_VS_CHAMPION"), Some(299));
+        assert_eq!(firered_native_prototype::sound::song_number("MUS_VICTORY_GYM_LEADER"), Some(312));
+        assert_eq!((GYM_LEADER_SONG, CHAMPION_SONG, GYM_LEADER_VICTORY_SONG), ("song-296", "song-299", "song-312"));
     }
 
     /// Setup's recorder renders the catch's song under the name the game asks for (BL-3203).
