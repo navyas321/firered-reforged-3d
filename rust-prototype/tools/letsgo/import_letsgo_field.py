@@ -268,6 +268,11 @@ def ground_material(name, cave=False):
     return scenery_kinds.kind(name, cave) in ('ground', 'paving')
 
 
+def seam_cut_material(name, cave=False):
+    """D-1016 (a) at a seam: STUB (the tests come first)."""
+    return False
+
+
 def neighbour_ground_squares(fm, maps, made, later=()):
     """D-1016 (a): where the map that holds a cell draws its ground. The squares (x0, x1, z0, z1; tile units, a cell's middle at a whole
     number, so every side is a half) of the cells of each neighbour made BEFORE this map (`made`: its height file; R1) that the game draws
