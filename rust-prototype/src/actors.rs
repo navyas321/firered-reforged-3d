@@ -1173,7 +1173,8 @@ impl Actors {
             let (mut walk, mut at, mut face) = (a.walk.clone(), a.at, a.facing);
             let (home, object, others) = (a.home, &a.object, &self.actors);
             let elevation = around.world.maps.iter().find(|m| m.id == self.map).map_or(a.elevation, |m| a.current_elevation(m));
-            let taken = |c: Cell| player.contains(&c) || crate::free::body_claims(body, c) || others.iter().enumerate().any(|(j, b)| j != i && b.present && b.covers(c));
+            let wild = &self.wild;
+            let taken = |c: Cell| player.contains(&c) || wild.contains(&c) || crate::free::body_claims(body, c) || others.iter().enumerate().any(|(j, b)| j != i && b.present && b.covers(c));
             let look = |at: Cell, d: Cell| meets(around.world, &self.map, object, elevation, home, at, d, &taken);
             let mut rng = self.rng;
             let mut rand = || {
