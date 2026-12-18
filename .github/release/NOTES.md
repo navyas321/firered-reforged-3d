@@ -19,6 +19,8 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - **The sea's surface.** The water of the sea and of the dock is redrawn with FireRed's own look.
 - **Cerulean Gym's pool** is water again.
 - **The Sevii Islands' cliffs.** Cliffs on the islands outdoors are drawn as walls, not as flat ground.
+- **No invisible wall beside Route 16's lower gate.** One cell beside the gate building stopped you with nothing in front of you; the building is now drawn to its middle, so the wall is there to see.
+- **A pushed boulder is no longer left stuck.** On Victory Road 3F the switch boulder could be pushed once and then never again, so the barrier stayed shut; it can be pushed again now.
 - **Jump ledges look like ledges.** On 37 maps a jump ledge was drawn as a flat tan slab; where the model already has a cliff there, the slab is gone.
 
 Coming (each line is struck if its fix does not make the cut):
@@ -79,8 +81,7 @@ Coming (each line is struck if its fix does not make the cut):
 - Free play: In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop.
 - Maps: 31 of 56 borders between outdoor maps still have a step in the ground height; the biggest, Route 21 into Cinnabar Island, is a step you can see.
 - Maps: In the Safari Zone you can step slightly into one fence base.
-- Maps: On Route 16, one cell beside the gate building is a wall you cannot see: you stop with nothing in front of you. In the Safari Zone, two or three cells block you with nothing drawn there.
-- Maps: About two dozen trees on 15 maps (Routes 8, 9 and 10, Celadon and others) have branches that hang at head height over a cell you walk on: you walk into the branches and they draw through RED.
+- Maps: In the Safari Zone, two or three cells block you with nothing drawn there.
 
 **Not built yet:**
 
