@@ -46,7 +46,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("fr3d-winnable-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let (mut lost, mut report) = (Vec::new(), Vec::new());
+        let (mut lost, mut report, mut fights) = (Vec::new(), Vec::new(), Vec::<String>::new());
         for span in &spans {
             let leg = &file.legs[span.leg];
             let n: u32 = match leg.id.strip_prefix('P').and_then(|d| d.parse().ok()) {
@@ -102,9 +102,18 @@ mod tests {
                 session.state.party = team.clone();
                 let key = session.data.trainers.get(&t.to_string()).map_or_else(|| format!("#{t}"), |x| x.key.clone());
                 match super::super::field_screen::headless_trainer_fight(&mut session, *t) {
-                    Ok(f) if f.won => won += 1,
-                    Ok(f) => lost.push(format!("{}: {key} on {map}: {}", leg.id, f.why)),
-                    Err(e) => lost.push(format!("{}: {key} on {map}: the battle could not start: {e}", leg.id)),
+                    Ok(f) if f.won => {
+                        won += 1;
+                        fights.push(format!("{} {key} on {map}: WON", leg.id));
+                    }
+                    Ok(f) => {
+                        lost.push(format!("{}: {key} on {map}: {}", leg.id, f.why));
+                        fights.push(format!("{} {key} on {map}: LOST ({})", leg.id, f.why));
+                    }
+                    Err(e) => {
+                        lost.push(format!("{}: {key} on {map}: the battle could not start: {e}", leg.id));
+                        fights.push(format!("{} {key} on {map}: COULD NOT START ({e})", leg.id));
+                    }
                 }
             }
             let lead = team.first().map_or(0, |m| m.level);
@@ -112,6 +121,11 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&dir);
         println!("{}", report.join("\n"));
+        // The verdict goes to a file as well, since a passing test prints nothing: one line per leg, then every forced fight with its result.
+        // FR3D_WINNABLE_REPORT names the file; without it the file is fr3d-winnable-report.txt in the temp folder.
+        let verdict = if lost.is_empty() { "VERDICT: every leg's team wins every fight on its way" } else { "VERDICT: a team loses a fight on its leg" };
+        let path = std::env::var_os("FR3D_WINNABLE_REPORT").map_or_else(|| std::env::temp_dir().join("fr3d-winnable-report.txt"), std::path::PathBuf::from);
+        std::fs::write(&path, format!("{}\n\n{}\n\n{verdict}\n", report.join("\n"), fights.join("\n"))).unwrap_or_else(|e| panic!("the report {} could not be written: {e}", path.display()));
         assert!(lost.is_empty(), "teams that lose a fight on their leg:\n{}\n{}", lost.join("\n"), report.join("\n"));
     }
 }
