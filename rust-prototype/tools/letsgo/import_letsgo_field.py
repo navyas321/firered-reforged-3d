@@ -1860,6 +1860,14 @@ def one_building(fm, a, b):
     return False
 
 
+def back_opening_door(cands, side):
+    """BUG-2071c0c1: the doorway frame (record, door) a back way in takes, of the candidates that have parts: the frame of the opening opposite
+    the side its arrow points to, else the frame of that side's own opening (a frame is the same from either side; the building sets its rear
+    face on the wall's). None when the kit has no frame opening that way (Route 10's back opening: the kit has no sideways frame)."""
+    opp = {'down': 'up', 'up': 'down', 'left': 'right', 'right': 'left'}[side]
+    return next(((r_, d_) for r_, d_ in cands if d_['opening'] == opp), None) or next(((r_, d_) for r_, d_ in cands if d_['opening'] == side), None)
+
+
 def back_opening(fm, e):
     """BUG-2071c0c1 (the owner: Cerulean's burgled house has no hole in its back wall): the opening of an entry that SF-4c leaves to the building
     of another door (`door_host`: no building is placed for it). FireRed's back ways in are ARROW warps: the player walks onto the cell and the
@@ -3488,7 +3496,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # (Let's Go's houses open to the south only: a back way in takes the kit's doorway frame of the opposite opening and sets its rear face on the wall's:
         # a frame is the same from either side.)
         cands_o = [(r_, d_) for r_, d_, *_ in candidates(models, md_list or stand, e_o, None, fm, owned_doors) if d_.get('parts')]
-        door_o = next(((r_, d_) for r_, d_ in cands_o if d_['opening'] == opp), None) or next(((r_, d_) for r_, d_ in cands_o if d_['opening'] == o_['side']), None)
+        door_o = back_opening_door(cands_o, o_['side'])
         if door_o is None:
             log(f'{mid}: entry {e_o["at"]}: no doorway frame of the kit: no opening drawn (BUG-2071c0c1)')
             continue
