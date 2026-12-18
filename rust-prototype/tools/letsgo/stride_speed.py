@@ -39,6 +39,7 @@ HELPER_SUFFIX = '__scale'
 PLANT_TOL_M = 0.012    # a sole point is planted within this of the lowest point of any foot over the cycle
 SOLE_BAND_M = 0.03     # the vertices of a foot that count as its sole: within this of its lowest in the bind pose
 SAMPLES = 120          # per cycle
+FLIER_LOW_M = 0.25     # a foot whose lowest sole point stays above this (metres) through the whole clip never stands on the ground
 # The playback the game allows without a word (design rule 4).
 RATE_LO, RATE_HI, RATE_EDGE = 0.6, 2.5, 3.0
 # FireRed's own step speeds in cells a second: 16 ticks a step (a walk), 8 ticks (a run), at 59.73 ticks a second.
@@ -257,8 +258,8 @@ def foot_stance(sole_heights, sole_mean, dur):
     `sole_heights` is [points, SAMPLES] (the height of each sole point), `sole_mean` [SAMPLES, 3] the middle of the sole."""
     n = SAMPLES
     low, high = float(sole_heights.min()), float(sole_heights.max())
-    if high - low < MIN_FOOT_LIFT_M:
-        return None
+    if high - low < MIN_FOOT_LIFT_M or low > FLIER_LOW_M:
+        return None   # a foot that never comes near the ground (a flier's) has no stance
     dt = dur / n
     y = sole_mean[:, 1]
     vy = (np.roll(y, -1) - np.roll(y, 1)) / (2 * dt)

@@ -215,8 +215,16 @@ def hit_frames(rows):
 # ---- S4: the manifest entry ----
 
 def measured_fields(glb_bytes, key=''):
-    """STUB (foot-slide-rate): the fields stride_speed.import_fields writes for a made model."""
-    return {}
+    """The fields stride_speed.import_fields writes for a made model (stride_speed, plant_start_s, and clip_warp / clip_rate where a clip
+    needs them), measured as Let's Go's importer measures its own: the speed the ground must pass for a planted foot to stand still. A model
+    whose clips cannot be read has none (the game plays its recorded clip_speed), and says so; one kind never fails the run."""
+    import tempfile
+    import stride_speed
+    with tempfile.TemporaryDirectory() as scratch:
+        p = os.path.join(scratch, 'measure.glb')
+        with open(p, 'wb') as f:
+            f.write(glb_bytes)
+        return stride_speed.import_fields(p, key)
 
 
 def manifest_entry(variant, kept, clips, numbers=None, hits=None, speed=None, female_hits=None, dex_height_m=None, own_m=None, drawn_m=None, measures=None):
@@ -250,6 +258,8 @@ def manifest_entry(variant, kept, clips, numbers=None, hits=None, speed=None, fe
             e[field + '_sha256'] = kept[look][1]
     if numbers:
         e['bd_scale'], e['bd_walk'], e['bd_run'] = numbers['scale'], numbers['walk'], numbers['run']
+    if measures:
+        e.update(measures)
     if hits:
         e['hit_frames'] = hits   # the normal look's own row (its Sex); the female look's row, where it differs, is `female_hit_frames`
         e['attacks'] = attacks_of(clips, hits)

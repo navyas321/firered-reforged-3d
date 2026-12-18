@@ -108,7 +108,8 @@ def finish(romfs, out, kinds, catalog, bu, bb):
                     f.write(kept['normal'][0])
                 own = bm.own_height(probe)
             e = st.manifest_entry(v, kept, clips, numbers[key_n], hits[key_h], speed, female_hits=hits[key_f] if key_f else None,
-                                  own_m=round(own, 4), drawn_m=lp.drawn_height(own))
+                                  own_m=round(own, 4), drawn_m=lp.drawn_height(own),
+                                  measures=st.measured_fields(kept['normal'][0], v['key']))   # foot-slide-rate: stride_speed, plant_start_s, clip_warp, clip_rate
             # The kind's folder is replaced whole, only when every file is written (st.put_folder).
             st.put_folder(os.path.join(models, v['key']), {v['key'] + dict(st.LOOKS)[look] + '.glb': data for look, (data, _) in kept.items()})
             e['missing_roles'] = missing
