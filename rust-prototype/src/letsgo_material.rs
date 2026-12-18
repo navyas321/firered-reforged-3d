@@ -617,7 +617,7 @@ fn take_texture(server: &AssetServer, file: &str, i: usize) -> Option<Handle<Ima
 
 /// The glb files whose scenes are held: the maps' resident scenes, the files asked ahead of a border (`SceneResidency::ahead`: their
 /// pictures are taken as they land, so the crossing finds them and reads no file a second time), and the scenes of `roots`.
-pub(super) fn held_files<'a>(residency: &crate::models::SceneResidency, roots: impl Iterator<Item = &'a Handle<Scene>>) -> HashSet<String> {
+pub(super) fn held_files<'a>(residency: &'a crate::models::SceneResidency, roots: impl Iterator<Item = &'a Handle<Scene>>) -> HashSet<String> {
     let file_of = |h: &Handle<Scene>| h.path().map(|p| p.without_label().to_string()).filter(|p| p.ends_with(".glb"));
     residency.handles.values().flatten().chain(residency.ahead.values().flatten()).chain(roots).filter_map(file_of).collect()
 }

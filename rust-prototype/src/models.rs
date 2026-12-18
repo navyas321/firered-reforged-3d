@@ -2361,7 +2361,7 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
             out.left_out.push(map.clone());
             continue;
         }
-        let scenes = entry["scenes"].as_array().into_iter().flatten()
+        let scenes: Vec<String> = entry["scenes"].as_array().into_iter().flatten()
             .filter_map(|e| e["path"].as_str().map(|p| (e, p)))
             .enumerate()
             .map(|(i, (e, p))| {
