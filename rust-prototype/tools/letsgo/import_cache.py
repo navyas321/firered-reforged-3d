@@ -153,6 +153,7 @@ RELEASED_FUNCTIONS = (
     # the released maps' tree cut (c7f94c15)
     ('area_rules', 'cell_of'),
     ('area_rules', 'low_crown_cut'),
+    ('area_rules', '_vertex_groups'),
     ('area_rules', 'stacked'),
     ('area_rules', 'things'),
     ('area_rules', 'walkable'),
