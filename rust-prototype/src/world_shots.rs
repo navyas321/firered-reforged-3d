@@ -49,6 +49,16 @@ use std::path::PathBuf;
 /// Exit code of a run whose place has a scene file that can never load (`SceneryLoaded::failed`): named, never waited for.
 const SCENE_FAILED: i32 = 5;
 
+/// How long a placed shot waits for its place's scenery, wall-clock seconds: past it the shot is not taken and the run fails, naming what is missing.
+const SCENERY_CAP_SECS: f32 = 120.;
+
+/// What a shot is still missing once it has waited past the cap for its scenery: the signals it waits on, except its own wait (content, not a wait
+/// for the scene). None while within the cap, or when nothing but its own wait remains.
+fn overdue(waited: f32, waiting: &[String]) -> Option<Vec<String>> {
+    let missing: Vec<String> = waiting.iter().filter(|w| !w.starts_with("the shot's own wait")).cloned().collect();
+    (waited > SCENERY_CAP_SECS && !missing.is_empty()).then_some(missing)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Shot {
     pub name: String,
@@ -118,6 +128,8 @@ pub(super) struct WorldShots {
     last_waiting: Vec<String>,
     /// The hour the run's own `--hour` held (None: the game's clock) when the first shot was placed; a shot with no `hour` of its own goes back to it.
     base_hour: Option<Option<f32>>,
+    /// When the placed shot was placed, on the wall clock (the game's time may run slower than it under load): the cap on waiting for the scenery counts from it.
+    placed_at: Option<std::time::Instant>,
 }
 
 /// Everything a placed shot's picture waits on, as `drive` reads it.
@@ -480,6 +492,7 @@ pub(super) fn drive(
         w.placed = true;
         w.taken = false;
         w.since = 0.;
+        w.placed_at = Some(std::time::Instant::now());
         return;
     }
     // Keep the camera where the shot put it (nothing else turns it in a test run, but a crossing can re-base).
@@ -524,10 +537,32 @@ pub(super) fn drive(
     });
     // The picture is asked for exactly when nothing is waited for: `ready` is built from the same reading that is logged.
     let ready = !w.taken && waiting.is_empty();
+    // A picture that cannot be taken within the cap is not taken: a missing picture, never a false one.
+    if !w.taken {
+        if let Some(missing) = overdue(w.placed_at.map_or(0., |t| t.elapsed().as_secs_f32()), &waiting) {
+            eprintln!("world shots: {}: the scenery of {} is not in after {SCENERY_CAP_SECS} s, the shot is NOT taken; still missing: {}", shot.name, s.game.map, missing.join("; "));
+            for e in &loaded.entries {
+                eprintln!("world shots: {}: {e}", shot.name);
+            }
+            w.done = true;
+            w.index = w.shots.len();
+            exit.write(AppExit::from_code(SCENE_FAILED as u8));
+            return;
+        }
+    }
     if let Some(line) = waiting_line(&shot.name, &mut w.last_waiting, waiting) {
         eprintln!("{line}");
     }
     if ready {
+        eprintln!(
+            "world shots: {}: scenery complete ({} scenes), waited {:.1} s",
+            shot.name,
+            loaded.entries.len(),
+            w.placed_at.map_or(0., |t| t.elapsed().as_secs_f32())
+        );
+        for e in &loaded.entries {
+            eprintln!("world shots: {}: {e}", shot.name);
+        }
         if shot.window {
             crate::flat_check::shoot(&mut c, file);
         } else {
@@ -547,6 +582,16 @@ mod tests {
 
     fn wait_on<'a>(scenery: &'a [String]) -> ShotWait<'a> {
         ShotWait { map: "route15", verdict_map: "route15", scenery_loaded: true, scenery, fade_pending: false, cut: false, people: 0, since: 1., wait: 0., taken: false, saved: false }
+    }
+
+    /// Past the cap a shot is not taken and the run fails naming what is missing; its own wait is not a missing scene.
+    #[test]
+    fn a_shot_past_the_cap_names_the_scenery_still_missing() {
+        let own = vec!["the shot's own wait of 2 s".to_string()];
+        let scene = vec!["the scenery of pallet is not drawn: pallet_water.glb (loading)".to_string(), "the shot's own wait of 2 s".to_string()];
+        assert_eq!(overdue(119., &scene), None, "within the cap it waits on");
+        assert_eq!(overdue(121., &own), None, "only its own wait left: not a missing scene");
+        assert_eq!(overdue(121., &scene), Some(vec![scene[0].clone()]), "past the cap: the missing scene, by name");
     }
 
     /// The wait is logged once per change of what it waits for, never per frame, and an empty wait logs nothing but is remembered (so a later wait logs again).

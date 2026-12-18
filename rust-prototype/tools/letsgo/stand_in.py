@@ -592,6 +592,12 @@ def glb_faces(path, detail=False):
             uv = acc(prim['attributes']['TEXCOORD_0'])
             idx = [k[0] for k in acc(prim['indices'])] if 'indices' in prim else list(range(len(pos)))
             full = j['materials'][prim['material']].get('name', '') if 'material' in prim else ''
+            if detail and 'TEXCOORD_1' in prim['attributes'] and 'material' in prim:
+                # a cliff the donor draws with its SIDE picture set (side_uv 1): the picture runs by height, not by the ground's own set. The stored pictures are
+                # upright and the donor's v is 0 at the foot (the kit's V-from-the-bottom case): (u1, 1 - v1)
+                lg = j['materials'][prim['material']].get('extras', {}).get('lg', {})
+                if lg.get('side_uv') == 1 and full.partition('|')[2].startswith('cliff'):
+                    uv = [(u1, 1.0 - v1) for u1, v1 in acc(prim['attributes']['TEXCOORD_1'])]
             mat = full.split('|')[0]
             for t in range(0, len(idx) - 2, 3):
                 k = idx[t:t + 3]

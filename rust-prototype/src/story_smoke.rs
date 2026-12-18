@@ -309,6 +309,39 @@ const BEAT_FRAMES: u32 = 240 * 240;
 /// The same in wall time (audit 12-16): at 2 to 16 frames a second the frames' four minutes outlasted the leg's clock.
 const BEAT_SECONDS: f64 = 240.0;
 
+/// The most frames one beat may last however much its battle moves: four times the plain budget (BUG-661f99be: a 30-turn League fight with
+/// Pokémon fainting and HP moving took 56,000 frames and was stopped as "no progress" with its last Pokémon at a third). One thing, one number.
+const BEAT_CEILING_FRAMES: u32 = 4 * BEAT_FRAMES;
+
+/// What a battle shows of moving on: the turn, both HPs, the foe's name, the player's fainted count and the log's length and last line.
+#[derive(Clone, PartialEq, Debug)]
+struct BattlePulse {
+    turn: u32,
+    hp: [u32; 2],
+    foe: String,
+    down: usize,
+    lines: usize,
+    last: Option<String>,
+}
+
+/// Whether the battle moved since the last frame's pulse (the first pulse of a battle counts as moved).
+fn pulse_moved(prev: &mut Option<BattlePulse>, now: Option<BattlePulse>) -> bool {
+    let moved = now.is_some() && *prev != now;
+    *prev = now;
+    moved
+}
+
+/// Which clock stopped the beat: the plain budget (nothing changed for that long) or the ceiling (the whole beat, battle moving or not).
+fn beat_stop(frames_still: u32, seconds: f64, frames_in_beat: u32) -> Option<&'static str> {
+    if frames_in_beat > BEAT_CEILING_FRAMES {
+        Some("the ceiling (the whole beat, its battle moving or not)")
+    } else if beat_timed_out(frames_still, seconds) {
+        Some("no change for the plain budget")
+    } else {
+        None
+    }
+}
+
 /// Whether the run has no beat left to play (a resume after the leg's last beat, or every beat reached).
 fn no_beat_left(beat: usize, beats: usize) -> bool {
     beat >= beats
@@ -456,6 +489,9 @@ pub(super) struct StorySmoke {
     beat: usize,
     act: usize,
     beat_t: u32,
+    /// Frames in this beat, whatever moved (the ceiling's clock: reset only when a beat is reached) and the last frame's battle pulse.
+    beat_total: u32,
+    pulse: Option<BattlePulse>,
     /// When `beat_t` last started from 0 (wall time): `beat_timed_out`'s seconds.
     beat_since: Option<std::time::Instant>,
     /// "No way and no sign to read" said in this act (NO_SIGN_REPEATS).
@@ -822,6 +858,18 @@ pub(super) fn chooser_key(waiting: bool, choosing: bool, item: bool, party_slot:
     Some(if item { ROWS[party_slot.min(5)] } else { ROWS[(frames / 20 % 6) as usize] })
 }
 
+/// The foe's ability makes it immune to a move of this type: LEVITATE against GROUND through the engine's own grounding test (GRAVITY and SMACK
+/// DOWN take it away), VOLT ABSORB (10) against ELECTRIC, WATER ABSORB (11) against WATER, FLASH FIRE (18) against FIRE by ability number. The
+/// type chart alone says "hits" for them, and the walker spent twenty turns of EARTHQUAKE on a LEVITATE Gengar (BUG-661f99be).
+fn ability_immune(battle: &battle_screen::Screen, move_type: u8) -> bool {
+    let foe = &battle.battle.mons[1];
+    let kind = |n: &str| firered_native_prototype::battle::type_value(n).ok();
+    (Some(move_type) == kind("TYPE_GROUND") && foe.ability == 26 && !firered_native_prototype::engine::arena_trap_catches(&battle.battle, 1))
+        || (Some(move_type) == kind("TYPE_ELECTRIC") && foe.ability == 10)
+        || (Some(move_type) == kind("TYPE_WATER") && foe.ability == 11)
+        || (Some(move_type) == kind("TYPE_FIRE") && foe.ability == 18)
+}
+
 /// The move a player would choose: the usable one with the most power times STAB times FireRed's type chart against
 /// the foe (battle::type_matchup), the first on a tie; the first move when none has power. A move that strikes two turns
 /// later (EFFECT_FUTURE_SIGHT: FUTURE SIGHT, DOOM DESIRE) and fails while one is on its way is the last damaging one chosen.
@@ -844,7 +892,7 @@ pub(super) fn best_move(battle: &battle_screen::Screen) -> KeyCode {
         let second = if foe.types[1] != foe.types[0] { firered_native_prototype::battle::type_matchup(move_type, foe.types[1]) } else { 10 };
         let matchup = firered_native_prototype::battle::type_matchup(move_type, foe.types[0]) * second;
         // "It doesn't affect" the foe (K20.2: PSYCHIC and FUTURE SIGHT on LANCE's Mega GYARADOS, Water/Dark): never chosen while another move hits.
-        if matchup == 0 {
+        if matchup == 0 || ability_immune(battle, move_type) {
             return 0;
         }
         if effect == "EFFECT_FUTURE_SIGHT" {
@@ -1649,6 +1697,19 @@ pub(super) fn drive(
         return;
     }
     sm.beat_t += 1;
+    sm.beat_total += 1;
+    // A battle that moves (the turn, either side's HP, a Pokémon fainted, the text advancing) is progress: the plain budget starts again.
+    let now = battle.active.then(|| BattlePulse {
+        turn: battle.battle.turn,
+        hp: [battle.battle.mons[0].hp.into(), battle.battle.mons[1].hp.into()],
+        foe: battle.battle.mons[1].name.clone(),
+        down: session.state.party.iter().filter(|m| m.hp == 0).count(),
+        lines: battle.battle.log.len(),
+        last: battle.battle.log.last().cloned(),
+    });
+    if pulse_moved(&mut sm.pulse, now) {
+        sm.beat_t = 0;
+    }
     // The beat's wall time counts only while the walker is on its own (no battle, no script, as story_watch's): a League battle at 16 frames
     // a second lasts longer than 240 s (K20.4, BUG-52f2e75f).
     if battle.active || field.active() {
@@ -1769,6 +1830,7 @@ pub(super) fn drive(
         sm.lift_to = None;
         (sm.losses, sm.lost) = (0, false);
         (sm.act, sm.beat_t, sm.act_t, sm.talk_spot, sm.goal_level, sm.take_map, sm.pick, sm.turns) = (0, 0, 0, None, None, None, None, 0);
+        sm.beat_total = 0;
         sm.met = None;
         sm.no_way = None;
         if sm.beat == sm.beats.len() {
@@ -1778,13 +1840,14 @@ pub(super) fn drive(
         return;
     }
     let beat_seconds = sm.beat_since.map_or(0.0, |t| t.elapsed().as_secs_f64());
-    if beat_timed_out(sm.beat_t, beat_seconds) {
+    if let Some(stop_by) = beat_stop(sm.beat_t, beat_seconds, sm.beat_total) {
         // What holds it, part by part, so a stop says why (the field's wait, a script, the lock, a step, a battle).
         let here = field.stands_on(&s.game.map, &session.state);
         let act = beat.acts.get(sm.act).map(|a| format!("{a:?}")).unwrap_or_else(|| "none (all done, the beat is not seen)".into());
         let why = format!(
-            "not reached in {} frames ({beat_seconds:.0} s): map {} {:?}, act {} of {} ({act}), busy {busy} (field waits {}, script running {} [{}], locked {}, stepping {}, battle {}, pending {:?}, menus open {menus}), trainers on this map {} (beaten {}), last line {:?}",
+            "not reached in {} frames ({beat_seconds:.0} s; stopped by {stop_by}; {} frames in the beat): map {} {:?}, act {} of {} ({act}), busy {busy} (field waits {}, script running {} [{}], locked {}, stepping {}, battle {}, pending {:?}, menus open {menus}), trainers on this map {} (beaten {}), last line {:?}",
             sm.beat_t,
+            sm.beat_total,
             s.game.map,
             s.game.position,
             sm.act + 1,
@@ -4364,6 +4427,52 @@ mod tests {
         assert_eq!(retrain_level(100), 100);
         assert!(goal_met(100, retrain_level(100)));
     }
+    /// BUG-661f99be: a beat whose battle keeps moving (turns, HP, text) is not stuck; a still one is; the ceiling stops an endless one.
+    #[test]
+    fn a_battle_that_moves_does_not_time_out_a_still_one_does_and_the_ceiling_fires() {
+        let pulse = |turn: u32| Some(super::BattlePulse { turn, hp: [100, 50], foe: "GENGAR".into(), down: 0, lines: 3, last: Some("x".into()) });
+        // frames until the stop, and its reason, for a battle whose pulse changes every `every` frames (0: never)
+        let run = |every: u32, limit: u32| -> Option<(u32, &'static str)> {
+            let (mut still, mut total, mut prev) = (0u32, 0u32, None);
+            for f in 1..=limit {
+                still += 1;
+                total += 1;
+                if super::pulse_moved(&mut prev, pulse(if every == 0 { 0 } else { f / every })) {
+                    still = 0;
+                }
+                if let Some(why) = super::beat_stop(still, 0.0, total) {
+                    return Some((f, why));
+                }
+            }
+            None
+        };
+        assert_eq!(run(1800, super::BEAT_CEILING_FRAMES - 1), None, "56,000 frames of a battle with turns moving: no stop");
+        let (f, why) = run(0, super::BEAT_CEILING_FRAMES + 5).expect("a still battle stops");
+        assert!(f <= super::BEAT_FRAMES + 2 && why.contains("no change"), "{f} {why}");
+        let (f, why) = run(1800, super::BEAT_CEILING_FRAMES + 5).expect("an endless moving battle stops");
+        assert_eq!(f, super::BEAT_CEILING_FRAMES + 1);
+        assert!(why.contains("ceiling"), "{why}");
+        assert!(super::BEAT_CEILING_FRAMES == 4 * super::BEAT_FRAMES);
+    }
+
+    /// BUG-661f99be: GYARADOS's EARTHQUAKE did nothing to a LEVITATE Gengar for twenty turns: with another damaging move it is not chosen.
+    #[test]
+    fn earthquake_is_not_chosen_against_a_levitate_target() {
+        use bevy::prelude::KeyCode;
+        let mut screen = crate::battle_screen::Screen::new(true);
+        let t = |n: &str| firered_native_prototype::battle::type_value(n).unwrap();
+        screen.battle.is_wild = false;
+        let me = &mut screen.battle.mons[0];
+        me.moves = ["MOVE_EARTHQUAKE", "MOVE_WATERFALL", "MOVE_HYPNOSIS", "MOVE_SPLASH"].iter().map(|m| m.to_string()).collect();
+        me.pp = vec![10, 10, 10, 10];
+        me.types = [t("TYPE_WATER"), t("TYPE_FLYING")];
+        screen.battle.mons[1].types = [t("TYPE_GHOST"), t("TYPE_POISON")];
+        screen.battle.mons[1].ability = 0;
+        assert_eq!(super::best_move(&screen), KeyCode::Digit1, "no LEVITATE: EARTHQUAKE hits a POISON type hard");
+        screen.battle.mons[1].ability = 26;
+        assert_eq!(super::best_move(&screen), KeyCode::Digit2, "LEVITATE: WATERFALL, not EARTHQUAKE");
+    }
+
     /// S03.2 (BUG-d33f268d): MEWTWO with PSYCHIC at 8 PP, PSYCH UP, FUTURE SIGHT and CONFUSION spent, against the wild MOLTRES (FIRE and
     /// FLYING): PSYCHIC is chosen (it is in the engine's data, not in the screen's 52 moves), never RUN. With PSYCHIC spent too, FUTURE
     /// SIGHT; with every damaging move spent, RUN.
