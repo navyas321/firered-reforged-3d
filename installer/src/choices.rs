@@ -10,7 +10,7 @@
 //! - A file that has moved, changed or gone does not stop the update: the end of the update names it in one
 //!   line with a button to choose it, in plain words.
 //! - Uninstall removes the file, with or without "keep my save".
-use crate::install::{LetsGo, Plan};
+use crate::install::{Bdsp, LetsGo, Plan};
 use crate::notes::{self, Source, State};
 use std::path::{Path, PathBuf};
 
@@ -28,6 +28,9 @@ pub struct Choices {
     pub firered: Option<Remembered>,
     pub letsgo_game: Option<Remembered>,
     pub letsgo_update: Option<Remembered>,
+    /// Pokémon Brilliant Diamond's game and update (its keys file is `keys`, the one Let's Go uses).
+    pub bdsp_game: Option<Remembered>,
+    pub bdsp_update: Option<Remembered>,
     pub keys: Option<Remembered>,
 }
 
@@ -60,6 +63,8 @@ pub fn read(dir: &Path) -> Choices {
         firered: from_json(&v["firered"]),
         letsgo_game: from_json(&v["letsgo_game"]),
         letsgo_update: from_json(&v["letsgo_update"]),
+        bdsp_game: from_json(&v["bdsp_game"]),
+        bdsp_update: from_json(&v["bdsp_update"]),
         keys: from_json(&v["keys"]),
     }
 }
@@ -69,6 +74,8 @@ fn write(dir: &Path, c: &Choices) -> std::io::Result<()> {
         "firered": to_json(&c.firered),
         "letsgo_game": to_json(&c.letsgo_game),
         "letsgo_update": to_json(&c.letsgo_update),
+        "bdsp_game": to_json(&c.bdsp_game),
+        "bdsp_update": to_json(&c.bdsp_update),
         "keys": to_json(&c.keys),
     });
     let tmp = dir.join(format!("{FILE}.tmp"));
@@ -97,6 +104,15 @@ pub fn remember_letsgo(dir: &Path, lg: &LetsGo) -> std::io::Result<()> {
     write(dir, &c)
 }
 
+/// After the Brilliant Diamond import worked: remember the game, its update (or that there was none) and the keys file.
+pub fn remember_bdsp(dir: &Path, bd: &Bdsp) -> std::io::Result<()> {
+    let mut c = read(dir);
+    c.bdsp_game = remembered(&bd.game.path, true);
+    c.bdsp_update = bd.update.as_ref().and_then(|u| remembered(&u.path, true));
+    c.keys = remembered(&bd.keys.path, false);
+    write(dir, &c)
+}
+
 /// "Forget where my game files are".
 pub fn forget(dir: &Path) {
     let _ = std::fs::remove_file(dir.join(FILE));
@@ -118,6 +134,8 @@ pub struct Ready {
     pub firered: Option<PathBuf>,
     /// The Let's Go game, its update and the keys file, when a Let's Go group is older and all are unchanged.
     pub letsgo: Option<(PathBuf, Option<PathBuf>, PathBuf)>,
+    /// The Brilliant Diamond game, its update and the keys file, when a Brilliant Diamond group is older and all are unchanged.
+    pub bdsp: Option<(PathBuf, Option<PathBuf>, PathBuf)>,
     /// One plain line per source that could be improved but whose files have moved or changed.
     pub missing: Vec<String>,
 }
@@ -147,6 +165,17 @@ pub fn ready(dir: &Path) -> Ready {
                 out.letsgo = Some((g.path.clone(), c.letsgo_update.as_ref().map(|u| u.path.clone()), k.path.clone()));
             }
             _ => out.missing.extend(notes::stale_line(&states, "Let's Go")),
+        }
+    }
+    if older("Brilliant Diamond") {
+        let game = c.bdsp_game.as_ref().filter(|r| still_there(r));
+        let update_ok = c.bdsp_update.as_ref().is_none_or(still_there);
+        let keys = c.keys.as_ref().filter(|r| still_there(r));
+        match (game, keys) {
+            (Some(g), Some(k)) if update_ok => {
+                out.bdsp = Some((g.path.clone(), c.bdsp_update.as_ref().map(|u| u.path.clone()), k.path.clone()));
+            }
+            _ => out.missing.extend(notes::stale_line(&states, "Brilliant Diamond")),
         }
     }
     out
@@ -180,6 +209,21 @@ pub fn with_remembered(mut plan: Plan) -> (Plan, Vec<String>) {
             match found {
                 Some(lg) => plan.letsgo = Some(lg),
                 None => missing.extend(notes::stale_line(&notes::status(&plan.dir), "Let's Go")),
+            }
+        }
+    }
+    if plan.bdsp.is_none() {
+        if let Some((game, update, keys)) = r.bdsp {
+            let found = (|| {
+                let update = match update {
+                    Some(u) => Some(crate::files::identify_nsp(&u).ok()?),
+                    None => None,
+                };
+                Bdsp::checked(crate::files::identify_nsp(&game).ok()?, update, crate::files::identify_keys(&keys).ok()?).ok()
+            })();
+            match found {
+                Some(bd) => plan.bdsp = Some(bd),
+                None => missing.extend(notes::stale_line(&notes::status(&plan.dir), "Brilliant Diamond")),
             }
         }
     }
@@ -303,6 +347,75 @@ mod tests {
         assert_eq!(r.letsgo, None);
         // the new letsgo_pokemon row (flier Megas get no stride, 1.2.0) is one more thing the older install lacks: its gain is added to the list, nothing else here changed.
         assert_eq!(r.missing, ["Added by an older version. Choose your files again to get all 151 Pokémon, Bulbasaur's eyes, the other Pokémon's eyes, GASTLY's and MEOWTH's eyes and the right animations for nineteen Pokémon, MEOWTH's eyes as they should be, Pokémon that walk with their feet on the ground, Pokémon in their true shape with all their own attack motions and riding motions, flames drawn whole (Charmander's tail and the other fire Pokémon), the 15 Mega Evolutions and the 18 Alolan forms with their motions and shiny colours, The gas of GASTLY, KOFFING and WEEZING, drawn as a see-through haze round them, the shiny colours of every Pokémon, Pokémon feet that slide less as they walk, Pokémon eyes drawn whole in the shade (NIDORAN♂'s eye was a dark hole), sleeping Pokémon in battle that look asleep, Pokémon whose pictures take less than half the memory they did, Pokémon that take less memory, SLOWPOKE, WEEDLE, LAPRAS, Alolan EXEGGUTOR and BULBASAUR hopping along beside you instead of sliding their feet over the ground when they cannot keep your pace (BULBASAUR only when you run) and PIDGEOT's Mega and AERODACTYL's Mega moving at their own pace instead of beating their wings at three times speed."]);
+    }
+
+    /// A Brilliant Diamond group whose models are in the install: its note is the older recipe's (`older`) or the current one.
+    fn bdsp_install(dir: &Path, older: bool) {
+        std::fs::create_dir_all(dir.join("assets/models/bd0152")).unwrap();
+        std::fs::write(dir.join("assets/models/bd0152/bd0152.glb"), b"glb").unwrap();
+        std::fs::write(dir.join("assets/models/slice-models.json"), r#"[{"key": "chikorita", "file": "models/bd0152/bd0152.glb", "source": "bdsp"}]"#).unwrap();
+        let n = notes::note("bdsp_pokemon", vec![], "");
+        notes::write(dir, &[if older { n.made_before_rows(1) } else { n }]).unwrap();
+    }
+
+    /// BUG-6d8abaac: Setup remembers the Brilliant Diamond game and update, and keeps the keys file.
+    #[test]
+    fn the_brilliant_diamond_files_are_remembered_beside_the_others() {
+        let (_g, dir) = install("choices-bd-trip");
+        let (game, update) = (dir.join("bd.nsp"), dir.join("bd-update.nsp"));
+        for (p, b) in [(&game, 1u8), (&update, 2)] {
+            std::fs::write(p, vec![b; 2048]).unwrap();
+        }
+        let mut c = read(&dir);
+        c.bdsp_game = remembered(&game, true);
+        c.bdsp_update = remembered(&update, true);
+        write(&dir, &c).unwrap();
+        let c = read(&dir);
+        assert_eq!(c.bdsp_game.as_ref().map(|r| r.path.clone()), Some(game));
+        assert_eq!(c.bdsp_update.as_ref().and_then(|r| r.source.as_ref()).map(|s| s.size), Some(2048));
+        // An older setup-choices.json has neither field: nothing remembered, no failure.
+        std::fs::write(dir.join(FILE), r#"{"firered": null, "letsgo_game": null, "letsgo_update": null, "keys": null}"#).unwrap();
+        assert_eq!(read(&dir), Choices::default());
+    }
+
+    /// BUG-6d8abaac: an update asks about Brilliant Diamond too. Older group + remembered unchanged files: added again with no
+    /// question. Older group + nothing remembered (every install up to 1.2.0): the plain line, so the log says "not added again".
+    #[test]
+    fn an_update_adds_brilliant_diamond_again_from_remembered_files_or_says_it_cannot() {
+        let (_g, dir) = install("choices-bd-ready");
+        bdsp_install(&dir, true);
+        // Nothing remembered: not added, and one line naming what it would gain.
+        let r = ready(&dir);
+        assert_eq!(r.bdsp, None);
+        assert_eq!(r.missing.len(), 1, "{:?}", r.missing);
+        assert!(r.missing[0].starts_with("Added by an older version. Choose your files again to get "), "{:?}", r.missing);
+        let (game, update, keys) = (dir.join("bd.nsp"), dir.join("bd-update.nsp"), dir.join("prod.keys"));
+        for (p, b) in [(&game, 1u8), (&update, 2), (&keys, 3)] {
+            std::fs::write(p, vec![b; 2048]).unwrap();
+        }
+        let c = Choices { bdsp_game: remembered(&game, true), bdsp_update: remembered(&update, true), keys: remembered(&keys, false), ..Default::default() };
+        write(&dir, &c).unwrap();
+        let r = ready(&dir);
+        assert_eq!(r.bdsp, Some((game.clone(), Some(update.clone()), keys.clone())));
+        assert!(r.missing.is_empty(), "{:?}", r.missing);
+        assert_eq!(r.letsgo, None, "Let's Go is not older");
+        // The update file changed: not used, the line again. The keys file may change.
+        std::fs::write(&keys, b"new keys").unwrap();
+        assert!(ready(&dir).bdsp.is_some());
+        std::fs::write(&update, vec![9u8; 2048]).unwrap();
+        let r = ready(&dir);
+        assert_eq!((r.bdsp, r.missing.len()), (None, 1));
+        // Current: nothing to do, whatever is remembered.
+        bdsp_install(&dir, false);
+        assert_eq!(ready(&dir), Ready::default());
+        // Files that are there but are not Brilliant Diamond's: the update does not stop, and says so in the same line.
+        bdsp_install(&dir, true);
+        std::fs::write(&update, vec![2u8; 2048]).unwrap();
+        let source = crate::payload::Source::locate(Some(dir.join("none.zip"))).unwrap();
+        let plan = crate::install::Plan { dir: dir.clone(), start_menu: false, desktop: false, leave_shortcuts: true, register: false, registry: crate::system::Registry::real(), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source };
+        let (plan, missing) = with_remembered(plan);
+        assert!(plan.bdsp.is_none());
+        assert_eq!(missing.len(), 1, "{missing:?}");
     }
 
     /// 0.7.4 changed the scenery's recipe and not only the Pokémon's: an update adds Let's Go again when the
