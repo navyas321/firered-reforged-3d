@@ -2448,7 +2448,7 @@ FENCE_CUT_SKIP = ('route17',)    # the Cycling Road's fence line stands on open 
 def fence_trim_of(md, aparts, fm, ground_final, mid):
     """BUG-2601b098: the fence triangles that stand over a cell FireRed walks (area_rules.fence_cut), as the keys `drop` looks them up by (a tree's cut
     is in md['trim']); none on a cave map or on a map in FENCE_CUT_SKIP."""
-    if md['cave'] or mid in FENCE_CUT_SKIP:
+    if md['cave'] or mid in FENCE_CUT_SKIP or not aparts:
         return set()
     behaviours = fm.get('behaviors') or []
     w = len(fm['tiles'][0])
