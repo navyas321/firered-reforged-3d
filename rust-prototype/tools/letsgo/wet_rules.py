@@ -1231,6 +1231,7 @@ def take_trees(path, level_of, ground, kinds=('tree',)):
         g.save(path)
     return (feet if dropped else []), kept
 
+WATER_THINGS = ('tree', 'hedge', 'boulder')   # water-things: the standing pieces taken from a water cell with no ground over the sheet; bridges, ships, roofs and walls stay by kind
 BED_NEAR = 2   # W7f: a bed under the water cells within this many cells of a cell that is not water (the surface shows through only there)
 
 
@@ -1454,7 +1455,7 @@ def apply(out, mid, fm, log=print, maps=None):
         ground = GroundAt(files).at
         for k, f in enumerate(files):
             if water:
-                gone, kept = take_trees(f, level, ground)
+                gone, kept = take_trees(f, level, ground, kinds=WATER_THINGS)
                 changed[k] = changed[k] or bool(gone)
                 trees += gone
                 stay += kept

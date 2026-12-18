@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import glb_merge  # noqa: E402
 import gf2glb  # noqa: E402
 import harbour_rules as hr  # noqa: E402
+import scenery_kinds  # noqa: E402
 import standing_glb  # noqa: E402
 import wet_rules  # noqa: E402
 
@@ -889,6 +890,20 @@ class Wet(unittest.TestCase):
         # ground under a cell is a bed already: no second one
         both = ground_scene(folder, [0, 1, 2, 3], [[0.0] * 9])
         self.assertEqual(wet_rules.bedless_near(fm_of(tiles), [both, water]), {})
+
+    def test_things_on_water_cells_trees_hedges_and_boulders_are_taken_bridges_ships_roofs_walls_and_fences_stay_by_kind(self):
+        # water-things: only a standing piece (a tree, a hedge, a boulder) whose foot is on a water cell with no ground drawn over the sheet is taken. What stands OVER
+        # water by design stays, by its kind: a new kind is a decision, not an accident (1.0.0's top models over water cells).
+        for name in ('roadbrige01_area08', 'shipbody_ev0440', 'shipbody2_ev0440', 'obj01_area09', 'roof01_area04', 'wall01_02_area04', 'fence01_01_area04'):
+            self.assertIsNone(scenery_kinds.standing_piece(name), name + ' stays')
+        for name, kind in (('area02_tree2_tree_miki', 'tree'), ('tree002_newsha', 'tree')):
+            self.assertEqual(scenery_kinds.standing_piece(name), kind)
+        self.assertEqual(wet_rules.WATER_THINGS, ('tree', 'hedge', 'boulder'))
+        folder = tempfile.mkdtemp()
+        path = self.pieces_file(folder, 3.0)      # a tree at x 3, a boulder at (2.8, 0.2), a tree at x 1
+        feet, _ = wet_rules.take_trees(path, {(3, 0): -0.5, (2, 0): -0.5}, lambda x, z: [], kinds=wet_rules.WATER_THINGS)
+        self.assertIn((3.0, 0.0), feet, 'the tree on the water cell goes')
+        self.assertTrue(any(abs(f[0] - 2.8) < 0.01 for f in feet), 'the boulder on a water cell goes too')
 
 
 if __name__ == '__main__':
