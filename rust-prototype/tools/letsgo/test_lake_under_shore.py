@@ -48,8 +48,39 @@ def test_the_body_comes_down_by_what_it_stands_over_the_cap_and_never_goes_up():
     assert gf2glb.capped_shift(levels, [5.0], None) == 0.0, "no walkable shore: no cap"
 
 
-def test_only_a_lake_is_capped_and_in_model_units():
-    fm = dict(id='m', tiles=['.W.'], cells=[0] * 3, behaviors=[0] * 3, warps=[], connections=[], props=[])
-    g = grid_of({(0, 0): 2.0, (1, 0): 0.0, (2, 0): 3.0})
-    assert field.own_lake_cap(False, fm, g, RES) is None, "the sea is never capped"
-    assert abs(field.own_lake_cap(True, fm, g, RES) - (2.0 - field.LAKE_UNDER) / field.SCALE) < 1e-6
+def two_ponds():
+    """Two groups of water cells on one row: (1, 0) with a low shore (2.0) and (5, 0) with a high shore (5.0)."""
+    fm = dict(id='m', tiles=['.W...W.'], cells=[0] * 7, behaviors=[0] * 7, warps=[], connections=[], props=[])
+    g = grid_of({(0, 0): 2.0, (1, 0): 0.0, (2, 0): 2.5, (3, 0): 9.0, (4, 0): 5.0, (5, 0): 0.0, (6, 0): 5.0})
+    return fm, g
+
+
+def test_each_group_of_water_cells_has_the_cap_of_its_own_shore():
+    fm, g = two_ponds()
+    caps = field.lake_caps(True, fm, g, RES)
+    assert abs(caps[(1, 0)] - (2.0 - field.LAKE_UNDER)) < 1e-9
+    assert abs(caps[(5, 0)] - (5.0 - field.LAKE_UNDER)) < 1e-9, "the other pond's shore is its own"
+
+
+def test_only_the_only_group_whose_shore_is_low_comes_down():
+    # one sheet of two parts, both tops at 3.0: the first pond's shore is at 2.0, the second's at 5.0 (above its top, so it keeps its level)
+    fm, g = two_ponds()
+    caps = field.lake_caps(True, fm, g, RES)
+    cap_at = field.lake_cap_at(caps, 0.0, 0.0)
+    levels = {0: [300.0, 300.0], 1: [300.0]}
+    centres = {0: (100.0, 0.0), 1: (500.0, 0.0)}
+    extra = gf2glb.lake_shifts(levels, {0: 0.0, 1: 0.0}, centres, cap_at)
+    assert abs(extra[0] - (198.0 - 300.0)) < 1e-6 and extra[1] == 0.0, extra
+
+
+def test_only_a_lake_is_capped():
+    fm, g = two_ponds()
+    assert field.lake_caps(False, fm, g, RES) == {}, "the sea is never capped"
+
+
+def test_the_waves_of_a_pond_come_down_with_its_sheet_and_stay_above_it():
+    cap_at = lambda x, z: 198.0 if x < 300 else None
+    levels = {0: [300.0, 300.0], 1: [314.0, 322.0], 2: [300.0]}       # part 1: the waves over part 0's sheet; part 2: the other pond
+    centres = {0: (100.0, 0.0), 1: (110.0, 0.0), 2: (500.0, 0.0)}
+    extra = gf2glb.lake_shifts(levels, {0: 0.0, 1: 0.0, 2: 0.0}, centres, cap_at)
+    assert extra == {0: -102.0, 1: -102.0, 2: 0.0}, extra
