@@ -47,6 +47,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, mips, standing_glb  # noqa: E402
 import stand_in  # noqa: E402
+import decal_ground  # noqa: E402
 import cliff_mesh  # noqa: E402
 import scene_ground  # noqa: E402
 import gate_join  # noqa: E402
@@ -4572,6 +4573,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             log(mid, 'fills dropped because they stood on a cell one walks on or over a way in:', len(dropped))
         if sources:
             glb_merge.merge(sources, fills_path)
+            lifted = decal_ground.conform(fills_path, fill_ground)    # BUG-37debd39: a shadow decal lies on the drawn ground, 2 cm over it
+            if lifted:
+                log(mid, 'shadow decals laid on the ground:', lifted, 'vertices')
     if sources:
         entries_out.append(dict(path='letsgo/%s' % os.path.basename(fills_path), source='SF-6 fills', fills=True,
                                 sha256=hashlib.sha256(open(fills_path, 'rb').read()).hexdigest()))
