@@ -233,7 +233,12 @@ def floor_face_keys(m):
             f = poly['faces']
             for t in range(0, len(f) - 2, 3):
                 a, b, c = f[t], f[t + 1], f[t + 2]
-                if sum(nrm[v][1] for v in (a, b, c)) / 3 > scenery_kinds.FLOOR_NORMAL:
+                # The triangle's own geometry decides (as scenery_proof and MC-2's "its walls are the steep ones" read it): a cliff's rounded vertex
+                # normals lean up, so by their average a steep wall over a cell one walks on was a floor key and SF-10 never dropped it.
+                pa, pb, pc = (cols[0][v] for v in (a, b, c))
+                ex = ((pb[1] - pa[1]) * (pc[2] - pa[2]) - (pb[2] - pa[2]) * (pc[1] - pa[1]), (pb[2] - pa[2]) * (pc[0] - pa[0]) - (pb[0] - pa[0]) * (pc[2] - pa[2]), (pb[0] - pa[0]) * (pc[1] - pa[1]) - (pb[1] - pa[1]) * (pc[0] - pa[0]))
+                length = (ex[0] ** 2 + ex[1] ** 2 + ex[2] ** 2) ** 0.5
+                if length and abs(ex[1]) / length > scenery_kinds.FLOOR_NORMAL:
                     out.add((round((cols[0][a][0] + cols[0][b][0] + cols[0][c][0]) / 3, 3), round((cols[0][a][2] + cols[0][b][2] + cols[0][c][2]) / 3, 3),
                              round(max(cols[0][a][1], cols[0][b][1], cols[0][c][1]), 3)))
     return out

@@ -2429,7 +2429,7 @@ def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None):
 
 def cave_rock_maps(maps, rows_by_map):
     """The maps whose cave rock the floor-key rule reaches: made by this importer, with a table row that is a cave."""
-    return []      # STUB
+    return sorted(m for m, v in maps.items() if not v.get('released') and m in rows_by_map and any(r['cave'] for r in rows_by_map[m]))
 
 
 def footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints=None, entry_cells=()):
