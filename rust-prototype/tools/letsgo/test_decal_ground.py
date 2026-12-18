@@ -50,9 +50,9 @@ def test_other_materials_and_a_cave_floors_shadowtable_do_not_move():
         assert decal_ground.conform(p, SLOPE) == 3
         by = {}
         for _, m, vs in world_fit.glb_triangles(p, materials=True):
-            by[m] = {round(v[1], 3) for v in vs}
-        assert by[MAT['table']] == {2.9} and by[MAT['tile']] == {2.9}, by
-        assert by[MAT['decal']] == {round(SLOPE(0, 0) + 0.02, 3), round(SLOPE(4, 0) + 0.02, 3)}, by
+            by[m] = by.get(m, set()) | {round(v[1], 3) for v in vs}
+        assert by[MAT['table'].split('|')[0]] == {2.9} and by[MAT['tile'].split('|')[0]] == {2.9}, by
+        assert by[MAT['decal'].split('|')[0]] == {round(SLOPE(0, 0) + 0.02, 3), round(SLOPE(4, 0) + 0.02, 3)}, by
 
 
 def test_a_decal_mesh_placed_twice_is_laid_on_each_places_own_ground():
@@ -62,3 +62,10 @@ def test_a_decal_mesh_placed_twice_is_laid_on_each_places_own_ground():
         assert decal_ground.conform(p, SLOPE) == 6
         ys = sorted({round(v[1], 3) for _, m, vs in world_fit.glb_triangles(p, materials=True) for v in vs})
         assert ys == sorted({round(SLOPE(x, 0) + 0.02, 3) for x in (0, 2, 20, 22)}), ys
+
+
+def test_the_field_importer_lays_the_decals_of_the_fills_it_merged():
+    here = os.path.dirname(os.path.abspath(__file__))
+    src = open(os.path.join(here, 'import_letsgo_field.py'), encoding='utf-8').read()
+    i = src.index('glb_merge.merge(sources, fills_path)')
+    assert 'decal_ground.conform(fills_path, fill_ground)' in src[i:i + 400], 'the fills file is written without its shadow decals laid on the ground'
