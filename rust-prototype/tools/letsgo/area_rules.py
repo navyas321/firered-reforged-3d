@@ -375,13 +375,58 @@ def model_parts(m, root, cave, decode, placed=None, tree_of=None, groups=None):
     return out
 
 
+RAISED_MIN = 0.2      # raised strip (BUG-65bc14c9): tiles; a strip of ground stands at least this far over the ground round it ...
+RAISED_MAX = 0.5      # ... and at most this far (a step of a stair or a plinth is higher, a paving seam lower)
+RAISED_PLAN = 3.0     # square tiles; a strip's plan box is no larger (a terrace or a plinth is)
+RAISED_RING = 0.5     # tiles; the ground round a strip is read this far outside its plan box
+RAISED_WIDTH = 0.5    # tiles; both sides of its plan box at least this: Indigo Plateau's stair treads (2.44 x 0.2) and kerb slivers are steps and edges
+RAISED_LAWN = 'grass01_com'  # the lawn cards' material names begin so (grass01_com_plane02, grass01_com_001, grass01_com_soil01_com)
+
+
 def raised_strips(parts):
-    """STUB (raised-strip): the keys of the parts of ground that are a raised strip."""
-    return set()
+    """BUG-65bc14c9 (D-375, SF-5): the keys of the parts of ground that are a raised strip: a part of kind ground whose vertices are all at one height
+    (SHEET_FLAT), over no more than RAISED_PLAN square tiles, standing RAISED_MIN to RAISED_MAX over the ground round it (the triangles of the other parts of
+    ground and paving within RAISED_RING of its plan box, their median height). Lavender Town's kerb strip: a green strip with a white edge 0.33 over the
+    road beside the south houses, which the height map read as ground and one walked on. It is a thing standing on the ground, not ground."""
+    out = set()
+    others = [p for p in parts if p['kind'] in ('ground', 'paving')]
+    for p in parts:
+        if p['kind'] != 'ground':
+            continue
+        ys = [v[1] for _, tri in p['tris'] for v in tri]
+        x0, x1, z0, z1 = p['bbox']
+        if min(x1 - x0, z1 - z0) < RAISED_WIDTH:
+            continue
+        if any((n or '').startswith(RAISED_LAWN) for n, _ in p['tris']):
+            continue  # the model's own lawn cards (Cerulean, Vermilion, Route 11, Viridian): a look question for the owner, not this rule
+        if max(ys) - min(ys) > SHEET_FLAT or (x1 - x0) * (z1 - z0) > RAISED_PLAN:
+            continue
+        near = []
+        for q in others:
+            if q is p:
+                continue
+            qx0, qx1, qz0, qz1 = q['bbox']
+            if qx1 < x0 - RAISED_RING or qx0 > x1 + RAISED_RING or qz1 < z0 - RAISED_RING or qz0 > z1 + RAISED_RING:
+                continue
+            for _, tri in q['tris']:
+                cx, cz = sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3
+                if x0 - RAISED_RING <= cx <= x1 + RAISED_RING and z0 - RAISED_RING <= cz <= z1 + RAISED_RING:
+                    near.append(sum(v[1] for v in tri) / 3)
+        if not near:
+            continue
+        near.sort()
+        if RAISED_MIN <= min(ys) - near[len(near) // 2] <= RAISED_MAX:
+            out.add(p['key'])
+    return out
 
 
 def mark_raised(parts):
-    """STUB (raised-strip): a raised strip is given the prop's kind."""
+    """The raised strips of `parts` (raised_strips) are given the prop's kind: they stand, go with SF-5 where one walks, and the height map never reads them."""
+    keys = raised_strips(parts)
+    for p in parts:
+        if p['key'] in keys:
+            p['kind'] = 'prop'
+            p['raised'] = True
     return parts
 
 
@@ -776,6 +821,10 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
     a fence with no FireRed fence run to be fitted onto (world_fit.best_run) is a fence FireRed does not have; a
     building part that belongs to no placed building and stands on a cell one walks on goes the same way (SF-4b).
     `keep`: part keys never taken (buildings placed on their entries). Returns (dropped part keys, kept things)."""
+    for p in parts:
+        # BUG-65bc14c9: a raised strip (mark_raised) is a thing only over a cell one walks on; over a cell FireRed blocks it stays the ground it was
+        if p.get('raised') and not walkable(fm, *cell_of(*p['centre'])):
+            p['kind'], p['raised'] = 'ground', False
     runs = world_fit.fence_runs(fm)
     keep = set(keep)
     all_things = [t for t in things(parts, by_cell) if not any(p['key'] in keep for p in t['parts'])]
