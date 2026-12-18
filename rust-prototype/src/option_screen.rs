@@ -115,8 +115,6 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::F19, "REPORT A PROBLEM", "Saves a picture and the details of this moment. Nothing is sent by itself."),
     ]),
     ("ADVANCED", &[
-        // PA-5 (0.9.0 C-3): people walk by their own FireRed movement either way; this row keeps only the scenes.
-        row(KeyCode::KeyM, "MAP SCENES", "Scenes start by themselves on the map: events where you step, trainers who see you."),
         row(KeyCode::KeyL, "LET'S GO SCENERY", "Trees, grass and houses drawn as 3D models."),
         row(KeyCode::Digit6, "FIRERED TILE TEXTURES", "Ground drawn with FireRed's own tiles."),
         row(KeyCode::KeyV, "LET'S GO PLAYER MODEL", "Your character drawn as a 3D model."),
@@ -232,20 +230,6 @@ pub(super) fn all() -> impl Iterator<Item = &'static Row> {
 pub(super) fn count() -> usize {
     GROUPS.iter().map(|(_, r)| r.len()).sum()
 }
-/// A Story game is being played (#110's read, point 2): a row it does not obey is not shown. Set by `follow_play`.
-static STORY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-pub(super) fn set_story(story: bool) {
-    STORY.store(story, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// The row a Story game does not show (its scenes are always on).
-const STORY_HIDES: &str = "MAP SCENES";
-
-fn story() -> bool {
-    STORY.load(std::sync::atomic::Ordering::Relaxed)
-}
-
 /// The three movement switches as the player set them (D-1053), set each frame OPTION runs (`controls`, `draw`).
 static SWITCHES: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 const SW_FREE: u8 = 1;
@@ -278,15 +262,14 @@ impl Walk {
 const DIAGONAL_ROW: &str = "DIAGONAL STEPS";
 const SMOOTH_ROW: &str = "SMOOTH MOVEMENT";
 
-/// Whether OPTION shows the row: every row but MAP SCENES in a Story game (`story`), which always has its scenes (Y-8), and not DIAGONAL STEPS
-/// when toggling it would change nothing (`walk`).
-pub(super) fn visible(row: &Row, story: bool, walk: Walk) -> bool {
+/// Whether OPTION shows the row: every row but DIAGONAL STEPS and SMOOTH MOVEMENT when toggling it would change nothing (`walk`).
+pub(super) fn visible(row: &Row, walk: Walk) -> bool {
     let changes_walk = match row.label {
         DIAGONAL_ROW => super::diagonal_steps_apply(walk.third_person, walk.free_active()),
         SMOOTH_ROW => super::smooth_movement_applies(walk.free_active()),
         _ => true,
     };
-    !(story && row.label == STORY_HIDES) && changes_walk
+    changes_walk
 }
 
 pub(super) fn at(i: usize) -> &'static Row {
@@ -307,15 +290,15 @@ pub(super) fn group_of(i: usize) -> (usize, usize) {
 /// Up (-1) or down (+1) inside the row's group to the next row shown, wrapping; 0 keeps the row, or moves off a row
 /// not shown.
 pub(super) fn step(i: usize, d: i32) -> usize {
-    step_in(i, d, story(), Walk::now())
+    step_in(i, d, Walk::now())
 }
-fn step_in(i: usize, d: i32, story: bool, walk: Walk) -> usize {
+fn step_in(i: usize, d: i32, walk: Walk) -> usize {
     let (g, first) = group_of(i);
     let n = GROUPS[g].1.len() as i32;
     let mut k = (i - first) as i32;
     for _ in 0..n {
         k = (k + d).rem_euclid(n);
-        if visible(&GROUPS[g].1[k as usize], story, walk) {
+        if visible(&GROUPS[g].1[k as usize], walk) {
             break;
         }
         if d == 0 {
@@ -365,19 +348,23 @@ pub(super) struct OptionScreen {
     pub shown: Shown,
 }
 
+/// The first scrolling row shown: the cursor stays on screen, `pinned` rows stay on top, `n` rows scroll under them.
+fn window_top(cursor: usize, len: usize, pinned: usize, n: usize) -> usize {
+    if cursor < pinned { 0 } else { (cursor - pinned).saturating_sub(n - 1).min((len - pinned).saturating_sub(n)) }
+}
 /// What the screen shows for the cursor `i`.
 pub(super) fn shown(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&str) -> Option<String>, pad_ui: bool, pad: &Pad) -> Shown {
-    shown_in(i, on, special, pad_ui, pad, story(), Walk::now())
+    shown_in(i, on, special, pad_ui, pad, Walk::now())
 }
-fn shown_in(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&str) -> Option<String>, pad_ui: bool, pad: &Pad, story: bool, walk: Walk) -> Shown {
-    let i = step_in(i % count(), 0, story, walk);
+fn shown_in(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&str) -> Option<String>, pad_ui: bool, pad: &Pad, walk: Walk) -> Shown {
+    let i = step_in(i % count(), 0, walk);
     let (g, first) = group_of(i);
     // The group's rows the game shows (`visible`), the cursor counted among them.
-    let rows: Vec<&Row> = GROUPS[g].1.iter().filter(|r| visible(r, story, walk)).collect();
+    let rows: Vec<&Row> = GROUPS[g].1.iter().filter(|r| visible(r, walk)).collect();
     let cursor = rows.iter().position(|r| std::ptr::eq(*r, &GROUPS[g].1[i - first])).unwrap_or(0);
     // RULES keeps its first row (PRESET) on top and scrolls the rules under it; the other groups scroll all their rows.
     let (pinned, n) = if GROUPS[g].0 == RULES_GROUP { (1, RULES_SHOWN) } else { (0, ROWS_SHOWN) };
-    let top = if cursor < pinned { 0 } else { (cursor - pinned).saturating_sub(n - 1).min((rows.len() - pinned).saturating_sub(n)) };
+    let top = window_top(cursor, rows.len(), pinned, n);
     let shown_rows = rows
         .iter()
         .enumerate()
@@ -602,23 +589,10 @@ pub(super) fn draw(
 mod tests {
     use super::*;
 
-    /// #110's read, point 2: a Story game does not show MAP SCENES, the one row it does not obey; the cursor steps
-    /// over it and a group change never lands on it. In Free play it is shown.
+    /// FREE PLAY has left the game: OPTION has no MAP SCENES row (a player's game always has its scenes).
     #[test]
-    fn a_story_game_does_not_show_map_scenes() {
-        let m = all().position(|r| r.label == STORY_HIDES).expect("MAP SCENES");
-        let (g, first) = group_of(m);
-        let labels = |story: bool| shown_in(first, |_| false, |_| None, false, &Pad::default(), story, Walk::default()).rows.into_iter().map(|r| r.0).collect::<Vec<_>>();
-        assert!(labels(false).iter().any(|l| l == "MAP SCENES"));
-        assert!(!labels(true).iter().any(|l| l == "MAP SCENES"), "{:?}", labels(true));
-        let n = GROUPS[g].1.len();
-        let mut i = first;
-        for _ in 0..2 * n {
-            i = step_in(i, 1, true, Walk::default());
-            assert_ne!(i, m, "the cursor never stops on MAP SCENES in a Story game");
-        }
-        assert_ne!(step_in(m, 0, true, Walk::default()), m, "a cursor left on it moves off");
-        assert_eq!(step_in(m, 0, false, Walk::default()), m);
+    fn option_has_no_map_scenes_row() {
+        assert!(!all().any(|r| r.label == "MAP SCENES"));
     }
 
     /// D-1053: each of the two rows is shown exactly when the movement code's own predicate says toggling it changes movement, over every
@@ -633,14 +607,14 @@ mod tests {
             for third_person in [false, true] {
                 let walk = Walk { free_move, third_person };
                 let free_active = free_move && third_person;
-                let labels = shown_in(first, |_| false, |_| None, false, &Pad::default(), false, walk).rows.into_iter().map(|r| r.0).collect::<Vec<_>>();
+                let labels = shown_in(first, |_| false, |_| None, false, &Pad::default(), walk).rows.into_iter().map(|r| r.0).collect::<Vec<_>>();
                 let has = |l: &str| labels.iter().any(|x| x == l);
                 assert_eq!(has("DIAGONAL STEPS"), third_person && !free_active, "{walk:?}");
                 assert_eq!(has("SMOOTH MOVEMENT"), !free_active, "{walk:?}");
                 assert!(has("MOVE FREELY"), "{walk:?}: the other rows stay");
                 let mut i = first;
                 for _ in 0..2 * GROUPS[g].1.len() {
-                    i = step_in(i, 1, false, walk);
+                    i = step_in(i, 1, walk);
                     assert!(i != d || has("DIAGONAL STEPS"), "{walk:?}: the cursor stops on DIAGONAL STEPS only when shown");
                     assert!(i != sm || has("SMOOTH MOVEMENT"), "{walk:?}: the cursor stops on SMOOTH MOVEMENT only when shown");
                 }
@@ -776,6 +750,24 @@ mod tests {
     }
 
     #[test]
+    fn a_group_longer_than_the_screen_scrolls_and_keeps_the_cursor_on_screen() {
+        // No group but RULES is longer than the screen now (ADVANCED has six rows), so the scrolling rule is tested on a made-up
+        // group of ten rows with nothing pinned: the cursor is always inside the window, and the window ends at the last row.
+        let (len, n) = (10, ROWS_SHOWN);
+        for cursor in 0..len {
+            let top = window_top(cursor, len, 0, n);
+            assert!(top <= cursor && cursor < top + n, "cursor {cursor} is outside the window starting at {top}");
+            assert!(top + n <= len, "the window runs past the last row");
+        }
+        assert_eq!(window_top(0, len, 0, n), 0);
+        assert_eq!(window_top(len - 1, len, 0, n), len - n);
+        // A group that fits never scrolls.
+        assert!((0..6).all(|c| window_top(c, 6, 0, n) == 0));
+        // With one row pinned (RULES' PRESET) the pinned row is not counted in the scrolling rows.
+        assert_eq!(window_top(len - 1, len, 1, n), len - 1 - n);
+    }
+
+    #[test]
     fn every_row_once_and_the_cursor_stays_in_its_group() {
         let keys: Vec<KeyCode> = all().map(|r| r.key).collect();
         let mut unique = keys.clone();
@@ -832,11 +824,12 @@ mod tests {
         // The ADVANCED group scrolls and keeps the cursor on screen.
         let last = count() - 1;
         let s = shown(last, |_| true, |_| None, false, &Pad::default());
-        assert_eq!(s.rows.len(), ROWS_SHOWN);
+        // ADVANCED has six rows since MAP SCENES left (FREE PLAY is out): all of them fit in the seven the screen shows.
+        let advanced = GROUPS[GROUPS.len() - 1].1.len();
+        assert_eq!(s.rows.len(), advanced.min(ROWS_SHOWN));
         assert!(s.rows.last().unwrap().2);
         // "More below" while rows are hidden below, not at the group's end or in a group that fits.
         assert!(!s.more_below);
-        let advanced = GROUPS[GROUPS.len() - 1].1.len();
         assert_eq!(shown(change_group(last, 0), |_| true, |_| None, false, &Pad::default()).more_below, advanced > ROWS_SHOWN);
         assert!(!shown(0, |_| true, |_| None, false, &Pad::default()).more_below);
         // Rows hidden above are marked too (BL-3202), by the same one line: on a group's last row when it scrolls, in

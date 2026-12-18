@@ -55,3 +55,29 @@ def covered_ledge_cells(ledges, cliff_centres):
     inside = {(int(cx // 1), int(cz // 1)) for cx, cz in cliff_centres}
     return sorted([x, z] for x, z, _ in ledges if (x, z) in inside)
 
+
+SPAN_TOLERANCE = 0.1    # tiles: how far short of the upper or the lower ground a piece may stop and still be the drop
+
+
+def spanning_ledge_cells(ledges, cliff_tris, ground, tolerance=SPAN_TOLERANCE):
+    """The ledge cells where a Let's Go cliff piece IS the drop (BUG-247379e8): `ledges` is [(x, z, d)], `cliff_tris` the triangles ([(x, y, z)] * 3,
+    tiles) of cliff material of the map's scenes, `ground(x, z)` the height file's own ground. A cell's jump zone runs from its middle to the middle of
+    the cell it is jumped onto (cells are centred on whole coordinates: it spans half a cell either side, across the jump). A cell is listed when
+    the cliff triangles whose middles lie in its zone reach from the upper ground (at the cell's middle) down to the lower (at the landing cell's
+    middle), each within `tolerance`: a piece that lies in the cell but stops short of the drop is not the drop, and the game draws its own face
+    there. Returns [[x, z]] sorted, each once."""
+    out = []
+    for x, z, d in ledges:
+        upper, lower = ground(x, z), ground(x + d[0], z + d[1])
+        top, bottom = None, None
+        for tri in cliff_tris:
+            cx, cz = sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3
+            along = (cx - x) * d[0] + (cz - z) * d[1]
+            across = abs((cx - x) * d[1]) + abs((cz - z) * d[0])
+            if 0.0 <= along <= 1.0 and across <= 0.5:
+                ys = [v[1] for v in tri]
+                top = max(ys) if top is None else max(top, max(ys))
+                bottom = min(ys) if bottom is None else min(bottom, min(ys))
+        if top is not None and top >= upper - tolerance and bottom <= lower + tolerance:
+            out.append([x, z])
+    return sorted(out)

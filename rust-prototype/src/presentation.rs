@@ -1589,7 +1589,9 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             // Past the map's edge a corner takes the neighbour's ground there (WR-9): the ground drawn for a model's
             // holes comes down to meet it, leaving no slit under a raised edge.
             let height = |x: f32, z: f32| drawn_height(m, g, beyond, x, z);
-            let corners = [(x0, z0), (x0, z1), (x1, z1), (x1, z0)].map(|(x, z)| Vec3::new(x, height(x, z) - down, z));
+            // BUG-247379e8: the quads of a covered ledge are set back behind Let's Go's cliff piece, which lies on the same step.
+            let set_back = super::world_fill::ledge_quad_set_back(m, &g.ledge_covered, g.walked_ground, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res());
+            let corners = [(x0, z0), (x0, z1), (x1, z1), (x1, z0)].map(|(x, z)| Vec3::new(x, height(x, z) - down - set_back, z));
             let ys = corners.map(|p| p.y);
             let rise = ys.iter().cloned().fold(f32::MIN, f32::max) - ys.iter().cloned().fold(f32::MAX, f32::min);
             // S-16: only a face wears the cliff picture: a quad over a cell one walks on (a ledge cell is a face) is ground,
@@ -2380,6 +2382,9 @@ fn spawn_border_fill(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, world
     };
     let kinds = if kit_on { Some((&a.kit_tree, &a.kit_trees_more[..])) } else { None };
     fill_rows(&mut fill, &cells, 0, None, world, around, scenery, preferences, kinds, trees, &mut loose);
+    if let Some(mesh) = fill.sea_mesh() {
+        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.colors[WATER].clone()), Transform::default(), NotShadowCaster));
+    }
     if let Some(mesh) = fill.mesh() {
         let material = if kit_on { a.kit_grass.clone() } else { a.colors[GRASS].clone() };
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default()));
@@ -2403,8 +2408,48 @@ struct FillMesh {
     nrm: Vec<[f32; 3]>,
     uv: Vec<[f32; 2]>,
     idx: Vec<u32>,
+    /// BUG-5d7e1a40: the cells of the fill that are sea (FireRed's border block is water), quads at the map's sea level.
+    sea_pos: Vec<[f32; 3]>,
+    sea_idx: Vec<u32>,
+}
+/// What one cell of the border fill is made of (BUG-5d7e1a40).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum FillKind {
+    /// Nothing: the sea past this edge is drawn by the import (V-1, harbours and the Sevii maps).
+    Skip,
+    Grass,
+    /// Sea, at this height: FireRed's border block here is water and the map has a sea level.
+    Sea(f32),
+}
+/// The kind of a fill cell: `sea_edges` (the sides of the owner the import draws the sea past) skip it; a cell whose border block is water is sea at
+/// `sea_level` (the owner's, None where it draws no water it knows of, or the Let's Go scenery is off: then grass as before); else grass.
+fn fill_kind(cell: &super::world_fill::FillCell, sea_edges: &[String], (w, h): (i32, i32), sea_level: Option<f32>) -> FillKind {
+    let (lx, lz) = cell.local;
+    if sea_edges.iter().any(|d| match d.as_str() { "up" => lz < 0, "down" => lz >= h, "left" => lx < 0, "right" => lx >= w, _ => false }) {
+        return FillKind::Skip;
+    }
+    match (cell.sea, sea_level) {
+        (true, Some(level)) => FillKind::Sea(level),
+        _ => FillKind::Grass,
+    }
 }
 impl FillMesh {
+    /// The sea quads as a mesh (and empties them): their own mesh, drawn in the water material.
+    fn sea_mesh(&mut self) -> Option<Mesh> {
+        if self.sea_idx.is_empty() {
+            return None;
+        }
+        let pos = std::mem::take(&mut self.sea_pos);
+        let idx = std::mem::take(&mut self.sea_idx);
+        let n = pos.len();
+        Some(
+            Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+                .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, pos.iter().map(|p| [p[0], p[2]]).collect::<Vec<_>>())
+                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+                .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
+                .with_inserted_indices(Indices::U32(idx)),
+        )
+    }
     fn mesh(self) -> Option<Mesh> {
         if self.idx.is_empty() {
             return None;
@@ -2436,6 +2481,7 @@ fn fill_rows(
     loose: &mut dyn FnMut(f32, f32, f32),
 ) -> usize {
     let mut n = from;
+    let mut levels: std::collections::HashMap<usize, Option<f32>> = std::collections::HashMap::new();
     while n < cells.len() {
         if n > from && until.is_some_and(|t| std::time::Instant::now() >= t) {
             break;
@@ -2447,8 +2493,19 @@ fn fill_rows(
         let m = world.map(id);
         let (w, h) = (m.width() as i32, m.height() as i32);
         let (lx, lz) = cell.local;
-        if scenery.sea_edges.get(id).is_some_and(|ds| ds.iter().any(|d| match d.as_str() { "up" => lz < 0, "down" => lz >= h, "left" => lx < 0, "right" => lx >= w, _ => false })) {
-            continue;      // V-1: the sea lies past this edge
+        let level = *levels.entry(cell.owner).or_insert_with(|| scenery.sea_level(preferences.letsgo_scenery, id));
+        match fill_kind(cell, scenery.sea_edges.get(id).map_or(&[][..], |v| v.as_slice()), (w, h), level) {
+            FillKind::Skip => continue,      // V-1: the sea lies past this edge
+            FillKind::Sea(at) => {
+                // BUG-5d7e1a40: FireRed's border here is the sea: the map's own sea, at its level, not grass.
+                let first = fill.sea_pos.len() as u32;
+                for (cx, cz) in [(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)] {
+                    fill.sea_pos.push([x as f32 + cx, at, z as f32 + cz]);
+                }
+                fill.sea_idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+                continue;
+            }
+            FillKind::Grass => {}
         }
         let y = scenery.ground(preferences.letsgo_scenery, id, lx.clamp(0, w - 1) as f32, lz.clamp(0, h - 1) as f32);
         let modelled = fill_modelled(scenery, preferences, id);
@@ -2568,9 +2625,25 @@ pub(super) fn build_ahead_border(
         j.done = j.next >= j.cells.len();
         if j.done {
             let place = place_of(world, &cur, &j.via);
-            j.ground = std::mem::take(&mut j.fill).mesh().map(|mesh| {
-                c.spawn((Geometry, MapPiece(0), FillAhead, Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone()), Transform::from_translation(place), Visibility::Hidden)).id()
-            });
+            let mut fill = std::mem::take(&mut j.fill);
+            let sea = fill.sea_mesh();
+            let grass = fill.mesh();
+            j.ground = if grass.is_none() && sea.is_none() {
+                None
+            } else {
+                // One entity holds the view's fill (it is shown or let go as one): the grass is its own mesh, the sea (BUG-5d7e1a40) a child in the water material.
+                let mut e = c.spawn((Geometry, MapPiece(0), FillAhead, Transform::from_translation(place), Visibility::Hidden));
+                if let Some(mesh) = grass {
+                    e.insert((Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone())));
+                }
+                if let Some(mesh) = sea {
+                    let water = a.colors[WATER].clone();
+                    e.with_children(|p| {
+                        p.spawn((Geometry, MapPiece(0), Mesh3d(meshes.add(mesh)), MeshMaterial3d(water), NotShadowCaster));
+                    });
+                }
+                Some(e.id())
+            };
         }
         (j.via.clone(), j.done)
     } else if let Some(via) = vias.iter().find(|v| !ahead.jobs.iter().any(|j| j.via == **v)) {
@@ -5629,6 +5702,50 @@ pub(super) fn ground_pictures_held<'a>(maps: impl Iterator<Item = &'a str>, inst
 
 #[cfg(test)]
 mod tests {
+    /// BUG-5d7e1a40: what a border-fill cell is made of. A harbour keeps its skip on the side the import draws the sea (Vermilion's south) and
+    /// takes the sea on the side it does not (its west); a cell whose border is land stays grass; a sea cell of a map with no sea level known
+    /// (the Let's Go scenery off) stays grass, as before.
+    #[test]
+    fn a_fill_cell_is_skipped_where_the_import_draws_the_sea_sea_where_the_border_is_water_else_grass() {
+        let cell = |local: (i32, i32), sea: bool| super::world_fill::FillCell { at: (0, 0), owner: 0, local, tree: None, sea };
+        let (w, h) = (48, 40);
+        let harbour = vec!["down".to_string()];
+        assert_eq!(fill_kind(&cell((10, 45), true), &harbour, (w, h), Some(-0.5)), FillKind::Skip, "south of the harbour: the import's sea");
+        assert_eq!(fill_kind(&cell((-3, 10), true), &harbour, (w, h), Some(-0.5)), FillKind::Sea(-0.5), "west of it: the border is water");
+        assert_eq!(fill_kind(&cell((-3, 10), false), &harbour, (w, h), Some(-0.5)), FillKind::Grass, "a land border stays grass");
+        assert_eq!(fill_kind(&cell((-3, 10), true), &harbour, (w, h), None), FillKind::Grass, "no sea level known: grass as before");
+        assert_eq!(fill_kind(&cell((-3, 10), false), &[], (w, h), None), FillKind::Grass);
+    }
+
+    /// BUG-5d7e1a40, the guard: a Sevii sea map (border 630, every open edge a sea edge as the import writes them) keeps today's fill exactly past
+    /// those edges: every cell there is skipped, none grass and none sea.
+    #[test]
+    fn a_sevii_sea_map_keeps_its_fill_exactly() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        // The import's sea edges of a map made by rule: every side that meets no map.
+        let open = |m: &firered_native_prototype::Map| -> Vec<String> {
+            ["up", "down", "left", "right"].iter().filter(|d| !m.connections.iter().any(|c| c.direction == **d)).map(|d| d.to_string()).collect()
+        };
+        let (mut checked, mut cells_checked) = (0, 0);
+        for m in world.maps.iter().filter(|m| !m.indoor && m.border == vec![630; 4]) {
+            let (maps, around) = in_view(&world, &m.id);
+            let drawn: Vec<String> = maps.iter().map(|(id, _)| id.clone()).collect();
+            for c in super::world_fill::border_cells(&world, &drawn, &around, &|_| false, 3).iter().filter(|c| around[c.owner].0 == m.id) {
+                let (w, h) = (m.width() as i32, m.height() as i32);
+                let (lx, lz) = c.local;
+                let on_open_side = (lz < 0 && open(m).contains(&"up".to_string())) || (lz >= h && open(m).contains(&"down".to_string()))
+                    || (lx < 0 && open(m).contains(&"left".to_string())) || (lx >= w && open(m).contains(&"right".to_string()));
+                // Past a side the import draws the sea: nothing, as before. Past a side that meets a map (a gap beside a narrower neighbour) the
+                // border is water too, so the cell is sea at the map's level, no longer grass.
+                let want = if on_open_side { FillKind::Skip } else { FillKind::Sea(-0.5) };
+                assert_eq!(fill_kind(c, &open(m), (w, h), Some(-0.5)), want, "{}: fill cell {:?}", m.id, c.local);
+                cells_checked += 1;
+            }
+            checked += 1;
+        }
+        assert!(checked >= 5 && cells_checked > 100, "{checked} Sevii sea maps, {cells_checked} cells checked");
+    }
+
     /// The plain-water log line names the map, the count and the path, and is not written when the path laid none.
     #[test]
     fn plain_water_is_logged_by_path_and_only_when_laid() {

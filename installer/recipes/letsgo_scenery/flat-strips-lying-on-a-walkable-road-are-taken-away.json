@@ -1,0 +1,9 @@
+{
+  "id": "flat-strips-lying-on-a-walkable-road-are-taken-away",
+  "areas": [
+    "lavender"
+  ],
+  "changes": "Lavender Town's town model has four flat green strips with a white edge, each a few tiles long, lying a third of a tile over the road beside the south houses; they were drawn and walked on as ground. They are now taken away, as other things lying on a cell you walk on are",
+  "gains": "Lavender Town's road beside the south houses is plain road, with no flat green strips with white squares lying on it",
+  "at": "1.2.0"
+}

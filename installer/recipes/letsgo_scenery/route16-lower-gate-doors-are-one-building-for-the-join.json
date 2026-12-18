@@ -1,0 +1,9 @@
+{
+  "id": "route16-lower-gate-doors-are-one-building-for-the-join",
+  "areas": [
+    "route16"
+  ],
+  "changes": "Route 16's lower gate has an open row between its two end walls, so the importer's check that its two doors belong to one building (a walk over the cells FireRed blocks, inside the box the two doors span: that row alone) never found the walls above and below it, and the join of the gate's two halves, stretched and mirrored in the middle, was never tried; the check now also reads the row above and the row below two doors that share a row",
+  "gains": "Route 16's lower gate is drawn from both its doors, one building, in place of a gate that stops half way with stones and an unseen wall beside its east door",
+  "at": "1.2.0"
+}

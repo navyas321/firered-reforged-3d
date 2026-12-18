@@ -2,11 +2,13 @@
 
 **Pokémon FireRed remade from scratch as a 3D game for Windows:** FireRed's own towns, routes, people, wild Pokémon and battle rules, with the look of Pokémon: Let's Go.
 
-It is still being made. The game is built from Pallet Town to Vermilion City as the table below shows it, and the story is written from Professor Oak's welcome on through KOGA's SOULBADGE, the League, the Sevii Islands and MEWTWO; the table below says where the automatic play test has played it through, so expect faults past that. Let's Go's scenery and rooms are being fitted area by area: see [how far you can go today](#how-far-you-can-go-today). No game files come with it: setup uses your own copies of the games (see [your game files](#your-game-files)).
+It is still being made. The game is built from Pallet Town to Vermilion City as the table below shows it, and the story is written from Professor Oak's welcome on through KOGA's SOULBADGE, the League, the Sevii Islands and MEWTWO; the automatic play test has played it through from Professor Oak's welcome to the credits, though you will still meet faults. Let's Go's scenery and rooms are being fitted area by area: see [how far you can go today](#how-far-you-can-go-today). No game files come with it: setup uses your own copies of the games (see [your game files](#your-game-files)).
 
 <img src="docs/screenshots/readme-hero.jpg" width="100%" alt="Cerulean City by day: the player and a following Pokémon in front of the Pokémon Center, the houses and the town behind them">
 
 <sub>Cerulean City, your Pokémon beside you</sub>
+
+<!-- GIF SLOT: the reel's opening as a GIF under docs/media (not docs/screenshots: a test counts that folder's pictures at the top). Not written until the file exists. -->
 
 [![Latest release](https://img.shields.io/github/v/release/navyas321/firered-reforged-3d?label=download)](https://github.com/navyas321/firered-reforged-3d/releases/latest)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-blue)
@@ -16,8 +18,10 @@ It is still being made. The game is built from Pallet Town to Vermilion City as 
 Other ways to play FireRed on a PC are mostly one of two things: the original game made to run on a PC, still flat, or a new 3D game with battle rules of its own. This is FireRed's own game, rule for rule, in a 3D world where the wild Pokémon are out in the open.
 
 - **FireRed's real rules, in 3D.** The same towns and routes laid out as FireRed's maps, the same people where FireRed puts them, the same wild Pokémon in the same grass with the same odds, and the same catch and damage numbers, checked against the original game's code. Battles are FireRed's own: an engine plays FireRed's battle scripts, for every one of its 354 moves, and double battles follow FireRed's rules too (SPIKES, PERISH SONG, SNATCH, MAGIC COAT, METRONOME and the rest). Under the Modern rules most of the newer moves the Pokémon learn there play by today's rules on the same engine too, among them ACROBATICS, BUG BITE, FLING, FINAL GAMBIT, COPYCAT and POWER TRICK. A move the game cannot fully play yet fails cleanly ("But it failed!") instead of stopping the battle.
-- **FireRed's story, from the start.** NEW GAME begins with Professor Oak's welcome: you name yourself and your rival, choose your first Pokémon in Oak's lab, and play FireRed's story on from there, with each scene's own music and fades. The story is written through Mt. Moon, Cerulean City and the S.S. ANNE, Misty's CASCADEBADGE, LT. SURGE's THUNDERBADGE, Lavender Town's POKéMON TOWER, ERIKA's RAINBOWBADGE and KOGA's SOULBADGE, and on to Saffron, Cinnabar, the League and the Hall of Fame, the Sevii Islands and MEWTWO; [how far you can go today](#how-far-you-can-go-today) says how far the automatic play test has played it through. Teleport pads, spin tiles and holes bring you in the way FireRed does, lifts take your floor choice, and the legendary Pokémon waiting in the world start their battles. FREE PLAY is the open game: every area is open, and you choose a first Pokémon to start with.
+- **FireRed's story, from the start.** NEW GAME begins with Professor Oak's welcome: you name yourself and your rival, choose your first Pokémon in Oak's lab, and play FireRed's story on from there, with each scene's own music and fades. The story is written through Mt. Moon, Cerulean City and the S.S. ANNE, Misty's CASCADEBADGE, LT. SURGE's THUNDERBADGE, Lavender Town's POKéMON TOWER, ERIKA's RAINBOWBADGE and KOGA's SOULBADGE, and on to Saffron, Cinnabar, the League and the Hall of Fame, the Sevii Islands and MEWTWO; [how far you can go today](#how-far-you-can-go-today) says how far the automatic play test has played it through. Teleport pads, spin tiles and holes bring you in the way FireRed does, lifts take your floor choice, and the legendary Pokémon waiting in the world start their battles.
 - **The Sevii Islands in full 3D, for the first time.** FireRed's islands across the sea have only ever been flat maps in FireRed and LeafGreen; Let's Go left them out. Here you sail to them and walk One Island to Seven Island in the same 3D world as Kanto, with their caves, their people and their wild Pokémon where FireRed puts them, and their land made from Let's Go's own pieces. [How far you can go today](#how-far-you-can-go-today) says how much of them is done.
+- **A world that holds together.** The sea stands at one height along every coast and the rivers run at their banks; shore foam stays at the shore; grass is cut from its own tufts; cliffs are made of real cliff pieces; a Pokémon or a trainer in the water lies along the surface.
+- **Doors, lights and tickets.** Let's Go's doors open as RED walks in, and every FireRed door of a drawn building has one; monitors, signs and lights glow and animate; the Eon Ticket and the other tickets open their ships, as in FireRed.
 - **Almost every move has its own look and sound.** Each of FireRed's moves plays its own beat in battle: the attacker's lunge or step, Let's Go's own effects where Let's Go has the move, and FireRed's own sound cues, screen shakes and flashes at FireRed's frames.
 - **Battles happen right where you stand.** There is no cut away to a separate battle screen: when a wild Pokémon or a trainer takes you on, the battle plays out on that very spot in the world, on the route's own ground with its grass, trees and sky around you, and after a win you walk on from that same spot. Each turn plays in FireRed's order and pace, the HP bar runs down at FireRed's speed, Let's Go's own Poké Ball opens, rocks and clicks, and the experience bar fills after a win. A battle opens the way Let's Go opens it, in FireRed's reds and oranges; a trainer stands behind their Pokémon and throws each ball; and the lines wait for your button where FireRed's do.
 - **Wild Pokémon live in the world.** No battles out of nowhere: each route's wild Pokémon walk and fly in its tall grass where you can see them, as many and as often as Let's Go has them, and you walk into one to battle it. Now and then one steps out of the grass and goes back. They are the same Pokémon FireRed puts in that grass. FireRed's hidden encounters are one setting away.
@@ -34,7 +38,7 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 - **Riding.** Ride the Pokémon Let's Go lets you ride, with Let's Go's own riding motions, from their card or with the ride button: tap it to ride your Pokémon (or to get off). The BICYCLE is used from the BAG, or from SELECT (N, or a tap of View) once you have registered it.
 - **Shops, items and TMs.** FireRed's Marts with their own lists and prices, items lying on the ground and hidden ones, medicine from the BAG in and out of battle, and the TM CASE to teach TMs and HMs.
 - **FireRed's sounds.** FireRed's own sound effects, fanfares and Pokémon cries, made from your own copy of the game, in the menus, the story's scenes and battles.
-- **A start screen and three save files.** NEW GAME starts the story and FREE PLAY the open game; CONTINUE plays on from your newest save, and LOAD GAME shows your three saves and the autosave. In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop.
+- **A start screen and three save files.** NEW GAME starts the story; CONTINUE plays on from your newest save, and LOAD GAME shows your three saves and the autosave.
 - **FireRed's menu in a modern look.** The start menu shows your team with their pictures and opens each Pokémon's summary, the Bag, the Pokédex, your Trainer Card and OPTION, in FireRed's own words.
 - **Made for a controller, sharp on any screen.** Xbox and PlayStation controllers work without any setup and every prompt shows the button in your hands. Borderless fullscreen draws the world at your screen's own resolution, up to 4K.
 - **An automatic play test.** A play test walks the whole story from the start, photographs the maps it reaches and writes down the bugs it hits, so faults are found by playing and not only by people reporting them. If the game ever closes by itself, the next start says so and offers to report it.
@@ -77,8 +81,8 @@ An area is **Done** when the automatic play test has played FireRed's story thro
 | Vermilion City | Partly done | The S.S. ANNE, CUT, LT. SURGE and the THUNDERBADGE | Yes | 32 of 34 | No wild Pokémon |
 | The rest of Kanto | Partly done | The POKéMON TOWER, Silph Co. and the badges from ERIKA's to GIOVANNI's | In part | All 107 | In part |
 | One, Two and Three Island | Partly done | The METEORITE, LOSTELLE and Mt. Ember's MOLTRES | In part | All 20 | Yes |
-| Route 23, Victory Road and the Indigo Plateau | Partly done | Not played through yet | Yes | All 8 | Yes |
-| The rest of the Sevii Islands | Partly done | Not played through yet | In part | All 42 | Yes |
+| Route 23, Victory Road and the Indigo Plateau | Done | Victory Road, the Elite Four and the Hall of Fame | Yes | All 8 | Yes |
+| The rest of the Sevii Islands | Partly done | The RUBY and the SAPPHIRE | In part | All 42 | Yes |
 
 Let's Go's scenery is fitted to every place outdoors and every cave in Kanto but two cave floors, Seafoam Islands B4F and Cerulean Cave B1F, which you walk as FireRed's own map in simple 3D blocks; Vermilion City's harbour and S.S. ANNE dock are laid out as in FireRed. Let's Go has no Sevii Islands, so their islands and caves are made from Let's Go's own pieces by rule, all but Berry Forest and Pattern Bush, which are simple ground with trees. Every building opens, and every room but the S.S. ANNE's dock and deck is built from Let's Go's furniture; the deck is Let's Go's own. Pokémon Centers heal your team and their PCs hold your boxes.
 
@@ -87,7 +91,6 @@ The areas that are not done can still be walked: every place from Pallet Town to
 ## What's coming
 
 - **A real world:** Let's Go's scenery on the last places drawn in plain blocks or made by rule, and Let's Go's own buildings where another place's stand in.
-- **The story played through** by the automatic play test in every area [the table](#how-far-you-can-go-today) still marks *Not played through yet*.
 - **Battles worth watching:** the Key Stone and Mega Evolution in the story, trainers with Megas.
 
 ## Install
@@ -100,7 +103,7 @@ The areas that are not done can still be walked: every place from Pallet Town to
 6. Click **Play now**. Next time, start the game from the Start menu or the desktop shortcut.
 
 - **Add or change game files later:** open **FireRed Reforged 3D Setup** from the Start menu.
-- **Update:** download the newer setup and open it. Your save, settings and added files stay.
+- **Update:** download the newer setup and open it. Your save, settings and added files stay. If you added Let's Go, Setup remakes the maps the new version changed from your own game files, which takes a while.
 - **Uninstall:** Windows Settings → Apps → Installed apps → FireRed Reforged 3D → Uninstall. Setup asks whether to keep your save.
 
 ## Your game files
@@ -135,7 +138,6 @@ Without any of them you can still play: the towns and routes show with simpler 3
 | Fullscreen on or off | F12 (or F11, or Alt+Enter) | Hold View |
 | Hide or show the text box | F1 | LT |
 | Use a registered item (up to four; the D-pad picks), such as the BICYCLE | N | Tap View |
-| Choose a starter (FREE PLAY's quick start) | 1 / 2 / 3 | X / Y / B |
 | Yes / No | 1 / 2 | A / B |
 | Battle moves | 1 to 4 | A / B / X / Y |
 | Throw a Poké Ball / Run away | C / 5 | RB / LB |
@@ -182,7 +184,6 @@ Battle music and the fixed Let's Go models are made from your own files during s
 **What doesn't work yet?**
 
 - Where [the table](#how-far-you-can-go-today) says *Not played through yet*, the story is in the game and the automatic play test has not played it through, so expect faults there. Saffron City's gates open when you hand a guard the TEA.
-- In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop.
 
 The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
 

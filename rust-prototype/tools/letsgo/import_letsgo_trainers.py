@@ -160,7 +160,9 @@ def make_person(job):
     entry.pop('stride_speed', None)
     entry.pop('plant_start_s', None)
     entry.pop('clip_warp', None)   # a curve made by an older stance rule is never kept
-    entry.update(stride_speed.import_fields(dst, key))
+    entry.pop('clip_rate', None)
+    entry.pop('hop_over', None)
+    entry.update(stride_speed.import_fields(dst, key, recorded=entry.get('clip_speed')))
     entry.pop('height', None)
     # Where the throw lets the ball go (seconds into the Throw clip): the model file's own data, one rule for every pack.
     entry.pop('throw_release', None)
