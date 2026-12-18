@@ -2014,6 +2014,59 @@ mod tests {
         assert!(rows.iter().any(|r| *r == "NAVEL ROCK") && rows.iter().any(|r| *r == "BIRTH ISLAND"), "the sailor lists both islands: {menus:?}");
     }
 
+    /// BUG-bad20c8a: a save made from v0.17.0 to v0.20.6 holds the tickets the Hall of Fame gave WITHOUT their flags (`give_event_tickets` set none, and
+    /// since 1.0.0 sets them only when it adds the ticket). On load a held ticket gets its ship's flag and received flag, so the sailor lists the islands;
+    /// a ticket not held gets none; a second repair changes nothing.
+    #[test]
+    fn a_ticket_held_without_its_flags_gets_them_at_load_and_a_ticket_not_held_gets_none() {
+        let (field, core) = (Scripts::source(), CoreData::source());
+        let ferry = "VermilionCity_EventScript_FerrySailor";
+        let mut state = game(&core, Rules::modern(), &[], 0, 1);
+        for (name, value) in [("VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F", 5), ("VAR_MAP_SCENE_VERMILION_CITY", 3)] {
+            state.events.var_set(term(name).unwrap().0 as u16, value).unwrap();
+        }
+        state.repair_event_ticket_flags(&core);
+        assert!([0x84A, 0x84B, 0x2A7, 0x2A8].iter().all(|f| !state.events.flag_get(*f)), "no ticket held: no flag");
+        // The old release's gift: the tickets in the Bag, no flag (a scratch copy of the events takes the add's own marks).
+        let mut scratch = state.events.clone();
+        for name in ["ITEM_MYSTIC_TICKET", "ITEM_AURORA_TICKET"] {
+            assert!(state.bag.add(&core, &mut scratch, core.ids[name], 1));
+        }
+        assert!([0x84A, 0x84B, 0x2A7, 0x2A8].iter().all(|f| !state.events.flag_get(*f)), "the old save has the tickets and no flag");
+        for rules in [Rules::modern(), Rules::firered()] {
+            let mut s = state.clone();
+            s.rules = Some(rules);
+            let (_, menus, _) = sail(&field, &core, &mut s, ferry, &[5], "vermilion", 23);
+            assert!(!menus.iter().flatten().any(|r| *r == "NAVEL ROCK"), "{rules:?}: before the repair the sailor lists no island: {menus:?}");
+        }
+        state.repair_event_ticket_flags(&core);
+        for flag in [0x84A, 0x84B, 0x2A7, 0x2A8] {
+            assert!(state.events.flag_get(flag), "flag {flag:#x}");
+        }
+        for rules in [Rules::modern(), Rules::firered()] {
+            let mut s = state.clone();
+            s.rules = Some(rules);
+            let (_, menus, _) = sail(&field, &core, &mut s, ferry, &[5], "vermilion", 23);
+            let rows: Vec<&String> = menus.iter().flatten().collect();
+            assert!(rows.iter().any(|r| *r == "NAVEL ROCK") && rows.iter().any(|r| *r == "BIRTH ISLAND"), "{rules:?}: the sailor lists both islands: {menus:?}");
+        }
+        let once = serde_json::to_string(&state.events).unwrap();
+        state.repair_event_ticket_flags(&core);
+        assert_eq!(serde_json::to_string(&state.events).unwrap(), once, "a second repair changes nothing");
+        // A 1.0.0 save that was given the tickets with their flags is unchanged by the repair.
+        let mut given = game(&core, Rules::firered(), &[], 0, 1);
+        assert_eq!(given.give_event_tickets(&core), 2);
+        let was = serde_json::to_string(&given.events).unwrap();
+        given.repair_event_ticket_flags(&core);
+        assert_eq!(serde_json::to_string(&given.events).unwrap(), was, "a save that has the tickets and their flags is not changed");
+        // Only the ticket held: a save with the MYSTICTICKET alone gets its pair of flags, not the other's.
+        let mut one = game(&core, Rules::modern(), &[], 0, 1);
+        let mut scratch = one.events.clone();
+        assert!(one.bag.add(&core, &mut scratch, core.ids["ITEM_MYSTIC_TICKET"], 1));
+        one.repair_event_ticket_flags(&core);
+        assert!(one.events.flag_get(0x84A) && one.events.flag_get(0x2A8) && !one.events.flag_get(0x84B) && !one.events.flag_get(0x2A7));
+    }
+
     /// NAVEL ROCK's harbour (MAP_NAVEL_ROCK_HARBOR, 8, 5) and BIRTH ISLAND's (MAP_BIRTH_ISLAND_HARBOR, 8, 5), 0.24.0.
     #[test]
     fn the_seagallop_lands_at_navel_rock_and_birth_island() {

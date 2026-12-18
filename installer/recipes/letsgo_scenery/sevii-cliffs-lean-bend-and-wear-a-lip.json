@@ -1,0 +1,26 @@
+{
+  "id": "sevii-cliffs-lean-bend-and-wear-a-lip",
+  "areas": [
+    "bond_bridge",
+    "five_island",
+    "five_isle_meadow",
+    "four_island",
+    "green_path",
+    "kindle_road",
+    "memorial_pillar",
+    "one_island",
+    "resort_gorgeous",
+    "ruin_valley",
+    "sevault_canyon",
+    "sevault_canyon_entrance",
+    "seven_island",
+    "seven_island_trainer_tower",
+    "six_island",
+    "three_island",
+    "two_island",
+    "water_path"
+  ],
+  "changes": "The cliff walls of the Sevii islands' outdoor maps stood as flat panels with straight lines and square corners; they now lean back, bend a little at every post, round their outer corners and wear a grass lip on the top, and the picture on them is read by height",
+  "gains": "the cliffs beside the paths on the Sevii islands have natural edges and corners, and no dark green bars",
+  "at": "1.1.0"
+}

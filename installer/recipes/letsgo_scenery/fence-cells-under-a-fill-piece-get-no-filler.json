@@ -1,0 +1,28 @@
+{
+  "id": "fence-cells-under-a-fill-piece-get-no-filler",
+  "areas": [
+    "cerulean",
+    "fuchsia",
+    "pewter",
+    "route11",
+    "route12",
+    "route13",
+    "route14",
+    "route15",
+    "route16",
+    "route18",
+    "route21_north",
+    "route2",
+    "route4",
+    "route5",
+    "route6",
+    "route9",
+    "saffron_connection",
+    "saffron",
+    "vermilion",
+    "viridian"
+  ],
+  "changes": "A blocked cell FireRed gives a fence that the planner drew no fence piece on, but that a Let's Go fill piece (a rock or stair fill of its neighbour) lies on, was left to the game's own filler, which stood a plain white fence beside the rock: Saffron Connection's stairs at (22,1) and (27,0). Such a cell now counts as covered by the piece. A fence cell nothing touches still gets its fence.",
+  "gains": "no white filler fence stands beside a Let's Go rock or stair fill",
+  "at": "1.1.0"
+}

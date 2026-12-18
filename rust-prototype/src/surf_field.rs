@@ -71,7 +71,11 @@ pub(super) fn drive(
     land_from_fall(&mut field, s, &session, &|species| fits(&catalog, species));
     // A boulder pushed: the people of the room move it.
     if let Some((at, d)) = s.game.pending_push.take() {
+        let seen = s.game.leaving_seen.take();
         if field.actors.push_boulder(at, d) {
+            if let Some((cell, leaving)) = seen {
+                eprintln!("stale leaving ignored: {} ({},{}) leaving ({},{})", s.game.map, cell.0, cell.1, leaving.0, leaving.1);
+            }
             sound.sounds.effect(firered_native_prototype::strength::PUSH_SOUND);
         } else {
             s.game.pushing = 0;

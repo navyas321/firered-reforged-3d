@@ -119,24 +119,28 @@ def in_the_water(paths, level, sea_names=()):
 
 
 def lone_foam(sea_parts, drawn, level):
-    """E6 (BUG-f1e51c63): {(group, first)} of the harbour sea's foam pieces (its water parts that rise over its flat surface: sea_00's wave_com, a
-    ring round each thing that stands in Vermilion's water, or a strip along a quay) with nothing the dock draws in the water (`drawn`, in_the_water)
-    in its box grown by BESIDE: the foam round the posts of Vermilion's jetty, which the dock leaves out (FireRed has open water there), lay on the
-    sea as a row of small rings.
+    """E6 (BUG-f1e51c63, BUG-18d92d0a): {(group, first)} of the harbour sea's foam pieces (its water parts that rise over its flat surface: sea_00's
+    wave_com, a ring round each thing that stands in Vermilion's water, or a strip along a quay) with nothing the dock draws in the water (`drawn`,
+    in_the_water) within BESIDE of the piece's own vertices: its outline. The foam round the posts of Vermilion's jetty, which the dock leaves out
+    (FireRed has open water there), lay on the sea as a row of small rings; and the piece's BOX held a quay or pier triangle far from its outline,
+    which kept two white outlines on open water. A ring round a piece the dock leaves out (the bridge, whole) has nothing drawn beside it: it goes.
     `sea_parts`: world_fit.parts of the sea model at the dock's root. None for a sea with no level."""
     if level is None:
         return set()
     at = {}
     for x, z in drawn:
-        at.setdefault((math.floor(x), math.floor(z)), []).append((x, z))
+        at.setdefault((math.floor(x / BESIDE), math.floor(z / BESIDE)), []).append((x, z))
     out = set()
     for p in sea_parts:
         if not p['mats'] or not all(scenery_kinds.is_water(m) for m in p['mats']) or max(v[1] for v in p['verts']) <= level + FLAT:
             continue
-        xs, zs = [v[0] for v in p['verts']], [v[2] for v in p['verts']]
-        x0, x1, z0, z1 = min(xs) - BESIDE, max(xs) + BESIDE, min(zs) - BESIDE, max(zs) + BESIDE
-        if not any(x0 <= x <= x1 and z0 <= z <= z1 for cx in range(math.floor(x0), math.floor(x1) + 1) for cz in range(math.floor(z0), math.floor(z1) + 1)
-                   for x, z in at.get((cx, cz), ())):
+        near = False
+        for v in p['verts']:
+            cx, cz = math.floor(v[0] / BESIDE), math.floor(v[2] / BESIDE)
+            if any((x - v[0]) ** 2 + (z - v[2]) ** 2 <= BESIDE * BESIDE for dx in (-1, 0, 1) for dz in (-1, 0, 1) for x, z in at.get((cx + dx, cz + dz), ())):
+                near = True
+                break
+        if not near:
             out.add((p['group'], p['first']))
     return out
 
@@ -152,6 +156,74 @@ def pieces_on(parts, mats, cells):
     stands on the pier, and goes whole (gf2glb's skip_parts), never cut at a cell's edge."""
     return {(p['group'], p['first']) for p in parts if p['mats'] and set(p['mats']) <= set(mats)
             and any(area_rules.cell_of(v[0], v[2]) in cells for v in p['verts'])}
+
+
+DECK = 0.05         # tiles: the vertices of a bridge piece within this of its top are its deck
+
+
+def bridge_pieces_off(parts, dry, below=DECK):
+    """BUG-85f4b3db: {(group, first)} of the bridge pieces (every material `roadbrige*`) whose deck lies mostly over cells the dock does not have
+    as dry land (`dry`): FireRed's water. The town's bridge is decided WHOLE by its deck cells, as the sea's rocks are (pieces_on): cut triangle
+    by triangle, the deck over the water went and the planks' vertical edges stayed, a row of thin spikes, and a jetty's planks ended in
+    jagged cuts at a cell's edge. The deck's vertices are those within `below` of the piece's top."""
+    out = set()
+    for p in parts:
+        if not p['mats'] or not all(m.split('|')[0].startswith('roadbrige') for m in p['mats']):
+            continue
+        top = max(v[1] for v in p['verts'])
+        deck = [v for v in p['verts'] if v[1] >= top - below]
+        over = sum(1 for v in deck if area_rules.cell_of(v[0], v[2]) in dry)
+        if over * 2 < len(deck):
+            out.add((p['group'], p['first']))
+    return out
+
+
+def partly_cut(full, kept, share=1 / 3):
+    """BUG-85f4b3db: [(piece, kept, total)] of the pieces of which more than `share` but not all of the triangles were dropped (full / kept:
+    {piece name: triangle count} of the model whole and as the dock draws it). A piece goes whole or stays whole: this list is empty."""
+    return [(k, kept.get(k, 0), t) for k, t in sorted(full.items()) if kept.get(k, 0) > 0 and (t - kept.get(k, 0)) > share * t]
+
+
+def node_triangles(path):
+    """{node name: triangle count} of a scene file (what partly_cut reads)."""
+    j, b, start = _read(path)
+    out = {}
+    for nd in j['nodes']:
+        if 'mesh' in nd:
+            for p in j['meshes'][nd['mesh']]['primitives']:
+                n = len(_accessor(j, b, start, p['indices'])) // 3 if 'indices' in p else len(_accessor(j, b, start, p['attributes']['POSITION'])) // 3
+                out[nd.get('name', '')] = out.get(nd.get('name', ''), 0) + n
+    return out
+
+
+def upward_faces(paths):
+    """[(x, z) * 3] of the triangles of the scene files `paths` that face up (what a walker stands on): undecked's `tris`."""
+    out = []
+    for path in paths:
+        for _, t, _ in triangles_uv(path):
+            (x0, y0, z0), (x1, y1, z1), (x2, y2, z2) = t
+            ny = (z1 - z0) * (x2 - x0) - (x1 - x0) * (z2 - z0)
+            nx = (y1 - y0) * (z2 - z0) - (z1 - z0) * (y2 - y0)
+            nz = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
+            if abs(ny) > 0.5 * math.sqrt(nx * nx + ny * ny + nz * nz) > 0:
+                out.append([(x0, z0), (x1, z1), (x2, z2)])
+    return out
+
+
+def undecked(cells, tris):
+    """BUG-85f4b3db: the cells (x, z) in `cells` whose middle no triangle of `tris` ([(x, z) * 3], the upward faces of the dock's files) lies
+    under: a cell one walks on with no deck."""
+    binned = {}
+    for t in tris:
+        for x in range(int(math.floor(min(p[0] for p in t))), int(math.floor(max(p[0] for p in t))) + 1):
+            for z in range(int(math.floor(min(p[1] for p in t))), int(math.floor(max(p[1] for p in t))) + 1):
+                binned.setdefault((x, z), []).append(t)
+
+    def inside(pt, t):
+        (x0, z0), (x1, z1), (x2, z2) = t
+        d = [(x1 - x0) * (pt[1] - z0) - (z1 - z0) * (pt[0] - x0), (x2 - x1) * (pt[1] - z1) - (z2 - z1) * (pt[0] - x1), (x0 - x2) * (pt[1] - z2) - (z0 - z2) * (pt[0] - x2)]
+        return all(v >= -1e-9 for v in d) or all(v <= 1e-9 for v in d)
+    return sorted(c for c in cells if not any(inside((c[0] + 0.5, c[1] + 0.5), t) for t in binned.get(c, ())))
 
 
 def drop_far_land(fm, bridge_cells=()):
@@ -342,8 +414,9 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
     return quads, grass, rates
 
 
-def write_walk(path, quads, rates, files, grid, res, lift=0.004):
+def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None):
     """`<map>_walk.glb`: one quad per cell at the walking height of its corners, in the material (picture) of the walk surface it was taken from.
+    `flat` ({cell: y}): a cell in it is drawn flat at that height (a pond's bed), not at the grid's.
     Returns the glb's manifest info, or None when there are no quads."""
     if not quads:
         return None
@@ -373,7 +446,7 @@ def write_walk(path, quads, rates, files, grid, res, lift=0.004):
             base = len(pos)
             for dx, dz in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)):
                 x, z = cx + dx, cz + dz
-                pos.append((x, terrain.sample(res, grid, x, z) + lift, z))
+                pos.append((x, (flat[(cx, cz)] if flat and (cx, cz) in flat else terrain.sample(res, grid, x, z) + lift), z))
                 uvs.append((rate[0] * x + rate[1] * z, rate[2] * x + rate[3] * z))
                 nrm.append((0.0, 1.0, 0.0))
             idx += [base, base + 2, base + 1, base, base + 3, base + 2]

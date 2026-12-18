@@ -1512,6 +1512,8 @@ pub struct Game {
     pub sky_said: Option<String>,
     /// A boulder is being pushed (strength.rs): the cell it stands on and the way; the field takes it and moves the boulder.
     pub pending_push: Option<(Cell, Cell)>,
+    /// The world's data named the boulder of `pending_push` as leaving a cell: (its cell, that cell). The room's own check says whether it was so (surf_field.rs).
+    pub leaving_seen: Option<(Cell, Cell)>,
     /// The doors that open before the step into them (FireRed's Task_DoorWarp, door_anim.rs), by map: the cell of each door whose panel the
     /// install draws (the importer's per-door records, scenery.json fit.door_panels.doors) and how it sounds. A map with no records keeps
     /// the step-and-warp it always had: no door wait, no sequence. The real game fills this from the install; the tests' games keep it empty.
@@ -1640,6 +1642,7 @@ impl Game {
             sky_pass: flight::Pass::default(),
             sky_said: None,
             pending_push: None,
+            leaving_seen: None,
             door_cells: HashMap::new(),
             door_warp: None,
             door_hidden: false,

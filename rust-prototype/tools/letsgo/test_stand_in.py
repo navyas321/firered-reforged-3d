@@ -478,3 +478,88 @@ def test_a_sevii_cave_s_ground_has_no_riser_and_each_ledge_still_drops():
             shallow[m] = low
     assert not risers, risers
     assert not shallow, shallow
+
+
+def test_a_sevii_outdoor_map_takes_the_donors_cliff_and_its_top_as_the_caves_do_and_a_donor_without_a_cliff_keeps_the_old_reading():
+    # BUG-a30905d0: the outdoor walls were boxes wearing their side picture on their tops too (the largest steep material, the median height);
+    # the donor's cliff and its cliff top, at D-1159's height, are what its caves take (BUG-9880a27e). A donor with no cliff stops no map.
+    flat = lambda x, z, y: [((x - .5, y, z - .5), (x + .5, y, z + .5), (x + .5, y, z - .5)), ((x - .5, y, z - .5), (x - .5, y, z + .5), (x + .5, y, z + .5))]
+    wall = lambda x, z, h: [((x - .5, 0, z), (x + .5, 0, z), (x + .5, h, z)), ((x - .5, 0, z), (x + .5, h, z), (x - .5, h, z))]
+    tris = [('rockfloor', t) for x in range(4) for t in flat(x, 0, 0.0)] + [('cliff02_top', t) for t in flat(6, 5, 1.0) + flat(7, 5, 1.0)]
+    tris += [('column01_01', t) for x in range(6) for t in wall(x, 3, 4.0)] + [('cliff01_com_rock', t) for x in range(2) for t in wall(x, 8, 1.0)]
+    looks = stand_in.outdoor_looks(tris)
+    assert looks['wall'] == 'cliff01_com_rock' and looks['top'] == 'cliff02_top' and looks['wall_height'] == stand_in.CAVE_WALL_MIN
+    plain = [t for t in tris if not t[0].startswith('cliff')]
+    old = stand_in.outdoor_looks(plain)
+    assert old == stand_in.donor_looks(plain) and old['wall'] == 'column01_01' and 'top' not in old
+
+
+def _hillside(mat, x0, y0, height, cells=3):
+    """A donor's terrace band: a straight steep face `height` high over `cells` cells."""
+    return [(mat, t) for x in range(x0, x0 + cells) for t in ((( x - .5, y0, 0), (x + .5, y0, 0), (x + .5, y0 + height, 0)), ((x - .5, y0, 0), (x + .5, y0 + height, 0), (x - .5, y0 + height, 0)))]
+
+
+def test_a_donors_terraced_hillside_gives_the_walls_bands_ledges_and_a_rim_not_one_tall_quad():
+    # BUG-a30905d0 (the owner: "boxes, not cliffs"): the donor's cliff pieces are terraces of about a tile in two cliff pictures with a soil band
+    # between; a Sevii wall stands the same: bands in turn, a ledge between two, a rim on the top, and no face taller than a band.
+    flat = lambda x, z, y: [((x - .5, y, z - .5), (x + .5, y, z + .5), (x + .5, y, z - .5)), ((x - .5, y, z - .5), (x - .5, y, z + .5), (x + .5, y, z + .5))]
+    tris = [('rockfloor', t) for x in range(4) for t in flat(x, 0, 0.0)] + [('cliff02_top', t) for t in flat(6, 5, 1.0)]
+    tris += _hillside('cliff01_area02', 0, 0, 1.9, 6) + _hillside('cliff02_area02', 0, 0, 0.9, 3) + _hillside('cliff02_area02', 0, 1.0, 0.9, 3)
+    tris += [('cliff03_area02_soil09_area02', t) for t in flat(9, 9, 0.5)]
+    looks = stand_in.outdoor_looks(tris)
+    assert looks['wall'] == 'cliff01_area02' and looks['wall2'] == 'cliff02_area02' and looks['ledge'] == 'cliff03_area02_soil09_area02'
+    assert stand_in.TERRACE_BAND_MIN <= looks['band_height'] <= stand_in.TERRACE_BAND_MAX
+    fm = dict(tiles=['.....', '.XXX.', '.....'])
+    faces = stand_in.terraced_faces(fm, lambda x, z: 0.0, looks, lambda x, z: fm['tiles'][z][x] == 'X')
+    n = max(2, round(looks['wall_height'] / looks['band_height']))
+    assert n >= 2 and len(faces['wall2']) and len(faces['ledge']) and len(faces['lip'])
+    for kind in ('wall', 'wall2', 'lip'):
+        for q in faces[kind]:
+            ys = [p[1] for p in q]
+            assert max(ys) - min(ys) <= looks['wall_height'] / n + 1e-9, (kind, ys)      # no face is taller than a band
+    assert all(q[0][1] == q[1][1] == q[2][1] == q[3][1] for q in faces['ledge']), 'a ledge lies flat'
+    assert all(stand_in._normal_y(tuple(q[:3])) > stand_in.FLOOR_NORMAL for q in faces['ledge']), 'a ledge faces up'
+    # the bands step out going down: the lowest band of a side stands further out than the top band
+    side = [q for q in faces['wall'] + faces['wall2'] if all(abs(p[2] - 0.5) < 3 for p in q) and q[0][2] == q[1][2] and q[0][2] > 1.0]
+    z_of = {round(min(p[1] for p in q), 3): q[0][2] for q in side}
+    lowest, highest = min(z_of), max(z_of)
+    assert z_of[lowest] > z_of[highest], 'the foot stands out of the top'
+    assert len({round(q[0][2], 3) for q in side}) > 1
+    # a donor with one cliff picture keeps the single face
+    one = stand_in.outdoor_looks(tris[:len(tris) - len(_hillside('cliff02_area02', 0, 0, 0.9, 3)) * 2 - 2])
+    assert 'band_height' not in one or one.get('wall2') != one['wall']
+    assert stand_in.terraced_faces(fm, lambda x, z: 0.0, dict(wall_height=2.0), lambda x, z: fm['tiles'][z][x] == 'X')['wall'] == stand_in.made_faces(fm, lambda x, z: 0.0, dict(wall_height=2.0), lambda x, z: fm['tiles'][z][x] == 'X')['wall']
+
+
+def test_a_cliff_with_a_side_picture_set_reads_the_side_set_upright_and_other_faces_read_the_first_set():
+    # BUG-a30905d0: a cliff material marked side_uv 1 and carrying TEXCOORD_1 is read by that set, v turned upright (1 - v1); every other face keeps TEXCOORD_0
+    import json
+    import struct
+    import tempfile
+    pos = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    uv0 = [(0.1, 0.2), (0.3, 0.4), (0.5, 0.6)]
+    uv1 = [(0.0, 0.0), (1.0, 0.25), (0.5, 1.0)]
+    f = lambda rows: b''.join(struct.pack('<%df' % len(t), *t) for t in rows)
+    blob = b''
+    views, accs = [], []
+    for rows, typ in ((pos, 'VEC3'), (uv0, 'VEC2'), (uv1, 'VEC2')):
+        data = f(rows)
+        views.append(dict(buffer=0, byteOffset=len(blob), byteLength=len(data)))
+        accs.append(dict(bufferView=len(views) - 1, componentType=5126, count=3, type=typ))
+        blob += data
+    prims = [dict(attributes=dict(POSITION=0, TEXCOORD_0=1, TEXCOORD_1=2), material=0), dict(attributes=dict(POSITION=0, TEXCOORD_0=1, TEXCOORD_1=2), material=1),
+             dict(attributes=dict(POSITION=0, TEXCOORD_0=1), material=2)]
+    mats = [dict(name='a|cliff02_area02', extras=dict(lg=dict(side_uv=1))), dict(name='b|grass01_com', extras=dict(lg=dict(side_uv=1))),
+            dict(name='c|cliff02_area02', extras=dict(lg=dict(side_uv=0)))]
+    j = dict(asset=dict(version='2.0'), scene=0, scenes=[dict(nodes=[0])], nodes=[dict(mesh=0, name='n')], meshes=[dict(primitives=prims)], materials=mats,
+             accessors=accs, bufferViews=views, buffers=[dict(byteLength=len(blob))])
+    js = json.dumps(j).encode()
+    js += b' ' * (-len(js) % 4)
+    blob += b'\0' * (-len(blob) % 4)
+    path = os.path.join(tempfile.mkdtemp(), 'side.glb')
+    open(path, 'wb').write(b'glTF' + struct.pack('<II', 2, 12 + 8 + len(js) + 8 + len(blob)) + struct.pack('<I4s', len(js), b'JSON') + js + struct.pack('<I4s', len(blob), b'BIN\0') + blob)
+    near = lambda a, b: all(abs(p - q) < 1e-6 for s, t in zip(a, b) for p, q in zip(s, t))
+    got = {full: uv for full, _, uv, _ in stand_in.glb_faces(path, detail=True)}
+    assert near(got['a|cliff02_area02'], [(0.0, 1.0), (1.0, 0.75), (0.5, 0.0)])
+    assert near(got['b|grass01_com'], uv0) and near(got['c|cliff02_area02'], uv0)
+    assert near([uv for _, _, uv in stand_in.glb_faces(path)][0], uv0)      # the plain read is unchanged
