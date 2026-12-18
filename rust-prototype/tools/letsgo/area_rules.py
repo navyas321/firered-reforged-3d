@@ -371,7 +371,18 @@ def model_parts(m, root, cave, decode, placed=None, tree_of=None, groups=None):
             if p['key'] in fills:
                 p['kind'] = 'prop'
                 p['fill'] = True
+        mark_raised(out)
     return out
+
+
+def raised_strips(parts):
+    """STUB (raised-strip): the keys of the parts of ground that are a raised strip."""
+    return set()
+
+
+def mark_raised(parts):
+    """STUB (raised-strip): a raised strip is given the prop's kind."""
+    return parts
 
 
 def seams(band, w, h):
