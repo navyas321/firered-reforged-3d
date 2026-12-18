@@ -280,6 +280,54 @@ impl LooksSmoke {
     }
 }
 
+/// The foes of a kinds run: `--battle-looks-foe A,b,C` names several kinds, played in turn in one game; one name is a list of one.
+fn parse_foes(arg: Option<&str>) -> Vec<String> {
+    let _ = arg;
+    Vec::new()
+}
+
+/// What a kind's battle showed (D-1164): read in `Phase::Opening` and judged by `kind_verdict`.
+struct KindFacts {
+    key: String,
+    dex: u16,
+    file: String,
+    held: bool,
+    drawn: usize,
+    picture: usize,
+    from_bd: bool,
+}
+
+/// The faults of one kind, in today's wording (the key first); none = the kind passes.
+fn kind_verdict(f: &KindFacts) -> Vec<String> {
+    let _ = f;
+    Vec::new()
+}
+
+/// One kind's result: its note (today's text), and the faults it had (its own, so one cannot end the run).
+struct KindResult {
+    key: String,
+    dex: u16,
+    note: String,
+    reasons: Vec<String>,
+}
+
+enum Next {
+    Another(String),
+    Done,
+}
+
+/// What follows the kind at `at`: the next kind of the list, or the end. A kind's faults never end the run.
+fn next_kind(foes: &[String], at: usize) -> Next {
+    let _ = (foes, at);
+    Next::Done
+}
+
+/// The report's `kind_proof` (the old key `notes`, one line a kind in the order played, and `results`) and the run's failures (every kind's faults).
+fn kind_report(results: &[KindResult]) -> (serde_json::Value, Vec<String>) {
+    let _ = results;
+    (serde_json::Value::Null, Vec::new())
+}
+
 /// The first still the run asked for whose capture has not come back (`recorded` says whether a still's file is written), if any.
 fn first_unwritten<'a>(shots: &'a [String], recorded: impl Fn(&str) -> bool) -> Option<&'a String> {
     shots.iter().find(|n| !recorded(n))
@@ -294,6 +342,64 @@ fn still_due(since: f32, times: &[f32], done: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{first_unwritten, outside_the_kit, still_due};
+
+    fn facts(key: &str, dex: u16, held: bool, drawn: usize, picture: usize, from_bd: bool) -> super::KindFacts {
+        super::KindFacts { key: key.into(), dex, file: format!("models/bd{dex:04}/{key}.glb"), held, drawn, picture, from_bd }
+    }
+
+    #[test]
+    fn a_foe_list_is_read_in_order_and_one_name_is_a_list_of_one() {
+        assert_eq!(super::parse_foes(Some("chikorita,BAYLEEF, c")), vec!["CHIKORITA", "BAYLEEF", "C"]);
+        assert_eq!(super::parse_foes(Some("onix")), vec!["ONIX"]);
+        assert_eq!(super::parse_foes(None), vec!["CATERPIE"]);
+        assert_eq!(super::parse_foes(Some("a,,b,")), vec!["A", "B"]);
+    }
+
+    #[test]
+    fn the_verdict_names_each_fault_of_a_kind() {
+        assert!(super::kind_verdict(&facts("CHIKORITA", 152, true, 1, 0, true)).is_empty());
+        assert_eq!(super::kind_verdict(&facts("CHIKORITA", 152, false, 1, 0, true)), vec!["CHIKORITA: the catalog holds no model of it"]);
+        assert_eq!(super::kind_verdict(&facts("CHIKORITA", 152, true, 0, 0, true)), vec!["CHIKORITA: no model of it is drawn in the battle"]);
+        assert_eq!(super::kind_verdict(&facts("CHIKORITA", 152, true, 1, 1, true)), vec!["CHIKORITA: FireRed's picture stands in for its model"]);
+        let r = super::kind_verdict(&facts("CHIKORITA", 152, true, 1, 0, false));
+        assert_eq!(r.len(), 1);
+        assert!(r[0].starts_with("CHIKORITA: kind 152 is not drawn from Brilliant Diamond's files (models/bd0152/"), "{r:?}");
+        // a kind of FireRed's own 151 needs no Brilliant Diamond file
+        assert!(super::kind_verdict(&facts("PIDGEY", 16, true, 1, 0, false)).is_empty());
+        // every fault is named, not only the first
+        assert_eq!(super::kind_verdict(&facts("X", 200, false, 0, 1, false)).len(), 4);
+    }
+
+    #[test]
+    fn a_kind_that_fails_does_not_end_the_run() {
+        let foes: Vec<String> = ["A", "B", "C"].iter().map(|s| s.to_string()).collect();
+        assert!(matches!(super::next_kind(&foes, 0), super::Next::Another(n) if n == "B"));
+        assert!(matches!(super::next_kind(&foes, 1), super::Next::Another(n) if n == "C"));
+        assert!(matches!(super::next_kind(&foes, 2), super::Next::Done));
+        assert!(matches!(super::next_kind(&foes[..1], 0), super::Next::Done));
+        assert!(matches!(super::next_kind(&[], 0), super::Next::Done));
+    }
+
+    #[test]
+    fn the_report_keeps_its_old_keys_and_gains_results() {
+        let results = vec![
+            super::KindResult { key: "CHIKORITA".into(), dex: 152, note: "kind CHIKORITA dex 152 model \"m\"".into(), reasons: vec![] },
+            super::KindResult { key: "BAYLEEF".into(), dex: 153, note: "kind BAYLEEF dex 153 model \"\"".into(), reasons: vec!["BAYLEEF: the catalog holds no model of it".into(), "BAYLEEF: no model of it is drawn in the battle".into()] },
+        ];
+        let (proof, failures) = super::kind_report(&results);
+        let notes: Vec<&str> = proof["notes"].as_array().unwrap().iter().map(|n| n.as_str().unwrap()).collect();
+        assert_eq!(notes, vec!["kind CHIKORITA dex 152 model \"m\"", "kind BAYLEEF dex 153 model \"\""]);
+        let rs = proof["results"].as_array().unwrap();
+        assert_eq!(rs.len(), 2);
+        assert_eq!((rs[0]["key"].as_str(), rs[0]["dex"].as_u64(), rs[0]["pass"].as_bool()), (Some("CHIKORITA"), Some(152), Some(true)));
+        assert_eq!((rs[1]["key"].as_str(), rs[1]["pass"].as_bool()), (Some("BAYLEEF"), Some(false)));
+        assert_eq!(rs[1]["reasons"].as_array().unwrap().len(), 2);
+        assert_eq!(rs[0]["note"].as_str(), Some("kind CHIKORITA dex 152 model \"m\""));
+        // the run's failures hold today's text, one line a fault, in the order played
+        assert_eq!(failures, vec!["BAYLEEF: the catalog holds no model of it", "BAYLEEF: no model of it is drawn in the battle"]);
+        // nothing failed: no failures
+        assert!(super::kind_report(&results[..1]).1.is_empty());
+    }
 
     /// C09 (BUG-2636598a): a look's first frame over 50 ms fails only when the process worked through it. MOVE_WILL_O_WISP's first frame at 02041f38,
     /// 73 ms with this process at 0 ms of CPU (the PC 2% busy), waited outside the process; the kit's own part of it was 0.03 ms.
