@@ -28,19 +28,19 @@ def ground_scene(folder, cells, grid):
     return path
 
 
-def water_scene(folder, cells, level, material='sea_com', extras=SHADER, color=None, east=None):
+def water_scene(folder, cells, level, material='sea_com', extras=SHADER, color=None, east=None, flip=False, one=False, name='water.glb'):
     """A water file the way Let's Go's is: one quad per cell at `level`, a material with the water kind's extras."""
-    path = os.path.join(folder, 'water.glb')
+    path = os.path.join(folder, name)
     g = gf2glb.GLB()
     mi = g.material(material, None, False, True, color=(0.35, 0.5, 0.95, 1.0), extras=extras)
     pos, uvs, idx = [], [], []
-    for cx in cells:
+    for cx in ([(cells[0], cells[-1])] if one else [(c, c) for c in cells]):
         base = len(pos)
         for dx, dz in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)):
-            px = cx + dx if not (east is not None and dx > 0 and cx == cells[-1]) else east
+            px = (cx[1] if dx > 0 else cx[0]) + dx if not (east is not None and dx > 0 and cx[1] == cells[-1]) else east
             pos.append((px, level, dz))
             uvs.append((0.25 * px, 0.25 * dz))
-        idx += [base, base + 2, base + 1, base, base + 3, base + 2]
+        idx += [base, base + 3, base + 1, base + 1, base + 3, base + 2] if flip else [base, base + 2, base + 1, base, base + 3, base + 2]
     prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * len(pos), 'VEC3'), TEXCOORD_0=g.acc(uvs, 'VEC2')),
                 indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
     if color:
@@ -1037,6 +1037,69 @@ class DuplicateSheets(unittest.TestCase):
         self.assertEqual(wet_rules.drop_duplicate_sheets(files), 2)
         other = water_scene(tempfile.mkdtemp(), [3], -0.5, material='wave_com', extras=foam)
         self.assertEqual(wet_rules.drop_duplicate_sheets([files[0], other]), 0, 'other foam stays')
+
+
+class CoverCells(unittest.TestCase):
+    """water-cover part two (TWO): sheets that overlap with DIFFERENT triangles (another split of the same sea, one long quad over cell quads) keep ONE sheet per
+    cell: the winner by the same order as the equal copies' (the sea level, else the highest, among equals the first file); a loser's triangles are cut at the
+    cells' edges and what lies over a cell the winner covers whole goes."""
+
+    def files(self, specs):
+        folder = tempfile.mkdtemp()
+        out = []
+        for k, (cells, level, kw) in enumerate(specs):
+            os.makedirs(os.path.join(folder, str(k)))
+            out.append(water_scene(os.path.join(folder, str(k)), cells, level, **kw))
+        return out
+
+    def area(self, path, x0, x1):
+        """the sheet's area in the strip x0 .. x1 (z -0.5 .. 0.5), by 0.01 samples"""
+        n = 0
+        for t in wet_rules._body_triangles(path):
+            (ax, _, az), (bx, _, bz), (cx, _, cz) = t
+            d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+            if d == 0:
+                continue
+            for i in range(int((x1 - x0) * 100)):
+                for k in range(100):
+                    px, pz = x0 + (i + .5) / 100, -0.5 + (k + .5) / 100
+                    l1 = ((bz - cz) * (px - cx) + (cx - bx) * (pz - cz)) / d
+                    l2 = ((cz - az) * (px - cx) + (ax - cx) * (pz - cz)) / d
+                    if min(l1, l2, 1 - l1 - l2) >= 0:
+                        n += 1
+        return n / 10000.0
+
+    def test_two_triangulations_of_one_sea_keep_one_sheet(self):
+        a, b = self.files([([0, 1, 2], -0.5, {}), ([0, 1, 2], -0.5, dict(flip=True))])
+        self.assertEqual(wet_rules.drop_duplicate_sheets([a, b]), 0, 'the equal-copy pass finds no triangle the same')
+        self.assertGreater(wet_rules.cover_cells([a, b], -0.5), 0)
+        self.assertAlmostEqual(self.area(a, -0.5, 2.5), 3.0, delta=0.05)
+        self.assertAlmostEqual(self.area(b, -0.5, 2.5), 0.0, delta=0.05)
+
+    def test_one_long_quad_over_cell_quads_keeps_the_first_file(self):
+        a, b = self.files([([0, 1, 2], -0.5, dict(one=True)), ([0, 1, 2], -0.5, {})])
+        wet_rules.cover_cells([a, b], -0.5)
+        self.assertAlmostEqual(self.area(a, -0.5, 2.5), 3.0, delta=0.05)
+        self.assertAlmostEqual(self.area(b, -0.5, 2.5), 0.0, delta=0.05)
+
+    def test_the_loser_keeps_the_cells_the_winner_does_not_cover(self):
+        a, b = self.files([([0, 1], -0.5, {}), ([0, 1, 2, 3], -0.5, dict(flip=True))])
+        wet_rules.cover_cells([a, b], -0.5)
+        self.assertAlmostEqual(self.area(a, -0.5, 1.5), 2.0, delta=0.05)
+        self.assertAlmostEqual(self.area(b, -0.5, 1.5), 0.0, delta=0.05)
+        self.assertAlmostEqual(self.area(b, 1.5, 3.5), 2.0, delta=0.05, msg='cells 2 and 3 stay: nothing else covers them')
+
+    def test_the_sheet_at_the_sea_level_wins_over_an_earlier_one_at_another_height(self):
+        a, b = self.files([([0, 1], 0.3, {}), ([0, 1], -0.5, dict(flip=True))])
+        wet_rules.cover_cells([a, b], -0.5)
+        self.assertAlmostEqual(self.area(a, -0.5, 1.5), 0.0, delta=0.05)
+        self.assertAlmostEqual(self.area(b, -0.5, 1.5), 2.0, delta=0.05)
+
+    def test_a_cell_the_winner_covers_only_in_part_keeps_both(self):
+        a, b = self.files([([0, 1], -0.5, dict(east=1.0)), ([0, 1], -0.5, dict(flip=True))])      # a ends at x 1.0, half of cell 1
+        wet_rules.cover_cells([a, b], -0.5)
+        self.assertAlmostEqual(self.area(b, 0.5, 1.5), 1.0, delta=0.05, msg='cell 1 is not covered whole by a: b keeps it')
+        self.assertAlmostEqual(self.area(b, -0.5, 0.5), 0.0, delta=0.05)
 
 
 class BareCells(unittest.TestCase):

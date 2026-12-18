@@ -472,6 +472,68 @@ def drop_duplicate_sheets(files, level=None):
     return dropped
 
 
+COVER_N = 8        # the samples across a cell that say whether a sheet covers it whole
+
+
+def _sheet_cover(path):
+    """{(x, z): {sample: height}} of the sheet triangles (the water kind, not foam or a rock) the file draws, on the importer's cell grid: COVER_N x COVER_N
+    samples a cell, a sample covered when a triangle holds it (the samples lie off every corner the cell grid and the quads share)."""
+    out = {}
+    for p, kind, pos, idx, single in _sea_prims(path)[3]:
+        if kind != 'sheet':
+            continue
+        for t in range(0, len(idx) - 2, 3):
+            (ax, ay, az), (bx, by, bz), (cx, cy, cz) = [pos[k] for k in idx[t:t + 3]]
+            d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+            if abs(d) < 1e-12:
+                continue
+            for x in range(math.floor(min(ax, bx, cx) + 0.5), math.floor(max(ax, bx, cx) + 0.5) + 1):
+                for z in range(math.floor(min(az, bz, cz) + 0.5), math.floor(max(az, bz, cz) + 0.5) + 1):
+                    got = None
+                    for i in range(COVER_N):
+                        for k in range(COVER_N):
+                            px, pz = x - 0.5 + (i + 0.5) / COVER_N, z - 0.5 + (k + 0.5) / COVER_N
+                            l1 = ((bz - cz) * (px - cx) + (cx - bx) * (pz - cz)) / d
+                            l2 = ((cz - az) * (px - cx) + (ax - cx) * (pz - cz)) / d
+                            if min(l1, l2, 1 - l1 - l2) >= -1e-9:
+                                if got is None:
+                                    got = out.setdefault((x, z), {})
+                                got.setdefault((i, k), l1 * ay + l2 * by + (1 - l1 - l2) * cy)
+    return out
+
+
+def cover_cells(files, level=None):
+    """water-cover part two (TWO): where the sheets of the map's files overlap with DIFFERENT triangles (Route 24's files 2 and 3 split the same sea two ways,
+    one file's long quad lies over another's cell quads), a cell is kept ONE sheet. The winner of a cell is a file whose sheet covers it whole (every sample):
+    the one at the map's sea level (`level`, within SHEET_KEEP; None: the level most of the sheets lie at), else the highest, among equals the first file, as
+    drop_duplicate_sheets chooses. Every other file's sheet is cut at the cells' edges (cut_ground) and the pieces over a cell the winner covers whole go; a
+    cell the winner covers in part only keeps both. Run after drop_duplicate_sheets. Returns the number of triangles dropped or cut."""
+    cover = [_sheet_cover(f) for f in files]
+    if level is None:
+        area = {}
+        for c in cover:
+            for ys in c.values():
+                for y in ys.values():
+                    area[round(y, 2)] = area.get(round(y, 2), 0) + 1
+        level = max(sorted(area), key=area.get) if area else None
+    whole = COVER_N * COVER_N
+    gone = [{} for _ in files]
+    for cell in sorted({c for cv in cover for c in cv}):
+        holders = [fi for fi, cv in enumerate(cover) if cell in cv]
+        if len(holders) < 2:
+            continue
+        full = [(fi, sum(cover[fi][cell].values()) / whole) for fi in holders if len(cover[fi][cell]) >= whole]
+        if not full:
+            continue
+        near = [g for g in full if level is not None and abs(g[1] - level) <= SHEET_KEEP]
+        pool = near or full
+        win = min(pool, key=lambda g: (-g[1] if not near else abs(g[1] - level), g[0]))[0]
+        for fi in holders:
+            if fi != win:
+                gone[fi][cell] = float('-inf')
+    return sum(cut_ground(f, g, which=WATER_SHEET, kinds={gf2glb.KIND_WATER}) if g else 0 for f, g in zip(files, gone))
+
+
 BARE_POINTS = tuple((-0.375 + 0.25 * i, -0.375 + 0.25 * k) for i in range(4) for k in range(4))      # a cell's 4 x 4 samples
 
 
@@ -1621,6 +1683,9 @@ def apply(out, mid, fm, log=print, maps=None):
     dupes = drop_duplicate_sheets(files, heights.get('water'))
     if dupes:
         log('%s: wet rules water-cover: %d triangle(s) of a sea sheet or sea rock or foam another file of the map draws too taken out' % (mid, dupes))
+    covered_twice = cover_cells(files, heights.get('water'))
+    if covered_twice:
+        log('%s: wet rules water-cover: %d triangle(s) of a sea sheet cut or taken out over cells another file\'s sheet covers whole' % (mid, covered_twice))
     past_counts = [a + (hashlib.sha256(open(f, 'rb').read()).hexdigest() != h) for a, f, h in zip(past_counts, files, sheets_before)]
     # water-cover (BARE): a FireRed water cell the cuts above left with no sheet at all gets a quad at the level of the nearest sea sample, as W2's.
     if heights.get('water') is None and got['sea']:
