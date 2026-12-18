@@ -1355,6 +1355,7 @@ fn main() {
         }))
         .add_systems(Startup, presentation::setup)
         .add_systems(Update, presentation::animate_water)
+        .add_systems(Update, presentation::unsettle_modified_scenes)
         .add_systems(Startup, models::setup)
         .add_systems(Startup, battle_screen::setup)
         .add_systems(Startup, battle_stage::setup)
