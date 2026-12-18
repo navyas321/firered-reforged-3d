@@ -103,6 +103,8 @@ pub(super) struct Character {
     ride: Option<(String, Option<f32>)>,
     /// How fast the ride motion plays (1 at the pace it was made for), set with `ride` by the field while riding.
     ride_rate: f32,
+    /// A swimmer lying on a water cell this frame (swim::lies): the pitch his rotation carries, taken off before the next turn is blended; his Walk plays at half speed.
+    swimming: bool,
     /// How high the rider's origin stands above the player's cell (the mount's raise), metres: 0 when not riding.
     rider_lift: f32,
     /// A battler whose status, as the director shows it, is sleep: its eyes are shut, it rests (its sleep motion or a slowed idle) and a Z rises over it.
@@ -778,6 +780,8 @@ pub(super) struct Heights {
     /// SF-8: the tall-grass cells the area's models draw no grass on (the game's grass goes there). None for an
     /// older import (the kit's grass on every tall-grass cell of a dressed map).
     pub grass_missing: Option<Vec<(i32, i32)>>,
+    /// BUG-247379e8: the ledge cells a Let's Go cliff piece lies over (the importer's `ledge_covered`): the game draws no cliff face of its own there.
+    pub ledge_covered: std::collections::HashSet<(i32, i32)>,
     /// S-17: FireRed's water cells the game draws itself, one entry per pond: its water level and its cells.
     pub ponds: Vec<(f32, Vec<(i32, i32)>)>,
     /// BUG-6d255100: the top of the water the map's own files draw on each of FireRed's water cells (the import's `water_top`, wet_rules.record_tops),
@@ -798,7 +802,7 @@ impl Heights {
     /// A height map from its parts (tests).
     #[cfg(test)]
     pub fn new(res: usize, width: usize, height: usize, grid: Vec<f32>) -> Self {
-        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, water_floor: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ponds: vec![], water_top: HashMap::new(), walked_ground: false, lift: 0., moved: vec![], tops: vec![] }
+        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, water_floor: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ledge_covered: Default::default(), ponds: vec![], water_top: HashMap::new(), walked_ground: false, lift: 0., moved: vec![], tops: vec![] }
     }
     /// Samples along z (the grid's rows).
     pub fn rows(&self) -> usize {
@@ -2220,6 +2224,7 @@ fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::Value) -> O
                 tops,
                 fills,
                 grass_missing,
+                ledge_covered: h["ledge_covered"].as_array().map(|a| a.iter().filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect()).unwrap_or_default(),
                 ponds,
                 water_top,
                 walked_ground: h["walked_ground"].as_bool() == Some(true),
@@ -2448,6 +2453,15 @@ pub(super) struct Thing {
     /// From the object's own cell to where it is drawn, in cells (x, z): a doll in the wall row on the piece below it (D-1122).
     pub shift: Vec2,
 }
+/// A person of a map in view but not the one RED stands on (spawned with id 0): on a water cell he is sunk to his chest in that map's own
+/// water, as the people of the current map are. `y` is where he would stand on dry ground; (x, z) is the map's own cell position.
+pub(super) fn ahead_swim_y(world: &firered_native_prototype::World, scenery: &Scenery, enabled: bool, map: &str, x: f32, z: f32, key: &str, catalog: &Catalog, y: f32) -> f32 {
+    let cell = firered_native_prototype::Cell(x.round() as i32, z.round() as i32);
+    match firered_native_prototype::swim::sink(world.map(map), cell, catalog.height(key)) {
+        Some(depth) => scenery.surface(enabled, map, x, z) - depth,
+        None => y,
+    }
+}
 pub(super) fn spawn(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3) -> Entity {
     spawn_sized(c, catalog, key, role, at, 1.)
 }
@@ -2483,7 +2497,14 @@ pub(super) fn setup(
         .filter(|m| m.iter().any(|e| e["key"] == "red"));
     let manifest: Vec<serde_json::Value> = runtime.unwrap_or_else(|| serde_json::from_str(include_str!("../models-default.json")).expect("Default model manifest"));
     let mut catalog = Catalog(HashMap::new(), server.clone());
-    for entry in manifest {
+    for mut entry in manifest {
+        // S3 (the owner on Route 19's sea): no person's entry carries a `height`, and the fallback 1 sank every swimmer 0.55 (the hip of a
+        // 1.65 m man) instead of 0.55 of his height. An entry with none takes the height of its own model's box.
+        if entry["height"].as_f64().is_none() {
+            if let Some(h) = entry["file"].as_str().and_then(|f| glb_height(&asset_root().join(f))) {
+                entry["height"] = serde_json::json!(h);
+            }
+        }
         catalog.0.extend(shiny_model(&entry));
         catalog.0.insert(entry["key"].as_str().unwrap().into(), model_from_entry(&entry));
     }
@@ -2611,6 +2632,27 @@ pub(super) fn shiny_model(entry: &serde_json::Value) -> Option<(String, Model)> 
     model.form = false;
     Some((format!("{}{SHINY}", entry["key"].as_str()?), model))
 }
+/// The height in metres of a glTF model's own box: the span of the vertical axis over every mesh's POSITION accessor (the importers write the models in
+/// centimetres: tr0036_00_swimmerm is 164.96 units, 1.65 m). Only the file's header and its JSON chunk are read. None when the file has no box.
+pub(super) fn glb_height(path: &std::path::Path) -> Option<f32> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut head = [0u8; 20];
+    f.read_exact(&mut head).ok()?;
+    let len = u32::from_le_bytes(head[12..16].try_into().ok()?) as usize;
+    let mut json = vec![0u8; len];
+    f.read_exact(&mut json).ok()?;
+    let j: serde_json::Value = serde_json::from_slice(&json).ok()?;
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for mesh in j["meshes"].as_array()? {
+        for prim in mesh["primitives"].as_array()? {
+            let acc = &j["accessors"][prim["attributes"]["POSITION"].as_u64()? as usize];
+            lo = lo.min(acc["min"][1].as_f64()?);
+            hi = hi.max(acc["max"][1].as_f64()?);
+        }
+    }
+    (hi > lo).then(|| ((hi - lo) / 100.) as f32)
+}
 /// A manifest entry of assets/models/slice-models.json as the catalog holds it: everything the importers wrote, with the
 /// defaults of an import from before it.
 pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
@@ -2729,8 +2771,13 @@ fn scene_ready(
         Role::Portrait(i) => RenderLayers::layer(super::portraits::LAYER_BASE + i),
         _ => RenderLayers::layer(0),
     };
+    let field_swimmer = !matches!(root.role, Role::Battle(_) | Role::Sheet | Role::SheetField | Role::Portrait(_));
     for child in children.iter_descendants(event.entity) {
         c.entity(child).insert(layers.clone());
+        // A swimmer or tuber on the field casts no shadow: it would lie on the sea bed seen through the water (owner 12-17).
+        if field_swimmer && firered_native_prototype::swim::lies(&root.key) {
+            c.entity(child).insert(bevy::light::NotShadowCaster);
+        }
         // Parts Let's Go shows only in special moves (the importer marks them, D-36) start hidden.
         if extras.get(child).is_ok_and(|x| x.value.contains("lg_hidden")) {
             c.entity(child).insert(Visibility::Hidden);
@@ -2825,6 +2872,75 @@ fn attach_clips(
         }
     }
     true
+}
+
+/// The soft ring round a swimmer on the water (owner 12-17, "swimmers swim"): a flat translucent ring at the waterline round his hip, widening and fading
+/// with the swell. One per lying swimmer; it follows him and goes when he leaves the water.
+#[derive(Component)]
+pub(super) struct SwimRing(Entity);
+
+fn ring_mesh() -> Mesh {
+    use bevy::mesh::{Indices, PrimitiveTopology};
+    // Three radii (inner and outer edges clear, the middle faint) in 24 steps: a ring with no hard edge.
+    const STEPS: usize = 24;
+    let radii = [(0.55_f32, 0.0_f32), (0.85, 0.42), (1.2, 0.0)];
+    let mut pos = Vec::new();
+    let mut col = Vec::new();
+    for (r, a) in radii {
+        for i in 0..STEPS {
+            let t = i as f32 / STEPS as f32 * std::f32::consts::TAU;
+            pos.push([r * t.cos(), 0., r * t.sin()]);
+            col.push([1., 1., 1., a]);
+        }
+    }
+    let mut idx = Vec::new();
+    for band in 0..2 {
+        for i in 0..STEPS {
+            let (a, b) = ((band * STEPS + i) as u32, (band * STEPS + (i + 1) % STEPS) as u32);
+            let (c2, d) = (a + STEPS as u32, b + STEPS as u32);
+            idx.extend([a, c2, b, b, c2, d]);
+        }
+    }
+    let normals = vec![[0., 1., 0.]; pos.len()];
+    Mesh::new(PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
+        .with_inserted_indices(Indices::U32(idx))
+}
+
+pub(super) fn swim_rings(
+    mut c: Commands,
+    time: Res<Time>,
+    catalog: Res<Catalog>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut shared: Local<Option<(Handle<Mesh>, Handle<StandardMaterial>)>>,
+    swimmers: Query<(Entity, &Character, &GlobalTransform, &Visibility), Without<SwimRing>>,
+    mut rings: Query<(Entity, &SwimRing, &mut Transform), With<SwimRing>>,
+) {
+    let (mesh, material) = shared.get_or_insert_with(|| {
+        (
+            meshes.add(ring_mesh()),
+            materials.add(StandardMaterial { base_color: Color::srgba(0.9, 0.97, 1., 0.55), unlit: true, alpha_mode: AlphaMode::Blend, double_sided: true, cull_mode: None, ..default() }),
+        )
+    }).clone();
+    let t = time.elapsed_secs();
+    let mut has = HashSet::new();
+    for (ring, owner, mut at) in &mut rings {
+        let Ok((_, root, global, shown)) = swimmers.get(owner.0) else { c.entity(ring).despawn(); continue };
+        if !root.swimming || *shown == Visibility::Hidden { c.entity(ring).despawn(); continue };
+        let hip = global.transform_point(Vec3::new(0., catalog.height(&root.key) * 0.5, 0.));
+        let swell = 1. + 0.08 * (t * 1.6 + (owner.0.to_bits() % 97) as f32).sin();
+        *at = Transform::from_translation(Vec3::new(hip.x, hip.y + 0.02, hip.z)).with_scale(Vec3::splat(swell));
+        has.insert(owner.0);
+    }
+    for (e, root, global, shown) in &swimmers {
+        if root.swimming && *shown != Visibility::Hidden && !has.contains(&e) {
+            let hip = global.transform_point(Vec3::new(0., catalog.height(&root.key) * 0.5, 0.));
+            c.spawn((SwimRing(e), Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), Transform::from_translation(Vec3::new(hip.x, hip.y + 0.02, hip.z)), bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+        }
+    }
 }
 
 /// Models whose scene was ready before their clip list: attach the clips once it is loaded.
@@ -2959,18 +3075,35 @@ pub(super) fn update(
                         let at = thing.map_or(at, |t| [at[0] + t.shift.x, at[1] + t.shift.y]);
                         transform.translation = Vec3::new(at[0], thing.map_or(0.025, |t| firered_native_prototype::rooms::thing_lift(t.rest)) + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]) + thing.map_or(0., |t| t.rest), at[1]);
                         // C36: a person whose cell is water swims: sunk to the water line (his chest), rocking a little on the swell.
+                        // A swimmer or tuber lies forward at the surface instead (swim::lies), his hip at the water line.
+                        let mut lying = None;
                         if thing.is_none() {
                             let cell = firered_native_prototype::Cell(at[0].round() as i32, at[1].round() as i32);
                             if let Some(depth) = firered_native_prototype::swim::sink(s.world.map(&s.game.map), cell, catalog.height(&root.key)) {
-                                transform.translation.y = scenery.surface(p.letsgo_scenery, &s.game.map, at[0], at[1]) - depth + firered_native_prototype::swim::bob(now, f32::from(id));
+                                let surface = scenery.surface(p.letsgo_scenery, &s.game.map, at[0], at[1]);
+                                if firered_native_prototype::swim::pose(&root.key, true) == firered_native_prototype::swim::Pose::Lying {
+                                    let (y, back) = firered_native_prototype::swim::lie_origin(surface, catalog.height(&root.key));
+                                    transform.translation.y = y + firered_native_prototype::swim::bob(now, f32::from(id));
+                                    lying = Some(back);
+                                } else {
+                                    transform.translation.y = surface - depth + firered_native_prototype::swim::bob(now, f32::from(id));
+                                }
                             }
                         }
                         // A turn where FireRed snaps (PA-5), over about the player's own turning time.
                         let goal = Quat::from_rotation_y((facing.0 as f32).atan2(facing.1 as f32));
                         // Last frame's lean of a wave is taken off before the turn is blended, so it does not pile up.
-                        let leaned = Quat::from_rotation_z(-field.actors.wave_pose(id, now - time.delta_secs()).roll);
+                        let leaned = Quat::from_rotation_z(-field.actors.wave_pose(id, now - time.delta_secs()).roll)
+                            * if root.swimming { Quat::from_rotation_x(-firered_native_prototype::swim::LIE_PITCH) } else { Quat::IDENTITY };
                         transform.rotation = if root.previous.is_none() { goal }
                             else { (transform.rotation * leaned).slerp(goal, 1. - (-16. * time.delta_secs()).exp()) };
+                        root.swimming = lying.is_some();
+                        if let Some(back) = lying {
+                            transform.rotation *= Quat::from_rotation_x(firered_native_prototype::swim::LIE_PITCH);
+                            let phi = (facing.0 as f32).atan2(facing.1 as f32);
+                            transform.translation.x -= back * phi.sin();
+                            transform.translation.z -= back * phi.cos();
+                        }
                         // A person who wants a rematch waves (the VS SEEKER's, vs_seeker.rs pose): lifted and leaning as his kind of wave goes.
                         let wave = field.actors.wave_pose(id, now);
                         transform.translation.y += wave.lift;
@@ -3406,7 +3539,7 @@ pub(super) fn update(
         // The rate of a walk or run is the movement's pace over the clip's stride speed (gait.rs), so a planted foot stands.
         let rate = if (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none() { root.rate }
             else if resting && playback.current == 0 { firered_native_prototype::sleep_look::SLOW_IDLE } else { 1. };
-        if let Some(active) = player.animation_mut(playback.clips[playback.current]) { active.set_speed(rate); }
+        if let Some(active) = player.animation_mut(playback.clips[playback.current]) { active.set_speed(if root.swimming && playback.current == 1 { rate * 0.5 } else { rate }); }
         // A clip that slides as it is plays through its curve: the cycle goes round at the rate, the clip is shown where the curve says.
         let warp = catalog.0.get(&root.key).and_then(|m| m.warp.get(playback.current)).and_then(|w| w.as_ref());
         if let (Some(w), true) = (warp, (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none()) {
@@ -3790,7 +3923,7 @@ pub(super) fn follower_ball(
 
 impl Character {
     pub(super) fn new(key: &str, role: Role) -> Self {
-        Character { key: key.into(), ready: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, hit_at: None, asleep: false }
+        Character { key: key.into(), ready: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, hit_at: None, asleep: false }
     }
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {
@@ -5834,5 +5967,40 @@ mod deck_piece_tests {
         assert!(t.rotation.abs_diff_eq(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2), 1e-6));
         // Turned a quarter, the piece's own +x points where the scene's +x goes: along -z.
         assert!((t.rotation * Vec3::X).abs_diff_eq(Vec3::new(0., 0., -1.), 1e-6));
+    }
+
+    /// S3: a person's catalog entry has no `height`; the game takes it from the model's own box (centimetres in the file), so a swimmer is sunk by
+    /// 0.55 of his real height (1.65 m: 0.91) and not by 0.55 of the fallback 1.
+    #[test]
+    fn a_model_with_no_height_in_its_entry_takes_the_height_of_its_own_box() {
+        let dir = std::env::temp_dir().join(format!("fr3d-glb-height-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, json: &str| {
+            let mut j = json.as_bytes().to_vec();
+            while j.len() % 4 != 0 {
+                j.push(b' ');
+            }
+            let mut b = Vec::new();
+            b.extend_from_slice(b"glTF");
+            b.extend_from_slice(&2u32.to_le_bytes());
+            b.extend_from_slice(&((20 + j.len()) as u32).to_le_bytes());
+            b.extend_from_slice(&(j.len() as u32).to_le_bytes());
+            b.extend_from_slice(b"JSON");
+            b.extend_from_slice(&j);
+            let p = dir.join(name);
+            std::fs::write(&p, b).unwrap();
+            p
+        };
+        let swimmer = write(
+            "swimmer.glb",
+            r#"{"asset":{"version":"2.0"},"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]},{"primitives":[{"attributes":{"POSITION":1}}]}],
+                "accessors":[{"min":[-5.3,126.17,3.4],"max":[5.3,164.96,12.8]},{"min":[-20.0,0.0,-9.0],"max":[20.0,130.0,9.0]}]}"#,
+        );
+        let h = glb_height(&swimmer).expect("a box");
+        assert!((h - 1.6496).abs() < 1e-4, "the span of every mesh's vertical extent, in metres: {h}");
+        assert!(1.5 < h && h < 1.8 && (0.55 * h) > 0.85, "the water line at his chest sinks him 0.91, not the fallback's 0.55");
+        assert_eq!(glb_height(&write("none.glb", r#"{"asset":{"version":"2.0"},"meshes":[]}"#)), None, "no mesh, no box");
+        assert_eq!(glb_height(&dir.join("missing.glb")), None);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
