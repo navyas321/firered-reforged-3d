@@ -757,6 +757,33 @@ pub(super) fn take_ends(tail_left: u32, answered: u32, asked: u32) -> bool {
     tail_left == 0 && answered == asked
 }
 
+/// What is wrong with a shot's table row against the world's data (empty: ok): the start and every waypoint a cell RED can stand on, a way
+/// from each to the next by the game's own way-finding, the plan's seconds at the walk's pace holding the cut, and the plan inside the bound.
+pub(super) fn shot_problems(world: &World, shot: &Shot) -> Vec<String> {
+    let mut bad = vec![];
+    let mut cells: Vec<Spot> = vec![shot.start];
+    cells.extend(shot.waypoints.iter().copied());
+    for (map, cell) in &cells {
+        let m = world.map(map);
+        if !m.in_bounds(*cell) || !m.walkable(*cell) {
+            bad.push(format!("{map} {cell:?} is not a cell RED can stand on"));
+        }
+    }
+    match walk_steps(world, shot).0 {
+        None => bad.push(format!("no way through the waypoints, stopped at {:?}", walk_steps(world, shot).1)),
+        Some(steps) => {
+            let planned = planned_frames(steps, shot, None);
+            if shot.cut_seconds * REEL_FPS > planned + REEL_FPS {
+                bad.push(format!("the cut {} s is longer than the plan of {planned} frames ({steps} steps)", shot.cut_seconds));
+            }
+            if planned + OVERRUN_FRAMES > shot.max_frames {
+                bad.push(format!("the plan of {planned} frames and its allowed overrun pass the bound {}", shot.max_frames));
+            }
+        }
+    }
+    bad
+}
+
 /// The film mode's own setting: a shot with no battle in its plan is filmed with roamer contact off (a touch would open a battle the shot
 /// has no part for and stop the walk under it); a battle shot keeps it, its battle opens by a touch.
 pub(super) fn contact_off(shot: &Shot) -> bool {
@@ -1409,5 +1436,20 @@ mod tests {
         assert!(contact_off(by("route1-wild")) && contact_off(by("pallet-pond")));
         assert!(!contact_off(by("route1-battle")) && !contact_off(by("gym-move")));
         assert!(by("route1-wild").roaming, "the wild Pokemon still roam in the grass");
+    }
+
+    /// Every shot's row of the table holds against the world's own data (cells standable, a way through, the plan holds the cut and fits the
+    /// bound); run with --nocapture the test prints one line a shot.
+    #[test]
+    fn every_shots_row_holds_against_the_worlds_data() {
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut all = vec![];
+        for shot in &SHOTS {
+            let bad = shot_problems(&world, shot);
+            let steps = walk_steps(&world, shot).0;
+            println!("SHOTROW {} | steps {steps:?} | plan {:?} frames | cut {} s | {}", shot.name, steps.map(|n| planned_frames(n, shot, None)), shot.cut_seconds, if bad.is_empty() { "ok".to_string() } else { bad.join("; ") });
+            all.extend(bad.into_iter().map(|b| format!("{}: {b}", shot.name)));
+        }
+        assert!(all.is_empty(), "{all:?}");
     }
 }
