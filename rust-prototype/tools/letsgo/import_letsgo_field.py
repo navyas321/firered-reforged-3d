@@ -3442,6 +3442,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                                    standins=[])
     kept_trees, things_by_model, rocks_by_model, kept_models = [], [], [], []
     culled_total = 0
+    strip_boxes = []
     rail_fenced = set()     # R17: the rail cells of a lane map a kept fence piece stands on (the lane census below)
     clock.mark('entries')
     # Pass 1, every model: doors paired with entries (WR-10), and what has no FireRed place (SF-4).
@@ -4137,6 +4138,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         up = lambda x, z, old=old, mres=md['res']: terrain.sample(res, grid, x, z) - terrain.sample(mres, old, x, z)
         culled, kept, n_culled = area_rules.cull(aparts, fm, ground_final, keep=set(placed) | ladder_keep, log=log, lift=up, by_cell=north, thing_dy=thing_dy)
         culled_total += n_culled
+        strip_boxes += [p_['bbox'] for p_ in aparts if p_.get('raised') and p_['key'] in culled]      # BUG-65bc14c9: where a raised strip stood (tiles)
         # SF-5b: a thing taken away that lay over the ground (a flower bed) leaves the ground Let's Go painted under it for it: where that is of a
         # kind no ground round it is, convert paints it as the ground round it (gf2glb.repaint_under), in model units.
         covers = area_rules.covered_ground(aparts, culled, ground)
@@ -4459,6 +4461,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         bare = bare_samples(fm, layers, holes, res)
         for j, i in bare:
             holes[j][i] = True
+        # BUG-65bc14c9 (lavender-slab): the grid there still holds the height of the piece a rule took away: the ground beside it instead
+        under = terrain.samples_under(strip_boxes, res, w, h)
+        moved = terrain.settle_bare_grid(grid, holes, [b for b in bare if b in under])
+        if moved:
+            log(f'{mid}: {len(moved)} sample(s) of the game ground the grid held at a removed piece\'s height take the ground beside them (BUG-65bc14c9)')
         log(f'{mid}: {len(bare)} dry sample(s) nothing of the map draws, drawn by the game (BUG-7fe14cbb)'
             + (f': cells {sorted({(i // res, j // res) for j, i in bare})[:12]}' if bare else ''))
     heights = dict(res=res, width=w, height=h, grid=grid, trees=kept_trees if firered else [])

@@ -503,3 +503,38 @@ class DrawnGround:
         if (i, j) in self.holes and not self.water(round((i + 0.5) / self.res - 0.5), round((j + 0.5) / self.res - 0.5)):
             heights.append(g)
         return min(heights, key=lambda v: abs(v - g)) if heights else g
+
+
+def settle_bare_grid(grid, holes, bare, tol=0.05):
+    """BUG-65bc14c9 (lavender-slab): the grid at a sample the map's files no longer draw (`bare`: bare_samples, now marked in `holes`) holds the height of the
+    piece a rule took away (Lavender's raised strips: 0.1 to 0.4 over the road), and the game draws its own ground there AT that height: a lawn
+    block standing on the road. Each such sample takes the height of the nearest sample of its column that is no hole (then of its row), as the
+    heightmap's own hole rule does. Returns [(j, i, old, new)] for the samples that moved by more than `tol` (the grid is changed in place)."""
+    H, W = len(grid), len(grid[0])
+    out = []
+    for j, i in bare:
+        col = [k for k in range(H) if not holes[k][i]]
+        if col:
+            new = grid[min(col, key=lambda k: abs(k - j))][i]
+        else:
+            row = [k for k in range(W) if not holes[j][k]]
+            if not row:
+                continue
+            new = grid[j][min(row, key=lambda k: abs(k - i))]
+        if abs(new - grid[j][i]) > tol:
+            out.append((j, i, grid[j][i], new))
+        grid[j][i] = new
+    return out
+
+
+def samples_under(boxes, res, width, height):
+    """The samples (row, column) of a grid (`res` per tile, `width` x `height` tiles) whose middle lies in one of `boxes` ((x0, x1, z0, z1) in tiles; sample i
+    of a row stands at x = (i + 0.5) / res - 0.5), the box widened by half a sample: where a removed piece stood."""
+    out = set()
+    pad = 0.5 / res
+    for x0, x1, z0, z1 in boxes:
+        for j in range(max(0, int((z0 + 0.5 - pad) * res) - 1), min(height * res, int((z1 + 0.5 + pad) * res) + 2)):
+            for i in range(max(0, int((x0 + 0.5 - pad) * res) - 1), min(width * res, int((x1 + 0.5 + pad) * res) + 2)):
+                if x0 - pad <= (i + 0.5) / res - 0.5 <= x1 + pad and z0 - pad <= (j + 0.5) / res - 0.5 <= z1 + pad:
+                    out.add((j, i))
+    return out
