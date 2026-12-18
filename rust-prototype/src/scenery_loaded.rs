@@ -32,6 +32,9 @@ pub(super) struct SceneryLoaded {
     pub waiting: Vec<String>,
     /// What can never load: a scene file that failed, named.
     pub failed: Vec<String>,
+    /// One line per scenery.json entry of the map in view, with its state (`entry_line`): worked out only while pictures are being shot, so a picture that
+    /// shows less than it should names which state lied.
+    pub entries: Vec<String>,
 }
 
 impl SceneryLoaded {
@@ -56,6 +59,32 @@ fn standard_pictures(m: &StandardMaterial) -> impl Iterator<Item = &Handle<Image
     [&m.base_color_texture, &m.normal_map_texture, &m.metallic_roughness_texture, &m.emissive_texture, &m.occlusion_texture].into_iter().flatten()
 }
 
+/// What a drawn glTF mesh still waits for before it is drawn the way the game draws it: a mesh that carries Let's Go material extras and has not been
+/// given its field material (`letsgo_material::swap` leaves it so while the file's textures are held for it and not all taken, and until the swap
+/// has run once). It draws with the plain glTF material meanwhile: the sea as a flat sheet or not at all, a hedge without its leaves. The count and
+/// the first names (the material's own name), empty when every such mesh has been swapped.
+fn swap_waiting<'a>(names: impl Iterator<Item = Option<&'a str>>) -> Option<String> {
+    let names: Vec<&str> = names.map(|n| n.unwrap_or("a material")).collect();
+    if names.is_empty() {
+        return None;
+    }
+    let first: Vec<&str> = names.iter().take(3).copied().collect();
+    Some(format!("{} meshes still to be given their Let's Go material ({})", names.len(), first.join(", ")))
+}
+
+/// One scenery.json entry of a map and what state it stands in, for the log of a shot: the file, whether it loaded with what it needs, whether its scene
+/// entity was made, whether it is shown, and how many of its meshes have not been given their Let's Go material (the sea's FieldMaterial, a hedge's leaves).
+pub(super) fn entry_line(map: &str, i: usize, file: &str, loaded: bool, made: Option<bool>, unswapped: Option<usize>) -> String {
+    let yn = |b: bool| if b { "yes" } else { "no" };
+    format!(
+        "scenery {map}[{i}] {file}: loaded {}, entity made {}, visible {}, material swapped {}",
+        yn(loaded),
+        yn(made.is_some()),
+        made.map_or("-", yn),
+        unswapped.map_or("-".to_string(), |n| if n == 0 { "yes".to_string() } else { format!("no ({n} meshes still plain)") })
+    )
+}
+
 /// Works the verdict out each frame, after the place is built (`rebuild`), its scenes given their pieces and fitted.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn track(
@@ -73,6 +102,11 @@ pub(super) fn track(
     roots: Query<(&SceneRoot, Has<SceneInstance>, Option<&presentation::MapPiece>, Option<&presentation::LetsGoScene>)>,
     pieces: Query<&presentation::MapPiece>,
     deferred: Query<(), (With<presentation::Deferred>, Without<presentation::AheadPiece>)>,
+    listing: (
+        Option<Res<super::world_shots::WorldShots>>,
+        Query<(Entity, &presentation::LetsGoScene)>, Query<&Children>,
+        Query<Option<&bevy::gltf::GltfMaterialName>, (With<MeshMaterial3d<StandardMaterial>>, With<bevy::gltf::GltfMaterialExtras>, Without<letsgo_material::LgSeen>, Without<letsgo_material::LgUnswappable>)>,
+    ),
     drawn_assets: (
         Query<(&Mesh3d, Option<&MeshMaterial3d<StandardMaterial>>, Option<&MeshMaterial3d<letsgo_material::FieldMaterial>>)>,
         Res<Assets<Mesh>>,
@@ -84,6 +118,9 @@ pub(super) fn track(
     let map = s.game.map.clone();
     let mut waiting: Vec<String> = Vec::new();
     let mut failed: Vec<String> = Vec::new();
+    let (shots, scene_entities, kids, unswapped) = listing;
+    let mut entries: Vec<String> = Vec::new();
+    let listing = shots.as_deref().is_some_and(|w| w.active());
     if s.dirty {
         waiting.push("the place is not built".to_string());
     }
@@ -134,6 +171,9 @@ pub(super) fn track(
     if no_mesh > 0 {
         waiting.push(format!("{no_mesh} meshes still loading"));
     }
+    if let Some(line) = swap_waiting(unswapped.iter().map(|n| n.map(|n| n.0.as_str()))) {
+        waiting.push(line);
+    }
     if no_material > 0 {
         waiting.push(format!("{no_material} materials still loading"));
     }
@@ -152,6 +192,13 @@ pub(super) fn track(
                 // (SV-10: a scene made for another layout than the one the map shows is not drawn: nothing waits for it)
                 if presentation::scene_gone(&scenery, &field, &session, &preferences, id, i) || scenery.off_layout(id, i, s.world.map(id).layout_showing()) {
                     continue;
+                }
+                if listing {
+                    let handle = residency.handles.get(id.as_str()).and_then(|hs| hs.get(i));
+                    let entity = scene_entities.iter().find(|(_, sc)| sc.0 == *id && sc.1 == i).map(|(e, _)| e);
+                    let shown = scenes.iter().find(|(sc, _, _)| sc.0 == *id && sc.1 == i).map(|(_, _, v)| *v != Visibility::Hidden);
+                    let plain = entity.map(|e| kids.iter_descendants(e).filter(|d| unswapped.contains(*d)).count());
+                    entries.push(entry_line(id, i, file, handle.is_some_and(|h| server.is_loaded_with_dependencies(h)), shown, plain));
                 }
                 match residency.handles.get(id.as_str()).and_then(|hs| hs.get(i)) {
                     None => waiting.push(format!("{file} (not asked for yet)")),
@@ -190,6 +237,9 @@ pub(super) fn track(
         }
     }
     let loaded = waiting.is_empty() && failed.is_empty();
+    if listing && out.entries != entries {
+        out.entries = entries;
+    }
     // The upload: noted when everything has loaded, true once the render side says it has taken all of it (gpu_uploads).
     let now = uploads.as_deref().copied().unwrap_or_default();
     if loaded && !(out.loaded && out.map == map) {
@@ -209,6 +259,7 @@ mod tests {
     use super::*;
     use bevy::asset::{io::Reader, AssetLoader, LoadContext};
     use bevy::scene::ScenePlugin;
+    use bevy::ecs::system::RunSystemOnce;
 
     /// Stands in for the glTF reader only: every `.glb` of the fixture folder is a scene of one named mesh part, labelled `Scene0` as the
     /// real reader labels it. The asset server, the load states, the scene spawner and every system of the game are the real ones.
@@ -413,5 +464,47 @@ mod tests {
         settle(&mut app);
         assert!(!in_flight(app.world().resource::<Assets<Image>>(), &server, &asked), "a picture that failed to load (no reader here) is not waited for for ever");
         assert!(app.world().resource::<SceneryLoaded>().is(route), "false once nothing is on its way: {:?}", app.world().resource::<SceneryLoaded>().waiting);
+    }
+
+    /// The log of a shot names each entry's state, so the state that lied is read, not guessed.
+    #[test]
+    fn an_entry_line_names_each_state() {
+        assert_eq!(
+            entry_line("pallet", 3, "pallet_water.glb", true, Some(true), Some(0)),
+            "scenery pallet[3] pallet_water.glb: loaded yes, entity made yes, visible yes, material swapped yes"
+        );
+        assert_eq!(
+            entry_line("pallet", 3, "pallet_water.glb", true, Some(false), Some(2)),
+            "scenery pallet[3] pallet_water.glb: loaded yes, entity made yes, visible no, material swapped no (2 meshes still plain)"
+        );
+        assert_eq!(
+            entry_line("pallet", 0, "pallet_0.glb", false, None, None),
+            "scenery pallet[0] pallet_0.glb: loaded no, entity made no, visible -, material swapped -"
+        );
+    }
+
+    /// A scene held for its textures, or a mesh whose swap has not run, is not "loaded": it draws with the plain glTF material (the pond's sea
+    /// missing, the hedge row bare). Both are the same state in the world: a glTF mesh with Let's Go extras and no `LgSeen`.
+    #[test]
+    fn a_mesh_waiting_for_its_lets_go_material_is_not_loaded() {
+        assert_eq!(swap_waiting(std::iter::empty()), None, "nothing waits: loaded");
+        assert_eq!(
+            swap_waiting([Some("sea_com"), None].into_iter()).as_deref(),
+            Some("2 meshes still to be given their Let's Go material (sea_com, a material)")
+        );
+        let mut app = App::new();
+        let held = app.world_mut().spawn((MeshMaterial3d::<StandardMaterial>::default(), bevy::gltf::GltfMaterialExtras { value: "{}".into() }, bevy::gltf::GltfMaterialName("sea_com".into()))).id();
+        let waiting = |app: &mut App| {
+            app.world_mut()
+                .run_system_once(|q: Query<Option<&bevy::gltf::GltfMaterialName>, (With<MeshMaterial3d<StandardMaterial>>, With<bevy::gltf::GltfMaterialExtras>, Without<letsgo_material::LgSeen>, Without<letsgo_material::LgUnswappable>)>| {
+                    swap_waiting(q.iter().map(|n| n.map(|n| n.0.as_str())))
+                })
+                .unwrap()
+        };
+        assert!(waiting(&mut app).is_some_and(|l| l.contains("sea_com")), "a held scene's mesh: not loaded");
+        app.world_mut().entity_mut(held).insert(letsgo_material::LgSeen);
+        assert_eq!(waiting(&mut app), None, "swapped: loaded");
+        app.world_mut().entity_mut(held).remove::<letsgo_material::LgSeen>().insert(letsgo_material::LgUnswappable);
+        assert_eq!(waiting(&mut app), None, "a mesh that can never be swapped is named by the swap's own error, not waited for");
     }
 }
