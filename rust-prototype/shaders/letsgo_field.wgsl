@@ -167,6 +167,8 @@ const F_SCENT_OBJECT: u32 = 4194304u;
 // Leaves (letsgo_material.rs F_LEAVES, D-862): a tree, hedge or potted plant, cleared whole in front of the lens at any height.
 const F_LEAVES: u32 = 8388608u;
 const F_POOL: u32 = 33554432u;
+// A Let's Go grass card (letsgo_material.rs is_grass_card): lit by its own normal on both faces.
+const F_CARD: u32 = 67108864u;
 // The same bit marks exactly the Pokemon materials (letsgo_material::keeps_painted_darks: kind CHAR, a shader starting "Poke"):
 // the colour-pop rule below is theirs.
 const F_POKEMON: u32 = 262144u;
@@ -510,6 +512,12 @@ fn gas(in: VertexOutput, pbr_input: PbrInput, is_front: bool) -> vec4<f32> {
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
+    // A grass card's stored normal is straight up; Bevy turns it round on the back of a two-sided material, which lit the card from below (ambient only).
+    // Lit by its own normal on both faces it takes the ground's light, as the ground under it does.
+    if ((lg.flags & F_CARD) != 0u) {
+        pbr_input.N = normalize(in.world_normal);
+        pbr_input.world_normal = normalize(in.world_normal);
+    }
     // The importer's threshold is tested on the original alpha: alpha_discard below makes masked
     // survivors opaque. swap() also sets the material's own Mask cutoff to it, so the shadow and
     // depth passes (which use the base material's shaders) cut the same pixels.

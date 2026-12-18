@@ -55,6 +55,8 @@ const F_LEAVES: u32 = 8388608;
 const F_DECAL: u32 = 16777216;
 /// A room's pool surface (`pool_water`): the sea's water look in a lighter pool tone (letsgo_field.wgsl).
 const F_POOL: u32 = 33554432;
+/// A Let's Go grass card (`is_grass_card`): lit by its own normal on both faces, casts no shadow (letsgo_field.wgsl).
+const F_CARD: u32 = 67108864;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -130,6 +132,26 @@ fn is_eye_material(name: Option<&str>) -> bool {
 /// "Poke"), never a person's, whose shader and look were counted and looked at on their own (MR-8).
 fn keeps_painted_darks(kind: u32, shader: &str) -> bool {
     kind == KIND_CHAR && shader.starts_with("Poke")
+}
+
+/// A grass card: a cut-out (Mask), two-sided material of Let's Go's FieldGrassShader01, 02, 04 or 05. Seen from behind, a card whose stored normal is
+/// straight up is lit from below by Bevy's back-face rule (ambient only, no sun), and the card shades its neighbours and the ground, which Let's Go switches
+/// off on nearly every grass material: so it is lit by its own normal on both faces (letsgo_field.wgsl) and casts no shadow. Tall grass the player walks
+/// in (FieldEncGrassShader) is not a card.
+fn is_grass_card(shader: &str, alpha_mode: &AlphaMode, double_sided: bool) -> bool {
+    shader.starts_with("FieldGrassShader") && matches!(alpha_mode, AlphaMode::Mask(_)) && double_sided
+}
+
+/// Whether the entity of a material with these flags casts no shadow (a grass card).
+fn casts_no_shadow(flags: u32) -> bool {
+    flags & F_CARD != 0
+}
+
+/// The one place both paths of `swap` (made and cached) give a card's entity its missing shadow.
+fn card_shadow(c: &mut Commands, entity: Entity, flags: u32) {
+    if casts_no_shadow(flags) {
+        c.entity(entity).insert(bevy::light::NotShadowCaster);
+    }
 }
 
 /// Which glTF file each character material came from (for LookOnly).
@@ -802,7 +824,7 @@ pub(super) fn swap(
     fade_buffer: Res<FadeBuffer>,
     (shading, look, mut owners): (Res<CharShading>, Res<LookPass>, ResMut<LgOwners>),
     mut glb: ResMut<GlbTextures>,
-    mut cache: Local<HashMap<AssetId<StandardMaterial>, (Handle<FieldMaterial>, u32)>>,
+    mut cache: Local<HashMap<AssetId<StandardMaterial>, (Handle<FieldMaterial>, u32, u32)>>,
     mut tick: Local<u32>,
 ) {
     let _slow = Timed::new("letsgo_swap");
@@ -813,8 +835,9 @@ pub(super) fn swap(
         cache.retain(|id, _| standard.get(*id).is_some());
     }
     for (entity, material, extras, material_name) in &meshes {
-        if let Some((handle, kind)) = cache.get(&material.0.id()) {
+        if let Some((handle, kind, flags)) = cache.get(&material.0.id()) {
             c.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle.clone()), LgSeen));
+            card_shadow(&mut c, entity, *flags);
             if *kind == KIND_SKY {
                 c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver, SkyPart));
             }
@@ -936,6 +959,9 @@ pub(super) fn swap(
         if is_overlay_decal(kind, lg["blend5"].as_bool().unwrap_or(false), matches!(std.alpha_mode, AlphaMode::Blend)) {
             flags |= F_DECAL;
         }
+        if is_grass_card(shader, &std.alpha_mode, std.double_sided) {
+            flags |= F_CARD;
+        }
         let handle = field.add(FieldMaterial {
             base: std,
             extension: LgExt {
@@ -971,8 +997,9 @@ pub(super) fn swap(
         if kind == KIND_CHAR {
             owners.0.insert(handle.id(), path.to_string());
         }
-        cache.insert(material.0.id(), (handle.clone(), kind));
+        cache.insert(material.0.id(), (handle.clone(), kind, flags));
         c.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle), LgSeen));
+        card_shadow(&mut c, entity, flags);
         if kind == KIND_SKY {
             c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver, SkyPart));
         }
@@ -2197,6 +2224,50 @@ pub(super) fn clear_near_eye(
         } else if hidden.remove(&e) {
             *vis = Visibility::Inherited;
         }
+    }
+}
+#[cfg(test)]
+mod card_tests {
+    use super::*;
+
+    #[test]
+    fn a_grass_card_is_a_cut_two_sided_grass_shader() {
+        let cut = AlphaMode::Mask(0.85);
+        for s in ["FieldGrassShader01", "FieldGrassShader02", "FieldGrassShader04", "FieldGrassShader05"] {
+            assert!(is_grass_card(s, &cut, true), "{s} cut and two-sided is a card");
+            assert!(!is_grass_card(s, &AlphaMode::Blend, true), "{s} blended is no card (the rock and sand masks)");
+            assert!(!is_grass_card(s, &cut, false), "{s} single sided is no card");
+            assert!(!is_grass_card(s, &AlphaMode::Opaque, true), "{s} opaque is no card");
+        }
+        for s in ["FieldEncGrassShader01", "FieldTreeShader05", "FieldGroundShader01", "FieldObjectShader", ""] {
+            assert!(!is_grass_card(s, &cut, true), "{s} is not a grass card");
+        }
+    }
+
+    #[test]
+    fn the_shader_lights_a_card_by_its_own_normal() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains(&format!("const F_CARD: u32 = {}u;", F_CARD)), "the shader holds F_CARD with Rust's value");
+        let body = &shader[shader.find("fn fragment(").expect("fragment")..];
+        let from = body.find("pbr_input_from_standard_material").expect("the pbr input line");
+        let to = body[from..].find("discard;").expect("the first discard") + from;
+        let block = &body[from..to];
+        let at = block.find("& F_CARD").expect("a block under F_CARD between the pbr input line and the first discard");
+        let after = &block[at..];
+        assert!(after.contains("pbr_input.N = normalize(in.world_normal)"), "N from the vertex normal");
+        assert!(after.contains("pbr_input.world_normal = normalize(in.world_normal)"), "world_normal from the vertex normal");
+    }
+
+    #[test]
+    fn a_card_casts_no_shadow_made_or_cached() {
+        assert!(casts_no_shadow(F_CARD));
+        assert!(casts_no_shadow(F_CARD | F_DECAL));
+        assert!(!casts_no_shadow(0));
+        assert!(!casts_no_shadow(F_FOLIAGE | F_GRASS | F_POOL));
+        // both paths of swap use the helper, and the cache keeps the flags beside the kind
+        let src = include_str!("letsgo_material.rs");
+        assert!(src.contains(&["(Handle<FieldMaterial>, u32, ", "u32)>>"].concat()), "the cache's value carries the flags");
+        assert!(src.matches(&["card_shadow(&mut c,", " entity,"].concat()).count() == 2, "the made path and the cached path both call it");
     }
 }
 #[cfg(test)]

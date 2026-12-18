@@ -3944,7 +3944,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 xt, zt = x * s + tx, z * s + tz
                 target = t[0](xt, zt)
                 return 0.0 if target is None else t[1](xt, zt) * (target - terrain.sample(mres, old, xt, zt) - o) / s
-        elif reshaped is not None or bent:
+        elif area_rules.wants_thing_lift(firered, reshaped, bent):
             thing_lift = lambda x, z, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset: (
                 terrain.sample(res, grid, x * s + tx, z * s + tz) - terrain.sample(mres, old, x * s + tx, z * s + tz) - o) / s
         # Q1 (BUG-85342e11): a tree, hedge or boulder moves whole, by its foot: the move of each of its parts is the one of the part that holds the foot
@@ -4348,7 +4348,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # BUG-6e58efa6: a cell FireRed gives a fence that nothing the scenes draw touches is not covered, whatever a box above said: the fill plans its
     # fence there (the planner skips a cell under cover only when something stands on it).
     bare_fence = area_rules.fence_cells_nothing_touches(
-        fm, heights['cover'], area_rules.standing_boxes(mat_tris))
+        fm, heights['cover'], area_rules.standing_triangles(mat_tris))
     for x, z in bare_fence:
         heights['cover'][z][x] = 0.0
     if bare_fence:
