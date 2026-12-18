@@ -404,6 +404,8 @@ try {
     $s2 = if ($again['second']) { @($again['second'].seen)[-1] } else { $null }
     Check ($s2 -and [int]$again['second'].count -eq 2 -and "$($s2.text)" -match 'device lost at 72000 ms' -and (@($s2.log_tail) -join ' ') -match 'memory at the loss, 72000 ms: own 2400 MiB' -and "$($again['second'].text)" -match 'device lost at 61234 ms') "a second loss is a seen row with its own loss and memory lines, the record's own text the first loss's ($(if ($s2) { "$($s2.text)" } else { 'no record' }))"
     Check ($again['after-close'] -and [int]$again['after-close'].count -eq 3 -and @($again['after-close'].came_back).Count -eq 1 -and "$(@($again['after-close'].seen)[-1].text)" -match 'device lost at 83000 ms') "a loss after the device-lost record was closed brings it back open ($(if ($again['after-close']) { "count $($again['after-close'].count)" } else { 'not open' }))"
+    # C09 (BUG-2636598a): a check that fails after its record was closed comes back open, whatever the kind (the 1.1.0 failure was added to the closed record and stayed hidden).
+    Check ((Get-Content -Raw $playtest) -match '\$came = .*-or \(\$found\.Folder -eq ''closed''\)') "a fault of any kind seen again after its record was closed brings it back open (Add-Fault's rule is not only the device loss's)"
     # A probe whose game loses its graphics device is no result either: its verdict names the device-lost record, which gets the probe's seen row.
     $env:FR3D_TEST_GPU_LOST = '88000'
     $prL = Run-Playtest @('-Round', '-Only', 'K01', '-Probe', '-ProbeSeconds', '4')
