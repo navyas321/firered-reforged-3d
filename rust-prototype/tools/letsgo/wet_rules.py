@@ -531,8 +531,24 @@ def runs_across(tiles, tri):
     return out > 2.0 * max(along, 1e-6) and out > 0.5
 
 
+def _water_sheets(files):
+    """A function (x, z) -> True when a water sheet (the water kind, KIND_WATER) of `files` lies under the point seen from above."""
+    index = {}
+    for f in files:
+        if not os.path.exists(f):
+            continue
+        kinds = {m.get('name', '').split('|')[0]: ((m.get('extras') or {}).get('lg') or {}).get('kind') for m in harbour_rules._read(f)[0].get('materials', [])}
+        for _, mat, t in world_fit.glb_triangles(f, materials=True):
+            if kinds.get((mat or '').split('|')[0]) != gf2glb.KIND_WATER:
+                continue
+            for gx in range(math.floor(min(v[0] for v in t)), math.floor(max(v[0] for v in t)) + 1):
+                for gz in range(math.floor(min(v[2] for v in t)), math.floor(max(v[2] for v in t)) + 1):
+                    index.setdefault((gx, gz), []).append(t)
+    return lambda x, z: any(_height_on(t, x, z) is not None for t in index.get((math.floor(x), math.floor(z)), ()))
+
+
 def foam_beside_things(path, scene_files, level):
-    """A harbour's foam (the wave-kind triangles of `path`) that the dock's own test keeps (a piece no higher than the sea's level is the sea's own surface, which the test never takes) (harbour_rules.lone_foam: a foam outline is lone unless
+    """A harbour's foam (the wave-kind triangles of `path`) that the dock's own test keeps (a piece no higher than the sea's level stays only where no water sheet lies under it: there it is the surface) (harbour_rules.lone_foam: a foam outline is lone unless
     a drawn thing stands in the water within BESIDE of it; harbour_rules.in_the_water names those things in the files `scene_files`, the sea's own
     materials left out), as a function of a triangle's corners: True for foam beside a thing. `level`: the sea's level (the height file's `water`)."""
     sea_names = set()
@@ -545,7 +561,11 @@ def foam_beside_things(path, scene_files, level):
     parts = [dict(mats=['wave_com'], verts=t, group=0, first=i) for i, t in enumerate(tris)]
     drawn = harbour_rules.in_the_water([f for f in scene_files if f != path and os.path.exists(f)], level, sea_names)
     lone = harbour_rules.lone_foam(parts, drawn, level)
-    stay = {tuple(tuple(round(c, 3) for c in v) for v in t) for i, t in enumerate(tris) if (0, i) not in lone}
+    sheets = _water_sheets(scene_files)
+    # a piece at the sea's level (harbour_rules.FLAT) is foam like any other and goes; one with no water sheet under it is the surface there, and stays
+    stay = {tuple(tuple(round(c, 3) for c in v) for v in t) for i, t in enumerate(tris)
+            if (max(v[1] for v in t) > level + harbour_rules.FLAT and (0, i) not in lone)
+            or (max(v[1] for v in t) <= level + harbour_rules.FLAT and not sheets(sum(v[0] for v in t) / 3, sum(v[2] for v in t) / 3))}
     return lambda tri: tuple(tuple(round(c, 3) for c in v) for v in tri) in stay
 
 
