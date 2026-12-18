@@ -267,8 +267,7 @@ pub(super) const SHOTS: [Shot; 9] = [
 /// bill_smoke's own mode).
 #[cfg(test)]
 const OTHER_SECONDS: u32 = 3 + 12;
-/// Frames a second of the reel (the film's `--fps`).
-#[cfg(test)]
+/// Frames a second of the reel (the film's `--fps`). Not test-only: `planned_frames` and `shot_problems` use it in the game.
 const REEL_FPS: u32 = 30;
 
 /// A film asked for: the shot and the folder its frames go to.
