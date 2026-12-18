@@ -11,6 +11,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Fence cells that were left bare are drawn.** A cell where FireRed has a fence post or rail was left empty when a wide sea rock's box lay over it though the rock did not; eleven maps had such a cell (Route 21 North's west shore, Route 11 and others). The cell now gets its fence.
 - **Route 5's fences stand on the ground.** They stood nine tiles up in the sky, seen from Cerulean City's south edge; they stand on the road's edge now.
 - **Route 16's lower gate is drawn whole.** The gate's two doors stand on one row and were counted as two buildings, so its two halves were left apart; they are one building now and the gate is drawn in one piece.
+- **Lavender Town's road is clear of the flat strips.** Raised flat strips lay on its road; they are taken away.
 
 **Trees**
 
@@ -58,6 +59,7 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - Caves: Cerulean Cave 1F and 2F, Diglett's Cave (B1F and both entrances), Mt. Moon (1F, B1F, B2F), Rock Tunnel (1F, B1F), Seafoam Islands (1F, B1F, B2F, B3F), Victory Road (1F, 2F, 3F).
 - Route 5: the lift of its fences.
 - Route 16: its lower gate.
+- Lavender Town: the strips on its road.
 - Pokémon: the Brilliant Diamond models Setup makes from your Brilliant Diamond files (their run speed is measured now), and Let's Go's mega Pidgeot and mega Aerodactyl.
 - Music: the Gym Leader, Elite Four and Champion battle songs and the win song (made from your FireRed file; no map is remade).
 
