@@ -236,3 +236,14 @@ TUFT_MAPS = [
     'route16', 'route17', 'route18', 'route23', 'route24', 'route25', 'route3', 'route4', 'route6', 'route7', 'route9', 'safari_zone_center',
     'safari_zone_east', 'safari_zone_north', 'safari_zone_west', 'saffron', 'saffron_connection', 'seafoam_islands_1f', 'seafoam_islands_b1f',
     'seafoam_islands_b2f', 'seafoam_islands_b3f', 'ssanne_exterior', 'vermilion']
+
+
+def test_the_wide_rock_fence_row_names_every_map_whose_bare_fence_cell_the_rule_reaches():
+    # The row names the maps the triangle rule changes beyond the box rule's own row (Route 8, Saffron, Saffron Connection): Route 11 (66,12)
+    # and Route 21 North (3,14), where a wide sea rock's box, not its triangle, lay over the cell. A map the rule reaches that the row misses
+    # keeps the old files on an update; add it here and to the row together.
+    import json
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery')
+    row = json.load(open(os.path.join(root, 'fence-cells-under-a-wide-rock-box-get-their-fence.json'), encoding='utf-8'))
+    assert row['at'] == '1.1.1'
+    assert sorted(row['areas']) == ['route11', 'route21_north']

@@ -1495,16 +1495,70 @@ def standing_boxes(mat_tris):
             for _, m, t in mat_tris if not scenery_kinds.is_ground(m)]
 
 
-def fence_cells_nothing_touches(fm, cover, tri_boxes):
+def standing_triangles(mat_tris):
+    """The standing triangles themselves (`mat_tris`: [(name, material, triangle)]), as the xz points of their three vertices: what
+    `fence_cells_nothing_touches` tests a cell against (a wide triangle's box is far bigger than the triangle)."""
+    return [tuple((v[0], v[2]) for v in t) for _, m, t in mat_tris if not scenery_kinds.is_ground(m)]
+
+
+def triangle_touches_square(tri, cx, cz):
+    """True when the xz triangle `tri` ((x, z) x3) overlaps the open square of cell (cx, cz) (x and z within 0.5 of it): the box test first,
+    then the separating-axis test (a triangle and a square are convex: they are apart exactly when one of the square's two axes or one of
+    the triangle's three edge normals splits them)."""
+    x0, x1 = min(p[0] for p in tri), max(p[0] for p in tri)
+    z0, z1 = min(p[1] for p in tri), max(p[1] for p in tri)
+    if not (x0 < cx + 0.5 and x1 > cx - 0.5 and z0 < cz + 0.5 and z1 > cz - 0.5):
+        return False
+    corners = ((cx - 0.5, cz - 0.5), (cx + 0.5, cz - 0.5), (cx + 0.5, cz + 0.5), (cx - 0.5, cz + 0.5))
+    for i in range(3):
+        (ax, az), (bx, bz) = tri[i], tri[(i + 1) % 3]
+        nx, nz = az - bz, bx - ax
+        if nx == 0 and nz == 0:
+            continue
+        t = nx * ax + nz * az
+        cs = [nx * x + nz * z for x, z in corners]
+        # every vertex of the triangle projects on this edge's normal at or on one side of the edge's own line (t), or the whole triangle
+        # lies on it: the square is apart when all its corners are beyond the line on the side away from the triangle's third vertex
+        ox, oz = tri[(i + 2) % 3]
+        side = nx * ox + nz * oz - t
+        if side > 0 and max(cs) <= t:
+            return False
+        if side < 0 and min(cs) >= t:
+            return False
+        if side == 0 and (max(cs) <= t or min(cs) >= t):
+            return False        # a triangle with no area (all on one line): the square must lie across the line
+    return True
+
+
+def fence_cells_nothing_touches(fm, cover, tris):
     """BUG-6e58efa6: the blocked cells FireRed gives a fence (fill_kind) whose cover is 0.5 or more but that no triangle of the map's scenes
-    touches (a triangle's xz box overlapping the cell's square), as [(x, z)]. The cover there was set by hand (a building's or a cave mouth's
-    box, a bridge), not by anything drawn, so the fill planner skipped the cell and neither a Let's Go piece nor the game's own filler
-    (which stands only under cover 0.5) drew its fence: Route 8 (21..25,13), Saffron Connection (45..47,22) stood bare, the same in 1.0.0.
-    `tri_boxes`: [(x0, x1, z0, z1)] of every triangle. A big triangle's box touches many cells: such a cell counts as touched (the safe way:
-    its cover stays)."""
-    touched = touched_cells(fm, tri_boxes)
-    return [(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row)
-            if c == 'X' and cover[z][x] >= 0.5 and not touched[z][x] and fill_kind(fm, x, z) == 'fence']
+    touches, as [(x, z)]. The cover there was set by hand (a building's or a cave mouth's box, a bridge), not by anything drawn, so the fill
+    planner skipped the cell and neither a Let's Go piece nor the game's own filler (which stands only under cover 0.5) drew its fence: Route 8
+    (21..25,13), Saffron Connection (45..47,22) stood bare, the same in 1.0.0.
+    `tris`: the standing triangles (`standing_triangles`: ((x, z) x3)): a cell is touched when a triangle itself overlaps the cell's square,
+    not its box (a sea rock 65 tiles wide on Route 21 North has a box over (3,14) and does not cover it). An item of four numbers
+    (x0, x1, z0, z1) is a box and counts as the box covers."""
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    want = {(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row)
+            if c == 'X' and cover[z][x] >= 0.5 and fill_kind(fm, x, z) == 'fence'}
+    touched = set()
+    for t in tris:
+        if not want:
+            break
+        if len(t) == 4:
+            x0, x1, z0, z1 = t
+            tri = None
+        else:
+            x0, x1 = min(p[0] for p in t), max(p[0] for p in t)
+            z0, z1 = min(p[1] for p in t), max(p[1] for p in t)
+            tri = t
+        # a cell c is touched by the box when x0 < c + 0.5 and x1 > c - 0.5 (likewise z)
+        for z in range(max(0, math.floor(z0 - 0.5) + 1), min(h - 1, math.ceil(z1 + 0.5) - 1) + 1):
+            for x in range(max(0, math.floor(x0 - 0.5) + 1), min(w - 1, math.ceil(x1 + 0.5) - 1) + 1):
+                if (x, z) in want and (tri is None or triangle_touches_square(tri, x, z)):
+                    touched.add((x, z))
+                    want.discard((x, z))
+    return [(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row) if (x, z) in want]
 
 
 def touched_cells(fm, tri_boxes):

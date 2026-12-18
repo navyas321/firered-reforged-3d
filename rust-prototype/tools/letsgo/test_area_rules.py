@@ -596,3 +596,40 @@ def test_ground_under_a_covered_fence_cell_is_not_something_drawn_there():
     fm['cells'] = [231, 231, 231]
     assert area_rules.fence_cells_nothing_touches(fm, [[1.0, 1.0, 1.0]], area_rules.standing_boxes([ground])) == [(0, 0), (1, 0), (2, 0)]
     assert area_rules.fence_cells_nothing_touches(fm, [[1.0, 1.0, 1.0]], boxes) == [(0, 0), (1, 0)]
+
+
+def _fence_map(w, h):
+    fm = made_map(['X' * w] * h)
+    fm['cells'] = [231] * (w * h)
+    return fm, [[1.0] * w for _ in range(h)]
+
+
+def _planned(mat_tris, w, h):
+    # the fence cells the rule names for these standing triangles ([(name, material, triangle)])
+    fm, cover = _fence_map(w, h)
+    return set(area_rules.fence_cells_nothing_touches(fm, cover, area_rules.standing_triangles(mat_tris)))
+
+
+def test_a_wide_flat_triangle_whose_box_but_not_area_covers_a_fence_cell_leaves_it_to_the_fence():
+    # BUG-6e58efa6 (Route 21 North (3,14)): a sea-rock triangle 65 tiles wide has a box over the cell but the triangle itself does not cover it.
+    # Half a 10 by 10 square, cut along the diagonal x + z = 10: cell (8,8) lies wholly beyond the cut, inside the box.
+    tri = ('rock', 'fence01_01_area07_2', [(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (0.0, 0.0, 10.0)])
+    planned = _planned([tri], 12, 12)
+    assert (8, 8) in planned, 'the triangle does not cover cell (8,8): it is planned a fence'
+    assert (11, 11) in planned and (1, 1) not in planned and (0, 0) not in planned, 'a cell the triangle lies on is not'
+
+
+def test_a_triangle_that_covers_part_of_a_fence_cell_touches_it():
+    # the other side: cell (5,5) (x and z 4.5 to 5.5) holds the cut's corner point (4.5, 4.5) side of x + z = 10, so the triangle lies on part of it
+    tri = ('rock', 'fence01_01_area07_2', [(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (0.0, 0.0, 10.0)])
+    planned = _planned([tri], 12, 12)
+    assert (5, 5) not in planned and (4, 5) not in planned and (5, 4) not in planned
+    assert (6, 6) in planned and (7, 5) in planned, 'cells wholly past the cut are planned'
+
+
+def test_a_thin_triangle_crossing_a_fence_cell_diagonally_touches_it():
+    # no corner of the triangle is inside cell (3,2) and no corner of the cell inside the triangle: only its edges cross the square
+    tri = ('rock', 'fence01_01_area07_2', [(2.0, 0.0, 1.0), (4.0, 0.0, 3.0), (4.0, 0.0, 2.9)])
+    planned = _planned([tri], 6, 6)
+    assert (3, 2) not in planned and (2, 1) not in planned and (4, 3) not in planned
+    assert (0, 5) in planned and (3, 0) in planned and (1, 3) in planned, 'cells it does not cross are planned'

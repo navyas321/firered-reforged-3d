@@ -1,0 +1,10 @@
+{
+  "id": "fence-cells-under-a-wide-rock-box-get-their-fence",
+  "areas": [
+    "route11",
+    "route21_north"
+  ],
+  "changes": "A fence cell FireRed blocks was counted as touched by a Let's Go piece when only the piece's box lay over it, and so was left bare: a wide sea rock's box covered Route 21 North (3,14) and Route 11 (66,12) although the rock itself does not. A piece now touches a cell only where it really lies on it, so such a cell gets the area's fence fill.",
+  "gains": "the post or railing FireRed has on a cell beside a wide rock is drawn there, not left as a gap",
+  "at": "1.1.1"
+}
