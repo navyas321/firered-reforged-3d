@@ -1382,6 +1382,14 @@ def harbour(fm):
     return fm.get('id') in HARBOUR_IDS
 
 
+def standing_boxes(mat_tris):
+    """The xz boxes of the triangles that STAND on a cell (`mat_tris`: [(name, material, triangle)]): the ground one walks on (asphalt, paving, grass)
+    lies under every cell and stands nothing, so it does not count as something drawn there (Saffron Connection (45..47,22) is asphalt under a
+    box: 26 ground triangles touched the cells and kept the box's cover)."""
+    return [(min(v[0] for v in t), max(v[0] for v in t), min(v[2] for v in t), max(v[2] for v in t))
+            for _, m, t in mat_tris if not scenery_kinds.is_ground(m)]
+
+
 def fence_cells_nothing_touches(fm, cover, tri_boxes):
     """BUG-6e58efa6: the blocked cells FireRed gives a fence (fill_kind) whose cover is 0.5 or more but that no triangle of the map's scenes
     touches (a triangle's xz box overlapping the cell's square), as [(x, z)]. The cover there was set by hand (a building's or a cave mouth's
