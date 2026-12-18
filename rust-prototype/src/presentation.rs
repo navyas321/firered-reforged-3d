@@ -6980,10 +6980,10 @@ mod tests {
         let pick = |z: i32, held: Option<&str>| plan_at(&world, "pallet", (x, z), held).0;
         assert_eq!(h, 20, "Pallet Town is 20 tall");
         assert_eq!(pick(10, None).as_deref(), Some("route21_north"), "nothing held: the nearer border (9 from the bottom, 10 from the top)");
-        for z in [9, 10, 11, 12] {
-            assert_eq!(pick(z, Some("route1")).as_deref(), Some("route1"), "row {z}: held for Route 1, the nearer Route 21 is not 4 tiles nearer");
+        for z in [9, 10, 11] {
+            assert_eq!(pick(z, Some("route1")).as_deref(), Some("route1"), "row {z}: held for Route 1, the nearer Route 21 is not more than 4 tiles nearer");
         }
-        for z in [7, 8, 9, 10] {
+        for z in [8, 9, 10] {
             assert_eq!(pick(z, Some("route21_north")).as_deref(), Some("route21_north"), "row {z}: held for Route 21, the pick stays");
         }
         assert_eq!(pick(15, Some("route1")).as_deref(), Some("route21_north"), "row 15: Route 21 is 4 from the bottom, 15 from the top: nearer by more than 4");
@@ -7737,6 +7737,8 @@ mod keep_scenes_ahead_tests {
 
     /// Whether the stand-in reader lets a scene file land (only this test's app reads through it).
     static OPEN: AtomicBool = AtomicBool::new(false);
+    /// The tests of this module share `OPEN`, so they run one at a time.
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
     /// Stands in for the glTF reader only: a `.glb` is an empty scene labelled `Scene0`, and its read does not end while `OPEN` is false. The asset
     /// server, the load states and `keep_scenes` are the real ones.
     #[derive(Default)]
@@ -7802,6 +7804,7 @@ mod keep_scenes_ahead_tests {
     /// and on every frame after the same handles are held: none is asked again.
     #[test]
     fn nothing_is_asked_ahead_while_a_drawn_file_is_pending_and_the_nearest_border_is_asked_once_none_is() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let here: Vec<String> = in_view(&world, "pallet").0.into_iter().map(|(id, _)| id).collect();
         let mut want: Vec<String> = in_view(&world, "route1").0.into_iter().map(|(id, _)| id).filter(|id| !here.contains(id) && !world.map(id).indoor).collect();
@@ -7846,6 +7849,7 @@ mod keep_scenes_ahead_tests {
     /// nothing new is asked in that time. (Before: they stayed held on top of the new drawn set until it was in.)
     #[test]
     fn files_held_ahead_for_the_old_place_are_let_go_on_arrival_while_the_new_drawn_set_loads() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let (mut app, _dir) = keep_app(&world);
         let held_ahead = |app: &App| {
