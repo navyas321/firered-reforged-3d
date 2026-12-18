@@ -1072,6 +1072,35 @@ def level_with_sea(fm, grid, res, maps, made, log, later, sea):
 BANK = 0.12      # S-17's rim: how far the land at a shore stands over the water's top
 
 
+LAKE_UNDER = 0.02    # tiles: a lake's top stands this far under the lowest walkable shore sample
+
+
+def lake_cap(grid, res, offset, water, walk):
+    """BUG-18d92d0a (Route 22): the highest a lake that is not the sea may stand: just under the lowest sample (the map's `offset` added) of a walkable dry
+    cell (`walk`) beside a cell of the lake (`water`), or None with no such cell."""
+    low = None
+    for (x, z) in walk:
+        if (x, z) in water or not any((x + a, z + b) in water for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+            continue
+        for j in range(z * res, z * res + res):
+            for i in range(x * res, x * res + res):
+                if 0 <= j < len(grid) and 0 <= i < len(grid[0]) and (low is None or grid[j][i] + offset < low):
+                    low = grid[j][i] + offset
+    return None if low is None else low - LAKE_UNDER
+
+
+def own_lake_cap(own_lake, fm, grid, res):
+    """BUG-18d92d0a (Route 22): `lake_cap` in model units for a model's own water that is no sea (`own_lake`), over the map's water cells and the cells one
+    walks on beside them; None for the sea or with no walkable shore."""
+    if not own_lake:
+        return None
+    water = set(area_rules.cells_of(fm, 'W'))
+    walk = {(x, z) for z in range(len(fm['tiles'])) for x in range(len(fm['tiles'][0]))
+            if area_rules.walkable(fm, x, z) and fm['tiles'][z][x] not in 'WL'}
+    cap = lake_cap(grid, res, 0.0, water, walk)
+    return None if cap is None else cap / SCALE
+
+
 def flood_lift(grid, res, offset, sea, water, walk, firered):
     """SF-9h (BUG-18d92d0a): the land comes up to the sea, never the sea down to the land. If at `offset` (the map's level, added to `grid`'s
     samples) any walkable, dry cell (`walk`) beside a water cell of the sea (`water`) has a sample under `sea + BANK`, the map's offset is
@@ -4222,6 +4251,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         gf2glb.SEATED[0] = 0
         info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, water_lift=own_water_lift(md.get('own_sea'), (bridge_o if firered else md['offset'] + map_offset), bool(border_sea_cells(fm, maps, open_edge=True) & set(W_cells))),
                               water_to=sea_water_to(bool(md.get('own_sea')) and not stand and 'sea_root' not in md and bool(border_sea_cells(fm, maps, open_edge=True) & set(W_cells))), shift=md['shift'], skip_parts=skip,
+                              water_cap=own_lake_cap(bool(md.get('own_sea')) and not (stand or 'sea_root' in md or border_sea_cells(fm, maps, open_edge=True) & set(W_cells)), fm, grid, res),
                               open_cut=cuts, cut_ground=cut_ground,
                               band=band, band_ground=(lambda n, cave=md['cave']: ground_material(n, cave)) if band else None,
                               flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, bridge_move=md.get('bridge_move'), soft=scenery_kinds.soft_of(md['cave']), leave_out=gf2glb.is_edge_card if md['cave'] else None,
