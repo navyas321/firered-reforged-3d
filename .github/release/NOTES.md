@@ -1,10 +1,10 @@
-## FireRed Reforged 3D 1.0.0 for Windows
+## FireRed Reforged 3D 1.1.0 for Windows
 
 Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole story: Pallet Town to the Hall of Fame, then the Sevii Islands and MEWTWO. Rooms and scenery are still being fitted, so some places draw plain blocks where Let's Go's scenery is not in yet.
 
 **Install:** download **FireRed-Reforged-3D-Setup.exe** below and open it. Setup walks you through it: choose a folder, point it at your own files if you have them, and click **Install**, then **Play now**. If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What is new in 1.0.1
+### What is new in 1.1.0
 
 - **Seven moves show their effect in battle.** CONFUSION, FAKE OUT, FLASH, GROWTH, HARDEN, HAZE and PSYCHIC drew nothing when used; each now has its own look.
 - **Event tickets work on older saves.** A save from 0.17.0 to 0.20.6 that holds an event ticket can now sail to Navel Rock and Birth Island.
