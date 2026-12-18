@@ -20,12 +20,14 @@ import tile_clip
 NODE = re.compile(r'cliff_0(\d)')
 ALONG = math.cos(math.radians(25))      # a face counts for a direction when its flat normal is within 25 degrees of it
 FLAT = 0.9                              # |normal y| under this: not a floor or a lid
-KEEP_LEAN = 0.25                        # how much of a band's own lean back a tiled band keeps (the rest is shaved off: a wall one cell thick)
+LIP = 0.12                              # tiles: the grass lip at a wall's top (a bevel in the lid's own picture); the cliff part is the rest of the donor's terrace
+STRIPS = 8                              # a cell's width is cut into this many strips, so a side can bend at its knots
 EDGE_FADE = 0.15                        # tiles: the relief goes to nothing over this much at a cell's side edge
 JOINT_FADE = 0.2                        # of the band's height: the same at its foot and its top
 VARIANTS = 3
 SNAP = 0.03                             # of the band's height: a vertex this near its foot or top is on it
 MAX_RELIEF = 0.35                       # tiles
+LIP_TOL = 0.005                         # of the terrace: a vertex this near the lip's foot is on it
 
 
 def _normal(t):
@@ -66,11 +68,11 @@ def _cell_pieces(tris, k):
             continue
         ws = [p[2] for p in t]
         lo, hi = math.floor(min(ws) + 0.5), math.floor(max(ws) + 0.5)
-        # the cell is cut in two halves (a vertex of its own in the middle, where the variant's own relief is): the clip works on (x, z) = (w, 2 u + .5 - 2 k), whose
-        # cells of one unit are the halves of u: k - .5 to k and k to k + .5
+        # the cell is cut in strips of 1 / STRIPS (a vertex of its own at every knot of a side's path and in the middle, where the variant's own relief is): the clip
+        # works on (x, z) = (w, STRIPS u + STRIPS / 2 - .5 - STRIPS k), whose cells of one unit are the strips of u
         pieces = []
-        for j in (0, 1):
-            got = tile_clip.clip_to_cells([(p[2], 2 * (p[0] - k) + 0.5) for p in t], {(cw, j) for cw in range(lo, hi + 1)})
+        for j in range(STRIPS):
+            got = tile_clip.clip_to_cells([(p[2], STRIPS * (p[0] - k) + STRIPS / 2 - 0.5) for p in t], {(cw, j) for cw in range(lo, hi + 1)})
             pieces += [[(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]] if got is None else got
         for poly in pieces:
             pts = []
@@ -120,9 +122,14 @@ def band_templates(detail):
             span = y1 - y0
             if span < 0.2:
                 continue
-            # the band's own lean: the face's w at its foot and at its top (the mean of the vertices there)
+            # the cliff part is the terrace without its grass lip (rebuilt by mesh_faces, step 8): every piece with a vertex above 1 - LIP of the terrace goes
+            cut = 1.0 - LIP
+            pieces = [pc for pc in pieces if max((q[1] - y0) / span for q in pc[1]) <= cut + LIP_TOL]
+            if not pieces:
+                continue
+            # the band's own lean: the face's w at its foot and at the top of the cliff part (the mean of the vertices there)
             foot = [q[2] for _, p, _ in pieces for q in p if q[1] - y0 <= SNAP * span]
-            top = [q[2] for _, p, _ in pieces for q in p if y1 - q[1] <= SNAP * span]
+            top = [q[2] for _, p, _ in pieces for q in p if abs((q[1] - y0) / span - cut) <= LIP_TOL]
             if not foot or not top:
                 continue
             w0, w1 = sum(foot) / len(foot), sum(top) / len(top)
@@ -132,11 +139,11 @@ def band_templates(detail):
                 if _outward(p) != list(p):      # the donor's winding: every piece is made to face out (+w) once it stands on a side
                     p, uv = [p[0], p[2], p[1]], [uv[0], uv[2], uv[1]]
                 for (u, y, w) in p:
-                    s = min(1.0, max(0.0, (y - y0) / span))
+                    s = min(1.0, max(0.0, (y - y0) / span / cut))      # the cliff part is the whole of the band's own height
                     s = 0.0 if s <= SNAP else 1.0 if s >= 1 - SNAP else s
                     lin = w0 + (w1 - w0) * s
-                    # the face's own relief out of its straight line, a quarter of its lean kept; a joint (the band's foot and top) lies on the wall plane
-                    rel = 0.0 if s in (0.0, 1.0) else max(-MAX_RELIEF, min(MAX_RELIEF, (w - lin) + KEEP_LEAN * (lin - w0)))
+                    # the face's own relief out of its straight line, all of it; a joint (the band's foot and top) lies on the wall plane
+                    rel = 0.0 if s in (0.0, 1.0) else max(-MAX_RELIEF, min(MAX_RELIEF, w - lin))
                     v.append((max(-0.5, min(0.5, u - k)), s, rel))
                 out.append((mat, v, uv))
             mids = sorted({(round(q[1], 4), q[2]) for _, p, _ in out for q in p if abs(q[0]) < 1e-6} | {(0.0, 0.0), (1.0, 0.0)})
@@ -183,13 +190,175 @@ def _pick(x, z, side, g, n):
     return (x * 73856093 ^ z * 19349663 ^ (side[0] * 3 + side[1]) * 83492791 ^ g * 2654435761) % n
 
 
-def mesh_faces(fm, ground, looks, is_wall, templates, holes=(), beds=(), made_faces=None, wall_runs=None, grass=None):
-    """(made, meshes, grid): `made` = made_faces' floors with the walls' lids on the grid (`top`, or `wall` when the donor has no cliff top); `meshes` =
+KNOT_U = (-0.5, -0.375, -0.125, 0.0, 0.125, 0.375, 0.5)      # where a side's path has a point: its two ends, the middle, and one pair between each
+FOOT_OUT, LEAN = -0.10, 0.28                                  # tiles: the foot row's offset into the wall (negative: outside the cell), and how much more each row has per band
+LID_IN = 0.30                                                 # tiles: the lid row's offset (a wall one cell thick keeps a lid 0.20 wide)
+OUTER_FOOT = -0.20                                            # the foot row at an outer corner: the rounded foot then ends 0.05 outside the cell's square
+
+
+def _wander(post, g, salt, values):
+    return values[_pick(2 * post['key'][0], 2 * post['key'][1], (0, 0), g + salt, 3)]
+
+
+def _posts(ranges, plain):
+    """{(2 cx, 2 cz): post} for each grid corner where a wall side ends. kind: 'straight' (one normal, or a side's end at the map's edge), 'outer' (two sides of one
+    cell), 'inner' (two sides of two cells). A post is PLAIN (every offset 0: today's flat shape) when the sides at it differ in (first band, past the last), when one
+    is a side toward a lower wall, when a side's faced cell is in `plain` (a way in), or when its sides are none of the three kinds."""
+    at = {}
+    for (x, z, side), _ in ranges.items():
+        for sign in (-1, 1):
+            cx, cz = _end(x, z, side, sign)
+            at.setdefault((round(2 * cx), round(2 * cz)), []).append((x, z, side))
+    out = {}
+    for key, ends in at.items():
+        rows = {ranges[e][:2] for e in ends}
+        flat = len(rows) > 1 or any(not ranges[e][2] or e in plain for e in ends)
+        sides = [e[2] for e in ends]
+        if len(ends) == 1 or (len(ends) == 2 and sides[0] == sides[1]):
+            kind = 'straight'
+        elif len(ends) == 2 and sides[0][0] * sides[1][0] + sides[0][1] * sides[1][1] == 0:
+            kind = 'outer' if ends[0][:2] == ends[1][:2] else 'inner'
+        else:
+            kind, flat = 'plain', True
+        normals = sorted(set(sides))
+        lo, up = ranges[ends[0]][:2]
+        out[key] = dict(key=key, C=(key[0] / 2, key[1] / 2), kind=kind, plain=flat, lo=lo, up=up, dirv=(sum(n[0] for n in normals), sum(n[1] for n in normals)))
+    return out
+
+
+def _end(x, z, side, sign):
+    """The grid corner a side ends on at u = sign * 0.5."""
+    sx, sz = side
+    return (x + sx * 0.5 - sz * sign * 0.5, z + sz * 0.5 + sx * sign * 0.5)
+
+
+def _row_offset(post, lo, up, r):
+    """The row's offset into the wall at a post (tiles; negative = outside the cell). r: a joint's number 0..m-1, 'lid' or 'lip'."""
+    if post['plain']:
+        return 0.0
+    if r in ('lid', 'lip'):
+        o = LID_IN + _wander(post, up, 0, (-0.10, 0.0, 0.10))
+        return o - LIP if r == 'lip' else o
+    if r == 0 and post['kind'] == 'outer':
+        return OUTER_FOOT
+    return FOOT_OUT + LEAN * r / (up - lo) + _wander(post, lo + r, 0, (-0.10, 0.0, 0.10))
+
+
+def _row_height(post, lo, up, r, bh):
+    if r == 'lid':
+        return up * bh
+    if r == 'lip':
+        return up * bh - LIP
+    y = (lo + r) * bh
+    if not post['plain'] and 0 < r < up - lo:
+        y += _wander(post, lo + r, 1000, (-0.08, 0.0, 0.08))      # an estimate: the donor has a shelf there, not a joint
+    return y
+
+
+def _post_row(post, lo, up, r, bh):
+    """(X, y, o, leg): X the post's row point (x, z) before any rounding, its height, its offset, and the leg of an outer corner's rounding (None: none)."""
+    o = _row_offset(post, lo, up, r)
+    dx, dz = post['dirv']
+    cx, cz = post['C']
+    return (cx - o * dx, cz - o * dz), _row_height(post, lo, up, r, bh), o, min(0.41, 0.8 * (0.5 - o)) if post['kind'] == 'outer' and not post['plain'] else None
+
+
+def _end_point(post, lo, up, r, bh):
+    """The point a side's path has at the post's corner (u = +-0.5) at row r: (x, y, z)."""
+    (px, pz), y, o, leg = _post_row(post, lo, up, r, bh)
+    if leg is not None:
+        dx, dz = post['dirv']
+        px, pz = px - 0.37 * leg * dx, pz - 0.37 * leg * dz
+    return (px, y, pz)
+
+
+def _knots(posts, ranges, cell, bh, r):
+    """The 7 points (x, y, z) of the path of side `cell` = (x, z, side) at row r, at KNOT_U."""
+    x, z, side = cell
+    lo, up, _ = ranges[cell]
+    sx, sz = side
+    tx, tz = -sz, sx
+    if r == 'lip':
+        return _lip_knots(posts, ranges, cell, bh)
+    ends = {}
+    for sign in (-1, 1):
+        cx, cz = _end(x, z, side, sign)
+        post = posts[(round(2 * cx), round(2 * cz))]
+        (px, pz), y, o, leg = _post_row(post, lo, up, r, bh)
+        ends[sign] = (post, px, pz, y, o, leg)
+    mid_o = (ends[-1][4] + ends[1][4]) / 2
+    mid = (x + sx * 0.5 - sx * mid_o, (ends[-1][3] + ends[1][3]) / 2, z + sz * 0.5 - sz * mid_o)
+    out = {0.0: mid}
+    for sign in (-1, 1):
+        post, px, pz, y, o, leg = ends[sign]
+        if leg is not None:
+            ax, az = -sign * tx, -sign * tz      # along the side, away from the corner
+            dx, dz = post['dirv']
+            out[sign * 0.125] = (px + leg * ax, y, pz + leg * az)
+            out[sign * 0.375] = (px + 0.55 * leg * ax - 0.19 * leg * sx, y, pz + 0.55 * leg * az - 0.19 * leg * sz)
+            out[sign * 0.5] = (px - 0.37 * leg * dx, y, pz - 0.37 * leg * dz)
+        else:
+            e = (px, y, pz)
+            out[sign * 0.5] = e
+            out[sign * 0.375] = tuple(mid[i] + (e[i] - mid[i]) * 0.75 for i in range(3))
+            out[sign * 0.125] = tuple(mid[i] + (e[i] - mid[i]) * 0.25 for i in range(3))
+    return [out[u] for u in KNOT_U]
+
+
+def _lip_knots(posts, ranges, cell, bh):
+    """The lip row's 7 points: the lid row's, moved 0.12 out and 0.12 lower, so the bevel between them is 0.12 high and 0.12 deep. Straight parts move along the
+    side's outward normal; an outer corner's three knots at each end move together by the one vector that puts its end segment 0.12 out (along the corner's diagonal),
+    which keeps the rounding's own shape. A plain post's end does not move (the bevel there is a vertical face)."""
+    x, z, side = cell
+    lo, up, _ = ranges[cell]
+    sx, sz = side
+    lid = _knots(posts, ranges, cell, bh, 'lid')
+    move = [(LIP * sx, LIP * sz)] * len(lid)
+    for i, sign in ((0, -1), (len(lid) - 1, 1)):
+        cx, cz = _end(x, z, side, sign)
+        post = posts[(round(2 * cx), round(2 * cz))]
+        j = (1, 2, 3) if i == 0 else (5, 4, 3)       # the knots between this end and the next one that moves with the side
+        if post['plain']:
+            mv = (0.0, 0.0)
+        elif post['kind'] == 'outer':
+            ln = math.hypot(*post['dirv'])
+            ex, ez = post['dirv'][0] / ln, post['dirv'][1] / ln
+            dx, dz = lid[i][0] - lid[j[0]][0], lid[i][2] - lid[j[0]][2]
+            d = math.hypot(dx, dz) or 1.0
+            nx, nz = dz / d, -dx / d
+            if nx * sx + nz * sz < 0:
+                nx, nz = -nx, -nz
+            k = LIP / (nx * ex + nz * ez)
+            mv = (ex * k, ez * k)
+            move[j[0]] = mv
+        else:
+            mv = (LIP * post['dirv'][0], LIP * post['dirv'][1])
+        move[i] = mv
+    return [(p[0] + mx, up * bh - LIP, p[2] + mz) for p, (mx, mz) in zip(lid, move)]
+
+
+def _along(knots, u):
+    """The point of a path at u: straight lines between its knots."""
+    for i in range(1, len(KNOT_U)):
+        if u <= KNOT_U[i] + 1e-12:
+            f = (u - KNOT_U[i - 1]) / (KNOT_U[i] - KNOT_U[i - 1])
+            return tuple(knots[i - 1][c] + (knots[i][c] - knots[i - 1][c]) * f for c in range(3))
+    return knots[-1]
+
+
+def _cross_y(a, b, c):
+    return (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2])
+
+
+def mesh_faces(fm, ground, looks, is_wall, templates, holes=(), beds=(), made_faces=None, wall_runs=None, grass=None, plain=()):
+    """(made, meshes, grid): `made` = made_faces' floors with the walls' lids (`top`, or `wall` when the donor has no cliff top) and the lips on them; `meshes` =
     {material: [(three world vertices, three uvs)]}: every wall side as the templates tiled on the map's one band grid (band g stands between g * bh and
-    (g + 1) * bh over the whole map); `grid` = dict(n, bh, steps): bands to the wall height, their height, how many sides are a step between two walls.
+    (g + 1) * bh over the whole map, up to its lip); `grid` = dict(n, bh, steps): bands to the wall height, their height, how many sides are a step between two walls.
     A wall's lid is the grid level nearest its ground + the wall height; a side toward open ground runs from the grid level under its lower foot to the lid,
     a side toward a lower wall from that wall's lid to its own. `grass(x, z)`: whether the cell is grass (default: every cell is): only a lowest band that
-    stands on grass wears the donor's first template (the grass-footed one); every other band wears the last (the soil one)."""
+    stands on grass wears the donor's first template (the grass-footed one); every other band wears the last (the soil one). `plain`: {(x, z, side)} whose faced
+    cell is a way in: the side keeps its flat face. The shape (BUG-a30905d0, design SEVII-CLIFF-EDGES): each side leans back and bends at its posts, by a fixed
+    offset per post and row."""
     made = made_faces(fm, ground, looks, is_wall, holes, beds)
     made['wall'] = []
     lidkind = 'top' if 'top' in looks else 'wall'
@@ -219,30 +388,67 @@ def mesh_faces(fm, ground, looks, is_wall, templates, holes=(), beds=(), made_fa
             b = (x + sx * .5 + sz * .5, z + sz * .5 - sx * .5)
             lo = min(math.floor(min(ground(*a), ground(*b)) / bh + 1e-9), hi[(x, z)] - 1)
             ranges[(x, z, (sx, sz))] = (lo, hi[(x, z)], True)
+    posts = _posts(ranges, set(plain))
     meshes = {}
+    # the lids: a cell's lid is a fan of quads round its middle over a ring of 24 points: each of its 4 edges has 6 segments, the lid row's knots on an open side, else
+    # evenly spaced between the edge's two corner points (a corner is the lid row's point of the post there, else the grid corner)
     for (x, z), top in sorted(hi.items()):
-        made[lidkind].append([(x + dx, top * bh, z + dz) for dx, dz in ((-.5, -.5), (-.5, .5), (.5, .5), (.5, -.5))])
+        y = top * bh
+
+        def corner(cx, cz):
+            post = posts.get((round(2 * cx), round(2 * cz)))
+            if post is None:
+                return (cx, y, cz)
+            px, _, pz = _end_point(post, post['lo'], post['up'], 'lid', bh)
+            return (px, y, pz)
+        ring = []
+        for (a, b), side in ((((x - .5, z - .5), (x - .5, z + .5)), (-1, 0)), (((x - .5, z + .5), (x + .5, z + .5)), (0, 1)),
+                             (((x + .5, z + .5), (x + .5, z - .5)), (1, 0)), (((x + .5, z - .5), (x - .5, z - .5)), (0, -1))):
+            if (x, z, side) in ranges:
+                kn = _knots(posts, ranges, (x, z, side), bh, 'lid')
+                if _end(x, z, side, 1) == a:      # the knots run from u = -0.5 to +0.5: the ring goes from a to b
+                    kn = kn[::-1]
+                edge = kn
+            else:
+                ca, cb = corner(*a), corner(*b)
+                edge = [tuple(ca[i] + (cb[i] - ca[i]) * k / 6 for i in range(3)) for k in range(7)]
+            ring += edge[:-1]
+        c = (x, y, z)
+        for k in range(0, len(ring), 2):
+            made[lidkind].append([c, ring[k], ring[k + 1], ring[(k + 2) % len(ring)]])
+    for cell, (lo, up, grounded) in sorted(ranges.items()):
+        lid, lip = _knots(posts, ranges, cell, bh, 'lid'), _knots(posts, ranges, cell, bh, 'lip')
+        for k in range(len(KNOT_U) - 1):
+            q = [lip[k], lip[k + 1], lid[k + 1], lid[k]]
+            made[lidkind].append(q if _cross_y(q[0], q[1], q[2]) > 0 else q[::-1])
     for (x, z, side), (lo, up, grounded) in sorted(ranges.items()):
         sx, sz = side
         tx, tz = -sz, sx
-
         on_grass = grounded and (grass is None or grass(x + sx, z + sz))
+        m = up - lo
+        rows = {r: _knots(posts, ranges, (x, z, side), bh, r) for r in list(range(m)) + ['lip']}
 
         def variant(g):
             band = bands[0] if g == lo and on_grass else bands[-1]
             return templates[band][_pick(x, z, side, g, 1009) % len(templates[band])]
 
         def continues(sign, g):      # the side goes on in the same plane past this end at this band: the cell beside it shows its side there too
+            if posts[tuple(round(2 * c) for c in _end(x, z, side, sign))]['plain']:
+                return False      # a plain post: the face is flat there, whatever the cell beside it does
             r = ranges.get((x + sign * tx, z + sign * tz, side))
-            return r is not None and r[0] <= g < r[1]
+            # the band must be of the same height there too: a side's top band stops at its lip, so the one beside it must be a top band as well
+            return r is not None and r[0] <= g < r[1] and (g == r[1] - 1) == (g == up - 1)
         for g in range(lo, up):
             var = variant(g)
             ends = {-1: continues(-1, g), 1: continues(1, g)}
+            below, above = rows[g - lo], rows[g - lo + 1 if g - lo + 1 < m else 'lip']
             for mat, p, uv in var['pieces']:
                 tri = []
                 for u, s, rel in p:
                     a = min(1.0, abs(u) / 0.5)
                     edge = _prof(var['edge'], s) if ends[1 if u > 0 else -1] else 0.0      # a seam between two sides in one plane: the common outline; a corner: the plane
-                    tri.append(_world(x, z, side, u, (g + s) * bh, (1 - a) * rel + a * edge))
+                    pa, pb = _along(below, u), _along(above, u)
+                    off = (1 - a) * rel + a * edge
+                    tri.append(tuple(pa[i] + (pb[i] - pa[i]) * s + (off * sx if i == 0 else off * sz if i == 2 else 0.0) for i in range(3)))
                 meshes.setdefault(mat, []).append((tri, list(uv)))
     return made, meshes, dict(n=n, bh=bh, steps=steps)
