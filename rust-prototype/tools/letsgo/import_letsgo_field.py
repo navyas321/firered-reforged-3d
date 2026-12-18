@@ -1950,6 +1950,11 @@ def one_building(fm, a, b):
     both = ca | cb
     x0, x1 = min(c[0] for c in both), max(c[0] for c in both)
     z0, z1 = min(c[1] for c in both), max(c[1] for c in both)
+    # BUG-70e70b97: two doors on one row span a box of that row alone, and a gatehouse with an open row between its end walls (Route 16's lower gate,
+    # X....X) is never joined by it: the rows beside (one cell either side) are the building's walls above and below the open row. (Two doors on one
+    # column are not widened: Route 16's two west doors, x 20, are two lanes, not one building; their test says so.)
+    if z0 == z1:
+        z0, z1 = z0 - 1, z1 + 1
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     seen, todo = set(ca), list(ca)
     while todo:
