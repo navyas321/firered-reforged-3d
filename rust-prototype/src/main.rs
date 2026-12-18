@@ -1485,6 +1485,7 @@ fn main() {
         }), base.join("roam-smoke-result.json")))
         .add_systems(PreUpdate, walk_stills::drive.after(gamepad::translate))
         .add_systems(Update, models::swim_rings.after(models::update))
+        .add_systems(Update, models::afloat_casts_no_shadow.after(models::update))
         .add_systems(Update, walk_stills::capture.after(models::update))
         .add_systems(Update, door_panels::animate.after(models::update))
         .insert_resource({
