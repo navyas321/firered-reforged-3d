@@ -60,10 +60,10 @@ const F_POOL: u32 = 33554432;
 const F_CARD: u32 = 67108864;
 /// A flat ground or paving piece (`is_flat_ground`): the camera-line fade (S-12) never thins it (letsgo_field.wgsl, cutaway::fades_piece).
 const F_FLAT: u32 = 134217728;
-/// Whether a field material (gf2glb's "<name>|<texture>") is ground or paving by the importer's kinds table (`scenery_kinds.kind`). Stub.
+/// Whether a field material (gf2glb's "<name>|<texture>") is ground or paving by the importer's kinds table (`scenery_kinds.kind`).
 fn is_flat_ground(material: &str) -> bool {
-    let _ = material;
-    false
+    static KINDS: std::sync::OnceLock<sky_band::Kinds> = std::sync::OnceLock::new();
+    KINDS.get_or_init(|| sky_band::Kinds::load().expect("letsgo_kinds.json reads")).is_ground(sky_band::letsgo_name(material))
 }
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
@@ -927,6 +927,7 @@ pub(super) fn swap(
         if shader.starts_with("FieldEncGrassShader") { flags |= F_GRASS; }
         if lg["building"].as_u64() == Some(1) { flags |= F_BUILDING; }
         if lg["foliage"].as_u64() == Some(1) { flags |= F_LEAVES; }
+        if material_name.is_some_and(|n| is_flat_ground(&n.0)) { flags |= F_FLAT; }
         flags = tree_bits(kind, shader, flags);
         let discard = lg["discard"].as_f64().unwrap_or(0.) as f32;
         let discard = if kind == KIND_WATER { 0. } else if matches!(base.alpha_mode, AlphaMode::Mask(_)) { discard.clamp(0.0, 0.6).max(if discard > 0. { 0.35 } else { 0. }) } else { 0. };

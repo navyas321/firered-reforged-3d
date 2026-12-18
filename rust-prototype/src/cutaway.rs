@@ -31,10 +31,9 @@ pub fn fades(kind: u32) -> bool {
 }
 
 /// Whether a piece of this material kind is faded, given whether it is flat ground or paving (a road, a pavement, a lawn: the importer's
-/// kinds `ground` and `paving`, the shader's `F_FLAT`). Stub: not yet read.
+/// kinds `ground` and `paving`, the shader's `F_FLAT`).
 pub fn fades_piece(kind: u32, flat: bool) -> bool {
-    let _ = flat;
-    fades(kind)
+    fades(kind) && !flat
 }
 
 fn smoothstep(lo: f32, hi: f32, x: f32) -> f32 {
