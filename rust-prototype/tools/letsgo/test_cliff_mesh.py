@@ -164,3 +164,57 @@ def test_a_wall_beside_a_higher_wall_is_closed_by_the_higher_ones_side_down_to_t
     # under the ground (its feet) nothing shows; any other edge with no neighbour is a gap
     open_ = [e for e, k in count.items() if k == 1 and not all(p[1] <= bh + 1e-6 for p in e)]
     assert open_ == [], '%d edges with no neighbour face' % len(open_)
+
+
+def _pic_y(meshes, pic, lo, hi):
+    return [(verts, uv) for mat, ts in meshes.items() if mat.endswith(pic) for verts, uv in ts if lo - 1e-6 <= sum(p[1] for p in verts) / 3 <= hi + 1e-6]
+
+
+def test_only_a_lowest_band_that_stands_on_grass_wears_the_grass_footed_template_and_every_other_band_the_last():
+    fm, is_wall, cells = island()
+    for on_grass in (True, False):
+        t, (made, meshes, grid) = cliff_mesh_build(fm, is_wall, grass=lambda x, z: on_grass)
+        bh = grid['bh']
+        low = _pic_y(meshes, '|cliff02_a', 0, bh)
+        assert bool(low) == on_grass, 'the first template is for grass only'
+        assert not _pic_y(meshes, '|cliff02_a', bh, 99), 'a band above the lowest never wears it'
+        assert _pic_y(meshes, '|cliff03_a', bh, 99), 'the last template is worn above'
+        assert on_grass or _pic_y(meshes, '|cliff03_a', 0, bh), 'on sand or water the lowest band wears the last one too'
+    # no `grass` argument: every cell counts as grass (the old call keeps its first template at the foot)
+    t, (made, meshes, grid) = build(fm, is_wall)
+    assert _pic_y(meshes, '|cliff02_a', 0, grid['bh'])
+
+
+def cliff_mesh_build(fm, is_wall, ground=lambda x, z: 0.0, **kw):
+    t = cliff_mesh.band_templates(donor())
+    return t, cliff_mesh.mesh_faces(fm, ground, LOOKS, is_wall, t, made_faces=stand_in.made_faces, wall_runs=stand_in.wall_runs, **kw)
+
+
+KIT_DONOR = [os.environ.get('FR3D_SEVII_DONOR_GLB', ''),
+             os.path.join(HERE, '..', '..', '..', '..', 'fixer2-runs', 'sevii-terrace', 'assets', 'letsgo', 'cinnabar_island_5.glb'),
+             r'C:\Users\navya\Downloads\workspace\firered-build\fixer2-runs\sevii-terrace\assets\letsgo\cinnabar_island_5.glb']
+
+
+def test_the_green_of_the_lowest_band_falls_from_its_foot_to_its_top_with_the_kits_real_donor():
+    """The owner's dark green bars: the cliff picture is green in its lower half; read by height (the side set) it must be green at the foot of the lowest
+    band and fall to none at its top. Needs the kit's cinnabar_island_5.glb (FR3D_SEVII_DONOR_GLB, or the install's); skipped where it is not installed."""
+    import pytest
+    path = next((p for p in KIT_DONOR if p and os.path.exists(p)), None)
+    if path is None:
+        pytest.skip('the kit donor glb is not here')
+    t = cliff_mesh.band_templates(stand_in.glb_faces(path, detail=True))
+    assert t
+    n = 9
+    cells = {(x, z) for x in range(2, 7) for z in range(2, 7)}
+    fm = dict(tiles=['.' * n for _ in range(n)])
+    looks = dict(floor='f', wall='m', top='t', wall_height=2.55)
+    made, meshes, grid = cliff_mesh.mesh_faces(fm, lambda x, z: 0.0, looks, lambda x, z: (x, z) in cells, t, made_faces=stand_in.made_faces, wall_runs=stand_in.wall_runs)
+    bh = grid['bh']
+    green = [[0.0, 0.0] for _ in range(5)]
+    for verts, uv in _pic_y(meshes, '|cliff02_area02', 0, bh):
+        area = cliff_mesh._normal(verts)[1]
+        fifth = min(4, int(sum(p[1] for p in verts) / 3 / bh * 5))
+        green[fifth][0.5 <= (sum(q[1] for q in uv) / 3) % 1.0 < 1.0] += area
+    share = [g / (r + g) if r + g else 0.0 for r, g in green]
+    assert all(r + g > 0 for r, g in green)
+    assert share[0] > 0.7 and share[4] < 0.2 and all(a >= b - 0.05 for a, b in zip(share, share[1:])), 'green share by fifths of height, foot to top: %s' % [round(s, 2) for s in share]

@@ -183,12 +183,13 @@ def _pick(x, z, side, g, n):
     return (x * 73856093 ^ z * 19349663 ^ (side[0] * 3 + side[1]) * 83492791 ^ g * 2654435761) % n
 
 
-def mesh_faces(fm, ground, looks, is_wall, templates, holes=(), beds=(), made_faces=None, wall_runs=None):
+def mesh_faces(fm, ground, looks, is_wall, templates, holes=(), beds=(), made_faces=None, wall_runs=None, grass=None):
     """(made, meshes, grid): `made` = made_faces' floors with the walls' lids on the grid (`top`, or `wall` when the donor has no cliff top); `meshes` =
     {material: [(three world vertices, three uvs)]}: every wall side as the templates tiled on the map's one band grid (band g stands between g * bh and
     (g + 1) * bh over the whole map); `grid` = dict(n, bh, steps): bands to the wall height, their height, how many sides are a step between two walls.
     A wall's lid is the grid level nearest its ground + the wall height; a side toward open ground runs from the grid level under its lower foot to the lid,
-    a side toward a lower wall from that wall's lid to its own."""
+    a side toward a lower wall from that wall's lid to its own. `grass(x, z)`: whether the cell is grass (default: every cell is): only a lowest band that
+    stands on grass wears the donor's first template (the grass-footed one); every other band wears the last (the soil one)."""
     made = made_faces(fm, ground, looks, is_wall, holes, beds)
     made['wall'] = []
     lidkind = 'top' if 'top' in looks else 'wall'
@@ -225,8 +226,10 @@ def mesh_faces(fm, ground, looks, is_wall, templates, holes=(), beds=(), made_fa
         sx, sz = side
         tx, tz = -sz, sx
 
+        on_grass = grounded and (grass is None or grass(x + sx, z + sz))
+
         def variant(g):
-            band = bands[0] if g == lo and grounded else bands[-1] if g == up - 1 else (bands[1:-1] or bands[:1])[_pick(x, z, side, g, 7) % len(bands[1:-1] or bands[:1])]
+            band = bands[0] if g == lo and on_grass else bands[-1]
             return templates[band][_pick(x, z, side, g, 1009) % len(templates[band])]
 
         def continues(sign, g):      # the side goes on in the same plane past this end at this band: the cell beside it shows its side there too
