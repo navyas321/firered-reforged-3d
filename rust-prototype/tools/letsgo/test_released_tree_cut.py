@@ -81,3 +81,69 @@ def test_the_setup_row_names_the_released_maps_from_the_rule():
     assert os.path.exists(row), 'the row of 1.2.0 is missing'
     j = json.load(open(row, encoding='utf-8'))
     assert j['at'] == '1.2.0' and j['areas'] == ids
+
+
+# ---- which triangles are cut (released_tree_doomed), on a small made-up model: no Let's Go files ----
+
+def _tree(cx, cz, crown_y):
+    """A made-up tree part: a trunk triangle ('miki') and a crown fan of 'happa' triangles at height crown_y, radius 1.6 round (cx, cz)."""
+    import math
+    tris = [('miki', ((cx - 0.1, 0.0, cz - 0.1), (cx + 0.1, 0.0, cz - 0.1), (cx + 0.1, 1.0, cz + 0.1)))]
+    for i in range(8):
+        a, b = 2 * math.pi * i / 8, 2 * math.pi * (i + 1) / 8
+        tris.append(('happa', ((cx, crown_y, cz), (cx + 1.6 * math.cos(a), crown_y, cz + 1.6 * math.sin(a)), (cx + 1.6 * math.cos(b), crown_y, cz + 1.6 * math.sin(b)))))
+    return dict(key=(cx, cz), kind='tree', tris=tris, bbox=(cx - 1.6, cx + 1.6, cz - 1.6, cz + 1.6), centre=(cx, cz))
+
+
+def _glb_of(tris):
+    """A binary glTF with one tree primitive holding `tris` (positions, then indices)."""
+    pos = [v for t in tris for v in t]
+    binary = bytearray()
+    for p in pos:
+        binary += struct.pack('<3f', *p)
+    at = len(binary)
+    binary += struct.pack('<%dH' % len(pos), *range(len(pos)))
+    j = dict(asset=dict(version='2.0'), buffers=[dict(byteLength=len(binary))],
+             bufferViews=[dict(buffer=0, byteOffset=0, byteLength=at), dict(buffer=0, byteOffset=at, byteLength=2 * len(pos))],
+             accessors=[dict(bufferView=0, componentType=5126, count=len(pos), type='VEC3'), dict(bufferView=1, componentType=5123, count=len(pos), type='SCALAR')],
+             materials=[TREE], meshes=[dict(primitives=[dict(attributes={'POSITION': 0}, indices=1, material=0)])])
+    js = json.dumps(j, separators=(',', ':')).encode()
+    js += b' ' * (-len(js) % 4)
+    body = struct.pack('<I4s', len(js), b'JSON') + js + struct.pack('<I4s', len(binary), b'BIN\0') + bytes(binary)
+    return b'glTF' + struct.pack('<II', 2, 12 + len(body)) + body
+
+
+def _r(tri):
+    """A triangle to a thousandth: the file holds float32."""
+    return tuple(tuple(round(c, 3) for c in v) for v in tri)
+
+
+def _kept_triangles(glb):
+    j, b = parse(glb)
+    idx = indices(j, b, j['meshes'][0]['primitives'][0])
+    pos = struct.unpack_from('<%df' % (3 * j['accessors'][0]['count']), b, 0)
+    return [_r(tuple(tuple(pos[3 * i:3 * i + 3]) for i in idx[t:t + 3])) for t in range(0, len(idx), 3)]
+
+
+def test_the_step_cuts_only_the_low_crown_of_a_tree_on_a_blocked_cell():
+    fm = dict(tiles=['.' * 12 for _ in range(12)])
+    fm['tiles'][2] = '..X.........'                                       # the one cell FireRed blocks: (2, 2)
+    blocked_low = _tree(2.0, 2.0, 1.0)                                     # crown at 1.0 over the cells round the blocked one: below head height
+    blocked_high = _tree(2.0, 2.0, 2.4)
+    open_low = _tree(8.0, 8.0, 1.0)                                        # a tree on a cell one walks on: left alone
+    ground = lambda x, z: 0.0
+
+    def run(*trees):
+        raw = [t for p in trees for _, t in p['tris']]
+        glb = _glb_of(raw)
+        out = released_trees.cut_triangles(glb, ilf.released_tree_doomed(list(trees), fm, ground))
+        return [_r(t) for t in raw], _kept_triangles(out)
+
+    tris, kept = run(blocked_low, open_low)
+    gone = [t for t in tris if t not in kept]
+    crown_low = [_r(t) for n, t in blocked_low['tris'] if n == 'happa']
+    assert gone and all(t in crown_low for t in gone), 'only crown triangles of the tree on the blocked cell are cut'
+    assert all(_r(t) in kept for n, t in blocked_low['tris'] if n == 'miki'), 'the trunk stays'
+    assert all(_r(t) in kept for _, t in open_low['tris']), 'a tree on a walkable cell is not touched'
+    tris, kept = run(blocked_high)
+    assert kept == tris, 'a crown above head height is not cut'
