@@ -45,7 +45,7 @@ def test_the_setup_row_names_only_maps_this_importer_makes_that_are_not_caves():
     assert os.path.exists(ROW), 'the row is missing'
     row = json.load(open(ROW, encoding='utf-8'))
     rows = ilf.plan()
-    reach = [m for m, v in ilf.MAPS.items() if not v.get('released') and m in rows and not any(r['cave'] for r in rows[m])]
+    reach = [m for m in ilf.MAPS if m in rows and not any(r['cave'] for r in rows[m])]   # released maps too: their own step takes the same rule
     assert row['areas'] and row['areas'] == sorted(row['areas']), 'the maps measured on the 1.1.0 files, sorted'
-    assert all(a in reach for a in row['areas']), 'a map the rule cannot reach (a cave, a released map) is named'
+    assert all(a in reach for a in row['areas']), 'a map the rule cannot reach (a cave) is named'
     assert row['at'] in ('1.2.0', '1.3.0')

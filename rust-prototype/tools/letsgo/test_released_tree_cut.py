@@ -125,12 +125,12 @@ def _kept_triangles(glb):
     return [_r(tuple(tuple(pos[3 * i:3 * i + 3]) for i in idx[t:t + 3])) for t in range(0, len(idx), 3)]
 
 
-def test_the_step_cuts_only_the_low_crown_of_a_tree_on_a_blocked_cell():
+def test_the_step_cuts_only_the_low_crown_of_a_tree_and_not_its_trunk():
     fm = dict(tiles=['.' * 12 for _ in range(12)])
     fm['tiles'][2] = '..X.........'                                       # the one cell FireRed blocks: (2, 2)
     blocked_low = _tree(2.0, 2.0, 1.0)                                     # crown at 1.0 over the cells round the blocked one: below head height
     blocked_high = _tree(2.0, 2.0, 2.4)
-    open_low = _tree(8.0, 8.0, 1.0)                                        # a tree on a cell one walks on: left alone
+    open_low = _tree(8.0, 8.0, 1.0)                                        # a tree on a cell one walks on: cut too (trees cause D; own test below)
     ground = lambda x, z: 0.0
 
     def run(*trees):
@@ -141,10 +141,12 @@ def test_the_step_cuts_only_the_low_crown_of_a_tree_on_a_blocked_cell():
 
     tris, kept = run(blocked_low, open_low)
     gone = [t for t in tris if t not in kept]
-    crown_low = [_r(t) for n, t in blocked_low['tris'] if n == 'happa']
-    assert gone and all(t in crown_low for t in gone), 'only crown triangles of the tree on the blocked cell are cut'
+    # Old design: only the tree on the blocked cell lost its crown. New decision (trees cause D): every tree does, so both trees' crowns may go.
+    crown_low = [_r(t) for p in (blocked_low, open_low) for n, t in p['tris'] if n == 'happa']
+    assert gone and all(t in crown_low for t in gone), 'only crown triangles are cut'
+    assert any(t in gone for t in [_r(t) for n, t in blocked_low['tris'] if n == 'happa']), 'the tree on the blocked cell is cut'
     assert all(_r(t) in kept for n, t in blocked_low['tris'] if n == 'miki'), 'the trunk stays'
-    assert all(_r(t) in kept for _, t in open_low['tris']), 'a tree on a walkable cell is not touched'
+    assert all(_r(t) in kept for n, t in open_low['tris'] if n == 'miki'), 'the trunk of a tree on a walkable cell stays'
     tris, kept = run(blocked_high)
     assert kept == tris, 'a crown above head height is not cut'
 
