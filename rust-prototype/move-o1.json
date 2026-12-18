@@ -614,6 +614,7 @@
    "power": 50,
    "by_damage": false,
    "forms": [
+    "glow_user",
     "ring_in",
     "sparkles"
    ],
@@ -621,7 +622,7 @@
     "AnimTask_ScaleMonAndRestore"
    ],
    "settled_at": 1,
-   "signature": "dd936c2975b4"
+   "signature": "5f0f9fb7db33"
   },
   "MOVE_CONSTRICT": {
    "type": "NORMAL",
@@ -1381,12 +1382,12 @@
    "power": 0,
    "by_damage": false,
    "forms": [
-    "glow",
-    "sparkles"
+    "glow_mid",
+    "sparkles_mid"
    ],
    "steps": [],
    "settled_at": 1,
-   "signature": "a229472c8cab"
+   "signature": "6415bcbc81ef"
   },
   "MOVE_FLATTER": {
    "type": "DARK",
@@ -1684,12 +1685,12 @@
    "power": 0,
    "by_damage": false,
    "forms": [
-    "mist",
-    "smoke"
+    "mist_mid",
+    "smoke_mid"
    ],
    "steps": [],
    "settled_at": 1,
-   "signature": "483ef48dd572"
+   "signature": "96ec776d3dac"
   },
   "MOVE_HEADBUTT": {
    "type": "NORMAL",
