@@ -14,7 +14,10 @@ notes = read('.github/release/NOTES-1.0.0.md')
 assert notes.startswith('## FireRed Reforged 3D 1.0.0 for Windows'), 'the notes are the 1.0.0 notes'
 for heading in ('### What you need', '### Known problems', '### Report a problem', '### What comes in 1.x'):
     assert heading in notes, 'the notes lack %r' % heading
-assert kf.notes_section().rstrip('\n') in notes, 'Known problems differs from docs/known-faults.json (python -I tools/known_faults.py notes)'
+# The list of known faults is the live one (docs/known-faults.json): it is held by the notes of the version being made (.github/release/NOTES.md), not by the
+# released 1.0.0 notes, which keep the list as it was published (FREE PLAY's entry left the list with FREE PLAY, 1.2.0).
+live = read('.github/release/NOTES.md')
+assert kf.notes_section().rstrip('\n') in live, 'Known problems differs from docs/known-faults.json (python -I tools/known_faults.py notes)'
 assert not re.search(r"^#+ (What's new|Changes|Changelog)", notes, re.M), 'the 1.0.0 notes are not a change list (LV-7)'
 assert not re.search(r'\b(BL|BUG|LG|D|MO)-\d|PR #', notes), 'the notes name an internal id'
 assert 'CHANGELOG' not in notes

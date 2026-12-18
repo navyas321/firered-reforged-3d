@@ -108,9 +108,9 @@ pub struct SpeedHint {
     pub left: f32,
 }
 /// The text box always shows while it carries something to read or answer.
-/// Y-8 (0.10.0 S-3): the game is played as its save says. Story: FireRed's scripts and the map's scenes run, and the
-/// quick start gives nothing (Y-9). Free play: as before 0.10.0: the quick start's team; the scripts run only with
-/// MAP SCENES on (ADVANCED), which needs them. Set when a game starts or loads; the two switches are not in OPTION.
+/// A player's game is always the story: FireRed's scripts and the map's scenes run, and the quick start gives nothing.
+/// The old Free play mode (the quick start's team, scripts only with MAP SCENES on) has left the game. Set when a game
+/// starts or loads; the two switches are not in OPTION.
 /// The player's own switches that a way of playing overrides while it is played: MAP SCENES, and the scripts and
 /// quick start values the file holds.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

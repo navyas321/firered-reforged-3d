@@ -717,7 +717,7 @@ mod tests {
     fn the_walks_player_has_a_partner_so_the_quick_starts_prompt_is_not_up() {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "pallet");
-        let session = persistence::Session::new_game_as(Default::default(), &mut game, &world, Play::Story);
+        let session = persistence::Session::new_game(Default::default(), &mut game, &world);
         let bulbasaur = *session.data.ids.get("SPECIES_BULBASAUR").expect("SPECIES_BULBASAUR");
         // The smoke's preferences (main.rs, `stutter_smoke`): quick start on.
         let mut prefs = Preferences::load(Default::default());
