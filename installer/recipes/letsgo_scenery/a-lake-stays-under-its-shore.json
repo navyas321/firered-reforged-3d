@@ -1,0 +1,11 @@
+{
+  "id": "a-lake-stays-under-its-shore",
+  "areas": [
+    "fuchsia",
+    "route22"
+  ],
+  "changes": "A lake on these two maps stood higher than the lowest ground you walk on beside it: Route 22's lake 0.2 to 0.4 over its north bank, Fuchsia's water 0.47 over its southern shore. The lake now stands just under the lowest shore, and the land is not raised",
+  "gains": "No lake standing above the ground you walk on at its edge"
+  ,
+  "at": "1.2.0"
+}
