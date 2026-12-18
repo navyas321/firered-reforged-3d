@@ -147,3 +147,20 @@ def test_the_step_cuts_only_the_low_crown_of_a_tree_on_a_blocked_cell():
     assert all(_r(t) in kept for _, t in open_low['tris']), 'a tree on a walkable cell is not touched'
     tris, kept = run(blocked_high)
     assert kept == tris, 'a crown above head height is not cut'
+
+
+def test_a_tree_standing_on_a_walkable_cell_of_a_released_map_loses_its_low_crown_too():
+    # trees cause D (BUG-f7011e49): the crown cut runs on every tree wherever its middle stands, released maps (Pallet Town, Route 1) included.
+    fm = dict(tiles=['.' * 12 for _ in range(12)])
+    open_low, open_high = _tree(8.0, 8.0, 1.0), _tree(8.0, 8.0, 2.4)
+    ground = lambda x, z: 0.0
+    raw = [t for _, t in open_low['tris']]
+    out = released_trees.cut_triangles(_glb_of(raw), ilf.released_tree_doomed([open_low], fm, ground))
+    kept = _kept_triangles(out)
+    crown = [_r(t) for n, t in open_low['tris'] if n == 'happa']
+    gone = [_r(t) for t in raw if _r(t) not in kept]
+    assert gone and all(t in crown for t in gone), 'the low crown triangles go, and only those'
+    assert all(_r(t) in kept for n, t in open_low['tris'] if n == 'miki'), 'the trunk stays'
+    raw = [t for _, t in open_high['tris']]
+    out = released_trees.cut_triangles(_glb_of(raw), ilf.released_tree_doomed([open_high], fm, ground))
+    assert _kept_triangles(out) == [_r(t) for t in raw], 'a crown above head height is not cut'
