@@ -257,6 +257,7 @@ impl App {
             bdsp,
             fullscreen: None,
             source: self.source.clone(),
+            not_added_again: Vec::new(),
         })
     }
 
