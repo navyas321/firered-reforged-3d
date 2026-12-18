@@ -55,7 +55,7 @@ import tile_clip  # noqa: E402
 import door_table_file  # noqa: E402
 import step_clock  # noqa: E402
 import import_cache  # noqa: E402
-from ledge_rule import CLIFF_MATERIAL, LEDGE_DROPS, covered_ledge_cells, ledge_stepped, model_steps, town  # noqa: E402  (R24: the one ledge rule, shared with tools/world_gaps_report.py)
+from ledge_rule import CLIFF_MATERIAL, LEDGE_DROPS, ledge_stepped, model_steps, spanning_ledge_cells, town  # noqa: E402  (R24: the one ledge rule, shared with tools/world_gaps_report.py)
 
 def scene_convert(*args, **kwargs):
     """gf2glb.convert for a map's scenes (args: the model, its textures, the file to write)."""
@@ -1951,6 +1951,11 @@ def one_building(fm, a, b):
     both = ca | cb
     x0, x1 = min(c[0] for c in both), max(c[0] for c in both)
     z0, z1 = min(c[1] for c in both), max(c[1] for c in both)
+    # BUG-70e70b97: two doors on one row span a box of that row alone, and a gatehouse with an open row between its end walls (Route 16's lower gate,
+    # X....X) is never joined by it: the rows beside (one cell either side) are the building's walls above and below the open row. (Two doors on one
+    # column are not widened: Route 16's two west doors, x 20, are two lanes, not one building; their test says so.)
+    if z0 == z1:
+        z0, z1 = z0 - 1, z1 + 1
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     seen, todo = set(ca), list(ca)
     while todo:
@@ -2400,7 +2405,17 @@ def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None):
             continue
         tx, tz = (sum(p['centre'][i] for p in parts) / len(parts) for i in (0, 1))
         if area_rules.walkable(fm, round(tx), round(tz)):
-            continue            # SF-5 takes a tree whose middle stands on a cell one walks on
+            # SF-5 takes a tree whose middle stands on a cell one walks on; its crown is still cut where it hangs below head height over a
+            # walkable cell (BUG-f7011e49 cause D: the cut was only reached from the blocked-cell branch below).
+            if trim is not None:
+                dy = thing_dy(t)
+                gone = area_rules.low_crown_cut(t['parts'], fm, lambda x, z, dy=dy: ground_final(x, z) - dy)
+                tx0, tz0 = md['root'][0], md['root'][1]
+                for tri in gone:
+                    trim.add(area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE))
+                if gone:
+                    log(f'{mid}: tree at ({tx:.1f}, {tz:.1f}) stands on a cell one walks on: {len(gone)} crown triangle(s) below head height over cells one walks on cut away (SF-15 option A)')
+            continue
         # Q1: measured where the tree is drawn: the ground the game draws under each triangle, the tree moved whole by its foot's move.
         dy = thing_dy(t)
         f = area_rules.tree_fit(t['parts'], fm, lambda x, z, dy=dy: ground_final(x, z) - dy, free, strict=map_generation(mid) >= 4)
@@ -2971,6 +2986,38 @@ def released_cut_cards(out, models, log=print):
         for f in sorted(os.listdir(out)):
             if re.fullmatch(re.escape(mid) + r'_\d+\.glb', f):
                 log(f'{f}: {gf2glb.recut_cards(os.path.join(out, f), rec["m"], rec["texdir"])} grass card material(s) cut from their own tufts')
+
+
+def released_tree_doomed(parts, fm, ground):
+    """relfit: which triangles of a released map's model are cut. `parts` are the model's parts (area_rules.model_parts), `fm` the map's walk file, `ground(x, z)` the
+    map's ground where it is drawn. Every tree gives up the crown triangles low_crown_cut names, wherever its middle stands (trees cause D; the first design left a tree on a cell one walks on alone). Returns the predicate `doomed(tri)` that released_trees.cut_triangles takes: a triangle is named as the file shows it (middle x and z, top, a hundredth)."""
+    cut = set()
+    for t in area_rules.things(parts):
+        if t['kind'] != 'tree':
+            continue
+        for tri in area_rules.low_crown_cut(t['parts'], fm, ground):
+            cut.add(area_rules.tri_key(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3, max(v[1] for v in tri)))
+    return lambda tri: area_rules.tri_key(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3, max(v[1] for v in tri)) in cut
+
+
+def released_tree_cut(out, models, fms, log=print):
+    """relfit (BUG-c7f94c15): the trees of each released map get the low-crown cut every other map's trees have (area_rules.low_crown_cut: the crown
+    triangles below head height over a cell one walks on), taken out of the file's index buffers (released_trees.cut_triangles); nothing else of the files
+    changes. Measured where the tree is drawn, on the map's own ground (<map>_height.json). No scale or move: the cut alone. Which triangles: released_tree_doomed."""
+    import released_trees
+    for mid in released_trees.released_ids(MAPS):
+        rec = models.get('area02', RELEASED_MODEL[mid], (RELEASED_ROOT[0], RELEASED_ROOT[1], SCALE))
+        hj = json.load(open(os.path.join(out, mid + '_height.json'), encoding='utf-8'))
+        ground = lambda x, z, hj=hj: terrain.sample(hj['res'], hj['grid'], x, z)
+        doomed = released_tree_doomed(models.aparts(rec), fms[mid], ground)
+        for f in sorted(os.listdir(out)):
+            if re.fullmatch(re.escape(mid) + r'_\d+\.glb', f):
+                path = os.path.join(out, f)
+                before = open(path, 'rb').read()
+                after = released_trees.cut_triangles(before, doomed)
+                if after != before:
+                    open(path, 'wb').write(after)
+                    log(f'{f}: crown triangles below head height over a cell one walks on cut away (relfit)')
 
 
 def released_door_panels(out, models, fms, log=print):
@@ -4442,10 +4489,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         log(f"{mid}: stone cells: {len(mound_cells)} mound candidates, {len(mf)} mounds, {sum(1 for f in heights['fill'] if f.get('mound_fallback'))} fall back to today's fill")
     heights['fill_from'] = fill_sources(mid, maps)
     heights['grass_missing'] = [[x, z] for x, z in sorted(kit_grass)]
-    # BUG-247379e8: the ledge cells a Let's Go cliff piece lies over: the game draws no cliff face of its own there (the piece is the cliff).
+    # BUG-247379e8: the ledge cells where a Let's Go cliff piece spans the ground's drop: the game draws no cliff face of its own there (the piece is the cliff).
     if ledge_cells(fm):
-        heights['ledge_covered'] = covered_ledge_cells(ledge_cells(fm), [(sum(v[0] for v in t) / 3, sum(v[2] for v in t) / 3)
-                                                                       for _, m_, t in mat_tris if m_.startswith(CLIFF_MATERIAL)])
+        heights['ledge_covered'] = spanning_ledge_cells(ledge_cells(fm), [t for _, m_, t in mat_tris if m_.startswith(CLIFF_MATERIAL)],
+                                                        lambda x, z: terrain.sample(res, grid, x, z))
     clock.mark('fill')
     # SF-6 drawn: each Let's Go thing a fill takes is made once (its middle at the origin, its foot at height 0, in
     # the work folder), and all of them stand on their cells in ONE scene of the map (glb_merge: meshes and pictures
@@ -5837,6 +5884,7 @@ def main(romfs, out, work, only=None, log=print):
                     if held:      # the released importer starts its manifest empty: the entries of the maps this run does not make stay
                         json.dump(keep_entries(held, json.load(open(path_, encoding='utf-8'))), open(path_, 'w', encoding='utf-8'), indent=1)
                 released_cut_cards(out, Models(romfs, work), log=lambda *a: print(*a, flush=True))
+                released_tree_cut(out, Models(romfs, work), world(), log=lambda *a: print(*a, flush=True))
                 # The released importer writes its pictures as PNG with no chain: they are written again with their chains and ramps clamped, as
                 # every other picture of the game (mips.py, row scenery-textures-decoded); nothing else of the released files changes.
                 for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
