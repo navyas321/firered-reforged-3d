@@ -1879,6 +1879,34 @@ def back_opening_door(cands, side):
     return next(((r_, d_) for r_, d_ in cands if d_['opening'] == opp), None) or next(((r_, d_) for r_, d_ in cands if d_['opening'] == side), None)
 
 
+_OPENING_VECTOR = {'down': (0, 1), 'up': (0, -1), 'left': (-1, 0), 'right': (1, 0)}      # tile (x, z): down is south (+z)
+
+
+def quarter_turns(have, want):
+    """The quarter turns about the vertical (scene_ground.turn_glb: one takes south to east) that carry an opening that faces `have` to face `want`."""
+    for k in range(4):
+        x, z = _OPENING_VECTOR[have]
+        for _ in range(k):
+            x, z = z, -x
+        if (x, z) == _OPENING_VECTOR[want]:
+            return k
+    raise ValueError((have, want))
+
+
+def back_opening_frame(cands, side):
+    """The doorway frame (record, door, quarter turns) a back way in takes: back_opening_door's frame as it stands (no turn), else, when the kit has no frame
+    opening that way (Route 10's back opening: a wall that faces east or west), the first frame of the kit turned by quarter turns to face the wall:
+    the opening opposite the arrow's side. A frame is the building's own piece: it turns about the vertical with its faces. None with no frame at all."""
+    got = back_opening_door(cands, side)
+    if got is not None:
+        return got[0], got[1], 0
+    if not cands:
+        return None
+    opp = {'down': 'up', 'up': 'down', 'left': 'right', 'right': 'left'}[side]
+    r_, d_ = cands[0]
+    return r_, d_, quarter_turns(d_['opening'], opp)
+
+
 def back_opening(fm, e):
     """BUG-2071c0c1 (the owner: Cerulean's burgled house has no hole in its back wall): the opening of an entry that SF-4c leaves to the building
     of another door (`door_host`: no building is placed for it). FireRed's back ways in are ARROW warps: the player walks onto the cell and the
@@ -3630,24 +3658,26 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # (Let's Go's houses open to the south only: a back way in takes the kit's doorway frame of the opposite opening and sets its rear face on the wall's:
         # a frame is the same from either side.)
         cands_o = [(r_, d_) for r_, d_, *_ in candidates(models, md_list or stand, e_o, None, fm, owned_doors) if d_.get('parts')]
-        door_o = back_opening_door(cands_o, o_['side'])
+        door_o = back_opening_frame(cands_o, o_['side'])
         if door_o is None:
             log(f'{mid}: entry {e_o["at"]}: no doorway frame of the kit: no opening drawn (BUG-2071c0c1)')
             continue
-        rec_o, d_o = door_o
+        rec_o, d_o, turns_o = door_o
         keys_o = {tuple(k_) for k_ in d_o['parts']}
         parts_o = [p_ for p_ in building_parts(models, rec_o, d_o) if p_['key'] in keys_o]
         if not parts_o:
             continue
         x0_, x1_, z0_, z1_ = d_o['bbox']
         cx_, cz_ = d_o['centre']
-        src_o = world_fit.door_face(d_o) if d_o['opening'] == opp else {'down': (cx_, z0_), 'up': (cx_, z1_), 'left': (x1_, cz_), 'right': (x0_, cz_)}[d_o['opening']]
+        src_o = world_fit.door_face(d_o) if d_o['opening'] == opp or turns_o else {'down': (cx_, z0_), 'up': (cx_, z1_), 'left': (x1_, cz_), 'right': (x0_, cz_)}[d_o['opening']]
         dst_o = o_['face']
         low_o = min(v_[1] for p_ in parts_o for _, tri_ in p_['tris'] for v_ in tri_)
         dy_o = area_rules.sill_dy(parts_o, src_o, dst_o, 1.0, ground_final, low_o, area_rules.walked(fm))
         pl_o = dict(rec=rec_o, door=d_o, keep=keys_o, scale=1.0, dy=dy_o, src=src_o, dst=dst_o, axis=None)
         dst_f = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
         info_o = convert_pl(pl_o, rec_o, dst_f)
+        if turns_o:      # a frame the kit has no sideways one of: turned about the vertical through its door face on the wall's face, to face the wall
+            scene_ground.turn_glb(dst_f, turns_o, dst_o)
         entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst_f), source='bin/archive/field/%s/%s.gfpak' % (rec_o['area'], rec_o['name']),
                                 sha256=hashlib.sha256(open(dst_f, 'rb').read()).hexdigest(), building=True, **info_o))
         sx_, sz_ = {'down': (0, 1), 'up': (0, -1), 'left': (-1, 0), 'right': (1, 0)}[o_['side']]
