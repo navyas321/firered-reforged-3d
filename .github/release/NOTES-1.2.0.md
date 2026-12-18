@@ -31,6 +31,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **The sea floor no longer shows a signpost, a bridge, a fence or floor tiles.** Seen through the water, the floor was drawn with props and paving of the town beside it; it is now ground, sand or rock.
 - **The sea lies at one level on Routes 14 and 18.** Route 18's east end stood higher than the rest, and Route 14's sea sat low.
 - **Vermilion's street lamps that stood in the water are gone.**
+- **While you surf, you and your Pokémon cast no hard shadow on the water.** The mount and rider's dark shadow showed on the sea floor through the water; it is gone (game only).
 - **The sea goes on past a map's open edge where FireRed's border is sea.** The flat lime-green strips of grass beyond a sea route's open edge are sea now.
 
 **Camera and ground**
