@@ -104,7 +104,7 @@ No remake is needed for: the grass's light, the swimmers, the sun's glint and th
 
 **Faults we know of:**
 
-- Maps: Here and there a place is drawn wrong: Pallet Town's pond water shows a darker patch beside a lighter strip, Celadon City is missing the row of houses beside its Gym, and Cerulean City a house beside its Mart.
+- Maps: Here and there a place is drawn wrong: Pallet Town's pond water shows a darker patch beside a lighter strip, and Cerulean City a house beside its Mart.
 - Game: In play-test runs, two long checks did not finish in time: the one that plays every move's look in battle, and the controller check through the team screen and the boxes.
 - Game: The game can still pause for a moment as you cross from one map into the next: the pause is shorter than it was, but a short one can still show.
 - Story: The Icefall Cave's ice puzzle has not been walked through by a test run.
