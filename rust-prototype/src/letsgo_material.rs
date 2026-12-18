@@ -2178,7 +2178,7 @@ mod card_tests {
         assert!(!casts_no_shadow(F_FOLIAGE | F_GRASS | F_POOL));
         // both paths of swap use the helper, and the cache keeps the flags beside the kind
         let src = include_str!("letsgo_material.rs");
-        assert!(src.contains(&["(Handle<FieldMaterial>, u32, ", "u32)>>>"].concat()), "the cache's value carries the flags");
+        assert!(src.contains(&["(Handle<FieldMaterial>, u32, ", "u32)>>"].concat()), "the cache's value carries the flags");
         assert!(src.matches(&["card_shadow(&mut c,", " entity,"].concat()).count() == 2, "the made path and the cached path both call it");
     }
 }
