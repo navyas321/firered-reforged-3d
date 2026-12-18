@@ -78,6 +78,9 @@ pub struct Step {
     /// Items the bag holds at least this many of: (ITEM_ name, count), given by the bag's own `add`.
     #[serde(default)]
     pub items: Vec<(String, u16)>,
+    /// Items taken out of the bag, all of each (a start with no revives).
+    #[serde(default)]
+    pub items_none: Vec<String>,
     /// Trainers beaten, by TRAINER_ name (FLAG_TRAINER_*: FireRed's 0x500 + the trainer's number).
     #[serde(default)]
     pub trainers: Vec<String>,
@@ -102,7 +105,7 @@ pub struct Step {
     pub national_dex: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Give {
     pub species: String,
@@ -113,6 +116,16 @@ pub struct Give {
     /// Its friendship, 0 to 255; none keeps the kind's own base (`Pokemon::create`).
     #[serde(default)]
     pub friendship: Option<u8>,
+    /// All six IVs at this value; none keeps the draw of `Pokemon::create`.
+    #[serde(default)]
+    pub ivs: Option<u8>,
+    #[serde(default)]
+    pub evs: Option<[u8; 6]>,
+    #[serde(default)]
+    pub held_item: Option<String>,
+    /// Exactly these four moves, in this order, instead of the level's own and `teach`.
+    #[serde(default)]
+    pub moves: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -174,6 +187,7 @@ fn step_of(makes: &Makes, beat: &str) -> Step {
             clear: makes.flags.iter().filter(|f| f.state.as_deref() == Some("clear")).map(|f| (f.name.clone(), f.number.clone())).collect(),
             vars: makes.vars.iter().map(|v| (v.name.clone(), v.number.clone(), v.value)).collect(),
             items: makes.items.iter().map(|i| (i.item.clone(), i.quantity)).collect(),
+            items_none: makes.items_none.clone(),
             trainers: makes.trainers.clone(),
             trainers_on: makes.trainers_on.clone(),
             taken: makes.taken.clone(),
@@ -228,7 +242,7 @@ fn route_recipe(spec: &str, has_state_in: bool, world: &World) -> Result<Recipe,
         recipe.steps.push(step_of(makes, &format!("leg {l}")));
         level = makes.team.as_ref().map(team_level).transpose()?.or(level);
         place = makes.place.as_ref().map(|p| p.map.clone()).or(place);
-        party = makes.party.as_ref().map(|p| p.iter().map(|g| Give { species: g.species.clone(), level: g.level, teach: g.teach.clone(), friendship: g.friendship }).collect()).or(party);
+        party = makes.party.as_ref().map(|p| p.iter().map(|g| Give { species: g.species.clone(), level: g.level, teach: g.teach.clone(), friendship: g.friendship , ..Default::default() }).collect()).or(party);
         recipe.money = makes.money.or(recipe.money);
         recipe.hour = makes.hour.or(recipe.hour);
         recipe.healed_at = makes.healed_at.clone().or(recipe.healed_at.take());
@@ -237,7 +251,7 @@ fn route_recipe(spec: &str, has_state_in: bool, world: &World) -> Result<Recipe,
         let kind = seed.lead.trim_start_matches("SPECIES_");
         recipe.starter = starter::var_of(kind).map(|_| kind.to_string());
         // The team a leg's `makes` names (the last leg that names one), else the seed's lead alone at the leg's level.
-        recipe.party = Some(party.unwrap_or_else(|| vec![Give { species: seed.lead.clone(), level: level.unwrap_or(5), teach: Vec::new(), friendship: None }]));
+        recipe.party = Some(party.unwrap_or_else(|| vec![Give { species: seed.lead.clone(), level: level.unwrap_or(5), teach: Vec::new(), friendship: None , ..Default::default() }]));
         if let Some(n) = seed.dex_owned {
             recipe.steps.push(Step { beat: "the POKeDEX of the seed".into(), dex_owned: Some(n), ..Step::default() });
         }
@@ -281,7 +295,7 @@ fn fast_plan(spec: &str, has_state_in: bool) -> Result<FastPlan, String> {
     let route: Route = serde_json::from_str(&text).map_err(|e| format!("{file} is not a route file: {e}"))?;
     let fast = route.fast.as_ref().ok_or_else(|| format!("{file} has no `fast` team"))?;
     let word = |names: &[&str], what: &str, value: &str| names.iter().position(|n| *n == value).map(|i| i as u8).ok_or_else(|| format!("{what} {value}: the options menu has {}", names.join(", ")));
-    let members = fast.members.iter().map(|m| Give { species: m.species.clone(), level: m.level, teach: Vec::new(), friendship: None }).collect();
+    let members = fast.members.iter().map(|m| Give { species: m.species.clone(), level: m.level, teach: Vec::new(), friendship: None , ..Default::default() }).collect();
     // The legs that start from the made state (route_recipe's two forms): with a state in, the legs whose start is the leg made; without, the
     // seed's own leg.
     let for_leg = if has_state_in {
@@ -301,7 +315,7 @@ fn fast_plan(spec: &str, has_state_in: bool) -> Result<FastPlan, String> {
         .map(|row| row.item.clone())
         .collect();
     Ok(FastPlan {
-        lead: Give { species: fast.lead.clone(), level: fast.level, teach: fast.teach.clone(), friendship: fast.friendship },
+        lead: Give { species: fast.lead.clone(), level: fast.level, teach: fast.teach.clone(), friendship: fast.friendship , ..Default::default() },
         members,
         bag: fast.bag.clone(),
         text_speed: word(&TEXT_SPEEDS, "TEXT SPEED", &fast.text_speed)?,
@@ -649,7 +663,7 @@ impl Maker<'_> {
         let gives = {
             let data = &self.session.data;
             let first_machine = *data.ids.get("ITEM_TM01").ok_or("the data has no ITEM_TM01")?;
-            let mut party: Vec<(Give, usize)> = vec![(Give { species: plan.lead.species.clone(), level: plan.lead.level, teach: plan.lead.teach.clone(), friendship: plan.lead.friendship }, plan.lead.teach.len())];
+            let mut party: Vec<(Give, usize)> = vec![(Give { species: plan.lead.species.clone(), level: plan.lead.level, teach: plan.lead.teach.clone(), friendship: plan.lead.friendship , ..Default::default() }, plan.lead.teach.len())];
             let coming = plan.coming.iter().map(|name| data.ids.get(name).copied().ok_or_else(|| format!("{name} is no item of the game"))).collect::<Result<Vec<_>, _>>()?;
             let mut item = *data.ids.get("ITEM_HM01").ok_or("the data has no ITEM_HM01")?;
             while let Some(mv) = data.tm_hm_move(item) {
@@ -686,7 +700,7 @@ impl Maker<'_> {
                         if party.len() == PARTY_SLOTS {
                             return Err(format!("{move_name} needs {} in a party that already holds {PARTY_SLOTS}", m.species));
                         }
-                        party.push((Give { species: m.species.clone(), level: m.level, teach: Vec::new(), friendship: None }, 0));
+                        party.push((Give { species: m.species.clone(), level: m.level, teach: Vec::new(), friendship: None , ..Default::default() }, 0));
                         party.len() - 1
                     }
                 };
@@ -903,7 +917,7 @@ mod tests {
         let mut game = Game::new_game(&world, &intro);
         let mut session = Session::open(Default::default(), false, &mut game, &world);
         let mut maker = Maker { session: &mut session, world: &world, actors: actors::Data::source(), scripts: field::Data::source(), changes: Vec::new() };
-        let give = |teach: &[&str]| Give { species: "SPECIES_PIKACHU".into(), level: 5, teach: teach.iter().map(|m| m.to_string()).collect(), friendship: None };
+        let give = |teach: &[&str]| Give { species: "SPECIES_PIKACHU".into(), level: 5, teach: teach.iter().map(|m| m.to_string()).collect(), friendship: None , ..Default::default() };
         maker.party(&[give(&["MOVE_CUT", "MOVE_SURF", "MOVE_STRENGTH"])]).unwrap();
         let moves = maker.session.state.party[0].moves;
         let ids = |names: &[&str]| names.iter().map(|n| maker.session.data.ids[*n]).collect::<Vec<u16>>();
@@ -1475,5 +1489,121 @@ mod tests {
 
     fn firered_constant(name: &str) -> u16 {
         firered_constants()[name] as u16
+    }
+
+    // ---- BUG-2df23db5: the makes of the after-credits starts are complete (no hand patch of a seed's team, bag or goal flag) ----
+
+    /// The seeds of the legs after the Hall of Fame, made over a new game and read back the way the game loads them.
+    fn made_seed(id: &str) -> Session {
+        let (world, intro) = (world(), intro());
+        let out = folder(&format!("after-credits-{id}")).join(format!("{id}.json"));
+        make("new", &route_spec(id), &out, None, None, None, &world, &intro).unwrap_or_else(|e| panic!("{id}: {e}"));
+        let mut game = Game::new(&world, "pallet");
+        let session = Session::open(out, true, &mut game, &world);
+        assert!(session.error.is_empty(), "{id}: {}", session.error);
+        session
+    }
+    fn party_names(s: &Session) -> Vec<(String, u8)> {
+        s.state.party.iter().map(|m| (s.data.species_id_name(m.species), m.level)).collect()
+    }
+
+    /// P12's goal is ARTICUNO fought (FLAG_FOUGHT_ARTICUNO 0x2BE); K16's walk fights it already, so the seed for P12 readies the fight again (P11's makes
+    /// clear the flag) and the seeds after P12 hold it (P12's makes set it).
+    #[test]
+    fn the_seed_of_p12_starts_with_articuno_not_yet_fought() {
+        assert!(!made_seed("P12").state.events.flag_get(0x2BE), "P12 starts with its goal flag set: the leg tests nothing");
+        assert!(made_seed("P13").state.events.flag_get(0x2BE), "the seed after P12 holds the fight");
+        assert!(made_seed("K17").state.events.flag_get(0x2BE), "K16's walk fought it: the seeds after K16 hold it");
+    }
+
+    /// The League's second teams (P10) and the Trainer Tower (P11) need the six of the play test's team at Lv100, IVs 31 and LEFTOVERS, with FULL RESTOREs
+    /// (P10) or HYPER and MAX POTIONs (P11, and the seeds after it) and no revives (Fixer 4's simulations: Lv85 wins, Lv70 does not).
+    #[test]
+    fn the_league_and_tower_seeds_hold_the_team_and_the_bag_their_legs_need() {
+        let six = ["SPECIES_GYARADOS", "SPECIES_MEWTWO", "SPECIES_SNORLAX", "SPECIES_ZAPDOS", "SPECIES_DRAGONITE", "SPECIES_GENGAR"];
+        for id in ["P10", "P11", "P12", "P13", "P15"] {
+            let s = made_seed(id);
+            let d = &s.data;
+            assert_eq!(party_names(&s), six.iter().map(|n| (n.to_string(), 100)).collect::<Vec<_>>(), "{id}");
+            for m in &s.state.party {
+                assert_eq!((m.ivs, m.held_item), ([31; 6], d.ids["ITEM_LEFTOVERS"]), "{id}: a made team's IVs and held item");
+            }
+            assert_eq!(s.state.party[1].moves, ["MOVE_PSYCHIC", "MOVE_ICE_BEAM", "MOVE_THUNDERBOLT", "MOVE_SHADOW_BALL"].map(|n| d.ids[n]), "{id}: MEWTWO's four, in the walker's press order");
+            for revive in ["ITEM_REVIVE", "ITEM_MAX_REVIVE"] {
+                assert!(!s.state.bag.has(d, d.ids[revive], 1), "{id}: no revives");
+            }
+        }
+        let p10 = made_seed("P10");
+        assert!(p10.state.bag.has(&p10.data, p10.data.ids["ITEM_FULL_RESTORE"], 4), "P10: four FULL RESTOREs");
+        for id in ["P11", "P12", "P13", "P15"] {
+            let s = made_seed(id);
+            for item in ["ITEM_HYPER_POTION", "ITEM_MAX_POTION"] {
+                assert!(s.state.bag.has(&s.data, s.data.ids[item], 10), "{id}: ten {item}");
+            }
+        }
+        // P14 also holds the Lv100 BULBASAUR its leg needs (a Master Trainer fought with it).
+        let p14 = made_seed("P14");
+        assert!(party_names(&p14).contains(&("SPECIES_BULBASAUR".to_string(), 100)), "P14: {:?}", party_names(&p14));
+    }
+
+    /// No seed of the legs after the credits holds a weak team: five members or more, the weakest Lv85 or higher (the tower and League legs win from 85).
+    #[test]
+    fn no_after_credits_seed_holds_a_weak_party() {
+        for n in 1..=15 {
+            let id = format!("P{n:02}");
+            let s = made_seed(&id);
+            let weakest = s.state.party.iter().map(|m| m.level).min().unwrap();
+            if n >= 10 {
+                assert!(s.state.party.len() >= 5 && weakest >= 85, "{id}: {:?}", party_names(&s));
+            }
+        }
+    }
+
+    /// A team a leg names is exactly the team named: the lead rule (the lead raised to the level the legs left it at) does not touch a named team.
+    #[test]
+    fn a_named_team_is_not_raised_by_the_lead_rule() {
+        let (world, intro) = (world(), intro());
+        let dir = folder("named-team");
+        let route = r#"{"_about":"made up","legs":[{"id":"A1","title":"a","start":"NEW GAME","after":"x","end":"a","written":true,"proofs":[],
+            "makes":{"flags":[],"vars":[],"items":[],"team":{"level":60},"party":[{"species":"SPECIES_PIKACHU","level":50},{"species":"SPECIES_RATTATA","level":50}]}}],
+            "seeds":[{"id":"S","for_leg":"A1","from":"NEW GAME","lead":"SPECIES_PIKACHU","apply":["A1"],"made":true}]}"#;
+        let file = dir.join("route.json");
+        std::fs::write(&file, route).unwrap();
+        let recipe = route_recipe(&format!("{}#S", file.display()), false, &world).unwrap();
+        let out = dir.join("s.json");
+        make("new", &format!("{}#S", file.display()), &out, None, None, None, &world, &intro).unwrap();
+        let mut game = Game::new(&world, "pallet");
+        let session = Session::open(out, true, &mut game, &world);
+        assert_eq!(party_names(&session).iter().map(|p| p.1).collect::<Vec<_>>(), vec![50, 50], "the named team stays at 50 (lead level asked: {:?})", recipe.lead_level);
+    }
+
+    /// A step can take items out of the bag, all of each; an item that is not there is no error.
+    #[test]
+    fn a_step_can_take_items_out_of_the_bag() {
+        let (world, intro) = (world(), intro());
+        let mut game = Game::new_game(&world, &intro);
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mut maker = Maker { session: &mut session, world: &world, actors: actors::Data::source(), scripts: field::Data::source(), changes: Vec::new() };
+        maker.step(&Step { beat: "give".into(), items: vec![("ITEM_REVIVE".into(), 3), ("ITEM_MAX_REVIVE".into(), 2)], ..Step::default() }).unwrap();
+        let (revive, max_revive) = (maker.session.data.ids["ITEM_REVIVE"], maker.session.data.ids["ITEM_MAX_REVIVE"]);
+        assert!(maker.session.state.bag.has(&maker.session.data, revive, 3));
+        maker.step(&Step { beat: "take".into(), items_none: vec!["ITEM_REVIVE".into(), "ITEM_MAX_REVIVE".into(), "ITEM_SUPER_REPEL".into()], ..Step::default() }).unwrap();
+        for item in [revive, max_revive] {
+            assert!(!maker.session.state.bag.has(&maker.session.data, item, 1), "{item} is gone");
+        }
+    }
+
+    /// A given Pokemon can carry IVs, EVs, a held item and an exact set of four moves in an exact order.
+    #[test]
+    fn a_given_mon_carries_the_ivs_evs_item_and_moves_named() {
+        let (world, intro) = (world(), intro());
+        let mut game = Game::new_game(&world, &intro);
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mut maker = Maker { session: &mut session, world: &world, actors: actors::Data::source(), scripts: field::Data::source(), changes: Vec::new() };
+        let moves: Vec<String> = ["MOVE_PSYCHIC", "MOVE_ICE_BEAM", "MOVE_THUNDERBOLT", "MOVE_SHADOW_BALL"].map(String::from).to_vec();
+        maker.party(&[Give { species: "SPECIES_MEWTWO".into(), level: 100, ivs: Some(31), evs: Some([252, 0, 6, 0, 252, 0]), held_item: Some("ITEM_LEFTOVERS".into()), moves: Some(moves.clone()), ..Default::default() }]).unwrap();
+        let (m, d) = (&maker.session.state.party[0], &maker.session.data);
+        assert_eq!((m.ivs, m.evs, m.held_item), ([31; 6], [252, 0, 6, 0, 252, 0], d.ids["ITEM_LEFTOVERS"]));
+        assert_eq!(m.moves, [0, 1, 2, 3].map(|i| d.ids[moves[i].as_str()]));
     }
 }
