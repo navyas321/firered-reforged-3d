@@ -1231,6 +1231,52 @@ def take_trees(path, level_of, ground, kinds=('tree',)):
         g.save(path)
     return (feet if dropped else []), kept
 
+def bank_step(out, mid, fm, files, entry, heights, res, water, log, skip_present=False):
+    """W8 (v3, count 4): a face under every land edge at FireRed's shore, down to under the water: the map's own bank material, a file of its own. Run on
+    every map with water cells the files draw a sheet over (`skip_present`: not on an edge that already has a steep face, the way the EDGE count reads one), also when the step has no water to draw and no bed to keep (water-edge). True when a file was added."""
+    # The level of each water cell: the sheet the files draw there now (after the cuts), else the quad this step drew (a cell nothing of Let's Go's covers).
+    levels = {}
+    for f in files:
+        for t in _body_triangles(f):
+            for v in t:
+                c = area_rules.cell_of(v[0], v[2])
+                if 0 <= c[1] < len(fm['tiles']) and 0 <= c[0] < len(fm['tiles'][0]) and fm['tiles'][c[1]][c[0]] == 'W':
+                    levels[c] = min(levels.get(c, v[1]), v[1])
+    for c, l, _ in water:
+        levels.setdefault(c, l)
+    material = bank_material(files, max(levels.values())) if levels else None
+    drawn = GroundAt(files)
+    # Where the files draw no ground at the land edge (a piece a later step of the import adds), the grid's height there is the edge's top.
+    top_at = lambda x, z: drawn.at(x, z) or [terrain.sample(res, heights['grid'], x, z)]
+    faces = bank_faces(fm['tiles'], levels, top_at) if material else []
+    if faces and skip_present:
+        walls = []
+        for f in files:
+            for _, mat, t in world_fit.glb_triangles(f, materials=True):
+                if scenery_kinds.kind((mat or '').split('|')[0]) == 'water':
+                    continue
+                ux, uy, uz = (t[1][i] - t[0][i] for i in range(3))
+                vx, vy, vz = (t[2][i] - t[0][i] for i in range(3))
+                n = (uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
+                ln = math.sqrt(sum(c * c for c in n)) + 1e-12
+                if abs(n[1]) / ln < 0.5:
+                    walls.append((sum(v[0] for v in t) / 3, sum(v[2] for v in t) / 3, min(v[1] for v in t), max(v[1] for v in t)))
+        def present(face):
+            (ax, az), (bx, bz), ta, tb, bottom, (dx, dz) = face[0], face[1], face[2], face[3], face[4], face[5]
+            mx, mz, top = (ax + bx) / 2, (az + bz) / 2, max(ta, tb)
+            return any(abs(wx - mx) <= 0.2 and abs(wz - mz) <= 0.2 + (0.5 if dz != 0 else 0) and lo <= bottom + SHORE_DOWN + 0.15 and hi >= top - 0.15 for wx, wz, lo, hi in walls)
+        faces = [fc for fc in faces if not present(fc)]
+    if faces:
+        dst = os.path.join(out, BANK_FILE % mid)
+        info = write_bank(dst, faces, *material)
+        entry['scenes'].append(dict(path='letsgo/%s' % (BANK_FILE % mid),
+                                    source="the wet rules (W8): a face under every land edge at FireRed's shore, down to under the water",
+                                    sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
+        log('%s: wet rules W8: %d bank face(s) under the land edges at FireRed\'s shore' % (mid, len(faces)))
+        return True
+    return False
+
+
 def apply(out, mid, fm, log=print, maps=None):
     """The step on one map of `out`: the raised cells' samples set in its height file and their ground written as `<map>_wet.glb`; the water cells
     drawn as `<map>_water.glb` in the map's own water material, with the pond sheet and the ground above the water level taken off them; both
@@ -1273,7 +1319,13 @@ def apply(out, mid, fm, log=print, maps=None):
     bed = got['deep']
     if not got['raised'] and not water and not past and not bed:
         log("%s: no walkable cell under water, no water cell to draw, nothing past the edge on a connected map's water (wet rules)" % mid)
-        return any(foam) or bool(strips)
+        # water-edge: Let's Go's sheet covers every water cell, yet a land edge at the shore still has no face down to the water: W8 lays it.
+        added = BANK_ON and any('W' in row for row in fm['tiles']) and bank_step(out, mid, fm, files, entry, heights, res, water, log, skip_present=True)
+        if added:
+            with open(mpath + '.part', 'w', encoding='utf-8') as fh:
+                json.dump(manifest, fh, indent=1)
+            os.replace(mpath + '.part', mpath)
+        return any(foam) or bool(strips) or bool(added)
     before = [row[:] for row in heights['grid']]
     # The fills (scenery.json `fills`) stand on the ground as the import seated them (standing_glb.seat_fill): on a map that keeps its own
     # ground, outdoors, the ground the game draws (terrain.DrawnGround), read here before this step cuts it; elsewhere the grid.
@@ -1362,28 +1414,7 @@ def apply(out, mid, fm, log=print, maps=None):
                 e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
     # W8 (v3, count 4): a face under every land edge at FireRed's shore, down to under the water: the map's own bank material, a file of its own.
     if (water or bed) and BANK_ON:
-        # The level of each water cell: the sheet the files draw there now (after the cuts), else the quad this step drew (a cell nothing of Let's Go's covers).
-        levels = {}
-        for f in files:
-            for t in _body_triangles(f):
-                for v in t:
-                    c = area_rules.cell_of(v[0], v[2])
-                    if 0 <= c[1] < len(fm['tiles']) and 0 <= c[0] < len(fm['tiles'][0]) and fm['tiles'][c[1]][c[0]] == 'W':
-                        levels[c] = min(levels.get(c, v[1]), v[1])
-        for c, l, _ in water:
-            levels.setdefault(c, l)
-        material = bank_material(files, max(levels.values())) if levels else None
-        drawn = GroundAt(files)
-        # Where the files draw no ground at the land edge (a piece a later step of the import adds), the grid's height there is the edge's top.
-        top_at = lambda x, z: drawn.at(x, z) or [terrain.sample(res, heights['grid'], x, z)]
-        faces = bank_faces(fm['tiles'], levels, top_at) if material else []
-        if faces:
-            dst = os.path.join(out, BANK_FILE % mid)
-            info = write_bank(dst, faces, *material)
-            entry['scenes'].append(dict(path='letsgo/%s' % (BANK_FILE % mid),
-                                        source="the wet rules (W8): a face under every land edge at FireRed's shore, down to under the water",
-                                        sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
-            log('%s: wet rules W8: %d bank face(s) under the land edges at FireRed\'s shore' % (mid, len(faces)))
+        bank_step(out, mid, fm, files, entry, heights, res, water, log)
     # W7e (BUG-c3924eae, the pit on Pallet): Let's Go's water is drawn as a cut-out (alpha-tested), so what lies under it shows through its holes. The
     # bed it was made over is cut (W7); under every cell of the pond a flat bed in the shore's ground, BED_DEPTH under the water, takes its place: one
     # tone under all of the pond, never the void.

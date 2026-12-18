@@ -835,6 +835,41 @@ class Wet(unittest.TestCase):
         self.assertEqual(wet_rules.cut_ground(rim, {}, deep=pond, above=pond, core=pond), 0, 'a rim piece on the cell beside the water stays')
         self.assertEqual(wet_rules.cut_ground(bridge, {}, deep=pond, above=pond, core=pond), 0, 'a bridge on cells that are not water cells stays')
 
+    def test_a_land_edge_beside_water_the_game_covers_whole_still_gets_its_face(self):
+        # water-edge: the step stopped when it had no water to draw and no bed to keep (Let's Go's own sheet covers every water cell), so 11 of the 30
+        # maps with a land edge and no bank face (Route 13, Route 21 South, Route 4, Route 22...) never got W8's face. The face is laid there too.
+        for HX, expect in ((6.5, 2), (0.5, 0)):      # a wall far off only gives the material; one on the edge's line is the face the game already draws
+            self.covered_case(HX, expect)
+
+    def covered_case(self, HX, expect):
+        folder = tempfile.mkdtemp()
+        tiles = ['.WW']
+        dry = ground_scene(folder, [0], [[0.0] * 8])
+        bed = os.path.join(folder, 'bed.glb')
+        hr.write_walk(bed, [((1, 0), 'grass01_com'), ((2, 0), 'grass01_com')], {}, [], [[-2.0] * 8], 1)
+        g = gf2glb.GLB()
+        mi = g.material('block04_area02', None, False, True, color=(0.5, 0.4, 0.3, 1.0), extras=None)
+        pos = [(HX, -1.0, -0.5), (HX, -1.0, 0.5), (HX, 0.0, 0.5), (HX, 0.0, -0.5)]
+        prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(1.0, 0.0, 0.0)] * 4, 'VEC3'), TEXCOORD_0=g.acc([(0.0, 0.0)] * 4, 'VEC2')),
+                    indices=g.acc([0, 1, 2, 0, 2, 3], 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
+        g.j['meshes'].append(dict(primitives=[prim]))
+        g.j['nodes'].append(dict(name='wall', mesh=0))
+        g.j['scenes'][0]['nodes'].append(0)
+        wall = os.path.join(folder, 'wall.glb')
+        g.save(wall)
+        water = water_scene(folder, [1, 2], -0.5)
+        json.dump(dict(res=1, width=3, height=1, grid=[[0.0] * 3], ponds=[], buildings=[]), open(os.path.join(folder, 't_height.json'), 'w'))
+        json.dump({'t': dict(scenes=[dict(path='letsgo/' + os.path.basename(p)) for p in (dry, bed, wall, water)])}, open(os.path.join(folder, 'scenery.json'), 'w'))
+        got = wet_rules.plan(fm_of(tiles), [dry, bed, wall, water], [[0.0] * 8], 1)
+        self.assertEqual((got['water'], got['deep'], got['raised']), ([], {}, []), 'nothing to draw, no bed to keep: the case that stopped the step')
+        wet_rules.apply(folder, 't', fm_of(tiles), log=lambda s: None)
+        bank = os.path.join(folder, 't_bank.glb')
+        if expect:
+            self.assertTrue(os.path.exists(bank), "the bank's face is laid under the land edge")
+            self.assertEqual(len(hr.triangles_uv(bank)), expect)
+        else:
+            self.assertFalse(os.path.exists(bank), "an edge that already has a steep face gets no second one")
+
 
 if __name__ == '__main__':
     unittest.main()
