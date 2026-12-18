@@ -1452,7 +1452,9 @@ pub(super) fn drive(
             if sm.free_for > 60 && sm.t > 40 {
                 sm.next();
             } else if sm.t > 2400 {
-                sm.check("the script ends", false, format!("still busy: dialogue {} locked {} team {}", s.game.dialogue.is_some(), s.game.script_locked, team.open));
+                // BUG-62b49e98: what the field is waiting on, so a script that never lets go is named by the run itself.
+                sm.check("the script ends", false, format!("still busy: dialogue {} locked {} team {} field active {} waiting on {} entering {} pending {:?} at {:?} on {}", s.game.dialogue.is_some(), s.game.script_locked, team.open,
+                    field.active(), field.waiting_on(), field.entering(), s.game.pending_script.as_ref().map(|p| p.0.as_str()), s.game.position, s.game.map));
                 sm.next();
             }
         }
