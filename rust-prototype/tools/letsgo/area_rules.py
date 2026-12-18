@@ -905,7 +905,27 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
     log(f"{fm['id']}: cull census: {len(cell_rule)} fence/tree thing(s) taken on cells FireRed walks {kinds}, {len(on_blocked)} on cells FireRed blocks; {len(spared)} thing(s) on cells FireRed blocks kept that the cull took before")
     if on_blocked:
         raise RuntimeError(f"{fm['id']}: cull took {len(on_blocked)} thing(s) whose middle stands on a cell FireRed blocks: {[t['centre'] for t in on_blocked][:6]}")
-    return {p['key'] for t in gone for p in t['parts']}, kept, len(gone)
+    overhead = overhead_decals(parts, ground)
+    if overhead:
+        log(f"{fm['id']}: {len(overhead)} shadow decal(s) standing over {OVERHEAD_DECAL} tile(s) above the ground are not drawn (BUG-36ea3b24)")
+    return {p['key'] for t in gone for p in t['parts']} | overhead, kept, len(gone)
+
+
+OVERHEAD_DECAL = 1.0     # tiles; BUG-36ea3b24: a shadow decal this far over the drawn ground has no ground to lie on
+
+
+def overhead_decals(parts, ground, reach=OVERHEAD_DECAL):
+    """The keys of the parts that are shadow decals (scenery_kinds.is_shadow_decal: a ground shadow's picture) every vertex of which stands more than `reach`
+    over the ground `ground(x, z)` the game draws. In Let's Go Viridian Forest's `shadow01_forest` is a 95 x 95 tile card at the model's own height (y 8.2)
+    that the forest shader projects on the floor as the canopy's shade; drawn as it stands it is a grey sheet overhead with the sky showing through. A decal
+    that lies on the ground (decal_ground.conform sets it 2 cm over it) is never reached by this."""
+    out = set()
+    for p in parts:
+        if not p['tris'] or not all(scenery_kinds.is_shadow_decal((n or '').split('|')[0].split('/')[-1]) for n, _ in p['tris']):
+            continue
+        if all(v[1] - ground(v[0], v[2]) > reach for _, tri in p['tris'] for v in tri):
+            out.add(p['key'])
+    return out
 
 
 SHEET_FLAT = 0.01   # SF-5b: tiles; a sheet's vertices all lie within this of one height
