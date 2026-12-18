@@ -2,13 +2,13 @@
 
 **Pokémon FireRed remade from scratch as a 3D game for Windows:** FireRed's own towns, routes, people, wild Pokémon and battle rules, with the look of Pokémon: Let's Go.
 
-It is still being made. The game is built from Pallet Town to Vermilion City as the table below shows it, and the story is written from Professor Oak's welcome on through KOGA's SOULBADGE, the League, the Sevii Islands and MEWTWO; the table below says where the automatic play test has played it through, so expect faults past that. Let's Go's scenery and rooms are being fitted area by area: see [how far you can go today](#how-far-you-can-go-today). No game files come with it: setup uses your own copies of the games (see [your game files](#your-game-files)).
+It is still being made. The game is built from Pallet Town to Vermilion City as the table below shows it, and the story is written from Professor Oak's welcome on through KOGA's SOULBADGE, the League, the Sevii Islands and MEWTWO; the automatic play test has played it through from Professor Oak's welcome to the credits, though you will still meet faults. Let's Go's scenery and rooms are being fitted area by area: see [how far you can go today](#how-far-you-can-go-today). No game files come with it: setup uses your own copies of the games (see [your game files](#your-game-files)).
 
 <img src="docs/screenshots/readme-hero.jpg" width="100%" alt="Cerulean City by day: the player and a following Pokémon in front of the Pokémon Center, the houses and the town behind them">
 
 <sub>Cerulean City, your Pokémon beside you</sub>
 
-<!-- GIF SLOT: docs/screenshots/readme-opening.gif, the reel's opening (Fixer 2 films it). Not written until the file exists. -->
+<!-- GIF SLOT: the reel's opening as a GIF under docs/media (not docs/screenshots: a test counts that folder's pictures at the top). Not written until the file exists. -->
 
 [![Latest release](https://img.shields.io/github/v/release/navyas321/firered-reforged-3d?label=download)](https://github.com/navyas321/firered-reforged-3d/releases/latest)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-blue)
@@ -80,8 +80,8 @@ An area is **Done** when the automatic play test has played FireRed's story thro
 | Vermilion City | Partly done | The S.S. ANNE, CUT, LT. SURGE and the THUNDERBADGE | Yes | 32 of 34 | No wild Pokémon |
 | The rest of Kanto | Partly done | The POKéMON TOWER, Silph Co. and the badges from ERIKA's to GIOVANNI's | In part | All 107 | In part |
 | One, Two and Three Island | Partly done | The METEORITE, LOSTELLE and Mt. Ember's MOLTRES | In part | All 20 | Yes |
-| Route 23, Victory Road and the Indigo Plateau | Partly done | Not played through yet | Yes | All 8 | Yes |
-| The rest of the Sevii Islands | Partly done | Not played through yet | In part | All 42 | Yes |
+| Route 23, Victory Road and the Indigo Plateau | Done | Victory Road, the Elite Four and the Hall of Fame | Yes | All 8 | Yes |
+| The rest of the Sevii Islands | Partly done | The RUBY and the SAPPHIRE | In part | All 42 | Yes |
 
 Let's Go's scenery is fitted to every place outdoors and every cave in Kanto but two cave floors, Seafoam Islands B4F and Cerulean Cave B1F, which you walk as FireRed's own map in simple 3D blocks; Vermilion City's harbour and S.S. ANNE dock are laid out as in FireRed. Let's Go has no Sevii Islands, so their islands and caves are made from Let's Go's own pieces by rule, all but Berry Forest and Pattern Bush, which are simple ground with trees. Every building opens, and every room but the S.S. ANNE's dock and deck is built from Let's Go's furniture; the deck is Let's Go's own. Pokémon Centers heal your team and their PCs hold your boxes.
 
@@ -90,7 +90,6 @@ The areas that are not done can still be walked: every place from Pallet Town to
 ## What's coming
 
 - **A real world:** Let's Go's scenery on the last places drawn in plain blocks or made by rule, and Let's Go's own buildings where another place's stand in.
-- **The story played through** by the automatic play test in every area [the table](#how-far-you-can-go-today) still marks *Not played through yet*.
 - **Battles worth watching:** the Key Stone and Mega Evolution in the story, trainers with Megas.
 
 ## Install
@@ -184,7 +183,7 @@ Battle music and the fixed Let's Go models are made from your own files during s
 
 **What doesn't work yet?**
 
-- Where [the table](#how-far-you-can-go-today) says *Not played through yet*, the story is in the game and the automatic play test has not played it through, so expect faults there. Saffron City's gates open when you hand a guard the TEA.
+- Saffron City's gates open when you hand a guard the TEA.
 - In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop.
 
 The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
