@@ -941,7 +941,7 @@ class Wet(unittest.TestCase):
         wall = os.path.join(folder, 'wall.glb')
         soil = os.path.join(folder, 'soil.glb')
         hr.write_walk(soil, [((0, 0), 'soil05_com')], {}, [], [[0.0] * 8], 1)
-        wet_rules.write_bank(wall, [((1.5, -0.5), (1.5, 0.5), 0.0, 0.0, -0.6, (1, 0))], soil, 'soil05_com')
+        wet_rules.write_bank(wall, [((1.5, -0.5), (1.5, 0.5), -0.4, -0.4, -0.6, (1, 0))], soil, 'soil05_com')
         bed = os.path.join(folder, 'bed.glb')
         hr.write_walk(bed, [((2, 0), 'grass01_com'), ((3, 0), 'grass01_com')], {}, [], [[-2.0] * 8], 1)
         water = water_scene(folder, [2, 3], -0.5)
