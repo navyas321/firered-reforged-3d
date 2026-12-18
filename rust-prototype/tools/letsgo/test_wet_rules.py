@@ -1115,6 +1115,11 @@ class CoverCells(unittest.TestCase):
         self.assertAlmostEqual(self.area(a, -0.5, 1.5), 0.0, delta=0.05)
         self.assertAlmostEqual(self.area(b, -0.5, 1.5), 2.0, delta=0.05)
 
+    def test_a_winner_a_hair_short_of_a_cell_edge_still_wins_the_cell(self):
+        a, b = self.files([([0, 1], -0.5, dict(east=1.46)), ([0, 1], -0.5, dict(flip=True))])      # a ends 0.04 short of cell 1's east edge (samples lie 1/16 in from it)
+        wet_rules.cover_cells([a, b], -0.5)
+        self.assertAlmostEqual(self.area(b, -0.5, 1.5), 0.0, delta=0.05)
+
     def test_a_cell_the_winner_covers_only_in_part_keeps_both(self):
         a, b = self.files([([0, 1], -0.5, dict(east=1.0)), ([0, 1], -0.5, dict(flip=True))])      # a ends at x 1.0, half of cell 1
         wet_rules.cover_cells([a, b], -0.5)
