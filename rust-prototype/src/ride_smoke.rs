@@ -2543,12 +2543,16 @@ pub(super) fn drive(
                 };
                 let camera_arrived = now.is_some() && now == sm.cam_last;
                 sm.cam_last = now;
-                if loaded.settled(&s.game.map) && !s.dirty && !s.went_through && field.taken_in == s.game.map && camera_arrived && pipes.0 && !view.cut && people == 0 {
+                // BUG-59a65fbc (C17): a trainer's sighting or a talk that plays while the place is waited for keeps the field "in transition" for as long as its
+                // text box is open, and no key is pressed in this step: the wait never ended (1800 s). An open dialogue with that as the only thing the signal waits for
+                // is a place as settled as it will get; the script's own next step presses the keys.
+                let script_talk = s.game.dialogue.is_some() && !loaded.waiting.is_empty() && loaded.waiting.iter().all(|w| w == "the field is still taking the map in");
+                if (loaded.settled(&s.game.map) || script_talk) && !s.dirty && !s.went_through && field.taken_in == s.game.map && camera_arrived && pipes.0 && !view.cut && people == 0 {
                     sm.cam_last = None;
                     sm.check(&format!("the scenery of {} is loaded", s.game.map), true, "settled".into());
                     sm.next();
                 } else if sm.t % 600 == 0 {
-                    eprintln!("[ride-smoke] still waiting for the scenery of {}: {:?}; camera at {now:?}, arrived {camera_arrived}, pipelines idle {}, camera cut pending {}, people loading {people}", s.game.map, loaded.waiting, pipes.0, view.cut);
+                    eprintln!("[ride-smoke] step {} ({:?}) still waiting for the scenery of {}: {:?}; dialogue open {}; camera at {now:?}, arrived {camera_arrived}, pipelines idle {}, camera cut pending {}, people loading {people}", sm.at, sm.script.get(sm.at), s.game.map, loaded.waiting, s.game.dialogue.is_some(), pipes.0, view.cut);
                 }
             }
         }
