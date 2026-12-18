@@ -249,7 +249,7 @@ def _wide_rock_row():
 
 def test_the_wide_rock_fence_row_names_the_maps_the_triangle_rule_reaches():
     row = _wide_rock_row()
-    assert row['at'] == '1.1.1'
+    assert row['at'] == '1.2.0'
     assert sorted(row['areas']) == WIDE_ROCK_FENCE_MAPS
 
 
