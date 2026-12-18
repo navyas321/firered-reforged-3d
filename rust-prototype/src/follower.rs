@@ -180,6 +180,12 @@ impl Trail {
         self.settle();
     }
 
+    /// The player came through a door, stairs or a warp onto `head` on `map`, turned `facing` (a unit vector, x then z): the Pokemon is not
+    /// drawn inside him but on the cell behind him, the one opposite his facing, turned the way he is.
+    pub fn through_door(&mut self, map: &str, head: [f32; 2], facing: [f32; 2]) {
+        self.seed(map, [head[0] - facing[0], head[1] - facing[1]], head);
+    }
+
     /// Works out where the Pokemon is: `gap` of the way back from the head, and drops the way behind it.
     fn settle(&mut self) {
         let before = self.at;
@@ -532,12 +538,12 @@ mod tests {
     }
 
     #[test]
-    fn a_door_starts_it_at_the_player_and_a_map_edge_carries_it_across() {
+    fn a_look_with_no_seam_starts_it_at_the_player_and_a_map_edge_carries_it_across() {
         let mut t = Trail::default();
         t.reset("a", [5., 5.]);
         walk(&mut t, [5., 5.], [5., 4.], false);
         t.observe("b", [2., 2.], false, None);
-        assert_eq!((t.map(), t.at()), ("b", [2., 2.]), "a door: it comes through with him");
+        assert_eq!((t.map(), t.at()), ("b", [2., 2.]), "a look with no seam (a scene's, a still's): it starts where he is; a door of the field goes through through_door");
         let mut t = Trail::default();
         t.reset("a", [5., 1.]);
         walk(&mut t, [5., 1.], [5., 0.], false);
@@ -545,6 +551,37 @@ mod tests {
         t.observe("b", [7., 19.], false, Some([2., 20.]));
         assert_eq!(t.map(), "b");
         assert!(gap_between(t.at(), [7., 20.]) < 1e-3, "the cell he left, in the new map's coordinates: {:?}", t.at());
+    }
+
+    #[test]
+    fn after_a_door_it_stands_on_the_cell_behind_him_not_inside_him() {
+        for (facing, behind) in [([0., 1.], [2., 1.]), ([0., -1.], [2., 3.]), ([1., 0.], [1., 2.]), ([-1., 0.], [3., 2.])] {
+            let mut t = Trail::default();
+            t.reset("a", [5., 5.]);
+            walk(&mut t, [5., 5.], [5., 4.], false);
+            t.through_door("b", [2., 2.], facing);
+            assert_eq!(t.map(), "b");
+            assert!(gap_between(t.at(), behind) < 1e-3, "facing {facing:?}: on the cell behind him {behind:?}, not on his own: {:?}", t.at());
+            assert_eq!(t.facing(), facing, "turned the way he is");
+            assert!(!t.moving(), "it has not walked: it stands there");
+        }
+    }
+
+    #[test]
+    fn after_a_door_his_first_step_has_it_walk_on_from_behind_him() {
+        let mut t = Trail::default();
+        t.through_door("b", [2., 2.], [0., 1.]);
+        walk_in(&mut t, "b", [2., 2.], [2., 3.]);
+        assert!(gap_between(t.at(), [2., 2.]) < 1e-3, "on the cell he left, one behind him: {:?}", t.at());
+        assert_eq!(t.facing(), [0., 1.]);
+    }
+
+    fn walk_in(trail: &mut Trail, map: &str, from: [f32; 2], to: [f32; 2]) {
+        let n = (gap_between(from, to).ceil() as usize).max(1) * 16;
+        for i in 1..=n {
+            let f = i as f32 / n as f32;
+            trail.observe(map, [from[0] + (to[0] - from[0]) * f, from[1] + (to[1] - from[1]) * f], false, None);
+        }
     }
 
     #[test]
