@@ -1483,6 +1483,7 @@ fn main() {
             args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + 2)).map_or_else(|| base.join("walk-stills"), PathBuf::from)
         }), base.join("roam-smoke-result.json")))
         .add_systems(PreUpdate, walk_stills::drive.after(gamepad::translate))
+        .add_systems(Update, models::swim_rings.after(models::update))
         .add_systems(Update, walk_stills::capture.after(models::update))
         .add_systems(Update, door_panels::animate.after(models::update))
         .insert_resource({
@@ -1702,7 +1703,7 @@ fn main() {
         .add_systems(Update, scenery_loaded::track.after(scenery_fit::fit).after(presentation::release_pieces))
         .add_systems(PostUpdate, display::pointer)
         .add_systems(Update, scene_anim::play.after(letsgo_material::swap))
-        .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, presentation::cut_wall_view, letsgo_material::fade_diag, letsgo_material::clear_near_eye).chain())
+        .add_systems(Update, (letsgo_material::swap, letsgo_material::pool_water, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, presentation::cut_wall_view, letsgo_material::fade_diag, letsgo_material::clear_near_eye).chain())
         .add_systems(
             Update,
             (

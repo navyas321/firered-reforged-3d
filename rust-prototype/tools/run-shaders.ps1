@@ -3,10 +3,11 @@
 # the same commit. On 12-10 a line exe ran with the shader of the worktree whose tools started it (#984's, one vec4 longer): about 28,000
 # wgpu validation errors, a memory climb to 30 GB and a lost device. Dot-sourced by run-smoke.ps1 and test-run-smoke.ps1. ASCII only.
 #
-# Resolve-RunShader returns the file to copy, or throws by name BEFORE the game starts:
+# Resolve-RunShader returns the file to copy, or throws by name BEFORE the game starts (only when the commit's shader cannot be read):
 #  1. the exe's own file beside it (<exe folder>\shaders\letsgo_field.wgsl: fetch-ci-exe.ps1 puts it there) when there is one;
 #  2. else an exe built from this tree's working state (a -dirty- stamp, or unstamped): this tree's file;
-#  3. else the exe's commit (its stamp): this tree's file must be the same text as that commit's, read with git; when it is not, or the
+#  3. else the exe's commit (its stamp): this tree's file when it is the same text as that commit's, read with git; when it is not, the
+#     run uses that commit's own text (written to a file in the temp folder, named by the commit) and says so; when the
 #     commit cannot be read, the run stops and says so.
 function Resolve-RunShader([string]$Exe, [string]$Commit, [string]$Root) {
     $own = Join-Path (Split-Path $Exe -Parent) 'shaders\letsgo_field.wgsl'
@@ -25,7 +26,13 @@ function Resolve-RunShader([string]$Exe, [string]$Commit, [string]$Root) {
     $mine = (Get-Content -Raw -LiteralPath $tree) -replace "`r`n", "`n"
     $want = ($theirs -join "`n") -replace "`r`n", "`n"
     if ($mine.TrimEnd() -ne $want.TrimEnd()) {
-        throw "the shader of this tree ($tree) is not the one the exe $Exe was built with (commit $Commit): the game would draw with a uniform of another size; run it from a tree at that commit, or from a folder fetch-ci-exe.ps1 made (its shaders folder is used)"
+        # Owner 12-17: the run does not stop here any more. The commit's own text is already in hand: the run uses it (a file of its own in
+        # the temp folder, named by the commit, so a build folder that is built again never keeps a stale shader beside its exe) and says so.
+        $short = $Commit.Substring(0, [Math]::Min(12, $Commit.Length))
+        $use = Join-Path ([IO.Path]::GetTempPath()) "fr3d-shader-$short-letsgo_field.wgsl"
+        [IO.File]::WriteAllText($use, ($want.TrimEnd() + "`n"), (New-Object Text.UTF8Encoding($false)))
+        Write-Host "shader: this tree's letsgo_field.wgsl is not the one of the exe's commit $short; the run uses that commit's own ($use)"
+        return $use
     }
     return $tree
 }

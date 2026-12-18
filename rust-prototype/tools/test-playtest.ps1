@@ -642,7 +642,11 @@ try {
     $legRow = { param($id) @((Get-Content -Raw $tpv | ConvertFrom-Json).rows) | Where-Object { $_.id -eq $id } }
     $otherBuild = '1' * 40
     & $setPartial $otherBuild
-    $vo = Run-Playtest @('-Round', '-Only', 'K01')
+    # Loud void (round 128 lost 11 minutes to a silent one): without -StartFromEarlierState the round stops on its first line and changes nothing.
+    $vstop = Run-Playtest @('-Round', '-Only', 'K01')
+    $k1s = & $legRow 'K01'
+    Check ($vstop -match 'ROUND STOPPED: .*K01' -and (Test-Path $resV) -and -not (Test-Path "$resV.void") -and "$($k1s.state)" -eq 'partial' -and [int]$k1s.runs -eq 1) 'a round whose build would void a resume says ROUND STOPPED, keeps the resume and plays nothing'
+    $vo = Run-Playtest @('-Round', '-Only', 'K01', '-StartFromEarlierState')
     $k1v = & $legRow 'K01'
     Check ($vo -match 'leg K01: resume state .*K01\.resume\.json was written by build' -and (Test-Path "$resV.void") -and -not (Test-Path $resV)) "a round on another build marks the resume state void by name ($resV.void)"
     Check ([int]$k1v.runs -eq 2 -and "$($k1v.commit)" -eq $goodStamp) "and plays the leg again from its start on the round's build (runs $($k1v.runs), commit $($k1v.commit))"
@@ -741,7 +745,7 @@ try {
     Check ($vw -match 'differ in play-test files only, kept' -and $vw -notmatch 'was written by build .* void' -and -not (Test-Path "$resV.void") -and (Test-Path $resV)) "a resume written by another build is kept when the builds differ in play-test files only"
     $env:FR3D_PLAYTEST_STANDIN_STAMP_FILE = (New-StampFile 'stamp-game.bin' $gameCommit)
     & $setPartial $routeCommit
-    $vg = Run-Playtest @('-Round', '-Only', 'K01')
+    $vg = Run-Playtest @('-Round', '-Only', 'K01', '-StartFromEarlierState')
     Check ($vg -match 'was written by build .* void' -and (Test-Path "$resV.void") -and -not (Test-Path $resV)) "and voided when a game file (src/field_x.rs) differs too"
     Remove-Item -LiteralPath "$resV.void" -Force -ErrorAction SilentlyContinue
     & git -C $wt reset -q --hard $routeCommit      # (the game change above is not part of this one)
@@ -755,7 +759,7 @@ try {
     $otherCommit = (& git -C $wt rev-parse HEAD).Trim()
     $env:FR3D_PLAYTEST_STANDIN_STAMP_FILE = (New-StampFile 'stamp-other.bin' $otherCommit)
     & $setPartial $routeCommit
-    $vo2 = Run-Playtest @('-Round', '-Only', 'K01')
+    $vo2 = Run-Playtest @('-Round', '-Only', 'K01', '-StartFromEarlierState')
     Check ($vo2 -match 'differ in play-test files only, kept' -and -not (Test-Path "$resV.void") -and (Test-Path $resV)) "a resume is kept when only .gitattributes and data/provenance.json differ"
     Set-Content -Encoding ascii (Join-Path $wt 'rust-prototype\data\world.json') '{"maps":[]}'
     & git -c user.name=t -c user.email=t@example.com -C $wt add rust-prototype/data/world.json
@@ -763,7 +767,7 @@ try {
     $dataCommit = (& git -C $wt rev-parse HEAD).Trim()
     $env:FR3D_PLAYTEST_STANDIN_STAMP_FILE = (New-StampFile 'stamp-data.bin' $dataCommit)
     & $setPartial $routeCommit
-    $vd = Run-Playtest @('-Round', '-Only', 'K01')
+    $vd = Run-Playtest @('-Round', '-Only', 'K01', '-StartFromEarlierState')
     Check ($vd -match 'was written by build .* void' -and (Test-Path "$resV.void") -and -not (Test-Path $resV)) "and voided when the game's real data (data/world.json) differs"
     Remove-Item -LiteralPath "$resV.void" -Force -ErrorAction SilentlyContinue
     & git -C $wt reset -q --hard $routeCommit
@@ -978,7 +982,7 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     $pfProveNoAssets = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Prove -Id BUG-0pf0c090 -Wt $pfWt 2>&1 | Out-String
     $pfProveNoCode = $LASTEXITCODE
     # A foot-slide check measures the made models in the assets folder: with none named it stops by name (it is not a check that reads no assets), the record stays open.
-    Check ($pfProveNoAssets -match 'no assets folder named' -and $pfProveNoAssets -match 'install-copy-0\.19\.4' -and $pfProveNoCode -eq 1 -and $pfProveNoAssets -notmatch 'PROVE BUG-0pf0c090: (FIXED|NOT FIXED)' -and (Test-Path -LiteralPath $pfRecPath)) "-Prove of a record of a foot-slide check, with no -Assets, stops by name and the record stays open (exit $pfProveNoCode)"
+    Check ($pfProveNoAssets -match 'no assets folder named' -and $pfProveNoAssets -match 'PLAY_INSTALL' -and $pfProveNoCode -eq 1 -and $pfProveNoAssets -notmatch 'PROVE BUG-0pf0c090: (FIXED|NOT FIXED)' -and (Test-Path -LiteralPath $pfRecPath)) "-Prove of a record of a foot-slide check, with no -Assets, stops by name and the record stays open (exit $pfProveNoCode)"
     $pfProveClean = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Prove -Id BUG-0pf0c090 -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
     Check ($pfProveClean -match 'PROVE BUG-0pf0c090' -and $pfProveClean -notmatch 'uncommitted') "-Prove of that record on a clean worktree runs the check and is not refused ($(("$pfProveClean" -replace '\s+', ' ').Trim()))"
     $pfOut5 = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Round -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
@@ -1148,7 +1152,7 @@ foreach ($c in $naCases) {
     $naA = $c.args
     $naOut = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest @naA -Wt $wt 2>&1 | Out-String
     $naCode = $LASTEXITCODE
-    Check ($naCode -eq 3 -and $naOut -match 'no assets folder named' -and $naOut -match 'install-copy-0\.19\.4' -and $naOut -match '-Assets') "no -Assets: $($c.name) stops by name, says which folder to name, and starts no game (exit $naCode)"
+    Check ($naCode -eq 3 -and $naOut -match 'no assets folder named' -and $naOut -match 'PLAY_INSTALL' -and $naOut -match '-Assets') "no -Assets: $($c.name) stops by name, says which folder to name, and starts no game (exit $naCode)"
 }
 # A run that never reads assets is not refused for lacking -Assets: a -Round -NoLegs (no game, no exe) ends as it does WITH an assets folder: exit 0 and the line 'round: nothing to play' (both runs are checked for exactly those two things).
 $nxWt = Join-Path $top 'na-wt'
@@ -1179,7 +1183,7 @@ Check (([regex]::Matches($ctSrc, '-ne ''foot-slide''\) \{ "[$]Assets" \} else \{
 # A foot-slide check measures the made models in the assets folder: -Check and -Prove with none named stop by name (only a cargo-test check reads no assets).
 $fsOut = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest -Check -Id C09 -Wt $nxWt 2>&1 | Out-String
 $fsCode = $LASTEXITCODE
-Check ($fsCode -eq 1 -and $fsOut -match 'no assets folder named' -and $fsOut -match 'install-copy-0\.19\.4') "no -Assets: -Check of a foot-slide check stops by name (exit $fsCode)"
+Check ($fsCode -eq 1 -and $fsOut -match 'no assets folder named' -and $fsOut -match 'PLAY_INSTALL') "no -Assets: -Check of a foot-slide check stops by name (exit $fsCode)"
 # A waiting proof saved with an empty assets field (an old file) is not played on a made-up folder: the round that picks it up stops by name (exit 1).
 $waWt = Join-Path $top 'wa-wt'
 New-Item -ItemType Directory -Force (Join-Path $waWt 'rust-prototype') | Out-Null
@@ -1193,7 +1197,7 @@ New-Item -ItemType Directory -Force $waDir | Out-Null
 '{"id":"BUG-0wa0c011","exe":"' + ($naExe.Replace([string][char]92, '/')) + '","wt":"' + ($waWt.Replace([string][char]92, '/')) + '","assets":"","pr":"","queued":"2026-12-10T00:00:00Z","resume_state":"","resume_after":"","reached_seen":[]}' | Set-Content -Encoding ascii (Join-Path $waDir 'BUG-0wa0c011.json')
 $waOut = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest -Round -Wt $waWt 2>&1 | Out-String
 $waCode = $LASTEXITCODE
-Check ($waCode -eq 1 -and $waOut -match 'no assets folder named' -and $waOut -match 'install-copy-0\.19\.4') "no -Assets: a round that picks up a waiting proof saved with an empty assets field stops by name and starts no game (exit ${waCode}: $(("$waOut" -replace '\s+', ' ').Trim()))"
+Check ($waCode -eq 1 -and $waOut -match 'no assets folder named' -and $waOut -match 'PLAY_INSTALL') "no -Assets: a round that picks up a waiting proof saved with an empty assets field stops by name and starts no game (exit ${waCode}: $(("$waOut" -replace '\s+', ' ').Trim()))"
 Remove-Item -LiteralPath (Join-Path $waDir 'BUG-0wa0c011.json') -Force
 $naSrc = [IO.File]::ReadAllText((Join-Path $here 'playtest.ps1'))
 Check ($naSrc -notmatch 'DefaultAssets' -and $naSrc -notmatch 'output-smoke\x27\)') 'no -Assets: playtest.ps1 holds no default assets folder (tail-wt output-smoke is gone)'

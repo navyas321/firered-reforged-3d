@@ -297,7 +297,7 @@ Remove-Item $mine -Force
     if (-not $copyFault) { $wrong += "run-smoke.ps1 does not say, after the run's own failure, that its files could not be copied (reason: $reason; said: $saidBad)" }
     if (-not $wired) { $wrong += "run-smoke.ps1 does not copy a failed run to its failed-runs folder and name it in its error (said: $said)" }
     # Row picture-run-uses-the-exes-own-shaders: the shader the game reads beside the exe is the exe's own; a run whose shader is of another
-    # commit stops by name before the game starts (12-10: a line exe ran with #984's longer uniform: ~28,000 validation errors, 30 GB, a lost device).
+    # commit gets that commit's own shader text, and a commit that cannot be read stops by name before the game starts (12-10: a line exe ran with #984's longer uniform: ~28,000 validation errors, 30 GB, a lost device).
     . (Join-Path $PSScriptRoot 'run-shaders.ps1')
     $repo = Join-Path $top 'shader-repo'
     $rt = Join-Path $repo 'rust-prototype'
@@ -318,18 +318,19 @@ Remove-Item $mine -Force
     Set-Content -Encoding ascii $sh 'struct Fade { a: vec4<f32>, f: vec4<f32>, }'
     $got.dirty = Resolve-RunShader $exeF "$c1-dirty-abc" $rt
     $got.unstamped = Resolve-RunShader $exeF 'unstamped' $rt
-    $different = ''; try { [void](Resolve-RunShader $exeF $c1 $rt) } catch { $different = $_.Exception.Message }
+    # (owner 12-17) a tree whose shader is of another commit no longer stops the run: the run gets the exe's commit's own text, never this tree's
+    $different = ''; $differentText = ''; try { $different = Resolve-RunShader $exeF $c1 $rt 6>$null; $differentText = (Get-Content -Raw -LiteralPath $different).Trim() } catch { $different = 'THREW: ' + $_.Exception.Message }
     $unknown = ''; try { [void](Resolve-RunShader $exeF ('0' * 40) $rt) } catch { $unknown = $_.Exception.Message }
     New-Item -ItemType Directory -Force (Join-Path $exeDir 'shaders') | Out-Null
     Set-Content -Encoding ascii (Join-Path $exeDir 'shaders\letsgo_field.wgsl') 'the exe''s own'
     $own = Resolve-RunShader $exeF $c1 $rt
     $shOk = $got.same -eq $sh -and $got.dirty -eq $sh -and $got.unstamped -eq $sh -and
-        $different -match 'is not the one the exe' -and $unknown -match 'cannot be read' -and $own -eq (Join-Path $exeDir 'shaders\letsgo_field.wgsl')
+        $different -ne $sh -and $differentText -eq 'struct Fade { a: vec4<f32>, }' -and $unknown -match 'cannot be read' -and $own -eq (Join-Path $exeDir 'shaders\letsgo_field.wgsl')
     # run-smoke.ps1 asks before it takes the machine lock or starts anything, and copies that file beside the game.
     $rtext = Get-Content -Raw $runner
     $shWired = $rtext.IndexOf('Resolve-RunShader $Exe $Commit $root') -gt 0 -and $rtext.IndexOf('Resolve-RunShader $Exe $Commit $root') -lt $rtext.IndexOf('Enter-PcLock -Slot heavy') -and
         $rtext.Contains("Copy-Item -Force `$shaderFile (Join-Path `$shaders 'letsgo_field.wgsl')")
-    Write-Output ('{0,-12} {1}' -f 'shaders', $(if ($shOk -and $shWired) { 'the exe''s own shader, or this tree''s only when it is the exe''s commit''s; else the run stops by name' } else { "WRONG: resolve=$shOk wired=$shWired same=$($got.same) different=$different unknown=$unknown" }))
+    Write-Output ('{0,-12} {1}' -f 'shaders', $(if ($shOk -and $shWired) { 'the exe''s own shader, or this tree''s only when it is the exe''s commit''s, else that commit''s own text; a commit that cannot be read stops the run by name' } else { "WRONG: resolve=$shOk wired=$shWired same=$($got.same) different=$different unknown=$unknown" }))
     if (-not $shOk) { $wrong += 'Resolve-RunShader did not pick or refuse the shader as the rule says' }
     if (-not $shWired) { $wrong += 'run-smoke.ps1 does not resolve the shader before the machine lock and copy it beside the game' }
     # -Preflight: the checks of the first seconds, alone. Exit 0 with 'preflight ok: ...' when the exe (a clean stamp), its shader (the file beside it), the assets folder and
