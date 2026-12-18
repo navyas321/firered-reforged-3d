@@ -64,6 +64,12 @@ pub fn choose_edged(stride: [f32; 3], edge: [f32; 3], pace: f32) -> Choice {
     }
 }
 
+/// STUB (foot-hop): whether a model whose importer wrote `hop_over` (the lowest FireRed pace its feet cannot keep, 0 = none) hops on its
+/// standing clip at `pace` instead of playing a Walk or Run clip.
+pub fn hops(_hop_over: f32, _pace: Option<f32>) -> bool {
+    false
+}
+
 /// While a movement goes on the clip it plays is kept as long as its rate is inside RATE_LO / KEEP_BAND ..= RATE_HI *
 /// KEEP_BAND and not much further from 1 than the other clip's would be (a stick tilted a little more or less, or
 /// wobbling at the edge of the range, does not swap the clip; the player's walk becoming his run does, because the other
@@ -245,6 +251,18 @@ mod tests {
         // the edge belongs to its own clip: Walk's edge does not lift Run's cap
         let c = choose_edged(stride, [0., 4.95, 0.], run);
         assert!(c.rate == RATE_EDGE, "{c:?}");
+    }
+
+    /// foot-hop: a model with a written `hop_over` hops (the standing clip, lifted) at that pace and above it, and plays its clip below it; one
+    /// without (0), a pace not known and a pace that is not a number never hop.
+    #[test]
+    fn a_follower_hops_at_its_written_pace_and_above_and_plays_its_clip_below() {
+        let (walk, run) = (step_pace(1., 16), step_pace(1., 8));
+        assert!(hops(walk, Some(walk)) && hops(walk, Some(run)), "nincada-like: hop at a walk and at a run");
+        assert!(!hops(run, Some(walk)) && hops(run, Some(run)), "trapinch-like: its clip at a walk, the hop at a run");
+        assert!(!hops(0., Some(walk)) && !hops(0., Some(run)), "a model with no hop_over plays its clip");
+        assert!(!hops(walk, None) && !hops(walk, Some(f32::NAN)) && !hops(f32::NAN, Some(run)) && !hops(-1., Some(run)));
+        assert!(hops(7.466, Some(step_pace(1., 8))), "the pace of a run of 8 ticks reaches a hop_over written from it (float noise)");
     }
 
     #[test]

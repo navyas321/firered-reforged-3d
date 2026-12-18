@@ -698,6 +698,12 @@ def gait_for(walk, run, pace, edges=None):
     return clip, min(rate, edge_of(clip)), True
 
 
+def choose_hop_over(clips, bound=SLIDE_BOUND_CM, edges=None, slide=None):
+    """STUB (foot-hop): the lowest of FireRed's two paces (WALK_CELLS_S, RUN_CELLS_S) at which the clip the game plays is held below its true rate
+    and its feet slide over `bound`; None when there is none. `clips` = {'Walk': (dur, paths, stride), 'Run': ...}."""
+    return None
+
+
 def clip_rows(path, recorded, key=''):
     """One row per walking clip of a made model."""
     rig = Rig(path)

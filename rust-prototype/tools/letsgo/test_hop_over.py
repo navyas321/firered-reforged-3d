@@ -1,0 +1,49 @@
+"""foot-hop (design FOOT-SLIDE-EIGHT option b): stride_speed.choose_hop_over, on made-up numbers (a stand-in for slide_cm) and on made clips.
+No game file. Run: python -I -m pytest -q tools/letsgo/test_hop_over.py"""
+import os, sys, tempfile
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import stride_speed as S
+import test_stride_speed as ts
+
+WALK, RUN = S.WALK_CELLS_S, S.RUN_CELLS_S
+
+
+def clips_of(walk, run):
+    """{'Walk': (dur, paths, stride), 'Run': ...} with no paths: only the numbers a stand-in slide reads."""
+    return {name: (1.0, None, s) for name, s in (('Walk', walk), ('Run', run)) if s}
+
+
+def slide_by(table):
+    """A stand-in for slide_cm: the slide (cm) by (pace, rate), both rounded to 2 places, 0 where the table has none."""
+    return lambda paths, dur, ground, rate: table.get((round(ground, 2), round(rate, 2)), 0.0)
+
+
+def test_a_kind_whose_feet_cannot_keep_a_walk_hops_from_the_walk_up():
+    # nincada: Walk stride 0.303, Run 0.603; at a walk (3.733) the nearer clip is Run at 6.19x, held at 3.0; at a run 12.4x held at 3.0
+    table = {(round(WALK, 2), 3.0): 27.8, (round(RUN, 2), 3.0): 40.7}
+    assert S.choose_hop_over(clips_of(0.303, 0.603), slide=slide_by(table)) == WALK
+
+
+def test_a_kind_that_keeps_a_walk_and_not_a_run_hops_from_the_run_up():
+    # trapinch: at a walk 5.8 cm (under the bound), at a run 8.73 cm
+    table = {(round(WALK, 2), 3.0): 5.8, (round(RUN, 2), 3.0): 8.73}
+    assert S.choose_hop_over(clips_of(0.101, 0.626), slide=slide_by(table)) == RUN
+
+
+def test_a_passing_clip_a_clip_with_its_rate_and_a_clip_inside_the_range_have_none():
+    # skitty: held at 3.0 but only 5.43 cm: under the bound
+    assert S.choose_hop_over(clips_of(0.286, 1.107), slide=slide_by({(round(RUN, 2), 3.0): 5.43, (round(WALK, 2), 3.0): 2.0})) is None
+    # ariados with its written rate: not held below its true rate, so there is nothing to hop for
+    assert S.choose_hop_over(clips_of(0.76, 1.515), edges=[0, 0, 4.95], slide=slide_by({(round(RUN, 2), 4.93): 1.66, (round(WALK, 2), 2.46): 1.0})) is None
+    # a kind whose clips run inside 0.6..2.5 at both paces (a person): none, whatever the stand-in says
+    assert S.choose_hop_over(clips_of(1.125, 4.76), slide=lambda *a: 99.0) is None
+    # no stride at all (a flier, a crawler with no foot): none
+    assert S.choose_hop_over({}, slide=lambda *a: 99.0) is None
+
+
+def test_a_made_steady_clip_is_given_no_hop_over_by_the_importer(tmp_path=None):
+    with tempfile.TemporaryDirectory() as d:
+        walk, run = os.path.join(d, 'walk.glb'), os.path.join(d, 'run.glb')
+        ts.make_glb(walk, ts.CYCLE, clip='Walk')
+        ts.make_glb(run, ts.CYCLE, clip='Run')     # held at 3.0 today but given its true rate (clip_rate): nothing to hop for
+        assert 'hop_over' not in S.measure_glb(walk) and 'hop_over' not in S.measure_glb(run)
