@@ -186,9 +186,7 @@ def test_a_flat_island_at_minus_2_62_beside_the_sea_at_minus_0_5_comes_up_to_the
 
 
 def _real_maps():
-    import json
-    path = os.path.join(HERE, '..', '..', 'data', 'world.json')
-    return {m['id']: m for m in json.load(open(path, encoding='utf-8'))['maps']}
+    return field.world()
 
 
 def test_the_sea_across_cinnabars_two_borders_is_one_sea_that_never_lifts():
