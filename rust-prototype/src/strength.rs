@@ -34,7 +34,7 @@ impl Game {
             return false;
         }
         let m = world.map(&id);
-        let Some(boulder) = m.npcs.iter().find(|n| n.at == at && n.leaving.is_none() && !n.invisible && n.pushable()) else { return false };
+        let Some(boulder) = m.npcs.iter().find(|n| n.at == at && !n.invisible && n.pushable()) else { return false };
         // The boulder never leaves its map and never goes onto a door of a cave; its own collision (height, terrain, objects) decides the rest.
         let to = at.offset(d);
         if world.destination(&id, to) != Some((id.clone(), to)) || m.behavior(to) == MB_CAVE_DOOR {
@@ -44,6 +44,7 @@ impl Game {
         if !truck && collision(world, &id, at, boulder.elevation, d) != Collision::None {
             return false;
         }
+        self.leaving_seen = boulder.leaving.map(|l| (at, l));
         self.facing = d;
         self.continuous = false;
         self.pushing = PUSH_FRAMES;
@@ -145,4 +146,19 @@ mod tests {
         assert!(strong(&modern) && !modern.events.flag_get(crate::field_move::FLAG_SYS_USE_STRENGTH));
     }
 
+    /// A boulder the world's data still names as leaving a cell (a push cut short by a battle) is pushed again: whether it is still
+    /// moving is the room's people's to say (Actors::push_boulder refuses one that is), not a stale "leaving" left in the world's data.
+    #[test]
+    fn a_boulder_with_a_stale_leaving_cell_can_be_pushed_again() {
+        let mut w = World::load(&crate::game_data("world.json")).unwrap();
+        let m = w.maps.iter_mut().find(|m| m.id == "safari_wardens_house").unwrap();
+        let b = m.npcs.iter_mut().find(|n| n.at == Cell(11, 6)).unwrap();
+        b.leaving = Some(Cell(12, 6));
+        let mut g = Game::new(&w, "safari_wardens_house");
+        g.position = Cell(12, 6);
+        g.facing = WEST;
+        g.strength = true;
+        g.tick(&w, Input { direction: Some(WEST), run: false, interact: false });
+        assert_eq!(g.pending_push, Some((Cell(11, 6), WEST)));
+    }
 }
