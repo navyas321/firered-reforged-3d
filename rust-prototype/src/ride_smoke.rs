@@ -599,7 +599,7 @@ fn gym_script() -> Vec<Step> {
 }
 
 /// What a TalkTo step does on a frame (BUG-62b49e98): the key is pressed only on frames the field has been quiet (nothing rebuilding, no scene), every 20
-/// frames from the tenth quiet one, until a dialogue or a script has started; a talk that never starts fails after 600 frames. Stub: the old single press.
+/// frames from the tenth quiet one, until a dialogue or a script has started; a talk that never starts fails after 600 frames.
 #[derive(Debug, PartialEq, Clone, Copy)]
 enum Talk {
     Wait,
@@ -609,8 +609,15 @@ enum Talk {
 }
 
 fn talk_move(quiet_for: u32, t: u32, started: bool) -> Talk {
-    let _ = (quiet_for, started);
-    if t == 20 { Talk::Press } else { Talk::Wait }
+    if started {
+        Talk::Started
+    } else if t > 600 {
+        Talk::GiveUp
+    } else if quiet_for >= 10 && (quiet_for - 10) % 20 == 0 {
+        Talk::Press
+    } else {
+        Talk::Wait
+    }
 }
 
 fn daycare_script() -> Vec<Step> {
@@ -630,7 +637,7 @@ fn daycare_script() -> Vec<Step> {
     v.extend([Step::TalkTo(WOMAN), Step::Wait(60), Step::Shot("ride-daycare-08-woman-asks"), Step::Mash]);
     v.extend([Step::Check("four island: two POKeMON left with the woman, the team down to one, a score of 70")]);
     v.extend([Step::WalkUntilEggWaiting, Step::Check("four island: the Day Care has counted steps and the man has an egg")]);
-    v.extend([Step::Place("four_island", 12, 13, Cell(0, -1)), Step::Scenery, Step::TalkTo(MAN4), Step::Wait(60), Step::Shot("ride-daycare-09-man-has-an-egg"), Step::Mash]);
+    v.extend([Step::Place("four_island", 12, 13, Cell(0, -1)), Step::Scenery, Step::Wait(120), Step::Mash, Step::TalkTo(MAN4), Step::Wait(60), Step::Shot("ride-daycare-09-man-has-an-egg"), Step::Mash]);
     v.extend([Step::Check("four island: the man gives the egg, a PIDGEY egg in the team")]);
     v.extend([Step::SetEggCycles(1), Step::Place("four_island_day_care", 6, 6, Cell(0, -1)), Step::Scenery, Step::WalkUntilHatch, Step::HatchScene, Step::Wait(30)]);
     v.extend([Step::Check("four island: the egg hatched, a PIDGEY of level 5 and no egg left"), Step::Wait(10)]);
@@ -1357,16 +1364,34 @@ pub(super) fn drive(
                 })
             });
             if sm.t == 1 {
+                sm.free_for = 0;
                 match found {
                     Some((c, face)) => {
                         let id = s.game.map.clone();
                         s.place(&id, c, Some(face));
                     }
-                    None => sm.check("someone to talk to", false, format!("{script}: person {person:?}")),
+                    None => {
+                        sm.check("someone to talk to", false, format!("{script}: person {person:?}"));
+                        sm.next();
+                    }
                 }
-            } else if sm.t == 20 {
-                keys.press(KeyCode::Space);
-                sm.next();
+            } else {
+                // BUG-62b49e98: the key goes in only while the field is quiet, again every 20 frames, until the talk has started.
+                let started = s.game.dialogue.is_some() || s.game.script_locked || s.game.pending_script.is_some();
+                if field.active() || started { sm.free_for = 0 } else { sm.free_for += 1 }
+                match talk_move(sm.free_for, sm.t, started) {
+                    Talk::Press => keys.press(KeyCode::Space),
+                    Talk::Started => {
+                        sm.free_for = 0;
+                        sm.next();
+                    }
+                    Talk::GiveUp => {
+                        sm.check("the talk started", false, format!("{script}: no dialogue or script after 600 frames"));
+                        sm.free_for = 0;
+                        sm.next();
+                    }
+                    Talk::Wait => {}
+                }
             }
         }
         Step::Mash => {
