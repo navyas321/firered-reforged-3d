@@ -913,12 +913,7 @@ pub(super) fn swap(
         if shader.starts_with("FieldEncGrassShader") { flags |= F_GRASS; }
         if lg["building"].as_u64() == Some(1) { flags |= F_BUILDING; }
         if lg["foliage"].as_u64() == Some(1) { flags |= F_LEAVES; }
-        if kind == KIND_TREE && !uses_ramp(lg["tex1"].as_str()) {
-            // S-6: the importer says what a tree's second picture is: a ramp the light is looked up in, or another
-            // colour picture, which is no ramp (read as one it drew the conifers grey-white). A file that does not say
-            // (made before recipe 4: Pallet Town, Route 1) draws as it always did.
-            flags &= !(1 << 1);
-        }
+        flags = tree_bits(kind, shader, flags);
         let discard = lg["discard"].as_f64().unwrap_or(0.) as f32;
         let discard = if kind == KIND_WATER { 0. } else if matches!(base.alpha_mode, AlphaMode::Mask(_)) { discard.clamp(0.0, 0.6).max(if discard > 0. { 0.35 } else { 0. }) } else { 0. };
         let scroll: Vec<f32> = lg["scroll"].as_array().into_iter().flatten().filter_map(|x| x.as_f64()).map(|x| x as f32).collect();
@@ -1093,10 +1088,40 @@ fn lg_blend(lg: &serde_json::Value) -> Result<Option<(AlphaMode, bool)>, String>
     }
 }
 
-/// Whether a tree is lit from its second picture as a colour ramp: yes unless the importer says that picture is another
-/// colour picture (`tex1` is "picture"); a file that says nothing keeps its old drawing (the ramp).
-fn uses_ramp(tex1: Option<&str>) -> bool {
-    tex1 != Some("picture")
+/// Whether a tree is drawn from its second picture as a colour ramp, read by height: a Let's Go broadleaf tree
+/// (FieldTreeShader04 or 05) is, whatever the file's `tex1` says; a conifer (02), a hedge (01) or anything else is not.
+fn uses_ramp(shader: &str) -> bool {
+    let _ = shader;
+    false // STUB
+}
+
+/// A material's flag bits with the ramp bit (bit 1) cleared when the material is a tree that does not use a ramp.
+fn tree_bits(kind: u32, shader: &str, flags: u32) -> u32 {
+    let _ = (kind, shader);
+    flags // STUB
+}
+
+/// Whether a mesh of this material takes nothing from its vertex colours (a broadleaf tree: its colour is its ramp's).
+pub(super) fn wants_plain_vertices(lg: &serde_json::Value) -> bool {
+    let _ = lg;
+    false // STUB
+}
+
+/// Takes `ATTRIBUTE_COLOR` off a mesh; true when there was one to take off.
+pub(super) fn plain_vertices(mesh: &mut Mesh) -> bool {
+    let _ = mesh;
+    false // STUB
+}
+
+/// Marks a mesh entity `plain_broadleaf_trees` has seen.
+#[derive(Component)]
+pub(super) struct PlainSeen;
+pub(super) fn plain_broadleaf_trees(
+    mut c: Commands,
+    drawn: Query<(Entity, &Mesh3d, &GltfMaterialExtras), Without<PlainSeen>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    let _ = (&mut c, &drawn, &mut meshes); // STUB
 }
 
 /// How far the camera's view of the player is faded through scenery (S-12): the radius round the line from the eye to the
@@ -1695,7 +1720,7 @@ pub(super) fn sky(
 
 #[cfg(test)]
 mod tests {
-    use super::{CharShading, is_eye_material, keeps_painted_darks, uses_ramp, KIND_CHAR, KIND_TREE};
+    use super::{CharShading, is_eye_material, keeps_painted_darks, tree_bits, uses_ramp, KIND_CHAR, KIND_TREE};
 
     /// Every blend the Brilliant Diamond importer can write (its BLENDS tuple, read from tools/letsgo/bdsp_eyes.py) builds its own alpha mode, and a
     /// name it does not write is an error, never a silent plain blend.
@@ -1772,12 +1797,37 @@ mod tests {
         assert_eq!(of(&["game.exe", "--char-shading"]).name(), "classic-colour");
     }
 
-    /// S-6: only a tree whose second picture the importer calls another colour picture is not lit from it as a ramp;
-    /// a material file made before the importer said so (no `tex1`) keeps the ramp.
+    /// A Let's Go broadleaf tree (FieldTreeShader04 or 05) is drawn from its ramp whatever its file's `tex1` says (the old test of this
+    /// name read the file's word: 820 materials said 'picture' about a ramp they carry, `picture_kind`'s eighth-of-the-width rule misses
+    /// the 64 x 256 strip, and were drawn one flat colour). The shader's name decides now; a conifer keeps its second picture as a colour picture.
     #[test]
-    fn a_tree_is_lit_from_a_ramp_unless_the_importer_says_its_picture_is_no_ramp() {
-        assert!(uses_ramp(None) && uses_ramp(Some("ramp")));
-        assert!(!uses_ramp(Some("picture")));
+    fn a_broadleaf_tree_is_drawn_from_its_ramp_whatever_its_file_says() {
+        assert!(uses_ramp("FieldTreeShader04") && uses_ramp("FieldTreeShader05"));
+        for no in ["FieldTreeShader02", "FieldTreeShader01", "FieldObjectShader", ""] {
+            assert!(!uses_ramp(no), "{no:?} is no broadleaf tree");
+        }
+        assert_eq!(tree_bits(KIND_TREE, "FieldTreeShader05", 0b111), 0b111, "the ramp bit stays");
+        assert_eq!(tree_bits(KIND_TREE, "FieldTreeShader04", 0b010), 0b010);
+        assert_eq!(tree_bits(KIND_TREE, "FieldTreeShader02", 0b111), 0b101, "a conifer loses the ramp bit");
+        assert_eq!(tree_bits(2, "FieldTreeShader02", 0b111), 0b111, "another kind comes back as given");
+    }
+
+    /// The shader paints a crown by height (the ramp read at the second coordinates, v from the picture's bottom), the leaf detail at half
+    /// strength, with no early return and no `l.turn` in that block: the lines from `let lit` on light it like every other leaf.
+    #[test]
+    fn the_shader_paints_a_crown_by_height_and_lights_it_like_every_leaf() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let body = shader.split("fn foliage_shading(").nth(1).expect("foliage_shading");
+        let body = body.split("\n}\n").next().unwrap();
+        let block = body.split("F_T1").nth(1).expect("the ramp block").split("let lit").next().unwrap();
+        assert!(block.contains("in.uv_b"), "the ramp is read at the second coordinates: {block}");
+        assert!(block.contains("VERTEX_UVS_B"), "only where the mesh has them: {block}");
+        assert!(block.contains("1.0 -"), "v counted from the bottom: {block}");
+        assert!(block.contains("t1_tex"), "{block}");
+        assert!(block.contains("* 0.5"), "the leaf detail at half strength: {block}");
+        assert!(!block.contains("return"), "no early return: {block}");
+        assert!(!block.contains("l.turn"), "no lookup by light: {block}");
+        assert!(body.contains("let lit"), "the light lines follow");
     }
 
     /// D-1017: the cap the fade writes for the shader is 85 percent under an open sky and the whole of it in a cave (a map with no sky), read
@@ -2694,5 +2744,98 @@ mod side_uv_tests {
         let twice = side_uv_from_second_set(&pos, &once, &uv1, &[0, 1, 2]);
         assert_eq!(once, twice);
         assert_eq!(once[2], [0.0, 0.0]);
+    }
+}
+
+#[cfg(test)]
+mod plain_tree_tests {
+    use super::*;
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues as V};
+
+    fn coloured() -> Mesh {
+        let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+        m.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]);
+        m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 0., 1.]; 3]);
+        m.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0., 0.], [1., 0.], [0., 1.]]);
+        m.insert_attribute(Mesh::ATTRIBUTE_UV_1, vec![[0.1, 0.], [0.2, 0.5], [0.3, 1.]]);
+        m.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1., 1., 1., 1.], [0., 0., 0., 1.], [0., 0., 0., 0.]]);
+        m.insert_indices(Indices::U32(vec![0, 1, 2]));
+        m
+    }
+
+    fn lg(shader: &str) -> serde_json::Value {
+        serde_json::json!({"shader": shader})
+    }
+
+    /// A broadleaf tree takes neither colour nor alpha from its vertices; everything else of the mesh stays; doing it again writes nothing.
+    #[test]
+    fn a_broadleaf_tree_takes_nothing_from_its_vertex_colours() {
+        let mut m = coloured();
+        let before = coloured();
+        assert!(plain_vertices(&mut m), "there were colours to take off");
+        assert!(m.attribute(Mesh::ATTRIBUTE_COLOR).is_none());
+        for a in [Mesh::ATTRIBUTE_POSITION, Mesh::ATTRIBUTE_NORMAL, Mesh::ATTRIBUTE_UV_0, Mesh::ATTRIBUTE_UV_1] {
+            assert_eq!(format!("{:?}", m.attribute(a.id)), format!("{:?}", before.attribute(a.id)), "{} is as it was", a.name);
+        }
+        assert!(matches!(m.indices(), Some(Indices::U32(v)) if v == &[0, 1, 2]));
+        assert!(!plain_vertices(&mut m), "a second call finds none");
+        for yes in ["FieldTreeShader04", "FieldTreeShader05"] {
+            assert!(wants_plain_vertices(&lg(yes)), "{yes}");
+        }
+        for no in ["FieldTreeShader02", "FieldTreeShader01", "FieldObjectShader", "FieldGrassShader04"] {
+            assert!(!wants_plain_vertices(&lg(no)), "{no}");
+        }
+    }
+
+    fn extras(shader: &str, tex1: Option<&str>) -> GltfMaterialExtras {
+        let mut j = serde_json::json!({"lg": {"shader": shader}});
+        if let Some(t) = tex1 {
+            j["lg"]["tex1"] = t.into();
+        }
+        GltfMaterialExtras { value: j.to_string() }
+    }
+
+    /// A kit tree (file says 'picture'), a Pallet tree (file says nothing) and a map tree come out the same: no colours; a conifer keeps its own.
+    #[test]
+    fn a_kit_tree_a_pallet_tree_and_a_map_tree_come_out_the_same() {
+        let mut app = App::new();
+        #[derive(Resource, Default)]
+        struct Edits(usize);
+        fn count(mut r: MessageReader<AssetEvent<Mesh>>, mut n: ResMut<Edits>) {
+            n.0 += r.read().filter(|e| matches!(e, AssetEvent::Modified { .. })).count();
+        }
+        app.add_plugins(MinimalPlugins).init_asset::<Mesh>().init_resource::<Edits>().add_systems(Update, (plain_broadleaf_trees, count).chain());
+        let (kit, pallet, conifer);
+        {
+            let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
+            kit = meshes.add(coloured());
+            pallet = meshes.add(coloured());
+            conifer = meshes.add(coloured());
+        }
+        let mk = |app: &mut App, h: &Handle<Mesh>, e: GltfMaterialExtras| app.world_mut().spawn((Mesh3d(h.clone()), e)).id();
+        let ents = [
+            mk(&mut app, &kit, extras("FieldTreeShader04", Some("picture"))),
+            mk(&mut app, &kit, extras("FieldTreeShader04", Some("picture"))),
+            mk(&mut app, &pallet, extras("FieldTreeShader05", None)),
+            mk(&mut app, &conifer, extras("FieldTreeShader02", Some("picture"))),
+        ];
+        app.update();
+        {
+            let meshes = app.world().resource::<Assets<Mesh>>();
+            assert!(meshes.get(&kit).unwrap().attribute(Mesh::ATTRIBUTE_COLOR).is_none());
+            assert!(meshes.get(&pallet).unwrap().attribute(Mesh::ATTRIBUTE_COLOR).is_none());
+            assert!(matches!(meshes.get(&conifer).unwrap().attribute(Mesh::ATTRIBUTE_COLOR), Some(V::Float32x4(_))), "a conifer keeps its colours");
+        }
+        for e in ents {
+            assert!(app.world().entity(e).contains::<PlainSeen>(), "{e:?} has the marker");
+        }
+        // Run again: nothing is written (a mesh edited again would send a change event).
+        app.update();
+        let before = app.world().resource::<Edits>().0;
+        assert!(before >= 2, "the first run edited the two broadleaf meshes ({before})");
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<Edits>().0, before, "no mesh is written again");
     }
 }
