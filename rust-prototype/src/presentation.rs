@@ -3590,6 +3590,9 @@ const AHEAD_DROP: i32 = 12;
 /// twice `AHEAD_NEAR`, so they have landed by the time the pieces are made at `AHEAD_NEAR`; let go beyond `AHEAD_FAR_DROP` (no thrash at the line).
 const AHEAD_FAR: i32 = 2 * AHEAD_NEAR;
 const AHEAD_FAR_DROP: i32 = AHEAD_FAR + 4;
+/// How much nearer another border has to be (tiles) before the held border is given up for it: on a small map with two borders in reach the
+/// pick would otherwise flip at the middle, letting one set go and reading the other each time the player walks over the line.
+const AHEAD_SWITCH: i32 = AHEAD_FAR_DROP - AHEAD_FAR;
 /// The most one frame spends making terrain ahead (milliseconds); a slice stops after the row in which it passes this, and a row
 /// of a map's ground costs well under a millisecond.
 const AHEAD_SLICE_MS: f32 = 2.0;
@@ -4910,12 +4913,14 @@ pub(super) fn in_view(world: &firered_native_prototype::World, start: &str) -> (
     (drawn, around)
 }
 /// The neighbour across the nearest border the player at `at` on `map` is within `limit_for(neighbour)` tiles of (outdoor neighbours only; the
-/// smallest gap wins, the first listed on a tie): the one border whose files are held ahead. Each border is judged by its own line.
-fn nearest_border(world: &firered_native_prototype::World, map: &str, at: (i32, i32), limit_for: &dyn Fn(&str) -> i32) -> Option<String> {
+/// smallest gap wins, the first listed on a tie): the one border whose files are held ahead. Each border is judged by its own line. The border
+/// already held (`held_via`) stays the pick unless another is nearer by `AHEAD_SWITCH` tiles.
+fn nearest_border(world: &firered_native_prototype::World, map: &str, at: (i32, i32), held_via: Option<&str>, limit_for: &dyn Fn(&str) -> i32) -> Option<String> {
     let cur = world.map(map);
     let (px, pz) = at;
     let (w, h) = (cur.width() as i32, cur.height() as i32);
     let mut best: Option<(i32, &str)> = None;
+    let mut held: Option<i32> = None;
     for conn in &cur.connections {
         let gap = match conn.direction.as_str() {
             "up" => pz,
@@ -4926,8 +4931,14 @@ fn nearest_border(world: &firered_native_prototype::World, map: &str, at: (i32, 
         if gap <= limit_for(&conn.map) && !world.map(&conn.map).indoor && best.is_none_or(|(g, _)| gap < g) {
             best = Some((gap, conn.map.as_str()));
         }
+        if held_via == Some(conn.map.as_str()) && gap <= limit_for(&conn.map) && !world.map(&conn.map).indoor {
+            held = Some(held.map_or(gap, |g| g.min(gap)));
+        }
     }
-    best.map(|(_, id)| id.to_string())
+    match (best, held, held_via) {
+        (Some((g, _)), Some(h), Some(via)) if h <= g + AHEAD_SWITCH => Some(via.to_string()),
+        (best, _, _) => best.map(|(_, id)| id.to_string()),
+    }
 }
 /// The maps in view of `via` and not of `map`, outdoor, that `has_scene` says have scene files, nearest ring first (the order of `in_view`).
 fn scene_maps_via(world: &firered_native_prototype::World, map: &str, via: &str, has_scene: &dyn Fn(&str) -> bool) -> Vec<String> {
@@ -4937,11 +4948,11 @@ fn scene_maps_via(world: &firered_native_prototype::World, map: &str, via: &str,
 /// The maps whose scene files are asked ahead for a player at `at` on `map`: those in view of the neighbour across the NEAREST border he is
 /// within its line of (`limit_for`: 16 to ask, 20 to let go, per border), not in view of `map`, that have scene files. Nothing indoors.
 /// Returns the neighbour and the maps.
-fn scene_maps_ahead(world: &firered_native_prototype::World, map: &str, at: (i32, i32), limit_for: &dyn Fn(&str) -> i32, has_scene: &dyn Fn(&str) -> bool) -> (Option<String>, Vec<String>) {
+fn scene_maps_ahead(world: &firered_native_prototype::World, map: &str, at: (i32, i32), held_via: Option<&str>, limit_for: &dyn Fn(&str) -> i32, has_scene: &dyn Fn(&str) -> bool) -> (Option<String>, Vec<String>) {
     if world.map(map).indoor {
         return (None, Vec::new());
     }
-    match nearest_border(world, map, at, limit_for) {
+    match nearest_border(world, map, at, held_via, limit_for) {
         Some(via) => {
             let maps = scene_maps_via(world, map, &via, has_scene);
             (Some(via), maps)
@@ -5028,6 +5039,12 @@ pub(super) fn keep_scenes(
     if let Some((via, maps)) = plan {
         *last_at = Some(state);
         held.ask_ahead(via.as_deref(), &maps, &scenery.scenes, &load);
+    } else if preferences.letsgo_scenery && pending > 0 {
+        // The drawn set is still loading (a fly, a warp, a whiteout, a walk over a border that was not the held one): ask nothing new, but let go of
+        // the files held ahead that this place's plan does not name, so they do not sit on top of the new drawn set. Indoors the plan is None: stays.
+        if let Some((via, maps)) = files_ahead_plan(&s.world, &s.game.map, at, held.ahead_via.as_deref(), 0, drawn, cap, &weight, &|id| scenery.scenes.contains_key(id)) {
+            held.keep_ahead_only(via.as_deref(), &maps);
+        }
     }
 }
 /// What `keep_scenes` asks ahead for a player at `at` on `map`, `held_via` being the neighbour its held files are for (that border alone has the
@@ -5040,7 +5057,7 @@ fn files_ahead_plan(world: &firered_native_prototype::World, map: &str, at: (i32
         return None;
     }
     let limit_for = |via: &str| if held_via == Some(via) { AHEAD_FAR_DROP } else { AHEAD_FAR };
-    let (via, maps) = scene_maps_ahead(world, map, at, &limit_for, has_scene);
+    let (via, maps) = scene_maps_ahead(world, map, at, held_via, &limit_for, has_scene);
     Some((via, within_cap(maps, drawn, cap, weight)))
 }
 pub(super) fn rebuild(
@@ -6952,9 +6969,36 @@ mod tests {
         }
     }
 
+    /// crossing-ahead: with two borders in reach the held one stays the pick unless another is nearer by `AHEAD_SWITCH` tiles. Pallet Town (20 tall)
+    /// has Route 1 up and Route 21 north down: held for Route 1, the middle rows (10 tiles from the top, 9 from the bottom) keep Route 1 and keep
+    /// the same maps; held for Route 21, the rows just above the middle keep Route 21; with a margin of more than four, the nearer border wins.
+    #[test]
+    fn the_held_border_stays_the_pick_over_the_middle_of_a_small_map_with_two_borders() {
+        let world = real_world();
+        let pallet = world.map("pallet");
+        let (x, h) = (pallet.width() as i32 / 2, pallet.height() as i32);
+        let pick = |z: i32, held: Option<&str>| plan_at(&world, "pallet", (x, z), held).0;
+        assert_eq!(h, 20, "Pallet Town is 20 tall");
+        assert_eq!(pick(10, None).as_deref(), Some("route21_north"), "nothing held: the nearer border (9 from the bottom, 10 from the top)");
+        for z in [9, 10, 11, 12] {
+            assert_eq!(pick(z, Some("route1")).as_deref(), Some("route1"), "row {z}: held for Route 1, the nearer Route 21 is not 4 tiles nearer");
+        }
+        for z in [7, 8, 9, 10] {
+            assert_eq!(pick(z, Some("route21_north")).as_deref(), Some("route21_north"), "row {z}: held for Route 21, the pick stays");
+        }
+        assert_eq!(pick(15, Some("route1")).as_deref(), Some("route21_north"), "row 15: Route 21 is 4 from the bottom, 15 from the top: nearer by more than 4");
+        assert_eq!(pick(4, Some("route21_north")).as_deref(), Some("route1"), "row 4: Route 1 is 4 from the top, 15 from the bottom");
+        // The same maps at every step across the middle: nothing is let go and asked again.
+        let first = plan_at(&world, "pallet", (x, 9), Some("route1")).1;
+        assert!(!first.is_empty());
+        for z in [10, 11, 10, 9, 12, 9] {
+            assert_eq!(plan_at(&world, "pallet", (x, z), Some("route1")).1, first, "row {z}: the same maps");
+        }
+    }
+
     /// crossing-ahead: drawn + ahead is never above today's worst place: at every cell of every outdoor map (corners too, with the held border's
-    /// let-go line), the weight of the drawn set plus the set asked is at most the heaviest drawn set of any map; the weights here are one a map, so the
-    /// cap is a map count. The largest is printed.
+    /// let-go line), the weight of the drawn set plus the set asked is at most the heaviest drawn set of any map; the weights here are 10 to 16 a map (ten plus the
+    /// length of the map's name modulo seven), so the cap is about a dozen maps' worth. The largest is printed.
     #[test]
     fn drawn_plus_ahead_is_never_above_the_worst_drawn_set() {
         let world = real_world();
@@ -6978,11 +7022,11 @@ mod tests {
     }
 
     /// crossing-ahead: the property of the cap on a made-up world of four maps in a line (Pallet, Route 1, Viridian, Route 2: the real maps, cut to their own
-    /// borders) whose middle map is the heaviest: at every cell and corner, with the held border's let-go line or without, and for the cap and
+    /// borders) whose middle maps are the heaviest (Route 1 and Viridian draw all four: 100 + 30 + 20 + 20 = 170, Pallet and Route 2 three, 150): at every cell and corner, with the held border's let-go line or without, and for the cap and
     /// for two smaller ones, the weight of the drawn set plus the set asked ahead is never above the cap (or the drawn set itself when that alone
     /// is over it). The cap is the heaviest drawn set of the four.
     #[test]
-    fn drawn_plus_ahead_never_passes_the_cap_in_a_three_map_world_whose_middle_map_is_the_heaviest() {
+    fn drawn_plus_ahead_never_passes_the_cap_in_a_four_map_line_whose_middle_maps_are_the_heaviest() {
         let mut world = real_world();
         // Four real maps in a line: with three, every map is in view from every other (the fill's reach), so nothing is ever new ahead and the
         // test's "something is asked" could never hold, with the code or with a stand-in that asks everything. Route 2 is the map beyond Viridian.
@@ -6995,7 +7039,7 @@ mod tests {
         assert_eq!(world.maps.len(), 4);
         let weight = |id: &str| match id { "route1" => 100, "viridian" => 30, _ => 20 };
         let cap = scene_cap(&world, &weight);
-        assert!(cap >= 100 + 30, "the heaviest drawn set holds at least the two middle maps");
+        assert_eq!(cap, 170, "the heaviest drawn set: Route 1 or Viridian, all four maps (100 + 30 + 20 + 20)");
         let mut asked_somewhere = false;
         for (id, at) in outdoor_cells(&world) {
             let drawn = drawn_weight(&world, &id, &weight);
@@ -7713,13 +7757,10 @@ mod keep_scenes_ahead_tests {
         }
     }
 
-    /// crossing-ahead, `keep_scenes` itself (the real system on the real world data, Bevy's asset server): at Pallet Town's top border, while a
-    /// drawn file is still being read nothing is asked ahead; the frame the drawn set is in, the files of the nearest border (Route 1) are asked,
-    /// and on every frame after the same handles are held: none is asked again.
-    #[test]
-    fn nothing_is_asked_ahead_while_a_drawn_file_is_pending_and_the_nearest_border_is_asked_once_none_is() {
-        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let game = firered_native_prototype::Game::new(&world, "pallet");
+    /// The real `keep_scenes` system on the real world data in Bevy's asset server (the stand-in reader gated by `OPEN`), starting on Pallet Town;
+    /// the returned path keeps the fixture files alive.
+    fn keep_app(world: &firered_native_prototype::World) -> (App, firered_native_prototype::TestPath) {
+        let game = firered_native_prototype::Game::new(world, "pallet");
         let mut prefs = Preferences::load(Default::default());
         prefs.letsgo_scenery = true;
         let dir = firered_native_prototype::TestPath::new(format!("fr3d-keep-ahead-test-{}", firered_native_prototype::test_run_id()));
@@ -7730,12 +7771,6 @@ mod keep_scenes_ahead_tests {
             std::fs::write(dir.join(&file), b"fixture").unwrap();
             scenery.scenes.insert(m.id.clone(), vec![file]);
         }
-        let here: Vec<String> = in_view(&world, "pallet").0.into_iter().map(|(id, _)| id).collect();
-        let mut want: Vec<String> = in_view(&world, "route1").0.into_iter().map(|(id, _)| id).filter(|id| !here.contains(id) && !world.map(id).indoor).collect();
-        want.sort();
-        assert!(!want.is_empty(), "Route 1's view brings maps Pallet Town's does not");
-        let top = Cell(world.map("pallet").width() as i32 / 2, 0);
-        OPEN.store(false, Ordering::SeqCst);
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin { file_path: dir.to_string_lossy().into(), ..default() }, ScenePlugin))
             .init_asset_loader::<GatedScenes>()
@@ -7759,6 +7794,22 @@ mod keep_scenes_ahead_tests {
             .insert_resource(scenery)
             .init_resource::<models::SceneResidency>()
             .add_systems(Update, keep_scenes);
+        (app, dir)
+    }
+
+    /// crossing-ahead, `keep_scenes` itself (the real system on the real world data, Bevy's asset server): at Pallet Town's top border, while a
+    /// drawn file is still being read nothing is asked ahead; the frame the drawn set is in, the files of the nearest border (Route 1) are asked,
+    /// and on every frame after the same handles are held: none is asked again.
+    #[test]
+    fn nothing_is_asked_ahead_while_a_drawn_file_is_pending_and_the_nearest_border_is_asked_once_none_is() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let here: Vec<String> = in_view(&world, "pallet").0.into_iter().map(|(id, _)| id).collect();
+        let mut want: Vec<String> = in_view(&world, "route1").0.into_iter().map(|(id, _)| id).filter(|id| !here.contains(id) && !world.map(id).indoor).collect();
+        want.sort();
+        assert!(!want.is_empty(), "Route 1's view brings maps Pallet Town's does not");
+        let top = Cell(world.map("pallet").width() as i32 / 2, 0);
+        OPEN.store(false, Ordering::SeqCst);
+        let (mut app, _dir) = keep_app(&world);
         app.world_mut().resource_mut::<Simulation>().place("pallet", top, None);
         let ahead = |app: &App| {
             let h = app.world().resource::<models::SceneResidency>();
@@ -7786,6 +7837,47 @@ mod keep_scenes_ahead_tests {
         for _ in 0..20 {
             app.update();
             assert_eq!(ahead(&app), first, "the same files are held every frame after: none is asked again");
+        }
+        OPEN.store(false, Ordering::SeqCst);
+    }
+
+    /// crossing-ahead, `keep_scenes`: after a fly (a warp, a whiteout, a walk over a border that was not the held one) the files held ahead for the
+    /// old place are let go on the frame of arrival, while the new drawn set is still being read, if the new place's plan does not name them; and
+    /// nothing new is asked in that time. (Before: they stayed held on top of the new drawn set until it was in.)
+    #[test]
+    fn files_held_ahead_for_the_old_place_are_let_go_on_arrival_while_the_new_drawn_set_loads() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let (mut app, _dir) = keep_app(&world);
+        let held_ahead = |app: &App| {
+            let mut ids: Vec<String> = app.world().resource::<models::SceneResidency>().ahead.keys().cloned().collect();
+            ids.sort();
+            ids
+        };
+        OPEN.store(true, Ordering::SeqCst);
+        let top = Cell(world.map("pallet").width() as i32 / 2, 0);
+        app.world_mut().resource_mut::<Simulation>().place("pallet", top, None);
+        let mut frames = 0;
+        while held_ahead(&app).is_empty() {
+            app.update();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            frames += 1;
+            assert!(frames < 3000, "the ahead files were never asked");
+        }
+        let old = held_ahead(&app);
+        // Fly to Cinnabar Island with the reader closed again: its drawn files are on their way, so `pending` is above 0.
+        OPEN.store(false, Ordering::SeqCst);
+        let there = world.map("cinnabar_island");
+        let mid = Cell(there.width() as i32 / 2, there.height() as i32 / 2);
+        app.world_mut().resource_mut::<Simulation>().place("cinnabar_island", mid, None);
+        let drawn: Vec<String> = in_view(&world, "cinnabar_island").0.into_iter().map(|(id, _)| id).collect();
+        assert!(old.iter().any(|m| !drawn.contains(m)), "some map held ahead at Pallet is not drawn at Cinnabar: {old:?}");
+        let named = files_ahead_plan(&world, "cinnabar_island", (mid.0, mid.1), None, 0, 0, u64::MAX, &|_| 0, &|_| true).expect("outdoors").1;
+        for _ in 0..5 {
+            app.update();
+            assert!(app.world().resource::<models::SceneResidency>().pending("cinnabar_island", &|_| false) > 0, "the new drawn set is still loading");
+            let now = held_ahead(&app);
+            assert!(now.iter().all(|m| named.contains(m)), "held ahead {now:?} is not what Cinnabar's plan names {named:?}: the old place's files are let go on arrival");
+            assert!(now.iter().all(|m| old.contains(m)), "nothing new is asked while the drawn set loads: {now:?}");
         }
         OPEN.store(false, Ordering::SeqCst);
     }

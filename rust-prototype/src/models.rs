@@ -668,8 +668,10 @@ pub(super) fn warm(
     }
 }
 
-/// A scene file held loaded weighs this many times its size on disk: its pictures are KTX2 (zlib-packed, RGBA8 with the chain) and unpack to about
-/// eight times their size, its meshes to about their size (measured on the 1.0.0 install by the review of the crossing PR; 20% either way).
+/// The weight of a scene file held loaded is its size on disk times this. It is a measure of file sizes, not of bytes in memory: pictures (KTX2,
+/// zlib-packed) unpack to about eight times their size and meshes to about their size, so the real figure differs by map. The cap on what is held
+/// ahead (`presentation::scene_cap`) multiplies both sides of one comparison by it, so the factor cancels: the rule is that the file sizes on disk of
+/// the drawn set plus the maps held ahead never pass the largest drawn set's. It is not a gigabyte figure and not an exact bound on memory.
 pub(super) const LOADED_FACTOR: u64 = 8;
 
 /// Let's Go field scenery per slice map id, imported locally by tools/letsgo/import_letsgo_field.py.
@@ -679,8 +681,9 @@ pub(super) struct Scenery {
     /// Each map's scene files (asset paths). Having a key is what "this map has Let's Go scenery" means; the loaded
     /// handles are held by `SceneResidency`, only for the maps near the player.
     pub scenes: HashMap<String, Vec<String>>,
-    /// What each map's scene files weigh once loaded (`LOADED_FACTOR` times their size on disk), read once when the manifest is (crossing-ahead):
-    /// the cap on what is held ahead is worked out from it, so nothing is read from disk again while the game runs.
+    /// What each map's scene files weigh: their sizes on disk times `LOADED_FACTOR`, read once when the manifest is (crossing-ahead). The cap on
+    /// what is held ahead is worked out from it, as the largest sum over any drawn set; the factor cancels, so it is a count of file sizes on disk,
+    /// not of loaded bytes. Nothing is read from disk again while the game runs.
     pub loaded_bytes: HashMap<String, u64>,
     /// Maps the manifest lists that the install cannot draw (a scene file is not there, or a map whose ground the game draws has no height file): they
     /// are left out of `scenes`, so the game draws FireRed's blocks there. It says which, for the line that tells the player Setup needs to run.
@@ -2028,6 +2031,13 @@ impl SceneResidency {
             }
         }
         asked
+    }
+    /// Lets go of the maps held ahead that `maps` does not name, and asks for nothing: what the place's plan keeps while the drawn set is still
+    /// loading (a fly, a warp, a whiteout or a walk over a border that was not the held one leaves old ahead files that would sit on top of the
+    /// new drawn set). `via` is kept as the held border only while some map is still held ahead.
+    pub fn keep_ahead_only(&mut self, via: Option<&str>, maps: &[String]) {
+        self.ahead.retain(|id, _| maps.contains(id));
+        self.ahead_via = via.filter(|_| !self.ahead.is_empty()).map(String::from);
     }
     /// Holds exactly the `now` maps' scenes (those that have any) and those of the `also` maps already held, and lets go of the rest. A map
     /// already held is not asked for again; an `also` map not held is not asked for.
