@@ -591,7 +591,7 @@ pub(super) fn drive(
     let was = rs.held.take();
     rs.was = was;
     if stray_battle(rs.stage, &shot.event, battle.active) {
-        let detail = format!("a wild Pokemon touched RED on {} at {:?}, waypoint {}, in a shot with no battle: frames {} asked, {} saved", s.game.map, s.game.position, rs.at_waypoint, rs.asked, rs.saved);
+        let detail = format!("a wild Pokemon touched the player on {} at {:?}, waypoint {}, in a shot with no battle: frames {} asked, {} saved", s.game.map, s.game.position, rs.at_waypoint, rs.asked, rs.saved);
         rs.check("no battle starts in a shot with none", false, detail);
         finish(rs, &path, &session, &mut exit);
         return;
@@ -766,7 +766,7 @@ pub(super) fn shot_problems(world: &World, shot: &Shot) -> Vec<String> {
     for (map, cell) in &cells {
         let m = world.map(map);
         if !m.in_bounds(*cell) || !m.walkable(*cell) {
-            bad.push(format!("{map} {cell:?} is not a cell RED can stand on"));
+            bad.push(format!("{map} {cell:?} is not a cell the player can stand on"));
         }
     }
     match walk_steps(world, shot).0 {

@@ -304,6 +304,8 @@ pub(super) fn update(
                 roamers.prev.remove(&id);
             }
             RoamEvent::Contact(id) if !roamers.no_touch => roamers.contact = Some((id, TURN_BEFORE_BATTLE)),
+            // A film take with no battle in its plan (reel.rs): the touch starts nothing.
+            RoamEvent::Contact(_) => {}
         }
     }
     // The touched Pokémon has turned: start its battle (the same one a step encounter starts).
