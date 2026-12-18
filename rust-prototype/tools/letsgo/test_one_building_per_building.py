@@ -419,3 +419,43 @@ def test_a_made_celadon_has_one_building_for_the_mansion_and_nothing_round_its_b
     boxes = json.load(open(os.path.join(folder, 'celadon_height.json'), encoding='utf-8'))['buildings']
     held = [(x, z) for x in range(27, 42) for z in (2, 3) for x0, x1, z0, z1, _ in boxes if x0 <= x <= x1 and z0 <= z <= z1]
     assert held == [], held
+
+
+# --- BUG-2071c0c1: the back ways into a building that SF-4c leaves to its front door's building have an opening to draw ---------------------
+
+def test_the_opening_of_a_back_way_in_is_the_wall_face_its_arrow_walks_into():
+    want = {'cerulean': [((10.0, 8.0), (10, 8), 'down', (10, 8.5)), ((31.0, 8.5), (31, 8), 'down', (31, 8.5))],
+            'celadon': [((30.0, 4.0), (30, 4), 'down', (30, 4.5))],
+            'fuchsia': [((39.0, 28.5), (39, 28), 'down', (39, 28.5))],
+            'route10': [((2.0, 37.0), (2, 37), 'right', (2.5, 37))]}
+    for mid, rows in want.items():
+        fm, es = entries(mid)
+        got = [(o['at'], o['cell'], o['side'], o['face']) for o in (imp.back_opening(fm, e) for e in es) if o]
+        for row in rows:
+            assert row in got, (mid, row, got)
+    # a front door (a door cell, no arrow) has no such opening: it has its own doorway
+    fm, es = entries('cerulean')
+    assert imp.back_opening(fm, entry_at(es, (30.0, 11.0))) is None
+
+
+def test_a_made_import_draws_an_opening_at_every_back_way_in_of_a_building():
+    """BUG-2071c0c1: Cerulean's burgled house had an intact back wall where its back exit is. The made import lists an opening (a doorway frame, the host's
+    wall cut, a dark inside) at each back way in, the cell the arrow points to; the host's glb holds the dark inside."""
+    assets = os.environ.get('FIRERED_LETSGO_ASSETS')
+    if not assets:
+        try:
+            import pytest
+            pytest.skip('FIRERED_LETSGO_ASSETS is not set')
+        except ImportError:
+            return
+    folder = os.path.join(assets, 'letsgo')
+    scenery = json.load(open(os.path.join(folder, 'scenery.json'), encoding='utf-8'))
+    want = {'cerulean': [(10.0, 8.0), (31.0, 8.5)], 'celadon': [(30.0, 4.0)], 'fuchsia': [(39.0, 28.5)], 'route10': [(2.0, 37.0)]}
+    for mid, ats in want.items():
+        if mid not in scenery:
+            continue      # (a folder that holds only some of the maps)
+        got = {tuple(b['tile']): b for b in scenery[mid]['fit'].get('back_openings', [])}
+        for at in ats:
+            assert at in got, (mid, at, sorted(got))
+            host = [b for b in scenery[mid]['fit']['buildings'] if tuple(b['tile']) == tuple(got[at]['host'])]
+            assert host, (mid, at)

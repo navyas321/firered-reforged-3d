@@ -64,5 +64,5 @@
   ],
   "changes": "The seam blend measured the difference to a neighbour at the middle of each border cell and interpolated between middles, so a ground that rises and falls inside a cell (two models' grounds are not one shape) met its neighbour at the middle and stood off by up to 0.6 at the cell's ends. The blend now reads the difference at every height sample of the first row beside the border",
   "gains": "no step along any cell of a border between two outdoor maps: the first row meets the neighbour's sample by sample, so walking across a border feels no step",
-  "at": "1.0.1"
+  "at": "1.1.0"
 }

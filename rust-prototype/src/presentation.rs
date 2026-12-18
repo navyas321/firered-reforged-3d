@@ -1599,7 +1599,7 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             // A ledge's drop face is FireRed's own: the quads either side of its jump edge (the ledge cell's behaviour code gives the cell and the way it drops), whatever the drawn ground's rise
             // there (a measured rise left the face's ends, where the ground eases back to level, as grass on a slope). The quad on the foot side of the edge is in a plain cell and is the face too;
             // a quad that is neither in a ledge cell nor on its jump edge keeps the line's rule below.
-            let ledge_quad = super::world_fill::ground_quad_ledge_face(m, g.walked_ground, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res());
+            let ledge_quad = super::world_fill::ground_quad_ledge_face(m, &g.ledge_covered, g.walked_ground, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res());
             // D-1007: FireRed's cell decides, one answer per cell. A cell one walks on is ground at any slope (`walked`); the quads either side of a ledge's jump edge are its
             // face (`ledge_quad`); a blocked or water cell is one face or none over all its quads (`cell_is_face`), so the picture never flips inside a cell. A file that does not say
             // `walked_ground` keeps the quad's own rise.
@@ -1715,6 +1715,9 @@ fn spawn_hole_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
                 idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
             }
             if !idx.is_empty() {
+                if let Some(line) = plain_water_line(&m.id, idx.len() / 6, "bare water fill") {
+                    info!("{line}");
+                }
                 let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
                     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
                     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
@@ -1803,10 +1806,18 @@ fn shore_tint(distance: f32) -> [f32; 4] {
 /// The shore line's width in tiles, and how finely each water cell is cut so the line can be that thin.
 const SHORE_WIDTH: f32 = 0.3;
 const WATER_CUT: usize = 4;
+/// The log line for water laid in the field's plain water material (never swapped to the pool or sea look) by one of the outdoor paths: None when it laid
+/// none. One line per map and path when the map is built, so a picture's game log names which path drew a flat water square.
+fn plain_water_line(map: &str, cells: usize, path: &str) -> Option<String> {
+    (cells > 0).then(|| format!("plain water quads: {map}: {cells} cells via {path}"))
+}
 /// S-17: FireRed's water cells on a fitted map, one surface per pond at the pond's own level (the import measures it: one
 /// rim below the lowest ground beside the pond), drawn with the water colour the field's blocks use; the banks are the
 /// ground's faces (spawn_ground).
-fn spawn_ponds(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, g: &models::Heights) {
+fn spawn_ponds(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, g: &models::Heights, map: &str) {
+    if let Some(line) = plain_water_line(map, g.ponds.iter().map(|(_, cells)| cells.len()).sum(), "spawn_ponds") {
+        info!("{line}");
+    }
     for (level, cells) in &g.ponds {
         let (mut pos, mut nrm, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
         let mut col = Vec::<[f32; 4]>::new();
@@ -4150,7 +4161,7 @@ fn spawn_scenery(
                 .map(|(n, _, no)| scenery.ground(preferences.letsgo_scenery, &n.id, x + o.x - no.x, z + o.z - no.z) - base)
         };
         if let Some(g) = ground {
-            timed!(sp.terrain, spawn_ponds(c, a, meshes, g));
+            timed!(sp.terrain, spawn_ponds(c, a, meshes, g, id));
         }
         if let (false, Some(g)) = (overlay, ground) {
             timed!(sp.terrain, spawn_hole_ground(c, a, meshes, map, g, &tint, &beyond));
@@ -5497,6 +5508,13 @@ pub(super) fn ground_pictures_held<'a>(maps: impl Iterator<Item = &'a str>, inst
 
 #[cfg(test)]
 mod tests {
+    /// The plain-water log line names the map, the count and the path, and is not written when the path laid none.
+    #[test]
+    fn plain_water_is_logged_by_path_and_only_when_laid() {
+        assert_eq!(plain_water_line("cerulean_gym", 2, "spawn_ponds").as_deref(), Some("plain water quads: cerulean_gym: 2 cells via spawn_ponds"));
+        assert_eq!(plain_water_line("cerulean_gym", 0, "bare water fill"), None);
+    }
+
     /// The gatehouse counters: a counter the game leaves out (RC-19) is drawn over its cells with its own straight bar
     /// (`RoomLook::left_out_bars`), not with blocks of the wall's picture; a kind with neither a piece nor a bar is blocks.
     #[test]

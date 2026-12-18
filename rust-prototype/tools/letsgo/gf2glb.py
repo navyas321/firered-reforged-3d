@@ -634,23 +634,125 @@ def decoration_texture(m, mat, texdir):
         return _masked_blend_texture(m, mat, texdir)
     if is_cut_card(mat):
         return _cut_card_texture(m, mat, texdir)
+    if (mat['shader'] or '') == 'FieldGrassShader04':
+        return _tuft_atlas_texture(m, mat, texdir)
     ta, tb = tex_name(m, mat, 'alpha01'), tex_name(m, mat, 'TextureMap01')
     if not ta or not tb or (mat['shader'] or '') != 'FieldGrassShader05':
         return None
     from PIL import Image
-    name = '%s__%s__decor' % (tb, ta)
+    # GRASS-TUFTS D: the cards name their tuft by the model's second coordinates, counted from the picture's bottom (as `_cut_card_texture`'s): the bake is
+    # turned upside down, and it is the ground picture's mean colour wherever the tuft picture is solid. Let's Go colours the tuft with the ground's own
+    # pictures; the root-to-tip shade is in the cards' vertex colours. (The tuft picture's own green shaded its black row to one more dark shape.)
+    name = '%s__%s__tufts' % (tb, ta)
     path = os.path.join(texdir, name + '.png')
     if not os.path.exists(path):
         if not (os.path.exists(os.path.join(texdir, ta + '.png')) and os.path.exists(os.path.join(texdir, tb + '.png'))):
             return None
         sprite = Image.open(os.path.join(texdir, ta + '.png')).convert('RGBA')
         mean = Image.open(os.path.join(texdir, tb + '.png')).convert('RGB').resize((1, 1), Image.BOX).getpixel((0, 0))
-        top = sprite.convert('RGB').getchannel('G').getextrema()[1] or 1
-        lum = sprite.convert('RGB').getchannel('G').point(lambda v: int(255 * (0.55 + 0.45 * min(1.0, v / top))))
-        out = Image.merge('RGB', [lum.point(lambda v, c=c: v * c // 255) for c in mean])
+        out = Image.new('RGBA', sprite.size, mean + (255,))
         out.putalpha(sprite.getchannel('A'))
-        out.save(path)
+        out.transpose(Image.FLIP_TOP_BOTTOM).save(path)
     return name
+
+
+def _tuft_atlas_texture(m, mat, texdir):
+    """GRASS-TUFTS A: a FieldGrassShader04 card with the discard switch reads its own atlas (Texture01: twelve small tufts, its own colour and alpha) by the
+    model's second coordinates, counted from the picture's bottom. Bake the atlas upside down under `<atlas>__tufts`; None for a material without the
+    switch or an atlas with no alpha (no shape to cut)."""
+    if not mat.get('switches', {}).get('DiscardEnable'):
+        return None
+    tn = tex_name(m, mat, 'Texture01')
+    if not tn or not os.path.exists(os.path.join(texdir, tn + '.png')):
+        return None
+    from PIL import Image
+    atlas = Image.open(os.path.join(texdir, tn + '.png')).convert('RGBA')
+    if atlas.getchannel('A').getextrema()[0] == 255:
+        return None
+    name = tn + '__tufts'
+    path = os.path.join(texdir, name + '.png')
+    if not os.path.exists(path):
+        atlas.transpose(Image.FLIP_TOP_BOTTOM).save(path)
+    return name
+
+
+def reads_second_set(name):
+    """Whether a baked grass picture (`decoration_texture`) is read by the model's second coordinates (counted from the picture's bottom): the cut
+    cards' and the tufts', not a mask's."""
+    return name.endswith('__cards') or name.endswith('__tufts')
+
+
+GRASS_CARD_SHADERS = ('FieldGrassShader01', 'FieldGrassShader02', 'FieldGrassShader04', 'FieldGrassShader05')
+
+
+def recut_cards(glb, m, texdir):
+    """GRASS-TUFTS C: the grass cards of a .glb the released importer made (Pallet Town, Route 1: it has none of the card rules) are cut as every other
+    map's: for each material whose `extras.lg.shader` is a grass shader and whose picture is not yet a bake, `decoration_texture` of the model's own
+    material (`m`, pictures in `texdir`) gives the bake; the picture is added to the file, named as the material's picture (and `lg.tex[0]` for a
+    kind 0 card), the material is renamed `<name>|<bake>`, and TEXCOORD_0 of its primitives is pointed at their TEXCOORD_1. Nothing else of the file
+    changes; a file already cut is not written (0). Returns how many materials were cut. Pictures are added as they are (PNG): `mips.rewrite_glb`,
+    which runs next, writes them with their chains."""
+    import struct
+    data = open(glb, 'rb').read()
+    if data[:4] != b'glTF':
+        raise ValueError('%s is not a binary glTF file' % glb)
+    n = struct.unpack_from('<I', data, 12)[0]
+    j = json.loads(data[20:20 + n])
+    size = struct.unpack_from('<I', data, 20 + n)[0]
+    binary = bytearray(data[28 + n:28 + n + size])
+    by_name = {mat['name']: mat for mat in m['materials']}
+    cut = []
+    added = {}
+    for mi, jm in enumerate(j.get('materials', [])):
+        lg = (jm.get('extras') or {}).get('lg') or {}
+        if lg.get('shader') not in GRASS_CARD_SHADERS:
+            continue
+        base, _, picture = jm['name'].partition('|')
+        if reads_second_set(picture) or base not in by_name:
+            continue
+        bake = decoration_texture(m, by_name[base], texdir)
+        if not bake or not reads_second_set(bake):
+            continue
+        if not any(p['material'] == mi and 'TEXCOORD_1' in p['attributes'] for me in j['meshes'] for p in me['primitives']):
+            continue        # no second coordinates to read the tuft by
+        cut.append((mi, jm, lg, bake))
+    if not cut:
+        return 0
+    j.setdefault('images', [])
+    j.setdefault('textures', [])
+    views = j.setdefault('bufferViews', [])
+    for mi, jm, lg, bake in cut:
+        if bake not in added:
+            png = open(os.path.join(texdir, bake + '.png'), 'rb').read()
+            while len(binary) % 4:
+                binary.append(0)
+            views.append(dict(buffer=0, byteOffset=len(binary), byteLength=len(png)))
+            binary.extend(png)
+            j['images'].append(dict(name=bake, bufferView=len(views) - 1, mimeType='image/png'))
+            old = jm['pbrMetallicRoughness']['baseColorTexture']['index']
+            j['textures'].append(dict(source=len(j['images']) - 1, **({'sampler': j['textures'][old]['sampler']} if 'sampler' in j['textures'][old] else {})))
+            added[bake] = len(j['textures']) - 1
+        jm['pbrMetallicRoughness']['baseColorTexture']['index'] = added[bake]
+        if lg.get('kind') == KIND_PLAIN and lg.get('tex'):
+            lg['tex'][0] = added[bake]
+        jm['name'] = '%s|%s' % (jm['name'].partition('|')[0], bake)
+    cut_ids = {mi for mi, _, _, _ in cut}
+    for me in j['meshes']:
+        for p in me['primitives']:
+            if p['material'] in cut_ids:
+                p['attributes']['TEXCOORD_0'] = p['attributes']['TEXCOORD_1']
+    while len(binary) % 4:
+        binary.append(0)
+    j['buffers'] = [dict(byteLength=len(binary))]
+    js = json.dumps(j, separators=(',', ':')).encode()
+    js += b' ' * (-len(js) % 4)
+    blob = struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(binary)) + struct.pack('<II', len(js), 0x4E4F534A) + js
+    blob += struct.pack('<II', len(binary), 0x004E4942) + bytes(binary)
+    tmp = glb + '.part'
+    with open(tmp, 'wb') as f:
+        f.write(blob)
+    os.replace(tmp, glb)
+    return len(cut)
 
 
 # Let's Go field shader families -> FieldMaterial kinds (src/letsgo_material.rs)
@@ -1149,7 +1251,7 @@ def two_sided(mat, mask):
     return bool(mask or mat['values'].get('CullMode', 0) == 2 or scenery_kinds.is_door_sheet(mat['name']))
 
 
-def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
+def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, water_lift=None, shift=None,
             skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, stand=None, authored=None, cut=None, band=None, band_ground=None, crowns=True,
             under=None, bridge_band=None, seat_moves_only=False, rock_all=False):
     """cut(material, ((x, z) of the three corners in model units)) -> None (the face is drawn whole) or the polygons of it to draw, each a list of
@@ -1165,6 +1267,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
     seat, seat_keys: the model's own ground (model units) and the shifted parts that stand on it (the signs): see `apply_shift`.
     flat(name, (centroid x, z, top y, corners), normal y): called for a triangle of a cliff or rock material; True lays the
     triangle's ground picture, not its face's (S-16: a cell one walks on never wears a cliff's face).
+    water_lift (SF-9h): the height (model units) a model's own water body takes in place of `lift`'s (the sea is the datum).
     thing_lift, is_ground: with both, an object that is not ground (a tree, a rock, a building: some material of it
     is not `is_ground(name)`) moves further by thing_lift(x, z) at its middle, where the ground itself was reshaped
     (the ground is never moved by it: its triangles there are `drop`ped and drawn by the game from the height map).
@@ -1335,6 +1438,13 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                             bridged.add(r)
                 exact = {v: y for v, y in exact.items() if owner[v] not in bridged}      # a bridge's own rule holds its parts
                 seated -= bridged
+            if water_lift is not None:
+                # SF-9h: a model's own water body (a sea sheet of its mesh) stays at the datum while the rest of the model takes `lift`.
+                for poly in mesh['polys']:
+                    mat = m['materials'][poly['material']]
+                    if scenery_kinds.is_water(mat['name'] or '') and (mat.get('shader') or '').startswith('FieldWaterShader0'):
+                        for r in {owner[v] for v in poly['faces']}:
+                            dy[r] = water_lift
             floor_v = set()
             if bent and floor_face is not None:
                 nv = cols.get(1)
@@ -1634,7 +1744,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             mat = m['materials'][mi]
             tn = tree_texture(m, mat, texdir) if s == 'TREE' else (tex_name(m, mat, s) if s else None)
             decor = decoration_texture(m, mat, texdir)     # S-18: a card whose shape is its own alpha picture
-            if decor and decor.endswith('__cards') and 4 not in cols:
+            if decor and reads_second_set(decor) and 4 not in cols:
                 decor = None                               # BL-3289: no second coordinates to read the atlas by
             if decor:
                 tn = decor

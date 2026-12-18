@@ -556,9 +556,10 @@ def wall_runs(fm, is_wall):
     return out
 
 
-def glb_faces(path):
+def glb_faces(path, detail=False):
     """[(material, [(x, y, z) * 3], [(u, v) * 3])] of every textured triangle of a glb, in its world (the donor as the
-    importer converts it): the faces donor_looks and picture_rate read."""
+    importer converts it): the faces donor_looks and picture_rate read. `detail`: (the material's whole name, triangle, uvs, the node's name) instead,
+    for the cliff pieces' own pictures and nodes (cliff_mesh)."""
     import json as _json
     import struct
     import world_fit
@@ -590,10 +591,17 @@ def glb_faces(path):
             pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in acc(prim['attributes']['POSITION'])]
             uv = acc(prim['attributes']['TEXCOORD_0'])
             idx = [k[0] for k in acc(prim['indices'])] if 'indices' in prim else list(range(len(pos)))
-            mat = j['materials'][prim['material']].get('name', '').split('|')[0] if 'material' in prim else ''
+            full = j['materials'][prim['material']].get('name', '') if 'material' in prim else ''
+            if detail and 'TEXCOORD_1' in prim['attributes'] and 'material' in prim:
+                # a cliff the donor draws with its SIDE picture set (side_uv 1): the picture runs by height, not by the ground's own set. The stored pictures are
+                # upright and the donor's v is 0 at the foot (the kit's V-from-the-bottom case): (u1, 1 - v1)
+                lg = j['materials'][prim['material']].get('extras', {}).get('lg', {})
+                if lg.get('side_uv') == 1 and full.partition('|')[2].startswith('cliff'):
+                    uv = [(u1, 1.0 - v1) for u1, v1 in acc(prim['attributes']['TEXCOORD_1'])]
+            mat = full.split('|')[0]
             for t in range(0, len(idx) - 2, 3):
                 k = idx[t:t + 3]
-                out.append((mat, [pos[q] for q in k], [uv[q] for q in k]))
+                out.append((full, [pos[q] for q in k], [uv[q] for q in k], nd.get('name', '')) if detail else (mat, [pos[q] for q in k], [uv[q] for q in k]))
         for c in nd.get('children', []):
             stack.append((c, m))
     return out
@@ -626,6 +634,26 @@ def material_picture(path, material, dest):
     start = 20 + n + 8
     for mat in j.get('materials', []):
         if mat.get('name', '').split('|')[0] != material:
+            continue
+        tex = mat.get('pbrMetallicRoughness', {}).get('baseColorTexture')
+        if tex is None:
+            return None
+        view = j['bufferViews'][j['images'][j['textures'][tex['index']]['source']]['bufferView']]
+        open(dest, 'wb').write(b[start + view.get('byteOffset', 0): start + view.get('byteOffset', 0) + view['byteLength']])
+        return dest
+    return None
+
+
+def named_picture(path, name, dest):
+    """The picture (png) of the glb material whose WHOLE name is `name` (a donor's `cliff02_area02_grass01_com|grass01_com` is a material of its own), written to `dest`; None when it wears none."""
+    import json as _json
+    import struct
+    b = open(path, 'rb').read()
+    n = struct.unpack_from('<I', b, 12)[0]
+    j = _json.loads(b[20:20 + n])
+    start = 20 + n + 8
+    for mat in j.get('materials', []):
+        if mat.get('name', '') != name:
             continue
         tex = mat.get('pbrMetallicRoughness', {}).get('baseColorTexture')
         if tex is None:
@@ -765,7 +793,7 @@ def rock_faces(cells, open_sides, ground, height, least):
     return dict(wall=quads)
 
 
-def write_faces(path, faces, pictures, rates):
+def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None):
     """The faces as one glb: a mesh per kind ('floor', 'wall') in its picture (`pictures[kind]`, a png) mapped at the donor's
     own rate (`rates[kind]`, picture units to a tile): a floor by its x and z, a wall by its length along and its height."""
     from gf2glb import GLB
@@ -801,6 +829,29 @@ def write_faces(path, faces, pictures, rates):
                     indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mid)
         g.j['meshes'].append(dict(name=kind, primitives=[prim]))
         g.j['nodes'].append(dict(name=kind, mesh=len(g.j['meshes']) - 1))
+        g.j['nodes'][0]['children'].append(len(g.j['nodes']) - 1)
+    # the donor's own cliff pieces (cliff_mesh): triangles with their own coordinates, a mesh for each of the donor's pictures
+    for n_, (mat, tris) in enumerate(sorted((meshes or {}).items())):
+        pos, nrm, uv, idx = [], [], [], []
+        for verts, uvs in tris:
+            (ax, ay, az), (bx, by, bz), (cx, cy, cz) = verts
+            ux, uy, uz, vx, vy, vz = bx - ax, by - ay, bz - az, cx - ax, cy - ay, cz - az
+            nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+            ln = math.sqrt(nx * nx + ny * ny + nz * nz)
+            if ln < 1e-12:
+                continue
+            k = len(pos)
+            pos += list(verts)
+            nrm += [(nx / ln, ny / ln, nz / ln)] * 3
+            uv += [tuple(c) for c in uvs]
+            idx += [k, k + 1, k + 2]
+        if not pos:
+            continue
+        mid = g.material('sevii_cliff_%d' % n_, mesh_pictures[mat], False, False)
+        prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc(nrm, 'VEC3'), TEXCOORD_0=g.acc(uv, 'VEC2')),
+                    indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mid)
+        g.j['meshes'].append(dict(name='cliff_%d' % n_, primitives=[prim]))
+        g.j['nodes'].append(dict(name='cliff_%d' % n_, mesh=len(g.j['meshes']) - 1))
         g.j['nodes'][0]['children'].append(len(g.j['nodes']) - 1)
     g.j['scenes'][0]['nodes'] = [0]
     for k in ('textures', 'images'):

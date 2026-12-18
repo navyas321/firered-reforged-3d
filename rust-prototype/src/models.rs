@@ -780,6 +780,8 @@ pub(super) struct Heights {
     /// SF-8: the tall-grass cells the area's models draw no grass on (the game's grass goes there). None for an
     /// older import (the kit's grass on every tall-grass cell of a dressed map).
     pub grass_missing: Option<Vec<(i32, i32)>>,
+    /// BUG-247379e8: the ledge cells a Let's Go cliff piece lies over (the importer's `ledge_covered`): the game draws no cliff face of its own there.
+    pub ledge_covered: std::collections::HashSet<(i32, i32)>,
     /// S-17: FireRed's water cells the game draws itself, one entry per pond: its water level and its cells.
     pub ponds: Vec<(f32, Vec<(i32, i32)>)>,
     /// BUG-6d255100: the top of the water the map's own files draw on each of FireRed's water cells (the import's `water_top`, wet_rules.record_tops),
@@ -800,7 +802,7 @@ impl Heights {
     /// A height map from its parts (tests).
     #[cfg(test)]
     pub fn new(res: usize, width: usize, height: usize, grid: Vec<f32>) -> Self {
-        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, water_floor: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ponds: vec![], water_top: HashMap::new(), walked_ground: false, lift: 0., moved: vec![], tops: vec![] }
+        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, water_floor: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ledge_covered: Default::default(), ponds: vec![], water_top: HashMap::new(), walked_ground: false, lift: 0., moved: vec![], tops: vec![] }
     }
     /// Samples along z (the grid's rows).
     pub fn rows(&self) -> usize {
@@ -1659,6 +1661,9 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
 pub(super) const MAX_RAMP: f32 = 0.04;
 /// The weight of a ramp's slope against the borders' steps in the fit: a ramp is used only where a step would be worse.
 const RAMP_WEIGHT: f64 = 50.;
+/// How hard the sea holds at a border pair that is water on both sides, against a land pair's weight of 1 (a border's pairs share 10 / sqrt(n)): the sea is
+/// one plane, so the two maps' planes (level and ramp) meet there to well under a hundredth of a metre, while the land is still free to take what is left.
+const SEA_MEETS: f64 = 1000.;
 
 /// Where each outdoor map stands (S2a, BL-3258, 0.17.1): its level above the world's ground and, for a map that may carry one, a ramp.
 pub(super) struct Fit {
@@ -1712,6 +1717,15 @@ pub(super) fn fit_levels(world: &firered_native_prototype::World, heights: &Hash
         }
         sign * h.at(p.0, p.1) as f64
     };
+    // The same map's PLANE at a point (level + ramp, no height map): what the sea of two joined maps must share.
+    let plane = |id: &str, p: (f32, f32), sign: f64, terms: &mut Vec<(usize, f64)>| {
+        terms.push((at[id], sign));
+        if let (Some(h), Some(r)) = (heights.get(id), ramp_of.get(id)) {
+            let (cx, cz) = h.centre();
+            terms.push((*r, sign * (p.0 - cx) as f64));
+            terms.push((*r + 1, sign * (p.1 - cz) as f64));
+        }
+    };
     let mut done: std::collections::HashSet<(&str, &str)> = std::collections::HashSet::new();
     for m in world.maps.iter().filter(|m| !m.indoor) {
         for c in &m.connections {
@@ -1720,12 +1734,26 @@ pub(super) fn fit_levels(world: &firered_native_prototype::World, heights: &Hash
                 continue;
             }
             done.insert((nb.id.as_str(), m.id.as_str()));
-            let pairs = shared_edge(m, nb, c);
-            let open: Vec<_> = pairs.iter().filter(|e| e.2).collect();
-            let used: Vec<_> = if open.is_empty() { pairs.iter().collect() } else { open };
+            // A water cell's bed is not ground: a border asks for equal ground only where both sides are land, the open pairs, else the
+            // blocked land pairs; its water pairs are the sea's (one level, above) and a pair with water on one side asks nothing.
+            let pairs = edge_cells(m, nb, c);
+            let open: Vec<_> = pairs.iter().filter(|e| e.4 == EdgePair::Open).collect();
+            let used: Vec<_> = if open.is_empty() { pairs.iter().filter(|e| e.4 == EdgePair::Blocked).collect() } else { open };
+            // The sea meets itself: at every pair that is water on both sides the two maps' planes stand at ONE height (not the bed's: the sea's).
+            let wet: Vec<_> = pairs.iter().filter(|e| e.4 == EdgePair::Water).collect();
+            let ws = SEA_MEETS * 10. / (wet.len().max(1) as f64).sqrt();
+            for (p, q, ..) in wet {
+                let mut terms = Vec::new();
+                plane(&m.id, *p, 1., &mut terms);
+                plane(&nb.id, *q, -1., &mut terms);
+                add(&terms, 0., ws);
+            }
+            if used.is_empty() {
+                continue;
+            }
             // Every border weighs the same, whatever its length.
             let w = 10. / (used.len().max(1) as f64).sqrt();
-            for (p, q, _) in used {
+            for (p, q, ..) in used {
                 let mut terms = Vec::new();
                 let known = ground(&m.id, *p, 1., &mut terms) + ground(&nb.id, *q, -1., &mut terms);
                 add(&terms, -known, w);
@@ -1784,10 +1812,28 @@ fn solve(a: &mut [f64], b: &mut [f64], n: usize) -> Vec<f64> {
 /// (in `m`'s own frame), the point just outside `nb`'s edge cell it meets (in `nb`'s frame), and whether the cell on both
 /// sides is open (not blocked, not water).
 pub(super) fn shared_edge(m: &firered_native_prototype::Map, nb: &firered_native_prototype::Map, c: &firered_native_prototype::Connection) -> Vec<((f32, f32), (f32, f32), bool)> {
+    edge_cells(m, nb, c).into_iter().map(|e| (e.0, e.1, e.4 == EdgePair::Open)).collect()
+}
+
+/// What a pair of cells across a border is: open land on both sides, land with a blocked side (never water), water on both sides, or water on one.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum EdgePair {
+    Open,
+    Blocked,
+    Water,
+    Mixed,
+}
+
+/// `shared_edge`'s pairs with their cells and what each pair is: (point in `m`, point in `nb`, cell in `m`, cell in `nb`, kind).
+pub(super) fn edge_cells(m: &firered_native_prototype::Map, nb: &firered_native_prototype::Map, c: &firered_native_prototype::Connection) -> Vec<((f32, f32), (f32, f32), (i32, i32), (i32, i32), EdgePair)> {
     let (w, d) = (m.width() as i32, m.height() as i32);
     let (nw, nd) = (nb.width() as i32, nb.height() as i32);
-    let open = |map: &firered_native_prototype::Map, x: i32, z: i32| {
-        !matches!(map.tiles[z as usize].as_bytes().get(x as usize), Some(b'X') | Some(b'W') | None)
+    let tile = |map: &firered_native_prototype::Map, x: i32, z: i32| map.tiles[z as usize].as_bytes().get(x as usize).copied();
+    let kind = |a: Option<u8>, b: Option<u8>| match (a, b) {
+        (Some(b'W'), Some(b'W')) => EdgePair::Water,
+        (Some(b'W'), _) | (_, Some(b'W')) => EdgePair::Mixed,
+        (Some(b'X'), _) | (_, Some(b'X')) | (None, _) | (_, None) => EdgePair::Blocked,
+        _ => EdgePair::Open,
     };
     const IN: f32 = 0.49;
     let mut out = Vec::new();
@@ -1797,7 +1843,7 @@ pub(super) fn shared_edge(m: &firered_native_prototype::Map, nb: &firered_native
             for x in 0..w {
                 let nx = x - c.offset;
                 if (0..nw).contains(&nx) {
-                    out.push(((x as f32, edge), (nx as f32, back), open(m, x, z) && open(nb, nx, nz)));
+                    out.push(((x as f32, edge), (nx as f32, back), (x, z), (nx, nz), kind(tile(m, x, z), tile(nb, nx, nz))));
                 }
             }
         }
@@ -1806,13 +1852,14 @@ pub(super) fn shared_edge(m: &firered_native_prototype::Map, nb: &firered_native
             for z in 0..d {
                 let nz = z - c.offset;
                 if (0..nd).contains(&nz) {
-                    out.push(((edge, z as f32), (back, nz as f32), open(m, x, z) && open(nb, nx, nz)));
+                    out.push(((edge, z as f32), (back, nz as f32), (x, z), (nx, nz), kind(tile(m, x, z), tile(nb, nx, nz))));
                 }
             }
         }
     }
     out
 }
+
 
 /// D-1020: the cells of a map's <map>_blocks.json (`{"cells": [[x, z], ...]}`); none when the map has no such file. A file that is there and is
 /// not that (not JSON, no `cells`, a cell that is not two whole numbers) stops the game with its name: the import made it.
@@ -2222,6 +2269,7 @@ fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::Value) -> O
                 tops,
                 fills,
                 grass_missing,
+                ledge_covered: h["ledge_covered"].as_array().map(|a| a.iter().filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect()).unwrap_or_default(),
                 ponds,
                 water_top,
                 walked_ground: h["walked_ground"].as_bool() == Some(true),
@@ -5079,7 +5127,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    use super::{fit_levels, Heights, portrait_moment, turn_envelope, stride_speeds, foe_trainer_key_in, npc_key};
+    use super::{edge_cells, fit_levels, EdgePair, Heights, portrait_moment, turn_envelope, stride_speeds, foe_trainer_key_in, npc_key};
 
     /// The foe's trainer: the field person's model, else the picture's, else nobody; a model that is not made is absent at
     /// each step (the person's missing model no longer hides the picture's).
@@ -5213,6 +5261,123 @@ mod tests {
         assert_eq!(portrait_moment(&j(r#"{"idle_s": 2.0, "portrait_s": 9.0}"#)), 2.0);
         assert_eq!(portrait_moment(&j(r#"{"idle_s": 2.0, "portrait_s": -1.0}"#)), 0.0);
         assert_eq!(portrait_moment(&j(r#"{"portrait_s": null}"#)), 0.0);
+    }
+    /// One-level sea: a height map for `id` with `land` on every land cell and `bed` on every water cell (one value a cell, res 1).
+    fn sea_heights(world: &firered_native_prototype::World, id: &str, land: f32, bed: f32) -> Heights {
+        let m = world.map(id);
+        let grid = m.tiles.iter().flat_map(|row| row.bytes().map(|t| if t == b'W' { bed } else { land }).collect::<Vec<_>>()).collect();
+        Heights::new(1, m.width(), m.height(), grid)
+    }
+    fn sea_world() -> firered_native_prototype::World {
+        firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap()
+    }
+    /// The sea is one plane (the strip of land across Pallet's pond): maps joined by a border with water on both sides stand at ONE level, whatever
+    /// the beds under their water are (the fit took the bed for ground and put Route 21 North 0.13 over Pallet Town).
+    #[test]
+    fn maps_joined_by_water_alone_meet_at_one_height_whatever_their_beds() {
+        let world = sea_world();
+        let mut heights = HashMap::new();
+        heights.insert("route21_north".to_string(), sea_heights(&world, "route21_north", 0., -1.5));
+        heights.insert("route21_south".to_string(), sea_heights(&world, "route21_south", 0., -0.5));
+        let levels = fit_levels(&world, &heights, &|_| false).levels;
+        assert!((levels["route21_north"] - levels["route21_south"]).abs() < 0.002, "{levels:?}");
+    }
+    /// A map joined to the group by land AND water has the group's level: the land step it leaves is a step, not a different sea.
+    #[test]
+    fn a_map_joined_by_land_and_water_has_the_groups_level() {
+        let world = sea_world();
+        let mut heights = HashMap::new();
+        heights.insert("pallet".to_string(), sea_heights(&world, "pallet", 0., -2.0));
+        heights.insert("route21_north".to_string(), sea_heights(&world, "route21_north", 0.3, -1.5));
+        heights.insert("route21_south".to_string(), sea_heights(&world, "route21_south", 0.3, -0.5));
+        let levels = fit_levels(&world, &heights, &|_| false).levels;
+        assert!((levels["pallet"] - levels["route21_north"]).abs() < 0.002, "{levels:?}");
+        assert!((levels["pallet"] - levels["route21_south"]).abs() < 0.002, "{levels:?}");
+    }
+    /// A sea map may tilt (a ring's misfit goes to the ramps as it did), and where it does its water still meets its neighbour's: at every border pair
+    /// that is water on both sides the two planes (level and ramp) stand within 0.002 of each other.
+    #[test]
+    fn a_tilted_sea_maps_water_still_meets_its_neighbours_at_every_border_water_pair() {
+        let world = sea_world();
+        let mut heights = HashMap::new();
+        for (id, land, bed) in [("pallet", 0., -2.0), ("route21_north", 0.3, -1.5), ("route21_south", 0.9, -0.5)] {
+            let mut h = sea_heights(&world, id, land, bed);
+            // the land climbs 1.5 along the map: a ring of such maps wants a ramp
+            let (w, rows) = (world.map(id).width(), world.map(id).height());
+            for z in 0..rows {
+                for x in 0..w {
+                    let (m, i) = (world.map(id), z * w + x);
+                    if m.tiles[z].as_bytes()[x] != b'W' {
+                        h.grid[i] += 1.5 * z as f32 / rows as f32;
+                    }
+                }
+            }
+            heights.insert(id.to_string(), h);
+        }
+        let fit = fit_levels(&world, &heights, &|_| true);
+        assert!(fit.slopes.values().any(|s| s[0] != 0. || s[1] != 0.), "the sea maps may tilt: {:?}", fit.slopes);
+        let plane = |id: &str, p: (f32, f32)| {
+            let (cx, cz) = heights[id].centre();
+            let s = fit.slopes[id];
+            fit.levels[id] + s[0] * (p.0 - cx) + s[1] * (p.1 - cz)
+        };
+        let mut pairs = 0;
+        for (a, b) in [("pallet", "route21_north"), ("route21_north", "route21_south")] {
+            let m = world.map(a);
+            for c in m.connections.iter().filter(|c| c.map == b) {
+                for (p, q, _, _, kind) in edge_cells(m, world.map(b), c) {
+                    if kind == EdgePair::Water {
+                        pairs += 1;
+                        assert!((plane(a, p) - plane(b, q)).abs() < 0.002, "{a} {p:?} against {b} {q:?}");
+                    }
+                }
+            }
+        }
+        assert!(pairs > 20, "{pairs} water pairs checked");
+    }
+    /// A pond wholly inside one map ties nothing: Viridian City (a pond, land borders only) is fitted as it was, and may carry a ramp.
+    #[test]
+    fn a_map_with_an_inner_pond_and_only_land_borders_is_fitted_as_before() {
+        let world = sea_world();
+        let fit = |bed: f32| {
+            let mut heights = HashMap::new();
+            heights.insert("viridian".to_string(), sea_heights(&world, "viridian", 0.5, bed));
+            heights.insert("route1".to_string(), sea_heights(&world, "route1", 0., 0.));
+            fit_levels(&world, &heights, &|_| true)
+        };
+        let (a, b) = (fit(-3.), fit(0.5));
+        assert!(a.slopes.contains_key("viridian"), "it is no sea map: its ramp stays");
+        for id in ["viridian", "route1", "route2"] {
+            assert!((a.levels[id] - b.levels[id]).abs() < 1e-6, "{id}: a pond's bed is no ground");
+        }
+        assert_eq!(a.slopes["viridian"], b.slopes["viridian"]);
+    }
+    /// A border with neither land pairs nor water pairs adds nothing: Pallet's south edge made all water, Route 21 North's north edge all land: every
+    /// pair has water on one side only, so what the grids hold there changes no level.
+    #[test]
+    fn a_border_with_no_usable_pair_adds_nothing() {
+        let mut world = sea_world();
+        let w = world.map("pallet").width();
+        let last = world.map("pallet").height() - 1;
+        let north_w = world.map("route21_north").width();
+        for m in world.maps.iter_mut() {
+            if m.id == "pallet" {
+                m.tiles[last] = "W".repeat(w);
+            }
+            if m.id == "route21_north" {
+                m.tiles[0] = ".".repeat(north_w);
+            }
+        }
+        let fit = |bed: f32, land: f32| {
+            let mut heights = HashMap::new();
+            heights.insert("pallet".to_string(), sea_heights(&world, "pallet", 0., bed));
+            heights.insert("route21_north".to_string(), sea_heights(&world, "route21_north", land, -1.5));
+            fit_levels(&world, &heights, &|_| false).levels
+        };
+        let (a, b) = (fit(-9., 0.), fit(-0.2, 4.));
+        for id in ["pallet", "route21_north", "route1"] {
+            assert!((a[id] - b[id]).abs() < 1e-6 || id == "route21_north", "{id}: {} against {}", a[id], b[id]);
+        }
     }
     /// S2a (SW-15): the maps beside a map with a height map take the height of the edge they meet, and pass
     /// it on: with Route 1's north edge at 3.5, Viridian City and the maps beyond it stand at 3.5.
@@ -5443,7 +5608,7 @@ mod tests {
     /// of about 6): at EVERY border of EVERY outdoor map pair, the ring-closing ones included (0.17.0's maps close rings, e.g. Pallet
     /// Town, Route 21, Cinnabar Island, Route 19, Fuchsia City, the roads round to Pewter City, Route 2, Viridian City, Route 1), whatever
     /// maps have a Let's Go height map, the walkable ground of the two maps meets at one height, cell by cell, and no ramp is steeper than
-    /// `MAX_RAMP`. The shapes are made up: every height map holds its own height (0), except Pallet Town, which rises 6 towards Route 21
+    /// `MAX_RAMP`. The shapes are made up: every height map holds its own height (0), except Pallet Town, which rises 6 towards Route 1
     /// (a flat kit map), so the ring Pallet Town - Route 21 - Cinnabar - Route 19 - Fuchsia - roads - Pewter City - Route 1 - Pallet Town
     /// has a misfit of 6 that no level can take. Before 0.17.1 the levels were spread through a tree of borders and the border where the
     /// two ends met (Route 3 and Pewter City) kept all of it.
@@ -5452,9 +5617,12 @@ mod tests {
         use super::Scenery;
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut scenery = Scenery::default();
+        // Pallet Town's Route 21 end is water and blocked land only (no walkable pair), and the sea is pinned there (SEA_MEETS), so the ring's misfit put on that
+        // end would sit on a border nobody walks and the test could not see it: the made-up rise goes to Pallet's walkable border with Route 1 (the north end).
+        // Same map, same 6; every assertion below is unchanged.
         let shape_of = |id: &str| -> Box<dyn Fn(f32, f32) -> f32> {
             let h = world.map(id).height() as f32;
-            if id == "pallet" { Box::new(move |_, z| 6.0 * (z + 0.5) / h) } else { Box::new(|_, _| 0.) }
+            if id == "pallet" { Box::new(move |_, z| 6.0 * (1. - (z + 0.5) / h)) } else { Box::new(|_, _| 0.) }
         };
         for id in HEIGHT_MAPS {
             scenery.heights.insert(id.to_string(), made_heights(&world, id, &*shape_of(id)));
@@ -5567,6 +5735,25 @@ mod tests {
         assert_eq!(lru.trim(1), vec!["b".to_string()], "the team and models on screen stay, over budget if need be");
         assert_eq!(lru.trim(0), Vec::<String>::new());
         assert_eq!(lru.first().map(String::as_str), Some("e"));
+    }
+
+    /// Prints each outdoor map's fitted level and ramp (the table of sea-levels-fit.md); reads FR3D_ASSETS like the census below.
+    #[test]
+    fn fitted_levels_of_every_map_are_printed() {
+        use super::scenery_from;
+        let Some(dir) = std::env::var_os("FR3D_ASSETS").map(std::path::PathBuf::from) else { return };
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"));
+        let fit = {
+            let (caves, heights) = (&sc.caves, &sc.heights);
+            fit_levels(&world, heights, &|id| heights[id].buildings.is_empty() && !caves.contains(id))
+        };
+        for m in world.maps.iter().filter(|m| !m.indoor) {
+            let level = fit.levels.get(m.id.as_str()).copied().unwrap_or(0.);
+            let (cx, cz) = sc.heights.get(&m.id).map_or((0., 0.), |h| h.centre());
+            let sl = fit.slopes.get(m.id.as_str()).copied().unwrap_or([0., 0.]);
+            eprintln!("LV {} {} {} {} {} {}", m.id, level, sl[0], sl[1], cx, cz);
+        }
     }
 
     /// C32 (map-seam-lines): across every border of an outdoor map the game draws (`own_ground`), its ground meets its neighbour's: every sample of

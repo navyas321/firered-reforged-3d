@@ -86,6 +86,13 @@ pub(super) fn triangle_plan(world: &firered_native_prototype::World) -> Result<V
     Ok(plan)
 }
 
+/// Whether the second League's Champion fight has been won: the rematch trainer's flag (set by the battle where a script sets it), or the League's scene
+/// variable (VAR_MAP_SCENE_POKEMON_LEAGUE) back at 0 with a Hall of Fame entry kept, which the Hall of Fame's script leaves after the win (the Champion's
+/// script leaves the trainer flag clear; the variable stands at 4 in the rooms before it, round 144's saved states).
+fn champion_seen(rematch_flag: bool, league_scene: Option<u16>, hall_entries: usize) -> bool {
+    rematch_flag || (league_scene == Some(0) && hall_entries > 0)
+}
+
 pub(super) const BEATS: &[Beat] = &[
     // ---- P09: the Seagallop home from One Island, Cerulean City, then Cerulean Cave's three floors (the cave's mouth and its floors are
     // across water: SURF), MEWTWO at the bottom (level 70, a fixed battle: its own flag, 0x2BC, is the witness).
@@ -140,8 +147,11 @@ pub(super) const BEATS: &[Beat] = &[
     Beat { name: "BRUNO beaten again", reached: |w| won(w.session, "TRAINER_ELITE_FOUR_BRUNO_2"), acts: &[Act::Buy("indigo_center"), Act::Go("league_bruno", None), Act::Talk("league_bruno", "Bruno")] },
     Beat { name: "AGATHA beaten again", reached: |w| won(w.session, "TRAINER_ELITE_FOUR_AGATHA_2"), acts: &[Act::Buy("indigo_center"), Act::Go("league_agatha", None), Act::Talk("league_agatha", "Agatha")] },
     Beat { name: "LANCE beaten again", reached: |w| won(w.session, "TRAINER_ELITE_FOUR_LANCE_2"), acts: &[Act::Buy("indigo_center"), Act::Go("league_lance", None), Act::Talk("league_lance", "Lance")] },
-    Beat { name: "The Champion fought again", reached: |w| won(w.session, "TRAINER_CHAMPION_REMATCH_CHARMANDER"), acts: &[Act::Buy("indigo_center"), Act::Go("league_champion", None)] },
-    Beat { name: "The Hall of Fame again (the League's second teams)", reached: |w| w.s.game.map == "hall_of_fame", acts: &[] },
+    // BUG-d8e47611 (P10 rounds 144 and 146): the Champion's script sets no trainer flag when the fight is won, and the Hall of Fame's map is dark and
+    // scripted (the screen is never lit while the player stands in it) before the credits' warp to Pallet: the beat was never seen and the walk went back to the
+    // League for ever. What the win leaves in the state: the League's scene variable back at 0 (the leg's own end proof) and a Hall of Fame entry.
+    Beat { name: "The Champion fought again", reached: |w| champion_seen(won(w.session, "TRAINER_CHAMPION_REMATCH_CHARMANDER"), w.session.state.events.var_get(0x4068).ok(), w.session.state.hall_of_fame.len()), acts: &[Act::Buy("indigo_center"), Act::Go("league_champion", None)] },
+    Beat { name: "The Hall of Fame again (the League's second teams)", reached: |w| w.s.game.map == "hall_of_fame" || champion_seen(false, w.session.state.events.var_get(0x4068).ok(), w.session.state.hall_of_fame.len()), acts: &[] },
     // ---- P11: the Seagallop from Vermilion City to Seven Island (the tickets' list first, then the islands' other page), the Trainer
     // Tower's roof, one mode (the lobby's challenge is taken, a floor after floor, to the roof).
     Beat {
@@ -205,7 +215,7 @@ pub(super) const BEATS: &[Beat] = &[
     Beat {
         name: "One Master Trainer beaten (the game's own, master_trainers.rs)",
         reached: |w| w.session.state.masters.won.contains_key(&1), // Route 4's MASTER_001 is kind 1 (master_trainers.rs): the Book takes only a win (record_win)
-        acts: &[Act::Heal("vermilion_center"), Act::Go("route4", None), Act::Talk("route4", "Master_001")],
+        acts: &[Act::Heal("vermilion_center"), Act::Go("route4", Some((21, 10))), Act::Talk("route4", "Master_001")],
     },
     // ---- P15: MELTAN, the Power Plant's ball after the Hall of Fame (Route 10 on foot, the plant's door by SURF).
     Beat {
@@ -213,13 +223,23 @@ pub(super) const BEATS: &[Beat] = &[
         // The witness is the gift's own flag, not a party member: a team already of six (five kinds, the EGG, CELIO's starter) sends MELTAN to the PC
         // (OwnScene_PowerPlant_Meltan_ToPC), and both ways end at OwnScene_PowerPlant_Meltan_SetGiven, which sets FLAG_GAME_GIFT_MELTAN (0x0C5).
         reached: |w| flag(w, FLAG_GAME_GIFT_MELTAN) || w.session.data.ids.get("SPECIES_MELTAN").is_some_and(|id| w.session.state.party.iter().any(|m| m.species == *id)),
-        acts: &[Act::Heal("route4_center"), Act::Go("route10", None), Act::Sail("power_plant", None), Act::Take("PowerPlantMeltan")],
+        acts: &[Act::Heal("route4_center"), Act::Go("route10", None), Act::Sail("power_plant", None), Act::Take("PowerPlant_Meltan")],
     },
 ];
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// P14 round 131 (BUG-74c0dfab): Route 4 is two halves with Mt. Moon's solid columns 22-29 between them; MASTER_001's talk cell (21, 10) is in the west half.
+    /// `Go("route4", None)` meant "anywhere on Route 4" and the nearest cell from Vermilion is the EAST edge from Cerulean, so the Talk planned a way round by Route 2's
+    /// Cut trees (hidden from the world's copy until Route 2 loads) and looped. The Go names the cell, as only the Go act opens a Cut tree on the way.
+    #[test]
+    fn the_master_trainer_beat_goes_to_the_west_half_of_route_4_by_name() {
+        let beat = BEATS.iter().find(|b| b.name.starts_with("One Master Trainer beaten")).unwrap();
+        let acts: Vec<String> = beat.acts.iter().map(|a| format!("{a:?}")).collect();
+        assert!(acts.iter().any(|a| a.contains("Go(\"route4\", Some((21, 10)))")), "the walk names the talk cell (21, 10): {acts:?}");
+    }
 
     /// P10 round 112 (BUG-03a01da5): the saved state has Victory Road's switches at 0, so the way out needs the 3F's boulder down the hole and the
     /// 2F's second switch pressed (as story_smoke_league.rs does) before the walk to the Plateau.
@@ -239,6 +259,30 @@ mod tests {
         for name in ["LORELEI beaten again", "BRUNO beaten again", "AGATHA beaten again", "LANCE beaten again", "The Champion fought again"] {
             let beat = BEATS.iter().find(|b| b.name == name).unwrap();
             assert!(matches!(beat.acts.first(), Some(Act::Buy("indigo_center"))), "{name} buys first");
+        }
+    }
+
+    /// BUG-d8e47611 (P10 round 144): the Champion was beaten and the beat was not seen, because the rematch's trainer flag stays clear; the beat reads
+    /// the state the game really reaches (the Hall of Fame map), and after it the leg's beats walk to no League map (the credits end in Pallet Town).
+    #[test]
+    fn the_champion_beat_is_seen_in_the_state_the_game_reaches_and_nothing_goes_back_to_the_league() {
+        assert!(champion_seen(false, Some(0), 1), "the scene variable back at 0 with a Hall of Fame entry and the trainer flag clear is the won fight (round 144's state)");
+        assert!(champion_seen(true, Some(4), 0), "the flag set is the won fight");
+        assert!(!champion_seen(false, Some(4), 0), "Lance beaten (the variable at 4, no entry) is not");
+        assert!(!champion_seen(false, Some(0), 0), "the made state's variable at 0 with no entry is not");
+        assert!(!champion_seen(false, None, 1), "an unreadable variable is not");
+        let at = BEATS.iter().position(|b| b.name == "The Champion fought again").unwrap();
+        assert_eq!(BEATS[at + 1].name, "The Hall of Fame again (the League's second teams)");
+        assert!(BEATS[at + 1].acts.is_empty(), "the Hall of Fame beat walks nowhere: the credits take the player to Pallet Town");
+        for beat in &BEATS[at + 1..] {
+            for act in beat.acts {
+                if let Act::Go(map, _) | Act::Talk(map, _) = act {
+                    assert!(!map.starts_with("league_"), "{}: {map} goes back into the League after the Champion", beat.name);
+                }
+            }
+            if beat.name.starts_with("The Hall of Fame again") {
+                break;
+            }
         }
     }
 

@@ -459,6 +459,45 @@ def test_r15a_does_not_lower_an_eave_under_head_height_over_a_cell_one_walks_on(
     assert lift(1.45)[0] == 0.12, 'never past R-15\'s lift'
 
 
+def test_a_fence_cell_nothing_touches_is_not_covered():
+    # BUG-6e58efa6: three blocked cells with a FireRed fence metatile (231, the general list) and cover 1.0 (set by a building's box): the one no triangle touches is named;
+    # the one a triangle lies on and the one a triangle's box only reaches the edge of keep their cover.
+    fm = made_map(['XXX'])
+    fm['cells'] = [231, 231, 231]
+    cover = [[1.0, 1.0, 1.0]]
+    boxes = [(-0.4, 0.4, -0.4, 0.4)]            # a triangle over cell 0
+    assert area_rules.fence_cells_nothing_touches(fm, cover, boxes) == [(1, 0), (2, 0)]
+    assert area_rules.fence_cells_nothing_touches(fm, cover, boxes + [(0.5, 1.5, 0, 0.2)]) == [(2, 0)], 'a triangle over cell 1 touches it'
+    # a box that only reaches the cell's edge (x 0.5) does not touch cell 1 ... but one that reaches 0.51 does
+    assert area_rules.fence_cells_nothing_touches(fm, cover, [(-0.4, 0.5, 0, 0)]) == [(1, 0), (2, 0)]
+    assert area_rules.fence_cells_nothing_touches(fm, cover, [(-0.4, 0.51, 0, 0)]) == [(2, 0)]
+
+
+def test_a_cell_with_a_real_triangle_or_no_cover_or_another_kind_is_left_alone():
+    fm = made_map(['XXX'], tree_metatiles=[5])
+    fm['cells'] = [231, 5, 231]
+    # cell 1 is a tree cell (not a fence); cell 2 has cover under half already; cell 0 is covered and touched
+    cover = [[1.0, 1.0, 0.3]]
+    assert area_rules.fence_cells_nothing_touches(fm, cover, [(-0.4, 0.4, -0.4, 0.4)]) == []
+
+
+def test_a_fence_cell_a_fill_piece_lies_on_is_not_left_to_the_game_filler():
+    # Saffron Connection (22,1) and (27,0): fence cells (metatiles 246 and 244, in the map's fence_metatiles) the planner drew no fence on (cover under half),
+    # with a rock fill piece of the stairs lying on them: the game stood its plain white filler fence beside the rock.
+    fm = made_map(['XXXX'], fence_metatiles=[246, 244])
+    fm['cells'] = [246, 244, 246, 5]
+    cover = [[0.0, 0.49, 0.0, 0.0]]
+    rock = [(-0.4, 0.4, -0.4, 0.4), (0.7, 1.6, 0.0, 0.3)]      # a piece on cell 0 and one across cells 1 and 2 (to x 1.6 reaches cell 2's square)
+    assert area_rules.fence_cells_a_fill_piece_touches(fm, cover, rock) == [(0, 0), (1, 0), (2, 0)]
+    # a fence cell nothing touches still gets its fence (the game's filler); a cell of another kind (5) is not a fence cell
+    assert area_rules.fence_cells_a_fill_piece_touches(fm, cover, [(-0.4, 0.4, -0.4, 0.4)]) == [(0, 0)]
+    assert area_rules.fence_cells_a_fill_piece_touches(fm, cover, [(2.6, 3.4, 0, 0)]) == []
+    # a cell with a real piece drawn on it (cover 1.0 once drawn) is unchanged
+    assert area_rules.fence_cells_a_fill_piece_touches(fm, [[1.0, 1.0, 1.0, 1.0]], rock) == []
+    # a box that only reaches a cell's edge does not touch it
+    assert area_rules.fence_cells_a_fill_piece_touches(fm, cover, [(-0.4, 0.5, 0, 0)]) == [(0, 0)]
+
+
 # --- BUG-b63569f9 (D-1174, D-1175): a bare stone cell stands a mound, not a flat slab -------------------------------------------------
 
 def rock_slab(centre, width, high, depth=None, key=(0, 1)):
@@ -545,3 +584,81 @@ def test_a_foreign_rock_on_a_stone_cell_is_rock_all_over():
     mat = dict(maps=[('Rock_tex', 0)], values={})
     assert g.choose('FieldRockShader01', mat, None, 1.0, 0.0)[0] == 'GroundTex01'
     assert g.choose('FieldRockShader01', mat, None, 1.0, 0.0, rock_all=True)[0] == 'Rock_tex'
+
+
+def test_ground_under_a_covered_fence_cell_is_not_something_drawn_there():
+    # Saffron Connection (45..47,22): asphalt lay under cells a box covered and a fence stands on in FireRed; the asphalt counted as a triangle that touches them.
+    ground = ('asphalt1', 'asphalt01_area07', [(-0.4, 0, -0.4), (0.4, 0, -0.4), (0.4, 0, 0.4)])
+    post = ('fence', 'fence01_01_area07_2', [(1.6, 0, -0.1), (1.9, 0, -0.1), (1.9, 0.5, 0.1)])
+    boxes = area_rules.standing_boxes([ground, post])
+    assert boxes == [(1.6, 1.9, -0.1, 0.1)], 'only the standing triangle is kept'
+    fm = made_map(['XXX'])
+    fm['cells'] = [231, 231, 231]
+    assert area_rules.fence_cells_nothing_touches(fm, [[1.0, 1.0, 1.0]], area_rules.standing_boxes([ground])) == [(0, 0), (1, 0), (2, 0)]
+    assert area_rules.fence_cells_nothing_touches(fm, [[1.0, 1.0, 1.0]], boxes) == [(0, 0), (1, 0)]
+
+
+def _fence_map(w, h):
+    fm = made_map(['X' * w] * h)
+    fm['cells'] = [231] * (w * h)
+    return fm, [[1.0] * w for _ in range(h)]
+
+
+def _planned(mat_tris, w, h):
+    # the fence cells the rule names for these standing triangles ([(name, material, triangle)])
+    fm, cover = _fence_map(w, h)
+    return set(area_rules.fence_cells_nothing_touches(fm, cover, area_rules.standing_triangles(mat_tris)))
+
+
+def test_a_wide_flat_triangle_whose_box_but_not_area_covers_a_fence_cell_leaves_it_to_the_fence():
+    # BUG-6e58efa6 (Route 21 North (3,14)): a sea-rock triangle 65 tiles wide has a box over the cell but the triangle itself does not cover it.
+    # Half a 10 by 10 square, cut along the diagonal x + z = 10: cell (8,8) lies wholly beyond the cut, inside the box.
+    tri = ('rock', 'fence01_01_area07_2', [(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (0.0, 0.0, 10.0)])
+    planned = _planned([tri], 12, 12)
+    assert (8, 8) in planned, 'the triangle does not cover cell (8,8): it is planned a fence'
+    assert (11, 11) in planned and (1, 1) not in planned and (0, 0) not in planned, 'a cell the triangle lies on is not'
+
+
+def test_a_triangle_that_covers_part_of_a_fence_cell_touches_it():
+    # the other side: cell (5,5) (x and z 4.5 to 5.5) holds the cut's corner point (4.5, 4.5) side of x + z = 10, so the triangle lies on part of it
+    tri = ('rock', 'fence01_01_area07_2', [(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (0.0, 0.0, 10.0)])
+    planned = _planned([tri], 12, 12)
+    assert (5, 5) not in planned and (4, 5) not in planned and (5, 4) not in planned
+    assert (6, 6) in planned and (7, 5) in planned, 'cells wholly past the cut are planned'
+
+
+def test_a_thin_triangle_crossing_a_fence_cell_diagonally_touches_it():
+    # no corner of the triangle is inside cell (3,2) and no corner of the cell inside the triangle: only its edges cross the square
+    tri = ('rock', 'fence01_01_area07_2', [(2.0, 0.0, 1.0), (4.0, 0.0, 3.0), (4.0, 0.0, 2.9)])
+    planned = _planned([tri], 6, 6)
+    assert (3, 2) not in planned and (2, 1) not in planned and (4, 3) not in planned
+    assert (0, 5) in planned and (3, 0) in planned and (1, 3) in planned, 'cells it does not cross are planned'
+
+
+def _fence_move(firered, reshaped, bent, change=8.89):
+    # how far a fence part (a solid part no seat sets down) moves in all, as the importer adds it: `lift` (on a FireRed-ground map, FireRed's
+    # ground minus the model's under the part's middle: the whole change) plus `thing_lift` where the rule asks for one (the same change minus
+    # the map's offset, 0.0 on such a map).
+    lift = change if firered else 0.0
+    thing = change if area_rules.wants_thing_lift(firered, reshaped, bent) else 0.0
+    return lift + thing
+
+
+def test_a_fence_on_a_firered_ground_map_with_reshaped_ground_moves_by_the_change_once():
+    # Route 5 (BUG: fences high in the sky seen from Cerulean): its fence group moved by 17.78 where the ground changed by 8.89, twice.
+    assert _fence_move(True, [[True]], False) == 8.89, 'lift is the whole change on FireRed ground: no second one'
+
+
+def test_a_firered_ground_map_with_no_reshaped_ground_moves_a_fence_by_the_change_once():
+    assert _fence_move(True, None, False) == 8.89
+
+
+def test_a_model_ground_map_with_reshaped_ground_still_moves_things_by_the_ground_change():
+    # there `lift` is only the map's constant offset, and the change under the part comes from thing_lift (guard on the other side)
+    assert area_rules.wants_thing_lift(False, [[True]], False)
+    assert area_rules.wants_thing_lift(False, None, True), 'a cave floor levelled (bent) too'
+    assert not area_rules.wants_thing_lift(False, None, False)
+
+
+def test_a_firered_ground_map_with_a_bent_floor_asks_for_no_second_move():
+    assert not area_rules.wants_thing_lift(True, None, True)

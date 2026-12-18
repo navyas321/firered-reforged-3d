@@ -518,6 +518,111 @@ def decor_buildings(parts, fm, gone, placed, door_nodes, node_of, entry_cells, w
     return out
 
 
+FOLLOW_TOUCH = 0.1 + 1e-6      # building_of's own gap: a house touches the building it follows when a part of each lies within this (model tiles)
+DECOR_DOOR_REACH = 0.6  # a door of the model within this of a cluster's box makes it an entry's house, not a decor house
+SQUEEZES = tuple((axis, f) for axis in (0, 1) for f in (0.95, 0.9, 0.85))      # D-595's bound: one axis, at most 15%, x before z
+
+
+def _box_gap(a, b):
+    """The distance between two boxes (x0, x1, z0, z1): 0 when they touch or overlap."""
+    return math.hypot(max(a[0] - b[1], b[0] - a[1], 0.0), max(a[2] - b[3], b[2] - a[3], 0.0))
+
+
+def carried_box(box, carrier):
+    """A box (x0, x1, z0, z1) of the model where a building placed as `carrier` ({src, dst, k, axis}) stands: the placement maps a model point to
+    dst + k * axis * (point - src) on each axis (placed_cells)."""
+    kx, kz = carrier['k'] * carrier['axis'][0], carrier['k'] * carrier['axis'][1]
+    (sx, sz), (dx, dz) = carrier['src'], carrier['dst']
+    return (dx + kx * (box[0] - sx), dx + kx * (box[1] - sx), dz + kz * (box[2] - sz), dz + kz * (box[3] - sz))
+
+
+def _walls_box(cl, box):
+    """The box of what a cluster stands on at walking height: its triangles that start below head height over the cluster's lowest point (an eave or a roof
+    above it reaches over cells the walls do not stand on). The cluster's whole box when its parts carry no triangles."""
+    ys = [v[1] for p in cl for _, tri in (p.get('tris') or ()) for v in tri]
+    if not ys:
+        return box
+    limit = min(ys) + world_fit.HEAD
+    pts = [v for p in cl for _, tri in (p.get('tris') or ()) if min(v[1] for v in tri) <= limit for v in tri]
+    if not pts:
+        return box
+    return (min(v[0] for v in pts), max(v[0] for v in pts), min(v[2] for v in pts), max(v[2] for v in pts))
+
+
+def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occupied, why=None):
+    """BUG-c2364d7b (design DECOR-HOUSE-CARRY-REVIEW, pick D): the decorative houses Let's Go draws beside the buildings of a town. A decor house is a
+    CLUSTER (building_clusters: boxes within a quarter tile) of the building parts SF-4 left out (`gone`) that no placed building took (`placed`), with
+    no part of a door, no door of the model (`door_boxes`) within DECOR_DOOR_REACH of its box and no entry cell (`entry_cells`) in its box: judged
+    cluster by cluster, never by the node it hangs under (Cerulean's one node holds entry houses and the house beside the Mart).
+    1. In place first (#1232): every cell its box stands on is inside the map, blocks (X) and is no entry: it stays where the model has it.
+    2. Else it FOLLOWS the placement of the one own building it touches (a part within FOLLOW_TOUCH of that building's kept parts; `carriers`: [{boxes,
+       cover, src, dst, k, axis, own}], the carrier is never changed and the house never joins its part set or its fit): moved as the carrier is.
+       Landing test: its cells there are non-empty, all X, inside the map, no entry, and none a cell of another placed building (`occupied`, the
+       carrier's own cover excepted).
+    3. Else one squeeze (SQUEEZES: one axis, 0.95, 0.9, 0.85, x before z, pinned at the face that touches the carrier): the first that lands wins.
+    4. Else left out whole (no touching carrier, two, a stand-in: out too), and named in `why`.
+    Returns (stay: {keys}, follow: {key: f}) with f the fit moved_part takes ({cx, cz, kx, kz, dx, dz}, which is the carrier's placement and the squeeze
+    in one move)."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    cand = [p for p in parts if p['kind'] in ('building', 'door') and p['key'] in gone and p['key'] not in placed]
+    stay, follow = set(), {}
+    lands = lambda box, free: [(x, z) for x, z in footprint_cells(box) if not (0 <= x < w and 0 <= z < h and fm['tiles'][z][x] == 'X' and (x, z) not in entry_cells and ((x, z) not in occupied or (x, z) in free))] if footprint_cells(box) else None
+    for cl in building_clusters(cand):
+        box = (min(p['bbox'][0] for p in cl), max(p['bbox'][1] for p in cl), min(p['bbox'][2] for p in cl), max(p['bbox'][3] for p in cl))
+        named = lambda why_: why.append((why_, len(cl), [round(c, 1) for c in box])) if why is not None else None
+        if any(p['kind'] == 'door' for p in cl) or any(_box_gap(box, d) <= DECOR_DOOR_REACH for d in door_boxes):
+            named('a door')
+            continue
+        if any(box[0] <= x <= box[1] and box[2] <= z <= box[3] for x, z in entry_cells):
+            named('an entry in its box')
+            continue
+        # In place (Celadon, 12-17): by the cells the house's WALLS stand on (the triangles below head height: eaves over a walked row are no wall on it), and
+        # left out only on cells one walks on or as a duplicate: a placed building's cover on MOST of its cells (a 0.7-cell overlap at one edge is not).
+        wbox = _walls_box(cl, box)
+        wcells = footprint_cells(wbox)
+        if wcells:
+            unfit = [(x, z) for x, z in wcells if not (0 <= x < w and 0 <= z < h and fm['tiles'][z][x] == 'X' and (x, z) not in entry_cells)]
+            if not unfit and 2 * sum(1 for c_ in wcells if c_ in occupied) <= len(wcells):
+                stay |= {p['key'] for p in cl}
+                continue
+        bad = lands(box, set())
+        touching = [c for c in carriers if any(_box_gap(p['bbox'], b) <= FOLLOW_TOUCH for p in cl for b in c['boxes'])]
+        if len(touching) != 1 or not touching[0]['own']:
+            named(f'{len(touching)} building(s) touched' + ('' if len(touching) != 1 else ', not its own'))
+            continue
+        c = touching[0]
+        hb = carried_box(box, c)
+        cb = (min(carried_box(b, c)[0] for b in c['boxes']), max(carried_box(b, c)[1] for b in c['boxes']),
+              min(carried_box(b, c)[2] for b in c['boxes']), max(carried_box(b, c)[3] for b in c['boxes']))
+        free = set(c['cover'])
+        # (the plain carry, then each squeeze about the face that touches the carrier: the contact is kept)
+        tries = [(None, 1.0)] + list(SQUEEZES)
+        for axis, f in tries:
+            sq = [1.0, 1.0]
+            pin = [0.0, 0.0]
+            if axis is not None:
+                lo, hi = (hb[0], hb[1]) if axis == 0 else (hb[2], hb[3])
+                clo, chi = (cb[0], cb[1]) if axis == 0 else (cb[2], cb[3])
+                pin[axis] = lo if lo >= chi - FOLLOW_TOUCH else hi if hi <= clo + FOLLOW_TOUCH else (lo if abs(lo - (clo + chi) / 2) < abs(hi - (clo + chi) / 2) else hi)
+                sq[axis] = f
+            kx, kz = c['k'] * c['axis'][0], c['k'] * c['axis'][1]
+            (sx, sz), (dx, dz) = c['src'], c['dst']
+            # x'' = pin + f * (dst + k * (x - src) - pin) = src + (f k)(x - src) + (pin (1 - f) + f dst - src)
+            fit = dict(cx=sx, cz=sz, kx=sq[0] * kx, kz=sq[1] * kz,
+                       dx=(pin[0] * (1 - sq[0]) + sq[0] * dx - sx) if axis == 0 else dx - sx,
+                       dz=(pin[1] * (1 - sq[1]) + sq[1] * dz - sz) if axis == 1 else dz - sz)
+            moved = (sx + fit['kx'] * (box[0] - sx) + fit['dx'], sx + fit['kx'] * (box[1] - sx) + fit['dx'],
+                     sz + fit['kz'] * (box[2] - sz) + fit['dz'], sz + fit['kz'] * (box[3] - sz) + fit['dz'])
+            bad = lands(moved, free)
+            if bad is not None and not bad:
+                for p in cl:
+                    follow[p['key']] = dict(fit, entry=list(c['entry']), squeeze=(None if axis is None else ('x' if axis == 0 else 'z', f)), box=[round(v, 2) for v in moved])
+                break
+        else:
+            named(f'follows {list(c["entry"])} but stands on cells that refuse it, even squeezed 15%: {bad[:4] if bad else "none"}')
+    return stay, follow
+
+
 def parts_beyond(parts, inside):
     """CE-9: of a model carried to a second map (drawn by two maps), the keys of the pieces that stand on no cell of THIS map
     (by the piece's footprint centre): a building, door, sign, tree or prop belongs to exactly one map, the one whose cells it
@@ -1286,6 +1391,14 @@ def foot_of(t):
     return x, y, z, p
 
 
+def wants_thing_lift(firered, reshaped, bent):
+    """Whether a solid part that is not seated (a fence, a lamp, a bench) moves a second time by the ground's change under its middle
+    (`thing_lift`) on top of `lift`: on a model-ground map whose ground was reshaped or bent, where `lift` is only the map's constant offset.
+    Never on a FireRed-ground map: there `lift` is already FireRed's ground minus the model's under the part's middle, the whole change, and a
+    second one moved Route 5's fences up by twice the change, 9 over their ground and in the sky seen from Cerulean."""
+    return not firered and (reshaped is not None or bent)
+
+
 def thing_move(t, s, tx, tz, lift, stand_at, thing_lift):
     """Q1: how far (tiles) gf2glb draws a tree, hedge or boulder `t` above where the model has it: the one move of the part that holds its foot.
     On FireRed's ground (or reshaped ground the model drew) that part is seated on the ground the game draws (`stand_at`, model units; None where
@@ -1380,6 +1493,104 @@ HARBOUR_IDS = ('vermilion', 'ssanne_exterior')      # D-629: the harbour's own r
 def harbour(fm):
     """True for a harbour map (the dock and Vermilion): the rules that are the harbour's (a shore fence, a fill scaled to its cell) are not the other maps'."""
     return fm.get('id') in HARBOUR_IDS
+
+
+def standing_boxes(mat_tris):
+    """The xz boxes of the triangles that STAND on a cell (`mat_tris`: [(name, material, triangle)]): the ground one walks on (asphalt, paving, grass)
+    lies under every cell and stands nothing, so it does not count as something drawn there (Saffron Connection (45..47,22) is asphalt under a
+    box: 26 ground triangles touched the cells and kept the box's cover)."""
+    return [(min(v[0] for v in t), max(v[0] for v in t), min(v[2] for v in t), max(v[2] for v in t))
+            for _, m, t in mat_tris if not scenery_kinds.is_ground(m)]
+
+
+def standing_triangles(mat_tris):
+    """The standing triangles themselves (`mat_tris`: [(name, material, triangle)]), as the xz points of their three vertices: what
+    `fence_cells_nothing_touches` tests a cell against (a wide triangle's box is far bigger than the triangle)."""
+    return [tuple((v[0], v[2]) for v in t) for _, m, t in mat_tris if not scenery_kinds.is_ground(m)]
+
+
+def triangle_touches_square(tri, cx, cz):
+    """True when the xz triangle `tri` ((x, z) x3) overlaps the open square of cell (cx, cz) (x and z within 0.5 of it): the box test first,
+    then the separating-axis test (a triangle and a square are convex: they are apart exactly when one of the square's two axes or one of
+    the triangle's three edge normals splits them)."""
+    x0, x1 = min(p[0] for p in tri), max(p[0] for p in tri)
+    z0, z1 = min(p[1] for p in tri), max(p[1] for p in tri)
+    if not (x0 < cx + 0.5 and x1 > cx - 0.5 and z0 < cz + 0.5 and z1 > cz - 0.5):
+        return False
+    corners = ((cx - 0.5, cz - 0.5), (cx + 0.5, cz - 0.5), (cx + 0.5, cz + 0.5), (cx - 0.5, cz + 0.5))
+    for i in range(3):
+        (ax, az), (bx, bz) = tri[i], tri[(i + 1) % 3]
+        nx, nz = az - bz, bx - ax
+        if nx == 0 and nz == 0:
+            continue
+        t = nx * ax + nz * az
+        cs = [nx * x + nz * z for x, z in corners]
+        # every vertex of the triangle projects on this edge's normal at or on one side of the edge's own line (t), or the whole triangle
+        # lies on it: the square is apart when all its corners are beyond the line on the side away from the triangle's third vertex
+        ox, oz = tri[(i + 2) % 3]
+        side = nx * ox + nz * oz - t
+        if side > 0 and max(cs) <= t:
+            return False
+        if side < 0 and min(cs) >= t:
+            return False
+        if side == 0 and (max(cs) <= t or min(cs) >= t):
+            return False        # a triangle with no area (all on one line): the square must lie across the line
+    return True
+
+
+def fence_cells_nothing_touches(fm, cover, tris):
+    """BUG-6e58efa6: the blocked cells FireRed gives a fence (fill_kind) whose cover is 0.5 or more but that no triangle of the map's scenes
+    touches, as [(x, z)]. The cover there was set by hand (a building's or a cave mouth's box, a bridge), not by anything drawn, so the fill
+    planner skipped the cell and neither a Let's Go piece nor the game's own filler (which stands only under cover 0.5) drew its fence: Route 8
+    (21..25,13), Saffron Connection (45..47,22) stood bare, the same in 1.0.0.
+    `tris`: the standing triangles (`standing_triangles`: ((x, z) x3)): a cell is touched when a triangle itself overlaps the cell's square,
+    not its box (a sea rock 65 tiles wide on Route 21 North has a box over (3,14) and does not cover it). An item of four numbers
+    (x0, x1, z0, z1) is a box and counts as the box covers."""
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    want = {(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row)
+            if c == 'X' and cover[z][x] >= 0.5 and fill_kind(fm, x, z) == 'fence'}
+    touched = set()
+    for t in tris:
+        if not want:
+            break
+        if len(t) == 4:
+            x0, x1, z0, z1 = t
+            tri = None
+        else:
+            x0, x1 = min(p[0] for p in t), max(p[0] for p in t)
+            z0, z1 = min(p[1] for p in t), max(p[1] for p in t)
+            tri = t
+        # a cell c is touched by the box when x0 < c + 0.5 and x1 > c - 0.5 (likewise z)
+        for z in range(max(0, math.floor(z0 - 0.5) + 1), min(h - 1, math.ceil(z1 + 0.5) - 1) + 1):
+            for x in range(max(0, math.floor(x0 - 0.5) + 1), min(w - 1, math.ceil(x1 + 0.5) - 1) + 1):
+                if (x, z) in want and (tri is None or triangle_touches_square(tri, x, z)):
+                    touched.add((x, z))
+                    want.discard((x, z))
+    return [(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row) if (x, z) in want]
+
+
+def touched_cells(fm, tri_boxes):
+    """A grid (rows of booleans, as the map's tiles) of the cells a triangle's xz box overlaps (`tri_boxes`: [(x0, x1, z0, z1)])."""
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    touched = [[False] * w for _ in range(h)]
+    for x0, x1, z0, z1 in tri_boxes:
+        # a cell c is touched when x0 < c + 0.5 and x1 > c - 0.5 (likewise z)
+        for z in range(max(0, math.floor(z0 - 0.5) + 1), min(h - 1, math.ceil(z1 + 0.5) - 1) + 1):
+            row = touched[z]
+            for x in range(max(0, math.floor(x0 - 0.5) + 1), min(w - 1, math.ceil(x1 + 0.5) - 1) + 1):
+                row[x] = True
+    return touched
+
+
+def fence_cells_a_fill_piece_touches(fm, cover, fill_boxes):
+    """The blocked cells FireRed gives a fence (fill_kind) that a Let's Go fill piece lies on although no fence was drawn on them, as [(x, z)]:
+    the cover is under 0.5 (the planner found no fence piece to stand there, or the cell was lowered) and a piece standing on the cell's square
+    (`fill_boxes`: the xz boxes of the standing triangles of the map's fills scene) covers it. The game stands its plain filler fence on every
+    cell under half covered: a white fence beside the rock or stair fill (Saffron Connection (22,1), (27,0)). A cell nothing touches keeps its
+    fence, a cell with a drawn piece has its cover already."""
+    touched = touched_cells(fm, fill_boxes)
+    return [(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row)
+            if c == 'X' and cover[z][x] < 0.5 and touched[z][x] and fill_kind(fm, x, z) == 'fence']
 
 
 def fill_kind(fm, x, z):

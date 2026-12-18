@@ -83,26 +83,14 @@ def test_the_walks_change_is_read_from_the_cells_one_walks_on():
     assert mixed > 0.1, 'the land beside the boardwalk was eased less than the walk (the rule has something to choose)'
 
 
-def test_the_sea_goes_down_under_the_walk_and_meets_the_neighbours_sea_at_the_edge():
-    fm, grid, residuals, _, low, _ = fields()
-
-    def sea(x, z):
-        return SEA_TOP + f.area_sea_lift(OFFSET, seam=min(f.blend_at(fm, residuals, x, z), low(x, z)))
-    # on the boardwalk's cells and the water one cell beside them, the sea stands under the walk
-    worst = max(((x, z, sea(x2, z) - sample(RES, grid, x, z)) for x, z in walkway_points() for x2 in (x - 1.0, x, x + 1.0)), key=lambda t: t[2])
-    assert worst[2] < -0.2, worst
-    # at the edge it is the neighbour's sea (SF-9e: Route 13's went down with its model)
-    for x in (2.0, 5.0, 7.5):
-        assert abs(sea(x, 15.5) - (SEA_TOP + f.area_sea_lift(NEIGHBOUR))) < 0.01, (x, sea(x, 15.5))
-    # where the seams did nothing, SF-9e's rule: up, the sea stays where it was
-    assert sea(6.0, 2.0) == SEA_TOP + f.area_sea_lift(OFFSET) == SEA_TOP
+# SF-9h: the sea no longer bends down at a seam (SF-9f's test of that is gone: test_sea_datum.py holds the rule that replaces it)
 
 
 def test_a_map_whose_seams_did_nothing_gives_no_field():
     fm, level, _, _ = route12_like()
     still = f.without_seams(fm, level, RES)
     assert f.seam_fields(fm, [[0.0] * len(still[0]) for _ in still], RES) == (None, None)
-    assert f.area_sea_lift(-2.15, seam=0.0) == f.area_sea_lift(-2.15) and abs(f.area_sea_lift(0.3, seam=-2.43) + 2.13) < 1e-9
+    assert f.area_sea_lift(-2.15, seam=0.0) == f.area_sea_lift(-2.15) == f.area_sea_lift(0.3, seam=-2.43) == 0.0
     assert f.area_sea_lift(-2.0, laid=True, seam=-1.0) == 0.0, 'a laid sea (SV-8) keeps its own level'
 
 
