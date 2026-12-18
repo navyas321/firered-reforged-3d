@@ -46,6 +46,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 
 - **Pokémon that follow you no longer slide their feet when they run.** A run is now played at the speed their feet cover the ground, so the feet stay planted: Ariados, Lotad, Togepi and Larvitar (from your Brilliant Diamond files) were the worst. Flying Megas (Pidgeot's and Aerodactyl's) no longer beat their wings at three times speed as they walk: they glide at their own pace. The few whose feet cannot keep the pace even then (Nincada, Cradily, Lileep, Slakoth, Wurmple, Aron, Trapinch, Octillery, Slowpoke, Weedle, Lapras, Alolan Exeggutor and Bulbasaur) now hop along beside you instead of sliding.
 - **After a door, your Pokémon stands behind you, not inside you.** Through a door, stairs or a warp it was drawn inside you until your first step; it now stands on the cell behind you.
+- **Flames burn like flames.** Charmander's and other fire Pokémon's flames burn red at the edge and yellow in the middle and flicker upward; they were a flat pink shard.
 - **People who wander keep off a wild Pokémon's cell.** A person pacing about no longer steps onto the cell a wild Pokémon stands on.
 
 **Battle**
@@ -113,7 +114,7 @@ No remake is needed for the trees' colour and leaves, the crossing, the sea past
 
 **Faults we know of:**
 
-- Maps: Here and there a place is drawn wrong: Route 4 has flat sand patches on its grass and a half-sunk rock, Route 24's riverbank ends in a flat tongue over the water, Charmander's tail flame is a flat pink shard and Bulbasaur looks pale; a few other places are still drawn wrong here and there.
+- Maps: Here and there a place is drawn wrong: Route 4 has flat sand patches on its grass and a half-sunk rock, Route 24's riverbank ends in a flat tongue over the water, Bulbasaur looks pale; a few other places are still drawn wrong here and there.
 - Game: In play-test runs, two long checks did not finish in time: the one that plays every move's look in battle, and the controller check through the team screen and the boxes.
 - Game: The game can still pause for a moment as you cross from one map into the next: the pause is shorter than it was, but a short one can still show.
 - Story: The Icefall Cave's ice puzzle has not been walked through by a test run.
