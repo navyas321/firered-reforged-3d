@@ -41,6 +41,8 @@ DOOR_TABLE_FUNCTIONS = (
     ('area_rules', 'object_of'),
     ('area_rules', 'part_kind'),
     ('area_rules', 'prop_fills'),
+    ('area_rules', 'mark_raised'),
+    ('area_rules', 'raised_strips'),
     ('area_rules', 'top_of'),
     # bntx
     ('bntx', 'deswizzle'),
@@ -153,6 +155,8 @@ RELEASED_FUNCTIONS = (
     ('area_rules', 'object_of'),
     ('area_rules', 'part_kind'),
     ('area_rules', 'prop_fills'),
+    ('area_rules', 'mark_raised'),
+    ('area_rules', 'raised_strips'),
     ('area_rules', 'top_of'),
     # bntx
     ('bntx', 'deswizzle'),
