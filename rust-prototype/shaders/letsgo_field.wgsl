@@ -169,6 +169,8 @@ const F_LEAVES: u32 = 8388608u;
 const F_POOL: u32 = 33554432u;
 // A Let's Go grass card (letsgo_material.rs is_grass_card): lit by its own normal on both faces.
 const F_CARD: u32 = 67108864u;
+// A flat ground or paving piece (letsgo_material.rs F_FLAT): the camera-line fade below never thins it.
+const F_FLAT: u32 = 134217728u;
 // The same bit marks exactly the Pokemon materials (letsgo_material::keeps_painted_darks: kind CHAR, a shader starting "Poke"):
 // the colour-pop rule below is theirs.
 const F_POKEMON: u32 = 262144u;
@@ -544,7 +546,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // S-12: scenery on the line from the camera to the player (above his waist) is thinned to about 15 percent by a dither.
     // BUG-3d7a0fff (cutaway::fades): never water or its waves: RED surfs on it, his carrier standing on the ground under it, so the water
     // lay in the band above his waist and the dither cut a square hole round him in it, about three tiles wide, down to the dark bed.
-    if (fade_data.a.w > 0.0 && lg.kind != KIND_CHAR && lg.kind != KIND_SKY && lg.kind != KIND_WATER && lg.kind != KIND_WAVE) {
+    if (fade_data.a.w > 0.0 && lg.kind != KIND_CHAR && lg.kind != KIND_SKY && lg.kind != KIND_WATER && lg.kind != KIND_WAVE && (lg.flags & F_FLAT) == 0u) {
         let eye = fade_data.a.xyz;
         let head = fade_data.b.xyz;
         let line = head - eye;
