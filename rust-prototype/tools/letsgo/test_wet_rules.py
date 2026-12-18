@@ -955,5 +955,23 @@ class DuplicateSheets(unittest.TestCase):
         self.assertEqual(wet_rules.drop_duplicate_sheets([files[0], other]), 0, 'a different rock stays')
 
 
+class BareCells(unittest.TestCase):
+    """water-cover (BARE): a FireRed water cell no sheet covers gets one at the map's level."""
+
+    def test_a_water_cell_no_sheet_covers_is_bare_and_a_covered_one_is_not(self):
+        folder = tempfile.mkdtemp()
+        sheet = water_scene(folder, [0, 1], -0.5)
+        self.assertEqual(wet_rules.bare_cells([sheet], fm_of(['WWW'])), [(2, 0)])
+        self.assertEqual(wet_rules.bare_cells([sheet], fm_of(['WWW']), skip={(2, 0)}), [], 'a cell this step already draws is not bare')
+        self.assertEqual(wet_rules.bare_cells([sheet], fm_of(['WW.'])), [], 'land is not water')
+
+    def test_a_cell_a_sheet_covers_under_half_of_is_bare(self):
+        folder = tempfile.mkdtemp()
+        sheet = water_scene(folder, [0, 1], -0.5, east=1.1)       # the last cell's east side pulled in to 1.1: x 0.5 .. 1.1 of a cell 0.5 .. 1.5
+        self.assertEqual(wet_rules.bare_cells([sheet], fm_of(['.W'])), [], 'covered over a half')
+        short = water_scene(tempfile.mkdtemp(), [0, 1], -0.5, east=0.75)
+        self.assertEqual(wet_rules.bare_cells([short], fm_of(['.W'])), [(1, 0)])
+
+
 if __name__ == '__main__':
     unittest.main()

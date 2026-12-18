@@ -471,6 +471,32 @@ def drop_duplicate_sheets(files, level=None):
     return dropped
 
 
+BARE_POINTS = tuple((-0.375 + 0.25 * i, -0.375 + 0.25 * k) for i in range(4) for k in range(4))      # a cell's 4 x 4 samples
+
+
+def bare_cells(files, fm, skip=()):
+    """water-cover (BARE): FireRed's water cells (`W`) of `fm`, not in `skip`, that no water sheet of `files` covers at half or more of their 4 x 4
+    samples (a cut of the step's own, or a sheet the game never drew there, left the cell with the bed showing and no surface). Sorted cells."""
+    wet = {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'W'} - set(skip)
+    if not wet:
+        return []
+    cells = {}
+    for path in files:
+        if not os.path.exists(path):
+            continue
+        for t in _body_triangles(path):
+            for cx in range(math.floor(min(v[0] for v in t) + 0.5), math.floor(max(v[0] for v in t) + 0.5) + 1):
+                for cz in range(math.floor(min(v[2] for v in t) + 0.5), math.floor(max(v[2] for v in t) + 0.5) + 1):
+                    if (cx, cz) in wet:
+                        cells.setdefault((cx, cz), []).append(t)
+    out = []
+    for c in sorted(wet):
+        got = sum(1 for dx, dz in BARE_POINTS if any(_height_on(t, c[0] + dx, c[1] + dz) is not None for t in cells.get(c, [])))
+        if got * 2 < len(BARE_POINTS):
+            out.append(c)
+    return out
+
+
 def lift_fade(path, tiles, beyond):
     """W9 (BUG-c3924eae, v3, count 3): the water sheet's vertex alpha is Let's Go's open-water value (the file's highest) on every vertex that lies in the
     interior of FireRed's water: its fade (0.9 down to 0.5 over a strip at the sheet's edge) stays only in the shore half of a shore cell. A cell past the
@@ -1573,6 +1599,13 @@ def apply(out, mid, fm, log=print, maps=None):
     if dupes:
         log('%s: wet rules water-cover: %d triangle(s) of a sea sheet or sea rock another file of the map draws too taken out' % (mid, dupes))
     past_counts = [a + (hashlib.sha256(open(f, 'rb').read()).hexdigest() != h) for a, f, h in zip(past_counts, files, sheets_before)]
+    # water-cover (BARE): a FireRed water cell the cuts above left with no sheet at all gets a quad at the level of the nearest sea sample, as W2's.
+    if heights.get('water') is None and got['sea']:
+        for c in bare_cells(files, fm, skip={c for c, _, _ in water}):
+            near = min(sorted(got['sea']), key=lambda k: (math.hypot(k[0] - c[0], k[1] - c[1]), k))
+            y, name = min(sorted(got['sea'][near]), key=lambda t: t[1])
+            water.append((c, y, name))
+            log('%s: wet rules water-cover: water cell %s had no sheet, one is laid at %s' % (mid, c, y))
     changed = [n > 0 or m > 0 for n, m in zip(counts, past_counts)]
     if water or past:
         # After the cuts: the ground the map's files still draw, for the pieces standing on its water cells and past the edge (take_trees).
