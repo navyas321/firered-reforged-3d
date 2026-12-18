@@ -32,6 +32,10 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Less of a pause when you walk from one map into the next.** Walking over a border used to stop the game for a moment while the next maps' scenery files were read. While you walk toward a border, the game now reads ahead only what the place you are about to enter needs, and keeps the border it already holds. The pause is reduced, not gone: a short one can still show on the slowest computers.
 - **You no longer walk into cave rock.** In Rock Tunnel, Victory Road, Mt. Moon, Seafoam Islands, Cerulean Cave and the Diglett's Cave entrances, steep pieces of cliff and rock columns stood on cells you walk on, so you were drawn inside the rock; Setup now keeps only the floor there.
 
+**Pokémon**
+
+- **Pokémon that follow you no longer slide their feet when they run.** A run is now played at the speed their feet cover the ground, so the feet stay planted: Ariados, Lotad, Togepi and Larvitar (from your Brilliant Diamond files) were the worst. Flying Megas (Pidgeot's and Aerodactyl's) no longer beat their wings at three times speed as they walk: they glide at their own pace.
+
 **Battle**
 
 - **Gym Leaders, the Elite Four and the Champion fight to their own songs.** Their battles and the win song after a Gym Leader or the Champion now play FireRed's own music, not the ordinary trainer song.
@@ -54,6 +58,7 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - Caves: Cerulean Cave 1F and 2F, Diglett's Cave (B1F and both entrances), Mt. Moon (1F, B1F, B2F), Rock Tunnel (1F, B1F), Seafoam Islands (1F, B1F, B2F, B3F), Victory Road (1F, 2F, 3F).
 - Route 5: the lift of its fences.
 - Route 16: its lower gate.
+- Pokémon: the Brilliant Diamond models Setup makes from your Brilliant Diamond files (their run speed is measured now), and Let's Go's mega Pidgeot and mega Aerodactyl.
 - Music: the Gym Leader, Elite Four and Champion battle songs and the win song (made from your FireRed file; no map is remade).
 
 No remake is needed for the trees' colour and leaves, the crossing, the sea past a map's edge, the roads and lawns, the battle pieces or Setup's log: they are in the game or in Setup, not in the made files.
@@ -90,7 +95,6 @@ No remake is needed for the trees' colour and leaves, the crossing, the sea past
 - Maps: Here and there a place is drawn wrong: Pallet Town's pond water shows a darker patch beside a lighter strip, Celadon City is missing the row of houses beside its Gym, and Cerulean City a house beside its Mart.
 - Game: In play-test runs, two long checks did not finish in time: the one that plays every move's look in battle, and the controller check through the team screen and the boxes.
 - Game: The game can still pause for a moment as you cross from one map into the next: the pause is shorter than it was, but a short one can still show.
-- Game: A few Pokémon that follow you slide their feet when you run.
 - Story: The Icefall Cave's ice puzzle has not been walked through by a test run.
 - Story: Some of what comes after the credits has not been played through yet: the second League run, the Trainer Tower, ARTICUNO, Navel Rock and Birth Island, the Master Trainers and MELTAN.
 - Maps: 31 of 56 borders between outdoor maps still have a step in the ground height; the biggest, Route 21 into Cinnabar Island, is a step you can see.
