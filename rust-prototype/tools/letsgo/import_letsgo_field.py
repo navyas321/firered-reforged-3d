@@ -269,6 +269,12 @@ def ground_material(name, cave=False):
     return scenery_kinds.kind(name, cave) in ('ground', 'paving')
 
 
+def seam_cut_material(name, cave=False):
+    """D-1016 (a) at a seam, BUG-3ef82d8b: what a map cuts exactly at its edge over every cell its neighbour draws the ground of: ground and paving
+    (ground_material) and, outdoors, rock faces too (Saffron Connection's cliffs stood on 118 of Route 8's cells). A cave keeps its own rule; a tree never."""
+    return ground_material(name, cave) or (not cave and scenery_kinds.kind(name, cave) == 'rock')
+
+
 def neighbour_ground_squares(fm, maps, made, later=()):
     """D-1016 (a): where the map that holds a cell draws its ground. The squares (x0, x1, z0, z1; tile units, a cell's middle at a whole
     number, so every side is a half) of the cells of each neighbour made BEFORE this map (`made`: its height file; R1) that the game draws
@@ -4194,7 +4200,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             fs, fx, fz = Fraction(SCALE), Fraction(tx), Fraction(tz)
             cuts += [((x0 - fx) / fs, (x1 - fx) / fs, (z0 - fz) / fs, (z1 - fz) / fs) for x0, x1, z0, z1 in edge_squares]
         cut_ground = ((lambda n, ny, cave=md['cave']: terrain.is_ground(n, cave) or (cave and scenery_kinds.kind(n) == 'rock' and scenery_kinds.is_floor_face(n, ny, cave)))
-                      if md['cave'] else (lambda n, ny: ground_material(n))) if cuts else None
+                      if md['cave'] else (lambda n, ny: seam_cut_material(n))) if cuts else None
         band = (lambda x, z, tx=tx, tz=tz: blend_at(fm, band_residuals, x * s + tx, z * s + tz) / s) if band_residuals else None
         gf2glb.SEATED[0] = 0
         info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, water_lift=0.0 if md.get('own_sea') else None, shift=md['shift'], skip_parts=skip,
