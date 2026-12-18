@@ -1079,6 +1079,25 @@ impl Scenery {
         };
         Some(level + self.scene_level(map))
     }
+    /// The level of a map's sea, on the level its scene stands at: the height most of the water its own files draw stands at (`Heights::water_top`),
+    /// else its harbour's sea (`Heights::water`); None where the map draws no water it knows of, or the Let's Go scenery is off. The border fill's
+    /// sea (`presentation::fill_kind`) lies at it.
+    pub fn sea_level(&self, enabled: bool, map: &str) -> Option<f32> {
+        if !enabled {
+            return None;
+        }
+        let h = self.heights.get(map)?;
+        let mut counts: Vec<(u32, usize)> = Vec::new();
+        for top in h.water_top.values() {
+            let key = (top * 100.).round() as i32 as u32;
+            match counts.iter_mut().find(|(k, _)| *k == key) {
+                Some(c) => c.1 += 1,
+                None => counts.push((key, 1)),
+            }
+        }
+        let common = counts.iter().max_by_key(|(k, n)| (*n, *k)).map(|(k, _)| *k as i32 as f32 / 100.);
+        common.or(h.water).map(|level| level + self.scene_level(map))
+    }
     /// BUG-6d255100: what the player stands on (and a cast rod's bobber floats on) at a map-local position of `map`: on a water cell of
     /// FireRed's (he surfs there), the surface of the water the map draws (`afloat`): he, his carrier and the camera stand on it, as FireRed
     /// draws the surfer on the water. Let's Go

@@ -1394,6 +1394,7 @@ fn start_trainer_battle(
     // TA-10, TA-13: the bench and the bag the battle's SMART trainer switches and uses items from.
     battle.battle.foe_bench = field.trainer_bench.iter().cloned().collect();
     battle.battle.foe_label = field.trainer_label.clone();
+    battle.battle.foe_rank = t.rank();
     battle.battle.foe_items = t
         .items
         .iter()
@@ -1558,6 +1559,7 @@ fn start_double_battle(
     field.trainer_label = t.label(session.state.rival_name());
     // The rules' own lines for the trainer ("X withdrew Y!", "X sent out Z!", "X used a POTION!") say its label, as a single battle's do.
     battle.battle.foe_label = field.trainer_label.clone();
+    battle.battle.foe_rank = t.rank();
     // The trainer's bag as BattleAI_HandleItemUseBeforeAISetup fills battleHistory (battle_ai_script_commands.c 276-283): its items in order,
     // none left out, and the count they started at; the AI's ShouldUseItem takes each from its place.
     battle.battle.foe_item_slots = Default::default();
@@ -5117,24 +5119,16 @@ pub(super) fn update(
                             }
                         }
                     }
-                    // The clerk's shop (S-6, BL-2964 E3, E-3, E-4): a Story game opens FireRed's shop on the list the command
-                    // names, whichever mart it is, and the script goes on when the shop closes. Free play keeps the clerk's
-                    // free top-up (Service::Balls) as it was, said and waited for as the shop would be.
+                    // The clerk's shop (S-6, BL-2964 E3, E-3, E-4): FireRed's shop on the list the command names, whichever mart it is, and the
+                    // script goes on when the shop closes.
                     Host::Pokemart(address) => {
-                        if session.state.play() == firered_native_prototype::core::Play::Story {
-                            let label = shop
-                                .shops
-                                .mart_at(&field.data, address)
-                                .map(str::to_string)
-                                .ok_or_else(|| format!("No mart's list at script address {address}"))?;
-                            shop.open(&session, &label)?;
-                            field.waiting = Some(Host::Pokemart(address));
-                            return Ok(());
-                        }
-                        let lines = top_up_balls(&mut session);
-                        simulation.game.dialogue = Some((field.name.clone(), lines, 0));
-                        field.message_ack = false;
-                        field.waiting = Some(Host::WaitButton);
+                        let label = shop
+                            .shops
+                            .mart_at(&field.data, address)
+                            .map(str::to_string)
+                            .ok_or_else(|| format!("No mart's list at script address {address}"))?;
+                        shop.open(&session, &label)?;
+                        field.waiting = Some(Host::Pokemart(address));
                         return Ok(());
                     }
                     Host::WaitState => {
@@ -7612,7 +7606,7 @@ mod map_load_tests {
         for map_id in ["seafoam_islands_b3f", "seafoam_islands_b4f"] {
             for (carries, who) in [(false, "the lent one"), (true, "the party's knower")] {
                 let mut game = firered_native_prototype::Game::new(&world, "pallet");
-                let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
+                let mut session = Session::new_game(Default::default(), &mut game, &world);
                 let squirtle = session.data.ids["SPECIES_SQUIRTLE"];
                 let lapras = session.data.ids["SPECIES_LAPRAS"];
                 let mut mon = Pokemon::create(&session.data, &mut session.state.rng, squirtle, 20, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
@@ -7664,7 +7658,7 @@ mod map_load_tests {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         for scripts in [true, false] {
             let mut game = firered_native_prototype::Game::new(&world, "pallet");
-            let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
+            let mut session = Session::new_game(Default::default(), &mut game, &world);
             let mut simulation = Simulation {
                 went_through: false,
                 free: firered_native_prototype::free::Controller::new(&game),
@@ -7729,7 +7723,7 @@ mod sighting_turn_tests {
         use firered_native_prototype::item_pc::{Flow, Phase, Press};
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "pallet");
-        let mut session = Session::new_game_as(Default::default(), &mut game, &world, Play::Story);
+        let mut session = Session::new_game(Default::default(), &mut game, &world);
         let mut simulation = Simulation {
             went_through: false,
             free: firered_native_prototype::free::Controller::new(&game),
@@ -7784,7 +7778,7 @@ mod sighting_turn_tests {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         for (name, rules) in [("FireRed", Rules::firered()), ("Modern", Rules::modern())] {
             let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
-            let mut session = Session::new_game_as(Default::default(), &mut game, &world, Play::Story);
+            let mut session = Session::new_game(Default::default(), &mut game, &world);
             session.state.rules = Some(rules);
             let mut simulation = Simulation {
                 went_through: false,
@@ -10470,7 +10464,7 @@ mod scripted_walk_tests {
         game.map = "pewter".into();
         game.position = firered_native_prototype::Cell(41, 22);
         game.facing = firered_native_prototype::Cell(1, 0);
-        let session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
+        let session = Session::new_game(Default::default(), &mut game, &world);
         let mut prefs = Preferences::load(Default::default());
         prefs.field_scripts = true;
         prefs.actor_scenes = true;
@@ -10588,7 +10582,7 @@ mod ss_anne_tests {
         // The cell he comes out on: the corridor's door (32, 14), south of FireRed's y 7, so the script has him turn in place.
         game.position = Cell(32, 14);
         game.facing = Cell(0, 1);
-        let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
+        let mut session = Session::new_game(Default::default(), &mut game, &world);
         session.state.events.var_set(SCENE, 1).unwrap();
         let mut prefs = Preferences::load(Default::default());
         prefs.field_scripts = true;
@@ -11340,7 +11334,7 @@ mod exhibit_tests {
         let mut game = firered_native_prototype::Game::new(world, "pewter_museum");
         game.position = standing;
         game.facing = facing;
-        let session = Session::new_game_as(Default::default(), &mut game, world, firered_native_prototype::core::Play::Story);
+        let session = Session::new_game(Default::default(), &mut game, world);
         let mut prefs = Preferences::load(Default::default());
         prefs.field_scripts = true;
         prefs.actor_scenes = false;
@@ -11635,7 +11629,7 @@ mod songs_reach_the_music_tests {
         let mut game = Game::new(world, map);
         game.position = at;
         game.facing = facing;
-        let mut session = Session::new_game_as(Default::default(), &mut game, world, firered_native_prototype::core::Play::Story);
+        let mut session = Session::new_game(Default::default(), &mut game, world);
         // A fight the script's battle must be won (a loss whites the player out to Pallet Town, FireRed's own rule for this rival), whatever
         // the random numbers are: a strong lead for the tests that fight.
         let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, if battles { 50 } else { 5 }, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
