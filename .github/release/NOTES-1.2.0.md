@@ -9,6 +9,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 **Towns and fences**
 
 - **Fence cells that were left bare are drawn.** A cell where FireRed has a fence post or rail was left empty when a wide sea rock's box lay over it though the rock did not; eleven maps had such a cell (Route 21 North's west shore, Route 11 and others). The cell now gets its fence.
+- **You no longer walk through fences.** A fence piece standing over a cell you can walk through is cut away where FireRed opens the cell, in Celadon City, Cerulean City, Routes 7, 8, 10 and 18 and Saffron City.
 - **Route 5's fences stand on the ground.** They stood nine tiles up in the sky, seen from Cerulean City's south edge; they stand on the road's edge now.
 - **Route 16's lower gate is drawn whole.** The gate's two doors stand on one row and were counted as two buildings, so its two halves were left apart; they are one building now and the gate is drawn in one piece.
 - **Lavender Town's road is clear of the flat strips.** Raised flat strips lay on its road; they are taken away.
@@ -58,7 +59,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 Your saves and settings are kept. Click **Update** in the new setup; these changes are in the made files, so Setup remakes the maps they touch from your own game files (an update that finds none has nothing to remake):
 
 - Trees: Celadon City, Cerulean City, Fuchsia City, Indigo Plateau, Pallet Town, Pewter City, Routes 1, 2, 3, 4, 8, 9, 10, 11, 14, 15, 18, 22 and 25, the four Safari Zone maps (Center, East, North and West), Saffron City, Saffron Connection, Vermilion City, Viridian City and Viridian Forest.
-- Fences: Cerulean City, Route 4, Route 5, Route 8, Route 10, Route 11, Route 14, Route 17, Route 21 North, Saffron City, Vermilion City and Viridian City.
+- Fences: Celadon City, Cerulean City, Route 4, Route 5, Route 7, Route 8, Route 10, Route 11, Route 14, Route 17, Route 18, Route 21 North, Saffron City, Vermilion City and Viridian City.
 - Ledges: Celadon City, Fuchsia City, Mt. Moon B2F, Pewter City, Routes 3, 4, 6, 7, 9, 10, 14, 15, 22, 24 and 25, and Viridian City.
 - Caves: Cerulean Cave 1F and 2F, Diglett's Cave (B1F and both entrances), Mt. Moon (1F, B1F, B2F), Rock Tunnel (1F, B1F), Seafoam Islands (1F, B1F, B2F, B3F), Victory Road (1F, 2F, 3F).
 - Route 5: the lift of its fences.
