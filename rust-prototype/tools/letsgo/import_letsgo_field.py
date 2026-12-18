@@ -5246,6 +5246,13 @@ def make_sevii(mid, fm, models, out, log=print):
                 models=[])
 
 
+def end_step_line(line):
+    """A line Setup's log shows as it comes ("field: ..."): the steps after the last map print one per map, so a long step never looks like a stuck import (a
+    1.1.0 release test printed nothing for 1461 s after the last map). A part of a whole run says nothing: its parent says it."""
+    if os.environ.get('FR3D_LETSGO_FIELD_BASE') is None:
+        print(line, flush=True)
+
+
 def write_walls(out, mids=None, log=print):
     """D-260: <map>_walls.json for every map of scenery.json (or `mids`), from the scenes as written: the blocked cells that still
     show nothing on a side one meets them from. The game stands its own filler on each (models.rs reads the file, world_fill.rs
@@ -5253,9 +5260,9 @@ def write_walls(out, mids=None, log=print):
     empty list is none (a run that made only a harbour once wrote every map's walls again because its list of table maps was empty)."""
     maps = world()
     manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
-    for mid in list(manifest) if mids is None else mids:
-        if mid not in manifest or not os.path.exists(os.path.join(out, mid + '_height.json')):
-            continue
+    todo = [m for m in (list(manifest) if mids is None else mids) if m in manifest and os.path.exists(os.path.join(out, m + '_height.json'))]
+    for k, mid in enumerate(todo, 1):
+        end_step_line(f'field: walls {mid} ({k} of {len(todo)})')
         hj = json.load(open(os.path.join(out, mid + '_height.json'), encoding='utf-8'))
         fm = maps[mid]
         if manifest[mid].get('cave'):
@@ -5570,12 +5577,13 @@ def water_pass(out, log=print, mids=None):
     then the water's top at each of its water cells, as the rules left its files (wet_rules.record_tops, BUG-6d255100)."""
     manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
     maps_ = world()
-    for mid in manifest:
-        if mids is not None and mid not in mids:
-            continue
-        if mid in maps_ and os.path.exists(os.path.join(out, mid + '_height.json')):
-            wet_rules.apply(out, mid, maps_[mid], log=log, maps=maps_)
-            wet_rules.record_tops(out, mid, maps_[mid], log=log)
+    todo = [m for m in manifest if (mids is None or m in mids) and m in maps_ and os.path.exists(os.path.join(out, m + '_height.json'))]
+    for k, mid in enumerate(todo, 1):
+        end_step_line(f'field: wet rules {mid} ({k} of {len(todo)})')
+        t0 = time.time()
+        wet_rules.apply(out, mid, maps_[mid], log=log, maps=maps_)
+        wet_rules.record_tops(out, mid, maps_[mid], log=log)
+        end_step_line(f'field: wet rules {mid} took {time.time() - t0:.1f} s')
 
 
 def in_whole_order(out, order):
