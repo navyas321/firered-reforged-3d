@@ -209,3 +209,28 @@ def test_the_sea_across_cinnabars_two_borders_is_one_sea_that_never_lifts():
 def test_inner_water_whose_model_sits_lower_stays_at_the_datum():
     """A pond below its surroundings (its model went down): the plateau rule lifts only what rose above it, so the water is never moved down either."""
     assert field.area_sea_lift(-2.15) == 0.0 and field.area_sea_lift(-0.4) == 0.0 and field.area_sea_lift(field.PLATEAU) == 0.0
+
+
+def test_the_maps_lift_comes_first_so_a_flat_island_far_under_the_sea_is_no_longer_low_when_the_wet_rules_run():
+    """The importer lifts the map's level (flood_lift, in level_with_sea) while it makes the map's ground; the wet rules run after the whole run (water_pass), on
+    the files and the height grid as written. So on a Cinnabar-type map the wet rules see the lifted island: no cell is named as low ground and no edge row stands
+    above the cells inland of it. Left unlifted, the same island is named (the water's level is then in question) and not raised into a dyke."""
+    import tempfile
+    import test_wet_rules as tw
+    tiles = ['....W']
+    sea = -0.5
+    low = -2.62
+    off = field.flood_lift([[low] * 4 + [-3.0]], RES, 0.0, sea, water={(4, 0)}, walk={(3, 0)}, firered=True)      # the map's lift, as the importer takes it
+    for lifted, grid_level in ((True, low + off), (False, low)):
+        folder = tempfile.mkdtemp()
+        grid = [[grid_level] * 4 + [-3.0, -3.0]]
+        ground = tw.ground_scene(folder, range(4), grid)
+        water = tw.water_scene(folder, [4], sea)
+        got = wet_rules.plan(tw.fm_of(tiles), [ground, water], grid, RES)
+        if lifted:
+            assert got['lowland'] == [] and got['raised'] == []
+            levels = {round(grid_level, 3)}
+            assert len(levels) == 1 and grid_level >= sea + field.BANK - 1e-9, "the whole island is at or above the bank: no edge row over the cells inland of it"
+        else:
+            assert [c for c, _, _, _ in got['lowland']] == [(3, 0)], "unlifted, the edge cell is named"
+            assert got['raised'] == [], "and not raised into a dyke by W1b or by the shore rule"
