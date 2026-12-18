@@ -593,6 +593,13 @@ fn take_texture(server: &AssetServer, file: &str, i: usize) -> Option<Handle<Ima
     matches!(server.get_load_state(id), Some(bevy::asset::LoadState::Loaded)).then(|| server.load(label))
 }
 
+/// The glb files whose scenes are held: the maps' resident scenes, the files asked ahead of a border (`SceneResidency::ahead`: their
+/// pictures are taken as they land, so the crossing finds them and reads no file a second time), and the scenes of `roots`.
+pub(super) fn held_files<'a>(residency: &crate::models::SceneResidency, roots: impl Iterator<Item = &'a Handle<Scene>>) -> HashSet<String> {
+    let file_of = |h: &Handle<Scene>| h.path().map(|p| p.without_label().to_string()).filter(|p| p.ends_with(".glb"));
+    residency.handles.values().flatten().chain(residency.ahead.values().flatten()).chain(roots).filter_map(file_of).collect()
+}
+
 /// Takes and holds the textures of every glTF file whose scene is held (the maps' resident scenes and every spawned scene),
 /// and lets a file's go once none of its scenes is held. Runs in `PreUpdate` after Bevy handles the loaded assets and before
 /// it removes the ones let go, so a texture let go in the frame its file lands is still there to keep.
@@ -606,8 +613,7 @@ pub(super) fn hold_textures(
     mut tick: Local<u32>,
 ) {
     let _slow = Timed::new("hold_textures");
-    let file_of = |h: &Handle<Scene>| h.path().map(|p| p.without_label().to_string()).filter(|p| p.ends_with(".glb"));
-    let wanted: HashSet<String> = residency.handles.values().flatten().filter_map(file_of).chain(new_roots.iter().filter_map(|r| file_of(&r.0))).collect();
+    let wanted: HashSet<String> = held_files(&residency, new_roots.iter().map(|r| &r.0));
     let t_count = std::time::Instant::now();
     // Each held the frame its JSON facts are known (read off the main thread: `GlbInfos`); a new scene's file waits for them.
     let counted = held.hold_new(wanted, &super::models::asset_root());
@@ -616,7 +622,7 @@ pub(super) fn hold_textures(
     let (mut asked, mut files) = (0usize, 0usize);
     *tick += 1;
     if *tick % 120 == 0 {
-        let live: HashSet<String> = residency.handles.values().flatten().filter_map(file_of).chain(all_roots.iter().filter_map(|r| file_of(&r.0))).collect();
+        let live: HashSet<String> = held_files(&residency, all_roots.iter().map(|r| &r.0));
         held.files.retain(|f, _| live.contains(f));
         held.waiting.retain(|f| live.contains(f));
         held.infos.forget_failed(&live);
@@ -1854,6 +1860,24 @@ mod texture_count_tests {
             assert!(std::time::Instant::now() < until, "the read of {key} did not end in 10 s");
             std::thread::yield_now();
         }
+    }
+    /// crossing-ahead: a file held ahead of a border counts as held, in the frame it lands and at the 120-tick sweep, so its pictures are taken
+    /// and kept and the crossing does not read the file a second time; one not held anywhere does not count.
+    #[test]
+    fn a_file_held_ahead_of_a_border_is_a_held_file() {
+        let mut app = bevy::app::App::new();
+        app.add_plugins((bevy::app::TaskPoolPlugin::default(), bevy::asset::AssetPlugin::default()));
+        app.init_asset::<Scene>();
+        let server = app.world().resource::<AssetServer>().clone();
+        let mut residency = crate::models::SceneResidency::default();
+        residency.ahead.insert("lavender".into(), vec![server.load("letsgo/lavender_0.glb#Scene0")]);
+        residency.handles.insert("pallet".into(), vec![server.load("letsgo/pallet_0.glb#Scene0")]);
+        let stray: Handle<Scene> = server.load("letsgo/elsewhere_0.glb#Scene0");
+        let held = super::held_files(&residency, std::iter::empty());
+        assert!(held.contains("letsgo/lavender_0.glb"), "asked ahead: held");
+        assert!(held.contains("letsgo/pallet_0.glb"), "drawn: held");
+        assert!(!held.contains("letsgo/elsewhere_0.glb"), "{held:?}");
+        assert!(super::held_files(&residency, std::iter::once(&stray)).contains("letsgo/elsewhere_0.glb"), "a spawned scene's file is held");
     }
     /// held-map-set (t0529-792-stutter's `[SLOW] hold_textures` lines): a glb file's JSON facts are read once, off the main thread, and
     /// kept for the session. The first ask starts the read and answers None (nothing waits for it), the next after the read answers with

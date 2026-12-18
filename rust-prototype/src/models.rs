@@ -668,6 +668,10 @@ pub(super) fn warm(
     }
 }
 
+/// A scene file held loaded weighs this many times its size on disk: its pictures are KTX2 (zlib-packed, RGBA8 with the chain) and unpack to about
+/// eight times their size, its meshes to about their size (measured on the 1.0.0 install by the review of the crossing PR; 20% either way).
+pub(super) const LOADED_FACTOR: u64 = 8;
+
 /// Let's Go field scenery per slice map id, imported locally by tools/letsgo/import_letsgo_field.py.
 /// Absent manifest = no scenery; the FireRed block scenery is used instead.
 #[derive(Resource, Default)]
@@ -675,6 +679,9 @@ pub(super) struct Scenery {
     /// Each map's scene files (asset paths). Having a key is what "this map has Let's Go scenery" means; the loaded
     /// handles are held by `SceneResidency`, only for the maps near the player.
     pub scenes: HashMap<String, Vec<String>>,
+    /// What each map's scene files weigh once loaded (`LOADED_FACTOR` times their size on disk), read once when the manifest is (crossing-ahead):
+    /// the cap on what is held ahead is worked out from it, so nothing is read from disk again while the game runs.
+    pub loaded_bytes: HashMap<String, u64>,
     /// Maps the manifest lists that the install cannot draw (a scene file is not there, or a map whose ground the game draws has no height file): they
     /// are left out of `scenes`, so the game draws FireRed's blocks there. It says which, for the line that tells the player Setup needs to run.
     pub left_out: Vec<String>,
@@ -1999,13 +2006,17 @@ pub(super) struct SceneResidency {
     /// (`ask_ahead`, crossing-ahead): held apart from `handles`, so `keep` finds them loaded at the crossing and asks for nothing,
     /// and so a map that is not drawn is never counted as held (`kept`, `awaits_pieces`, `failed`, `pending` read `handles` only).
     pub ahead: HashMap<String, Vec<Handle<Scene>>>,
+    /// The neighbour across the border the maps in `ahead` are held for: that border alone has the let-go line (`AHEAD_FAR_DROP`), every
+    /// other the asking line (`AHEAD_FAR`).
+    pub ahead_via: Option<String>,
 }
 impl SceneResidency {
     /// Holds ahead exactly the scene files of `maps` (those that have any and are not held already) and lets go of the other maps held
     /// ahead. Asks for a map once however many frames it is called: a map already held ahead, or already drawn, is not asked for
     /// again. Returns the maps asked for by this call, in the order of `maps`.
-    pub fn ask_ahead(&mut self, maps: &[String], paths: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>) -> Vec<String> {
+    pub fn ask_ahead(&mut self, via: Option<&str>, maps: &[String], paths: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>) -> Vec<String> {
         self.ahead.retain(|id, _| maps.contains(id));
+        self.ahead_via = via.filter(|_| !maps.is_empty()).map(String::from);
         let mut asked = Vec::new();
         for id in maps {
             if self.handles.contains_key(id) || self.ahead.contains_key(id) {
@@ -2029,6 +2040,7 @@ impl SceneResidency {
                 continue;
             }
             if let Some(held) = self.ahead.remove(id) {
+                self.ahead_via = None;
                 // asked ahead while the player walked toward the border: the crossing takes them over and asks for nothing
                 self.handles.insert(id.clone(), held);
             } else if let Some(files) = paths.get(id) {
@@ -2368,6 +2380,8 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
                 p.to_owned()
             })
             .collect();
+        let weight: u64 = scenes.iter().map(|f: &String| std::fs::metadata(root.join(f)).map_or(0, |m| m.len())).sum::<u64>() * LOADED_FACTOR;
+        out.loaded_bytes.insert(map.clone(), weight);
         out.scenes.insert(map.clone(), scenes);
         // The door panels' records (the importer, fit.door_panels.doors): a map with none keeps its doors as they were. The scene that holds
         // the panels is the one the manifest marks `doors`, counted as the scenes with a path are (LetsGoScene's number).
@@ -4639,11 +4653,11 @@ mod tests {
         held.keep(&ids(&["route1"]), &[], &paths, &load);
         assert_eq!(asked.get(), 1);
         // Walking toward the border: viridian (2 files) and route2 (1) are asked for; a map with no files is not.
-        assert_eq!(held.ask_ahead(&ids(&["viridian", "route2", "empty", "route1"]), &paths, &load), ids(&["viridian", "route2"]));
+        assert_eq!(held.ask_ahead(None, &ids(&["viridian", "route2", "empty", "route1"]), &paths, &load), ids(&["viridian", "route2"]));
         assert_eq!(asked.get(), 4);
         assert!(!held.handles.contains_key("viridian"), "held ahead is not drawn: not in handles");
         // Every later frame: asked for nothing again.
-        assert!(held.ask_ahead(&ids(&["viridian", "route2"]), &paths, &load).is_empty());
+        assert!(held.ask_ahead(None, &ids(&["viridian", "route2"]), &paths, &load).is_empty());
         assert_eq!(asked.get(), 4);
         // The crossing frame: the new map's set is taken over, nothing is asked.
         held.keep(&ids(&["viridian", "route1"]), &[], &paths, &load);
@@ -4651,7 +4665,7 @@ mod tests {
         assert_eq!(held.handles["viridian"].len(), 2);
         assert!(!held.ahead.contains_key("viridian") && held.ahead.contains_key("route2"));
         // route2 is no longer a crossing's reach (the new map's plan): let go.
-        held.ask_ahead(&[], &paths, &load);
+        held.ask_ahead(None, &[], &paths, &load);
         assert!(held.ahead.is_empty());
     }
 
@@ -4663,10 +4677,10 @@ mod tests {
         let paths: std::collections::HashMap<String, Vec<String>> = [("route1".to_string(), vec!["a.glb".to_string()])].into_iter().collect();
         let load = |_: &str| Handle::default();
         let mut held = SceneResidency::default();
-        assert_eq!(held.ask_ahead(&["route1".to_string()], &paths, &load).len(), 1);
-        assert!(held.ask_ahead(&[], &paths, &load).is_empty());
+        assert_eq!(held.ask_ahead(None, &["route1".to_string()], &paths, &load).len(), 1);
+        assert!(held.ask_ahead(None, &[], &paths, &load).is_empty());
         assert!(held.ahead.is_empty());
-        assert_eq!(held.ask_ahead(&["route1".to_string()], &paths, &load).len(), 1);
+        assert_eq!(held.ask_ahead(None, &["route1".to_string()], &paths, &load).len(), 1);
     }
 
     /// look-viridian-forest-drawn-without-trees: a map whose scene files have not been asked for is awaited (the rebuild stays dirty); once `keep`

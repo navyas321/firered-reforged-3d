@@ -4909,13 +4909,66 @@ pub(super) fn in_view(world: &firered_native_prototype::World, start: &str) -> (
     let around = all.into_iter().filter(|m| shown.iter().any(|d| gap(*d, rect(m)) <= 2 * FILL)).collect();
     (drawn, around)
 }
-/// The maps whose scene files are asked ahead for a player at `at` on `map`: the maps in view of each neighbour across a border he is
-/// within `limit` tiles of, that are not in view of `map` (`plan_for`'s rule), that `has_scene` says have scene files. Nothing indoors.
-fn scene_maps_ahead(world: &firered_native_prototype::World, map: &str, at: (i32, i32), limit: i32, has_scene: &dyn Fn(&str) -> bool) -> Vec<String> {
-    if world.map(map).indoor {
-        return Vec::new();
+/// The neighbour across the nearest border the player at `at` on `map` is within `limit_for(neighbour)` tiles of (outdoor neighbours only; the
+/// smallest gap wins, the first listed on a tie): the one border whose files are held ahead. Each border is judged by its own line.
+fn nearest_border(world: &firered_native_prototype::World, map: &str, at: (i32, i32), limit_for: &dyn Fn(&str) -> i32) -> Option<String> {
+    let cur = world.map(map);
+    let (px, pz) = at;
+    let (w, h) = (cur.width() as i32, cur.height() as i32);
+    let mut best: Option<(i32, &str)> = None;
+    for conn in &cur.connections {
+        let gap = match conn.direction.as_str() {
+            "up" => pz,
+            "down" => h - 1 - pz,
+            "left" => px,
+            _ => w - 1 - px,
+        };
+        if gap <= limit_for(&conn.map) && !world.map(&conn.map).indoor && best.is_none_or(|(g, _)| gap < g) {
+            best = Some((gap, conn.map.as_str()));
+        }
     }
-    plan_for(world, map, at, limit, has_scene).into_iter().map(|(id, _)| id).collect()
+    best.map(|(_, id)| id.to_string())
+}
+/// The maps in view of `via` and not of `map`, outdoor, that `has_scene` says have scene files, nearest ring first (the order of `in_view`).
+fn scene_maps_via(world: &firered_native_prototype::World, map: &str, via: &str, has_scene: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let here: Vec<String> = in_view(world, map).0.into_iter().map(|(id, _)| id).collect();
+    in_view(world, via).0.into_iter().map(|(id, _)| id).filter(|id| !here.contains(id) && !world.map(id).indoor && has_scene(id)).collect()
+}
+/// The maps whose scene files are asked ahead for a player at `at` on `map`: those in view of the neighbour across the NEAREST border he is
+/// within its line of (`limit_for`: 16 to ask, 20 to let go, per border), not in view of `map`, that have scene files. Nothing indoors.
+/// Returns the neighbour and the maps.
+fn scene_maps_ahead(world: &firered_native_prototype::World, map: &str, at: (i32, i32), limit_for: &dyn Fn(&str) -> i32, has_scene: &dyn Fn(&str) -> bool) -> (Option<String>, Vec<String>) {
+    if world.map(map).indoor {
+        return (None, Vec::new());
+    }
+    match nearest_border(world, map, at, limit_for) {
+        Some(via) => {
+            let maps = scene_maps_via(world, map, &via, has_scene);
+            (Some(via), maps)
+        }
+        None => (None, Vec::new()),
+    }
+}
+/// What drawing the place `map` costs in held scenes: the loaded weight of the maps in view of it (`weight`: a map's `Scenery::loaded_bytes`).
+fn drawn_weight(world: &firered_native_prototype::World, map: &str, weight: &dyn Fn(&str) -> u64) -> u64 {
+    in_view(world, map).0.iter().map(|(id, _)| weight(id)).sum()
+}
+/// The most the game ever holds of scenery today: the heaviest drawn set of any outdoor map. Worked out once from the files' sizes; the cap
+/// on what is held ahead (drawn + ahead never above it).
+fn scene_cap(world: &firered_native_prototype::World, weight: &dyn Fn(&str) -> u64) -> u64 {
+    world.maps.iter().filter(|m| !m.indoor).map(|m| drawn_weight(world, &m.id, weight)).max().unwrap_or(0)
+}
+/// Of the maps asked ahead (nearest ring first) the ones that fit: each taken while drawn + ahead stays at or under `cap`.
+fn within_cap(maps: Vec<String>, drawn: u64, cap: u64, weight: &dyn Fn(&str) -> u64) -> Vec<String> {
+    let mut used = drawn;
+    maps.into_iter().filter(|id| {
+        let w = weight(id);
+        let fits = used + w <= cap;
+        if fits {
+            used += w;
+        }
+        fits
+    }).collect()
 }
 /// Holds the Let's Go scenes of the maps drawn (`in_view`: the player's map, its connections, and the maps within the fill's reach
 /// of those, D-347) and lets go of the rest the frame the map changes (BL-3287, held-map-set). Runs before `rebuild`, so every map
@@ -4934,6 +4987,7 @@ pub(super) fn keep_scenes(
     server: Res<AssetServer>,
     mut last: Local<Option<(String, bool)>>,
     mut last_at: Local<Option<(String, (i32, i32), bool)>>,
+    mut cap: Local<Option<u64>>,
 ) {
     let _slow = Slow::new("keep_scenes");
     let key = (s.game.map.clone(), preferences.letsgo_scenery);
@@ -4953,16 +5007,41 @@ pub(super) fn keep_scenes(
         held.for_map = s.game.map.clone();
         *last_at = None;
     }
-    // Ahead: only when the player's place changed (the plan reads the world's map data, not a frame's work to repeat standing still).
+    // Ahead: only when the player's place changed (the plan reads the world's map data, not a frame's work to repeat standing still), and only
+    // when nothing of the drawn set is still on its way: the files asked ahead would compete with the ones the place waits for. Not asked now,
+    // it is asked on the first frame the drawn set is in (`last_at` stays unset).
+    if held.pending(&s.game.map, &|h| models::load_over(&server, h)) > 0 {
+        return;
+    }
     let at = (s.game.position.0, s.game.position.1);
     let state = (s.game.map.clone(), at, preferences.letsgo_scenery);
     if last_at.as_ref() == Some(&state) {
         return;
     }
     *last_at = Some(state);
-    let limit = if held.ahead.is_empty() { AHEAD_FAR } else { AHEAD_FAR_DROP };
-    let maps = if preferences.letsgo_scenery { scene_maps_ahead(&s.world, &s.game.map, at, limit, &|id| scenery.scenes.contains_key(id)) } else { Vec::new() };
-    held.ask_ahead(&maps, &scenery.scenes, &load);
+    let weight = |id: &str| scenery.loaded_bytes.get(id).copied().unwrap_or(0);
+    let cap = *cap.get_or_insert_with(|| scene_cap(&s.world, &weight));
+    let drawn: u64 = held.now.iter().map(|id| weight(id)).sum();
+    let plan = if preferences.letsgo_scenery {
+        ahead_plan(&s.world, &s.game.map, at, held.ahead_via.as_deref(), drawn, cap, &weight, &|id| scenery.scenes.contains_key(id))
+    } else {
+        Some((None, Vec::new()))
+    };
+    if let Some((via, maps)) = plan {
+        held.ask_ahead(via.as_deref(), &maps, &scenery.scenes, &load);
+    }
+}
+/// What `keep_scenes` asks ahead for a player at `at` on `map`, `held_via` being the neighbour its held files are for (that border alone has the
+/// let-go line): the neighbour of the nearest border and the maps that fit under `cap` with the `drawn` weight, nearest ring first. None indoors:
+/// what is held stays as it is, so going back out reads nothing.
+#[allow(clippy::too_many_arguments)]
+fn ahead_plan(world: &firered_native_prototype::World, map: &str, at: (i32, i32), held_via: Option<&str>, drawn: u64, cap: u64, weight: &dyn Fn(&str) -> u64, has_scene: &dyn Fn(&str) -> bool) -> Option<(Option<String>, Vec<String>)> {
+    if world.map(map).indoor {
+        return None;
+    }
+    let limit_for = |via: &str| if held_via == Some(via) { AHEAD_FAR_DROP } else { AHEAD_FAR };
+    let (via, maps) = scene_maps_ahead(world, map, at, &limit_for, has_scene);
+    Some((via, within_cap(maps, drawn, cap, weight)))
 }
 pub(super) fn rebuild(
     mut c: Commands,
@@ -6778,41 +6857,155 @@ mod tests {
         assert!(far.iter().all(|g| !asked.contains(g)), "{far:?}");
     }
 
-    /// crossing-ahead: for every outdoor map and every border, the maps asked ahead are exactly the maps in view of the neighbour minus the maps in
-    /// view of the map; nothing is asked beyond `AHEAD_FAR` of a border, at the far end of a map, or indoors; and the largest set is bounded.
-    #[test]
-    fn ahead_scene_files_are_the_maps_a_crossing_brings_into_view() {
-        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let (mut checked, mut largest) = (0, (0, String::new()));
+    fn real_world() -> firered_native_prototype::World {
+        firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap()
+    }
+    /// Every cell of every outdoor map with a border (the corners too).
+    fn outdoor_cells(world: &firered_native_prototype::World) -> Vec<(String, (i32, i32))> {
+        let mut out = Vec::new();
         for m in world.maps.iter().filter(|m| !m.indoor && !m.connections.is_empty()) {
-            let here: Vec<String> = in_view(&world, &m.id).0.into_iter().map(|(id, _)| id).collect();
-            let (w, h) = (m.width() as i32, m.height() as i32);
-            for c in m.connections.iter().filter(|c| !world.map(&c.map).indoor) {
-                // standing on the border's edge, in the middle of it
-                let at = match c.direction.as_str() { "up" => (w / 2, 0), "down" => (w / 2, h - 1), "left" => (0, h / 2), _ => (w - 1, h / 2) };
-                let got = scene_maps_ahead(&world, &m.id, at, AHEAD_FAR, &|_| true);
-                let mut want: Vec<String> = in_view(&world, &c.map).0.into_iter().map(|(id, _)| id).filter(|id| !here.contains(id) && !world.map(id).indoor).collect();
-                assert!(want.iter().all(|id| got.contains(id)), "{} -> {}: asked {got:?}, wanted at least {want:?}", m.id, c.map);
-                want.sort();
-                assert!(got.iter().all(|id| !here.contains(id)), "{}: a map already drawn is asked ahead: {got:?}", m.id);
-                if got.len() > largest.0 {
-                    largest = (got.len(), m.id.clone());
+            for z in 0..m.height() as i32 {
+                for x in 0..m.width() as i32 {
+                    out.push((m.id.clone(), (x, z)));
                 }
-                checked += 1;
             }
-            // far from every border: nothing
-            let far = scene_maps_ahead(&world, &m.id, (w / 2, h / 2), -1, &|_| true);
-            assert!(far.is_empty(), "{}: asked ahead beyond the limit: {far:?}", m.id);
         }
-        assert!(checked > 40, "borders checked: {checked}");
-        println!("largest set asked ahead at one place: {} maps (at {})", largest.0, largest.1);
-        assert!(largest.0 <= 16, "memory bound: {largest:?}");
-        // Indoors there is no crossing.
-        let inside = world.maps.iter().find(|m| m.indoor).unwrap();
-        assert!(scene_maps_ahead(&world, &inside.id, (0, 0), AHEAD_FAR, &|_| true).is_empty());
+        out
+    }
+    fn plan_at(world: &firered_native_prototype::World, map: &str, at: (i32, i32), held_via: Option<&str>) -> (Option<String>, Vec<String>) {
+        ahead_plan(world, map, at, held_via, 0, u64::MAX, &|_| 1, &|_| true).expect("outdoors")
     }
 
-    /// crossing-ahead: the far ask comes before the pieces are made (`AHEAD_NEAR`), and the let-go line is beyond it, so standing at the line does not thrash.
+    /// crossing-ahead: at every cell the maps asked ahead are those in view of the neighbour across the NEAREST border within the ask line, minus
+    /// those in view of the map, and no other border's: never the union of two borders (Route 5 asked Saffron's and Cerulean's together).
+    #[test]
+    fn ahead_scene_files_are_those_of_the_nearest_border_only() {
+        let world = real_world();
+        let (mut asked_cells, mut two_borders) = (0, 0);
+        for (id, at) in outdoor_cells(&world) {
+            let (via, got) = plan_at(&world, &id, at, None);
+            let m = world.map(&id);
+            let (w, h) = (m.width() as i32, m.height() as i32);
+            let gap = |d: &str| match d { "up" => at.1, "down" => h - 1 - at.1, "left" => at.0, _ => w - 1 - at.0 };
+            let near: Vec<i32> = m.connections.iter().filter(|c| !world.map(&c.map).indoor).map(|c| gap(&c.direction)).filter(|g| *g <= AHEAD_FAR).collect();
+            assert_eq!(via.is_some(), !near.is_empty(), "{id} {at:?}: a border within {AHEAD_FAR} asks, none does not");
+            let Some(via) = via else {
+                assert!(got.is_empty(), "{id} {at:?}: beyond every line nothing is asked: {got:?}");
+                continue;
+            };
+            asked_cells += 1;
+            if near.len() > 1 {
+                two_borders += 1;
+            }
+            let here: Vec<String> = in_view(&world, &id).0.into_iter().map(|(i, _)| i).collect();
+            let want: Vec<String> = in_view(&world, &via).0.into_iter().map(|(i, _)| i).filter(|i| !here.contains(i) && !world.map(i).indoor).collect();
+            assert_eq!(got, want, "{id} {at:?}: exactly the nearest border's ({via}) new maps");
+            let nearest = m.connections.iter().filter(|c| c.map == via).map(|c| gap(&c.direction)).min().unwrap();
+            assert!(near.iter().all(|g| *g >= nearest), "{id} {at:?}: {via} is the nearest of {near:?}");
+        }
+        assert!(asked_cells > 1000 && two_borders > 0, "cells asked {asked_cells}, with two borders in reach {two_borders}");
+    }
+
+    /// crossing-ahead: each border has its own line, 16 to ask and 20 to let go, judged for that border alone: held for border A, A still holds at 20
+    /// and not at 21; not held, A is not asked at 17; and a border B that is held does not lift the line of the others.
+    #[test]
+    fn each_border_has_its_own_ask_and_let_go_line() {
+        let world = real_world();
+        let mut checked = 0;
+        for m in world.maps.iter().filter(|m| !m.indoor) {
+            let (w, h) = (m.width() as i32, m.height() as i32);
+            for c in m.connections.iter().filter(|c| !world.map(&c.map).indoor) {
+                let at = |gap: i32| match c.direction.as_str() { "up" => (w / 2, gap), "down" => (w / 2, h - 1 - gap), "left" => (gap, h / 2), _ => (w - 1 - gap, h / 2) };
+                let room = if matches!(c.direction.as_str(), "up" | "down") { h } else { w };
+                if room <= AHEAD_FAR_DROP + 1 || m.connections.iter().filter(|o| o.direction != c.direction).any(|o| !world.map(&o.map).indoor) {
+                    continue;   // needs a map long enough, and this border alone in reach at its middle
+                }
+                let (held, _) = plan_at(&world, &m.id, at(AHEAD_FAR_DROP), Some(&c.map));
+                assert_eq!(held.as_deref(), Some(c.map.as_str()), "{} -> {}: held, still held at {AHEAD_FAR_DROP}", m.id, c.map);
+                assert_eq!(plan_at(&world, &m.id, at(AHEAD_FAR_DROP + 1), Some(&c.map)).0, None, "{}: let go past {AHEAD_FAR_DROP}", m.id);
+                assert_eq!(plan_at(&world, &m.id, at(AHEAD_FAR + 1), None).0, None, "{}: not asked past {AHEAD_FAR} when not held", m.id);
+                assert_eq!(plan_at(&world, &m.id, at(AHEAD_FAR), None).0.as_deref(), Some(c.map.as_str()), "{}: asked at {AHEAD_FAR}", m.id);
+                checked += 1;
+            }
+        }
+        assert!(checked > 5, "borders checked {checked}");
+    }
+
+    /// crossing-ahead: pacing across the margin (15, 17, 19, 17, 15, 19 tiles from a border) holds the same files every step: nothing is let go
+    /// and asked again, so nothing is read again.
+    #[test]
+    fn pacing_over_the_margin_keeps_the_same_files() {
+        let world = real_world();
+        let (m, c) = world.maps.iter().filter(|m| !m.indoor && m.height() as i32 > 22)
+            .find_map(|m| m.connections.iter().find(|c| c.direction == "up" && !world.map(&c.map).indoor && m.connections.iter().all(|o| o.direction == "up" || world.map(&o.map).indoor)).map(|c| (m, c))).expect("a map with one border up");
+        let x = m.width() as i32 / 2;
+        let mut via: Option<String> = None;
+        let mut first: Option<Vec<String>> = None;
+        for gap in [15, 17, 19, 17, 15, 19, 20] {
+            let (v, maps) = plan_at(&world, &m.id, (x, gap), via.as_deref());
+            assert_eq!(v.as_deref(), Some(c.map.as_str()), "{} at {gap}", m.id);
+            assert_eq!(*first.get_or_insert_with(|| maps.clone()), maps, "{} at {gap}: the same maps every step", m.id);
+            via = v;
+        }
+    }
+
+    /// crossing-ahead: drawn + ahead is never above today's worst place: at every cell of every outdoor map (corners too, with the held border's
+    /// let-go line), the weight of the drawn set plus the set asked is at most the heaviest drawn set of any map; the weights here are one a map, so the
+    /// cap is a map count. The largest is printed.
+    #[test]
+    fn drawn_plus_ahead_is_never_above_the_worst_drawn_set() {
+        let world = real_world();
+        let weight = |id: &str| if world.map(id).indoor { 0 } else { 10 + (id.len() as u64 % 7) };
+        let cap = scene_cap(&world, &weight);
+        assert!(cap > 0);
+        let mut largest = (0, String::new());
+        for (id, at) in outdoor_cells(&world) {
+            let drawn = drawn_weight(&world, &id, &weight);
+            for held in [None, Some(world.map(&id).connections[0].map.clone())] {
+                let (_, maps) = ahead_plan(&world, &id, at, held.as_deref(), drawn, cap, &weight, &|_| true).unwrap();
+                let total = drawn + maps.iter().map(|m| weight(m)).sum::<u64>();
+                assert!(total <= cap.max(drawn), "{id} {at:?}: drawn {drawn} + ahead {maps:?} = {total} over the cap {cap}");
+                if total > largest.0 {
+                    largest = (total, id.clone());
+                }
+            }
+        }
+        println!("largest drawn + ahead: {} of cap {cap} (at {})", largest.0, largest.1);
+        assert!(largest.0 <= cap, "{largest:?} over {cap}");
+    }
+
+    /// crossing-ahead: the cap is the heaviest drawn set; a map that would pass it is left out and a lighter one after it is taken.
+    #[test]
+    fn the_cap_is_the_heaviest_drawn_set_and_a_map_over_it_is_skipped() {
+        let world = real_world();
+        let heavy = |id: &str| if id == "pallet" { 700 } else { 100 };
+        let cap = scene_cap(&world, &heavy);
+        let worst = world.maps.iter().filter(|m| !m.indoor).map(|m| drawn_weight(&world, &m.id, &heavy)).max().unwrap();
+        assert_eq!(cap, worst);
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<String>>();
+        let w = |id: &str| match id { "a" => 500, "b" => 100, _ => 300 };
+        assert_eq!(within_cap(ids(&["a", "b", "c"]), 800, 1000, &w), ids(&["b", "c"]), "a (500) passes the cap, b and c (400) fit under it");
+        assert_eq!(within_cap(ids(&["a", "b"]), 0, 1000, &w), ids(&["a", "b"]));
+        assert!(within_cap(ids(&["a"]), 1000, 1000, &w).is_empty(), "nothing fits on a full cap");
+    }
+
+    /// crossing-ahead: indoors nothing changes (what is held ahead stays, so going back out reads nothing); the frames of a crossing wait for the
+    /// drawn set: `pending` is above 0 for a map the held scenes were not chosen for, and for a drawn file still loading.
+    #[test]
+    fn indoors_ask_nothing_new_and_a_crossing_waits_for_the_drawn_set() {
+        let world = real_world();
+        let inside = world.maps.iter().find(|m| m.indoor).unwrap();
+        assert!(ahead_plan(&world, &inside.id, (0, 0), None, 0, u64::MAX, &|_| 1, &|_| true).is_none());
+        let mut held = models::SceneResidency::default();
+        held.for_map = "pallet".into();
+        held.now = vec!["pallet".into()];
+        held.handles.insert("pallet".into(), vec![Handle::default()]);
+        assert_eq!(held.pending("route1", &|_| true), 1, "the held scenes are not chosen for this map yet");
+        assert_eq!(held.pending("pallet", &|_| false), 1, "a drawn file still loading");
+        assert_eq!(held.pending("pallet", &|_| true), 0, "all in: the ahead step may run");
+    }
+
+    /// crossing-ahead: the let-go line is beyond the ask line, which is before the pieces are made.
     #[test]
     fn ahead_files_are_asked_before_the_pieces_and_let_go_with_a_margin() {
         assert!(AHEAD_FAR > AHEAD_NEAR && AHEAD_FAR_DROP > AHEAD_FAR);
