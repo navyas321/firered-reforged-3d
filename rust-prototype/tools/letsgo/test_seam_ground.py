@@ -167,3 +167,12 @@ def test_the_band_moves_a_vertex_only_ground_faces_use():
 def test_only_ground_materials_take_the_band():
     assert f.ground_material('grass_a') and f.ground_material('roadstone_b')
     assert not f.ground_material('cliff_a') and not f.ground_material('tree_x')
+
+
+def test_a_rock_face_over_a_neighbours_cell_is_cut_like_the_ground():
+    """BUG-3ef82d8b: Saffron Connection's own cliffs stood on 118 of Route 8's cells (75 walkable) because only ground and paving were cut at the seam.
+    Outdoors a rock face is cut like the ground; a cave keeps its own rule; a tree is never cut."""
+    assert f.seam_cut_material('cliff04_com_soil09_com') and f.seam_cut_material('cliff03_com_grass01_com')
+    assert f.seam_cut_material('grass01_com_soil01_com')
+    assert not f.seam_cut_material('tree002_newsha')
+    assert not f.seam_cut_material('cliff04_com_soil09_com', cave=True)

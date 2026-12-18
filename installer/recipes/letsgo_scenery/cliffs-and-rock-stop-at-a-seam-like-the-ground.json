@@ -1,0 +1,28 @@
+{
+  "id": "cliffs-and-rock-stop-at-a-seam-like-the-ground",
+  "areas": [
+    "cerulean",
+    "cinnabar_island",
+    "fuchsia",
+    "lavender",
+    "pallet",
+    "pewter",
+    "route11",
+    "route13",
+    "route14",
+    "route21_north",
+    "route21_south",
+    "route22",
+    "route23",
+    "route24",
+    "route3",
+    "route4",
+    "route7",
+    "saffron_connection",
+    "vermilion",
+    "viridian"
+  ],
+  "changes": "A map's cliff and rock faces stood on the cells of the map next to it as well, though that map draws its own ground there (Saffron Connection's cliffs rose over 118 of Route 8's cells, 75 of them cells you walk on); they are now cut exactly at the map's edge, as its ground already was",
+  "gains": "no wall of rock from the next map standing in your way on these maps' edges (Route 8's field behind the gate, Route 7, Route 5 and the others)",
+  "at": "1.2.0"
+}
