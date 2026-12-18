@@ -31,6 +31,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **The sea floor no longer shows a signpost, a bridge, a fence or floor tiles.** Seen through the water, the floor was drawn with props and paving of the town beside it; it is now ground, sand or rock.
 - **The sea lies at one level on Routes 14 and 18.** Route 18's east end stood higher than the rest, and Route 14's sea sat low.
 - **Vermilion's street lamps that stood in the water are gone.**
+- **Route 22's lake and the water at Fuchsia City's south-east no longer stand above the shore you walk on.**
 - **While you surf, you and your Pokémon cast no hard shadow on the water.** The mount and rider's dark shadow showed on the sea floor through the water; it is gone (game only).
 - **The sea goes on past a map's open edge where FireRed's border is sea.** The flat lime-green strips of grass beyond a sea route's open edge are sea now.
 
@@ -82,6 +83,7 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - The rivers: Routes 4, 10, 23 and 24.
 - The sea's level: Routes 14 and 18.
 - Vermilion City: the street lamps that stood in the water.
+- Lakes under their shore: Route 22, Fuchsia City.
 - Vermilion City and the S.S. Anne's dock: the sides of the harbour blocks.
 - Cliffs and rock at map borders: Cerulean City, Cinnabar Island, Fuchsia City, Lavender Town, Pallet Town, Pewter City, Routes 3, 4, 7, 11, 13, 14, 21 North, 21 South, 22, 23 and 24, Saffron Connection, Vermilion City and Viridian City.
 - Saffron City and the road to it: the shadows on the ground.
