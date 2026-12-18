@@ -1,0 +1,7 @@
+{
+  "id": "run-clips-played-at-the-rate-that-stands-the-foot",
+  "areas": "all",
+  "changes": "A Brilliant Diamond Pokémon was drawn on the speed its own game recorded for it, not on a measure of how far its feet travel, so a clip with a short stride played too slowly or too fast for its feet. Setup now measures each such model as it measures Let's Go's, and writes for a run clip that needs more than three times its speed the rate that keeps its feet still, only where that rate stands the foot and the usual cap does not (ARIADOS, LOTAD, TOGEPI and LARVITAR). A flier whose feet never come near the ground (LUGIA, UNOWN's U) no longer gets a stride from the air: it keeps its recorded speed.",
+  "gains": "ARIADOS, LOTAD, TOGEPI and LARVITAR running with their feet on the ground instead of sliding over it",
+  "at": "1.2.0"
+}

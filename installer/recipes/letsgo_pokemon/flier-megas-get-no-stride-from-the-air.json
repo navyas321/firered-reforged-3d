@@ -1,0 +1,7 @@
+{
+  "id": "flier-megas-get-no-stride-from-the-air",
+  "areas": "all",
+  "changes": "A Mega Pokémon whose feet never come near the ground (PIDGEOT's Mega flies 1.6 metres up, AERODACTYL's Mega 1.25) was given a walking stride from a foot in the air, so its wings beat at three times speed as it walked. Setup now gives such a model no stride, so it keeps its recorded speed like the other fliers.",
+  "gains": "PIDGEOT's Mega and AERODACTYL's Mega moving at their own pace instead of beating their wings at three times speed",
+  "at": "1.2.0"
+}

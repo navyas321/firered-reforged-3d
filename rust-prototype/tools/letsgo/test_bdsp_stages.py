@@ -429,3 +429,40 @@ def test_a_shaders_defaults_are_read_from_its_own_property_table():
     floats, colours = bu.shader_defaults(props)
     assert floats == {'_CullMode': 2.0, '_ConstantAlpha': 1.0}, 'a range\'s default is its first value, not its bounds'
     assert colours == {'_ConstantColorSd0': (0.0, 0.0, 0.0, 1.0)}
+
+
+# ---- foot-slide-rate: the Brilliant Diamond importer measures its made models as Let's Go's importer does ----
+
+def made_run_clip_glb(tmp_path, name='run.glb'):
+    """A made model with a Run clip of FireRed-slow stride (1.0 m/s against a run of 7.47): the numbers of ariados' Run."""
+    import test_stride_speed as ts
+    p = str(tmp_path / name)
+    ts.make_glb(p, ts.CYCLE, clip='Run')
+    with open(p, 'rb') as f:
+        return f.read()
+
+
+def test_a_made_model_carries_its_stride_speed_and_a_slow_run_clip_its_rate_edge(tmp_path):
+    got = st.measured_fields(made_run_clip_glb(tmp_path), 'bd0168')
+    assert abs(got['stride_speed'][2] - 1.0) < 0.05 and got['stride_speed'][1] == 0.0, got
+    assert abs(got['clip_rate'][2] - 7.47) < 0.02 and got['clip_rate'][:2] == [0.0, 0.0], got
+    assert 'plant_start_s' in got
+
+
+def test_the_manifest_entry_holds_what_was_measured_and_one_without_a_measure_holds_none(tmp_path):
+    v = st.choose_variants([row(152)])[0]
+    fields = st.measured_fields(made_run_clip_glb(tmp_path), 'bd0152')
+    e = st.manifest_entry(v, {'normal': ('x', 'a')}, {'Idle': {}}, speed=dict(Idle=0.0, Walk=1.0, Run=2.0), measures=fields)
+    assert e['stride_speed'] == fields['stride_speed'] and e['clip_rate'] == fields['clip_rate'] and e['plant_start_s'] == fields['plant_start_s'], e
+    bare = st.manifest_entry(v, {'normal': ('x', 'a')}, {'Idle': {}}, speed=dict(Idle=0.0, Walk=1.0, Run=2.0))
+    assert not {'stride_speed', 'clip_rate', 'plant_start_s', 'clip_warp'} & set(bare), 'an entry without a measure (the seven balls, an older run) holds none'
+
+
+def test_a_model_whose_clips_cannot_be_read_is_made_without_the_fields_and_the_kind_is_not_failed():
+    assert st.measured_fields(b'not a glb', 'bd0001') == {}
+
+
+def test_the_importer_asks_for_the_measure_of_each_kind_it_makes():
+    import inspect
+    src = inspect.getsource(bi)
+    assert 'st.measured_fields(' in src and 'measures=' in src, 'bdsp_import.py never measures the models it makes: no stride_speed, no clip_rate'
