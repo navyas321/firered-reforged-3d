@@ -36,7 +36,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 
 **Pokémon**
 
-- **Pokémon that follow you no longer slide their feet when they run.** A run is now played at the speed their feet cover the ground, so the feet stay planted: Ariados, Lotad, Togepi and Larvitar (from your Brilliant Diamond files) were the worst. Flying Megas (Pidgeot's and Aerodactyl's) no longer beat their wings at three times speed as they walk: they glide at their own pace.
+- **Pokémon that follow you no longer slide their feet when they run.** A run is now played at the speed their feet cover the ground, so the feet stay planted: Ariados, Lotad, Togepi and Larvitar (from your Brilliant Diamond files) were the worst. Flying Megas (Pidgeot's and Aerodactyl's) no longer beat their wings at three times speed as they walk: they glide at their own pace. The few whose feet cannot keep the pace even then (Nincada, Cradily, Lileep, Slakoth, Wurmple, Aron, Trapinch, Octillery, Slowpoke, Weedle, Lapras, Alolan Exeggutor and Bulbasaur) now hop along beside you instead of sliding.
 - **People who wander keep off a wild Pokémon's cell.** A person pacing about no longer steps onto the cell a wild Pokémon stands on.
 
 **Battle**
@@ -63,7 +63,7 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - Route 5: the lift of its fences.
 - Route 16: its lower gate.
 - Lavender Town: the strips on its road.
-- Pokémon: the Brilliant Diamond models Setup makes from your Brilliant Diamond files (their run speed is measured now), and Let's Go's mega Pidgeot and mega Aerodactyl.
+- Pokémon: the Brilliant Diamond models Setup makes from your Brilliant Diamond files (their run speed is measured now), and Let's Go's mega Pidgeot and mega Aerodactyl, and the hop of the followers whose feet cannot keep the pace (the Brilliant Diamond models and Let's Go's own).
 - Music: the Gym Leader, Elite Four and Champion battle songs and the win song (made from your FireRed file; no map is remade).
 
 No remake is needed for the trees' colour and leaves, the crossing, the sea past a map's edge, the roads and lawns, the battle pieces, the people's walking or Setup's log: they are in the game or in Setup, not in the made files.
@@ -100,7 +100,6 @@ No remake is needed for the trees' colour and leaves, the crossing, the sea past
 - Maps: Here and there a place is drawn wrong: Pallet Town's pond water shows a darker patch beside a lighter strip, Celadon City is missing the row of houses beside its Gym, and Cerulean City a house beside its Mart.
 - Game: In play-test runs, two long checks did not finish in time: the one that plays every move's look in battle, and the controller check through the team screen and the boxes.
 - Game: The game can still pause for a moment as you cross from one map into the next: the pause is shorter than it was, but a short one can still show.
-- Game: A few Pokémon that follow you still slide their feet: Nincada, Cradily, Lileep, Slakoth, Wurmple, Trapinch and Octillery when they run, and mega Pidgeot when it walks.
 - Story: The Icefall Cave's ice puzzle has not been walked through by a test run.
 - Story: Some of what comes after the credits has not been played through yet: the second League run, the Trainer Tower, ARTICUNO, Navel Rock and Birth Island, the Master Trainers and MELTAN.
 - Maps: 31 of 56 borders between outdoor maps still have a step in the ground height; the biggest, Route 21 into Cinnabar Island, is a step you can see.
