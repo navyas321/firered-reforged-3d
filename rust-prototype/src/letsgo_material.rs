@@ -53,6 +53,10 @@ const F_SCENT_OBJECT: u32 = 4194304;
 const F_LEAVES: u32 = 8388608;
 /// An overlay decal (`is_overlay_decal`): only the pipeline reads this bit (its depth bias), the shader never does.
 const F_DECAL: u32 = 16777216;
+/// A room's pool surface (`pool_water`): the sea's water look in a lighter pool tone (letsgo_field.wgsl).
+const F_POOL: u32 = 33554432;
+/// A Let's Go grass card (`is_grass_card`): lit by its own normal on both faces, casts no shadow (letsgo_field.wgsl).
+const F_CARD: u32 = 67108864;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -128,6 +132,26 @@ fn is_eye_material(name: Option<&str>) -> bool {
 /// "Poke"), never a person's, whose shader and look were counted and looked at on their own (MR-8).
 fn keeps_painted_darks(kind: u32, shader: &str) -> bool {
     kind == KIND_CHAR && shader.starts_with("Poke")
+}
+
+/// A grass card: a cut-out (Mask), two-sided material of Let's Go's FieldGrassShader01, 02, 04 or 05. Seen from behind, a card whose stored normal is
+/// straight up is lit from below by Bevy's back-face rule (ambient only, no sun), and the card shades its neighbours and the ground, which Let's Go switches
+/// off on nearly every grass material: so it is lit by its own normal on both faces (letsgo_field.wgsl) and casts no shadow. Tall grass the player walks
+/// in (FieldEncGrassShader) is not a card.
+fn is_grass_card(shader: &str, alpha_mode: &AlphaMode, double_sided: bool) -> bool {
+    shader.starts_with("FieldGrassShader") && matches!(alpha_mode, AlphaMode::Mask(_)) && double_sided
+}
+
+/// Whether the entity of a material with these flags casts no shadow (a grass card).
+fn casts_no_shadow(flags: u32) -> bool {
+    flags & F_CARD != 0
+}
+
+/// The one place both paths of `swap` (made and cached) give a card's entity its missing shadow.
+fn card_shadow(c: &mut Commands, entity: Entity, flags: u32) {
+    if casts_no_shadow(flags) {
+        c.entity(entity).insert(bevy::light::NotShadowCaster);
+    }
 }
 
 /// Which glTF file each character material came from (for LookOnly).
@@ -709,6 +733,68 @@ pub(super) fn glb_info(path: &std::path::Path) -> Result<GlbInfo, String> {
     Ok(info)
 }
 /// How many textures a glb file holds, from its JSON chunk alone (the file's pictures and meshes are not read).
+/// The donor's cliff pictures (the 1.0.0 look of Kanto's cliffs: the rock picture 3.5 times longer than it is wide). Let's Go's cliff pieces carry two sets of
+/// picture coordinates: the ground's (set 0: top-down, a steep face squeezed to a sliver of the picture) and the donor's own side set (TEXCOORD_1: about
+/// 1.0 of the picture per metre up and 0.5 along, the picture upright with v turned over, as the Sevii cliffs read it). A material marked `side_uv` 1 whose
+/// name starts `cliff` is drawn from the side set on its side faces; tops and every other material keep set 0.
+pub(super) fn wants_side_uv(lg: &serde_json::Value, material_name: Option<&str>) -> bool {
+    lg["side_uv"].as_u64() == Some(1) && material_name.is_some_and(|n| n.starts_with("cliff"))
+}
+/// A face is a side when its normal is closer to the horizontal than to the vertical (|ny| < SIDE_NORMAL_Y).
+const SIDE_NORMAL_Y: f32 = 0.6;
+/// The picture coordinates of a cliff mesh with the side set read on its side faces: `uv1` as (u1, 1 - v1) for each vertex that only side faces use; a vertex
+/// a top (or a vertex shared by a side and a top) uses keeps its `uv0`. Same length as `uv0`; computed from the two sets each time, so doing it again changes nothing.
+pub(super) fn side_uv_from_second_set(positions: &[[f32; 3]], uv0: &[[f32; 2]], uv1: &[[f32; 2]], indices: &[u32]) -> Vec<[f32; 2]> {
+    let mut side = vec![false; positions.len()];
+    let mut top = vec![false; positions.len()];
+    for tri in indices.chunks_exact(3) {
+        let p: Vec<Vec3> = tri.iter().map(|&i| Vec3::from(positions[i as usize])).collect();
+        let n = (p[1] - p[0]).cross(p[2] - p[0]);
+        let len = n.length();
+        if len < 1e-12 {
+            continue;
+        }
+        let flags = if n.y.abs() / len < SIDE_NORMAL_Y { &mut side } else { &mut top };
+        for &i in tri {
+            flags[i as usize] = true;
+        }
+    }
+    (0..uv0.len()).map(|i| if side[i] && !top[i] && i < uv1.len() { [uv1[i][0], 1.0 - uv1[i][1]] } else { uv0[i] }).collect()
+}
+/// Gives the cliff meshes their side picture (`wants_side_uv`, `side_uv_from_second_set`), once per entity, as soon as its mesh is loaded.
+#[derive(Component)]
+pub(super) struct SideUvSeen;
+pub(super) fn side_uv_cliffs(
+    mut c: Commands,
+    drawn: Query<(Entity, &Mesh3d, &GltfMaterialExtras, Option<&bevy::gltf::GltfMaterialName>), Without<SideUvSeen>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    use bevy::mesh::{Indices, VertexAttributeValues as V};
+    for (entity, mesh, extras, name) in &drawn {
+        let wanted = serde_json::from_str::<serde_json::Value>(&extras.value).is_ok_and(|j| wants_side_uv(&j["lg"], name.map(|n| n.0.as_str())));
+        if !wanted {
+            c.entity(entity).insert(SideUvSeen);
+            continue;
+        }
+        let Some(m) = meshes.get(&mesh.0) else { continue };
+        let (Some(V::Float32x3(pos)), Some(V::Float32x2(uv0)), Some(V::Float32x2(uv1))) =
+            (m.attribute(Mesh::ATTRIBUTE_POSITION), m.attribute(Mesh::ATTRIBUTE_UV_0), m.attribute(Mesh::ATTRIBUTE_UV_1)) else {
+            c.entity(entity).insert(SideUvSeen);
+            continue;
+        };
+        let idx: Vec<u32> = match m.indices() {
+            Some(Indices::U32(v)) => v.clone(),
+            Some(Indices::U16(v)) => v.iter().map(|&i| i as u32).collect(),
+            None => (0..pos.len() as u32).collect(),
+        };
+        let new = side_uv_from_second_set(pos, uv0, uv1, &idx);
+        if let Some(m) = meshes.get_mut(&mesh.0) {
+            m.insert_attribute(Mesh::ATTRIBUTE_UV_0, new);
+        }
+        c.entity(entity).insert(SideUvSeen);
+    }
+}
+
 #[cfg(test)]
 fn glb_texture_count(path: &std::path::Path) -> usize {
     glb_info(path).map_or(0, |i| i.count)
@@ -732,7 +818,7 @@ pub(super) fn swap(
     fade_buffer: Res<FadeBuffer>,
     (shading, look, mut owners): (Res<CharShading>, Res<LookPass>, ResMut<LgOwners>),
     mut glb: ResMut<GlbTextures>,
-    mut cache: Local<HashMap<AssetId<StandardMaterial>, (Handle<FieldMaterial>, u32)>>,
+    mut cache: Local<HashMap<AssetId<StandardMaterial>, (Handle<FieldMaterial>, u32, u32)>>,
     mut tick: Local<u32>,
 ) {
     let _slow = Timed::new("letsgo_swap");
@@ -743,8 +829,9 @@ pub(super) fn swap(
         cache.retain(|id, _| standard.get(*id).is_some());
     }
     for (entity, material, extras, material_name) in &meshes {
-        if let Some((handle, kind)) = cache.get(&material.0.id()) {
+        if let Some((handle, kind, flags)) = cache.get(&material.0.id()) {
             c.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle.clone()), LgSeen));
+            card_shadow(&mut c, entity, *flags);
             if *kind == KIND_SKY {
                 c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver, SkyPart));
             }
@@ -833,10 +920,11 @@ pub(super) fn swap(
             flags &= !(1 << 1);
         }
         let discard = lg["discard"].as_f64().unwrap_or(0.) as f32;
-        let discard = if matches!(base.alpha_mode, AlphaMode::Mask(_)) { discard.clamp(0.0, 0.6).max(if discard > 0. { 0.35 } else { 0. }) } else { 0. };
+        let discard = if kind == KIND_WATER { 0. } else if matches!(base.alpha_mode, AlphaMode::Mask(_)) { discard.clamp(0.0, 0.6).max(if discard > 0. { 0.35 } else { 0. }) } else { 0. };
         let scroll: Vec<f32> = lg["scroll"].as_array().into_iter().flatten().filter_map(|x| x.as_f64()).map(|x| x as f32).collect();
         let sc = |i: usize| *scroll.get(i).unwrap_or(&0.);
         let mut std = base.clone();
+        std.alpha_mode = whole_water(kind, std.alpha_mode);
         if eye {
             std.reflectance = 0.;
         }
@@ -864,6 +952,9 @@ pub(super) fn swap(
         }
         if is_overlay_decal(kind, lg["blend5"].as_bool().unwrap_or(false), matches!(std.alpha_mode, AlphaMode::Blend)) {
             flags |= F_DECAL;
+        }
+        if is_grass_card(shader, &std.alpha_mode, std.double_sided) {
+            flags |= F_CARD;
         }
         let handle = field.add(FieldMaterial {
             base: std,
@@ -900,10 +991,14 @@ pub(super) fn swap(
         if kind == KIND_CHAR {
             owners.0.insert(handle.id(), path.to_string());
         }
-        cache.insert(material.0.id(), (handle.clone(), kind));
+        cache.insert(material.0.id(), (handle.clone(), kind, flags));
         c.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle), LgSeen));
+        card_shadow(&mut c, entity, flags);
         if kind == KIND_SKY {
             c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver, SkyPart));
+        }
+        if !receives_shadows(kind) {
+            c.entity(entity).insert(bevy::light::NotShadowReceiver);
         }
         if kind == KIND_GAS {
             gas_entity(&mut c, entity, shading.effects);
@@ -911,12 +1006,75 @@ pub(super) fn swap(
     }
 }
 
+/// A room's pool (Misty's gym, presentation.rs RC-27) takes the sea's water look: its ripples, body and soft highlight, in a lighter pool tone, see-through to the
+/// pool's floor and sides. The surface is built by the game over the room's water cells (not a mesh of the room model), so no glTF extras mark it for `swap`;
+/// this gives each such surface one shared field material of the water kind, without textures (the shader's own bands and ripples).
+pub(super) fn pool_water(
+    mut c: Commands,
+    pools: Query<Entity, (With<super::presentation::PoolWater>, Without<LgSeen>)>,
+    mut field: ResMut<Assets<FieldMaterial>>,
+    fade_buffer: Res<FadeBuffer>,
+    p: Res<Preferences>,
+    mut shared: Local<Option<Handle<FieldMaterial>>>,
+) {
+    for entity in &pools {
+        let handle = shared.get_or_insert_with(|| {
+            field.add(FieldMaterial {
+                base: StandardMaterial { base_color: Color::srgba(0.55, 0.85, 0.92, 0.8), perceptual_roughness: 0.3, reflectance: 0.5, alpha_mode: AlphaMode::Blend, ..default() },
+                extension: LgExt {
+                    p: LgParams {
+                        kind: KIND_WATER,
+                        flags: F_POOL | if p.letsgo_shading { F_ON } else { 0 },
+                        discard: 0.,
+                        light_ref: LIGHT_REF,
+                        shadow: Vec4::ONE,
+                        rim_color: Vec4::ONE,
+                        rim: Vec4::ZERO,
+                        base: Vec4::ONE,
+                        deep: Vec4::ONE,
+                        scroll_a: Vec4::new(0.6, 0.4, -0.5, 0.7),
+                        scroll_b: Vec4::ZERO,
+                        tune: TUNE,
+                        white: Vec4::ZERO,
+                        stripe: Vec4::ZERO,
+                        stripe_field: Vec4::ZERO,
+                        stripe_edge: Vec4::ZERO,
+                        stripe_middle: Vec4::ZERO,
+                    },
+                    t0: None,
+                    t1: None,
+                    t2: None,
+                    t3: None,
+                    t4: None,
+                    t5: None,
+                    cloud: None,
+                    fade: fade_buffer.0.clone(),
+                },
+            })
+        });
+        c.entity(entity)
+            .remove::<MeshMaterial3d<StandardMaterial>>()
+            .insert((MeshMaterial3d(handle.clone()), LgSeen, bevy::light::NotShadowReceiver));
+    }
+}
+
+/// S1 point 1 / S3 (the owner on Route 19's sea): water takes no hard shadow. A person's or a Pokemon's cast shadow lay on the sea as on a floor; Let's
+/// Go's water (the sheet and its foam) is a see-through surface that the shadows of what stands in it do not mark.
+pub(super) fn receives_shadows(kind: u32) -> bool {
+    !matches!(kind, KIND_WATER | KIND_WAVE)
+}
 /// A gas mesh casts and takes no shadow (D-82 X-3) and is hidden only with `--no-model-effects`.
 fn gas_entity(c: &mut Commands, entity: Entity, effects: bool) {
     c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
     if !effects {
         c.entity(entity).insert(Visibility::Hidden);
     }
+}
+
+/// S2: Let's Go draws its water blended (its shader mixes the wave pictures over what lies under it); the converter's glb says MASK, which cut the sheet
+/// into holes (what lay under it showed through a wave-shaped lattice, and a pond whose bed was cut showed the void). The water is drawn whole.
+pub(crate) fn whole_water(kind: u32, mode: AlphaMode) -> AlphaMode {
+    if kind == KIND_WATER && matches!(mode, AlphaMode::Mask(_)) { AlphaMode::Blend } else { mode }
 }
 
 /// The blend a Brilliant Diamond material is drawn with, which glTF cannot say: `extras.lg.blend`, written by tools/letsgo/bdsp_reader.py from
@@ -2043,6 +2201,50 @@ pub(super) fn clear_near_eye(
     }
 }
 #[cfg(test)]
+mod card_tests {
+    use super::*;
+
+    #[test]
+    fn a_grass_card_is_a_cut_two_sided_grass_shader() {
+        let cut = AlphaMode::Mask(0.85);
+        for s in ["FieldGrassShader01", "FieldGrassShader02", "FieldGrassShader04", "FieldGrassShader05"] {
+            assert!(is_grass_card(s, &cut, true), "{s} cut and two-sided is a card");
+            assert!(!is_grass_card(s, &AlphaMode::Blend, true), "{s} blended is no card (the rock and sand masks)");
+            assert!(!is_grass_card(s, &cut, false), "{s} single sided is no card");
+            assert!(!is_grass_card(s, &AlphaMode::Opaque, true), "{s} opaque is no card");
+        }
+        for s in ["FieldEncGrassShader01", "FieldTreeShader05", "FieldGroundShader01", "FieldObjectShader", ""] {
+            assert!(!is_grass_card(s, &cut, true), "{s} is not a grass card");
+        }
+    }
+
+    #[test]
+    fn the_shader_lights_a_card_by_its_own_normal() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains(&format!("const F_CARD: u32 = {}u;", F_CARD)), "the shader holds F_CARD with Rust's value");
+        let body = &shader[shader.find("fn fragment(").expect("fragment")..];
+        let from = body.find("pbr_input_from_standard_material").expect("the pbr input line");
+        let to = body[from..].find("discard;").expect("the first discard") + from;
+        let block = &body[from..to];
+        let at = block.find("& F_CARD").expect("a block under F_CARD between the pbr input line and the first discard");
+        let after = &block[at..];
+        assert!(after.contains("pbr_input.N = normalize(in.world_normal)"), "N from the vertex normal");
+        assert!(after.contains("pbr_input.world_normal = normalize(in.world_normal)"), "world_normal from the vertex normal");
+    }
+
+    #[test]
+    fn a_card_casts_no_shadow_made_or_cached() {
+        assert!(casts_no_shadow(F_CARD));
+        assert!(casts_no_shadow(F_CARD | F_DECAL));
+        assert!(!casts_no_shadow(0));
+        assert!(!casts_no_shadow(F_FOLIAGE | F_GRASS | F_POOL));
+        // both paths of swap use the helper, and the cache keeps the flags beside the kind
+        let src = include_str!("letsgo_material.rs");
+        assert!(src.contains(&["(Handle<FieldMaterial>, u32, ", "u32)>>"].concat()), "the cache's value carries the flags");
+        assert!(src.matches(&["card_shadow(&mut c,", " entity,"].concat()).count() == 2, "the made path and the cached path both call it");
+    }
+}
+#[cfg(test)]
 mod decal_tests {
     use super::*;
 
@@ -2424,5 +2626,73 @@ mod chain_tests {
         let picture = app.world().resource::<Assets<Image>>().get(&leaf).expect("the leaf");
         assert_eq!(picture.asset_usage, RenderAssetUsages::default(), "it keeps both worlds' usage: no material holds it");
         std::fs::remove_dir_all(&dir).expect("the test removes its own folder");
+    }
+
+    /// S3: water (the sheet and its foam) takes no hard shadow; everything else keeps taking it.
+    #[test]
+    fn water_and_its_foam_take_no_shadows_and_other_kinds_do() {
+        use super::{receives_shadows, whole_water, KIND_WATER, KIND_WAVE};
+        use bevy::prelude::AlphaMode;
+        assert_eq!(whole_water(KIND_WATER, AlphaMode::Mask(0.5)), AlphaMode::Blend, "the sea is drawn whole, not cut into holes");
+        assert_eq!(whole_water(KIND_WAVE, AlphaMode::Mask(0.5)), AlphaMode::Mask(0.5), "foam keeps its cut-out");
+        assert!(!receives_shadows(KIND_WATER) && !receives_shadows(KIND_WAVE));
+        for kind in [0u32, 1, 2, 3, 4, 7, 8, 10] {
+            assert!(receives_shadows(kind), "kind {kind} keeps its shadows");
+        }
+    }
+}
+
+#[cfg(test)]
+mod side_uv_tests {
+    use super::{side_uv_from_second_set, wants_side_uv};
+
+    fn lg(side: u64) -> serde_json::Value {
+        serde_json::json!({"kind": 1, "side_uv": side})
+    }
+
+    /// kanto-cliff-uv: only a material the importer marked `side_uv` 1 and named `cliff...` is drawn from the side set; rock, ground and an unmarked cliff are not.
+    #[test]
+    fn only_a_marked_cliff_material_takes_the_side_set() {
+        assert!(wants_side_uv(&lg(1), Some("cliff01_com_grass01_com")));
+        assert!(!wants_side_uv(&lg(0), Some("cliff01_com_grass01_com")), "a cliff not marked keeps set 0");
+        assert!(!wants_side_uv(&lg(1), Some("rock01_com_soil01_com")), "a marked rock is not a cliff");
+        assert!(!wants_side_uv(&lg(1), Some("grass01_com_soil01_com")));
+        assert!(!wants_side_uv(&lg(1), None));
+    }
+
+    /// A wall facing +z (a side) takes (u1, 1 - v1); a floor triangle (a top) keeps set 0; a vertex a side and a top both use keeps set 0 too.
+    #[test]
+    fn a_side_face_reads_the_second_set_and_a_top_keeps_the_first() {
+        let pos = vec![
+            [0., 0., 0.], [1., 0., 0.], [0., 1., 0.],      // 0..2: a wall in the plane z=0 (normal along z)
+            [5., 0., 0.], [6., 0., 0.], [5., 0., 1.],      // 3..5: a floor (normal up)
+            [9., 0., 0.], [10., 0., 0.], [9., 1., 0.], [9., 0., 1.],   // 6..9: 6 is shared by a wall (6,7,8) and a floor (6,9,7)
+        ];
+        let uv0: Vec<[f32; 2]> = (0..pos.len()).map(|i| [i as f32 * 0.01, 0.9]).collect();
+        let uv1: Vec<[f32; 2]> = (0..pos.len()).map(|i| [0.5 * i as f32, 0.25]).collect();
+        let idx = [0, 1, 2, 3, 5, 4, 6, 7, 8, 6, 9, 7];
+        let out = side_uv_from_second_set(&pos, &uv0, &uv1, &idx);
+        assert_eq!(out.len(), uv0.len());
+        for i in 0..3 {
+            assert_eq!(out[i], [0.5 * i as f32, 0.75], "the wall's vertex {i}: (u1, 1 - v1)");
+        }
+        for i in 3..6 {
+            assert_eq!(out[i], uv0[i], "the floor's vertex {i} keeps set 0");
+        }
+        assert_eq!(out[6], uv0[6], "a vertex a top also uses keeps set 0");
+        assert_eq!(out[7], uv0[7], "the other floor/wall shared vertex keeps set 0");
+        assert_eq!(out[8], [0.5 * 8., 0.75], "the wall's own vertex takes the side set");
+    }
+
+    /// Doing it twice on the same two sets gives the same result (a mesh two entities draw is not turned twice).
+    #[test]
+    fn the_side_picture_is_the_same_when_done_again() {
+        let pos = vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]];
+        let uv0 = vec![[0.1, 0.1], [0.2, 0.1], [0.1, 0.2]];
+        let uv1 = vec![[0.0, 0.0], [0.5, 0.0], [0.0, 1.0]];
+        let once = side_uv_from_second_set(&pos, &uv0, &uv1, &[0, 1, 2]);
+        let twice = side_uv_from_second_set(&pos, &once, &uv1, &[0, 1, 2]);
+        assert_eq!(once, twice);
+        assert_eq!(once[2], [0.0, 0.0]);
     }
 }

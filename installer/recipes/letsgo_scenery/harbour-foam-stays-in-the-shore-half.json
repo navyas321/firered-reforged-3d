@@ -1,0 +1,14 @@
+{
+  "id": "harbour-foam-stays-in-the-shore-half",
+  "areas": [
+    "kindle_road",
+    "outcast_island",
+    "seven_island_trainer_tower",
+    "ssanne_exterior",
+    "tanoby_ruins",
+    "water_path"
+  ],
+  "changes": "The wet step left out the maps whose height file names a sea level when it cut Let's Go's shore foam, so on those six maps foam stood in open water wherever Let's Go's own shore had been. It now stays only in the shore half of a shore cell, as on every other map, and foam is laid again along FireRed's shore where it was taken off.",
+  "gains": "no white foam out in open water on the dock and the Sevii harbours",
+  "at": "1.1.0"
+}

@@ -48,12 +48,18 @@ def counts(m):
                 **{f'census_{c}': sum(g['cells'] for g in m.get('census', {}).get(c, [])) for c in 'ADEF'})
 
 
+SEAM_ALONG = 0.02       # the most a step may be anywhere along an open cell of a border between two outdoor maps
+
+
 def check(rep, known, scenery, assets):
     bad = []
     for s in rep['seams']:
         for x in s['rows']:
             if x.get('open') and (abs(x['gap']) > 0.01 or abs(x['step']) > 0.01):
                 bad.append(f"seam {s['a']} {x['a_tile']} -> {s['b']} {x['b_tile']}: gap {x['gap']}, step {x['step']}")
+            # BUG-ddda6afb: the step along the whole cell (sixteenths of a tile), not at its middle alone: none a player's feet can feel on any of the 56 borders.
+            if x.get('open') and x.get('along', 0) > SEAM_ALONG:
+                bad.append(f"seam {s['a']} {x['a_tile']} -> {s['b']} {x['b_tile']}: step {x['along']} along the cell")
     for i, m in rep['maps'].items():
         for d in m['doors']:
             if isinstance(d['door'], list) and d['tiles_off'] > 0.1:

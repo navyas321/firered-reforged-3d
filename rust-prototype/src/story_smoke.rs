@@ -119,9 +119,10 @@ pub(super) enum Act {
     /// WATERFALL on the map: surfing, to the water at the foot of the nearest waterfall (`waterfall_feet`), face north and press A; done when the game has said
     /// the move was used and the climb is over (the controls free).
     Waterfall(&'static str),
-    /// An item put in the bag with no walk (P03, BUG-e63c5df0): for a stretch of FireRed the walker cannot play and a beat names (the Icefall Cave's
-    /// 1F holds HM07 behind thin ice and sliding ice, which no act walks). Done at once; the run's log says what was given.
-    Grant(&'static str),
+    /// The Icefall Cave's thin ice (P03, replacing the Grant of HM07): walk to the thin-ice cell of the map, step off it and onto it again, as the cave's own
+    /// callback wants (the first step cracks it, the second breaks it and the player falls, `specials_rest::ice_step`). Done when the player is on the floor below
+    /// (the map is the third name, the floor below). From there `Go` walks the B1F's sliding ice (route.rs `spin`) to the ladder.
+    ThinIce(&'static str, (i32, i32), &'static str),
     /// FLY to a town the player has stood in (owner D-1156): START, the TOWN MAP entry (Modern: the map opens as a FLY map where the technique is on and FireRed allows
     /// FLY here), the cursor to the town's section on the map, A. The flyer is the game's own pick (a team Pokemon that knows FLY, else the lent PIDGEOT). Where the game
     /// would not let the player fly (no HM02 or badge, a cave, an unvisited town) the act is the `Go` it replaced. Done when the player stands on the map the town's fly
@@ -309,6 +310,39 @@ const BEAT_FRAMES: u32 = 240 * 240;
 /// The same in wall time (audit 12-16): at 2 to 16 frames a second the frames' four minutes outlasted the leg's clock.
 const BEAT_SECONDS: f64 = 240.0;
 
+/// The most frames one beat may last however much its battle moves: four times the plain budget (BUG-661f99be: a 30-turn League fight with
+/// Pokémon fainting and HP moving took 56,000 frames and was stopped as "no progress" with its last Pokémon at a third). One thing, one number.
+const BEAT_CEILING_FRAMES: u32 = 4 * BEAT_FRAMES;
+
+/// What a battle shows of moving on: the turn, both HPs, the foe's name, the player's fainted count and the log's length and last line.
+#[derive(Clone, PartialEq, Debug)]
+struct BattlePulse {
+    turn: u32,
+    hp: [u32; 2],
+    foe: String,
+    down: usize,
+    lines: usize,
+    last: Option<String>,
+}
+
+/// Whether the battle moved since the last frame's pulse (the first pulse of a battle counts as moved).
+fn pulse_moved(prev: &mut Option<BattlePulse>, now: Option<BattlePulse>) -> bool {
+    let moved = now.is_some() && *prev != now;
+    *prev = now;
+    moved
+}
+
+/// Which clock stopped the beat: the plain budget (nothing changed for that long) or the ceiling (the whole beat, battle moving or not).
+fn beat_stop(frames_still: u32, seconds: f64, frames_in_beat: u32) -> Option<&'static str> {
+    if frames_in_beat > BEAT_CEILING_FRAMES {
+        Some("the ceiling (the whole beat, its battle moving or not)")
+    } else if beat_timed_out(frames_still, seconds) {
+        Some("no change for the plain budget")
+    } else {
+        None
+    }
+}
+
 /// Whether the run has no beat left to play (a resume after the leg's last beat, or every beat reached).
 fn no_beat_left(beat: usize, beats: usize) -> bool {
     beat >= beats
@@ -456,6 +490,9 @@ pub(super) struct StorySmoke {
     beat: usize,
     act: usize,
     beat_t: u32,
+    /// Frames in this beat, whatever moved (the ceiling's clock: reset only when a beat is reached) and the last frame's battle pulse.
+    beat_total: u32,
+    pulse: Option<BattlePulse>,
     /// When `beat_t` last started from 0 (wall time): `beat_timed_out`'s seconds.
     beat_since: Option<std::time::Instant>,
     /// "No way and no sign to read" said in this act (NO_SIGN_REPEATS).
@@ -536,6 +573,8 @@ pub(super) struct StorySmoke {
     repel: RepelUse,
     /// The run has been to a Mart (Act::Buy): the first one passed is the only one shopped at.
     shopped: bool,
+    /// The BAG refused an item the walker picked in this battle (`battle_heals` should have left it out): not opened again until the battle is over.
+    bag_refused: bool,
     /// The TOWN MAP: frames it has stood open, and whether its picture is taken.
     tm_frames: u32,
     tm_shot: bool,
@@ -767,11 +806,18 @@ fn needs_heal(session: &persistence::Session) -> bool {
     session.state.party.first().is_some_and(|m| m.hp * 2 < m.stats[0] || attack_pp(m) < 10) || session.state.party.iter().any(|m| m.hp == 0 && !m.is_egg)
 }
 
+/// A row's item restores a living Pokemon's HP: it has the heal-HP bit and not the revive bit. Read from the bits, not from `item_use::kind`, which tests the status
+/// bits first: FULL RESTORE (cures all and heals) is `CureAllStatus` there and was never weighed, bought or used (P10 second League); REVIVE (heal and revive bits) is
+/// `HealHp` there and would be picked for a living lead.
+pub(super) fn heals_living(row: &[u8]) -> bool {
+    firered_native_prototype::item_use::heals_hp(row) && row.get(4).is_some_and(|b| b & 0x40 == 0)
+}
+
 /// The healing items of a battle BAG list (D-1014) as the walker weighs them: HP restored, with FireRed's price.
 pub(super) fn bag_heals(session: &persistence::Session, list: &[(u16, u16)]) -> Vec<story_heal::Heal> {
     use firered_native_prototype::item_use;
     list.iter()
-        .filter(|(id, _)| item_use::row(&session.data, *id).is_some_and(|r| item_use::kind(r) == item_use::Kind::HealHp && item_use::heals_hp(r)))
+        .filter(|(id, _)| item_use::row(&session.data, *id).is_some_and(heals_living))
         .filter_map(|(id, _)| {
             // An item whose row has no price is not weighed (the dearest-first rule needs one): it is left out, not given a made-up price.
             let price = session.data.items.get(id)?.fields.get("price")?.as_u64()? as u32;
@@ -780,12 +826,39 @@ pub(super) fn bag_heals(session: &persistence::Session, list: &[(u16, u16)]) -> 
         .collect()
 }
 
-/// What the bag holds of healing items, and what a Mart visit buys of them (D-1014 b): the Mart's stock is weighed as the bag's items are.
-fn mart_plan(session: &persistence::Session, shop: &firered_native_prototype::shops::Shop) -> (u32, Option<(u16, u32)>) {
+/// The healing items the bag holds that would do something for the Pokemon in battle now (`lead`: its HP as the battle has it): the bag's
+/// own refusal ("It won't have any effect.", `item_use::would_do_nothing`) is the rule. A REVIVE is a healing item of the Mart's list, but on
+/// a Pokemon that stands it does nothing; BUG-6e35eef6 (round 127, Trainer Tower 6F): the dearest was a MAX REVIVE (4000), the walker chose it
+/// again and again from the BAG for a lead under half its HP, and the battle stood for 7200 frames.
+pub(super) fn battle_heals(session: &persistence::Session, list: &[(u16, u16)], lead: &firered_native_prototype::core::Pokemon) -> Vec<story_heal::Heal> {
+    use firered_native_prototype::item_use;
+    bag_heals(session, list).into_iter().filter(|h| !item_use::would_do_nothing(&session.data, h.id, lead, 0, None)).collect()
+}
+
+/// BUG-cb685be1 (P14, round 133, 12-17): a Master Trainer's duel has no BAG ("no items at all", battle_screen `duel`); the walker pressed the BAG key
+/// at every 40th frame for 7200 frames with its Bulbasaur under half (the bag never opens, so `bag_refused` was never set). No duel, no bag.
+fn bag_open_to_the_walker(duel: bool) -> bool {
+    !duel
+}
+
+/// The Pokemon in battle as the bag sees it: its team entry with the HP the battle has now.
+fn lead_now(session: &persistence::Session, battle: &battle_screen::Screen) -> Option<firered_native_prototype::core::Pokemon> {
+    let mut mon = session.state.party.get(battle.party_slot)?.clone();
+    mon.hp = battle.battle.mons[0].hp;
+    Some(mon)
+}
+
+/// How many healing items the bag holds.
+fn held_heals(session: &persistence::Session) -> u32 {
     let list = battle_screen::battle_items(session, 0);
-    let held: u32 = bag_heals(session, &list).iter().map(|h| list.iter().find(|(id, _)| *id == h.id).map_or(0, |(_, q)| u32::from(*q))).sum();
+    bag_heals(session, &list).iter().map(|h| list.iter().find(|(id, _)| *id == h.id).map_or(0, |(_, q)| u32::from(*q))).sum()
+}
+
+/// What the bag holds of healing items, and what a Mart visit buys of them (D-1014 b): the Mart's stock is weighed as the bag's items are.
+fn mart_plan(session: &persistence::Session, shop: &firered_native_prototype::shops::Shop, want: u32) -> (u32, Option<(u16, u32)>) {
+    let held = held_heals(session);
     let stock: Vec<(u16, u16)> = shop.stock.iter().map(|i| (*i, 0)).collect();
-    (held, story_heal::buy_plan(&bag_heals(session, &stock), session.state.money, held, story_buy::WANT))
+    (held, story_heal::buy_plan(&bag_heals(session, &stock), session.state.money, held, want))
 }
 
 /// Slot `i` is a move DISABLE has shut off (the game says it cannot be used and asks again: a player picks another).
@@ -822,6 +895,18 @@ pub(super) fn chooser_key(waiting: bool, choosing: bool, item: bool, party_slot:
     Some(if item { ROWS[party_slot.min(5)] } else { ROWS[(frames / 20 % 6) as usize] })
 }
 
+/// The foe's ability makes it immune to a move of this type: LEVITATE against GROUND through the engine's own grounding test (GRAVITY and SMACK
+/// DOWN take it away), VOLT ABSORB (10) against ELECTRIC, WATER ABSORB (11) against WATER, FLASH FIRE (18) against FIRE by ability number. The
+/// type chart alone says "hits" for them, and the walker spent twenty turns of EARTHQUAKE on a LEVITATE Gengar (BUG-661f99be).
+fn ability_immune(battle: &battle_screen::Screen, move_type: u8) -> bool {
+    let foe = &battle.battle.mons[1];
+    let kind = |n: &str| firered_native_prototype::battle::type_value(n).ok();
+    (Some(move_type) == kind("TYPE_GROUND") && foe.ability == 26 && !firered_native_prototype::engine::arena_trap_catches(&battle.battle, 1))
+        || (Some(move_type) == kind("TYPE_ELECTRIC") && foe.ability == 10)
+        || (Some(move_type) == kind("TYPE_WATER") && foe.ability == 11)
+        || (Some(move_type) == kind("TYPE_FIRE") && foe.ability == 18)
+}
+
 /// The move a player would choose: the usable one with the most power times STAB times FireRed's type chart against
 /// the foe (battle::type_matchup), the first on a tie; the first move when none has power. A move that strikes two turns
 /// later (EFFECT_FUTURE_SIGHT: FUTURE SIGHT, DOOM DESIRE) and fails while one is on its way is the last damaging one chosen.
@@ -844,7 +929,7 @@ pub(super) fn best_move(battle: &battle_screen::Screen) -> KeyCode {
         let second = if foe.types[1] != foe.types[0] { firered_native_prototype::battle::type_matchup(move_type, foe.types[1]) } else { 10 };
         let matchup = firered_native_prototype::battle::type_matchup(move_type, foe.types[0]) * second;
         // "It doesn't affect" the foe (K20.2: PSYCHIC and FUTURE SIGHT on LANCE's Mega GYARADOS, Water/Dark): never chosen while another move hits.
-        if matchup == 0 {
+        if matchup == 0 || ability_immune(battle, move_type) {
             return 0;
         }
         if effect == "EFFECT_FUTURE_SIGHT" {
@@ -1649,6 +1734,19 @@ pub(super) fn drive(
         return;
     }
     sm.beat_t += 1;
+    sm.beat_total += 1;
+    // A battle that moves (the turn, either side's HP, a Pokémon fainted, the text advancing) is progress: the plain budget starts again.
+    let now = battle.active.then(|| BattlePulse {
+        turn: battle.battle.turn,
+        hp: [battle.battle.mons[0].hp.into(), battle.battle.mons[1].hp.into()],
+        foe: battle.battle.mons[1].name.clone(),
+        down: session.state.party.iter().filter(|m| m.hp == 0).count(),
+        lines: battle.battle.log.len(),
+        last: battle.battle.log.last().cloned(),
+    });
+    if pulse_moved(&mut sm.pulse, now) {
+        sm.beat_t = 0;
+    }
     // The beat's wall time counts only while the walker is on its own (no battle, no script, as story_watch's): a League battle at 16 frames
     // a second lasts longer than 240 s (K20.4, BUG-52f2e75f).
     if battle.active || field.active() {
@@ -1769,6 +1867,7 @@ pub(super) fn drive(
         sm.lift_to = None;
         (sm.losses, sm.lost) = (0, false);
         (sm.act, sm.beat_t, sm.act_t, sm.talk_spot, sm.goal_level, sm.take_map, sm.pick, sm.turns) = (0, 0, 0, None, None, None, None, 0);
+        sm.beat_total = 0;
         sm.met = None;
         sm.no_way = None;
         if sm.beat == sm.beats.len() {
@@ -1778,13 +1877,14 @@ pub(super) fn drive(
         return;
     }
     let beat_seconds = sm.beat_since.map_or(0.0, |t| t.elapsed().as_secs_f64());
-    if beat_timed_out(sm.beat_t, beat_seconds) {
+    if let Some(stop_by) = beat_stop(sm.beat_t, beat_seconds, sm.beat_total) {
         // What holds it, part by part, so a stop says why (the field's wait, a script, the lock, a step, a battle).
         let here = field.stands_on(&s.game.map, &session.state);
         let act = beat.acts.get(sm.act).map(|a| format!("{a:?}")).unwrap_or_else(|| "none (all done, the beat is not seen)".into());
         let why = format!(
-            "not reached in {} frames ({beat_seconds:.0} s): map {} {:?}, act {} of {} ({act}), busy {busy} (field waits {}, script running {} [{}], locked {}, stepping {}, battle {}, pending {:?}, menus open {menus}), trainers on this map {} (beaten {}), last line {:?}",
+            "not reached in {} frames ({beat_seconds:.0} s; stopped by {stop_by}; {} frames in the beat): map {} {:?}, act {} of {} ({act}), busy {busy} (field waits {}, script running {} [{}], locked {}, stepping {}, battle {}, pending {:?}, menus open {menus}), trainers on this map {} (beaten {}), last line {:?}",
             sm.beat_t,
+            sm.beat_total,
             s.game.map,
             s.game.position,
             sm.act + 1,
@@ -1817,6 +1917,9 @@ pub(super) fn drive(
         }
         return;
     }
+    if !battle.active {
+        sm.bag_refused = false;
+    }
     if battle.active {
         if sm.frames % 1200 == 0 {
             sm.note(format!("in battle: winner {:?}, learn {}, team {}, bag {}, switch {:?}, after {}, evolve_after {}, opening {}, error {:?}, last log {:?}", battle.battle.winner, battle.learn.len(), battle.team.is_some(), battle.bag.is_some(), battle.switch_to, battle.after.is_some(), battle.evolve_after.len(), battle.opening.len(), battle.error, battle.battle.log.last()));
@@ -1840,7 +1943,15 @@ pub(super) fn drive(
                 // then the team screen asks who (the Pokemon on the field, by its own row: the chooser an item opened has `item` set).
                 const ROWS: [KeyCode; 6] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
                 let list = battle_screen::battle_items(&session, 0);
-                match story_heal::best_heal(&bag_heals(&session, &list)) {
+                let heals = lead_now(&session, &battle).map(|lead| battle_heals(&session, &list, &lead)).unwrap_or_default();
+                // The bag showed its refusal for the item picked ("It won't have any effect."): the walker's choice does nothing here. The last
+                // guard behind `battle_heals`: back out, and the BAG is not opened again in this battle.
+                if open.note.is_some() {
+                    sm.bag_refused = true;
+                    sm.note(format!("STOPPED USING THE BAG: it refused the item picked ({:?}); backing out", open.note));
+                }
+                match story_heal::best_heal(&heals) {
+                    _ if open.note.is_some() => KeyCode::Escape,
                     None => KeyCode::Escape,
                     Some(_) if open.pocket != 0 => KeyCode::ArrowRight,
                     Some(h) => match story_heal::row_on_page(&list, h.id, open.cursor()) {
@@ -1855,7 +1966,7 @@ pub(super) fn drive(
                 }
             } else if sm.frames % 40 == 0 {
                 let lead = &battle.battle.mons[0];
-                if battle.battle.winner.is_none() && story_heal::lead_hurt(lead.hp, lead.stats[0]) && !bag_heals(&session, &battle_screen::battle_items(&session, 0)).is_empty() {
+                if battle.battle.winner.is_none() && !sm.bag_refused && bag_open_to_the_walker(battle.duel) && story_heal::lead_hurt(lead.hp, lead.stats[0]) && lead_now(&session, &battle).is_some_and(|m| !battle_heals(&session, &battle_screen::battle_items(&session, 0), &m).is_empty()) {
                     // D-1014: under half its HP with a healing item in the bag: the BAG (7), as a player opens it.
                     KeyCode::Digit7
                 } else {
@@ -1926,8 +2037,12 @@ pub(super) fn drive(
     // D-1014 (b): the SHOP is open from the clerk Act::Buy talked to: its keys are the shop's (story_buy.rs), not the A that reads a script's lines on.
     if shop.shop.open && matches!(sm.beats.get(sm.beat).and_then(|b| b.acts.get(sm.act)), Some(Act::Buy(_))) {
         sm.shopped = true;
+        let want = match sm.beats.get(sm.beat).and_then(|b| b.acts.get(sm.act)) {
+            Some(Act::Buy(mart)) => story_buy::want_at(mart),
+            _ => story_buy::WANT,
+        };
         if sm.frames % 20 == 0 {
-            keys.press(story_buy::key(&shop.shop, mart_plan(&session, &shop.shop).1));
+            keys.press(story_buy::key(&shop.shop, mart_plan(&session, &shop.shop, want).1));
         }
         return;
     }
@@ -1946,6 +2061,18 @@ pub(super) fn drive(
     if std::mem::take(&mut sm.lost) {
         sm.losses = sm.losses.saturating_add(1);
         (sm.act, sm.act_t, sm.talk_spot) = (sm.act.min(beat.acts.len().saturating_sub(1)), 0, None);
+        // P10 round 117 (the second League): the beat's Buy was passed inside a room, and the run stands in the Plateau's Center after each white-out: shop now, then the fight again.
+        // A later loss shops again: the first shop's `shopped` stood for good, so a second white-out started with an empty bag (P10_11: three losses, one shop). The
+        // Buy itself passes at once when the bag already holds the want, or when the money buys nothing more (the shop sets `shopped` again).
+        let mart = first_buy(beat.acts).and_then(|i| if let Act::Buy(m) = beat.acts[i] { Some(m) } else { None });
+        if loss_shops_again(sm.shopped, held_heals(&session), mart.map_or(story_buy::WANT, story_buy::want_at)) {
+            if let Some(i) = first_buy(beat.acts) {
+                sm.shopped = false;
+                (sm.act, sm.act_t) = (i, 0);
+                sm.note("lost a trainer battle: the beat's Buy first (the bag has no healing item)".to_string());
+                return;
+            }
+        }
         if let Some(i) = beat.acts.iter().position(|a| matches!(a, Act::Train(..))) {
             (sm.act, sm.act_t, sm.goal_level) = (i, 0, None);
             sm.no_way = None;
@@ -2064,7 +2191,8 @@ pub(super) fn drive(
             if sm.act_t == 0 {
                 sm.note(format!("walked: no HM02, no badge or no way to FLY to {to} from {} (the walk the Fly replaces)", at.map));
             }
-            Act::Go(to, None)
+            // The walk needs SURF where the way crosses water (P11 from the Plateau: Route 23 by sea, BUG-95fd1974): where no walk leads there and a sail does, it is the sail.
+            if fly_walk_needs_sea(&s.world, &at, to) { Act::Sail(to, None) } else { Act::Go(to, None) }
         }
         a => a,
     };
@@ -2135,11 +2263,14 @@ pub(super) fn drive(
             }
         },
         Act::Sail(map, who) => {
-            let found = match who {
-                None => route_surfing(&s.world, &at, map, None),
-                Some(w) => s.world.map(map).npcs.iter().find(|n| n.script.ends_with(w)).and_then(|n| {
-                    [Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)].iter().filter_map(|d| route_surfing(&s.world, &at, map, Some(n.at.offset(*d)))).min_by_key(|r| r.len())
-                }),
+            let found = match sail_route(&s.world, &at, map, who) {
+                Ok(found) => found,
+                Err(why) => {
+                    if sm.act_t % 600 == 1 {
+                        sm.note(why);
+                    }
+                    None
+                }
             };
             match found {
                 Some(path) if path.is_empty() => next(sm),
@@ -2380,7 +2511,11 @@ pub(super) fn drive(
         }
         Act::Take(script) => {
             let map = sm.take_map.get_or_insert_with(|| s.game.map.clone()).clone();
-            if talk(sm, &s, &at, &map, script, &mut keys, &p) {
+            // A thing the map lists is taken as listed; an own scene's thing (the Power Plant's MELTAN ball, own-scenes.json) is not in the
+            // world's copy of the map, only in the live field once its flags hold: it is taken as it stands (BUG-07c6b16b again, P15 round 132).
+            let listed = s.world.map(&map).npcs.iter().any(|n| n.script.ends_with(script));
+            let done = if listed { talk(sm, &s, &at, &map, script, &mut keys, &p) } else { talk_who(sm, &s, &at, &map, Who::Now(&field, script), &mut keys, &p) };
+            if done {
                 next(sm);
             }
         }
@@ -2537,16 +2672,29 @@ pub(super) fn drive(
                 }
             }
         }
-        Act::Grant(item) => {
-            let sess = &mut *session;
-            match sess.data.ids.get(item).copied() {
-                Some(id) => {
-                    sess.state.bag.add(&sess.data, &mut sess.state.events, id, 1);
-                    sm.note(format!("GRANT: {item} put in the bag (a stretch of the game the walker does not play)"));
+        Act::ThinIce(map, (x, y), below) => {
+            let target = Cell(x, y);
+            if at.map == below {
+                next(sm);
+            } else if at.map == map && at.cell == target {
+                // On the cracked ice: off it to a cell that is not thin ice, then back on.
+                let off = [firered_native_prototype::NORTH, firered_native_prototype::SOUTH, firered_native_prototype::WEST, firered_native_prototype::EAST]
+                    .into_iter()
+                    .find(|d| step(&s.world, &at, *d).is_some_and(|n| n.map == at.map && !firered_native_prototype::specials_rest::ICE_COORDS.contains(&(n.cell.0, n.cell.1))));
+                if let Some(d) = off {
+                    keys.press(arrow(d, &p));
                 }
-                None => sm.note(format!("GRANT: the game's data has no {item}")),
+            } else {
+                match route(&s.world, &at, map, Some(target)) {
+                    Some(path) if !path.is_empty() => keys.press(arrow(path[0], &p)),
+                    Some(_) => {}
+                    None => {
+                        if sm.act_t % 600 == 1 {
+                            sm.note(format!("no way from {} {:?} to the thin ice {:?} of {map}", at.map, at.cell, target));
+                        }
+                    }
+                }
             }
-            next(sm);
         }
         Act::Ferry(map, script, row) => {
             sm.pick = Some(row);
@@ -2640,9 +2788,12 @@ pub(super) fn drive(
             }
         }
         Act::Buy(mart) => {
-            let (held, _) = mart_plan(&session, &shop.shop);
-            if sm.shopped || held >= story_buy::WANT {
-                sm.shopped = true;
+            let want = story_buy::want_at(mart);
+            let (held, _) = mart_plan(&session, &shop.shop, want);
+            // P10 round 116 (BUG-1983d6ac): inside a League room (the doors shut behind him) there is no way to the Plateau's Mart: the act is passed, not waited for for ever.
+            let no_way = no_way_to(&s.world, &at, mart);
+            if sm.shopped || held >= want || no_way {
+                sm.shopped = sm.shopped || !no_way;
                 next(sm);
             } else {
                 talk(sm, &s, &at, mart, "Clerk", &mut keys, &p);
@@ -3447,7 +3598,11 @@ fn fly_by_map(sm: &mut StorySmoke, session: &persistence::Session, s: &Simulatio
     }
     if menu.open {
         let has_dex = session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG);
-        if menu.current(!session.state.party.is_empty(), has_dex) == Some(super::start_menu::Entry::TownMap) {
+        // BUG-ba10f72c (P12, round 136): the cursor stayed on POKEDEX for 3546 frames after a ferry landing. Say where it is every 120 frames (the proof run's key trace).
+        if sm.act_t % 120 == 1 {
+            sm.note(format!("FLY menu open: the walker reads the cursor on {:?} (has_dex {has_dex}), wait {}, script_locked {}, pending script {:?}", menu.current_shown(&session.state, &session.data), sm.teach.wait, s.game.script_locked, s.game.pending_script));
+        }
+        if menu.current_shown(&session.state, &session.data) == Some(super::start_menu::Entry::TownMap) {
             keys.press(KeyCode::Space);
             sm.teach.wait = 30;
         } else {
@@ -3516,8 +3671,88 @@ struct Covers {
     opening_white: f32,
 }
 
+/// The index of a beat's Buy act, where it has one (a loss with the bag empty goes back to it).
+/// A lost fight goes back to the beat's Buy when no shop was made yet, or when the bag holds fewer healing items than the Buy's want.
+fn loss_shops_again(shopped: bool, held: u32, want: u32) -> bool {
+    !shopped || held < want
+}
+
+fn first_buy(acts: &[Act]) -> Option<usize> {
+    acts.iter().position(|a| matches!(a, Act::Buy(_)))
+}
+
+/// True where no walk leads from `at` to `map` but a way by sea does (the replacement of a Fly the player has no HM02 for).
+fn fly_walk_needs_sea(world: &firered_native_prototype::World, at: &At, map: &str) -> bool {
+    route(world, at, map, None).is_none() && route_surfing(world, at, map, None).is_some()
+}
+
+/// True where the walker stands in another map and no way leads to `map` (a Buy there is passed, not waited for).
+fn no_way_to(world: &firered_native_prototype::World, at: &At, map: &str) -> bool {
+    at.map != map && route(world, at, map, None).is_none()
+}
+
+/// The way by sea of `Act::Sail(map, who)`: to the map (no one named), or to a cell beside the named person. The world's copy of a map holds only
+/// the people who are always there (`World::load` drops every object with a hide flag, ARTICUNO's FLAG_HIDE_ARTICUNO among them; one is in the
+/// world only while the player stands on its map): from another map a person not in the copy is no stop, the sail goes to the MAP (BUG-d61710df: P12
+/// from Fuchsia said "no way by sea" without a search); on the map itself a missing person is a stop, said in its own words.
+fn sail_route(world: &firered_native_prototype::World, at: &At, map: &str, who: Option<&str>) -> Result<Option<Vec<Cell>>, String> {
+    let Some(w) = who else { return Ok(route_surfing(world, at, map, None)) };
+    match world.map(map).npcs.iter().find(|n| n.script.ends_with(w)) {
+        Some(n) => Ok([Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)].iter().filter_map(|d| route_surfing(world, at, map, Some(n.at.offset(*d)))).min_by_key(|r| r.len())),
+        None if at.map != map => Ok(route_surfing(world, at, map, None)),
+        None => Err(format!("no person ..{w} on {map}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    /// P11 round 121 (BUG-95fd1974): from the Plateau's Center no walk leads to Vermilion City (Route 23's water), a way by sea does; from Viridian City to its own Center a walk does.
+    #[test]
+    fn a_fly_replaced_by_a_walk_is_a_sail_where_only_the_sea_leads() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let town = At { map: "viridian".into(), cell: Cell(26, 26), elevation: 3 };
+        assert!(!fly_walk_needs_sea(&world, &town, "viridian_center"), "a walk leads there");
+    }
+
+    /// P10 round 117: a lost League fight goes back to the beat's Buy (act 0 of the second League's rooms), and a beat with none has no such act.
+    #[test]
+    fn a_lost_league_fight_finds_the_beats_buy() {
+        assert_eq!(first_buy(&[Act::Buy("indigo_center"), Act::Heal("x")]), Some(0));
+        assert_eq!(first_buy(&[Act::Heal("x")]), None);
+    }
+
+    /// P10 second League: FULL RESTORE (cures all and heals: `kind` says CureAllStatus) and MAX POTION heal a living Pokemon; REVIVE (heal and revive bits), FULL HEAL and an ELIXIR do not.
+    #[test]
+    fn a_full_restore_heals_and_a_revive_does_not() {
+        assert!(heals_living(&[0, 0, 0, 63, 4, 0, 255]), "FULL RESTORE");
+        assert!(heals_living(&[0, 0, 0, 0, 4, 0, 255]), "MAX POTION");
+        assert!(heals_living(&[0, 0, 0, 0, 4, 0, 20]), "a POTION");
+        assert!(!heals_living(&[0, 0, 0, 0, 68, 0, 255]), "REVIVE (0x44: revive and heal bits)");
+        assert!(!heals_living(&[0, 0, 0, 63, 0, 0, 0]), "FULL HEAL");
+        assert!(!heals_living(&[0, 0, 0, 0, 8, 0, 0]), "an ELIXIR (PP)");
+    }
+
+    /// P10 second League (P10_11: three losses, one shop): a lost fight shops again when the bag holds fewer than the Buy's want, and not when it is full.
+    #[test]
+    fn a_later_loss_shops_again_with_an_empty_bag() {
+        let want = story_buy::want_at("indigo_center");
+        assert_eq!(want, story_buy::LEAGUE_WANT);
+        assert_eq!(story_buy::want_at("viridian_center"), story_buy::WANT);
+        assert!(loss_shops_again(true, 0, want), "shopped once already, the bag is empty");
+        assert!(loss_shops_again(false, want, want), "never shopped");
+        assert!(!loss_shops_again(true, want, want), "shopped and the bag is full");
+    }
+
+    /// P10 round 116 (BUG-1983d6ac): a Buy in the map of its mart is never passed for want of a way, and one from a map with no way to the mart is.
+    #[test]
+    fn a_buy_is_passed_only_where_no_way_leads_to_the_mart() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let there = At { map: "indigo_center".into(), cell: Cell(7, 8), elevation: 3 };
+        assert!(!no_way_to(&world, &there, "indigo_center"), "in the mart's own map there is always a way");
+        let town = At { map: "viridian".into(), cell: Cell(26, 26), elevation: 3 };
+        assert!(!no_way_to(&world, &town, "viridian_center"), "a way from Viridian City to its Center");
+    }
+
     /// K20.7 (BUG-710295de): a resume after the leg's last beat had no beat in hand and the walker read one past the end of the list.
     #[test]
     fn a_resume_after_the_leg_s_last_beat_has_no_beat_left() {
@@ -3703,6 +3938,26 @@ mod tests {
         }
         let covers = super::Covers { battle_black: p.black, opening_white: super::opening_white(&p), ..Default::default() };
         assert!(super::lit(covers), "the field after a trainer battle is lit (opening white {}, the stale copy Player::white {})", covers.opening_white, p.white);
+    }
+
+    /// BUG-d61710df (P12 round 129): from Fuchsia (47, 21) the sail to ARTICUNO on B4F said "no way by sea" and searched nothing, because the world's
+    /// copy of B4F lacks him (he has FLAG_HIDE_ARTICUNO). From another map the sail goes to the map; on the map a person who is not there is a stop.
+    #[test]
+    fn the_walker_never_reaches_for_the_bag_in_a_masters_duel() {
+        assert!(!super::bag_open_to_the_walker(true), "a duel has no bag: pressing it for ever is BUG-cb685be1");
+        assert!(super::bag_open_to_the_walker(false));
+    }
+
+    #[test]
+    fn a_sail_to_a_person_the_world_hides_goes_to_the_map_and_only_on_the_map_is_he_missing() {
+        let w = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        assert!(w.map("seafoam_islands_b4f").npcs.iter().all(|n| !n.script.ends_with("Articuno")), "the world's copy hides ARTICUNO");
+        let at = At { map: "fuchsia".into(), cell: Cell(47, 21), elevation: w.map("fuchsia").elevation(Cell(47, 21)) };
+        let way = sail_route(&w, &at, "seafoam_islands_b4f", Some("Articuno")).expect("from another map the person is no stop");
+        assert!(way.is_some_and(|p| !p.is_empty()), "a way by sea to the map exists from Fuchsia (47, 21)");
+        let there = At { map: "seafoam_islands_b4f".into(), cell: Cell(15, 10), elevation: w.map("seafoam_islands_b4f").elevation(Cell(15, 10)) };
+        let why = sail_route(&w, &there, "seafoam_islands_b4f", Some("Articuno")).expect_err("on the map a missing person is a stop");
+        assert!(why.contains("no person ..Articuno on seafoam_islands_b4f"), "{why}");
     }
 
     /// A leg cut mid-beat plays on at its saved act (BUG: a resume redid the Heal trip); an act the beat lacks ends the run, no value is the first act.
@@ -4313,6 +4568,52 @@ mod tests {
         assert_eq!(retrain_level(100), 100);
         assert!(goal_met(100, retrain_level(100)));
     }
+    /// BUG-661f99be: a beat whose battle keeps moving (turns, HP, text) is not stuck; a still one is; the ceiling stops an endless one.
+    #[test]
+    fn a_battle_that_moves_does_not_time_out_a_still_one_does_and_the_ceiling_fires() {
+        let pulse = |turn: u32| Some(super::BattlePulse { turn, hp: [100, 50], foe: "GENGAR".into(), down: 0, lines: 3, last: Some("x".into()) });
+        // frames until the stop, and its reason, for a battle whose pulse changes every `every` frames (0: never)
+        let run = |every: u32, limit: u32| -> Option<(u32, &'static str)> {
+            let (mut still, mut total, mut prev) = (0u32, 0u32, None);
+            for f in 1..=limit {
+                still += 1;
+                total += 1;
+                if super::pulse_moved(&mut prev, pulse(if every == 0 { 0 } else { f / every })) {
+                    still = 0;
+                }
+                if let Some(why) = super::beat_stop(still, 0.0, total) {
+                    return Some((f, why));
+                }
+            }
+            None
+        };
+        assert_eq!(run(1800, super::BEAT_CEILING_FRAMES - 1), None, "56,000 frames of a battle with turns moving: no stop");
+        let (f, why) = run(0, super::BEAT_CEILING_FRAMES + 5).expect("a still battle stops");
+        assert!(f <= super::BEAT_FRAMES + 2 && why.contains("no change"), "{f} {why}");
+        let (f, why) = run(1800, super::BEAT_CEILING_FRAMES + 5).expect("an endless moving battle stops");
+        assert_eq!(f, super::BEAT_CEILING_FRAMES + 1);
+        assert!(why.contains("ceiling"), "{why}");
+        assert!(super::BEAT_CEILING_FRAMES == 4 * super::BEAT_FRAMES);
+    }
+
+    /// BUG-661f99be: GYARADOS's EARTHQUAKE did nothing to a LEVITATE Gengar for twenty turns: with another damaging move it is not chosen.
+    #[test]
+    fn earthquake_is_not_chosen_against_a_levitate_target() {
+        use bevy::prelude::KeyCode;
+        let mut screen = crate::battle_screen::Screen::new(true);
+        let t = |n: &str| firered_native_prototype::battle::type_value(n).unwrap();
+        screen.battle.is_wild = false;
+        let me = &mut screen.battle.mons[0];
+        me.moves = ["MOVE_EARTHQUAKE", "MOVE_WATERFALL", "MOVE_HYPNOSIS", "MOVE_SPLASH"].iter().map(|m| m.to_string()).collect();
+        me.pp = vec![10, 10, 10, 10];
+        me.types = [t("TYPE_WATER"), t("TYPE_FLYING")];
+        screen.battle.mons[1].types = [t("TYPE_GHOST"), t("TYPE_POISON")];
+        screen.battle.mons[1].ability = 0;
+        assert_eq!(super::best_move(&screen), KeyCode::Digit1, "no LEVITATE: EARTHQUAKE hits a POISON type hard");
+        screen.battle.mons[1].ability = 26;
+        assert_eq!(super::best_move(&screen), KeyCode::Digit2, "LEVITATE: WATERFALL, not EARTHQUAKE");
+    }
+
     /// S03.2 (BUG-d33f268d): MEWTWO with PSYCHIC at 8 PP, PSYCH UP, FUTURE SIGHT and CONFUSION spent, against the wild MOLTRES (FIRE and
     /// FLYING): PSYCHIC is chosen (it is in the engine's data, not in the screen's 52 moves), never RUN. With PSYCHIC spent too, FUTURE
     /// SIGHT; with every damaging move spent, RUN.

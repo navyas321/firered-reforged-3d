@@ -92,7 +92,9 @@ param(
     [string]$State = '', [string]$After = '', [switch]$Made, [string]$File = '', [string]$Out = '',
     [string]$BaseCi = '', [string]$BaseWt = '',
     # D-1029: `fast` makes every made start with the route's fast team (the state maker's --team fast); a run with it is marked team: fast in the table.
-    [string]$Team = ''
+    [string]$Team = '',
+    # Loud void: a round whose build would void a leg's resume state stops, unless this says to play from the earlier state.
+    [switch]$StartFromEarlierState
 )
 $ErrorActionPreference = 'Stop'
 $Tools = $PSScriptRoot
@@ -118,7 +120,7 @@ $MaxLegRuns = 12
 # so the game panicked at models.rs:1968 on an outdoor map, after a PC slot was spent. A run that names no -Assets stops here, before any game starts, and says what to name.
 function Get-AssetsDir {
     if (-not $Assets) {
-        throw ('playtest.ps1: no assets folder named: pass -Assets <folder> (a folder that holds assets\ with the field import and roof heights: the v0.19.4 install copy, FB\pt1\install-copy-0.19.4\FireRed Reforged 3D, read only, or the import output of the PR that ships new importer data). ' +
+        throw ('playtest.ps1: no assets folder named: pass -Assets <folder> (a folder that holds assets\ with the field import and roof heights: the install named by PLAY_INSTALL in FB\playtest\current.env, read only, or the import output of the PR that ships new importer data). ' +
             'There is no default: the old one, tail-wt\rust-prototype\output-smoke, has no roof heights and the game panics at models.rs:1968 on an outdoor map.')
     }
     $Assets
@@ -1761,7 +1763,27 @@ function Test-PlaytestOnlyDiff([string]$From, [string]$To) {
     }
     return $true
 }
+# The legs whose resume state this round's build would void (written by another build, and the two differ in a file of the game itself).
+function Get-ForeignResumes($Table) {
+    foreach ($r in @($Table.rows | Where-Object { $_.kind -eq 'leg' -and $_.state -eq 'partial' -and "$($_.resume_state)" -and (-not $Only -or $Only -contains $_.id) })) {
+        if (-not "$($r.commit)") { throw "leg $($r.id) is partial with a resume state but its row names no build: cannot tell whether $($r.resume_state) is this build's" }
+        if ("$($r.commit)" -eq $script:RoundStamp) { continue }
+        if (Test-PlaytestOnlyDiff "$($r.commit)" "$($script:RoundStamp)") { continue }
+        $r
+    }
+}
 function Void-ForeignResumes {
+    # Round 128 lost 11 minutes to a voided resume nobody saw: a round that would void one says so on its first line and STOPS (nothing is
+    # changed), unless it was started with -StartFromEarlierState, which says the legs may play from their start states.
+    if (-not $StartFromEarlierState) {
+        $would = @(Get-ForeignResumes (Read-Table))
+        if ($would.Count) {
+            $list = (@($would | ForEach-Object { "$($_.id) (resume written by build $($_.commit))" }) -join ', ')
+            $msg = "ROUND STOPPED: this round's build $($script:RoundStamp) would void the resume state of $list, and the leg would play from an earlier start state. Nothing was changed. Start the round with -StartFromEarlierState to play from the earlier state, or build the round on the build that wrote the resume."
+            Say $msg
+            throw $msg
+        }
+    }
     Use-Table {
         param($t)
         foreach ($r in @($t.rows | Where-Object { $_.kind -eq 'leg' -and $_.state -eq 'partial' -and "$($_.resume_state)" -and (-not $Only -or $Only -contains $_.id) })) {

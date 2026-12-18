@@ -402,6 +402,12 @@ pub(super) struct StartMenu {
 }
 
 impl StartMenu {
+    /// The highlighted entry of the list the menu really shows (`menu_list`: Modern puts TOWN MAP after BAG once the Town Map is held, which
+    /// `current`'s `menu_entries` list leaves out, so from TOWN MAP down it names the entry one row up: BUG-ba10f72c, the FLY walk pressed DOWN for ever).
+    pub fn current_shown(&self, state: &firered_native_prototype::core::State, data: &firered_native_prototype::core::Data) -> Option<Entry> {
+        let list = menu_list(state, data);
+        list.get(self.cursor.min(list.len().saturating_sub(1))).copied()
+    }
     /// The highlighted entry (the smokes walk the menu by entry, not by counting presses).
     pub fn current(&self, has_team: bool, has_dex: bool) -> Option<Entry> {
         let list = menu_entries(has_team, has_dex);
@@ -1175,6 +1181,25 @@ mod tests {
         assert_eq!(list.iter().filter(|e| **e == Entry::TownMap).count(), 1);
         state.rules = Some(Rules::firered());
         assert!(!menu_list(&state, &d).contains(&Entry::TownMap), "FireRed original keeps the map in the bag");
+    }
+
+    /// BUG-ba10f72c (P12 round 136, P13 rounds 137-138): the story walker read the highlighted entry from `menu_entries`, which leaves TOWN MAP out, so with the cursor
+    /// ON the TOWN MAP row it was told PLAYER, pressed DOWN for ever and never took the map for FLY. `current_shown` reads the list the menu shows.
+    #[test]
+    fn the_highlighted_entry_is_read_from_the_list_the_menu_shows() {
+        use firered_native_prototype::core::{Data, State};
+        let d = Data::source();
+        let mut state = State::new(&d, 1, 2);
+        let mut rng = firered_native_prototype::core::Rng { state: 3, calls: 0 };
+        state.party = vec![firered_native_prototype::core::Pokemon::create(&d, &mut rng, d.ids["SPECIES_BULBASAUR"], 5, 31, Some(0), firered_native_prototype::core::OtId::Player, 1).unwrap()];
+        let id = d.ids["ITEM_TOWN_MAP"];
+        state.bag.add(&d, &mut state.events, id, 1);
+        let list = menu_list(&state, &d);
+        let at = list.iter().position(|e| *e == Entry::TownMap).expect("TOWN MAP");
+        let mut menu = StartMenu::default();
+        menu.cursor = at;
+        assert_eq!(menu.current_shown(&state, &d), Some(Entry::TownMap));
+        assert_ne!(menu.current(true, list.contains(&Entry::Pokedex)), Some(Entry::TownMap), "the old reading names the row above: the bug");
     }
 
     /// FireRed's box beside SAVE's question (BL-3025 point 6): the game being saved, in FireRed's order.

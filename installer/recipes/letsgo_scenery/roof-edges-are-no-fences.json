@@ -1,0 +1,14 @@
+{
+  "id": "roof-edges-are-no-fences",
+  "areas": [
+    "cerulean",
+    "fuchsia",
+    "safari_zone_center",
+    "safari_zone_east",
+    "safari_zone_north",
+    "safari_zone_west"
+  ],
+  "changes": "A roof's edge is no longer taken for a fence. Fuchsia's yellow roof edge (and the Safari Zone's) and Cerulean's roof edge and roof corner were read as fence posts because their top layer is the same picture as a fence's, so a blocked cell under a roof's edge that the Let's Go building does not cover stood a fence post or railing; they are now FireRed's roof panel, drawn as the stone block like the other roof cells. Twenty picture numbers change (Fuchsia and the Safari Zone: 692 to 694, 736 to 738, 743, 748, 751, 752, 754, 808, 810 to 812; Cerulean: 672, 674, 678, 691, 693); the log posts, the leaf posts and Cerulean's bollards stay fences",
+  "gains": "a roof's edge or corner in Cerulean City, Fuchsia City and the four Safari Zone areas no longer has a fence post or railing standing on it",
+  "at": "1.1.0"
+}

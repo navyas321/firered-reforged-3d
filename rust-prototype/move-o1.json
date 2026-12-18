@@ -614,14 +614,14 @@
    "power": 50,
    "by_damage": false,
    "forms": [
-    "glow"
+    "ring_in",
+    "sparkles"
    ],
    "steps": [
     "AnimTask_ScaleMonAndRestore"
    ],
    "settled_at": 1,
-   "signature": "87ce26da3ca2",
-   "screen": true
+   "signature": "dd936c2975b4"
   },
   "MOVE_CONSTRICT": {
    "type": "NORMAL",
@@ -1233,14 +1233,14 @@
    "power": 40,
    "by_damage": false,
    "forms": [
-    "glow"
+    "glow",
+    "splat"
    ],
    "steps": [
     "AnimTask_StretchTargetUp"
    ],
-   "settled_at": 2,
-   "signature": "210d086961f8",
-   "screen": true
+   "settled_at": 1,
+   "signature": "616460ab6c87"
   },
   "MOVE_FAKE_TEARS": {
    "type": "DARK",
@@ -1381,12 +1381,12 @@
    "power": 0,
    "by_damage": false,
    "forms": [
-    "glow"
+    "glow",
+    "sparkles"
    ],
    "steps": [],
-   "settled_at": 4,
-   "signature": "454d95c6a9bb",
-   "screen": true
+   "settled_at": 1,
+   "signature": "a229472c8cab"
   },
   "MOVE_FLATTER": {
    "type": "DARK",
@@ -1605,14 +1605,14 @@
    "power": 0,
    "by_damage": false,
    "forms": [
-    "glow"
+    "ring_user",
+    "leaves"
    ],
    "steps": [
     "AnimTask_ScaleMonAndRestore"
    ],
-   "settled_at": 4,
-   "signature": "69c4f0bc7d6b",
-   "screen": true
+   "settled_at": 1,
+   "signature": "0415e86bd123"
   },
   "MOVE_GRUDGE": {
    "type": "GHOST",
@@ -1671,12 +1671,12 @@
    "power": 0,
    "by_damage": false,
    "forms": [
-    "glow"
+    "wall",
+    "glow_user"
    ],
    "steps": [],
-   "settled_at": 4,
-   "signature": "b08de8dd94cf",
-   "screen": true
+   "settled_at": 1,
+   "signature": "036d6b299b6a"
   },
   "MOVE_HAZE": {
    "type": "ICE",
@@ -1684,12 +1684,12 @@
    "power": 0,
    "by_damage": false,
    "forms": [
-    "glow"
+    "mist",
+    "smoke"
    ],
    "steps": [],
    "settled_at": 1,
-   "signature": "fbcdd6f8ea84",
-   "screen": true
+   "signature": "483ef48dd572"
   },
   "MOVE_HEADBUTT": {
    "type": "NORMAL",
@@ -2912,14 +2912,14 @@
    "power": 90,
    "by_damage": false,
    "forms": [
-    "glow"
+    "ring_in",
+    "eye"
    ],
    "steps": [
     "AnimTask_ScaleMonAndRestore"
    ],
-   "settled_at": 3,
-   "signature": "2adc1cac2334",
-   "screen": true
+   "settled_at": 1,
+   "signature": "1a206539ebd7"
   },
   "MOVE_PSYCHO_BOOST": {
    "type": "PSYCHIC",
@@ -6716,7 +6716,7 @@
    "steps": [
     "AnimTask_ExtrasensoryDistortion"
    ],
-   "settled_at": 3,
+   "settled_at": 1,
    "signature": "142a61144ee1",
    "screen": true,
    "like": "MOVE_EXTRASENSORY"

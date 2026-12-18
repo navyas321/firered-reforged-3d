@@ -5,6 +5,8 @@
 # It goes away when Pallet Town and Route 1 are re-fitted by the new importer and their look is accepted.
 # One change since (C39, 0.19.x, the lead's call 12-08): on Route 1 (FireRed's own ground) every tree, hedge and boulder stands on that
 # ground by its foot (gf2glb.convert `stand`, the rule of tools/letsgo/scenery_kinds.py): Route 1's file changed, Pallet Town's did not.
+# Since 12-17 (BUG-ddda6afb): Route 1's ground meets the maps made before it by the live importer's rule (tools/letsgo/seam_blend.py, sample by sample),
+# so Pallet -> Route 1 has no step along the cells; Pallet's files do not change (the pins of test_released_importer.py: pallet_0.glb, pallet_1.glb, pallet_height.json).
 # Since #776 (tree crowns by trunk class) the files of route1, and of any Pallet tree on a seam, change again; the pins of
 # tools/letsgo/test_released_importer.py were already stale before that and are not brought up to date by it.
 """Import Let's Go field scenery into the Rust slice.
@@ -35,6 +37,9 @@ Every map, by rule (world_fit.py; design WORLD-reads-as-it-plays):
 import os, sys, json, hashlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit
+# 12-17 (BUG-ddda6afb, design SEAM-RELEASED-MAPS-DESIGN.md): the seam blend is the live importer's own (gf2glb has put ../letsgo on the path);
+# `terrain` and `world_fit` it reads are the modules imported here.
+from seam_blend import edge_level, blend_edges
 
 PALLET = (-8.86, 0.09, 0.01)
 MAPS = {
@@ -71,53 +76,6 @@ def same_frame(maps, root, frm, to):
                   'left': (-len(b['tiles'][0]), c['offset']), 'right': (len(a['tiles'][0]), c['offset'])}[c['direction']]
         return (tx - ox, tz - oz, s)
     raise SystemExit(f'{to} is not connected to {frm}: no shared Let\'s Go frame')
-
-
-def edge_level(fm, grid, res, maps, made, log=print):
-    """WR-7: how much to raise a map's own ground (made with base 0) so it meets the maps already made beside it:
-    along each shared edge, the neighbour's height at the edge minus this map's, over the cells open in both maps
-    (all the edge's cells if none is open). Several neighbours: the mean, weighted by their cells. Returns
-    (offset, [(connection, residual)])."""
-    measured = []
-    for c in fm['connections']:
-        nb = made.get(c['map'])
-        if nb is None:
-            continue
-        edge = world_fit.shared_edge(fm, maps[c['map']], c)
-        cells = [(a, b) for a, b, both in edge if both] or [(a, b) for a, b, _ in edge]
-        opposite = world_fit.OPPOSITE[c['direction']]
-        diffs = []
-        for a, b in cells:
-            ax, az = world_fit.edge_point(fm, a, c['direction'])
-            bx, bz = world_fit.edge_point(maps[c['map']], b, opposite)
-            # Just inside each map's edge (a sample at the edge itself would read the other side's slope).
-            ins = 0.5 / res
-            ia = {'up': (0, ins), 'down': (0, -ins), 'left': (ins, 0), 'right': (-ins, 0)}[c['direction']]
-            ib = {'up': (0, -ins), 'down': (0, ins), 'left': (-ins, 0), 'right': (ins, 0)}[c['direction']]
-            own = terrain.sample(res, grid, ax + ia[0], az + ia[1])
-            theirs = terrain.sample(nb['res'], nb['grid'], bx + ib[0], bz + ib[1])
-            diffs.append(theirs - own)
-        if diffs:
-            measured.append((c, sum(diffs) / len(diffs), len(diffs)))
-            log(f"{fm['id']}: edge with {c['map']} ({c['direction']}): {len(diffs)} cell(s), the neighbour {sum(diffs) / len(diffs):+.3f} higher")
-    if not measured:
-        return 0.0, []
-    total = sum(n for _, _, n in measured)
-    offset = sum(d * n for _, d, n in measured) / total
-    return offset, [(c, d - offset) for c, d, _ in measured if abs(d - offset) > 0.005]
-
-
-def blend_edges(fm, grid, res, residuals, rows=3):
-    """WR-7: where two neighbours disagree, the ground is blended toward each edge's own height over the three rows
-    nearest it, so no step is left at any seam."""
-    H, W = len(grid), len(grid[0])
-    for c, r in residuals:
-        for j in range(H):
-            for i in range(W):
-                x, z = (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
-                d = {'up': z + 0.5, 'down': len(fm['tiles']) - 0.5 - z, 'left': x + 0.5, 'right': len(fm['tiles'][0]) - 0.5 - x}[c['direction']]
-                if d < rows:
-                    grid[j][i] = round(grid[j][i] + r * (1 - d / rows), 3)
 
 
 def main(romfs, out, work):
@@ -178,7 +136,7 @@ def main(romfs, out, work):
                 # maps beside it at their height along the cells open in both (WR-7).
                 res, old = terrain.heightmap(m, root, w, h)
                 res, new = terrain.firered_ground(fm['tiles'], 0.0, 8)  # 8 per tile: steep terrace faces
-                offset, residuals = edge_level(fm, new, res, maps, made)
+                offset, residuals = edge_level(fm, new, res, maps, made, later=[c['map'] for c in fm['connections'] if c['map'] not in made])
                 new = [[round(v + offset, 3) for v in row] for row in new]
                 blend_edges(fm, new, res, residuals)
                 tx, tz, sc = root

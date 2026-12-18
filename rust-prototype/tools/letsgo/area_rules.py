@@ -20,6 +20,8 @@ import world_fit
 
 TREE_REACH = 0.6   # parts of one tree lie within 60 units of each other (terrain.tree_filter's trunk rule)
 BOULDER = 2.5      # a rock part no wider than this (cells) is a thing of its own (SF-6's "its rock")
+MOUND_HIGH = 0.75      # BUG-b63569f9 (D-1174, M-3): a bare stone cell's rock stands this high over the ground: three steps (world_fit.HIGH), half head height
+MOUND_STRETCH = 3.0    # ... by stretching Let's Go's one low rock upward about its foot, at most this much (a piece that would need more is passed over)
 ROCK_WHOLE = 0.9   # R24: Routes 24 and 25 stand a rock fill only from rock pieces at least this wide (cells): a pebble on every cell of a rock mass left it bare
 
 
@@ -514,6 +516,111 @@ def decor_buildings(parts, fm, gone, placed, door_nodes, node_of, entry_cells, w
         elif why is not None:
             why.append(('cluster', len(cl), [round(c, 1) for c in box], len(cells), bad[:4]))
     return out
+
+
+FOLLOW_TOUCH = 0.1 + 1e-6      # building_of's own gap: a house touches the building it follows when a part of each lies within this (model tiles)
+DECOR_DOOR_REACH = 0.6  # a door of the model within this of a cluster's box makes it an entry's house, not a decor house
+SQUEEZES = tuple((axis, f) for axis in (0, 1) for f in (0.95, 0.9, 0.85))      # D-595's bound: one axis, at most 15%, x before z
+
+
+def _box_gap(a, b):
+    """The distance between two boxes (x0, x1, z0, z1): 0 when they touch or overlap."""
+    return math.hypot(max(a[0] - b[1], b[0] - a[1], 0.0), max(a[2] - b[3], b[2] - a[3], 0.0))
+
+
+def carried_box(box, carrier):
+    """A box (x0, x1, z0, z1) of the model where a building placed as `carrier` ({src, dst, k, axis}) stands: the placement maps a model point to
+    dst + k * axis * (point - src) on each axis (placed_cells)."""
+    kx, kz = carrier['k'] * carrier['axis'][0], carrier['k'] * carrier['axis'][1]
+    (sx, sz), (dx, dz) = carrier['src'], carrier['dst']
+    return (dx + kx * (box[0] - sx), dx + kx * (box[1] - sx), dz + kz * (box[2] - sz), dz + kz * (box[3] - sz))
+
+
+def _walls_box(cl, box):
+    """The box of what a cluster stands on at walking height: its triangles that start below head height over the cluster's lowest point (an eave or a roof
+    above it reaches over cells the walls do not stand on). The cluster's whole box when its parts carry no triangles."""
+    ys = [v[1] for p in cl for _, tri in (p.get('tris') or ()) for v in tri]
+    if not ys:
+        return box
+    limit = min(ys) + world_fit.HEAD
+    pts = [v for p in cl for _, tri in (p.get('tris') or ()) if min(v[1] for v in tri) <= limit for v in tri]
+    if not pts:
+        return box
+    return (min(v[0] for v in pts), max(v[0] for v in pts), min(v[2] for v in pts), max(v[2] for v in pts))
+
+
+def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occupied, why=None):
+    """BUG-c2364d7b (design DECOR-HOUSE-CARRY-REVIEW, pick D): the decorative houses Let's Go draws beside the buildings of a town. A decor house is a
+    CLUSTER (building_clusters: boxes within a quarter tile) of the building parts SF-4 left out (`gone`) that no placed building took (`placed`), with
+    no part of a door, no door of the model (`door_boxes`) within DECOR_DOOR_REACH of its box and no entry cell (`entry_cells`) in its box: judged
+    cluster by cluster, never by the node it hangs under (Cerulean's one node holds entry houses and the house beside the Mart).
+    1. In place first (#1232): every cell its box stands on is inside the map, blocks (X) and is no entry: it stays where the model has it.
+    2. Else it FOLLOWS the placement of the one own building it touches (a part within FOLLOW_TOUCH of that building's kept parts; `carriers`: [{boxes,
+       cover, src, dst, k, axis, own}], the carrier is never changed and the house never joins its part set or its fit): moved as the carrier is.
+       Landing test: its cells there are non-empty, all X, inside the map, no entry, and none a cell of another placed building (`occupied`, the
+       carrier's own cover excepted).
+    3. Else one squeeze (SQUEEZES: one axis, 0.95, 0.9, 0.85, x before z, pinned at the face that touches the carrier): the first that lands wins.
+    4. Else left out whole (no touching carrier, two, a stand-in: out too), and named in `why`.
+    Returns (stay: {keys}, follow: {key: f}) with f the fit moved_part takes ({cx, cz, kx, kz, dx, dz}, which is the carrier's placement and the squeeze
+    in one move)."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    cand = [p for p in parts if p['kind'] in ('building', 'door') and p['key'] in gone and p['key'] not in placed]
+    stay, follow = set(), {}
+    lands = lambda box, free: [(x, z) for x, z in footprint_cells(box) if not (0 <= x < w and 0 <= z < h and fm['tiles'][z][x] == 'X' and (x, z) not in entry_cells and ((x, z) not in occupied or (x, z) in free))] if footprint_cells(box) else None
+    for cl in building_clusters(cand):
+        box = (min(p['bbox'][0] for p in cl), max(p['bbox'][1] for p in cl), min(p['bbox'][2] for p in cl), max(p['bbox'][3] for p in cl))
+        named = lambda why_: why.append((why_, len(cl), [round(c, 1) for c in box])) if why is not None else None
+        if any(p['kind'] == 'door' for p in cl) or any(_box_gap(box, d) <= DECOR_DOOR_REACH for d in door_boxes):
+            named('a door')
+            continue
+        if any(box[0] <= x <= box[1] and box[2] <= z <= box[3] for x, z in entry_cells):
+            named('an entry in its box')
+            continue
+        # In place (Celadon, 12-17): by the cells the house's WALLS stand on (the triangles below head height: eaves over a walked row are no wall on it), and
+        # left out only on cells one walks on or as a duplicate: a placed building's cover on MOST of its cells (a 0.7-cell overlap at one edge is not).
+        wbox = _walls_box(cl, box)
+        wcells = footprint_cells(wbox)
+        if wcells:
+            unfit = [(x, z) for x, z in wcells if not (0 <= x < w and 0 <= z < h and fm['tiles'][z][x] == 'X' and (x, z) not in entry_cells)]
+            if not unfit and 2 * sum(1 for c_ in wcells if c_ in occupied) <= len(wcells):
+                stay |= {p['key'] for p in cl}
+                continue
+        bad = lands(box, set())
+        touching = [c for c in carriers if any(_box_gap(p['bbox'], b) <= FOLLOW_TOUCH for p in cl for b in c['boxes'])]
+        if len(touching) != 1 or not touching[0]['own']:
+            named(f'{len(touching)} building(s) touched' + ('' if len(touching) != 1 else ', not its own'))
+            continue
+        c = touching[0]
+        hb = carried_box(box, c)
+        cb = (min(carried_box(b, c)[0] for b in c['boxes']), max(carried_box(b, c)[1] for b in c['boxes']),
+              min(carried_box(b, c)[2] for b in c['boxes']), max(carried_box(b, c)[3] for b in c['boxes']))
+        free = set(c['cover'])
+        # (the plain carry, then each squeeze about the face that touches the carrier: the contact is kept)
+        tries = [(None, 1.0)] + list(SQUEEZES)
+        for axis, f in tries:
+            sq = [1.0, 1.0]
+            pin = [0.0, 0.0]
+            if axis is not None:
+                lo, hi = (hb[0], hb[1]) if axis == 0 else (hb[2], hb[3])
+                clo, chi = (cb[0], cb[1]) if axis == 0 else (cb[2], cb[3])
+                pin[axis] = lo if lo >= chi - FOLLOW_TOUCH else hi if hi <= clo + FOLLOW_TOUCH else (lo if abs(lo - (clo + chi) / 2) < abs(hi - (clo + chi) / 2) else hi)
+                sq[axis] = f
+            kx, kz = c['k'] * c['axis'][0], c['k'] * c['axis'][1]
+            (sx, sz), (dx, dz) = c['src'], c['dst']
+            # x'' = pin + f * (dst + k * (x - src) - pin) = src + (f k)(x - src) + (pin (1 - f) + f dst - src)
+            fit = dict(cx=sx, cz=sz, kx=sq[0] * kx, kz=sq[1] * kz,
+                       dx=(pin[0] * (1 - sq[0]) + sq[0] * dx - sx) if axis == 0 else dx - sx,
+                       dz=(pin[1] * (1 - sq[1]) + sq[1] * dz - sz) if axis == 1 else dz - sz)
+            moved = (sx + fit['kx'] * (box[0] - sx) + fit['dx'], sx + fit['kx'] * (box[1] - sx) + fit['dx'],
+                     sz + fit['kz'] * (box[2] - sz) + fit['dz'], sz + fit['kz'] * (box[3] - sz) + fit['dz'])
+            bad = lands(moved, free)
+            if bad is not None and not bad:
+                for p in cl:
+                    follow[p['key']] = dict(fit, entry=list(c['entry']), squeeze=(None if axis is None else ('x' if axis == 0 else 'z', f)), box=[round(v, 2) for v in moved])
+                break
+        else:
+            named(f'follows {list(c["entry"])} but stands on cells that refuse it, even squeezed 15%: {bad[:4] if bad else "none"}')
+    return stay, follow
 
 
 def parts_beyond(parts, inside):
@@ -1100,8 +1207,10 @@ def building_clusters(parts, strict=False):
     return list(out.values())
 
 
-def _cover_points(cluster, ground, strict):
-    """The standing samples (tiles) of a cluster of parts that the report counts against an open cell (`_cover`)."""
+def _cover_points(cluster, ground, strict, low=False):
+    """The standing samples (tiles) of a cluster of parts that the report counts against an open cell (`_cover`). `low` (SF-15, BUG-f7011e49):
+    the census's own sampler (`world_fit.low_samples`, every square a point of the triangle falls in), not the squares whose middle lies in the
+    triangle's plan outline: a steep crown card has almost no plan area and the plan sampler never sees it."""
     pts = []
     for p in cluster:
         for n, tri in p['tris']:
@@ -1110,6 +1219,9 @@ def _cover_points(cluster, ground, strict):
             if not strict and scenery_kinds.kind(n) == 'walk':
                 continue
             g = ground(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
+            if low:
+                pts += [((sx + 0.5) / world_fit.SUB - 0.5, (sz + 0.5) / world_fit.SUB - 0.5) for sx, sz in world_fit.low_samples(tri, g)]
+                continue
             if max(v[1] for v in tri) - g > world_fit.HIGH and min(v[1] for v in tri) - g <= world_fit.OVERHEAD:
                 # what the report counts against an open cell: standing above a quarter tile, not wholly above head height
                 pts += [((sx + 0.5) / world_fit.SUB - 0.5, (sz + 0.5) / world_fit.SUB - 0.5) for sx, sz in world_fit.tri_samples(tri)]
@@ -1127,12 +1239,12 @@ def cover_cells(cluster, ground, strict=False):
     return sorted(c for c, n in count.items() if n > world_fit.SUB ** 2 / 2)
 
 
-def _cover(cluster, fm, ground, free, cx=None, cz=None, strict=False):
+def _cover(cluster, fm, ground, free, cx=None, cz=None, strict=False, low=False):
     """The open-cell cover of a cluster of parts: (cells_at(dx, dz, kx, kz), cx, cz, pts); None with no standing sample. `strict` (maps
     batch 1): the report's own measure, every triangle but a walk-through one (tall grass, flowers) or a fence: a gate's roof and steps
     are drawn with a `walk` material and stand over the cells one walks on all the same."""
     import numpy as np
-    pts = _cover_points(cluster, ground, strict)
+    pts = _cover_points(cluster, ground, strict, low)
     if not pts:
         return None
     pts = np.array(sorted(set(pts)), dtype=float)
@@ -1154,7 +1266,7 @@ def _cover(cluster, fm, ground, free, cx=None, cz=None, strict=False):
         key = cj[good] * (w + 4) + ci[good]
         uniq, cnt = np.unique(key, return_counts=True)
         need = world_fit.SUB ** 2 / 2 / (kx * kz)
-        return sum(1 for k, c in zip(uniq.tolist(), cnt.tolist()) if c > need and ok[k // (w + 4), k % (w + 4)])
+        return sum(1 for k, c in zip(uniq.tolist(), cnt.tolist()) if (c >= need if low else c > need) and ok[k // (w + 4), k % (w + 4)])
     return cells_at, cx, cz
 
 
@@ -1191,7 +1303,7 @@ def tree_fit(parts, fm, ground, free=(), strict=False):
     tx = sum(p['centre'][0] for p in trunks) / len(trunks)
     tz = sum(p['centre'][1] for p in trunks) / len(trunks)
     cx, cz = float(round(tx)), float(round(tz))
-    cov = _cover(parts, fm, ground, free, cx, cz, strict=strict)
+    cov = _cover(parts, fm, ground, free, cx, cz, strict=strict, low=True)
     if cov is None:
         return None
     cells_at, _, _ = cov
@@ -1209,6 +1321,26 @@ def tree_fit(parts, fm, ground, free=(), strict=False):
         if best[0] == 0:
             break
     return dict(best[1], cx=cx, cz=cz, before=before, after=best[0])
+
+
+def tri_key(cx, cz, top):
+    """A triangle as `drop` is told it (gf2glb.tri_info: its middle x, z and its top, model units), rounded to a hundredth of a unit."""
+    return (round(cx, 2), round(cz, 2), round(top, 2))
+
+
+def low_crown_cut(parts, fm, ground):
+    """SF-15 option A (BUG-f7011e49, the owner's word asked): the triangles of a tree's crown (every part but the trunk, a `miki` material) that
+    hang below head height over a cell one walks on, measured with `ground(x, z)` where the tree is drawn (tiles): the triangles to take away.
+    The trunk, the rest of the crown and the cell FireRed blocks stay."""
+    cut = []
+    for p in parts:
+        for n, tri in p['tris']:
+            if 'miki' in (n or '').lower():
+                continue
+            g = ground(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
+            if any(walkable(fm, sx // world_fit.SUB, sz // world_fit.SUB) for sx, sz in world_fit.low_samples(tri, g)):
+                cut.append(tri)
+    return cut
 
 
 def moved_part(p, f):
@@ -1355,6 +1487,50 @@ def harbour(fm):
     return fm.get('id') in HARBOUR_IDS
 
 
+def standing_boxes(mat_tris):
+    """The xz boxes of the triangles that STAND on a cell (`mat_tris`: [(name, material, triangle)]): the ground one walks on (asphalt, paving, grass)
+    lies under every cell and stands nothing, so it does not count as something drawn there (Saffron Connection (45..47,22) is asphalt under a
+    box: 26 ground triangles touched the cells and kept the box's cover)."""
+    return [(min(v[0] for v in t), max(v[0] for v in t), min(v[2] for v in t), max(v[2] for v in t))
+            for _, m, t in mat_tris if not scenery_kinds.is_ground(m)]
+
+
+def fence_cells_nothing_touches(fm, cover, tri_boxes):
+    """BUG-6e58efa6: the blocked cells FireRed gives a fence (fill_kind) whose cover is 0.5 or more but that no triangle of the map's scenes
+    touches (a triangle's xz box overlapping the cell's square), as [(x, z)]. The cover there was set by hand (a building's or a cave mouth's
+    box, a bridge), not by anything drawn, so the fill planner skipped the cell and neither a Let's Go piece nor the game's own filler
+    (which stands only under cover 0.5) drew its fence: Route 8 (21..25,13), Saffron Connection (45..47,22) stood bare, the same in 1.0.0.
+    `tri_boxes`: [(x0, x1, z0, z1)] of every triangle. A big triangle's box touches many cells: such a cell counts as touched (the safe way:
+    its cover stays)."""
+    touched = touched_cells(fm, tri_boxes)
+    return [(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row)
+            if c == 'X' and cover[z][x] >= 0.5 and not touched[z][x] and fill_kind(fm, x, z) == 'fence']
+
+
+def touched_cells(fm, tri_boxes):
+    """A grid (rows of booleans, as the map's tiles) of the cells a triangle's xz box overlaps (`tri_boxes`: [(x0, x1, z0, z1)])."""
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    touched = [[False] * w for _ in range(h)]
+    for x0, x1, z0, z1 in tri_boxes:
+        # a cell c is touched when x0 < c + 0.5 and x1 > c - 0.5 (likewise z)
+        for z in range(max(0, math.floor(z0 - 0.5) + 1), min(h - 1, math.ceil(z1 + 0.5) - 1) + 1):
+            row = touched[z]
+            for x in range(max(0, math.floor(x0 - 0.5) + 1), min(w - 1, math.ceil(x1 + 0.5) - 1) + 1):
+                row[x] = True
+    return touched
+
+
+def fence_cells_a_fill_piece_touches(fm, cover, fill_boxes):
+    """The blocked cells FireRed gives a fence (fill_kind) that a Let's Go fill piece lies on although no fence was drawn on them, as [(x, z)]:
+    the cover is under 0.5 (the planner found no fence piece to stand there, or the cell was lowered) and a piece standing on the cell's square
+    (`fill_boxes`: the xz boxes of the standing triangles of the map's fills scene) covers it. The game stands its plain filler fence on every
+    cell under half covered: a white fence beside the rock or stair fill (Saffron Connection (22,1), (27,0)). A cell nothing touches keeps its
+    fence, a cell with a drawn piece has its cover already."""
+    touched = touched_cells(fm, fill_boxes)
+    return [(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row)
+            if c == 'X' and cover[z][x] < 0.5 and touched[z][x] and fill_kind(fm, x, z) == 'fence']
+
+
 def fill_kind(fm, x, z):
     """The kind of thing a blocking cell shows by FireRed's own tile (SF-6): a tree, a sign, a fence, else rock;
     a building's bare cells take a tree. R6: a blocked cell on a water's edge (a quay, a pier's side) takes a fence, never a boulder."""
@@ -1365,8 +1541,8 @@ def fill_kind(fm, x, z):
     if any(tuple(s.get('at', ())) == (x, z) for s in fm.get('signs', [])) or any(
             p.get('kind') == 'sign' and tuple(p['at']) == (x, z) for p in fm.get('props', [])):
         return 'sign'
-    if metatile in world_fit.FENCES or (x, z) in (fm.get('rails') or ()):
-        return 'fence'      # R17: and a lane map's rail
+    if metatile in world_fit.FENCES or metatile in set(fm.get('fence_metatiles') or []) or (x, z) in (fm.get('rails') or ()):
+        return 'fence'      # R17: and a lane map's rail; D-716: and any metatile that draws a post or railing (the map's `fence_metatiles`, as world_fill.rs is_fence reads it)
     for p in fm.get('props', []):
         if p.get('kind') in ('house', 'lab') and p['at'][0] <= x < p['at'][0] + p['size'][0] and p['at'][1] <= z < p['at'][1] + p['size'][1]:
             # A building's own cells its Let's Go building leaves bare take undergrowth (the kit's rule, WR-3): a
@@ -1402,19 +1578,19 @@ FILL_SHRINK = (0.75,)         # the cells one walks on; only if none can, the ne
 _STRICT_FILL = False   # set by fill(strict=True): footprint() then counts what the report counts
 
 
-def footprint(t, k):
+def footprint(t, k, ky=1.0):
     """Where a thing reaches when its middle is on cell (0, 0) and its foot at height 0, scaled by k on all axes
     about its foot: {(dx, dz): [(sample x, sample z, height)]} of its points up to 3 cells above head height (whole
     cell offsets keep the samples; blocks_walk measures them against each cell's own ground)."""
     cache = t.setdefault('_foot', {})
-    key = (k, _STRICT_FILL)
+    key = (k, _STRICT_FILL) if ky == 1.0 else (k, _STRICT_FILL, ky)
     if key not in cache:
         low = min(v[1] for p in t['parts'] for _, tri in p['tris'] for v in tri)
         cx, cz = t['centre']
         cells = {}
         for p in t['parts']:
             for _, tri in p['tris']:
-                q = [((v[0] - cx) * k, (v[1] - low) * k, (v[2] - cz) * k) for v in tri]
+                q = [((v[0] - cx) * k, (v[1] - low) * k * ky, (v[2] - cz) * k) for v in tri]
                 for sx, sz, y in world_fit.low_points(q, -3.0, world_fit.HEAD + 3.0):
                     cells.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), []).append((sx, sz, y))
                 if _STRICT_FILL and t['kind'] != 'fence' and max(v[1] for v in q) > world_fit.HIGH and min(v[1] for v in q) <= world_fit.OVERHEAD:
@@ -1464,7 +1640,7 @@ def _hits(y, foot, g, top):
     return world_fit.HIGH < foot + y - g < top
 
 
-def reaches(fm, t, x, z, k, ground=None, taken=None, ways=()):
+def reaches(fm, t, x, z, k, ground=None, taken=None, ways=(), ky=1.0):
     """The cells one walks on that a thing placed at cell (x, z), scaled by k, stands on (SF-5a): half or more of the
     cell's samples hold its geometry between HIGH and head height above that cell's own ground, counted with what
     `taken` already holds there ({cell: samples}: the fills placed before it, so neighbours do not add up). A cell of
@@ -1473,7 +1649,7 @@ def reaches(fm, t, x, z, k, ground=None, taken=None, ways=()):
     foot = ground(x, z)
     half = world_fit.SUB * world_fit.SUB / 2
     out = []
-    for (dx, dz), pts in footprint(t, k).items():
+    for (dx, dz), pts in footprint(t, k, ky).items():
         cx, cz = x + dx, z + dz
         if not walkable(fm, cx, cz):
             continue
@@ -1485,11 +1661,11 @@ def reaches(fm, t, x, z, k, ground=None, taken=None, ways=()):
     return out
 
 
-def add_taken(fm, t, x, z, k, ground, taken, ways=()):
+def add_taken(fm, t, x, z, k, ground, taken, ways=(), ky=1.0):
     """Records where a placed fill stands on cells one walks on (its samples there, in the map's sample grid)."""
     ground = ground or (lambda x, z: 0.0)
     foot = ground(x, z)
-    for (dx, dz), pts in footprint(t, k).items():
+    for (dx, dz), pts in footprint(t, k, ky).items():
         cx, cz = x + dx, z + dz
         if walkable(fm, cx, cz):
             g = ground(cx, cz)
@@ -1498,15 +1674,15 @@ def add_taken(fm, t, x, z, k, ground, taken, ways=()):
                                                      if _hits(y, foot, g, top))
 
 
-def blocks_walk(fm, t, x, z, k, ground=None, taken=None, ways=()):
+def blocks_walk(fm, t, x, z, k, ground=None, taken=None, ways=(), ky=1.0):
     """Whether a thing placed at cell (x, z), scaled by k, stands on a cell one walks on (SF-5a)."""
-    return bool(reaches(fm, t, x, z, k, ground, taken, ways))
+    return bool(reaches(fm, t, x, z, k, ground, taken, ways, ky))
 
-def fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0, strict=False, more=None):
+def fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0, strict=False, more=None, mound=()):
     global _STRICT_FILL
     _STRICT_FILL = strict
     try:
-        return _fill(fm, cover, things_by_model, rocks_by_model, ground, min_rock, more)
+        return _fill(fm, cover, things_by_model, rocks_by_model, ground, min_rock, more, mound)
     finally:
         _STRICT_FILL = False
 
@@ -1525,7 +1701,7 @@ def _pool(kind, things_by_model, rocks_by_model, min_rock):
     return [s for s in sources(things_by_model, kind) if kind != 'tree' or is_tree_sized(s[1])]
 
 
-def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0, more=None):
+def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0, more=None, mound=()):
     """SF-6, S-3: each blocking cell under half covered gets a thing of its kind (the map's own models first, then the
     others in the order the caller gives them; nearest first) at its own size, the first whose low geometry stands on no cell one walks
     on and covers no way in (SF-5a, SF-6a, ways_in); if none can, the first of them at 0.75 that does; if none does,
@@ -1560,6 +1736,48 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
     def first(candidates, scales, x, z):
         return next(((n, t, k) for n, t in candidates for k in [cell_fit(t) * f for f in scales]
                      if not blocks_walk(fm, t, x, z, k, ground, taken, ways)), None)
+    mound_pools = {}
+
+    def whole_rocks(models_):
+        return [(n, dict(kind='rock', parts=p.get('stone') or [p], centre=p['centre'])) for n, ps in models_[1] for p in ps
+                if max(p['bbox'][1] - p['bbox'][0], p['bbox'][3] - p['bbox'][2]) >= ROCK_WHOLE and has_a_body(p) and not is_cliff_face(p)]
+
+    def rim(x, z):
+        w_, h_ = len(fm['tiles'][0]), len(fm['tiles'])
+        if x in (0, w_ - 1) or z in (0, h_ - 1):
+            return True
+        return any(walkable(fm, x + a, z + b) for a in (-1, 0, 1) for b in (-1, 0, 1) if a or b)
+
+    def place_mound(x, z):
+        """M-2 to M-5 (D-1174): the nearest whole rock (the map's own, its neighbours', then the area's) stretched upward about its foot to MOUND_HIGH over
+        the ground, a rim cell's kept inside its own cell; None (today's fill) when no whole rock can."""
+        if 'own' not in mound_pools:
+            mound_pools['own'] = whole_rocks((things_by_model, rocks_by_model))
+        tiers = [mound_pools['own']]
+        if more is not None:
+            if 'models' not in late:
+                late['models'] = more()
+            if 'far' not in mound_pools:
+                mound_pools['far'] = whole_rocks(late['models'])
+            tiers.append(mound_pools['far'])
+        for pool in tiers:
+            for n, t in ranked(pool, x, z):
+                k = cell_fit(t)
+                if rim(x, z):
+                    side = max(max(q['bbox'][1] - q['bbox'][0], q['bbox'][3] - q['bbox'][2]) for q in t['parts'])
+                    k = min(k, round(1.0 / side, 2)) if side > 1.0 else k
+                ys = [v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri]
+                high = (max(ys) - min(ys)) * k
+                if high <= 0:
+                    continue
+                ky = max(1.0, MOUND_HIGH / high)
+                if ky > MOUND_STRETCH:
+                    continue
+                if blocks_walk(fm, t, x, z, k, ground, taken, ways, ky):
+                    continue
+                return n, t, k, ky
+        return None
+
     for z, row in enumerate(fm['tiles']):
         for x, ch in enumerate(row):
             if ch != 'X' or cover[z][x] >= 0.5:
@@ -1570,6 +1788,18 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                 # open in its wall); no fill stands on it, whatever the models cover (Victory Road's two ways out had a rock on them).
                 out.append(dict(cell=[x, z], kind=kind, source=None, dropped=True))
                 continue
+            mounded = None
+            if (x, z) in mound and kind == 'rock':
+                mounded = place_mound(x, z)
+                if mounded is not None:
+                    name, t, k, ky = mounded
+                    add_taken(fm, t, x, z, k, ground, taken, ways, ky)
+                    p = t['parts'][0]
+                    out.append(dict(cell=[x, z], kind=kind, scale=k, stretch=round(ky, 3), mound=True, shrunk=False, intrudes=0, source=dict(
+                        model=name, group=p['key'][0], first=p['key'][1], at=[round(t['centre'][0], 2), round(t['centre'][1], 2)],
+                        parts=[list(q['key']) for q in t['parts']],
+                        low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3))))
+                    continue
             if kind not in pools:
                 pools[kind] = _pool(kind, things_by_model, rocks_by_model, min_rock)
             near = ranked(pools[kind], x, z)
@@ -1591,7 +1821,7 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
             name, t, k = chosen
             add_taken(fm, t, x, z, k, ground, taken, ways)
             p = t['parts'][0]
-            out.append(dict(cell=[x, z], kind=kind, scale=k, shrunk=shrunk, intrudes=intrudes, source=dict(
+            out.append(dict(cell=[x, z], kind=kind, scale=k, shrunk=shrunk, intrudes=intrudes, **(dict(mound_fallback=True) if (x, z) in mound else {}), source=dict(
                 model=name, group=p['key'][0], first=p['key'][1], at=[round(t['centre'][0], 2), round(t['centre'][1], 2)],
                 parts=[list(q['key']) for q in t['parts']],
                 low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3))))

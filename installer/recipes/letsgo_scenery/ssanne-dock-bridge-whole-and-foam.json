@@ -1,0 +1,9 @@
+{
+  "id": "ssanne-dock-bridge-whole-and-foam",
+  "areas": [
+    "ssanne_exterior"
+  ],
+  "changes": "The S.S. Anne dock drew Vermilion's bridge cut triangle by triangle: its deck over the water was dropped and only the planks' vertical edges stayed, a row of thin spikes, and a jetty's planks ended in jagged cuts. A bridge piece is now left out whole when its deck lies over water. Two foam outlines that lay on open water with nothing inside are gone: a foam ring stays only with something the dock draws beside its own outline.",
+  "gains": "the dock shows no spike row, no cut-off jetty planks and no empty foam outlines on the water",
+  "at": "1.1.0"
+}

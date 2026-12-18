@@ -553,6 +553,13 @@
     "why": "no branch of the script that does something stands behind a gate"
   },
   {
+    "beat": "The Icefall Cave's HM07 taken over the ice, its waterfall climbed to the pond",
+    "map": "icefall_cave_1f",
+    "result": "no gated branch",
+    "who": "ItemHM07",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
     "beat": "LORELEI's HM07 (WATERFALL)",
     "map": "icefall_cave_back",
     "result": "no gated branch",
@@ -738,7 +745,7 @@
     "beat": "MELTAN met (PR #458)",
     "map": "route10",
     "result": "not checked",
-    "who": "PowerPlantMeltan",
-    "why": "0 scripts on route10 end with PowerPlantMeltan"
+    "who": "PowerPlant_Meltan",
+    "why": "0 scripts on route10 end with PowerPlant_Meltan"
   }
 ]
