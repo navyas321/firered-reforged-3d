@@ -72,6 +72,21 @@ def note(line):
         STOPS.append(line)
 
 
+def kill_part(proc):
+    """End a part and everything it started: its process tree, and its pool workers when the part is already dead (they are then no longer in
+    its tree on Windows, and they keep the part's output pipe open, so the parent's read of it never ends: sea1, 12-17, 16 minutes). Workers
+    are found by the parent id every multiprocessing child has on its command line."""
+    pid = proc.pid
+    if os.name == 'nt':
+        if proc.poll() is None:      # a dead part's number may be another process's by now: only a live one is ended by number
+            subprocess.run(['taskkill', '/PID', str(pid), '/T', '/F'], capture_output=True)
+        subprocess.run(['powershell', '-NoProfile', '-Command',
+                        "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'parent_pid=%d(\\D|$)' } | ForEach-Object { taskkill /PID $_.ProcessId /T /F | Out-Null }" % pid],
+                       capture_output=True)
+    elif proc.poll() is None:
+        proc.kill()
+
+
 def run_part(cmd, env):
     """One part in a process, its output shown as it comes. Collecting, the STOP lines are noted on the way; a part that fails still stops the run."""
     if not collecting():
@@ -144,6 +159,9 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
     why the part is not made: it counts as done at once, its maps' files stay as `out` holds them, and `kept_line` is said. Unset, every
     part is made, as before."""
     deps = dependencies(parts, neighbours)
+    # EDGE-EARLY: a part waits for the earlier parts it reads of only until each has said its edge data is final (`<map>_edge.done` in its folder), not until it
+    # ends; off in an update that asks `keep` (that decision reads files only a finished part leaves) and with FR3D_FIELD_EDGE_EARLY=0.
+    early = keep is None and os.environ.get('FR3D_FIELD_EDGE_EARLY', '1') != '0'
     where = {m: i for i, part in enumerate(parts) for m in part}
     total = sum(len(p) for p in parts)
     bases = [sum(len(p) for p in parts[:j]) for j in range(len(parts))]
@@ -167,6 +185,22 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
     busy_seconds = [0.0]                # the sum over time of the parts running: its mean is busy_seconds / elapsed
     stamp = [t_begin, None, 0]          # the last look at the clock, the reason a part was held then (None: none was), the parts running then
 
+    def edge_part(n):
+        """The running part that makes map `n` when every map of it has said its edge data is final, else None."""
+        if not early or n in entries or n in base_entries:
+            return None
+        k = where.get(n)
+        if k is None or k not in running:
+            return None
+        return k if all(os.path.exists(os.path.join(running[k][2], m + '_edge.done')) for m in parts[k]) else None
+
+    def ready_to_start(j):
+        """Every part `j` reads of is done, or (edge-early) running with its edge final."""
+        return all(d in done or (early and d in running and edge_part_of(d)) for d in deps[j])
+
+    def edge_part_of(d):
+        return all(os.path.exists(os.path.join(running[d][2], m + '_edge.done')) for m in parts[d])
+
     def start(j):
         part = parts[j]
         part_out = os.path.join(work, 'part%d' % j, 'out')
@@ -176,7 +210,15 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
         seeded = {}
         beside = {n for m in part for n in neighbours.get(m, ()) if n not in part}
         for n in sorted(beside):
-            if n in entries or n in base_entries:
+            early_from = edge_part(n)
+            if early_from is not None:       # EDGE-EARLY: the part making `n` is running and has said its edge is final: its snapshot stands for its height file
+                src = os.path.join(running[early_from][2], n + '_edge.json')
+                shutil.copy2(src, os.path.join(part_out, n + '_height.json'))
+                kept = os.path.join(running[early_from][2], n + '_kept.json')
+                if os.path.exists(kept):
+                    shutil.copy2(kept, os.path.join(part_out, n + '_kept.json'))
+                seeded[n] = {'edge_early': True}
+            elif n in entries or n in base_entries:
                 height = os.path.join(out, n + '_height.json')
                 if os.path.exists(height):
                     shutil.copy2(height, os.path.join(part_out, n + '_height.json'))
@@ -220,9 +262,13 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
 
     def finish(j):
         proc, reader, part_out, part_work, seeds, memory = running.pop(j)
-        reader.join()
+        reader.join(30)
+        kill_part(proc)      # a part that ended well leaves nothing running; if a worker still holds its pipe it goes now
         memory.close()
         for name in sorted(os.listdir(part_out)):
+            if name.endswith(('_edge.json', '_edge.done')):
+                os.remove(os.path.join(part_out, name))      # EDGE-EARLY: what the maps beside it took; not part of the made files
+                continue
             if name in seeds or name == 'scenery.json':
                 continue
             os.replace(os.path.join(part_out, name), os.path.join(out, name))
@@ -250,7 +296,7 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
         """The one reason pending parts cannot start now, or None when none is pending."""
         if not pending:
             return None
-        ready = [j for j in pending if deps[j] <= done]
+        ready = [j for j in pending if ready_to_start(j)]
         if not ready:
             return 'dependencies'
         return 'capacity' if len(running) >= capacity else 'memory'
@@ -259,7 +305,7 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
         while pending or running:
             look()
             for j in list(pending):
-                if not deps[j] <= done:
+                if not ready_to_start(j):
                     continue
                 if keep is not None and j not in asked:
                     # Asked once, when every part it reads of is done (a part it does not wait for is later and never read): what decides
@@ -288,16 +334,16 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
                 if code is None:
                     continue
                 if code != 0:
-                    running[j][1].join()
+                    kill_part(running[j][0])      # its pool workers may hold the pipe open: they go too, the reader ends, the run fails at once
+                    running[j][1].join(10)
                     raise subprocess.CalledProcessError(code, 'the scenery part of %s' % ', '.join(parts[j]))
                 finish(j)
     except BaseException:
         for proc, *_ in running.values():
-            if proc.poll() is None:
-                proc.terminate()
+            kill_part(proc)
         for proc, reader, *_ in running.values():
             proc.wait()
-            reader.join()      # its reader is done with the process before its memory handle is let go
+            reader.join(10)      # its reader is done with the process before its memory handle is let go
         raise
     finally:
         for *_, memory in running.values():

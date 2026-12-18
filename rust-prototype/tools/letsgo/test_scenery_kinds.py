@@ -170,3 +170,10 @@ if __name__ == '__main__':
     test_the_rows_are_setups()
     test_no_material_of_the_ten_areas_is_unclassified()
     print('ok')
+
+
+def test_a_shadow_decal_is_blended_not_cut():
+    # BUG-37debd39: shadow01_01_2 as a 0.5 cut-out was a hard outline square; the cave floors' shadowtable is no decal
+    assert scenery_kinds.is_shadow_decal('shadow01_01_2') and scenery_kinds.is_shadow_decal('shadow01_forest')
+    assert not scenery_kinds.is_shadow_decal('shadowtable02_t') and not scenery_kinds.is_shadow_decal('roadfence01_com1')
+
