@@ -28,19 +28,19 @@ def ground_scene(folder, cells, grid):
     return path
 
 
-def water_scene(folder, cells, level, material='sea_com', extras=SHADER, color=None, east=None):
+def water_scene(folder, cells, level, material='sea_com', extras=SHADER, color=None, east=None, flip=False, one=False, name='water.glb'):
     """A water file the way Let's Go's is: one quad per cell at `level`, a material with the water kind's extras."""
-    path = os.path.join(folder, 'water.glb')
+    path = os.path.join(folder, name)
     g = gf2glb.GLB()
     mi = g.material(material, None, False, True, color=(0.35, 0.5, 0.95, 1.0), extras=extras)
     pos, uvs, idx = [], [], []
-    for cx in cells:
+    for cx in ([(cells[0], cells[-1])] if one else [(c, c) for c in cells]):
         base = len(pos)
         for dx, dz in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)):
-            px = cx + dx if not (east is not None and dx > 0 and cx == cells[-1]) else east
+            px = (cx[1] if dx > 0 else cx[0]) + dx if not (east is not None and dx > 0 and cx[1] == cells[-1]) else east
             pos.append((px, level, dz))
             uvs.append((0.25 * px, 0.25 * dz))
-        idx += [base, base + 2, base + 1, base, base + 3, base + 2]
+        idx += [base, base + 3, base + 1, base + 1, base + 3, base + 2] if flip else [base, base + 2, base + 1, base, base + 3, base + 2]
     prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * len(pos), 'VEC3'), TEXCOORD_0=g.acc(uvs, 'VEC2')),
                 indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
     if color:
@@ -65,6 +65,73 @@ class Wet(unittest.TestCase):
         self.assertEqual(got['raised'], [((2, 0), 0.0, 'grass01_com')])
         self.assertEqual(got['dry'], set())
 
+    def test_a_walkable_cell_among_water_cells_is_raised_to_the_water_not_to_the_bed_beside_it(self):
+        # water-flood (Seafoam B3F): the pool's cells are FireRed water over a bed ground at -2.0; a walkable cell in the pool took that bed's level and stayed under the
+        # sheet. Neighbours that are FireRed water are a bed, not land to take a level from: with no land beside it the cell comes up to the water's own level.
+        tiles = ['WW.WW']
+        folder = tempfile.mkdtemp()
+        grid = [[-2.0] * 7]
+        ground = ground_scene(folder, range(5), grid)
+        water = water_scene(folder, [2], 0.5)
+        got = wet_rules.plan(fm_of(tiles), [ground, water], grid, 1)
+        self.assertEqual(got['raised'], [((2, 0), 0.5, 'grass01_com')])
+
+    def test_land_beside_a_water_cell_still_gives_the_level_when_a_bed_is_also_beside_it(self):
+        tiles = ['W..WW']
+        folder = tempfile.mkdtemp()
+        grid = [[-2.0, 0.0, 0.0, -2.0, -2.0, -2.0, -2.0]]
+        ground = ground_scene(folder, range(5), grid)
+        water = water_scene(folder, [2], 0.5)
+        got = wet_rules.plan(fm_of(tiles), [ground, water], grid, 1)
+        self.assertEqual(got['raised'][0][1], 0.0, 'cell 1 is land: the cell takes its level, as before')
+
+    def test_a_dip_at_the_shore_is_raised_to_the_water_when_the_land_inland_is_not_below_it(self):
+        # water-flood (Vermilion): a land cell at the water's edge lay 0.1 .. 0.8 under the sea beside it while the land one cell further in was dry: a dip at the shore.
+        tiles = ['..W']
+        folder = tempfile.mkdtemp()
+        grid = [[0.0, -1.0, -0.5, 0.0, 0.0]]
+        ground = ground_scene(folder, range(3), grid)
+        water = water_scene(folder, [2], -0.5)
+        got = wet_rules.plan(fm_of(tiles), [ground, water], grid, 1)
+        # one height for a raised shore cell: the water's top + 0.12 (the sea rule's bank). Land at the water's own height lies in the sheet's plane and reads as flooded.
+        self.assertIn(((1, 0), -0.38, 'grass01_com'), got['raised'], "the edge cell comes up to the water's top + 0.12, in the land's ground")
+        self.assertEqual(got['lowland'], [])
+
+    def test_land_that_is_low_inland_too_is_left_alone_and_named(self):
+        # water-flood (Cinnabar): the edge cell and the land behind it are both under the sea's level: raising the edge would build a dyke round low ground. The
+        # water's level is what is wrong there: the cells are left as they are and named (plan's 'lowland': cell, its level, the land inland's, the water's).
+        tiles = ['..W']
+        folder = tempfile.mkdtemp()
+        grid = [[-1.0, -1.0, -0.5, 0.0, 0.0]]
+        ground = ground_scene(folder, range(3), grid)
+        water = water_scene(folder, [2], -0.5)
+        got = wet_rules.plan(fm_of(tiles), [ground, water], grid, 1)
+        self.assertEqual([c for c, _, _ in got['raised']], [])
+        self.assertEqual(got['lowland'], [((1, 0), -1.0, -1.0, -0.5)])
+
+    def test_apply_logs_the_low_ground_it_leaves_by_cell(self):
+        tiles = ['..W']
+        folder = tempfile.mkdtemp()
+        grid = [[-1.0, -1.0, -0.5, 0.0, 0.0]]
+        ground = ground_scene(folder, range(3), grid)
+        water = water_scene(folder, [2], -0.5)
+        json.dump(dict(res=1, width=3, height=1, grid=grid, ponds=[], buildings=[]), open(os.path.join(folder, 't_height.json'), 'w'))
+        json.dump({'t': dict(scenes=[dict(path='letsgo/' + os.path.basename(q)) for q in (ground, water)])}, open(os.path.join(folder, 'scenery.json'), 'w'))
+        lines = []
+        wet_rules.apply(folder, 't', fm_of(tiles), log=lines.append)
+        self.assertTrue(any('water-flood' in l and '(1, 0)' in l for l in lines), lines)
+
+    def test_an_inland_cell_that_is_itself_a_dip_at_the_shore_is_not_low_ground(self):
+        # Vermilion (24, 25): its inland cell (25, 25) is a flooded edge cell too, raised by the same rule: the pair is a quay between two waters, not a dyke.
+        tiles = ['W..W']
+        folder = tempfile.mkdtemp()
+        grid = [[-0.5, -1.0, -1.0, -0.5, 0.0, 0.0]]
+        ground = ground_scene(folder, range(4), grid)
+        water = water_scene(folder, [0, 3], -0.5)
+        got = wet_rules.plan(fm_of(tiles), [ground, water], grid, 1)
+        self.assertEqual(sorted(c for c, _, _ in got['raised']), [(1, 0), (2, 0)])
+        self.assertEqual(got['lowland'], [])
+
     def test_a_pond_of_walkable_cells_is_resolved_outward_one_ring_at_a_time(self):
         tiles = ['.....']
         _, files, grid = self.made(range(5), [1, 2, 3], tiles)
@@ -77,7 +144,7 @@ class Wet(unittest.TestCase):
         got = wet_rules.plan(fm_of(tiles), files, grid, 1)
         self.assertEqual(got['dry'], {(2, 0)}, "cell 3 has Let's Go water over it, cell 2 has ground")
         self.assertEqual(got['water'], [((2, 0), 0.5, 'sea_com')], "the nearest water sample's own level and material")
-        self.assertEqual(got['raised'], [])
+        self.assertEqual(got['raised'], [((1, 0), 0.62, 'grass01_com'), ((4, 0), 0.62, 'grass01_com')], "SF-9h: the dry land beside this water stands over it (top + 0.12)")
 
     def test_a_map_with_no_water_of_the_shader_draws_no_water(self):
         tiles = ['..WW.']
@@ -348,6 +415,51 @@ class Wet(unittest.TestCase):
         self.assertEqual(self.fade_alphas(folder, 'n1.glb', quad_n, edge, north, {(1, 3), (2, 3), (3, 3)}), [0.9, 0.9, 0.9, 0.9], "north map: its south edge meets water")
         self.assertEqual(self.fade_alphas(folder, 's1.glb', quad_s, edge, south, {(1, -1), (2, -1), (3, -1)}), [0.9, 0.9, 0.9, 0.9], "south map: its north edge meets water")
         self.assertEqual(self.fade_alphas(folder, 'n2.glb', quad_n, edge, north, set()), [0.5, 0.5, 0.9, 0.9], "no connected water: the fade stays")
+
+    def fade_map(self, tiles, pos, alphas, fm=None, maps=None, idx=(0, 1, 2, 0, 2, 3)):
+        """apply() on a map whose sheet already covers its water (the step adds none), the sheet's vertex alphas as given; returns the alphas after."""
+        folder = tempfile.mkdtemp()
+        w, h = len(tiles[0]), len(tiles)
+        dry = ground_scene(folder, [0], [[0.0] * (w + 1) for _ in range(h + 1)])
+        sheet = os.path.join(folder, 'sheet.glb')
+        g = gf2glb.GLB()
+        mi = g.material('sea_com', None, False, True, color=(0.35, 0.5, 0.95, 1.0), extras=SHADER)
+        n = len(pos)
+        prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * n, 'VEC3'),
+                                    TEXCOORD_0=g.acc([(0.0, 0.0)] * n, 'VEC2'), COLOR_0=g.acc([(1.0, 1.0, 1.0, a) for a in alphas], 'VEC4')),
+                    indices=g.acc(list(idx), 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
+        g.j['meshes'].append(dict(primitives=[prim]))
+        g.j['nodes'].append(dict(name='sheet', mesh=0))
+        g.j['scenes'][0]['nodes'].append(0)
+        g.save(sheet)
+        json.dump(dict(res=1, width=w, height=h, grid=[[0.0] * (w + 1) for _ in range(h + 1)], ponds=[], buildings=[]), open(os.path.join(folder, 't_height.json'), 'w'))
+        json.dump({'t': dict(scenes=[dict(path='letsgo/' + os.path.basename(q)) for q in (dry, sheet)])}, open(os.path.join(folder, 'scenery.json'), 'w'))
+        wet_rules.apply(folder, 't', fm or fm_of(tiles), log=lambda s: None, maps=maps)
+        import struct as st
+        j, b = glb_merge.read(sheet)
+        a = j['accessors'][j['meshes'][0]['primitives'][0]['attributes']['COLOR_0']]
+        v = j['bufferViews'][a['bufferView']]
+        return [round(st.unpack_from('<f', b, v.get('byteOffset', 0) + a.get('byteOffset', 0) + k * 16 + 12)[0], 3) for k in range(n)]
+
+    def test_the_fade_is_lifted_on_a_map_where_the_step_adds_no_water(self):
+        # water-dress: an inner pond only (no sea, no water or bed to add): Let's Go's fade stays in the shore half of a shore cell and the
+        # interior carries the open-water value. The call used to sit behind "the step added water or a bed".
+        tiles = ['.....', '.WWW.', '.WWW.', '.WWW.', '.....']
+        # one sheet over the whole pond (cells 1-3), its centre faded 0.5 as is its corner (0.5, 0.5) in the shore half
+        pos = [(2.0, -0.5, 2.0), (0.5, -0.5, 0.5), (3.5, -0.5, 0.5), (3.5, -0.5, 3.5), (0.5, -0.5, 3.5)]
+        idx = (0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 1)
+        self.assertEqual(self.fade_map(tiles, pos, [0.5, 0.5, 0.9, 0.9, 0.9], idx=idx), [0.9, 0.5, 0.9, 0.9, 0.9], "the interior is 0.9, the shore half keeps 0.5")
+
+    def test_the_fade_at_a_sheet_edge_that_meets_a_connected_maps_water_is_lifted_with_nothing_else_to_do(self):
+        tiles = ['.....', '.WWW.', '.WWW.']
+        fm = dict(fm_of(tiles), connections=[dict(direction='down', offset=0, map='s')])
+        maps = dict(t=fm, s=dict(id='s', tiles=['.WWW.', '.WWW.', '.....'], connections=[]))
+        # one sheet over the pond (cells 1-3, rows 1-2); the vertex (2.0, 2.5) on its south edge is faded 0.5
+        pos = [(2.0, -0.5, 1.5), (0.5, -0.5, 0.5), (3.5, -0.5, 0.5), (3.5, -0.5, 2.5), (2.0, -0.5, 2.5), (0.5, -0.5, 2.5)]
+        idx = (0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 1)
+        alphas = [0.9, 0.9, 0.9, 0.5, 0.5, 0.5]
+        self.assertEqual(self.fade_map(tiles, pos, alphas, fm, maps, idx)[4], 0.9, "the edge meets the connected map's water: the open-water value")
+        self.assertEqual(self.fade_map(tiles, pos, alphas, None, None, idx)[4], 0.5, "no connected water there: the fade stays")
 
     def test_the_water_this_step_adds_takes_the_vertex_colour_of_the_water_beside_it(self):
         # BUG-c3924eae (W7a): Let's Go's pond sheet carries COLOR_0 (1, 1, 1, 0.898) on every vertex; the quads drawn beside it had none and drew dark.
@@ -1004,6 +1116,229 @@ class Wet(unittest.TestCase):
             cx = round(sum(v[0] for v in tri) / 3)
             low[cx] = min(low.get(cx, 9), min(v[1] for v in tri))
         self.assertAlmostEqual(low[4], -0.8, places=2, msg="the bed under the rock's cell lies where every other cell's does")
+
+
+class DuplicateSheets(unittest.TestCase):
+    """water-cover (TWO): Let's Go's own area files each lay the same sea over the same cells (Route 12's three files, Route 20's two); a cell keeps ONE sheet."""
+
+    def two(self, levels, cells=(0, 1)):
+        folder = tempfile.mkdtemp()
+        files = []
+        for k, level in enumerate(levels):
+            os.makedirs(os.path.join(folder, str(k)))
+            files.append(water_scene(os.path.join(folder, str(k)), list(cells), level))
+        return files
+
+    def levels(self, files):
+        return [sorted({round(v[1], 3) for t in wet_rules._body_triangles(f) for v in t}) for f in files]
+
+    def test_two_sheets_at_one_level_keep_the_first_file_and_the_copy_goes(self):
+        files = self.two([-0.5, -0.5])
+        self.assertEqual(wet_rules.drop_duplicate_sheets(files), 4)      # 2 cells x 2 triangles
+        self.assertEqual(self.levels(files), [[-0.5], []])
+
+    def test_a_sheet_at_the_maps_sea_level_stays_over_a_stray_one_above_it(self):
+        files = self.two([0.38, -0.5, 0.26])
+        wet_rules.drop_duplicate_sheets(files, level=-0.5)
+        self.assertEqual(self.levels(files), [[], [-0.5], []])
+
+    def test_with_none_at_the_sea_level_the_highest_stays(self):
+        files = self.two([0.26, 0.38])
+        wet_rules.drop_duplicate_sheets(files, level=-0.5)
+        self.assertEqual(self.levels(files), [[], [0.38]])
+
+    def test_a_sheet_over_cells_no_other_covers_is_not_touched(self):
+        a, b = self.two([0.1, 0.1], cells=(0, 1))[0], None
+        folder = tempfile.mkdtemp()
+        only = water_scene(folder, [5], 0.1)
+        self.assertEqual(wet_rules.drop_duplicate_sheets([a, only]), 0)
+        self.assertEqual(self.levels([a, only]), [[0.1], [0.1]])
+
+    def test_a_rock_named_for_the_sea_is_dropped_only_as_an_exact_copy(self):
+        rock = dict(kind=0, shader='FieldObjectShader', tex=[], cloud=-1)
+        folder = tempfile.mkdtemp()
+        files = []
+        for k, level in enumerate((-2.0, -2.0)):
+            os.makedirs(os.path.join(folder, str(k)))
+            path = water_scene(os.path.join(folder, str(k)), [0], level, material='searock02_com', extras=rock)
+            files.append(path)
+        self.assertEqual(wet_rules.drop_duplicate_sheets(files), 2)
+        other = water_scene(tempfile.mkdtemp(), [3], -2.0, material='searock02_com', extras=rock)
+        self.assertEqual(wet_rules.drop_duplicate_sheets([files[0], other]), 0, 'a different rock stays')
+
+    def test_a_waves_foam_is_dropped_only_as_an_exact_copy(self):
+        foam = dict(kind=6, shader='FieldWaterShader02', tex=[], cloud=-1)
+        files = []
+        for k in range(2):
+            folder = tempfile.mkdtemp()
+            files.append(water_scene(folder, [0], -0.5, material='wave_com', extras=foam))
+        self.assertEqual(wet_rules.drop_duplicate_sheets(files), 2)
+        other = water_scene(tempfile.mkdtemp(), [3], -0.5, material='wave_com', extras=foam)
+        self.assertEqual(wet_rules.drop_duplicate_sheets([files[0], other]), 0, 'other foam stays')
+
+
+class CoverCells(unittest.TestCase):
+    """water-cover part two (TWO): sheets that overlap with DIFFERENT triangles (another split of the same sea, one long quad over cell quads) keep ONE sheet per
+    cell: the winner by the same order as the equal copies' (the sea level, else the highest, among equals the first file); a loser's triangles are cut at the
+    cells' edges and what lies over a cell the winner covers whole goes."""
+
+    def files(self, specs):
+        folder = tempfile.mkdtemp()
+        out = []
+        for k, (cells, level, kw) in enumerate(specs):
+            os.makedirs(os.path.join(folder, str(k)))
+            out.append(water_scene(os.path.join(folder, str(k)), cells, level, **kw))
+        return out
+
+    def area(self, path, x0, x1):
+        """the sheet's area in the strip x0 .. x1 (z -0.5 .. 0.5), by 0.01 samples"""
+        n = 0
+        for t in wet_rules._body_triangles(path):
+            (ax, _, az), (bx, _, bz), (cx, _, cz) = t
+            d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+            if d == 0:
+                continue
+            for i in range(int((x1 - x0) * 100)):
+                for k in range(100):
+                    px, pz = x0 + (i + .5) / 100, -0.5 + (k + .5) / 100
+                    l1 = ((bz - cz) * (px - cx) + (cx - bx) * (pz - cz)) / d
+                    l2 = ((cz - az) * (px - cx) + (ax - cx) * (pz - cz)) / d
+                    if min(l1, l2, 1 - l1 - l2) >= 0:
+                        n += 1
+        return n / 10000.0
+
+    def test_two_triangulations_of_one_sea_keep_one_sheet(self):
+        a, b = self.files([([0, 1, 2], -0.5, {}), ([0, 1, 2], -0.5, dict(flip=True))])
+        self.assertEqual(wet_rules.drop_duplicate_sheets([a, b]), 0, 'the equal-copy pass finds no triangle the same')
+        self.assertGreater(wet_rules.cover_cells([a, b], -0.5), 0)
+        self.assertAlmostEqual(self.area(a, -0.5, 2.5), 3.0, delta=0.05)
+        self.assertAlmostEqual(self.area(b, -0.5, 2.5), 0.0, delta=0.05)
+
+    def test_one_long_quad_over_cell_quads_keeps_the_first_file(self):
+        a, b = self.files([([0, 1, 2], -0.5, dict(one=True)), ([0, 1, 2], -0.5, {})])
+        wet_rules.cover_cells([a, b], -0.5)
+        self.assertAlmostEqual(self.area(a, -0.5, 2.5), 3.0, delta=0.05)
+        self.assertAlmostEqual(self.area(b, -0.5, 2.5), 0.0, delta=0.05)
+
+    def test_the_loser_keeps_the_cells_the_winner_does_not_cover(self):
+        a, b = self.files([([0, 1], -0.5, {}), ([0, 1, 2, 3], -0.5, dict(flip=True))])
+        wet_rules.cover_cells([a, b], -0.5)
+        self.assertAlmostEqual(self.area(a, -0.5, 1.5), 2.0, delta=0.05)
+        self.assertAlmostEqual(self.area(b, -0.5, 1.5), 0.0, delta=0.05)
+        self.assertAlmostEqual(self.area(b, 1.5, 3.5), 2.0, delta=0.05, msg='cells 2 and 3 stay: nothing else covers them')
+
+    def test_the_sheet_at_the_sea_level_wins_over_an_earlier_one_at_another_height(self):
+        a, b = self.files([([0, 1], 0.3, {}), ([0, 1], -0.5, dict(flip=True))])
+        wet_rules.cover_cells([a, b], -0.5)
+        self.assertAlmostEqual(self.area(a, -0.5, 1.5), 0.0, delta=0.05)
+        self.assertAlmostEqual(self.area(b, -0.5, 1.5), 2.0, delta=0.05)
+
+    def test_a_winner_a_hair_short_of_a_cell_edge_still_wins_the_cell(self):
+        a, b = self.files([([0, 1], -0.5, dict(east=1.46)), ([0, 1], -0.5, dict(flip=True))])      # a ends 0.04 short of cell 1's east edge (samples lie 1/16 in from it)
+        wet_rules.cover_cells([a, b], -0.5)
+        self.assertAlmostEqual(self.area(b, -0.5, 1.5), 0.0, delta=0.05)
+
+    def test_a_cell_the_winner_covers_only_in_part_keeps_both(self):
+        a, b = self.files([([0, 1], -0.5, dict(east=1.0)), ([0, 1], -0.5, dict(flip=True))])      # a ends at x 1.0, half of cell 1
+        wet_rules.cover_cells([a, b], -0.5)
+        self.assertAlmostEqual(self.area(b, 0.5, 1.5), 1.0, delta=0.05, msg='cell 1 is not covered whole by a: b keeps it')
+        self.assertAlmostEqual(self.area(b, -0.5, 0.5), 0.0, delta=0.05)
+
+
+class RecordedLevels(unittest.TestCase):
+    """The rule that sets a water level records it in the map's height file (`sea_level`: the sea held at the datum; `lake_levels`: each lake the plateau rule
+    lifted); the cover step reads it: a copy at a lifted lake's level is kept (water on a plateau is never the copy left underground), else the copy at the
+    recorded sea level, else the most common level (and the highest, then the first file) as before."""
+
+    def made(self, specs, **record):
+        folder = tempfile.mkdtemp()
+        files = []
+        for k, (cells, level) in enumerate(specs):
+            os.makedirs(os.path.join(folder, str(k)))
+            files.append(water_scene(os.path.join(folder, str(k)), cells, level, flip=bool(k % 2)))
+        return folder, files, record
+
+    def levels(self, files):
+        return [sorted({round(v[1], 3) for t in wet_rules._body_triangles(f) for v in t}) for f in files]
+
+    def run_apply(self, specs, **record):
+        folder = tempfile.mkdtemp()
+        names = []
+        for k, (cells, level) in enumerate(specs):
+            os.makedirs(os.path.join(folder, str(k)))
+            names.append(shutil.copy(water_scene(os.path.join(folder, str(k)), cells, level, flip=bool(k % 2)), os.path.join(folder, 'f%d.glb' % k)))
+        tiles = ['.' + 'W' * 5]      # the last water cell has no sheet: the step has work to do
+        json.dump(dict(res=1, width=6, height=1, grid=[[0.0] * 8], ponds=[], buildings=[], **record), open(os.path.join(folder, 't_height.json'), 'w'))
+        json.dump({'t': dict(scenes=[dict(path='letsgo/' + os.path.basename(q)) for q in names])}, open(os.path.join(folder, 'scenery.json'), 'w'))
+        wet_rules.apply(folder, 't', fm_of(tiles), log=lambda m: None)
+        return self.levels(names)
+
+    def test_a_lifted_lake_is_kept_against_a_copy_left_underground_in_either_file_order(self):
+        for order in ((8.37, -0.5), (-0.5, 8.37)):
+            _, files, _ = self.made([([0, 1], order[0]), ([0, 1], order[1])])
+            wet_rules.drop_duplicate_sheets(files, None, lakes=[8.37])
+            wet_rules.cover_cells(files, None, lakes=[8.37])
+            kept = [k for k, lv in enumerate(self.levels(files)) if lv]
+            self.assertEqual([order[k] for k in kept], [8.37], order)
+
+    def test_a_lifted_lake_is_kept_by_the_cover_step_even_when_the_copy_below_has_more_triangles(self):
+        _, files, _ = self.made([([0, 1, 2, 3], -0.5), ([0, 1], 8.37)])
+        wet_rules.cover_cells(files, None, lakes=[8.37])
+        self.assertEqual(self.levels(files)[1], [8.37])
+        self.assertEqual(wet_rules.cover_cells([], None, lakes=[8.37]), 0)
+
+    def test_the_recorded_sea_level_keeps_its_copy_though_a_stray_higher_one_has_more_triangles(self):
+        got = self.run_apply([([1, 2, 3, 4], 0.26), ([1, 2], -0.5)], sea_level=-0.5)
+        self.assertEqual(got[1], [-0.5], 'the sea-level sheet is kept over its cells')
+        self.assertEqual(got[0], [0.26], 'the stray keeps the cells nothing else covers')
+
+    def test_the_height_files_lake_level_is_read_by_apply(self):
+        got = self.run_apply([([1, 2], -0.5), ([1, 2], 8.37)], lake_levels=[8.37])
+        self.assertEqual(got, [[], [8.37]])
+
+    def test_with_nothing_recorded_the_most_common_level_decides_as_before(self):
+        got = self.run_apply([([1, 2, 3, 4], 0.26), ([1, 2], -0.5)])
+        self.assertEqual(got[1], [], 'the plurality level (0.26) wins, nothing recorded')
+
+
+class BareCells(unittest.TestCase):
+    """water-cover (BARE): a FireRed water cell no sheet covers gets one at the map's level."""
+
+    def test_a_water_cell_no_sheet_covers_is_bare_and_a_covered_one_is_not(self):
+        folder = tempfile.mkdtemp()
+        sheet = water_scene(folder, [0, 1], -0.5)
+        self.assertEqual(wet_rules.bare_cells([sheet], fm_of(['WWW'])), [(2, 0)])
+        self.assertEqual(wet_rules.bare_cells([sheet], fm_of(['WWW']), skip={(2, 0)}), [], 'a cell this step already draws is not bare')
+        self.assertEqual(wet_rules.bare_cells([sheet], fm_of(['WW.'])), [], 'land is not water')
+
+    def test_a_cell_a_sheet_covers_under_half_of_is_bare(self):
+        folder = tempfile.mkdtemp()
+        sheet = water_scene(folder, [0, 1], -0.5, east=1.1)       # the last cell's east side pulled in to 1.1: x 0.5 .. 1.1 of a cell 0.5 .. 1.5
+        self.assertEqual(wet_rules.bare_cells([sheet], fm_of(['.W'])), [], 'covered over a half')
+        short = water_scene(tempfile.mkdtemp(), [0, 1], -0.5, east=0.75)
+        self.assertEqual(wet_rules.bare_cells([short], fm_of(['.W'])), [(1, 0)])
+
+    def test_apply_lays_a_quad_on_a_water_cell_the_cuts_left_with_no_sheet_at_the_sea_level(self):
+        # (the cut that takes the sheet off a cell inside the map is stood in for by past_rect naming it; cell 3 is dry in Let's Go's files, so the step draws water)
+        folder = tempfile.mkdtemp()
+        tiles = ['.WWW']
+        fm = dict(fm_of(tiles), connections=[dict(direction='right', offset=0, map='n')])
+        maps = dict(t=fm, n=dict(id='n', tiles=['W'], connections=[]))
+        dry = ground_scene(folder, [0, 3], [[0.0] * 8])
+        water = water_scene(folder, [1, 2], -0.5)
+        json.dump(dict(res=1, width=4, height=1, grid=[[0.0] * 4], ponds=[], buildings=[]), open(os.path.join(folder, 't_height.json'), 'w'))
+        json.dump({'t': dict(scenes=[dict(path='letsgo/' + os.path.basename(p)) for p in (dry, water)])}, open(os.path.join(folder, 'scenery.json'), 'w'))
+        real = wet_rules.past_rect
+        wet_rules.past_rect = lambda f, m: {(2, 0)}
+        try:
+            self.assertTrue(wet_rules.apply(folder, 't', fm, log=lambda s: None, maps=maps))
+        finally:
+            wet_rules.past_rect = real
+        added = os.path.join(folder, 't_water.glb')
+        tris = wet_rules._body_triangles(added)
+        xs = sorted({round(sum(v[0] for v in t) / 3) for t in tris})
+        self.assertIn(2, xs, 'a quad on the cell the cut left bare')
+        self.assertEqual({round(v[1], 3) for t in tris for v in t}, {-0.5}, 'at the sea level')
 
 
 if __name__ == '__main__':
