@@ -29,6 +29,7 @@ if (!(Test-Path -LiteralPath $list)) { throw "no models list at $list" }
 $entries = Get-Content -LiteralPath $list -Raw -Encoding UTF8 | ConvertFrom-Json
 $kinds = @($entries | Where-Object { $_.dex -ge 152 -and $_.dex -le 386 -and -not $_.form_of -and -not $_.mega_of -and $_.PSObject.Properties['bd_key'] } | Sort-Object { [int]$_.dex })
 $forms = @($entries | Where-Object { ($_.form_of -or $_.mega_of) -and $_.source -eq 'bdsp' })
+if ($Only) { $Only = @($Only | ForEach-Object { $_ -split ',' } | Where-Object { $_ }) }   # -File hands 'a,b' over as one string
 if ($Only) { $kinds = @($kinds | Where-Object { $Only -contains $_.key }) }
 if (-not $Report) { $Report = Join-Path $fb ('reports\bd-kinds-' + (Get-Date -Format 'yyyyMMdd-HHmm') + '.txt') }
 $stamp = [IO.Path]::GetFileNameWithoutExtension($Report)

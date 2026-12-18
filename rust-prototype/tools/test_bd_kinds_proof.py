@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPT = os.path.join(HERE, 'bd-kinds-proof.ps1')
+SCRIPT = os.environ.get('BD_KINDS_SCRIPT') or os.path.join(HERE, 'bd-kinds-proof.ps1')
 POWERSHELL = shutil.which('powershell') or shutil.which('pwsh')
 
 FAKE = r'''
