@@ -660,7 +660,19 @@
       ],
       "makes": {
         "flags": [
-          {"name": "FLAG_HIDE_POKEMON_MANSION_B1F_SECRET_KEY", "number": "0x1A8"}
+          {"name": "FLAG_HIDE_POKEMON_MANSION_B1F_SECRET_KEY", "number": "0x1A8"},
+          {"name": "FLAG_HIDE_SEAFOAM_1F_BOULDER_1", "number": "0x040"},
+          {"name": "FLAG_HIDE_SEAFOAM_1F_BOULDER_2", "number": "0x041"},
+          {"name": "FLAG_HIDE_SEAFOAM_B1F_BOULDER_1", "number": "0x042"},
+          {"name": "FLAG_HIDE_SEAFOAM_B1F_BOULDER_2", "number": "0x043"},
+          {"name": "FLAG_HIDE_SEAFOAM_B2F_BOULDER_1", "number": "0x044"},
+          {"name": "FLAG_HIDE_SEAFOAM_B2F_BOULDER_2", "number": "0x045"},
+          {"name": "FLAG_HIDE_SEAFOAM_B3F_BOULDER_3", "number": "0x048"},
+          {"name": "FLAG_HIDE_SEAFOAM_B3F_BOULDER_5", "number": "0x04A"},
+          {"name": "FLAG_HIDE_ARTICUNO", "number": "0x082"},
+          {"name": "FLAG_FOUGHT_ARTICUNO", "number": "0x2BE"},
+          {"name": "FLAG_STOPPED_SEAFOAM_B3F_CURRENT", "number": "0x2D2"},
+          {"name": "FLAG_STOPPED_SEAFOAM_B4F_CURRENT", "number": "0x2D3"}
         ],
         "vars": [],
         "items": [
@@ -918,7 +930,25 @@
           {"name": "FLAG_ENABLE_SHIP_BIRTH_ISLAND", "number": "0x84B"},
           {"name": "FLAG_RECEIVED_AURORA_TICKET", "number": "0x2A7"},
           {"name": "FLAG_ENABLE_SHIP_NAVEL_ROCK", "number": "0x84A"},
-          {"name": "FLAG_RECEIVED_MYSTIC_TICKET", "number": "0x2A8"}
+          {"name": "FLAG_RECEIVED_MYSTIC_TICKET", "number": "0x2A8"},
+          {"name": "FLAG_WORLD_MAP_PALLET_TOWN", "number": "0x890"},
+          {"name": "FLAG_WORLD_MAP_VIRIDIAN_CITY", "number": "0x891"},
+          {"name": "FLAG_WORLD_MAP_PEWTER_CITY", "number": "0x892"},
+          {"name": "FLAG_WORLD_MAP_CERULEAN_CITY", "number": "0x893"},
+          {"name": "FLAG_WORLD_MAP_LAVENDER_TOWN", "number": "0x894"},
+          {"name": "FLAG_WORLD_MAP_VERMILION_CITY", "number": "0x895"},
+          {"name": "FLAG_WORLD_MAP_CELADON_CITY", "number": "0x896"},
+          {"name": "FLAG_WORLD_MAP_FUCHSIA_CITY", "number": "0x897"},
+          {"name": "FLAG_WORLD_MAP_CINNABAR_ISLAND", "number": "0x898"},
+          {"name": "FLAG_WORLD_MAP_INDIGO_PLATEAU_EXTERIOR", "number": "0x899"},
+          {"name": "FLAG_WORLD_MAP_SAFFRON_CITY", "number": "0x89A"},
+          {"name": "FLAG_WORLD_MAP_ONE_ISLAND", "number": "0x89B"},
+          {"name": "FLAG_WORLD_MAP_TWO_ISLAND", "number": "0x89C"},
+          {"name": "FLAG_WORLD_MAP_THREE_ISLAND", "number": "0x89D"},
+          {"name": "FLAG_WORLD_MAP_FOUR_ISLAND", "number": "0x89E"},
+          {"name": "FLAG_WORLD_MAP_FIVE_ISLAND", "number": "0x89F"},
+          {"name": "FLAG_WORLD_MAP_SEVEN_ISLAND", "number": "0x8A0"},
+          {"name": "FLAG_WORLD_MAP_SIX_ISLAND", "number": "0x8A1"}
         ],
         "vars": [
           {"name": "VAR_MAP_SCENE_POKEMON_LEAGUE", "number": "0x4068", "value": 0},
@@ -926,7 +956,8 @@
         ],
         "items": [
           {"item": "ITEM_AURORA_TICKET", "quantity": 1},
-          {"item": "ITEM_MYSTIC_TICKET", "quantity": 1}
+          {"item": "ITEM_MYSTIC_TICKET", "quantity": 1},
+          {"item": "ITEM_HM02", "quantity": 1}
         ],
         "place": {"map": "pallet"},
         "team": {"leader": "TRAINER_CHAMPION_FIRST_CHARMANDER"},
