@@ -95,6 +95,47 @@ class Wet(unittest.TestCase):
         self.assertEqual(got['raised'], [((2, 0), 0.0, 'grass01_com')])
         self.assertEqual(got['dry'], set())
 
+    def kinded(self, folder, quads, name='kinded.glb'):
+        """A ground file whose materials carry Let's Go kinds: quads [(x, material, kind, y)], one cell each, with a picture rate."""
+        g = gf2glb.GLB()
+        by = {}
+        for x, mat, kind, y in quads:
+            by.setdefault((mat, kind), []).append((x, y))
+        prims = []
+        for (mat, kind), cells in sorted(by.items()):
+            mi = g.material(mat, None, False, True, extras=dict(kind=kind, shader='FieldGroundShader01', tex=[], cloud=-1))
+            pos, uvs, idx = [], [], []
+            for x, y in cells:
+                b = len(pos)
+                for dx, dz in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)):
+                    pos.append((x + dx, y, dz))
+                    uvs.append((0.25 * (x + dx), 0.25 * dz))
+                idx += [b, b + 2, b + 1, b, b + 3, b + 2]
+            prims.append(dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * len(pos), 'VEC3'), TEXCOORD_0=g.acc(uvs, 'VEC2')),
+                              indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mi, mode=4))
+        g.j['meshes'].append(dict(primitives=prims))
+        g.j['nodes'].append(dict(name='land', mesh=0))
+        g.j['scenes'][0]['nodes'].append(0)
+        path = os.path.join(folder, name)
+        g.save(path)
+        return path
+
+    def test_a_raised_cell_wears_the_ground_never_a_card_lying_on_it(self):
+        # GRASS-TUFTS E: the dry cells beside the water have a grass card (kind 4, higher) over the ground (kind 1): the raised cell wears the ground.
+        tiles = ['.....']
+        folder = tempfile.mkdtemp()
+        grid = [[0.0] * 7]
+        land = self.kinded(folder, [(x, 'grass01_com', 1, 0.0) for x in range(5)] + [(x, 'grass_s03', 4, 0.05) for x in (1, 3)])
+        files = [land, water_scene(folder, [2], 0.5)]
+        got = wet_rules.plan(fm_of(tiles), files, grid, 1)
+        self.assertEqual([m for _, _, m in got['raised']], ['grass01_com'])
+        # A cell with only a kind-0 deck beside it still gives the deck.
+        folder = tempfile.mkdtemp()
+        land = self.kinded(folder, [(x, 'grass01_com', 1, 0.0) for x in (0, 2, 4)] + [(x, 'bridge01_com', 0, 0.0) for x in (1, 3)])
+        files = [land, water_scene(folder, [2], 0.5)]
+        got = wet_rules.plan(fm_of(tiles), files, grid, 1)
+        self.assertEqual([m for _, _, m in got['raised']], ['bridge01_com'])
+
     def test_a_walkable_cell_among_water_cells_is_raised_to_the_water_not_to_the_bed_beside_it(self):
         # water-flood (Seafoam B3F): the pool's cells are FireRed water over a bed ground at -2.0; a walkable cell in the pool took that bed's level and stayed under the
         # sheet. Neighbours that are FireRed water are a bed, not land to take a level from: with no land beside it the cell comes up to the water's own level.

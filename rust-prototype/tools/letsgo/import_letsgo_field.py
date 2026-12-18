@@ -2931,6 +2931,16 @@ def map_door_panels(mid, placed, models, out, log, fm):
     return None, dict(failed=why)
 
 
+def released_cut_cards(out, models, log=print):
+    """GRASS-TUFTS C: the grass cards of each released map's model files are cut as every other map's (gf2glb.recut_cards: the released importer
+    has none of the card rules), from the model the map was made from. Run before the pictures are written again with their chains."""
+    for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
+        rec = models.get('area02', RELEASED_MODEL[mid], (RELEASED_ROOT[0], RELEASED_ROOT[1], SCALE))
+        for f in sorted(os.listdir(out)):
+            if re.fullmatch(re.escape(mid) + r'_\d+\.glb', f):
+                log(f'{f}: {gf2glb.recut_cards(os.path.join(out, f), rec["m"], rec["texdir"])} grass card material(s) cut from their own tufts')
+
+
 def released_door_panels(out, models, fms, log=print):
     """The door panels of each released map (add_door_panels), each a door step of its own: a map whose step fails keeps its entry as the
     released importer wrote it (no door scene, no records) and the next map is still done."""
@@ -5786,6 +5796,7 @@ def main(romfs, out, work, only=None, log=print):
                     subprocess.run([sys.executable, '-I', '-u', released, romfs, out], check=True)
                     if held:      # the released importer starts its manifest empty: the entries of the maps this run does not make stay
                         json.dump(keep_entries(held, json.load(open(path_, encoding='utf-8'))), open(path_, 'w', encoding='utf-8'), indent=1)
+                released_cut_cards(out, Models(romfs, work), log=lambda *a: print(*a, flush=True))
                 # The released importer writes its pictures as PNG with no chain: they are written again with their chains and ramps clamped, as
                 # every other picture of the game (mips.py, row scenery-textures-decoded); nothing else of the released files changes.
                 for mid in sorted(m for m, v in MAPS.items() if v.get('released')):

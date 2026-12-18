@@ -81,6 +81,14 @@ def plan(fm, files, grid, res):
         """Let's Go's water is the top surface of every sample of the cell."""
         return all((_top(layers, j, i) or (0, '', ''))[1] == 'water' for j, i in _cell_samples(x, z, res))
 
+    ground_kind = {}
+
+    def is_ground(name):
+        """Whether the material is of Let's Go's ground kind (read once from its file)."""
+        if name not in ground_kind:
+            ground_kind[name] = bool(rates.get(name)) and _kind(rates[name][1], name) == gf2glb.KIND_GROUND
+        return ground_kind[name]
+
     walkable = {(x, z) for z in range(h) for x in range(w) if area_rules.walkable(fm, x, z) and fm['tiles'][z][x] != 'L'}
     wet = {c for c in walkable if any_sunk(*c)}
     # W1: outward from the dry walkable cells: a wet cell takes the lowest level of the cells with ground round it and the ground material of the first of them.
@@ -89,6 +97,15 @@ def plan(fm, files, grid, res):
         samples = [grid[j][i] for j, i in _cell_samples(x, z, res)]
         level[(x, z)] = sum(samples) / len(samples)
         lands = [t[2] for t in (_top(layers, j, i) for j, i in _cell_samples(x, z, res)) if t is not None and t[1] == 'land']
+        # GRASS-TUFTS E: a raised cell wears a ground, never a card lying on it (a tuft card is the highest 'land' sample of the bank, its material a
+        # card's: it drew the cell as straight-edged greens): of each sample the highest land surface of Let's Go's ground kind, the commonest of those;
+        # a cell with none (a bridge deck, paving, a cave floor) offers the top surface, as before.
+        grounds = []
+        for j, i in _cell_samples(x, z, res):
+            own = [t for t in layers.get((j, i), []) if t[1] == 'land' and is_ground(t[2])]
+            if own and (_top(layers, j, i) or (0, '', ''))[1] == 'land':
+                grounds.append(max(own)[2])
+        lands = grounds or lands
         if lands:
             material[(x, z)] = max(sorted(set(lands)), key=lands.count)
     body_names = {n for n, (_, path) in rates.items() if scenery_kinds.is_water(n.split('|')[0]) and _kind(path, n) == gf2glb.KIND_WATER}
