@@ -115,8 +115,9 @@ pub(super) const SHOTS: [Shot; 7] = [
     },
     Shot {
         name: "sevii",
-        start: ("four_island", Cell(17, 16)),
-        // Up the stairs-like gap at (16, 13) to (16, 10), then east to (17, 10): the cliff wall (17, 11) is then behind him.
+        start: ("four_island", Cell(9, 12)),
+        // North along the west edge of the plateau to (9, 10), then east along it to (17, 10): ten steps by the game's own way-finding
+        // (read from a probe of the real world data, 12-18), the cliff wall south of him.
         waypoints: &[("four_island", Cell(17, 10))],
         hour: 12.,
         follower: Some("SPECIES_PIKACHU"),

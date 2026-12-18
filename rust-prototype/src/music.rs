@@ -274,7 +274,7 @@ pub(super) fn update(
     mut told: Local<bool>,
     mut script: ResMut<super::script_music::ScriptMusic>,
     gate: Option<Res<super::title_gate::TitleGate>>,
-    capture: Res<super::reel::SoundCapture>,
+    capture: Option<Res<super::reel::SoundCapture>>,
 ) {
     // The song is read while the title's cover is up and played at the lift, not before (title_gate.rs, ST-4).
     let held = !super::title_gate::allows(gate.as_deref());
@@ -432,7 +432,7 @@ pub(super) fn update(
         }
         return;
     }
-    let Some(_gate) = music_gate(music.silent, window.visible, window.focused, capture.active()).filter(|_| p.music) else {
+    let Some(_gate) = music_gate(music.silent, window.visible, window.focused, capture.as_ref().is_some_and(|c| c.active())).filter(|_| p.music) else {
         // Music switched off, or a test run: silence. The window hidden or behind another: the song is kept where
         // it is (the sound device is closed, so nothing of it is played), to go on from there when the player
         // comes back; any other song is dropped.

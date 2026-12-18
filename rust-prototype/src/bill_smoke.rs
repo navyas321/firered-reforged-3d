@@ -182,7 +182,7 @@ pub(super) fn drive(
     mut exit: MessageWriter<AppExit>,
     (loaded, fade): (Res<super::scenery_loaded::SceneryLoaded>, Res<super::fade::Fade>),
     loading: super::smoke_clock::Loading,
-    mut sound: ResMut<super::reel::SoundCapture>,
+    mut sound: Option<ResMut<super::reel::SoundCapture>>,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -249,7 +249,9 @@ pub(super) fn drive(
         sm.filmed = sm.rolling && fade.alpha() < 1.;
         if sm.filmed {
             sm.asked += 1;
-            sound.film(sm.asked);
+            if let Some(sound) = sound.as_mut() {
+                sound.film(sm.asked);
+            }
             c.spawn(Screenshot::primary_window()).observe(super::reel::save_frame::<BillSmoke>(dir.join(format!("frame-{:05}.png", sm.asked))));
         }
         if let Some((spot, face)) = sm.approach {
