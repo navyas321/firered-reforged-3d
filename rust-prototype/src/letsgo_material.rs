@@ -920,6 +920,7 @@ pub(super) fn swap(
         let scroll: Vec<f32> = lg["scroll"].as_array().into_iter().flatten().filter_map(|x| x.as_f64()).map(|x| x as f32).collect();
         let sc = |i: usize| *scroll.get(i).unwrap_or(&0.);
         let mut std = base.clone();
+        std.uv_transform = leaf_uv_transform(shader, std.uv_transform);
         std.alpha_mode = whole_water(kind, std.alpha_mode);
         if eye {
             std.reflectance = 0.;
@@ -1138,8 +1139,11 @@ pub(super) fn plain_broadleaf_trees(
 /// The picture transform a material is drawn with: a Let's Go broadleaf tree (FieldTreeShader04 or 05) reads its leaf picture from the
 /// bottom (v -> 1 - v), after any transform the file gave; every other material keeps the one it has.
 fn leaf_uv_transform(shader: &str, current: Affine2) -> Affine2 {
-    let _ = shader;
-    current // STUB
+    if !uses_ramp(shader) {
+        return current;
+    }
+    // (u, v) -> (u, 1 - v), applied after the transform the file carries.
+    Affine2::from_cols(Vec2::new(1.0, 0.0), Vec2::new(0.0, -1.0), Vec2::new(0.0, 1.0)) * current
 }
 
 /// How far the camera's view of the player is faded through scenery (S-12): the radius round the line from the eye to the
