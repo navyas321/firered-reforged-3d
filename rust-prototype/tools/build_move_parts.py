@@ -48,6 +48,8 @@ FORMS = {
     'wall':      dict(kind='mesh', shape='cylinder', path='at_user', r=0.55, life=24, white=0.1, pulse=True),
     'glow':      dict(kind='mesh', shape='glow', path='at_target', r=0.3, life=14, white=0.4, pulse=True),
     'glow_user': dict(kind='mesh', shape='glow', path='at_user', r=0.3, life=16, white=0.4, pulse=True),
+    # The whole screen, not a battler (FLASH's AnimTask_Flash, HAZE's scrolling fog): halfway between the two, the middle of the frame.
+    'glow_mid':  dict(kind='mesh', shape='glow', path='mid', r=0.8, life=16, white=0.6, pulse=True),
     'splat':     dict(kind='mesh', shape='ring', path='at_target', r=0.25, life=8, white=0.6, grow=[0.2, 1.4]),
     'star':      dict(kind='mesh', shape='glow', path='orbit', r=0.1, life=14, white=0.7, count=3),
     'eye':       dict(kind='mesh', shape='glow', path='at_user', r=0.12, life=20, white=0.7, pulse=True),
@@ -70,8 +72,10 @@ FORMS = {
     'shards':    dict(kind='emitter', picture='shard', path='scatter', size=[0.1, 0.05], life=0.45, speed=1.5, spread=180, gravity=2.2, count=4),
     'rocks':     dict(kind='emitter', picture='shard', path='fall', size=[0.14, 0.12], life=0.5, speed=0.6, spread=20, gravity=2.6, count=2),
     'smoke':     dict(kind='emitter', picture='puff', path='at_target', size=[0.12, 0.3], life=0.6, speed=0.3, spread=60, gravity=-0.5, count=4, blend='alpha'),
+    'smoke_mid': dict(kind='emitter', picture='puff', path='mid', size=[0.12, 0.3], life=0.6, speed=0.3, spread=60, gravity=-0.5, count=4, blend='alpha'),
     'dust':      dict(kind='emitter', picture='puff', path='at_target', size=[0.1, 0.28], life=0.5, speed=0.5, spread=120, gravity=0.2, count=4, blend='alpha'),
     'sparkles':  dict(kind='emitter', picture='spark', path='at_target', size=[0.07, 0.03], life=0.6, speed=0.4, spread=180, gravity=-0.2, count=3),
+    'sparkles_mid': dict(kind='emitter', picture='spark', path='mid', size=[0.07, 0.03], life=0.6, speed=0.4, spread=180, gravity=-0.2, count=3),
     'notes':     dict(kind='emitter', picture='ring', path='travel', size=[0.06, 0.1], life=0.6, speed=0.5, spread=30, gravity=-0.3, count=2),
     'hearts':    dict(kind='emitter', picture='spark', path='rise', size=[0.1, 0.07], life=0.7, speed=0.5, spread=40, gravity=-0.5, count=2),
     'bubbles':   dict(kind='emitter', picture='ring', path='rise', size=[0.06, 0.1], life=0.7, speed=0.4, spread=50, gravity=-0.4, count=3),
@@ -82,6 +86,7 @@ FORMS = {
     'spores':    dict(kind='emitter', picture='soft', path='at_target', size=[0.06, 0.05], life=0.7, speed=0.3, spread=180, gravity=0.3, count=4),
     'gas':       dict(kind='emitter', picture='puff', path='travel', size=[0.1, 0.3], life=0.6, speed=0.5, spread=30, gravity=-0.1, count=3, blend='alpha'),
     'mist':      dict(kind='emitter', picture='soft', path='at_target', size=[0.15, 0.35], life=0.8, speed=0.2, spread=180, gravity=0.0, count=3, blend='alpha'),
+    'mist_mid':  dict(kind='emitter', picture='soft', path='mid', size=[0.15, 0.35], life=0.8, speed=0.2, spread=180, gravity=0.0, count=3, blend='alpha'),
     'whirl':     dict(kind='emitter', picture='streak', path='orbit', size=[0.08, 0.04], life=0.6, speed=0.8, spread=180, gravity=0.0, count=3, trail=True),
     'fall_stuff': dict(kind='emitter', picture='soft', path='fall', size=[0.08, 0.06], life=0.5, speed=0.6, spread=40, gravity=1.5, count=3),
     'rain':      dict(kind='emitter', picture='drop', path='fall', size=[0.05, 0.04], life=0.5, speed=1.0, spread=10, gravity=2.2, count=4),
@@ -274,12 +279,12 @@ OWN_FORMS = {
     'MOVE_MAGNITUDE': ['dust', 'rocks'],
     # The seven that remained bare under MO-1 (the full 536-move battle-looks smoke of the 1.0.0 candidate 3 saw 'its look drew nothing'; none was in the
     # 315-move list, Let's Go has timelines for them): FireRed plays screen tasks only for them as for the four above.
-    'MOVE_CONFUSION': ['ring_in', 'sparkles'],
+    'MOVE_CONFUSION': ['glow_user', 'ring_in', 'sparkles'],      # the attacker's phase (it shakes and cycles to white), then the target's
     'MOVE_FAKE_OUT': ['glow', 'splat'],
-    'MOVE_FLASH': ['glow', 'sparkles'],
+    'MOVE_FLASH': ['glow_mid', 'sparkles_mid'],      # AnimTask_Flash lights the whole screen: no battler
     'MOVE_GROWTH': ['ring_user', 'leaves'],
     'MOVE_HARDEN': ['wall', 'glow_user'],
-    'MOVE_HAZE': ['mist', 'smoke'],
+    'MOVE_HAZE': ['mist_mid', 'smoke_mid'],      # the fog scrolls over the whole screen and all battlers blend to black
     'MOVE_PSYCHIC': ['ring_in', 'eye'],
 }
 
