@@ -30,6 +30,8 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 Coming (each line is struck if its fix does not make the cut):
 
 - [coming] **Towns get their decoration houses back.** Houses Let's Go draws beside a town's b- [coming] **Pallet Town's pond** is drawn as one water, with no darker patch beside a lighter strip.
+- [coming] **Towns get their decoration houses back.** Houses Let's Go draws beside a town's buildings, on cells FireRed does not let you walk on, were left out of some towns: Celadon City, Cerulean City, Fuchsia City, Vermilion City, Saffron City and some of the Sevii islands show them again.
+- [coming] **Pallet Town's pond** is drawn as one water, with no darker patch beside a lighter strip.
 
 (Draft: the lines above Coming are merged on the line. Each Coming line is added to the list above when its fix merges; nothing is promised for them until then.)
 
