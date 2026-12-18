@@ -106,12 +106,12 @@ def plan(fm, files, grid, res):
             y, name = min(sorted(sea[near]), key=lambda t: t[1])
             water.append(((x, z), y, name))
     # W7 (BUG-c3924eae): the level of the water over each FireRed water cell, for the bed cut (`cut_ground`'s `deep`): the lowest water surface of
-    # Let's Go's own water in the cell's samples, else the level of the water this step draws there.
+    # Let's Go's own water (a water BODY: never a rock named for the sea, whose foot is not the water's level) in the cell's samples, else the level of the water this step draws there.
     deep = {}
     for z in range(h):
         for x in range(w):
             if fm['tiles'][z][x] == 'W':
-                ys = [y for j, i in _cell_samples(x, z, res) for y, cls, _ in layers.get((j, i), []) if cls == 'water']
+                ys = [y for j, i in _cell_samples(x, z, res) for y, cls, name in layers.get((j, i), []) if cls == 'water' and name in body]
                 if ys:
                     deep[(x, z)] = min(ys)
     for c, y, _ in water:
@@ -153,7 +153,7 @@ def plan(fm, files, grid, res):
                     if n in deep or fm['tiles'][n[1]][n[0]] == 'W' if (0 <= n[0] < w and 0 <= n[1] < h) else False:
                         continue
                     if 0 <= n[0] < w and 0 <= n[1] < h:
-                        ys = [yy for j, i in _cell_samples(n[0], n[1], res) for yy, cls, _ in layers.get((j, i), []) if cls == 'water']
+                        ys = [yy for j, i in _cell_samples(n[0], n[1], res) for yy, cls, name in layers.get((j, i), []) if cls == 'water' and name in body]
                         if ys:
                             deep.setdefault(n, min(ys))
         for (x, z), y in sorted(list(deep.items())):
@@ -870,10 +870,11 @@ def cut_submerged(path, deep):
 # is never touched.
 
 
-def shore_quarter(qx, qz, tiles):
+def shore_quarter(qx, qz, tiles, beyond=frozenset()):
     """Whether the quarter cell (qx, qz) (a FireRed cell is 2 by 2 of them: cell k's are 2k and 2k+1, the west/north one first) is the shore's:
     on a FireRed water cell it is when the cell beside it on its own side in x or in z, or the one diagonal to it, is not water, or is past the
-    map's edge (a connected map's: left alone); on a cell that is not water it is always (nothing there is the foam's to take)."""
+    map's edge unless a connected map draws water there (`beyond`, past_water: the body runs on, its foam is no shore's); on a cell that is not water it is
+    always (nothing there is the foam's to take)."""
     w, h = len(tiles[0]), len(tiles)
     cx, cz = qx >> 1, qz >> 1
     if not (0 <= cx < w and 0 <= cz < h) or tiles[cz][cx] != 'W':
@@ -881,6 +882,8 @@ def shore_quarter(qx, qz, tiles):
     dx = -1 if qx & 1 == 0 else 1
     dz = -1 if qz & 1 == 0 else 1
     for nx, nz in ((cx + dx, cz), (cx, cz + dz), (cx + dx, cz + dz)):
+        if (nx, nz) in beyond:
+            continue
         if not (0 <= nx < w and 0 <= nz < h) or tiles[nz][nx] != 'W':
             return True
     return False
@@ -925,7 +928,7 @@ def runs_across(tiles, tri):
     return out > 2.0 * max(along, 1e-6) and out > 0.5
 
 
-def take_foam(path, tiles):
+def take_foam(path, tiles, beyond=frozenset()):
     """W5 (BUG-1f182ae4): Let's Go's shore foam (a part of a water-kind material, E6's rule, not a name: the wave kind, FieldWaterShader02, whose
     pieces rise over the water) stands at ITS shore. Where FireRed's water is wider than Let's Go's the cut leaves a ribbon of it standing in
     open water (Pallet's pond: 8 triangles at x 8.7 to 8.9, up to 0.22 over the water, across a pond that runs to x 10.5). On FireRed's water
@@ -979,7 +982,7 @@ def take_foam(path, tiles):
                     xs, zs = [c[0] for c in corners], [c[1] for c in corners]
                     near = {(qx, qz) for qx in range(math.floor(min(xs) + 0.5), math.floor(max(xs) + 0.5) + 1)
                             for qz in range(math.floor(min(zs) + 0.5), math.floor(max(zs) + 0.5) + 1)}
-                    stay = {q for q in near if shore_quarter(q[0], q[1], tiles)}
+                    stay = {q for q in near if shore_quarter(q[0], q[1], tiles, beyond)}
                     pieces = None if stay == near else tile_clip.clip_to_cells(corners, stay)
                     if pieces is None:
                         keep += ks
@@ -1274,7 +1277,8 @@ def apply(out, mid, fm, log=print, maps=None):
     # W5: shore foam stands at its shore (take_foam), whatever else the step does on this map.
     sea = heights.get('water') is not None      # a harbour's sea and its foam are the harbour rules' (E6)
     foam_before = [] if sea else foam_triangles(files)
-    foam = [0 if sea else take_foam(f, fm['tiles'])[0] for f in files]
+    beyond = past_water(fm, maps) if maps is not None else set()
+    foam = [0 if sea else take_foam(f, fm['tiles'], beyond)[0] for f in files]
     strips = [] if sea else shore_strips(fm['tiles'], foam_before, foam_triangles(files))
     if any(foam) or strips:
         for e, f, n in zip(entry['scenes'], files, foam):
