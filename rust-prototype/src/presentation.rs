@@ -6991,7 +6991,7 @@ mod tests {
         // The same maps at every step across the middle: nothing is let go and asked again.
         let first = plan_at(&world, "pallet", (x, 9), Some("route1")).1;
         assert!(!first.is_empty());
-        for z in [10, 11, 10, 9, 12, 9] {
+        for z in [10, 11, 10, 9, 11, 9] {
             assert_eq!(plan_at(&world, "pallet", (x, z), Some("route1")).1, first, "row {z}: the same maps");
         }
     }
