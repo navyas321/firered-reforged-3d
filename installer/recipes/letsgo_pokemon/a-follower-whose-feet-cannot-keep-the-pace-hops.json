@@ -1,0 +1,7 @@
+{
+  "id": "a-follower-whose-feet-cannot-keep-the-pace-hops",
+  "areas": "all",
+  "changes": "Setup now measures, for each Let's Go Pokémon, the lowest of FireRed's two paces (walking and running) at which the clip the game plays for it is held below its true speed and its feet slide over six centimetres a step, and writes it down. A Pokémon that follows you hops on its standing pose at that pace and above, as the ones with no walking clip already do; below it, it plays its clip as before.",
+  "gains": "Pokémon that follow you whose feet could not keep the pace hopping along instead of sliding over the ground",
+  "at": "1.2.0"
+}
