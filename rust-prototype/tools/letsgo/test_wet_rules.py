@@ -415,6 +415,51 @@ class Wet(unittest.TestCase):
         self.assertEqual(self.fade_alphas(folder, 's1.glb', quad_s, edge, south, {(1, -1), (2, -1), (3, -1)}), [0.9, 0.9, 0.9, 0.9], "south map: its north edge meets water")
         self.assertEqual(self.fade_alphas(folder, 'n2.glb', quad_n, edge, north, set()), [0.5, 0.5, 0.9, 0.9], "no connected water: the fade stays")
 
+    def fade_map(self, tiles, pos, alphas, fm=None, maps=None, idx=(0, 1, 2, 0, 2, 3)):
+        """apply() on a map whose sheet already covers its water (the step adds none), the sheet's vertex alphas as given; returns the alphas after."""
+        folder = tempfile.mkdtemp()
+        w, h = len(tiles[0]), len(tiles)
+        dry = ground_scene(folder, [0], [[0.0] * (w + 1) for _ in range(h + 1)])
+        sheet = os.path.join(folder, 'sheet.glb')
+        g = gf2glb.GLB()
+        mi = g.material('sea_com', None, False, True, color=(0.35, 0.5, 0.95, 1.0), extras=SHADER)
+        n = len(pos)
+        prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * n, 'VEC3'),
+                                    TEXCOORD_0=g.acc([(0.0, 0.0)] * n, 'VEC2'), COLOR_0=g.acc([(1.0, 1.0, 1.0, a) for a in alphas], 'VEC4')),
+                    indices=g.acc(list(idx), 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
+        g.j['meshes'].append(dict(primitives=[prim]))
+        g.j['nodes'].append(dict(name='sheet', mesh=0))
+        g.j['scenes'][0]['nodes'].append(0)
+        g.save(sheet)
+        json.dump(dict(res=1, width=w, height=h, grid=[[0.0] * (w + 1) for _ in range(h + 1)], ponds=[], buildings=[]), open(os.path.join(folder, 't_height.json'), 'w'))
+        json.dump({'t': dict(scenes=[dict(path='letsgo/' + os.path.basename(q)) for q in (dry, sheet)])}, open(os.path.join(folder, 'scenery.json'), 'w'))
+        wet_rules.apply(folder, 't', fm or fm_of(tiles), log=lambda s: None, maps=maps)
+        import struct as st
+        j, b = glb_merge.read(sheet)
+        a = j['accessors'][j['meshes'][0]['primitives'][0]['attributes']['COLOR_0']]
+        v = j['bufferViews'][a['bufferView']]
+        return [round(st.unpack_from('<f', b, v.get('byteOffset', 0) + a.get('byteOffset', 0) + k * 16 + 12)[0], 3) for k in range(n)]
+
+    def test_the_fade_is_lifted_on_a_map_where_the_step_adds_no_water(self):
+        # water-dress: an inner pond only (no sea, no water or bed to add): Let's Go's fade stays in the shore half of a shore cell and the
+        # interior carries the open-water value. The call used to sit behind "the step added water or a bed".
+        tiles = ['.....', '.WWW.', '.WWW.', '.WWW.', '.....']
+        # one sheet over the whole pond (cells 1-3), its centre faded 0.5 as is its corner (0.5, 0.5) in the shore half
+        pos = [(2.0, -0.5, 2.0), (0.5, -0.5, 0.5), (3.5, -0.5, 0.5), (3.5, -0.5, 3.5), (0.5, -0.5, 3.5)]
+        idx = (0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 1)
+        self.assertEqual(self.fade_map(tiles, pos, [0.5, 0.5, 0.9, 0.9, 0.9], idx=idx), [0.9, 0.5, 0.9, 0.9, 0.9], "the interior is 0.9, the shore half keeps 0.5")
+
+    def test_the_fade_at_a_sheet_edge_that_meets_a_connected_maps_water_is_lifted_with_nothing_else_to_do(self):
+        tiles = ['.....', '.WWW.', '.WWW.']
+        fm = dict(fm_of(tiles), connections=[dict(direction='down', offset=0, map='s')])
+        maps = dict(t=fm, s=dict(id='s', tiles=['.WWW.', '.WWW.', '.....'], connections=[]))
+        # one sheet over the pond (cells 1-3, rows 1-2); the vertex (2.0, 2.5) on its south edge is faded 0.5
+        pos = [(2.0, -0.5, 1.5), (0.5, -0.5, 0.5), (3.5, -0.5, 0.5), (3.5, -0.5, 2.5), (2.0, -0.5, 2.5), (0.5, -0.5, 2.5)]
+        idx = (0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 1)
+        alphas = [0.9, 0.9, 0.9, 0.5, 0.5, 0.5]
+        self.assertEqual(self.fade_map(tiles, pos, alphas, fm, maps, idx)[4], 0.9, "the edge meets the connected map's water: the open-water value")
+        self.assertEqual(self.fade_map(tiles, pos, alphas, None, None, idx)[4], 0.5, "no connected water there: the fade stays")
+
     def test_the_water_this_step_adds_takes_the_vertex_colour_of_the_water_beside_it(self):
         # BUG-c3924eae (W7a): Let's Go's pond sheet carries COLOR_0 (1, 1, 1, 0.898) on every vertex; the quads drawn beside it had none and drew dark.
         tiles = ['..WWW.']

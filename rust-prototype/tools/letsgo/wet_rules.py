@@ -593,6 +593,19 @@ def bare_cells(files, fm, skip=()):
     return out
 
 
+def fade_step(mid, fm, files, entry, maps):
+    """W9 on a map's own sheets, whatever else the step did on it. True when a file changed (its entry's hash is set again)."""
+    if not BANK_ON:
+        return False
+    beyond = past_water(fm, maps) if maps is not None else set()
+    changed = False
+    for e, f in zip(entry['scenes'], files):
+        if lift_fade(f, fm['tiles'], beyond):
+            e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
+            changed = True
+    return changed
+
+
 def lift_fade(path, tiles, beyond):
     """W9 (BUG-c3924eae, v3, count 3): the water sheet's vertex alpha is Let's Go's open-water value (the file's highest) on every vertex that lies in the
     interior of FireRed's water: its fade (0.9 down to 0.5 over a strip at the sheet's edge) stays only in the shore half of a shore cell. A cell past the
@@ -1661,11 +1674,12 @@ def apply(out, mid, fm, log=print, maps=None):
         added = BANK_ON and any('W' in row for row in fm['tiles']) and bank_step(out, mid, fm, files, entry, heights, res, water, log, skip_present=True)
         # water-bedless: no ground under a sheet near the shore: the bed the pond rule lays (W7f) also here.
         added = bool(BANK_ON and bed_step(out, mid, fm, files, entry, heights, res, got, bedless_near(fm, files), log)) or bool(added)
-        if added:
+        faded = fade_step(mid, fm, files, entry, maps)
+        if added or faded:
             with open(mpath + '.part', 'w', encoding='utf-8') as fh:
                 json.dump(manifest, fh, indent=1)
             os.replace(mpath + '.part', mpath)
-        return any(foam) or bool(strips) or bool(added)
+        return any(foam) or bool(strips) or bool(added) or faded
     before = [row[:] for row in heights['grid']]
     # The fills (scenery.json `fills`) stand on the ground as the import seated them (standing_glb.seat_fill): on a map that keeps its own
     # ground, outdoors, the ground the game draws (terrain.DrawnGround), read here before this step cuts it; elsewhere the grid.
@@ -1745,6 +1759,11 @@ def apply(out, mid, fm, log=print, maps=None):
                 past_gone += gone
     if not got['raised'] and not water and not any(changed):
         log("%s: wet rules W3: %d cell(s) past the edge on a connected map's water, nothing drawn above the level" % (mid, len(past)))
+        if fade_step(mid, fm, files, entry, maps):
+            with open(mpath + '.part', 'w', encoding='utf-8') as fh:
+                json.dump(manifest, fh, indent=1)
+            os.replace(mpath + '.part', mpath)
+            return True
         return False
     for e, f, ch in zip(entry['scenes'], files, changed):
         if ch:
@@ -1759,11 +1778,8 @@ def apply(out, mid, fm, log=print, maps=None):
                                                 else "the wet rules (W2): the FireRed water cells Let's Go's water does not cover, in the map's own water material"),
                                         sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
     # W9 (v3, count 3): the sheet's fade stays at FireRed's shore; the interior and the edge that meets a neighbour's water carry the open-water alpha.
-    if (water or bed) and BANK_ON:
-        beyond = past_water(fm, maps) if maps is not None else set()
-        for e, f in zip(entry['scenes'], files):
-            if lift_fade(f, fm['tiles'], beyond):
-                e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
+    # water-dress: on every map, whether or not this step added water or a bed (a map where it added nothing kept Let's Go's fade out over the sea).
+    fade_step(mid, fm, files, entry, maps)
     # W8 (v3, count 4): a face under every land edge at FireRed's shore, down to under the water: the map's own bank material, a file of its own.
     if (water or bed) and BANK_ON:
         bank_step(out, mid, fm, files, entry, heights, res, water, log)
