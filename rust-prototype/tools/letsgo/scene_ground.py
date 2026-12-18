@@ -632,6 +632,53 @@ def dark_pocket(path, face, side, depth, floor, height, half=0.5, shade=(0.02, 0
     _write(path, j, blob)
 
 
+def turn_glb(path, turns, pivot):
+    """BUG (Route 10's back opening: the kit's doorway frames open to the south only): a placed building's glb turned `turns` quarter turns about the vertical
+    through `pivot` (tile x, z), by the right-hand rule about +y: a point (x, z) goes to (x cos + z sin, -x sin + z cos) about the pivot, so one turn takes
+    +z (south) to +x (east). Positions and the vectors of their faces (normals, tangents) turn with them; heights, windings and picture coordinates stay."""
+    turns %= 4
+    if turns == 0:
+        return
+    c, sn = (0, 1, 0, -1)[(turns + 1) % 4], (0, 1, 0, -1)[turns % 4]
+    j, blob = _read(path)
+    root = next((n for n in j["nodes"] if n.get("name") == "letsgo_root"), None)
+    if root is None:
+        raise SystemExit(f"scene_ground: {path} has no letsgo_root node: the building is not turned")
+    tx, _, tz = root.get("translation", [0.0, 0.0, 0.0])
+    sc = root.get("scale", [1.0])[0]
+    px, pz = pivot
+    body = bytes(blob)
+    drawn = {nd["mesh"] for nd in j["nodes"] if "mesh" in nd}
+    done = {}
+    for mi, mesh in enumerate(j["meshes"]):
+        if mi not in drawn:
+            continue
+        for prim in mesh["primitives"]:
+            attrs = prim["attributes"]
+            for k in ("POSITION", "NORMAL", "TANGENT"):
+                if k not in attrs:
+                    continue
+                acc = attrs[k]
+                if (k, acc) in done:
+                    attrs[k] = done[(k, acc)]
+                    continue
+                if j["accessors"][acc]["componentType"] != 5126:
+                    raise SystemExit(f"scene_ground: the part has {k} that is not floats: not turned")
+                vs = [list(v) for v in scene_fit._accessor(j, body, acc)]
+                for v in vs:
+                    if k == "POSITION":
+                        x, z = tx + sc * v[0] - px, tz + sc * v[2] - pz
+                        x, z = px + x * c + z * sn, pz - x * sn + z * c
+                        v[0], v[2] = (x - tx) / sc, (z - tz) / sc
+                    else:
+                        v[0], v[2] = v[0] * c + v[2] * sn, -v[0] * sn + v[2] * c
+                raw = b"".join(struct.pack("<%df" % len(v), *v) for v in vs)
+                mm = ([min(v[i] for v in vs) for i in range(3)], [max(v[i] for v in vs) for i in range(3)]) if k == "POSITION" else None
+                kind = {3: "VEC3", 4: "VEC4"}[len(vs[0])]
+                done[(k, acc)] = attrs[k] = _add(j, blob, raw, kind, 5126, 34962, len(vs), mm)
+    _write(path, j, blob)
+
+
 def mirror_glb(path, axis, plane):
     """BUG-70e70b97 (a gate with ONE door of its own, drawn again from its other door): a placed building's glb reflected in the plane `axis` (0 = x, 2 = z) =
     `plane` (tile coordinates). Positions are reflected, normals flip along the axis, tangents too (and their handedness), and the triangles' winding turns so
