@@ -1460,7 +1460,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 dy.update(seats)
                 if scenery_kinds.FOLDED[0]:
                     FOLD_LINES.append(fold_line(os.path.basename(out), gi, scenery_kinds.FOLDED[0]))
-                scenery_kinds.refuse_clash(clash, f'{os.path.basename(out)}, group {gi}')
+                scenery_kinds.refuse_clash(clash, f'{os.path.basename(out)}, group {gi}', root)
                 seated = set(seats)
             if drawn_pieces is not None:
                 # Q1 (BUG-85342e11): a piece the seat leaves moves whole, as the part that holds its foot (its crown with it).
