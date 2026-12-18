@@ -101,6 +101,12 @@ impl Music {
 /// Proof that a sound may start now; only `check` makes one.
 pub(super) struct SoundGate(());
 
+/// The gate for the music: `SoundGate::check`, except that a take with `--sound` (reel.rs) hears itself: its mixer is rendered into a file by the
+/// take's own step and no device is opened (sound_device::output), so a hidden test window is no reason for silence there.
+pub(super) fn music_gate(silent: bool, visible: bool, focused: bool, capturing: bool) -> Option<SoundGate> {
+    SoundGate::check(silent && !capturing, visible || capturing, focused || capturing)
+}
+
 impl SoundGate {
     /// Sound may start only in a run that is not a test run (`silent`), while the window is visible and
     /// has focus. A hidden window is silent even when its run is missing from the test-run list.
@@ -268,6 +274,7 @@ pub(super) fn update(
     mut told: Local<bool>,
     mut script: ResMut<super::script_music::ScriptMusic>,
     gate: Option<Res<super::title_gate::TitleGate>>,
+    capture: Res<super::reel::SoundCapture>,
 ) {
     // The song is read while the title's cover is up and played at the lift, not before (title_gate.rs, ST-4).
     let held = !super::title_gate::allows(gate.as_deref());
@@ -425,7 +432,7 @@ pub(super) fn update(
         }
         return;
     }
-    let Some(_gate) = SoundGate::check(music.silent, window.visible, window.focused).filter(|_| p.music) else {
+    let Some(_gate) = music_gate(music.silent, window.visible, window.focused, capture.active()).filter(|_| p.music) else {
         // Music switched off, or a test run: silence. The window hidden or behind another: the song is kept where
         // it is (the sound device is closed, so nothing of it is played), to go on from there when the player
         // comes back; any other song is dropped.
@@ -484,7 +491,7 @@ pub(super) fn update(
 
 #[cfg(test)]
 mod tests {
-    use super::{LEGEND_SONG, MEWTWO_SONG, NO_SONG, SoundGate, read_song, theme};
+    use super::{LEGEND_SONG, MEWTWO_SONG, NO_SONG, SoundGate, music_gate, read_song, theme};
 
     /// A two-channel, 16-bit file of `frames` frames at 32768 a second, as Setup records them.
     fn wav(frames: usize) -> Vec<u8> {
@@ -540,6 +547,16 @@ mod tests {
         assert!(SoundGate::check(false, true, false).is_none());
         // A player's window in front.
         assert!(SoundGate::check(false, true, true).is_some());
+    }
+    /// A take with `--sound` hears its music (it goes into the file, no device is opened); a test run without it, a hidden window and a
+    /// window behind another stay silent, as before.
+    #[test]
+    fn a_take_with_sound_hears_its_music_and_nothing_else_changes() {
+        assert!(music_gate(true, false, false, true).is_some());
+        assert!(music_gate(true, true, true, false).is_none());
+        assert!(music_gate(false, false, true, false).is_none());
+        assert!(music_gate(false, true, false, false).is_none());
+        assert!(music_gate(false, true, true, false).is_some());
     }
     use firered_native_prototype::battle::{Battle, Data};
 
