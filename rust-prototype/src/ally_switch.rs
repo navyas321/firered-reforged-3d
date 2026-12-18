@@ -34,6 +34,7 @@ impl Battle {
             player_picks: _,
             foe_sent_out: _,
             foe_label: _,
+            foe_rank: _,
             foe_swap: _,
             foe_switched_last: _,
             legendary: _,
