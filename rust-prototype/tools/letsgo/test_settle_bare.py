@@ -110,15 +110,39 @@ def _lavender():
     return res, w, h, grid, holes
 
 
+def _block_is_the_road(grid, targets):
+    for j, i in targets:
+        assert abs(grid[j][i] - 3.919) < 1e-9, f'sample ({j}, {i}) stands at {grid[j][i]}, the road is 3.919'
+    assert max(max(row) for row in grid[:LAV_J0 + 3]) == 3.919      # nothing above the block moved or rose
+
+
+def _settle_as_1_2_1_did(grid, holes, under):
+    """The importer's call in 1.2.1: only the `bare` samples (dry, not a hole) under the strip; the donors are every non-hole sample."""
+    bare = [s for s in under if not holes[s[0]][s[1]]]
+    return terrain.settle_bare_grid(grid, holes, [b for b in bare if b in under])
+
+
 def test_lavenders_own_hole_samples_under_the_removed_strip_take_the_road_height():
     res, w, h, grid, holes = _lavender()
     under = terrain.samples_under([LAV_STRIP], res, w, h)
     targets = sorted(s for s in under if holes[s[0]][s[1]])
     assert len(targets) > 12                      # the block is hole samples, and none of them is `bare` (not a hole)
     terrain.settle_bare_grid(grid, holes, targets, skip=under)
-    for j, i in targets:
-        assert abs(grid[j][i] - 3.919) < 1e-9, (j, i, grid[j][i])
-    assert max(max(row) for row in grid[:LAV_J0 + 3]) == 3.919      # nothing above the block moved or rose
+    _block_is_the_road(grid, targets)
+
+
+def test_the_1_2_1_call_left_lavenders_block_at_the_strips_height():
+    # the same real shape through the 1.2.1 call: it fails the check above on the block's height (4.252 over the road's 3.919)
+    res, w, h, grid, holes = _lavender()
+    under = terrain.samples_under([LAV_STRIP], res, w, h)
+    targets = sorted(s for s in under if holes[s[0]][s[1]])
+    assert _settle_as_1_2_1_did(grid, holes, under) == []
+    try:
+        _block_is_the_road(grid, targets)
+    except AssertionError as e:
+        assert '4.252' in str(e) and 'the road is 3.919' in str(e)
+    else:
+        raise AssertionError('the 1.2.1 call was expected to leave the block at the strips height')
 
 
 def test_a_donor_under_the_strip_is_never_read_as_the_ground_beside_it():
