@@ -414,8 +414,9 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
     return quads, grass, rates
 
 
-def write_walk(path, quads, rates, files, grid, res, lift=0.004):
+def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None):
     """`<map>_walk.glb`: one quad per cell at the walking height of its corners, in the material (picture) of the walk surface it was taken from.
+    `flat` ({cell: y}): a cell in it is drawn flat at that height (a pond's bed), not at the grid's.
     Returns the glb's manifest info, or None when there are no quads."""
     if not quads:
         return None
@@ -445,7 +446,7 @@ def write_walk(path, quads, rates, files, grid, res, lift=0.004):
             base = len(pos)
             for dx, dz in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)):
                 x, z = cx + dx, cz + dz
-                pos.append((x, terrain.sample(res, grid, x, z) + lift, z))
+                pos.append((x, (flat[(cx, cz)] if flat and (cx, cz) in flat else terrain.sample(res, grid, x, z) + lift), z))
                 uvs.append((rate[0] * x + rate[1] * z, rate[2] * x + rate[3] * z))
                 nrm.append((0.0, 1.0, 0.0))
             idx += [base, base + 2, base + 1, base, base + 3, base + 2]
