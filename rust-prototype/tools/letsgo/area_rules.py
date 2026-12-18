@@ -577,6 +577,11 @@ def decor_buildings(parts, fm, gone, placed, door_nodes, node_of, entry_cells, w
 FOLLOW_TOUCH = 0.1 + 1e-6      # building_of's own gap: a house touches the building it follows when a part of each lies within this (model tiles)
 DECOR_DOOR_REACH = 0.6  # a door of the model within this of a cluster's box makes it an entry's house, not a decor house
 SQUEEZES = tuple((axis, f) for axis in (0, 1) for f in (0.95, 0.9, 0.85))      # D-595's bound: one axis, at most 15%, x before z
+# BUG-c2364d7b (owner-for decision, option A, 12-18): Celadon's Gym row is 4.4 deep and FireRed's blocked band behind the Gym 3 rows (27..29): after the 15% squeezes
+# a map named here also tries 0.8 and 0.75, and a squeeze on an axis the house only overlaps the carrier on is also tried pinned at the other end (the south
+# edge is the one that crosses the road row). Proven on the 1.1.0 files for Celadon only; Saffron Connection's decor clusters are not measured.
+DEEP_SQUEEZES = tuple((axis, f) for axis in (0, 1) for f in (0.8, 0.75))
+DECOR_DEEP_MAPS = ('celadon',)
 
 
 def _box_gap(a, b):
@@ -605,7 +610,7 @@ def _walls_box(cl, box):
     return (min(v[0] for v in pts), max(v[0] for v in pts), min(v[2] for v in pts), max(v[2] for v in pts))
 
 
-def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occupied, why=None):
+def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occupied, why=None, deep=False):
     """BUG-c2364d7b (design DECOR-HOUSE-CARRY-REVIEW, pick D): the decorative houses Let's Go draws beside the buildings of a town. A decor house is a
     CLUSTER (building_clusters: boxes within a quarter tile) of the building parts SF-4 left out (`gone`) that no placed building took (`placed`), with
     no part of a door, no door of the model (`door_boxes`) within DECOR_DOOR_REACH of its box and no entry cell (`entry_cells`) in its box: judged
@@ -652,14 +657,20 @@ def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occ
               min(carried_box(b, c)[2] for b in c['boxes']), max(carried_box(b, c)[3] for b in c['boxes']))
         free = set(c['cover'])
         # (the plain carry, then each squeeze about the face that touches the carrier: the contact is kept)
-        tries = [(None, 1.0)] + list(SQUEEZES)
-        for axis, f in tries:
+        tries = [(None, 1.0, False)] + [(ax, f_, False) for ax, f_ in SQUEEZES]
+        if deep:
+            tries += [(ax, f_, False) for ax, f_ in DEEP_SQUEEZES] + [(ax, f_, True) for ax, f_ in SQUEEZES + DEEP_SQUEEZES]
+        for axis, f, flip in tries:
             sq = [1.0, 1.0]
             pin = [0.0, 0.0]
             if axis is not None:
                 lo, hi = (hb[0], hb[1]) if axis == 0 else (hb[2], hb[3])
                 clo, chi = (cb[0], cb[1]) if axis == 0 else (cb[2], cb[3])
                 pin[axis] = lo if lo >= chi - FOLLOW_TOUCH else hi if hi <= clo + FOLLOW_TOUCH else (lo if abs(lo - (clo + chi) / 2) < abs(hi - (clo + chi) / 2) else hi)
+                if flip:
+                    if lo >= chi - FOLLOW_TOUCH or hi <= clo + FOLLOW_TOUCH:
+                        continue        # a contact face on this axis: the pin stays there
+                    pin[axis] = lo if pin[axis] == hi else hi
                 sq[axis] = f
             kx, kz = c['k'] * c['axis'][0], c['k'] * c['axis'][1]
             (sx, sz), (dx, dz) = c['src'], c['dst']
