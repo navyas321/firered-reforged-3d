@@ -657,8 +657,9 @@ mod tests {
     /// CHAMPION, MUS_VICTORY_TRAINER (310) for the rest (battle_main.c 3742-3750). The class is the one the imported trainer data holds.
     #[test]
     fn a_trainer_battle_plays_the_song_of_the_trainer_s_class() {
+        let core = firered_native_prototype::core::Data::source();
         let data = Data::source();
-        let by_key = |key: &str| data.trainers.values().find(|t| t.key == key).unwrap_or_else(|| panic!("no trainer {key}"));
+        let by_key = |key: &str| core.trainers.values().find(|t| t.key == key).unwrap_or_else(|| panic!("no trainer {key}"));
         let mut b = Battle::new(&data, 1);
         b.is_wild = false;
         let heard = |b: &mut Battle, key: &str| -> (&'static str, &'static str) {
@@ -681,13 +682,13 @@ mod tests {
             assert_eq!(heard(&mut b, key), ("song-299", "song-312"), "{key}");
         }
         // Every other class, the rival in the lab and a Rocket included: song 297 and the win 310.
-        for t in data.trainers.values().filter(|t| !t.key.starts_with("TRAINER_LEADER_") && !t.key.starts_with("TRAINER_ELITE_FOUR_") && !t.key.starts_with("TRAINER_CHAMPION_")) {
+        for t in core.trainers.values().filter(|t| !t.key.starts_with("TRAINER_LEADER_") && !t.key.starts_with("TRAINER_ELITE_FOUR_") && !t.key.starts_with("TRAINER_CHAMPION_")) {
             assert_eq!(t.rank(), FoeRank::Ordinary, "{} ({})", t.key, t.cls);
         }
-        let ordinary = data.trainers.values().find(|t| t.cls == "BUG CATCHER").unwrap().key.clone();
+        let ordinary = core.trainers.values().find(|t| t.cls == "BUG CATCHER").unwrap().key.clone();
         assert_eq!(heard(&mut b, &ordinary), ("battle_trainer", "victory_trainer"));
         // Every trainer of a Gym Leader's, an Elite Four's and a Champion's name is that rank, none of the others is (FireRed's class table, not a list of names).
-        for t in data.trainers.values() {
+        for t in core.trainers.values() {
             let named = [("TRAINER_LEADER_", FoeRank::Leader), ("TRAINER_ELITE_FOUR_", FoeRank::EliteFour), ("TRAINER_CHAMPION_", FoeRank::Champion)];
             if let Some((_, rank)) = named.iter().find(|(p, _)| t.key.starts_with(p)) {
                 assert_eq!(t.rank(), *rank, "{}", t.key);
