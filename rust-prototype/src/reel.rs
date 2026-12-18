@@ -540,6 +540,8 @@ pub(super) struct ReelState {
     song: Option<u16>,
     tail_frames: Option<u32>,
     counted: bool,
+    /// The frame number (`t`) the frames began at: the start map was drawn (Drawn -> Walk).
+    started: Option<u32>,
     chase: Option<u32>,
     moved: bool,
     talked: bool,
@@ -596,8 +598,9 @@ pub(super) fn drive(
         finish(rs, &path, &session, &mut exit);
         return;
     }
-    if rs.t > shot.max_frames || overran(rs.t, rs.planned) {
-        let detail = format!("stopped in {:?} on {} at {:?}, waypoint {}, frame {} of a plan of {}: frames {} asked, {} saved", rs.stage, s.game.map, s.game.position, rs.at_waypoint, rs.t, rs.planned, rs.asked, rs.saved);
+    if rs.t > shot.max_frames || overran_since(rs.t, rs.started, rs.planned) {
+        let waits = if rs.stage == Stage::Drawn { format!("; waiting for the start map: {}", drawn_waits(loaded.settled(shot.start.0), s.dirty, &field.taken_in, shot.start.0)) } else { String::new() };
+        let detail = format!("stopped in {:?} on {} at {:?}, waypoint {}, frame {} of a plan of {}: frames {} asked, {} saved{waits}", rs.stage, s.game.map, s.game.position, rs.at_waypoint, rs.t, rs.planned, rs.asked, rs.saved);
         rs.check("the shot ends in time", false, detail);
         finish(rs, &path, &session, &mut exit);
         return;
@@ -668,6 +671,7 @@ pub(super) fn drive(
         Stage::Drawn => {
             if loaded.settled(shot.start.0) && !s.dirty && field.taken_in == shot.start.0 {
                 rs.marks.push(("start".into(), rs.asked + 1));
+                rs.started = Some(rs.t);
                 rs.stage = Stage::Walk;
             }
         }
@@ -801,6 +805,18 @@ pub(super) const OVERRUN_FRAMES: u32 = 10 * REEL_FPS;
 /// Whether the take, `t` frames old, has run more than a few seconds past its plan (`planned` 0 is not known yet).
 pub(super) fn overran(t: u32, planned: u32) -> bool {
     planned > 0 && t > planned + OVERRUN_FRAMES
+}
+
+/// `overran`, the take's age counted from the frame the frames began at (`started`, set when the start map is drawn): the plan is the frames of
+/// the walk and its tail, so the wait for the map to be drawn (a first load of the scenery and its pictures, which the table's `max_frames` bounds)
+/// is no part of it. Before the frames begin nothing has overrun.
+pub(super) fn overran_since(t: u32, started: Option<u32>, planned: u32) -> bool {
+    started.is_some_and(|at| overran(t.saturating_sub(at), planned))
+}
+
+/// What the stop line says the start map is still waited for by: each of the three conditions of `Stage::Drawn`, by name.
+pub(super) fn drawn_waits(settled: bool, dirty: bool, taken_in: &str, start: &str) -> String {
+    format!("scenery drawn and uploaded {settled}, simulation dirty {dirty}, field taken in {taken_in:?} (want {start:?})")
 }
 
 /// A battle running in a shot that has none: a roaming Pokemon touched RED on his walk, and the walk cannot go on under it.
@@ -1402,6 +1418,17 @@ mod tests {
 
     /// A take that runs more than a few seconds past its plan stops itself, so a broken one cannot fill the disk.
     #[test]
+    fn the_wait_for_the_start_map_to_be_drawn_is_no_part_of_the_plans_overrun() {
+        // reel-stall-drawn: every take of the 1.2.1 copy "stopped in Drawn at waypoint 0, frame 621 of a plan of 320": 320 + 300 = 620, the
+        // overrun bound ran out while the start map's scenery was still loading in, before one frame was asked.
+        let planned = 320;
+        assert!(!overran_since(planned + OVERRUN_FRAMES + 1, None, planned), "before the frames begin nothing has overrun");
+        assert!(!overran_since(planned + OVERRUN_FRAMES + 500, Some(501), planned), "the age counts from the first frame");
+        assert!(overran_since(501 + planned + OVERRUN_FRAMES + 1, Some(501), planned));
+        assert!(!overran_since(501 + planned + OVERRUN_FRAMES, Some(501), planned));
+    }
+
+    #[test]
     fn a_take_past_its_plan_by_ten_seconds_stops_itself() {
         let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let pond = SHOTS.iter().find(|s| s.name == "pallet-pond").unwrap();
@@ -1409,6 +1436,7 @@ mod tests {
         let planned = planned_frames(steps, pond, None);
         assert_eq!(planned, steps as u32 * REEL_FPS / 3 + pond.tail);
         assert!(!overran(0, 0) && !overran(u32::MAX, 0), "a plan not known yet bounds nothing");
+        assert!(drawn_waits(false, true, "pallet", "cerulean").contains("uploaded false") && drawn_waits(false, true, "pallet", "cerulean").contains("dirty true"));
         assert!(!overran(planned + 10 * REEL_FPS, planned));
         assert!(overran(planned + 10 * REEL_FPS + 1, planned));
         for shot in &SHOTS {
