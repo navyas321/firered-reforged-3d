@@ -1950,6 +1950,11 @@ def one_building(fm, a, b):
     both = ca | cb
     x0, x1 = min(c[0] for c in both), max(c[0] for c in both)
     z0, z1 = min(c[1] for c in both), max(c[1] for c in both)
+    # BUG-70e70b97: two doors on one row span a box of that row alone, and a gatehouse with an open row between its end walls (Route 16's lower gate,
+    # X....X) is never joined by it: the rows beside (one cell either side) are the building's walls above and below the open row. (Two doors on one
+    # column are not widened: Route 16's two west doors, x 20, are two lanes, not one building; their test says so.)
+    if z0 == z1:
+        z0, z1 = z0 - 1, z1 + 1
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     seen, todo = set(ca), list(ca)
     while todo:
@@ -2399,7 +2404,17 @@ def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None):
             continue
         tx, tz = (sum(p['centre'][i] for p in parts) / len(parts) for i in (0, 1))
         if area_rules.walkable(fm, round(tx), round(tz)):
-            continue            # SF-5 takes a tree whose middle stands on a cell one walks on
+            # SF-5 takes a tree whose middle stands on a cell one walks on; its crown is still cut where it hangs below head height over a
+            # walkable cell (BUG-f7011e49 cause D: the cut was only reached from the blocked-cell branch below).
+            if trim is not None:
+                dy = thing_dy(t)
+                gone = area_rules.low_crown_cut(t['parts'], fm, lambda x, z, dy=dy: ground_final(x, z) - dy)
+                tx0, tz0 = md['root'][0], md['root'][1]
+                for tri in gone:
+                    trim.add(area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE))
+                if gone:
+                    log(f'{mid}: tree at ({tx:.1f}, {tz:.1f}) stands on a cell one walks on: {len(gone)} crown triangle(s) below head height over cells one walks on cut away (SF-15 option A)')
+            continue
         # Q1: measured where the tree is drawn: the ground the game draws under each triangle, the tree moved whole by its foot's move.
         dy = thing_dy(t)
         f = area_rules.tree_fit(t['parts'], fm, lambda x, z, dy=dy: ground_final(x, z) - dy, free, strict=map_generation(mid) >= 4)
@@ -2425,6 +2440,37 @@ def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None):
             md['shift'][p['key']] = (f['dx'] / SCALE, f['dz'] / SCALE, f['kx'], f['kz'], (f['cx'] - tx0) / SCALE, (f['cz'] - tz0) / SCALE)
         log(f'{mid}: {where} centred on its cell and scaled to {f["kx"]:.2f}: cells one walks on under its crown {f["before"]} -> 0 (SF-15)')
     return [moved.get(p['key'], p) for p in aparts]
+
+
+def cave_rock_maps(maps, rows_by_map):
+    """The maps whose cave rock the floor-key rule reaches: made by this importer, with a table row that is a cave."""
+    return sorted(m for m, v in maps.items() if not v.get('released') and m in rows_by_map and any(r['cave'] for r in rows_by_map[m]))
+
+
+def wants_footprint_fits(cave, north):
+    """SF-14: the footprint fit runs on the maps that take the `north` rules and are not caves."""
+    return bool(not cave and north)
+
+
+def wants_tree_fits(cave, north):
+    """SF-15 and its crown cut: the tree fit runs on a map that is not a cave."""
+    return not cave
+
+
+def tree_fit_maps(maps, rows_by_map):
+    """The maps the tree fit newly reaches: made by this importer, not `north`, not a cave (the maps `north` already carries are in the row of 1.1.0)."""
+    return sorted(m for m, v in maps.items() if not v.get('released') and not v.get('north') and m in rows_by_map and not any(r['cave'] for r in rows_by_map[m]))
+
+
+def scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprints, entry_cells, thing_dy, north):
+    """The two fits of a map's scene, in the order they always ran: buildings to their footprints, then trees (md['trim'] carries the cut)."""
+    cave = md['cave']
+    if wants_footprint_fits(cave, north):
+        aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints, entry_cells)
+    if wants_tree_fits(cave, north):
+        md['trim'] = set()
+        aparts = tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, md['trim'])
+    return aparts
 
 
 def footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints=None, entry_cells=()):
@@ -2939,6 +2985,38 @@ def released_cut_cards(out, models, log=print):
         for f in sorted(os.listdir(out)):
             if re.fullmatch(re.escape(mid) + r'_\d+\.glb', f):
                 log(f'{f}: {gf2glb.recut_cards(os.path.join(out, f), rec["m"], rec["texdir"])} grass card material(s) cut from their own tufts')
+
+
+def released_tree_doomed(parts, fm, ground):
+    """relfit: which triangles of a released map's model are cut. `parts` are the model's parts (area_rules.model_parts), `fm` the map's walk file, `ground(x, z)` the
+    map's ground where it is drawn. Every tree gives up the crown triangles low_crown_cut names, wherever its middle stands (trees cause D; the first design left a tree on a cell one walks on alone). Returns the predicate `doomed(tri)` that released_trees.cut_triangles takes: a triangle is named as the file shows it (middle x and z, top, a hundredth)."""
+    cut = set()
+    for t in area_rules.things(parts):
+        if t['kind'] != 'tree':
+            continue
+        for tri in area_rules.low_crown_cut(t['parts'], fm, ground):
+            cut.add(area_rules.tri_key(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3, max(v[1] for v in tri)))
+    return lambda tri: area_rules.tri_key(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3, max(v[1] for v in tri)) in cut
+
+
+def released_tree_cut(out, models, fms, log=print):
+    """relfit (BUG-c7f94c15): the trees of each released map get the low-crown cut every other map's trees have (area_rules.low_crown_cut: the crown
+    triangles below head height over a cell one walks on), taken out of the file's index buffers (released_trees.cut_triangles); nothing else of the files
+    changes. Measured where the tree is drawn, on the map's own ground (<map>_height.json). No scale or move: the cut alone. Which triangles: released_tree_doomed."""
+    import released_trees
+    for mid in released_trees.released_ids(MAPS):
+        rec = models.get('area02', RELEASED_MODEL[mid], (RELEASED_ROOT[0], RELEASED_ROOT[1], SCALE))
+        hj = json.load(open(os.path.join(out, mid + '_height.json'), encoding='utf-8'))
+        ground = lambda x, z, hj=hj: terrain.sample(hj['res'], hj['grid'], x, z)
+        doomed = released_tree_doomed(models.aparts(rec), fms[mid], ground)
+        for f in sorted(os.listdir(out)):
+            if re.fullmatch(re.escape(mid) + r'_\d+\.glb', f):
+                path = os.path.join(out, f)
+                before = open(path, 'rb').read()
+                after = released_trees.cut_triangles(before, doomed)
+                if after != before:
+                    open(path, 'wb').write(after)
+                    log(f'{f}: crown triangles below head height over a cell one walks on cut away (relfit)')
 
 
 def released_door_panels(out, models, fms, log=print):
@@ -3953,10 +4031,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         thing_dy = lambda t, lift=lift, stand_at=stand_at, thing_lift=thing_lift, tx=tx, tz=tz: area_rules.thing_move(t, s, tx, tz, lift, stand_at, thing_lift)
         aparts = [p for p in md['aparts'] if p['key'] not in gone]
         aparts = [area_rules.moved_part(p, follow[p['key']]) if p['key'] in follow else p for p in aparts]      # a decor house stands where it follows
-        if not md['cave'] and north:
-            aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints, [c for e in all_entries for c in e['cells']])
-            md['trim'] = set()
-            aparts = tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, md['trim'])
+        aparts = scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprints, [c for e in all_entries for c in e['cells']], thing_dy, north)
         ladder_keep = set()
         if cave:
             # MC-3 under D-899: each FireRed ladder warp to another floor of the cave is paired with the one Let's Go ladder on or within one cell of it and that
@@ -5223,6 +5298,13 @@ def make_sevii(mid, fm, models, out, log=print):
                 models=[])
 
 
+def end_step_line(line):
+    """A line Setup's log shows as it comes ("field: ..."): the steps after the last map print one per map, so a long step never looks like a stuck import (a
+    1.1.0 release test printed nothing for 1461 s after the last map). A part of a whole run says nothing: its parent says it."""
+    if os.environ.get('FR3D_LETSGO_FIELD_BASE') is None:
+        print(line, flush=True)
+
+
 def write_walls(out, mids=None, log=print):
     """D-260: <map>_walls.json for every map of scenery.json (or `mids`), from the scenes as written: the blocked cells that still
     show nothing on a side one meets them from. The game stands its own filler on each (models.rs reads the file, world_fill.rs
@@ -5230,9 +5312,9 @@ def write_walls(out, mids=None, log=print):
     empty list is none (a run that made only a harbour once wrote every map's walls again because its list of table maps was empty)."""
     maps = world()
     manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
-    for mid in list(manifest) if mids is None else mids:
-        if mid not in manifest or not os.path.exists(os.path.join(out, mid + '_height.json')):
-            continue
+    todo = [m for m in (list(manifest) if mids is None else mids) if m in manifest and os.path.exists(os.path.join(out, m + '_height.json'))]
+    for k, mid in enumerate(todo, 1):
+        end_step_line(f'field: walls {mid} ({k} of {len(todo)})')
         hj = json.load(open(os.path.join(out, mid + '_height.json'), encoding='utf-8'))
         fm = maps[mid]
         if manifest[mid].get('cave'):
@@ -5547,12 +5629,13 @@ def water_pass(out, log=print, mids=None):
     then the water's top at each of its water cells, as the rules left its files (wet_rules.record_tops, BUG-6d255100)."""
     manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
     maps_ = world()
-    for mid in manifest:
-        if mids is not None and mid not in mids:
-            continue
-        if mid in maps_ and os.path.exists(os.path.join(out, mid + '_height.json')):
-            wet_rules.apply(out, mid, maps_[mid], log=log, maps=maps_)
-            wet_rules.record_tops(out, mid, maps_[mid], log=log)
+    todo = [m for m in manifest if (mids is None or m in mids) and m in maps_ and os.path.exists(os.path.join(out, m + '_height.json'))]
+    for k, mid in enumerate(todo, 1):
+        end_step_line(f'field: wet rules {mid} ({k} of {len(todo)})')
+        t0 = time.time()
+        wet_rules.apply(out, mid, maps_[mid], log=log, maps=maps_)
+        wet_rules.record_tops(out, mid, maps_[mid], log=log)
+        end_step_line(f'field: wet rules {mid} took {time.time() - t0:.1f} s')
 
 
 def in_whole_order(out, order):
@@ -5797,6 +5880,7 @@ def main(romfs, out, work, only=None, log=print):
                     if held:      # the released importer starts its manifest empty: the entries of the maps this run does not make stay
                         json.dump(keep_entries(held, json.load(open(path_, encoding='utf-8'))), open(path_, 'w', encoding='utf-8'), indent=1)
                 released_cut_cards(out, Models(romfs, work), log=lambda *a: print(*a, flush=True))
+                released_tree_cut(out, Models(romfs, work), world(), log=lambda *a: print(*a, flush=True))
                 # The released importer writes its pictures as PNG with no chain: they are written again with their chains and ramps clamped, as
                 # every other picture of the game (mips.py, row scenery-textures-decoded); nothing else of the released files changes.
                 for mid in sorted(m for m, v in MAPS.items() if v.get('released')):

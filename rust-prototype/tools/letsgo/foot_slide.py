@@ -137,7 +137,7 @@ def rows_for(models_dir, entry, step, S, bound=DEFAULT_BOUND_CM):
         # The clip and rate the game picks for this model at this pace, from both stride speeds (the recorded one where unmeasured).
         walk = (measured.get('Walk') or (0, 0, 0, 0))[3] or recorded[1]
         run = (measured.get('Run') or (0, 0, 0, 0))[3] or recorded[2]
-        game_idx, game_rate, listed = S.gait_for(walk, run, pace)
+        game_idx, game_rate, listed = S.gait_for(walk, run, pace, edges=entry.get('clip_rate'))
         row.update(pace=round(pace, 3), stride=round(stride, 3), game_clip='Walk' if game_idx == 1 else 'Run', game_rate=round(game_rate, 3), listed=listed)
         row['slide_game'] = round(S.slide_cm(paths, dur, pace, game_rate), 2) if game_idx == idx else None
         # The same clip played through its warp (stride_speed.choose_warp: only a clip that slides over the bound as it is has one).

@@ -102,6 +102,8 @@ pub(super) fn still_missing(assets: &Path) -> Option<String> {
 fn still_missing_of(recipes: &str, assets: &Path) -> Option<String> {
     let table: serde_json::Value = serde_json::from_str(recipes).ok()?;
     let mut gains: Vec<String> = Vec::new();
+    // The gains by group, in the table's order: a group that adds more than one is read as its own phrase.
+    let mut by_group: Vec<Vec<String>> = Vec::new();
     for r in table["recipes"].as_array()? {
         let (Some(group), Some(folder), Some(rows)) = (r["group"].as_str(), r["folder"].as_str(), r["rows"].as_array()) else { continue };
         let folder = folder.strip_prefix("assets/").unwrap_or(folder);
@@ -116,20 +118,31 @@ fn still_missing_of(recipes: &str, assets: &Path) -> Option<String> {
             continue;
         }
         // In the table's order, which is the order the rows were added in.
+        let mut mine: Vec<String> = Vec::new();
         for row in rows {
             let holds = row["was"].as_u64().is_some_and(|n| n <= have) || row["id"].as_str().is_some_and(|id| held.contains(&id));
             if let (false, Some(g)) = (holds, row["gains"].as_str()) {
                 if !gains.iter().any(|x| x == g) {
                     gains.push(g.to_string());
+                    mine.push(g.to_string());
                 }
             }
         }
+        if !mine.is_empty() {
+            by_group.push(mine);
+        }
     }
-    let joined = match gains.as_slice() {
-        [] => return None,
+    let phrase = |gains: &[String]| match gains {
+        [] => String::new(),
         [one] => one.clone(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     };
+    // One gain a group: one list ("a, b and c"). A group with several keeps its own "x and y", the groups set apart by a semicolon, so each
+    // group's gains read whole and none is said twice.
+    let joined = if by_group.iter().all(|g| g.len() == 1) { phrase(&gains) } else { by_group.iter().map(|g| phrase(g)).collect::<Vec<_>>().join("; ") };
+    if gains.is_empty() {
+        return None;
+    }
     Some(format!("This version can add {joined} from your own game files: open FireRed Reforged 3D Setup from the Start menu."))
 }
 

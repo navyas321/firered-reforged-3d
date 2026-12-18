@@ -7,6 +7,7 @@
 //! (Let's Go's own shading, BL-2946, D-48). Also gives every texture mipmaps and anisotropic filtering,
 //! which removes the distant shimmer.
 use super::*;
+use bevy::math::Affine2;
 use bevy::gltf::{GltfAssetLabel, GltfMaterialExtras};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
@@ -57,6 +58,13 @@ const F_DECAL: u32 = 16777216;
 const F_POOL: u32 = 33554432;
 /// A Let's Go grass card (`is_grass_card`): lit by its own normal on both faces, casts no shadow (letsgo_field.wgsl).
 const F_CARD: u32 = 67108864;
+/// A flat ground or paving piece (`is_flat_ground`): the camera-line fade (S-12) never thins it (letsgo_field.wgsl, cutaway::fades_piece).
+const F_FLAT: u32 = 134217728;
+/// Whether a field material (gf2glb's "<name>|<texture>") is ground or paving by the importer's kinds table (`scenery_kinds.kind`).
+fn is_flat_ground(material: &str) -> bool {
+    static KINDS: std::sync::OnceLock<sky_band::Kinds> = std::sync::OnceLock::new();
+    KINDS.get_or_init(|| sky_band::Kinds::load().expect("letsgo_kinds.json reads")).is_ground(sky_band::letsgo_name(material))
+}
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -615,6 +623,13 @@ fn take_texture(server: &AssetServer, file: &str, i: usize) -> Option<Handle<Ima
     matches!(server.get_load_state(id), Some(bevy::asset::LoadState::Loaded)).then(|| server.load(label))
 }
 
+/// The glb files whose scenes are held: the maps' resident scenes, the files asked ahead of a border (`SceneResidency::ahead`: their
+/// pictures are taken as they land, so the crossing finds them and reads no file a second time), and the scenes of `roots`.
+pub(super) fn held_files<'a>(residency: &'a crate::models::SceneResidency, roots: impl Iterator<Item = &'a Handle<Scene>>) -> HashSet<String> {
+    let file_of = |h: &Handle<Scene>| h.path().map(|p| p.without_label().to_string()).filter(|p| p.ends_with(".glb"));
+    residency.handles.values().flatten().chain(residency.ahead.values().flatten()).chain(roots).filter_map(file_of).collect()
+}
+
 /// Takes and holds the textures of every glTF file whose scene is held (the maps' resident scenes and every spawned scene),
 /// and lets a file's go once none of its scenes is held. Runs in `PreUpdate` after Bevy handles the loaded assets and before
 /// it removes the ones let go, so a texture let go in the frame its file lands is still there to keep.
@@ -628,8 +643,7 @@ pub(super) fn hold_textures(
     mut tick: Local<u32>,
 ) {
     let _slow = Timed::new("hold_textures");
-    let file_of = |h: &Handle<Scene>| h.path().map(|p| p.without_label().to_string()).filter(|p| p.ends_with(".glb"));
-    let wanted: HashSet<String> = residency.handles.values().flatten().filter_map(file_of).chain(new_roots.iter().filter_map(|r| file_of(&r.0))).collect();
+    let wanted: HashSet<String> = held_files(&residency, new_roots.iter().map(|r| &r.0));
     let t_count = std::time::Instant::now();
     // Each held the frame its JSON facts are known (read off the main thread: `GlbInfos`); a new scene's file waits for them.
     let counted = held.hold_new(wanted, &super::models::asset_root());
@@ -638,7 +652,7 @@ pub(super) fn hold_textures(
     let (mut asked, mut files) = (0usize, 0usize);
     *tick += 1;
     if *tick % 120 == 0 {
-        let live: HashSet<String> = residency.handles.values().flatten().filter_map(file_of).chain(all_roots.iter().filter_map(|r| file_of(&r.0))).collect();
+        let live: HashSet<String> = held_files(&residency, all_roots.iter().map(|r| &r.0));
         held.files.retain(|f, _| live.contains(f));
         held.waiting.retain(|f| live.contains(f));
         held.infos.forget_failed(&live);
@@ -913,12 +927,14 @@ pub(super) fn swap(
         if shader.starts_with("FieldEncGrassShader") { flags |= F_GRASS; }
         if lg["building"].as_u64() == Some(1) { flags |= F_BUILDING; }
         if lg["foliage"].as_u64() == Some(1) { flags |= F_LEAVES; }
+        if material_name.is_some_and(|n| is_flat_ground(&n.0)) { flags |= F_FLAT; }
         flags = tree_bits(kind, shader, flags);
         let discard = lg["discard"].as_f64().unwrap_or(0.) as f32;
         let discard = if kind == KIND_WATER { 0. } else if matches!(base.alpha_mode, AlphaMode::Mask(_)) { discard.clamp(0.0, 0.6).max(if discard > 0. { 0.35 } else { 0. }) } else { 0. };
         let scroll: Vec<f32> = lg["scroll"].as_array().into_iter().flatten().filter_map(|x| x.as_f64()).map(|x| x as f32).collect();
         let sc = |i: usize| *scroll.get(i).unwrap_or(&0.);
         let mut std = base.clone();
+        std.uv_transform = leaf_uv_transform(shader, std.uv_transform);
         std.alpha_mode = whole_water(kind, std.alpha_mode);
         if eye {
             std.reflectance = 0.;
@@ -1132,6 +1148,16 @@ pub(super) fn plain_broadleaf_trees(
         }
         c.entity(entity).insert(PlainSeen);
     }
+}
+
+/// The picture transform a material is drawn with: a Let's Go broadleaf tree (FieldTreeShader04 or 05) reads its leaf picture from the
+/// bottom (v -> 1 - v), after any transform the file gave; every other material keeps the one it has.
+fn leaf_uv_transform(shader: &str, current: Affine2) -> Affine2 {
+    if !uses_ramp(shader) {
+        return current;
+    }
+    // (u, v) -> (u, 1 - v), applied after the transform the file carries.
+    Affine2::from_cols(Vec2::new(1.0, 0.0), Vec2::new(0.0, -1.0), Vec2::new(0.0, 1.0)) * current
 }
 
 /// How far the camera's view of the player is faded through scenery (S-12): the radius round the line from the eye to the
@@ -2004,6 +2030,26 @@ mod texture_count_tests {
             std::thread::yield_now();
         }
     }
+    /// crossing-ahead: a file held ahead of a border counts as held, in the frame it lands and at the 120-tick sweep, so its pictures are taken
+    /// and kept and the crossing does not read the file a second time; one not held anywhere does not count.
+    #[test]
+    fn a_file_held_ahead_of_a_border_is_a_held_file() {
+        use bevy::asset::{AssetApp, AssetServer, Handle};
+        use bevy::scene::Scene;
+        let mut app = bevy::app::App::new();
+        app.add_plugins((bevy::app::TaskPoolPlugin::default(), bevy::asset::AssetPlugin::default()));
+        app.init_asset::<Scene>();
+        let server = app.world().resource::<AssetServer>().clone();
+        let mut residency = crate::models::SceneResidency::default();
+        residency.ahead.insert("lavender".into(), vec![server.load("letsgo/lavender_0.glb#Scene0")]);
+        residency.handles.insert("pallet".into(), vec![server.load("letsgo/pallet_0.glb#Scene0")]);
+        let stray: Handle<Scene> = server.load("letsgo/elsewhere_0.glb#Scene0");
+        let held = super::held_files(&residency, std::iter::empty());
+        assert!(held.contains("letsgo/lavender_0.glb"), "asked ahead: held");
+        assert!(held.contains("letsgo/pallet_0.glb"), "drawn: held");
+        assert!(!held.contains("letsgo/elsewhere_0.glb"), "{held:?}");
+        assert!(super::held_files(&residency, std::iter::once(&stray)).contains("letsgo/elsewhere_0.glb"), "a spawned scene's file is held");
+    }
     /// held-map-set (t0529-792-stutter's `[SLOW] hold_textures` lines): a glb file's JSON facts are read once, off the main thread, and
     /// kept for the session. The first ask starts the read and answers None (nothing waits for it), the next after the read answers with
     /// the file's facts; the file asked for again (its map held anew) is not read again; a file that changed (another length) is read
@@ -2263,6 +2309,18 @@ pub(super) fn clear_near_eye(
 #[cfg(test)]
 mod card_tests {
     use super::*;
+
+    #[test]
+    fn ground_and_paving_are_flat_and_a_wall_a_roof_or_a_bench_is_not() {
+        for n in ["tile01_01_area07|tile01_01_area07", "asphalt01_area07|asphalt01", "grass01_com_soil01_com"] {
+            assert!(is_flat_ground(n), "{n} is flat ground or paving");
+        }
+        for n in ["wall01_01_area010|wall01_01_area010", "roof01_area04|roof01", "house01_area06", "roadbench02_area07|roadbench02", "tree_a"] {
+            assert!(!is_flat_ground(n), "{n} is not");
+        }
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains(&format!("const F_FLAT: u32 = {}u;", F_FLAT)), "the shader holds F_FLAT with Rust's value");
+    }
 
     #[test]
     fn a_grass_card_is_a_cut_two_sided_grass_shader() {
@@ -2847,5 +2905,43 @@ mod plain_tree_tests {
         app.update();
         app.update();
         assert_eq!(app.world().resource::<Edits>().0, before, "no mesh is written again");
+    }
+}
+
+#[cfg(test)]
+mod leaf_from_bottom_tests {
+    use super::*;
+
+    /// A broadleaf tree's leaf picture is read from the bottom: a card's (u, v) reads the picture at (u, 1 - v); the transform is on the
+    /// material, so no mesh is written and a mesh shared by many trees is read the same by all of them.
+    #[test]
+    fn a_broadleaf_crown_reads_its_leaf_picture_from_the_bottom() {
+        for shader in ["FieldTreeShader04", "FieldTreeShader05"] {
+            let t = leaf_uv_transform(shader, Affine2::IDENTITY);
+            let p = t.transform_point2(Vec2::new(0.25, 0.1));
+            assert!((p - Vec2::new(0.25, 0.9)).length() < 1e-6, "{shader}: {p:?}");
+        }
+    }
+
+    /// Conifers, hedges, plants and trunks keep the transform they have; a transform the file gave is kept, the flip comes after it.
+    #[test]
+    fn nothing_but_a_broadleaf_crown_is_flipped_and_a_files_own_transform_is_kept() {
+        let own = Affine2::from_scale_angle_translation(Vec2::new(2.0, 3.0), 0.0, Vec2::new(0.5, 0.0));
+        for shader in ["FieldTreeShader02", "FieldTreeShader01", "FieldObjectShader", "FieldGrassShader04", ""] {
+            assert_eq!(leaf_uv_transform(shader, own), own, "{shader:?} is left as it is");
+        }
+        let flipped = leaf_uv_transform("FieldTreeShader05", own);
+        let p = own.transform_point2(Vec2::new(0.25, 0.1));
+        assert!((flipped.transform_point2(Vec2::new(0.25, 0.1)) - Vec2::new(p.x, 1.0 - p.y)).length() < 1e-6);
+    }
+
+    /// The ramp is read at the second coordinates, not the leaf picture's: the shader's ramp block never reads `in.uv `, so the flip cannot move it.
+    #[test]
+    fn the_ramp_block_does_not_read_the_first_coordinates() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let body = shader.split("fn foliage_shading(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        let block = body.split("F_T1").nth(1).unwrap().split("let lit").next().unwrap();
+        assert!(!block.contains("in.uv "), "{block}");
+        assert!(!block.contains("in.uv)"), "{block}");
     }
 }
