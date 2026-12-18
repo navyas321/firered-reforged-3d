@@ -12,6 +12,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Route 5's fences stand on the ground.** They stood nine tiles up in the sky, seen from Cerulean City's south edge; they stand on the road's edge now.
 - **Route 16's lower gate is drawn whole.** The gate's two doors stand on one row and were counted as two buildings, so its two halves were left apart; they are one building now and the gate is drawn in one piece.
 - **Lavender Town's road is clear of the flat strips.** Raised flat strips lay on its road; they are taken away.
+- **Ledges lose the flat slab and the doubled cliff.** A ledge is drawn without the game's own cliff face only where Let's Go's cliff piece really reaches from the upper ground down to the lower one; elsewhere the game's cliff face stays. Route 10's flat slab is gone.
 
 **Trees**
 
@@ -36,6 +37,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 **Pokémon**
 
 - **Pokémon that follow you no longer slide their feet when they run.** A run is now played at the speed their feet cover the ground, so the feet stay planted: Ariados, Lotad, Togepi and Larvitar (from your Brilliant Diamond files) were the worst. Flying Megas (Pidgeot's and Aerodactyl's) no longer beat their wings at three times speed as they walk: they glide at their own pace.
+- **People who wander keep off a wild Pokémon's cell.** A person pacing about no longer steps onto the cell a wild Pokémon stands on.
 
 **Battle**
 
@@ -56,6 +58,7 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 
 - Trees: Celadon City, Cerulean City, Fuchsia City, Indigo Plateau, Pallet Town, Pewter City, Routes 1, 2, 3, 4, 8, 9, 10, 11, 14, 15, 18, 22 and 25, the four Safari Zone maps (Center, East, North and West), Saffron City, Saffron Connection, Vermilion City, Viridian City and Viridian Forest.
 - Fences: Cerulean City, Route 4, Route 5, Route 8, Route 10, Route 11, Route 14, Route 17, Route 21 North, Saffron City, Vermilion City and Viridian City.
+- Ledges: Celadon City, Fuchsia City, Mt. Moon B2F, Pewter City, Routes 3, 4, 6, 7, 9, 10, 14, 15, 22, 24 and 25, and Viridian City.
 - Caves: Cerulean Cave 1F and 2F, Diglett's Cave (B1F and both entrances), Mt. Moon (1F, B1F, B2F), Rock Tunnel (1F, B1F), Seafoam Islands (1F, B1F, B2F, B3F), Victory Road (1F, 2F, 3F).
 - Route 5: the lift of its fences.
 - Route 16: its lower gate.
@@ -63,7 +66,7 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - Pokémon: the Brilliant Diamond models Setup makes from your Brilliant Diamond files (their run speed is measured now), and Let's Go's mega Pidgeot and mega Aerodactyl.
 - Music: the Gym Leader, Elite Four and Champion battle songs and the win song (made from your FireRed file; no map is remade).
 
-No remake is needed for the trees' colour and leaves, the crossing, the sea past a map's edge, the roads and lawns, the battle pieces or Setup's log: they are in the game or in Setup, not in the made files.
+No remake is needed for the trees' colour and leaves, the crossing, the sea past a map's edge, the roads and lawns, the battle pieces, the people's walking or Setup's log: they are in the game or in Setup, not in the made files.
 
 ### What you get
 
