@@ -906,5 +906,54 @@ class Wet(unittest.TestCase):
         self.assertTrue(any(abs(f[0] - 2.8) < 0.01 for f in feet), 'the boulder on a water cell goes too')
 
 
+class DuplicateSheets(unittest.TestCase):
+    """water-cover (TWO): Let's Go's own area files each lay the same sea over the same cells (Route 12's three files, Route 20's two); a cell keeps ONE sheet."""
+
+    def two(self, levels, cells=(0, 1)):
+        folder = tempfile.mkdtemp()
+        files = []
+        for k, level in enumerate(levels):
+            os.makedirs(os.path.join(folder, str(k)))
+            files.append(water_scene(os.path.join(folder, str(k)), list(cells), level))
+        return files
+
+    def levels(self, files):
+        return [sorted({round(v[1], 3) for t in wet_rules._body_triangles(f) for v in t}) for f in files]
+
+    def test_two_sheets_at_one_level_keep_the_first_file_and_the_copy_goes(self):
+        files = self.two([-0.5, -0.5])
+        self.assertEqual(wet_rules.drop_duplicate_sheets(files), 4)      # 2 cells x 2 triangles
+        self.assertEqual(self.levels(files), [[-0.5], []])
+
+    def test_a_sheet_at_the_maps_sea_level_stays_over_a_stray_one_above_it(self):
+        files = self.two([0.38, -0.5, 0.26])
+        wet_rules.drop_duplicate_sheets(files, level=-0.5)
+        self.assertEqual(self.levels(files), [[], [-0.5], []])
+
+    def test_with_none_at_the_sea_level_the_highest_stays(self):
+        files = self.two([0.26, 0.38])
+        wet_rules.drop_duplicate_sheets(files, level=-0.5)
+        self.assertEqual(self.levels(files), [[], [0.38]])
+
+    def test_a_sheet_over_cells_no_other_covers_is_not_touched(self):
+        a, b = self.two([0.1, 0.1], cells=(0, 1))[0], None
+        folder = tempfile.mkdtemp()
+        only = water_scene(folder, [5], 0.1)
+        self.assertEqual(wet_rules.drop_duplicate_sheets([a, only]), 0)
+        self.assertEqual(self.levels([a, only]), [[0.1], [0.1]])
+
+    def test_a_rock_named_for_the_sea_is_dropped_only_as_an_exact_copy(self):
+        rock = dict(kind=0, shader='FieldObjectShader', tex=[], cloud=-1)
+        folder = tempfile.mkdtemp()
+        files = []
+        for k, level in enumerate((-2.0, -2.0)):
+            os.makedirs(os.path.join(folder, str(k)))
+            path = water_scene(os.path.join(folder, str(k)), [0], level, material='searock02_com', extras=rock)
+            files.append(path)
+        self.assertEqual(wet_rules.drop_duplicate_sheets(files), 2)
+        other = water_scene(tempfile.mkdtemp(), [3], -2.0, material='searock02_com', extras=rock)
+        self.assertEqual(wet_rules.drop_duplicate_sheets([files[0], other]), 0, 'a different rock stays')
+
+
 if __name__ == '__main__':
     unittest.main()
