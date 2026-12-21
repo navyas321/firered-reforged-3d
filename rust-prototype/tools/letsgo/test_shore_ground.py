@@ -222,6 +222,27 @@ class ShoreGround(unittest.TestCase):
         deep = [[0.24] * 5, [0.24, -1.26, -1.26, -1.26, 0.24], [0.24] * 5]       # 1.5 under: a place FireRed built sunk, not a dig
         self.assertEqual(self._dug_plan(deep)['dug'], [])
 
+    def test_a_hollow_of_the_games_own_made_ground_is_no_dug_cell(self):
+        # Ruin Valley (1.3.1): a Sevii map's ground is made by the game (sevii_floor_grass), none of it is Let's Go's, and its slopes hold small hollows. The rule is for a pit Let's Go's
+        # ground digs; here it found no ground of Let's Go's beside the cells to take a level from and stopped the whole import.
+        f = self.folder()
+        rows = [[0.24] * 5, [0.24, -0.26, -0.26, -0.26, 0.24], [0.24] * 5]
+        made = cells_file(f, [(x, z, rows[z][x]) for z in range(3) for x in range(5)], 'made.glb', material='sevii_floor_grass')
+        fm = dict(id='t', tiles=['.....'] * 3, cells=[0] * 15, map_type='MAP_TYPE_ROUTE')
+        got = wet_rules.plan(fm, [made], [list(r) for r in rows], 1)
+        self.assertEqual((got['dug'], got['raised']), ([], []))
+
+    def test_a_dug_cell_with_no_ground_of_lets_gos_beside_it_stays_as_it_is(self):
+        # the pit is Let's Go's, the land round it the game's own: nothing to take a level and a ground from, and the cell is dry, so it stays; a cell under water still stops with its name.
+        f = self.folder()
+        rows = [[0.24] * 5, [0.24, -0.26, -0.26, -0.26, 0.24], [0.24] * 5]
+        pit = [(1, 1), (2, 1), (3, 1)]
+        made = cells_file(f, [(x, z, 0.24) for z in range(3) for x in range(5) if (x, z) not in pit], 'made.glb', material='sevii_floor_grass')
+        own = cells_file(f, [(x, z, -0.26) for x, z in pit], 'own.glb')
+        fm = dict(id='t', tiles=['.....'] * 3, cells=[0] * 15, map_type='MAP_TYPE_ROUTE')
+        got = wet_rules.plan(fm, [made, own], [list(r) for r in rows], 1)
+        self.assertEqual((got['dug'], got['raised']), ([], []))
+
     def test_a_t_junction_between_two_filled_cells_is_no_outer_edge(self):
         # cell A (x 0..1) is two triangles, cell B (x 1..2) is cut finer along the shared line x = 1; a short ground edge stands 0.1 off that line, beside the T vertex:
         # the shared line's vertices are inside the filled area and stay where they are, the true outer edge (x = 2) has no ground near.
