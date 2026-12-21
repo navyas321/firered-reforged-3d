@@ -5788,15 +5788,21 @@ def end_step_line(line):
 
 
 def walls_without_no_cube(out, mid, cells, hj):
-    """cobble-all-maps: the game zeroes the cover of every cell of <map>_walls.json (models.rs) and stands its filler (a cube, on a stone cell) there, so a cell
-    the rule gave no cube (`no_cube` of the height file: a building body FireRed has more of than Let's Go draws) must not be in the file. Rewrites it without
-    them and returns the cells left."""
-    skip = {tuple(c) for c in hj.get('no_cube', [])}
+    """cobble-all-maps, stone-row-blocks: the game zeroes the cover of every cell of <map>_walls.json (models.rs) and stands its filler (a cube, on a stone cell) there, so a
+    cell that has its stone must not be in the file: a cell the rule gave no cube (`no_cube` of the height file: a building body FireRed has more of than Let's Go draws)
+    and a cell a Let's Go rock is drawn on (a `fill` of kind rock that is `drawn`: a mound or a whole rock; its cover is 1.0 and the file put the cube back under it).
+    Rewrites the file without them and returns the cells left."""
+    skip = {tuple(c) for c in hj.get('no_cube', [])} | drawn_rock_cells(hj)
     if not skip or not ({tuple(c) for c in cells} & skip):
         return cells
     left = [c for c in cells if tuple(c) not in skip]
     json.dump({'cells': [list(c) for c in left]}, open(os.path.join(out, wall_faces.walls_name(mid)), 'w'))
     return left
+
+
+def drawn_rock_cells(hj):
+    """The cells a Let's Go rock is drawn on (the height file's `fill` entries of kind rock with `drawn`): a cell with a drawn stone has no cube under it."""
+    return {tuple(f['cell']) for f in hj.get('fill', []) if f.get('kind') == 'rock' and f.get('drawn')}
 
 
 def write_walls(out, mids=None, log=print):
