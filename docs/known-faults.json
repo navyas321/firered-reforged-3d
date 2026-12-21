@@ -16,6 +16,8 @@
     {"id": "galarian-and-other-megas", "area": "Pokémon", "sees": "Galarian forms and 26 of the Mega Evolutions are left out.", "since": "0.17.0", "kind": "left-out", "in_readme": false},
     {"id": "beaten-legendary-stays-gone", "area": "Story", "sees": "A legendary Pokémon you have beaten does not come back.", "since": "0.17.0", "kind": "left-out", "in_readme": false},
     {"id": "safari-fence-base-cell", "area": "Maps", "sees": "In the Safari Zone you can step slightly into one fence base.", "since": "0.20.6", "kind": "fault", "in_readme": false},
-    {"id": "safari-invisible-cells", "area": "Maps", "sees": "In the Safari Zone, two or three cells block you with nothing drawn there.", "since": "0.20.6", "kind": "fault", "in_readme": false}
+    {"id": "safari-invisible-cells", "area": "Maps", "sees": "In the Safari Zone, two or three cells block you with nothing drawn there.", "since": "0.20.6", "kind": "fault", "in_readme": false},
+    {"id": "cave-rock-below-head-height", "area": "Maps", "sees": "In five caves, rock stands below head height on 20 cells, so you can see over it; the fix comes in the next release.", "since": "1.2.0", "kind": "fault", "in_readme": false},
+    {"id": "fire-on-pokemon-bare", "area": "Pokémon", "sees": "The fire on Charmander and nine other Pokémon is drawn as a bare shell instead of a flame; the fix comes in the next release.", "since": "1.2.0", "kind": "fault", "in_readme": false}
   ]
 }

@@ -66,6 +66,8 @@ No remake is needed for Route 19's sea: it is in the game, not in the made files
 - Maps: Where some maps meet there is still a small step in the ground, at most a quarter of a tile: Route 14 to Route 15, Route 12 to Route 13, and Routes 5, 7 and 8 and Lavender beside the Saffron City connection.
 - Maps: In the Safari Zone you can step slightly into one fence base.
 - Maps: In the Safari Zone, two or three cells block you with nothing drawn there.
+- Maps: In five caves, rock stands below head height on 20 cells, so you can see over it; the fix comes in the next release.
+- Pokémon: The fire on Charmander and nine other Pokémon is drawn as a bare shell instead of a flame; the fix comes in the next release.
 
 **Not built yet:**
 
