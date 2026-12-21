@@ -5835,6 +5835,12 @@ def field_order(wanted=None):
     return only, [m for m in plan() if m in only] + [m for m in HARBOURS if m in only] + sevii
 
 
+# The map whose part runs alone first in a whole run (field_parts.run_parts `first`): a map that reads no earlier map and is made from Let's Go's own
+# model, the quickest of those in the run of 12-21 (86 s against 190 s for the first in the table, Viridian; peak 2.3 GB, the maps' range is 1.2 to 5.0 GB):
+# the memory the gate starts from is measured in that time. Not a rule-made Sevii map (6 s, 1.3 GB: it would let more parts start than the memory holds).
+FIRST_UNIT = ('route21_north',)
+
+
 def neighbours_of(mid, maps):
     """The maps `mid` reads files of (R1): those it is connected to and those it takes fills from; the ones before it in the table are read."""
     return {c['map'] for c in maps[mid]['connections']} | set(fill_sources(mid, maps))
@@ -6612,7 +6618,7 @@ def main(romfs, out, work, only=None, log=print):
         # Cascade: a reader is asked, as its turn comes, whether what it reads of the maps made by then changed.
         field_parts.run_parts(parts, {m: neighbours_of(m, maps_) for m in order}, out, work, launch,
                               say=say, workers=count, released=[m for m, v in MAPS.items() if v.get('released')],
-                              keep=cascade.keep if cascade else None)
+                              keep=cascade.keep if cascade else None, first=FIRST_UNIT)
         if cascade:
             cascade.finish()
         field_parts.finish_collecting()      # FR3D_FIELD_COLLECT=1: the maps that stopped, listed together, exit 4

@@ -208,7 +208,7 @@ for m in maps:
 '''
 
 
-def run_fake(parts, capacity, root, hold=''):
+def run_fake(parts, capacity, root, hold='', first=()):
     out = os.path.join(root, 'out')
     work = os.path.join(root, 'work')
     os.makedirs(out)
@@ -223,7 +223,7 @@ def run_fake(parts, capacity, root, hold=''):
         return subprocess.Popen([sys.executable, '-I', '-u', script, 'romfs', part_out] + part, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                 env=dict(os.environ, FAKE_PAR=os.path.dirname(os.path.abspath(par.__file__)), FAKE_HOLD=hold,
                                          FAKE_NEIGHBOURS=json.dumps({m: sorted(n) for m, n in NEIGHBOURS.items()})))
-    field_parts.run_parts(parts, NEIGHBOURS, out, work, launch, say=lines.append, workers=capacity, released=['z0'])
+    field_parts.run_parts(parts, NEIGHBOURS, out, work, launch, say=lines.append, workers=capacity, released=['z0'], first=first)
     return {n: open(os.path.join(out, n), 'rb').read() for n in sorted(os.listdir(out))}, lines
 
 
@@ -778,3 +778,37 @@ if __name__ == '__main__':
                 traceback.print_exc()
                 print('FAIL', name, e)
     sys.exit(1 if failed else 0)
+
+
+def test_a_quick_map_that_reads_no_earlier_map_runs_alone_first_and_the_files_are_the_same():
+    order = ['a1', 'a2', 'b1', 'b2', 'c1', 'd1', 'e1']
+    single = field_parts.partition(order, ())
+    free_commit = par.free_commit
+    par.free_commit = lambda: 1 << 50
+    try:
+        with tempfile.TemporaryDirectory() as plain, tempfile.TemporaryDirectory() as quick:
+            files_plain, _ = run_fake(single, 4, plain)
+            files_quick, lines = run_fake(single, 4, quick, first=('e1',))
+    finally:
+        par.free_commit = free_commit
+    assert files_quick == files_plain, 'which part goes first changes no file'
+    begun = [l.split(' ')[1] for l in lines if l.startswith('field: ')]
+    assert begun[0] == 'e1', 'the quick map is the first to start: %s' % lines
+    measured = lines.index(next(l for l in lines if l.startswith('field memory: e1 ')))
+    assert min(i for i, l in enumerate(lines) if l.startswith('field: ') and l.split(' ')[1] != 'e1') > measured, 'nothing else starts before its peak is said: %s' % lines
+
+
+def test_the_quick_map_is_not_taken_first_when_it_reads_an_earlier_map_or_an_update_asks():
+    order = ['a1', 'a2', 'b1', 'b2', 'c1', 'd1', 'e1']
+    single = field_parts.partition(order, ())
+    with tempfile.TemporaryDirectory() as root:
+        _, lines = run_fake(single, 1, root, first=('a2', 'e1'))      # a2 reads a1 (earlier): the next of the list, e1, is the first
+    assert [l.split(' ')[1] for l in lines if l.startswith('field: ')][0] == 'e1'
+    with tempfile.TemporaryDirectory() as root:
+        _, lines = run_fake(single, 1, root, first=('a2',))      # none free: the table's order
+    assert [l.split(' ')[1] for l in lines if l.startswith('field: ')][0] == 'a1'
+
+
+def test_the_importer_names_the_quick_first_unit():
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
+    assert "FIRST_UNIT = ('route21_north',)" in src and 'first=FIRST_UNIT' in src

@@ -146,7 +146,7 @@ def kept_line(maps, why, n, total):
     return 'field: %s kept, %s (%d of %d)' % (' '.join(maps), why, n, total)
 
 
-def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, released=(), keep=None):
+def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, released=(), keep=None, first=()):
     """Makes every part and puts the result into `out` (which holds what the released importer made: the maps `released`, which a part may
     be beside). `launch(index, part, part_out, part_work, base)` starts the process of a part and returns a subprocess.Popen whose output
     (stdout and stderr in one) is read here; the lines "field: <map> (n of N)" it prints are numbered here by the maps begun so far, in
@@ -158,7 +158,11 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
     it waits for is done or (edge-early) running with its edge final, and before it starts; `made` is the maps of the parts made and done in this run, and those
     running with their edge final, whose folders are `snapshots` {map: the part's folder} (the argument is left out when there are none). None: the part is made. Else it is
     why the part is not made: it counts as done at once, its maps' files stay as `out` holds them, and `kept_line` is said. Unset, every
-    part is made, as before."""
+    part is made, as before.
+    `first`: maps in a fixed order of preference. While no unit has been measured (par.MemoryGate: no figure of this run or a kept one) and nothing runs, the
+    part of the first of them that reads no earlier map starts instead of the part that is first in the table, so the unit that runs alone is a quick one
+    and the memory is measured in seconds; a map reads only maps before it (R1), so the files are the same whichever part goes first. Not used when `keep`
+    asks (an update names its maps and holds the readers' files)."""
     deps = dependencies(parts, neighbours)
     # EDGE-EARLY: a part waits for the earlier parts it reads of only until each has said its edge data is final (`<map>_edge.done` in its folder), not until it
     # ends; off with FR3D_FIELD_EDGE_EARLY=0. An update's `keep` (Cascade) is asked at that same moment: what it compares of a map still running is its
@@ -310,9 +314,13 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
             return 'dependencies'
         return 'capacity' if len(running) >= capacity else 'memory'
 
+    first_part = next((where[m] for m in first if m in where and not deps[where[m]]), None) if keep is None else None
     try:
         while pending or running:
             look()
+            if first_part in pending and not running and not gate.measured and not gate.kept:
+                pending.remove(first_part)
+                start(first_part)
             for j in list(pending):
                 if not ready_to_start(j):
                     continue
