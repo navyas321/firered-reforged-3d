@@ -32,7 +32,7 @@
     "saffron_connection",
     "viridian"
   ],
-  "changes": "Where the rock of two Kanto maps meets across a border and their tops stand over half a cell apart (Route 5 to the Saffron connection: 3.2), the rock of the map made second is eased toward its neighbour's over the three cells nearest the border, where a cell one walks on lies within 8 cells of the step. Counted by the rule itself over the 158 maps the importer makes with 1.3.0's files: 29 border pairs, 29 maps; the rest are the same.",
+  "changes": "Where the rock of two Kanto maps meets across a border and their tops stand over half a cell apart (Route 5 to the Saffron connection: 3.2), the rock of the map made second is eased toward its neighbour's over the three cells nearest the border, where a cell one walks on lies within 8 cells of the step. Counted by the rule itself over the 158 maps the importer makes with 1.3.0's files: 29 border pairs, 30 maps; the rest are the same.",
   "gains": "no step in the rock beside a road at a map border",
   "at": "1.3.1"
 }
