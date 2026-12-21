@@ -1997,6 +1997,19 @@ def raise_to_feet(flat, levels, files):
 MANIFEST = 'scenery.json'
 
 
+def _reads_kept(fn):
+    """import-hot-spots: the step of one map reads each of its files about nine times; inside this call a file that has not changed is parsed once
+    (world_fit.kept_parses), and what was kept is dropped when the call ends: no state passes to the next map."""
+    import functools
+
+    @functools.wraps(fn)
+    def run(*a, **k):
+        with world_fit.kept_parses():
+            return fn(*a, **k)
+    return run
+
+
+@_reads_kept
 def apply(out, mid, fm, log=print, maps=None):
     """The step on one map of `out`: the raised cells' samples set in its height file and their ground written as `<map>_wet.glb`; the water cells
     drawn as `<map>_water.glb` in the map's own water material, with the pond sheet and the ground above the water level taken off them; both

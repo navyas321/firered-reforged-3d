@@ -154,48 +154,115 @@ class GlbTrianglesKept(unittest.TestCase):
         t = os.stat(path).st_mtime - seconds
         os.utime(path, (t, t))
 
+    def test_nothing_is_kept_outside_a_block(self):
+        a, _ = self.two_files()
+        self.age(a)
+        world_fit.glb_triangles(a)
+        before = world_fit.PARSES
+        world_fit.glb_triangles(a)
+        self.assertEqual(world_fit.PARSES, before + 1)
+
     def test_a_rewritten_file_is_read_again_and_gives_its_new_triangles(self):
         a, b = self.two_files()
         self.age(a)
-        first = world_fit.glb_triangles(a, materials=True)
-        before = world_fit.PARSES
-        world_fit.glb_triangles(a, materials=True)
-        self.assertEqual(world_fit.PARSES, before, 'an old file is parsed once')
-        data = open(b, 'rb').read()
-        open(a, 'wb').write(data)                       # the pass rewrites the file (another size)
-        again = world_fit.glb_triangles(a, materials=True)
-        self.assertEqual(again, glb_triangles_old(b, materials=True))
-        self.assertNotEqual(again, first)
-        # rewritten with the SAME size, the file time set back to the old one is not a case a pass makes; the same size with a new time is
-        t = os.stat(a).st_mtime - 50
-        os.utime(a, (t, t))
-        open(a, 'wb').write(open(b, 'rb').read())
-        self.assertEqual(world_fit.glb_triangles(a, materials=True), glb_triangles_old(b, materials=True))
+        with world_fit.kept_parses():
+            first = world_fit.glb_triangles(a, materials=True)
+            before = world_fit.PARSES
+            world_fit.glb_triangles(a, materials=True)
+            self.assertEqual(world_fit.PARSES, before, 'an old file is parsed once')
+            open(a, 'wb').write(open(b, 'rb').read())                 # the pass rewrites the file (another size)
+            again = world_fit.glb_triangles(a, materials=True)
+            self.assertEqual(again, glb_triangles_old(b, materials=True))
+            self.assertNotEqual(again, first)
+            t = os.stat(a).st_mtime - 50                              # the same size, a new file time
+            os.utime(a, (t, t))
+            open(a, 'wb').write(open(b, 'rb').read())
+            self.assertEqual(world_fit.glb_triangles(a, materials=True), glb_triangles_old(b, materials=True))
 
     def test_a_file_written_moments_ago_is_never_kept(self):
         a, b = self.two_files()
-        world_fit.glb_triangles(a)
-        before = world_fit.PARSES
-        world_fit.glb_triangles(a)
-        self.assertEqual(world_fit.PARSES, before + 1, 'two writes can share a file time: a young file is read every time')
-        open(a, 'wb').write(open(b, 'rb').read())
-        self.assertEqual(world_fit.glb_triangles(a), glb_triangles_old(b))
+        with world_fit.kept_parses():
+            world_fit.glb_triangles(a)
+            before = world_fit.PARSES
+            world_fit.glb_triangles(a)
+            self.assertEqual(world_fit.PARSES, before + 1, 'two writes can share a file time: a young file is read every time')
+            open(a, 'wb').write(open(b, 'rb').read())
+            self.assertEqual(world_fit.glb_triangles(a), glb_triangles_old(b))
 
-    def test_the_list_given_out_is_the_callers(self):
+    def test_what_is_handed_out_is_the_callers_to_change_in_place(self):
         a, _ = self.two_files()
         self.age(a)
-        x = world_fit.glb_triangles(a)
-        n = len(x)
-        x.append('junk')
-        x.sort(key=str)
-        self.assertEqual(len(world_fit.glb_triangles(a)), n)
+        with world_fit.kept_parses():
+            x = world_fit.glb_triangles(a, materials=True)
+            want = glb_triangles_old(a, materials=True)
+            x.append('junk')
+            x[0][2][0] = (9.0, 9.0, 9.0)             # a triangle changed in place
+            x[1][2].reverse()
+            self.assertEqual(world_fit.glb_triangles(a, materials=True), want)
 
     def test_the_two_flags_are_two_entries(self):
         a, _ = self.two_files()
         self.age(a)
-        self.assertEqual(world_fit.glb_triangles(a, materials=True, pictures=True), glb_triangles_old(a, materials=True, pictures=True))
-        self.assertEqual(world_fit.glb_triangles(a), glb_triangles_old(a))
-        self.assertEqual(world_fit.glb_triangles(a, materials=True), glb_triangles_old(a, materials=True))
+        with world_fit.kept_parses():
+            self.assertEqual(world_fit.glb_triangles(a, materials=True, pictures=True), glb_triangles_old(a, materials=True, pictures=True))
+            self.assertEqual(world_fit.glb_triangles(a), glb_triangles_old(a))
+            self.assertEqual(world_fit.glb_triangles(a, materials=True), glb_triangles_old(a, materials=True))
+
+    def test_two_maps_in_a_row_in_one_process_the_first_ones_entries_are_gone(self):
+        a, b = self.two_files()
+        self.age(a)
+        self.age(b)
+        with world_fit.kept_parses():
+            world_fit.glb_triangles(a)
+        with world_fit.kept_parses():
+            before = world_fit.PARSES
+            world_fit.glb_triangles(a)
+            self.assertEqual(world_fit.PARSES, before + 1, 'the next map starts with nothing kept')
+            world_fit.forget()
+            world_fit.glb_triangles(a)
+            self.assertEqual(world_fit.PARSES, before + 2, 'forget() drops them inside a block')
+
+    def test_wet_rules_apply_keeps_nothing_after_it_returns(self):
+        import wet_rules
+        self.assertIs(getattr(world_fit._kept, 'cache', None), None)
+        seen = []
+        wet_rules.world_fit.kept_parses.__enter__  # the step runs inside a block...
+
+        @wet_rules._reads_kept
+        def step():
+            seen.append(getattr(world_fit._kept, 'cache', None) is not None)
+        step()
+        self.assertEqual(seen, [True])
+        self.assertIs(getattr(world_fit._kept, 'cache', None), None, '...and leaves none')
+
+    def test_the_cap_holds_and_a_kept_triangle_costs_what_the_cap_assumes(self):
+        import tracemalloc
+        a, b = self.two_files()
+        self.age(a)
+        self.age(b)
+        n = len(glb_triangles_old(a)) + len(glb_triangles_old(b))
+        old_max = world_fit.CACHE_MAX
+        try:
+            world_fit.CACHE_MAX = n - 1                  # both files do not fit
+            with world_fit.kept_parses():
+                world_fit.glb_triangles(a)
+                world_fit.glb_triangles(b)
+                kept = sum(len(v) for v in world_fit._kept.cache.values())
+                self.assertLessEqual(kept, world_fit.CACHE_MAX)
+                self.assertEqual(len(world_fit._kept.cache), 1)
+        finally:
+            world_fit.CACHE_MAX = old_max
+        # bytes a kept triangle costs, measured on a 20,000-triangle mesh with a shared vertex list (as a real file's): the cap stays under 200 MB
+        rng = random.Random(3)
+        pts = [(rng.uniform(0, 50), rng.uniform(0, 5), rng.uniform(0, 50)) for _ in range(10000)]
+        tracemalloc.start()
+        base = tracemalloc.get_traced_memory()[0]
+        pos = [tuple(p) for p in pts]
+        tris = [('/n/m', 'grass01_com', [pos[rng.randrange(10000)], pos[rng.randrange(10000)], pos[rng.randrange(10000)]]) for _ in range(20000)]
+        per = (tracemalloc.get_traced_memory()[0] - base) / 20000
+        tracemalloc.stop()
+        self.assertLess(per * world_fit.CACHE_MAX, 200e6, 'a kept triangle costs %d bytes; the cap would hold %d MB' % (per, per * world_fit.CACHE_MAX / 1e6))
+        del tris
 
 
 class CutSubmergedSame(unittest.TestCase):
