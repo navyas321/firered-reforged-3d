@@ -2775,6 +2775,10 @@ struct FillMesh {
     /// far-land-cut: the four corner heights of every cell the fill draws, grass or sea, in the order the quad's corners are pushed ((-,-), (-,+), (+,+), (+,-) in x, z),
     /// by the cell's place. `mesh` closes the drop between two neighbours' edges with a bank (`fill_banks`).
     corners: std::collections::HashMap<(i32, i32), [f32; 4]>,
+    /// sky-sheets: the owner's sea level under each grass cell that has one (the foot of the skirt on the fill's outline), and every place the fill has a cell (grass,
+    /// sea or skipped): the fill's outline is where its edge has no neighbour cell and lies on the bounding rectangle of all of them (`fill_skirts`).
+    floors: std::collections::HashMap<(i32, i32), f32>,
+    places: std::collections::HashSet<(i32, i32)>,
 }
 /// far-land-cut: the land laid past a map's edge is a ground of its own cells, each corner at the height of the owner's ground (or the owner's sea level for a sea
 /// cell). Where two neighbouring cells' shared edge is at two heights (the border pattern of two owner maps meeting, a modelled owner's land eight hundredths
@@ -2805,6 +2809,34 @@ fn fill_banks(corners: &std::collections::HashMap<(i32, i32), [f32; 4]>) -> Vec<
         }
     }
     banks
+}
+/// sky-sheets: the fill's OUTLINE (the far edge of the land laid past the maps, where no cell lies beyond it) stood in the air over the sea: a flat sheet against the sky,
+/// nothing under its edge. Each such edge of a grass cell with a sea level (`floors`) gets a skirt, a vertical quad from the edge's two heights down to that level,
+/// in the look of the banks (`fill_banks`). Only the edge that lies on the bounding rectangle of all the fill's cells (`places`) has one: an edge beside another cell,
+/// beside a drawn map (inside the rectangle) or beside a cell the fill skips is not its outline. Returns the corners ((x, y, z), the top two first).
+fn fill_skirts(corners: &std::collections::HashMap<(i32, i32), [f32; 4]>, floors: &std::collections::HashMap<(i32, i32), f32>, places: &std::collections::HashSet<(i32, i32)>) -> Vec<[[f32; 3]; 4]> {
+    let Some(lo) = places.iter().copied().reduce(|a, b| (a.0.min(b.0), a.1.min(b.1))) else { return Vec::new() };
+    let Some(hi) = places.iter().copied().reduce(|a, b| (a.0.max(b.0), a.1.max(b.1))) else { return Vec::new() };
+    let mut cells: Vec<_> = corners.iter().collect();
+    cells.sort_by_key(|(at, _)| **at);
+    let mut skirts = Vec::new();
+    for (&(x, z), a) in cells {
+        let Some(&floor) = floors.get(&(x, z)) else { continue };
+        let (xf, zf) = (x as f32, z as f32);
+        // (the side is the outline when its cell is past the rectangle), the corners' indexes in the quad's order, the edge's two ends
+        for (outline, (c0, c1), line) in [
+            (x == hi.0, (3, 2), [(xf + 0.5, zf - 0.5), (xf + 0.5, zf + 0.5)]),
+            (x == lo.0, (0, 1), [(xf - 0.5, zf - 0.5), (xf - 0.5, zf + 0.5)]),
+            (z == hi.1, (1, 2), [(xf - 0.5, zf + 0.5), (xf + 0.5, zf + 0.5)]),
+            (z == lo.1, (0, 3), [(xf - 0.5, zf - 0.5), (xf + 0.5, zf - 0.5)]),
+        ] {
+            if !outline || (a[c0] <= floor + 1e-4 && a[c1] <= floor + 1e-4) {
+                continue;
+            }
+            skirts.push([[line[0].0, a[c0], line[0].1], [line[1].0, a[c1], line[1].1], [line[1].0, floor, line[1].1], [line[0].0, floor, line[0].1]]);
+        }
+    }
+    skirts
 }
 /// What one cell of the border fill is made of (BUG-5d7e1a40).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -2852,7 +2884,7 @@ impl FillMesh {
         if self.idx.is_empty() {
             return None;
         }
-        for bank in fill_banks(&self.corners) {
+        for bank in fill_banks(&self.corners).into_iter().chain(fill_skirts(&self.corners, &self.floors, &self.places)) {
             let first = self.pos.len() as u32;
             for p in bank {
                 self.pos.push(p);
@@ -2897,6 +2929,7 @@ fn fill_rows(
         let cell = &cells[n];
         n += 1;
         let (x, z) = cell.at;
+        fill.places.insert((x, z));
         let id = around[cell.owner].0.as_str();
         let m = world.map(id);
         let (w, h) = (m.width() as i32, m.height() as i32);
@@ -2932,6 +2965,9 @@ fn fill_rows(
             fill.uv.push([x as f32 + cx, z as f32 + cz]);
         }
         fill.corners.insert((x, z), std::array::from_fn(|i| fill.pos[first as usize + i][1]));
+        if let Some(floor) = level {
+            fill.floors.insert((x, z), floor);
+        }
         fill.idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
         if let Some((seed, kind)) = cell.tree {
             let (tx, tz) = (x as f32 + 0.5, z as f32 + 0.5);
@@ -10027,6 +10063,42 @@ mod fill_bank_tests {
         assert_eq!(banks.len(), 2, "{banks:?}");
         assert!(banks.contains(&[[0.5, 1.0, -0.5], [0.5, 1.0, 0.5], [0.5, 0.0, 0.5], [0.5, 0.0, -0.5]]), "the east step of (0,0): {banks:?}");
         assert!(banks.contains(&[[-0.5, 1.0, 1.5], [0.5, 1.0, 1.5], [0.5, -0.4, 1.5], [-0.5, -0.4, 1.5]]), "the south step of (0,1): {banks:?}");
+    }
+
+    /// sky-sheets: a grass cell on the fill's outline (its neighbour past the bounding rectangle of all the fill's cells) gets a skirt down to the sea level; an edge beside
+    /// another cell, a cell that is no outline, a cell with no sea level and a cell already at the level get none.
+    #[test]
+    fn the_fills_outline_has_a_skirt_down_to_the_sea_and_no_edge_inside_does() {
+        let mut corners = HashMap::new();
+        corners.insert((0, 0), flat(1.0));
+        corners.insert((1, 0), flat(1.0));
+        corners.insert((2, 0), flat(1.0));
+        let places: std::collections::HashSet<(i32, i32)> = corners.keys().copied().collect();
+        let floors: HashMap<(i32, i32), f32> = corners.keys().map(|&k| (k, -0.5)).collect();
+        let skirts = fill_skirts(&corners, &floors, &places);
+        // the row's two ends (west of (0,0), east of (2,0)) and its north and south sides: 2 + 3 + 3 edges
+        assert_eq!(skirts.len(), 8, "{skirts:?}");
+        assert!(skirts.contains(&[[-0.5, 1.0, -0.5], [-0.5, 1.0, 0.5], [-0.5, -0.5, 0.5], [-0.5, -0.5, -0.5]]), "the west end: {skirts:?}");
+        assert!(!skirts.iter().any(|s| s[0][0] == 0.5 && s[1][0] == 0.5), "no skirt on the edge between (0,0) and (1,0): {skirts:?}");
+        let mut none = floors.clone();
+        none.clear();
+        assert!(fill_skirts(&corners, &none, &places).is_empty(), "no sea level, no skirt");
+        let at_level: HashMap<(i32, i32), f32> = corners.keys().map(|&k| (k, 1.0)).collect();
+        assert!(fill_skirts(&corners, &at_level, &places).is_empty(), "a cell already at the level needs none");
+        // a cell that is not on the rectangle's edge (a drawn map's cells lie inside it) has no skirt on the side toward the hole
+        let mut ring = HashMap::new();
+        for x in 0..3 {
+            for z in 0..3 {
+                if (x, z) != (1, 1) {
+                    ring.insert((x, z), flat(1.0));
+                }
+            }
+        }
+        let places: std::collections::HashSet<(i32, i32)> = ring.keys().copied().collect();
+        let floors: HashMap<(i32, i32), f32> = ring.keys().map(|&k| (k, -0.5)).collect();
+        let around = fill_skirts(&ring, &floors, &places);
+        assert_eq!(around.len(), 12, "the ring's outer edges only: {around:?}");
+        assert!(around.iter().all(|s| s[0][0] < 0.0 || s[0][0] > 2.0 || s[0][2] < 0.0 || s[0][2] > 2.0 || s[1][0] < 0.0 || s[1][0] > 2.0 || s[1][2] < 0.0 || s[1][2] > 2.0), "{around:?}");
     }
 
     /// Cells at one height, and a cell beside none, need no bank; the bank's top and bottom meet the cells' own edge heights, so no gap is left between the two steps.
