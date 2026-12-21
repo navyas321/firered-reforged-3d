@@ -163,8 +163,9 @@ def test_the_plain_row_of_a_kind_is_form_0_not_shiny_lowest_sex():
 
 # ---- the whole file, from a made-up prefab ----
 
-def tiny_png():
-    raw = b'\x00' + bytes([200, 30, 30, 255])
+def tiny_png(seed=0):
+    """A real 1 x 1 RGBA picture (mips.picture decodes it); another `seed`, another colour."""
+    raw = b'\x00' + bytes([200 - seed % 150, 30 + seed // 150, 30, 255])
     def chunk(t, d):
         return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
     return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 6, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')
@@ -226,7 +227,7 @@ def test_a_made_up_kind_becomes_a_glb_that_reads_back():
     assert j['meshes'][0]['primitives'][0]['attributes'].keys() >= {'POSITION', 'NORMAL', 'TEXCOORD_0', 'JOINTS_0', 'WEIGHTS_0'}
     assert j['materials'][0]['pbrMetallicRoughness']['baseColorTexture']['index'] == 0
     assert j['samplers'][j['textures'][0]['sampler']]['wrapS'] == br.GL_MIRROR
-    assert j['images'][0]['mimeType'] == 'image/png'
+    assert j['images'][0]['mimeType'] == 'image/ktx2', 'the picture is written as a KTX2 file with its chain'
     # every accessor lies inside its view, every view inside the binary chunk
     for a in j['accessors']:
         v = j['bufferViews'][a['bufferView']]
@@ -306,6 +307,66 @@ if __name__ == '__main__':
     print('ok')
 
 
+def made_png(w, h, rgba):
+    """A real w x h 8-bit RGBA PNG (every pixel `rgba`, or a function (x, y) -> rgba)."""
+    import io
+    from PIL import Image
+    im = Image.new('RGBA', (w, h))
+    im.putdata([rgba(x, y) if callable(rgba) else rgba for y in range(h) for x in range(w)])
+    out = io.BytesIO()
+    im.save(out, 'PNG')
+    return out.getvalue()
+
+
+def one_texture_glb(png, wrap=None, mats=1):
+    sk = br.Skeleton(prefab(), clip_origin_scale=(1.0, 1.0, 1.0))
+    tri = br.convert_triangles([(0, 1, 2)])
+    mesh = dict(name='Body', pos=[br.convert_vertex(v) for v in ((0, 0, 0), (1, 0, 0), (0, 1, 0))], nrm=[br.convert_vertex((0, 0, 1))] * 3,
+                uv=[(0, 1), (1, 1), (0, 0)], joints=[(0, 0, 0, 0)] * 3, weights=[(1.0, 0, 0, 0)] * 3, skin_nodes=[2],
+                ibm=[[[1, 0, 0, -0.5], [0, 1, 0, -1.0], [0, 0, 1, 0], [0, 0, 0, 1]]], prims=[(tri, k) for k in range(mats)], hidden=False)
+    wrap = wrap or (br.GL_REPEAT, br.GL_REPEAT)
+    data, _ = br.write_model(sk, [mesh], [material('M%d' % k, png, wrap) for k in range(mats)], {'Walk': ('fi20_walk01', bc.Clip(walk_clip()))})
+    return data
+
+
+def image_bytes(data, n=0):
+    j, blob = br.parse_glb(data)
+    v = j['bufferViews'][j['images'][n]['bufferView']]
+    return j, bytes(blob[v.get('byteOffset', 0):v.get('byteOffset', 0) + v['byteLength']])
+
+
+def test_a_picture_is_written_with_its_whole_mip_chain():
+    """Brilliant Diamond's pictures, as Let's Go's: one KTX2 file with every level down to 1 x 1, so the game does not draw a far Pokemon from the full picture."""
+    import mips
+    data = one_texture_glb(made_png(16, 16, (10, 200, 30, 255)))
+    j, img = image_bytes(data)
+    assert j['images'][0]['mimeType'] == mips.MIME and mips.is_ktx2(img)
+    levels = mips.levels_of(img)
+    assert [lv.shape[:2] for lv in levels] == [(16, 16), (8, 8), (4, 4), (2, 2), (1, 1)]
+    assert tuple(levels[0][3, 5]) == (10, 200, 30, 255) and tuple(levels[-1][0, 0]) == (10, 200, 30, 255), 'a flat picture stays that colour at every level'
+    assert j['samplers'][0]['minFilter'] == 9987, 'and the sampler asks for the chain'
+
+
+def test_two_samplers_one_picture_and_a_small_picture_has_one_level():
+    import mips
+    sk_png = made_png(16, 16, (1, 2, 3, 255))
+    data = one_texture_glb(sk_png, mats=2)
+    j, _ = image_bytes(data)
+    assert len(j['images']) == 1, 'the same picture under two materials is one image'
+    j, img = image_bytes(one_texture_glb(made_png(2, 2, (9, 9, 9, 255))))
+    assert len(mips.levels_of(img)) == 1, 'under 4 x 4 there is no chain to make, and no failure'
+
+
+def test_the_made_picture_is_the_same_bytes_each_time_and_a_clear_border_keeps_its_cover():
+    import mips
+    png = made_png(8, 8, lambda x, y: (200, 40, 40, 0) if x in (0, 7) or y in (0, 7) else (200, 40, 40, 255))
+    a, b = image_bytes(one_texture_glb(png))[1], image_bytes(one_texture_glb(png))[1]
+    assert a == b, 'the same bytes in two runs (the made files are the same whatever the number of workers)'
+    levels = mips.levels_of(a)
+    assert levels[0][0, 0][3] == 0 and levels[0][3, 3][3] == 255
+    assert levels[-1][0, 0][3] > 0, 'the lowest level still shows the eye'
+
+
 def test_a_blend_glTF_cannot_say_is_written_in_the_extras_and_the_constant_alpha_as_the_base_colour_alpha():
     sk = br.Skeleton(prefab(), clip_origin_scale=(1.0, 1.0, 1.0))
     tri = [(0, 1, 2)]
@@ -335,7 +396,7 @@ def test_a_picture_is_one_image_per_distinct_png_whatever_material_names_it():
     mesh = dict(name='Eye', pos=[br.convert_vertex(v) for v in ((0, 0, 0), (1, 0, 0), (0, 1, 0))], nrm=[br.convert_vertex((0, 0, 1))] * 3,
                 uv=[(0, 1), (1, 1), (0, 0)], joints=[(0, 0, 0, 0)] * 3, weights=[(1.0, 0, 0, 0)] * 3, skin_nodes=[2],
                 ibm=[[[1, 0, 0, -0.5], [0, 1, 0, -1.0], [0, 0, 1, 0], [0, 0, 0, 1]]], prims=[(tri, 0), (tri, 1), (tri, 2)], hidden=False)
-    other = tiny_png()[:-12] + b'\x00' * 12
+    other = tiny_png(1)
     wrap = (br.GL_CLAMP, br.GL_CLAMP)
     mats = [material('Eye__Face', tiny_png(), wrap), material('Eye__Face', other, wrap), material('Body', tiny_png(), wrap)]
     data, _ = br.write_model(sk, [mesh], mats, {'Walk': ('fi20_walk01', bc.Clip(walk_clip()))})
