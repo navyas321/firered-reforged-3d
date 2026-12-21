@@ -1,0 +1,9 @@
+{
+  "id": "a-prop-beside-a-house-goes-only-with-the-house-it-touches",
+  "areas": [
+    "saffron"
+  ],
+  "changes": "A prop, path piece or ivy under a building's node goes with that building only when it touches it (or touches another such piece that does). Before, every house under one node of a town (Saffron's) carried the same twenty pieces, so the second house placed was refused as standing on a building already placed and drew a stand-in.",
+  "gains": "Saffron's houses at (43, 38) and (47, 21) are its own",
+  "at": "1.3.2"
+}
