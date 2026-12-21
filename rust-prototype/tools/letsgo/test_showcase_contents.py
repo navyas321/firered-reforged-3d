@@ -59,7 +59,8 @@ def test_the_rooms_the_rule_can_reach_are_the_rooms_with_a_display_case():
     their map are the ones the Setup row may name; the Pewter Museum's two floors and the Celadon department store's 3F are the ones whose cases hold something."""
     import json
     proto = os.path.join(HERE, '..', '..')
-    world_file = os.path.join(proto, 'data', 'world.json')
+    import game_data
+    world_file = game_data.data_file('world.json', proto)
     if not os.path.exists(world_file):
         import pytest
         pytest.skip('no data/world.json')
