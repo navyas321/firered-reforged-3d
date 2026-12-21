@@ -5008,7 +5008,7 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
             distance = (eaves_from.unwrap_or(t) - 0.25).max(0.25);
             break;
         }
-        if t - 0.25 >= MIN_BOOM && came_box.is_some_and(|(b, top)| came_squeezed(&b, top, point.x, point.z, point.y, direction)) {
+        if t - 0.25 >= MIN_BOOM && came_box.is_some_and(|(b, top)| came_squeezed(&b, top, px, pz, point.y, direction)) {
             distance = (t - 0.25).max(MIN_BOOM).min(longest);
             break;
         }
@@ -6561,6 +6561,33 @@ mod tests {
         // The unlimited boom is what put the eye there: 4.6 at 0.42 from (29, 1.15, 62) is (29, 3.03, 66.2), 0.2 under the roof.
         let far = Vec3::new(29., 1.15, 62.) + boom_direction(0., 0.42) * firered_native_prototype::riding::CAMERA_BOOM;
         assert!(far.y > top - CAME_MARGIN, "{far:?}");
+    }
+
+    /// The gate's box is in its OWN map's frame (`building_over` takes the map's offset off the point): the player has just stepped over the border
+    /// into Viridian and the camera, behind him to the north, is still in the gate on Route 2's south edge. The rule reads the box with the
+    /// point in the gate's frame, so the eye keeps CAME_MARGIN of the gate's far wall there too (read in Viridian's frame it never held).
+    #[test]
+    fn the_eye_still_keeps_its_margin_in_a_gate_on_the_next_map_the_player_just_crossed_into() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut scenery = models::Scenery::default();
+        for id in ["viridian", "route2"] {
+            let m = world.map(id);
+            let (w, h) = (m.width() as usize, m.height() as usize);
+            let mut heights = models::Heights::new(1, w, h, vec![0.; w * h]);
+            heights.cover = vec![1.; w * h];
+            if id == "route2" {
+                heights.buildings = vec![[10.0, 14.0, 76.8, 79.5]];
+                heights.tops = vec![5.0];
+            }
+            scenery.scenes.insert(id.into(), vec![format!("{id}.glb")]);
+            scenery.heights.insert(id.into(), heights);
+        }
+        *scenery.came_out.lock().unwrap() = Some(("route2".to_string(), 0));
+        // Route 2's origin in Viridian's frame is (12, -80): the gate's far (north) wall at Route 2 z 76.8 is Viridian z -3.2; he stands at Viridian (24, 1).
+        let head = Vec3::new(24., 1.15, 1.);
+        let (_, boom, eye) = arrival_eye(&world, "viridian", &scenery, head, std::f32::consts::PI);
+        assert!(boom >= MIN_BOOM && boom < firered_native_prototype::riding::CAMERA_BOOM, "the boom is shortened inside the gate: {boom}");
+        assert!(eye.z >= -3.2 + CAME_MARGIN - 1e-4, "the eye {eye:?} is within {CAME_MARGIN} of the gate's far wall");
     }
 
     /// A town door that stays as it is: Viridian City's Center door (26, 26), RED arriving out of it with the camera to the south, away from the building
