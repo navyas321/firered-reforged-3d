@@ -148,6 +148,10 @@ pub(super) fn drive(mut screen: ResMut<Screen>, mut director: ResMut<super::batt
             play.frames = 0.;
             let want = if play.run.lesson == Lesson::Status { "ITEM_ANTIDOTE" } else { "ITEM_POKE_BALL" };
             let id = session.data.id(want).ok();
+            // The ANTIDOTE is in the ITEMS pocket, the POKe BALL in the POKe BALLS one: the bag is shown on the pocket the item is in.
+            if let Some(b) = screen.bag.as_mut() {
+                b.pocket = if play.run.lesson == Lesson::Status { 0 } else { 2 };
+            }
             let at = screen.bag.as_ref().and_then(|b| {
                 let list = super::battle_screen::battle_items(&session, b.pocket);
                 list.iter().position(|(item, _)| Some(*item) == id)
@@ -340,10 +344,13 @@ mod tests {
     /// whole state is the same after it.
     #[test]
     fn a_lesson_plays_from_the_list_and_back_and_changes_nothing_of_the_players() {
-        let p = play(0);
-        assert!(p.saw_battle, "the lesson's battle was on the screen");
-        assert!(p.voice.iter().any(|l| l.contains("speedier")), "the POKe DUDE's voice-over was shown: {:?}", p.voice);
-        assert!(p.ended, "the lesson and the list end by themselves");
-        assert!(p.diffs.is_empty(), "{:?}", p.diffs);
+        // Each battle lesson by its row (BATTLE, STATUS, MATCHUPS, CATCHING), with the first voice-over each shows.
+        for (row, first) in [(0, "speedier"), (1, "poisoned"), (2, "BUBBLE"), (3, "weaken")] {
+            let p = play(row);
+            assert!(p.saw_battle, "row {row}: the lesson's battle was on the screen");
+            assert!(p.voice.iter().any(|l| l.contains(first)), "row {row}: the POKe DUDE's voice-over was shown: {:?}", p.voice);
+            assert!(p.ended, "row {row}: the lesson and the list end by themselves");
+            assert!(p.diffs.is_empty(), "row {row}: {:?}", p.diffs);
+        }
     }
 }
