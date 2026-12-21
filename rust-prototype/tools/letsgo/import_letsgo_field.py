@@ -5234,10 +5234,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             door_keys = set().union(*[set(d_.get('parts', [])) for d_ in rec['doors']]) if rec.get('doors') else set()
             door_boxes = [tuple(p_['bbox']) for p_ in md['aparts'] if p_['key'] in door_keys]
             decor, follow = area_rules.decor_houses(md['aparts'], fm, md['gone'], taken.get(rec['name'], set()), door_boxes,
-                                                    [c_ for c_ in carriers_of if c_['model'] == md['row']['model']], {tuple(e_['at']) for e_ in all_entries}, occupied, why=why_, deep=mid in area_rules.DECOR_DEEP_MAPS)
+                                                    [c_ for c_ in carriers_of if c_['model'] == md['row']['model']], {tuple(e_['at']) for e_ in all_entries}, occupied, why=why_, deep=mid in area_rules.DECOR_DEEP_MAPS, slide=mid in area_rules.DECOR_SLIDE_MAPS)
             area_rules.house_with_its_other_kinds(md.get('whole', []), {p_['key'] for p_ in md['aparts']}, decor, follow)      # OB-7
             for w_ in why_:
-                log(f'{mid}: decor house left out ({w_[0]}): {w_[1]} part(s) at x {w_[2][0]}..{w_[2][1]} z {w_[2][2]}..{w_[2][3]} (BUG-c2364d7b)')
+                log(f'{mid}: decor house {"slid" if w_[0].startswith("slid ") else "left out"} ({w_[0]}): {w_[1]} part(s) at x {w_[2][0]}..{w_[2][1]} z {w_[2][2]}..{w_[2][3]} (BUG-c2364d7b)')
             if os.environ.get('FR3D_DECOR_DEBUG'):
                 for c_ in carriers_of:
                     if c_['model'] == md['row']['model']:
@@ -5248,7 +5248,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 md['shift'][key_] = (f_['dx'] / SCALE, f_['dz'] / SCALE, f_['kx'], f_['kz'], (f_['cx'] - tx) / SCALE, (f_['cz'] - tz) / SCALE)
             for ent_ in sorted({tuple(f_['entry']) for f_ in follow.values()}):
                 fs_ = [f_ for f_ in follow.values() if tuple(f_['entry']) == ent_]
-                log(f'{mid}: {len(fs_)} part(s) of a decor house follow the building of entry {list(ent_)}: box {fs_[0]["box"]}, moved ({fs_[0]["dx"]:+.2f}, {fs_[0]["dz"]:+.2f}), '
+                log(f'{mid}: {len(fs_)} part(s) of a decor house ' + (f'follow the building of entry {list(ent_)}' if ent_ else 'slid along their row') + f': box {fs_[0]["box"]}, moved ({fs_[0]["dx"]:+.2f}, {fs_[0]["dz"]:+.2f}), '
                     f'scale x {fs_[0]["kx"]:.2f} z {fs_[0]["kz"]:.2f}' + (f', squeezed {fs_[0]["squeeze"]}' if fs_[0]['squeeze'] else '') + ' (BUG-c2364d7b)')
         # OB-8: every building that goes is named, in the log and in the map's scenery.json (`fit.buildings_left_out`), with the reason.
         for lo_ in area_rules.buildings_left_out(md.get('whole', []), md['gone'] - decor - set(follow), md['aparts'], why_, PAIR_REACH):
