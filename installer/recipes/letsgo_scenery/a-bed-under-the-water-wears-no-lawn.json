@@ -1,0 +1,21 @@
+{
+  "id": "a-bed-under-the-water-wears-no-lawn",
+  "areas": [
+    "cerulean",
+    "fuchsia",
+    "route10",
+    "route11",
+    "route12",
+    "route13",
+    "route14",
+    "route16",
+    "route23",
+    "route24",
+    "route4",
+    "route6",
+    "ssanne_exterior"
+  ],
+  "changes": "The flat floor under a pond or river wore the lawn's picture of its material where the same material has a soil or rock picture: a lime floor showed through the water of Fuchsia's pond, Route 24's river and eleven more waters. The floor now wears the material's own soil, cliff or rock picture.",
+  "gains": "the floor under the water is soil or rock, not a lime lawn, on thirteen maps",
+  "at": "1.3.1"
+}

@@ -1,0 +1,9 @@
+{
+  "id": "a-grass-block-in-the-water-is-not-land",
+  "areas": [
+    "vermilion"
+  ],
+  "changes": "A grass block of Let's Go's own land that stood where FireRed has only water or a pier, a bar of its edge hanging a hand over the sea under the pier's end, is taken away: it is not land there. Vermilion City's harbour showed it as a thin lime bar on the water.",
+  "gains": "no lime bar lies on the water under the pier's end at Vermilion's harbour",
+  "at": "1.3.1"
+}

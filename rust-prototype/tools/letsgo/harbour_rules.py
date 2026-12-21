@@ -356,8 +356,9 @@ def _accessor_np(j, b, start, i):
     return np.ndarray((a['count'], comp), dtype=fmt, buffer=b, offset=off, strides=(stride, size))
 
 
-def triangles_uv(path):
+def triangles_uv(path, uvset=0):
     """[(full material name, [(x, y, z) * 3], [(u, v) * 3] or None)] in the file's world, the order world_fit.glb_triangles has.
+    `uvset` 1 reads TEXCOORD_1 (the donor's side picture set) in place of TEXCOORD_0.
     water-speed-3: the accessors are read as arrays and the node matrix is applied in float64 in the order the per-vertex sum always had
     (((m0 x + m1 y) + m2 z) + m3), so every coordinate and picture value is the same float as triangles_uv_reference gives."""
     j, b, start = _read(path)
@@ -375,7 +376,7 @@ def triangles_uv(path):
                 x, y, z = v[:, 0], v[:, 1], v[:, 2]
                 cols = [m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)]
                 pos = list(zip(cols[0].tolist(), cols[1].tolist(), cols[2].tolist()))
-                uv = list(zip(*[c.tolist() for c in _accessor_np(j, b, start, p['attributes']['TEXCOORD_0']).astype(np.float64).T])) if 'TEXCOORD_0' in p['attributes'] else None
+                uv = list(zip(*[c.tolist() for c in _accessor_np(j, b, start, p['attributes']['TEXCOORD_%d' % uvset]).astype(np.float64).T])) if 'TEXCOORD_%d' % uvset in p['attributes'] else None
                 idx = _accessor_np(j, b, start, p['indices'])[:, 0].tolist() if 'indices' in p else list(range(len(pos)))
                 name = j['materials'][p['material']].get('name', '') if 'material' in p else ''
                 for t in range(0, len(idx) - 2, 3):
@@ -571,9 +572,30 @@ def quad_over_samples(res, grid, cx, cz, h):
     return False
 
 
-def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tiles=None):
+def riser_faces(cx, cz, flat, size, deep):
+    """one-island-slits: the upright faces of flat bed cell (cx, cz): [(a, b, low, high, out)], a and b the two ends (x, z) of the cell's side, `out` the way it looks. One toward each
+    neighbour in `flat` that lies lower (down to that neighbour's height); one on each side that leaves the map (`size`), down to `deep` (nothing when the cell is no higher)."""
+    y = flat[(cx, cz)]
+    faces = []
+    for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        n = (cx + dx, cz + dz)
+        if n in flat:
+            low = flat[n]
+        elif size and deep is not None and not (0 <= n[0] < size[0] and 0 <= n[1] < size[1]):
+            low = deep
+        else:
+            continue
+        if y > low + 1e-3:
+            faces.append(((cx + dx * .5 - dz * .5, cz + dz * .5 + dx * .5), (cx + dx * .5 + dz * .5, cz + dz * .5 - dx * .5), low, y, (dx, dz)))
+    return faces
+
+
+def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tiles=None, risers=False, size=None, deep=None):
     """`<map>_walk.glb`: one quad per cell at the walking height of its corners, in the material (picture) of the walk surface it was taken from.
     `flat` ({cell: y}): a cell in it is drawn flat at that height (a pond's bed), not at the grid's.
+    `risers` (one-island-slits): between two flat cells of different heights the higher one has an upright face down to the lower, and a flat cell on the map's border (`size` =
+    (width, height)) a skirt down to `deep` (the bed's deepest height) on every side that leaves the map, where the map beside has its own bed at its own height:
+    no slit is left for the sea to show through (the neighbour's cell can only be as high as `deep` or higher, and the higher of the two carries the face).
     Returns the glb's manifest info, or None when there are no quads."""
     if not quads:
         return None
@@ -618,6 +640,15 @@ def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tile
                     uvs.append((rate[0] * x + rate[1] * z, rate[2] * x + rate[3] * z))
                     nrm.append((0.0, 1.0, 0.0))
                 idx += [base, base + 2, base + 1, base, base + 3, base + 2]
+            for a, b, low, high, out in (riser_faces(cx, cz, flat, size, deep) if risers and flat and (cx, cz) in flat else ()):
+                base = len(pos)
+                for x, y, z in ((a[0], low, a[1]), (b[0], low, b[1]), (b[0], high, b[1]), (a[0], high, a[1])):
+                    pos.append((x, y, z))
+                    uvs.append((rate[0] * (x + z), rate[0] * y))
+                    nrm.append((out[0], 0.0, out[1]))
+                # the face looks out toward `out`: the winding whose normal is that way
+                ex, ez = b[0] - a[0], b[1] - a[1]
+                idx += [base, base + 1, base + 2, base, base + 2, base + 3] if ex * out[1] - ez * out[0] > 0 else [base, base + 2, base + 1, base, base + 3, base + 2]
         mesh_prims.append(dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc(nrm, 'VEC3'), TEXCOORD_0=g.acc(uvs, 'VEC2')),
                                indices=g.acc(idx, 'SCALAR', comp=5125, target=34963),
                                material=mi, mode=4))

@@ -1,0 +1,15 @@
+{
+  "id": "land-the-model-digs-without-water-stands-at-the-land-beside-it",
+  "areas": [
+    "cerulean",
+    "fuchsia",
+    "route23",
+    "route24",
+    "route4",
+    "ruin_valley",
+    "saffron_connection"
+  ],
+  "changes": "Where the model digs a dry hollow in ground FireRed lets one walk on (Fuchsia's wood-walled basin beside the paving, floor half a tile under the land round it), the cells now take the level of the walked land beside them, as the Kangaskhan pen does. Only a hollow of up to 12 cells whose lowest way out over walked land is 0.12 to 0.5 above its floor, on a town or a route (never a cave), and with no cell of a behaviour of its own (stairs, a slope, a puddle: FireRed's own basins), is taken.",
+  "gains": "no dry pit where FireRed has land",
+  "at": "1.3.1"
+}

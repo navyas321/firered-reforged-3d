@@ -136,6 +136,20 @@ class LipSheet(unittest.TestCase):
             mx, mz = (a[0] + b[0]) / 2 - 9.5, (a[1] + b[1]) / 2 - 9.5
             self.assertGreater(mx * n[0] + mz * n[1], 1.9, 'the face stands on the rim and looks away from the plate')
 
+    def test_a_bend_of_the_rim_shares_one_point_between_the_two_faces_it_joins(self):
+        # route4-gate-sky: each piece stood 0.03 inside the rim along ITS OWN normal, so two pieces of different normals met a bend with their ends 0.012 apart: a
+        # crack of sky between the faces beside Route 4's gate (and an overlap at a corner of the other turn). The two ends are one point, the mitre of the two insets.
+        for plates in (hill(), quad(7.5, 7.5, 11.5, 11.5, 2.0) + [[(11.5, 2.0, 11.5), (13.5, 2.0, 9.5), (11.5, 2.0, 9.5)]]):
+            faces = rs.plan(map_of(plates, []))
+            ends = [(i, p) for i, f in enumerate(faces) if len(f) == 9 and f[4] is not None for p in (f[0], f[1])]
+            near = 0
+            for i, p in ends:
+                for j, q in ends:
+                    if i < j and math.dist(p, q) < 0.1:
+                        near += 1
+                        self.assertLess(math.dist(p, q), 1e-9, 'two faces of one rim meet at a bend and their ends are %.4f apart: %s %s' % (math.dist(p, q), p, q))
+            self.assertGreater(near, 0)
+
     def test_2_a_rim_with_a_riser_gets_none_straight_leaning_out_or_set_back(self):
         for lo_x, back in ((7.5, 7.5), (7.0, 7.5), (7.8, 7.8)):
             risers = []
@@ -375,3 +389,25 @@ class LipRow(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SkirtWinding(unittest.TestCase):
+    def test_a_skirt_face_looks_outward_in_all_four_directions(self):
+        # cerulean-cave-1f: the winding was tested on the cross product's y where its z was meant (the same slip as the bank's): a face looking north or south
+        # was never turned, so one of the two looked into the rock.
+        folder = tempfile.mkdtemp()
+        src = os.path.join(folder, 'soil.glb')
+        hr.write_walk(src, [((0, 0), 'soil05_com')], {}, [], [[0.0] * 8], 1)
+        for n in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            for swap in (False, True):
+                a, c = ((1.5, -0.5), (1.5, 0.5)) if n[0] else ((-0.5, 1.5), (0.5, 1.5))
+                a, c = (c, a) if swap else (a, c)
+                dst = os.path.join(folder, 'skirt.glb')
+                rs.write_skirt(dst, [((src, 'soil05_com'), [(a, c, 0.0, 0.0, -0.8, n, 0.0, 1.0)], 1.0)])
+                for _, tri, _ in hr.triangles_uv(dst):
+                    p, q, r = tri
+                    e1 = [q[k] - p[k] for k in range(3)]
+                    e2 = [r[k] - p[k] for k in range(3)]
+                    cross = (e1[1] * e2[2] - e1[2] * e2[1], e1[0] * e2[1] - e1[1] * e2[0])
+                    self.assertGreater(cross[0] * n[0] + cross[1] * n[1], 0, 'normal %s, swap %s' % (n, swap))
+

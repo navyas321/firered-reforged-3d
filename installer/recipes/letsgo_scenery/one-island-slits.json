@@ -1,0 +1,31 @@
+{
+  "id": "one-island-slits",
+  "areas": [
+    "birth_island_exterior",
+    "bond_bridge",
+    "cape_brink",
+    "five_island",
+    "five_isle_meadow",
+    "four_island",
+    "green_path",
+    "kindle_road",
+    "memorial_pillar",
+    "navel_rock_exterior",
+    "one_island",
+    "outcast_island",
+    "ruin_valley",
+    "sevault_canyon",
+    "sevault_canyon_entrance",
+    "seven_island",
+    "seven_island_trainer_tower",
+    "six_island",
+    "tanoby_ruins",
+    "three_isle_port",
+    "treasure_beach",
+    "two_island",
+    "water_path"
+  ],
+  "changes": "The bed under a Sevii island's sea is flat cell by cell, the shallows raised to the rock's feet beside the deep bed, with no face between two cells of different heights, and each map's bed ended on its border where the next map's own bed starts: the sea showed through those edges as thin blue slits in the sand. Each step now has its face and each border cell a skirt down to the deepest bed. A rock cell at a map's edge also had no side toward the walked land of the map beside it (a hole of sky between Treasure Beach's rock and One Island's grass): it now has one, down to the ground.",
+  "gains": "no thin blue slit in the sand under the sea and no hole beside a rock where one Sevii map meets the next, on 23 maps",
+  "at": "1.3.1"
+}

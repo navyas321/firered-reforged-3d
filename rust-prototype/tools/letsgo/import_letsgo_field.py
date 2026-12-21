@@ -5177,7 +5177,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     if stand:
         built = world_fit.building_cells(fm, world_fit.building_boxes([t for e in entries_out if e.get('building') for t in world_fit.glb_triangles(
             os.path.join(out, os.path.basename(e['path'])), materials=True)]))
-        entries_out.append(sevii_ground(mid, fm, models, stand[0]['rec'], lambda x, z: terrain.sample(res, grid, x, z), out, built, log))
+        entries_out.append(sevii_ground(mid, fm, models, stand[0]['rec'], lambda x, z: terrain.sample(res, grid, x, z), out, built, log, maps))
         rock_cells = made_rock_cells(fm, built)
     sea_levels = []      # R1b: the flat plane of each water file written for this map
     water_written = []   # the level each area water file was given, and whether the plateau rule (or a river's bank) lifted it: `record_water_levels`
@@ -5267,11 +5267,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             if (i // res, j // res) not in bridge_cells:
                 holes[j][i] = True
         if cave:
-            # MC-3: Let's Go's opening round a ladder stays drawn: the game does not fill it (the walking height is the ground's).
-            for j in range(h * res):
-                for i in range(w * res):
-                    if holes[j][i] and (i // res, j // res) in ladder_cells:
-                        holes[j][i] = False
+            # MC-3: the opening the ladder stands in (its own cell) stays drawn: the game does not fill it; the cells round it are floor (diglett-black-pit).
+            holes = area_rules.ladder_opening_holes(holes, res, ladder_cells, {tuple(l['warp']) for l in ladders_kept})
             # MC-1: no ground drawn by the game beyond the rock: the fill stays on cells one can stand on (never grass over the walls).
             holes = area_rules.cave_holes(holes, res, lambda x, z: area_rules.walkable(fm, x, z))
     # S-17: FireRed's water cells, one pond per group of them (four neighbours): its level is one rim below the lowest ground
@@ -5764,14 +5761,21 @@ def sevii_wall_cell(fm, x, z, built=()):
     return fm['tiles'][z][x] == 'X' and (x, z) not in built and area_rules.fill_kind(fm, x, z) == 'rock'
 
 
-def sea_beyond_edge(fm):
-    """one-island-bank: `outside(x, z)` for cliff_mesh.mesh_faces: whether a cell outside the map is sea: the map's edge it lies past is half water or more (the sea goes on past the
+def sea_beyond_edge(fm, maps=None):
+    """one-island-slits: with `maps` (the world's maps) a cell past the border that a FireRed neighbour lets one walk on (area_rules.beyond_walked, one cell deep) is 'land' where the edge is
+    no sea: a rock cell of this map over the land of the next has a side there too, from its lid down to the ground (the Treasure Beach rock over One Island's grass left a hole of sky). The
+    neighbour's own files are never read (R1).
+    one-island-bank: `outside(x, z)` for cliff_mesh.mesh_faces: whether a cell outside the map is sea: the map's edge it lies past is half water or more (the sea goes on past the
     border: the ground past a sea border is sea). A rock cell on that edge then has a side to the sea, which stands down to the bed like any side beside water."""
     h, w = len(fm['tiles']), len(fm['tiles'][0])
     half = lambda cells: 2 * sum(1 for c in cells if c == 'W') >= len(cells)      # the edge is sea when half of its cells or more are water (a canyon's one pool is not a sea)
     edges = {'west': half([fm['tiles'][z][0] for z in range(h)]), 'east': half([fm['tiles'][z][w - 1] for z in range(h)]),
              'north': half(fm['tiles'][0]), 'south': half(fm['tiles'][h - 1])}
-    return lambda x, z: edges['west'] if x < 0 else edges['east'] if x >= w else edges['north'] if z < 0 else edges['south'] if z >= h else False
+    sea = lambda x, z: edges['west'] if x < 0 else edges['east'] if x >= w else edges['north'] if z < 0 else edges['south'] if z >= h else False
+    if not maps:
+        return sea
+    walked = area_rules.beyond_walked(fm, maps, 1)
+    return lambda x, z: True if sea(x, z) else (cliff_mesh.LAND if (x, z) in walked else False)
 
 
 def made_rock_cells(fm, built=()):
@@ -5780,7 +5784,7 @@ def made_rock_cells(fm, built=()):
     return [[x, z] for z in range(len(fm['tiles'])) for x in range(len(fm['tiles'][0])) if sevii_wall_cell(fm, x, z, built)]
 
 
-def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print):
+def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=None):
     """SV-3, SV-4 outdoors: the ground of a Sevii island map, one glb. Every cell one walks on stands on FireRed's ground (`ground`)
     in the donor's picture of the cell's class (stand_in.cell_class, stand_in.class_pictures) at the donor's own rate for it, a mesh
     per class; a blocked cell that is no rock (a tree's, a sign's, a fence's) is ground of the class most of its open neighbours have
@@ -5824,7 +5828,7 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print):
         plain_ = {(x, z, (dx, dz)) for z in range(h) for x in range(w) if rock(x, z) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)) if (x + dx, z + dz) in ways_}
         made_, meshes_, grid_ = cliff_mesh.mesh_faces(fm, ground, looks, rock, templates, made_faces=stand_in.made_faces, wall_runs=stand_in.wall_runs,
                                                       grass=lambda x_, z_: stand_in.cell_class(fm, x_, z_) == 'grass', plain=plain_,
-                                                      water=lambda x_, z_: fm['tiles'][z_][x_] == 'W', bed=SEA_LEVEL - SEA_BED_UNDER, outside=sea_beyond_edge(fm))      # BUG-6660a320: a side beside water stands down to the bed      # BUG-a30905d0: only a lowest band on grass wears the green piece
+                                                      water=lambda x_, z_: fm['tiles'][z_][x_] == 'W', bed=SEA_LEVEL - SEA_BED_UNDER, outside=sea_beyond_edge(fm, maps))      # BUG-6660a320: a side beside water stands down to the bed      # BUG-a30905d0: only a lowest band on grass wears the green piece
         log(f"{mid}: the walls are the donor's cliff pieces on one band grid: {grid_['n']} bands of {grid_['bh']:.3f} to the wall height, {grid_['steps']} sides between walls of two heights, {sum(len(v) for v in meshes_.values())} triangles")
     else:
         made_ = stand_in.terraced_faces(fm, ground, looks, rock)      # the donor has no cliff pieces: the hillside in terraces (made_faces' one face when it has one cliff picture)
@@ -7010,9 +7014,9 @@ def keep_entries(base, made):
 
 def map_files(out, mid):
     """The files of one map in `out`: what this importer writes for it (<map>_<n>.glb, _fills.glb, _things.glb, _height.json, _kept.json,
-    _walls.json, and 1.3.0's _border.glb; the map's name alone before the underscore, so route2 is not route24 and viridian is not viridian_forest) and the files its
+    _walls.json, and 1.3.0's border file (map name + _border + .glb); the map's name alone before the underscore, so route2 is not route24 and viridian is not viridian_forest) and the files its
     scenery.json entry names (its scenes, heights and kept file)."""
-    mine = re.compile('^' + re.escape(mid) + r'_(\d+\.glb|fills\.glb|things\.glb|height\.json|kept\.json|walls\.json|border\.glb)$')      # border.glb: 1.3.0's <map>_border.glb, no rule writes it now (held-stack-2)
+    mine = re.compile('^' + re.escape(mid) + r'_(\d+\.glb|fills\.glb|things\.glb|height\.json|kept\.json|walls\.json|border\.glb)$')      # border.glb: 1.3.0's border file of the map, no rule writes it now (held-stack-2)
     found = {f for f in os.listdir(out) if mine.match(f)}
     path = os.path.join(out, 'scenery.json')
     entry = json.load(open(path, encoding='utf-8')).get(mid) if os.path.exists(path) else None

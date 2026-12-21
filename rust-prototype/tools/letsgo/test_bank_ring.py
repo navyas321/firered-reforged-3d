@@ -218,3 +218,94 @@ def test_10_a_faces_foot_is_the_beds_level():
     assert wet_rules.SHORE_DOWN == wet_rules.BED_DEPTH
     faces = ring(['...', '.W.', '...'])
     assert {round(f[4], 6) for f in faces} == {round(LEVEL - wet_rules.BED_DEPTH, 6)}
+
+
+# ---- one pond, one floor: no lawn under the water ---------------------------------------------------------------------------------------------------
+def test_9_a_bed_wears_its_materials_soil_or_rock_picture_never_the_lawn():
+    folder = tempfile.mkdtemp()
+    grass, soil = 'grass01_com_soil01_com|grass01_com', 'grass01_com_soil01_com|soil01_com_soil'
+    flat = os.path.join(folder, 'f_flat.glb')
+    hr.write_walk(flat, [((0, 0), grass), ((1, 0), soil)], {}, [], [[-0.9] * 8], 1)
+    p = os.path.join(folder, 'f.glb')
+    wet_rules.write_bank(p, [((0.5, 0.0), (0.5, 1.0), 0.3, 0.3, -0.9, (1, 0))], flat, grass)
+    # (a face of the map's own bank in the lawn picture only is a bank, not a bed: it keeps its picture)
+    assert wet_rules.bank_material([p], -0.5)[1] == grass, 'a bank keeps its pick'
+    assert wet_rules.bank_material([p, flat], -0.5, bed=True)[1] == soil, 'a bed wears the soil picture of the same material, not the lawn'
+    assert wet_rules.bank_material([p], -0.5, bed=True) is None or wet_rules.bank_material([p], -0.5, bed=True)[1] == grass
+    assert wet_rules.bed_picture_first(['a|grass01_com']) == ['a|grass01_com'], 'a material with only the lawn keeps it'
+    assert wet_rules.bed_picture_first(['c|grass01_com', 'c|cliff01_com']) == ['c|cliff01_com', 'c|grass01_com']
+    assert wet_rules.bed_picture_first(['n|soil01_com_soil']) == ['n|soil01_com_soil'], 'a pond with one floor is what it was'
+
+
+# ---- vermilion-slivers: a block of the model's land standing in the water or under a pier is not land there ----------------------------------------------
+def block_file(folder, name, material, x, z, along_x=True, top=-0.05, foot=-0.25):
+    flat = os.path.join(folder, name + '_flat.glb')
+    hr.write_walk(flat, [((0, 0), material)], {}, [], [[0.0] * 8], 1)
+    p = os.path.join(folder, name + '.glb')
+    ends = ((x - 0.5, z), (x + 0.5, z)) if along_x else ((x, z - 0.5), (x, z + 0.5))
+    wet_rules.write_bank(p, [(ends[0], ends[1], top, top, foot, (0, 1) if along_x else (1, 0))], flat, material)
+    return p
+
+
+def test_10_a_land_block_in_the_water_or_under_a_pier_goes_and_a_quays_edge_stays():
+    folder = tempfile.mkdtemp()
+    grass = 'block01_area09_grass01_com|grass01_com'
+    water = {(x, z) for x in range(18, 27) for z in range(36, 44)}
+    level = {c: -0.5 for c in water}
+    pier = {(22, 38), (23, 38), (24, 38)}
+    # a bar standing across the water cells and the pier's: every cell it touches is water or pier
+    bar = block_file(folder, 'bar', grass, 22.0, 38.0)
+    assert wet_rules.cut_stray_land(bar, water, level, pier) > 0, 'a bar in the water goes'
+    # the same bar on the line between a land cell and the water touches the land cell: a quay's edge stays
+    edge = block_file(folder, 'edge', grass, 22.0, 37.5)
+    quay = {c for c in water if c[1] >= 38}      # the land is row 37 and over
+    assert wet_rules.cut_stray_land(edge, quay, {c: -0.5 for c in quay}, set()) == 0, 'a quay edge that carries a land cell stays'
+    # a rock in the sea is not land material
+    rock = block_file(folder, 'rock', 'rock01_com_grass01_com|rock01_com', 22.0, 40.0)
+    assert wet_rules.cut_stray_land(rock, water, level, pier) == 0, 'a rock stays'
+    # a high islet stands over the water by more than a bar does
+    high = block_file(folder, 'high', grass, 22.0, 40.0, top=1.5, foot=-0.5)
+    assert wet_rules.cut_stray_land(high, water, level, pier) == 0, 'a tall block stays'
+    pillar = block_file(folder, 'pillar', grass, 22.0, 41.0, top=-0.05, foot=-1.9)
+    assert wet_rules.cut_stray_land(pillar, water, level, pier) == 0, 'a pillar that stands in the water on the sea bed stays'
+    # a block whose lip band qualifies but whose pillar goes down into the water is one piece: it stays whole
+    both = os.path.join(folder, 'both.glb')
+    flat = os.path.join(folder, 'bar_flat.glb')
+    wet_rules.write_bank(both, [((21.5, 41.0), (22.5, 41.0), -0.05, -0.05, -0.25, (0, 1)), ((21.5, 41.0), (22.5, 41.0), -0.25, -0.25, -1.9, (0, 1))], flat, grass)
+    assert wet_rules.cut_stray_land(both, water, level, pier) == 0, 'a block with a pillar in the water stays with its lip band'
+    assert wet_rules.pier_cells([bar]) == set(), 'a land block is no pier'
+    assert wet_rules.is_land_block('block01_area09_grass01_com') and not wet_rules.is_land_block('rock01_com_grass01_com') and not wet_rules.is_land_block('cliff01_com_grass01_com')
+
+
+# bank-wall-smear: a block's or cliff's steep faces carry their picture top-down in TEXCOORD_0 (v the same all the way up) and the real side picture in TEXCOORD_1.
+def _fake_block(monkeypatch, marked=True):
+    """Two upright faces of `block04_area02`: set 0 top-down (v = -z / 3), set 1 the side picture (1.0 u per tile along x, v 0.4 per tile up, rising with y)."""
+    wall = [(0.0, -0.8, 16.5), (1.0, -0.8, 16.5), (1.0, 0.0, 16.5)], [(0.0, -0.8, 16.5), (1.0, 0.0, 16.5), (0.0, 0.0, 16.5)]
+    def tris(path, uvset=0):
+        out = []
+        for t in wall:
+            uv = [(x / 3, -z / 3) if uvset == 0 else (1.0 * x, 0.4 * y) for x, y, z in t]
+            out.append(('block04_area02|block04_area02', t, uv))
+        return out
+    monkeypatch.setattr(hr, 'triangles_uv', tris)
+    monkeypatch.setattr(wet_rules, '_side_uv_marked', lambda src, short: marked)
+
+
+def test_bank_wall_smear_a_side_uv_material_takes_its_rate_from_the_side_set(monkeypatch):
+    _fake_block(monkeypatch)
+    ru, rv = wet_rules.side_rate('x.glb', 'block04_area02|block04_area02')
+    assert abs(ru - 1.0) < 1e-6 and abs(rv + 0.4) < 1e-6, 'u 1.0 per tile along; v 0.4 per tile up, turned upright (falls as the wall rises, like the skirt)'
+
+
+def test_bank_wall_smear_an_unmarked_material_keeps_the_first_set(monkeypatch):
+    _fake_block(monkeypatch, marked=False)
+    assert wet_rules.side_rate('x.glb', 'block04_area02|block04_area02') is None, 'top-down set 0 has no height in it: as before'
+
+
+def test_bank_wall_smear_the_wall_changes_picture_from_foot_to_top():
+    folder = tempfile.mkdtemp()
+    src = soil(folder)
+    wall = os.path.join(folder, 'wall.glb')
+    wet_rules.write_bank(wall, [((6.5, 16.5), (6.5, 17.5), 0.1, 0.1, -0.8, (1, 0))], src, 'soil05_com', rate=(1.0, -0.4))
+    vs = {round(y, 3): round(v, 3) for _, tri, uv in hr.triangles_uv(wall) for (x, y, z), (u, v) in zip(tri, uv)}
+    assert vs[0.1] != vs[-0.8] and abs(vs[-0.8] - vs[0.1] - 0.36) < 1e-6, vs
