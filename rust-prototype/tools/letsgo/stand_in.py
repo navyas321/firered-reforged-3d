@@ -730,13 +730,13 @@ def _jitter(x, z, side):
     return ((x * 73856093) ^ (z * 19349663) ^ (side[0] * 83492791 + side[1] * 2654435)) % 1000 / 1000.0
 
 
-def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=()):
+def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
     """BUG-a30905d0: `made_faces`, but each side of a wall is the donor's hillside in terraces and not one tall quad: `n` bands (about
     `looks['band_height']` each, never fewer than two) in the donor's two cliff pictures by turns (`wall`, `wall2`), each standing out of the one above it
     by TERRACE_STEP (a little more or less by cell: `_jitter`), a ledge of the soil band (`ledge`, facing up) between two bands, and the cliff top's
     rim (`lip`: TERRACE_LIP high, TERRACE_LIP_OUT over the top band, with a strip of the cliff top on top of the rim's edge). No face stands more than a
     band high. The floors and the lids are `made_faces`'. A donor with no `band_height` is `made_faces`' one face."""
-    made = made_faces(fm, ground, looks, is_wall, holes, beds)
+    made = made_faces(fm, ground, looks, is_wall, holes, beds, shafts)
     if 'band_height' not in looks:
         return made
     made['wall'] = []

@@ -6265,6 +6265,46 @@ def made_rock_cells(fm, built=()):
     return [[x, z] for z in range(len(fm['tiles'])) for x in range(len(fm['tiles'][0])) if sevii_wall_cell(fm, x, z, built, spared)]
 
 
+def sevii_wall_faces(mid, fm, ground, looks, rock, measured, log=print, maps=None, holes=(), beds=(), shafts=()):
+    """BUG-2cf6cddb (C4): the one maker of a Sevii map's walls, for an island and for a cave: (made, meshes). With the donor's own cliff pieces (`measured`: its
+    ground-and-cliffs glb; cliff_mesh.band_templates) every side is those pieces tiled on one band grid with relief; a donor with none takes the hillside in
+    terraces (stand_in.terraced_faces, whose one face is made_faces' when the donor has one cliff picture). `rock(x, z)`: whether the cell is a wall."""
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    templates = cliff_mesh.band_templates(stand_in.glb_faces(measured, detail=True)) if 'top' in looks else {}      # BUG-a30905d0: the donor's own cliff pieces (cliff_01, _02, _03)
+    meshes_ = {}
+    if templates:
+        ways_ = area_rules.ways_in(fm)      # a door or a warp in a wall keeps its flat face: the sides facing a way in stand plain (no lean, no bend, no lip's overhang)
+        plain_ = {(x, z, (dx, dz)) for z in range(h) for x in range(w) if rock(x, z) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)) if (x + dx, z + dz) in ways_}
+        made_, meshes_, grid_ = cliff_mesh.mesh_faces(fm, ground, looks, rock, templates, holes, beds, shafts=shafts, made_faces=stand_in.made_faces, wall_runs=stand_in.wall_runs,
+                                                      grass=grass_beside(fm, maps), plain=plain_,
+                                                      water=lambda x_, z_: fm['tiles'][z_][x_] == 'W', bed=SEA_LEVEL - SEA_BED_UNDER, outside=sea_beyond_edge(fm, maps))      # BUG-6660a320: a side beside water stands down to the bed      # BUG-a30905d0: only a lowest band on grass wears the green piece
+        log(f"{mid}: the walls are the donor's cliff pieces on one band grid: {grid_['n']} bands of {grid_['bh']:.3f} to the wall height, {grid_['steps']} sides between walls of two heights, {sum(len(v) for v in meshes_.values())} triangles")
+    else:
+        made_ = stand_in.terraced_faces(fm, ground, looks, rock, holes, beds, shafts)      # the donor has no cliff pieces: the hillside in terraces (made_faces' one face when it has one cliff picture)
+    return made_, meshes_
+
+
+def sevii_wall_pictures(made_, meshes_, looks, measured, faces, work, tag, faces_out, pictures, rates):
+    """BUG-2cf6cddb (C4): the pictures and rates of what sevii_wall_faces made (the walls, their lids, the terraces' second wall, ledge and lip), added to `faces_out`,
+    `pictures` and `rates`; the donor's cliff pieces' own pictures, {material: picture}, returned. `faces`: glb_faces of `measured`."""
+    walls, tops = made_['wall'], made_.get('top')
+    if walls or meshes_:
+        faces_out['wall'] = walls
+        pictures['wall'] = stand_in.material_picture(measured, looks['wall'], os.path.join(work, '%s_cliff.png' % tag))
+        rates['wall'] = stand_in.picture_rate(faces, looks['wall'])
+    if (walls or meshes_) and tops:
+        faces_out['top'] = tops
+        pictures['top'] = stand_in.material_picture(measured, looks['top'], os.path.join(work, '%s_cliff_top.png' % tag))
+        rates['top'] = stand_in.picture_rate(faces, looks['top'])
+    if walls and 'band_height' in looks:
+        for kind, mat_ in (('wall2', looks['wall2']), ('ledge', looks['ledge']), ('lip', looks.get('top', looks['wall']))):
+            if made_.get(kind):
+                faces_out[kind] = made_[kind]
+                pictures[kind] = stand_in.material_picture(measured, mat_, os.path.join(work, '%s_%s.png' % (tag, kind)))
+                rates[kind] = stand_in.picture_rate(faces, mat_)
+    return {m_: stand_in.named_picture(measured, m_, os.path.join(work, '%s_mesh%d.png' % (tag, n_))) for n_, m_ in enumerate(sorted(meshes_))}
+
+
 def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=None, plan=()):
     """SV-3, SV-4 outdoors: the ground of a Sevii island map, one glb. Every cell one walks on stands on FireRed's ground (`ground`)
     in the donor's picture of the cell's class (stand_in.cell_class, stand_in.class_pictures) at the donor's own rate for it, a mesh
@@ -6303,17 +6343,7 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=No
 
     measured, faces, _ = measured_of(rec)
     looks = stand_in.outdoor_looks([(m_, t) for m_, t, _ in faces])      # BUG-a30905d0: the donor's cliff and its cliff top, as the caves' walls
-    templates = cliff_mesh.band_templates(stand_in.glb_faces(measured, detail=True)) if 'top' in looks else {}      # BUG-a30905d0: the donor's own cliff pieces (cliff_01, _02, _03)
-    meshes_ = {}
-    if templates:
-        ways_ = area_rules.ways_in(fm)      # a door or a warp in a wall keeps its flat face: the sides facing a way in stand plain (no lean, no bend, no lip's overhang)
-        plain_ = {(x, z, (dx, dz)) for z in range(h) for x in range(w) if rock(x, z) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)) if (x + dx, z + dz) in ways_}
-        made_, meshes_, grid_ = cliff_mesh.mesh_faces(fm, ground, looks, rock, templates, made_faces=stand_in.made_faces, wall_runs=stand_in.wall_runs,
-                                                      grass=grass_beside(fm, maps), plain=plain_,
-                                                      water=lambda x_, z_: fm['tiles'][z_][x_] == 'W', bed=SEA_LEVEL - SEA_BED_UNDER, outside=sea_beyond_edge(fm, maps))      # BUG-6660a320: a side beside water stands down to the bed      # BUG-a30905d0: only a lowest band on grass wears the green piece
-        log(f"{mid}: the walls are the donor's cliff pieces on one band grid: {grid_['n']} bands of {grid_['bh']:.3f} to the wall height, {grid_['steps']} sides between walls of two heights, {sum(len(v) for v in meshes_.values())} triangles")
-    else:
-        made_ = stand_in.terraced_faces(fm, ground, looks, rock)      # the donor has no cliff pieces: the hillside in terraces (made_faces' one face when it has one cliff picture)
+    made_, meshes_ = sevii_wall_faces(mid, fm, ground, looks, rock, measured, log, maps)
     walls, tops = made_['wall'], made_.get('top')
     faces_out = {'floor_' + c: q for c, q in quads.items()}
     pics, pictures, rates = {}, {}, {}
@@ -6325,22 +6355,8 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=No
         pics.update(got)
         pictures.update({'floor_' + c: os.path.join(rec_['texdir'], pic + '.png') for c, (pic, _) in got.items()})
         rates.update({'floor_' + c: stand_in.picture_rate(faces_, m_) for c, (_, m_) in got.items()})
-    if walls or meshes_:
-        faces_out['wall'] = walls
-        pictures['wall'] = stand_in.material_picture(measured, looks['wall'], os.path.join(work, '%s_%s_cliff.png' % (rec['area'], rec['name'])))
-        rates['wall'] = stand_in.picture_rate(faces, looks['wall'])
-    if (walls or meshes_) and tops:
-        faces_out['top'] = tops
-        pictures['top'] = stand_in.material_picture(measured, looks['top'], os.path.join(work, '%s_%s_cliff_top.png' % (rec['area'], rec['name'])))
-        rates['top'] = stand_in.picture_rate(faces, looks['top'])
-    if walls and 'band_height' in looks:
-        for kind, mat_ in (('wall2', looks['wall2']), ('ledge', looks['ledge']), ('lip', looks.get('top', looks['wall']))):
-            if made_.get(kind):
-                faces_out[kind] = made_[kind]
-                pictures[kind] = stand_in.material_picture(measured, mat_, os.path.join(work, '%s_%s_%s.png' % (rec['area'], rec['name'], kind)))
-                rates[kind] = stand_in.picture_rate(faces, mat_)
+    mesh_pictures = sevii_wall_pictures(made_, meshes_, looks, measured, faces, work, '%s_%s' % (rec['area'], rec['name']), faces_out, pictures, rates)
     dst = os.path.join(out, '%s_ground.glb' % mid)
-    mesh_pictures = {m_: stand_in.named_picture(measured, m_, os.path.join(work, '%s_%s_mesh%d.png' % (rec['area'], rec['name'], n_))) for n_, m_ in enumerate(sorted(meshes_))}
     stand_in.write_faces(dst, faces_out, pictures, rates, meshes_, mesh_pictures)
     if plan:      # the made rock's faces under a building's own plan (the fine grid, world_fit.SUB to a cell) lie inside the building: cut away, so a roof's corner over a rock cell shows no rock through it (Cape Brink (11, 14)); an L's open corner keeps its rock
         cut = fence_run.cut_samples(dst, plan, lambda own: own.startswith('sevii_') and not own.startswith('sevii_floor'))
@@ -6846,7 +6862,7 @@ def make_sevii(mid, fm, models, out, log=print):
         rec = models.get(area, name, (0.0, 0.0, SCALE))
         gf2glb.convert(rec['tmp'], rec['texdir'], donor_glb, root=(0.0, 0.0, SCALE))
     faces = stand_in.glb_faces(donor_glb)
-    looks = stand_in.donor_looks([(m_, t) for m_, t, _ in faces], cliffs=True)     # BUG-9880a27e (D-1136): the wall is the donor's cliff, not its columns
+    looks = stand_in.outdoor_looks([(m_, t) for m_, t, _ in faces])     # BUG-9880a27e (D-1136): the wall is the donor's cliff, not its columns; BUG-2cf6cddb (C4): with its cliff pieces and relief, as an island's
     pictures, rates = {}, {}
     for kind in [k for k in ('floor', 'wall', 'top') if k in looks]:
         pictures[kind] = stand_in.material_picture(donor_glb, looks[kind], os.path.join(work, '%s_%s_%s.png' % (area, name, kind)))
@@ -6901,7 +6917,11 @@ def make_sevii(mid, fm, models, out, log=print):
         is_wall = lambda x, z, lfm=lfm, open_=open_: lfm['tiles'][z][x] == 'X' and (x, z) not in open_ and (x, z) not in water
         dst = os.path.join(out, '%s_%d.glb' % (mid, 2 * k - 1 if k else 0))
         ladders = sorted(c for c, (look, _) in warps.items() if look == 'ladder')
-        stand_in.write_faces(dst, stand_in.made_faces(lfm, ground, looks, is_wall, holes, water, shafts=set(ladders)), pictures, rates)       # sevii-cave-slabs: a ladder's cell is an open shaft
+        # sevii-cave-slabs: a ladder's cell is an open shaft; BUG-2cf6cddb (C4): the walls come from the island's wall maker
+        made_, meshes_ = sevii_wall_faces(mid, lfm, ground, looks, is_wall, donor_glb, log, None, holes, water, set(ladders))
+        faces_out, pics_, rates_ = {'floor': made_['floor']}, dict(pictures), dict(rates)
+        mesh_pics = sevii_wall_pictures(made_, meshes_, looks, donor_glb, faces, work, '%s_%s' % (area, name), faces_out, pics_, rates_)
+        stand_in.write_faces(dst, faces_out, pics_, rates_, meshes_, mesh_pics)
         mine = [dict(path='letsgo/%s' % os.path.basename(dst), source='made by rule (SV-3, SV-4) from bin/archive/field/%s/%s.gfpak' % (area, name),
                      sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())]
         if ladders and ladder is None:
