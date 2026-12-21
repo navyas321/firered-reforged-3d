@@ -550,16 +550,21 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
     return quads, grass, rates
 
 
-def corner_height(res, grid, tiles, cx, cz, dx, dz):
-    """The height of the corner of the walk quad of cell (cx, cz) at (cx + dx, cz + dz) (dx, dz = +-0.5). BUG-1aadb31e (Vermilion's quay corner): where a water
-    cell shares the corner, the grid's samples across the shared line are the water's lowered bed (-2.62 beside the quay at 0.0), so the bilinear read
-    there pulled the land's corner down into the sea (0.0 -> -1.31) and the bank face above it stood as a wedge. Such a corner is read half a sample
-    inside the cell instead. `tiles`: the map's tiles (None: every corner is read where it is)."""
+WALK_CLOSED = 'WX'      # the tiles a walked cell's floor does not read across: water and blocked cells (the rock beside a cave floor stands high)
+
+
+def corner_height(res, grid, tiles, cx, cz, dx, dz, closed='W'):
+    """The height of the point of the walk quad of cell (cx, cz) at (cx + dx, cz + dz) (dx, dz = +-0.5 on the cell's edge, 0 inside it). BUG-1aadb31e (Vermilion's quay corner): where a water
+    cell shares the point, the grid's samples across the shared line are the water's lowered bed (-2.62 beside the quay at 0.0), so the bilinear read
+    there pulled the land's corner down into the sea (0.0 -> -1.31) and the bank face above it stood as a wedge. Such a point is read half a sample
+    inside the cell instead. `closed`: the tiles that count as that water (a cave's walked floor adds 'X': the rock beside it stands high and the
+    floor climbed it, Victory Road 1F: a walked cell's floor lies at its own height and joins only the cells one can walk to).
+    `tiles`: the map's tiles (None: every point is read where it is)."""
     x, z = cx + dx, cz + dz
     if tiles is not None:
-        sx, sz = (1 if dx > 0 else -1), (1 if dz > 0 else -1)
-        near = [(cx + sx, cz), (cx, cz + sz), (cx + sx, cz + sz)]
-        if any(0 <= nz < len(tiles) and 0 <= nx < len(tiles[0]) and tiles[nz][nx] == 'W' for nx, nz in near):
+        sx, sz = (1 if dx > 0 else -1 if dx < 0 else 0), (1 if dz > 0 else -1 if dz < 0 else 0)
+        near = [(cx + sx, cz + sz * k) for k in (0, 1) if sx and (k == 0 or sz)] + ([(cx, cz + sz)] if sz else [])
+        if any(0 <= nz < len(tiles) and 0 <= nx < len(tiles[0]) and tiles[nz][nx] in closed for nx, nz in near):
             x, z = x - sx * 0.5 / res, z - sz * 0.5 / res
     return terrain.sample(res, grid, x, z)
 
@@ -597,7 +602,7 @@ def riser_faces(cx, cz, flat, size, deep):
     return faces
 
 
-def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tiles=None, risers=False, size=None, deep=None):
+def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tiles=None, risers=False, size=None, deep=None, closed='W'):
     """`<map>_walk.glb`: one quad per cell at the walking height of its corners, in the material (picture) of the walk surface it was taken from.
     `flat` ({cell: y}): a cell in it is drawn flat at that height (a pond's bed), not at the grid's.
     `risers` (one-island-slits): between two flat cells of different heights the higher one has an upright face down to the lower, and a flat cell on the map's border (`size` =
@@ -629,14 +634,17 @@ def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tile
         rate = r[0] if r else (1.0, 0.0, 0.0, 1.0)
         pos, uvs, nrm, idx = [], [], [], []
         for cx, cz in cells:
-            corners = [(cx + dx, (flat[(cx, cz)] if flat and (cx, cz) in flat else corner_height(res, grid, tiles, cx, cz, dx, dz) + lift), cz + dz)
+            corners = [(cx + dx, (flat[(cx, cz)] if flat and (cx, cz) in flat else corner_height(res, grid, tiles, cx, cz, dx, dz, closed) + lift), cz + dz)
                        for dx, dz in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5))]
             if not (flat and (cx, cz) in flat) and quad_over_samples(res, grid, cx, cz, [c[1] for c in corners]):
                 # The quad stands over the ground the player is stood on inside this cell (a shore: the corners read the land beside it, the cell's own
                 # samples are lower): laid on the grid's own sample lattice, each vertex at the grid's height, so no sample of it is over the player.
                 xs = [cx - 0.5] + [cx - 0.5 + (k + 0.5) / res for k in range(res)] + [cx + 0.5]
                 zs = [cz - 0.5] + [cz - 0.5 + (k + 0.5) / res for k in range(res)] + [cz + 0.5]
-                quads_at = [[(xs[a], terrain.sample(res, grid, xs[a], zs[b]) + lift, zs[b]) for a, b in ((a0, b0), (a0 + 1, b0), (a0 + 1, b0 + 1), (a0, b0 + 1))]
+                # (a point on the cell's edge beside a cell one cannot walk to is read inside the cell, as a corner is)
+                edge = lambda k, n: (-0.5 if k == 0 else 0.5 if k == n - 1 else 0)
+                quads_at = [[(xs[a], corner_height(res, grid, tiles, cx, cz, edge(a, len(xs)), edge(b, len(zs)), closed) + lift, zs[b])
+                             for a, b in ((a0, b0), (a0 + 1, b0), (a0 + 1, b0 + 1), (a0, b0 + 1))]
                             for b0 in range(len(zs) - 1) for a0 in range(len(xs) - 1)]
             else:
                 quads_at = [corners]
