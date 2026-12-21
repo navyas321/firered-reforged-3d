@@ -3279,19 +3279,57 @@ def released_tree_cut(out, models, fms, log=print):
     changes. Measured where the tree is drawn, on the map's own ground (<map>_height.json). No scale or move: the cut alone. Which triangles: released_tree_doomed."""
     import released_trees
     for mid in released_trees.released_ids(MAPS):
-        root = released_root(mid, fms)
-        rec = models.get('area02', RELEASED_MODEL[mid], root)
-        hj = json.load(open(os.path.join(out, mid + '_height.json'), encoding='utf-8'))
-        ground = lambda x, z, hj=hj: terrain.sample(hj['res'], hj['grid'], x, z)
-        doomed = released_tree_doomed(models.aparts(rec), fms[mid], ground, root)
-        for f in sorted(os.listdir(out)):
-            if re.fullmatch(re.escape(mid) + r'_\d+\.glb', f):
-                path = os.path.join(out, f)
-                before = open(path, 'rb').read()
-                after = released_trees.cut_triangles(before, doomed)
-                if after != before:
-                    open(path, 'wb').write(after)
-                    log(f'{f}: crown triangles below head height over a cell one walks on cut away (relfit)')
+        for line in tree_cut_one(out, models, fms, mid):
+            log(line)
+
+
+def released_tree_cut_in_workers(out, romfs, work, fms, log=print):
+    """released_tree_cut with each released map cut by a worker process (par.run_ordered; each its own files, over a work folder of its own, taken away
+    again), the lines said here in the maps' order: the same files as one after another. Not a root of the released cache's key: the key is the cut's code
+    (released_tree_cut and tree_cut_one), not how many processes run it."""
+    import released_trees
+    mids = list(released_trees.released_ids(MAPS))
+    try:
+        done = par.run_ordered(_tree_unit, [(out, mid) for mid in mids], initializer=_tree_start, initargs=(romfs, work, {mid: fms[mid] for mid in mids}))
+    finally:
+        for f in glob.glob(os.path.join(glob.escape(work), 'treecut-*')):
+            shutil.rmtree(f, ignore_errors=True)
+    for lines in done:
+        for line in lines:
+            log(line)
+
+
+def tree_cut_one(out, models, fms, mid):
+    """The cut of one released map's tree files (released_tree_cut's step): the lines it says, in the order it writes."""
+    import released_trees
+    lines = []
+    root = released_root(mid, fms)
+    rec = models.get('area02', RELEASED_MODEL[mid], root)
+    hj = json.load(open(os.path.join(out, mid + '_height.json'), encoding='utf-8'))
+    ground = lambda x, z, hj=hj: terrain.sample(hj['res'], hj['grid'], x, z)
+    doomed = released_tree_doomed(models.aparts(rec), fms[mid], ground, root)
+    for f in sorted(os.listdir(out)):
+        if re.fullmatch(re.escape(mid) + r'_\d+\.glb', f):
+            path = os.path.join(out, f)
+            before = open(path, 'rb').read()
+            after = released_trees.cut_triangles(before, doomed)
+            if after != before:
+                open(path, 'wb').write(after)
+                lines.append(f'{f}: crown triangles below head height over a cell one walks on cut away (relfit)')
+    return lines
+
+
+_TREE_RUN = None      # a tree-cut worker's own Models and the released maps' rows
+
+
+def _tree_start(romfs, work, fms):
+    global _TREE_RUN
+    _TREE_RUN = (Models(romfs, os.path.join(work, 'treecut-%d' % os.getpid())), fms)
+
+
+def _tree_unit(unit):
+    out, mid = unit
+    return tree_cut_one(out, _TREE_RUN[0], _TREE_RUN[1], mid)
 
 
 def released_door_panels(out, models, fms, log=print):
@@ -6535,7 +6573,7 @@ def main(romfs, out, work, only=None, log=print):
                     if held:      # the released importer starts its manifest empty: the entries of the maps this run does not make stay
                         json.dump(keep_entries(held, json.load(open(path_, encoding='utf-8'))), open(path_, 'w', encoding='utf-8'), indent=1)
                 released_cut_cards(out, Models(romfs, work), log=lambda *a: print(*a, flush=True))
-                released_tree_cut(out, Models(romfs, work), world(), log=lambda *a: print(*a, flush=True))
+                released_tree_cut_in_workers(out, romfs, work, world(), log=lambda *a: print(*a, flush=True))
                 # The released importer writes its pictures as PNG with no chain: they are written again with their chains and ramps clamped, as
                 # every other picture of the game (mips.py, row scenery-textures-decoded); nothing else of the released files changes.
                 for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
