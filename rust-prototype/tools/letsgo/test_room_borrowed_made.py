@@ -178,3 +178,26 @@ def test_a_piece_the_search_would_take_from_another_kind_of_building_is_made_ins
     assert not made("stairs up", "anywhere", "structure", True, False), "a way between floors is not made here"
     assert not made("machine", "anywhere", "piece", False, True), "a released room keeps what it shipped with"
     assert not made("window", "anywhere", "wall", False, False), "only the kinds read in the 1.3.1 rooms"
+
+
+GATES = ["Route11_EastEntrance_1F", "Route12_NorthEntrance_1F", "Route15_WestEntrance_1F", "Route16_NorthEntrance_1F", "Route18_EastEntrance_1F"]
+
+
+def test_a_gates_stairs_are_a_flight_that_starts_where_one_steps_on_and_reaches_the_height_it_leads_to(monkeypatch):
+    assert rooms.made_how_for("stairs up") == "stairs_up" and "stairs_up" in rooms.COLOURED
+    treads = sorted(_treads(rooms.stairs_up_piece, 3.0, 5.0, monkeypatch), key=lambda b: -b[1][2])        # the front (largest z) first
+    tops = [b[1][1] for b in treads]
+    assert len(treads) >= 10 and all(a <= b for a, b in zip(tops, tops[1:])), "a step to every 0.45 of its run, each higher than the one before"
+    assert tops[0] < 0.5 and tops[-1] >= 0.9 * 2.8, "the front step at the floor, the back at the height it leads to"
+    for b in treads:
+        assert b[0][2] >= -2.5 - 1e-9 and b[1][2] <= 2.5 + 1e-9 and b[0][0] >= -1.5 and b[1][0] <= 1.5, "every step lies on the flight's cells"
+
+
+def test_every_gate_flight_is_the_one_plan_the_piece_is_made_for_and_the_table_makes_it():
+    t = table()
+    plans = json.load(open(os.path.join(PROTO, "room-plans.json"), encoding="utf-8"))
+    plans = plans.get("rooms", plans)
+    for room in GATES:
+        assert rooms.made_how(t, room, "stairs up") == "stairs_up", room
+        here = [p for p in plans[room] if p["kind"] == "stairs up"]
+        assert len(here) == 1 and here[0]["side"] == "west" and here[0]["size"] == [3.0, 5.0] and len(here[0]["cells"]) == 6, (room, here)
