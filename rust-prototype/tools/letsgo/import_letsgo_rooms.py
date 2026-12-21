@@ -1397,6 +1397,12 @@ def tidy(tris):
     return out
 
 
+def material_name(mdl, index):
+    """The name of a model's material by its index ("" for an index the model has none at)."""
+    materials = mdl.m.get("materials", [])
+    return materials[index]["name"] if 0 <= index < len(materials) else ""
+
+
 def without_tray_sheets(tris, name_of):
     """G22 (decided for the owner 12-21): a tray sheet and the shadow quad of it are drawn over a counter's top as flat panels (the Pewter Museum's
     counter, Let's Go's t007r05 r0502_counter, hangs blue sheets off it). A material named tray... whose `_shadow` quad is in the part too is left off,
@@ -1419,7 +1425,7 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
         drop = tuple(wall_parts(mdl, bones[0])) if stairs else ()
         tris = mdl.triangles(bones, drop + tuple(leave))
         if not stairs:
-            tris = without_tray_sheets(tris, lambda m: mdl.m["materials"][m]["name"])
+            tris = without_tray_sheets(tris, lambda m: material_name(mdl, m))
         if TIDY[0]:
             tris = tidy(tris)
         pts = [t[2][0][v] for t in tris for v in t[1]]
@@ -1441,7 +1447,7 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
     gone = drop + tuple(leave)
     tris = mdl.triangles(bones, gone)
     if not stairs:
-        tris = without_tray_sheets(tris, lambda m: mdl.m["materials"][m]["name"])
+        tris = without_tray_sheets(tris, lambda m: material_name(mdl, m))
     return (tidy(tris) if TIDY[0] else tris), e, q, drop
 
 

@@ -24,9 +24,11 @@ def load(name):
         return json.load(f)
 
 
-def test_the_only_hand_rows_that_take_a_piece_over_a_pin_are_the_labs_own_machine_and_window():
+def test_the_only_hand_rows_that_take_a_piece_over_a_pin_are_the_labs_own_machine_and_window_and_the_museums_counter_and_chair():
     rows = [(c['map'], c['piece']) for c in load('rooms.json')['corrections'] if c.get('over_pin')]
-    assert rows == [(LAB, 't001r03/t001r0301_00:anm_machine'), (LAB, 't001r03/t001r0301_00:window#outline1')], rows   # D-1290: the window is the second
+    # D-1290: the window is the second; G22 (the Pewter Museum, 12-21): its counter and its chair are taken over their pins the same way (the pin check holds a released room's piece sizes, and both pieces change size by decision)
+    assert rows == [(LAB, 't001r03/t001r0301_00:anm_machine'), (LAB, 't001r03/t001r0301_00:window#outline1'),
+                    ('PewterCity_Museum_1F', 't007r05/t007r0502_00:r0502_counter'), ('PewterCity_Museum_1F', 't003r01/t003r0101_00:bm_chair08_1#lumps0')], rows
     assert load('room-plans-released.json')['rooms'][LAB]['pieces']['lab machine']['source'].startswith('t011r04/'), 'the pin it takes the piece from'
 
 
