@@ -40,6 +40,12 @@ def holes_of_mark(mark):
     return [[bool(on) for on in row] for row in mark]
 
 
+def keep_covered(mark, covered):
+    """holes-paving: the mark with every sample `covered` (terrain.stood_on: the model's own ground surface already stands at the height the game walks on
+    there) taken out: paving, stone steps and the like stay, the game draws no ground over them. A copy."""
+    return [[bool(on) and not bool(cov) for on, cov in zip(row, crow)] for row, crow in zip(mark, covered)]
+
+
 def _key(p):
     return (round(p[0], 3), round(p[1], 3), round(p[2], 3))
 
