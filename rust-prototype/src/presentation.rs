@@ -2955,22 +2955,24 @@ fn fill_banks(corners: &std::collections::HashMap<(i32, i32), [f32; 4]>) -> Vec<
 /// sky-sheets: the fill's OUTLINE (the far edge of the land laid past the maps, where no cell lies beyond it) stood in the air over the sea: a flat sheet against the sky,
 /// nothing under its edge. Each such edge of a grass cell with a sea level (`floors`) gets a skirt, a vertical quad from the edge's two heights down to that level,
 /// in the look of the banks (`fill_banks`). Only the edge that lies on the bounding rectangle of all the fill's cells (`places`) has one: an edge beside another cell,
-/// beside a drawn map (inside the rectangle) or beside a cell the fill skips is not its outline. Returns the corners ((x, y, z), the top two first).
+/// beside a drawn map (inside the rectangle) is not its outline; the edge beside a cell the fill skips is (far-land-wall: the sea there is the import's, and the land stood over it bare). Returns the corners ((x, y, z), the top two first).
 fn fill_skirts(corners: &std::collections::HashMap<(i32, i32), [f32; 4]>, floors: &std::collections::HashMap<(i32, i32), f32>, places: &std::collections::HashSet<(i32, i32)>) -> Vec<[[f32; 3]; 4]> {
     let Some(lo) = places.iter().copied().reduce(|a, b| (a.0.min(b.0), a.1.min(b.1))) else { return Vec::new() };
     let Some(hi) = places.iter().copied().reduce(|a, b| (a.0.max(b.0), a.1.max(b.1))) else { return Vec::new() };
     let mut cells: Vec<_> = corners.iter().collect();
     cells.sort_by_key(|(at, _)| **at);
     let mut skirts = Vec::new();
+    // far-land-wall: a cell the fill skips (a place with no corners: the import draws the sea there) is no land to stand against: the edge beside it is outline.
+    let skipped = |x: i32, z: i32| places.contains(&(x, z)) && !corners.contains_key(&(x, z));
     for (&(x, z), a) in cells {
         let Some(&floor) = floors.get(&(x, z)) else { continue };
         let (xf, zf) = (x as f32, z as f32);
         // (the side is the outline when its cell is past the rectangle), the corners' indexes in the quad's order, the edge's two ends
         for (outline, (c0, c1), line) in [
-            (x == hi.0, (3, 2), [(xf + 0.5, zf - 0.5), (xf + 0.5, zf + 0.5)]),
-            (x == lo.0, (0, 1), [(xf - 0.5, zf - 0.5), (xf - 0.5, zf + 0.5)]),
-            (z == hi.1, (1, 2), [(xf - 0.5, zf + 0.5), (xf + 0.5, zf + 0.5)]),
-            (z == lo.1, (0, 3), [(xf - 0.5, zf - 0.5), (xf + 0.5, zf - 0.5)]),
+            (x == hi.0 || skipped(x + 1, z), (3, 2), [(xf + 0.5, zf - 0.5), (xf + 0.5, zf + 0.5)]),
+            (x == lo.0 || skipped(x - 1, z), (0, 1), [(xf - 0.5, zf - 0.5), (xf - 0.5, zf + 0.5)]),
+            (z == hi.1 || skipped(x, z + 1), (1, 2), [(xf - 0.5, zf + 0.5), (xf + 0.5, zf + 0.5)]),
+            (z == lo.1 || skipped(x, z - 1), (0, 3), [(xf - 0.5, zf - 0.5), (xf + 0.5, zf - 0.5)]),
         ] {
             if !outline || (a[c0] <= floor + 1e-4 && a[c1] <= floor + 1e-4) {
                 continue;
@@ -10483,6 +10485,24 @@ mod fill_bank_tests {
         let around = fill_skirts(&ring, &floors, &places);
         assert_eq!(around.len(), 12, "the ring's outer edges only: {around:?}");
         assert!(around.iter().all(|s| s[0][0] < 0.0 || s[0][0] > 2.0 || s[0][2] < 0.0 || s[0][2] > 2.0 || s[1][0] < 0.0 || s[1][0] > 2.0 || s[1][2] < 0.0 || s[1][2] > 2.0), "{around:?}");
+    }
+
+    /// far-land-wall: a grass cell whose neighbour is a cell the fill SKIPS (the import draws the sea there: a harbour's or a Sevii map's open sides) stands over that sea with
+    /// its edge bare: a flat sheet in the air, no wall to the water. That edge is outline too and gets a skirt; an edge beside a cell that is not a place at all (a drawn map,
+    /// inside the rectangle) still gets none.
+    #[test]
+    fn a_grass_edge_beside_a_skipped_cell_has_a_skirt_down_to_the_sea() {
+        let mut corners = HashMap::new();
+        corners.insert((1, 1), flat(1.0));
+        corners.insert((1, 2), flat(1.0));
+        // (0,1) and (0,2) are skipped cells of the fill (places, no corners); (2,1) is a drawn map: not a place
+        let places: std::collections::HashSet<(i32, i32)> = [(0, 1), (0, 2), (1, 1), (1, 2), (1, 3), (3, 3), (0, 0)].into_iter().collect();
+        let floors: HashMap<(i32, i32), f32> = corners.keys().map(|&k| (k, -0.5)).collect();
+        let skirts = fill_skirts(&corners, &floors, &places);
+        assert!(skirts.contains(&[[0.5, 1.0, 0.5], [0.5, 1.0, 1.5], [0.5, -0.5, 1.5], [0.5, -0.5, 0.5]]), "the west side of (1,1) lies beside the skipped (0,1): {skirts:?}");
+        assert!(skirts.contains(&[[0.5, 1.0, 1.5], [0.5, 1.0, 2.5], [0.5, -0.5, 2.5], [0.5, -0.5, 1.5]]), "and that of (1,2): {skirts:?}");
+        assert!(!skirts.iter().any(|s| s[0][0] == 1.5 && s[1][0] == 1.5), "the east side of (1,1) is beside a drawn map: no skirt: {skirts:?}");
+        assert!(!skirts.iter().any(|s| s[0][2] == 1.5 && s[1][2] == 1.5), "no skirt between (1,1) and (1,2): {skirts:?}");
     }
 
     /// Cells at one height, and a cell beside none, need no bank; the bank's top and bottom meet the cells' own edge heights, so no gap is left between the two steps.
