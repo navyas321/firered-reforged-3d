@@ -2946,6 +2946,20 @@ def counter_bars(name, laid, entry, bare_kinds, dest, released):
                     raise SystemExit(f"rooms: {name}: the counter round a corner has no straight bar (room_cover.straight_run cut none from {os.path.basename(src)}): its corner would stay open")
 
 
+def kit_piece(entry):
+    """A field-kit entry of the kind table: "buildmodel/model" (the whole model) or "buildmodel/model:part" (that part of it, which names the thing
+    itself, D-1285). Returns (model key, part or None)."""
+    key, _, part = entry.partition(":")
+    return key, part or None
+
+
+def kit_replaces(info, source):
+    """D-1285: whether a piece of `source` ("model:part") stands where the field kit has the kind's own piece: the kind's kit names a part (the Center's
+    healing machine) and the source is not that model. A kind with no kit, or a kit of whole models (the rock), replaces nothing."""
+    named = [kit_piece(e)[0] for e in info.get("kit", []) if kit_piece(e)[1]]
+    return bool(named) and source.partition(":")[0] not in named
+
+
 def search_places(room, own_folder, folders, kit, models_of):
     """RC-3's places for a piece of a room, in the order they are searched: [(place, model keys)].
     - own room: the room's own model;
@@ -3146,7 +3160,14 @@ def make_rooms(run, rooms, log=print, announce=None):
             hand = [c for c in rooms_data["corrections"] if c["map"] == name and c.get("piece") and fr_kind_at(fr, table, c["at"], rooms_data["corrections"], name) == kind]
             found = None
             pin = pinned.get(name, {}).get("pieces", {}).get(kind)
-            if frozen(name) and not pin:
+            if pin and kit_replaces(info, pin["source"]):
+                # D-1285: a released room's piece borrowed from another building where the field kit has the kind's own is let go (the Centers'
+                # healing machine, a slice of another building's rack): chosen again by the rule, which takes the kit's.
+                log(f"rooms: {name}: {kind}: the pinned part {pin['source']} is another building's where the field kit has the kind's own (D-1285): chosen again by today's rules")
+                pin = None
+                thawed.add((name, kind))
+            hand = [c for c in hand if not kit_replaces(info, c["piece"])]
+            if frozen(name) and not pin and (name, kind) not in thawed:
                 raise SystemExit(f"rooms: {name} is a released room and the pinned file has no piece for its kind {kind}")
             if pin:
                 # RC-24: a released room is made of exactly the parts it shipped with, not of what the rules choose now.
@@ -3281,6 +3302,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                     near = [(x, z) for x in range(min(gx) - 1, max(gx) + 2) for z in range(min(gz) - 1, max(gz) + 2) if (x, z) in room_kinds.walkable]
                     for place, keys in zip(("own room", "field kit", "same kind of building", "anywhere"), places):
                         for key in keys:
+                            key = kit_piece(key)[0] if place == "field kit" else key
                             try:
                                 mdl = model(key)
                             except Exception as ex:
@@ -3328,6 +3350,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                         break
                     best = None
                     for key in keys:
+                        key, kit_part = kit_piece(key) if place == "field kit" else (key, None)   # D-1285: the kit's part that is the thing itself
                         try:
                             mdl = model(key)
                         except Exception as ex:  # a model this reader cannot open is skipped, said once
@@ -3336,7 +3359,9 @@ def make_rooms(run, rooms, log=print, announce=None):
                             log(f"rooms: {key} skipped ({ex})")
                             continue
                         box = room_box(mdl)
-                        cands = mdl.candidates(words, stairs, names, info.get("device", False))
+                        cands = mdl.candidates(words, stairs, list(names) + ([kit_part] if kit_part else []), info.get("device", False))
+                        if kit_part:
+                            cands = [c for c in cands if mdl.name(c[1]) == kit_part]
                         # The Pewter rock ruling: in the room's own model, a part that is a heap of many lumps gives
                         # its cells one lump or a small group of lumps (any heap, any kind, nothing named).
                         # RC-19: and at the size of each of the kind's runs, not only the largest: a run of one cell takes a group
@@ -3429,7 +3454,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                             flat = info["class"] in ("wall", "cover", "cushion")
                             # A small piece may be scaled up by a quarter at most, never more (RC-11i); RC-11j: or
                             # its depth alone or its width alone squeezed to a half, height kept.
-                            if (flat or sq[2]) and (best is None or cost < best[0]):
+                            if (flat or sq[2] or kit_part) and (best is None or cost < best[0]):   # the kit's own piece is the kind's at any scale (RC-19 leaves it out below the bound)
                                 if way_ok:
                                     best = item
                                 elif fallback is None or cost < fallback[0]:
