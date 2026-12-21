@@ -1911,46 +1911,78 @@ fn plain_water_line(map: &str, cells: usize, path: &str) -> Option<String> {
 /// rim below the lowest ground beside the pond), drawn with the water colour the field's blocks use; the banks are the
 /// ground's faces (spawn_ground).
 fn spawn_ponds(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, g: &models::Heights, map: &str) {
-    if let Some(line) = plain_water_line(map, g.ponds.iter().map(|(_, cells)| cells.len()).sum(), "spawn_ponds") {
+    spawn_pond_sheets(c, a, meshes, &g.ponds, map, "spawn_ponds");
+}
+/// berry-pond-flat-2: one surface per body of water, the shore line and the ripples included: the ponds of a height file (`spawn_ponds`) and the water of a map no
+/// ground was made for (`own_water_bodies`).
+fn spawn_pond_sheets(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, ponds: &[(f32, Vec<(i32, i32)>)], map: &str, path: &str) {
+    if let Some(line) = plain_water_line(map, ponds.iter().map(|(_, cells)| cells.len()).sum(), path) {
         info!("{line}");
     }
-    for (level, cells) in &g.ponds {
-        let (mut pos, mut nrm, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
-        let mut col = Vec::<[f32; 4]>::new();
-        let wet: std::collections::HashSet<(i32, i32)> = cells.iter().copied().collect();
-        for &(x, z) in cells {
-            let first = pos.len() as u32;
-            let n = WATER_CUT + 1;
-            for i in 0..n {
-                for j in 0..n {
-                    let (px, pz) = (x as f32 - 0.5 + i as f32 / WATER_CUT as f32, z as f32 - 0.5 + j as f32 / WATER_CUT as f32);
-                    pos.push([px, *level, pz]);
-                    nrm.push([0., 1., 0.]);
-                    uv.push([px, pz]);
-                    col.push(shore_tint(shore_distance(|a, b| wet.contains(&(a, b)), x, z, px, pz)));
-                }
-            }
-            for i in 0..WATER_CUT as u32 {
-                for j in 0..WATER_CUT as u32 {
-                    let a = first + i * n as u32 + j;
-                    let b = a + 1;
-                    let c = a + n as u32 + 1;
-                    let d = a + n as u32;
-                    idx.extend([a, b, c, a, c, d]);
-                }
-            }
-        }
+    for (level, cells) in ponds {
+        let (pos, local, idx) = pond_sheet_points(*level, cells);
         if idx.is_empty() {
             continue;
         }
-        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
-            .with_inserted_indices(Indices::U32(idx));
-        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.colors[WATER].clone()), Transform::from_translation(origin()), NotShadowCaster));
+        // One look for every still water: the sheet and its bed are made as the sea past a map's edge is (`made_water_meshes`, the sea's picture scale) and wear the made
+        // water of `pond_water_donor(map)` (`outer_water_look`).
+        spawn_made_water(c, a, meshes, pond_water_donor(map), made_water_meshes(pos, &local, idx), Transform::from_translation(origin()), None);
     }
+}
+/// berry-pond-flat-2: a pond's cells as a sheet at its level: two triangles a cell, the points as drawn and in the owner map's frame (what `made_water_meshes` takes).
+fn pond_sheet_points(level: f32, cells: &[(i32, i32)]) -> (Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>) {
+    let (mut pos, mut local, mut idx) = (Vec::new(), Vec::new(), Vec::new());
+    for &(x, z) in cells {
+        let first = pos.len() as u32;
+        for (dx, dz) in [(-0.5f32, -0.5f32), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)] {
+            pos.push([x as f32 + dx, level, z as f32 + dz]);
+            local.push([x as f32 + dx, z as f32 + dz]);
+        }
+        idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+    }
+    (pos, local, idx)
+}
+/// berry-pond-flat-2: the map whose made water (`<map>_water.glb` and `_bed.glb`: waves, tint, the sand under it) a pond of `map` wears. A map with a made water of its own
+/// wears it; a pond of a map with none wears the nearest made still water of its kind: a cave's pond (Seafoam B4F, Cerulean Cave B1F, the Icefall rooms, Navel Rock's
+/// base, which have no wave pictures of their own) the cave water of Seafoam B3F or Cerulean Cave 1F, an outdoor pond (Berry Forest, the Safari Zone) the river of Route 22.
+fn pond_water_donor(map: &str) -> &str {
+    match map {
+        "cerulean_cave_b1f" => "cerulean_cave_1f",
+        "seafoam_islands_b4f" | "icefall_cave_entrance" | "icefall_cave_back" | "navel_rock_base" => "seafoam_islands_b3f",
+        "berry_forest" | "safari_zone_center" | "safari_zone_east" | "safari_zone_north" | "safari_zone_west" => "route22",
+        other => other,
+    }
+}
+/// berry-pond-flat-2: the water of an outdoor map the importer made no ground for (Berry Forest: no height file, so no pond and no sea of its own): its water cells in
+/// bodies (4-joined), each one sheet level with the kit's ground blocks' top. Drawn cell by cell as thin blocks they were a flat dark square with the grid of the
+/// cells in it and no ripples. A map with ground (`terrain`) or an indoor one has none: its water is drawn by the ponds of its height file, or is a floor.
+fn own_water_bodies(m: &firered_native_prototype::Map, terrain: bool) -> Vec<(f32, Vec<(i32, i32)>)> {
+    if terrain || m.indoor {
+        return Vec::new();
+    }
+    let wet = |x: i32, z: i32| m.in_bounds(Cell(x, z)) && m.tiles[z as usize].as_bytes().get(x as usize) == Some(&b'W');
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for z in 0..m.height() as i32 {
+        for x in 0..m.width() as i32 {
+            if !wet(x, z) || !seen.insert((x, z)) {
+                continue;
+            }
+            let mut body = vec![(x, z)];
+            let mut i = 0;
+            while i < body.len() {
+                let (bx, bz) = body[i];
+                for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    if wet(bx + dx, bz + dz) && seen.insert((bx + dx, bz + dz)) {
+                        body.push((bx + dx, bz + dz));
+                    }
+                }
+                i += 1;
+            }
+            out.push((0.0, body));
+        }
+    }
+    out
 }
 /// F2: the height of the own-ground floor sheet at a point: beside a lower neighbour it never lies above that neighbour's ground
 /// (the sheet reaches past the map's edge at the edge's height; a higher map's sheet lay on top of the lower one's ground).
@@ -3041,6 +3073,8 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
             ],
         );
     }
+    let own_water = own_water_bodies(m, terrain);
+    spawn_pond_sheets(c, a, meshes, &own_water, &m.id, "own_water_bodies");
     for (z, row) in m.tiles.iter().enumerate() {
         for (x, tile) in row.bytes().enumerate() {
             let p = Vec3::new(x as f32, 0., z as f32);
@@ -3062,6 +3096,8 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
             };
             if terrain {
                 // Let's Go terrain already covers the ground
+            } else if !own_water.is_empty() && tile == b'W' {
+                // the water is one sheet per body (own_water_bodies), not a block a cell
             } else if kit && !inside && tile != b'W' {
                 let mat = if tile == b'p' || cave { a.kit_path.clone() } else { a.kit_grass.clone() };
                 c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(mat),
@@ -5608,6 +5644,8 @@ fn within_cap(maps: Vec<String>, drawn: u64, cap: u64, weight: &dyn Fn(&str) -> 
 /// drawn when it was entered stay held (`SceneResidency::kept`, held-map-set-door-lift): going back out reads nothing, so the fade
 /// lifts when the place is built.
 pub(super) fn keep_scenes(
+    mut c: Commands,
+    mut donor_water: Local<HashMap<String, Entity>>,
     s: Res<Simulation>,
     scenery: Res<models::Scenery>,
     mut held: ResMut<models::SceneResidency>,
@@ -5632,6 +5670,7 @@ pub(super) fn keep_scenes(
             held.kept.clone()
         };
         held.keep(&now, &also, &scenery.scenes, &load);
+        hold_donor_water(&mut c, &mut donor_water, now.iter().chain(&also), &scenery.scenes, &load);
         held.for_map = s.game.map.clone();
         *last_at = None;
     }
@@ -5661,6 +5700,44 @@ pub(super) fn keep_scenes(
         // the files held ahead that this place's plan does not name, so they do not sit on top of the new drawn set. Indoors the plan is None: stays.
         if let Some((via, maps)) = files_ahead_plan(&s.world, &s.game.map, at, held.ahead_via.as_deref(), 0, drawn, cap, &weight, &|id| scenery.scenes.contains_key(id)) {
             held.keep_ahead_only(via.as_deref(), &maps);
+        }
+    }
+}
+/// berry-pond-flat-2: the made water files (sheet and bed) of the donor maps the ponds of `maps` wear (`pond_water_donor`), as `(file)` in order, none twice. A donor
+/// the install has no such file for (missing, or never imported) gives none: its ponds keep the plain colour.
+fn donor_water_files<'a>(maps: impl IntoIterator<Item = &'a String>, scenes: &HashMap<String, Vec<String>>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for id in maps {
+        let donor = pond_water_donor(id);
+        if donor == id.as_str() {
+            continue;
+        }
+        for file in scenes.get(donor).into_iter().flatten() {
+            if super::letsgo_material::water_file(file).is_some_and(|(m, _)| m == donor) && !out.contains(file) {
+                out.push(file.clone());
+            }
+        }
+    }
+    out.sort();
+    out
+}
+/// berry-pond-flat-2: holds the donor's made water files while a pond that wears them is drawn. A donor's files are scenes of ITS map, which are asked for only
+/// while that map is in view (Berry Forest, the Safari Zone and the cave floors never have Route 22's or Seafoam's), so the pond's look would never arrive. Each file
+/// is held as a hidden scene: `swap` gives its sheet the field material and `record_made_water` notes it (`MadeWater`), which `outer_water_look` gives the
+/// pond. Until it has loaded, and when it never does, the pond keeps the plain colour. A file no longer wanted is let go with its entity.
+fn hold_donor_water<'a>(c: &mut Commands, held: &mut HashMap<String, Entity>, maps: impl IntoIterator<Item = &'a String>, scenes: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>) {
+    let wanted = donor_water_files(maps, scenes);
+    held.retain(|file, entity| {
+        let keep = wanted.contains(file);
+        if !keep {
+            c.entity(*entity).despawn();
+        }
+        keep
+    });
+    for file in wanted {
+        if !held.contains_key(&file) {
+            let entity = c.spawn((SceneRoot(load(&file)), Transform::default(), Visibility::Hidden)).id();
+            held.insert(file, entity);
         }
     }
 }
@@ -6361,6 +6438,70 @@ mod fill_sea_look_tests {
 
 #[cfg(test)]
 mod tests {
+
+    /// berry-pond-flat-2: a pond's sheet is made as the made maps' water is: the sea's picture scale (`sea_uv`), and the made water of a map with one; the ten maps with a
+    /// pond and no made water of their own wear a donor's.
+    #[test]
+    fn a_pond_sheet_has_the_made_waters_picture_scale_and_look() {
+        let (pos, local, idx) = pond_sheet_points(-0.12, &[(18, 13), (19, 13)]);
+        assert_eq!((pos.len(), idx.len()), (8, 12));
+        let (sea, bed) = made_water_meshes(pos, &local, idx);
+        let uv: Vec<[f32; 2]> = match sea.attribute(Mesh::ATTRIBUTE_UV_0) {
+            Some(bevy::mesh::VertexAttributeValues::Float32x2(v)) => v.clone(),
+            other => panic!("the sheet's picture coordinates: {other:?}"),
+        };
+        for (u, p) in uv.iter().zip(&local) {
+            assert_eq!(*u, sea_uv(p[0], p[1]), "the sheet's picture scale is the sea's");
+        }
+        assert!(bed.attribute(Mesh::ATTRIBUTE_POSITION).is_some(), "a bed under the sheet");
+        for (map, donor) in [
+            ("berry_forest", "route22"), ("safari_zone_center", "route22"), ("safari_zone_east", "route22"), ("safari_zone_north", "route22"), ("safari_zone_west", "route22"),
+            ("seafoam_islands_b4f", "seafoam_islands_b3f"), ("cerulean_cave_b1f", "cerulean_cave_1f"), ("icefall_cave_entrance", "seafoam_islands_b3f"),
+            ("icefall_cave_back", "seafoam_islands_b3f"), ("navel_rock_base", "seafoam_islands_b3f"),
+        ] {
+            assert_eq!(pond_water_donor(map), donor, "{map}");
+        }
+        assert_eq!(pond_water_donor("route17"), "route17", "a map with made water of its own wears it");
+    }
+
+    /// berry-pond-flat-2: a pond wears its donor's made water, and the donor's files are scenes of a map that is not in view (Berry Forest is nowhere near Route 22):
+    /// they are asked for by the pond's map, only the water sheet and bed of the donor, none twice; a donor with no such files (a missing install) asks for nothing.
+    #[test]
+    fn a_pond_asks_for_its_donors_water_files_and_a_missing_one_asks_for_none() {
+        let scenes: HashMap<String, Vec<String>> = HashMap::from([
+            ("route22".to_string(), vec!["letsgo/route22_0.glb".to_string(), "letsgo/route22_water.glb".to_string(), "letsgo/route22_bed.glb".to_string(), "letsgo/route22_foam.glb".to_string()]),
+            ("route17".to_string(), vec!["letsgo/route17_water.glb".to_string()]),
+        ]);
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let want = ["letsgo/route22_bed.glb".to_string(), "letsgo/route22_water.glb".to_string()];
+        assert_eq!(donor_water_files(&ids(&["berry_forest"]), &scenes), want);
+        assert_eq!(donor_water_files(&ids(&["safari_zone_east", "berry_forest", "safari_zone_west"]), &scenes), want, "none twice");
+        assert!(donor_water_files(&ids(&["route17", "route22"]), &scenes).is_empty(), "a map with made water of its own asks for none");
+        assert!(donor_water_files(&ids(&["seafoam_islands_b4f"]), &scenes).is_empty(), "a donor whose files the install lacks: the pond keeps the plain colour");
+        assert!(donor_water_files(&ids(&["berry_forest"]), &HashMap::new()).is_empty());
+    }
+
+    /// berry-pond-flat-2: Berry Forest (no made ground, so no pond of its own) draws its water as sheets, one a body, not a block a cell; a map with ground or a room draws none here.
+    #[test]
+    fn a_map_without_made_ground_draws_its_water_as_sheets() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let berry = world.map("berry_forest");
+        let bodies = own_water_bodies(berry, false);
+        let wet = berry.tiles.iter().map(|r| r.bytes().filter(|b| *b == b'W').count()).sum::<usize>();
+        assert!(wet > 0 && !bodies.is_empty(), "Berry Forest has water: {wet} cells");
+        assert_eq!(bodies.iter().map(|(_, cells)| cells.len()).sum::<usize>(), wet, "every water cell is in a body");
+        let all: std::collections::HashSet<(i32, i32)> = bodies.iter().flat_map(|(_, cells)| cells.iter().copied()).collect();
+        for (_, cells) in &bodies {
+            for &(x, z) in cells {
+                for (dx, dz) in [(1, 0), (0, 1)] {
+                    let n = (x + dx, z + dz);
+                    assert!(!all.contains(&n) || cells.contains(&n), "a body takes every water cell beside it: {:?} and {:?}", (x, z), n);
+                }
+            }
+        }
+        assert!(own_water_bodies(berry, true).is_empty(), "a map the importer made ground for has its water from the height file");
+        assert!(own_water_bodies(world.map("cerulean_gym"), false).is_empty(), "a room has none");
+    }
 
     /// store-counters (1F): a straight bar stretched along a run lies lengthwise whichever way the room faces, for a bar that is near a square too (0.8 by 0.8):
     /// south or north for a run along x, east or west for a run along z. A whole piece keeps its fit by cost.
