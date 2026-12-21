@@ -1,0 +1,15 @@
+{
+  "id": "every-entry-gets-the-building-lets-go-has-for-it",
+  "areas": [
+    "lavender",
+    "cinnabar_island",
+    "route25",
+    "route5",
+    "route6",
+    "route7",
+    "route8"
+  ],
+  "changes": "An entry no door paired took a stand-in house and the building of Let's Go that stood there was thrown away, its front cut: Cinnabar's Pokemon Mansion (no door part) and Pokemon Lab (its door node 8.6 cells off) now take the nearest building no door holds and are set on FireRed's door, whole; Bill's Sea Cottage slides back along its door when only its deck stands on a cell one walks on; the Underground Path's four huts are paired with their own doors (the door of a hut is no gate's); a building that goes, goes whole.",
+  "gains": "Cinnabar's Mansion and Lab, Bill's Sea Cottage and the Underground Path's huts stand where FireRed has them in place of stand-in houses",
+  "at": "1.3.1"
+}

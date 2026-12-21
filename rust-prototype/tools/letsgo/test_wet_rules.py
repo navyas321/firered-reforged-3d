@@ -1019,7 +1019,7 @@ class Wet(unittest.TestCase):
         self.assertEqual(float_census.on_the_grid(feet(), now.at), [], "every foot on the ground the game draws now: W1's over the bed")
         self.assertEqual(len(moved), 2, 'the tree and the boulder over cell 2 moved; the tree over cell 3 did not')
 
-    def foam_file(self, folder, quads, name='foam.glb', material='wave_com'):
+    def foam_file(self, folder, quads, name='foam.glb', material='wave_com', y=-0.47):
         """A foam file the way Let's Go's is: quads (x0, x1, z0, z1) at -0.47 in a material of the wave kind."""
         g = gf2glb.GLB()
         foam = dict(kind=6, shader='FieldWaterShader02', tex=[], cloud=-1)
@@ -1028,7 +1028,7 @@ class Wet(unittest.TestCase):
         for x0, x1, z0, z1 in quads:
             base = len(pos)
             for x, z in ((x0, z0), (x1, z0), (x1, z1), (x0, z1)):
-                pos.append((x, -0.47, z))
+                pos.append((x, y, z))
                 uvs.append((x, z))
             idx += [base, base + 2, base + 1, base, base + 3, base + 2]
         prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * len(pos), 'VEC3'), TEXCOORD_0=g.acc(uvs, 'VEC2')),
@@ -1115,6 +1115,21 @@ class Wet(unittest.TestCase):
         self.assertEqual(wet_rules.take_foam(kept, tiles)[0], 0, "with no water past the edge the edge is a shore")
         taken, _ = wet_rules.take_foam(path, tiles, beyond={(1, 3), (2, 3), (3, 3)})
         self.assertGreater(taken, 0, "water runs on past the edge: the foam is inside the body")
+
+    def test_wave_cut_runs_out_a_cut_wave_ends_at_the_sea_level_and_an_uncut_wave_keeps_its_rim(self):
+        # ssanne-sea-sheets: a wave piece cut at a cell's quarter edge kept the donor's raised rim (0.2 up) on the new straight edge: a step standing out of the sea
+        # beside the walk. The corners the cut makes come down to the sea's level; the wave not cut keeps its shape.
+        folder = tempfile.mkdtemp()
+        rim = -0.47 + 0.2
+        path = self.foam_file(folder, [(2.0, 4.0, 0.7, 1.5),      # from the shore half out over open water: cut at z 1.0
+                                       (4.2, 4.8, 0.55, 0.9)], y=rim)     # wholly in the shore half: not cut
+        wet_rules.take_foam(path, self.POND, level=-0.47)
+        tris = [t for _, _, t in wet_rules.world_fit.glb_triangles(path, materials=True)]
+        on_cut = [v for t in tris for v in t if abs(v[2] - 1.0) < 1e-6 and v[0] < 4.1]
+        self.assertTrue(on_cut, "the cut made corners on its line")
+        self.assertTrue(all(abs(v[1] + 0.47) < 1e-6 for v in on_cut), [v[1] for v in on_cut])
+        whole = [v for t in tris for v in t if v[0] > 4.1]
+        self.assertTrue(whole and all(abs(v[1] - rim) < 1e-6 for v in whole), "a corner that is no cut's stays at its rim")
 
     def test_shore_foam_stays_in_the_shore_half_of_a_shore_cell_and_a_ribbon_in_open_water_is_cut_away(self):
         # BUG-1f182ae4 (W5): Pallet's pond has a ribbon of Let's Go's foam standing across it (the model's own east shore: x 8.7 to 8.9, up to

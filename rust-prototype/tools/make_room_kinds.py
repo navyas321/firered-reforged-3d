@@ -101,7 +101,8 @@ KIT = {"rock": ["buildmodel/kairiki_rock"], "healing machine": ["buildmodel/pc_m
 PC_ON_DESK = "r025r01/r025r0101_00:pc01_1+bm_desk02_1"
 # ROOM-PIECES K7: the one piece a kind is named for, searched right after the room's own model and the kit's: the Centers' computer on its desk, for a room with none of its own.
 # (The first-aid box has no word above: Let's Go draws none outside a Center, so nothing is drawn.)
-NAMED = {"PC": [PC_ON_DESK], "computer": [PC_ON_DESK]}
+# A gym with no statue of its own (Viridian Gym) takes the League's statue: the champion room's figure (statue-whole-figure).
+NAMED = {"PC": [PC_ON_DESK], "computer": [PC_ON_DESK], "gym statue": ["t010champ/t010champ01_00:statue_set"]}
 SCOPED = {"monitor": {"PokemonCenter": {"kit": ["buildmodel/pc_machine:com_pc_display"]}},
           "first-aid box": {"PokemonCenter": {"none": True}},
           "records machine": {"PokemonCenter": {"piece": PC_ON_DESK}},

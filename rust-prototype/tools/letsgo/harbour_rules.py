@@ -41,13 +41,17 @@ def near_water_cells(fm, near=NEAR):
 
 
 SKIRT_MATERIAL = 'block01_area09_grass01'   # the harbour's concrete block under a quay or pier: its sides are named for grass (kind ground)
+LEVEL_SAME = 0.1                            # cells' walking levels this close are one level
 SKIRT_STEP = 0.75                           # cells either side of a face's middle, outward from its outer edge
 
 
-def skirt_over_water(name, corners, tiles):
+def skirt_over_water(name, corners, tiles, walk=None, level=None):
     """BUG-1aadb31e (the lime bar on the water): a vertical side face of the harbour's block (material `block01_area09_grass01*`, three
     corners (x, z) in cells, in a line) with a FireRed water cell beside it, judged from the face's outer edge: the cells `SKIRT_STEP` either
-    side of its middle (across the line), never its middle. FireRed has no grass bank there, so the face goes; between land cells it stays."""
+    side of its middle (across the line), never its middle. FireRed has no grass bank there, so the face goes.
+    vermilion-pier-end: with `walk` (the cells one walks on, `walk_cells`) and `level` (a cell -> its walking height) a face between two walked cells
+    whose levels lie within `LEVEL_SAME` goes too (both sides pier: the block's inside, which wore the grass picture as a lime line at the quay's end where
+    the deck's two layers step); a land cell one does not walk stays, and so does a face between two levels further apart (a step)."""
     if not (name or '').lower().startswith(SKIRT_MATERIAL):
         return False
     (ax, az), (bx, bz), (cx, cz) = corners
@@ -59,11 +63,13 @@ def skirt_over_water(name, corners, tiles):
     if length < 1e-6:
         return False
     mx, mz, nx, nz = (px + qx) / 2, (pz + qz) / 2, -(qz - pz) / length, (qx - px) / length
-    for sign in (1, -1):
-        x, z = area_rules.cell_of(mx + sign * SKIRT_STEP * nx, mz + sign * SKIRT_STEP * nz)
+    sides = [area_rules.cell_of(mx + sign * SKIRT_STEP * nx, mz + sign * SKIRT_STEP * nz) for sign in (1, -1)]
+    for x, z in sides:
         if 0 <= z < len(tiles) and 0 <= x < len(tiles[z]) and tiles[z][x] == 'W':
             return True
-    return False
+    if walk is None or level is None or not all(c in walk for c in sides):
+        return False
+    return abs(level(sides[0]) - level(sides[1])) <= LEVEL_SAME
 
 
 def place_from_warps(fm, like):
