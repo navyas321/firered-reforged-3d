@@ -4966,6 +4966,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         fm, heights['cover'], [tuple((v[0], v[2]) for v in t) for p, t in node_tris if 'fence' in p.lower()])
     for x, z in model_fence:
         heights['cover'][z][x] = 1.0
+    # route4-slanted-rails: the cells the model's own fence is are also left out of <map>_walls.json (walls_without_no_cube) and never lowered below: the
+    # game's own filler (its white pickets) stood a second fence on them.
+    if model_fence:
+        heights['model_fence'] = sorted(list(c) for c in model_fence)
     if model_fence:
         log(f'{mid}: {len(model_fence)} fence cell(s) FireRed blocks that the models own fence stands on are covered by it: the fence fill plans nothing there')
     # D-260: a blocked cell whose side one meets it from shows nothing there is under half covered, whatever the rest of the cell holds:
@@ -4978,7 +4982,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # files Mt. Moon B2F, Rock Tunnel 1F and Victory Road 2F had 121 rock cells with a side one walks up to that showed nothing.
     for x, z in wall_faces.bare_cells(fm, wall_faces.whole_cells(wall_faces.drawn_samples(
             [(p, t) for p, t in node_tris if not world_fit.walk_through(p)], ground_cover), whole)):
-        if heights['cover'][z][x] >= 0.5:
+        if heights['cover'][z][x] >= 0.5 and (x, z) not in {tuple(c) for c in heights.get('model_fence', [])}:
             lowered[(x, z)] = heights['cover'][z][x]
             heights['cover'][z][x] = 0.49
     log(f'{mid}: blocked cells with a side nothing shows (D-260): {len(lowered)} more get a thing of the area own')
@@ -5923,10 +5927,10 @@ def end_step_line(line):
 
 def walls_without_no_cube(out, mid, cells, hj):
     """cobble-all-maps, stone-row-blocks: the game zeroes the cover of every cell of <map>_walls.json (models.rs) and stands its filler (a cube, on a stone cell) there, so a
-    cell that has its stone must not be in the file: a cell the rule gave no cube (`no_cube` of the height file: a building body FireRed has more of than Let's Go draws)
+    cell that has its stone must not be in the file (and a cell the models own fence is, `model_fence` of the height file: the game's pickets would be a second fence): a cell the rule gave no cube (`no_cube` of the height file: a building body FireRed has more of than Let's Go draws)
     and a cell a Let's Go rock is drawn on (a `fill` of kind rock that is `drawn`: a mound or a whole rock; its cover is 1.0 and the file put the cube back under it).
     Rewrites the file without them and returns the cells left."""
-    skip = {tuple(c) for c in hj.get('no_cube', [])} | drawn_rock_cells(hj)
+    skip = {tuple(c) for c in hj.get('no_cube', [])} | {tuple(c) for c in hj.get('model_fence', [])} | drawn_rock_cells(hj)
     if not skip or not ({tuple(c) for c in cells} & skip):
         return cells
     left = [c for c in cells if tuple(c) not in skip]

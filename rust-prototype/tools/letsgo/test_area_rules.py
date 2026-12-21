@@ -762,6 +762,37 @@ def test_a_model_fence_on_the_border_of_a_fence_row_covers_the_cells_it_borders(
     assert got == [(16, 26), (17, 26), (19, 26), (20, 26), (21, 26)], got
 
 
+def _route4_fence_row():
+    # Route 4 (97..107, 5): FireRed's fence row 5 (water, row 6, below it); Let's Go's rails of that fence stand at z 5.72 to 5.78, 0.75 off, over x 97.25..107.75,
+    # with posts every cell on the same line.
+    fm = made_map(['.' * 110] * 9, fence_metatiles=[230])
+    w = 110
+    for x in range(97, 108):
+        fm['tiles'][5] = fm['tiles'][5][:x] + 'X' + fm['tiles'][5][x + 1:]
+        fm['cells'][5 * w + x] = 230
+    rails = [((97.25, 5.72), (107.75, 5.72), (107.75, 5.78)), ((97.25, 5.72), (107.75, 5.78), (97.25, 5.78))]
+    posts = [((x - 0.09, 5.70), (x + 0.09, 5.70), (x + 0.09, 5.80)) for x in range(98, 108)]
+    return fm, [[0.0] * w for _ in range(9)], rails, posts
+
+
+def test_a_model_fence_that_runs_along_a_fence_row_within_a_cell_is_that_rows_fence():
+    """Route 4 (97..107, 5) (decided 12-21): Let's Go's rails 0.75 off FireRed's fence row, beside all of it: one fence there, Let's Go's own, so the fence fill and
+    the game's own pickets (walls file) lay none."""
+    fm, cover, rails, posts = _route4_fence_row()
+    got = area_rules.fence_cells_a_model_fence_stands_on(fm, cover, rails + posts)
+    assert got == [(x, 5) for x in range(97, 108)], got
+
+
+def test_a_model_fence_two_cells_off_or_beside_little_of_the_row_is_not_its_fence():
+    fm, cover, rails, posts = _route4_fence_row()
+    far = [((97.25, 6.3), (107.75, 6.3), (107.75, 6.36))]
+    assert area_rules.fence_cells_a_model_fence_stands_on(fm, cover, far) == [], 'a rail 1.3 cells off the row is another fence'
+    past = [((90.0, 5.72), (100.0, 5.72), (100.0, 5.78))]      # 3.5 of its 10 tiles lie beside the row's cells: not most of it
+    assert area_rules.fence_cells_a_model_fence_stands_on(fm, cover, past) == []
+    short = [((101.0, 5.72), (103.0, 5.72), (103.0, 5.78))]    # all of its length beside three cells of the row
+    assert area_rules.fence_cells_a_model_fence_stands_on(fm, cover, short) == [(101, 5), (102, 5), (103, 5)]
+
+
 def test_posts_alone_are_not_the_cells_fence():
     """route2-fence-posts: Route 2 (16..21,26) in 1.3.0 had only the six posts left (the cull took the rails, whose middle z 26.5 is on row 27): the posts
     counted as the cells' fence and the fill stood none, so six thin sticks stood in the grass. A post, or its side, is not a fence piece."""
