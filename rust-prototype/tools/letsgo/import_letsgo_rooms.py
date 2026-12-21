@@ -329,7 +329,68 @@ def pin_worst(e, quarter, wants, groups, kind, joins_kind):
     return min(min(squeeze(e, quarter, w)[:2]) for w in wants)
 
 
-def repeat_squeeze(e, quarter, want):
+def end_panel(tris, axis, end, at, share=0.4):
+    """shelf-whole-cuts: whether the triangles (material, (a, b, c), model) hold a face looking along floor axis `axis` (0 x, 1 z) that stands at `at`, the
+    low end (end 0) or the high end of the shelf, in one run over `share` of its height: a glass case's end pane or a board that is no lump of its own."""
+    k = 0 if axis == 0 else 2
+    tol, spans, lo, hi = 8.0, [], None, None
+    for t in tris:
+        q = [t[2][0][v] for v in t[1]]
+        a = [q[1][i] - q[0][i] for i in range(3)]
+        b = [q[2][i] - q[0][i] for i in range(3)]
+        n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+        ln = (n[0] ** 2 + n[1] ** 2 + n[2] ** 2) ** 0.5
+        ys = [p[1] for p in q]
+        lo, hi = (min(ys), max(ys)) if lo is None else (min(lo, min(ys)), max(hi, max(ys)))
+        if ln > 1e-9 and abs(n[k]) / ln > 0.9 and all((p[k] <= at + tol) if end == 0 else (p[k] >= at - tol) for p in q):
+            spans.append((min(ys), max(ys)))
+    if lo is None or hi - lo <= 0:
+        return False
+    runs = []      # the face's spans joined where they touch: one board is one run, a row of book sides at three heights is three short ones
+    for a, b in sorted(spans):
+        if runs and a <= runs[-1][1] + 3.0:
+            runs[-1][1] = max(runs[-1][1], b)
+        else:
+            runs.append([a, b])
+    return max((b - a for a, b in runs), default=0.0) >= share * (hi - lo)
+
+
+def shelf_cut(group, whole, closed=None):
+    """shelf-whole-cuts (Copycat's 2F bookcase): a shelf is never cut through its middle. `group` is the lumps a pick takes of a shelf, `whole` the lumps of
+    the shelf they belong to (the lumps that touch, set_components), each (outline (x0, x1, z0, z1), (lowest y, highest y)). Returns None when the group is
+    the whole shelf (it spans the whole on both floor axes, to 5 percent) or when each end it cuts at is one of the shelf's own upright boards (a lump as
+    high as the group, narrow along that axis, standing at the end, or `closed(axis, end, at)`: both sides are closed) or when no lump of the shelf that the group leaves out runs across the end it cuts at; else the (axis, end) of the first end that cuts through."""
+    span = lambda lumps, a: (min(l[0][2 * a] for l in lumps), max(l[0][2 * a + 1] for l in lumps))
+    y0, y1 = min(l[1][0] for l in group), max(l[1][1] for l in group)
+    for a in (0, 1):
+        lo, hi = span(group, a)
+        wlo, whi = span(whole, a)
+        long = max(whi - wlo, 1e-9)
+        if hi - lo >= 0.95 * long:
+            continue
+        tol = max(3.0, 0.03 * (hi - lo))
+        for end, at, kept in ((0, lo, lo <= wlo + 0.05 * long), (1, hi, hi >= whi - 0.05 * long)):
+            if kept:
+                continue      # this end is the shelf's own end
+            board = [l for l in group if l[1][1] - l[1][0] >= 0.5 * (y1 - y0) and l[0][2 * a + 1] - l[0][2 * a] <= 0.15 * (hi - lo)
+                     and (l[0][2 * a] <= at + tol if end == 0 else l[0][2 * a + 1] >= at - tol)]
+            if board or (closed and closed(a, end, at)):
+                continue
+            # (a lump of the shelf that the cut leaves out and that runs across the cut's edge: the boards the window sliced through; a window that
+            # only parts one case from the next, with nothing across the edge, cuts no shelf)
+            across = [l for l in whole if l not in group and l[0][2 * a] < at - tol and l[0][2 * a + 1] > at + tol
+                      and l[1][1] > y0 and l[1][0] < y1 and l[0][2 - 2 * a] < max(g[0][3 - 2 * a] for g in group) and l[0][3 - 2 * a] > min(g[0][2 - 2 * a] for g in group)]
+            if across:
+                return (a, end)
+    return None
+
+
+SHELF_PICK = ("bookshelf", "shelf", "cupboard", "display case")   # shelf-whole-cuts: the kinds whose piece is never cut through its middle nor squeezed past a fifth
+NEVER_CUT = SHELF_PICK + ("kitchen",)     # the kinds whose piece is never cut through its middle (a kitchen unit: its sides are its own)
+SHELF_SQUEEZE = 0.8     # (a slot narrower than the piece: the piece squeezed by at most a fifth)
+
+
+def repeat_squeeze(e, quarter, want, shelf=False):
     """RC-19 (i): a kind that repeats (bookshelf, counter, display case, shelf, table) is laid as N whole pieces side by
     side (and in rows) at their true size where its cells are longer than one piece: N = the nearest whole number of pieces,
     each squeezed only by what the rounding leaves. (sx, sz, fits, N across, N deep); fits when neither is below a half."""
@@ -351,7 +412,8 @@ def repeat_squeeze(e, quarter, want):
         return sx, sz, min(sx, sz) >= 0.5, nw, nd
     nw, nd = max(1, round(want[0] / w)), max(1, round(want[1] / d))
     sx, sz = min(1.0, want[0] / (nw * w)), min(1.0, want[1] / (nd * d))
-    return sx, sz, min(sx, sz) >= 0.5, nw, nd
+    # shelf-whole-cuts: a shelf in a slot narrower than itself is squeezed along its long side by a fifth at most (else another room's whole shelf of the slot's size is the pick)
+    return sx, sz, (min(sx, sz) >= 0.5 and (sx if w >= d else sz) >= SHELF_SQUEEZE - 1e-6) if shelf else min(sx, sz) >= 0.5, nw, nd
 
 
 RUN_SLACK = 0.02      # K5: how far short of a whole piece a run may be and still take it (cells); rooms.rs RUN_SLACK
@@ -613,6 +675,7 @@ class Model:
         self.splits = {}
         # How a lump group was made, for the pin (RC-24): "closed" (boxes within boxes and what stands on it, RC-26) or "boxes".
         self.grouped = {}
+        self.group_of = {}      # shelf-whole-cuts: a lump group's object -> (its part, the part's lumps it holds)
         # What is worked out once per model (a part's extent, a surface, the lumps, the candidates) and kept: the
         # search looks at the same parts for every kind of every room. A part's triangles never change once made.
         self.extents = {}
@@ -1139,6 +1202,7 @@ class Model:
             self.objects[i] = (bone, [t for j in sorted(members) for t in lumps[j][1]] + list(extra), "lumps%d" % len(ids))
             if contain:
                 self.grouped[i] = "closed" if close else "boxes"
+            self.group_of[i] = (bone, tuple(sorted(members)))
             ids.append(i)
             if len(ids) >= most:
                 break
@@ -1243,6 +1307,19 @@ class Model:
         if key not in self.near_cache:
             self.near_cache[key] = [(min(t[2][0][v][1] for t in tris for v in t[1]), max(t[2][0][v][1] for t in tris for v in t[1])) for _, tris in self.lumps(bone)]
         return self.near_cache[key]
+
+    def cut_through_middle(self, o):
+        """shelf-whole-cuts: whether the lump group `o` is a shelf cut through its middle (see shelf_cut). False for anything that is no lump group
+        of a part, and for a group that is the whole of the lumps it touches."""
+        if o not in self.group_of:
+            return False
+        bone, members = self.group_of[o]
+        comps = self.set_components(bone)
+        take = {comps[0][(bone, m)] for m in members if (bone, m) in comps[0]}
+        keys = sorted({k for c in take for k in comps[1][c]} | {(bone, m) for m in members})
+        item = lambda k: (self.lumps(k[0])[k[1]][0], self.lump_ys(k[0])[k[1]])
+        tris = self.objects[o][1]
+        return shelf_cut([item((bone, m)) for m in members], [item(k) for k in keys], lambda a, end, at: end_panel(tris, a, end, at)) is not None
 
     def lump_tops(self, bone):
         """The highest point of each of the part's lumps."""
@@ -3957,6 +4034,9 @@ def make_rooms(run, rooms, log=print, announce=None):
                         for rank, bone, e in cands:
                             if info["class"] in ("piece", "cushion") and e[1][0] > 150:
                                 continue  # on the wall, not standing
+                            if kind in NEVER_CUT and not frozen(name) and bone in mdl.objects and mdl.cut_through_middle(bone):
+                                mdl.turned_down.append((mdl.name(bone), "a shelf or kitchen unit is never cut through its middle: a cut ends on one of its upright boards or the whole piece is taken"))
+                                continue
                             if not frozen(name) and not kit_part and not pick:
                                 if info["class"] == "wall":
                                     sliced = front_slice(mdl, bone, e, box)          # K3
@@ -4019,7 +4099,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                                     continue
                             # (a room the newest release shipped keeps its pieces as shipped, RC-24: no repeat, no lump containment)
                             if info.get("repeat") and not (frozen(name) and (name, kind) not in thawed) and cells is want and (name, kind) not in whole and not info.get("group"):
-                                sqs = [repeat_squeeze(ext_m, q, w) for w in (wants_of.get(kind) or [want])]
+                                sqs = [repeat_squeeze(ext_m, q, w, kind in SHELF_PICK and not frozen(name)) for w in (wants_of.get(kind) or [want])]
                                 sq = (min(x[0] for x in sqs), min(x[1] for x in sqs), all(x[2] for x in sqs))
                             elif cells is want and wants_of.get(kind):
                                 # RC-19: the largest piece's size (`want`: a cut group's whole box is one) and every other piece's, each within the bound
