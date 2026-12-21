@@ -145,6 +145,49 @@ def dug_cells(fm, level, walk, wet=()):
     return out
 
 
+def pocket_cells(fm, level, walk):
+    """kp-fuchsia-pen: a few walkable cells FireRed walls in with blocked cells on every side (Fuchsia's Kangaskhan pen at (13..17,8..9): log walls standing on a pond's
+    bed, -1.26) whose ground lies more than DUG_MAX under the walked land beyond the wall (a shallower dip is a made step or slope of Indigo Plateau's ledges, kept): the pen is land to FireRed, and the model's pit is no part of it.
+    `level` is {cell: ground}. A group of walkable cells (4-neighbours) of at most DUG_CELLS, every cell round it a blocked cell inside the map, no behaviour of its own
+    in it (stairs, a slope, a puddle: FireRed built that), and a walked cell with ground straight across a wall cell, the lowest of them higher than the group's mean by
+    more than DUG_MAX: -> {cell: (the lowest level straight across a wall, that walked cell)}. A cave has none."""
+    if fm.get('map_type') == 'MAP_TYPE_UNDERGROUND':
+        return {}
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    beh = fm.get('behaviors') or []
+
+    def near(c):
+        return ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1))
+    out, seen = {}, set()
+    for start in sorted(walk):
+        if start in seen:
+            continue
+        group, todo = set(), [start]
+        while todo:
+            c = todo.pop()
+            if c in group:
+                continue
+            group.add(c)
+            todo += [n for n in near(c) if n in walk]
+        seen |= group
+        if len(group) > DUG_CELLS or any(c not in level for c in group):
+            continue
+        ring = {n for c in group for n in near(c)} - group
+        if not all(0 <= n[0] < w and 0 <= n[1] < h and fm['tiles'][n[1]][n[0]] == 'X' for n in ring):
+            continue
+        if len(beh) == w * h and any(beh[c[1] * w + c[0]] not in PLAIN_BEHAVIOURS for c in group):
+            continue
+        beyond = {(2 * n[0] - c[0], 2 * n[1] - c[1]) for c in group for n in near(c) if n in ring}
+        beyond = {m for m in beyond if m in walk and m not in group and m in level}
+        if not beyond:
+            continue
+        low = min(beyond, key=lambda m: (level[m], m))
+        mean = sum(level[c] for c in group) / len(group)
+        if level[low] - mean > DUG_MAX:
+            out.update({c: (level[low], low) for c in group})
+    return out
+
+
 def plan(fm, files, grid, res, lakes=()):
     """-> dict(raised=[((x, z), level, material)], dry={(x, z)}, water=[((x, z), level, material)], rates, layers): see the module text. A walkable cell under
     water with no dry walkable cell to take its level from stops with its name."""
@@ -173,6 +216,8 @@ def plan(fm, files, grid, res, lakes=()):
     ground_of = {c: sum(grid[j][i] for j, i in _cell_samples(c[0], c[1], res)) / (res * res) for c in walkable}
     dug = dug_cells(fm, ground_of, walkable, wet)
     wet |= dug
+    pocket = pocket_cells(fm, ground_of, walkable - wet)
+    wet |= set(pocket)
     # W1: outward from the dry walkable cells: a wet cell takes the lowest level of the cells with ground round it and the ground material of the first of them.
     level, material = {}, {}
     for (x, z) in sorted({(x, z) for z in range(h) for x in range(w)} - wet):
@@ -195,6 +240,9 @@ def plan(fm, files, grid, res, lakes=()):
     while todo:
         ring = []
         for (x, z) in sorted(todo):
+            if (x, z) in pocket and pocket[(x, z)][1] in material:
+                ring.append(((x, z), pocket[(x, z)][0], material[pocket[(x, z)][1]], True))
+                continue
             near = [(x + a, z + b) for a in (-1, 0, 1) for b in (-1, 0, 1) if (a or b) and (x + a, z + b) in level and (x + a, z + b) in material]
             if near:
                 # water-flood: a neighbour that is FireRed water is a bed, not land: its level is not the land's. With land beside the cell the level is the land's lowest;
@@ -796,6 +844,37 @@ def cover_cells(files, level=None, lakes=()):
 
 
 BARE_POINTS = tuple((-0.375 + 0.25 * i, -0.375 + 0.25 * k) for i in range(4) for k in range(4))      # a cell's 4 x 4 samples
+
+
+DECK_CLEAR = 0.5      # the deck stands at least this far over the sea it is laid over (tiles)
+PIER_REACH = 3      # a pier is at most this many cells across: water on both sides of a walkable cell within this many cells is the sea under a deck
+
+
+def pier_sea_cells(tiles):
+    """route12-pier: the walkable cells of a map (not water `W`, not blocked `X`) that stand between water on two opposite sides, with only walkable cells between them,
+    the water at most PIER_REACH cells off on each: a pier or a deck's arm over the sea. FireRed calls them land, so no sheet or bed was laid under them; a seam in the deck
+    showed the void. Sorted cells (x, z)."""
+    h = len(tiles)
+    w = len(tiles[0]) if h else 0
+    ch = lambda x, z: tiles[z][x] if 0 <= x < w and 0 <= z < h else None
+
+    def water_within(x, z, dx, dz):
+        for k in range(1, PIER_REACH + 1):
+            c = ch(x + dx * k, z + dz * k)
+            if c == 'W':
+                return True
+            if c is None or c in 'XL':
+                return False
+        return False
+
+    out = []
+    for z in range(h):
+        for x in range(w):
+            if ch(x, z) in ('W', 'X', 'L'):
+                continue
+            if (water_within(x, z, -1, 0) and water_within(x, z, 1, 0)) or (water_within(x, z, 0, -1) and water_within(x, z, 0, 1)):
+                out.append((x, z))
+    return out
 
 
 def bare_cells(files, fm, skip=()):
@@ -3007,6 +3086,22 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
                 y, name = min(sorted(got['sea'][near]), key=lambda t: t[1])
                 water.append((c, lake_quad_level(c, y, got['sea'], fm['tiles'], lakes), name))
                 log('%s: wet rules water-join: water cell %s is covered %.4f by Let\'s Go\'s water, one whole quad is laid at %s' % (mid, c, area, y))
+    # route12-pier: the sea under a pier's deck and its arm (FireRed calls those cells land): a quad per cell at the nearest sea's level, laid after the cuts so no cut
+    # reads it as water the model's ground stands over; the bed goes under them too (bed_step's rim).
+    deck_sea = []
+    if heights.get('water') is None and got['sea']:
+        have = {c for c, _, _ in water}
+        for c in pier_sea_cells(fm['tiles']):
+            if c in have:
+                continue
+            near = min(sorted(got['sea']), key=lambda k: (math.hypot(k[0] - c[0], k[1] - c[1]), k))
+            y, name = min(sorted(got['sea'][near]), key=lambda t: t[1])
+            samples = [heights['grid'][j][i] for j, i in _cell_samples(c[0], c[1], res)]
+            if sum(samples) / len(samples) < y + DECK_CLEAR:      # a ford or a shallow is walked through, never covered
+                continue
+            deck_sea.append((c, y, name))
+        if deck_sea:
+            log('%s: wet rules pier-sea: %d walkable cell(s) between water on two sides (a pier and its arm) get sea and bed under them' % (mid, len(deck_sea)))
     if water:
         whole_counts = [cut_ground(f, {c: float('-inf') for c, _, _ in water}, WATER_SHEET, edges=edges, kinds={gf2glb.KIND_WATER}) for f in files]
         past_counts = [a + b for a, b in zip(past_counts, whole_counts)]
@@ -3044,7 +3139,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
             info = shore_ground.info(dst) if os.path.exists(dst) else None
         return info
     for name, make in ((names[0], filled),
-                       (names[1], lambda dst: write_water(dst, water, got['rates']) if water else None)):
+                       (names[1], lambda dst: write_water(dst, water + deck_sea, got['rates']) if (water or deck_sea) else None)):
         dst = os.path.join(out, name)
         info = make(dst)
         if info:
@@ -3075,7 +3170,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     # bed it was made over is cut (W7); under every cell of the pond a flat bed in the shore's ground, BED_DEPTH under the water, takes its place: one
     # tone under all of the pond, never the void.
     if BANK_ON:
-        bed_step(out, mid, fm, files, entry, heights, res, got, {**bedless_near(fm, files), **bed, **rim_pit}, log, rim=frozenset(rim_pit))
+        bed_step(out, mid, fm, files, entry, heights, res, got, {**bedless_near(fm, files), **bed, **rim_pit, **{c: y for c, y, _ in deck_sea}}, log, rim=frozenset(rim_pit) | frozenset(c for c, _, _ in deck_sea))
     # BUG-d0c5aab6, BUG-b38add71: each fill piece whose foot's ground this step changed is set down again on the ground as it is now
     # (standing_glb.seat_again): on a map that keeps its own ground, outdoors, the ground the game draws (W2's and W3's cuts, W1's own ground,
     # the grid where the game draws its own, terrain.DrawnGround); elsewhere the grid W1 raised (the bilinear read of the game's Heights::at).

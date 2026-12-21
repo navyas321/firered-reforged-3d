@@ -1777,6 +1777,7 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
     let mut next_row = nz;
     let ladder_cells = if only.is_none() && rock_or_cave(rock, m) { super::world_fill::kit_ladder_cells(m) } else { Vec::new() };
     let mut cell_face: std::collections::HashMap<(i32, i32), bool> = std::collections::HashMap::new();
+    let door_inside = super::world_fill::door_inside_cells(m);
     for j in first_row..nz {
         for i in 0..nx {
             if only.is_some_and(|o| !o.get(j * nx + i).copied().unwrap_or(false)) {
@@ -1807,9 +1808,9 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             let height = |x: f32, z: f32| drawn_height(m, g, beyond, x, z);
             // BUG-247379e8: the quads of a covered ledge are set back behind Let's Go's cliff piece, which lies on the same step.
             let set_back = super::world_fill::ledge_quad_set_back(m, &g.ledge_covered, g.walked_ground, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res());
-            // battle-lawn-slab: on a map with no `walked_ground` a ledge row's face ends square at the run's last cell: its corners on the gap side take the height of the face's own
+            // battle-lawn-slab: a ledge row (on a `walked_ground` map too: ledge-ends-torn)'s face ends square at the run's last cell: its corners on the gap side take the height of the face's own
             // side (one quad inward), not of the ramp that eases down in the gap beside it.
-            let end_dir = if g.walked_ground { None } else { super::world_fill::ledge_end_dir(m, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res()) };
+            let end_dir = super::world_fill::ledge_end_dir_drawn(m, g.walked_ground, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res());
             let (ex, ez) = (((x0 + x1) / 2.).round(), ((z0 + z1) / 2.).round());
             let corner_height = |x: f32, z: f32| match super::world_fill::on_end_edge(end_dir, ex, ez, x, z) {
                 Some(d) => height(x - d.0 as f32 / g.res(), z - d.1 as f32 / g.res()),
@@ -1858,6 +1859,8 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
                 rise > STEEP && !walked
             };
             let k = ground_kind(face, cave);
+            // gate-arch-planks: the rock inside a cave door's arch is dark, as FireRed shows it, not the cliff picture's brown planks.
+            let door_inside = k == 2 && door_inside.contains(&Cell(mx, mz));
             // The ground's slope here (corners: (x0,z0), (x0,z1), (x1,z1), (x1,z0)): the normal faces up and downhill,
             // so a terrace face is lit from its open side.
             let dx = (ys[2] + ys[3] - ys[0] - ys[1]) / (2. * step);
@@ -1872,7 +1875,7 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
                 part.0.push(p.to_array());
                 part.1.push(normal.to_array());
                 part.2.push(match top { Some(top) => [p.x + p.z, cliff_v(top, p.y)], None => [p.x, p.z] });
-                let t = if k == 2 { [1., 1., 1.] } else { tint(p.x, p.z) };
+                let t = if door_inside { [0.03, 0.03, 0.03] } else if k == 2 { [1., 1., 1.] } else { tint(p.x, p.z) };
                 part.4.push([t[0], t[1], t[2], 1.]);
             }
             part.3.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
@@ -3003,6 +3006,11 @@ fn fill_kind(cell: &super::world_fill::FillCell, sea_edges: &[String], (w, h): (
         _ => FillKind::Grass,
     }
 }
+/// sea-edge-overlap: a sea cell of the fill that lies under the owner's own sea sheet (`Scenery::sea_covers`) is left to the sheet: a second sheet over it at the same level
+/// made layers with straight seams. A grass cell, or a sea cell the sheet does not reach, is drawn as before.
+fn left_to_the_owners_sheet(kind: FillKind, covered: bool) -> bool {
+    covered && matches!(kind, FillKind::Sea(_))
+}
 impl FillMesh {
     /// The sea quads (and empties them), one sheet and bed for each owner map: the owner's own water is drawn on them (`outer_water_look`).
     fn sea_meshes(&mut self) -> Vec<(String, (Mesh, Mesh))> {
@@ -3081,6 +3089,7 @@ fn fill_rows(
         let level = *levels.entry(cell.owner).or_insert_with(|| scenery.sea_level(preferences.letsgo_scenery, id));
         match fill_kind(cell, scenery.sea_edges.get(id).map_or(&[][..], |v| v.as_slice()), (w, h), level) {
             FillKind::Skip => continue,      // V-1: the sea lies past this edge
+            kind if left_to_the_owners_sheet(kind, scenery.sea_covers(id, (lx, lz), (w, h))) => continue,      // sea-edge-overlap: the owner's own sheet is drawn here, a second one over it made layers with straight seams
             FillKind::Sea(at) => {
                 // BUG-5d7e1a40: FireRed's border here is the sea: the map's own sea, at its level, not grass.
                 let first = fill.sea_pos.len() as u32;
@@ -6877,6 +6886,13 @@ mod fill_sea_look_tests {
 
     /// Where the import draws a side's sea (no strip there), the field past the corner is sea too (it was sky); a land border has none, and a corner tile
     /// leaves out where another map's ground begins.
+    #[test]
+    fn a_sea_cell_under_the_owners_own_sheet_is_left_to_it_and_nothing_else_is() {
+        assert!(left_to_the_owners_sheet(FillKind::Sea(-0.5), true));
+        assert!(!left_to_the_owners_sheet(FillKind::Sea(-0.5), false), "a sea cell the sheet does not reach is drawn");
+        assert!(!left_to_the_owners_sheet(FillKind::Grass, true), "grass is never left out for the sheet");
+        assert!(!left_to_the_owners_sheet(FillKind::Skip, true));
+    }
     #[test]
     fn the_corner_fields_between_two_sea_edges_are_sea_too() {
         let world = world();
