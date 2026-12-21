@@ -344,13 +344,15 @@ RISER_LIMIT = 0.3    # the walk's own pop (a step it cannot climb): two walkable
 CENTRE_STEP = 0.25   # the most a walkable cell's centre may differ from the centre of the cell beside it across a border (the walk's pop is 0.3)
 
 
-def soften_edges(fm, grid, res, maps, made, cap=CENTRE_STEP, rows=3, log=print, max_step=None):
+def soften_edges(fm, grid, res, maps, made, cap=CENTRE_STEP, rows=3, log=print, max_step=None, skip_cells=()):
     """A walkable cell never rises more than the walk allows in one step where FireRed has no ledge, at a border: the
     centres of two cells either side of a border (both walkable, no ledge) differ by at most `cap`. The edge's own height
     is kept (the seam stays level, WR-7); where the centres differ more, the map's ground is eased toward the neighbour's
     centre over the rows nearest the border (nothing at the first sample row beside the edge, the whole excess at the cell's centre, none from `rows`).
     Only against a neighbour already made; one rule for every border. Changes `grid`; returns the cells eased.
-    `max_step`: a step over it is a drop of the ground itself (a deck, a cliff), not a seam to ease: left as it is (None: every step)."""
+    `max_step`: a step over it is a drop of the ground itself (a deck, a cliff), not a seam to ease: left as it is, and the cell's own width of
+    ground at that row takes none of a neighbouring row's easing either (None: every step). `skip_cells`: cells whose ground the easing never moves
+    (a ledge, stairs or water cell in the band: their levels were set by their own rules)."""
     H, W = len(grid), len(grid[0])
     eased = 0
     for c in fm['connections']:
@@ -359,12 +361,15 @@ def soften_edges(fm, grid, res, maps, made, cap=CENTRE_STEP, rows=3, log=print, 
             continue
         nm = maps[c['map']]
         fixes = []
+        left_alone = []
         for a, b, both in world_fit.shared_edge(fm, nm, c):
             if not both or fm['tiles'][a[1]][a[0]] == 'L' or nm['tiles'][b[1]][b[0]] == 'L':
                 continue
             own = terrain.sample(res, grid, a[0], a[1])
             theirs = terrain.sample(nb['res'], nb['grid'], b[0], b[1])
             step = own - theirs
+            if abs(step) > cap and max_step is not None and abs(step) > max_step:
+                left_alone.append(a[0] if c['direction'] in ('up', 'down') else a[1])
             if abs(step) > cap and (max_step is None or abs(step) <= max_step):
                 fixes.append((a[0] if c['direction'] in ('up', 'down') else a[1], -(step - math.copysign(cap, step))))
         if not fixes:
@@ -372,6 +377,8 @@ def soften_edges(fm, grid, res, maps, made, cap=CENTRE_STEP, rows=3, log=print, 
         fixes.sort()
         eased += len(fixes)
         def at(k):
+            if any(abs(k - kk) <= 0.5 for kk in left_alone):
+                return 0.0
             if k <= fixes[0][0] - 1:
                 return 0.0
             if k >= fixes[-1][0] + 1:
@@ -383,6 +390,8 @@ def soften_edges(fm, grid, res, maps, made, cap=CENTRE_STEP, rows=3, log=print, 
         for j in range(H):
             for i in range(W):
                 x, z = (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
+                if skip_cells and (math.floor(x + 0.5), math.floor(z + 0.5)) in skip_cells:
+                    continue
                 d = {'up': z + 0.5, 'down': len(fm['tiles']) - 0.5 - z, 'left': x + 0.5, 'right': len(fm['tiles'][0]) - 0.5 - x}[c['direction']]
                 if 0 < d < rows:
                     # BUG-ddda6afb: the first sample row (d = BLEND_INSET) is the edge the blend met the neighbour at: it takes none of the easing
@@ -398,18 +407,44 @@ def soften_edges(fm, grid, res, maps, made, cap=CENTRE_STEP, rows=3, log=print, 
 SEAM_EASE_MAX = 1.0     # a border step over this is a drop of the ground itself (Route 24 to Route 25: 8.5), not a seam fit
 
 
+def borders_left(fm, grid, res, maps, made, cap=CENTRE_STEP, max_step=SEAM_EASE_MAX):
+    """[(map beside, cell, step)]: the border pairs (both walkable, no ledge, a neighbour already made) still over `cap` and not over `max_step`."""
+    out = []
+    for c in fm['connections']:
+        nb = made.get(c['map'])
+        if nb is None or c['map'] not in maps:
+            continue
+        nm = maps[c['map']]
+        for a, b, both in world_fit.shared_edge(fm, nm, c):
+            if not both or fm['tiles'][a[1]][a[0]] == 'L' or nm['tiles'][b[1]][b[0]] == 'L':
+                continue
+            step = terrain.sample(res, grid, a[0], a[1]) - terrain.sample(nb['res'], nb['grid'], b[0], b[1])
+            if cap < abs(step) <= max_step:
+                out.append((c['map'], a, round(step, 2)))
+    return out
+
+
 def settle_borders(fm, grid, res, maps, made, cap=CENTRE_STEP, passes=8, log=print):
-    """BUG-owner-D1273 (Viridian to Route 22: the centres across the border stood 0.89 apart, the limit 0.25): the last word on a border another map
-    meets. One `soften_edges` pass moves a cell's centre only 0.81 of the way (the weight of its rows), so the pass is repeated until every
-    border pair is within `cap` (each pass takes 81% of what is left), and it is called after every other height pass of the map, so none
-    lifts the border back. Steps over SEAM_EASE_MAX are left. Returns the cells eased in the first pass."""
+    """BUG-owner-D1273 (Viridian to Route 22 stood 0.89 apart at the cell centres, the limit 0.25): the last word on a border another map meets.
+    One `soften_edges` pass moves a cell's centre only 0.81 of the way (the weight of its rows), so the pass is repeated until every border pair
+    is within `cap` (each pass takes 81% of what is left), after every other height pass of the map, so none lifts the border back. It never reaches
+    deeper than `rows` (3) cells from the border, so its slope is at most 0.3 a cell for a step of SEAM_EASE_MAX (1.0), and it never moves a ledge,
+    stairs or water cell (their levels were set by their own rules). A step over SEAM_EASE_MAX is a drop of the ground itself: left, with the
+    rows beside it. If a pair is STILL over `cap` after the passes (two borders pulling a narrow map opposite ways) it is named in the log ("border
+    step left: ...") and returned in the second value: the map is made, not failed (it stood further off before), and the import's log carries the line.
+    Returns (the cells eased in the first pass, the pairs left)."""
+    tiles = fm['tiles']
+    skip = {(x, z) for z, row in enumerate(tiles) for x, t in enumerate(row) if t in 'LW'} | set(stairs_cells(fm))
     first = 0
     for n in range(passes):
-        moved = soften_edges(fm, grid, res, maps, made, cap, log=log if n == 0 else (lambda *_: None), max_step=SEAM_EASE_MAX)
+        moved = soften_edges(fm, grid, res, maps, made, cap, log=log if n == 0 else (lambda *_: None), max_step=SEAM_EASE_MAX, skip_cells=skip)
         first = first or moved
         if not moved:
             break
-    return first
+    left = borders_left(fm, grid, res, maps, made, cap)
+    for other, cell, step in left:
+        log(f"{fm['id']}: border step left: {fm['id']} {list(cell)} to {other}: {step:+.2f} (limit {cap})")
+    return first, left
 
 
 STAIRS = 0x2A      # CE-4: FireRed's rock stairs (a behavior): a rise between two levels, like a ledge, never levelled across
@@ -3421,7 +3456,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         soften_edges(fm, new, res, maps, made, log=log)
         grid = new
         firered_levels(fm, grid, res, log)
-        if settle_borders(fm, grid, res, maps, made, log=log):
+        if settle_borders(fm, grid, res, maps, made, log=log)[0]:
             level_walkable(fm, grid, res, log=log)      # the inner rows follow the eased border
         if not cave:
             stairs_slope(fm, grid, res, log)
@@ -3481,7 +3516,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             ledge_ground(fm, grid, res, log)
             level_walkable(fm, grid, res, log=log, skip=lost)      # the ledge's own blend leaves a step beside it
             log_ledges(fm, before_ledges, ledge_drops(fm, res, grid), log)
-            if settle_borders(fm, grid, res, maps, made, log=log):
+            if settle_borders(fm, grid, res, maps, made, log=log)[0]:
                 level_walkable(fm, grid, res, log=log, skip=lost)      # the inner rows follow the eased border
         if not cave:
             stairs_slope(fm, grid, res, log)

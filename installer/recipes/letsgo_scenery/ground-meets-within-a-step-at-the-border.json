@@ -2,15 +2,9 @@
   "id": "ground-meets-within-a-step-at-the-border",
   "areas": [
     "indigo_plateau",
-    "route10",
-    "route12",
-    "route14",
-    "route16",
-    "route18",
-    "route22",
     "saffron_connection"
   ],
-  "changes": "Where a map meets another, the ground at the border cells now ends within one walking step of the neighbour's (the easing stopped short: a step of 0.89 stood between Viridian and Route 22 against a limit of 0.25), and nothing later in the map's making lifts it back",
-  "gains": "no step in the ground where you walk from Viridian City to Route 22, and the same at the eight other borders that stood over the limit (Route 14 to Route 15, Route 7 and Route 5 to the Saffron connection, Celadon to Route 16, Lavender to Route 12, Route 23 to the Indigo Plateau, Route 9 to Route 10, Route 17 to Route 18)",
+  "changes": "Where a map meets another, the ground at the border cells now ends within one walking step of the neighbour's (the easing stopped short of the limit), reaching three cells in and never moving a ledge, stairs or water cell",
+  "gains": "no step in the ground where you walk from Route 7 or Route 5 into the Saffron connection and from Route 23 to the Indigo Plateau (steps of 0.55, 0.39 and 0.31 stood there against a limit of 0.25)",
   "at": "1.2.2"
 }
