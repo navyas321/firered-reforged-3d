@@ -18,8 +18,16 @@ pub(super) struct Shown {
 /// The cry of the Summary this frame, if one is due: when the Summary comes up, and when its Pokemon changes (up or down in the team); not on a change of page, and none for an egg.
 /// `last` is the Pokemon (its place in the team) the Summary showed the frame before, None while it was not up.
 pub(super) fn summary_cry(last: &mut Option<usize>, up: bool, cursor: usize, shown: Option<Shown>) -> Option<(u16, CryMode)> {
-    let _ = (last, up, cursor, shown);
-    None
+    if !up {
+        *last = None;
+        return None;
+    }
+    if *last == Some(cursor) {
+        return None;
+    }
+    *last = Some(cursor);
+    let s = shown.filter(|s| !s.egg)?;
+    Some((s.species, super::battle_director::send_out_cry(s.hp, s.max, s.status)))
 }
 
 /// What the POKeDEX shows: open, the tab (the list, FOUND HERE, AREA), the highlighted place, and the kind there when it is seen or caught.
@@ -34,8 +42,39 @@ pub(super) struct DexView {
 /// The cry of the POKeDEX this frame, if one is due: when a seen kind's page comes up, when the highlighted kind changes on a page that shows one, and when `replay` (START) asks
 /// for it again. FOUND HERE shows no kind and is silent. `last` is what the screen showed the frame before.
 pub(super) fn dex_cry(last: &mut Option<DexView>, now: DexView, replay: bool) -> Option<u16> {
-    let _ = (last, now, replay);
-    None
+    let before = last.replace(now);
+    // The kind's page: the list's and AREA's (FOUND HERE shows the place, not a kind).
+    if !now.open || now.tab == 1 {
+        return None;
+    }
+    let species = now.species?;
+    let same_page = before.is_some_and(|b| b.open && b.tab != 1 && b.cursor == now.cursor && b.species == now.species);
+    (replay || !same_page).then_some(species)
+}
+
+/// The Summary's cry: the screen's Pokemon, asked when it comes up or changes.
+pub(super) fn summary(team: Res<super::team_screen::Team>, session: Res<super::persistence::Session>, mut sound: ResMut<super::sound_device::SoundPlayer>, mut last: Local<Option<usize>>) {
+    let up = team.open && matches!(team.mode, super::team_screen::Mode::Summary(_));
+    let shown = session.state.party.get(team.cursor).map(|m| Shown { species: m.species, egg: m.is_egg, hp: m.hp, max: m.stats[0], status: m.status });
+    if let Some((species, mode)) = summary_cry(&mut last, up, team.cursor, shown) {
+        sound.sounds.cry(species, mode, 0);
+    }
+}
+
+/// The POKeDEX's cry: the highlighted kind's, as its page shows it, and again on the confirm key (FireRed's START).
+pub(super) fn dex(
+    dex: Res<super::pokedex_screen::PokedexScreen>,
+    session: Res<super::persistence::Session>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut sound: ResMut<super::sound_device::SoundPlayer>,
+    mut last: Local<Option<DexView>>,
+) {
+    let list = super::pokedex_screen::dex_list(&session.data, session.state.national_pokedex_enabled());
+    let species = list.get(dex.cursor).map(|(_, id)| *id).filter(|id| session.state.pokedex.seen(*id) || session.state.pokedex.caught(*id));
+    let now = DexView { open: dex.open, tab: dex.tab, cursor: dex.cursor, species };
+    if let Some(species) = dex_cry(&mut last, now, dex.open && keys.just_pressed(KeyCode::Enter)) {
+        sound.sounds.cry_no_ducking(species);
+    }
 }
 
 #[cfg(test)]
