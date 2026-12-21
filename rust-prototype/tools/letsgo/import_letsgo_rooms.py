@@ -1488,7 +1488,8 @@ def front_of(model, e, room_box, stairs=None):
     return q
 
 
-COLLECT = os.environ.get("FR3D_ROOMS_COLLECT") == "1"   # a proof job lists every room that stops instead of ending at the first (make_one_room); Setup never sets it
+COLLECT = True   # stop-named-not-fatal: every room that stops is listed and the others are made (make_one_room), Setup too; no memory and a full disk still stop the run
+ROOM_STOPS = []   # [(room, message)] of the last import_rooms: the main program ends with them, exit code 3
 WAY_NOTES = []   # D-956: each flight whose way by its whole part differs from its way as made (written by `made`, logged by `make_rooms`)
 ROOM = [None]   # the map whose room is being made (set by make_rooms as each room begins)
 QUARTER = {}    # (map, model key, part name) -> the quarter turns a hand row (`"quarter"`) fixes for that part in that map's room only (a released room that uses the same part keeps its own turn): 0.17.2, the Mart's counter bar is laid as modelled (long side along its depth)
@@ -2244,7 +2245,7 @@ def has_top(tris, outline, share=0.25):
         length = math.sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2])
         if length > 0 and abs(n[1]) / length > 0.7:
             flat += abs(n[1]) / 2
-    return flat >= share * (outline[1] - outline[0]) * (outline[3] - outline[2])
+    return flat > 0 and flat >= share * (outline[1] - outline[0]) * (outline[3] - outline[2])      # (a flat sheet of doors has an outline of no area)
 
 
 def bodied_groups(mdl, groups, kind, fixed):
@@ -2257,7 +2258,11 @@ def bodied_groups(mdl, groups, kind, fixed):
 
 
 def group_has_top(mdl, g):
-    """kitchen-needs-body: whether the lump group `g` (an object made by `lump_groups`) has a top over the outline of its lumps."""
+    """kitchen-needs-body: whether the lump group `g` (an object made by `lump_groups`) has a top over the outline of its lumps; a whole figure (`figure_copies`: a part made of the
+    same unit twice) was made of no lumps and is asked by its own outline."""
+    if g not in mdl.group_of:
+        (x0, x1), _, (z0, z1) = mdl.extent([g])
+        return has_top(mdl.objects[g][1], (x0, x1, z0, z1))
     bone, members = mdl.group_of[g]
     boxes = [mdl.lumps(bone)[j][0] for j in members]
     outline = (min(b[0] for b in boxes), max(b[1] for b in boxes), min(b[2] for b in boxes), max(b[3] for b in boxes))
@@ -4639,8 +4644,9 @@ def _start_worker(romfs, out, proto, work):
 
 
 def make_one_room(run, room, lines):
-    """One room, made by `make_rooms`. With FR3D_ROOMS_COLLECT=1 (a proof job's switch, never Setup's) a room's stop is caught and comes back as made["stop"],
-    the line "STOP <room>: <message>", with nothing made for that room, so one run lists every room that stops; without it the stop is raised as it always was."""
+    """One room, made by `make_rooms`. A room's own stop is caught and comes back as made["stop"], the line "STOP <room>: <message>", with nothing made for that
+    room (its files are written into the rooms' folder only after all rooms are made, so no half of it is there), so one run lists every room that stops and
+    makes the others. No memory and a full disk are the run's, not the room's: they are raised."""
     started = time.time()
     try:
         made = make_rooms(run, [room], lines.append)
@@ -4649,10 +4655,11 @@ def make_one_room(run, room, lines):
         made["seconds"], made["peak"] = time.time() - started, par.peak_memory()
         return made
     except (SystemExit, Exception) as stop:
-        if not COLLECT:
+        import errno
+        if not COLLECT or isinstance(stop, MemoryError) or (isinstance(stop, OSError) and stop.errno in (errno.ENOSPC, errno.EDQUOT)):
             raise
         WAY_NOTES.clear()
-        return dict(rooms={}, scaled=[], walls=[], left=[], unbound={}, copies=[], stop=f"STOP {room['map']}: {stop}")
+        return dict(rooms={}, scaled=[], walls=[], left=[], unbound={}, copies=[], stop=f"STOP {room['map']}: {stop}", why=f"{type(stop).__name__}: {stop}")
 
 
 def time_line(name, seconds, peak, pieces):
@@ -4813,11 +4820,11 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     for line in slowest_table([t for t in (timing_of(made, made["name"]) for made in results if "seconds" in made) if t]):
         log(line)
     stops = [made["stop"] for made in results if made.get("stop")]
+    ROOM_STOPS[:] = [(made["name"], made["why"]) for made in results if made.get("stop")]
     if stops:
         for line in stops:
             log(line)
-        log(f"rooms: {len(stops)} of {len(rows)} rooms stop (FR3D_ROOMS_COLLECT=1 lists them all; Setup stops at the first)")
-        raise SystemExit(4)
+        log(f"rooms: {len(stops)} of {len(rows)} rooms stop; the others are made")
     manifest = {"rooms": {}}
     scaled, walls, left, unbound, copies = [], [], [], {}, []
     for made in results:
@@ -4835,7 +4842,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     for stale in glob.glob(os.path.join(work, "rooms-*")):
         shutil.rmtree(stale, ignore_errors=True)
     if old is not None:
-        manifest["rooms"], left, unbound = merged_update(old, manifest["rooms"], left, unbound, [r["map"] for r in rooms_data["rooms"]], set(r["map"] for r in rows))
+        manifest["rooms"], left, unbound = merged_update(old, manifest["rooms"], left, unbound, [r["map"] for r in rooms_data["rooms"]], set(r["map"] for r in rows) - {name for name, _ in ROOM_STOPS})      # a stopped room keeps the entry it had
     with open(os.path.join(dest, "rooms.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, indent=1)
     doubled = doubled_bases(manifest)
@@ -4919,3 +4926,8 @@ if __name__ == "__main__":
         raise SystemExit(__doc__)
     import profile_parts      # FR3D_PROFILE_PARTS=<dir>: one cProfile file for this process (`parent`); unset, the import runs as ever
     profile_parts.run_named("parent", lambda: import_rooms(sys.argv[1], sys.argv[2]))
+    if ROOM_STOPS:      # stop-named-not-fatal: the same lines and exit code as the field importer's (stopped.py)
+        for name, why in ROOM_STOPS:
+            print(f"STOPPED MAP {name}: step rooms: {why}", flush=True)
+        print(f"{len(ROOM_STOPS)} map(s) stopped, not whole: {', '.join(sorted(n for n, _ in ROOM_STOPS))}", flush=True)
+        sys.exit(3)

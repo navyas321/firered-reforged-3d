@@ -648,7 +648,7 @@ def shift_water(path, old, dy, reach=0.3):
         binary = bytes(b[start:])
         head = struct.pack('<II', len(js), 0x4E4F534A) + js
         total = 12 + len(head) + 8 + len(binary)
-        open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+        glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
     return len(moves)
 
 
@@ -721,8 +721,12 @@ COVER_N = 8        # the samples across a cell that say whether a sheet covers i
 
 def _sheet_cover(path):
     """{(x, z): {sample: height}} of the sheet triangles (the water kind, not foam or a rock) the file draws, on the importer's cell grid: COVER_N x COVER_N
-    samples a cell, a sample covered when a triangle holds it (the samples lie off every corner the cell grid and the quads share)."""
+    samples a cell, a sample covered when a triangle holds it (the samples lie off every corner the cell grid and the quads share).
+    Import clock 1.3.1: the samples of all the cells in a triangle's box are tried together in arrays (the very expressions, in doubles); the covered ones are put in
+    cell by cell, sample by sample in the order the loops made (x, z, i, k), so the dicts are the same, down to their order (the sums over them run in it)."""
+    import numpy as np
     out = {}
+    unit = (np.arange(COVER_N) + 0.5) / COVER_N
     for p, kind, pos, idx, single in _sea_prims(path)[3]:
         if kind != 'sheet':
             continue
@@ -731,18 +735,22 @@ def _sheet_cover(path):
             d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
             if abs(d) < 1e-12:
                 continue
-            for x in range(math.floor(min(ax, bx, cx) + 0.5), math.floor(max(ax, bx, cx) + 0.5) + 1):
-                for z in range(math.floor(min(az, bz, cz) + 0.5), math.floor(max(az, bz, cz) + 0.5) + 1):
-                    got = None
-                    for i in range(COVER_N):
-                        for k in range(COVER_N):
-                            px, pz = x - 0.5 + (i + 0.5) / COVER_N, z - 0.5 + (k + 0.5) / COVER_N
-                            l1 = ((bz - cz) * (px - cx) + (cx - bx) * (pz - cz)) / d
-                            l2 = ((cz - az) * (px - cx) + (ax - cx) * (pz - cz)) / d
-                            if min(l1, l2, 1 - l1 - l2) >= -1e-9:
-                                if got is None:
-                                    got = out.setdefault((x, z), {})
-                                got.setdefault((i, k), l1 * ay + l2 * by + (1 - l1 - l2) * cy)
+            xs = np.arange(math.floor(min(ax, bx, cx) + 0.5), math.floor(max(ax, bx, cx) + 0.5) + 1)
+            zs = np.arange(math.floor(min(az, bz, cz) + 0.5), math.floor(max(az, bz, cz) + 0.5) + 1)
+            if not len(xs) or not len(zs):
+                continue
+            px = ((xs - 0.5)[:, None] + unit[None, :])[:, None, :, None]      # (x, z, i, k)
+            pz = ((zs - 0.5)[:, None] + unit[None, :])[None, :, None, :]
+            l1 = ((bz - cz) * (px - cx) + (cx - bx) * (pz - cz)) / d
+            l2 = ((cz - az) * (px - cx) + (ax - cx) * (pz - cz)) / d
+            l3 = 1 - l1 - l2
+            hit = np.argwhere(np.minimum(np.minimum(l1, l2), l3) >= -1e-9)
+            if not len(hit):
+                continue
+            hx, hz, hi, hk = hit[:, 0], hit[:, 1], hit[:, 2], hit[:, 3]
+            height = (l1[hx, hz, hi, hk] * ay + l2[hx, hz, hi, hk] * by + l3[hx, hz, hi, hk] * cy).tolist()
+            for x, z, i, k, y in zip(xs[hx].tolist(), zs[hz].tolist(), hi.tolist(), hk.tolist(), height):
+                out.setdefault((x, z), {}).setdefault((i, k), y)
     return out
 
 
@@ -878,7 +886,7 @@ def lift_fade(path, tiles, beyond):
         binary = bytes(b[start:])
         head = struct.pack('<II', len(js), 0x4E4F534A) + js
         total = 12 + len(head) + 8 + len(binary)
-        open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+        glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
     return done
 
 
@@ -1377,6 +1385,48 @@ def clip_below(poly, ys, level):
     return [w for w, _ in out] if len(out) >= 3 else []
 
 
+CUT_QUICK_MIN = 200      # triangles: a primitive of fewer is judged one by one, as ever
+
+
+def quiet_triangles(pos, idx, wetset, deep, whole):
+    """cut_ground's first question for every triangle of a primitive at once (import clock 1.3.1, the border pass): [True] for each triangle that no cell of `wetset` lies
+    under (the cells its corners' box reaches) and whose middle cell is in neither `deep` nor `whole`: such a triangle is kept as it is, whatever else is asked of the rest, so the
+    one-by-one code need not see it. The same floats and the same floors as that code makes (the box from the corners, the middle as their sum over three)."""
+    import numpy as np
+    keys = set(wetset) | set(deep) | set(whole)
+    n = len(idx) // 3
+    if not keys or n < CUT_QUICK_MIN:
+        return None
+    cx = [c[0] for c in keys]
+    cz = [c[1] for c in keys]
+    x_lo, z_lo = min(cx), min(cz)
+    wd, hd = max(cx) - x_lo + 1, max(cz) - z_lo + 1
+    wet = np.zeros((hd, wd), dtype=np.int64)
+    bad = np.zeros((hd, wd), dtype=bool)
+    for c in wetset:
+        wet[c[1] - z_lo, c[0] - x_lo] = 1
+    for c in list(deep) + list(whole):
+        bad[c[1] - z_lo, c[0] - x_lo] = True
+    acc = np.zeros((hd + 1, wd + 1), dtype=np.int64)      # sums of the wet cells: how many lie in a box
+    acc[1:, 1:] = wet.cumsum(axis=0).cumsum(axis=1)
+    P = np.array(pos, dtype=float)
+    T = np.array(idx[:n * 3], dtype=np.int64).reshape(n, 3)
+    xs, zs = P[T, 0], P[T, 2]
+    x0 = np.floor(xs.min(axis=1) + 0.5).astype(np.int64) - x_lo
+    x1 = np.floor(xs.max(axis=1) + 0.5).astype(np.int64) - x_lo
+    z0 = np.floor(zs.min(axis=1) + 0.5).astype(np.int64) - z_lo
+    z1 = np.floor(zs.max(axis=1) + 0.5).astype(np.int64) - z_lo
+    a0, a1 = np.clip(x0, 0, wd), np.clip(x1 + 1, 0, wd)      # the box clipped to the cells that matter
+    b0, b1 = np.clip(z0, 0, hd), np.clip(z1 + 1, 0, hd)
+    count = acc[b1, a1] - acc[b0, a1] - acc[b1, a0] + acc[b0, a0]
+    mx = np.floor((xs[:, 0] + xs[:, 1] + xs[:, 2]) / 3 + 0.5).astype(np.int64) - x_lo
+    mz = np.floor((zs[:, 0] + zs[:, 1] + zs[:, 2]) / 3 + 0.5).astype(np.int64) - z_lo
+    inside = (mx >= 0) & (mx < wd) & (mz >= 0) & (mz < hd)
+    hit = np.zeros(n, dtype=bool)
+    hit[inside] = bad[mz[inside], mx[inside]]
+    return ((count == 0) & ~hit).tolist()
+
+
 def cut_ground(path, level_of, which=GROUND, edges=None, deep=None, above=None, kinds=None, core=None, up=None):
     """The file's ground (the materials `which` says of their own name: GROUND, `scenery_kinds.is_ground`) is taken off the cells of `level_of`
     ({(x, z): water level}) where it lies above that level. A triangle that lies on such cells alone goes when its middle is above the level
@@ -1431,8 +1481,16 @@ def cut_ground(path, level_of, which=GROUND, edges=None, deep=None, above=None, 
                     continue
                 if kinds is not None and (((j['materials'][p['material']].get('extras') or {}).get('lg') or {}).get('kind') not in kinds):
                     continue
-                pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])]
+                rows_ = harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])
+                if len(rows_) >= CUT_QUICK_MIN:
+                    # in arrays: each corner placed by the same operations on each float
+                    import numpy as np
+                    R = np.array(rows_, dtype=float)
+                    pos = list(zip(*[(m[r][0] * R[:, 0] + m[r][1] * R[:, 1] + m[r][2] * R[:, 2] + m[r][3]).tolist() for r in range(3)]))
+                else:
+                    pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in rows_]
                 idx = [k[0] for k in harbour_rules._accessor(j, bytes(b), start, p['indices'])]
+                quiet = quiet_triangles(pos, idx, wetset, deep, whole)
                 keep, made = [], []        # made: (corners, weights) of each new vertex, numbered on from the mesh's own
                 n_old = len(pos)
 
@@ -1444,6 +1502,9 @@ def cut_ground(path, level_of, which=GROUND, edges=None, deep=None, above=None, 
                     return n_old + len(made) - 1
                 for t in range(0, len(idx) - 2, 3):
                     ks = idx[t:t + 3]
+                    if quiet is not None and quiet[t // 3]:
+                        keep += ks
+                        continue
                     if up is not None and terrain.tri_normal_y([pos[k] for k in ks]) <= up:
                         keep += ks
                         continue
@@ -1542,7 +1603,7 @@ def cut_ground(path, level_of, which=GROUND, edges=None, deep=None, above=None, 
         binary = bytes(b[start:])
         head = struct.pack('<II', len(js), 0x4E4F534A) + js
         total = 12 + len(head) + 8 + len(binary)
-        open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+        glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
     return dropped
 
 
@@ -1605,7 +1666,7 @@ def cut_submerged(path, deep):
         binary = bytes(b[start:])
         head = struct.pack('<II', len(js), 0x4E4F534A) + js
         total = 12 + len(head) + 8 + len(binary)
-        open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+        glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
     return dropped
 
 
@@ -1702,7 +1763,7 @@ def cut_stray_land(path, wet, level, pier=frozenset()):
         binary = bytes(b[start:])
         head = struct.pack('<II', len(js), 0x4E4F534A) + js
         total = 12 + len(head) + 8 + len(binary)
-        open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+        glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
     return dropped
 
 
@@ -1914,7 +1975,7 @@ def take_slivers(path, tiles, beyond=frozenset()):
         binary = bytes(b[start:])
         head = struct.pack('<II', len(js), 0x4E4F534A) + js
         total = 12 + len(head) + 8 + len(binary)
-        open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+        glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
     return dropped
 
 
@@ -2032,7 +2093,7 @@ def take_foam(path, tiles, beside=None, beyond=frozenset(), bare=frozenset(), le
         binary = bytes(b[start:])
         head = struct.pack('<II', len(js), 0x4E4F534A) + js
         total = 12 + len(head) + 8 + len(binary)
-        open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+        glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
     return dropped, taken
 
 
@@ -2347,6 +2408,21 @@ def write_sea_apron(path, sea_path, sides, reach=SEA_REACH, fill=()):
 STAND_IN_GROUND = ('sevii_floor', 'sevii_top')     # the made Sevii islands' land (stand_in.py): not a Let's Go material name, so scenery_kinds does not know it as ground
 
 
+_HOLD_GROUND = None      # {(file, decks): (digest of its bytes, its cells' triangles)} while `holding_ground` is open
+
+
+class holding_ground:
+    """A block in which GroundAt keeps each file's cells until the file's bytes change (the border pass of one map)."""
+
+    def __enter__(self):
+        global _HOLD_GROUND
+        _HOLD_GROUND = {}
+
+    def __exit__(self, *a):
+        global _HOLD_GROUND
+        _HOLD_GROUND = None
+
+
 class GroundAt:
     """The heights of the ground the files draw at a place (`at(x, z)`): every triangle of a ground material (scenery_kinds.is_ground) that is
     no tree, hedge or boulder (scenery_kinds.standing_piece), found by cell."""
@@ -2355,16 +2431,28 @@ class GroundAt:
         """`decks`: the pier and bridge pieces instead (scenery_kinds.kind 'bridge'), not the ground."""
         self.cells = {}
         for f in files:
-            for _, mat, t in world_fit.glb_triangles(f, materials=True):
-                own = (mat or '').split('|')[0]
-                if decks:
-                    if scenery_kinds.kind(own) != 'bridge':
+            part = None
+            if _HOLD_GROUND is not None:
+                # the border pass asks again after every neighbour's cut: a file is read only when its bytes are not what they were (held per file, `holding_ground`)
+                digest = hashlib.blake2b(glb_stage.read(f), digest_size=16).digest()
+                held = _HOLD_GROUND.get((f, decks))
+                part = held[1] if held is not None and held[0] == digest else None
+            if part is None:
+                part = {}
+                for _, mat, t in world_fit.glb_triangles(f, materials=True):
+                    own = (mat or '').split('|')[0]
+                    if decks:
+                        if scenery_kinds.kind(own) != 'bridge':
+                            continue
+                    elif not (scenery_kinds.is_ground(own) or own.startswith(STAND_IN_GROUND)) or scenery_kinds.standing_piece(own) is not None:
                         continue
-                elif not (scenery_kinds.is_ground(own) or own.startswith(STAND_IN_GROUND)) or scenery_kinds.standing_piece(own) is not None:
-                    continue
-                for cx in range(int(math.floor(min(v[0] for v in t))), int(math.floor(max(v[0] for v in t))) + 1):
-                    for cz in range(int(math.floor(min(v[2] for v in t))), int(math.floor(max(v[2] for v in t))) + 1):
-                        self.cells.setdefault((cx, cz), []).append(t)
+                    for cx in range(int(math.floor(min(v[0] for v in t))), int(math.floor(max(v[0] for v in t))) + 1):
+                        for cz in range(int(math.floor(min(v[2] for v in t))), int(math.floor(max(v[2] for v in t))) + 1):
+                            part.setdefault((cx, cz), []).append(t)
+                if _HOLD_GROUND is not None:
+                    _HOLD_GROUND[(f, decks)] = (digest, part)
+            for c, ts in part.items():
+                self.cells.setdefault(c, []).extend(ts)
 
     def at(self, x, z):
         out = []
@@ -2379,6 +2467,13 @@ class GroundAt:
         return out
 
 
+_TREE_PIECES = {}      # {a file's path: (the digest of its bytes, the kinds asked, its mesh nodes' pieces)}: the border pass's, emptied when a map's pass ends (forget_tree_pieces)
+
+
+def forget_tree_pieces():
+    _TREE_PIECES.clear()
+
+
 def take_trees(path, level_of, ground, kinds=('tree',)):
     """Where FireRed has water the cut takes the ground (cut_ground), and a tree that stood on that ground goes with it (BUG-85342e11: on
     0.20.5's files 1,428 Let's Go trees, most of them fills, stood over W2 sea cells with nothing under them but the sea sheet, half a tile and
@@ -2391,14 +2486,25 @@ def take_trees(path, level_of, ground, kinds=('tree',)):
     standing pieces taken (scenery_kinds.standing_piece's), W2 trees alone; W3, past the edge, every one."""
     g = standing_glb.Glb(path)
     gone, feet, kept, nodes_of = {}, [], [], {}
-    for path_, _names, m in g.mesh_nodes():
-        node = path_[-1]
-        mesh = g.j['nodes'][node]['mesh']
+    # import clock 1.3.1 (the border pass, Celadon alone for over three minutes): a file's pieces are made from the file alone, so they are made once while its bytes stay what they
+    # were (every neighbour's cut asks again) and again after a cut or a taken tree changed the file
+    held = _TREE_PIECES.get(path)
+    if held is None or held[0] != g.digest or held[1] != tuple(kinds):
+        nodes = []
+        for path_, _names, m in g.mesh_nodes():
+            node = path_[-1]
+            mesh = g.j['nodes'][node]['mesh']
+            if not any(scenery_kinds.standing_piece(g.j['materials'][p['material']].get('name', '').split('|')[0]) in kinds
+                       for p in g.j['meshes'][mesh]['primitives'] if 'material' in p):
+                nodes.append((mesh, None, None))
+                continue
+            got, places, _ = g.pieces(node, m)
+            nodes.append((mesh, got, places))
+        held = _TREE_PIECES[path] = (g.digest, tuple(kinds), nodes)
+    for mesh, got, places in held[2]:
         nodes_of[mesh] = nodes_of.get(mesh, 0) + 1
-        if not any(scenery_kinds.standing_piece(g.j['materials'][p['material']].get('name', '').split('|')[0]) in kinds
-                   for p in g.j['meshes'][mesh]['primitives'] if 'material' in p):
+        if got is None:
             continue
-        got, places, _ = g.pieces(node, m)
         taken = set()
         for i, p in enumerate(got):
             if p['kind'] not in kinds or p['foot'] is None:

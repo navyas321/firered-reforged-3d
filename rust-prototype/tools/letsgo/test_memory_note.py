@@ -132,7 +132,7 @@ def test_the_gate_with_the_real_peaks_runs_one_big_map_at_a_time_in_a_16_gb_shar
     assert not gate.may_start(1, [Held(biggest, biggest)], free=5 * GB)
 
 
-def test_a_memory_error_in_a_map_ends_with_a_named_cause_and_collecting_still_lists_it():
+def test_a_memory_error_in_a_map_ends_with_a_named_cause():
     def out_of_memory():
         raise MemoryError()
     os.environ.pop('FR3D_FIELD_COLLECT', None)
@@ -143,14 +143,7 @@ def test_a_memory_error_in_a_map_ends_with_a_named_cause_and_collecting_still_li
         text = str(e)
         assert text.startswith('field: safari_zone_center ran out of memory'), text
         assert 'close other programs' in text and 'run Setup again' in text
-    # collecting (a proof job) lists the stop as before and goes on
-    os.environ['FR3D_FIELD_COLLECT'] = '1'
-    try:
-        said = []
-        assert field_parts.attempt('safari_zone_center', out_of_memory, say=said.append) == (False, None)
-        assert said and said[0].startswith('STOP safari_zone_center: MemoryError')
-    finally:
-        del os.environ['FR3D_FIELD_COLLECT']
+    # stop-named-not-fatal: collecting is always on, but a MemoryError is no map's own: it stops the run with or without the old switch (a test of the old switch's listing is gone)
 
 
 def test_a_room_that_runs_out_of_memory_is_named_not_bare():
