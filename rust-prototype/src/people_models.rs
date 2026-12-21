@@ -805,7 +805,7 @@ mod tests {
         let mut pairs = 0;
         for (pic, row) in &t.pics {
             // A row marked `own` is the CLASS's own model, which differs from the shared walking picture of the object kind by design
-            // (TRAINER_PIC_SCIENTIST is Let's Go's researcher, the object kind SCIENTIST the lab townsman): every other pair is still checked.
+            // (a class row's pack may differ from the walking picture's): every other pair is still checked.
             if row.own {
                 continue;
             }
