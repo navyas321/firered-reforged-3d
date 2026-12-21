@@ -1,0 +1,10 @@
+{
+  "id": "released-maps-tree-cut-lands-on-the-trees",
+  "areas": [
+    "pallet",
+    "route1"
+  ],
+  "changes": "The low-crown cut of 1.2.0 is made again on the trees of Pallet Town and Route 1: it cut nothing there (it looked for the trees in the wrong place and in the wrong units), so the crowns that hang below head height over a cell one walks on are now taken away",
+  "gains": "no crown through the player's head where a tree stands beside a path in Pallet Town and on Route 1",
+  "at": "1.2.2"
+}

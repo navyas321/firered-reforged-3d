@@ -1,0 +1,17 @@
+{
+  "id": "fence-low-rails-go-with-their-fence",
+  "areas": [
+    "celadon",
+    "cerulean",
+    "route7",
+    "route8",
+    "route10",
+    "route15",
+    "route16",
+    "route18",
+    "saffron"
+  ],
+  "changes": "Where a fence of Let's Go's stood over cells FireRed lets one walk, the cut took what stood above knee height and left the fence's lowest rail lying on the grass with the stumps of its posts. Everything of that fence on those cells now goes, so no rail lies without its posts.",
+  "gains": "no dark rail lying flat on the grass where a fence was cut",
+  "at": "1.3.0"
+}

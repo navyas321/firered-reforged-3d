@@ -147,6 +147,25 @@ class Wet(unittest.TestCase):
         got = wet_rules.plan(fm_of(tiles), [ground, water], grid, 1)
         self.assertEqual(got['raised'], [((2, 0), 0.5, 'grass01_com')])
 
+    def test_a_quad_added_over_a_lake_cell_stands_at_the_level_of_the_lakes_other_sheets_and_the_sea_is_untouched(self):
+        # lake-quad-level (Route 24): the lake's sheets stand at 0.5 but one sheet is left at 0.44, the nearest to the cell no sheet covers; the added quad took
+        # the 0.44 and the river had a step of 0.06 across it. One body, one level: with the lake's level known the quad takes the body's highest sheet.
+        tiles = ['WWWW']
+        folder = tempfile.mkdtemp()
+        grid = [[-2.0] * 6]
+        ground = ground_scene(folder, range(4), grid)
+        high = water_scene(folder, [0, 1], 0.5, name='high.glb')
+        low = water_scene(folder, [2], 0.44, name='low.glb')
+        lake = wet_rules.plan(fm_of(tiles), [ground, high, low], grid, 1, lakes=[0.5])
+        self.assertEqual([(c, round(y, 3)) for c, y, _ in lake['water']], [((3, 0), 0.5)], 'a lake: the body\'s level')
+        sea = wet_rules.plan(fm_of(tiles), [ground, high, low], grid, 1)
+        self.assertEqual([(c, round(y, 3)) for c, y, _ in sea['water']], [((3, 0), 0.44)], 'no lake (the sea): as before')
+        far = water_scene(folder, [2], 0.3, name='far.glb')
+        apart = wet_rules.plan(fm_of(tiles), [ground, high, far], grid, 1, lakes=[0.5])
+        self.assertEqual([(c, round(y, 3)) for c, y, _ in apart['water']], [((3, 0), 0.3)], 'a sheet 0.2 under is another water: not moved')
+        two = wet_rules.plan(fm_of(['WW.W']), [ground, high, low], grid, 1, lakes=[0.5])
+        self.assertTrue(all(y != 0.5 for c, y, _ in two['water'] if c == (3, 0)), 'a cell of another body does not take this body\'s level')
+
     def test_land_beside_a_water_cell_still_gives_the_level_when_a_bed_is_also_beside_it(self):
         tiles = ['W..WW']
         folder = tempfile.mkdtemp()
@@ -1204,6 +1223,69 @@ class Wet(unittest.TestCase):
         tris = [t for _, _, t in wet_rules.world_fit.glb_triangles(path, materials=True)]
         self.assertEqual(sum(1 for t in tris if all(1.8 < v[2] < 2.5 and 2.4 < v[0] < 3.6 for v in t)), 2, "the ring round the rock is whole")
         self.assertFalse([t for t in tris if all(v[0] > 3.95 for v in t)], "the loose foam in open water is gone")
+
+    def sea_sheet(self, folder, box=(-19.0, 78.0, -46.0, 60.0), level=-0.5):
+        """A harbour's sea file: one flat sea_com sheet (two triangles) over `box` (x0, x1, z0, z1), its picture running at 0.25 a tile."""
+        g = gf2glb.GLB()
+        mi = g.material('sea_com', None, False, True, color=(0.35, 0.5, 0.95, 1.0), extras=dict(kind=5, shader='FieldWaterShader01', tex=[], cloud=-1))
+        x0, x1, z0, z1 = box
+        pos = [(x0, level, z0), (x1, level, z0), (x1, level, z1), (x0, level, z1)]
+        uv = [(0.25 * x, 0.25 * z) for x, _, z in pos]
+        prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * 4, 'VEC3'), TEXCOORD_0=g.acc(uv, 'VEC2')),
+                    indices=g.acc([0, 2, 1, 0, 3, 2], 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
+        g.j['meshes'].append(dict(primitives=[prim]))
+        g.j['nodes'].append(dict(name='sea', mesh=0))
+        g.j['scenes'][0]['nodes'].append(0)
+        path = os.path.join(folder, 'sea.glb')
+        g.save(path)
+        return path
+
+    def test_the_sea_goes_on_past_the_donors_rectangle_on_every_open_side(self):
+        # BUG-bb4a0f42 (S.S. Anne's dock): the donor's sea is a rectangle that ends in a straight edge with the sky beyond.
+        folder = tempfile.mkdtemp()
+        sea = self.sea_sheet(folder)
+        self.assertEqual(wet_rules.sea_rectangle(sea), (-19.0, 78.0, -46.0, 60.0, -0.5, 'sea_com'))
+        far = os.path.join(folder, 'far.glb')
+        self.assertTrue(wet_rules.write_sea_apron(far, sea, ['up', 'down', 'left', 'right']))
+        tris = list(wet_rules.world_fit.glb_triangles(far, materials=True))
+        self.assertEqual(len(tris), 8, "four quads, two triangles each")
+        vs = [v for _, _, t in tris for v in t]
+        reach = wet_rules.SEA_REACH
+        self.assertEqual((min(v[0] for v in vs), max(v[0] for v in vs), min(v[2] for v in vs), max(v[2] for v in vs)), (-19.0 - reach, 78.0 + reach, -46.0 - reach, 60.0 + reach))
+        self.assertTrue(all(abs(v[1] + 0.5) < 1e-6 for v in vs), "level with the sheet")
+        self.assertTrue(all(mat == 'sea_com' for _, mat, _ in tris), "in the sheet's own material")
+        # no overlap with the sheet and none between quads: the areas add up to the big square less the sheet
+        area = sum(abs((t[1][0] - t[0][0]) * (t[2][2] - t[0][2]) - (t[2][0] - t[0][0]) * (t[1][2] - t[0][2])) / 2 for _, _, t in tris)
+        self.assertAlmostEqual(area, (97.0 + 2 * reach) * (106.0 + 2 * reach) - 97.0 * 106.0, places=0)
+        # every triangle faces up
+        for _, _, ((ax, _, az), (bx, _, bz), (cx, _, cz)) in tris:
+            self.assertLess((bx - ax) * (cz - az) - (cx - ax) * (bz - az), 0)
+        # the picture runs on at the sheet's own rate
+        us = {(round(x, 3), round(z, 3)): uv for _, t, uv in wet_rules.harbour_rules.triangles_uv(far) for (x, _, z), uv in zip(t, uv)}
+        self.assertEqual(us[(78.0 + reach, 60.0 + reach)], (0.25 * (78.0 + reach), 0.25 * (60.0 + reach)))
+
+    def test_the_sea_goes_on_only_past_the_open_sides(self):
+        folder = tempfile.mkdtemp()
+        sea = self.sea_sheet(folder)
+        far = os.path.join(folder, 'far.glb')
+        self.assertTrue(wet_rules.write_sea_apron(far, sea, ['down']))
+        vs = [v for _, _, t in wet_rules.world_fit.glb_triangles(far, materials=True) for v in t]
+        self.assertEqual((min(v[2] for v in vs), max(v[2] for v in vs)), (60.0, 60.0 + wet_rules.SEA_REACH), "south of the sheet only")
+        self.assertEqual((min(v[0] for v in vs), max(v[0] for v in vs)), (-19.0, 78.0), "no wider than the sheet")
+        self.assertIsNone(wet_rules.write_sea_apron(far, sea, []))
+
+
+    def test_a_foam_sheet_with_one_corner_at_a_thing_and_the_rest_over_open_water_does_not_stand_there(self):
+        # BUG-2bb4ca64 (S.S. Anne's dock, panels with a saw-tooth outline beside the gangway): a foam piece stayed whole when ONE corner of it was within a
+        # tile of a drawn thing, so a long strip or a wide sheet of the donor's wave stood out over open water from the pier or rock it touched.
+        # Only a triangle wholly beside its thing is a ring round it: the rest goes by the shore-half rule.
+        folder, path = self.harbour([(3.0, 4.6, 1.9, 2.4),      # starts at the rock, runs 1.4 tiles out over open water
+                                     (2.5, 3.5, 1.9, 2.4)],     # the ring round the rock
+                                    rock=(3.0, 2.2))
+        wet_rules.apply(folder, 't', fm_of(self.POND), log=lambda s: None)
+        tris = [t for _, _, t in wet_rules.world_fit.glb_triangles(path, materials=True)]
+        self.assertFalse([t for t in tris if any(v[0] > 4.0 for v in t)], "no foam stands over open water from a corner at the rock")
+        self.assertEqual(sum(1 for t in tris if all(1.8 < v[2] < 2.5 and 2.4 < v[0] < 3.6 for v in t)), 2, "the ring round the rock is whole")
 
     def test_a_flat_foam_streak_in_open_water_on_a_harbour_map_goes_and_one_with_no_sheet_under_it_stays(self):
         # A foam piece lying at the sea's level is foam like any other: out of the shore half it goes, unless no water sheet lies under it (it is the

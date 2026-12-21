@@ -22,13 +22,30 @@ import sys
 from pathlib import Path
 
 # Moves without code in the simulator that still need a SPECIALS row (a heal for the user's side; a poison with a stat change).
-NO_CODE_SPECIALS = {'lifedew', 'toxicthread'}
+NO_CODE_SPECIALS = {
+    'lifedew',
+    'snowscape',
+    'toxicthread',
+}
 STAT = {'atk': 'ATTACK', 'def': 'DEFENSE', 'spe': 'SPEED', 'spa': 'SPECIAL_ATTACK', 'spd': 'SPECIAL_DEFENSE',
         'accuracy': 'ACCURACY', 'evasion': 'EVASION'}
 # Effects the engine authors itself (battle_data.rs: BattleScript_ModernOwn and the like), not FireRed's.
 # added-moves-shields-guards: a status move's one raise of three stages on its user (the simulator's boost of 3, "rose drastically!") is
 # EFFECT_<STAT>_UP_3, the engine's BattleScript_Modern<Stat>Up3 (FireRed's EFFECT_<STAT>_UP_2 script with 3 for its 2).
-MODERN_EFFECTS = {'EFFECT_MODERN_OWN', 'EFFECT_MODERN_COPYCAT', 'EFFECT_MODERN_FIXED', 'EFFECT_MODERN_PHANTOM', 'EFFECT_MODERN_DEFOG', 'EFFECT_MODERN_FLOWER_SHIELD', 'EFFECT_SPECIAL_ATTACK_DOWN_2', 'EFFECT_MODERN_ON_HIT', 'EFFECT_MODERN_TOXIC_THREAD'} | {f'EFFECT_{s}_UP_3' for s in STAT.values()}
+MODERN_EFFECTS = {
+    'EFFECT_MODERN_CHILLY_RECEPTION',
+    'EFFECT_MODERN_COPYCAT',
+    'EFFECT_MODERN_DEFOG',
+    'EFFECT_MODERN_FIXED',
+    'EFFECT_MODERN_FLOWER_SHIELD',
+    'EFFECT_MODERN_ON_HIT',
+    'EFFECT_MODERN_OWN',
+    'EFFECT_MODERN_PHANTOM',
+    'EFFECT_MODERN_SHED_TAIL',
+    'EFFECT_MODERN_SNOWSCAPE',
+    'EFFECT_MODERN_TOXIC_THREAD',
+    'EFFECT_SPECIAL_ATTACK_DOWN_2',
+} | {f'EFFECT_{s}_UP_3' for s in STAT.values()}
 # FireRed's stat ids (include/constants/battle.h STAT_ATK ... STAT_EVASION), for MA-3 part 2's extra changes.
 STAT_ID = {'atk': 1, 'def': 2, 'spe': 3, 'spa': 4, 'spd': 5, 'accuracy': 6, 'evasion': 7}
 # Showdown's order of a move's boosts (its boost table's key order), which the lines follow.
@@ -368,7 +385,8 @@ def class_a(src, added, fire_moves):
         if effect:
             out[name] = row(m, effect, sid, source, kings_rock, fixed_chance)
             if special:
-                for k, v in (special[1] if isinstance(special[1][0], tuple) else (special[1],)):
+                # A special may name no field at all (RAGING BULL is BRICK BREAK as it stands).
+                for k, v in (special[1] if not special[1] or isinstance(special[1][0], tuple) else (special[1],)):
                     out[name][k] = v
         else:
             left[name] = why
@@ -411,6 +429,9 @@ SPECIALS = [
     # SWITCHEROO: the simulator writes TRICK's code again with its own name: FireRed's TRICK, Dark.
     (r"'\[from\] move: Switcheroo'", 'EFFECT_TRICK', ('same_as', 'MOVE_TRICK')),
     (r"target\.setType\('Water'\)", 'EFFECT_MODERN_OWN', (('own', 'soak'), ('line', 'STRINGID_MODERN_SOAK'))),
+    # SHED TAIL (D-1280, design GEN9-EIGHT-MOVES section 8): its own script (BattleScript_ModernShedTail), then the switch after the move (the generator's own
+    # rule takes only `selfSwitch: true`, so this line carries the field); the newcomer keeps the substitute alone (engine: Battle::enter_keeping_substitute).
+    (r"selfSwitch: 'shedtail'", 'EFFECT_MODERN_SHED_TAIL', (('own', 'shed_tail'), ('self_switch', True), ('line', 'STRINGID_MODERN_SHED_TAIL'))),
     # added-moves-terrains: a terrain of the field for five turns (engine: `modernown`, the three terrains' own conditions).
     # added-moves-rooms-gravity-tailwind: the rooms, gravity and tailwind (engine: `modernown`).
     (r"\tpseudoWeather: 'trickroom',", 'EFFECT_MODERN_OWN', (('own', 'trick_room'), ('line', 'STRINGID_MODERN_TRICK_ROOM'))),
@@ -454,6 +475,18 @@ SPECIALS = [
     (r"\[from\] move: Burn Up", 'EFFECT_HIT', (('test', 'fire_type'), ('after', 'burn_up'), ('thaws_user', True))),
     (r"target\.addVolatile\('throatchop'\)", 'EFFECT_HIT', ('after', 'throat_chop')),
     (r"const damage = pokemon\.hp;\s*pokemon\.faint\(\);", 'EFFECT_MODERN_FIXED', (('own', 'final_gambit'), ('power', 1))),
+    # D-1280 (design GEN9-EIGHT-MOVES sections 2 to 5). RAGING BULL: BRICK BREAK's own word (the screens go before the hit); the type follows the
+    # Paldean TAUROS forms, which this game does not have, so it stays NORMAL for every user.
+    (r"case 'Tauros-Paldea-Combat':", 'EFFECT_BRICK_BREAK', ()),
+    # RETALIATE: doubled when one of the user's side fainted in the turn just past (engine: Battle::fainted_last_turn).
+    (r"pokemon\.side\.faintedLastTurn", 'EFFECT_HIT', ('formula', 'retaliate')),
+    # RAGE FIST: 50 for every time the user was hit, at most 350, the count staying with the Pokemon (engine: Battle::times_hit).
+    (r"pokemon\.timesAttacked", 'EFFECT_HIT', ('formula', 'rage_fist')),
+    # AXE KICK: 30% confusion; when the move is used and reaches no target the user loses half its most HP (field `crash`, engine: row_after).
+    (r"this\.dex\.conditions\.get\('Axe Kick'\)", 'EFFECT_CONFUSE_HIT', ('crash', [1, 2])),
+    # D-1280, D-1287 (design GEN9-EIGHT-MOVES sections 6 and 7): snow beside hail; CHILLY RECEPTION is SNOWSCAPE then U-TURN's leaving.
+    (r'name: "Snowscape"', 'EFFECT_MODERN_SNOWSCAPE', ('own', 'snowscape')),
+    (r'name: "Chilly Reception"', 'EFFECT_MODERN_CHILLY_RECEPTION', (('own', 'chilly_reception'), ('self_switch', True))),
     (r"lastDamagedBy\.damage \* 1\.5", 'EFFECT_MODERN_FIXED', (('own', 'metal_burst'), ('test', 'metal_burst'), ('power', 1))),
     # FLING: the power is the thrown item's (data/fling-powers.json), the item lost, its effect on the target after the hit.
     (r"item\.fling\.basePower", 'EFFECT_HIT', (('test', 'fling'), ('formula', 'fling'), ('after', 'fling'), ('power', 1))),
@@ -513,6 +546,8 @@ def document(rows_out, left):
         'about': 'MA-2 (MM-4): the added moves that are FireRed effects with numbers, as rows of its move table; Modern '
                  'only (MM-1). Made by tools/modern_class_a.py from the pinned simulator (51d66c4); "left": the others '
                  'and why.',
+        # the counts are made here from the two lists and nowhere else (no tracked file holds them: two changes adding a move never meet on a number)
+        'counts': {'rows': len(rows_out), 'left': len(left)},
         'rows': rows_out, 'left': left}, indent=1, sort_keys=True, ensure_ascii=False) + '\n'
 
 

@@ -405,6 +405,45 @@ pub fn ledge_face_quad(m: &Map, cx: f32, cz: f32, step: f32) -> Option<bool> {
     None
 }
 
+/// Kind (b) of `edge_quad`: a walked cell's quads against a blocked cell (X). One switch, so the kind can be taken out in one line if the tour shows brown skirts where they do not belong.
+pub const EDGE_AGAINST_BLOCKED: bool = true;
+
+/// Whether the ground quad of side `step` centred at map-local (`cx`, `cz`) lies on an EDGE of FireRed's cells, within one quad of the border between (a) a ledge run's END cell and the
+/// walked cell beside it along the run, on either side of that border, or (b) a walked cell and a blocked cell (X), on the walked side (the blocked side is `cell_is_face`'s already).
+/// Read from FireRed's own cells and behaviour codes alone, so it holds for a map with no `walked_ground` too. A ledge's jump edge (`ledge_face_quad` says `Some(true)`) is not an edge here:
+/// the ledge rule owns it. The game turns such a quad into a face when it also rises over `FACE_SLOPE` of its width (`presentation::edge_face`).
+pub fn edge_quad(m: &Map, cx: f32, cz: f32, step: f32) -> bool {
+    let (x, z) = (cx.round() as i32, cz.round() as i32);
+    if !m.in_bounds(Cell(x, z)) || ledge_face_quad(m, cx, cz, step) == Some(true) {
+        return false;
+    }
+    let own = tile(m, x, z);
+    let own_drop = ledge_drop(m, x, z);
+    let walked = !matches!(own, b'X' | b'W' | b'L');
+    for d in [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)] {
+        let along = (cx - x as f32) * d.0 as f32 + (cz - z as f32) * d.1 as f32;
+        if along <= 0.5 - step + 1e-4 {
+            continue;
+        }
+        let n = (x + d.0, z + d.1);
+        if walked {
+            if EDGE_AGAINST_BLOCKED && tile(m, n.0, n.1) == b'X' {
+                return true;
+            }
+            if let Some(q) = ledge_drop(m, n.0, n.1) {
+                if q.0 * d.0 + q.1 * d.1 == 0 {
+                    return true;
+                }
+            }
+        } else if let Some(q) = own_drop {
+            if q.0 * d.0 + q.1 * d.1 == 0 && !matches!(tile(m, n.0, n.1), b'X' | b'W' | b'L') {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// What the ground drawing asks for a quad centred at (`cx`, `cz`): `ledge_face_quad`, on a map whose ground says it is drawn by FireRed's cells (`walked_ground`) and
 /// for a quad inside the map (the quad on the foot side of a jump edge is in a plain cell, not in a ledge cell, and is answered here too).
 pub fn ground_quad_ledge_face(m: &Map, covered: &std::collections::HashSet<(i32, i32)>, walked_ground: bool, cx: f32, cz: f32, step: f32) -> Option<bool> {
@@ -842,6 +881,11 @@ pub fn kit_tree(x: i32, z: i32, kinds: usize) -> (usize, usize) {
     (seed, (seed / 7 + (x / 2 * 3 + z / 2).unsigned_abs() as usize) % kinds.max(1))
 }
 
+/// BUG-5d7e1a40: whether all four blocks of a map's border are water: what the map's border fill and the ground past it are made of is sea.
+pub fn border_is_water(world: &firered_native_prototype::World, m: &Map) -> bool {
+    m.border.len() == 4 && m.border.iter().all(|&b| block_is_water(world, m, b & 0x3ff))
+}
+
 /// Whether a metatile of `m` (its number without the collision bits) is WATER: the cells of the map that show it are all water cells (`W`); a block
 /// the map shows nowhere (Route 16's border) is judged by the other maps of the same primary tileset, which share the numbers below 0x280. A block
 /// no map shows as water, or one shown as water and as land, is not water.
@@ -874,6 +918,16 @@ pub fn block_is_water(world: &firered_native_prototype::World, m: &Map, block: u
         }
     }
     wet
+}
+
+/// BUG-b2b70abb (route24-tongue): whether the fill cell at `(lx, lz)` (in the frame of the map `m` whose border pattern it shows) lies past an edge of `m`
+/// where the map's own edge cell is WATER and no other map holds the cell: the water runs on past the edge, so the fill there is the map's water, not a
+/// grass lawn laid over the river's end (Route 24's east river, z 27 to 39: a flat grass tongue 8 cells long with a straight cut edge, over a striped floor).
+/// A cell inside the map (a neighbour not drawn, whose border pattern stands in) is not past an edge and is not this rule's.
+pub fn runs_on_water(m: &Map, lx: i32, lz: i32) -> bool {
+    let (w, h) = (m.width() as i32, m.height() as i32);
+    let past = lx < 0 || lz < 0 || lx >= w || lz >= h;
+    past && tile(m, lx.clamp(0, w - 1), lz.clamp(0, h - 1)) == b'W'
 }
 
 /// One cell of the border fill (S2, SW-5): `at` in the frame the maps are placed in; `owner` the index in `around`
@@ -951,7 +1005,7 @@ pub fn border_cells(world: &firered_native_prototype::World, drawn: &[String], a
             let (i, m, ox, oz, _, _) = *r;
             let (lx, lz) = (x - ox, z - oz);
             let block = m.border[(lx.rem_euclid(2) + 2 * lz.rem_euclid(2)) as usize] & 0x3ff;
-            let sea = *water.entry((i, block)).or_insert_with(|| block_is_water(world, m, block));
+            let sea = *water.entry((i, block)).or_insert_with(|| block_is_water(world, m, block)) || runs_on_water(m, lx, lz);
             let tree = (!sea && !modelled(&m.id) && is_tree(m, block) && lx.rem_euclid(2) == 0 && lz.rem_euclid(2) == 0).then(|| kit_tree(lx, lz, kinds));
             out.push(FillCell { at: (x, z), owner: i, local: (lx, lz), tree, sea });
         }
@@ -1040,11 +1094,39 @@ mod tests {
         let mut checked = 0;
         for m in world.maps.iter().filter(|m| !m.indoor && m.border.len() == 4 && m.border.iter().all(|&b| is_tree(m, b & 0x3ff))) {
             let cells = fill_of(&world, &m.id);
-            assert!(cells.iter().all(|c| !c.sea), "{}: a land border (blocks {:?}) gave a sea fill", m.id, m.border);
+            // A land border keeps its grass, but where the map's own edge cell is water the fill is the water running on (`runs_on_water`).
+            assert!(cells.iter().all(|c| c.sea == runs_on_water(m, c.local.0, c.local.1)), "{}: a land border (blocks {:?}) gave a sea fill beside dry land", m.id, m.border);
             checked += 1;
         }
         assert!(checked >= 15, "{checked} maps checked");
         assert!(fill_of(&world, "pallet").iter().any(|c| c.tree.is_some()), "Pallet Town's trees stand in its fill");
+    }
+
+    /// route24-tongue (BUG-b2b70abb): Route 24's east edge cells z 27 to 39 are the river; no map lies past them (Route 25 joins at z 0 to 19). The fill
+    /// past those cells is water, not a lawn; past the dry cells of the same edge it is grass still.
+    #[test]
+    fn the_fill_past_a_rivers_end_is_water_not_a_lawn() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("route24");
+        assert!(!block_is_water(&world, m, m.border[0] & 0x3ff), "premise: Route 24's border is land");
+        let cells = fill_of(&world, "route24");
+        let past_river: Vec<&FillCell> = cells.iter().filter(|c| c.local.0 >= 24 && (27..=39).contains(&c.local.1)).collect();
+        assert!(past_river.len() >= 13 * 8, "{} cells past the river", past_river.len());
+        assert!(past_river.iter().all(|c| c.sea && c.tree.is_none()), "a lawn lies over the river's end");
+        let dry: Vec<&FillCell> = cells.iter().filter(|c| c.local.0 >= 24 && (20..=26).contains(&c.local.1)).collect();
+        assert!(!dry.is_empty() && dry.iter().all(|c| !c.sea), "the dry edge keeps its grass");
+    }
+
+    /// The rule for any map: an edge cell that is water makes the fill past it water; a corner takes the corner cell's own kind.
+    #[test]
+    fn runs_on_water_reads_the_edge_cell_the_cell_lies_past() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("route24");
+        assert!(runs_on_water(m, 24, 30) && runs_on_water(m, 31, 39), "past the river");
+        assert!(!runs_on_water(m, 24, 26), "past a dry edge cell");
+        assert!(!runs_on_water(m, 23, 30), "inside the map is not past an edge");
+        assert!(runs_on_water(m, 24, 40), "a corner takes the corner cell's own kind: (23, 39) is water");
+        assert!(!runs_on_water(m, 24, -1), "a corner over a dry cell is dry: (23, 0)");
     }
 
     /// stills11-caves-no-exits (the 40 caves of stills-11 the kit alone draws: Lost Cave 15, Navel Rock 8, Mt. Ember 13, Icefall Cave 4): every warp on a ladder cell
@@ -2027,6 +2109,35 @@ mod tests {
         let most = world.maps.iter().filter(|m| !m.indoor && !m.connections.is_empty()).map(|m| (in_view(&world, &m.id).0.len(), neighbourhood(&world, &m.id, 2).len(), m.id.clone())).max().unwrap();
         println!("{}\nD-347: {total} differing pieces over {} pairs of adjoining outdoor maps; at most {} maps drawn at once ({}: {} by connections alone)", report.join("\n"), pairs.len(), most.0, most.2, most.1);
         assert_eq!(total, 0, "pieces that change with the current map:\n{}", report.join("\n"));
+    }
+
+    #[test]
+    fn an_edge_quad_is_at_a_ledge_runs_end_or_where_a_walked_cell_meets_a_blocked_one() {
+        // Route 1's row 20 (south ledges, 0x3b): XXLL.LLLL..LLL; rows 19 and 21 plain ground.
+        let mut m = map(&["..............", "XXLL.LLLL..LLL", ".............."], vec![1; 42]);
+        let row: Vec<u16> = m.tiles[1].bytes().map(|c| if c == b'L' { MB_JUMP_SOUTH } else { 0 }).collect();
+        m.behaviors = [vec![0; 14], row, vec![0; 14]].concat();
+        let s = 0.125;
+        // columns here: the run 5..8 ends at x 8 against the way round at x 9, row 1 stands for Route 1's row 20 (z 1)
+        assert!(edge_quad(&m, 8.4375, 1.0625, s), "the ledge cell at its run's end");
+        assert!(edge_quad(&m, 8.5625, 1.0625, s), "the walked side");
+        assert!(!edge_quad(&m, 8.6875, 1.0625, s), "the second quad in");
+        assert!(!edge_quad(&m, 9.0625, 1.0625, s));
+        assert!(!edge_quad(&m, 8.0625, 1.4375, s), "the jump edge is the ledge rule's");
+        assert!(!edge_quad(&m, 8.0625, 0.5625, s), "the back of the ledge");
+        assert!(!edge_quad(&m, 7.5625, 1.0625, s), "between two cells of one run");
+        assert!(!edge_quad(&m, 1.5625, 1.0625, s), "a run's end against X is not a walked side");
+    }
+
+    #[test]
+    fn a_walked_cell_s_last_quad_against_a_blocked_cell_is_an_edge_but_not_against_water_or_on_the_blocked_side() {
+        let s = 0.25;
+        let m = map(&["...", ".X.", "..."], vec![1; 9]);
+        assert!(edge_quad(&m, 1.0, 0.375, s), "the walked cell above the X, its last quad");
+        assert!(!edge_quad(&m, 1.0, 0.125, s), "one quad further in");
+        assert!(!edge_quad(&m, 1.0, 0.625, s), "the blocked side is cell_is_face's");
+        let w = map(&["...", ".W.", "..."], vec![1; 9]);
+        assert!(!edge_quad(&w, 1.0, 0.375, s), "water borders are the shore's");
     }
 
     #[test]

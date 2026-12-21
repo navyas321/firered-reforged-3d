@@ -159,6 +159,21 @@ def buried_water(fm, hj, water):
     return found
 
 
+IMPORTER_FLOOR = ('_walk', '_fills', '_skirt', '_bank', '_wet', '_rock', '_bed', '_water', '_foam', '_doors')
+
+
+def is_importer_floor(path):
+    """`path` (a scene file of scenery.json) is a file the importer made itself for the floor, the rock round it or the water: `<map>_walk.glb`, `_fills`, `_skirt`..."""
+    return os.path.basename(path)[:-4].endswith(IMPORTER_FLOOR) if path.endswith('.glb') else False
+
+
+def standing_cells(fm, maps, samples, door_cells):
+    """The cells one walks on with Let's Go geometry standing on them: half or more of the cell's samples, a door's cells apart, and only a cell a walk reaches
+    (area_rules.reached, rule F, D-1287): a filler tile outside a cave's wall is no walked cell, the rock over it is the wall."""
+    reached = area_rules.reached(fm, maps)
+    return sorted(c for c, ss in samples.items() if area_rules.walkable(fm, *c) and c in reached and c not in door_cells and len(ss) >= world_fit.SUB ** 2 / 2)
+
+
 def counts(out, mid, entry, maps):
     fm = maps[mid]
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
@@ -175,6 +190,8 @@ def counts(out, mid, entry, maps):
             mats.add(mat)
             if not scenery_kinds.is_standing(mat, cave):
                 continue
+            if is_importer_floor(s['path']):
+                continue        # BUG-3d511dda: the floor and rock the importer lays itself (a walk quad on a rise wears a cliff material) is never a thing that stands on a cell
             if cave and scenery_kinds.is_floor_face(mat, terrain.tri_normal_y(tri), cave):
                 continue        # MC-2: an up-facing rock triangle is a cave's floor, not a wall standing on it
             cx, cz = sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3
@@ -189,7 +206,7 @@ def counts(out, mid, entry, maps):
                     w_[key] = w_.get(key, 0) + 1
     # An entry's own cells are where its door stands (SF-4a), not a walkable cell anything stands on.
     door_cells = {tuple(c) for e in world_fit.entries(fm, maps) for c in e['cells']}
-    standing = sorted(c for c, ss in samples.items() if area_rules.walkable(fm, *c) and c not in door_cells and len(ss) >= world_fit.SUB ** 2 / 2)
+    standing = standing_cells(fm, maps, samples, door_cells)
     entries = world_fit.entries(fm, maps)
     fit = entry.get('fit', {})
     doored = {tuple(d['tile']) for d in fit.get('buildings', [])}

@@ -194,6 +194,7 @@ mod smoke_report;
 mod flat_check;
 mod sky_band;
 mod still_camera;
+mod pick;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy::{
@@ -1268,6 +1269,7 @@ fn main() {
         .init_resource::<presentation::SettledMeshes>()
         .init_resource::<presentation::BorderTrees>()
         .init_resource::<presentation::TerrainAhead>()
+        .init_resource::<presentation::Pace>()
         .init_resource::<presentation::SceneAhead>()
         .init_resource::<presentation::BorderAhead>()
         .init_resource::<presentation::Gust>()
@@ -1678,14 +1680,14 @@ fn main() {
         // A LOAD GAME / CONTINUE runs inside `input` (it sets the map and marks the world dirty): the scenes of that map are asked for after it, the same frame,
         // so `rebuild` finds them (a rebuild with none drew the map without its trees and gate houses: look-viridian-forest-drawn-without-trees).
         .add_systems(Update, presentation::keep_scenes.after(input).before(presentation::rebuild).run_if(title_gate::world_may_start))
-        .init_resource::<models::MeshHandover>()
-        .add_systems(Update, (models::collect_meshes, models::give_meshes).chain().after(presentation::keep_scenes))
+        .add_plugins(cpu_copies::HandOver)
         .add_systems(Update, fade::upload_limit.after(fade::update))
         .add_systems(Update, fade::tell_the_game.after(fade::update))
         .add_systems(Update, presentation::border_trees.after(presentation::rebuild))
         // #746 (Opus read): the ahead work (terrain, pieces and people, border fill) runs after everything that moves the player and marks the
         // simulation dirty (advance, field_screen::update: the chain up to persistence::update) and before the rebuild, so on a crossing's frame
         // all three see it dirty and return: that frame does only the crossing, and the ahead work for the new map starts on the next one.
+        .add_systems(Update, presentation::note_pace.after(persistence::update).before(presentation::build_ahead).before(presentation::build_ahead_scenery).before(presentation::build_ahead_border))
         .add_systems(Update, presentation::build_ahead.after(persistence::update).before(stutter_smoke::mark_rebuild_start))
         .add_systems(Update, presentation::build_ahead_scenery.after(persistence::update).before(stutter_smoke::mark_rebuild_start))
         .add_systems(Update, presentation::build_ahead_border.after(persistence::update).before(stutter_smoke::mark_rebuild_start))
@@ -1701,16 +1703,19 @@ fn main() {
         .add_systems(PostUpdate, letsgo_material::arrived_with_chain.after(bevy::asset::AssetEventSystems))
         .add_systems(Update, scenery_fit::fit.after(presentation::rebuild))
         .init_resource::<cpu_copies::MeshBounds>()
+        .add_plugins(cpu_copies::GpuWatch { on: qa })
         .insert_resource(sky_band::SkyBand::new(qa && !stutter_smoke))
         .add_systems(PostUpdate, sky_band::note.after(bevy::camera::visibility::VisibilitySystems::CalculateBounds).before(cpu_copies::release))
         .add_systems(PostUpdate, (cpu_copies::release, cpu_copies::restore).chain().after(bevy::camera::visibility::VisibilitySystems::CalculateBounds).after(bevy::asset::AssetEventSystems))
         .init_resource::<letsgo_material::MipWork>()
         .init_resource::<scenery_loaded::SceneryLoaded>()
         .add_systems(Update, scenery_loaded::track.after(scenery_fit::fit).after(presentation::release_pieces))
+        .add_systems(Update, scenery_loaded::tour_counts.after(scenery_loaded::track))
         .add_systems(PostUpdate, display::pointer)
         .add_systems(Update, scene_anim::play.after(letsgo_material::swap))
         .add_systems(Update, letsgo_material::side_uv_cliffs.after(letsgo_material::swap))
-        .add_systems(Update, (letsgo_material::swap, letsgo_material::pool_water, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, presentation::cut_wall_view, letsgo_material::fade_diag, letsgo_material::clear_near_eye).chain())
+        .add_systems(Update, letsgo_material::plain_broadleaf_trees.after(letsgo_material::swap))
+        .add_systems(Update, (letsgo_material::swap, letsgo_material::pool_water, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, presentation::cut_wall_view, presentation::exit_pane_view, letsgo_material::fade_diag, letsgo_material::clear_near_eye).chain())
         .add_systems(
             Update,
             (
@@ -2745,7 +2750,7 @@ mod test_run_tests {
 
 #[cfg(test)]
 mod gpu_preprocessing_tests {
-    use super::{Preferences, gpu_preprocessing_for_run, gpu_preprocessing_on, setting_on};
+    use super::{Preferences, display, gpu_preprocessing_for_run, gpu_preprocessing_on, option_screen, setting_on};
     use bevy::prelude::KeyCode;
 
     /// The Workhorse's review: with the setting at 1, the hidden `--no-gpu-preprocessing` wins for the run, and
@@ -2778,6 +2783,45 @@ mod gpu_preprocessing_tests {
         assert!(!gpu_preprocessing_on(true, true));
         assert!(!gpu_preprocessing_on(false, false));
         assert!(!gpu_preprocessing_on(false, true));
+    }
+
+    /// D-1271: a config.ini with no `fullscreen` line starts the game in fullscreen (a fresh copy); a saved 0 is the player's own
+    /// window and stays; the OPTION row FULLSCREEN shows what the game is in and stays in step with the F11 / Alt+Enter / hold-View
+    /// toggle both ways, which is the one that saves `fullscreen=`.
+    #[test]
+    fn a_fresh_copy_starts_fullscreen_and_the_option_row_follows_the_toggle() {
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-fullscreen-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.ini");
+        // No file at all, then a file with other lines only.
+        let mut p = Preferences::load(path.clone());
+        assert!(p.fullscreen && p.saved_fullscreen, "no config.ini: fullscreen");
+        assert_eq!(display::startup_mode(p.fullscreen), bevy::window::WindowMode::BorderlessFullscreen(bevy::window::MonitorSelection::Primary));
+        std::fs::write(&path, "[Prototype]\nmusic=1\n").unwrap();
+        assert!(Preferences::load(path.clone()).fullscreen, "no fullscreen line: fullscreen");
+        // The player's own choices.
+        std::fs::write(&path, "[Prototype]\nfullscreen=0\n").unwrap();
+        let mut p0 = Preferences::load(path.clone());
+        assert!(!p0.fullscreen && !p0.saved_fullscreen, "a saved 0 stays a window");
+        assert_eq!(display::startup_mode(p0.fullscreen), bevy::window::WindowMode::Windowed);
+        std::fs::write(&path, "[Prototype]\nfullscreen=1\n").unwrap();
+        assert!(Preferences::load(path.clone()).fullscreen);
+        // OPTION has the row, in DISPLAY, and its value is the game's own state.
+        let row = option_screen::all().find(|r| r.label == "FULLSCREEN").expect("the FULLSCREEN row");
+        assert_eq!(row.key, KeyCode::KeyF);
+        assert!(option_screen::GROUPS.iter().any(|(g, rows)| *g == "DISPLAY" && rows.iter().any(|r| r.label == "FULLSCREEN")));
+        // The row and the key toggle are one: the toggle (display::hotkeys, hold View's F12, the row) changes the row and the file.
+        std::fs::write(&path, "[Prototype]\nfullscreen=0\n").unwrap();
+        p0 = Preferences::load(path.clone());
+        assert!(!setting_on(&p0, KeyCode::KeyF));
+        p0.toggle_fullscreen();
+        assert!(setting_on(&p0, KeyCode::KeyF));
+        assert!(std::fs::read_to_string(&path).unwrap().contains("fullscreen=1\n"));
+        p0.toggle_fullscreen();
+        assert!(!setting_on(&p0, KeyCode::KeyF));
+        assert!(std::fs::read_to_string(&path).unwrap().contains("fullscreen=0\n"));
+        p.save();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("fullscreen=1\n"), "a fresh copy's first save keeps fullscreen");
     }
 
     /// BL-3098: `gpu_preprocessing=` round-trips through config.ini; a missing line is on; OPTION's row reads it.
@@ -3309,5 +3353,15 @@ mod scene_order_tests {
         let src = include_str!("main.rs");
         let line = src.lines().find(|l| l.contains(".add_systems(Update, presentation::keep_scenes")).expect("main() adds keep_scenes to the schedule");
         assert!(line.contains("keep_scenes.after(input).before(presentation::rebuild)"), "keep_scenes must follow input and precede rebuild: {line}");
+    }
+
+    /// BUG look|any|tree-kit-black-crowns: a broadleaf tree takes no colour from its vertices (design SMALL-TREE change 2). The system that
+    /// strips them, `plain_broadleaf_trees`, had its own test but was never added to the schedule, so the kit's trees (94 to 98 percent black
+    /// vertices, 20 percent alpha 0) and Route 1's own were drawn dark teal and with holes. The schedule is read from the source.
+    #[test]
+    fn broadleaf_trees_are_made_plain_by_the_schedule() {
+        let src = include_str!("main.rs");
+        let line = src.lines().find(|l| l.contains(".add_systems(Update, letsgo_material::plain_broadleaf_trees")).expect("main() adds plain_broadleaf_trees to the schedule");
+        assert!(line.contains("plain_broadleaf_trees.after(letsgo_material::swap)"), "plain_broadleaf_trees must follow swap, as side_uv_cliffs does: {line}");
     }
 }

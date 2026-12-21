@@ -1,6 +1,6 @@
 //! MA-W (D-374, BL-3149; design BATTLE-modern-added-moves.md MM-11, MM-13 and section 4): the moves later games
 //! added reach the game. Each has a number in the game's tables (saves hold it), its name and a line for the
-//! screens, and the kinds numbered 1 to 151 learn by Let's Go's level-up lists under MODERN BATTLES. Every row comes
+//! screens, and every kind numbered 1 to 386 learns by the newest games' level-up list it has (D-1277) under MODERN BATTLES. Every row comes
 //! from Modern's shipped table (data/modern.json, made by tools/import_modern.py from the pinned source); nothing of
 //! another game's text is shipped: the lines below are written for this game.
 //!
@@ -62,7 +62,7 @@ pub const DESCRIPTIONS: &[(&str, &str)] = &[
     ("MOVE_AQUA_RING", "A veil of water restores a little HP every turn."),
     ("MOVE_AQUA_TAIL", "The user attacks by swinging its tail as if it were a wave."),
     ("MOVE_ASSURANCE", "Hits twice as hard if the foe has already been hurt this turn."),
-    ("MOVE_AURORA_VEIL", "A veil that weakens damage to the user's side. Works only in hail."),
+    ("MOVE_AURORA_VEIL", "A veil that weakens damage to the user's side. Works only in hail or snow."),
     ("MOVE_AUTOTOMIZE", "The user sheds weight to sharply raise its SPEED."),
     ("MOVE_AVALANCHE", "Hits twice as hard if the user was hurt first. It strikes late."),
     ("MOVE_BABY_DOLL_EYES", "The user stares with big eyes to lower the foe's ATTACK. Strikes first."),
@@ -208,6 +208,35 @@ pub const DESCRIPTIONS: &[(&str, &str)] = &[
     ("MOVE_WORK_UP", "The user is roused and its ATTACK and SP. ATK rise."),
     ("MOVE_WORRY_SEED", "A seed that causes worry makes the foe's ability INSOMNIA."),
     ("MOVE_ZEN_HEADBUTT", "The user focuses its willpower and rams the foe. It may make it flinch."),
+    // D-1280: the Gen 9 moves the newest level-up lists give (the plain ones first; the eight that need engine code have their line here and are owed
+    // at their levels until the engine builds them, NOT_ON_ENGINE below).
+    ("MOVE_AURA_SPHERE", "The user fires a blast of aura. It is sure to hit."),
+    ("MOVE_SMART_STRIKE", "The user stabs with a sharp horn. It is sure to hit."),
+    ("MOVE_HYPER_DRILL", "A spinning horn pierces the foe, even through PROTECT."),
+    ("MOVE_SLUDGE_WAVE", "A wave of filth washes over the foe. It may poison the foe."),
+    ("MOVE_MYSTICAL_FIRE", "The user breathes a mystical fire. It lowers the foe's SP. ATK."),
+    ("MOVE_DUAL_WINGBEAT", "The user slams the foe with its wings, twice in a row."),
+    ("MOVE_TWIN_BEAM", "The user shoots mystical beams from both eyes. It hits twice."),
+    ("MOVE_WAVE_CRASH", "The user wraps in water and charges. The user is hurt by recoil."),
+    ("MOVE_HEADLONG_RUSH", "A full-body tackle. It lowers the user's DEFENSE and SP. DEF."),
+    ("MOVE_STORM_THROW", "The user strikes the foe with a fierce blow. It is always a critical hit."),
+    ("MOVE_PSYSTRIKE", "A wave of psychic power hits the foe's DEFENSE, not its SP. DEF."),
+    ("MOVE_POWER_TRIP", "The user boasts its strength. It hits harder with each stat raised."),
+    ("MOVE_AXE_KICK", "A heel drop that may confuse the foe. If it misses, the user is hurt."),
+    ("MOVE_RETALIATE", "Hits twice as hard if a POKéMON on the user's side fainted last turn."),
+    ("MOVE_RAGE_FIST", "A punch that grows stronger each time the user has been hit."),
+    ("MOVE_COMEUPPANCE", "The user pays back, 1.5 times over, the last hit a foe dealt it this turn."),
+    ("MOVE_RAGING_BULL", "A furious charge that also breaks REFLECT, LIGHT SCREEN and AURORA VEIL."),
+    ("MOVE_SNOWSCAPE", "Snow falls for five turns. It raises the DEFENSE of ICE-type POKéMON."),
+    ("MOVE_CHILLY_RECEPTION", "A bad joke makes it snow for five turns. The user then switches out."),
+    ("MOVE_SHED_TAIL", "The user spends half its HP on a SUBSTITUTE for the POKéMON it switches to."),
+];
+
+/// The added moves (modern.json added_moves) the engine does not claim yet: their scripts reach a command not built. The ONE hand-kept list (the engine's
+/// test and the battle screen both read it): a move leaves it when the engine builds it, and the engine test fails if it disagrees with what the engine
+/// claims, either way. One name per line, sorted (a test checks), so two changes that each add or remove a move do not touch the same line.
+/// D-1280: every Gen 9 level-up move is built (design/GEN9-EIGHT-MOVES.md); the list is empty and may not grow.
+pub const NOT_ON_ENGINE: &[&str] = &[
 ];
 
 /// Whether a move is one of the moves Modern adds (a row of the shipped table's `added_moves`).
@@ -223,7 +252,7 @@ pub fn name(id: &str) -> Option<&'static str> {
 /// Puts the added moves into the game's tables (core::Data::source): each one's number (`number`) under its constant
 /// name, its PP, type, power, accuracy and priority as the screens read FireRed's (the shipped table's: an added move
 /// has no FireRed numbers, so it shows these under either rule set), its name and its line; and Let's Go's level-up
-/// lists for the kinds numbered 1 to 151, by the game's numbers, read only under MODERN BATTLES
+/// lists (D-1277: the newest games', every kind 1 to 386), by the game's numbers, read only under MODERN BATTLES
 /// (core::Data::level_up_moves). Err names a row that breaks the number rule or meets a number already taken.
 pub fn add_to(data: &mut crate::core::Data) -> Result<(), String> {
     let table = modern_table();
@@ -273,6 +302,19 @@ pub fn add_to(data: &mut crate::core::Data) -> Result<(), String> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// The one list of moves the engine does not claim is sorted, has no name twice, and names only added moves (so a merge of two changes that each
+    /// touch a different line is still a valid list, and a typo is caught).
+    #[test]
+    fn the_not_on_engine_list_is_sorted_unique_and_added_moves_only() {
+        let mut sorted: Vec<&str> = NOT_ON_ENGINE.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted, NOT_ON_ENGINE, "one name per line, sorted, no name twice");
+        for m in NOT_ON_ENGINE {
+            assert!(is_added(m), "{m} is no added move");
+        }
+    }
 
     /// MA-W point 1: every added move has a number above FireRed's 354 that no FireRed move or other added move has,
     /// and the number is the row's own: the same numbers come out of a table with a row added later (or one taken
@@ -330,9 +372,9 @@ pub(crate) mod tests {
         }
         // The owner's SEED BOMB: its description is the line the learn / forget panel shows.
         assert!(d.text.move_description(d.ids["MOVE_SEED_BOMB"]).is_some_and(|l| l.starts_with("The user slams a barrage of hard-shelled seeds")));
-        // Let's Go's list for kinds 1 to 151 only.
-        assert_eq!(d.modern_learnsets.len(), 151);
-        assert!(!d.modern_learnsets.contains_key(&d.ids["SPECIES_CHIKORITA"]));
+        // D-1277: the newest games' list for every kind 1 to 386.
+        assert_eq!(d.modern_learnsets.len(), 386);
+        assert!(d.modern_learnsets.contains_key(&d.ids["SPECIES_CHIKORITA"]));
     }
 
     use crate::core::{Data, OtId, Pokemon, Rng};
@@ -366,41 +408,42 @@ pub(crate) mod tests {
         d.use_modern_numbers(true);
         let air = d.ids["MOVE_AIR_SLASH"];
         assert!(claimed(&d, true)(air), "the engine claims AIR SLASH under Modern");
-        let mut p = mon(&d, "SPECIES_PIDGEY", 26);
+        // D-1277: PIDGEY's newest list teaches AIR SLASH at 49 (Let's Go's list had it at 27).
+        let mut p = mon(&d, "SPECIES_PIDGEY", 48);
         p.moves[3] = 0;
-        p.level = 27;
-        let steps = learn::level_up(&d, &mut p, 26, claimed(&d, true)).unwrap();
+        p.level = 49;
+        let steps = learn::level_up(&d, &mut p, 48, claimed(&d, true)).unwrap();
         assert!(steps.contains(&Step::Learned { move_id: air, slot: 3 }), "{steps:?}");
         assert_eq!((p.moves[3], p.pp[3]), (air, 15), "AIR SLASH with its 15 PP");
         // FireRed's rules: FireRed's list, no added move.
         crate::engine::set_modern(false);
         let fire = Data::source();
-        let mut q = mon(&fire, "SPECIES_PIDGEY", 26);
+        let mut q = mon(&fire, "SPECIES_PIDGEY", 48);
         q.moves[3] = 0;
-        q.level = 27;
-        let steps = learn::level_up(&fire, &mut q, 26, claimed(&fire, false)).unwrap();
+        q.level = 49;
+        let steps = learn::level_up(&fire, &mut q, 48, claimed(&fire, false)).unwrap();
         assert!(steps.iter().all(|s| !matches!(s, Step::Learned { move_id, .. } | Step::Ask { move_id } | Step::Owed { move_id, .. } if *move_id > FIRERED_LAST)), "{steps:?}");
     }
 
     /// MA-W point 7 (E-1c's gate): an added move the engine does not claim yet is owed at its level, never learned,
-    /// and offered at a later level-up once claimed; one it claims is learned. ROOST (PIDGEY at 17) either way.
+    /// and offered at a later level-up once claimed; one it claims is learned. ROOST (PIDGEY at 37, the newest list's, D-1277) either way.
     #[test]
     fn an_unclaimed_added_move_is_owed() {
         engine(true);
         let mut d = Data::source();
         d.use_modern_numbers(true);
         let roost = d.ids["MOVE_ROOST"];
-        let mut p = mon(&d, "SPECIES_PIDGEY", 16);
+        let mut p = mon(&d, "SPECIES_PIDGEY", 36);
         p.moves[3] = 0;
-        p.level = 17;
+        p.level = 37;
         // A gate that does not claim it: owed, said once.
         let without = |m: u16| m != roost && claimed(&d, true)(m);
-        let steps = learn::level_up(&d, &mut p, 16, without).unwrap();
+        let steps = learn::level_up(&d, &mut p, 36, without).unwrap();
         assert!(steps.contains(&Step::Owed { move_id: roost, first: true }), "{steps:?}");
-        assert!(!p.moves.contains(&roost) && p.owed_moves.iter().any(|&[m, l]| m == roost && l == 17));
+        assert!(!p.moves.contains(&roost) && p.owed_moves.iter().any(|&[m, l]| m == roost && l == 37));
         // The engine's own answer today decides the next level-up.
-        p.level = 18;
-        let steps = learn::level_up(&d, &mut p, 17, claimed(&d, true)).unwrap();
+        p.level = 38;
+        let steps = learn::level_up(&d, &mut p, 37, claimed(&d, true)).unwrap();
         if claimed(&d, true)(roost) {
             assert!(steps.contains(&Step::Learned { move_id: roost, slot: 3 }), "{steps:?}");
         } else {
@@ -408,16 +451,16 @@ pub(crate) mod tests {
         }
     }
 
-    /// MA-W section 4: REMEMBER MOVES offers a Modern move due at a level already passed (PIDGEY 30: AIR SLASH at 27),
+    /// MA-W section 4: REMEMBER MOVES offers a Modern move due at a level already passed (PIDGEY 50: AIR SLASH at 49, the newest list's, D-1277),
     /// under MODERN BATTLES only.
     #[test]
     fn remember_moves_offers_an_added_move() {
         let mut d = Data::source();
         let air = d.ids["MOVE_AIR_SLASH"];
-        let p = mon(&d, "SPECIES_PIDGEY", 30);
+        let p = mon(&d, "SPECIES_PIDGEY", 50);
         assert!(!learn::rememberable(&d, &p).contains(&air), "FireRed's rules: FireRed's list");
         d.use_modern_numbers(true);
-        let mut q = mon(&d, "SPECIES_PIDGEY", 30);
+        let mut q = mon(&d, "SPECIES_PIDGEY", 50);
         q.moves = [d.ids["MOVE_TACKLE"], 0, 0, 0];
         let list = learn::rememberable(&d, &q);
         assert!(list.contains(&air), "{list:?}");
@@ -473,7 +516,40 @@ pub(crate) mod tests {
         assert!(squirtle.contains(&[3, d.ids["MOVE_WATER_GUN"]]), "the newest list: WATER GUN at 3, not Let's Go's 18");
     }
 
-    /// MA-W point 2: wild and trainers' Pokemon without set moves take Let's Go's list under MODERN BATTLES (through
+    /// D-1277: under MODERN BATTLES every kind numbered 1 to 386, a kind above 151 and a kind under it that is no starter, learns by the newest
+    /// games' list (not Let's Go's, not FireRed's); under FireRed's rules all 386 keep FireRed's list; and no list names a move without a number
+    /// and a name in the game (a move of the newest list the game lacks is left out by the generator, D-457).
+    #[test]
+    fn every_kind_learns_by_the_newest_list_under_modern() {
+        let fire = Data::source();
+        let mut modern = Data::source();
+        modern.use_modern_numbers(true);
+        let table = modern_table();
+        let mut kinds = 0;
+        for (kind, row) in table["species"].as_object().unwrap() {
+            let Some(newest) = row.get("newest_level_up").and_then(|l| l.as_array()) else { continue };
+            kinds += 1;
+            let id = modern.ids[kind.as_str()];
+            let list = modern.level_up_moves(id);
+            assert_eq!(list.len(), newest.len(), "{kind}");
+            assert!(!list.is_empty(), "{kind}");
+            for [level, mv] in list {
+                assert!(*level >= 1 && modern.moves.contains_key(mv) && modern.text.move_name(*mv).is_some(), "{kind}: move {mv} has no number or name");
+            }
+            // FireRed's rules: FireRed's own list, bit for bit.
+            assert_eq!(fire.level_up_moves(id), fire.species[&id].learnset.as_slice(), "{kind}");
+        }
+        assert_eq!(kinds, 386);
+        // One above 151 and one under it that is no starter: the newest list's first lines, and not what they had.
+        let chikorita = modern.ids["SPECIES_CHIKORITA"];
+        let (growl, tackle, leaf) = (modern.ids["MOVE_GROWL"], modern.ids["MOVE_TACKLE"], modern.ids["MOVE_RAZOR_LEAF"]);
+        assert!(modern.level_up_moves(chikorita).contains(&[6, leaf]) && modern.level_up_moves(chikorita).contains(&[1, growl]) && modern.level_up_moves(chikorita).contains(&[1, tackle]));
+        assert!(!fire.level_up_moves(chikorita).contains(&[6, leaf]), "FireRed's CHIKORITA learns RAZOR LEAF later");
+        let pidgey = modern.ids["SPECIES_PIDGEY"];
+        assert!(modern.level_up_moves(pidgey).contains(&[5, modern.ids["MOVE_SAND_ATTACK"]]) && !modern.level_up_moves(pidgey).contains(&[3, modern.ids["MOVE_SAND_ATTACK"]]), "not Let's Go's list (SAND ATTACK at 3)");
+    }
+
+    /// MA-W point 2: wild and trainers' Pokemon without set moves take the newest games' list under MODERN BATTLES (through
     /// the gate), and never an added move under FireRed's rules.
     #[test]
     pub(crate) fn wild_moves_follow_the_rules_list() {
@@ -481,10 +557,10 @@ pub(crate) mod tests {
         let mut d = Data::source();
         d.use_modern_numbers(true);
         let air = d.ids["MOVE_AIR_SLASH"];
-        let mut wild = mon(&d, "SPECIES_PIDGEOTTO", 40);
+        let mut wild = mon(&d, "SPECIES_PIDGEOTTO", 60);
         crate::encounter::owe_unclaimed_moves(&d, &mut wild, true);
         assert!(wild.moves.contains(&air), "{:?}", wild.moves);
-        assert!(d.initial_moves_where(d.ids["SPECIES_PIDGEOTTO"], 40, claimed(&d, true)).contains(&air));
+        assert!(d.initial_moves_where(d.ids["SPECIES_PIDGEOTTO"], 60, claimed(&d, true)).contains(&air));
         crate::engine::set_modern(false);
         let fire = Data::source();
         // FireRed's own kinds (MELTAN and MELMETAL, numbered past them, have only Let's Go's list: FireRed has none for them).
@@ -500,7 +576,7 @@ pub(crate) mod tests {
 
     /// MA-W point 2: under FireRed's rules every list is FireRed's, bit for bit: each kind's level-up list is its
     /// learnset, and a Pokemon made at any level (wild, gift, trainer) knows what the old code gave it
-    /// (GiveBoxMonInitialMoveset over the learnset). Under MODERN BATTLES kinds above 151 keep FireRed's.
+    /// (GiveBoxMonInitialMoveset over the learnset). Under MODERN BATTLES every kind takes the newest games' list (D-1277), and the loop below holds FireRed's for all 386.
     #[test]
     fn firered_rules_are_unchanged() {
         let fire = Data::source();
@@ -537,7 +613,7 @@ pub(crate) mod tests {
         let mut modern = Data::source();
         modern.use_modern_numbers(true);
         let chikorita = modern.ids["SPECIES_CHIKORITA"];
-        assert_eq!(modern.level_up_moves(chikorita), fire.species[&chikorita].learnset.as_slice());
+        assert_ne!(modern.level_up_moves(chikorita), fire.species[&chikorita].learnset.as_slice(), "D-1277: a kind above 151 learns by the newest list");
         let pidgey = modern.ids["SPECIES_PIDGEY"];
         assert_ne!(modern.level_up_moves(pidgey), fire.species[&pidgey].learnset.as_slice());
     }

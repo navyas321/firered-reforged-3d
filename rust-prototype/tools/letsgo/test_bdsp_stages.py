@@ -279,7 +279,8 @@ def test_a_table_with_other_names_ends_the_run_naming_the_fields(tmp_path):
     assert 'fields' in str(e.value)
 
 
-def test_a_female_look_that_cannot_be_read_fails_that_kind_and_the_run(tmp_path):
+def test_a_female_look_that_cannot_be_read_fails_that_kind_and_the_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(bi, 'FEMALE_LOOKS', True)      # the importer makes no female look by default (nothing uses it); the capability stays and is tested with it on
     bu = made_up_bu(lambda r: tr.tiny_png())
     good = bu.read_kind
 

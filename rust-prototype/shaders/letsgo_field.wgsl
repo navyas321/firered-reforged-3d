@@ -171,6 +171,8 @@ const F_POOL: u32 = 33554432u;
 const F_CARD: u32 = 67108864u;
 // A flat ground or paving piece (letsgo_material.rs F_FLAT): the camera-line fade below never thins it.
 const F_FLAT: u32 = 134217728u;
+// A Let's Go hedge (letsgo_material.rs F_HEDGE, FieldTreeShader01): its cards take the material's rim colour (foliage_shading).
+const F_HEDGE: u32 = 268435456u;
 // The same bit marks exactly the Pokemon materials (letsgo_material::keeps_painted_darks: kind CHAR, a shader starting "Poke"):
 // the colour-pop rule below is theirs.
 const F_POKEMON: u32 = 262144u;
@@ -196,6 +198,8 @@ const GAS_SPEED_B: vec2<f32> = vec2<f32>(-0.05, -0.1);
 // moves their content toward v = 0, the tip: the flame flows up.
 const FIRE_SPEED_A: vec2<f32> = vec2<f32>(0.0, 0.4);
 const FIRE_SPEED_B: vec2<f32> = vec2<f32>(0.05, 0.7);
+// A masked flame (design/FIRE-MASK-1221.md): the pixel is thrown away where its two mask pictures together fall under this (letsgo_material::flame_cut).
+const FLAME_CUT: f32 = 0.5;
 const PI: f32 = 3.141592653589793;
 const LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
 // In a cast shadow a surface reads at most this far round the light table (the shadow-colour band).
@@ -347,7 +351,14 @@ fn foliage_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     // As bright as the scene's sun-lit white makes the texture (no extra gain: the material's tune is for
     // people and Pokemon).
     let level = l.full / lg.light_ref * FOLIAGE_GAIN;
-    return (col * lit + sdw * (1.0 - lit)) * level;
+    var seen = (col * lit + sdw * (1.0 - lit)) * level;
+    if ((lg.flags & F_HEDGE) != 0u) {
+        // vp-hedge-cards: a hedge's picture has no baked ramp, so its cards are the dark atlas; the file's own rim colour (yellow-green) is
+        // added at the edge facing away, as the character rim is, at the leaf's own level (both faces of a card count).
+        let ndv = saturate(abs(dot(p.N, pbr_input.V)));
+        seen = seen + col * lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * clamp(lg.rim.x, 0.0, 1.0) * level;
+    }
+    return seen;
 }
 
 // An eye (BL-3222) keeps its painted darks: the rim adds the same light to a near-black pupil as to a bright iris,
@@ -524,6 +535,25 @@ fn fire(in: VertexOutput) -> vec4<f32> {
     let uv = vec2<f32>(0.0);
 #endif
     let t = globals.time;
+    var cuv = uv;
+    if ((lg.flags & F_T4) != 0u) {
+        // A masked flame: the mesh is Let's Go's FireMask mesh. Its own UV reads the two mask pictures (sliding by scroll_b); the core's pictures are
+        // read at the second UV set, the core shell's UV carried onto the mask by the importer, scaled by the core's own scales (scroll_a).
+        let m0 = textureSample(t4_tex, t4_smp, uv + lg.scroll_b.xy * t).r;
+        var m1 = 1.0;
+        if ((lg.flags & F_T5) != 0u) {
+            m1 = textureSample(t5_tex, t5_smp, uv + lg.scroll_b.zw * t).r;
+        }
+        if (m0 * m1 < FLAME_CUT) {
+            discard;
+        }
+#ifdef VERTEX_UVS_B
+        cuv = in.uv_b;
+#endif
+        let ha = textureSample(t0_tex, t0_smp, cuv * lg.scroll_a.xy + FIRE_SPEED_A * t).r;
+        let hb = textureSample(t1_tex, t1_smp, cuv * lg.scroll_a.zw + FIRE_SPEED_B * t).r;
+        return vec4<f32>(mix(lg.base.rgb, lg.deep.rgb, saturate(0.5 * (ha + hb))) * lg.light_ref, 1.0);
+    }
     var a = 0.5;
     var b = 0.5;
     var shape = 1.0;

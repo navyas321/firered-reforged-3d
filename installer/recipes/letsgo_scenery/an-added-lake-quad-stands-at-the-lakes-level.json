@@ -1,0 +1,9 @@
+{
+  "id": "an-added-lake-quad-stands-at-the-lakes-level",
+  "areas": [
+    "route24"
+  ],
+  "changes": "Route 24's river had a small step in its water: the water laid over the cells Let's Go's sheets do not cover stood 0.06 under the rest of the river along its north ends. It now stands level with the river's other water",
+  "gains": "One water level across the whole river, no step line",
+  "at": "1.2.2"
+}

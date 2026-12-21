@@ -56,10 +56,30 @@ class Glb:
         return v.get('byteOffset', 0) + a.get('byteOffset', 0), v.get('byteStride', size * comp), comp, fmt, a['count']
 
     def read(self, i):
+        """The values of accessor `i`, one tuple per element. Kept per file (this Glb's own, dropped with it) until write_positions changes the bytes: the
+        callers read the list and never change it; seat_fill read a foot's whole accessor once per piece."""
+        memo = self.__dict__.setdefault('_memo', {})
+        if i not in memo:
+            memo[i] = self._read(i)
+        return memo[i]
+
+    def _read(self, i):
         off, stride, comp, fmt, count = self._at(i)
-        return [struct.unpack_from('<%d%s' % (comp, fmt), self.bin, off + k * stride) for k in range(count)]
+        if count < 8:
+            return [struct.unpack_from('<%d%s' % (comp, fmt), self.bin, off + k * stride) for k in range(count)]
+        import numpy as _np
+        # the same values from one strided view (a float32 or integer widens to the same Python float or int that struct gives)
+        dt = _np.dtype('<' + {'f': 'f4', 'I': 'u4', 'H': 'u2', 'B': 'u1'}[fmt])
+        need = off + (count - 1) * stride + comp * dt.itemsize
+        if off < 0 or stride < 0 or need > len(self.bin):
+            return [struct.unpack_from('<%d%s' % (comp, fmt), self.bin, off + k * stride) for k in range(count)]   # raises as before
+        arr = _np.ndarray((count, comp), dtype=dt, buffer=self.bin, offset=off, strides=(stride, dt.itemsize))
+        rows = arr.tolist()
+        del arr
+        return list(map(tuple, rows))
 
     def write_positions(self, i, pos):
+        self.__dict__.pop('_memo', None)
         off, stride, comp, fmt, count = self._at(i)
         assert (comp, fmt, count) == (3, 'f', len(pos))
         for k, p in enumerate(pos):
@@ -68,6 +88,26 @@ class Glb:
         if 'min' in a:
             a['min'] = [min(f32(p[c]) for p in pos) for c in range(3)]
             a['max'] = [max(f32(p[c]) for p in pos) for c in range(3)]
+
+    def read_array(self, i):
+        """The values of a POSITION accessor as a (count, 3) float64 array (a copy: the caller may change it)."""
+        import numpy as np
+        return np.array(self.read(i), dtype=float).reshape(-1, 3)
+
+    def write_array(self, i, arr):
+        """write_positions for a (count, 3) float64 array: the same bytes (each value rounded to a 32-bit float), the accessor's min and max as f32 gives them."""
+        import numpy as np
+        off, stride, comp, fmt, count = self._at(i)
+        assert (comp, fmt, count) == (3, 'f', len(arr))
+        a32 = np.asarray(arr, dtype='<f4')
+        if not np.isfinite(a32).all():
+            return self.write_positions(i, [tuple(float(x) for x in row) for row in arr])      # struct's own refusal of a value too big for 32 bits
+        self.__dict__.pop('_memo', None)
+        np.ndarray((count, 3), dtype='<f4', buffer=self.bin, offset=off, strides=(stride, 4))[:] = a32
+        a = self.j['accessors'][i]
+        if 'min' in a:
+            a['min'] = a32.min(axis=0).astype(float).tolist()
+            a['max'] = a32.max(axis=0).astype(float).tolist()
 
     def own_mesh(self, mi):
         """A copy of mesh `mi` with copies of its POSITION accessors (the rest shared): the index of the new mesh. Its vertices keep their
@@ -177,17 +217,31 @@ def _set_down(g, pieces, every, moves):
             for v in p['verts']:
                 if v[0] == fk[0] and files[v[0]][v[1]][1] == pos[fk[1]][1]:
                     exact[v] = foot
+    # Only the vertices that move are visited (the keys of the triangles, the roots that move and the exact feet), each asked of the union-find once;
+    # the file's heights change in one array and are written whole (write_array: the bytes pack_into gave, every vertex).
+    import numpy as np
+    candidates = {}
+    for key in list(parent):
+        candidates.setdefault(key[0], []).append(key)
+    for key in list(dy) + list(exact):
+        candidates.setdefault(key[0], []).append(key)
     for ai in {t[0][0] for t in every}:
-        pos = files.setdefault(ai, g.read(ai))
-        new = []
-        for vi, (px, py, pz) in enumerate(pos):
-            key = (ai, vi)
+        arr = g.read_array(ai)
+        rows, deltas, sets = [], [], {}
+        for key in dict.fromkeys(candidates.get(ai, ())):
             if key in exact:
-                py = exact[key]
-            elif find(key) in dy:
-                py = f32(py + dy[find(key)])
-            new.append((px, py, pz))
-        g.write_positions(ai, new)
+                sets[key[1]] = exact[key]
+            else:
+                d = dy.get(find(key))
+                if d is not None:
+                    rows.append(key[1])
+                    deltas.append(d)
+        if rows:
+            r = np.array(rows, dtype=np.int64)
+            arr[r, 1] = (arr[r, 1] + np.array(deltas, dtype=float)).astype('<f4').astype(float)
+        if sets:
+            arr[np.array(list(sets), dtype=np.int64), 1] = np.array(list(sets.values()), dtype=float)
+        g.write_array(ai, arr)
 
 
 def seat_fill(thing, point, ground, out):

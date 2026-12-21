@@ -12,7 +12,12 @@ Positions are FireRed tiles unless named model units (100 per tile). An area mod
 """
 import json
 import math
+import os
 import struct
+import threading
+import time
+
+import numpy as np
 
 import scenery_kinds
 
@@ -49,23 +54,33 @@ def bone_path(m, i):
 
 
 def _components(n, polys):
+    """The connected components of the n vertices joined by the triangles of `polys` (flat index lists, a trailing partial triple ignored): each a list of
+    its vertices in order, the lists in order of their lowest vertex. A union-find with its `find` written out in the loop (a call for each of a triangle's
+    three corners was most of the time: 83 million of them in one import) and a triangle whose corners already share a root passed over."""
     parent = list(range(n))
-
-    def find(v):
-        while parent[v] != v:
-            parent[v] = parent[parent[v]]
-            v = parent[v]
-        return v
     for f in polys:
-        for t in range(0, len(f) - 2, 3):
-            a = find(f[t])
-            for v in (f[t + 1], f[t + 2]):
-                r = find(v)
-                if r != a:
-                    parent[r] = a
+        m = len(f) // 3 * 3
+        for x, y, z in zip(f[0:m:3], f[1:m:3], f[2:m:3]):
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            while parent[y] != y:
+                parent[y] = parent[parent[y]]
+                y = parent[y]
+            if y != x:
+                parent[y] = x
+            while parent[z] != z:
+                parent[z] = parent[parent[z]]
+                z = parent[z]
+            if z != x:
+                parent[z] = x
     out = {}
     for v in range(n):
-        out.setdefault(find(v), []).append(v)
+        r = v
+        while parent[r] != r:
+            parent[r] = parent[parent[r]]
+            r = parent[r]
+        out.setdefault(r, []).append(v)
     return sorted(out.values(), key=min)
 
 
@@ -516,29 +531,87 @@ def low_points(tri, lo, hi, step=0.1):
     return list(zip(sx.tolist(), sz.tolist(), pts[:, 1].tolist()))
 
 
-def low_samples(tri, g, head=HEAD, step=0.1):
+def _edge_steps(tri, step):
+    """ceil(longest edge / step), at least 1, at most 48: what low_samples uses for the lattice size. Plain floats decide it unless the
+    quotient is within 1e-6 of a whole number (where the last bit of numpy's own norm could tip the ceiling): then numpy's norm decides, as before."""
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = tri
+    ux, uy, uz, vx, vy, vz, wx, wy, wz = bx - ax, by - ay, bz - az, cx - bx, cy - by, cz - bz, ax - cx, ay - cy, az - cz
+    t = max(math.sqrt(ux * ux + uy * uy + uz * uz), math.sqrt(vx * vx + vy * vy + vz * vz), math.sqrt(wx * wx + wy * wy + wz * wz)) / step
+    if abs(t - round(t)) < 1e-6:
+        import numpy as np
+        a, b, c = (np.array(v, dtype=float) for v in tri)
+        t = max(np.linalg.norm(b - a), np.linalg.norm(c - b), np.linalg.norm(a - c)) / step
+    return int(max(1, min(48, math.ceil(t))))
+
+
+def low_samples(tri, g, head=HEAD, step=0.1, high=HIGH):
     """The 4 x 4-per-cell samples where a triangle (tiles) lies between HIGH and `head` above the ground height `g`:
     points spread over the triangle (about `step` apart) are kept where their own height is in that band, so a
-    wall's foot, a trunk or a rock counts and the part of a crown above head height does not."""
-    import numpy as np
+    wall's foot, a trunk or a rock counts and the part of a crown above head height does not. (The same points and the same arithmetic per
+    point as the numpy version it replaced, test_world_fit_speed: a + u * (b - a) + v * (c - a), one coordinate at a time, the height first.)"""
     ys = [v[1] - g for v in tri]
-    if max(ys) <= HIGH or min(ys) >= head:
+    if max(ys) <= high or min(ys) >= head:
         return set()
-    a, b, c = (np.array(v, dtype=float) for v in tri)
-    edge = max(np.linalg.norm(b - a), np.linalg.norm(c - b), np.linalg.norm(a - c))
-    n = int(max(1, min(48, math.ceil(edge / step))))
-    if n not in _lattice:
+    import numpy as np
+    tri = [tuple(float(x) for x in v) for v in tri]
+    n = _edge_steps(tri, step)
+    if (n,) not in _lattice:                                  # the columns of the same lattice low_points keeps under n (a pure function of n)
         uv = [(i / n, j / n) for i in range(n + 1) for j in range(n + 1 - i)]
-        _lattice[n] = np.array(uv, dtype=float)
-    uv = _lattice[n]
-    pts = a + np.outer(uv[:, 0], b - a) + np.outer(uv[:, 1], c - a)
-    h = pts[:, 1] - g
-    pts = pts[(h > HIGH) & (h < head)]
-    if not len(pts):
+        _lattice[(n,)] = (np.array([p[0] for p in uv], dtype=float), np.array([p[1] for p in uv], dtype=float))
+    u, v = _lattice[(n,)]
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = tri
+    py = ay + u * (by - ay) + v * (cy - ay)
+    keep = np.nonzero(((py - g) > high) & ((py - g) < head))[0]
+    if not len(keep):
         return set()
-    sx = np.floor((pts[:, 0] + 0.5) * SUB).astype(int)
-    sz = np.floor((pts[:, 2] + 0.5) * SUB).astype(int)
+    u, v = u[keep], v[keep]
+    px = ax + u * (bx - ax) + v * (cx - ax)
+    pz = az + u * (bz - az) + v * (cz - az)
+    sx = np.floor((px + 0.5) * SUB).astype(int)
+    sz = np.floor((pz + 0.5) * SUB).astype(int)
     return set(zip(sx.tolist(), sz.tolist()))
+
+
+def low_samples_many(tris, gs, head=HEAD, step=0.1, chunk=256):
+    """`low_samples` of many triangles at once: (sx, sz), two int arrays, the sample points of every triangle given (`tris`: (T, 3, 3) float array of
+    (x, y, z) corners, `gs`: (T,) the ground heights), each triangle's points in turn, a point that two triangles share twice. The caller has dropped the
+    triangles `low_samples` would pass over (not wholly above HIGH, or wholly at `head` or above). The same points: the lattice of the same size per triangle
+    (`_edge_steps`' own arithmetic on arrays, and its own function for a triangle whose quotient is within 1e-6 of a whole number), the same arithmetic
+    per point in the same order (a + u * (b - a) + v * (c - a), one coordinate at a time, no fused step), the same band test and floor; only the
+    work is shared between triangles (test_low_samples_many)."""
+    import numpy as np
+    T = len(tris)
+    if not T:
+        return np.zeros(0, dtype=int), np.zeros(0, dtype=int)
+    A, B, C = tris[:, 0], tris[:, 1], tris[:, 2]
+    u_, v_, w_ = B - A, C - B, A - C
+    longest = np.maximum(np.maximum(np.sqrt(u_[:, 0] * u_[:, 0] + u_[:, 1] * u_[:, 1] + u_[:, 2] * u_[:, 2]),
+                                    np.sqrt(v_[:, 0] * v_[:, 0] + v_[:, 1] * v_[:, 1] + v_[:, 2] * v_[:, 2])),
+                         np.sqrt(w_[:, 0] * w_[:, 0] + w_[:, 1] * w_[:, 1] + w_[:, 2] * w_[:, 2])) / step
+    n = np.clip(np.ceil(longest), 1, 48).astype(int)
+    for i in np.nonzero(np.abs(longest - np.round(longest)) < 1e-6)[0].tolist():
+        n[i] = _edge_steps([tuple(float(x) for x in v) for v in tris[i]], step)
+    xs, zs = [], []
+    for size in np.unique(n).tolist():
+        if (size,) not in _lattice:
+            uv = [(i / size, j / size) for i in range(size + 1) for j in range(size + 1 - i)]
+            _lattice[(size,)] = (np.array([p[0] for p in uv], dtype=float), np.array([p[1] for p in uv], dtype=float))
+        u, v = _lattice[(size,)]
+        which = np.nonzero(n == size)[0]
+        for at in range(0, len(which), chunk):
+            idx = which[at:at + chunk]
+            a, b, c, g = A[idx], B[idx], C[idx], gs[idx][:, None]
+            py = a[:, 1:2] + u[None, :] * (b[:, 1:2] - a[:, 1:2]) + v[None, :] * (c[:, 1:2] - a[:, 1:2])
+            keep = ((py - g) > HIGH) & ((py - g) < head)
+            if not keep.any():
+                continue
+            px = a[:, 0:1] + u[None, :] * (b[:, 0:1] - a[:, 0:1]) + v[None, :] * (c[:, 0:1] - a[:, 0:1])
+            pz = a[:, 2:3] + u[None, :] * (b[:, 2:3] - a[:, 2:3]) + v[None, :] * (c[:, 2:3] - a[:, 2:3])
+            xs.append(np.floor((px[keep] + 0.5) * SUB).astype(int))
+            zs.append(np.floor((pz[keep] + 0.5) * SUB).astype(int))
+    if not xs:
+        return np.zeros(0, dtype=int), np.zeros(0, dtype=int)
+    return np.concatenate(xs), np.concatenate(zs)
 
 
 def cover(tris, ground, width, height):
@@ -578,8 +651,69 @@ def node_matrix(n):
             [r[2][0] * sx, r[2][1] * sy, r[2][2] * sz, tz], [0, 0, 0, 1]]
 
 
+PARSES = 0                # how many files were really read (a test counts them)
+CACHE_AGE = 3.0           # a file written this recently is never kept: two writes can share one file time (the clock ticks in milliseconds), a file older than this cannot
+CACHE_MAX = 400000        # triangles kept at most (about 125 MB: test_import_speed measures a kept triangle); the oldest entries go first
+_kept = threading.local()
+
+
+class kept_parses:
+    """`with kept_parses():` the files this thread reads inside the block are parsed once each when they have not changed (import-hot-spots: the water pass of
+    one map read every file about nine times). Nothing is kept outside a block, and the block's entries are dropped when it ends, so no state passes from one
+    map to the next, in a worker that does many maps or in two threads (the state is the thread's own). Only the water pass of a map uses it: a map part reads
+    no file twice."""
+
+    def __enter__(self):
+        self.before = getattr(_kept, 'cache', None)
+        _kept.cache = {}
+        return self
+
+    def __exit__(self, *exc):
+        _kept.cache = self.before
+
+
+def forget():
+    """Drop what the open block holds (a pass that goes on to another map inside one block calls this at its start)."""
+    if getattr(_kept, 'cache', None) is not None:
+        _kept.cache.clear()
+
+
 def glb_triangles(path, materials=False, pictures=False):
-    """[(node name path, [(x, y, z) * 3])] for every triangle, in the file's world (no map origin)."""
+    """[(node name path, [(x, y, z) * 3])] for every triangle, in the file's world (no map origin).
+
+    Inside `kept_parses()` a file that has not changed for CACHE_AGE seconds is parsed once (key: path, size, mtime_ns, the two flags): a changed size or file time
+    parses it again, a file written moments ago is never kept. What is handed out is the caller's own: a new list and new triangle lists."""
+    cache = getattr(_kept, 'cache', None)
+    if cache is None:
+        return _read_triangles(path, materials, pictures)
+    try:
+        st = os.stat(path)
+    except OSError:
+        return _read_triangles(path, materials, pictures)
+    key = (os.path.abspath(path), st.st_size, st.st_mtime_ns, bool(materials), bool(pictures))
+    got = cache.get(key)
+    if got is None:
+        got = _read_triangles(path, materials, pictures)
+        if time.time_ns() - st.st_mtime_ns <= CACHE_AGE * 1e9:
+            return got
+        for k in [k for k in cache if k[0] == key[0]]:
+            del cache[k]                      # an older state of the same file
+        while cache and sum(len(v) for v in cache.values()) + len(got) > CACHE_MAX:
+            del cache[next(iter(cache))]
+        if len(got) > CACHE_MAX:
+            return got                        # too big to keep (a map's fills: 758,000 triangles): nobody else holds this list, so it is handed out as it is, not copied
+        cache[key] = got
+    if materials:
+        return [(n, m, list(t)) for n, m, t in got]
+    return [(n, list(t)) for n, t in got]
+
+
+def _read_triangles(path, materials=False, pictures=False):
+    """The parse itself (see glb_triangles)."""
+    global PARSES
+    PARSES += 1
+    # numpy (the water pass spent 37% of a map here): the accessors come out as arrays and the node matrix is applied in float64 in the order the
+    # per-vertex sum always had (((m0 x + m1 y) + m2 z) + m3), so every coordinate is the same float as before.
     b = open(path, 'rb').read()
     n = struct.unpack_from('<I', b, 12)[0]
     j = json.loads(b[20:20 + n])
@@ -588,10 +722,12 @@ def glb_triangles(path, materials=False, pictures=False):
         a = j['accessors'][i]; v = j['bufferViews'][a['bufferView']]
         off = bin_start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
         comp = {'SCALAR': 1, 'VEC3': 3}[a['type']]
-        fmt = {5126: 'f', 5125: 'I', 5123: 'H', 5121: 'B'}[a['componentType']]
-        size = struct.calcsize(fmt)
+        fmt = {5126: '<f4', 5125: '<u4', 5123: '<u2', 5121: 'u1'}[a['componentType']]
+        size = np.dtype(fmt).itemsize
         stride = v.get('byteStride', size * comp)
-        return [struct.unpack_from('<%d%s' % (comp, fmt), b, off + k * stride) for k in range(a['count'])]
+        if a['count'] and off + (a['count'] - 1) * stride + comp * size > len(b):
+            raise struct.error('unpack_from requires a buffer of at least %d bytes' % (off + (a['count'] - 1) * stride + comp * size))
+        return np.ndarray((a['count'], comp), dtype=fmt, buffer=b, offset=off, strides=(stride, size))
     out = []
     children = {c for nd in j['nodes'] for c in nd.get('children', [])}
     roots = j['scenes'][j.get('scene', 0)]['nodes'] if 'scenes' in j else [i for i in range(len(j['nodes'])) if i not in children]
@@ -603,13 +739,18 @@ def glb_triangles(path, materials=False, pictures=False):
         names = names + '/' + nd.get('name', '')
         if 'mesh' in nd:
             for p in j['meshes'][nd['mesh']]['primitives']:
-                pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in acc(p['attributes']['POSITION'])]
-                idx = [k[0] for k in acc(p['indices'])] if 'indices' in p else list(range(len(pos)))
+                v = acc(p['attributes']['POSITION']).astype(np.float64)
+                x, y, z = v[:, 0], v[:, 1], v[:, 2]
+                cols = [m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)]
+                pos = list(zip(cols[0].tolist(), cols[1].tolist(), cols[2].tolist()))
+                idx = acc(p['indices'])[:, 0].tolist() if 'indices' in p else list(range(len(pos)))
+                if materials:
+                    mat = j['materials'][p['material']].get('name', '') if 'material' in p else ''
+                    label = mat if pictures else mat.split('|')[0]
                 for t in range(0, len(idx) - 2, 3):
                     tri = [pos[idx[t]], pos[idx[t + 1]], pos[idx[t + 2]]]
                     if materials:
-                        mat = j['materials'][p['material']].get('name', '') if 'material' in p else ''
-                        out.append((names, mat if pictures else mat.split('|')[0], tri))
+                        out.append((names, label, tri))
                     else:
                         out.append((names, tri))
         for c in nd.get('children', []):

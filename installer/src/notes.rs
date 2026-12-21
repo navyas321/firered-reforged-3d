@@ -524,7 +524,14 @@ fn to_make_of(table: Vec<Recipe>, dir: &Path, from: &str, sources: &[Source], ag
 /// the scenery's field importer takes the maps to make (`FR3D_LETSGO_FIELD_MAPS`) and makes a map as a whole run does (design section 5,
 /// R1); the rooms importer takes the rooms to make (`FR3D_LETSGO_ROOMS`, rooms.json's room names) and makes a room as a whole run does,
 /// each room in a process of its own (D-1108). The other groups' scripts make their whole group.
-const AREA_GROUPS: [(&str, &str); 2] = [("letsgo_scenery", "letsgo/scenery.json"), ("letsgo_rooms", "letsgo/rooms/rooms.json")];
+/// Brilliant Diamond's Pokémon (review of D-1291, proposal 4): a row names kinds by their national number ("282"), and only those are made again,
+/// over the game's models list, whose other entries are kept (the importer's `--kinds`). A row that changes nothing already installed names "none".
+const AREA_GROUPS: [(&str, &str); 3] = [("letsgo_scenery", "letsgo/scenery.json"), ("letsgo_rooms", "letsgo/rooms/rooms.json"), ("bdsp_pokemon", "models/slice-models.json")];
+/// What a row's `areas` says when the rows the install lacks change nothing in the files it already holds (only what a new install makes).
+pub const NO_AREAS: &str = "none";
+/// What a Brilliant Diamond row names when its change is written on the models already made (their numbers measured again, no game file opened):
+/// Setup runs the refresh for it and makes no kind again. Kept in the areas `to_make` returns, after the kinds.
+pub const REFRESH_AREAS: &str = "numbers";
 /// What a row's `areas` may name besides maps: the scenery's other stages, which this version makes whole.
 const STAGE_AREAS: [&str; 3] = ["kit", "battle", "spawns"];
 
@@ -539,7 +546,7 @@ fn areas_to_make(r: &Recipe, notes: &[Note], dir: &Path, given: &[(u64, String)]
     // The importer makes some areas over the game's manifest and keeps the entries of the rest: a manifest that is gone or cannot be read
     // leaves it nothing to keep, so the whole group is made (the same rule the item pictures' listings follow).
     let manifest = std::fs::read_to_string(dir.join("assets").join(listing)).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
-    if !manifest.is_some_and(|m| m.is_object()) {
+    if !manifest.is_some_and(|m| m.is_object() || (r.group == "bdsp_pokemon" && m.is_array())) {
         return None;
     }
     let note = notes.iter().find(|n| n.group == r.group && !n.sources.is_empty() && key(&n.sources) == given)?;
@@ -552,6 +559,17 @@ fn areas_to_make(r: &Recipe, notes: &[Note], dir: &Path, given: &[(u64, String)]
     }
     let mut areas: Vec<String> = Vec::new();
     for row in &missing {
+        if row.areas.len() == 1 && row.areas[0] == NO_AREAS {
+            continue;
+        }
+        if r.group == "bdsp_pokemon" && row.areas.len() == 1 && row.areas[0] == REFRESH_AREAS {
+            areas.push(REFRESH_AREAS.to_string());
+            continue;
+        }
+        // Brilliant Diamond's areas are kinds: whole numbers; anything else makes the whole group.
+        if r.group == "bdsp_pokemon" && row.areas.iter().any(|a| a.is_empty() || !a.bytes().all(|b| b.is_ascii_digit())) {
+            return None;
+        }
         if row.areas.is_empty() || row.areas.iter().any(|a| a == "all" || STAGE_AREAS.contains(&a.as_str())) {
             return None;
         }
@@ -577,7 +595,7 @@ pub fn stale_line(states: &[(Recipe, State, u32)], from: &str) -> Option<String>
         .filter(|(r, _, _)| r.from == from)
         .filter_map(|(r, s, _)| match s {
             // The gains of the rows the import lacks; a group whose rows name no gain at all lists what they add.
-            State::CanBeImproved(rows) if r.rows.iter().any(|row| row.gains.is_some()) => Some(rows.iter().filter_map(|row| row.gains.clone()).collect::<Vec<_>>()),
+            State::CanBeImproved(rows) if r.rows.iter().any(|row| row.gains.is_some()) => Some(rows.iter().filter_map(|row| row.gains.clone()).filter(|g| !g.is_empty()).collect::<Vec<_>>()),
             State::CanBeImproved(_) => Some(s.adds()),
             State::Damaged => Some(vec![format!("the {} files this install is missing", match r.group.as_str() {
                 "letsgo_scenery" => "scenery",
@@ -662,11 +680,11 @@ mod tests {
         }
         let st = status(&dir);
         let of = |g: &str| st.iter().find(|(r, _, _)| r.group == g).map(|(_, s, _)| s.adds()).unwrap();
-        assert_eq!(of("letsgo_pokemon"), Vec::<String>::from(["All 151 Pokémon, not 5".into(), "Bulbasaur's eyes".into(), "The other Pokémon's eyes".into(), "GASTLY's and MEOWTH's eyes, and the right animations for nineteen Pokémon".into(), "MEOWTH's eyes both open, as they should be".into(), "Pokémon that walk with their feet on the ground, one step after another, instead of gliding".into(), "Pokémon in their true shape (Pikachu is no longer squashed) with all their own attack motions and the riding motions of every Pokémon Let's Go lets you ride".into(), "Flames drawn whole, not in holes: Charmander's, Charmeleon's and Charizard's tails, Ponyta's and Rapidash's manes, Magmar and Moltres".into(), "The 15 Mega Evolutions Let's Go has (Venusaur, Charizard X and Y, Blastoise, Beedrill, Pidgeot, Alakazam, Slowbro, Gengar, Kangaskhan, Pinsir, Gyarados, Aerodactyl, Mewtwo X and Y) with their battle motions, their shiny colours and the stats, types, height and weight Let's Go lists for them, and the 18 Alolan forms (Rattata to Marowak) the same way, each beside its Kanto form".into(), "The gas of GASTLY, KOFFING and WEEZING, drawn as a see-through haze round them".into(), "Every Pokémon's shiny colours, for the rare ones you meet".into(), "Pokémon walk with their feet planted only while they are on the ground going back, so they slide less".into(), "Pokémon eyes drawn whole in the shade too, not a dark hole (NIDORAN♂'s eye)".into(), "sleeping Pokémon in battle that look asleep".into(), "Pokémon models no longer hold a second, unused copy of most of their pictures".into(), "Every Pokémon picture comes with its smaller sizes already made, so the game no longer keeps a full-size copy of each one in memory while it makes them".into(), "Setup now measures, for each Let's Go Pokémon, the lowest of FireRed's two paces (walking and running) at which the clip the game plays for it is held below its true speed and its feet slide over six centimetres a step, and writes it down. A Pokémon that follows you hops on its standing pose at that pace and above, as the ones with no walking clip already do; below it, it plays its clip as before.".into(), "A Mega Pokémon whose feet never come near the ground (PIDGEOT's Mega flies 1.6 metres up, AERODACTYL's Mega 1.25) was given a walking stride from a foot in the air, so its wings beat at three times speed as it walked. Setup now gives such a model no stride, so it keeps its recorded speed like the other fliers.".into()]));
+        assert_eq!(of("letsgo_pokemon"), Vec::<String>::from(["All 151 Pokémon, not 5".into(), "Bulbasaur's eyes".into(), "The other Pokémon's eyes".into(), "GASTLY's and MEOWTH's eyes, and the right animations for nineteen Pokémon".into(), "MEOWTH's eyes both open, as they should be".into(), "Pokémon that walk with their feet on the ground, one step after another, instead of gliding".into(), "Pokémon in their true shape (Pikachu is no longer squashed) with all their own attack motions and the riding motions of every Pokémon Let's Go lets you ride".into(), "Flames drawn whole, not in holes: Charmander's, Charmeleon's and Charizard's tails, Ponyta's and Rapidash's manes, Magmar and Moltres".into(), "The 15 Mega Evolutions Let's Go has (Venusaur, Charizard X and Y, Blastoise, Beedrill, Pidgeot, Alakazam, Slowbro, Gengar, Kangaskhan, Pinsir, Gyarados, Aerodactyl, Mewtwo X and Y) with their battle motions, their shiny colours and the stats, types, height and weight Let's Go lists for them, and the 18 Alolan forms (Rattata to Marowak) the same way, each beside its Kanto form".into(), "The gas of GASTLY, KOFFING and WEEZING, drawn as a see-through haze round them".into(), "Every Pokémon's shiny colours, for the rare ones you meet".into(), "Pokémon walk with their feet planted only while they are on the ground going back, so they slide less".into(), "Pokémon eyes drawn whole in the shade too, not a dark hole (NIDORAN♂'s eye)".into(), "sleeping Pokémon in battle that look asleep".into(), "Pokémon models no longer hold a second, unused copy of most of their pictures".into(), "Every Pokémon picture comes with its smaller sizes already made, so the game no longer keeps a full-size copy of each one in memory while it makes them".into(), "Setup now measures, for each Let's Go Pokémon, the lowest of FireRed's two paces (walking and running) at which the clip the game plays for it is held below its true speed and its feet slide over six centimetres a step, and writes it down. A Pokémon that follows you hops on its standing pose at that pace and above, as the ones with no walking clip already do; below it, it plays its clip as before.".into(), "A Mega Pokémon whose feet never come near the ground (PIDGEOT's Mega flies 1.6 metres up, AERODACTYL's Mega 1.25) was given a walking stride from a foot in the air, so its wings beat at three times speed as it walked. Setup now gives such a model no stride, so it keeps its recorded speed like the other fliers.".into(), "Flames in their real shape: Charmander's tail and the other fire Pokémon (Charmeleon, Charizard and its Megas, Ponyta, Rapidash, Alolan Marowak, Magmar, Moltres). Let's Go draws a flame through a mask mesh and fills it with the core's pictures; Setup used to draw the bare core shell, a flat shard, and now makes the flame as Let's Go draws it.".into()]));
         assert_eq!(of("firered_music"), Vec::<String>::from(["Battle and victory music".into(), "Every town's and route's own music".into(), "Music that repeats without a gap".into(), "FireRed's sound effects, fanfares and every Pokémon's cry".into(), "The music FireRed plays when you catch a Pokémon".into(), "The music of NEW GAME's opening and the songs trainers play when they spot you (your game's music is made again, about twenty seconds)".into(), "The songs the scenes play: the rival's themes, OAK's song and the others the story asks for".into(), "The song you hear while you ride".into(), "The songs of Silph Co. and Cinnabar Island, and of the fight with a legendary Pokémon".into(), "The songs of One, Two and Three Island, Kindle Road and Mt. Ember".into(), "The songs of Route 23, Victory Road, the Indigo Plateau and the Pokémon League, and of the credits".into(), "The song of the fight with MEWTWO".into(), "Sound effects that repeat in FireRed keep sounding until they stop (the beep that warns you when a Pokémon is low on HP)".into(), "The songs of the fights with a Gym Leader, an Elite Four member and the Champion, and the song after beating a Gym Leader or the Champion".into()]));
         // Its people are recipe 1's: the update offers recipe 2's eyes (MR-8) and recipe 3's Let's Go model of
         // everyone (BL-3109, PM-11).
-        assert_eq!(of("letsgo_people"), Vec::<String>::from(["The player's and everyone's eyes as they should be".into(), "Everyone FireRed places drawn by Let's Go's own model of them: Mom, the nurses, the clerks, every trainer and the townspeople".into(), "The real balls: Let's Go's own POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL in battle".into(), "Trainers stand ready in a battle, throw their POKé BALL to send a Pokémon out and slump when they lose, as in Let's Go".into(), "People you talk to stand still, face you and talk with Let's Go's own talking move while their line is on the screen; everyone keeps their true shape wherever clothes or hands move".into(), "The people and the things FireRed places made again: Let's Go's own fossil and amber and the Pewter Museum's two fossil exhibits, and nothing that is not a person drawn as one; and RED's riding motions on every Pokémon Let's Go lets you ride".into(), "RED on a bicycle: Let's Go's own bicycle from its Bike Shop, with RED riding it when he has no Pokemon to ride, its wheels and pedals turning as he goes".into(), "People walk with their feet planted only while they are on the ground going back, so they slide less".into(), "People's models no longer hold a second, unused copy of most of their pictures".into(), "Every picture of a person comes with its smaller sizes already made, so the game no longer keeps a full-size copy of each one in memory while it makes them".into()]));
+        assert_eq!(of("letsgo_people"), Vec::<String>::from(["The player's and everyone's eyes as they should be".into(), "Everyone FireRed places drawn by Let's Go's own model of them: Mom, the nurses, the clerks, every trainer and the townspeople".into(), "The real balls: Let's Go's own POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL in battle".into(), "Trainers stand ready in a battle, throw their POKé BALL to send a Pokémon out and slump when they lose, as in Let's Go".into(), "People you talk to stand still, face you and talk with Let's Go's own talking move while their line is on the screen; everyone keeps their true shape wherever clothes or hands move".into(), "The people and the things FireRed places made again: Let's Go's own fossil and amber and the Pewter Museum's two fossil exhibits, and nothing that is not a person drawn as one; and RED's riding motions on every Pokémon Let's Go lets you ride".into(), "RED on a bicycle: Let's Go's own bicycle from its Bike Shop, with RED riding it when he has no Pokemon to ride, its wheels and pedals turning as he goes".into(), "People walk with their feet planted only while they are on the ground going back, so they slide less".into(), "People's models no longer hold a second, unused copy of most of their pictures".into(), "Every picture of a person comes with its smaller sizes already made, so the game no longer keeps a full-size copy of each one in memory while it makes them".into(), "The Scientist class's own model (Let's Go's researcher) is made: a trainer of a class Let's Go models itself is drawn as that class, on the map and in its battle, not as the person FireRed lends it".into()]));
         // The item pictures came in 0.19.0 (ADDED_LATER): this install has Let's Go's people and FireRed's music, so an update makes
         // both item groups, every row.
         for g in ["letsgo_items", "firered_items"] {
@@ -999,6 +1017,62 @@ mod tests {
     }
 
     /// The shipped table with one more row at the end of `group`'s rows, as a pull request adds one.
+    /// Brilliant Diamond's Pokémon by kind (review of D-1291, proposals 4 and 8): a row that names kinds makes those kinds only; the row that says the import
+    /// no longer makes what nothing uses ("none") makes nothing for an install that lacks it, yet the note then holds it; Let's Go's Pokémon being
+    /// made again is no reason for Brilliant Diamond's to be (to_make for "Brilliant Diamond" takes nothing of Let's Go's).
+    #[test]
+    fn brilliant_diamond_is_made_for_the_kinds_a_row_names_and_for_none_when_a_row_changes_nothing_installed() {
+        let dir = std::env::temp_dir().join(format!("fr3d-bd-areas-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("assets/models/bd0152")).unwrap();
+        std::fs::write(dir.join("assets/models/bd0152/bd0152.glb"), b"m").unwrap();
+        std::fs::write(dir.join("assets/models/bd0152/bd0152_shiny.glb"), b"s").unwrap();
+        std::fs::write(
+            dir.join("assets/models/slice-models.json"),
+            r#"[{"key":"chikorita","source":"bdsp","file":"models/bd0152/bd0152.glb","shiny_file":"models/bd0152/bd0152_shiny.glb"}]"#,
+        )
+        .unwrap();
+        let src = [Source { name: "bd.nsp".into(), size: 8, fingerprint: "abc".into() }];
+        let table = |extra: &[serde_json::Value]| {
+            let mut v: serde_json::Value = serde_json::from_str(RECIPES_JSON).unwrap();
+            let g = v["recipes"].as_array_mut().unwrap().iter_mut().find(|r| r["group"] == "bdsp_pokemon").unwrap();
+            for row in extra {
+                g["rows"].as_array_mut().unwrap().push(row.clone());
+            }
+            recipes_of(&v.to_string())
+        };
+        let areas = |t: Vec<Recipe>, again: bool| to_make_of(t, &dir, "Brilliant Diamond", &src, again).into_iter().find(|r| r.group == "bdsp_pokemon").map(|r| r.areas);
+        let none_row = "bd-unused-parts-not-made";
+        let row = |id: &str, areas: serde_json::Value| serde_json::json!({"id": id, "areas": areas, "changes": id, "gains": id});
+        // An install made before the row: its note holds every other row.
+        let mut old = note("bdsp_pokemon", src.to_vec(), "");
+        assert!(old.rows.iter().any(|r| r == none_row), "the table has the row that says what is no longer made");
+        old.rows.retain(|r| r != none_row);
+        write(&dir, &[old]).unwrap();
+        let current = table(&[]);
+        // No kind at all: the group is "made" for none (Setup skips the importer and only notes the row), and says no gain to choose files again for.
+        assert_eq!(areas(current.clone(), false), Some(Some(vec![])), "installed Brilliant Diamond models are not made again for it");
+        assert_eq!(stale_line(&status_of(current.clone(), &dir), "Brilliant Diamond"), None);
+        // A row that names "numbers": written on the models already made; kept in the areas beside the kinds, never a reason to make a kind.
+        assert_eq!(areas(table(&[row("fix-numbers", serde_json::json!("numbers"))]), false), Some(Some(vec!["numbers".to_string()])));
+        assert_eq!(areas(table(&[row("fix-numbers", serde_json::json!(["numbers"])), row("fix-kind", serde_json::json!(["282"]))]), false), Some(Some(vec!["282".to_string(), "numbers".to_string()])));
+        // A row naming kinds: those kinds only, sorted, once; with the none row beside it the same.
+        assert_eq!(areas(table(&[row("fix-two", serde_json::json!(["351", "282"])), row("fix-three", serde_json::json!(["282"]))]), false), Some(Some(vec!["282".to_string(), "351".to_string()])));
+        // A row for all, a word that is no kind, or no areas: the whole group. The player asked for it again: the whole group.
+        assert_eq!(areas(table(&[row("fix-all", serde_json::json!("all"))]), false), Some(None));
+        assert_eq!(areas(table(&[row("fix-word", serde_json::json!(["kit"]))]), false), Some(None));
+        assert_eq!(areas(table(&[row("fix-none-named", serde_json::json!([]))]), false), Some(None));
+        assert_eq!(areas(current.clone(), true), Some(None));
+        // The models list gone, or a model file gone: the whole group.
+        std::fs::remove_file(dir.join("assets/models/bd0152/bd0152_shiny.glb")).unwrap();
+        assert_eq!(areas(current.clone(), false), Some(None), "a file of an entry gone: whole");
+        std::fs::write(dir.join("assets/models/bd0152/bd0152_shiny.glb"), b"s").unwrap();
+        // Written once the row is noted, nothing is made at all.
+        write(&dir, &[note("bdsp_pokemon", src.to_vec(), "")]).unwrap();
+        assert_eq!(areas(current, false), None, "the note holds every row: nothing to make");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn table_with_a_row(group: &str, id: &str, gain: &str) -> Vec<Recipe> {
         let mut v: serde_json::Value = serde_json::from_str(RECIPES_JSON).unwrap();
         let g = v["recipes"].as_array_mut().unwrap().iter_mut().find(|r| r["group"] == group).unwrap();
@@ -1166,7 +1240,7 @@ mod tests {
                     Some(n) => assert_eq!(id, format!("{group}-{n}")),
                     None => assert!(!id.starts_with(&format!("{group}-")) || id[group.len() + 1..].parse::<u64>().is_err(), "{id}: a new row's id is its board piece's, never a number"),
                 }
-                assert!(row["areas"] == "all" || row["areas"].as_array().is_some_and(|a| !a.is_empty() && a.iter().all(|x| x.is_string())), "{id}: areas is \"all\" or a list of names");
+                assert!(row["areas"] == "all" || row["areas"] == NO_AREAS || row["areas"] == REFRESH_AREAS || row["areas"].as_array().is_some_and(|a| !a.is_empty() && a.iter().all(|x| x.is_string())), "{id}: areas is \"all\", \"none\", \"numbers\" or a list of names");
             }
         }
     }
@@ -1194,5 +1268,35 @@ mod tests {
         assert_ne!(fingerprint(&a).unwrap().fingerprint, fingerprint(&b).unwrap().fingerprint);
         assert_eq!(fingerprint(&a).unwrap(), fingerprint(&a).unwrap());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A row made for a version up to the one published is in that release already: an install at that version is never made it again. For a
+    /// version in this table, the rows that name that version or an older one are exactly the ones that release has (the tag v1.2.1's 160). A row
+    /// added since names a later version (the next release's). A VERSION with no entry here asserts nothing about the count, so nothing fails at a
+    /// release cut: whoever wants the guard for a version adds its entry.
+    #[test]
+    fn no_row_added_since_the_published_version_names_that_version_or_an_older_one() {
+        const PUBLISHED_ROWS: [(&str, usize); 1] = [("1.2.1", 160)];
+        let key = |v: &str| -> Vec<u32> { v.split('.').map(|p| p.parse().unwrap()).collect() };
+        let version = key(env!("CARGO_PKG_VERSION"));
+        let mut older = Vec::new();
+        for group in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("recipes")).unwrap().flatten().filter(|d| d.path().is_dir()) {
+            for row in std::fs::read_dir(group.path()).unwrap().flatten() {
+                let name = row.file_name().to_string_lossy().to_string();
+                if name.starts_with('_') || !name.ends_with(".json") {
+                    continue;
+                }
+                let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(row.path()).unwrap()).unwrap();
+                if let Some(at) = v["at"].as_str() {
+                    if key(at) <= version {
+                        older.push(name);
+                    }
+                }
+            }
+        }
+        older.sort();
+        if let Some((_, count)) = PUBLISHED_ROWS.iter().find(|(v, _)| *v == env!("CARGO_PKG_VERSION")) {
+            assert_eq!(older.len(), *count, "rows made for {} or older, beyond the published release's: {older:?}", env!("CARGO_PKG_VERSION"));
+        }
     }
 }

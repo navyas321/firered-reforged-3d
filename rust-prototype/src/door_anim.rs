@@ -67,6 +67,16 @@ impl Door {
     pub fn open_amount(self) -> f32 {
         self.step() as f32 / (STEPS - 1) as f32
     }
+    /// How far open the door is moving, 0.0 to 1.0, evenly through the twenty frames of the animation: a door with its own motion (a leaf's keys,
+    /// `leaf_pose`) is drawn at every frame, between FireRed's four steps; the steps' own frames and the sounds are unchanged.
+    pub fn motion_amount(self) -> f32 {
+        match self {
+            Door::Closed => 0.0,
+            Door::Opening(f) => f as f32 / ANIMATION_FRAMES as f32,
+            Door::Open => 1.0,
+            Door::Closing(f) => 1.0 - f as f32 / ANIMATION_FRAMES as f32,
+        }
+    }
     /// One frame of the door task: draws the step, counts, and ends after the last step's fifth frame (Task_AnimateDoor).
     fn tick(&mut self) {
         *self = match *self {
@@ -166,6 +176,32 @@ pub fn pose(sliding: bool, out: (i32, i32), panel: &PanelBox, origin: (f32, f32)
         let s = swing(out, panel, amount);
         PanelPose { at: s.apply(origin), yaw: s.sin.atan2(s.cos) }
     }
+}
+
+/// How a door leaf stands at `frame` of its motion: turned `turn` radians about +y and moved `shift` (the glb's units), from where it is laid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LeafPose {
+    pub turn: f32,
+    pub shift: [f32; 3],
+}
+
+/// The pose of a leaf whose file keys are `keys` (frame, turn, shift) when the door is `amount` open (0.0 shut, 1.0 open) of a motion that is `length`
+/// frames long: between two keys evenly, the first key's before the first, the last key's after the last; a leaf with no keys stands.
+pub fn leaf_pose(keys: &[(f32, f32, [f32; 3])], length: f32, amount: f32) -> LeafPose {
+    let at = |k: &(f32, f32, [f32; 3])| LeafPose { turn: k.1, shift: k.2 };
+    let (Some(first), Some(last)) = (keys.first(), keys.last()) else { return LeafPose { turn: 0.0, shift: [0.0; 3] } };
+    let frame = amount.clamp(0.0, 1.0) * length;
+    if frame <= first.0 {
+        return at(first);
+    }
+    for pair in keys.windows(2) {
+        let (a, b) = (&pair[0], &pair[1]);
+        if frame <= b.0 {
+            let w = if b.0 > a.0 { (frame - a.0) / (b.0 - a.0) } else { 1.0 };
+            return LeafPose { turn: a.1 + (b.1 - a.1) * w, shift: [0, 1, 2].map(|i| a.2[i] + (b.2[i] - a.2[i]) * w) };
+        }
+    }
+    at(last)
 }
 
 /// What the caller does in the frame.
@@ -579,5 +615,26 @@ mod pose_tests {
                 assert_eq!(p.yaw, 0.0, "a sliding door is never turned");
             }
         }
+    }
+
+    #[test]
+    fn a_door_with_its_own_motion_is_drawn_at_every_frame_between_the_steps_and_ends_where_the_steps_end() {
+        let drawn: Vec<f32> = (0..ANIMATION_FRAMES).map(|f| Door::Opening(f).motion_amount()).collect();
+        assert!(drawn.windows(2).all(|w| w[1] > w[0]), "every frame moves: {drawn:?}");
+        assert_eq!((Door::Closed.motion_amount(), Door::Open.motion_amount(), Door::Opening(0).motion_amount(), Door::Closing(0).motion_amount()), (0.0, 1.0, 0.0, 1.0));
+        let back: Vec<f32> = (0..ANIMATION_FRAMES).map(|f| Door::Closing(f).motion_amount()).collect();
+        assert!(back.windows(2).all(|w| w[1] < w[0]) && back[ANIMATION_FRAMES as usize - 1] > 0.0, "{back:?}");
+    }
+
+    #[test]
+    fn a_leaf_stands_as_laid_shut_is_the_files_pose_open_and_evenly_between_two_keys() {
+        let keys = [(0.0, 0.0, [0.0; 3]), (10.0, -1.0, [2.0, 0.0, 0.0])];
+        assert_eq!(leaf_pose(&keys, 10.0, 0.0), LeafPose { turn: 0.0, shift: [0.0; 3] });
+        assert_eq!(leaf_pose(&keys, 10.0, 1.0), LeafPose { turn: -1.0, shift: [2.0, 0.0, 0.0] });
+        assert_eq!(leaf_pose(&keys, 10.0, 0.25), LeafPose { turn: -0.25, shift: [0.5, 0.0, 0.0] });
+        let three = [(0.0, 0.0, [0.0; 3]), (5.0, 1.0, [0.0; 3]), (10.0, 1.0, [0.0; 3])];
+        assert_eq!(leaf_pose(&three, 10.0, 0.25).turn, 0.5, "between the first two keys");
+        assert_eq!(leaf_pose(&three, 10.0, 0.75).turn, 1.0, "between the last two");
+        assert_eq!(leaf_pose(&[], 10.0, 1.0), LeafPose { turn: 0.0, shift: [0.0; 3] }, "no keys: it stands");
     }
 }

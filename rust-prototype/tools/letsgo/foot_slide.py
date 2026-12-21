@@ -186,7 +186,7 @@ def markdown(rows, summary):
              '|---|---|---|---|---|---|---|---|---|---|---|']
     order = {'over': 0, 'ok': 1, 'unused': 2, 'unmeasured': 3}
     for r in sorted(rows, key=lambda r: (order.get(r.get('verdict'), 4), -(r.get('slide_game') or 0), r['key'])):
-        if 'pace' not in r:
+        if 'stride' not in r:      # no pace (a clip not measured) or no stride (a kind the game hops at its pace): the short line
             lines.append('| %s | %s | | | | | | | | %s (%s) |' % (r['key'], r['clip'], r.get('verdict'), r.get('note', '')))
             continue
         lines.append('| %s | %s | %.2f | %s | %s | %s %.2f%s | %s | %s %s | %s %s | %s | %s %s %s |' % (

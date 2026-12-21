@@ -93,12 +93,24 @@ def run_part(cmd, env):
         subprocess.run(cmd, check=True, env=env)
         return
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace', bufsize=1, env=env)
-    for raw in proc.stdout:
-        line = raw.rstrip('\r\n')
-        print(line, flush=True)
-        note(line)
-    if proc.wait():
-        raise subprocess.CalledProcessError(proc.returncode, cmd)
+
+    def pump():
+        for raw in proc.stdout:
+            line = raw.rstrip('\r\n')
+            print(line, flush=True)
+            note(line)
+    reader = threading.Thread(target=pump, daemon=True)
+    reader.start()
+    code = proc.wait()
+    # The pipe ends when the part AND everything that holds it ends: a pool worker or helper left running by a part that is over keeps it open, and a read
+    # to the pipe's end never returned (sea1, 12-17, 16 minutes). The part's own end ends the wait: its lines get a few seconds to arrive, then what still
+    # holds the pipe is ended (kill_part) and the reader let go.
+    reader.join(10)
+    if reader.is_alive():
+        kill_part(proc)
+        reader.join(10)
+    if code:
+        raise subprocess.CalledProcessError(code, cmd)
 
 
 def finish_collecting(say=lambda line: print(line, flush=True)):
@@ -146,7 +158,7 @@ def kept_line(maps, why, n, total):
     return 'field: %s kept, %s (%d of %d)' % (' '.join(maps), why, n, total)
 
 
-def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, released=(), keep=None):
+def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, released=(), keep=None, first=()):
     """Makes every part and puts the result into `out` (which holds what the released importer made: the maps `released`, which a part may
     be beside). `launch(index, part, part_out, part_work, base)` starts the process of a part and returns a subprocess.Popen whose output
     (stdout and stderr in one) is read here; the lines "field: <map> (n of N)" it prints are numbered here by the maps begun so far, in
@@ -154,14 +166,20 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
     most a part process has held as each of its maps ends (its "field memory:" line, said by the process itself). A process that fails stops
     the run: the others are ended and the error raised. Returns nothing; scenery.json in `out` then holds the released maps' entries and
     each part's, in the parts' order.
-    `keep(part, made)` (an update that names some maps: import_letsgo_field.Cascade.keep) is asked once for each part, as soon as every part
-    it waits for is done and before it starts; `made` is the maps of the parts made and done in this run. None: the part is made. Else it is
+    `keep(part, made[, snapshots])` (an update that names some maps: import_letsgo_field.Cascade.keep) is asked once for each part, as soon as every part
+    it waits for is done or (edge-early) running with its edge final, and before it starts; `made` is the maps of the parts made and done in this run, and those
+    running with their edge final, whose folders are `snapshots` {map: the part's folder} (the argument is left out when there are none). None: the part is made. Else it is
     why the part is not made: it counts as done at once, its maps' files stay as `out` holds them, and `kept_line` is said. Unset, every
-    part is made, as before."""
+    part is made, as before.
+    `first`: maps in a fixed order of preference. While no unit has been measured (par.MemoryGate: no figure of this run or a kept one) and nothing runs, the
+    part of the first of them that reads no earlier map starts instead of the part that is first in the table, so the unit that runs alone is a quick one
+    and the memory is measured in seconds; a map reads only maps before it (R1), so the files are the same whichever part goes first. When `keep` asks (an update names its maps and holds the readers' files) the part
+    that goes first is chosen among the parts to be made that read no earlier part that is made (quickest_to_make): the one `first` names, else the one with the fewest maps."""
     deps = dependencies(parts, neighbours)
     # EDGE-EARLY: a part waits for the earlier parts it reads of only until each has said its edge data is final (`<map>_edge.done` in its folder), not until it
-    # ends; off in an update that asks `keep` (that decision reads files only a finished part leaves) and with FR3D_FIELD_EDGE_EARLY=0.
-    early = keep is None and os.environ.get('FR3D_FIELD_EDGE_EARLY', '1') != '0'
+    # ends; off with FR3D_FIELD_EDGE_EARLY=0. An update's `keep` (Cascade) is asked at that same moment: what it compares of a map still running is its
+    # edge snapshot (`<map>_edge.json`, `<map>_kept.json` in the part's folder), exactly the files the maps beside it read, equal to the final ones.
+    early = os.environ.get('FR3D_FIELD_EDGE_EARLY', '1') != '0'
     where = {m: i for i, part in enumerate(parts) for m in part}
     total = sum(len(p) for p in parts)
     bases = [sum(len(p) for p in parts[:j]) for j in range(len(parts))]
@@ -173,6 +191,12 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
     done, running, pending = set(), {}, list(range(len(parts)))
     made_maps, asked = set(), set()     # the maps of the parts made and done; the parts `keep` was asked about
     lock = threading.Lock()
+    # KEEP-GOING (dev line imports only: FR3D_FIELD_KEEP_GOING=1; Setup never sets it, and without it nothing below differs from a run that stops at the first
+    # failed part): a failed part does not end the run. Its maps are said "field: FAILED <maps> rc <code>" and collected, a part that waits for it goes on as
+    # if it were done (it reads that part's files as they lie in `out`: the dev run starts from a copy of the last release's assets), every other part is made,
+    # and at the end the run raises once, naming every failed map, after writing <work>/field-failed.json.
+    keep_going = os.environ.get('FR3D_FIELD_KEEP_GOING') == '1'
+    failed = []                     # (maps, return code) of the parts that failed under keep-going
     begun = [0]
     map_times = []                  # (map, seconds, peak bytes, models) from each map's "field time:" line, for the table of the slowest
     # Where the run's time goes (row setup-takes-68-min-areas-stage-46: measured first, nothing cut by a guess): per part when it began and how long it
@@ -187,7 +211,7 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
 
     def edge_part(n):
         """The running part that makes map `n` when every map of it has said its edge data is final, else None."""
-        if not early or n in entries or n in base_entries:
+        if not early or n in entries:      # (a map in `base_entries` but made in this run, an update's, is still read from its snapshot: `out` holds the old files)
             return None
         k = where.get(n)
         if k is None or k not in running:
@@ -205,6 +229,7 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
         part = parts[j]
         part_out = os.path.join(work, 'part%d' % j, 'out')
         part_work = os.path.join(work, 'part%d' % j, 'work')
+        shutil.rmtree(os.path.join(work, 'part%d' % j), ignore_errors=True)      # what a run that died left (an edge marker of the old part) never stands for this one
         os.makedirs(part_out, exist_ok=True)
         os.makedirs(part_work, exist_ok=True)
         seeded = {}
@@ -301,24 +326,64 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
             return 'dependencies'
         return 'capacity' if len(running) >= capacity else 'memory'
 
+    def ask(j):
+        """`keep` is asked once for part `j`, when every part it reads of is done (a part it does not wait for is later and never read): what decides
+        is in files that no longer change. A part kept is done at once (True), so a later part that waits only for it is asked in the same pass."""
+        asked.add(j)
+        snaps = {m: running[d][2] for d in deps[j] if d in running for m in parts[d]}      # EDGE-EARLY: parts still running, their edge final
+        why = keep(parts[j], set(made_maps) | set(snaps), snaps) if snaps else keep(parts[j], set(made_maps))
+        if why is None:
+            return False
+        pending.remove(j)
+        done.add(j)
+        with lock:
+            begun[0] += len(parts[j])
+            say(kept_line(parts[j], why, begun[0], total))
+        return True
+
+    def quickest_to_make():
+        """UPDATE-FIRST-PART: in an update (`keep` asks) with nothing measured, nothing running and nothing kept from an earlier run, the part that goes
+        first and runs alone: of the parts to be made that read no earlier part that is made (every part they read of is kept, so done), the one that
+        `first` names, else the one with the fewest maps (a quick one: the memory is measured when its first map ends). `keep` is asked in the table's order
+        for the parts that are ready, as the loop does, and what it says does not depend on the order (nothing is made yet); None when no part is ready to make."""
+        ready = []
+        for j in list(pending):
+            if all(d in done for d in deps[j]):
+                if j in asked or not ask(j):
+                    ready.append(j)
+        # (a part kept by the pass above may make a later one ready: asked in turn, in the table's order, until none changes)
+        again = True
+        while again:
+            again = False
+            for j in list(pending):
+                if j not in ready and j not in asked and all(d in done for d in deps[j]):
+                    if not ask(j):
+                        ready.append(j)
+                    again = True
+        if not ready:
+            return None
+        for m in first:
+            if m in where and where[m] in ready:
+                return where[m]
+        return min(ready, key=lambda j: (len(parts[j]), j))
+
+    first_part = next((where[m] for m in first if m in where and not deps[where[m]]), None) if keep is None else None
     try:
         while pending or running:
             look()
+            if first_part in pending and not running and not gate.measured and not gate.kept:
+                pending.remove(first_part)
+                start(first_part)
+            elif keep is not None and pending and not running and not gate.measured and not gate.kept:
+                chosen = quickest_to_make()
+                if chosen is not None:
+                    pending.remove(chosen)
+                    start(chosen)
             for j in list(pending):
                 if not ready_to_start(j):
                     continue
-                if keep is not None and j not in asked:
-                    # Asked once, when every part it reads of is done (a part it does not wait for is later and never read): what decides
-                    # is in files that no longer change. A part kept is done at once, so a later part that waits only for it is asked in this pass.
-                    asked.add(j)
-                    why = keep(parts[j], set(made_maps))
-                    if why is not None:
-                        pending.remove(j)
-                        done.add(j)
-                        with lock:
-                            begun[0] += len(parts[j])
-                            say(kept_line(parts[j], why, begun[0], total))
-                        continue
+                if keep is not None and j not in asked and ask(j):
+                    continue
                 if len(running) >= capacity:
                     break
                 with lock:
@@ -332,6 +397,16 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
             for j in list(running):
                 code = running[j][0].poll()
                 if code is None:
+                    continue
+                if code != 0 and keep_going:
+                    kill_part(running[j][0])
+                    running[j][1].join(10)
+                    running.pop(j)[5].close()
+                    shutil.rmtree(os.path.join(work, 'part%d' % j), ignore_errors=True)
+                    failed.append((list(parts[j]), code))
+                    done.add(j)                 # the parts that wait for it go on, reading its files as they lie
+                    with lock:
+                        say('field: FAILED %s rc %d' % (' '.join(parts[j]), code))
                     continue
                 if code != 0:
                     kill_part(running[j][0])      # its pool workers may hold the pipe open: they go too, the reader ends, the run fails at once
@@ -365,3 +440,8 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
                 manifest[m] = entries[m]
     with open(manifest_path, 'w') as f:
         json.dump(manifest, f, indent=1)
+    if failed:
+        maps = [m for ms, _ in failed for m in ms]
+        with open(os.path.join(work, 'field-failed.json'), 'w', encoding='utf-8') as f:
+            json.dump(maps, f, indent=1)
+        raise subprocess.CalledProcessError(failed[0][1], 'the scenery part of %s' % ', '.join(maps))

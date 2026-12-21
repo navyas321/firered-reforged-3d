@@ -14,6 +14,8 @@ import os
 import struct
 import tempfile
 
+import numpy as np
+
 import area_rules
 import gf2glb
 import scenery_kinds
@@ -171,6 +173,38 @@ def lone_foam(sea_parts, drawn, level):
     return out
 
 
+def in_the_water_corners(paths, level, sea_names=()):
+    """BUG-2bb4ca64: the corners (x, z) of the triangles `in_the_water` names, with their middles: the points a foam triangle is measured against
+    (`beside_all`). A thing is as wide as its corners, not only its middles (a wall of two big triangles has two middles)."""
+    out = []
+    for path in paths:
+        for name, tri, _ in triangles_uv(path):
+            if name.split('|')[0] in sea_names or min(v[1] for v in tri) > level + AT_SEA:
+                continue
+            out.append((sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3))
+            out.extend((v[0], v[2]) for v in tri)
+    return out
+
+
+def beside_index(drawn):
+    """The points `drawn` (in_the_water_corners) binned by BESIDE-sized cell, for `beside_all`."""
+    at = {}
+    for x, z in drawn:
+        at.setdefault((math.floor(x / BESIDE), math.floor(z / BESIDE)), []).append((x, z))
+    return at
+
+
+def beside_all(verts, at):
+    """BUG-2bb4ca64: True when EVERY corner of a foam triangle (`verts`, (x, y, z)) is within BESIDE of a point of `at` (beside_index of in_the_water_corners).
+    `lone_foam` keeps a piece for one corner near a thing; a long strip or a wide sheet of the donor's wave stood out over open water from the
+    one corner that touched a pier or a rock, a panel with a saw-tooth outline (S.S. Anne's dock). Only a triangle wholly beside its thing is
+    a ring round it; the rest is the shore-half rule's."""
+    return all(any((x - v[0]) ** 2 + (z - v[2]) ** 2 <= BESIDE * BESIDE
+                   for dx in (-1, 0, 1) for dz in (-1, 0, 1)
+                   for x, z in at.get((math.floor(v[0] / BESIDE) + dx, math.floor(v[2] / BESIDE) + dz), ()))
+               for v in verts)
+
+
 def drops_town_water(name, cell, rocks, dry):
     """R1 with E5: the dock's test on a town triangle of the water kind (material `name`, its middle on `cell`): True (dropped) for the town's
     water, which the harbour sea draws once for the dock; False (kept) for a sea rock of `rocks` (sea_rocks) off the dock's `dry` cells."""
@@ -187,6 +221,13 @@ def pieces_on(parts, mats, cells):
 DECK = 0.05         # tiles: the vertices of a bridge piece within this of its top are its deck
 
 
+def bridge_stays_whole(material):
+    """BUG-85f4b3db (the jetty's planks): True for a material of the town's bridge (`roadbrige*`). A bridge piece `bridge_pieces_off` leaves in is drawn
+    WHOLE: the town's dry-cell test (a triangle's middle and corners over dry cells the pier leaves bare) is for the town's ground and cut its planks
+    over the water and over the pier's cells away (276 of 1316 triangles stayed). Bridge is no standing thing and blocks no cell."""
+    return bool(material) and material.split('|')[0].startswith('roadbrige')
+
+
 def bridge_pieces_off(parts, dry, below=DECK):
     """BUG-85f4b3db: {(group, first)} of the bridge pieces (every material `roadbrige*`) whose deck lies mostly over cells the dock does not have
     as dry land (`dry`): FireRed's water. The town's bridge is decided WHOLE by its deck cells, as the sea's rocks are (pieces_on): cut triangle
@@ -194,7 +235,7 @@ def bridge_pieces_off(parts, dry, below=DECK):
     jagged cuts at a cell's edge. The deck's vertices are those within `below` of the piece's top."""
     out = set()
     for p in parts:
-        if not p['mats'] or not all(m.split('|')[0].startswith('roadbrige') for m in p['mats']):
+        if not p['mats'] or not all(bridge_stays_whole(m) for m in p['mats']):
             continue
         top = max(v[1] for v in p['verts'])
         deck = [v for v in p['verts'] if v[1] >= top - below]
@@ -284,8 +325,55 @@ def _accessor(j, b, start, i):
     return [struct.unpack_from('<%d%s' % (comp, fmt), b, off + k * stride) for k in range(a['count'])]
 
 
+_NP_FORMAT = {5126: '<f4', 5125: '<u4', 5123: '<u2', 5121: 'u1'}
+
+
+def _accessor_np(j, b, start, i):
+    """An accessor as an array (count, components), read straight from the file's bytes (the strides are the file's)."""
+    a = j['accessors'][i]
+    v = j['bufferViews'][a['bufferView']]
+    comp = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3}[a['type']]
+    fmt = _NP_FORMAT[a['componentType']]
+    size = np.dtype(fmt).itemsize
+    stride = v.get('byteStride', size * comp)
+    off = start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
+    if a['count'] and off + (a['count'] - 1) * stride + comp * size > len(b):
+        raise struct.error('unpack_from requires a buffer of at least %d bytes' % (off + (a['count'] - 1) * stride + comp * size))
+    return np.ndarray((a['count'], comp), dtype=fmt, buffer=b, offset=off, strides=(stride, size))
+
+
 def triangles_uv(path):
-    """[(full material name, [(x, y, z) * 3], [(u, v) * 3] or None)] in the file's world, the order world_fit.glb_triangles has."""
+    """[(full material name, [(x, y, z) * 3], [(u, v) * 3] or None)] in the file's world, the order world_fit.glb_triangles has.
+    water-speed-3: the accessors are read as arrays and the node matrix is applied in float64 in the order the per-vertex sum always had
+    (((m0 x + m1 y) + m2 z) + m3), so every coordinate and picture value is the same float as triangles_uv_reference gives."""
+    j, b, start = _read(path)
+    out = []
+    children = {c for nd in j['nodes'] for c in nd.get('children', [])}
+    roots = j['scenes'][j.get('scene', 0)]['nodes'] if 'scenes' in j else [i for i in range(len(j['nodes'])) if i not in children]
+    stack = [(r, [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) for r in roots]
+    while stack:
+        i, parent = stack.pop()
+        nd = j['nodes'][i]
+        m = world_fit.mat_mul(parent, world_fit.node_matrix(nd))
+        if 'mesh' in nd:
+            for p in j['meshes'][nd['mesh']]['primitives']:
+                v = _accessor_np(j, b, start, p['attributes']['POSITION']).astype(np.float64)
+                x, y, z = v[:, 0], v[:, 1], v[:, 2]
+                cols = [m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)]
+                pos = list(zip(cols[0].tolist(), cols[1].tolist(), cols[2].tolist()))
+                uv = list(zip(*[c.tolist() for c in _accessor_np(j, b, start, p['attributes']['TEXCOORD_0']).astype(np.float64).T])) if 'TEXCOORD_0' in p['attributes'] else None
+                idx = _accessor_np(j, b, start, p['indices'])[:, 0].tolist() if 'indices' in p else list(range(len(pos)))
+                name = j['materials'][p['material']].get('name', '') if 'material' in p else ''
+                for t in range(0, len(idx) - 2, 3):
+                    ks = idx[t:t + 3]
+                    out.append((name, [pos[k] for k in ks], [uv[k] for k in ks] if uv else None))
+        for c in nd.get('children', []):
+            stack.append((c, m))
+    return out
+
+
+def triangles_uv_reference(path):
+    """The per-element reading triangles_uv replaced (water-speed-3); the tests hold the two equal. [(full material name, [(x, y, z) * 3], [(u, v) * 3] or None)] in the file's world, the order world_fit.glb_triangles has."""
     j, b, start = _read(path)
     out = []
     children = {c for nd in j['nodes'] for c in nd.get('children', [])}
@@ -440,7 +528,36 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
     return quads, grass, rates
 
 
-def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None):
+def corner_height(res, grid, tiles, cx, cz, dx, dz):
+    """The height of the corner of the walk quad of cell (cx, cz) at (cx + dx, cz + dz) (dx, dz = +-0.5). BUG-1aadb31e (Vermilion's quay corner): where a water
+    cell shares the corner, the grid's samples across the shared line are the water's lowered bed (-2.62 beside the quay at 0.0), so the bilinear read
+    there pulled the land's corner down into the sea (0.0 -> -1.31) and the bank face above it stood as a wedge. Such a corner is read half a sample
+    inside the cell instead. `tiles`: the map's tiles (None: every corner is read where it is)."""
+    x, z = cx + dx, cz + dz
+    if tiles is not None:
+        sx, sz = (1 if dx > 0 else -1), (1 if dz > 0 else -1)
+        near = [(cx + sx, cz), (cx, cz + sz), (cx + sx, cz + sz)]
+        if any(0 <= nz < len(tiles) and 0 <= nx < len(tiles[0]) and tiles[nz][nx] == 'W' for nx, nz in near):
+            x, z = x - sx * 0.5 / res, z - sz * 0.5 / res
+    return terrain.sample(res, grid, x, z)
+
+
+QUAD_OVER = 0.05      # how far a walk quad may stand over the grid at a sample inside its own cell
+
+
+def quad_over_samples(res, grid, cx, cz, h):
+    """True when the walk quad of cell (cx, cz) with corner heights `h` (corners in the order write_walk lays them, two triangles split on the corner
+    0 to corner 2 line) stands more than QUAD_OVER over the grid at a sample inside the cell: the player stands on the grid, so he would be under it."""
+    for k in range(res):
+        for m in range(res):
+            u, v = (k + 0.5) / res, (m + 0.5) / res
+            y = h[0] + (h[1] - h[0]) * (u - v) + (h[2] - h[0]) * v if v <= u else h[0] + (h[3] - h[0]) * (v - u) + (h[2] - h[0]) * u
+            if y - terrain.sample(res, grid, cx - 0.5 + u, cz - 0.5 + v) > QUAD_OVER:
+                return True
+    return False
+
+
+def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tiles=None):
     """`<map>_walk.glb`: one quad per cell at the walking height of its corners, in the material (picture) of the walk surface it was taken from.
     `flat` ({cell: y}): a cell in it is drawn flat at that height (a pond's bed), not at the grid's.
     Returns the glb's manifest info, or None when there are no quads."""
@@ -469,13 +586,24 @@ def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None):
         rate = r[0] if r else (1.0, 0.0, 0.0, 1.0)
         pos, uvs, nrm, idx = [], [], [], []
         for cx, cz in cells:
-            base = len(pos)
-            for dx, dz in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)):
-                x, z = cx + dx, cz + dz
-                pos.append((x, (flat[(cx, cz)] if flat and (cx, cz) in flat else terrain.sample(res, grid, x, z) + lift), z))
-                uvs.append((rate[0] * x + rate[1] * z, rate[2] * x + rate[3] * z))
-                nrm.append((0.0, 1.0, 0.0))
-            idx += [base, base + 2, base + 1, base, base + 3, base + 2]
+            corners = [(cx + dx, (flat[(cx, cz)] if flat and (cx, cz) in flat else corner_height(res, grid, tiles, cx, cz, dx, dz) + lift), cz + dz)
+                       for dx, dz in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5))]
+            if not (flat and (cx, cz) in flat) and quad_over_samples(res, grid, cx, cz, [c[1] for c in corners]):
+                # The quad stands over the ground the player is stood on inside this cell (a shore: the corners read the land beside it, the cell's own
+                # samples are lower): laid on the grid's own sample lattice, each vertex at the grid's height, so no sample of it is over the player.
+                xs = [cx - 0.5] + [cx - 0.5 + (k + 0.5) / res for k in range(res)] + [cx + 0.5]
+                zs = [cz - 0.5] + [cz - 0.5 + (k + 0.5) / res for k in range(res)] + [cz + 0.5]
+                quads_at = [[(xs[a], terrain.sample(res, grid, xs[a], zs[b]) + lift, zs[b]) for a, b in ((a0, b0), (a0 + 1, b0), (a0 + 1, b0 + 1), (a0, b0 + 1))]
+                            for b0 in range(len(zs) - 1) for a0 in range(len(xs) - 1)]
+            else:
+                quads_at = [corners]
+            for four in quads_at:
+                base = len(pos)
+                for x, y, z in four:
+                    pos.append((x, y, z))
+                    uvs.append((rate[0] * x + rate[1] * z, rate[2] * x + rate[3] * z))
+                    nrm.append((0.0, 1.0, 0.0))
+                idx += [base, base + 2, base + 1, base, base + 3, base + 2]
         mesh_prims.append(dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc(nrm, 'VEC3'), TEXCOORD_0=g.acc(uvs, 'VEC2')),
                                indices=g.acc(idx, 'SCALAR', comp=5125, target=34963),
                                material=mi, mode=4))

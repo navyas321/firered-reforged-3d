@@ -93,6 +93,7 @@ pub struct App {
     bd_update: Pick<Nsp>,
     job: Option<Job>,
     started: Option<Instant>,
+    quiet: install::QuietWatch,
     fullscreen: bool,
     keep_save: bool,
     show_details: bool,
@@ -140,7 +141,7 @@ impl App {
             }
             None => (true, true),
         };
-        let fullscreen = installed.as_ref().is_some_and(|(d, _)| system::config_value(d, "fullscreen").as_deref() == Some("1"));
+        let fullscreen = system::fullscreen_default(installed.as_ref().map(|(d, _)| d.as_path()));
         let icon = crate::icon().map(|(rgba, w, h)| {
             cc.egui_ctx.load_texture(
                 "icon",
@@ -167,6 +168,7 @@ impl App {
             bd_update: Pick::default(),
             job: None,
             started: None,
+            quiet: Default::default(),
             fullscreen,
             keep_save: true,
             show_details: false,
@@ -257,6 +259,7 @@ impl App {
             bdsp,
             fullscreen: None,
             source: self.source.clone(),
+            not_added_again: Vec::new(),
         })
     }
 
@@ -270,6 +273,7 @@ impl App {
                 let ctx = ctx.clone();
                 self.job = Some(install::start(plan, move || ctx.request_repaint()));
                 self.started = Some(Instant::now());
+                self.quiet = Default::default();
                 self.show_details = false;
                 self.page = Page::Working;
             }
@@ -596,6 +600,7 @@ impl eframe::App for App {
                 if page != self.page || p.current() == Some("game-files-long") {
                     self.job = matches!(page, Page::Working | Page::Done).then(|| crate::pictures::sample_job(page == Page::Done));
                     self.started = Some(Instant::now());
+                    self.quiet = Default::default();
                 }
                 // The longest names and a problem on every row (L3): a 120-letter path for each file.
                 if p.current() == Some("game-files") {
@@ -1234,6 +1239,10 @@ impl App {
             if let Some(t) = self.started {
                 let secs = t.elapsed().as_secs();
                 ui.label(RichText::new(format!("{}:{:02} elapsed", secs / 60, secs % 60)).small().color(DIM));
+                // Nothing is stopped by itself here: the player is told, and decides. The line goes with the next sign of work.
+                if let Some(minutes) = self.quiet.look(&s, t.elapsed()) {
+                    ui.label(RichText::new(install::quiet_line(minutes)).color(BAD));
+                }
             }
             return;
         }

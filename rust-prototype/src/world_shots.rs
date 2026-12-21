@@ -49,8 +49,13 @@ use std::path::PathBuf;
 /// Exit code of a run whose place has a scene file that can never load (`SceneryLoaded::failed`): named, never waited for.
 const SCENE_FAILED: i32 = 5;
 
+/// How a run ends: a shot left out for scenery that never came is a failure whatever the pictures taken say.
+fn end_code(missed: usize, pictures: AppExit) -> AppExit {
+    if missed > 0 { AppExit::from_code(SCENE_FAILED as u8) } else { pictures }
+}
+
 /// How long a placed shot waits for its place's scenery, wall-clock seconds: past it the shot is not taken and the run fails, naming what is missing.
-const SCENERY_CAP_SECS: f32 = 120.;
+const SCENERY_CAP_SECS: f32 = 300.;
 
 /// What a shot is still missing once it has waited past the cap for its scenery: the signals it waits on, except its own wait (content, not a wait
 /// for the scene). None while within the cap, or when nothing but its own wait remains.
@@ -91,6 +96,8 @@ pub(super) struct Shot {
     pub face: Option<f32>,
     /// The Trainer Card is open over the field in this picture (the card as the START menu opens it, its badges the shot's `flags`).
     pub card: bool,
+    /// Pixels of the picture (0,0 its top left) whose ray is cast against every mesh drawn: the hits go into the still's camera line (`pick.rs`).
+    pub pick: Vec<[f32; 2]>,
 }
 
 /// The camera override a shot asks for: the boom's length, never shortened by scenery.
@@ -103,6 +110,61 @@ pub(super) struct ViewOverride {
     /// A picture of a room taken close (a hidden run's own, service_smoke.rs): the point the fixed camera looks at and how
     /// many cells high its view is, in place of the whole room.
     pub frame: Option<(Vec3, f32)>,
+    /// The camera as the last frame of the field camera left it (presentation.rs), after the lift over scenery behind the player and the
+    /// boom's shortening against it: what a tour still's camera record is written from.
+    pub seen: Option<SeenCamera>,
+}
+
+/// The field camera's final state on one frame: its real transform (eye and view direction), the vertical field of view, the boom and pitch it
+/// used and the ones that were asked for before scenery lifted and shortened them.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub(super) struct SeenCamera {
+    pub eye: Vec3,
+    pub target: Vec3,
+    pub forward: Vec3,
+    pub fov: f32,
+    pub boom: f32,
+    pub boom_requested: f32,
+    pub pitch: f32,
+    pub pitch_requested: f32,
+}
+
+impl SeenCamera {
+    /// The camera as it stands: `transform` is the real camera transform the frame drew with, `target` the point it looks at.
+    pub fn of(transform: &Transform, target: Vec3, fov: f32, boom: (f32, f32), pitch: (f32, f32)) -> Self {
+        Self {
+            eye: transform.translation,
+            target,
+            forward: *transform.forward(),
+            fov,
+            boom: boom.0,
+            boom_requested: boom.1,
+            pitch: pitch.0,
+            pitch_requested: pitch.1,
+        }
+    }
+}
+
+/// The record written beside a tour still (`<name>.camera.json`): where the camera really was, so a fault in the picture can be ray-cast.
+/// Angles are radians; `yaw`/`pitch` are of the view direction (yaw = atan2(forward x, forward z), pitch = forward y's asin, negative looking
+/// down); `eye_pitch` is the game's own pitch (the eye's elevation over the player, after the lift) and `eye_pitch_requested` before it.
+pub(super) fn camera_record(shot: &str, map: &str, cell: Cell, cam: &SeenCamera) -> serde_json::Value {
+    let v3 = |v: Vec3| serde_json::json!([v.x, v.y, v.z]);
+    serde_json::json!({
+        "shot": shot,
+        "map": map,
+        "cell": [cell.0, cell.1],
+        "eye": v3(cam.eye),
+        "target": v3(cam.target),
+        "forward": v3(cam.forward),
+        "yaw": cam.forward.x.atan2(cam.forward.z),
+        "pitch": cam.forward.y.clamp(-1., 1.).asin(),
+        "fov": cam.fov,
+        "boom": cam.boom,
+        "boom_requested": cam.boom_requested,
+        "eye_pitch": cam.pitch,
+        "eye_pitch_requested": cam.pitch_requested,
+    })
 }
 
 #[derive(Resource, Default)]
@@ -123,6 +185,8 @@ pub(super) struct WorldShots {
     pub held_door: Option<(String, Cell, u32)>,
     /// A shot could not be set up as it asks: the run has been ended with a failure and takes no more pictures.
     failed: bool,
+    /// Shots not taken because their place was not drawn within the cap: the run goes on with the next, and ends with SCENE_FAILED.
+    missed: usize,
     /// What the placed shot last said it waits for (`waiting_for`): a change of it is written once, so a picture that never comes names the
     /// signal it stands on (the 12-10 run stood on route15 for five minutes and said nothing).
     last_waiting: Vec<String>,
@@ -230,6 +294,13 @@ pub(super) fn parse(text: &str) -> Result<Vec<Shot>, String> {
                 flags: s["flags"].as_array().map(|a| a.iter().filter_map(|v| v.as_u64()).map(|v| v as u16).collect()).unwrap_or_default(),
                 face: s["face"].as_f64().map(|v| v as f32),
                 card: s["card"].as_bool().unwrap_or(false),
+                pick: match s.get("pick").filter(|p| !p.is_null()) {
+                    None => Vec::new(),
+                    Some(p) => p
+                        .as_array()
+                        .and_then(|a| a.iter().map(|px| Some([px[0].as_f64()? as f32, px[1].as_f64()? as f32])).collect::<Option<Vec<_>>>())
+                        .ok_or(format!("shot pick is not a list of [x, y] pixels: {s}"))?,
+                },
             })
         })
         .collect()
@@ -407,10 +478,10 @@ pub(super) fn drive(
     }
     let Some(shot) = w.shots.get(w.index).cloned() else {
         if !w.done {
-            println!("world shots: {} pictures in {}", w.shots.len(), dir.display());
+            println!("world shots: {} pictures in {}, {} not taken", w.shots.len() - w.missed, dir.display(), w.missed);
             w.done = true;
             // A flat picture among them is a failed capture (flat_check): the exit code says so.
-            exit.write(super::flat_check::exit_code());
+            exit.write(end_code(w.missed, super::flat_check::exit_code()));
         }
         return;
     };
@@ -544,9 +615,11 @@ pub(super) fn drive(
             for e in &loaded.entries {
                 eprintln!("world shots: {}: {e}", shot.name);
             }
-            w.done = true;
-            w.index = w.shots.len();
-            exit.write(AppExit::from_code(SCENE_FAILED as u8));
+            eprintln!("{}", super::scenery_loaded::tour_line(&shot.name, &loaded.tour));
+            // The next place all the same: one view that never fills cost a batch of 46 its last 26. The run still ends with the failure (below).
+            w.missed += 1;
+            w.index += 1;
+            w.placed = false;
             return;
         }
     }
@@ -562,6 +635,21 @@ pub(super) fn drive(
         );
         for e in &loaded.entries {
             eprintln!("world shots: {}: {e}", shot.name);
+        }
+        eprintln!("{}", super::scenery_loaded::tour_line(&shot.name, &loaded.tour));
+        // The camera's record goes beside the picture: the transform the last frame drew with (presentation.rs), after every lift and shortening.
+        match &view.seen {
+            Some(cam) => {
+                let record = camera_record(&shot.name, &s.game.map, s.game.position, cam);
+                let path = dir.join(format!("{}.camera.json", shot.name));
+                if let Err(e) = std::fs::write(&path, serde_json::to_string_pretty(&record).unwrap_or_default()) {
+                    eprintln!("world shots: {}: the camera record {} was not written: {e}", shot.name, path.display());
+                } else if !shot.pick.is_empty() {
+                    let (pixels, to) = (shot.pick.clone(), path.clone());
+                    c.queue(move |w: &mut bevy::ecs::world::World| super::pick::append(w, &to, &pixels));
+                }
+            }
+            None => eprintln!("world shots: {}: no camera frame yet, no camera record", shot.name),
         }
         if shot.window {
             crate::flat_check::shoot(&mut c, file);
@@ -584,14 +672,21 @@ mod tests {
         ShotWait { map: "route15", verdict_map: "route15", scenery_loaded: true, scenery, fade_pending: false, cut: false, people: 0, since: 1., wait: 0., taken: false, saved: false }
     }
 
+    /// A run that left a shot out ends as failed; one that took them all ends as its pictures say.
+    #[test]
+    fn a_run_with_a_shot_left_out_ends_as_failed() {
+        assert_eq!(end_code(1, AppExit::Success), AppExit::from_code(SCENE_FAILED as u8));
+        assert_eq!(end_code(0, AppExit::Success), AppExit::Success);
+    }
+
     /// Past the cap a shot is not taken and the run fails naming what is missing; its own wait is not a missing scene.
     #[test]
     fn a_shot_past_the_cap_names_the_scenery_still_missing() {
         let own = vec!["the shot's own wait of 2 s".to_string()];
         let scene = vec!["the scenery of pallet is not drawn: pallet_water.glb (loading)".to_string(), "the shot's own wait of 2 s".to_string()];
-        assert_eq!(overdue(119., &scene), None, "within the cap it waits on");
-        assert_eq!(overdue(121., &own), None, "only its own wait left: not a missing scene");
-        assert_eq!(overdue(121., &scene), Some(vec![scene[0].clone()]), "past the cap: the missing scene, by name");
+        assert_eq!(overdue(SCENERY_CAP_SECS - 1., &scene), None, "within the cap it waits on");
+        assert_eq!(overdue(SCENERY_CAP_SECS + 1., &own), None, "only its own wait left: not a missing scene");
+        assert_eq!(overdue(SCENERY_CAP_SECS + 1., &scene), Some(vec![scene[0].clone()]), "past the cap: the missing scene, by name");
     }
 
     /// The wait is logged once per change of what it waits for, never per frame, and an empty wait logs nothing but is remembered (so a later wait logs again).
@@ -978,7 +1073,14 @@ mod tests {
         // The first picture: its scenery drawn, the camera's cut taken, asked for, captured and saved.
         *app.world_mut().resource_mut::<SceneryLoaded>() = SceneryLoaded { map: "pallet".into(), loaded: true, ..default() };
         std::mem::take(&mut app.world_mut().resource_mut::<ViewOverride>().cut);
+        // The camera the frame drew with (presentation.rs leaves it in the override): its record is written beside the picture.
+        let drawn = Transform::from_xyz(12., 5., 14.).looking_at(Vec3::new(12., 1., 8.), Vec3::Y);
+        app.world_mut().resource_mut::<ViewOverride>().seen = Some(SeenCamera::of(&drawn, Vec3::new(12., 1., 8.), 1.0, (6., 10.), (0.9, 0.42)));
         second(&mut app);
+        let record: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("a.camera.json")).expect("the still's camera record is written beside it")).unwrap();
+        assert_eq!(record["shot"], "a");
+        assert_eq!(record["cell"], serde_json::json!([12, 8]));
+        assert_eq!(record["eye"], serde_json::json!([12., 5., 14.]), "the eye is the transform the frame drew with");
         let still = app.world_mut().query_filtered::<Entity, With<Screenshot>>().single(app.world()).unwrap();
         let (w, h) = (64u32, 64u32);
         let pixels: Vec<u8> = (0..w * h).flat_map(|i| [((i % w) * 4) as u8, ((i / w) * 4) as u8, 128, 255]).collect();
@@ -1132,5 +1234,43 @@ mod tests {
         assert!(x.abs() < 1e-5 && z > 0.99);
         let (x, z) = eye(90.);
         assert!(x < -0.99 && z.abs() < 1e-5);
+    }
+
+    /// The camera record of a still has a fixed form: the camera's real eye, target, view direction, field of view, the boom and pitch it used
+    /// and the ones asked for, and the player's cell; and it carries the transform the frame drew with, not the one requested.
+    /// A shot's `pick` is a list of pixels; none asked is none; anything else is refused by name.
+    #[test]
+    fn a_shot_may_ask_for_the_pieces_under_pixels() {
+        let one = |extra: &str| parse(&format!(r#"[{{"name": "a", "map": "pallet", "x": 1, "z": 1, "look": 0, "pitch": 0.5{extra}}}]"#));
+        assert!(one("").unwrap()[0].pick.is_empty());
+        assert_eq!(one(r#", "pick": [[800, 450], [12.5, 30]]"#).unwrap()[0].pick, vec![[800., 450.], [12.5, 30.]]);
+        assert!(one(r#", "pick": [[800]]"#).unwrap_err().contains("pick"));
+        assert!(one(r#", "pick": 5"#).unwrap_err().contains("pick"));
+    }
+
+    #[test]
+    fn a_tour_stills_camera_record_carries_the_transform_the_frame_drew_with() {
+        let drawn = Transform::from_xyz(3., 6., 9.).looking_at(Vec3::new(3., 1., 4.), Vec3::Y);
+        let cam = SeenCamera::of(&drawn, Vec3::new(3., 1., 4.), 1.0472, (2.5, 4.6), (0.9, 0.35));
+        assert_eq!(cam.eye, Vec3::new(3., 6., 9.));
+        assert!((cam.forward - Vec3::new(0., -5., -5.).normalize()).length() < 1e-5, "the view direction is the transform's own forward");
+        let v = camera_record("route4-door", "route4", Cell(20, 6), &cam);
+        let keys: Vec<&str> = v.as_object().expect("an object").keys().map(|k| k.as_str()).collect();
+        for k in ["shot", "map", "cell", "eye", "target", "forward", "yaw", "pitch", "fov", "boom", "boom_requested", "eye_pitch", "eye_pitch_requested"] {
+            assert!(keys.contains(&k), "the record has {k}");
+        }
+        assert_eq!(v["shot"], "route4-door");
+        assert_eq!(v["map"], "route4");
+        assert_eq!(v["cell"], serde_json::json!([20, 6]));
+        assert_eq!(v["eye"], serde_json::json!([3., 6., 9.]));
+        assert_eq!(v["target"], serde_json::json!([3., 1., 4.]));
+        assert!((v["fov"].as_f64().unwrap() - 1.0472).abs() < 1e-4);
+        // Shortened from 4.6 to 2.5 and lifted from 0.35 to 0.9: both are told, the used one and the asked one.
+        assert!((v["boom"].as_f64().unwrap() - 2.5).abs() < 1e-6);
+        assert!((v["boom_requested"].as_f64().unwrap() - 4.6).abs() < 1e-6);
+        assert!((v["eye_pitch"].as_f64().unwrap() - 0.9).abs() < 1e-6 && (v["eye_pitch_requested"].as_f64().unwrap() - 0.35).abs() < 1e-6);
+        // Looking along -z and 45 degrees down: yaw is atan2(0, -1) = pi, pitch is -pi/4.
+        assert!((v["yaw"].as_f64().unwrap().abs() - std::f64::consts::PI).abs() < 1e-5);
+        assert!((v["pitch"].as_f64().unwrap() + std::f64::consts::FRAC_PI_4).abs() < 1e-5);
     }
 }

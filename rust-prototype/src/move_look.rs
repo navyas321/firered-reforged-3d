@@ -1207,7 +1207,7 @@ mod spawn_tests {
         let mut mats = Materials::new(&mut assets);
         let mut signatures = std::collections::HashSet::new();
         let mut steps = [0usize; 6];
-        // O3: all 536 moves, FireRed's 354 and the 182 added ones, are dressed and told apart.
+        // O3: all 556 moves, FireRed's 354 and the 202 added ones, are dressed and told apart.
         for id in table["moves"].as_object().unwrap().keys().chain(table["added_moves"].as_object().unwrap().keys()) {
             let row = looks.row_for(id, false).unwrap();
             assert!((1..=5).contains(&row.step), "{id}: step {}", row.step);
@@ -1224,7 +1224,7 @@ mod spawn_tests {
                 assert!(row.parts.iter().any(|p| matches!(p, Piece::Mesh(m) if m.shape == Shape::Ring && m.plane == Plane::Ground)), "{id}: step 5 has its own shock ring");
             }
         }
-        assert_eq!(signatures.len(), 536);
+        assert_eq!(signatures.len(), 556);
         assert!(steps[1..].iter().all(|n| *n > 0), "every step has moves: {steps:?}");
         // The real drawer: a GHOST move's first mesh part is an alpha-blend material, a NORMAL move's an additive one.
         let at = |p: Place| if p == Place::Start { Vec3::ZERO } else { Vec3::X };

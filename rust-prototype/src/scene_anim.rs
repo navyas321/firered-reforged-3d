@@ -65,12 +65,12 @@ impl SceneAnimData {
     /// What a material of the clip looks like `seconds` in: its UV offset, and when it has the tracks its alpha and glow, written to `base`
     /// (alpha: the base colour's alpha, the material blended; glow: the emissive colour that strength, the emissive picture the base colour's).
     /// Returns whether `base` changed.
-    pub fn apply(&self, material: &str, seconds: f64, base: &mut StandardMaterial) -> bool {
+    pub fn apply(&self, material: &str, seconds: f64, turned: bool, base: &mut StandardMaterial) -> bool {
         let Some(m) = self.materials.get(material) else { return false };
         let frame = ((seconds * self.fps as f64) % self.frames as f64) as f32;
         let before = (base.uv_transform, base.base_color, base.emissive, base.alpha_mode);
         if let Some(offset) = self.offset(material, seconds) {
-            base.uv_transform = bevy::math::Affine2::from_translation(offset);
+            base.uv_transform = super::letsgo_material::turned_uv_transform(turned, bevy::math::Affine2::from_translation(offset));
         }
         if let Some(t) = &m.alpha {
             base.base_color = base.base_color.with_alpha(t.value(frame).clamp(0., 1.));
@@ -245,7 +245,8 @@ pub(super) fn play(
             if !r.data.materials.contains_key(name) {
                 panic!("scene animation: material {name} is bound but not in the clip");
             }
-            if r.data.apply(name, now - b.start, &mut wanted) {
+            let turned = super::letsgo_material::v_turned(field.get(handle).expect("read above"));
+            if r.data.apply(name, now - b.start, turned, &mut wanted) {
                 field.get_mut(handle).expect("the material was just read").base = wanted;
             }
         }
@@ -281,19 +282,19 @@ mod tests {
         let d = parse(r#"{"frames":4,"fps":4,"materials":{"lamp":{"Emissive_Intensity":{"kind":2,"keys":[[0,0.4],[1,0.6],[2,1.0],[3,0.6]]}},"screen":{"Transparent":{"kind":3,"keys":[[0,0.0],[3,1.0]]}}}}"#).unwrap();
         assert!(d.unplayed.is_empty());
         let mut lamp = StandardMaterial { base_color_texture: Some(Handle::default()), ..default() };
-        assert!(d.apply("lamp", 0., &mut lamp));
+        assert!(d.apply("lamp", 0., false, &mut lamp));
         assert_eq!(lamp.emissive, LinearRgba::new(0.4, 0.4, 0.4, 1.), "the glow's strength is the track's value");
         assert_eq!(lamp.emissive_texture, lamp.base_color_texture, "the picture that glows is the material's own");
-        assert!(d.apply("lamp", 0.5, &mut lamp));
+        assert!(d.apply("lamp", 0.5, false, &mut lamp));
         assert_eq!(lamp.emissive, LinearRgba::new(1., 1., 1., 1.));
         assert_eq!(lamp.alpha_mode, AlphaMode::Opaque, "a glowing lamp is not made see-through");
         let mut screen = StandardMaterial::default();
-        assert!(d.apply("screen", 0.5, &mut screen));
+        assert!(d.apply("screen", 0.5, false, &mut screen));
         assert!((screen.base_color.alpha() - 2. / 3.).abs() < 1e-5, "alpha {}", screen.base_color.alpha());
         assert_eq!(screen.alpha_mode, AlphaMode::Blend, "a fading screen is drawn blended");
         assert_eq!(screen.emissive, StandardMaterial::default().emissive, "no glow track, no glow");
-        assert!(!d.apply("screen", 0.5, &mut screen), "nothing changed, nothing written");
-        assert!(!d.apply("nothing", 0.5, &mut screen));
+        assert!(!d.apply("screen", 0.5, false, &mut screen), "nothing changed, nothing written");
+        assert!(!d.apply("nothing", 0.5, false, &mut screen));
     }
 
     #[test]
@@ -402,6 +403,32 @@ mod tests {
         let (mut world, _, handle) = world_with(true, true, true);
         run_play(&mut world);
         assert_eq!(world.resource::<Assets<FieldMaterial>>().get(&handle).unwrap().base.uv_transform, bevy::math::Affine2::from_translation(Vec2::new(0., -2.)));
+    }
+
+    /// 11. apply: a turned material's moving picture keeps its turn: the shift is in Let's Go's numbers, then the picture is read from the bottom.
+    #[test]
+    fn a_moving_picture_of_a_turned_material_keeps_its_turn() {
+        let d = parse(r#"{"frames":4,"fps":4,"materials":{"m":{"tex01_U":{"kind":3,"keys":[[0,0.5],[3,0.5]]},"tex01_V":{"kind":3,"keys":[[0,0.25],[3,0.25]]}}}}"#).unwrap();
+        for (turned, want) in [(true, Vec2::new(0.6, 1.0 - 0.45)), (false, Vec2::new(0.6, 0.45))] {
+            let mut m = StandardMaterial::default();
+            assert!(d.apply("m", 0.0, turned, &mut m));
+            let got = m.uv_transform.transform_point2(Vec2::new(0.1, 0.2));
+            assert!((got - want).length() < 1e-5, "turned {turned}: {got:?}");
+        }
+    }
+
+    /// 12. play: one turned and one unturned material of the same clip are each written with their own transform.
+    #[test]
+    fn play_keeps_the_turn_of_a_turned_material_and_leaves_an_unturned_one() {
+        let (mut world, _, plain) = world_with(true, true, true);
+        let (mut world2, _, turned) = world_with(true, true, true);
+        *world2.resource_mut::<Assets<FieldMaterial>>().get_mut(&turned).unwrap() = super::super::letsgo_material::turned_material_for_tests();
+        run_play(&mut world);
+        run_play(&mut world2);
+        let shift = bevy::math::Affine2::from_translation(Vec2::new(0., -2.));
+        assert_eq!(world.resource::<Assets<FieldMaterial>>().get(&plain).unwrap().base.uv_transform, shift);
+        let t = world2.resource::<Assets<FieldMaterial>>().get(&turned).unwrap().base.uv_transform;
+        assert!((t.transform_point2(Vec2::new(0.1, 0.2)) - Vec2::new(0.1, 1.0 - (0.2 - 2.0))).length() < 1e-5, "{t:?}");
     }
 
     #[test]

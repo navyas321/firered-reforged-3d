@@ -227,10 +227,22 @@ pub fn with_remembered(mut plan: Plan) -> (Plan, Vec<String>) {
             }
         }
     }
-    for line in &missing {
-        crate::install::trail(&format!("not added again: {line}"));
-    }
+    plan.not_added_again = missing.clone();
     (plan, missing)
+}
+
+/// The setup log's lines for what an update could not add again (BUG-6d8abaac).
+pub fn not_added_log(lines: &[String]) -> Vec<String> {
+    lines.iter().map(|l| format!("not added again: {l}")).collect()
+}
+
+/// The result file's field for the same lines: `,"not_added_again":[...]`, or nothing when there are none.
+pub fn not_added_json(lines: &[String]) -> String {
+    if lines.is_empty() {
+        return String::new();
+    }
+    let items: Vec<String> = lines.iter().map(|l| serde_json::Value::String(l.clone()).to_string()).collect();
+    format!(",\"not_added_again\":[{}]", items.join(","))
 }
 
 #[cfg(test)]
@@ -346,7 +358,7 @@ mod tests {
         let r = ready(&dir);
         assert_eq!(r.letsgo, None);
         // the new letsgo_pokemon row (flier Megas get no stride, 1.2.0) is one more thing the older install lacks: its gain is added to the list, nothing else here changed.
-        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get all 151 Pokémon, Bulbasaur's eyes, the other Pokémon's eyes, GASTLY's and MEOWTH's eyes and the right animations for nineteen Pokémon, MEOWTH's eyes as they should be, Pokémon that walk with their feet on the ground, Pokémon in their true shape with all their own attack motions and riding motions, flames drawn whole (Charmander's tail and the other fire Pokémon), the 15 Mega Evolutions and the 18 Alolan forms with their motions and shiny colours, The gas of GASTLY, KOFFING and WEEZING, drawn as a see-through haze round them, the shiny colours of every Pokémon, Pokémon feet that slide less as they walk, Pokémon eyes drawn whole in the shade (NIDORAN♂'s eye was a dark hole), sleeping Pokémon in battle that look asleep, Pokémon whose pictures take less than half the memory they did, Pokémon that take less memory, SLOWPOKE, WEEDLE, LAPRAS, Alolan EXEGGUTOR and BULBASAUR hopping along beside you instead of sliding their feet over the ground when they cannot keep your pace (BULBASAUR only when you run) and PIDGEOT's Mega and AERODACTYL's Mega moving at their own pace instead of beating their wings at three times speed."]);
+        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get all 151 Pokémon, Bulbasaur's eyes, the other Pokémon's eyes, GASTLY's and MEOWTH's eyes and the right animations for nineteen Pokémon, MEOWTH's eyes as they should be, Pokémon that walk with their feet on the ground, Pokémon in their true shape with all their own attack motions and riding motions, flames drawn whole (Charmander's tail and the other fire Pokémon), the 15 Mega Evolutions and the 18 Alolan forms with their motions and shiny colours, The gas of GASTLY, KOFFING and WEEZING, drawn as a see-through haze round them, the shiny colours of every Pokémon, Pokémon feet that slide less as they walk, Pokémon eyes drawn whole in the shade (NIDORAN♂'s eye was a dark hole), sleeping Pokémon in battle that look asleep, Pokémon whose pictures take less than half the memory they did, Pokémon that take less memory, SLOWPOKE, WEEDLE, LAPRAS, Alolan EXEGGUTOR and BULBASAUR hopping along beside you instead of sliding their feet over the ground when they cannot keep your pace (BULBASAUR only when you run), PIDGEOT's Mega and AERODACTYL's Mega moving at their own pace instead of beating their wings at three times speed and flames in their real shape (Charmander's tail and the other fire Pokémon)."]);
     }
 
     /// A Brilliant Diamond group whose models are in the install: its note is the older recipe's (`older`) or the current one.
@@ -418,10 +430,24 @@ mod tests {
         bdsp_install(&dir, true);
         std::fs::write(&update, vec![2u8; 2048]).unwrap();
         let source = crate::payload::Source::locate(Some(dir.join("none.zip"))).unwrap();
-        let plan = crate::install::Plan { dir: dir.clone(), start_menu: false, desktop: false, leave_shortcuts: true, register: false, registry: crate::system::Registry::real(), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source };
+        let plan = crate::install::Plan { dir: dir.clone(), start_menu: false, desktop: false, leave_shortcuts: true, register: false, registry: crate::system::Registry::real(), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source, not_added_again: Vec::new() };
         let (plan, missing) = with_remembered(plan);
         assert!(plan.bdsp.is_none());
         assert_eq!(missing.len(), 1, "{missing:?}");
+        // The plan carries the line so the install writes it to the setup log (1.2.1's update printed it to a temp file and the window only).
+        assert_eq!(plan.not_added_again, missing);
+    }
+
+    /// 1.2.1's update on an install with no remembered Brilliant Diamond files was judged right and said nothing in setup-log.txt or the result: the
+    /// lines go into the log as "not added again: ..." and into the result as a list.
+    #[test]
+    fn what_an_update_could_not_add_again_is_in_the_setup_log_and_the_result() {
+        let lines = vec!["Added by an older version. Choose your files again to get NINCADA, \"CRADILY\".".to_string(), "Second.".to_string()];
+        assert_eq!(not_added_log(&lines), ["not added again: Added by an older version. Choose your files again to get NINCADA, \"CRADILY\".", "not added again: Second."]);
+        assert_eq!(not_added_json(&lines), ",\"not_added_again\":[\"Added by an older version. Choose your files again to get NINCADA, \\\"CRADILY\\\".\",\"Second.\"]");
+        assert!(serde_json::from_str::<serde_json::Value>(&format!("{{\"ok\":true{}}}", not_added_json(&lines))).is_ok(), "the result stays valid JSON");
+        assert_eq!(not_added_log(&[]), Vec::<String>::new());
+        assert_eq!(not_added_json(&[]), "", "no lines, no field: a result with nothing to say is as it was");
     }
 
     /// 0.7.4 changed the scenery's recipe and not only the Pokémon's: an update adds Let's Go again when the
@@ -475,10 +501,10 @@ mod tests {
         assert!(r.missing.is_empty(), "{:?}", r.missing);
         std::fs::remove_file(&game).unwrap();
         let r = ready(&dir);
-        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get the right eyes for the player and everyone else, Let's Go's models of every person, the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle, people who talk with Let's Go's own talking move in their true shape, Let's Go's own fossil and amber, things drawn as what they are, and RED's riding motions, RED riding Let's Go's own bicycle, people whose feet slide less as they walk, people whose pictures take less than half the memory they did and people who take less memory."]);
+        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get the right eyes for the player and everyone else, Let's Go's models of every person, the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle, people who talk with Let's Go's own talking move in their true shape, Let's Go's own fossil and amber, things drawn as what they are, and RED's riding motions, RED riding Let's Go's own bicycle, people whose feet slide less as they walk, people whose pictures take less than half the memory they did, people who take less memory and bird keepers, jugglers, cue balls, scientists and their like looking like their own class."]);
         let people = notes::note("letsgo_people", vec![], "").made_before_rows(2);
         notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_rooms", vec![], ""), notes::note("letsgo_items", vec![], ""), people]).unwrap();
-        assert_eq!(ready(&dir).missing, ["Added by an older version. Choose your files again to get Let's Go's models of every person, the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle, people who talk with Let's Go's own talking move in their true shape, Let's Go's own fossil and amber, things drawn as what they are, and RED's riding motions, RED riding Let's Go's own bicycle, people whose feet slide less as they walk, people whose pictures take less than half the memory they did and people who take less memory."]);
+        assert_eq!(ready(&dir).missing, ["Added by an older version. Choose your files again to get Let's Go's models of every person, the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle, people who talk with Let's Go's own talking move in their true shape, Let's Go's own fossil and amber, things drawn as what they are, and RED's riding motions, RED riding Let's Go's own bicycle, people whose feet slide less as they walk, people whose pictures take less than half the memory they did, people who take less memory and bird keepers, jugglers, cue balls, scientists and their like looking like their own class."]);
         std::fs::write(&game, vec![1u8; 2048]).unwrap();
         notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_people", vec![], ""), notes::note("letsgo_rooms", vec![], ""), notes::note("letsgo_items", vec![], "")]).unwrap();
         assert_eq!(ready(&dir), Ready::default());

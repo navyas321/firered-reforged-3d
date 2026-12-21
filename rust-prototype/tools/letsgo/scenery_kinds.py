@@ -32,6 +32,7 @@ def table():
         t['_rows'] = [(r['kind'], [re.compile(p) for p in r['patterns']]) for r in t['materials']]
         t['_cave_rows'] = [(r['kind'], [re.compile(p) for p in r['patterns']]) for r in t.get('cave_materials', [])]
         t['_doors'] = [(r['kind'], [re.compile(p) for p in r['patterns']]) for r in t['door_kinds']]
+        t['_floor_patches'] = [re.compile(p) for p in t.get('floor_patches', [])]
         t['_deck'] = [re.compile(p) for p in t.get('bridge_deck', [])]
         t['_fountains'] = [re.compile(p) for p in t.get('fountains', [])]
         t['_foliage_props'] = [re.compile(p) for p in t['foliage_props']]
@@ -49,6 +50,13 @@ def kind(material, cave=False):
         rows = (table()['_cave_rows'] if cave else []) + table()['_rows']
         _cache[key] = next((k for k, pats in rows if any(p.search(n) for p in pats)), None)
     return _cache[key]
+
+
+def is_floor_patch(material):
+    """A patch of ground laid on a cave's floor whose soft edge is a mask the game does not read (letsgo_kinds.json `floor_patches`):
+    a cave leaves it out and the floor under it shows."""
+    n = (material or '').lower()
+    return any(p.search(n) for p in table()['_floor_patches'])
 
 
 def is_ground(material, cave=False):
@@ -129,11 +137,28 @@ def is_building_sign(material):
     return any(p.search(n) for p in table()['_building_signs'])
 
 
+_node_memo = {}
+
+
+def _node_says(which, path, names):
+    """Whether one of the names of a node path (joined by '/') holds one of `names`: what is_sign_node and is_door_node ask. Asked about the same
+    paths millions of times in one import (a part's path for each of its parts), so each answer is kept, for as long as the table's list of names is
+    the same list (a table read again or replaced starts the answers over)."""
+    held = _node_memo.get(which)
+    if held is None or held[0] is not names:
+        held = _node_memo[which] = (names, {})
+    seen = held[1]
+    r = seen.get(path)
+    if r is None:
+        segs = [s.lower() for s in path.split('/')]
+        r = seen[path] = any(k in s for s in segs for k in names)
+    return r
+
+
 def is_sign_node(path):
     """MC-4: a node path (names joined by '/') one of whose names is a sign's (`sign_nodes`): every part under it is the
     sign's, whatever its material (a sign's glass is named `bldg_*`)."""
-    segs = [s.lower() for s in path.split('/')]
-    return any(k in s for s in segs for k in table()['sign_nodes'])
+    return _node_says('sign', path, table()['sign_nodes'])
 
 
 def is_statue_stone(path, material):
@@ -144,8 +169,7 @@ def is_statue_stone(path, material):
 
 def is_door_node(path):
     """A node path (names joined by '/') one of whose names marks a doorway, gate or cave mouth."""
-    segs = [s.lower() for s in path.split('/')]
-    return any(k in s for s in segs for k in table()['door_nodes'])
+    return _node_says('door', path, table()['door_nodes'])
 
 
 DOOR_SHEETS = ('door', 'gate')     # doorway01_com, cavegate01_01_com, gate01_03_com, bldg_pc_door01_com, road022_door01_01 ...
@@ -171,6 +195,18 @@ def door_node(path):
 def is_soft_card(name):
     """A light card (bm_comlight) is blended by its vertex alpha: as a cut-out its soft edge became a pale hard rectangle."""
     return bool(re.search(r'^bm_comlight', (name or '').lower()))
+
+
+def is_glass(name):
+    """G18: a glass material of a room's model or of a piece cut from one (glass01_t001r0301, glass03_t011r04, glass02_t007r08)."""
+    return bool(re.match(r'^glass\d', (name or '').lower()))
+
+
+def is_see_through_glass(mat):
+    """G18 (decided for the owner 12-21): a glass material whose own blend state is BlendMode 5 (the Emission and room shaders' glass of a machine's tube)
+    is written see-through (glTF alphaMode BLEND, which the game reads as extras.lg.blend5 on a plain card). Glass the shader gives BlendMode 0 (a window's
+    FieldWindowShader) stays as it was. `mat`: a gfbmdl material ({'name', 'values'})."""
+    return is_glass(mat.get('name')) and (mat.get('values') or {}).get('BlendMode', 0) == 5
 
 
 def soft_of(cave):
@@ -269,10 +305,16 @@ def older_import(letsgo_dir, rows=None):
             f"this tool reads): {again}")
 
 
+# Brilliant Diamond's rows name kinds (whole numbers) or one of two words, as installer/src/notes.rs reads them: "none" (the change touches nothing already
+# made) and "numbers" (written on the models already made, no game file opened). They are legal for that group only.
+BD_GROUP = 'bdsp_pokemon'
+BD_WORDS = ('none', 'numbers')
+
+
 def row_faults(table, maps):
     """What is wrong with the rows of a recipe table (the parsed installer/recipes.json), one plain line each; empty when it
     is sound. A row's id is in the whole table once (it is a board piece's id, so two branches cannot pick the same one), and
-    every `areas` entry is "all", "kit", "battle", "spawns" or a map in `maps`."""
+    every `areas` entry is "all", "kit", "battle", "spawns" or a map in `maps` (the bdsp_pokemon group: also kinds, "none", "numbers")."""
     faults, seen = [], set()
     for group in table['recipes']:
         for row in group.get('rows', []):
@@ -285,6 +327,8 @@ def row_faults(table, maps):
             if not areas:
                 faults.append('%s: row %s names no areas' % (group['group'], rid))
             for a in areas or []:
+                if group['group'] == BD_GROUP and (a in BD_WORDS or a.isdigit()):
+                    continue
                 if a not in AREA_WORDS and a not in maps:
                     faults.append('%s: row %s names %r, which is no map and none of %s' % (group['group'], rid, a, ', '.join(AREA_WORDS)))
     return faults

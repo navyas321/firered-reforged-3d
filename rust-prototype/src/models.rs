@@ -2,12 +2,19 @@
 use super::*;
 use super::battle_director;
 use firered_native_prototype::show::AttackClass;
+use fr3d_import_lines::entry_left_out;
 use bevy::camera::{RenderTarget, visibility::RenderLayers};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::render::render_resource::TextureFormat;
 use bevy::scene::SceneInstanceReady;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
+
+/// Whether a model stands still because a battle runs: everything of the field does, except what the battle's own picture plays (its Pokemon and
+/// people) and the wild Pokemon that roam on beside it, which keep their idle and walk clips as in the field (`roam::RoamCtx::battle`).
+pub(super) fn held_by_battle(role: Role, battle_active: bool) -> bool {
+    battle_active && !matches!(role, Role::Battle(_) | Role::Trainer(_) | Role::Wild(_))
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum Role {
@@ -219,6 +226,12 @@ pub(super) fn load_glb<A: Asset>(server: &AssetServer, path: bevy::asset::AssetP
         eprintln!("[glb] t={:.3} read {path} for {}", super::stutter_smoke::seconds(), std::panic::Location::caller());
     }
     server.load(path)
+}
+
+/// Whether the asset server already holds the plain `path` of a glTF file as loading or loaded (`load_glb` then reads nothing).
+pub(super) fn plain_path_known(server: &AssetServer, path: &str) -> bool {
+    use bevy::asset::LoadState;
+    server.get_path_id(bevy::asset::AssetPath::from(path.to_owned())).is_some_and(|id| !matches!(server.get_load_state(id), None | Some(LoadState::NotLoaded | LoadState::Failed(_))))
 }
 
 /// A kind's model key: its FireRed name by the one key rule (battle::kind_key_of: nidoran_f, mr_mime), whatever the
@@ -802,6 +815,9 @@ pub(super) struct Heights {
     pub grass_missing: Option<Vec<(i32, i32)>>,
     /// BUG-247379e8: the ledge cells a Let's Go cliff piece lies over (the importer's `ledge_covered`): the game draws no cliff face of its own there.
     pub ledge_covered: std::collections::HashSet<(i32, i32)>,
+    /// BUG-2561de2a: the cells a Sevii island's made cliff stands on (the importer's `made_rock`). The camera boom stops at them: their cover would let it pass as a
+    /// thing that fades, and the made cliff is no such thing. Empty on every other map.
+    pub made_rock: std::collections::HashSet<(i32, i32)>,
     /// S-17: FireRed's water cells the game draws itself, one entry per pond: its water level and its cells.
     pub ponds: Vec<(f32, Vec<(i32, i32)>)>,
     /// BUG-6d255100: the top of the water the map's own files draw on each of FireRed's water cells (the import's `water_top`, wet_rules.record_tops),
@@ -822,7 +838,7 @@ impl Heights {
     /// A height map from its parts (tests).
     #[cfg(test)]
     pub fn new(res: usize, width: usize, height: usize, grid: Vec<f32>) -> Self {
-        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, water_floor: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ledge_covered: Default::default(), ponds: vec![], water_top: HashMap::new(), walked_ground: false, lift: 0., moved: vec![], tops: vec![] }
+        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, water_floor: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ledge_covered: Default::default(), made_rock: Default::default(), ponds: vec![], water_top: HashMap::new(), walked_ground: false, lift: 0., moved: vec![], tops: vec![] }
     }
     /// Samples along z (the grid's rows).
     pub fn rows(&self) -> usize {
@@ -1394,6 +1410,21 @@ pub struct DoorRecord {
     pub root: usize,
     #[serde(rename = "box")]
     pub box_: DoorBox,
+    /// The door's own motion, where the player's Let's Go files have one for its model (door_panels.py `motion`): one entry per leaf, each a node of
+    /// the panel called `node`, with the keys of its turn and shift. Empty: the panel moves as one piece, as before.
+    #[serde(default)]
+    pub leaves: Vec<DoorLeaf>,
+    /// The motion's last frame: an amount of 1.0 (the door open).
+    #[serde(default)]
+    pub length: f32,
+}
+/// One leaf of a door panel: the name of its node under the panel's `fill` node and its keys (frame, turn about y in radians, shift in the
+/// glb's units), the file's own.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+pub struct DoorLeaf {
+    pub node: String,
+    #[serde(default)]
+    pub keys: Vec<(f32, f32, [f32; 3])>,
 }
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 pub struct DoorBox {
@@ -2181,9 +2212,13 @@ pub(super) fn collect_meshes(
 ) {
     use bevy::asset::RenderAssetUsages;
     for e in events.read() {
-        let AssetEvent::Added { id } = e else { continue };
+        // SEA-LOST-1221 change 1: a `Modified` too. A file read again puts a main-world-only copy over a mesh that was handed over: `Assets::insert` over bytes that
+        // are still there is a `Modified`, the extract frees the card's copy of every modified id and extracts none without `RENDER_WORLD`, and the mesh never came
+        // back. It waits for the hand-over like a new one (once: a mesh already waiting is not listed twice).
+        let (AssetEvent::Added { id } | AssetEvent::Modified { id }) = e else { continue };
         let Some(mesh) = meshes.get(*id) else { continue };
-        if mesh.asset_usage != RenderAssetUsages::MAIN_WORLD {
+        // (only a `Modified` can be listed already; the list is walked for that one only, never for the thousands of `Added` of a crossing)
+        if mesh.asset_usage != RenderAssetUsages::MAIN_WORLD || (matches!(e, AssetEvent::Modified { .. }) && hand.waiting.iter().any(|(w, _, _)| w == id)) {
             continue;
         }
         let file = server.get_path(*id).map(|p| p.path().to_string_lossy().replace('\\', "/"));
@@ -2252,19 +2287,6 @@ fn load_scenery() -> Scenery {
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let path = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/scenery.json");
     scenery_from(&path)
-}
-/// Whether the install cannot draw a manifest entry: a scene file is not there, or the map's ground is the game's own (drawn from the height map)
-/// and its height file is not. The one rule `scenery_from` and the start-up line about a stale install both ask.
-fn entry_left_out(entry: &serde_json::Value, root: &std::path::Path) -> bool {
-    let files_missing = entry["scenes"].as_array().into_iter().flatten().filter_map(|e| e["path"].as_str()).any(|p| !root.join(p).is_file());
-    let ground_missing = entry["ground"].as_str() == Some("firered") && !entry["heights"].as_str().is_some_and(|p| root.join(p).is_file());
-    files_missing || ground_missing
-}
-/// The maps the manifest in the assets folder lists that the install cannot draw (none without a manifest: FireRed alone has no Let's Go scenery).
-pub(super) fn scenery_left_out(assets: &std::path::Path) -> Vec<String> {
-    let Ok(text) = std::fs::read_to_string(assets.join("letsgo/scenery.json")) else { return Vec::new() };
-    let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&text) else { return Vec::new() };
-    manifest.as_object().into_iter().flatten().filter(|(_, e)| entry_left_out(e, assets)).map(|(m, _)| m.clone()).collect()
 }
 /// One map's height file (and its walls file beside it) read and parsed: the part of `scenery_from` that `parse_heights` runs on worker threads.
 fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::Value) -> Option<Heights> {
@@ -2347,6 +2369,7 @@ fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::Value) -> O
                 tops,
                 fills,
                 grass_missing,
+                made_rock: h["made_rock"].as_array().map(|a| a.iter().filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect()).unwrap_or_default(),
                 ledge_covered: h["ledge_covered"].as_array().map(|a| a.iter().filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect()).unwrap_or_default(),
                 ponds,
                 water_top,
@@ -3529,7 +3552,7 @@ pub(super) fn update(
             },
             Role::Battle(_) | Role::Trainer(_) | Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) | Role::Mount => (false, None),
         };
-        let moving = going && enabled && p.character_animation && !still && !battle.active;
+        let moving = going && enabled && p.character_animation && !still && !held_by_battle(root.role, battle.active);
         let (stride, edge) = catalog.0.get(&root.key).map_or(([0.; 3], [0.; 3]), |m| (m.stride, m.edge));
         let mut mover = std::mem::take(&mut root.mover);
         mover.advance_edged(time.delta_secs() * game_speed, moving, pace.map(|v| v * game_speed), stride, edge);
@@ -3622,7 +3645,7 @@ pub(super) fn update(
                 } else {
                     // Riding in the field: at the pace of the move, and still where the world stands still.
                     if let Some(active) = player.animation_mut(node) { active.set_speed(root.ride_rate); }
-                    if !p.character_animation || still || (battle.active && !matches!(root.role, Role::Battle(_) | Role::Trainer(_))) {
+                    if !p.character_animation || still || held_by_battle(root.role, battle.active) {
                         player.pause_all();
                     } else {
                         player.resume_all();
@@ -3680,7 +3703,7 @@ pub(super) fn update(
         // A clip that slides as it is plays through its curve: the cycle goes round at the rate, the clip is shown where the curve says.
         let warp = catalog.0.get(&root.key).and_then(|m| m.warp.get(playback.current)).and_then(|w| w.as_ref());
         if let (Some(w), true) = (warp, (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none()) {
-            let moving = p.character_animation && !still && !(battle.active && !matches!(root.role, Role::Battle(_) | Role::Trainer(_)));
+            let moving = p.character_animation && !still && !held_by_battle(root.role, battle.active);
             if moving {
                 playback.phase = w.advance(playback.phase, rate, time.delta_secs() * game_speed);
             }
@@ -3708,7 +3731,7 @@ pub(super) fn update(
             player.pause_all();
             continue;
         }
-        let pause = !p.character_animation || still || (battle.active && !matches!(root.role, Role::Battle(_) | Role::Trainer(_)));
+        let pause = !p.character_animation || still || held_by_battle(root.role, battle.active);
         if pause { player.pause_all(); } else { player.resume_all(); }
         if !p.character_animation {
             if let Some(active) = player.animation_mut(playback.clips[0]) { active.seek_to(0.); }
@@ -4396,6 +4419,19 @@ pub(super) fn sleep_zzz(
 
 #[cfg(test)]
 mod tests {
+    /// D-1272: a battle stops the clips of the field's people and followers and the player, never the battle's own models, and never the wild
+    /// Pokemon that roam beside it: their idle and walk clips play on.
+    #[test]
+    fn a_battle_holds_every_clip_but_the_battles_own_and_the_wild_ones() {
+        use super::{held_by_battle, Role};
+        for role in [Role::Wild(1), Role::Battle(0), Role::Trainer(1)] {
+            assert!(!held_by_battle(role, true) && !held_by_battle(role, false));
+        }
+        for role in [Role::Player, Role::Npc(3), Role::Follower, Role::Mount, Role::FieldMove] {
+            assert!(held_by_battle(role, true) && !held_by_battle(role, false));
+        }
+    }
+
     /// BUG-26f13216: the camera, the models' systems and the HUD ask a mount's model file every frame the player rides or surfs; the file system is
     /// asked once for each path, the answer kept (a missing file stays missing, as the catalog says).
     #[test]
@@ -6459,5 +6495,73 @@ mod afloat_shadow_tests {
     fn the_system_is_registered_in_the_game() {
         let main = include_str!("main.rs");
         assert!(main.contains("models::afloat_casts_no_shadow"), "main.rs adds the system");
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod mesh_handover_tests {
+    use super::*;
+    use bevy::asset::io::Reader;
+    use bevy::asset::{AssetLoader, AssetPlugin, LoadContext, RenderAssetUsages};
+
+    /// A reader of "a scene file" that makes one mesh for the main world only, as `load_scenery_glb` has the glTF reader make them.
+    #[derive(Default)]
+    pub(crate) struct OneMesh;
+    impl AssetLoader for OneMesh {
+        type Asset = Mesh;
+        type Settings = ();
+        type Error = std::io::Error;
+        async fn load(&self, _reader: &mut dyn Reader, _settings: &(), _cx: &mut LoadContext<'_>) -> Result<Mesh, Self::Error> {
+            let mut mesh = Mesh::from(Rectangle::new(2., 2.));
+            mesh.asset_usage = RenderAssetUsages::MAIN_WORLD;
+            Ok(mesh)
+        }
+        fn extensions(&self) -> &[&str] {
+            &["glb"]
+        }
+    }
+
+    /// The app of the hand-over: the two systems the game runs, one map holding `a.glb`, no upload limit. Returns it with its folder and the mesh `a.glb` loads.
+    pub(super) fn handover_app(name: &str) -> (App, firered_native_prototype::TestPath, Handle<Mesh>) {
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-handover-{}-{}", firered_native_prototype::test_run_id(), name));
+        std::fs::create_dir_all(&dir).expect("the test makes its own folder");
+        std::fs::write(dir.join("a.glb"), b"x").expect("the test writes its file");
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin { file_path: dir.to_string_lossy().into(), ..default() }))
+            .init_asset::<Mesh>()
+            .register_asset_loader(OneMesh)
+            .init_resource::<MeshHandover>()
+            .init_resource::<crate::gpu_uploads::GpuUploads>()
+            .insert_resource(bevy::render::render_asset::RenderAssetBytesPerFrame::new(usize::MAX))
+            .insert_resource(SceneResidency { for_map: "pallet".into(), now: vec!["pallet".into()], ..default() })
+            .insert_resource(Scenery { scenes: HashMap::from([("pallet".to_string(), vec!["a.glb".to_string()])]), ..default() })
+            .add_systems(Update, (collect_meshes, give_meshes).chain());
+        let handle: Handle<Mesh> = app.world().resource::<AssetServer>().load("a.glb");
+        while !matches!(app.world().resource::<AssetServer>().load_state(&handle), bevy::asset::LoadState::Loaded) {
+            app.update();
+        }
+        (app, dir, handle)
+    }
+
+    /// Row mesh-never-uploaded (SEA-LOST-1221, change 1): a file read again puts a main-world-only copy over a mesh that was handed over (`Modified`, not
+    /// `Added`: the extract frees the card's copy and takes nothing back). The new copy is handed over like the first: its usage holds the render world.
+    #[test]
+    fn a_main_world_copy_put_over_a_handed_over_mesh_is_handed_over_again() {
+        let (mut app, _dir, handle) = handover_app("again");
+        for _ in 0..2 {
+            app.update();
+        }
+        let usage = |app: &App| app.world().resource::<Assets<Mesh>>().get(&handle).expect("the mesh is there").asset_usage;
+        assert!(usage(&app).contains(RenderAssetUsages::RENDER_WORLD), "the first copy was handed over");
+        // The file is read again: a main-world-only copy of the same mesh lands over the handed-over one.
+        let mut copy = Mesh::from(Rectangle::new(2., 2.));
+        copy.asset_usage = RenderAssetUsages::MAIN_WORLD;
+        app.world_mut().resource_mut::<Assets<Mesh>>().insert(&handle, copy).expect("the insert");
+        assert!(!usage(&app).contains(RenderAssetUsages::RENDER_WORLD));
+        for _ in 0..2 {
+            app.update();
+        }
+        assert!(usage(&app).contains(RenderAssetUsages::RENDER_WORLD), "the copy that landed over it is handed over again");
+        assert!(app.world().resource::<MeshHandover>().waiting.is_empty());
     }
 }

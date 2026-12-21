@@ -136,6 +136,10 @@ def test_the_rows_are_setups():
     nowhere = {'recipes': [{'group': 'a', 'rows': [{'id': 'x', 'areas': ['route1', 'route99']}]}]}
     assert len(scenery_kinds.row_faults(nowhere, maps)) == 1 and "'route99'" in scenery_kinds.row_faults(nowhere, maps)[0]
     assert len(scenery_kinds.row_faults({'recipes': [{'group': 'a', 'rows': [{'id': 'x', 'areas': []}, {'id': 'y'}]}]}, maps)) == 2
+    # Brilliant Diamond's words and kinds are legal for its group only.
+    bd = lambda group: {'recipes': [{'group': group, 'rows': [{'id': 'x-none', 'areas': 'none'}, {'id': 'x-num', 'areas': ['numbers']}, {'id': 'x-kinds', 'areas': ['282', '351']}]}]}
+    assert scenery_kinds.row_faults(bd('bdsp_pokemon'), maps) == []
+    assert len(scenery_kinds.row_faults(bd('letsgo_scenery'), maps)) == 4, 'no other group may name them'
     # Setup's own table.
     table = scenery_kinds.recipe_table()
     if table is None:

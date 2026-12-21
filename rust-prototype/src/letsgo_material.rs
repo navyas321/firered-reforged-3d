@@ -17,6 +17,8 @@ use std::collections::{HashMap, HashSet};
 
 pub(super) type FieldMaterial = ExtendedMaterial<StandardMaterial, LgExt>;
 
+/// The material's slot 4 holds a picture (bit i of the flags is slot i); the masked flame's first mask picture.
+const F_T4: u32 = 16;
 const F_ON: u32 = 256;
 const F_BLEND5: u32 = 512;
 const F_SIDE_UV1: u32 = 1024;
@@ -60,6 +62,15 @@ const F_POOL: u32 = 33554432;
 const F_CARD: u32 = 67108864;
 /// A flat ground or paving piece (`is_flat_ground`): the camera-line fade (S-12) never thins it (letsgo_field.wgsl, cutaway::fades_piece).
 const F_FLAT: u32 = 134217728;
+/// A Let's Go hedge (`is_hedge`: FieldTreeShader01): its leaf cards get the material's own rim colour (letsgo_field.wgsl, foliage_shading); a tree's are as before.
+const F_HEDGE: u32 = 268435456;
+/// The material is drawn with its picture read from the bottom (`picture_turn`, v -> 1 - v): Rust only, the shader never reads it; the scene
+/// animation (scene_anim.rs) reads it so a moving picture keeps its turn.
+const F_V_TURNED: u32 = 536870912;
+/// Whether a Let's Go shader is the hedge's (FieldTreeShader01). A broadleaf tree (04, 05), a conifer (02) and the grass cards are not.
+fn is_hedge(shader: &str) -> bool {
+    shader == "FieldTreeShader01"
+}
 /// Whether a field material (gf2glb's "<name>|<texture>") is ground or paving by the importer's kinds table (`scenery_kinds.kind`).
 fn is_flat_ground(material: &str) -> bool {
     static KINDS: std::sync::OnceLock<sky_band::Kinds> = std::sync::OnceLock::new();
@@ -349,6 +360,20 @@ pub(super) fn fire_mix(a: f32, b: f32, shape: f32, outer: [f32; 3], core: [f32; 
     [mix(outer[0], core[0]), mix(outer[1], core[1]), mix(outer[2], core[2]), shape.clamp(0., 1.)]
 }
 
+/// BUG-3e9810ab, design/FIRE-MASK-1221.md: a flame made from Let's Go's FireMask meshes. The importer writes the mask mesh as the flame (kind 9) with its two mask
+/// pictures in slots 4 and 5; the shader discards the pixels where the two together fall under a half and fills the rest with the core's colour. A flame with no
+/// slot-4 picture is the earlier import's whole shell, drawn as before.
+pub(super) fn flame_masked(kind: u32, flags: u32) -> bool {
+    kind == KIND_FIRE && flags & F_T4 != 0
+}
+
+/// The cut of a masked flame: true where the pixel is kept (the two mask pictures together reach a half), false where it is thrown away. The shader's
+/// `fire()` (`discard` under FLAME_CUT 0.5) is this rule.
+#[allow(dead_code)]
+pub(super) fn flame_cut(m0: f32, m1: f32) -> bool {
+    m0 * m1 >= 0.5
+}
+
 /// A Let's Go material that is an overlay decal by its own material data: BlendMode 5 (`values.BlendMode`, written as `extras.lg.blend5`;
 /// tools/letsgo/gf2glb.py `blend5=`) on a ground card (FieldGrassShader02, KIND_BLEND2) or an object card (FieldObjectShader, KIND_PLAIN) that is
 /// drawn blended (glTF alphaMode BLEND, or KIND_BLEND2's own blend): a soft-edged rock, soil or mark laid on the surface under it, written with no
@@ -445,8 +470,28 @@ pub(super) struct GlbTextures {
     /// by label, one whole read of the file for each (4,816 of the 5,976 label reads of the play test's runs of 12-14, up to 12 a model;
     /// `letsgo_swap`'s 4,502 ms frame, BUG-72b2df22, asked for six of Geodude's).
     waiting: HashSet<String>,
+    /// glb-read-twice: each wanted file's `Gltf`, from the frame the file is first wanted until none of its scenes is held. While it lives the file's
+    /// materials, and through them its pictures, live, so the frame its facts are known `take_texture` finds every picture of the FIRST read; without it
+    /// nothing held them once the scenes' materials were swapped, `hold_textures` found none and read the whole file a second time (`again`).
+    roots: HashMap<String, Handle<bevy::gltf::Gltf>>,
 }
 impl GlbTextures {
+    /// Keeps the `Gltf` of every file of `wanted` (asked once; a file already kept is left), and lets go of the ones not in `live` when it is given.
+    fn keep_roots(&mut self, server: &AssetServer, wanted: &HashSet<String>, live: Option<&HashSet<String>>) {
+        for f in wanted {
+            // mesh-never-uploaded (SEA-LOST-1221 change 5): the plain file is asked once the server knows its path, that is once the scene's read registered it
+            // (Bevy registers it after the read's first await): an earlier ask found no entry and started a second whole read with other settings, whose
+            // main-world-only copies of the meshes landed over the first read's. Until then it waits a frame. A file whose scene is loaded and whose plain path
+            // stays unknown is never asked here: the old second-read path (`again`) holds it as it did before.
+            if !self.roots.contains_key(f) && crate::models::plain_path_known(server, f) {
+                self.roots.insert(f.clone(), crate::models::load_glb(server, f.clone().into()));
+            }
+        }
+        if let Some(live) = live {
+            self.roots.retain(|f, _| live.contains(f) || wanted.contains(f));
+        }
+    }
+
     /// Holds each file of `wanted` and each one still waiting whose facts are known (the file under `root`); a file whose facts are being
     /// read waits for them, and one whose read failed is not held (its materials ask by label, as before). The number of files held now.
     fn hold_new(&mut self, wanted: HashSet<String>, root: &std::path::Path) -> usize {
@@ -657,6 +702,7 @@ pub(super) fn hold_textures(
 ) {
     let _slow = Timed::new("hold_textures");
     let wanted: HashSet<String> = held_files(&residency, new_roots.iter().map(|r| &r.0));
+    held.keep_roots(&server, &wanted, None);
     let t_count = std::time::Instant::now();
     // Each held the frame its JSON facts are known (read off the main thread: `GlbInfos`); a new scene's file waits for them.
     let counted = held.hold_new(wanted, &super::models::asset_root());
@@ -668,6 +714,7 @@ pub(super) fn hold_textures(
         let live: HashSet<String> = held_files(&residency, all_roots.iter().map(|r| &r.0));
         held.files.retain(|f, _| live.contains(f));
         held.waiting.retain(|f| live.contains(f));
+        held.keep_roots(&server, &HashSet::new(), Some(&live));
         held.infos.forget_failed(&live);
     }
     for (f, file) in held.files.iter_mut() {
@@ -795,6 +842,7 @@ pub(super) fn side_uv_cliffs(
     mut c: Commands,
     drawn: Query<(Entity, &Mesh3d, &GltfMaterialExtras, Option<&bevy::gltf::GltfMaterialName>), Without<SideUvSeen>>,
     mut meshes: ResMut<Assets<Mesh>>,
+    bounds: Res<super::cpu_copies::MeshBounds>,
 ) {
     use bevy::mesh::{Indices, VertexAttributeValues as V};
     for (entity, mesh, extras, name) in &drawn {
@@ -803,7 +851,13 @@ pub(super) fn side_uv_cliffs(
             c.entity(entity).insert(SideUvSeen);
             continue;
         }
-        let Some(m) = meshes.get(&mesh.0) else { continue };
+        let Some(m) = meshes.get(&mesh.0) else {
+            // Its bytes were let go (cpu_copies): the first entity of the mesh changed it already; not read again every frame.
+            if bounds.released(mesh.0.id()) {
+                c.entity(entity).insert(SideUvSeen);
+            }
+            continue;
+        };
         let (Some(V::Float32x3(pos)), Some(V::Float32x2(uv0)), Some(V::Float32x2(uv1))) =
             (m.attribute(Mesh::ATTRIBUTE_POSITION), m.attribute(Mesh::ATTRIBUTE_UV_0), m.attribute(Mesh::ATTRIBUTE_UV_1)) else {
             c.entity(entity).insert(SideUvSeen);
@@ -864,6 +918,9 @@ pub(super) fn swap(
             }
             if *kind == KIND_GAS {
                 gas_entity(&mut c, entity, shading.effects);
+            }
+            if flame_masked(*kind, *flags) {
+                c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
             }
             continue;
         }
@@ -938,6 +995,7 @@ pub(super) fn swap(
         let shader = lg["shader"].as_str().unwrap_or("");
         if shader.starts_with("FieldTreeShader") || shader.starts_with("FieldEncGrassShader") { flags |= F_FOLIAGE; }
         if shader.starts_with("FieldEncGrassShader") { flags |= F_GRASS; }
+        if is_hedge(shader) { flags |= F_HEDGE; }
         if lg["building"].as_u64() == Some(1) { flags |= F_BUILDING; }
         if lg["foliage"].as_u64() == Some(1) { flags |= F_LEAVES; }
         if material_name.is_some_and(|n| is_flat_ground(&n.0)) { flags |= F_FLAT; }
@@ -947,7 +1005,9 @@ pub(super) fn swap(
         let scroll: Vec<f32> = lg["scroll"].as_array().into_iter().flatten().filter_map(|x| x.as_f64()).map(|x| x as f32).collect();
         let sc = |i: usize| *scroll.get(i).unwrap_or(&0.);
         let mut std = base.clone();
-        std.uv_transform = leaf_uv_transform(shader, std.uv_transform);
+        let turn = picture_turn(shader, kind, material_name.map_or("", |n| n.0.as_str()), &path.to_string(), upright());
+        if turn { flags |= F_V_TURNED; }
+        std.uv_transform = turned_uv_transform(turn, std.uv_transform);
         std.alpha_mode = whole_water(kind, std.alpha_mode);
         if eye {
             std.reflectance = 0.;
@@ -1026,6 +1086,9 @@ pub(super) fn swap(
         }
         if kind == KIND_GAS {
             gas_entity(&mut c, entity, shading.effects);
+        }
+        if flame_masked(kind, flags) {
+            c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
         }
     }
 }
@@ -1146,6 +1209,7 @@ pub(super) fn plain_broadleaf_trees(
     mut c: Commands,
     drawn: Query<(Entity, &Mesh3d, &GltfMaterialExtras), Without<PlainSeen>>,
     mut meshes: ResMut<Assets<Mesh>>,
+    bounds: Res<super::cpu_copies::MeshBounds>,
 ) {
     for (entity, mesh, extras) in &drawn {
         let wanted = serde_json::from_str::<serde_json::Value>(&extras.value).is_ok_and(|j| wants_plain_vertices(&j["lg"]));
@@ -1153,7 +1217,12 @@ pub(super) fn plain_broadleaf_trees(
             c.entity(entity).insert(PlainSeen);
             continue;
         }
-        let Some(m) = meshes.get(&mesh.0) else { continue };
+        let Some(m) = meshes.get(&mesh.0) else {
+            if bounds.released(mesh.0.id()) {
+                c.entity(entity).insert(PlainSeen);
+            }
+            continue;
+        };
         if m.attribute(Mesh::ATTRIBUTE_COLOR).is_some() {
             if let Some(m) = meshes.get_mut(&mesh.0) {
                 plain_vertices(m);
@@ -1163,13 +1232,111 @@ pub(super) fn plain_broadleaf_trees(
     }
 }
 
-/// The picture transform a material is drawn with: a Let's Go broadleaf tree (FieldTreeShader04 or 05) reads its leaf picture from the
-/// bottom (v -> 1 - v), after any transform the file gave; every other material keeps the one it has.
-fn leaf_uv_transform(shader: &str, current: Affine2) -> Affine2 {
-    if !uses_ramp(shader) {
+/// PICTURES-FROM-THE-BOTTOM-1221, point 1: the Let's Go field shaders whose models count V from the bottom of the picture (every Let's Go model does;
+/// glTF and the game count from the top). A tiled plain picture (ground, cliff, rock, water, forest shadow, arena floor) cannot tell which way is right and
+/// is left alone; so are people, effects and the sky (kind), whatever their shader is called.
+fn turned_family(shader: &str, kind: u32) -> bool {
+    let family = ["FieldObjectShader", "FieldDefaultShader", "FieldWindowShader", "FieldTreeShader", "FieldGrassShader", "FieldEncGrassShader"];
+    family.iter().any(|f| shader.starts_with(f)) && matches!(kind, 0 | KIND_TREE | KIND_BLEND2)
+}
+
+/// Point 2: a grass card or tuft picture is a bake the importer already turned (gf2glb `_cut_card_texture`, `decoration_texture`, `_tuft_atlas_texture`);
+/// gf2glb names it `<material>|<picture>__cards` or `__tufts`.
+fn baked_upside_down(material_name: &str) -> bool {
+    let picture = material_name.split_once('|').map_or("", |(_, p)| p);
+    picture.ends_with("__cards") || picture.ends_with("__tufts")
+}
+
+/// Point 3: the files the importer wrote with V already from the top. The kit pack's models (kit.json, rooms.json pieces and slice-models.json
+/// things whose source is `buildmodel/...`) went through `whole_model`, which turns them; the door models, the riser skirts and the border strips
+/// lay their own coordinates from the top.
+#[derive(Default, Debug)]
+pub(super) struct Upright {
+    files: HashSet<String>,
+}
+
+/// Name endings of the files the importer lays from the top: `<map>_doors.glb`, `<map>_skirt.glb`, `<map>_border.glb`.
+pub(super) const UPRIGHT_ENDINGS: [&str; 3] = ["_doors.glb", "_skirt.glb", "_border.glb"];
+
+impl Upright {
+    /// Reads the three lists under `assets` (kit.json, rooms.json, slice-models.json); a list that is missing or does not read adds nothing and
+    /// logs one line.
+    pub(super) fn load(assets: &std::path::Path) -> Self {
+        let mut files = HashSet::new();
+        let read = |rel: &str| -> Option<serde_json::Value> {
+            let text = match std::fs::read_to_string(assets.join(rel)) {
+                Ok(t) => t,
+                Err(e) => {
+                    warn!("picture turn: {rel} does not read ({e}); its pieces are turned as any other file");
+                    return None;
+                }
+            };
+            serde_json::from_str(&text).map_err(|e| warn!("picture turn: {rel} is not json ({e})")).ok()
+        };
+        let from_kit = |row: &serde_json::Value| row["source"].as_str().is_some_and(|s| s.starts_with("buildmodel/"));
+        if let Some(kit) = read("letsgo/kit/kit.json") {
+            for row in kit.as_object().into_iter().flat_map(|o| o.values()) {
+                if let (true, Some(path)) = (from_kit(row), row["path"].as_str()) {
+                    files.insert(path.replace('\\', "/"));
+                }
+            }
+        }
+        if let Some(rooms) = read("letsgo/rooms/rooms.json") {
+            for room in rooms["rooms"].as_object().into_iter().flat_map(|o| o.values()) {
+                for piece in room["pieces"].as_object().into_iter().flat_map(|o| o.values()) {
+                    if let (true, Some(path)) = (from_kit(piece), piece["path"].as_str()) {
+                        files.insert(path.replace('\\', "/"));
+                    }
+                }
+            }
+        }
+        if let Some(rows) = read("models/slice-models.json") {
+            for row in rows.as_array().into_iter().flatten() {
+                if let (true, Some(file)) = (row["letsgo_pack"].as_str().is_some_and(|p| p.ends_with("buildmodel.gfpak")), row["file"].as_str()) {
+                    files.insert(file.replace('\\', "/"));
+                }
+            }
+        }
+        Self { files }
+    }
+
+    /// Whether the importer wrote the glTF file at asset path `path` with V from the top already.
+    pub(super) fn written_upright(&self, path: &str) -> bool {
+        let path = path.replace('\\', "/");
+        UPRIGHT_ENDINGS.iter().any(|e| path.ends_with(e)) || self.files.contains(&path)
+    }
+}
+
+/// Whether a field material is drawn with its picture turned (`picture_turn`): scene_anim.rs keeps the turn on a moving picture.
+pub(super) fn v_turned(m: &FieldMaterial) -> bool {
+    m.extension.p.flags & F_V_TURNED != 0
+}
+
+/// A field material drawn with its picture turned, for the scene animation's tests.
+#[cfg(test)]
+pub(super) fn turned_material_for_tests() -> FieldMaterial {
+    let mut m = FieldMaterial { base: StandardMaterial::default(), extension: LgExt::default() };
+    m.extension.p.flags |= F_V_TURNED;
+    m
+}
+
+/// The lists, read once from the install's assets.
+fn upright() -> &'static Upright {
+    static UPRIGHT: std::sync::OnceLock<Upright> = std::sync::OnceLock::new();
+    UPRIGHT.get_or_init(|| Upright::load(&super::models::asset_root()))
+}
+
+/// Whether a material of `shader` and `kind`, named `material_name` (`<name>|<picture>`), in the glTF file at asset path `path`, is drawn with its
+/// picture read from the bottom (v -> 1 - v). The only place the question is answered.
+pub(super) fn picture_turn(shader: &str, kind: u32, material_name: &str, path: &str, upright: &Upright) -> bool {
+    turned_family(shader, kind) && !baked_upside_down(material_name) && !upright.written_upright(path)
+}
+
+/// The picture transform a material is drawn with: with `turn`, (u, v) -> (u, 1 - v) after any transform the file gave; else the one it has.
+pub(super) fn turned_uv_transform(turn: bool, current: Affine2) -> Affine2 {
+    if !turn {
         return current;
     }
-    // (u, v) -> (u, 1 - v), applied after the transform the file carries.
     Affine2::from_cols(Vec2::new(1.0, 0.0), Vec2::new(0.0, -1.0), Vec2::new(0.0, 1.0)) * current
 }
 
@@ -2051,6 +2218,21 @@ mod tests {
         }
         frame(&mut app);
         assert_eq!(*app.world().get::<Visibility>(between).unwrap(), Visibility::Inherited, "the tree is behind the camera now");
+        // vp-scene-not-drawn (candidate, ruled in as a mechanism): a piece hidden on the line while it still wears its glTF material, then given
+        // its field material by `swap` (the standard one is removed), leaves this system's query: it must still be shown when the line moves off it.
+        app.world_mut().resource_mut::<crate::Simulation>().displayed = Vec3::new(10., 0., 10.);
+        for mut c in cameras.iter_mut(app.world_mut()) {
+            *c = GlobalTransform::from_translation(Vec3::new(10., 3.2, 14.));
+        }
+        frame(&mut app);
+        assert_eq!(*app.world().get::<Visibility>(between).unwrap(), Visibility::Hidden, "on the line again");
+        app.world_mut().entity_mut(between).remove::<MeshMaterial3d<StandardMaterial>>();
+        for mut c in cameras.iter_mut(app.world_mut()) {
+            *c = GlobalTransform::from_translation(Vec3::new(10., 3.2, 22.));
+        }
+        app.world_mut().resource_mut::<crate::Simulation>().displayed = Vec3::new(10., 0., 18.);
+        frame(&mut app);
+        assert_eq!(*app.world().get::<Visibility>(between).unwrap(), Visibility::Inherited, "a piece hidden on the line and then swapped to its field material is shown again");
     }
 }
 #[cfg(test)]
@@ -2075,6 +2257,49 @@ mod texture_count_tests {
     }
     /// crossing-ahead: a file held ahead of a border counts as held, in the frame it lands and at the 120-tick sweep, so its pictures are taken
     /// and kept and the crossing does not read the file a second time; one not held anywhere does not count.
+    #[test]
+    fn a_files_gltf_is_kept_from_the_first_ask_and_let_go_with_its_scenes() {
+        // glb-read-twice: the first holding of a place read its files a second time because nothing kept their pictures once the scenes' materials were
+        // swapped; the file's Gltf is kept from the frame it is first wanted (its materials keep the pictures) and let go when no scene holds it.
+        use bevy::asset::{AssetApp, AssetServer};
+        let mut app = bevy::app::App::new();
+        app.add_plugins((bevy::app::TaskPoolPlugin::default(), bevy::asset::AssetPlugin::default()));
+        app.init_asset::<bevy::gltf::Gltf>();
+        let server = app.world().resource::<AssetServer>().clone();
+        let mut held = super::GlbTextures::default();
+        let wanted: std::collections::HashSet<String> = ["letsgo/a_0.glb".to_string(), "letsgo/b_0.glb".to_string()].into();
+        // (mesh-never-uploaded: a file's Gltf is asked once the server knows its plain path, which the scene's read registers: here it is known)
+        let _known: Vec<_> = wanted.iter().map(|f| server.load::<bevy::gltf::Gltf>(f.clone())).collect();
+        held.keep_roots(&server, &wanted, None);
+        assert_eq!(held.roots.len(), 2, "both files' Gltf are kept the frame they are first wanted");
+        let first = held.roots["letsgo/a_0.glb"].id();
+        held.keep_roots(&server, &wanted, None);
+        assert_eq!(held.roots["letsgo/a_0.glb"].id(), first, "a file already kept is not asked again");
+        let live: std::collections::HashSet<String> = ["letsgo/a_0.glb".to_string()].into();
+        held.keep_roots(&server, &std::collections::HashSet::new(), Some(&live));
+        assert!(held.roots.contains_key("letsgo/a_0.glb") && !held.roots.contains_key("letsgo/b_0.glb"), "the one no scene holds is let go");
+    }
+    /// mesh-never-uploaded (SEA-LOST-1221 change 5): a file's Gltf is asked only when the server already knows its plain path (the scene's read registered it, so the
+    /// ask reads nothing); before that the plain ask started a second read of the whole file with other settings, the main-world-only copies of its meshes landing over
+    /// the first. A file whose plain path stays unknown is left to the old second-read path (`again`), never asked here; once the path is known it is kept.
+    #[test]
+    fn a_root_is_asked_only_when_the_server_knows_the_plain_path() {
+        use bevy::asset::{AssetApp, AssetServer};
+        let mut app = bevy::app::App::new();
+        app.add_plugins((bevy::app::TaskPoolPlugin::default(), bevy::asset::AssetPlugin::default()));
+        app.init_asset::<bevy::gltf::Gltf>();
+        let server = app.world().resource::<AssetServer>().clone();
+        let mut held = super::GlbTextures::default();
+        let wanted: std::collections::HashSet<String> = ["letsgo/a_0.glb".to_string()].into();
+        for _ in 0..3 {
+            held.keep_roots(&server, &wanted, None);
+        }
+        assert!(held.roots.is_empty(), "the plain path is unknown: no ask, no second read");
+        assert!(server.get_path_id("letsgo/a_0.glb").is_none(), "and the ask did not register it either");
+        let _scene_read = server.load::<bevy::gltf::Gltf>("letsgo/a_0.glb");
+        held.keep_roots(&server, &wanted, None);
+        assert!(held.roots.contains_key("letsgo/a_0.glb"), "the path is known: the file's Gltf is kept (each file still read once)");
+    }
     #[test]
     fn a_file_held_ahead_of_a_border_is_a_held_file() {
         use bevy::asset::{AssetApp, AssetServer, Handle};
@@ -2317,7 +2542,7 @@ pub(super) fn fade_diag(
 const CLEAR_EYE: f32 = 1.2;
 pub(super) fn clear_near_eye(
     line: Res<FadeLine>,
-    mut pieces: Query<(Entity, &GlobalTransform, &bevy::camera::primitives::Aabb, &mut Visibility), (With<Mesh3d>, With<MeshMaterial3d<StandardMaterial>>)>,
+    mut pieces: Query<(Entity, &GlobalTransform, &bevy::camera::primitives::Aabb, &mut Visibility, Has<MeshMaterial3d<StandardMaterial>>), With<Mesh3d>>,
     mut hidden: Local<HashSet<Entity>>,
 ) {
     // The same line the shader reads (the fade's strength is a.w: 0 indoors, in a battle's own scene, with the fade off).
@@ -2326,9 +2551,14 @@ pub(super) fn clear_near_eye(
         return;
     }
     let (eye, head) = (line.0.a.truncate(), line.0.b.truncate());
-    for (e, g, aabb, mut vis) in &mut pieces {
+    for (e, g, aabb, mut vis, standard) in &mut pieces {
+        // A piece this system hid stays in the loop after `swap` gave it its field material (the field shader dithers it itself), so it is shown again
+        // when the line leaves it; a piece it never hid, and not standard, is not its business.
+        if !standard && !hidden.contains(&e) {
+            continue;
+        }
         let mut hide = false;
-        if on {
+        if on && standard {
             let m = g.affine().matrix3.abs();
             let centre = g.affine().transform_point3a(aabb.center);
             let half = m * aabb.half_extents;
@@ -2916,7 +3146,7 @@ mod plain_tree_tests {
         fn count(mut r: MessageReader<AssetEvent<Mesh>>, mut n: ResMut<Edits>) {
             n.0 += r.read().filter(|e| matches!(e, AssetEvent::Modified { .. })).count();
         }
-        app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Mesh>().init_resource::<Edits>().add_systems(Update, (plain_broadleaf_trees, count).chain());
+        app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Mesh>().init_resource::<Edits>().init_resource::<super::cpu_copies::MeshBounds>().add_systems(Update, (plain_broadleaf_trees, count).chain());
         let (kit, pallet, conifer);
         {
             let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
@@ -2952,30 +3182,149 @@ mod plain_tree_tests {
 }
 
 #[cfg(test)]
-mod leaf_from_bottom_tests {
+mod picture_turn_tests {
     use super::*;
 
-    /// A broadleaf tree's leaf picture is read from the bottom: a card's (u, v) reads the picture at (u, 1 - v); the transform is on the
-    /// material, so no mesh is written and a mesh shared by many trees is read the same by all of them.
+    const FAMILIES: [(&str, u32); 10] = [
+        ("FieldObjectShader", 0), ("FieldObjectShader_Emission", 0), ("FieldObjectShader_room", 0), ("FieldDefaultShader", 0), ("FieldWindowShader", 0),
+        ("FieldTreeShader01", KIND_TREE), ("FieldTreeShader02", KIND_TREE), ("FieldTreeShader04", KIND_TREE), ("FieldTreeShader05", KIND_TREE),
+        ("FieldGrassShader02", KIND_BLEND2),
+    ];
+
+    fn turn_of(shader: &str, kind: u32, name: &str, path: &str, up: &Upright) -> bool {
+        picture_turn(shader, kind, name, path, up)
+    }
+
+    fn at_quarter(turn: bool) -> Vec2 {
+        turned_uv_transform(turn, Affine2::IDENTITY).transform_point2(Vec2::new(0.25, 0.1))
+    }
+
+    /// 1. Every plain Let's Go family counts V from the bottom: a scene's material is turned, (0.25, 0.1) is read at (0.25, 0.9).
     #[test]
-    fn a_broadleaf_crown_reads_its_leaf_picture_from_the_bottom() {
-        for shader in ["FieldTreeShader04", "FieldTreeShader05"] {
-            let t = leaf_uv_transform(shader, Affine2::IDENTITY);
-            let p = t.transform_point2(Vec2::new(0.25, 0.1));
-            assert!((p - Vec2::new(0.25, 0.9)).length() < 1e-6, "{shader}: {p:?}");
+    fn every_plain_let_s_go_family_is_read_from_the_bottom() {
+        for (shader, kind) in FAMILIES {
+            let name = if kind == KIND_BLEND2 { "soil12_com|soil12_com__rockmask01_com__mask" } else { "wall01_area02|wall01_area02" };
+            let turn = turn_of(shader, kind, name, "letsgo/viridian_5.glb", &Upright::default());
+            assert!(turn, "{shader} is turned");
+            assert!((at_quarter(turn) - Vec2::new(0.25, 0.9)).length() < 1e-6, "{shader}: {:?}", at_quarter(turn));
         }
     }
 
-    /// Conifers, hedges, plants and trunks keep the transform they have; a transform the file gave is kept, the flip comes after it.
+    /// 2. A conifer reads its picture from the bottom and still has no ramp (its second picture is a colour picture).
     #[test]
-    fn nothing_but_a_broadleaf_crown_is_flipped_and_a_files_own_transform_is_kept() {
-        let own = Affine2::from_scale_angle_translation(Vec2::new(2.0, 3.0), 0.0, Vec2::new(0.5, 0.0));
-        for shader in ["FieldTreeShader02", "FieldTreeShader01", "FieldObjectShader", "FieldGrassShader04", ""] {
-            assert_eq!(leaf_uv_transform(shader, own), own, "{shader:?} is left as it is");
+    fn a_conifer_is_read_from_the_bottom_and_still_has_no_ramp() {
+        assert!(turn_of("FieldTreeShader02", KIND_TREE, "tree08_01|tree08_01", "letsgo/celadon_3.glb", &Upright::default()));
+        assert!(!uses_ramp("FieldTreeShader02"));
+        assert!(!uses_ramp("FieldTreeShader01"));
+        assert_eq!(tree_bits(KIND_TREE, "FieldTreeShader02", 0b10), 0);
+        assert_eq!(tree_bits(KIND_TREE, "FieldTreeShader01", 0b10), 0);
+    }
+
+    /// 3. A grass card or tuft picture is a bake the importer turned: left as written.
+    #[test]
+    fn a_baked_grass_card_is_left_as_written() {
+        for (shader, name) in [
+            ("FieldGrassShader01", "grass01_com|grass01_com__grassdecoration01_com__cards"),
+            ("FieldGrassShader02", "grass01_com_plane02|grass01_com__grassdecoration01_com__cards"),
+            ("FieldGrassShader04", "grass08_1_com|grass08_1_com__tufts"),
+            ("FieldGrassShader05", "grass08_2_com|grass08_2_com__tufts"),
+        ] {
+            assert!(!turn_of(shader, KIND_BLEND2, name, "letsgo/route24_0.glb", &Upright::default()), "{shader} {name}");
         }
-        let flipped = leaf_uv_transform("FieldTreeShader05", own);
+        let own = Affine2::from_scale_angle_translation(Vec2::new(2.0, 3.0), 0.0, Vec2::new(0.5, 0.0));
+        assert_eq!(turned_uv_transform(false, own), own);
+    }
+
+    /// 4. Ground, cliff, rock, water, forest shadow, arena floor and the sky are tiled or not told by a picture: left as written.
+    #[test]
+    fn ground_cliff_rock_water_and_sky_are_left_as_written() {
+        for (shader, kind) in [
+            ("FieldGroundShader01", 0), ("FieldCliffShader01", 0), ("FieldCliffShader02", 0), ("FieldRockShader", 0), ("FieldRockShader02", 0),
+            ("FieldWaterShader01", KIND_WATER), ("FieldWaterShader02", KIND_WAVE), ("FieldForestShadowShader", 0), ("FieldBattleShader01", 0),
+            ("FieldObjectShader", KIND_SKY),
+        ] {
+            assert!(!turn_of(shader, kind, "x|x", "letsgo/viridian_5.glb", &Upright::default()), "{shader} kind {kind}");
+        }
+    }
+
+    fn lists() -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!("fr3d_upright_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("letsgo/kit")).unwrap();
+        std::fs::create_dir_all(root.join("letsgo/rooms")).unwrap();
+        std::fs::create_dir_all(root.join("models")).unwrap();
+        std::fs::write(root.join("letsgo/kit/kit.json"), r#"{"boulder": {"path": "letsgo/kit/boulder.glb", "source": "buildmodel/kairiki_rock"},
+            "signpost": {"path": "letsgo/kit/signpost.glb", "source": "area02/road001_00:sign"}}"#).unwrap();
+        std::fs::write(root.join("letsgo/rooms/rooms.json"), r#"{"rooms": {"Center": {"pieces": {
+            "machine": {"path": "letsgo/rooms/center_machine.glb", "source": "buildmodel/pc_machine:machine"},
+            "table": {"path": "letsgo/rooms/lab_table.glb", "source": "t001r03/t001r0302_00:table"}}}}}"#).unwrap();
+        std::fs::write(root.join("models/slice-models.json"), r#"[
+            {"key": "thing_fossil", "file": "models/thing_fossil/thing_fossil.glb", "letsgo_pack": "bin/archive/field/buildmodel.gfpak"},
+            {"key": "thing_exhibit", "file": "models/thing_exhibit/thing_exhibit.glb", "letsgo_pack": "bin/field/model/t003r01/t003r0101_00.gfbmdl"}]"#).unwrap();
+        root
+    }
+
+    /// 5. A file the importer wrote upright is not turned again, a file of the same material and shader written as read is: only the file decides.
+    #[test]
+    fn a_file_the_importer_wrote_upright_is_not_turned_again() {
+        let root = lists();
+        let up = Upright::load(&root);
+        for path in ["letsgo/kit/boulder.glb", "letsgo/rooms/center_machine.glb", "models/thing_fossil/thing_fossil.glb"] {
+            assert!(!turn_of("FieldObjectShader", 0, "m|m", path, &up), "{path}");
+        }
+        for path in ["letsgo/kit/signpost.glb", "letsgo/rooms/lab_table.glb", "models/thing_exhibit/thing_exhibit.glb"] {
+            assert!(turn_of("FieldObjectShader", 0, "m|m", path, &up), "{path}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 6. Door panels, riser skirts and border strips lay their own coordinates from the top; the map's own files are turned.
+    #[test]
+    fn door_panels_riser_skirts_and_border_strips_are_not_turned() {
+        for path in ["letsgo/celadon_doors.glb", "letsgo/cerulean_skirt.glb", "letsgo/viridian_border.glb"] {
+            assert!(!turn_of("FieldObjectShader", 0, "m|m", path, &Upright::default()), "{path}");
+        }
+        for path in ["letsgo/celadon_10.glb", "letsgo/celadon_fills.glb", "letsgo/celadon_things.glb", "letsgo/celadon_bank.glb", "letsgo/battle/btl_N_grass.glb"] {
+            assert!(turn_of("FieldObjectShader", 0, "m|m", path, &Upright::default()), "{path}");
+        }
+    }
+
+    /// 7. People, Pokemon and other games' models are untouched.
+    #[test]
+    fn people_pokemon_and_other_games_models_are_untouched() {
+        assert!(!turn_of("FieldObjectShader", KIND_CHAR, "m|m", "models/red/red.glb", &Upright::default()));
+        for shader in ["PokemonShader", "CharaShader", "", "BdspObjectShader", "EffectShader"] {
+            assert!(!turn_of(shader, 0, "m|m", "models/x/x.glb", &Upright::default()), "{shader}");
+        }
+    }
+
+    /// 8. The turn comes after a file's own transform, once; without it the transform is as it was.
+    #[test]
+    fn the_turn_comes_after_a_files_own_transform_and_once() {
+        let own = Affine2::from_scale_angle_translation(Vec2::new(2.0, 3.0), 0.0, Vec2::new(0.5, 0.0));
         let p = own.transform_point2(Vec2::new(0.25, 0.1));
-        assert!((flipped.transform_point2(Vec2::new(0.25, 0.1)) - Vec2::new(p.x, 1.0 - p.y)).length() < 1e-6);
+        assert!((turned_uv_transform(true, own).transform_point2(Vec2::new(0.25, 0.1)) - Vec2::new(p.x, 1.0 - p.y)).length() < 1e-6);
+        assert_eq!(turned_uv_transform(false, own), own);
+    }
+
+    /// 9. A cliff's side set is turned once: the rule leaves cliff kinds alone and the side picture still reads (u1, 1 - v1).
+    #[test]
+    fn a_cliff_side_is_turned_once() {
+        assert!(!turn_of("FieldCliffShader01", 0, "cliff01_com_grass01_com|cliff01_com", "letsgo/route24_0.glb", &Upright::default()));
+        let lg = serde_json::json!({"side_uv": 1});
+        assert!(wants_side_uv(&lg, Some("cliff01_com_grass01_com|cliff01_com")));
+        let pos = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]];
+        let out = side_uv_from_second_set(&pos, &[[0.5, 0.5]; 3], &[[0.3, 0.2]; 3], &[0, 1, 2]);
+        assert_eq!(out[0], [0.3, 0.8], "a side face reads (u1, 1 - v1) and nothing turns it again");
+    }
+
+    /// 10. A missing list adds nothing and stops nothing: a map scene is still turned.
+    #[test]
+    fn a_missing_list_turns_nothing_extra_and_stops_nothing() {
+        let up = Upright::load(&std::env::temp_dir().join(format!("fr3d_no_lists_{}", std::process::id())));
+        assert!(up.files.is_empty());
+        assert!(turn_of("FieldObjectShader", 0, "m|m", "letsgo/viridian_5.glb", &up));
+        assert!(!turn_of("FieldObjectShader", 0, "m|m", "letsgo/viridian_doors.glb", &up), "the name endings need no list");
     }
 
     /// The ramp is read at the second coordinates, not the leaf picture's: the shader's ramp block never reads `in.uv `, so the flip cannot move it.
@@ -2986,5 +3335,84 @@ mod leaf_from_bottom_tests {
         let block = body.split("F_T1").nth(1).unwrap().split("let lit").next().unwrap();
         assert!(!block.contains("in.uv "), "{block}");
         assert!(!block.contains("in.uv)"), "{block}");
+    }
+
+    /// vp-hedge-cards (G8): a hedge (FieldTreeShader01) is the one foliage that takes the material's own rim colour, and the shader adds it from
+    /// `rim_color` at the edge facing away, at the leaf's level; a tree (04, 05), a conifer (02) and the grass cards keep what they had.
+    #[test]
+    fn a_hedge_takes_the_materials_rim_colour_and_a_tree_does_not() {
+        assert!(is_hedge("FieldTreeShader01"), "the hedge");
+        for no in ["FieldTreeShader02", "FieldTreeShader04", "FieldTreeShader05", "FieldEncGrassShader01", "FieldObjectShader", ""] {
+            assert!(!is_hedge(no), "{no} is not a hedge");
+        }
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains(&format!("const F_HEDGE: u32 = {}u;", F_HEDGE)), "the shader holds F_HEDGE with Rust's value");
+        let body = shader.split("fn foliage_shading(").nth(1).expect("foliage_shading").split("\n}\n").next().unwrap();
+        let rim = body.split("F_HEDGE").nth(1).expect("the hedge's rim line");
+        assert!(rim.contains("lg.rim_color.rgb"), "the rim is the material's rim colour: {rim}");
+        assert!(rim.contains("lg.rim.x"), "at the strength the file gives: {rim}");
+        assert!(rim.contains("pow(1.0 - ndv, 3.0)"), "at the edge, as the other rims: {rim}");
+        assert!(rim.contains("level"), "at the leaf's own level: {rim}");
+        let crown = body.split("F_T1").nth(1).unwrap().split("let lit").next().unwrap();
+        assert!(!crown.contains("F_HEDGE"), "a crown's own block is not touched: {crown}");
+    }
+}
+
+#[cfg(test)]
+mod flame_mask_tests {
+    use super::*;
+
+    /// BUG-3e9810ab (design/FIRE-MASK-1221.md): a flame made from Let's Go's mask meshes is cut by its two mask pictures; the shader's `fire()` is `flame_cut`.
+    #[test]
+    fn a_flame_is_kept_where_the_two_masks_together_reach_a_half() {
+        assert!(flame_cut(1., 1.));
+        assert!(!flame_cut(1., 0.));
+        assert!(!flame_cut(0., 1.));
+        assert!(!flame_cut(0.4, 1.));
+    }
+
+    /// Only a flame that carries a mask picture (slot 4) is the masked one; a flame made before has none, and the gas keeps its own way.
+    #[test]
+    fn a_flame_with_a_mask_picture_is_the_masked_one_and_nothing_else_is() {
+        assert!(flame_masked(KIND_FIRE, F_T4));
+        assert!(flame_masked(KIND_FIRE, F_T4 | 3));
+        assert!(!flame_masked(KIND_FIRE, 3), "a flame of the earlier import (no mask picture) is drawn as it was");
+        assert!(!flame_masked(KIND_GAS, F_T4));
+        assert!(!flame_masked(0, F_T4));
+    }
+
+    /// The shader draws the masked flame: it discards by the two mask pictures, slides them by `scroll_b`, takes the colour pictures at the second UV set scaled by
+    /// `scroll_a`; the gas holds none of it.
+    #[test]
+    fn the_shader_cuts_the_flame_by_its_masks_and_colours_it_at_the_second_uv_set() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let body = shader.split("fn fire(").nth(1).expect("a fire() function").split("\n}\n").next().unwrap();
+        for word in ["discard", "t4_tex", "t5_tex", "in.uv_b", "lg.scroll_a", "lg.scroll_b", "FLAME_CUT"] {
+            assert!(body.contains(word), "fire() holds {word}");
+        }
+        assert!(shader.contains("const FLAME_CUT: f32 = 0.5;"), "the cut is the same half as flame_cut");
+        let gas = shader.split("fn gas(").nth(1).expect("a gas() function").split("\n}\n").next().unwrap();
+        for word in ["FLAME_CUT", "scroll_b"] {
+            assert!(!gas.contains(word), "gas() has no {word}");
+        }
+        assert!(body.contains("if ((lg.flags & F_T4) != 0u)"), "the cut is only for a flame with a mask picture");
+    }
+
+    /// The masked flame leaves the blended phase and the shadow passes: the pipeline key did not grow, and swap gives the entity no shadow.
+    #[test]
+    fn a_masked_flame_adds_nothing_to_the_pipeline_key_and_swap_gives_it_no_shadow() {
+        let plain = LgExt::default();
+        let flame = LgExt { p: LgParams { flags: F_T4 | 3, ..Default::default() }, ..Default::default() };
+        assert_eq!(LgKey::from(&flame).decal, LgKey::from(&plain).decal);
+        let src = include_str!("letsgo_material.rs");
+        assert!(src.matches("flame_masked(kind, ").count() >= 2, "the made path and the cached path both give the masked flame no shadow");
+        assert!(src.contains("NotShadowReceiver"));
+    }
+
+    /// The shared F_T4 bit is the shader's.
+    #[test]
+    fn the_shader_holds_f_t4_with_rusts_value() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains(&format!("const F_T4: u32 = {}u;", F_T4)));
     }
 }

@@ -10,14 +10,17 @@ a pair of leaves (the Center, the Gym, the Mart) is centred on it, and z is the 
 A door belongs to the doorway whose box holds it (its frames: one doorway may be drawn as several), one doorway to one instance; what is left over
 on either side is returned, never guessed at (the import lists it, and the test on the game's own data for Pallet Town and Viridian City requires none).
 """
+import math
 import os
 import re
 import struct
 
+import gfbanm
 import gfpak
 from cave_arrival import _tab, _ref, _vec, _u32, _q
 
 MODEL_DIR = 'bin/field/model/buildmodel/'
+MOTION_DIR = os.path.join('bin', 'field', 'model', 'anm')   # a door model's motion: <door model>.gfbanm beside the other motion files
 ZONE_NAMES = os.path.join('bin', 'field', 'param', 'placement', 'table', 'ZoneNameHashTable.tbl')
 
 
@@ -260,6 +263,7 @@ def check_rotation(inst):
         raise DoorPanelError('door instance %s at (%.0f, %.0f) is turned %s: not placed' % (inst['model'], inst['x'], inst['z'], inst['rot']))
 
 
+_NO_MOTION_SAID = set()   # the door models said once in this process to have no motion file
 _NOT_EXPORTED = {}   # texdir: why export_textures did not export its pictures in this process (export_models then makes no door from them)
 
 
@@ -278,9 +282,93 @@ def export_textures(romfs, texdir):
         raise
 
 
-def export_models(romfs, texdir, out, names, prefix=''):
+TOLERANCE = 1e-3      # how far a turn may be from a pure turn about y, and a scale from 1, before a door's motion is refused (the files' own are 1e-6)
+
+
+def motion_file(romfs, name):
+    """The bytes of the door model `name`'s motion file (`<name>.gfbanm` under bin/field/model/anm), or None when the player's files have none for it
+    (the door then keeps the movement it had before: a swing of 90 degrees, or a slide of its width)."""
+    path = os.path.join(romfs, MOTION_DIR, name + '.gfbanm')
+    if not os.path.isfile(path):
+        return None
+    with open(path, 'rb') as f:
+        return f.read()
+
+
+def _at(keys, frame):
+    """A track's value at `frame`: its keys [(frame, tuple)] read evenly between the two keys that hold the frame, the first key's before the first,
+    the last key's after the last."""
+    if frame <= keys[0][0]:
+        return keys[0][1]
+    for (f0, v0), (f1, v1) in zip(keys, keys[1:]):
+        if frame <= f1:
+            w = (frame - f0) / (f1 - f0)
+            return tuple(a + (b - a) * w for a, b in zip(v0, v1))
+    return keys[-1][1]
+
+
+def _yaw(q, name):
+    """The turn about y (radians) of the quaternion (x, y, z, w) `q`; a turn about another axis than y is refused by name."""
+    x, y, z, w = q
+    if abs(x) > TOLERANCE or abs(z) > TOLERANCE:
+        raise DoorPanelError('the motion of %s turns about an axis other than y (%s): not read' % (name, [round(c, 4) for c in q]))
+    return 2.0 * math.atan2(y, w)
+
+
+def leaf_keys(anim, leaf, unit):
+    """The keys of one leaf (`leaf`: kit.whole_model's dict for the bone: `name`, `joint`, `rot`) from the motion file `anim` (gfbanm.load): [[frame,
+    turn, [dx, dy, dz]]], one at every frame either of the bone's tracks has a key (the file's own, as it is: nothing is made up between them). `turn`
+    is the turn about y in radians, `dx dy dz` the shift of the joint, both from the leaf's pose at the file's first frame, which is where the model is
+    laid; the shift is in the file's size of a model unit (`unit`: the glb's). A bone the file does not move has no keys (the leaf stands). A turn
+    about another axis than y, a scale other than 1 and a joint that is itself turned about another axis than y are refused by name (DoorPanelError)."""
+    if abs(leaf['rot'][0]) > TOLERANCE or abs(leaf['rot'][2]) > TOLERANCE:
+        raise DoorPanelError('the joint %s of the door model is turned about an axis other than y: not read' % leaf['name'])
+    bone = anim['bones'].get(leaf['name'])
+    if bone is None:
+        return []
+    for _, sc in bone['scale'] or []:
+        if any(abs(c - 1.0) > TOLERANCE for c in sc):
+            raise DoorPanelError('the motion of %s scales it (%s): not read' % (leaf['name'], [round(c, 4) for c in sc]))
+    rot = [(f, (_yaw(q, leaf['name']),)) for f, q in bone['rot'] or []]
+    trans = [(f, tuple(v)) for f, v in bone['trans'] or []]
+    frames = sorted({f for f, _ in rot} | {f for f, _ in trans})
+    if not frames:
+        return []
+    if rot:   # a turn is one number: the yaw of the quaternion at each key, continued past a half turn so two keys never go the long way round
+        for k in range(1, len(rot)):
+            while rot[k][1][0] - rot[k - 1][1][0] > math.pi:
+                rot[k] = (rot[k][0], (rot[k][1][0] - 2 * math.pi,))
+            while rot[k][1][0] - rot[k - 1][1][0] < -math.pi:
+                rot[k] = (rot[k][0], (rot[k][1][0] + 2 * math.pi,))
+    turn0 = _at(rot, frames[0])[0] if rot else 0.0
+    at0 = _at(trans, frames[0]) if trans else (0.0, 0.0, 0.0)
+    out = []
+    for f in frames:
+        turn = (_at(rot, f)[0] - turn0) if rot else 0.0
+        shift = [(a - b) * unit for a, b in zip(_at(trans, f), at0)] if trans else [0.0, 0.0, 0.0]
+        out.append([f, round(turn, 6), [round(c, 6) for c in shift]])
+    return out
+
+
+def motion(anim, leaves, unit):
+    """The motion a door model of the player's files has, for the `leaves` kit.whole_model made of it: [{node: 'leaf<n>', joint: the bone's name,
+    place: its joint's place in the glb's units, keys: leaf_keys}] and the last frame of the file (`length`: the frame count less one, or the last key
+    when a key is past it) that an amount of 1 is."""
+    out, last = [], max(0, anim['frames'] - 1)
+    for k, leaf in enumerate(leaves):
+        keys = leaf_keys(anim, leaf, unit)
+        last = max([last] + [key[0] for key in keys])
+        out.append(dict(node='leaf%d' % k, joint=leaf['name'], place=[round(c * unit, 6) for c in leaf['joint']], keys=keys))
+    return out, last
+
+
+def export_models(romfs, texdir, out, names, prefix='', log=print):
     """Each door model in `names` as <out>/<prefix>door_<name>.glb (its own origin kept, 0.01 scale: import_letsgo_kit.whole_model).
-    {name: dict(file, centre_x (model units), size, bounds (the box from the origin, [low, high] of x, y, z in model units), unit (the file's size of a model unit))}."""
+    {name: dict(file, centre_x (model units), size, bounds (the box from the origin, [low, high] of x, y, z in model units), unit (the file's size of a model unit),
+    leaves (None, or the door's motion: `motion`), length (the motion's last frame))}.
+    A door model that has a motion file in the player's files (`motion_file`) is written as one node per leaf, `leaf<n>`, each at its joint, and `leaves`
+    says how each moves (the file's own keys); one with none is written whole, as it was, and said once in `log`. A motion file that cannot be read, or
+    a model that does not split by its bones, is a DoorPanelError: no door panels for that map (door_step)."""
     import import_letsgo_kit as kit
     if texdir in _NOT_EXPORTED:
         raise DoorPanelError('the door pictures were not exported to %s (%s)' % (texdir, _NOT_EXPORTED[texdir]))
@@ -292,6 +380,22 @@ def export_models(romfs, texdir, out, names, prefix=''):
     made = {}
     for name in sorted(names):
         dst = os.path.join(out, '%sdoor_%s.glb' % (prefix, name))
-        info = kit.whole_model(model_file(files, name), texdir, dst, keep_origin=True)
-        made[name] = dict(file=dst, centre_x=info['centre_x'], size=info['size'], bounds=info['bounds'], unit=info['unit'])
+        raw = motion_file(romfs, name)
+        anim = None
+        if raw is not None:
+            try:
+                anim = gfbanm.load(raw)
+            except Exception as e:
+                raise DoorPanelError('the motion file of the door model %s cannot be read: %s: %s' % (name, type(e).__name__, e))
+            if anim['frames'] <= 0 or not anim['bones']:
+                raise DoorPanelError('the motion file of the door model %s holds no motion' % name)
+        elif name not in _NO_MOTION_SAID:
+            _NO_MOTION_SAID.add(name)
+            log('door panels: the door model %s has no motion file in the game files: its door keeps the movement of one piece' % name)
+        try:
+            info = kit.whole_model(model_file(files, name), texdir, dst, keep_origin=True, split=anim is not None)
+        except ValueError as e:
+            raise DoorPanelError('the door model %s: %s' % (name, e))
+        leaves, length = (None, 0) if anim is None else motion(anim, info['leaves'], info['unit'])
+        made[name] = dict(file=dst, centre_x=info['centre_x'], size=info['size'], bounds=info['bounds'], unit=info['unit'], leaves=leaves, length=length)
     return made

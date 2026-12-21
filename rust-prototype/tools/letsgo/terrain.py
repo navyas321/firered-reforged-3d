@@ -5,7 +5,7 @@
 - tree_filter(): per-tree culling so Let's Go trees only stand where FireRed has a
   blocking tile (the walkable layout stays FireRed's).
 """
-import math, json
+import math, json, heapq, statistics
 import numpy as np
 from gf2glb import decode_vertices
 import scenery_kinds
@@ -19,23 +19,26 @@ def is_ground(name, cave=False):
 def cover(a, b, c, res, W, H):
     """The grid samples (j, i, height) a triangle (points in tile units) covers: sample (i, j) is at tile coordinates
     ((i + 0.5)/res - 0.5, (j + 0.5)/res - 0.5)."""
-    xs = (np.array([a[0], b[0], c[0]]) + 0.5) * res - 0.5
-    zs = (np.array([a[2], b[2], c[2]]) + 0.5) * res - 0.5
-    x0, x1 = max(0, int(math.floor(xs.min()))), min(W - 1, int(math.ceil(xs.max())))
-    z0, z1 = max(0, int(math.floor(zs.min()))), min(H - 1, int(math.ceil(zs.max())))
+    # import-hot-spots: plain floats (436,090 calls on one map's water pass, each making two numpy arrays); the same IEEE operations in the same order.
+    xs = [(a[0] + 0.5) * res - 0.5, (b[0] + 0.5) * res - 0.5, (c[0] + 0.5) * res - 0.5]
+    zs = [(a[2] + 0.5) * res - 0.5, (b[2] + 0.5) * res - 0.5, (c[2] + 0.5) * res - 0.5]
+    x0, x1 = max(0, int(math.floor(min(xs)))), min(W - 1, int(math.ceil(max(xs))))
+    z0, z1 = max(0, int(math.floor(min(zs)))), min(H - 1, int(math.ceil(max(zs))))
     if x0 > x1 or z0 > z1:
         return
     d = (zs[1] - zs[2]) * (xs[0] - xs[2]) + (xs[2] - xs[1]) * (zs[0] - zs[2])
     if abs(d) < 1e-9:
         return
+    ya, yb, yc = a[1], b[1], c[1]
+    A1, B1, A2, B2 = zs[1] - zs[2], xs[2] - xs[1], zs[2] - zs[0], xs[0] - xs[2]
     for j in range(z0, z1 + 1):
         for i in range(x0, x1 + 1):
-            l1 = ((zs[1] - zs[2]) * (i - xs[2]) + (xs[2] - xs[1]) * (j - zs[2])) / d
-            l2 = ((zs[2] - zs[0]) * (i - xs[2]) + (xs[0] - xs[2]) * (j - zs[2])) / d
+            l1 = (A1 * (i - xs[2]) + B1 * (j - zs[2])) / d
+            l2 = (A2 * (i - xs[2]) + B2 * (j - zs[2])) / d
             l3 = 1 - l1 - l2
             if l1 < -1e-4 or l2 < -1e-4 or l3 < -1e-4:
                 continue
-            yield j, i, l1 * a[1] + l2 * b[1] + l3 * c[1]
+            yield j, i, l1 * ya + l2 * yb + l3 * yc
 
 
 def _bone_path(m, i):
@@ -104,13 +107,78 @@ def ground_footprint(m, root, width, height, res, where, cave=False):
     return out
 
 
-def heightmap(m, root, width, height, res=4, holes=False, cave=False, along_rows=False, walkable=None):
+STAND_TOL = 0.05      # a tile: how far the model's own surface may stand off the height the game walks on and still be the ground there (settle_bare_grid's)
+STAND_NORMAL = 0.5    # the y of a unit normal from which a face is stood on (a ramp), not a wall
+
+
+def stood_on(m, root, width, height, res, grid, offset=0.0, tol=STAND_TOL, cave=False):
+    """holes-paving: the samples (a boolean grid, rows of the map's sample grid) that a model's own up-facing ground surface (what `heightmap` is made of: ground,
+    paving, rock outside a cave; never a roof, a prop's top or a deck) covers at the height the game walks on there: `grid` (the game's height of each sample)
+    within `tol` of the surface's height + `offset` (the model's move onto the map). Such a sample is no hole: the model's surface stays and the game lays no
+    ground (no grass, no terrace face) over it. A prop's fill is no ground (SF-5c). Not for a cave (its floor is bent or levelled by its own rules)."""
+    tx, tz, s = root
+    W, H = width * res, height * res
+    out = [[False] * W for _ in range(H)]
+    fills = prop_fill_vertices(m, root, cave)
+    for gi, grp in enumerate(m['groups']):
+        mesh = m['meshes'][grp['mesh']]
+        n, cols = decode_vertices(mesh)
+        pts = np.array([(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]], dtype=np.float32)
+        fill = fills.get(gi, ())
+        for poly in mesh['polys']:
+            name = m['materials'][poly['material']]['name'] or ''
+            if not is_ground(name, cave) or _statue(m, grp, name):
+                continue
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                if f[t] in fill:
+                    continue
+                a, b, c = pts[f[t]], pts[f[t + 1]], pts[f[t + 2]]
+                if signed_normal_y((a, b, c)) < STAND_NORMAL:
+                    continue
+                for j, i, y in cover(a, b, c, res, W, H):
+                    if abs(grid[j][i] - (y + offset)) <= tol:
+                        out[j][i] = True
+    return out
+
+
+def wall_keys_that_go(m, root, cave, covered):
+    """Rule D 2 (vp-ground-cut): the keys (`area_rules.tri_key` of a triangle's middle x, z and top, model units: what `drop` is told) of the ground
+    model's walls that go because the top they hold up is cut away whole (`covered(tri)`: three (x, y, z) points, tile units). The triangles judged are
+    the ones `ground_footprint` reads (a prop's fill is no ground)."""
+    import area_rules
+    import ground_cut
+    tx, tz, s = root
+    fills = prop_fill_vertices(m, root, cave)
+    tris, keys = [], []
+    for gi, grp in enumerate(m['groups']):
+        mesh = m['meshes'][grp['mesh']]
+        n, cols = decode_vertices(mesh)
+        raw = cols[0]
+        fill = fills.get(gi, ())
+        for poly in mesh['polys']:
+            name = m['materials'][poly['material']]['name'] or ''
+            if not is_ground(name, cave) or _statue(m, grp, name):
+                continue
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                if f[t] in fill:
+                    continue
+                ids = f[t:t + 3]
+                tris.append([(raw[v][0] * s + tx, raw[v][1] * s, raw[v][2] * s + tz) for v in ids])
+                keys.append(area_rules.tri_key(sum(raw[v][0] for v in ids) / 3, sum(raw[v][2] for v in ids) / 3, max(raw[v][1] for v in ids)))
+    return {keys[i] for i in ground_cut.walls_that_go(tris, covered)}
+
+
+def heightmap(m, root, width, height, res=4, holes=False, cave=False, along_rows=False, walkable=None, floor=None):
     """Return (res, grid[h*res][w*res]) of ground heights in tiles; with holes=True also the samples the model has
     no ground at (rows of booleans), whose heights are copied from the nearest ground (BL-3103: the game draws ground
     there for a map drawn by its own model). SF-5c: a prop's fill (a planter's soil, prop_fill_vertices) is not ground: the ground under it is.
     `walkable(x, z)` (a cave's FireRed cell the player can stand on): a crack in the cave's floor (crack_samples: a run of hole samples
     thinner than one sample, on cells one walks on) is no hole: each of its samples takes the highest up-facing rock face over it as its
-    ground, at that face's own height (Seafoam B2F's cliff edge, BUG-34d07d06: rock faces too steep for MC-2's floor between its floor and the rock top)."""
+    ground, at that face's own height (Seafoam B2F's cliff edge, BUG-34d07d06: rock faces too steep for MC-2's floor between its floor and the rock top).
+    `floor` (a cave's CaveFloor, BUG-3d511dda): over a cell it has a level for, a rock triangle gives height only if it is that floor (up by winding, at most
+    CAVE_TOL over the level) and a ground sample only if it is at most that high: a column's stacked plates are no ground."""
     tx, tz, s = root
     W, H = width * res, height * res
     grid = np.full((H, W), -1e9, dtype=np.float32)
@@ -129,10 +197,17 @@ def heightmap(m, root, width, height, res=4, holes=False, cave=False, along_rows
             for t in range(0, len(f) - 2, 3):
                 if f[t] in fill:
                     continue
-                if cave and not is_ground(name, cave) and not scenery_kinds.is_floor_face(name, sum(nrm[v][1] for v in f[t:t + 3]) / 3, cave):
-                    continue        # MC-2: a cave's up-facing rock triangle is floor, a steep one is wall
                 a, b, c = pts[f[t]], pts[f[t + 1]], pts[f[t + 2]]
+                level = floor.level_of((a, b, c)) if floor is not None and not is_ground(name, cave) else None
+                if level is not None:
+                    if not floor.is_floor((a, b, c)):
+                        continue    # BUG-3d511dda: over a cell with a floor level only the floor gives height
+                elif cave and not is_ground(name, cave) and not scenery_kinds.is_floor_face(name, sum(nrm[v][1] for v in f[t:t + 3]) / 3, cave):
+                    continue        # MC-2: a cave's up-facing rock triangle is floor, a steep one is wall
+                ground = floor is not None and is_ground(name, cave)
                 for j, i, y in cover(a, b, c, res, W, H):
+                    if ground and floor.level.get((i // res, j // res), 1e9) + CAVE_TOL < y:
+                        continue    # a ground sample over the floor of its cell
                     if y > grid[j, i]:
                         grid[j, i] = y
     if cave and walkable is not None:
@@ -216,9 +291,11 @@ def tri_normal_y(tri):
     return abs(ny) / length if length else 0.0
 
 
-def floor_face_keys(m):
+def floor_face_keys(m, root=None, floor=None):
     """MC-2: the up-facing rock triangles of a model, as a cave's floor: {(centroid x, centroid z, top y)} in model units
-    (rounded), the key gf2glb.convert's `drop` is called with. A cave drops no such triangle (the floor is there)."""
+    (rounded), the key gf2glb.convert's `drop` is called with. A cave drops no such triangle (the floor is there).
+    BUG-3d511dda: with a `floor` (CaveFloor, built for `root`) a triangle is a floor key only if the floor says so: up by its winding (an underside
+    never is) and not a plate standing over its cell's floor level."""
     out = set()
     for grp in m['groups']:
         mesh = m['meshes'][grp['mesh']]
@@ -236,12 +313,122 @@ def floor_face_keys(m):
                 # The triangle's own geometry decides (as scenery_proof and MC-2's "its walls are the steep ones" read it): a cliff's rounded vertex
                 # normals lean up, so by their average a steep wall over a cell one walks on was a floor key and SF-10 never dropped it.
                 pa, pb, pc = (cols[0][v] for v in (a, b, c))
+                if floor is not None:
+                    tx, tz, s = root
+                    tri = [(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in (pa, pb, pc)]
+                    if floor.level_of(tri) is not None:       # over a cell with a floor level the floor decides; anywhere else the rule below, as 1.2.0
+                        if floor.is_floor(tri):
+                            out.add((round((pa[0] + pb[0] + pc[0]) / 3, 3), round((pa[2] + pb[2] + pc[2]) / 3, 3), round(max(pa[1], pb[1], pc[1]), 3)))
+                        continue
                 ex = ((pb[1] - pa[1]) * (pc[2] - pa[2]) - (pb[2] - pa[2]) * (pc[1] - pa[1]), (pb[2] - pa[2]) * (pc[0] - pa[0]) - (pb[0] - pa[0]) * (pc[2] - pa[2]), (pb[0] - pa[0]) * (pc[1] - pa[1]) - (pb[1] - pa[1]) * (pc[0] - pa[0]))
                 length = (ex[0] ** 2 + ex[1] ** 2 + ex[2] ** 2) ** 0.5
                 if length and abs(ex[1]) / length > scenery_kinds.FLOOR_NORMAL:
                     out.add((round((cols[0][a][0] + cols[0][b][0] + cols[0][c][0]) / 3, 3), round((cols[0][a][2] + cols[0][b][2] + cols[0][c][2]) / 3, 3),
                              round(max(cols[0][a][1], cols[0][b][1], cols[0][c][1]), 3)))
     return out
+
+
+CAVE_GAP = 0.3     # BUG-3d511dda: two heights over a cell more than this apart are two layers (the walk proof's TERRACE_STEP)
+CAVE_TOL = 0.3     # a rock triangle stands at most this much over its cell's floor level to be floor
+
+
+class CaveFloor:
+    """One floor for a cave, read once from the raw model: the floor level of each cell one walks on (`level`, tiles), and which rock triangle is floor
+    over it. Feeds terrain.heightmap and SF-10's floor keys (floor_face_keys), so a column's stacked plates are neither walking height nor floor."""
+
+    def __init__(self, level):
+        self.level = level
+
+    def level_of(self, tri):
+        """The floor level of the cell holding the middle of `tri` (points in tile units), or None where the cell has none."""
+        x = sum(p[0] for p in tri) / 3
+        z = sum(p[2] for p in tri) / 3
+        return self.level.get((int(math.floor(x + 0.5)), int(math.floor(z + 0.5))))
+
+    def is_floor(self, tri):
+        """A rock triangle is floor if it is up by its winding (an underside is not) and, where its cell has a level, at most CAVE_TOL over it."""
+        if signed_normal_y(tri) <= scenery_kinds.FLOOR_NORMAL:
+            return False
+        level = self.level_of(tri)
+        return level is None or sum(p[1] for p in tri) / 3 <= level + CAVE_TOL
+
+
+def cave_floor(m, root, width, height, walkable, joined, res=4):
+    """BUG-3d511dda: the CaveFloor of a cave model `m` at `root` on a map `width` by `height` cells. `walkable(x, z)`: a cell one stands on;
+    `joined(a, b)`: two side-by-side cells FireRed lets one step between (both walkable, no ledge, not a no_step pair).
+    Per walkable cell the heights of what covers its four middle samples (up-facing rock by winding, ground of the ground kind) split into layers where two
+    are more than CAVE_GAP apart (a layer is its median). A one-layer cell is its level. The others are settled one at a time, the cell with the most settled
+    joined neighbours first (the clearest pick among equals: the gap between its nearest layer and the next to the neighbours' median), each taking the layer
+    nearest that median (the higher at a tie); a cell with no settled neighbour (an island of layers) takes its top, as 1.2.0 did."""
+    tx, tz, s = root
+    W, H = width * res, height * res
+    over = {}
+    ground = {}
+    fills = prop_fill_vertices(m, root, True)
+    for gi, grp in enumerate(m['groups']):
+        mesh = m['meshes'][grp['mesh']]
+        n, cols = decode_vertices(mesh)
+        pts = np.array([(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]], dtype=np.float32)
+        fill = fills.get(gi, ())
+        for poly in mesh['polys']:
+            name = m['materials'][poly['material']]['name'] or ''
+            is_g = is_ground(name, True)
+            if not (is_g or scenery_kinds.kind(name, True) == 'rock') or _statue(m, grp, name):
+                continue
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                if f[t] in fill:
+                    continue
+                a, b, c = pts[f[t]], pts[f[t + 1]], pts[f[t + 2]]
+                if not is_g and signed_normal_y((a, b, c)) <= scenery_kinds.FLOOR_NORMAL:
+                    continue
+                for j, i, y in cover(a, b, c, res, W, H):
+                    if i % res in (res // 2 - 1, res // 2) and j % res in (res // 2 - 1, res // 2) and walkable(i // res, j // res):
+                        if is_g:
+                            ground[(j, i)] = max(ground.get((j, i), -1e9), float(y))
+                        else:
+                            over.setdefault((i // res, j // res), []).append(float(y))
+    for (j, i), y in ground.items():
+        over.setdefault((i // res, j // res), []).append(y)
+    layers = {}
+    for cell, ys in over.items():
+        out = []
+        for y in sorted(ys):
+            if out and y - out[-1][-1] <= CAVE_GAP:
+                out[-1].append(y)
+            else:
+                out.append([y])
+        layers[cell] = [statistics.median(o) for o in out]
+    level = {c: l[0] for c, l in layers.items() if len(l) == 1}
+    todo = {c for c, l in layers.items() if len(l) > 1}
+    near = {c: [n for n in ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1)) if n in layers and joined(c, n)] for c in layers}
+
+    def pick(c):
+        known = [level[n] for n in near[c] if n in level]
+        if not known:
+            return 0, 0.0, None
+        ref = statistics.median(known)
+        d = sorted(abs(y - ref) for y in layers[c])
+        return len(known), d[1] - d[0], ref
+
+    heap, version = [], {}
+    def push(c):
+        k = pick(c)
+        version[c] = k
+        heapq.heappush(heap, (-k[0], -k[1], c[1], c[0], c))
+    for c in todo:
+        push(c)
+    while heap:
+        nk, nm, _, _, c = heapq.heappop(heap)
+        if c not in todo or version[c][:2] != (-nk, -nm):
+            continue
+        ref = pick(c)[2]
+        level[c] = max(layers[c]) if ref is None else min(layers[c], key=lambda y: (abs(y - ref), -y))
+        todo.discard(c)
+        for n in near[c]:
+            if n in todo:
+                push(n)
+    return CaveFloor({c: round(float(y), 3) for c, y in level.items()})
 
 
 def wall_cells(m, root, cells):
@@ -450,6 +637,44 @@ def sample_lerp(res, grid, x, z):
 from ledge_rule import sample  # noqa: E402,F401  (the one bilinear sample of a height grid; the ledge rule reads the ground by it)
 
 
+class GridGround:
+    """`sample(res, grid, x, z)` as a callable of (x, z): the ground of a map that is still being made (the grid may be written between two calls, so
+    this holds nothing of it). `frozen()` is the same ground for a stretch in which the grid is only read (one building's placement), holding the grid as
+    an array so that `many` can ask for a whole array of places at once."""
+
+    def __init__(self, res, grid):
+        self.res, self.grid = res, grid
+
+    def __call__(self, x, z):
+        return sample(self.res, self.grid, x, z)
+
+    def frozen(self):
+        return FrozenGridGround(self.res, self.grid)
+
+
+class FrozenGridGround(GridGround):
+    def __init__(self, res, grid):
+        super().__init__(res, grid)
+        self.array = np.array(grid, dtype=float)
+
+    def frozen(self):
+        return self
+
+    def many(self, xs, zs):
+        """`sample` at every (xs[i], zs[i]) (float arrays): the same operations in the same order on each place, so every height is the very
+        float `sample` gives for it."""
+        H, W = self.array.shape
+        gx = np.minimum(np.maximum((xs + 0.5) * self.res - 0.5, 0.0), W - 1)
+        gz = np.minimum(np.maximum((zs + 0.5) * self.res - 0.5, 0.0), H - 1)
+        x0, z0 = gx.astype(np.int64), gz.astype(np.int64)
+        x1, z1 = np.minimum(x0 + 1, W - 1), np.minimum(z0 + 1, H - 1)
+        fx, fz = gx - x0, gz - z0
+        a = self.array
+        top = a[z0, x0] * (1 - fx) + a[z0, x1] * fx
+        bottom = a[z1, x0] * (1 - fx) + a[z1, x1] * fx
+        return top * (1 - fz) + bottom * fz
+
+
 def up_ground(files):
     """The ground triangles of scene files that face up (world places, tiles): a ground material's (scenery_kinds.is_ground), no tree's, hedge's
     or boulder's, whose normal's y is above scenery_kinds.FLOOR_NORMAL: a cliff's face is drawn ground but no place to stand. DrawnGround's."""
@@ -505,19 +730,20 @@ class DrawnGround:
         return min(heights, key=lambda v: abs(v - g)) if heights else g
 
 
-def settle_bare_grid(grid, holes, bare, tol=0.05):
+def settle_bare_grid(grid, holes, bare, tol=0.05, skip=()):
     """BUG-65bc14c9 (lavender-slab): the grid at a sample the map's files no longer draw (`bare`: bare_samples, now marked in `holes`) holds the height of the
     piece a rule took away (Lavender's raised strips: 0.1 to 0.4 over the road), and the game draws its own ground there AT that height: a lawn
     block standing on the road. Each such sample takes the height of the nearest sample of its column that is no hole (then of its row), as the
-    heightmap's own hole rule does. Returns [(j, i, old, new)] for the samples that moved by more than `tol` (the grid is changed in place)."""
+    heightmap's own hole rule does. `skip`: samples never read as that ground (the samples under the removed strips: their grid is the strip's height too).
+    Returns [(j, i, old, new)] for the samples that moved by more than `tol` (the grid is changed in place)."""
     H, W = len(grid), len(grid[0])
     out = []
     for j, i in bare:
-        col = [k for k in range(H) if not holes[k][i]]
+        col = [k for k in range(H) if not holes[k][i] and (k, i) not in skip]
         if col:
             new = grid[min(col, key=lambda k: abs(k - j))][i]
         else:
-            row = [k for k in range(W) if not holes[j][k]]
+            row = [k for k in range(W) if not holes[j][k] and (j, k) not in skip]
             if not row:
                 continue
             new = grid[j][min(row, key=lambda k: abs(k - i))]

@@ -22,6 +22,7 @@ import os
 HERE = os.path.dirname(os.path.abspath(__file__))
 _DYNAMIC = {'getattr', '__import__', 'importlib', 'eval', 'exec', 'globals', 'vars'}
 _cache = {}
+_mods = {}      # (path, size, modified time) -> the _Mod read from that file: one read, parse and walk per file per run (a changed file is read again)
 
 
 def _module(path):
@@ -85,8 +86,38 @@ class _Mod:
             self.free.append(node)
 
 
+def _lines(mod):
+    """The lines of the module's source as ast.get_source_segment splits them, split once for the module (the splitting was the cost of each call)."""
+    if getattr(mod, '_split', None) is None:
+        split = getattr(ast, '_splitlines_no_ff', None)
+        mod._split = split(mod.src) if split else False
+    return mod._split
+
+
+def _source_segment(mod, node):
+    """ast.get_source_segment(mod.src, node, padded=False), the same text, from the module's lines split once."""
+    lines = _lines(mod)
+    if not lines or getattr(node, 'end_lineno', None) is None or getattr(node, 'end_col_offset', None) is None:
+        return ast.get_source_segment(mod.src, node, padded=False)
+    first, last = node.lineno - 1, node.end_lineno - 1
+    if first == last:
+        return lines[first].encode()[node.col_offset:node.end_col_offset].decode()
+    text = [lines[first].encode()[node.col_offset:].decode()] + lines[first + 1:last] + [lines[last].encode()[:node.end_col_offset].decode()]
+    return ''.join(text)
+
+
 def _segment(mod, node):
-    return ast.get_source_segment(mod.src, node, padded=False) or ast.dump(node)
+    return _source_segment(mod, node) or ast.dump(node)
+
+
+def _mod_once(folder, name):
+    """The _Mod of a module of the folder, built once for the file as it stands (path, size, modified time)."""
+    path = os.path.join(folder, name + '.py')
+    st = os.stat(path)
+    key = (os.path.abspath(path), st.st_size, st.st_mtime_ns)
+    if key not in _mods:
+        _mods[key] = _Mod(folder, name)
+    return _mods[key]
 
 
 def _local_modules(folder):
@@ -278,7 +309,7 @@ def call_path(roots, folder=HERE):
 
 def source_of(module, qual, folder=HERE):
     """The source text of a function or method named `qual` ('name' or 'Class.method') of a module of the folder."""
-    mod = _Mod(folder, module)
+    mod = _mod_once(folder, module)
     node = mod.defs.get(qual.split('.')[0])
     if '.' in qual:
         node = next(n for n in node.body if isinstance(n, ast.FunctionDef) and n.name == qual.split('.')[1])

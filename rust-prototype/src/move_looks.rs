@@ -764,7 +764,7 @@ pub const TYPES: [&str; 18] = [
 mod tests {
     use super::*;
 
-    /// The file the game ships loads, and holds a row for every move the game ships (FireRed's 354 and the 182 added), each
+    /// The file the game ships loads, and holds a row for every move the game ships (FireRed's 354 and the 202 added), each
     /// of a type with a colour; the numbers are the game's own table's, not the file's.
     #[test]
     fn every_shipped_move_has_a_row_that_loads() {
@@ -772,7 +772,7 @@ mod tests {
         let table = crate::battle::modern_table();
         let mut shipped: Vec<String> = table["moves"].as_object().unwrap().keys().cloned().collect();
         shipped.extend(table["added_moves"].as_object().unwrap().keys().cloned());
-        assert_eq!(shipped.len(), 536);
+        assert_eq!(shipped.len(), 556);
         let missing: Vec<&String> = shipped.iter().filter(|m| looks.row(m).is_none()).collect();
         assert!(missing.is_empty(), "no row: {missing:?}");
         assert_eq!(looks.moves.len(), shipped.len(), "a row for a move the game does not ship");
@@ -828,13 +828,13 @@ mod tests {
         }
     }
 
-    /// O3 (MO-6, MO-7, MO-8): every one of the 536 moves has a way its target answers (one of the seven), the added ones say which move they
+    /// O3 (MO-6, MO-7, MO-8): every one of the 556 moves has a way its target answers (one of the seven), the added ones say which move they
     /// started from, and the striking parts each have their clip names.
     #[test]
     fn every_move_has_an_answer_and_the_added_ones_a_pair() {
         use crate::answers::Answer;
         let looks = looks();
-        assert_eq!(looks.moves.len(), 536);
+        assert_eq!(looks.moves.len(), 556);
         let mut seen = std::collections::HashSet::new();
         for (id, row) in &looks.moves {
             assert!(Answer::ALL.iter().any(|a| a.word() == row.reaction), "{id}: {:?} is not one of the seven answers", row.reaction);
@@ -844,7 +844,7 @@ mod tests {
             }
         }
         assert_eq!(seen.len(), 7, "all seven answers are used");
-        assert_eq!(looks.moves.values().filter(|r| !r.like.is_empty()).count(), 182);
+        assert_eq!(looks.moves.values().filter(|r| !r.like.is_empty()).count(), 202);
         assert_eq!(looks.row("MOVE_IRON_TAIL").unwrap().motion, "tail");
         assert_eq!(looks.row("MOVE_WING_ATTACK").unwrap().motion, "wing");
         assert_eq!(motion_clip(looks.row("MOVE_WING_ATTACK").unwrap(), &|n| n == "Attack_wing"), Some("Attack_wing"));
@@ -962,7 +962,7 @@ mod tests {
         let o1: serde_json::Value = serde_json::from_str(include_str!("../move-o1.json")).unwrap();
         let big: serde_json::Value = serde_json::from_str(include_str!("../move-big.json")).unwrap();
         let moves = o1["moves"].as_object().unwrap();
-        assert_eq!(moves.len(), 536);
+        assert_eq!(moves.len(), 556);
         let words = |v: &serde_json::Value| -> Vec<String> { v.as_array().unwrap().iter().map(|f| f.as_str().unwrap().to_string()).collect() };
         let look = |m: &serde_json::Value| -> (Vec<String>, Vec<String>) { (words(&m["forms"]), words(&m["steps"])) };
         let (mut by_forms, mut by_look): (HashMap<Vec<String>, usize>, HashMap<(Vec<String>, Vec<String>), usize>) = (HashMap::new(), HashMap::new());
@@ -1003,27 +1003,29 @@ mod tests {
         // have a look of their own since D-1164 (tools/build_move_parts.py OWN_FORMS), and so do CURSE, EXTRASENSORY, IRON DEFENSE and MAGNITUDE since D-1170 (PSYSHOCK follows them out of a shared look), and CONFUSION, FAKE OUT, FLASH, GROWTH, HARDEN, HAZE and PSYCHIC since the seven-move fix (FAKE OUT shares a look). Every other move draws a picture of its own
         // kind or plays a screen task, never the `glow` stand-in. Every move not in these two lists shares a family look.
         let generic_today = [
-            "DOUBLE_SLAP", "MIRROR_MOVE", "POUND",
+            "DOUBLE_SLAP", "MIRROR_MOVE", "POUND", "POWER_TRIP",
         ];
         let own_today = [
-            "AEROBLAST", "AROMATHERAPY", "ASSIST", "BELCH", "BIND", "BLAST_BURN", "BLIZZARD", "BODY_SLAM", "BOOMBURST", "BOUNCE", "BRAVE_BIRD",
-            "BRICK_BREAK", "BURN_UP", "CAMOUFLAGE", "CIRCLE_THROW", "CLOSE_COMBAT", "CONFUSION", "CRABHAMMER", "CROSS_CHOP", "CURSE", "DEFOG", "DIVE",
-            "DOOM_DESIRE", "DOUBLE_EDGE", "DOUBLE_HIT", "DRACO_METEOR", "DRAGON_ASCENT", "DRAGON_RUSH", "DREAM_EATER", "DYNAMIC_PUNCH", "EARTHQUAKE",
-            "EGG_BOMB", "ENCORE", "ERUPTION", "EXPLOSION", "EXTRASENSORY", "EXTREME_SPEED", "FAINT_ATTACK", "FAKE_OUT", "FEATHER_DANCE", "FIRE_BLAST",
-            "FIRE_PUNCH", "FIRE_SPIN", "FISSURE", "FLAIL", "FLARE_BLITZ", "FLASH", "FOCUS_BLAST", "FOCUS_PUNCH", "FOLLOW_ME", "FRENZY_PLANT",
-            "FUTURE_SIGHT", "GIGA_IMPACT", "GROWTH", "GUILLOTINE", "GUNK_SHOT", "HAIL", "HAMMER_ARM", "HARDEN", "HAZE", "HEADBUTT", "HEAD_SMASH",
-            "HEAL_BELL", "HI_JUMP_KICK", "HORN_DRILL", "HURRICANE", "HYDRO_CANNON", "HYDRO_PUMP", "HYPER_BEAM", "ICE_BEAM", "INFERNO", "INGRAIN",
-            "IRON_DEFENSE", "IRON_TAIL", "JUMP_KICK", "KINESIS", "LAST_RESORT", "LEAF_STORM", "LOVELY_KISS", "LUSTER_PURGE", "MAGNITUDE", "MEDITATE",
-            "MEGAHORN", "MEGA_KICK", "MEMENTO", "METEOR_MASH", "METRONOME", "MIND_READER", "MINIMIZE", "MIST_BALL", "ODOR_SLEUTH", "ORIGIN_PULSE",
-            "OUTRAGE", "OVERHEAT", "PECK", "PETAL_DANCE", "PLAY_ROUGH", "POWDER_SNOW", "POWER_WHIP", "PRECIPICE_BLADES", "PRESENT", "PSYCHIC",
-            "PSYCHO_BOOST", "PSYCH_UP", "PSYSHOCK", "PURSUIT", "QUICK_ATTACK", "RAIN_DANCE", "RAPID_SPIN", "REFRESH", "RETURN", "REVERSAL",
-            "ROCK_SMASH", "SACRED_FIRE", "SEISMIC_TOSS", "SELF_DESTRUCT", "SHEER_COLD", "SILVER_WIND", "SKULL_BASH", "SKY_ATTACK", "SMELLING_SALT",
-            "SNATCH", "SOLAR_BEAM", "SPIT_UP", "SPLASH", "STONE_EDGE", "STRENGTH", "SUBMISSION", "SUBSTITUTE", "SUPERPOWER", "SWAGGER", "SWALLOW",
-            "SWEET_KISS", "TAUNT", "THRASH", "THUNDER", "TRANSFORM", "TWISTER", "UPROAR", "VITAL_THROW", "VOLT_TACKLE", "WATER_PULSE", "WATER_SPOUT",
-            "WEATHER_BALL", "WILL_O_WISP", "WITHDRAW", "WOOD_HAMMER", "WRAP", "ZAP_CANNON",
+            "AEROBLAST", "AROMATHERAPY", "ASSIST", "AXE_KICK", "BELCH", "BIND", "BLAST_BURN", "BLIZZARD", "BODY_SLAM", "BOOMBURST", "BOUNCE",
+            "BRAVE_BIRD", "BRICK_BREAK", "BURN_UP", "CAMOUFLAGE", "CIRCLE_THROW", "CLOSE_COMBAT", "CONFUSION", "CRABHAMMER", "CROSS_CHOP", "CURSE",
+            "DEFOG", "DIVE", "DOOM_DESIRE", "DOUBLE_EDGE", "DOUBLE_HIT", "DRACO_METEOR", "DRAGON_ASCENT", "DRAGON_RUSH", "DREAM_EATER",
+            "DYNAMIC_PUNCH", "EARTHQUAKE", "EGG_BOMB", "ENCORE", "ERUPTION", "EXPLOSION", "EXTRASENSORY", "EXTREME_SPEED", "FAINT_ATTACK", "FAKE_OUT",
+            "FEATHER_DANCE", "FIRE_BLAST", "FIRE_PUNCH", "FIRE_SPIN", "FISSURE", "FLAIL", "FLARE_BLITZ", "FLASH", "FOCUS_BLAST", "FOCUS_PUNCH",
+            "FOLLOW_ME", "FRENZY_PLANT", "FUTURE_SIGHT", "GIGA_IMPACT", "GROWTH", "GUILLOTINE", "GUNK_SHOT", "HAMMER_ARM", "HARDEN", "HAZE",
+            "HEADLONG_RUSH", "HEAD_SMASH", "HEAL_BELL", "HI_JUMP_KICK", "HORN_DRILL", "HURRICANE", "HYDRO_CANNON", "HYDRO_PUMP", "HYPER_BEAM",
+            "HYPER_DRILL", "ICE_BEAM", "INFERNO", "INGRAIN", "IRON_DEFENSE", "IRON_TAIL", "JUMP_KICK", "KINESIS", "LAST_RESORT", "LEAF_STORM",
+            "LOVELY_KISS", "LUSTER_PURGE", "MAGNITUDE", "MEDITATE", "MEGAHORN", "MEGA_KICK", "MEMENTO", "METEOR_MASH", "METRONOME", "MIND_READER",
+            "MINIMIZE", "MIST_BALL", "ODOR_SLEUTH", "ORIGIN_PULSE", "OUTRAGE", "OVERHEAT", "PETAL_DANCE", "PLAY_ROUGH", "POWDER_SNOW", "POWER_WHIP",
+            "PRECIPICE_BLADES", "PRESENT", "PSYCHIC", "PSYCHO_BOOST", "PSYCH_UP", "PSYSHOCK", "PSYSTRIKE", "PURSUIT", "QUICK_ATTACK", "RAIN_DANCE",
+            "RAPID_SPIN", "REFRESH", "RETURN", "REVERSAL", "ROCK_SMASH", "SACRED_FIRE", "SEISMIC_TOSS", "SELF_DESTRUCT", "SHEER_COLD", "SILVER_WIND",
+            "SKULL_BASH", "SKY_ATTACK", "SMELLING_SALT", "SNATCH", "SOLAR_BEAM", "SPIT_UP", "SPLASH", "STONE_EDGE", "STRENGTH", "SUBMISSION",
+            "SUPERPOWER", "SWAGGER", "SWALLOW", "SWEET_KISS", "TAUNT", "THRASH", "THUNDER", "TRANSFORM", "TWISTER", "UPROAR",
+            "VITAL_THROW", "VOLT_TACKLE", "WATER_PULSE", "WATER_SPOUT", "WAVE_CRASH", "WEATHER_BALL", "WILL_O_WISP", "WITHDRAW", "WOOD_HAMMER",
+            "WRAP", "ZAP_CANNON",
         ];
         assert_eq!(generic, generic_today, "the moves that fall to the generic hit");
+        // D-1280 (Q4): SHED TAIL is paired with SUBSTITUTE by hand, so the two share one look: SUBSTITUTE is a family move now.
         assert_eq!(own, own_today, "the moves with a look of their own");
-        assert_eq!((own.len(), family.len(), generic.len()), (149, 384, 3));
+        assert_eq!((own.len(), family.len(), generic.len()), (150, 402, 4));
     }
 }

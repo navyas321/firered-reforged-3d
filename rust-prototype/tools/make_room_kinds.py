@@ -90,7 +90,19 @@ PLAIN = {"table": ["house"]}
 REPEAT = {"bookshelf", "counter", "cupboard", "display case", "shelf", "table", "gravestone", "rock"}
 # rooms-kanto-rest: a kind's piece in the field kit's own models (bin/archive/field/buildmodel.gfpak), offered right after the
 # room's own model: the rock is the Strength boulder.
-KIT = {"rock": ["buildmodel/kairiki_rock"]}
+# D-1285: a kit entry "model:part" names the thing itself: a Pokemon Center's healing machine is the kit's `pc_machine` (its `machine` part), which
+# Let's Go keeps out of the Center's room model; no other building's part named "machine" stands in for it.
+KIT = {"rock": ["buildmodel/kairiki_rock"], "healing machine": ["buildmodel/pc_machine:machine"]}
+# D-1288 (the owner: "Replace all 3"): in every Pokemon Center the wall monitor, the first-aid box and the two 2F machines are Let's Go's own, not another
+# building's objects (a gym's flat monitor, a house's cabinet, a lab rack, a power plant's cabinet). `in` is read by import_letsgo_rooms.scoped: the fields
+# replace the kind's own in the rooms whose name holds the key. The monitor is the display part of the field kit's own healing machine (com_pc_display);
+# Let's Go has no first-aid box of its own (nothing by that name in a Center or Mart model; the kit's names are hashed): nothing is drawn on its counter cell;
+# the records machine and the wireless monitor are the PC on its desk the 1F PC is (the part of Bill's PC that the owner called great).
+PC_ON_DESK = "r025r01/r025r0101_00:pc01_1+bm_desk02_1"
+SCOPED = {"monitor": {"PokemonCenter": {"kit": ["buildmodel/pc_machine:com_pc_display"]}},
+          "first-aid box": {"PokemonCenter": {"none": True}},
+          "records machine": {"PokemonCenter": {"piece": PC_ON_DESK}},
+          "wireless monitor": {"PokemonCenter": {"piece": PC_ON_DESK}}}
 # RC-15: rugs and the chairs at a table are pieces like any other, though FireRed lets one walk on them (plain cells,
 # so the names file, which lists fixture cells only, has none). Named by the rooms helper from FireRed's own room pictures
 # (research/furniture-work/rooms/PalletTown_PlayersHouse_1F.png and _2F.png), for the planning session to confirm.
@@ -243,6 +255,8 @@ def make(names, root):
         kinds[kind]["plain"] = rooms
     for kind, pieces in KIT.items():
         kinds[kind]["kit"] = pieces
+    for kind, rooms in SCOPED.items():
+        kinds[kind]["in"] = rooms
     for kind in REPEAT:
         kinds[kind]["repeat"] = True
     # RC-28: Let's Go's Vermilion Gym has no beam (its barrier is an effect): the importer makes the piece by rule, a beam on each

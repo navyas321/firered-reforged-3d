@@ -12,6 +12,7 @@ import_letsgo_field.py and scenery_proof.py. Nothing here names an area: every n
 """
 import collections
 import math
+import operator
 from fractions import Fraction
 import re
 
@@ -22,6 +23,13 @@ TREE_REACH = 0.6   # parts of one tree lie within 60 units of each other (terrai
 BOULDER = 2.5      # a rock part no wider than this (cells) is a thing of its own (SF-6's "its rock")
 MOUND_HIGH = 0.75      # BUG-b63569f9 (D-1174, M-3): a bare stone cell's rock stands this high over the ground: three steps (world_fit.HIGH), half head height
 MOUND_STRETCH = 3.0    # ... by stretching Let's Go's one low rock upward about its foot, at most this much (a piece that would need more is passed over)
+MOUND_CHOICES = 4      # D-1282: how many rocks that differ from the neighbours' a mound chooses among (the nearest ones that fit)
+MOUND_UP = (1.0, 1.1, 1.2, 1.3)      # D-1282: the heights a mound may take over MOUND_HIGH's (up only: it still covers its cell), chosen by the cell
+
+
+def cell_hash(x, z):
+    """A number fixed by the cell alone (the importer is run again and gives the same mounds); (0, 0) is 0."""
+    return ((x * 73856093) ^ (z * 19349663)) & 0x7fffffff
 ROCK_WHOLE = 0.9   # R24: Routes 24 and 25 stand a rock fill only from rock pieces at least this wide (cells): a pebble on every cell of a rock mass left it bare
 
 
@@ -29,6 +37,88 @@ def walkable(fm, x, z):
     """A cell one can walk on (WR-4): inside the map, neither blocking nor water."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     return 0 <= x < w and 0 <= z < h and fm['tiles'][z][x] not in 'XW'
+
+
+SEA_NEAR = 4      # cells: on a map that has sea water, a group of water this near the sea (Chebyshev) is sea: Route 12's groups under its pier stand 3 from it, Route 6's pond 12
+
+
+def pond_groups(fm, sea=()):
+    """Rule P (vp-pond-level): the groups (four-neighbour) of FireRed's water cells of `fm` that are a lake or a pond, the shore they stand under being a walked
+    dry cell (neither blocked, water nor ledge) beside them. `sea`: the water cells that are the one sea (import_letsgo_field.border_sea_cells). On a map with
+    no sea water every group is a pond. On a map that has sea water the gate is per group: a group that holds a sea cell, touches the map's edge or lies within
+    SEA_NEAR cells of the sea is sea (Route 12's groups are one water with the sea, split by the pier's walked cells, which no tile or behaviour tells from
+    land: the importer has no other mark of them), any other closed group is a pond (Route 6's). From FireRed's tiles alone."""
+    tiles = fm['tiles']
+    h, w = len(tiles), len(tiles[0])
+    sea = set(sea)
+    rest = set(cells_of(fm, 'W'))
+    out = []
+    while rest:
+        group = {rest.pop()}
+        todo = list(group)
+        while todo:
+            x, z = todo.pop()
+            for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                if n in rest:
+                    rest.discard(n)
+                    group.add(n)
+                    todo.append(n)
+        if sea and (group & sea or any(x in (0, w - 1) or z in (0, h - 1) for x, z in group)
+                    or any(max(abs(x - a), abs(z - b)) <= SEA_NEAR for x, z in group for a, b in sea)):
+            continue
+        if any(0 <= x + dx < w and 0 <= z + dz < h and walkable(fm, x + dx, z + dz) and tiles[z + dz][x + dx] not in 'WL'
+               for x, z in group for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+            out.append(group)
+    return out
+
+
+def reached(fm, maps=None):
+    """VP-GROUND-DESIGN rule F, question 3 (owner D-1287): the cells a walk can reach, the cells of a stretch of cells that are not blocked (water and ledge
+    cells are open: one swims, one jumps) that holds a warp, or a border cell where the map `fm` meets another map whose cell across the border is not blocked
+    either (the connection's offset says which; `maps` is every map by id). A cell shut in by blocked cells with no way in (Route 22's north-east corner,
+    under Let's Go's hill) is no walked cell for the ground rules. A map none of whose ways in is known (no warp, no border cell leading on) has every
+    open cell reached."""
+    tiles = fm['tiles']
+    h, w = len(tiles), len(tiles[0])
+    seeds = {tuple(wp['at']) for wp in fm.get('warps') or [] if wp.get('at')}
+    for c in fm.get('connections') or []:
+        n = (maps or {}).get(c.get('map'))
+        if n is None:
+            continue
+        nh, nw, off, d = len(n['tiles']), len(n['tiles'][0]), c.get('offset', 0), c['direction']
+        if d in ('left', 'right'):
+            for z in range(h):
+                zn = z - off
+                if 0 <= zn < nh and n['tiles'][zn][nw - 1 if d == 'left' else 0] != 'X':
+                    seeds.add((0 if d == 'left' else w - 1, z))
+        elif d in ('up', 'down'):
+            for x in range(w):
+                xn = x - off
+                if 0 <= xn < nw and n['tiles'][nh - 1 if d == 'up' else 0][xn] != 'X':
+                    seeds.add((x, 0 if d == 'up' else h - 1))
+    inside = lambda x, z: 0 <= x < w and 0 <= z < h      # noqa: E731
+    open_ = {(x, z) for z in range(h) for x in range(w) if tiles[z][x] != 'X'}
+    seeds = {s for s in seeds if inside(*s)}
+    if not seeds:
+        return open_
+    front = [s for s in seeds if s in open_]
+    # a warp's cell may itself be a wall tile (a door stands in the wall): the cells round it are where one steps from it
+    front += [(s[0] + dx, s[1] + dz) for s in seeds if s not in open_ for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)) if (s[0] + dx, s[1] + dz) in open_]
+    seen = set(front)
+    while front:
+        x, z = front.pop()
+        for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            n = (x + dx, z + dz)
+            if n in open_ and n not in seen:
+                seen.add(n)
+                front.append(n)
+    return seen
+
+
+def unreached(fm, maps=None):
+    """The cells that are not blocked and that no walk reaches (`reached`): the ground rules W, F and S-31 leave them as Let's Go has them."""
+    tiles = fm['tiles']
+    return {(x, z) for z, row in enumerate(tiles) for x, ch in enumerate(row) if ch != 'X'} - reached(fm, maps)
 
 
 def closed_ledges(fm):
@@ -237,16 +327,19 @@ def part_kind(p, cave):
     or ground."""
     if scenery_kinds.is_door_node(p['path']):
         return 'door'
-    if p['tris'] and all(scenery_kinds.is_statue_stone(p['path'], n) for n, _ in p['tris']):
+    # (each material is asked once, with how many triangles wear it, in the order the part's triangles first meet them: a part is a few materials over
+    # many triangles, and the kind counts below are made by the same adds in the same order as one add for each triangle)
+    names = collections.Counter(map(operator.itemgetter(0), p['tris']))
+    if p['tris'] and all(scenery_kinds.is_statue_stone(p['path'], n) for n in names):
         return 'prop'        # 0.17.1: Route 23's stone statues (the paving's own material under a statue node)
-    if cave and scenery_kinds.is_sign_node(p['path']) and not all(scenery_kinds.is_building_sign(n) for n, _ in p['tris']):
+    if cave and scenery_kinds.is_sign_node(p['path']) and not all(scenery_kinds.is_building_sign(n) for n in names):
         return 'sign'        # MC-4: a cave's sign glass (a `bldg_*` material) is the sign's; outdoors as released (MC-8); CE-6: not a building's own big sign
     count = {}
-    for name, _ in p['tris']:
+    for name, n_tris in names.items():
         k = scenery_kinds.kind(name, cave)
         if k == 'rock' and cave:
             k = 'wall'
-        count[k] = count.get(k, 0) + 1
+        count[k] = count.get(k, 0) + n_tris
     if count.get('bridge') and count['bridge'] * 2 >= len(p['tris']):
         return 'bridge'      # CE-3: a bridge (deck, rails, pillars) is never taken away and is no ground, no thing that stands
     standing = {k: n for k, n in count.items() if k in scenery_kinds.STANDING or k == 'wall'}
@@ -393,12 +486,12 @@ def raised_strips(parts):
     for p in parts:
         if p['kind'] != 'ground':
             continue
-        ys = [v[1] for _, tri in p['tris'] for v in tri]
         x0, x1, z0, z1 = p['bbox']
         if min(x1 - x0, z1 - z0) < RAISED_WIDTH:
             continue
         if any((n or '').startswith(RAISED_LAWN) for n, _ in p['tris']):
             continue  # the model's own lawn cards (Cerulean, Vermilion, Route 11, Viridian): a look question for the owner, not this rule
+        ys = [v[1] for _, tri in p['tris'] for v in tri]
         if max(ys) - min(ys) > SHEET_FLAT or (x1 - x0) * (z1 - z0) > RAISED_PLAN:
             continue
         near = []
@@ -407,6 +500,12 @@ def raised_strips(parts):
                 continue
             qx0, qx1, qz0, qz1 = q['bbox']
             if qx1 < x0 - RAISED_RING or qx0 > x1 + RAISED_RING or qz1 < z0 - RAISED_RING or qz0 > z1 + RAISED_RING:
+                continue
+            c = _tri_centres(q['tris'])
+            if c is not None:
+                # (the centre of every triangle of the part made once, then picked by the box in arrays: the same floats as the loop below makes, and `near` is only sorted and read at its middle)
+                inside = (c[0] >= x0 - RAISED_RING) & (c[0] <= x1 + RAISED_RING) & (c[1] >= z0 - RAISED_RING) & (c[1] <= z1 + RAISED_RING)
+                near.extend(c[2][inside].tolist())
                 continue
             for _, tri in q['tris']:
                 cx, cz = sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3
@@ -1003,7 +1102,28 @@ def sill_dy(parts, src_face, dst_face, k, ground, low, walk=None):
     at_door = ground(dst_face[0], dst_face[1]) - k * low
     top = at_door
     every = at_door      # R-15's lift (every foundation vertex), the most the eaves below may raise it back to
+    many = getattr(ground, 'many', None)
     for p in parts:
+        a = _tri_arrays(p['tris']) if many is not None else None
+        if a is not None:
+            # (the foundation vertices picked in arrays, in the order the loop below meets them; each one's ground from `many`, its float the one `ground` gives)
+            if not len(a[2]):
+                continue
+            W = a[2][~a[3]]
+            V = W[W[:, :, 1] - low <= SILL_BAND]
+            if not len(V):
+                continue
+            xs = dst_face[0] + k * (V[:, 0] - src_face[0])
+            zs = dst_face[1] + k * (V[:, 2] - src_face[1])
+            gs = many(xs, zs) - k * low
+            every = max(every, float(gs.max()))
+            if walk is None:
+                top = max(top, float(gs.max()))
+            else:
+                for x, z, gv in zip(xs.tolist(), zs.tolist(), gs.tolist()):
+                    if walk(x, z):
+                        top = max(top, gv)
+            continue
         for n, tri in p['tris']:
             if scenery_kinds.kind(n) == 'walk':
                 continue
@@ -1229,7 +1349,122 @@ def covered_cells(parts, src_face, dst_face, k, ground, low=None, kx=1.0, kz=1.0
     return sorted(c for c, ss in samples.items() if len(ss) >= world_fit.SUB ** 2 / 2)
 
 
+_TRI_ARRAYS = {}       # id(a part's triangle list) -> (the list, its length, vertices (N, 3, 3), 'walk' mask (N,), centres or None): a pure function of the list, held WITH it so its id cannot be reused
+_TRI_HELD = 0          # triangles held in `_TRI_ARRAYS`; past _TRI_CAP the table is emptied, so a map holds at most this many triangles' arrays (eight workers share the PC's memory)
+_TRI_CAP = 400000
+
+
+def _tri_arrays(tris):
+    """(vertices (N, 3, 3) as floats, mask of the triangles of kind 'walk') of a part's triangle list [(material, (v, v, v))], made once for the list and kept
+    (bounded): the arrays the placement is judged by. None when a coordinate is not a plain float (the caller then measures by the plain code)."""
+    global _TRI_HELD
+    e = _TRI_ARRAYS.get(id(tris))
+    if e is not None and e[0] is tris and e[1] == len(tris):
+        return e
+    import numpy as np
+    if tris and not (type(tris[0][1][0][0]) in (float, int) and type(tris[0][1][2][2]) in (float, int)):
+        return None
+    if _TRI_HELD + len(tris) > _TRI_CAP:
+        _TRI_ARRAYS.clear()
+        _TRI_HELD = 0
+    V = np.array([tri for _, tri in tris], dtype=float).reshape(len(tris), 3, 3)
+    walk = np.array([scenery_kinds.kind(n) == 'walk' for n, _ in tris], dtype=bool)
+    e = _TRI_ARRAYS[id(tris)] = (tris, len(tris), V, walk, None)
+    _TRI_HELD += len(tris)
+    return e
+
+
+def _tri_centres(tris):
+    """(x, z, y) of the centre of every triangle of a part's list, as `sum(v[i] for v in tri) / 3` makes them, in arrays (kept with the list's arrays); None
+    when the list's coordinates are no plain floats."""
+    e = _tri_arrays(tris)
+    if e is None:
+        return None
+    if e[4] is None:
+        V = e[2]
+        e = _TRI_ARRAYS[id(tris)] = e[:4] + (((V[:, 0, 0] + V[:, 1, 0] + V[:, 2, 0]) / 3, (V[:, 0, 2] + V[:, 1, 2] + V[:, 2, 2]) / 3,
+                                              (V[:, 0, 1] + V[:, 1, 1] + V[:, 2, 1]) / 3),)
+    return e[4]
+
+
 def _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz, tall=False, both=False, walk=None):
+    """The standing samples of a placed building by cell, and its dy (`placed_cells`). `tall` (SF-4e, a stand-in's measure): every
+    triangle with any part more than a quarter tile above the ground counts, its walls at any height and the whole of every roof, deck
+    and eave over the cells it spans (the Safari Zone's gatehouse stand-in had only roof and deck, 1.5 to 4.7 up, over six rows one
+    walks on and the Pokemon Center's front, and the walls between HIGH and HEAD saw none of it). Without `tall`, SF-4a's measure: what
+    stands at walking height (between HIGH and HEAD; with STRICT_PLACED, the whole of a triangle not wholly above head height). `both`:
+    the two measures in one pass, (walking height, tall, dy).
+    With a ground that answers many places at once (`ground.many`, terrain.FrozenGridGround) every triangle is placed, its centre's ground read and
+    its heights tested in arrays, the same arithmetic on each float as `_placed_samples_py`'s, and only the triangles that count anything are
+    sampled (in their order, so every set is made by the same inserts); any other ground is measured by that plain code."""
+    many = getattr(ground, 'many', None)
+    if many is None:
+        return _placed_samples_py(parts, src_face, dst_face, k, ground, low, kx, kz, tall, both, walk)
+    import numpy as np
+    arrays = [_tri_arrays(p['tris']) for p in parts]
+    if any(a is None for a in arrays):
+        return _placed_samples_py(parts, src_face, dst_face, k, ground, low, kx, kz, tall, both, walk)
+    if low is None:
+        low = min(float(a[2][:, :, 1].min()) for a in arrays if len(a[2]))
+    dy = sill_dy(parts, src_face, dst_face, k, ground, low, walk)
+    samples, over = {}, {}
+    sub, high, head, overhead = world_fit.SUB, world_fit.HIGH, world_fit.HEAD, world_fit.OVERHEAD
+    kkx, kkz = k * kx, k * kz
+    low_too = not tall or both
+    over_too = tall or both
+    for a in arrays:
+        V, is_walk = a[2], a[3]
+        if not len(V):
+            continue
+        W = V[~is_walk]
+        if not len(W):
+            continue
+        tx = dst_face[0] + kkx * (W[:, :, 0] - src_face[0])
+        ty = k * W[:, :, 1] + dy
+        tz = dst_face[1] + kkz * (W[:, :, 2] - src_face[1])
+        g = many((tx[:, 0] + tx[:, 1] + tx[:, 2]) / 3, (tz[:, 0] + tz[:, 1] + tz[:, 2]) / 3)
+        top, bottom = ty.max(axis=1) - g, ty.min(axis=1) - g
+        above = top > high
+        count = np.zeros(len(W), dtype=bool)
+        if low_too:
+            count |= above & (bottom < head)
+            if STRICT_PLACED:
+                count |= above & (bottom <= overhead)
+        if over_too:
+            count |= above
+        pick = np.nonzero(count)[0]
+        if not len(pick):
+            continue
+        if low_too:
+            # the triangles low_samples samples at all (it passes over one wholly at head height or above): every point of them in arrays, the same points
+            # (world_fit.low_samples_many); a cell's samples are a set, so the order they are put in does not matter to anything that reads them
+            band = pick[(above & (bottom < head))[pick]]
+            if len(band):
+                tri_xyz = np.stack([tx[band], ty[band], tz[band]], axis=2)
+                sx, sz = world_fit.low_samples_many(tri_xyz, g[band])
+                if len(sx):
+                    lo_x, lo_z = int(sx.min()), int(sz.min())
+                    width = int(sz.max()) - lo_z + 1
+                    for code in np.unique((sx - lo_x) * width + (sz - lo_z)).tolist():
+                        x, z = lo_x + code // width, lo_z + code % width
+                        samples.setdefault((x // sub, z // sub), set()).add((x, z))
+        txs, tys, tzs = tx[pick].tolist(), ty[pick].tolist(), tz[pick].tolist()
+        for q, tq, bq in zip(range(len(pick)), top[pick].tolist(), bottom[pick].tolist()):
+            if not ((low_too and STRICT_PLACED and tq > high and bq <= overhead) or (over_too and tq > high)):
+                continue
+            t = [(txs[q][0], tys[q][0], tzs[q][0]), (txs[q][1], tys[q][1], tzs[q][1]), (txs[q][2], tys[q][2], tzs[q][2])]
+            if low_too and STRICT_PLACED and tq > high and bq <= overhead:
+                for sx, sz in world_fit.tri_samples(t):
+                    samples.setdefault((sx // sub, sz // sub), set()).add((sx, sz))
+            if over_too and tq > high:
+                for sx, sz in world_fit.tri_samples(t):
+                    over.setdefault((sx // sub, sz // sub), set()).add((sx, sz))
+    if both:
+        return samples, over, dy
+    return (over if tall else samples), dy
+
+
+def _placed_samples_py(parts, src_face, dst_face, k, ground, low, kx, kz, tall=False, both=False, walk=None):
     """The standing samples of a placed building by cell, and its dy (`placed_cells`). `tall` (SF-4e, a stand-in's measure): every
     triangle with any part more than a quarter tile above the ground counts, its walls at any height and the whole of every roof, deck
     and eave over the cells it spans (the Safari Zone's gatehouse stand-in had only roof and deck, 1.5 to 4.7 up, over six rows one
@@ -1440,30 +1675,109 @@ def low_crown_cut(parts, fm, ground):
     The trunk, the rest of the crown and the cell FireRed blocks stay."""
     cut = []
     for p in parts:
-        for n, tri in p['tris']:
-            if 'miki' in (n or '').lower():
-                continue
+        crown = [tri for n, tri in p['tris'] if 'miki' not in (n or '').lower()]
+        hit = []
+        for tri in crown:
             g = ground(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
-            if any(walkable(fm, sx // world_fit.SUB, sz // world_fit.SUB) for sx, sz in world_fit.low_samples(tri, g)):
-                cut.append(tri)
+            hit.append(any(walkable(fm, sx // world_fit.SUB, sz // world_fit.SUB) for sx, sz in world_fit.low_samples(tri, g)))
+        # BUG-70e70b97: a leaf card (a vertex-joined group of at most CARD_TRIANGLES triangles) goes whole when any triangle of it is cut: a bush on the
+        # edge of a walkable cell left the other half of its cards lying about. A larger joined group is a crown surface and keeps the triangle-level cut.
+        group = _vertex_groups(crown)
+        size = {}
+        for gi in group:
+            size[gi] = size.get(gi, 0) + 1
+        taken = {gi for gi, h in zip(group, hit) if h and size[gi] <= CARD_TRIANGLES}
+        cut.extend(tri for tri, h, gi in zip(crown, hit, group) if h or gi in taken)
     return cut
 
 
-def fence_cut(parts, fm, ground, free=()):
+TRUNK_GAP = 1.0        # viridian-canopy: tiles; a trunk this far over its own crown's top (or over its crownless line) is cut
+TRUNK_INSIDE = 0.3     # tiles: the cut line lies this far inside the crown, so the cut end is hidden in its leaves
+CROWNLESS_TOP = 5.5    # tiles over the foot: where a tall trunk with no crown of its own is cut (the forest's own crowns stand at 5 to 6.7)
+
+
+def _is_trunk(p):
+    return any(m in (n or '').lower() for n, _ in p['tris'] for m in ('miki', 'wood', 'shadowtable02'))
+
+
+def tall_trunk_cut(parts, ground=None):
+    """The triangles `tall_trunk_plan` names (a list; [] when the tree is left alone)."""
+    return tall_trunk_plan(parts, ground)[1]
+
+
+def tall_trunk_plan(parts, ground=None):
+    """viridian-canopy (BUG-36ea3b24): Let's Go's forest has 108 trunks that stand 2.3 to 5.5 tiles over their own crowns (its camera never shows the tops).
+    The trunk triangles that lie wholly above the line TRUNK_INSIDE under the crown's top (a crownless trunk: CROWNLESS_TOP over its foot) of a tree whose
+    trunk stands TRUNK_GAP or more over that line, as a list of triangles: every trunk triangle that reaches above the line (a trunk's long top
+    triangles run from a ring below the line to the tip, so a triangle wholly above it is rare; the trunk then ends at its last ring under the line).
+    A trunk part standing alone (its foot or crown in another piece) takes its foot from `ground(x, z)` when given, else from its own lowest vertex.
+    Only the parts of a tree (`kind` 'tree'); a fence or a prop is never cut."""
+    ps = [p for p in parts if p['kind'] == 'tree']
+    trunks = [p for p in ps if _is_trunk(p)]
+    if not trunks:
+        return None, []
+    crown = [v[1] for p in ps if not _is_trunk(p) for _, t in p['tris'] for v in t]
+    ys = [v[1] for p in trunks for _, t in p['tris'] for v in t]
+    if crown:
+        line = max(crown) - TRUNK_INSIDE
+    else:
+        foot = min(ys)
+        if ground is not None:
+            n = sum(len(t) for p in trunks for _, t in p['tris'])
+            foot = ground(sum(v[0] for p in trunks for _, t in p['tris'] for v in t) / n, sum(v[2] for p in trunks for _, t in p['tris'] for v in t) / n)
+        line = foot + CROWNLESS_TOP
+    if max(ys) < line + TRUNK_GAP:
+        return None, []
+    return line, [t for p in trunks for _, t in p['tris'] if max(v[1] for v in t) > line]
+
+
+CARD_TRIANGLES = 8       # BUG-70e70b97: the most triangles of one leaf card (a folded quad has four); a joined group above it is a crown surface
+
+
+def _vertex_groups(tris):
+    """For each triangle (tiles) the index of its vertex-joined group: triangles that share a corner (to a tenth of a millimetre) are one group."""
+    parent = {}
+
+    def find(a):
+        while parent.setdefault(a, a) != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    keys = [[(round(v[0], 4), round(v[1], 4), round(v[2], 4)) for v in tri] for tri in tris]
+    for ks in keys:
+        for k in ks[1:]:
+            parent[find(k)] = find(ks[0])
+    return [find(ks[0]) for ks in keys]
+
+
+def fence_cut(parts, fm, ground, free=(), lift=None, others=()):
     """BUG-2601b098 (the owner's word: fences only): the triangles of fence pieces that stand over a cell FireRed walks, where the census would count it: a
     cell one walks on (not a door's) under at least half of its 16 samples of fence between FireRed's 0.25 and head height, over all the fence `parts` of
     the map together (world_fit.low_samples, as the census counts). Every fence triangle with a sample in such a cell is taken away; a fence that
-    only spills a sliver onto an open cell beside the cell FireRed blocks keeps it. `ground(x, z)`: where the fence is drawn (tiles). Returns the triangles."""
+    only spills a sliver onto an open cell beside the cell FireRed blocks keeps it. `ground(x, z)`: where the fence is drawn (tiles). `lift(x, z)`: how far the importer moves a part up whose middle is there (as
+    `standing_samples_of` reads it), so a part is measured where it is drawn; none: not moved. `others`: the parts of every other low piece (a gate's or house's wall, a tree, a prop): their samples
+    count toward a cell's half as the census counts them (a fence of 1 to 6 samples beside a gate's wall of 7 stands in a cell the census names, and the
+    fence's own samples alone never reach half), and none of their triangles is returned. Returns the triangles."""
     samples, owner = {}, []
-    for p in parts:
+    held = {}
+    for p in others:
+        dy = lift(*p['centre']) if lift else 0.0
         for n, tri in p['tris']:
             g = ground(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
-            own = world_fit.low_samples(tri, g)
-            owner.append((tri, own))
+            for sx, sz in world_fit.low_samples(tri, g - dy):
+                held.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), set()).add((sx, sz))
+    for p in parts:
+        dy = lift(*p['centre']) if lift else 0.0
+        for n, tri in p['tris']:
+            g = ground(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
+            own = world_fit.low_samples(tri, g - dy)
+            # a triangle is taken away by any sample it has over a cut cell, at any height up to head: a rail or a post's foot under the census line (0.25) is
+            # part of the same fence (tour-05 Route 8: the lower rail lay on the grass). The cells themselves are still named by the samples above the line.
+            owner.append((tri, own | world_fit.low_samples(tri, g - dy, high=-1e9)))
             for sx, sz in own:
                 samples.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), set()).add((sx, sz))
     free = set(free)
-    cells = {c for c, ss in samples.items() if walkable(fm, *c) and c not in free and len(ss) >= world_fit.SUB ** 2 / 2}
+    cells = {c for c, ss in samples.items() if walkable(fm, *c) and c not in free and len(ss | held.get(c, set())) >= world_fit.SUB ** 2 / 2}
     return [tri for tri, own in owner if any((sx // world_fit.SUB, sz // world_fit.SUB) in cells for sx, sz in own)]
 
 
@@ -1633,15 +1947,15 @@ def standing_triangles(mat_tris):
     return [tuple((v[0], v[2]) for v in t) for _, m, t in mat_tris if not scenery_kinds.is_ground(m)]
 
 
-def triangle_touches_square(tri, cx, cz):
+def triangle_touches_square(tri, cx, cz, half=0.5):
     """True when the xz triangle `tri` ((x, z) x3) overlaps the open square of cell (cx, cz) (x and z within 0.5 of it): the box test first,
     then the separating-axis test (a triangle and a square are convex: they are apart exactly when one of the square's two axes or one of
-    the triangle's three edge normals splits them)."""
+    the triangle's three edge normals splits them). `half` is the square's half side (0.5 the cell's own)."""
     x0, x1 = min(p[0] for p in tri), max(p[0] for p in tri)
     z0, z1 = min(p[1] for p in tri), max(p[1] for p in tri)
-    if not (x0 < cx + 0.5 and x1 > cx - 0.5 and z0 < cz + 0.5 and z1 > cz - 0.5):
+    if not (x0 < cx + half and x1 > cx - half and z0 < cz + half and z1 > cz - half):
         return False
-    corners = ((cx - 0.5, cz - 0.5), (cx + 0.5, cz - 0.5), (cx + 0.5, cz + 0.5), (cx - 0.5, cz + 0.5))
+    corners = ((cx - half, cz - half), (cx + half, cz - half), (cx + half, cz + half), (cx - half, cz + half))
     for i in range(3):
         (ax, az), (bx, bz) = tri[i], tri[(i + 1) % 3]
         nx, nz = az - bz, bx - ax
@@ -1691,6 +2005,108 @@ def fence_cells_nothing_touches(fm, cover, tris):
                     touched.add((x, z))
                     want.discard((x, z))
     return [(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row) if (x, z) in want]
+
+
+FENCE_BORDER = 0.05     # a model fence this near a cell's edge stands on its border (the posts are thin: a rail edge lies ON the border)
+
+
+FENCE_RAIL_MIN = 0.4    # route2-fence-posts: a fence piece with a rail is at least this long (Let's Go's rails are 0.5 to 3.5, a post 0.12 to 0.3)
+
+
+def fence_pieces(fence_tris):
+    """route2-fence-posts: the fence triangles (xz triangles ((x, z) x3), in the order given) as pieces: triangles whose xz boxes overlap or touch (to a
+    hundredth of a tile) are one piece, so a rail that runs through its posts is ONE piece with them. Returns (piece number of each triangle, {number:
+    (x0, x1, z0, z1)}). A piece is WHOLE when its long side is FENCE_RAIL_MIN or more (it has a rail); a post alone, or the side of one, is not."""
+    n = len(fence_tris)
+    parent = list(range(n))
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    boxes = [(min(p[0] for p in t), max(p[0] for p in t), min(p[1] for p in t), max(p[1] for p in t)) for t in fence_tris]
+    eps, bucket = 0.01, {}
+    for i, (x0, x1, z0, z1) in enumerate(boxes):
+        mine = [(a, b) for a in range(math.floor((x0 - eps) * 2), math.floor((x1 + eps) * 2) + 1) for b in range(math.floor((z0 - eps) * 2), math.floor((z1 + eps) * 2) + 1)]
+        for key in mine:
+            for j in bucket.get(key, ()):
+                a0, a1, b0, b1 = boxes[j]
+                if x0 <= a1 + eps and a0 <= x1 + eps and z0 <= b1 + eps and b0 <= z1 + eps:
+                    parent[find(i)] = find(j)
+            bucket.setdefault(key, []).append(i)
+    which = [find(i) for i in range(n)]
+    out = {}
+    for i, g in enumerate(which):
+        x0, x1, z0, z1 = boxes[i]
+        o = out.get(g)
+        out[g] = (x0, x1, z0, z1) if o is None else (min(o[0], x0), max(o[1], x1), min(o[2], z0), max(o[3], z1))
+    return which, out
+
+
+def whole_fence_cells(fm, fence_tris, want=None):
+    """route2-fence-posts: for the fence triangles drawn (xz, as `fence_pieces`): (cells, loose). `cells`: the blocked cells FireRed gives a fence (fill_kind;
+    or those of `want`) that a WHOLE piece (a rail) stands on or borders (FENCE_BORDER): the fence the model has there is that cell's fence. `loose`:
+    the indices of the triangles of every piece that is not whole and borders no such cell but borders a fence cell: posts and slivers a cut left
+    (the cell keeps the fill's fence instead; the leftovers go, so no second line stands beside it). A piece that borders no fence cell is none of
+    this rule's."""
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    if want is None:
+        want = {(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row) if c == 'X' and fill_kind(fm, x, z) == 'fence'}
+    half = 0.5 + FENCE_BORDER
+    which, boxes = fence_pieces(fence_tris)
+    touched = {}
+    for t, g in zip(fence_tris, which):
+        x0, x1 = min(p[0] for p in t), max(p[0] for p in t)
+        z0, z1 = min(p[1] for p in t), max(p[1] for p in t)
+        for z in range(max(0, math.floor(z0 - half)), min(h - 1, math.ceil(z1 + half)) + 1):
+            for x in range(max(0, math.floor(x0 - half)), min(w - 1, math.ceil(x1 + half)) + 1):
+                if (x, z) in want and triangle_touches_square(t, x, z, half):
+                    touched.setdefault(g, set()).add((x, z))
+    whole = {g for g, (x0, x1, z0, z1) in boxes.items() if max(x1 - x0, z1 - z0) >= FENCE_RAIL_MIN}
+    cells = set()
+    for g in whole:
+        cells |= touched.get(g, set())
+    loose = [i for i, g in enumerate(which) if g not in whole and touched.get(g) and not (touched[g] & cells)]
+    return cells, loose
+
+
+def fence_cells_a_model_fence_stands_on(fm, cover, fence_tris):
+    """vp-fence-doubled (D-1273, G9): the blocked cells FireRed gives a fence (fill_kind) with a cover under 0.5 that the model's OWN fence
+    stands on or borders, as [(x, z)]. `fence_tris`: the xz triangles ((x, z) x3) of the fence nodes of the map's scenes. Let's Go's fence is
+    not laid on FireRed's grid: Route 2's posts stand at z 26.36 to 26.6, on the border of rows 26 and 27, and FireRed's fence row is 26. The
+    fence fill then added a second line at z 26.0 on (16,26) (17,26) (19,26) (20,26) (21,26). A fence the model draws on or beside the cell is
+    the cell's fence, whichever FireRed metatile it is (the fence runs of world_fit take only FireRed's five), so the cell is covered."""
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    want = {(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row)
+            if c == 'X' and cover[z][x] < 0.5 and fill_kind(fm, x, z) == 'fence'}
+    # route2-fence-posts: only a WHOLE piece (a rail, with or without its posts) is the cell's fence; posts alone or a sliver are not (the cut or the cull
+    # took the rails): the cell keeps the fill's fence.
+    got, _ = whole_fence_cells(fm, list(fence_tris), want)
+    return sorted(got, key=lambda c: (c[1], c[0]))
+
+
+def stone_cells_a_model_wall_touches(fm, cover, tris):
+    """vp-cobble-rest (D-1273, G3): the blocked cells FireRed draws as its own stone block (a wall, roof, rock or cliff face: the map's `stone_metatiles`) with a
+    cover under 0.5 that a piece of the model's own wall (`tris`: the xz triangles ((x, z) x3) of its rock and building kinds) really lies on, as
+    [(x, z)]. Cover counts the area a piece fills, so a thin cliff piece along a cell leaves it under half and the game stood its kit cube there as well
+    (Viridian Forest: 43 of 59 cells). The model's wall is that cell's wall: covered by it, no cube. A cell nothing of the model lies on keeps its cube."""
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    stone = set(fm.get('stone_metatiles') or [])
+    want = {(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row)
+            if c == 'X' and cover[z][x] < 0.5 and (fm['cells'][z * w + x] & 0x3ff) in stone}
+    got = set()
+    for t in tris:
+        if not want:
+            break
+        x0, x1 = min(p[0] for p in t), max(p[0] for p in t)
+        z0, z1 = min(p[1] for p in t), max(p[1] for p in t)
+        for z in range(max(0, math.floor(z0 - 0.5) + 1), min(h - 1, math.ceil(z1 + 0.5) - 1) + 1):
+            for x in range(max(0, math.floor(x0 - 0.5) + 1), min(w - 1, math.ceil(x1 + 0.5) - 1) + 1):
+                if (x, z) in want and triangle_touches_square(t, x, z):
+                    got.add((x, z))
+                    want.discard((x, z))
+    return sorted(got, key=lambda c: (c[1], c[0]))
 
 
 def touched_cells(fm, tri_boxes):
@@ -1859,14 +2275,14 @@ def _hits(y, foot, g, top):
     return world_fit.HIGH < foot + y - g < top
 
 
-def reaches(fm, t, x, z, k, ground=None, taken=None, ways=(), ky=1.0):
+def reaches(fm, t, x, z, k, ground=None, taken=None, ways=(), ky=1.0, min_hit=None):
     """The cells one walks on that a thing placed at cell (x, z), scaled by k, stands on (SF-5a): half or more of the
     cell's samples hold its geometry between HIGH and head height above that cell's own ground, counted with what
     `taken` already holds there ({cell: samples}: the fills placed before it, so neighbours do not add up). A cell of
     `ways` (ways_in) counts whatever height the geometry is at above HIGH: a crown over a way in is in the way too."""
     ground = ground or (lambda x, z: 0.0)
     foot = ground(x, z)
-    half = world_fit.SUB * world_fit.SUB / 2
+    half = world_fit.SUB * world_fit.SUB / 2 if min_hit is None else min_hit      # min_hit: a fence rail, which stands on NO cell one walks on
     out = []
     for (dx, dz), pts in footprint(t, k, ky).items():
         cx, cz = x + dx, z + dz
@@ -1893,9 +2309,9 @@ def add_taken(fm, t, x, z, k, ground, taken, ways=(), ky=1.0):
                                                      if _hits(y, foot, g, top))
 
 
-def blocks_walk(fm, t, x, z, k, ground=None, taken=None, ways=(), ky=1.0):
+def blocks_walk(fm, t, x, z, k, ground=None, taken=None, ways=(), ky=1.0, min_hit=None):
     """Whether a thing placed at cell (x, z), scaled by k, stands on a cell one walks on (SF-5a)."""
-    return bool(reaches(fm, t, x, z, k, ground, taken, ways, ky))
+    return bool(reaches(fm, t, x, z, k, ground, taken, ways, ky, min_hit))
 
 def fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0, strict=False, more=None, mound=()):
     global _STRICT_FILL
@@ -1906,7 +2322,75 @@ def fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0, 
         _STRICT_FILL = False
 
 
-def _pool(kind, things_by_model, rocks_by_model, min_rock):
+FENCE_TOUCH = 0.06      # fence-fill-whole: tiles; a post touches a rail when their boxes (plan, and height) lie this near or overlap
+
+
+def _fence_box(p):
+    ys = [v[1] for _, tri in p['tris'] for v in tri]
+    return p['bbox'], (min(ys), max(ys))
+
+
+FENCE_TALL = 0.25       # fence-fill-whole: tiles; a part at least FENCE_RAIL_MIN long and this tall is a whole fence by itself (Cerulean's picket panels: 2.7 to 2.9 long, 0.4 tall, foot on the
+                        # model's ground); a rail is 0.12 tall at most (read from the parts of Route 2, Viridian, Route 22, Route 17, Cerulean and Pallet: fixer3-runs\\fence-parts.md)
+FENCE_SPAN = 0.8        # two rails over the same posts are one piece when their runs overlap this much of the shorter one, on one line in plan
+
+
+def whole_fences(pool):
+    """fence-fill-whole: [(model name, thing)] of WHOLE fences made of the fence things of `pool` (each one part), per model:
+    - a part at least FENCE_RAIL_MIN long and FENCE_TALL tall is a whole fence by itself (a panel: rail and pickets in one mesh);
+    - a rail (a part at least FENCE_RAIL_MIN long, lower than FENCE_TALL) with the posts (the shorter parts) that touch it, in plan and in height, is ONE piece: the rail's own
+      underside stands on what the posts stand on, so a piece seated by its lowest vertex keeps the rail at the height Let's Go set it over its ground (Route 2's fill took a
+      lone rail 0.07 high and set it down on the grass: one thin grey rod). All the rails that touch the same posts over the same run (an upper and a lower rail) are one piece.
+    A rail no post touches makes none: it is never a donor alone while a whole one exists. A post two pieces touch is in both."""
+    by = {}
+    for name, t in pool:
+        by.setdefault(name, []).extend(t['parts'])
+    out = []
+    for name, parts in by.items():
+        boxes = [_fence_box(p) for p in parts]
+        long_ = [i for i, (b, _) in enumerate(boxes) if max(b[1] - b[0], b[3] - b[2]) >= FENCE_RAIL_MIN]
+        tall = [i for i in long_ if boxes[i][1][1] - boxes[i][1][0] >= FENCE_TALL]
+        rails = [i for i in long_ if i not in set(tall)]
+        short = [i for i in range(len(parts)) if i not in set(long_)]
+        for i in tall:
+            b = boxes[i][0]
+            out.append((name, dict(kind='fence', parts=[parts[i]], bbox=b, centre=((b[0] + b[1]) / 2, (b[2] + b[3]) / 2))))
+        posts_of = {}
+        for i in rails:
+            (x0, x1, z0, z1), (y0, y1) = boxes[i]
+            posts_of[i] = {j for j in short if boxes[j][0][0] <= x1 + FENCE_TOUCH and boxes[j][0][1] >= x0 - FENCE_TOUCH and boxes[j][0][2] <= z1 + FENCE_TOUCH
+                           and boxes[j][0][3] >= z0 - FENCE_TOUCH and boxes[j][1][0] <= y1 + FENCE_TOUCH and boxes[j][1][1] >= y0 - FENCE_TOUCH}
+        rails = [i for i in rails if posts_of[i]]
+        parent = {i: i for i in rails}
+
+        def find(a):
+            while parent[a] != a:
+                parent[a] = parent[parent[a]]
+                a = parent[a]
+            return a
+
+        def run(i):      # (along x?, the line's cross coordinate, from, to)
+            (x0, x1, z0, z1), _ = boxes[i]
+            return (True, (z0 + z1) / 2, x0, x1) if x1 - x0 >= z1 - z0 else (False, (x0 + x1) / 2, z0, z1)
+        for a in rails:
+            for b in rails:
+                if a < b and posts_of[a] & posts_of[b]:
+                    ra, rb = run(a), run(b)
+                    shorter = min(ra[3] - ra[2], rb[3] - rb[2])
+                    if ra[0] == rb[0] and abs(ra[1] - rb[1]) <= FENCE_TOUCH and min(ra[3], rb[3]) - max(ra[2], rb[2]) >= FENCE_SPAN * shorter:
+                        parent[find(a)] = find(b)
+        groups = {}
+        for i in rails:
+            groups.setdefault(find(i), []).append(i)
+        for rs in groups.values():
+            ps = sorted(set().union(*(posts_of[i] for i in rs)))
+            ks = rs + ps
+            bx = (min(boxes[k][0][0] for k in ks), max(boxes[k][0][1] for k in ks), min(boxes[k][0][2] for k in ks), max(boxes[k][0][3] for k in ks))
+            out.append((name, dict(kind='fence', parts=[parts[k] for k in ks], bbox=bx, centre=((bx[0] + bx[1]) / 2, (bx[2] + bx[3]) / 2))))
+    return out
+
+
+def _pool(kind, things_by_model, rocks_by_model, min_rock, posts_too=False, whole=False):
     """The things of a kind a fill can take from these models, in their order: [(model name, thing)]."""
     if kind == 'rock':
         # MC-11: a cave's stone (boulders(cave=True)) is one thing of all its parts, judged and placed by the whole stone
@@ -1917,7 +2401,16 @@ def _pool(kind, things_by_model, rocks_by_model, min_rock):
                      and has_a_body(s[1]) and not is_cliff_face(s[1])]
             rocks = whole or rocks
         return [(n, dict(kind='rock', parts=p.get('stone') or [p], centre=p['centre'])) for n, p in rocks]
-    return [s for s in sources(things_by_model, kind) if kind != 'tree' or is_tree_sized(s[1])]
+    pool = [s for s in sources(things_by_model, kind) if (kind != 'tree' or is_tree_sized(s[1])) and (kind != 'sign' or is_sign_sized(s[1]))]
+    if kind == 'fence':
+        # vp-small-pieces G9: a fence a fill draws is a piece a cell wide, never a lone post. Where the models have none, a wider rail (scaled to
+        # fit its cell), and only where they have no rail at all the posts: no fence cell is left open.
+        # `posts_too`: the last resort of a cell no model of any tier has a rail for (_fill asks again with it).
+        if whole:
+            # fence-fill-whole: a donor is a WHOLE fence (a rail and the posts that touch it); none in these models = none here (the caller asks the next tier)
+            pool = whole_fences(pool)
+        pool = [s for s in pool if is_fence_sized(s[1])] or [s for s in pool if is_fence_sized(s[1], FILL_WIDEST_FENCE)] or (pool if posts_too else [])
+    return pool
 
 
 def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0, more=None, mound=()):
@@ -1937,6 +2430,11 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
     late = {}      # the last tier, once asked for: 'models' = (things_by_model, rocks_by_model), then {kind: pool}
     taken = {}
 
+    def late_models():
+        if 'models' not in late:
+            late['models'] = more()
+        return late['models']
+
     def late_pool(kind):
         if more is None:
             return []
@@ -1952,9 +2450,9 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
             order.setdefault(n, len(order))
         return sorted(pool, key=lambda s: (order[s[0]], math.hypot(s[1]['centre'][0] - x, s[1]['centre'][1] - z)))
 
-    def first(candidates, scales, x, z):
+    def first(candidates, scales, x, z, min_hit=None):
         return next(((n, t, k) for n, t in candidates for k in [cell_fit(t) * f for f in scales]
-                     if not blocks_walk(fm, t, x, z, k, ground, taken, ways)), None)
+                     if not blocks_walk(fm, t, x, z, k, ground, taken, ways, 1.0, min_hit)), None)
     mound_pools = {}
 
     def whole_rocks(models_):
@@ -1966,6 +2464,13 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
         if x in (0, w_ - 1) or z in (0, h_ - 1):
             return True
         return any(walkable(fm, x + a, z + b) for a in (-1, 0, 1) for b in (-1, 0, 1) if a or b)
+
+    mound_key = {}      # cell -> the source rock (its first part's key) of the mound stood on it
+
+    def round_(x, z, edge_only=False):
+        """The source rocks of the mounds already stood on the cells round (x, z): the 8 cells, or the 4 that share an edge."""
+        near = ((1, 0), (-1, 0), (0, 1), (0, -1)) if edge_only else tuple((a, b) for a in (-1, 0, 1) for b in (-1, 0, 1) if a or b)
+        return {mound_key[(x + a, z + b)] for a, b in near if (x + a, z + b) in mound_key}
 
     def place_mound(x, z):
         """M-2 to M-5 (D-1174): the nearest whole rock (the map's own, its neighbours', then the area's) stretched upward about its foot to MOUND_HIGH over
@@ -1980,6 +2485,7 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                 mound_pools['far'] = whole_rocks(late['models'])
             tiers.append(mound_pools['far'])
         for pool in tiers:
+            fits = []
             for n, t in ranked(pool, x, z):
                 k = cell_fit(t)
                 if rim(x, z):
@@ -1994,6 +2500,29 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                     continue
                 if blocks_walk(fm, t, x, z, k, ground, taken, ways, ky):
                     continue
+                key = t['parts'][0]['key']
+                fits.append((n, t, k, ky, key))
+                # D-1282 (vp-stone-rows): the nearest rock that fits is not taken for every cell of a run. The MOUND_CHOICES nearest rocks that fit are
+                # kept; the cell takes the one its place in its 2 x 2 block names (stable: two imports give the same result; four rocks colour a run so
+                # no two touching cells match), or, when a neighbour already stands on that rock, the nearest of the others that no neighbour has, then
+                # that no cell sharing an edge has.
+                if len(fits) >= MOUND_CHOICES:
+                    break
+            if fits:
+                near4, near8 = round_(x, z, edge_only=True), round_(x, z)
+                pick = sorted(fits, key=lambda f: (str(f[0]), f[4]))[(x % 2 + 2 * (z % 2)) % len(fits)]      # in one order for every cell
+                for avoid in (near8, near4):
+                    if pick[4] not in avoid:
+                        break
+                    pick = next((f for f in fits if f[4] not in avoid), pick)
+                n, t, k, ky, key = pick
+                # the height varies too, upward only (a mound still covers its cell), by the cell's hash, inside MOUND_STRETCH and where it blocks no walk
+                for up in sorted(MOUND_UP, key=lambda u: u != MOUND_UP[(cell_hash(x, z) >> 4) % len(MOUND_UP)]):
+                    kyv = min(MOUND_STRETCH, ky * up)
+                    if kyv == ky or not blocks_walk(fm, t, x, z, k, ground, taken, ways, kyv):
+                        ky = kyv
+                        break
+                mound_key[(x, z)] = key
                 return n, t, k, ky
         return None
 
@@ -2019,24 +2548,48 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                         parts=[list(q['key']) for q in t['parts']],
                         low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3))))
                     continue
-            if kind not in pools:
-                pools[kind] = _pool(kind, things_by_model, rocks_by_model, min_rock)
-            near = ranked(pools[kind], x, z)
-            chosen = first(near, FILL_SCALES, x, z)
-            far = []
-            if chosen is None and more is not None:
-                far = ranked(late_pool(kind), x, z)
-                chosen = first(far, FILL_SCALES, x, z)
-            if not near and not far:
-                out.append(dict(cell=[x, z], kind=kind, source=None))
-                continue
-            shrunk = chosen is None
-            intrudes = 0
-            if shrunk:
-                chosen = first(near, FILL_SHRINK, x, z) or first(far, FILL_SHRINK, x, z)
+            if kind == 'fence':
+                # G9: a fence cell takes a rail that stands on NO cell one walks on (a 1.0 to 1.5 rail centred on its cell reaches a quarter cell
+                # into its neighbours, and a walkable neighbour must have none of it: min_hit=1), at its size, then at 0.75; the posts only
+                # where no rail of any tier fits. Never a cell left open while any piece of fence exists.
+                chosen, shrunk, near, far = None, False, [], []
+                for stage in ('whole', False, True):      # fence-fill-whole: a whole fence of the map, then the area's, then the kit's; only then a rail alone, then posts
+                    posts_too = stage is True
+                    near = ranked(_pool(kind, things_by_model, rocks_by_model, min_rock, posts_too, stage == 'whole'), x, z)
+                    far = ranked(_pool(kind, late_models()[0], late_models()[1], min_rock, posts_too, stage == 'whole'), x, z) if more is not None else []
+                    for scales, sh in ((FILL_SCALES, False), (FILL_SHRINK, True)):
+                        chosen = first(near, scales, x, z, 1) or first(far, scales, x, z, 1)
+                        if chosen is not None:
+                            shrunk = sh
+                            break
+                    if chosen is not None:
+                        break
+                if not near and not far:
+                    out.append(dict(cell=[x, z], kind=kind, source=None))
+                    continue
                 if chosen is None:
                     out.append(dict(cell=[x, z], kind=kind, source=None, dropped=True))
                     continue
+                intrudes = 0
+            else:
+                if kind not in pools:
+                    pools[kind] = _pool(kind, things_by_model, rocks_by_model, min_rock)
+                near = ranked(pools[kind], x, z)
+                chosen = first(near, FILL_SCALES, x, z)
+                far = []
+                if chosen is None and more is not None:
+                    far = ranked(late_pool(kind), x, z)
+                    chosen = first(far, FILL_SCALES, x, z)
+                if not near and not far:
+                    out.append(dict(cell=[x, z], kind=kind, source=None))
+                    continue
+                shrunk = chosen is None
+                intrudes = 0
+                if shrunk:
+                    chosen = first(near, FILL_SHRINK, x, z) or first(far, FILL_SHRINK, x, z)
+                    if chosen is None:
+                        out.append(dict(cell=[x, z], kind=kind, source=None, dropped=True))
+                        continue
             name, t, k = chosen
             add_taken(fm, t, x, z, k, ground, taken, ways)
             p = t['parts'][0]
@@ -2062,6 +2615,31 @@ def has_a_body(p):
 
 
 TREE_MIN = 1.5     # S-29: a tree fill is at least this wide (cells), as a tree is
+
+
+SIGN_MIN = 1.0     # vp-sign-block: a sign fill is at least this high (cells); the kit's own signpost, which the game stands on every sign cell a file leaves bare, is 1.51
+
+
+def is_sign_sized(t):
+    """vp-sign-block: a sign FireRed blocks a cell with is drawn by a thing as tall as a post. Let's Go's `signboard01_01_area02` is a stone slab
+    (0.6 to 0.8 high, no post): taken as the fill it stood in the cell of the kit's signpost, a post through a white block (G10 of the census)."""
+    ys = [y for p in t['parts'] for _, tri in p['tris'] for _, y, _ in tri]
+    return not ys or max(ys) - min(ys) >= SIGN_MIN
+
+
+FENCE_MIN = 1.0      # vp-small-pieces G9: a fence fill is at least this wide (cells): a rail. A post is 0.1 to 0.3 wide, a flat card 0.2
+FILL_WIDEST_FENCE = 99.0
+
+
+def is_fence_sized(t, widest=FILL_WIDEST + 0.05):
+    """vp-small-pieces G9: a fence FireRed blocks a cell with is drawn by a piece a cell wide, a rail (1.0 to FILL_WIDEST across: it is never scaled
+    down). The fence fill took ONE part, the nearest, and on Route 2 (40 cells), Pewter and Route 3 that part was a lone post (16 triangles, a quarter of a
+    cell across, no rail): a row of bare sticks. `widest` None-like large: any rail, wider ones scaled to fit their cell by cell_fit."""
+    boxes = [p['bbox'] for p in t['parts'] if 'bbox' in p] or ([t['bbox']] if 'bbox' in t else [])
+    if not boxes:
+        return True
+    side = max(max(b[1] - b[0], b[3] - b[2]) for b in boxes)
+    return FENCE_MIN <= side <= widest
 
 
 def is_tree_sized(t):

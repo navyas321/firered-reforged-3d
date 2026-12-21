@@ -153,6 +153,8 @@ pub const WEATHER_RAIN: u16 = 0b111;
 pub const WEATHER_SANDSTORM: u16 = 0b11 << 3;
 pub const WEATHER_SUN: u16 = 0b11 << 5;
 pub const WEATHER_HAIL: u16 = 1 << 7;
+/// Modern's snow (D-1280, D-1287): one more value of the weather slot beside hail (moves.ts snowscape, conditions.ts snowscape).
+pub const WEATHER_SNOW: u16 = 1 << 8;
 
 /// DEFENDER_IS_PROTECTED: the target used PROTECT or DETECT this turn and the move has FLAG_PROTECT_AFFECTED.
 fn protected_from(b: &Battle, data: &BattleData, r: &Run) -> bool {
@@ -3217,6 +3219,14 @@ fn row_after(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
             interpret(b, data, s, 0)?;
         }
     }
+    // D-1280 AXE KICK (moves.ts axekick onMoveFail, sim/battle-actions.ts useMoveInner): the move was used (it got past the canceller) and reached no target (a miss,
+    // PROTECT, a type that does not affect): the user loses its share of its most HP (rounded down, at least 1), a loss of its own and no hit of the foe's.
+    if let Some([n, d]) = row.crash {
+        if b.try_move_passed && r.out.result & (MISSED | DOESNT_AFFECT_FOE) != 0 && b.mons[r.actor].hp != 0 {
+            let damage = (i64::from(b.mons[r.actor].stats[0]) * n / d).max(1);
+            interpret(b, data, script_run(data, "BattleScript_ModernCrash", r.actor, damage)?, 0)?;
+        }
+    }
     if row.clear_target_stages && worked && r.out.hit && r.foe < b.mons.len() && b.mons[r.foe].hp != 0 {
         b.mons[r.foe].stages = [6; 7];
         say(b, data, "STRINGID_MODERN_CLEAR_SMOG", r)?;
@@ -3224,8 +3234,13 @@ fn row_after(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
     // D-374 (MM-5): after a move that worked, the user still standing leaves for the one chosen (U-TURN; the player's
     // choice is made with the move, Battle::baton_target; a trainer's next able one), passing nothing. A hit on a
     // SUBSTITUTE still sends it out (Showdown's selfSwitch asks only that the move worked), so out.hit is not asked.
-    if row.self_switch && worked && b.mons[r.actor].hp != 0 {
-        interpret(b, data, script_run(data, "BattleScript_ModernSelfSwitch", r.actor, 0)?, 0)?;
+    // SHED TAIL that failed (NOT_FAIL, moves.ts shedtail onTryHit) leaves nobody; its switch hands the move's id on, so the way in is its own.
+    if row.self_switch && worked && !r.not_fail && b.mons[r.actor].hp != 0 {
+        let mut s = script_run(data, "BattleScript_ModernSelfSwitch", r.actor, 0)?;
+        if row.own.as_deref() == Some("shed_tail") {
+            s.move_id = r.move_id.clone();
+        }
+        interpret(b, data, s, 0)?;
     }
     // D-374 (MM-5): after a hit that worked, a target still standing is forced out (DRAGON TAIL): in a wild battle the
     // battle ends, as ROAR ends it; a trainer's is replaced by a random able one (ROAR's own draw, "forcerandomswitch");
@@ -3846,6 +3861,10 @@ fn formula_power(b: &Battle, data: &BattleData, r: &Run, actor: usize, formula: 
             [(5, 120), (4, 100), (3, 80), (2, 60)].iter().find(|&&(n, _)| u >= t * n).map_or(40, |&(_, p)| p)
         }
         // STORED POWER: 20 more for each of the user's stat stages above 0 (the seven stats, accuracy and evasion too).
+        // RETALIATE (moves.ts retaliate): doubled when a Pokemon of the user's side fainted in the turn just past (Battle::fainted_last_turn).
+        "retaliate" => doubled(b.fainted_last_turn[battle::side_of(actor)]),
+        // RAGE FIST (moves.ts ragefist): 50 for each hit the user has taken (Battle::times_hit), at most 350.
+        "rage_fist" => (power + 50 * u16::from(b.times_hit_of(actor))).min(350),
         "stored_power" => power + 20 * user.stages.iter().map(|&s| u16::from(s.saturating_sub(6))).sum::<u16>(),
         // HEX: doubled against a target with a status condition.
         "hex" => doubled(target.status != 0),
@@ -4061,7 +4080,9 @@ fn calculate_base_damage(b: &Battle, data: &BattleData, r: &mut Run, actor: usiz
         // read against a hit doubled after its stage (battle-actions.ts 1761 then 1767), a physical move's or PSYSHOCK's.
         let reads_defense = physical || data.moves.get(&r.move_id).is_some_and(|m| m.defensive_stat.as_deref() == Some("def"));
         let fur_coat = def.ability == 169 && reads_defense;
-        battle::base_damage_modern_today(&atk, &def, power, r.mv.move_type, r.out.critical, crit, physical, weather, r.move_id == "MOVE_SOLAR_BEAM", b.modern_status, fur_coat, if r.spread_modern { Some((3, 4)) } else if r.parental && r.hits >= 1 { Some((1, 4)) } else { None }, today)
+        // Snow gives an ICE-type 1.5 times DEFENSE (conditions.ts snowscape onModifyDef): what is read against a physical move or PSYSHOCK, not SP. DEF.
+        let snow_def = reads_defense && weather & WEATHER_SNOW != 0 && def.types.contains(&15);
+        battle::base_damage_modern_today(&atk, &def, power, r.mv.move_type, r.out.critical, crit, physical, weather, r.move_id == "MOVE_SOLAR_BEAM", b.modern_status, fur_coat, if r.spread_modern { Some((3, 4)) } else if r.parental && r.hits >= 1 { Some((1, 4)) } else { None }, battle::Today { snow_def, ..today })
     } else {
         // A double battle, FireRed's rules (CalculateBaseDamage, pokemon.c 2541-2554, 2591-2605): with both of the target's side's places
         // occupied (CountAliveMonsInBattle(BATTLE_ALIVE_DEF_SIDE) == 2, which counts the places not absent), a screen takes two thirds
@@ -5002,6 +5023,10 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         mv.accuracy = 50;
                     }
                 }
+                // BLIZZARD (moves.ts blizzard onModifyMove): never misses in hail or snow (D-1287, Q2), Modern's rules only.
+                if b.modern_details && weather & (WEATHER_HAIL | WEATHER_SNOW) != 0 && data.moves.get(&r.move_id).and_then(|m| m.formula.as_deref()) == Some("blizzard") {
+                    mv.accuracy = 0;
+                }
                 // GRAVITY's onModifyAccuracy (moves.ts 7813-7815) joins the one ModifyAccuracy chain in accuracy_roll_for (a sure hit stays one).
                 if !battle::accuracy_roll_for(&mv, actor, 3, &b.mons[actor], &target, &mut b.rng, weather, powder.as_ref(), b.modern_abilities, hustle, b.gravity_turns != 0) {
                     r.out.result |= MISSED;
@@ -5277,7 +5302,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         r.hp_dealt = before - b.mons[side].hp;
                         // hurtThisTurn is set where spreadDamage takes the HP (sim/battle.ts 2155); the HP a Pokemon pays itself through directDamage
                         // (SUBSTITUTE, BELLY DRUM, a GHOST's CURSE: moves.ts) and PAIN SPLIT's sethp never set it.
-                        let direct = matches!(r.move_id.as_str(), "MOVE_SUBSTITUTE" | "MOVE_BELLY_DRUM" | "MOVE_CURSE" | "MOVE_PAIN_SPLIT");
+                        let direct = matches!(r.move_id.as_str(), "MOVE_SUBSTITUTE" | "MOVE_BELLY_DRUM" | "MOVE_CURSE" | "MOVE_PAIN_SPLIT" | "MOVE_SHED_TAIL");
                         b.hurt_this_turn[side] |= r.hp_dealt != 0 && !direct;
                         let passive = hit_marker_bit("HITMARKER_PASSIVE_DAMAGE").unwrap_or(0);
                         // physicalDmg / specialDmg (1824-1853): not for passive damage or PAIN SPLIT.
@@ -5289,6 +5314,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         if side == r.foe && side != r.actor && r.hit_marker & passive == 0 {
                             r.out.damage += r.hp_dealt;
                             r.out.hit = true;
+                            // RAGE FIST's count (sim/battle-actions.ts hitStepMoveHitLoop: timesAttacked rises per hit that reached the Pokemon itself; a hit its SUBSTITUTE
+                            // took returned above, and passive damage is not this branch).
+                            b.count_hit(side);
                         }
                     }
                 }
@@ -5449,20 +5477,31 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // Cmd_setrain, setsunny, setsandstorm, sethail (battle_script_commands.c): five turns of the weather, or
             // "But it failed!" (MISSED, B_MSG_WEATHER_FAILED) when it is already that weather.
-            "setrain" | "setsunny" | "setsandstorm" | "sethail" => {
+            "setrain" | "setsunny" | "setsandstorm" | "sethail" | "setsnow" => {
                 let (bits, set, chooser) = match op.as_str() {
+                    "setsnow" => (WEATHER_SNOW, WEATHER_SNOW, 6),
                     "setrain" => (WEATHER_RAIN, 1 << 0, 0),
                     "setsunny" => (WEATHER_SUN, 1 << 5, 4),
                     "setsandstorm" => (WEATHER_SANDSTORM, 1 << 3, 3),
                     _ => (WEATHER_HAIL, 1 << 7, 5),
                 };
-                if b.weather & bits != 0 {
+                if b.weather & bits != 0 && op == "setsnow" && !arg(0).is_empty() {
+                    // CHILLY RECEPTION: snow already up is not a failure; the script goes on at its label.
+                    jump(&mut r, arg(0))?;
+                } else if b.weather & bits != 0 {
                     r.out.result |= MISSED;
                     r.chooser = 2; // B_MSG_WEATHER_FAILED
                 } else {
                     b.weather = set;
                     b.weather_turns = 5;
                     r.chooser = chooser;
+                }
+            }
+            // CHILLY RECEPTION's joke (conditions.ts chillyreception onBeforeMove, priority 100): said for the move the user chose this turn, before any check that can
+            // stop a move; not when another move called it.
+            "modernjoke" => {
+                if b.chosen_move[actor].as_deref() == Some(r.move_id.as_str()) {
+                    say(b, data, "STRINGID_MODERN_CHILLY_JOKE", &r)?;
                 }
             }
             // Cmd_trycastformdatachange (battle_script_commands.c 9302-9313): the battler sBATTLER (BattleScript_WeatherFormChanges walks the
@@ -5559,7 +5598,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         5
                     } else if b.weather & WEATHER_SUN != 0 {
                         10
-                    } else if b.weather & WEATHER_HAIL != 0 {
+                    } else if b.weather & (WEATHER_HAIL | WEATHER_SNOW) != 0 {
                         15
                     } else {
                         0
@@ -5815,6 +5854,11 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     user.species = target.species;
                     user.stats[1..].copy_from_slice(&target.stats[1..]);
                     (user.moves, user.ivs, user.stages, user.ability, user.types, user.pp) = (target.moves, target.ivs, target.stages, target.ability, target.types, pp);
+                    // RAGE FIST: TRANSFORM copies the target's hit count (sim/pokemon.ts transformInto: timesAttacked).
+                    if b.modern_details {
+                        let copied = b.times_hit_of(t);
+                        b.times_hit[battle::side_of(actor)][b.party_active[actor].min(5)] = copied;
+                    }
                     r.chooser = 0;
                 }
             }
@@ -6061,6 +6105,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 // BATON PASS's switch keeps what SwitchInClearSetData keeps for it (Battle::enter_passing).
                 if r.mv.effect == "EFFECT_BATON_PASS" {
                     b.enter_passing(side, incoming);
+                } else if data.moves.get(&r.move_id).is_some_and(|m| m.own.as_deref() == Some("shed_tail")) {
+                    // SHED TAIL: the SUBSTITUTE passes and nothing else.
+                    b.enter_keeping_substitute(side, incoming);
                 } else {
                     b.enter(side, incoming);
                 }
@@ -6984,6 +7031,36 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // E-1b SUBSTITUTE. Cmd_setsubstitute (7442-7467): at a quarter of the most HP or less it fails; else that
             // quarter (at least 1) is its HP and the user's damage, a trap ends, and the user's own hit is not stopped
             // by it.
+            // SHED TAIL (moves.ts shedtail 16165-16200). onTryHit, in the simulator's order: nobody of the user's side to come in (the very test
+            // `jumpifcantswitch` makes), a SUBSTITUTE already, HP at or under half the most HP rounded up: each is NOT_FAIL (never a failed move, nothing
+            // paid) with FireRed's own line (chooser 0 "But it failed!", 1 "already has a SUBSTITUTE!", 2 "too weak"). Else the user pays half its most HP
+            // rounded up (its own payment: datahpupdate), a SUBSTITUTE of a quarter rounded down is made and a trap on the user ends, as `setsubstitute` does.
+            "modernshedtail" => {
+                let side = battle::side_of(actor);
+                let able = |b: &Battle, i: usize| i != b.party_active[actor] && b.party_order[side].get(i).is_some_and(|m| m.hp != 0);
+                let (max, hp) = (b.mons[actor].stats[0], b.mons[actor].hp);
+                let half = max.div_ceil(2);
+                let why = if !(0..b.party_order[side].len()).any(|i| able(b, i)) {
+                    Some(0)
+                } else if b.mons[actor].status2 & (1 << 24) != 0 {
+                    Some(1)
+                } else if hp <= half {
+                    Some(2)
+                } else {
+                    None
+                };
+                if let Some(why) = why {
+                    r.chooser = why;
+                    r.not_fail = true;
+                    jump(&mut r, arg(0))?;
+                } else {
+                    r.damage = i64::from(half);
+                    b.mons[actor].status2 |= 1 << 24;
+                    b.mons[actor].status2 &= !(0b111 << 13);
+                    b.substitute_hp[actor] = max / 4;
+                    r.hit_marker |= hit_marker_bit("HITMARKER_IGNORE_SUBSTITUTE").unwrap_or(0);
+                }
+            }
             "setsubstitute" => {
                 let quarter = (b.mons[actor].stats[0] / 4).max(1);
                 if b.mons[actor].hp <= quarter {
@@ -7530,7 +7607,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         // moves.ts auroraveil: only in hail, five turns, not while up (the damage side is `screen`).
                         "aurora_veil" => {
                             let side = battle::side_of(user);
-                            if b.aurora_veil_turns[side] != 0 || !weather_has_effect(b) || b.weather & WEATHER_HAIL == 0 {
+                            if b.aurora_veil_turns[side] != 0 || !weather_has_effect(b) || b.weather & (WEATHER_HAIL | WEATHER_SNOW) == 0 {
                                 false
                             } else {
                                 b.aurora_veil_turns[side] = 5;
@@ -7848,7 +7925,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
 
 /// Every command the engine has built (a command built only in part also needs `args_built`).
 const BUILT: &[&str] = &[
-    "goto", "call", "return", "end", "end2", "end3", "modernown", "modernpsychoshift", "trycopycat", "modernfixed", "moderndefog", "moderndefogsubstitute", "modernflowershield", "modernonhit", "moveendall", "jumpifnotmove", "jumpifnostatus3", "orword", "orbyte", "setbyte",
+    "goto", "call", "return", "end", "end2", "end3", "modernown", "modernshedtail", "modernpsychoshift", "trycopycat", "modernfixed", "moderndefog", "moderndefogsubstitute", "modernflowershield", "modernonhit", "moveendall", "jumpifnotmove", "jumpifnostatus3", "orword", "orbyte", "setbyte",
     "attackcanceler", "accuracycheck", "attackstring", "ppreduce", "critcalc", "damagecalc", "typecalc", "adjustnormaldamage",
     "attackanimation", "waitanimation", "effectivenesssound", "hitanimation", "waitstate", "healthbarupdate", "waitmessage", "pause",
     "playanimation", "datahpupdate", "critmessage", "resultmessage", "seteffectwithchance", "tryfaintmon",
@@ -7880,7 +7957,7 @@ const BUILT: &[&str] = &[
     // M3: moves that change two stats (BULK UP, CALM MIND, COSMIC POWER, DRAGON DANCE, TICKLE).
     "jumpifstat", "playstatchangeanimation",
     // M3: weather.
-    "setrain", "setsunny", "setsandstorm", "sethail", "trycastformdatachange", "weatherdamage", "copyarraywithindex",
+    "setrain", "setsunny", "setsandstorm", "sethail", "setsnow", "modernjoke", "trycastformdatachange", "weatherdamage", "copyarraywithindex",
     "playanimation_var", "jumpifbytenotequal", "recoverbasedonsunlight", "setweatherballtype",
     // M3: draining moves.
     "negativedamage",
@@ -8168,6 +8245,16 @@ pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), Stri
         r.chooser = 1; // B_MSG_HAIL
         r.turn_order = order.clone();
         interpret(b, data, r, 0)?;
+    }
+    // Modern's snow (conditions.ts snowscape): five turns, no damage; "Snow continues to fall." each turn end and "The snow stopped." at the last.
+    if b.weather & WEATHER_SNOW != 0 {
+        let label = if tick(b, 0) {
+            b.weather &= !WEATHER_SNOW;
+            "BattleScript_ModernSnowStopped"
+        } else {
+            "BattleScript_ModernSnowContinues"
+        };
+        run_script(b, data, label, order[0], 0)?;
     }
     // DoBattlerEndTurnEffects, each battler through every step before the next; a fainted one is absent.
     for side in order.iter().copied() {
@@ -11205,11 +11292,7 @@ pub(crate) mod tests {
     }
 
 
-    /// The added moves (modern.json added_moves, 182) the engine does not claim yet: their scripts reach a command not built. The list may only
-    /// shrink (a claimed move is removed here); a move outside it that stops being claimed fails the test. Each is the engine's work to build,
-    /// from Showdown's rule (showdown-src), and until then plays as "But it failed!" (run_move_or_fail) where the game reaches it.
-    const ADDED_NOT_ON_ENGINE: &[&str] = &[
-    ];
+    // The added moves the engine does not claim yet are `added_moves::NOT_ON_ENGINE`, the one list (the battle screen reads it too).
 
 
     /// added-moves-swaps-splits: a one-on-one battle under Modern's rules for a status move with a part of its own.
@@ -11732,6 +11815,481 @@ pub(crate) mod tests {
         b.hits_taken[0] = vec![(1, 90), (1, 41)];
         run_move(&mut b, &all, 0, 0).unwrap();
         assert_eq!(b.mons[1].hp, 999 - 61, "{:?}", b.log);
+    }
+
+    /// D-1280 (the owner: "Add"): the twelve plain Gen 9 level-up moves are FireRed's effects with the pinned source's numbers. Each row is what moves.ts says,
+    /// and the effect that is not a number plays on a turn: HEADLONG RUSH's own DEFENSE and SP. DEF drop, MYSTICAL FIRE's SP. ATK drop, WAVE CRASH's recoil, the two
+    /// hits of DUAL WINGBEAT and TWIN BEAM, STORM THROW's sure critical hit, POWER TRIP's twenty for each raised stage.
+    #[test]
+    fn the_plain_gen9_moves_do_what_the_pinned_source_says() {
+        let (d, fire) = data();
+        let (d, all) = (d.with_modern_numbers().unwrap(), fire.with_modern_numbers().unwrap());
+        set_modern(true);
+        // The rows: power, accuracy (0: never misses), PP, type, effect, and the one flag HYPER DRILL lacks.
+        for (m, power, acc, pp, kind) in [
+            ("MOVE_AURA_SPHERE", 80, 0, 20, "TYPE_FIGHTING"), ("MOVE_SMART_STRIKE", 70, 0, 10, "TYPE_STEEL"), ("MOVE_HYPER_DRILL", 100, 100, 5, "TYPE_NORMAL"),
+            ("MOVE_SLUDGE_WAVE", 95, 100, 10, "TYPE_POISON"), ("MOVE_MYSTICAL_FIRE", 75, 100, 10, "TYPE_FIRE"), ("MOVE_DUAL_WINGBEAT", 40, 90, 10, "TYPE_FLYING"),
+            ("MOVE_TWIN_BEAM", 40, 100, 10, "TYPE_PSYCHIC"), ("MOVE_WAVE_CRASH", 120, 100, 10, "TYPE_WATER"), ("MOVE_HEADLONG_RUSH", 120, 100, 5, "TYPE_GROUND"),
+            ("MOVE_STORM_THROW", 60, 100, 10, "TYPE_FIGHTING"), ("MOVE_PSYSTRIKE", 100, 100, 10, "TYPE_PSYCHIC"), ("MOVE_POWER_TRIP", 20, 100, 10, "TYPE_DARK"),
+        ] {
+            let row = &all.moves[m];
+            assert_eq!((row.power, row.accuracy, row.pp, row.kind.as_str()), (power, acc, pp, kind), "{m}");
+            assert!(runs_today(&all, m), "{m}: {:?}", missing(&all, m, BUILT));
+        }
+        assert_eq!(all.moves["MOVE_SLUDGE_WAVE"].effect, "EFFECT_POISON_HIT");
+        assert_eq!(all.moves["MOVE_SLUDGE_WAVE"].secondary_chance, 10);
+        assert!(!all.moves["MOVE_HYPER_DRILL"].flags.iter().any(|f| f == "FLAG_PROTECT_AFFECTED"), "HYPER DRILL goes through PROTECT");
+        assert!(all.moves["MOVE_STORM_THROW"].will_crit);
+        assert_eq!(all.moves["MOVE_PSYSTRIKE"].defensive_stat.as_deref(), Some("def"));
+        let go = |m: &str, secondary: bool| {
+            let mut b = Battle::new(&d, 6);
+            (b.flags, b.split) = (3, true);
+            b.mons[0] = mon(&d, "Bulbasaur", 40, &[m], &all);
+            b.mons[1] = mon(&d, "Charmander", 30, &["MOVE_GROWL"], &all);
+            (b.mons[0].stats[0], b.mons[0].hp) = (999, 999);
+            (b.mons[1].stats[0], b.mons[1].hp) = (999, 999);
+            b.log.clear();
+            battle::tell(serde_json::Map::from_iter([
+                ("secondary".to_string(), serde_json::json!(secondary)),
+                ("crit".to_string(), serde_json::json!(false)),
+                ("hit".to_string(), serde_json::json!(true)),
+            ]));
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let _ = battle::untell();
+            let flat: Vec<String> = b.log.iter().map(|l| l.replace('\n', " ")).collect();
+            (b, flat)
+        };
+        let (b, log) = go("MOVE_HEADLONG_RUSH", false);
+        assert_eq!((b.mons[0].stages[1], b.mons[0].stages[4]), (5, 5), "{log:?}");
+        assert!(b.mons[1].hp < 999, "{log:?}");
+        let (b, log) = go("MOVE_MYSTICAL_FIRE", true);
+        assert_eq!(b.mons[1].stages[3], 5, "{log:?}");
+        let (b, log) = go("MOVE_WAVE_CRASH", false);
+        let (dealt, recoil) = (999 - i32::from(b.mons[1].hp), 999 - i32::from(b.mons[0].hp));
+        assert!(dealt > 0 && recoil == dealt / 3, "{dealt} dealt, {recoil} recoil: {log:?}");
+        for m in ["MOVE_DUAL_WINGBEAT", "MOVE_TWIN_BEAM"] {
+            let (b, log) = go(m, false);
+            assert!(b.mons[1].hp < 999 && log.iter().any(|l| l.contains("Hit 2 time(s)!")), "{m}: {log:?}");
+        }
+        let (_, log) = go("MOVE_STORM_THROW", false);
+        assert!(log.iter().any(|l| l.contains("critical hit")), "STORM THROW is a critical hit though the roll said no: {log:?}");
+        // POWER TRIP: 20 and 20 for each stage the user has gained (STORED POWER's formula).
+        is_power("MOVE_POWER_TRIP", "Rattata", |p| p, |_| {});
+        is_power("MOVE_POWER_TRIP", "Rattata", |p| p + 60, |b| (b.mons[0].stages[0], b.mons[0].stages[2]) = (8, 7));
+    }
+
+    /// COMEUPPANCE (moves.ts comeuppance, D-1280; design GEN9-EIGHT-MOVES section 1): METAL BURST's rule word for word, DARK, with contact: one and a half
+    /// times the damage the user took from the other side this turn, either kind of move, to whoever dealt it, the last hit counting; it fails when nothing
+    /// hit the user. No engine code of its own: the row (EFFECT_MODERN_FIXED, own and test "metal_burst") is all it is.
+    #[test]
+    fn comeuppance_returns_one_and_a_half_times_the_last_hit_of_the_other_side() {
+        let (mut b, all) = own_battle(&["MOVE_COMEUPPANCE"], "Rattata");
+        assert!(runs_today(&all, "MOVE_COMEUPPANCE"), "{:?}", missing(&all, "MOVE_COMEUPPANCE", BUILT));
+        // Nothing hit the user this turn: "But it failed!", the foe whole.
+        assert!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0 && b.mons[1].hp == 999, "{:?}", b.log);
+        // The foe's TACKLE (physical), then COMEUPPANCE: one and a half times what it took, rounded down.
+        b.mons[1].moves[0] = "MOVE_TACKLE".into();
+        run_move(&mut b, &all, 1, 0).unwrap();
+        let taken = 999 - b.mons[0].hp;
+        assert_eq!((taken, b.hits_taken[0].clone()), (20, vec![(1, 20)]), "{:?}", b.log);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[1].hp, 999 - taken * 3 / 2, "{:?}", b.log);
+        // A special move counts as well (METAL BURST's and COUNTER's difference from COUNTER and MIRROR COAT is that there is none).
+        let (mut b, all) = own_battle(&["MOVE_COMEUPPANCE"], "Rattata");
+        b.mons[1].moves[0] = "MOVE_EMBER".into();
+        run_move(&mut b, &all, 1, 0).unwrap();
+        let taken = 999 - b.mons[0].hp;
+        assert!(taken > 0, "{:?}", b.log);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[1].hp, 999 - taken * 3 / 2, "{:?}", b.log);
+        // Of two hits of the other side the last counts (a hit of 41 gives 61, not 62).
+        let (mut b, all) = own_battle(&["MOVE_COMEUPPANCE"], "Rattata");
+        b.hits_taken[0] = vec![(1, 90), (1, 41)];
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[1].hp, 999 - 61, "{:?}", b.log);
+    }
+
+    /// A line containing `word` was said.
+    fn logged(b: &Battle, word: &str) -> bool {
+        b.log.iter().any(|l| l.contains(word))
+    }
+
+    /// The rolls a move test tells: whether it hits, no critical hit, the highest damage roll, and whether its secondary effect happens.
+    fn told_rolls(hit: bool, secondary: bool) {
+        battle::tell(serde_json::Map::from_iter([
+            ("hit".to_string(), serde_json::json!(hit)),
+            ("crit".to_string(), serde_json::json!(false)),
+            ("damage".to_string(), serde_json::json!("high")),
+            ("secondary".to_string(), serde_json::json!(secondary)),
+            ("turnnumber".to_string(), serde_json::json!(0)),
+            ("foe_slot".to_string(), serde_json::json!(0)),
+        ]));
+    }
+
+    /// RAGING BULL (moves.ts ragingbull, D-1280; design GEN9-EIGHT-MOVES section 2): BRICK BREAK's rule with another power: NORMAL for every Pokemon this game has (no
+    /// Paldean TAUROS), 90, contact, no METRONOME; the foe's side loses REFLECT, LIGHT SCREEN and AURORA VEIL before the hit, so the damage is the unscreened one. A target
+    /// the type does not affect and a target behind PROTECT keep their screens; the user's own side's stay.
+    #[test]
+    fn raging_bull_breaks_the_three_screens_and_hits_as_a_normal_move() {
+        let (_, fire) = data();
+        assert!(!fire.moves.contains_key("MOVE_RAGING_BULL"), "FireRed's table has no such move");
+        let (_, all) = own_battle(&["MOVE_RAGING_BULL"], "Rattata");
+        let row = &all.moves["MOVE_RAGING_BULL"];
+        assert_eq!((row.effect.as_str(), row.kind.as_str(), row.power, row.accuracy, row.pp, row.priority), ("EFFECT_BRICK_BREAK", "TYPE_NORMAL", 90, 100, 10, 0));
+        assert!(row.flags.iter().any(|f| f == "FLAG_MAKES_CONTACT") && !row.flags.iter().any(|f| f == "FLAG_METRONOME"), "{:?}", row.flags);
+        assert!(runs_today(&all, "MOVE_RAGING_BULL"), "{:?}", missing(&all, "MOVE_RAGING_BULL", BUILT));
+        let go = |foe: &str, setup: &dyn Fn(&mut Battle)| {
+            let (mut b, all) = own_battle(&["MOVE_RAGING_BULL"], foe);
+            setup(&mut b);
+            told_rolls(true, false);
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let _ = battle::untell();
+            b
+        };
+        let screens = |b: &mut Battle| (b.reflect_turns[1], b.light_screen_turns[1], b.aurora_veil_turns[1]) = (5, 5, 5);
+        // All three go, with FireRed's line, and the damage is what the same hit does with no screen up.
+        let (up, open) = (go("Rattata", &screens), go("Rattata", &|_| {}));
+        assert_eq!((up.reflect_turns[1], up.light_screen_turns[1], up.aurora_veil_turns[1]), (0, 0, 0), "{:?}", up.log);
+        assert!(logged(&up, "wall shattered") && !logged(&open, "wall shattered"), "{:?} / {:?}", up.log, open.log);
+        assert!(up.mons[1].hp < 999 && up.mons[1].hp == open.mons[1].hp, "{} against {}", up.mons[1].hp, open.mons[1].hp);
+        // A GHOST is not affected by a NORMAL move: its screens stay (the rule BRICK BREAK follows under Modern's).
+        let ghost = go("Gastly", &screens);
+        assert!(logged(&ghost, "doesn't affect") && ghost.reflect_turns[1] == 5 && ghost.aurora_veil_turns[1] == 5, "{:?}", ghost.log);
+        // A ROCK foe: NORMAL is not very effective against it.
+        assert!(logged(&go("Geodude", &|_| {}), "not very effective"));
+        // PROTECT: the screens stay. The user's own screens stay.
+        let guarded = go("Rattata", &|b| {
+            screens(b);
+            b.protected[1] = true;
+        });
+        assert!(guarded.reflect_turns[1] == 5 && guarded.mons[1].hp == 999, "{:?}", guarded.log);
+        let own = go("Rattata", &|b| (b.reflect_turns[0], b.aurora_veil_turns[0]) = (5, 5));
+        assert_eq!((own.reflect_turns[0], own.aurora_veil_turns[0]), (5, 5));
+    }
+
+    /// RETALIATE (moves.ts retaliate; sim/side.ts faintedThisTurn and faintedLastTurn; D-1280, design section 3): 70 NORMAL with contact and METRONOME, doubled while a Pokemon
+    /// of the user's side fainted in the turn just past. This turn's own faint does not double it; the other side's does not either. Real turns: a faint in turn 1 (a foe's
+    /// move, or poison at the turn's end) doubles turn 2 and not turn 3, and a partner's faint earlier in the same turn is for the next turn too. FireRed's rules never read it.
+    #[test]
+    fn retaliate_doubles_for_one_turn_after_a_faint_on_the_users_side() {
+        let (_, fire) = data();
+        assert!(!fire.moves.contains_key("MOVE_RETALIATE"));
+        let (_, all) = own_battle(&["MOVE_RETALIATE"], "Rattata");
+        let row = &all.moves["MOVE_RETALIATE"];
+        assert_eq!((row.effect.as_str(), row.kind.as_str(), row.power, row.accuracy, row.pp, row.formula.as_deref()), ("EFFECT_HIT", "TYPE_NORMAL", 70, 100, 5, Some("retaliate")));
+        assert!(["FLAG_MAKES_CONTACT", "FLAG_METRONOME"].iter().all(|w| row.flags.iter().any(|f| f == w)), "{:?}", row.flags);
+        is_power("MOVE_RETALIATE", "Rattata", |p| p, |_| {});
+        is_power("MOVE_RETALIATE", "Rattata", |p| p * 2, |b| b.fainted_last_turn[0] = true);
+        is_power("MOVE_RETALIATE", "Rattata", |p| p, |b| b.fainted_last_turn[1] = true);
+        is_power("MOVE_RETALIATE", "Rattata", |p| p, |b| b.fainted_this_turn[0] = true);
+        let (d, all) = data();
+        let _ = DATA.set(Some(all.clone()));
+        // Three real turns. `ender`: what faints the foe in turn 1.
+        let turns = |poison: bool| {
+            let mut b = Battle::new(&d, 11);
+            b.flags = 3;
+            b.is_wild = false;
+            b.mons[0] = mon(&d, "Pikachu", 40, &[if poison { "MOVE_SPLASH" } else { "MOVE_THUNDER_SHOCK" }], &all);
+            b.mons[1] = mon(&d, "Rattata", 40, &["MOVE_TAIL_WHIP"], &all);
+            b.mons[1].hp = 1;
+            if poison {
+                b.mons[1].status = 1 << 3;
+            }
+            b.party_others[1] = vec![(30, 0)];
+            told_rolls(true, false);
+            b.play(&d, 0).unwrap();
+            let _ = battle::untell();
+            let first = (b.fainted_this_turn, b.fainted_last_turn);
+            let mut next = mon(&d, "Pidgey", 40, &["MOVE_GROWL"], &all);
+            (next.stats[0], next.hp) = (999, 999);
+            b.send_in(&d, 1, next).unwrap();
+            b.winner = None;
+            told_rolls(true, false);
+            b.after_replacement(&d).unwrap();
+            let _ = battle::untell();
+            b.mons[0].hp = b.mons[0].stats[0];
+            told_rolls(true, false);
+            b.play(&d, 0).unwrap();
+            let _ = battle::untell();
+            let second = (b.fainted_this_turn, b.fainted_last_turn);
+            told_rolls(true, false);
+            b.play(&d, 0).unwrap();
+            let _ = battle::untell();
+            (first, second, (b.fainted_this_turn, b.fainted_last_turn))
+        };
+        for poison in [false, true] {
+            let (first, second, third) = turns(poison);
+            assert_eq!(first, ([false, true], [false, false]), "poison {poison}: the faint is this turn's");
+            assert_eq!(second, ([false; 2], [false, true]), "poison {poison}: and last turn's in the next");
+            assert_eq!(third, ([false; 2], [false; 2]), "poison {poison}: and gone in the one after");
+        }
+        // A double battle: the partner at battler 3 faints to the first hit, before battler 1 moves: this turn's, not yet last turn's.
+        let (d2, mut b) = known_doubles([&["MOVE_TACKLE"], &["MOVE_SPLASH"], &["MOVE_SPLASH"], &["MOVE_SPLASH"]], 5);
+        b.mons[3].hp = 1;
+        told_rolls(true, false);
+        known_turn(&mut b, &d2, [Some(3), None, None, None]);
+        let _ = battle::untell();
+        assert_eq!((b.mons[3].hp, b.fainted_this_turn[1], b.fainted_last_turn[1]), (0, true, false), "{:?}", b.log);
+    }
+
+    /// RAGE FIST (moves.ts ragefist; sim/battle-actions.ts hitStepMoveHitLoop, sim/pokemon.ts timesAttacked; D-1280, design section 4): 50 GHOST with contact and the punch flag,
+    /// no METRONOME; 50 more for each hit that reached the user itself, at most 350. Every hit of a multi-hit move counts and a hit its SUBSTITUTE took does not; a status
+    /// move, a miss, poison, hail, its own recoil do not. The count belongs to the party slot for the whole battle: it is not cleared by a switch (the pinned simulator never
+    /// clears it), and TRANSFORM copies the target's. A battle under FireRed's rules keeps the table at 0.
+    #[test]
+    fn rage_fist_grows_with_each_hit_the_user_has_taken() {
+        let (_, fire) = data();
+        assert!(!fire.moves.contains_key("MOVE_RAGE_FIST"));
+        let (mut b, all) = own_battle(&["MOVE_RAGE_FIST", "MOVE_DOUBLE_EDGE"], "Rattata");
+        let row = &all.moves["MOVE_RAGE_FIST"];
+        assert_eq!((row.effect.as_str(), row.kind.as_str(), row.power, row.accuracy, row.pp, row.formula.as_deref()), ("EFFECT_HIT", "TYPE_GHOST", 50, 100, 10, Some("rage_fist")));
+        assert!(["FLAG_MAKES_CONTACT", "FLAG_PUNCH"].iter().all(|w| row.flags.iter().any(|f| f == w)) && !row.flags.iter().any(|f| f == "FLAG_METRONOME"), "{:?}", row.flags);
+        // The power: 50 for none, 50 more for each hit, at most 350 (seven hits; nine are still 350).
+        for (hits, power) in [(0u8, 50u16), (1, 100), (3, 200), (7, 350), (9, 350)] {
+            is_power("MOVE_RAGE_FIST", "Bulbasaur", move |_| power, move |b| b.times_hit[0][0] = hits);
+        }
+        // A hit counts: TACKLE once, DOUBLE KICK twice (both hits land).
+        assert_eq!(b.times_hit[0], [0; 6]);
+        b.mons[1].moves[0] = "MOVE_TACKLE".into();
+        told_rolls(true, false);
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert_eq!(b.times_hit[0][0], 1, "{:?}", b.log);
+        b.mons[1].moves[0] = "MOVE_DOUBLE_KICK".into();
+        run_move(&mut b, &all, 1, 0).unwrap();
+        let _ = battle::untell();
+        assert_eq!(b.times_hit[0][0], 3, "both hits of a two-hit move: {:?}", b.log);
+        assert_eq!(b.times_hit[1], [0; 6], "the foe was never hit");
+        // What does not count: a hit its SUBSTITUTE took, GROWL, a miss, poison and hail at the turn's end, its own recoil.
+        let (mut b, all) = own_battle(&["MOVE_RAGE_FIST", "MOVE_DOUBLE_EDGE"], "Rattata");
+        b.mons[1].moves[0] = "MOVE_TACKLE".into();
+        (b.mons[0].status2, b.substitute_hp[0]) = (b.mons[0].status2 | (1 << 24), 500);
+        told_rolls(true, false);
+        run_move(&mut b, &all, 1, 0).unwrap();
+        let _ = battle::untell();
+        assert!(b.substitute_hp[0] < 500 && b.mons[0].hp == 999, "the substitute took it: {:?}", b.log);
+        (b.mons[0].status2, b.substitute_hp[0]) = (b.mons[0].status2 & !(1 << 24), 0);
+        b.mons[1].moves[0] = "MOVE_GROWL".into();
+        told_rolls(true, false);
+        run_move(&mut b, &all, 1, 0).unwrap();
+        let _ = battle::untell();
+        // SLAM is 75% accurate: a told miss is a miss (a 100% move is never rolled).
+        b.mons[1].moves[0] = "MOVE_SLAM".into();
+        told_rolls(false, false);
+        run_move(&mut b, &all, 1, 0).unwrap();
+        let _ = battle::untell();
+        assert_eq!(b.times_hit[0], [0; 6], "a status move and a miss: {:?}", b.log);
+        b.mons[0].status = 1 << 3;
+        b.weather |= WEATHER_HAIL;
+        end_of_turn(&mut b, &all).unwrap();
+        assert!(b.mons[0].hp < 999, "poison and hail hurt it: {:?}", b.log);
+        assert_eq!(b.times_hit[0], [0; 6], "poison and hail: {:?}", b.log);
+        told_rolls(true, false);
+        run_move(&mut b, &all, 0, 1).unwrap();
+        let _ = battle::untell();
+        assert!(logged(&b, "hit with recoil") || b.mons[0].hp < 999, "{:?}", b.log);
+        // The user's recoil is no hit on the user; its own move hit the foe, whose count is the one that rose.
+        assert_eq!((b.times_hit[0], b.times_hit[1][0]), ([0; 6], 1), "{:?}", b.log);
+        // It stays through a switch: hit twice, switched out, sent in again: 150; the one that stood in for it had a count of its own.
+        let (mut b, all) = own_battle(&["MOVE_RAGE_FIST"], "Rattata");
+        b.times_hit[0][0] = 2;
+        b.set_active(0, 1);
+        assert_eq!(b.times_hit_of(0), 0, "the newcomer's own count");
+        b.set_active(0, 0);
+        assert_eq!(b.times_hit_of(0), 2);
+        is_power("MOVE_RAGE_FIST", "Bulbasaur", |_| 150, |b| {
+            b.times_hit[0][0] = 2;
+            b.set_active(0, 1);
+            b.set_active(0, 0);
+        });
+        // A partner's EARTHQUAKE counts: double battle, battler 1's hit on battler 0 and battler 0's own EARTHQUAKE on its partner at 2.
+        let (d, mut b) = known_doubles([&["MOVE_SPLASH"], &["MOVE_SPLASH"], &["MOVE_SPLASH"], &["MOVE_SPLASH"]], 6);
+        b.mons[0].moves[0] = "MOVE_TACKLE".into();
+        b.modern_details = true; // the count is Modern's
+        told_rolls(true, false);
+        known_turn(&mut b, &d, [Some(2), None, None, None]);
+        let _ = battle::untell();
+        assert_eq!(b.times_hit[0][1], 1, "the partner's hit reached battler 2, the side's party slot 1: {:?}", b.times_hit);
+        // TRANSFORM copies the target's count.
+        let (mut b, all) = own_battle(&["MOVE_TRANSFORM"], "Rattata");
+        b.times_hit[1][0] = 3;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.times_hit_of(0), 3, "{:?}", b.log);
+        // FireRed's rules: the table stays 0 whatever hits.
+        let (mut b, all) = own_battle(&["MOVE_RAGE_FIST"], "Rattata");
+        b.modern_details = false;
+        b.mons[1].moves[0] = "MOVE_TACKLE".into();
+        told_rolls(true, false);
+        run_move(&mut b, &all, 1, 0).unwrap();
+        let _ = battle::untell();
+        assert!(b.mons[0].hp < 999 && b.times_hit == [[0; 6]; 2], "{:?}", b.log);
+    }
+
+    /// AXE KICK (moves.ts axekick onMoveFail, sim/battle-actions.ts useMoveInner; D-1280, design section 5): 120 FIGHTING, 90% accurate, 30% to confuse; used and reaching no
+    /// target (a miss, PROTECT, a type that does not affect it) it costs the user half its most HP, rounded down, at least 1, as a loss of its own and no hit of the foe's. A move
+    /// that never started (asleep) costs nothing; JUMP KICK and HI JUMP KICK keep FireRed's crash.
+    #[test]
+    fn axe_kick_confuses_and_crashes_the_user_when_it_reaches_no_one() {
+        let (_, fire) = data();
+        assert!(!fire.moves.contains_key("MOVE_AXE_KICK") && fire.moves.values().all(|m| m.crash.is_none()), "no FireRed row has `crash`");
+        let (_, all) = own_battle(&["MOVE_AXE_KICK"], "Rattata");
+        let row = &all.moves["MOVE_AXE_KICK"];
+        assert_eq!((row.effect.as_str(), row.kind.as_str(), row.power, row.accuracy, row.pp, row.secondary_chance, row.crash), ("EFFECT_CONFUSE_HIT", "TYPE_FIGHTING", 120, 90, 10, 30, Some([1, 2])));
+        assert!(["FLAG_MAKES_CONTACT", "FLAG_METRONOME"].iter().all(|w| row.flags.iter().any(|f| f == w)), "{:?}", row.flags);
+        assert!(all.moves["MOVE_JUMP_KICK"].crash.is_none() && all.moves["MOVE_HI_JUMP_KICK"].crash.is_none(), "not asked (design Q5)");
+        let go = |foe: &str, hit: bool, secondary: bool, setup: &dyn Fn(&mut Battle)| {
+            let (mut b, all) = own_battle(&["MOVE_AXE_KICK"], foe);
+            assert!(runs_today(&all, "MOVE_AXE_KICK"), "{:?}", missing(&all, "MOVE_AXE_KICK", BUILT));
+            b.mons[0].stats[0] = 999;
+            setup(&mut b);
+            told_rolls(hit, secondary);
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let _ = battle::untell();
+            b
+        };
+        let crashed = |b: &Battle| logged(b, "kept going and crashed");
+        // It hits: the foe hurt, and confused when the secondary happens; the user whole, no crash line.
+        let (conf, plain) = (go("Rattata", true, true, &|_| {}), go("Rattata", true, false, &|_| {}));
+        assert!(conf.mons[1].hp < 999 && conf.mons[1].status2 & 7 != 0 && conf.mons[0].hp == 999 && !crashed(&conf), "{:?}", conf.log);
+        assert!(plain.mons[1].status2 & 7 == 0 && plain.mons[0].hp == 999, "{:?}", plain.log);
+        // A miss: "attack missed!", then the crash line, the user at 999 - 499 = 500; the foe unhurt; the crash is no hit of the foe's.
+        let miss = go("Rattata", false, false, &|_| {});
+        let lines = lines_of(&miss);
+        let (at_miss, at_crash) = (lines.iter().position(|l| l.contains("attack missed")), lines.iter().position(|l| l.contains("kept going and crashed")));
+        assert!(at_miss.is_some() && at_crash > at_miss, "{lines:?}");
+        assert_eq!((miss.mons[0].hp, miss.mons[1].hp), (500, 999));
+        assert!(miss.hits_taken[0].is_empty() && miss.times_hit == [[0; 6]; 2] && miss.hurt_this_turn[0] && miss.physical_dmg[0] == 0, "{:?}", miss.log);
+        // A GHOST (the type does not affect it) and a target behind PROTECT: the same crash.
+        let ghost = go("Gastly", true, false, &|_| {});
+        assert!(logged(&ghost, "doesn't affect") && crashed(&ghost) && ghost.mons[0].hp == 500, "{:?}", ghost.log);
+        let guarded = go("Rattata", true, false, &|b| b.protected[1] = true);
+        assert!(crashed(&guarded) && guarded.mons[0].hp == 500 && guarded.mons[1].hp == 999, "{:?}", guarded.log);
+        // Asleep: the move never started, so nothing is lost.
+        let asleep = go("Rattata", true, false, &|b| b.mons[0].status = 3);
+        assert!(!crashed(&asleep) && asleep.mons[0].hp == 999, "{:?}", asleep.log);
+        // At 100 HP of 999 the crash faints the user.
+        let low = go("Rattata", false, false, &|b| b.mons[0].hp = 100);
+        assert!(crashed(&low) && low.mons[0].hp == 0, "{:?}", low.log);
+    }
+
+    /// SNOWSCAPE (moves.ts snowscape, conditions.ts snowscape; D-1280, D-1287 snow beside hail; design GEN9-EIGHT-MOVES section 6): ICE, never misses, PP 10, the field.
+    /// Clear weather: snow for five turns with its line; already snow: "But it failed!"; hail is replaced by it and it by hail. Each turn end says "Snow continues to fall."
+    /// and takes no HP; the fifth says "The snow stopped." FireRed's table has no such move.
+    #[test]
+    fn snowscape_sets_snow_beside_hail() {
+        let (_, fire) = data();
+        assert!(!fire.moves.contains_key("MOVE_SNOWSCAPE") && fire.string_tables["gMoveWeatherChangeStringIds"].len() == 6, "FireRed's own data has no snow");
+        let (mut b, all) = own_battle(&["MOVE_SNOWSCAPE", "MOVE_HAIL"], "Rattata");
+        let row = &all.moves["MOVE_SNOWSCAPE"];
+        assert_eq!((row.effect.as_str(), row.kind.as_str(), row.accuracy, row.pp), ("EFFECT_MODERN_SNOWSCAPE", "TYPE_ICE", 0, 10));
+        assert!(runs_today(&all, "MOVE_SNOWSCAPE"), "{:?}", missing(&all, "MOVE_SNOWSCAPE", BUILT));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.weather, b.weather_turns), (WEATHER_SNOW, 5), "{:?}", b.log);
+        assert!(logged(&b, "started to snow"), "{:?}", b.log);
+        b.weather_turns = 3;
+        assert!(run_move(&mut b, &all, 0, 0).unwrap().result & NO_EFFECT != 0 && b.weather_turns == 3 && logged(&b, "But it failed"), "already snow: {:?}", b.log);
+        run_move(&mut b, &all, 0, 1).unwrap();
+        assert_eq!(b.weather, WEATHER_HAIL, "HAIL replaces snow");
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.weather, b.weather_turns), (WEATHER_SNOW, 5), "snow replaces hail");
+        // Turn ends: four of "continues", no HP lost by a NORMAL Pokemon, then it stops.
+        for i in 0..4 {
+            let before = (b.mons[0].hp, b.mons[1].hp);
+            end_of_turn(&mut b, &all).unwrap();
+            assert_eq!((b.mons[0].hp, b.mons[1].hp), before, "snow takes no HP, turn {i}");
+            assert_eq!(b.weather, WEATHER_SNOW);
+        }
+        assert_eq!(b.log.iter().filter(|l| l.contains("Snow continues to fall")).count(), 4, "{:?}", b.log);
+        end_of_turn(&mut b, &all).unwrap();
+        assert!(b.weather == 0 && logged(&b, "The snow stopped"), "{:?}", b.log);
+    }
+
+    /// Snow gives an ICE-type 1.5 times DEFENSE (physical moves and the ones that read DEFENSE), not SP. DEF, not to others, and not under CLOUD NINE.
+    #[test]
+    fn snow_raises_the_defense_of_ice_types() {
+        let hit = |foe: &str, mv: &str, weather: u16, ability: Option<u8>| {
+            let (mut b, all) = own_battle(&[mv], foe);
+            b.modern_formula = true; // the newest games' damage formula, where snow's DEFENSE lives
+            b.weather = weather;
+            b.weather_turns = 5;
+            if let Some(a) = ability {
+                b.mons[0].ability = a;
+            }
+            told_rolls(true, false);
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let _ = battle::untell();
+            999 - i32::from(b.mons[1].hp)
+        };
+        // Jynx is ICE/PSYCHIC; Rattata is not ICE.
+        assert!(hit("Jynx", "MOVE_TACKLE", WEATHER_SNOW, None) < hit("Jynx", "MOVE_TACKLE", 0, None), "physical");
+        assert_eq!(hit("Jynx", "MOVE_SWIFT", WEATHER_SNOW, None), hit("Jynx", "MOVE_SWIFT", 0, None), "special");
+        assert_eq!(hit("Rattata", "MOVE_TACKLE", WEATHER_SNOW, None), hit("Rattata", "MOVE_TACKLE", 0, None), "not ICE");
+        assert!(hit("Jynx", "MOVE_PSYSHOCK", WEATHER_SNOW, None) < hit("Jynx", "MOVE_PSYSHOCK", 0, None), "PSYSHOCK reads DEFENSE");
+        assert_eq!(hit("Jynx", "MOVE_TACKLE", WEATHER_SNOW, Some(13)), hit("Jynx", "MOVE_TACKLE", 0, Some(13)), "CLOUD NINE");
+        assert_eq!(hit("Jynx", "MOVE_TACKLE", WEATHER_HAIL, None), hit("Jynx", "MOVE_TACKLE", 0, None), "hail gives no such boost");
+    }
+
+    /// BLIZZARD never misses in snow, and in hail under Modern (the pinned line names both; the owner's pick Q2); a clear sky leaves its 70.
+    #[test]
+    fn blizzard_never_misses_in_snow_or_hail_under_modern() {
+        let go = |weather: u16, modern: bool| {
+            let (mut b, all) = own_battle(&["MOVE_BLIZZARD"], "Rattata");
+            b.modern_details = modern;
+            b.weather = weather;
+            b.weather_turns = 5;
+            battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(false)), ("crit".to_string(), serde_json::json!(false)), ("damage".to_string(), serde_json::json!("high")), ("secondary".to_string(), serde_json::json!(false))]));
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let _ = battle::untell();
+            b.mons[1].hp < 999
+        };
+        assert!(go(WEATHER_SNOW, true) && go(WEATHER_HAIL, true));
+        assert!(!go(0, true), "clear sky: the told miss stands");
+    }
+
+    /// Everywhere the pinned source writes ['hail', 'snowscape'] snow acts as hail does: AURORA VEIL goes up, WEATHER BALL is ICE at double power.
+    #[test]
+    fn snow_is_a_weather_for_aurora_veil_and_weather_ball() {
+        let (mut b, all) = own_battle(&["MOVE_AURORA_VEIL"], "Rattata");
+        b.weather = WEATHER_SNOW;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.aurora_veil_turns[0], 5, "{:?}", b.log);
+        let ball = |weather: u16| {
+            let (mut b, all) = own_battle(&["MOVE_WEATHER_BALL"], "Rattata");
+            b.weather = weather;
+            b.weather_turns = 5;
+            told_rolls(true, false);
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let _ = battle::untell();
+            999 - i32::from(b.mons[1].hp)
+        };
+        assert_eq!(ball(WEATHER_SNOW), ball(WEATHER_HAIL), "ICE at double power in both");
+    }
+
+    /// CHILLY RECEPTION (moves.ts chillyreception; design section 7): the joke line, snow as SNOWSCAPE, then the user leaves as after U-TURN. Works when either half works.
+    #[test]
+    fn chilly_reception_tells_its_joke_sets_snow_and_switches() {
+        let (_, fire) = data();
+        assert!(!fire.moves.contains_key("MOVE_CHILLY_RECEPTION"));
+        let (_, all) = own_battle(&["MOVE_CHILLY_RECEPTION"], "Rattata");
+        let row = &all.moves["MOVE_CHILLY_RECEPTION"];
+        assert_eq!((row.effect.as_str(), row.kind.as_str(), row.accuracy, row.pp, row.self_switch), ("EFFECT_MODERN_CHILLY_RECEPTION", "TYPE_ICE", 0, 10, true));
+        assert!(runs_today(&all, "MOVE_CHILLY_RECEPTION"), "{:?}", missing(&all, "MOVE_CHILLY_RECEPTION", BUILT));
+        // No bench: snow starts, the user stays, the move did not fail.
+        let (mut b, all) = own_battle(&["MOVE_CHILLY_RECEPTION"], "Rattata");
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.weather, b.weather_turns, b.move_this_result[0]), (WEATHER_SNOW, 5, Some(true)), "{:?}", b.log);
+        // Snow up and no bench: nothing works.
+        let (mut b, all) = own_battle(&["MOVE_CHILLY_RECEPTION"], "Rattata");
+        (b.weather, b.weather_turns) = (WEATHER_SNOW, 2);
+        assert!(run_move(&mut b, &all, 0, 0).unwrap().result & NO_EFFECT != 0 && b.weather_turns == 2 && logged(&b, "But it failed"), "{:?}", b.log);
+        // With a bench the user leaves; with snow already up there is no weather line and the count is kept.
+        let (mut b, all) = own_battle(&["MOVE_CHILLY_RECEPTION"], "Rattata");
+        let bench = b.mons[0].clone();
+        b.party_order[0] = vec![b.mons[0].clone(), bench];
+        (b.weather, b.weather_turns) = (WEATHER_SNOW, 2);
+        (b.baton_target[0], b.chosen_move[0]) = (Some(1), Some("MOVE_CHILLY_RECEPTION".into()));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(logged(&b, "chillingly bad joke"), "said for the move the user chose: {:?}", b.log);
+        assert!(!logged(&b, "But it failed") && !logged(&b, "started to snow") && b.weather_turns == 2 && b.forced_switch[0] == Some(1), "{:?}", b.log);
     }
 
     /// SPIKY SHIELD (moves.ts 17561-17579 spikyshield onTryHit): PROTECT's stop; a contact move it stops costs its user an eighth of its most HP
@@ -13977,13 +14535,13 @@ pub(crate) mod tests {
         }
         eprintln!("not on the engine, by the command that is not built:
 {why:#?}");
-        let known: std::collections::BTreeSet<&str> = ADDED_NOT_ON_ENGINE.iter().copied().collect();
+        let known: std::collections::BTreeSet<&str> = crate::added_moves::NOT_ON_ENGINE.iter().copied().collect();
         let now: std::collections::BTreeSet<&str> = unclaimed.iter().map(String::as_str).collect();
         let grew: Vec<&&str> = now.difference(&known).collect();
         let shrank: Vec<&&str> = known.difference(&now).collect();
         assert!(grew.is_empty(), "added moves the engine stopped claiming (or new ones): {grew:?}");
-        assert!(shrank.is_empty(), "added moves the engine now claims: remove them from ADDED_NOT_ON_ENGINE: {shrank:?}");
-        assert_eq!(names.len(), 182);
+        assert!(shrank.is_empty(), "added moves the engine now claims: remove them from added_moves::NOT_ON_ENGINE: {shrank:?}");
+        assert_eq!(names.len(), crate::added_moves::DESCRIPTIONS.len(), "every added move has its one description line, and no more");
         assert!(missing.is_empty(), "{} with no animation: {missing:#?}", missing.len());
         assert_eq!(played, (names.len() - unclaimed.len()) * 2, "every claimed added move is played by both sides");
     }
@@ -18527,6 +19085,92 @@ pub(crate) mod tests {
         let lines: Vec<String> = replayed.show_events().iter().filter_map(|e| if let ShowEvent::Line { text, .. } = e { Some(text.clone()) } else { None }).collect();
         assert_eq!(lines, replayed.log);
     }
+    /// SHED TAIL (moves.ts shedtail 16165-16200, sim/pokemon.ts copyVolatileFrom; design GEN9-EIGHT-MOVES section 8): NORMAL, never misses, PP 10, the user. With
+    /// a bench and HP over half its most HP (rounded up), the user pays that half, makes a SUBSTITUTE of a quarter (rounded down) and leaves; the newcomer has
+    /// that SUBSTITUTE and nothing else of the user's. Too weak, already behind a SUBSTITUTE, or nobody to come in: it says so, pays nothing, the user stays,
+    /// and the move is not a failed one (NOT_FAIL). Not in FireRed's own data.
+    #[test]
+    fn shed_tail_passes_only_the_substitute() {
+        let (_, fire) = data();
+        assert!(!fire.moves.contains_key("MOVE_SHED_TAIL"));
+        assert!(!fire.effects.iter().any(|e| e.name == "EFFECT_MODERN_SHED_TAIL") && !fire.labels.contains_key("BattleScript_ModernShedTail"), "FireRed's own data has none of it");
+        let (_, all) = own_battle(&["MOVE_SHED_TAIL"], "Rattata");
+        let row = &all.moves["MOVE_SHED_TAIL"];
+        assert_eq!(
+            (row.effect.as_str(), row.kind.as_str(), row.accuracy, row.pp, row.self_switch, row.own.as_deref()),
+            ("EFFECT_MODERN_SHED_TAIL", "TYPE_NORMAL", 0, 10, true, Some("shed_tail"))
+        );
+        assert!(!row.flags.iter().any(|f| f == "FLAG_SNATCH_AFFECTED" || f == "FLAG_METRONOME"), "{:?}", row.flags);
+        assert!(runs_today(&all, "MOVE_SHED_TAIL"), "{:?}", missing(&all, "MOVE_SHED_TAIL", BUILT));
+        let logged = |b: &Battle, s: &str| b.log.iter().any(|l| l.contains(s));
+        let setup = |max: u16, hp: u16, bench: bool| {
+            let (mut b, all) = own_battle(&["MOVE_SHED_TAIL"], "Rattata");
+            (b.mons[0].stats[0], b.mons[0].hp) = (max, hp);
+            if bench {
+                let other = mon(&data().0, "Rattata", 30, &["MOVE_TACKLE"], &all);
+                b.party_order[0] = vec![b.mons[0].clone(), other];
+                b.baton_target[0] = Some(1);
+            }
+            (b, all)
+        };
+        // Most HP 100 at 100, a bench; +2 ATTACK, FOCUS ENERGY, LEECH SEED, a PERISH count: the user pays 50, the SUBSTITUTE is 25, the newcomer has it and none of the rest.
+        let (mut b, all) = setup(100, 100, true);
+        b.mons[0].stages[0] = 8;
+        b.mons[0].status2 |= 1 << 20; // FOCUS ENERGY: a volatile BATON PASS would carry (CONFUSION would make the user hit itself first)
+        b.mons[0].status3 |= (1 << 2) | (1 << 5);
+        b.perish_timer[0] = 2;
+        let out = run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.party_order[0][0].hp, 50, "the user paid half its most HP: {:?}", b.log);
+        assert_eq!((b.substitute_hp[0], b.forced_switch[0], b.mons[0].species.to_uppercase()), (25, Some(1), "RATTATA".to_string()), "{:?}", b.log);
+        assert!(logged(&b, "shed its tail") && out.result & FAILED == 0, "{:?}", b.log);
+        assert_eq!(b.mons[0].status2, 1 << 24, "only the SUBSTITUTE passes");
+        assert_eq!((b.mons[0].status3, b.mons[0].stages, b.perish_timer[0]), (0, [6; 7], 0), "no stat change, seed or perish count passes");
+        // The foe's next hit lands on the SUBSTITUTE.
+        let hp = b.mons[0].hp;
+        b.mons[1].moves[0] = "MOVE_TACKLE".to_string();
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert!(b.mons[0].hp == hp && b.substitute_hp[0] < 25, "{:?}", b.log);
+        // Most HP 101 pays 51: at HP 52 it works, at HP 51 it is too weak, pays nothing and the user stays.
+        let (mut b, all) = setup(101, 52, true);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.party_order[0][0].hp, b.substitute_hp[0]), (1, 25), "{:?}", b.log);
+        let (mut b, all) = setup(101, 51, true);
+        let out = run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.mons[0].hp == 51 && logged(&b, "too weak") && b.forced_switch[0].is_none() && b.substitute_hp[0] == 0, "{:?}", b.log);
+        assert!(out.result & FAILED == 0 && b.move_this_result[0].is_none(), "NOT_FAIL: not a failed move: {:?}", b.log);
+        // Already behind one: FireRed's own line, nothing paid, no switch.
+        let (mut b, all) = setup(100, 100, true);
+        (b.mons[0].status2, b.substitute_hp[0]) = (b.mons[0].status2 | (1 << 24), 10);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.mons[0].hp == 100 && logged(&b, "already has a SUBSTITUTE") && b.forced_switch[0].is_none() && b.substitute_hp[0] == 10, "{:?}", b.log);
+        assert!(b.move_this_result[0].is_none());
+        // Nobody to come in: "But it failed!", the PP is spent, nothing paid, no SUBSTITUTE, not a failed move.
+        let (mut b, all) = setup(100, 100, false);
+        let out = run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(out.result & FAILED == 0 && b.move_this_result[0].is_none() && b.mons[0].hp == 100 && b.substitute_hp[0] == 0, "{:?}", b.log);
+        assert!(logged(&b, "But it failed!") && b.mons[0].pp[0] == 9, "{:?}", b.log);
+        // A wild Pokemon has nobody to send in.
+        let (mut b, all) = own_battle(&["MOVE_SPLASH"], "Rattata");
+        b.mons[1].moves[0] = "MOVE_SHED_TAIL".to_string();
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert!(b.mons[1].hp == 999 && b.substitute_hp[1] == 0 && logged(&b, "But it failed!"), "{:?}", b.log);
+        // U-TURN passes nothing, not even a SUBSTITUTE; the game's other way in is untouched.
+        let (mut b, all) = own_battle(&["MOVE_U_TURN"], "Rattata");
+        let other = mon(&data().0, "Rattata", 30, &["MOVE_TACKLE"], &all);
+        b.party_order[0] = vec![b.mons[0].clone(), other];
+        b.baton_target[0] = Some(1);
+        (b.mons[0].status2, b.substitute_hp[0]) = (b.mons[0].status2 | (1 << 24), 30);
+        battle::tell(serde_json::Map::from_iter([
+            ("hit".to_string(), serde_json::json!(true)),
+            ("crit".to_string(), serde_json::json!(false)),
+            ("damage".to_string(), serde_json::json!("high")),
+            ("secondary".to_string(), serde_json::json!(false)),
+        ]));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        let _ = battle::untell();
+        assert!(b.forced_switch[0] == Some(1) && b.substitute_hp[0] == 0 && b.mons[0].status2 & (1 << 24) == 0, "{:?}", b.log);
+    }
+
     /// BATON PASS keeps what SwitchInClearSetData keeps for it: a SUBSTITUTE with its HP, the PERISH SONG count, and
     /// the foe the passer trapped stays trapped; with the newest moves AQUA RING, LASER FOCUS and MAGNET RISE too (copyVolatileFrom); a plain send-in clears them all.
     #[test]

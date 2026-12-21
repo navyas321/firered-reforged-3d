@@ -195,17 +195,76 @@ def test_the_census_stops_and_names_the_faulty_cells():
     assert log[0].startswith('lane_test: lane fit:') and log[1].startswith('lane_test: lane census REPORT')
 
 
+def test_a_lane_cell_a_ground_rule_cut_is_no_missing_ground_and_a_cell_with_none_still_is():
+    # line-import-route17: rules W (walk holes) and D (cut mark) made holes the game draws on 234 lane cells that have Let's Go ground; the census
+    # counted every hole as "no ground" and stopped the release's import at Route 17. A sample the model has no ground under is still a miss.
+    import pytest
+    import import_letsgo_field as ilf
+    fm = route17_cross_rows()
+    fm['rails'] = lane_fit.rail_cells(fm, lane_fit.rides)
+    table = lane_fit.rail_table(fm, area_rules.walkable)
+    holes = [['0'] * 24 for _ in range(141)]
+    holes[70][11] = '1'
+    holes[72][12] = '1'
+    assert ilf.lane_census('lane_test', fm, table, fm['rails'], holes, 1, lambda *_: None, drawn={(11, 70), (12, 72)}) == []
+    with pytest.raises(RuntimeError, match=r"1 lane cell\(s\) with no Let's Go ground \[\[12, 72\]\]"):
+        ilf.lane_census('lane_test', fm, table, fm['rails'], holes, 1, lambda *_: None, drawn={(11, 70)})
+
+
+def test_a_cell_let_off_by_name_is_still_stale_when_it_is_no_hole_of_the_map_at_all():
+    # the let-off cells are still holes of the map when a ground rule cut some of their samples (Route 17's end rows): not stale; with no hole there, stale
+    import pytest
+    import import_letsgo_field as ilf
+    fm = route17_cross_rows()
+    fm['rails'] = lane_fit.rail_cells(fm, lane_fit.rides)
+    table = lane_fit.rail_table(fm, area_rules.walkable)
+    saved = dict(ilf.MAPS.get('lane_test', {}))
+    ilf.MAPS['lane_test'] = {'lane_no_ground': {(11, 70): 'measured'}}
+    try:
+        holes = [['0'] * 24 for _ in range(141)]
+        holes[70][11] = '1'
+        assert ilf.lane_census('lane_test', fm, table, fm['rails'], holes, 1, lambda *_: None, drawn={(11, 70)}) == []     # cut by a rule: still a hole, not stale
+        said = []      # 12-21: a name too many is said in the log and stops nothing: it takes no ground away, and it stopped the 1.3.0 import (a player's update too)
+        report = ilf.lane_census('lane_test', fm, table, fm['rails'], [['0'] * 24 for _ in range(141)], 1, said.append)
+        assert len(report) == 1 and '1 cell(s) let off in MAPS that do not miss' in report[0]
+        assert any('lane census REPORT' in line and 'do not miss' in line for line in said)
+    finally:
+        ilf.MAPS.pop('lane_test', None)
+        if saved:
+            ilf.MAPS['lane_test'] = saved
+
+
+def test_ground_the_model_lacks_is_never_a_ground_rule_s_cut():
+    import import_letsgo_field as ilf
+    model_hole = [[False, True], [False, False]]      # sample (1, 0) the model has no ground under (md['holes'][j][i])
+    md = {'holes': model_hole}
+    marked = [[True, True], [False, True]]            # rule D's marked samples
+    assert ilf.ground_cut_holes([md], marked, {(0, 1)}) == {(0, 0), (1, 1), (0, 1)}      # (1, 0) is the model's own hole: not listed
+    assert ilf.ground_cut_holes([md, {'holes': [[False] * 2] * 2}], marked, set()) == {(0, 0), (1, 1)}
+
+
+def test_the_lane_maps_are_named_from_the_source_data_and_each_is_censused_with_the_cut_holes_set_apart():
+    # the maps that carry a lane (Route 17 alone: Route 16 and Route 18 have none) and the census call every one of them goes through
+    import import_letsgo_field as ilf
+    lanes = sorted(m for m, v in ilf.MAPS.items() if v.get('lane'))
+    assert lanes == ['route17'], lanes
+    assert all('lane_no_ground' in ilf.MAPS[m] for m in lanes)
+    src = open(ilf.__file__, encoding='utf-8').read()
+    assert src.count('lane_census(mid, fm, lane[') == 1 and 'drawn=ground_cut_holes(md_list, mark_holes, walk_holes)' in src
+
+
 def test_route17_names_exactly_the_cells_its_real_files_miss():
-    # v0.19.4's report on the real files: 2 rail cells and 147 lane cells, each let off by name with its reason; a cell named that does not miss is a fault
+    # v0.19.4's report on the real files: 2 rail cells and 147 lane cells (126 since #1428), each let off by name with its reason; a cell named that does not miss is a fault
     import import_letsgo_field as ilf
     row = ilf.MAPS['route17']
     assert sorted(row['lane_no_fence']) == [(6, 137), (18, 137)]
-    ends = {(x, z) for z in range(4) for x in range(2, 15)} | {(x, 158) for x in (8, 9, 10, 11, 13, 14, 15, 16)} | {(x, 159) for x in range(8, 17)}
+    # 12-21: 21 cells of rows 2 and 3 are off the list: Let's Go's own paving covers their samples (#1428), so they are no hole
+    ends = {(x, z) for z in range(2) for x in range(2, 15)} | {(x, 2) for x in range(10, 15)} | {(x, 158) for x in (8, 9, 10, 11, 13, 14, 15, 16)} | {(x, 159) for x in range(8, 17)}
     strip = {(x, z) for z in (68, 83) for x in (10, 11)} | {(x, z) for z in (69, 70, 71, 74, 75, 76, 77, 80, 81, 82, 86, 87, 88, 89) for x in (10, 11, 12)}
     strip |= {(x, z) for z in (72, 73, 78, 79, 84, 85, 90, 91) for x in (10, 11, 12)}
     x17 = {(17, z) for z in (72, 73, 78, 79, 84, 85, 90, 91)}
     ground = row['lane_no_ground']
-    assert set(ground) == ends | strip | x17 and (len(ends), len(strip), len(x17)) == (69, 70, 8)
+    assert set(ground) == ends | strip | x17 and (len(ends), len(strip), len(x17)) == (48, 70, 8)
     assert {c for c, why in ground.items() if why == ilf._R17_GROUND_END} == ends
     assert {c for c, why in ground.items() if why == ilf._R17_GROUND_STRIP} == strip
     assert {c for c, why in ground.items() if why == ilf._R17_GROUND_X17} == x17

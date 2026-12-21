@@ -6,6 +6,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import harbour_rules as hr  # noqa: E402
+import terrain  # noqa: E402
 
 
 def fm_of(rows):
@@ -142,6 +143,19 @@ class BridgeWhole(unittest.TestCase):
         over_land = self.piece(2, ['roadbrige01_area09|roadbrige01'], 47.2, 55.8)
         not_a_bridge = self.piece(3, ['obj01_area09|obj01'], 34.2, 44.8)
         self.assertEqual(hr.bridge_pieces_off([over_water, over_land, not_a_bridge], dry), {(1, 0)})
+
+    def test_a_triangle_of_a_bridge_piece_the_dock_keeps_is_never_dropped_by_its_cell(self):
+        """BUG-85f4b3db (jetty): a piece bridge_pieces_off keeps is drawn whole; the town's dry-cell test (a triangle's middle and corners over dry cells the pier
+        leaves bare) is for the town's ground and took 1040 of 1316 triangles of the jetty's planks (276 stayed)."""
+        self.assertTrue(hr.bridge_stays_whole('roadbrige01_area09|roadbrige01'))
+        self.assertTrue(hr.bridge_stays_whole('roadbrige02_area09'))
+        self.assertFalse(hr.bridge_stays_whole('obj01_area09|obj01'), 'the pier planks and every other material keep the town test')
+        self.assertFalse(hr.bridge_stays_whole(''))
+        self.assertFalse(hr.bridge_stays_whole(None))
+        # the same material rule bridge_pieces_off decides a piece by
+        over_land = self.piece(2, ['roadbrige01_area09|roadbrige01'], 47.2, 55.8)
+        self.assertEqual(hr.bridge_pieces_off([over_land], {(x, z) for x in range(46, 58) for z in (2, 3)}), set())
+        self.assertTrue(all(hr.bridge_stays_whole(m) for m in over_land['mats']))
 
     def test_partly_cut_names_the_pieces_cut_by_more_than_a_third(self):
         full = {'bridge': 1316, 'whole': 100, 'gone': 50, 'nick': 100}
@@ -368,6 +382,20 @@ class DockFoam(unittest.TestCase):
         self.assertEqual(hr.lone_foam(parts, drawn, -0.5), {(1, 0)})
         self.assertEqual(hr.lone_foam(parts, drawn, None), set())
 
+    def test_a_foam_triangle_is_beside_a_thing_only_when_every_corner_is(self):
+        """BUG-2bb4ca64: one corner at a pier does not make a strip or a sheet a ring."""
+        near = hr.beside_index([(20.0, 8.0), (20.5, 8.0)])
+        self.assertTrue(hr.beside_all([(19.6, -0.3, 8.0), (20.4, -0.3, 8.3), (20.2, -0.3, 8.8)], near))
+        self.assertFalse(hr.beside_all([(19.6, -0.3, 8.0), (20.4, -0.3, 8.3), (20.2, -0.3, 11.0)], near), 'one corner three tiles out')
+        self.assertFalse(hr.beside_all([(30.0, -0.3, 8.0), (30.2, -0.3, 8.3), (30.1, -0.3, 8.1)], near), 'none')
+
+    def test_the_corners_of_a_wall_are_things_in_the_water_as_its_middles_are(self):
+        path = os.path.join(tempfile.mkdtemp(), 'quay.glb')
+        hr.write_walk(path, [((0, 0), 'tile_pier')], {}, [], [[-1.0] * 2] * 2, 1)
+        points = hr.in_the_water_corners([path], -0.5)
+        self.assertEqual(len(points), 2 * 4, 'each of two triangles: its middle and its three corners')
+        self.assertEqual(hr.in_the_water_corners([path], -1.5), [])
+
     def test_only_what_reaches_the_water_is_in_it(self):
         path = os.path.join(tempfile.mkdtemp(), 'quay.glb')
         hr.write_walk(path, [((0, 0), 'tile_pier')], {}, [], [[-1.0] * 2] * 2, 1)          # a quad at -1: under the sea
@@ -388,3 +416,84 @@ class DockFoam(unittest.TestCase):
         parts = [self.part((3, 0), ['wave_com'], (36.0, 37.0, 2.0, 3.0), ring)]
         self.assertEqual(hr.lone_foam(parts, [(60.0, 20.0)], -0.5), {(3, 0)}, 'the bridge piece is not drawn: nothing beside its ring')
         self.assertEqual(hr.lone_foam(parts, [(36.5, 2.0)], -0.5), set(), 'drawn, its ring stays')
+
+
+# Vermilion's quay corner, read from the 1.2.1 made height file: samples x 21.5-22 (cells 21 and 22) by z 38..39 (res 4); cell 21 is water (its bed lowered
+# to -2.62 at z 39), cell 22 is land at 0.0. The grid below is the window of cells x 21..22, z 38..39 put into a map of 24 x 40 tiles.
+VERM_WINDOW = [[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [-2.62, -2.62, -2.62, -2.62, 0.0, 0.0, 0.0, 0.0], [-2.62, -2.62, -2.62, -2.62, 0.0, 0.0, 0.0, 0.0], [-2.62, -2.62, -2.62, -2.62, 0.0, 0.0, 0.0, 0.0], [-2.62, -2.62, -2.62, -2.62, 0.0, 0.0, 0.0, 0.0]]
+VERM_TILES = ['.' * 24 for _ in range(40)]
+VERM_TILES[38] = '.' * 21 + 'W' + '.' * 2
+VERM_TILES[39] = '.' * 21 + 'W' + '.' * 2
+
+
+def _vermilion():
+    grid = [[0.0] * 96 for _ in range(160)]
+    for r, row in enumerate(VERM_WINDOW):
+        for c, v in enumerate(row):
+            grid[152 + r][84 + c] = v
+    return grid
+
+
+def _the_quay_corner_stands_at_the_land(read):
+    # the corner of the quay's land cell (22, 39) that touches the water cell (21, 39): (21.5, 39.5) is the cell's lower-left corner
+    y = read(-0.5, 0.5)
+    assert abs(y) < 0.3, f'the land cell corner at the water stands at {y}, the quay is at 0.0'
+
+
+def test_a_walk_quad_corner_beside_water_is_not_pulled_down_by_the_waters_bed():
+    grid = _vermilion()
+    _the_quay_corner_stands_at_the_land(lambda dx, dz: hr.corner_height(4, grid, VERM_TILES, 22, 39, dx, dz))
+    # corners with no water beside them are read where they are
+    assert hr.corner_height(4, grid, VERM_TILES, 22, 38, 0.5, 0.5) == terrain.sample(4, grid, 22.5, 38.5)
+
+
+def test_the_corner_read_as_1_2_1_did_stands_in_the_sea():
+    grid = _vermilion()
+    try:
+        _the_quay_corner_stands_at_the_land(lambda dx, dz: hr.corner_height(4, grid, None, 22, 39, dx, dz))
+    except AssertionError as e:
+        assert 'stands at -1.3' in str(e)
+    else:
+        raise AssertionError('the plain read was expected to pull the corner down')
+
+
+def test_the_setup_row_for_the_quay_corners_names_the_two_harbour_maps_measured():
+    # measured on the 1.2.1 made walk files: of the 15 maps with a walk file only these two have a corner that moves (vermilion 83 cells, ssanne_exterior 28)
+    import json
+    row = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
+                                      'harbour-quay-corners-stand-at-the-land.json'), encoding='utf-8'))
+    assert sorted(row['areas']) == ['ssanne_exterior', 'vermilion'] and row['at'] == '1.2.2'
+
+
+class WalkQuadUnderPlayer(unittest.TestCase):
+    """The walk quad of a cell never stands above the ground the player is stood on inside that cell (Pallet's shore (7, 16): the quad was -0.26..-0.05
+    over a player at -0.5, 24 samples of every way under the drawn ground, 0.41 at worst): a cell whose four corners read the grid higher than its own
+    samples is laid on the grid's sample lattice instead."""
+
+    RES = 2
+
+    def read(self, grid, cells, w=3, h=3):
+        import world_fit
+        path = os.path.join(tempfile.mkdtemp(), 'walk.glb')
+        hr.write_walk(path, [(c, 'rock01_com') for c in cells], {}, [], grid, self.RES)
+        over = {}
+        for _, _, tri in world_fit.glb_triangles(path, materials=True):
+            for j, i, y in terrain.cover(tri[0], tri[1], tri[2], self.RES, w * self.RES, h * self.RES):
+                over[(j, i)] = max(over.get((j, i), -9.0), y - grid[j][i])
+        return over
+
+    def test_a_cell_whose_centre_is_lower_than_its_corners_is_not_drawn_over_the_player(self):
+        grid = [[0.0] * 6 for _ in range(6)]
+        for j in (2, 3):
+            for i in (2, 3):
+                grid[j][i] = -0.5                              # the shore's pit in the middle cell
+        over = self.read(grid, [(1, 1)])
+        self.assertEqual(sorted(over), [(j, i) for j in (2, 3) for i in (2, 3)])
+        self.assertLessEqual(max(over.values()), 0.05, over)
+
+    def test_a_cell_that_already_follows_its_grid_is_written_as_before(self):
+        import world_fit
+        grid = [[0.0] * 6 for _ in range(6)]
+        path = os.path.join(tempfile.mkdtemp(), 'walk.glb')
+        hr.write_walk(path, [((1, 1), 'rock01_com')], {}, [], grid, self.RES)
+        self.assertEqual(len(world_fit.glb_triangles(path, materials=True)), 2, 'one quad, two triangles')

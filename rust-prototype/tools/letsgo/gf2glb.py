@@ -10,6 +10,7 @@ import hashlib
 import itertools
 import sys, os, json, struct, math, io
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bntx
 import gfbmdl
 import mips
 import scenery_kinds
@@ -175,6 +176,7 @@ def _keep(path, owner):
 # search and then reads the file as `kept_owners` reads any kept mesh. The search was one process's work, one mesh after another (Viridian City:
 # 414 s of a cold map, 123 meshes), while Setup runs only two or three maps at once (each needs gigabytes) on a PC with many more cores.
 # FR3D_CROWN_WORKERS: how many helpers each map's process has (import_letsgo_field.main sets it); 0 or unset: none, the search is done here.
+# A worker of a pool has none either (_prefetch_pool).
 _PENDING = {}      # id(mesh) -> the future of the search a helper was given for that mesh. The mesh itself is NOT held (a record the import lightens
                    # lets go of its model): a later mesh given the same id only waits for a search that ends, then reads its own name or searches.
 _POOL = []         # [the helpers' pool, or None when it could not be made], made on first use, stopped after each map (clear_caches)
@@ -203,10 +205,12 @@ def _prefetch_pool():
             n = int(os.environ.get('FR3D_CROWN_WORKERS') or 0)
         except ValueError:
             n = 0
+        import concurrent.futures, multiprocessing
         made = None
-        if n > 0 and os.environ.get('FR3D_CROWN_OWNERS'):
+        # Never in a process that is itself a pool's worker (par.run_ordered: the door table, the released maps' tree cut): a worker process waits
+        # at its end for every process it started, and helpers wait for work until they are told to stop, so the import stood still for ever (12-21).
+        if n > 0 and os.environ.get('FR3D_CROWN_OWNERS') and multiprocessing.parent_process() is None:
             try:
-                import concurrent.futures, multiprocessing
                 made = concurrent.futures.ProcessPoolExecutor(max_workers=n, mp_context=multiprocessing.get_context('spawn'))
             except Exception:
                 made = None
@@ -554,6 +558,19 @@ def is_edge_card(mat):
     return is_cut_card(mat) or ((mat.get('shader') or '') == 'FieldGrassShader02' and mat.get('values', {}).get('BlendMode', 0) == 5)
 
 
+def is_cave_left_out(mat):
+    """A material a cave does not draw: a rock's edge card (is_edge_card) or a patch laid on the floor (scenery_kinds.is_floor_patch)."""
+    return is_edge_card(mat) or scenery_kinds.is_floor_patch(mat.get('name'))
+
+
+def save_picture(img, path):
+    """Writes a derived picture under a temp name of this process and renames it (os.replace): the parts of a run read one folder of
+    pictures, so a reader never sees half a file, and a second writer of the same bytes only replaces a whole file with an equal one."""
+    tmp = '%s.%d.part' % (path, os.getpid())
+    img.save(tmp, format='PNG')
+    bntx.put_whole(tmp, path)
+
+
 def tree_texture(m, mat, texdir):
     """Bake the ramp-lit tree shader into one texture: Texture01 leaf alpha/detail over the
     average of the Texture02 colour ramp (the shader samples that ramp by lighting)."""
@@ -570,7 +587,7 @@ def tree_texture(m, mat, texdir):
         detail = leaf.convert('RGB').point(lambda v: min(255, v * 3))
         rgb = ImageChops.add(base, detail)
         rgb.putalpha(leaf.getchannel('A'))
-        rgb.save(path)
+        save_picture(rgb, path)
     return name
 
 def _masked_blend_texture(m, mat, texdir):
@@ -597,7 +614,7 @@ def _masked_blend_texture(m, mat, texdir):
         mk = Image.open(os.path.join(texdir, masks[0] + '.png')).convert('RGBA')
         base = Image.open(os.path.join(texdir, base_n + '.png')).convert('RGB').resize(mk.size)
         base.putalpha(mk.getchannel('A'))
-        base.save(path)
+        save_picture(base, path)
     return name
 
 
@@ -625,7 +642,7 @@ def _cut_card_texture(m, mat, texdir):
         lum = green.point(lambda v: int(255 * (0.55 + 0.45 * min(1.0, v / top))))
         out = Image.merge('RGB', [lum.point(lambda v, c=c: v * c // 255) for c in mean])
         out.putalpha(shape.getchannel('A'))
-        out.transpose(Image.FLIP_TOP_BOTTOM).save(path)
+        save_picture(out.transpose(Image.FLIP_TOP_BOTTOM), path)
     return name
 
 
@@ -657,7 +674,7 @@ def decoration_texture(m, mat, texdir):
         mean = Image.open(os.path.join(texdir, tb + '.png')).convert('RGB').resize((1, 1), Image.BOX).getpixel((0, 0))
         out = Image.new('RGBA', sprite.size, mean + (255,))
         out.putalpha(sprite.getchannel('A'))
-        out.transpose(Image.FLIP_TOP_BOTTOM).save(path)
+        save_picture(out.transpose(Image.FLIP_TOP_BOTTOM), path)
     return name
 
 
@@ -677,7 +694,7 @@ def _tuft_atlas_texture(m, mat, texdir):
     name = tn + '__tufts'
     path = os.path.join(texdir, name + '.png')
     if not os.path.exists(path):
-        atlas.transpose(Image.FLIP_TOP_BOTTOM).save(path)
+        save_picture(atlas.transpose(Image.FLIP_TOP_BOTTOM), path)
     return name
 
 
@@ -880,26 +897,30 @@ def water_to_shift(levels, target):
     return target - min(levels)
 
 
-def capped_shift(levels, dys, cap):
-    """BUG-18d92d0a: the extra change (model units, never up) that keeps a lake's sheet, after the moves `dys` its parts take, at or under `cap`."""
-    if cap is None:
+LEVEL_SLACK = 0.5      # model units (a hundredth of a tile): a lake this near its level is where it stands (the safari ponds already stand BANK under their shore)
+
+
+def levelled_shift(levels, dys, level):
+    """Rule P: the extra change (model units, up or down) that puts a lake's sheet, after the moves `dys` its parts take, on `level`; 0 within LEVEL_SLACK."""
+    if level is None:
         return 0.0
-    return min(0.0, cap - (min(levels) + max(dys)))
+    d = level - (min(levels) + max(dys))
+    return 0.0 if abs(d) < LEVEL_SLACK else d
 
 
-def lake_shifts(levels, dys, centres, cap_at):
-    """BUG-18d92d0a: {part: the extra change (model units, never up)} for each part of a model's own lake: `levels` {part: its sheet's vertex heights},
-    `dys` {part: the move it takes}, `centres` {part: (x, z) of its middle}; `cap_at(x, z)` the highest the water may stand there (None: no cap). Each
-    part answers to the cap of its own place, so a pond whose shore is fine keeps its level."""
-    caps = {r: cap_at(*centres[r]) for r in levels}
+def lake_shifts(levels, dys, centres, level_at):
+    """Rule P: {part: the extra change (model units, up or down)} for each part of a model's own lake: `levels` {part: its sheet's vertex heights},
+    `dys` {part: the move it takes}, `centres` {part: (x, z) of its middle}; `level_at(x, z)` where the water stands there (None: nowhere in particular).
+    Each part answers to the level of its own place, so a pond whose shore is fine keeps its level."""
+    want = {r: level_at(*centres[r]) for r in levels}
     out = {}
     for r in levels:
-        if caps[r] is None:
+        if want[r] is None:
             out[r] = 0.0
             continue
-        # the parts of one pond (its sheet and its waves) answer to one cap and move together: the waves stay over the sheet
-        same = [q for q in levels if caps[q] == caps[r]]
-        out[r] = capped_shift([y for q in same for y in levels[q]], [dys[q] for q in same], caps[r])
+        # the parts of one pond (its sheet and its waves) answer to one level and move together: the waves stay over the sheet
+        same = [q for q in levels if want[q] == want[r]]
+        out[r] = levelled_shift([y for q in same for y in levels[q]], [dys[q] for q in same], want[r])
     return out
 
 
@@ -1171,6 +1192,25 @@ def mix_vertex(tri, ws, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old):
     return i
 
 
+def square_bounds(squares):
+    """The squares (x0, x1, z0, z1; Fractions or floats) as float rows, for `squares_near`: None for none."""
+    import numpy as np
+    return np.array([[float(v) for v in sq] for sq in squares], dtype=float).reshape(-1, 4) if squares else None
+
+
+def squares_near(squares, bounds, xz):
+    """The squares whose box overlaps the box of the corners `xz` ((x, z) each, floats), in their order: `sq[0] < max x and sq[1] > min x and sq[2] < max z and
+    sq[3] > min z`, asked exactly (a Fraction against a float is exact). A float row first drops every square that cannot pass: a float is the nearest to its
+    Fraction, so `sq[0] < X` (X a float) leaves float(sq[0]) <= X and `sq[1] > X` leaves float(sq[1]) >= X; the rest are asked exactly."""
+    if bounds is None:
+        return []
+    import numpy as np
+    x0, x1 = min(c[0] for c in xz), max(c[0] for c in xz)
+    z0, z1 = min(c[1] for c in xz), max(c[1] for c in xz)
+    maybe = np.nonzero((bounds[:, 0] <= x1) & (bounds[:, 1] >= x0) & (bounds[:, 2] <= z1) & (bounds[:, 3] >= z0))[0]
+    return [squares[i] for i in maybe.tolist() if squares[i][0] < x1 and squares[i][1] > x0 and squares[i][2] < z1 and squares[i][3] > z0]
+
+
 def cut_piece_triangles(tri3, pos, squares, mix):
     """Open cut for a face the import re-cuts or re-dresses: the triangle `tri3` (vertex ids; `pos` holds their positions) minus the `squares`
     (x0, x1, z0, z1), as triangles of vertex ids; `mix(tri3, weights)` makes (or finds) the vertex at barycentric `weights`. A triangle no square
@@ -1189,6 +1229,24 @@ def cut_piece_triangles(tri3, pos, squares, mix):
     return got
 
 
+def square_misses(fxz, sq):
+    """True only when the square `sq` (x0, x1, z0, z1) and the triangle with corners `fxz` (floats) surely have no area in common: one side of the triangle has
+    the whole square beyond it by more than the float error of the test (a thousand-millionth of the numbers it is made of). False when it cannot tell
+    (touching, near, a triangle of no area): the exact arithmetic of `cut_outside_squares` then decides."""
+    (ax, az), (bx, bz), (cx, cz) = fxz
+    x0, x1, z0, z1 = (float(v) for v in sq)
+    for (px, pz), (qx, qz), (rx, rz) in (((ax, az), (bx, bz), (cx, cz)), ((bx, bz), (cx, cz), (ax, az)), ((cx, cz), (ax, az), (bx, bz))):
+        dx, dz = qx - px, qz - pz
+        inner = dx * (rz - pz) - dz * (rx - px)
+        if abs(inner) <= 1e-9 * (abs(dx) + abs(dz)) * (1.0 + abs(px) + abs(pz) + abs(rx) + abs(rz)):
+            return False      # (a triangle of almost no area: its side's float orientation is no sure thing)
+        sign = 1.0 if inner > 0 else -1.0
+        slack = 1e-9 * (abs(dx) + abs(dz)) * (1.0 + abs(px) + abs(pz) + abs(x0) + abs(x1) + abs(z0) + abs(z1))
+        if all(sign * (dx * (sz - pz) - dz * (sx - px)) < -slack for sx, sz in ((x0, z0), (x1, z0), (x0, z1), (x1, z1))):
+            return True
+    return False
+
+
 def cut_outside_squares(xz, squares):
     """Open cut (cave-ladder-openings-move-with-the-ladder): the triangle with corners `xz` ((x, z) each) minus the shape that is the union of
     `squares` ((x0, x1, z0, z1) each), exactly: the arithmetic is rational (every float is the exact fraction it stands for), so a square
@@ -1197,6 +1255,12 @@ def cut_outside_squares(xz, squares):
     normals and pictures are interpolated by them). Returns (pieces, changed): `changed` is False, and the one piece the whole triangle, when no
     square covers any area of it. Pieces of no area are dropped."""
     from fractions import Fraction as F
+    # A square that surely shares no area with the triangle leaves every piece as it is (the exact test below finds it of no area and keeps the piece), so it is
+    # dropped here by a test in floats that decides only the plain cases; a square that touches or may touch goes on to the exact one.
+    fxz = [(float(x), float(z)) for x, z in xz]
+    squares = [sq for sq in squares if not square_misses(fxz, sq)]
+    if not squares:
+        return [[(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]], False
     xz = [(F(x), F(z)) for x, z in xz]
     squares = [tuple(F(v) for v in sq) for sq in squares]
     one, zero = F(1), F(0)
@@ -1223,6 +1287,22 @@ def cut_outside_squares(xz, squares):
     if not changed:
         return [[(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]], False
     return [[tuple(float(w) for w in ws) for ws in poly] for poly in pieces], True
+
+
+def clip_below(ys, line):
+    """viridian-canopy: the part of a triangle (corner heights `ys`) at or under the height `line`, as one polygon of barycentric weights of its
+    corners (the corner itself where it lies under, a new point on the edge where the edge crosses the line), [] when it lies wholly over."""
+    out = []
+    for i in range(3):
+        j = (i + 1) % 3
+        wi = tuple(1.0 if q == i else 0.0 for q in range(3))
+        wj = tuple(1.0 if q == j else 0.0 for q in range(3))
+        if ys[i] <= line:
+            out.append(wi)
+        if (ys[i] <= line) != (ys[j] <= line):
+            k = (line - ys[i]) / (ys[j] - ys[i])
+            out.append(tuple((1.0 - k) * wi[q] + k * wj[q] for q in range(3)))
+    return [out] if len(out) >= 3 else []
 
 
 def cut_face_triangles(pieces, corner_ids, mix):
@@ -1286,7 +1366,7 @@ def two_sided(mat, mask):
 
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, water_lift=None, shift=None,
             skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, stand=None, authored=None, cut=None, band=None, band_ground=None, crowns=True,
-            under=None, bridge_band=None, seat_moves_only=False, rock_all=False, water_to=None, water_cap=None):
+            under=None, bridge_band=None, seat_moves_only=False, rock_all=False, water_to=None, water_level=None, tree_clip=None):
     """cut(material, ((x, z) of the three corners in model units)) -> None (the face is drawn whole) or the polygons of it to draw, each a list of
     barycentric weights of the corners ([] draws none): the face is replaced by those pieces, their vertices made between the corners' own
     (position, normal, pictures, colour). The face is asked only when `drop` has kept it (vermilion-canal-over-land-row14: tile_clip.clip_to_cells).
@@ -1300,7 +1380,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
     seat, seat_keys: the model's own ground (model units) and the shifted parts that stand on it (the signs): see `apply_shift`.
     flat(name, (centroid x, z, top y, corners), normal y): called for a triangle of a cliff or rock material; True lays the
     triangle's ground picture, not its face's (S-16: a cell one walks on never wears a cliff's face).
-    water_cap (BUG-18d92d0a, Route 22): cap_at(x, z) -> the highest (model units) the model's own lake may stand at that place (model units) after its moves, or None: each part comes down to it, never up.
+    water_level (rule P, vp-pond-level): level_at(x, z) -> where the model's own lake stands at that place (model units; None: nowhere in particular): each part of the lake is put on it, up as well as down, its waves above it as they were.
     water_to (BUG-18d92d0a): the level (model units) the model's own sea body is set on, its lowest vertex there; wins over water_lift.
     water_lift (SF-9h): the height (model units) a model's own water body takes in place of `lift`'s (the sea is the datum).
     thing_lift, is_ground: with both, an object that is not ground (a tree, a rock, a building: some material of it
@@ -1476,7 +1556,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                             bridged.add(r)
                 exact = {v: y for v, y in exact.items() if owner[v] not in bridged}      # a bridge's own rule holds its parts
                 seated -= bridged
-            if water_lift is not None or water_to is not None or water_cap is not None:
+            if water_lift is not None or water_to is not None or water_level is not None:
                 # SF-9h: a model's own water body (a sea sheet of its mesh) stays at the datum while the rest of the model takes `lift`.
                 # BUG-18d92d0a: with `water_to` the body is put ON that level instead (its lowest vertex there, the waves above it as they were).
                 body = [poly for poly in mesh['polys'] if scenery_kinds.is_water(m['materials'][poly['material']]['name'] or '')
@@ -1488,13 +1568,13 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     for r in {owner[v] for v in poly['faces']}:
                         if to_sheet is not None:
                             dy[r] = to_sheet
-                if water_to is None and water_cap is not None and body:
+                if water_to is None and water_level is not None and body:
                     verts_ = {}
                     for poly in body:
                         for v in poly['faces']:
                             verts_.setdefault(owner[v], set()).add(v)
                     extra_ = lake_shifts({r: [pos[v][1] for v in vs] for r, vs in verts_.items()}, {r: dy[r] for r in verts_},
-                                         {r: (sum(pos[v][0] for v in vs) / len(vs), sum(pos[v][2] for v in vs) / len(vs)) for r, vs in verts_.items()}, water_cap)
+                                         {r: (sum(pos[v][0] for v in vs) / len(vs), sum(pos[v][2] for v in vs) / len(vs)) for r, vs in verts_.items()}, water_level)
                     for r, d_ in extra_.items():
                         dy[r] += d_
             floor_v = set()
@@ -1644,6 +1724,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         opened = {}
         flag_cut = {}      # a re-dressed face's pieces after the opening is cut out of it
         if open_cut and cut_ground is not None:
+            open_bounds = square_bounds(open_cut)
             def _mix(tri, ws):
                 return mix_vertex(tri, ws, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old)
             for pi, poly in enumerate(mesh['polys']):
@@ -1656,8 +1737,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     if not cut_ground(mat_name, sum(nrm[v][1] for v in tri) / 3):
                         continue
                     xz = [(pos[v][0], pos[v][2]) for v in tri]
-                    near = [sq for sq in open_cut if sq[0] < max(c[0] for c in xz) and sq[1] > min(c[0] for c in xz)
-                            and sq[2] < max(c[1] for c in xz) and sq[3] > min(c[1] for c in xz)]
+                    near = squares_near(open_cut, open_bounds, xz)
                     if not near:
                         continue
                     pieces, changed = cut_outside_squares(xz, near)
@@ -1696,6 +1776,24 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     if pieces is None:
                         continue
                     face_cuts[(pi, t)] = cut_face_triangles(pieces, (a, b2, c), _mix_cut)
+        if tree_clip is not None:
+            # viridian-canopy: a trunk triangle that runs from under the crown to above it is cut at the line `tree_clip(material, tri_info)` names
+            # (model units; None: whole): the part under the line is drawn, its new corners made between the old ones (picture and colour carried).
+            for pi, poly in enumerate(mesh['polys']):
+                name = m['materials'][poly['material']]['name'] or ''
+                f = poly['faces']
+                for t in range(0, len(f) - 2, 3):
+                    a, b2, c = f[t], f[t + 1], f[t + 2]
+                    if a in gone or (pi, t) in face_cuts or (pi, t) in flagged or (pi, t) in cuts or (pi, t) in opened:
+                        continue
+                    info = tri_info(cols, (a, b2, c), whole_at.get((pi, t)))
+                    if drop is not None and drop(name, info):
+                        continue
+                    line = tree_clip(name, info)
+                    if line is None:
+                        continue
+                    pieces = clip_below([cols[0][a][1], cols[0][b2][1], cols[0][c][1]], line)
+                    face_cuts[(pi, t)] = cut_face_triangles(pieces, (a, b2, c), lambda ids, w: mix_vertex(ids, w, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old))
         pa = g.acc(pos, 'VEC3', minmax=True)
         na = g.acc(nrm, 'VEC3')
         mask = light_mask(m, mesh, cols, texdir)
