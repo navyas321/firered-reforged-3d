@@ -219,6 +219,13 @@ def pieces_on(parts, mats, cells):
 DECK = 0.05         # tiles: the vertices of a bridge piece within this of its top are its deck
 
 
+def bridge_stays_whole(material):
+    """BUG-85f4b3db (the jetty's planks): True for a material of the town's bridge (`roadbrige*`). A bridge piece `bridge_pieces_off` leaves in is drawn
+    WHOLE: the town's dry-cell test (a triangle's middle and corners over dry cells the pier leaves bare) is for the town's ground and cut its planks
+    over the water and over the pier's cells away (276 of 1316 triangles stayed). Bridge is no standing thing and blocks no cell."""
+    return bool(material) and material.split('|')[0].startswith('roadbrige')
+
+
 def bridge_pieces_off(parts, dry, below=DECK):
     """BUG-85f4b3db: {(group, first)} of the bridge pieces (every material `roadbrige*`) whose deck lies mostly over cells the dock does not have
     as dry land (`dry`): FireRed's water. The town's bridge is decided WHOLE by its deck cells, as the sea's rocks are (pieces_on): cut triangle
@@ -226,7 +233,7 @@ def bridge_pieces_off(parts, dry, below=DECK):
     jagged cuts at a cell's edge. The deck's vertices are those within `below` of the piece's top."""
     out = set()
     for p in parts:
-        if not p['mats'] or not all(m.split('|')[0].startswith('roadbrige') for m in p['mats']):
+        if not p['mats'] or not all(bridge_stays_whole(m) for m in p['mats']):
             continue
         top = max(v[1] for v in p['verts'])
         deck = [v for v in p['verts'] if v[1] >= top - below]
