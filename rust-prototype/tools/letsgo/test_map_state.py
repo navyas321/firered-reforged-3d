@@ -75,6 +75,7 @@ KNOWN = {
     ('import_letsgo_field.py', 'SHIPS'): 'a harbour adds its own entry from the fixed entry it is like; read only for that harbour',
     ('area_rules.py', '_STRICT_FILL'): 'set for one call of fill() and reset in its finally',
     ('world_fit.py', '_lattice'): 'cache of a pure function of its argument',
+    ('area_rules.py', '_TRI_ARRAYS'): 'a part\'s triangles as arrays (and their centres), a pure function of the list it is held WITH (so its id cannot be reused), per process; at most 400,000 triangles are held, past that the table is emptied',
     ('world_fit.py', '_mean_cache'): 'cache of a model file read by its path',
     ('scenery_kinds.py', '_cache'): 'cache of a table file read',
     ('scenery_kinds.py', '_table'): 'a table file read once',

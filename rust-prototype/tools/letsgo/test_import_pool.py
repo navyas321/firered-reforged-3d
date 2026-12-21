@@ -99,6 +99,46 @@ def test_a_share_that_is_not_a_number_of_bytes_stops_the_run():
             os.environ['FR3D_IMPORT_MEMORY'] = old
 
 
+class _Held:
+    """A worker as the gate reads it: (what it holds now, the most it has held)."""
+
+    def __init__(self, now, peak):
+        self.now, self.peak = now, peak
+
+    def read(self):
+        return self.now, self.peak
+
+
+def test_the_people_gate_lets_a_players_pc_make_several_people_at_once_and_a_busy_pc_one():
+    """The trainers' step (80 people, a person's worker holds 0.66 GB at start and 0.83 GB after six people: the measured figure) under import_all's share of
+    the memory free at the start (0.25): on a player's 16 GB PC with 10 GB free the step may take 2.5 GB, so three people at once and no fourth; on a busy
+    32 GB PC (an import of eight workers beside it, the commit left below the figure) the second is held back and the people are made one at a time."""
+    gb = 1 << 30
+    figure = int(0.83 * gb)
+    old = os.environ.get('FR3D_IMPORT_MEMORY')
+    try:
+        os.environ['FR3D_IMPORT_MEMORY'] = str(int(10 * gb * 0.25))
+        player = par.MemoryGate()
+        assert not player.may_start(1, [_Held(int(0.66 * gb), int(0.66 * gb))], free=12 * gb), 'nothing measured yet: the first person runs alone'
+        player.measure(figure)
+        for running in (1, 2):
+            workers = [_Held(int(0.8 * gb), figure)] * running
+            assert player.may_start(running, workers, free=12 * gb), '%d running: one more fits the 2.5 GB share' % running
+        assert not player.may_start(3, [_Held(int(0.8 * gb), figure)] * 3, free=12 * gb), 'a fourth would pass the share'
+        busy = par.MemoryGate()
+        busy.measure(figure)
+        assert busy.may_start(0, [], free=0), 'a person always starts while none runs'
+        os.environ['FR3D_IMPORT_MEMORY'] = str(int(24 * gb * 0.25))
+        busy = par.MemoryGate()
+        busy.measure(figure)
+        assert not busy.may_start(1, [_Held(int(0.8 * gb), figure)], free=int(0.8 * gb)), 'the other import holds the commit: the second person waits'
+        assert busy.may_start(1, [_Held(int(0.8 * gb), figure)], free=int(1.0 * gb)), 'and starts when the commit is let go'
+    finally:
+        os.environ.pop('FR3D_IMPORT_MEMORY', None)
+        if old is not None:
+            os.environ['FR3D_IMPORT_MEMORY'] = old
+
+
 def test_the_gate_counts_what_running_workers_may_still_take():
     # A real worker process that holds 96 MiB: ProcessMemory reads it, and the gate's figure is the most it has held.
     child = subprocess.Popen([sys.executable, '-I', '-c', 'import sys, time; b = bytearray(96 << 20); print("ready", flush=True); sys.stdin.read()'],

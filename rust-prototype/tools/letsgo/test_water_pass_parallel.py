@@ -136,3 +136,27 @@ def test_two_real_worker_processes_run_the_real_wet_rules_over_made_up_maps(tmp_
     imp.water_pass(out, log=lines.append)
     assert sorted(manifest(out)) == ['a', 'b']
     assert not [f for f in os.listdir(out) if f.startswith('scenery-wet-')]
+
+
+def test_each_maps_wet_rules_write_a_profile_file_when_asked_and_none_when_not(tmp_path, monkeypatch):
+    """FR3D_PROFILE_PARTS=<dir>: a worker's wet rules for each map are one cProfile file `wet-<map>-<pid>.prof`, so the water pass's own time can be read;
+    unset, nothing is written and the made files are the same."""
+    maps = {m: dict(id=m, tiles=['..', '..'], connections=[], warps=[]) for m in ('a', 'b')}
+    monkeypatch.setattr(imp, 'world', lambda: maps)
+    monkeypatch.setattr(imp, 'one_level_per_body', lambda *a, **k: None)
+    monkeypatch.setattr(par, 'workers', lambda units=None, memory_each=0: 2)
+    made = {}
+    for name in ('plain', 'profiled'):
+        out = tmp_path / name
+        out.mkdir()
+        json.dump({m: dict(scenes=[]) for m in maps}, open(out / 'scenery.json', 'w'))
+        for m in maps:
+            json.dump(dict(res=1, grid=[[0.0, 0.0], [0.0, 0.0]], holes=['00', '00'], ponds=[]), open(out / (m + '_height.json'), 'w'))
+        if name == 'profiled':
+            monkeypatch.setenv('FR3D_PROFILE_PARTS', str(tmp_path / 'prof'))
+        else:
+            monkeypatch.delenv('FR3D_PROFILE_PARTS', raising=False)
+        imp.water_pass(str(out), log=lambda l: None)
+        made[name] = {f: (out / f).read_bytes() for f in sorted(os.listdir(out))}
+    assert sorted(p.name.split('-')[1] for p in (tmp_path / 'prof').glob('wet-*.prof')) == ['a', 'b']
+    assert made['plain'] == made['profiled']

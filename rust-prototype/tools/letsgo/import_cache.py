@@ -41,6 +41,8 @@ DOOR_TABLE_FUNCTIONS = (
     ('bntx', 'put_whole'),
     # area_rules
     ('area_rules', 'model_parts'),
+    ('area_rules', '_tri_arrays'),
+    ('area_rules', '_tri_centres'),
     ('area_rules', 'object_of'),
     ('area_rules', 'part_kind'),
     ('area_rules', 'prop_fills'),
@@ -175,6 +177,8 @@ RELEASED_FUNCTIONS = (
     ('world_fit', 'low_samples'),
     # area_rules
     ('area_rules', 'model_parts'),
+    ('area_rules', '_tri_arrays'),
+    ('area_rules', '_tri_centres'),
     ('area_rules', 'object_of'),
     ('area_rules', 'part_kind'),
     ('area_rules', 'prop_fills'),

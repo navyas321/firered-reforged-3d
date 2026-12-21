@@ -2401,6 +2401,7 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False, ta
     `base`: the rule of next/0.17.0, for the bound (`import_map`, round 4 of #1093: no way in loses the building it had there): none of
     SF-4d and SF-4e, and D-617 keeps any candidate at its best pinned fit. `r15`: every measure by R-15's lift, the ground under every
     foundation vertex, as next/0.17.0 had it (`bound_building`); else R-15a's (`area_rules.sill_dy`)."""
+    ground = ground.frozen() if hasattr(ground, 'frozen') else ground      # the grid is only read in here: held as an array, so a placement is judged in arrays (area_rules._placed_samples)
     own = bool(cands) and cands[0][2:3] == ('own',)
     entry0_cells = [tuple(c) for c in entry['cells']]
     entry0, exits = entry, None      # SF-4d: the entry's way out (exit_cells), read when a stand-in is first judged
@@ -3731,7 +3732,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # its door on the entry, one scale within a quarter keeping its walls off every cell one walks on; if no candidate
     # can, the entry keeps the kind's stand-in (never below a quarter). Each is a scene of its own; the parts of every
     # paired building leave their model's scene.
-    ground_final = lambda x, z: terrain.sample(res, grid, x, z)
+    ground_final = terrain.GridGround(res, grid)      # (= lambda x, z: terrain.sample(res, grid, x, z); place_building asks it frozen, in arrays)
     report['buildings'] = []
     # (set before any building of the map is judged: join_split_buildings judges its buildings by this map's measure, not the last map's)
     area_rules.STRICT_PLACED = map_generation(mid) >= 4
@@ -6227,6 +6228,12 @@ def pool_maps():
 
 
 def wet_unit(unit):
+    """One map's wet rules in a worker process (wet_unit_made), under FR3D_PROFILE_PARTS=<dir> in one cProfile file `wet-<map>-<pid>.prof`."""
+    import profile_parts      # as the rooms importer: unset, the call is made as ever
+    return profile_parts.run_named('wet-' + unit[1], lambda: wet_unit_made(unit))
+
+
+def wet_unit_made(unit):
     """One map's wet rules (wet_rules.apply, then record_tops) in a worker process: (map, the log lines, its scenery entry as left, seconds). The map's entry
     goes into a manifest file of its own (`scenery-wet-<map>.json`, removed after), so no two maps write one file; the lines come back to be logged in the
     order the maps finish."""
