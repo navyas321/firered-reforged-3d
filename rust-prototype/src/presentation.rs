@@ -2813,21 +2813,34 @@ impl BorderAhead {
 /// How much a point of the ground is soil (0 to 1): full on FireRed's path cells and a little beyond, then
 /// fading out over a third of a tile, so a path's edge is soft and its corners round.
 pub(super) fn path_weight(m: &firered_native_prototype::Map, x: f32, z: f32) -> f32 {
-    const HALF: f32 = 0.35;
-    const FULL: f32 = 0.1;
-    const FADE: f32 = 0.35;
+    let t = ground_pictures();
+    let (half, full, fade, path) = (t.half, t.full, t.fade, t.path_tile);
     let (cx, cz) = (x.round() as i32, z.round() as i32);
     let mut d = f32::MAX;
     for dz in -1..=1 {
         for dx in -1..=1 {
             let c = Cell(cx + dx, cz + dz);
-            if m.in_bounds(c) && m.tiles[c.1 as usize].as_bytes().get(c.0 as usize) == Some(&b'p') {
-                let (ox, oz) = (((x - c.0 as f32).abs() - HALF).max(0.), ((z - c.1 as f32).abs() - HALF).max(0.));
+            if m.in_bounds(c) && m.tiles[c.1 as usize].as_bytes().get(c.0 as usize) == Some(&path) {
+                let (ox, oz) = (((x - c.0 as f32).abs() - half).max(0.), ((z - c.1 as f32).abs() - half).max(0.));
                 d = d.min((ox * ox + oz * oz).sqrt());
             }
         }
     }
-    if d == f32::MAX { 0. } else { 1. - ((d - FULL) / FADE).clamp(0., 1.).powi(2) * (3. - 2. * ((d - FULL) / FADE).clamp(0., 1.)) }
+    if d == f32::MAX { 0. } else { 1. - ((d - full) / fade).clamp(0., 1.).powi(2) * (3. - 2. * ((d - full) / fade).clamp(0., 1.)) }
+}
+/// route4-ground: the picture the game gives a FireRed cell, as ONE table the field importer reads too (tools/letsgo/ground_pictures.json, ground_pictures.py): where
+/// a path's soil lies over the grass. The importer keeps the model's own lawn only where this weight is 0 (the cell is grass in the game too).
+struct GroundPictures { path_tile: u8, half: f32, full: f32, fade: f32 }
+fn ground_pictures() -> &'static GroundPictures {
+    static T: std::sync::OnceLock<GroundPictures> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        let v = ground_pictures_table();
+        let f = |k: &str| v[k].as_f64().expect("ground_pictures.json number") as f32;
+        GroundPictures { path_tile: v["path_tile"].as_str().expect("path_tile").as_bytes()[0], half: f("half"), full: f("full"), fade: f("fade") }
+    })
+}
+fn ground_pictures_table() -> serde_json::Value {
+    serde_json::from_str(include_str!("../tools/letsgo/ground_pictures.json")).expect("ground_pictures.json reads")
 }
 /// Whether a point of the ground is soil: within a little of FireRed's path cells, so a path has straight
 /// edges and rounded corners rather than square steps.
@@ -6201,6 +6214,26 @@ mod tests {
         let open = (Some(Color::srgb_u8(170, 214, 235)), Color::srgb(1., 0.97, 0.9));
         assert_eq!(map_light(true), closed);
         assert_eq!(map_light(false), open);
+    }
+
+    /// route4-ground: the soil weights the field importer keeps a lawn by are this function's: every pin of the shared table.
+    #[test]
+    fn the_path_weights_are_the_importers_table() {
+        let v = ground_pictures_table();
+        let pins = v["pins"].as_array().expect("pins");
+        assert!(pins.len() >= 5);
+        for p in pins {
+            let tiles: Vec<String> = p["tiles"].as_array().unwrap().iter().map(|t| t.as_str().unwrap().to_string()).collect();
+            let (w, n) = (tiles[0].len(), tiles.len() * tiles[0].len());
+            let m: firered_native_prototype::Map = serde_json::from_value(serde_json::json!({
+                "id": "t", "name": "T", "indoor": false, "tiles": tiles, "cells": vec![1; n], "behaviors": vec![0; n],
+                "props": [], "warps": [], "connections": [], "npcs": [], "signs": [], "spawn": [0, 0],
+                "encounter_types": vec![0; n], "allow_running": true, "source": "test", "width": w,
+                "bush_metatiles": [], "fence_metatiles": [], "stone_metatiles": [], "map_type": "MAP_TYPE_ROUTE", "border": [657, 657, 657, 657],
+            })).expect("a made-up map");
+            let got = path_weight(&m, p["x"].as_f64().unwrap() as f32, p["z"].as_f64().unwrap() as f32);
+            assert!((got - p["weight"].as_f64().unwrap() as f32).abs() < 1e-3, "{p}: {got}");
+        }
     }
 
     /// 0.17.1: a map with a measured area ground colour wears it; one without (an older import) and a cave stay white.
