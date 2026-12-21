@@ -4717,7 +4717,9 @@ fn spawn_scenery(
     let bodies = if kit_on && (!lg || overlay) {
         door_bodies(map, world, scenery_doors)
     } else {
-        super::world_fill::door_frame(map, &doorless, ground.map_or(&[][..], |g| g.buildings.as_slice()))
+        // plain-blocks: a cell of the body the import stood a low thing of the map's own on has no slab; the cells it drew nothing on keep theirs.
+        let frame = super::world_fill::door_frame(map, &doorless, ground.map_or(&[][..], |g| g.buildings.as_slice()));
+        super::world_fill::frame_without_drawn(frame, ground.and_then(|g| g.fills.as_deref()))
     };
     if kit_on && !lg {
         use super::world_fill::{KIT_LEDGE_FRONT, KIT_LEDGE_TOP, KIT_RIDGE_END};

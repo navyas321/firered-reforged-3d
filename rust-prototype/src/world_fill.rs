@@ -794,6 +794,15 @@ pub fn door_frame(m: &Map, rows: &[KitDoor], boxes: &[[f32; 4]]) -> Vec<Cell> {
     out
 }
 
+/// plain-blocks: the frame cells (`door_frame`) the import drew a thing of the map's own on (`drawn`: the cells of its fills, `Heights::fills`) stand no slab: the game
+/// draws a 1.5 high block only where nothing of the import's lies. A body cell that took a low rock, fence or bush shows that and the ground.
+pub fn frame_without_drawn(frame: Vec<Cell>, drawn: Option<&[(i32, i32)]>) -> Vec<Cell> {
+    match drawn {
+        Some(drawn) => frame.into_iter().filter(|c| !drawn.contains(&(c.0, c.1))).collect(),
+        None => frame,
+    }
+}
+
 /// BL-3283: the building behind a door the kit draws: the blocked cells of FireRed's building, from the cells behind the
 /// face and beside it in the face's row, over blocked cells that are no tree, fence, sign or signpost, no further than `BODY_REACH`
 /// along the face past the doorway's ends and `BODY_DEEP` behind it. Every door has one: what the door is in.
@@ -1725,6 +1734,24 @@ mod tests {
             // An entry with its Let's Go building (none listed): no kit door.
             assert!(doorless_rows(m, &indoor, &[]).is_empty());
         }
+    }
+
+    /// plain-blocks: on the Safari Zone's way out the import stands a low thing on every cell of the plain body but the four straight behind the doorway, and the game
+    /// draws no 1.5 high block over those; the four stay the door's plain back, and a map whose import drew no fills keeps its whole frame.
+    #[test]
+    fn the_frame_stands_no_slab_where_the_import_drew_a_thing() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let indoor = |id: &str| world.maps.iter().find(|m| m.id == id).is_some_and(|m| m.indoor);
+        let m = world.maps.iter().find(|m| m.id == "safari_zone_center").unwrap();
+        let rows = doorless_rows(m, &indoor, &[[26., 30.]]);
+        let frame = door_frame(m, &rows, &[]);
+        assert_eq!(frame.len(), 24);
+        let drawn: Vec<(i32, i32)> = frame.iter().map(|c| (c.0, c.1)).filter(|&(x, z)| !((24..=27).contains(&x) && z == 31)).collect();
+        let mut left = frame_without_drawn(frame.clone(), Some(&drawn));
+        left.sort_by_key(|c| c.0);
+        assert_eq!(left, (24..=27).map(|x| Cell(x, 31)).collect::<Vec<_>>(), "the door's own back stays a plain block");
+        assert_eq!(frame_without_drawn(frame.clone(), None), frame, "an import with no fills list: the whole frame");
+        assert_eq!(frame_without_drawn(frame.clone(), Some(&[])), frame, "no cell drawn: the whole frame");
     }
 
     /// BUG-17b513b8: since #1156 the rock beside a cave's exit is undergrowth at full size, kept clear of the opening, and its crown reached
