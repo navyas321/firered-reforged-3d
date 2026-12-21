@@ -153,6 +153,8 @@ pub const WEATHER_RAIN: u16 = 0b111;
 pub const WEATHER_SANDSTORM: u16 = 0b11 << 3;
 pub const WEATHER_SUN: u16 = 0b11 << 5;
 pub const WEATHER_HAIL: u16 = 1 << 7;
+/// Modern's snow (D-1280, D-1287): one more value of the weather slot beside hail (moves.ts snowscape, conditions.ts snowscape).
+pub const WEATHER_SNOW: u16 = 1 << 8;
 
 /// DEFENDER_IS_PROTECTED: the target used PROTECT or DETECT this turn and the move has FLAG_PROTECT_AFFECTED.
 fn protected_from(b: &Battle, data: &BattleData, r: &Run) -> bool {
@@ -4073,7 +4075,9 @@ fn calculate_base_damage(b: &Battle, data: &BattleData, r: &mut Run, actor: usiz
         // read against a hit doubled after its stage (battle-actions.ts 1761 then 1767), a physical move's or PSYSHOCK's.
         let reads_defense = physical || data.moves.get(&r.move_id).is_some_and(|m| m.defensive_stat.as_deref() == Some("def"));
         let fur_coat = def.ability == 169 && reads_defense;
-        battle::base_damage_modern_today(&atk, &def, power, r.mv.move_type, r.out.critical, crit, physical, weather, r.move_id == "MOVE_SOLAR_BEAM", b.modern_status, fur_coat, if r.spread_modern { Some((3, 4)) } else if r.parental && r.hits >= 1 { Some((1, 4)) } else { None }, today)
+        // Snow gives an ICE-type 1.5 times DEFENSE (conditions.ts snowscape onModifyDef): what is read against a physical move or PSYSHOCK, not SP. DEF.
+        let snow_def = reads_defense && weather & WEATHER_SNOW != 0 && def.types.contains(&15);
+        battle::base_damage_modern_today(&atk, &def, power, r.mv.move_type, r.out.critical, crit, physical, weather, r.move_id == "MOVE_SOLAR_BEAM", b.modern_status, fur_coat, if r.spread_modern { Some((3, 4)) } else if r.parental && r.hits >= 1 { Some((1, 4)) } else { None }, battle::Today { snow_def, ..today })
     } else {
         // A double battle, FireRed's rules (CalculateBaseDamage, pokemon.c 2541-2554, 2591-2605): with both of the target's side's places
         // occupied (CountAliveMonsInBattle(BATTLE_ALIVE_DEF_SIDE) == 2, which counts the places not absent), a screen takes two thirds
@@ -5014,6 +5018,10 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         mv.accuracy = 50;
                     }
                 }
+                // BLIZZARD (moves.ts blizzard onModifyMove): never misses in hail or snow (D-1287, Q2), Modern's rules only.
+                if b.modern_details && weather & (WEATHER_HAIL | WEATHER_SNOW) != 0 && data.moves.get(&r.move_id).and_then(|m| m.formula.as_deref()) == Some("blizzard") {
+                    mv.accuracy = 0;
+                }
                 // GRAVITY's onModifyAccuracy (moves.ts 7813-7815) joins the one ModifyAccuracy chain in accuracy_roll_for (a sure hit stays one).
                 if !battle::accuracy_roll_for(&mv, actor, 3, &b.mons[actor], &target, &mut b.rng, weather, powder.as_ref(), b.modern_abilities, hustle, b.gravity_turns != 0) {
                     r.out.result |= MISSED;
@@ -5464,20 +5472,31 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // Cmd_setrain, setsunny, setsandstorm, sethail (battle_script_commands.c): five turns of the weather, or
             // "But it failed!" (MISSED, B_MSG_WEATHER_FAILED) when it is already that weather.
-            "setrain" | "setsunny" | "setsandstorm" | "sethail" => {
+            "setrain" | "setsunny" | "setsandstorm" | "sethail" | "setsnow" => {
                 let (bits, set, chooser) = match op.as_str() {
+                    "setsnow" => (WEATHER_SNOW, WEATHER_SNOW, 6),
                     "setrain" => (WEATHER_RAIN, 1 << 0, 0),
                     "setsunny" => (WEATHER_SUN, 1 << 5, 4),
                     "setsandstorm" => (WEATHER_SANDSTORM, 1 << 3, 3),
                     _ => (WEATHER_HAIL, 1 << 7, 5),
                 };
-                if b.weather & bits != 0 {
+                if b.weather & bits != 0 && op == "setsnow" && !arg(0).is_empty() {
+                    // CHILLY RECEPTION: snow already up is not a failure; the script goes on at its label.
+                    jump(&mut r, arg(0))?;
+                } else if b.weather & bits != 0 {
                     r.out.result |= MISSED;
                     r.chooser = 2; // B_MSG_WEATHER_FAILED
                 } else {
                     b.weather = set;
                     b.weather_turns = 5;
                     r.chooser = chooser;
+                }
+            }
+            // CHILLY RECEPTION's joke (conditions.ts chillyreception onBeforeMove, priority 100): said for the move the user chose this turn, before any check that can
+            // stop a move; not when another move called it.
+            "modernjoke" => {
+                if b.chosen_move[actor].as_deref() == Some(r.move_id.as_str()) {
+                    say(b, data, "STRINGID_MODERN_CHILLY_JOKE", &r)?;
                 }
             }
             // Cmd_trycastformdatachange (battle_script_commands.c 9302-9313): the battler sBATTLER (BattleScript_WeatherFormChanges walks the
@@ -5574,7 +5593,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         5
                     } else if b.weather & WEATHER_SUN != 0 {
                         10
-                    } else if b.weather & WEATHER_HAIL != 0 {
+                    } else if b.weather & (WEATHER_HAIL | WEATHER_SNOW) != 0 {
                         15
                     } else {
                         0
@@ -7550,7 +7569,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         // moves.ts auroraveil: only in hail, five turns, not while up (the damage side is `screen`).
                         "aurora_veil" => {
                             let side = battle::side_of(user);
-                            if b.aurora_veil_turns[side] != 0 || !weather_has_effect(b) || b.weather & WEATHER_HAIL == 0 {
+                            if b.aurora_veil_turns[side] != 0 || !weather_has_effect(b) || b.weather & (WEATHER_HAIL | WEATHER_SNOW) == 0 {
                                 false
                             } else {
                                 b.aurora_veil_turns[side] = 5;
@@ -7900,7 +7919,7 @@ const BUILT: &[&str] = &[
     // M3: moves that change two stats (BULK UP, CALM MIND, COSMIC POWER, DRAGON DANCE, TICKLE).
     "jumpifstat", "playstatchangeanimation",
     // M3: weather.
-    "setrain", "setsunny", "setsandstorm", "sethail", "trycastformdatachange", "weatherdamage", "copyarraywithindex",
+    "setrain", "setsunny", "setsandstorm", "sethail", "setsnow", "modernjoke", "trycastformdatachange", "weatherdamage", "copyarraywithindex",
     "playanimation_var", "jumpifbytenotequal", "recoverbasedonsunlight", "setweatherballtype",
     // M3: draining moves.
     "negativedamage",
@@ -8188,6 +8207,16 @@ pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), Stri
         r.chooser = 1; // B_MSG_HAIL
         r.turn_order = order.clone();
         interpret(b, data, r, 0)?;
+    }
+    // Modern's snow (conditions.ts snowscape): five turns, no damage; "Snow continues to fall." each turn end and "The snow stopped." at the last.
+    if b.weather & WEATHER_SNOW != 0 {
+        let label = if tick(b, 0) {
+            b.weather &= !WEATHER_SNOW;
+            "BattleScript_ModernSnowStopped"
+        } else {
+            "BattleScript_ModernSnowContinues"
+        };
+        run_script(b, data, label, order[0], 0)?;
     }
     // DoBattlerEndTurnEffects, each battler through every step before the next; a fainted one is absent.
     for side in order.iter().copied() {
@@ -11230,9 +11259,7 @@ pub(crate) mod tests {
     /// from Showdown's rule (showdown-src), and until then plays as "But it failed!" (run_move_or_fail) where the game reaches it.
     // D-1280: the three Gen 9 level-up moves whose effect needs engine code of its own (design/GEN9-EIGHT-MOVES.md); each leaves this list with its card.
     const ADDED_NOT_ON_ENGINE: &[&str] = &[
-        "MOVE_CHILLY_RECEPTION",
         "MOVE_SHED_TAIL",
-        "MOVE_SNOWSCAPE",
     ];
 
 
@@ -12110,6 +12137,127 @@ pub(crate) mod tests {
         // At 100 HP of 999 the crash faints the user.
         let low = go("Rattata", false, false, &|b| b.mons[0].hp = 100);
         assert!(crashed(&low) && low.mons[0].hp == 0, "{:?}", low.log);
+    }
+
+    /// SNOWSCAPE (moves.ts snowscape, conditions.ts snowscape; D-1280, D-1287 snow beside hail; design GEN9-EIGHT-MOVES section 6): ICE, never misses, PP 10, the field.
+    /// Clear weather: snow for five turns with its line; already snow: "But it failed!"; hail is replaced by it and it by hail. Each turn end says "Snow continues to fall."
+    /// and takes no HP; the fifth says "The snow stopped." FireRed's table has no such move.
+    #[test]
+    fn snowscape_sets_snow_beside_hail() {
+        let (_, fire) = data();
+        assert!(!fire.moves.contains_key("MOVE_SNOWSCAPE") && fire.string_tables["gMoveWeatherChangeStringIds"].len() == 6, "FireRed's own data has no snow");
+        let (mut b, all) = own_battle(&["MOVE_SNOWSCAPE", "MOVE_HAIL"], "Rattata");
+        let row = &all.moves["MOVE_SNOWSCAPE"];
+        assert_eq!((row.effect.as_str(), row.kind.as_str(), row.accuracy, row.pp), ("EFFECT_MODERN_SNOWSCAPE", "TYPE_ICE", 0, 10));
+        assert!(runs_today(&all, "MOVE_SNOWSCAPE"), "{:?}", missing(&all, "MOVE_SNOWSCAPE", BUILT));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.weather, b.weather_turns), (WEATHER_SNOW, 5), "{:?}", b.log);
+        assert!(logged(&b, "started to snow"), "{:?}", b.log);
+        b.weather_turns = 3;
+        assert!(run_move(&mut b, &all, 0, 0).unwrap().result & NO_EFFECT != 0 && b.weather_turns == 3 && logged(&b, "But it failed"), "already snow: {:?}", b.log);
+        run_move(&mut b, &all, 0, 1).unwrap();
+        assert_eq!(b.weather, WEATHER_HAIL, "HAIL replaces snow");
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.weather, b.weather_turns), (WEATHER_SNOW, 5), "snow replaces hail");
+        // Turn ends: four of "continues", no HP lost by a NORMAL Pokemon, then it stops.
+        for i in 0..4 {
+            let before = (b.mons[0].hp, b.mons[1].hp);
+            end_of_turn(&mut b, &all).unwrap();
+            assert_eq!((b.mons[0].hp, b.mons[1].hp), before, "snow takes no HP, turn {i}");
+            assert_eq!(b.weather, WEATHER_SNOW);
+        }
+        assert_eq!(b.log.iter().filter(|l| l.contains("Snow continues to fall")).count(), 4, "{:?}", b.log);
+        end_of_turn(&mut b, &all).unwrap();
+        assert!(b.weather == 0 && logged(&b, "The snow stopped"), "{:?}", b.log);
+    }
+
+    /// Snow gives an ICE-type 1.5 times DEFENSE (physical moves and the ones that read DEFENSE), not SP. DEF, not to others, and not under CLOUD NINE.
+    #[test]
+    fn snow_raises_the_defense_of_ice_types() {
+        let hit = |foe: &str, mv: &str, weather: u16, ability: Option<u8>| {
+            let (mut b, all) = own_battle(&[mv], foe);
+            b.modern_formula = true; // the newest games' damage formula, where snow's DEFENSE lives
+            b.weather = weather;
+            b.weather_turns = 5;
+            if let Some(a) = ability {
+                b.mons[0].ability = a;
+            }
+            told_rolls(true, false);
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let _ = battle::untell();
+            999 - i32::from(b.mons[1].hp)
+        };
+        // Jynx is ICE/PSYCHIC; Rattata is not ICE.
+        assert!(hit("Jynx", "MOVE_TACKLE", WEATHER_SNOW, None) < hit("Jynx", "MOVE_TACKLE", 0, None), "physical");
+        assert_eq!(hit("Jynx", "MOVE_SWIFT", WEATHER_SNOW, None), hit("Jynx", "MOVE_SWIFT", 0, None), "special");
+        assert_eq!(hit("Rattata", "MOVE_TACKLE", WEATHER_SNOW, None), hit("Rattata", "MOVE_TACKLE", 0, None), "not ICE");
+        assert!(hit("Jynx", "MOVE_PSYSHOCK", WEATHER_SNOW, None) < hit("Jynx", "MOVE_PSYSHOCK", 0, None), "PSYSHOCK reads DEFENSE");
+        assert_eq!(hit("Jynx", "MOVE_TACKLE", WEATHER_SNOW, Some(13)), hit("Jynx", "MOVE_TACKLE", 0, Some(13)), "CLOUD NINE");
+        assert_eq!(hit("Jynx", "MOVE_TACKLE", WEATHER_HAIL, None), hit("Jynx", "MOVE_TACKLE", 0, None), "hail gives no such boost");
+    }
+
+    /// BLIZZARD never misses in snow, and in hail under Modern (the pinned line names both; the owner's pick Q2); a clear sky leaves its 70.
+    #[test]
+    fn blizzard_never_misses_in_snow_or_hail_under_modern() {
+        let go = |weather: u16, modern: bool| {
+            let (mut b, all) = own_battle(&["MOVE_BLIZZARD"], "Rattata");
+            b.modern_details = modern;
+            b.weather = weather;
+            b.weather_turns = 5;
+            battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(false)), ("crit".to_string(), serde_json::json!(false)), ("damage".to_string(), serde_json::json!("high")), ("secondary".to_string(), serde_json::json!(false))]));
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let _ = battle::untell();
+            b.mons[1].hp < 999
+        };
+        assert!(go(WEATHER_SNOW, true) && go(WEATHER_HAIL, true));
+        assert!(!go(0, true), "clear sky: the told miss stands");
+    }
+
+    /// Everywhere the pinned source writes ['hail', 'snowscape'] snow acts as hail does: AURORA VEIL goes up, WEATHER BALL is ICE at double power.
+    #[test]
+    fn snow_is_a_weather_for_aurora_veil_and_weather_ball() {
+        let (mut b, all) = own_battle(&["MOVE_AURORA_VEIL"], "Rattata");
+        b.weather = WEATHER_SNOW;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.aurora_veil_turns[0], 5, "{:?}", b.log);
+        let ball = |weather: u16| {
+            let (mut b, all) = own_battle(&["MOVE_WEATHER_BALL"], "Rattata");
+            b.weather = weather;
+            b.weather_turns = 5;
+            told_rolls(true, false);
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let _ = battle::untell();
+            999 - i32::from(b.mons[1].hp)
+        };
+        assert_eq!(ball(WEATHER_SNOW), ball(WEATHER_HAIL), "ICE at double power in both");
+    }
+
+    /// CHILLY RECEPTION (moves.ts chillyreception; design section 7): the joke line, snow as SNOWSCAPE, then the user leaves as after U-TURN. Works when either half works.
+    #[test]
+    fn chilly_reception_tells_its_joke_sets_snow_and_switches() {
+        let (_, fire) = data();
+        assert!(!fire.moves.contains_key("MOVE_CHILLY_RECEPTION"));
+        let (_, all) = own_battle(&["MOVE_CHILLY_RECEPTION"], "Rattata");
+        let row = &all.moves["MOVE_CHILLY_RECEPTION"];
+        assert_eq!((row.effect.as_str(), row.kind.as_str(), row.accuracy, row.pp, row.self_switch), ("EFFECT_MODERN_CHILLY_RECEPTION", "TYPE_ICE", 0, 10, true));
+        assert!(runs_today(&all, "MOVE_CHILLY_RECEPTION"), "{:?}", missing(&all, "MOVE_CHILLY_RECEPTION", BUILT));
+        // No bench: snow starts, the user stays, the move did not fail.
+        let (mut b, all) = own_battle(&["MOVE_CHILLY_RECEPTION"], "Rattata");
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.weather, b.weather_turns, b.move_this_result[0]), (WEATHER_SNOW, 5, Some(true)), "{:?}", b.log);
+        // Snow up and no bench: nothing works.
+        let (mut b, all) = own_battle(&["MOVE_CHILLY_RECEPTION"], "Rattata");
+        (b.weather, b.weather_turns) = (WEATHER_SNOW, 2);
+        assert!(run_move(&mut b, &all, 0, 0).unwrap().result & NO_EFFECT != 0 && b.weather_turns == 2 && logged(&b, "But it failed"), "{:?}", b.log);
+        // With a bench the user leaves; with snow already up there is no weather line and the count is kept.
+        let (mut b, all) = own_battle(&["MOVE_CHILLY_RECEPTION"], "Rattata");
+        let bench = b.mons[0].clone();
+        b.party_order[0] = vec![b.mons[0].clone(), bench];
+        (b.weather, b.weather_turns) = (WEATHER_SNOW, 2);
+        (b.baton_target[0], b.chosen_move[0]) = (Some(1), Some("MOVE_CHILLY_RECEPTION".into()));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(logged(&b, "chillingly bad joke"), "said for the move the user chose: {:?}", b.log);
+        assert!(!logged(&b, "But it failed") && !logged(&b, "started to snow") && b.weather_turns == 2 && b.forced_switch[0] == Some(1), "{:?}", b.log);
     }
 
     /// SPIKY SHIELD (moves.ts 17561-17579 spikyshield onTryHit): PROTECT's stop; a contact move it stops costs its user an eighth of its most HP
