@@ -72,6 +72,8 @@ pub(super) struct Shot {
     pub event_frames: u32,
     /// A battle's shot (a wild one, a gym's): the reel's Gym Leader theme starts on the cut into the first of them.
     pub battle: bool,
+    /// Frames the battle screen is held up with no input before the first move is chosen (the wild-freeze take: bystanders must have time to walk). 0: none.
+    pub hold: u32,
     /// What the take's sound is: the sounds and cries of the walk (the music off), or the music alone (a quiet scene filmed for its tune, no pictures).
     pub sound: Sound,
     /// The run fails when it has not ended after this many frames of the game's own (a shot that never arrives is named, not waited on).
@@ -98,6 +100,7 @@ pub(super) const SHOTS: [Shot; 9] = [
         lead_move: None,
         event_frames: 0,
         battle: false,
+        hold: 0,
         max_frames: 4000,
     },
     Shot {
@@ -116,6 +119,7 @@ pub(super) const SHOTS: [Shot; 9] = [
         lead_move: None,
         event_frames: 0,
         battle: false,
+        hold: 0,
         max_frames: 6000,
     },
     // The headline of 1.1, the sea: down Vermilion's quay with the harbour on his right (the water-vermilion-harbour camera's cell is (8, 21)).
@@ -136,6 +140,7 @@ pub(super) const SHOTS: [Shot; 9] = [
         lead_move: None,
         event_frames: 0,
         battle: false,
+        hold: 0,
         max_frames: 4000,
     },
     // A second follower walk in another place: Cerulean's street, from the south road up to the row of the Pokemon Center and east along it.
@@ -155,6 +160,7 @@ pub(super) const SHOTS: [Shot; 9] = [
         lead_move: None,
         event_frames: 0,
         battle: false,
+        hold: 0,
         max_frames: 4000,
     },
     // The trade of Route 2's house (the scene of PR #525, as team_smoke plays it): an ABRA in the team, RED talks to REYLEY (A), answers YES,
@@ -175,6 +181,7 @@ pub(super) const SHOTS: [Shot; 9] = [
         lead_move: None,
         event_frames: 2400,
         battle: false,
+        hold: 0,
         max_frames: 4000,
     },
     // The wild battle of Route 1: a PIDGEY put in the grass, RED chases its live cell, the battle opens where they meet, the first move is chosen
@@ -195,6 +202,7 @@ pub(super) const SHOTS: [Shot; 9] = [
         lead_move: None,
         event_frames: 1800,
         battle: true,
+        hold: 0,
         max_frames: 6000,
     },
     // A gym battle with the pool beside it: Cerulean's gym, the swimmer LUIS at (10, 12) is talked to from (9, 12); the lead has WATER GUN only;
@@ -215,6 +223,7 @@ pub(super) const SHOTS: [Shot; 9] = [
         lead_move: Some("MOVE_WATER_GUN"),
         event_frames: 2400,
         battle: true,
+        hold: 0,
         max_frames: 5000,
     },
     Shot {
@@ -238,6 +247,7 @@ pub(super) const SHOTS: [Shot; 9] = [
         lead_move: None,
         event_frames: 0,
         battle: false,
+        hold: 0,
         max_frames: 4000,
     },
     // The music take (the reel's tunes are the game's own, D-1266: the Title theme under the world shots, the Gym Leader battle theme from the
@@ -259,6 +269,7 @@ pub(super) const SHOTS: [Shot; 9] = [
         lead_move: None,
         event_frames: 0,
         battle: false,
+        hold: 0,
         max_frames: 6000,
     },
 ];
@@ -329,12 +340,61 @@ pub(super) fn join_frames(frames: u32, fps: u32, bar: f64) -> u32 {
     (nearest_bar_line(f64::from(frames) / f64::from(fps), bar) * f64::from(fps)).round() as u32
 }
 
+/// The release tour's two scripted takes (promo/next/tour-takes.md): not reel shots (no cut, no card), filmed by name with `--reel` like them.
+/// door-open-anim: from two cells south of the Viridian Center's door (26,26) in, to the cell inside two rows above its exit warps (6..8,8), and back out
+/// to the cell south of the door. battle-wild-freeze: Route 1's battle (as route1-battle) with the battle screen held up 240 frames before the first move.
+pub(super) const TAKES: [Shot; 2] = [
+    Shot {
+        name: "door-open-anim",
+        start: ("viridian", Cell(26, 28)),
+        waypoints: &[("viridian_center", Cell(7, 5)), ("viridian", Cell(26, 27))],
+        hour: 12.,
+        follower: None,
+        roaming: false,
+        turn: None,
+        tail: 45,
+        cut_seconds: 4,
+        sound: Sound::Effects,
+        event: Event::None,
+        party_extra: None,
+        lead_move: None,
+        event_frames: 0,
+        battle: false,
+        hold: 0,
+        max_frames: 3000,
+    },
+    Shot {
+        name: "battle-wild-freeze",
+        start: ("route1", Cell(15, 14)),
+        waypoints: &[],
+        hour: 12.,
+        follower: Some("SPECIES_PIKACHU"),
+        roaming: true,
+        turn: None,
+        tail: 45,
+        cut_seconds: 10,
+        sound: Sound::Effects,
+        event: Event::Chase { species: "Pidgey", level: 3, at: Cell(15, 10) },
+        party_extra: None,
+        lead_move: None,
+        event_frames: 1800,
+        battle: true,
+        hold: 240,
+        max_frames: 6000,
+    },
+];
+
+/// The shot or take called `name`.
+pub(super) fn shot_named(name: &str) -> Option<&'static Shot> {
+    SHOTS.iter().chain(TAKES.iter()).find(|s| s.name == name)
+}
+
 /// `--reel <shot>`: None without it. The shot must be one of SHOTS; `--promo <folder>` and `--fps <a number above 0>` must come with it
 /// (bill_smoke::film_dir), and each way of asking wrongly is an error, named.
 pub(super) fn film(args: &[String]) -> Result<Option<Film>, String> {
     let Some(i) = args.iter().position(|a| a == "--reel") else { return Ok(None) };
     let name = args.get(i + 1).filter(|a| !a.starts_with("--")).ok_or("--reel: no shot name after it")?;
-    let shot = SHOTS.iter().find(|s| s.name == name).ok_or_else(|| format!("--reel {name}: no such shot; scripted: {:?}", SHOTS.map(|s| s.name)))?;
+    let shot = shot_named(name).ok_or_else(|| format!("--reel {name}: no such shot; scripted: {:?}", SHOTS.iter().chain(TAKES.iter()).map(|s| s.name).collect::<Vec<_>>()))?;
     let dir = film_dir(args, &[]).map_err(|e| format!("--reel {name}: {e}"))?.ok_or_else(|| format!("--reel {name}: no --promo <folder> to put the frames in"))?;
     let fps = args.iter().position(|a| a == "--fps").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<f64>().ok()).unwrap_or(30.);
     let (song, tail_frames) = music_args(args, shot, fps)?;
@@ -544,6 +604,10 @@ pub(super) struct ReelState {
     /// The frame number (`t`) the frames began at: the start map was drawn (Drawn -> Walk).
     started: Option<u32>,
     chase: Option<u32>,
+    /// The frame (`t`) the battle began on.
+    battle_from: Option<u32>,
+    /// What the door log has seen of the game's sound requests and door sequences (`DoorWatch`).
+    door: DoorWatch,
     moved: bool,
     talked: bool,
     scene: bool,
@@ -573,6 +637,7 @@ pub(super) fn drive(
     mut exit: MessageWriter<AppExit>,
     (loaded, fade, battle, mut roamers): (Res<super::scenery_loaded::SceneryLoaded>, Res<super::fade::Fade>, Res<battle_screen::Screen>, ResMut<super::roaming::Roamers>),
     loading: super::smoke_clock::Loading,
+    sounds: Res<super::sound_device::SoundPlayer>,
     mut sound: ResMut<SoundCapture>,
 ) {
     let Some(path) = rs.result.clone() else { return };
@@ -588,6 +653,17 @@ pub(super) fn drive(
     }
     rs.t += 1;
     rs.counted = true;
+    // The door log (harness only: it reads the game's sound requests and its door sequences, and changes neither).
+    {
+        let requests = sounds.sounds.requests();
+        let new: Vec<u16> = requests.get(rs.door.seen..).unwrap_or(&[]).iter().filter_map(|r| if let firered_native_prototype::sound::Request::Effect(n) = r { Some(*n) } else { None }).collect();
+        rs.door.seen = requests.len();
+        let door = s.game.door_warp.as_ref().map(|d| d.cell).or(s.game.door_exit.as_ref().map(|d| d.cell));
+        let t = rs.t;
+        for line in rs.door.frame(t, &s.game.map, door, &new) {
+            eprintln!("[reel] {line}");
+        }
+    }
     for k in ARROWS.into_iter().chain([KeyCode::Space, KeyCode::Digit1]) {
         keys.release(k);
     }
@@ -742,6 +818,75 @@ pub(super) enum Leg {
     Settling,
     /// Not on it yet: the way is asked and its first step held.
     Walking,
+}
+
+/// The wild-freeze take: the battle screen is held up (no key pressed) for `hold` frames from the frame the battle began on.
+pub(super) fn battle_held(t: u32, battle_from: Option<u32>, hold: u32) -> bool {
+    battle_from.is_some_and(|from| t < from + hold)
+}
+
+/// A roamers line is logged every 60 frames while a battle is up, counted from the battle's first frame (`since` frames ago): frame 0, 60, 120, ...
+pub(super) fn roamers_due(since: u32) -> bool {
+    since % 60 == 0
+}
+
+/// The log line of the roamers' cells: "roamers <map>: (x,z) (x,z) ...", in cell order (a roamer that moves changes the line).
+pub(super) fn roamers_line(map: &str, cells: &[Cell]) -> String {
+    let mut c: Vec<Cell> = cells.to_vec();
+    c.sort_by_key(|c| (c.0, c.1));
+    format!("roamers {map}: {}", c.iter().map(|c| format!("({},{})", c.0, c.1)).collect::<Vec<_>>().join(" "))
+}
+
+/// A roamer on RED's cell while the battle runs. The game does not start a second battle for it (roaming.rs `contact_may_start` needs no battle
+/// running), and the take only says so: "roamer touches RED during the battle at (x,z)" (None when none is on his cell).
+pub(super) fn touch_line(cells: &[Cell], red: Cell) -> Option<String> {
+    cells.contains(&red).then(|| format!("roamer touches RED during the battle at ({},{})", red.0, red.1))
+}
+
+/// SE_DOOR and SE_SLIDING_DOOR as numbers, the way the sound engine's request log holds them.
+fn door_effects() -> [(u16, &'static str); 2] {
+    let n = |name: &str| firered_native_prototype::sound::song_number(name).unwrap_or(u16::MAX);
+    [(n("SE_DOOR"), "SE_DOOR"), (n("SE_SLIDING_DOOR"), "SE_SLIDING_DOOR")]
+}
+
+/// What the door log has seen: where a door sequence began, which sound requests it has read, the map it last saw.
+#[derive(Default)]
+pub(super) struct DoorWatch {
+    pub seen: usize,
+    begun: Option<(String, Cell, u32)>,
+    /// The sequence under way has had its line: no new one begins until the door sequence is over.
+    said: bool,
+    map: String,
+}
+
+impl DoorWatch {
+    /// One frame: `door` is the cell of the door sequence under way (the one he walks into, or the one he comes out of), `effects` the sound
+    /// requests made since the last frame. Lines: "door opened <map> (x,z) frame N, sound <SE> frame M" when the door's sound is asked (N the frame
+    /// the sequence began on), and "warp frame K" when the map changes. A door take passes when N and M come before K.
+    pub fn frame(&mut self, frame: u32, map: &str, door: Option<Cell>, effects: &[u16]) -> Vec<String> {
+        let mut lines = vec![];
+        if door.is_none() {
+            self.said = false;
+        }
+        if self.begun.is_none() && !self.said {
+            if let Some(cell) = door {
+                self.begun = Some((map.to_string(), cell, frame));
+            }
+        }
+        for e in effects {
+            if let Some((_, name)) = door_effects().into_iter().find(|(n, _)| n == e) {
+                if let Some((m, c, n)) = self.begun.take() {
+                    self.said = true;
+                    lines.push(format!("door opened {m} ({},{}) frame {n}, sound {name} frame {frame}", c.0, c.1));
+                }
+            }
+        }
+        if !self.map.is_empty() && self.map != map {
+            lines.push(format!("warp frame {frame}"));
+        }
+        self.map = map.to_string();
+        lines
+    }
 }
 
 /// The state of the leg to the waypoint (`map`, `cell`) for a player on (`at_map`, `at_cell`), `busy` while a step, turn or script holds him.
@@ -899,7 +1044,18 @@ pub(super) fn act(
     // A battle, once it has begun, from either start (a roamer touched, a trainer talked to).
     if battle.active && matches!(rs.stage, Stage::Chase | Stage::Talk) {
         rs.marks.push(("battle-start".into(), rs.asked));
+        rs.battle_from = Some(rs.t);
         rs.stage = Stage::Battle;
+    }
+    // While a battle is up: the roamers' cells every 60 frames (the bystanders must be seen to move), and a roamer on RED's cell is said.
+    if let (true, Some(from)) = (battle.active, rs.battle_from) {
+        if roamers_due(rs.t - from) {
+            let cells: Vec<Cell> = roamers.state.roamers.iter().map(|r| roamer_cell(r.pos())).collect();
+            eprintln!("[reel] {}", roamers_line(&s.game.map, &cells));
+            if let Some(line) = touch_line(&cells, s.game.position) {
+                eprintln!("[reel] {line}");
+            }
+        }
     }
     match rs.stage {
         Stage::Chase => {
@@ -980,6 +1136,10 @@ pub(super) fn act(
             }
         }
         Stage::Battle => {
+            // The wild-freeze take holds the battle screen up with no input for `hold` frames.
+            if battle_held(rs.t, rs.battle_from, shot.hold) {
+                return;
+            }
             // FireRed's own text waits on a press; the first move is chosen by its key once the buttons are up; the cut is made on the hit.
             if director.waiting_for_button() && rs.t % 8 == 0 {
                 keys.press(KeyCode::Space);
@@ -1560,5 +1720,59 @@ mod tests {
             (map, cell) = (to_map, to_cell);
         }
         assert!(seen >= 6, "{seen} steps");
+    }
+
+    /// tour-takes-harness: the wild-freeze take holds the battle screen with no input for its `hold` frames from the battle's first frame, and a
+    /// take with no hold (every reel shot) never holds.
+    #[test]
+    fn the_battle_screen_is_held_for_the_takes_hold_frames_and_no_more() {
+        let take = shot_named("battle-wild-freeze").unwrap();
+        assert!(take.hold > 0 && take.battle);
+        assert!(!battle_held(100, None, take.hold), "no battle yet: nothing is held");
+        assert!(battle_held(100, Some(100), take.hold) && battle_held(100 + take.hold - 1, Some(100), take.hold));
+        assert!(!battle_held(100 + take.hold, Some(100), take.hold), "the hold is over: the first move is chosen");
+        assert!(SHOTS.iter().all(|s| s.hold == 0), "a reel shot never holds");
+    }
+
+    /// tour-takes-harness: the roamers line is "roamers <map>: (x,z) ..." in cell order, every 60 frames of the battle from its first frame; a
+    /// roamer on RED's cell is said once per line.
+    #[test]
+    fn the_roamers_line_names_the_map_and_the_cells_every_sixty_frames() {
+        assert_eq!(roamers_line("route1", &[Cell(16, 12), Cell(15, 10)]), "roamers route1: (15,10) (16,12)");
+        assert_eq!(roamers_line("route1", &[]), "roamers route1: ");
+        assert_ne!(roamers_line("route1", &[Cell(15, 10)]), roamers_line("route1", &[Cell(15, 11)]), "a roamer that moved changes the line");
+        assert!(roamers_due(0) && roamers_due(60) && roamers_due(120) && !roamers_due(1) && !roamers_due(59));
+        assert_eq!(touch_line(&[Cell(3, 4), Cell(15, 14)], Cell(15, 14)).as_deref(), Some("roamer touches RED during the battle at (15,14)"));
+        assert_eq!(touch_line(&[Cell(3, 4)], Cell(15, 14)), None);
+    }
+
+    /// tour-takes-harness: the door log. Walking into a door: the sequence begins (frame 10), its sound is asked (frame 35), the map changes (frame 80):
+    /// "door opened viridian (26,26) frame 10, sound SE_DOOR frame 35" then "warp frame 80". Other sounds say nothing; a door sound with no door
+    /// sequence under way says nothing.
+    #[test]
+    fn the_door_log_names_the_door_its_sound_and_the_warp() {
+        let door = firered_native_prototype::sound::song_number("SE_DOOR").unwrap();
+        let other = door.wrapping_add(1);
+        let mut w = DoorWatch::default();
+        assert!(w.frame(9, "viridian", None, &[]).is_empty());
+        assert!(w.frame(10, "viridian", Some(Cell(26, 26)), &[]).is_empty());
+        assert!(w.frame(20, "viridian", Some(Cell(26, 26)), &[other]).is_empty(), "another sound is not the door's");
+        assert_eq!(w.frame(35, "viridian", Some(Cell(26, 26)), &[door]), vec!["door opened viridian (26,26) frame 10, sound SE_DOOR frame 35"]);
+        assert!(w.frame(60, "viridian", Some(Cell(26, 26)), &[]).is_empty());
+        assert_eq!(w.frame(80, "viridian_center", None, &[]), vec!["warp frame 80"]);
+        assert!(w.frame(90, "viridian_center", None, &[door]).is_empty(), "a door sound with no sequence under way says nothing");
+    }
+
+    /// tour-takes-harness: the two takes are in the table, are NOT reel shots, and each row holds against the world's data.
+    #[test]
+    fn the_tour_takes_are_found_by_name_and_their_rows_hold() {
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        for name in ["door-open-anim", "battle-wild-freeze"] {
+            assert!(SHOTS.iter().all(|s| s.name != name) && TAKES.iter().any(|s| s.name == name), "{name}");
+            let take = shot_named(name).unwrap();
+            assert_eq!(shot_problems(&world, take), Vec::<String>::new(), "{name}");
+        }
+        let door = shot_named("door-open-anim").unwrap();
+        assert_eq!((door.start, door.waypoints[0].0), (("viridian", Cell(26, 28)), "viridian_center"));
     }
 }
