@@ -817,6 +817,7 @@ pub(super) fn side_uv_cliffs(
     mut c: Commands,
     drawn: Query<(Entity, &Mesh3d, &GltfMaterialExtras, Option<&bevy::gltf::GltfMaterialName>), Without<SideUvSeen>>,
     mut meshes: ResMut<Assets<Mesh>>,
+    bounds: Res<super::cpu_copies::MeshBounds>,
 ) {
     use bevy::mesh::{Indices, VertexAttributeValues as V};
     for (entity, mesh, extras, name) in &drawn {
@@ -825,7 +826,13 @@ pub(super) fn side_uv_cliffs(
             c.entity(entity).insert(SideUvSeen);
             continue;
         }
-        let Some(m) = meshes.get(&mesh.0) else { continue };
+        let Some(m) = meshes.get(&mesh.0) else {
+            // Its bytes were let go (cpu_copies): the first entity of the mesh changed it already; not read again every frame.
+            if bounds.released(mesh.0.id()) {
+                c.entity(entity).insert(SideUvSeen);
+            }
+            continue;
+        };
         let (Some(V::Float32x3(pos)), Some(V::Float32x2(uv0)), Some(V::Float32x2(uv1))) =
             (m.attribute(Mesh::ATTRIBUTE_POSITION), m.attribute(Mesh::ATTRIBUTE_UV_0), m.attribute(Mesh::ATTRIBUTE_UV_1)) else {
             c.entity(entity).insert(SideUvSeen);
@@ -1181,6 +1188,7 @@ pub(super) fn plain_broadleaf_trees(
     mut c: Commands,
     drawn: Query<(Entity, &Mesh3d, &GltfMaterialExtras), Without<PlainSeen>>,
     mut meshes: ResMut<Assets<Mesh>>,
+    bounds: Res<super::cpu_copies::MeshBounds>,
 ) {
     for (entity, mesh, extras) in &drawn {
         let wanted = serde_json::from_str::<serde_json::Value>(&extras.value).is_ok_and(|j| wants_plain_vertices(&j["lg"]));
@@ -1188,7 +1196,12 @@ pub(super) fn plain_broadleaf_trees(
             c.entity(entity).insert(PlainSeen);
             continue;
         }
-        let Some(m) = meshes.get(&mesh.0) else { continue };
+        let Some(m) = meshes.get(&mesh.0) else {
+            if bounds.released(mesh.0.id()) {
+                c.entity(entity).insert(PlainSeen);
+            }
+            continue;
+        };
         if m.attribute(Mesh::ATTRIBUTE_COLOR).is_some() {
             if let Some(m) = meshes.get_mut(&mesh.0) {
                 plain_vertices(m);
@@ -2971,7 +2984,7 @@ mod plain_tree_tests {
         fn count(mut r: MessageReader<AssetEvent<Mesh>>, mut n: ResMut<Edits>) {
             n.0 += r.read().filter(|e| matches!(e, AssetEvent::Modified { .. })).count();
         }
-        app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Mesh>().init_resource::<Edits>().add_systems(Update, (plain_broadleaf_trees, count).chain());
+        app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Mesh>().init_resource::<Edits>().init_resource::<super::cpu_copies::MeshBounds>().add_systems(Update, (plain_broadleaf_trees, count).chain());
         let (kit, pallet, conifer);
         {
             let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
