@@ -100,3 +100,22 @@ def test_a_gym_with_no_figure_of_its_own_takes_the_league_statue():
         assert p['source'].startswith('t010champ/t010champ01_00:statue_set#outline'), (m, p['source'])
         assert p['size'][1] > 2.0, (m, p['size'])
     assert made['SaffronCity_Dojo']['pieces']['statue']['source'].endswith('bm_statue01_2')     # the Dojo's own plaque pedestals stay
+
+
+@needs_files
+def test_the_rooms_where_firered_draws_a_creature_on_the_pedestal_get_the_figure():
+    """statue-figures-rest: FireRed's Mansion (four floors), Trainer Tower lobby, Route 22 gate and Viridian Gym draw a creature on the plinth (the tileset's
+    upper half on the cell above); a released room's pin gives way. Silph Co. 11F (a sphere) and the Dojo (plaques) keep what they have."""
+    import tempfile
+    want = ('PokemonMansion_1F', 'PokemonMansion_2F', 'PokemonMansion_3F', 'PokemonMansion_B1F', 'TrainerTower_Lobby', 'Route22_NorthEntrance', 'ViridianCity_Gym', 'SilphCo_11F')
+    rows = [r for r in json.load(open(os.path.join(PROTO, 'rooms.json')))['rooms'] if r['map'] in want]
+    tmp = tempfile.mkdtemp()
+    run = rooms.RoomRun(ROMFS, tmp + '/out', PROTO, tmp + '/work')
+    made = rooms.make_rooms(run, rows, log=lambda *a: None)['rooms']
+    for m in want[:-1]:
+        kind = 'gym statue' if m == 'ViridianCity_Gym' else 'statue'
+        p = made[m]['pieces'][kind]
+        assert p['source'].startswith('t010champ/t010champ01_00:statue_set#outline'), (m, p['source'])
+        assert p['size'][1] > 2.0, (m, p['size'])
+    assert made['SilphCo_11F']['pieces']['statue']['source'].endswith('bm_statue01_2'), 'its sphere is not a creature'
+

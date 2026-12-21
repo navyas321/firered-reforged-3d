@@ -3743,6 +3743,11 @@ def make_rooms(run, rooms, log=print, announce=None):
                         for o in list(pool):
                             part = mdl.objects[o][0] if o in mdl.objects else o
                             pool += mdl.lump_groups(part, pin.get("piece_cells", want[:2]), contain=bool(how), close=(how == "closed"), figures=False)
+                    elif info.get("piece") and info["class"] == "piece":
+                        # statue-figures-rest: the kind IS one named piece of another model here (the League's statue): its figure copies are candidates, as everywhere else.
+                        for o in list(pool):
+                            part = mdl.objects[o][0] if o in mdl.objects else o
+                            pool += mdl.lump_groups(part, want[:2], contain=False, close=False, figures=True)
                     named = {mdl.name(o): o for o in pool}
                     by_bone = {b["name"]: i for i, b in enumerate(mdl.m["bones"])}
                     bone = named.get(part_names[0], by_bone.get(part_names[0]))
