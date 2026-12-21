@@ -298,8 +298,9 @@ CableClub | 294 295 | unclear | two machines with red and blue panels (Trade Cen
 CableClub | 298 2a0 2a8 2b0 2b1 2b8 2b9 2c0 2c1 2c8 2b2 2b3 2ba 2bb 2c2 2c3 2cb 2b4 2b5 2bc 2bd 2c4 2c5 2b6 2be 2c6 2b7 2bf 2c7 2cf 2d7 2df 2ef 2f7 2ff 307 2d0 2d3 2d8 2db 2e8 2e9 2f0 2f1 2f8 2f9 300 2ea 2f2 2fa 2eb 2f3 2fb 2ec 2f4 2fc 2ed 2f5 2fd 2ee 2f6 2fe 308 30c 30d 30f 310 311 318 319 320 312 313 31a 31b 323 314 31c 315 31d 316 31e 317 31f 328 32b 330 333 | wall | link-room walls (Colosseum, Trade Center, Record Corner)
 CableClub | 2a1 2a2 2ac 2ad | exit mat | mats at the way out
 CableClub | 338 339 33a 33b 33c 33d 33e 33f 340 341 342 343 348 349 34a 34b | counter | 6x3 Record Corner counter with its machine
-FanClubDaycare | 281 289 283 28b 284 28c 286 28e 29d 29e 2a6 29f 2a5 2a7 2b2 2b3 2ba 2bb 2bf 2d0 2d8 2d7 2f5 2fc 2f7 2f6 2f2 302 304 2ff | wall | walls, pillars, wall foot
+FanClubDaycare | 281 289 283 28b 284 28c 286 28e 29e 2a6 2b2 2b3 2ba 2bb 2bf 2d0 2d8 2d7 2f5 2fc 2f7 2f6 2f2 302 304 2ff | wall | walls, pillars, wall foot
 FanClubDaycare | 282 28a 285 28d | window | long window, 2x2 per pair
+FanClubDaycare | 29d 29f 2a5 2a7 | table | 2x2 low table with its four cushions (the Day Cares, the Fan Clubs): FireRed's picture of these four metatiles, not the wall these ids name in other tilesets
 FanClubDaycare | 298 299 2a0 2a1 323 324 325 326 | bookshelf | 2x2 green
 FanClubDaycare | 2ae 2e3 | exit mat | red mat
 FanClubDaycare | 2b4 | dresser | 2x1 chest of drawers

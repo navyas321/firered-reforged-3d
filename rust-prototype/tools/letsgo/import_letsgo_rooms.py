@@ -3988,7 +3988,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             # loose-room-pieces (1.3.1): an open-backed piece stands only with its back to a wall: where the room stands a piece of this kind with none behind it, the pick
             # is a machine closed at the back (the nearest in size of the first place that has one); only when none anywhere fits is an open one taken, as before.
             closed_wanted = kind in OPEN_BACK_KINDS and info["class"] == "piece" and not stairs and not frozen(name) and free_standing_kind(plans[name], kind)
-            hand = [c for c in rooms_data["corrections"] if c["map"] == name and c.get("piece") and fr_kind_at(fr, table, c["at"], rooms_data["corrections"], name) == kind]
+            hand = [c for c in rooms_data["corrections"] if row_in(c, name) and c.get("piece") and fr_kind_at(fr, table, c["at"], rooms_data["corrections"], name) == kind]
             found = None
             pin = pinned.get(name, {}).get("pieces", {}).get(kind)
             if info.get("piece"):
@@ -4868,7 +4868,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             pieces = {}
             for kind, v in manifest["rooms"][n]["pieces"].items():
                 e = {"source": v["source"]}
-                hand = next((c for c in rooms_data["corrections"] if c["map"] == n and c.get("piece") == v["source"]), None)
+                hand = next((c for c in rooms_data["corrections"] if row_in(c, n) and c.get("piece") == v["source"]), None)
                 if hand and "piece_cells" in hand:
                     e["piece_cells"] = hand["piece_cells"]
                 if hand and hand.get("include_support") is False:
@@ -4890,6 +4890,11 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             f.write(json.dumps(data, indent=1) + chr(10))
         log(f"rooms: pinned {wanted} in room-plans-released.json")
     return manifest
+
+
+def row_in(c, name):
+    """A corrections row of room `c["map"]` also holds for the rooms it names in `also` (the same donor, tileset and tile ids on that cell: the two Day Cares)."""
+    return c["map"] == name or name in c.get("also", ())
 
 
 def fr_kind_at(fr, table, at, corrections=(), name=None):

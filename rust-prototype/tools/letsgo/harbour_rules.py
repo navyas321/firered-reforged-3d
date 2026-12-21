@@ -432,24 +432,37 @@ def _uv_rate(tri, uv):
     return rows[0][0], rows[0][1], rows[1][0], rows[1][1]
 
 
-def classes(files, w, h, res):
-    """{(j, i): [(y, class, full material name)]} for every drawn surface of the files, class water / standing / land."""
+def picture_part(name, cave=False):
+    """The part of a blended material 'A|B' that names what is drawn. Outdoors the first part, as it always was (a tree's name first is a tree's). In a cave
+    (`cave`) the first part that is ground or rock by the cave's own table (the shadow table is a cave's floor, a tree's shade outdoors): Seafoam's floor
+    'shadowtable02_t|grass01_r020d01...' is a floor, not a tree (cave-late-bare)."""
+    parts = name.split('|')
+    if cave:
+        for part in parts:
+            if scenery_kinds.kind(part, True) in ('ground', 'paving', 'bridge', 'walk', 'rock'):
+                return part
+    return parts[0]
+
+
+def classes(files, w, h, res, cave=False):
+    """{(j, i): [(y, class, full material name)]} for every drawn surface of the files, class water / standing / land. `cave`: a blended name is read by its
+    picture part and the cave's kinds (picture_part); the default reads the first part, as the rules that call it before do."""
     layers = {}
     rates = {}
     for path in files:
         if not os.path.exists(path) or os.path.getsize(path) == 0:
             continue
         for name, tri, uv in triangles_uv(path):
-            short = name.split('|')[0]
+            short = picture_part(name, cave)
             if scenery_kinds.is_water(short):
                 cls = 'water'
                 if uv and name not in rates:
                     r = _uv_rate(tri, uv)
                     if r:
                         rates[name] = (r, path)
-            elif scenery_kinds.kind(short) in scenery_kinds.STANDING:
+            elif scenery_kinds.kind(short, cave) in scenery_kinds.STANDING:
                 cls = 'standing'
-            elif scenery_kinds.kind(short) in ('ground', 'paving', 'bridge', 'walk', 'rock') or is_walk_surface(short):
+            elif scenery_kinds.kind(short, cave) in ('ground', 'paving', 'bridge', 'walk', 'rock') or is_walk_surface(short):
                 cls = 'land'
                 if uv and name not in rates:
                     r = _uv_rate(tri, uv)
