@@ -413,6 +413,13 @@ pub const EDGE_AGAINST_BLOCKED: bool = true;
 /// Read from FireRed's own cells and behaviour codes alone, so it holds for a map with no `walked_ground` too. A ledge's jump edge (`ledge_face_quad` says `Some(true)`) is not an edge here:
 /// the ledge rule owns it. The game turns such a quad into a face when it also rises over `FACE_SLOPE` of its width (`presentation::edge_face`).
 pub fn edge_quad(m: &Map, cx: f32, cz: f32, step: f32) -> bool {
+    edge_quad_with(m, cx, cz, step, true)
+}
+
+/// `edge_quad`, with kind (a) (the walked cell beside a ledge run's end) switched by `ledge_ends`. battle-lawn-slab: on a map whose ground is the game's own height grid
+/// (no `walked_ground`) the ramp in the gap beside a ledge row eased down from the ledge's full height, and its steep quads were face too, so the brown face ran down the ramp
+/// on a diagonal; there the gap's quads are ground and the face ends square at the run's last cell (`ledge_end_dir`).
+pub fn edge_quad_with(m: &Map, cx: f32, cz: f32, step: f32, ledge_ends: bool) -> bool {
     let (x, z) = (cx.round() as i32, cz.round() as i32);
     if !m.in_bounds(Cell(x, z)) || ledge_face_quad(m, cx, cz, step) == Some(true) {
         return false;
@@ -430,7 +437,7 @@ pub fn edge_quad(m: &Map, cx: f32, cz: f32, step: f32) -> bool {
             if EDGE_AGAINST_BLOCKED && tile(m, n.0, n.1) == b'X' {
                 return true;
             }
-            if let Some(q) = ledge_drop(m, n.0, n.1) {
+            if let Some(q) = ledge_drop(m, n.0, n.1).filter(|_| ledge_ends) {
                 if q.0 * d.0 + q.1 * d.1 == 0 {
                     return true;
                 }
@@ -448,16 +455,26 @@ pub fn edge_quad(m: &Map, cx: f32, cz: f32, step: f32) -> bool {
 /// `edge_quad`'s kind (a)). The end of a run is a thin wall from the ledge's top down to the ground the way round slopes away on; its quads rise from nothing at the top to the
 /// ledge's full drop, and a threshold on each quad's rise cut the wall in steps with grass squares in it. The wall is one face: every quad of this column that rises at all.
 pub fn ledge_end_side(m: &Map, cx: f32, cz: f32, step: f32) -> bool {
+    ledge_end_dir(m, cx, cz, step).is_some()
+}
+
+/// `ledge_end_side`, the way along the run toward the walked cell beside its end (the side the end wall faces).
+pub fn ledge_end_dir(m: &Map, cx: f32, cz: f32, step: f32) -> Option<Cell> {
     let (x, z) = (cx.round() as i32, cz.round() as i32);
     if !m.in_bounds(Cell(x, z)) || ledge_face_quad(m, cx, cz, step) == Some(true) {
-        return false;
+        return None;
     }
-    let Some(q) = ledge_drop(m, x, z) else { return false };
-    [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter().any(|d| {
+    let q = ledge_drop(m, x, z)?;
+    [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter().find(|d| {
         let along = (cx - x as f32) * d.0 as f32 + (cz - z as f32) * d.1 as f32;
         let n = (x + d.0, z + d.1);
         along > 0.5 - step + 1e-4 && q.0 * d.0 + q.1 * d.1 == 0 && !matches!(tile(m, n.0, n.1), b'X' | b'W' | b'L')
     })
+}
+
+/// battle-lawn-slab: whether a quad corner (`x`, `z`) of the ledge cell (`ex`, `ez`) whose end wall faces `end_dir` lies on that end's cell edge: its height is read one quad inward.
+pub fn on_end_edge(end_dir: Option<Cell>, ex: f32, ez: f32, x: f32, z: f32) -> Option<Cell> {
+    end_dir.filter(|d| (x - ex) * d.0 as f32 + (z - ez) * d.1 as f32 > 0.5 - 1e-3)
 }
 
 /// The ledge cell of `run` that the point `u` along it (tiles, in the run's frame: the cell `k` spans `k - 0.5 .. k + 0.5`) lies in.
@@ -2249,6 +2266,26 @@ mod tests {
         assert!(!edge_quad(&m, 1.0, 0.625, s), "the blocked side is cell_is_face's");
         let w = map(&["...", ".W.", "..."], vec![1; 9]);
         assert!(!edge_quad(&w, 1.0, 0.375, s), "water borders are the shore's");
+    }
+
+    #[test]
+    fn a_ledge_rows_face_ends_square_at_its_last_cell_and_the_gap_beside_it_is_ground() {
+        // Row 1: ledges at cells 1, 2 and 5, 6 (jumped south) with a two-cell gap (3, 4); row 2 is the ground below.
+        let mut m = map(&["XXXXXXXX", "XLL..LLX", "........"], vec![1; 24]);
+        for x in [1usize, 2, 5, 6] {
+            m.behaviors[8 + x] = MB_JUMP_SOUTH;
+        }
+        let step = 0.25;
+        // The gap's quad beside the run's end (cell 3, its first column) was a face by `edge_quad` kind (a); with the end switched off it is ground.
+        assert!(edge_quad(&m, 2.875, 1.0, step), "kind (a) alone calls it an edge");
+        assert!(!edge_quad_with(&m, 2.875, 1.0, step, false), "with ledge ends off the gap is ground");
+        // The ledge side stays the run's end wall, and says which way the gap is.
+        assert_eq!(ledge_end_dir(&m, 2.375, 0.875, step), Some(Cell(1, 0)));
+        assert_eq!(ledge_end_dir(&m, 5.375 - 0.75, 0.875, step), None, "a quad inside the run has no end");
+        // Its corners on the gap side are read one quad inward; the others as they are.
+        let d = ledge_end_dir(&m, 2.375, 0.875, step);
+        assert_eq!(on_end_edge(d, 2.0, 1.0, 2.5, 0.75), Some(Cell(1, 0)));
+        assert_eq!(on_end_edge(d, 2.0, 1.0, 2.25, 0.75), None);
     }
 
     #[test]
