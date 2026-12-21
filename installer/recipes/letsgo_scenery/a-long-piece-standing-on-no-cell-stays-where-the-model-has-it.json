@@ -1,0 +1,9 @@
+{
+  "id": "a-long-piece-standing-on-no-cell-stays-where-the-model-has-it",
+  "areas": [
+    "route23"
+  ],
+  "changes": "A long run of Let's Go's own pieces that no entry takes (a colonnade or canopy over a path), which stands on no cell by the placement's measure (no cell has half of its samples under it), is no longer left out whole: it stays where the model has it. What stands over a cell one walks on is cut as before.",
+  "gains": "Route 23's colonnades along the path are drawn",
+  "at": "1.3.2"
+}
