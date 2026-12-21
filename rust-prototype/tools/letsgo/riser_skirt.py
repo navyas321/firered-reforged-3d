@@ -37,6 +37,11 @@ SEE_SPREAD = 60        # ...within this many degrees either way
 PROBE_OUT, PROBE_IN, PROBE_STEP = 0.75, 0.5, 0.2
 WAY_UNDER = 1.2        # a walked cell this far under the plate on its inner side: a way under
 HOLE_NEAR = 0.25
+LIP_REACH = 3.0        # a cliff's lip band: its leaning pieces stand this far or nearer inside a skirted rim...
+LIP_RISE = 1.5         # ...and at most this far over it
+LIP_MARGIN = 1.0       # the back sheet goes on this far past a skirt's ends (a ray slants past the window's edge)
+LIP_BEHIND = 0.03      # the back sheet stands this far behind the lip's top
+LIP_MIN_NY, LIP_MAX_NY = 0.05, 0.9     # a leaning piece: not a wall (a wall has no crack to see through), not ground
 
 
 def _key(v):
@@ -222,13 +227,14 @@ def pieces(chain):
 class Map:
     """What the rule reads of one map: its plates, what closes a probe, FireRed's tiles, the height grid and the placed buildings."""
 
-    def __init__(self, fm, plate_tris, solid_tris, grid, res, holes=(), buildings=()):
+    def __init__(self, fm, plate_tris, solid_tris, grid, res, holes=(), buildings=(), lip_tris=()):
         self.fm, self.grid, self.res = fm, grid, res
         self.tiles = fm['tiles']
         self.plate = plates(plate_tris)
         self.index = Index([t for _, t in self.plate])
         self.sheet = Index([t for t in plate_tris if abs(_normal_y(t)) >= 0.5 and _normal_y(t) > 0])
         self.solid = Index(solid_tris)
+        self.lips = Index([t for t in lip_tris if LIP_MIN_NY <= _normal_y(t) < LIP_MAX_NY])
         self.buildings = buildings
         self.holes = {(i, j) for j, row in enumerate(holes or ()) for i, v in enumerate(row) if v is True or v == '1'}
         self.warps = {tuple(w['at']) for w in fm.get('warps') or [] if w.get('at')}
@@ -331,31 +337,97 @@ class Map:
         return out
 
 
+def _normal(t):
+    ux, uy, uz = (t[1][i] - t[0][i] for i in range(3))
+    vx, vy, vz = (t[2][i] - t[0][i] for i in range(3))
+    n = (uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
+    ln = math.sqrt(sum(c * c for c in n))
+    return (n[0] / ln, n[1] / ln, n[2] / ln) if ln > 1e-12 else (0.0, 0.0, 0.0)
+
+
+def lip_sheet(m, pc, tri):
+    """The back sheet of one rim piece: the face standing behind the cliff's lip band over the piece, or None when no lip stands over it. The lip band is the leaning
+    pieces of the cliff (no wall, no ground) that look the way the rim does, between the rim's height and LIP_RISE over it, LIP_REACH or nearer inside it, and over the
+    piece's length. They are small pieces with cracks between them (a ray slips through at 0.002 to 0.05); a piece that is closed by its own lip counts, one stopped for another reason (water, a door, a ledge...) does not; the sheet stands LIP_BEHIND behind the deepest of the highest
+    ones, from the rim's height up to the lip's top, looking outward, so a ray through a crack meets it. Same picture as the skirt's (the caller gives `tri`)."""
+    pa, pb, ta, tb, n, s0, s1 = pc
+    ln = math.hypot(pb[0] - pa[0], pb[1] - pa[1])
+    if ln < 1e-9:
+        return None
+    u = ((pb[0] - pa[0]) / ln, (pb[1] - pa[1]) / ln)
+    y = min(ta, tb)
+    mid = ((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2)
+    seen = {}
+    for dx in range(-int(LIP_REACH) - 1, int(LIP_REACH) + 2):
+        for dz in range(-int(LIP_REACH) - 1, int(LIP_REACH) + 2):
+            for k in m.lips.cells.get((int(math.floor(mid[0])) + dx, int(math.floor(mid[1])) + dz), ()):
+                seen[k] = m.lips.tris[k]
+    found = []
+    for t in seen.values():
+        n3 = _normal(t)
+        if n3[0] * n[0] + n3[2] * n[1] <= 0:
+            continue
+        along = [(v[0] - pa[0]) * u[0] + (v[2] - pa[1]) * u[1] for v in t]
+        depth = [-((v[0] - pa[0]) * n[0] + (v[2] - pa[1]) * n[1]) for v in t]
+        if max(along) <= 0 or min(along) >= ln or min(depth) < -0.05 or max(depth) > LIP_REACH:
+            continue
+        if min(v[1] for v in t) < y - 0.05 or max(v[1] for v in t) > y + LIP_RISE or max(v[1] for v in t) < y + 0.05:
+            continue
+        found.append((t, max(depth)))
+    if not found:
+        return None
+    top = max(v[1] for t, _ in found for v in t)
+    deep = max(d for t, d in found if max(v[1] for v in t) >= top - 0.02)
+    back = deep + LIP_BEHIND
+    a, b = (pa[0] - n[0] * back, pa[1] - n[1] * back), (pb[0] - n[0] * back, pb[1] - n[1] * back)
+    over = [h for p in (a, b) for t in m.index.at(*p) for h in [_height_at(t, *p)] if h is not None and h >= y + 0.05]
+    if len(over) < 2:                                   # no plate stands over the sheet: it would stand free in the air
+        return None
+    top = min(top, min(over))                           # the sheet stays inside the hill: never over the ground it stands under
+    if top < y + 0.05:
+        return None
+    return (a, b, top, top, y, n, s0, s1, tri)
+
+
 def plan(m, log=lambda s: None):
-    """[(a, b, top_a, top_b, bottom, n, s0, s1, plate tri)]: the skirt faces of a map; `a`, `b` the xz ends 0.03 inside the rim."""
-    faces, stopped = [], collections.Counter()
+    """[(a, b, top_a, top_b, bottom, n, s0, s1, plate tri)]: the skirt faces of a map; `a`, `b` the xz ends 0.03 inside the rim. Behind a skirted run, where a lip band
+    stands over it (and LIP_MARGIN past its ends), the back sheet of each piece comes after the run's skirt faces (lip_sheet)."""
+    faces, stopped, sheets = [], collections.Counter(), []
     for chain in chains(boundary_edges([t for _, t in m.plate])):
-        run = []
+        run, judged = [], []
 
         def close():
             if sum(math.dist(f[0], f[1]) for f in run) >= MIN_RUN:
                 faces.extend(run)
+                judged.extend(('skirted', pc, tri) for pc, tri in pend)
+            else:
+                judged.extend((None, pc, tri) for pc, tri in pend)
             run.clear()
+            pend.clear()
+        pend = []
         for pc in pieces(chain):
             why, foot = m.judge(pc)
-            if why is not None:
-                stopped[why] += 1
-                close()
-                continue
             pa, pb, ta, tb, n, s0, s1 = pc
             mid = ((pa[0] + pb[0]) / 2 - n[0] * 0.05, (pa[1] + pb[1]) / 2 - n[1] * 0.05)
             under = [(abs(h - (ta + tb) / 2), id(t), t) for t in m.index.at(*mid) for h in [_height_at(t, *mid)] if h is not None]
             tri = min(under)[2] if under else None
+            if why is not None:
+                stopped[why] += 1
+                close()
+                judged.append((why, pc, tri))
+                continue
             run.append(((pa[0] - n[0] * INSET, pa[1] - n[1] * INSET), (pb[0] - n[0] * INSET, pb[1] - n[1] * INSET), ta, tb, foot, n, s0, s1, tri))
+            pend.append((pc, tri))
         close()
+        skirted = [(pc[5], pc[6]) for tag, pc, _ in judged if tag == 'skirted']
+        for tag, pc, tri in judged:
+            if tri is not None and tag in ('skirted', 'closed') and any(pc[6] > a - LIP_MARGIN and pc[5] < b + LIP_MARGIN for a, b in skirted):
+                sh = lip_sheet(m, pc, tri)
+                if sh is not None:
+                    sheets.append(sh)
     if faces:
-        log('%d face(s); stopped pieces %s' % (len(faces), dict(stopped)))
-    return faces
+        log('%d face(s), %d back sheet(s); stopped pieces %s' % (len(faces), len(sheets), dict(stopped)))
+    return faces + sheets
 
 
 def write_skirt(path, groups):
@@ -458,7 +530,7 @@ def read_map(out, mid, entry, fm):
     if left_alone(entry, fm) or not os.path.exists(hpath):
         return None
     heights = json.load(open(hpath, encoding='utf-8'))
-    faces_of, meta, plate_tris, solid = {}, {}, [], []
+    faces_of, meta, plate_tris, solid, lips = {}, {}, [], [], []
     for e in entry['scenes']:
         f = os.path.join(out, os.path.basename(e['path']))
         base = os.path.basename(f)
@@ -474,12 +546,14 @@ def read_map(out, mid, entry, fm):
             if scenery_kinds.kind(own) in ('water', 'tree') or scenery_kinds.standing_piece(own) is not None:
                 continue
             solid.append(t)
+            if is_area and 0 <= _normal_y(t) < LIP_MAX_NY:
+                lips.append(t)
             if is_area and scenery_kinds.is_ground(own) and _normal_y(t) >= 0.9:
                 plate_tris.append(t)
                 meta[id(t)] = (f, node)
         if is_area:
             faces_of[f] = faces
-    m = Map(fm, plate_tris, solid, heights['grid'], heights['res'], heights.get('holes'), [tuple(b[:5]) for b in heights.get('buildings', [])])
+    m = Map(fm, plate_tris, solid, heights['grid'], heights['res'], heights.get('holes'), [tuple(b[:5]) for b in heights.get('buildings', [])], lips)
     return m, Looks(faces_of, meta), list(faces_of)
 
 
