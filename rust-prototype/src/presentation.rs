@@ -208,7 +208,29 @@ macro_rules! timed {
 #[derive(Component)]
 pub(super) struct Deferred(Handle<Scene>);
 /// How many deferred pieces get their scene in one frame during a crossing (each one is a whole glTF scene).
+pub(super) const PIECE_NODES_PER_FRAME: usize = 2000;
+/// The most pieces the play test lets one crossing frame show before it calls the frame a stutter (`stutter_smoke`); not the release limit.
 pub(super) const PIECES_PER_FRAME: usize = 24;
+
+/// How many of the waiting pieces (nearest first, `nodes[i]` the node count of the i-th one's scene) get their scene in this frame: the
+/// first always, then each next one while the nodes so far plus its own stay within `budget`. A scene is 25 to 1000 nodes and the scene
+/// spawner costs 4 to 5 microseconds a node, so a count of scenes let one frame take 8000 nodes (38 ms on Route 1's crossing).
+pub(super) fn pieces_within_budget(nodes: impl IntoIterator<Item = usize>, budget: usize) -> usize {
+    let (mut taken, mut used) = (0usize, 0usize);
+    for n in nodes {
+        if taken > 0 && used.saturating_add(n) > budget {
+            break;
+        }
+        taken += 1;
+        used = used.saturating_add(n);
+    }
+    taken
+}
+
+/// The node count of a scene (a scene not loaded yet counts as one node, so its piece still goes).
+fn scene_nodes(scenes: &Assets<Scene>, h: &Handle<Scene>) -> usize {
+    scenes.get(h).map_or(1, |s| s.world.iter_entities().count().max(1))
+}
 /// Spawns a piece of the map being made: with its scene now, or (in a border's crossing) with the scene to be added later.
 fn spawn_scene(c: &mut Commands, scene: &Handle<Scene>, rest: impl Bundle) {
     if DEFER.with(|d| d.get()) {
@@ -222,15 +244,16 @@ fn spawn_scene(c: &mut Commands, scene: &Handle<Scene>, rest: impl Bundle) {
     }
 }
 /// Gives the deferred pieces their scenes: all at once unless the last rebuild was a border's (`BorderTrees::all_at_once`).
-pub(super) fn release_pieces(mut c: Commands, s: Res<Simulation>, trees: Res<BorderTrees>, waiting: Query<(Entity, &Deferred, &Transform), Without<AheadPiece>>) {
+pub(super) fn release_pieces(mut c: Commands, s: Res<Simulation>, trees: Res<BorderTrees>, scenes: Res<Assets<Scene>>, waiting: Query<(Entity, &Deferred, &Transform), Without<AheadPiece>>) {
     let _slow = Slow::new("release_pieces");
     if waiting.is_empty() {
         return;
     }
-    let budget = if trees.all_at_once { usize::MAX } else { PIECES_PER_FRAME };
+    let budget = if trees.all_at_once { usize::MAX } else { PIECE_NODES_PER_FRAME };
     let mut list: Vec<(f32, Entity, Handle<Scene>)> = waiting.iter().map(|(e, d, t)| (t.translation.distance_squared(s.displayed), e, d.0.clone())).collect();
     list.sort_by(|a, b| a.0.total_cmp(&b.0));
-    for (_, e, scene) in list.into_iter().take(budget) {
+    let count = pieces_within_budget(list.iter().map(|(_, _, h)| scene_nodes(&scenes, h)), budget);
+    for (_, e, scene) in list.into_iter().take(count) {
         c.entity(e).remove::<Deferred>().insert(SceneRoot(scene));
     }
 }
@@ -3974,6 +3997,13 @@ impl SceneAhead {
 fn ahead_tag(id: &str) -> u64 {
     map_tag(id) ^ 2
 }
+/// How many tiles from a border ground is planned for a player whose step takes `duration` frames (16 on foot, 6 on the bicycle, 4 down the
+/// Cycling Road: lib.rs `Motion::duration`): the distance `base` is the one for a walk, and the faster he goes the farther ahead the maps are
+/// made, so the same number of frames of slices (`AHEAD_SLICE_MS` each) is there before he arrives. At 4 frames a tile the 8 tiles of a walk
+/// are 32 frames, where the ground of three maps needs about 100 (Route 17 into Route 18 made 62.9 ms of ground in the crossing frame).
+pub(super) fn ahead_reach(base: i32, duration: u8) -> i32 {
+    base * 16 / i32::from(duration.clamp(4, 16))
+}
 /// How far from a border (tiles) the player has to be for maps to be planned: `AHEAD_NEAR` until something is held, then `AHEAD_DROP`.
 fn ahead_limit(held: bool) -> i32 {
     if held { AHEAD_DROP } else { AHEAD_NEAR }
@@ -4055,7 +4085,7 @@ fn files_ahead<H: PartialEq>(world: &firered_native_prototype::World, map: &str,
     out
 }
 /// Makes the kit pieces and the people of the maps the player is walking toward (`SceneAhead`): the pieces of one map a frame, hidden,
-/// their scenes given `PIECES_PER_FRAME` a frame nearest the player first, the people's models `PEOPLE_AHEAD_PER_FRAME` a frame
+/// their scenes given `PIECE_NODES_PER_FRAME` nodes a frame nearest the player first, the people's models `PEOPLE_AHEAD_PER_FRAME` a frame
 /// nearest first (`tree_plan`, as the border trees).
 pub(super) fn build_ahead_scenery(
     mut c: Commands,
@@ -4067,6 +4097,7 @@ pub(super) fn build_ahead_scenery(
     (field, session): (Res<field_screen::Field>, Res<super::persistence::Session>),
     (pieces, waiting): (Query<(Entity, &MapPiece), With<Geometry>>, Query<(Entity, &Deferred, &Transform), With<AheadPiece>>),
     fade: Option<Res<super::fade::Fade>>,
+    scene_assets: Res<Assets<Scene>>,
 ) {
     let _slow = Slow::new("build_ahead_scenery");
     if s.dirty || fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
@@ -4097,11 +4128,12 @@ pub(super) fn build_ahead_scenery(
         eprintln!("[AHEAD] {cur}: people's files asked ({}) {ms:.2} ms", ahead.asked.len());
         super::stutter_smoke::record_spans(super::stutter_smoke::RebuildSpans { map: format!("files-ahead:{cur}"), people: ms, total: ms, ..default() });
     }
-    // Of the pieces made that wait for their scenes, the nearest PIECES_PER_FRAME get them now.
+    // Of the pieces made that wait for their scenes, the nearest ones within PIECE_NODES_PER_FRAME nodes get them now.
     if !waiting.is_empty() {
         let mut list: Vec<(f32, Entity, Handle<Scene>)> = waiting.iter().map(|(e, d, t)| (t.translation.distance_squared(s.displayed), e, d.0.clone())).collect();
         list.sort_by(|x, y| x.0.total_cmp(&y.0));
-        for (_, e, scene) in list.into_iter().take(PIECES_PER_FRAME) {
+        let count = pieces_within_budget(list.iter().map(|(_, _, h)| scene_nodes(&scene_assets, h)), PIECE_NODES_PER_FRAME);
+        for (_, e, scene) in list.into_iter().take(count) {
             c.entity(e).remove::<Deferred>().insert(SceneRoot(scene));
         }
     }
@@ -8457,5 +8489,52 @@ mod exit_light_tests {
     fn a_short_ledge_lip_never_exceeds_its_taper() {
         let t = lip_taper(&[true; 3], 0.125);
         assert_eq!(t, vec![0.0, 0.5, 0.0]);
+    }
+}
+
+#[cfg(test)]
+mod piece_budget_tests {
+    use super::*;
+
+    /// The crossing's scenes are released by their nodes, not by their count (frame-stutter-cause): two scenes of 3000 nodes and two of 100
+    /// are not one frame's work (Route 1's crossing spawned 8446 nodes in one frame, 38 ms). The first goes alone, then the next, then the two small.
+    #[test]
+    fn waiting_scenes_are_released_by_their_nodes_and_the_first_always_goes() {
+        let mut waiting = vec![3000usize, 3000, 100, 100];
+        let mut frames = Vec::new();
+        while !waiting.is_empty() {
+            let n = pieces_within_budget(waiting.iter().copied(), PIECE_NODES_PER_FRAME);
+            frames.push(n);
+            waiting.drain(..n);
+        }
+        assert_eq!(frames, vec![1, 1, 2]);
+    }
+
+    #[test]
+    fn small_scenes_go_together_up_to_the_budget_and_no_frame_is_empty() {
+        assert_eq!(pieces_within_budget([500usize; 10], 2000), 4);
+        assert_eq!(pieces_within_budget([2000usize, 1], 2000), 1);
+        assert_eq!(pieces_within_budget([1usize; 50], 2000), 50);
+        assert_eq!(pieces_within_budget(Vec::<usize>::new(), 2000), 0);
+        assert_eq!(pieces_within_budget([usize::MAX, 5], usize::MAX), 2);
+    }
+}
+
+#[cfg(test)]
+mod ahead_reach_tests {
+    use super::*;
+
+    /// frame-stutter-cause, the ground made in the crossing frame: the frames a player has between the distance ground is planned at and the
+    /// border (tiles x frames a tile) must not fall below a walk's, or the slices (2 ms a frame, about 100 frames for three maps) are not done.
+    #[test]
+    fn the_faster_the_player_the_farther_ahead_the_ground_is_planned_and_a_walk_is_as_it_was() {
+        assert_eq!((ahead_reach(AHEAD_NEAR, 16), ahead_reach(AHEAD_DROP, 16)), (AHEAD_NEAR, AHEAD_DROP));
+        assert_eq!(ahead_reach(AHEAD_NEAR, 6), 21);
+        assert_eq!(ahead_reach(AHEAD_NEAR, 4), 32);
+        for d in [4u8, 6, 16, 32] {
+            let frames = ahead_reach(AHEAD_NEAR, d) * i32::from(d.min(16));
+            assert!(frames >= AHEAD_NEAR * 16 - i32::from(d), "{d}: {frames} frames of slices before the border");
+        }
+        assert_eq!(ahead_reach(AHEAD_NEAR, 32), AHEAD_NEAR, "a ledge jump's 32 frames is not a slower walk");
     }
 }
