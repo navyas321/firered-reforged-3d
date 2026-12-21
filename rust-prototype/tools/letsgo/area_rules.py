@@ -1442,14 +1442,19 @@ def foundation_samples(parts, src_face, dst_face, k, dy, res, width, height, kx=
 def meet_ground(grid, res, width, height, parts, src_face, dst_face, k, dy, apron_cells, kx=1.0, kz=1.0):
     """R2 (receipts 12-06 #7, Route 4's Center with the grass through its front wall): the ground meets a placed building, never covers it. Under each
     part of it the ground is set down to that part's own lowest vertex wherever it stands above it, whatever the slope; on the cells of its door's
-    apron (`apron_cells`: the entry's own and the one in front) to the building's floor (its lowest vertex); nowhere else: lowering only. Mutates
-    `grid` (rows of samples) and returns the set of samples it changed."""
+    apron (`apron_cells`: the entry's own and the one in front) to the building's floor (its lowest vertex); nowhere else is the ground set down.
+    The ground also meets a building from below (BUG route7-hut-floor, the Underground Path hut standing over an open pit): a building is lifted at
+    most SILL_LIFT_MAX above the ground at its door (`sill_dy`), so ground that lies lower than the part above it by no more than that (the pit
+    the lift left under the foundation and on the apron) is raised to the part's lowest vertex; ground lower by more (a hall over a drop, a
+    ship over water) is left. Mutates `grid` (rows of samples) and returns the set of samples it changed."""
     floor = building_floor(parts, k, dy)
     target = foundation_samples(parts, src_face, dst_face, k, dy, res, width, height, kx, kz)
+    under = dict(target)        # the samples the ground may be raised to meet (below): the foundation's, and the apron's at the floor
     for cx, cz in apron_cells:
         for j in range(max(0, cz * res), min(height * res, (cz + 1) * res)):
             for i in range(max(0, cx * res), min(width * res, (cx + 1) * res)):
                 target[(i, j)] = min(floor, target.get((i, j), floor))
+                under[(i, j)] = target[(i, j)]
     # (the samples round it too: the ground at a point is read between the four samples round it (terrain.sample), so a point under the
     # building whose square holds a sample is also read from the next sample over; that one is set down too, or it would lift the ground there)
     for (i, j), y in list(target.items()):
@@ -1461,6 +1466,10 @@ def meet_ground(grid, res, width, height, parts, src_face, dst_face, k, dy, apro
     changed = set()
     for (i, j), y in target.items():
         if grid[j][i] > y:
+            grid[j][i] = y
+            changed.add((i, j))
+    for (i, j), y in under.items():
+        if 0 < y - grid[j][i] <= SILL_LIFT_MAX + 1e-9:
             grid[j][i] = y
             changed.add((i, j))
     return changed
@@ -2101,8 +2110,11 @@ def fence_run_moves(parts, fm, ground, free=(), lift=None, others=(), keep_cells
     it no sample in any such cell, names no cell the census did not name before, keeps its base on the ground and stays inside the map. A run that cannot be cleared this way
     stays as it is (one line in `notes`); no sliver is cut off and no single post is moved out of its line (a run needs a box at most RUN_WIDTH across and twice as long as
     across). A run with a sample in `keep_cells` is left. `others`: the parts of every other low piece, whose samples count toward a cell's half as the census counts them.
-    Returns dict(moved={part key: fit for moved_part}, notes=[one line each])."""
-    res = dict(moved={}, notes=[])
+    A run (or a lone post) that stays and holds a sliver of a cell whose four sides are all cells one walks on stands in the open, beside nothing FireRed blocks (a rail down
+    the middle of a way, rails across a field: BUG route16-rails, route16): its triangles with a sample in such a cell are taken away (`cut`), as the sliver triangles of a fence
+    are (the design of 12-21); a sliver beside a blocked cell stays as it was.
+    Returns dict(moved={part key: fit for moved_part}, cut=[triangles], notes=[one line each]))."""
+    res = dict(moved={}, cut=[], notes=[])
     free, keep_cells = set(free), set(keep_cells)
     parts, others = list(parts), list(others)
     h, w = len(fm['tiles']), len(fm['tiles'][0])
@@ -2110,6 +2122,22 @@ def fence_run_moves(parts, fm, ground, free=(), lift=None, others=(), keep_cells
     cell = lambda s: (s[0] // world_fit.SUB, s[1] // world_fit.SUB)
     now = {id(p): p for p in parts}
     memo = {}
+
+    def open_cut(cur, found, where):
+        """The triangles of the run `cur` with a sample in a sliver cell of `found` that has no blocked side, noted."""
+        opened = {c for c in found if all(walkable(fm, c[0] + di, c[1] + dj) for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)))}
+        if not opened:
+            return
+        taken = []
+        for p in cur:
+            dy = dys(p)
+            for n, tri in p['tris']:
+                g = ground(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
+                own = world_fit.low_samples(tri, g - dy) | world_fit.low_samples(tri, g - dy, high=-1e9)
+                if any(cell(s) in opened for s in own):
+                    taken.append(tri)
+        res['cut'] += taken
+        res['notes'].append(f"fence at {where}: {len(taken)} triangle(s) over {len(opened)} cell(s) one walks on with no blocked side cut away (open sliver)")
 
     def own(p):
         if id(p) not in memo:
@@ -2150,6 +2178,7 @@ def fence_run_moves(parts, fm, ground, free=(), lift=None, others=(), keep_cells
         across = min(x1 - x0, z1 - z0)
         if len(cur) < 2 or across > RUN_WIDTH or max(x1 - x0, z1 - z0) < 2 * across:
             res['notes'].append(f"fence at {where} holds a sliver of {len(found)} cell(s) one walks on and is not a run (one post or no line): stays (safari-cells)")
+            open_cut(cur, found, where)
             continue
         along_x = (x1 - x0) >= (z1 - z0)
         centre = ((x0 + x1) / 2, (z0 + z1) / 2)
@@ -2172,6 +2201,7 @@ def fence_run_moves(parts, fm, ground, free=(), lift=None, others=(), keep_cells
             break
         else:
             res['notes'].append(f"fence run at {where} holds a sliver of {len(found)} cell(s) one walks on that a slide of a quarter tile does not clear: stays (safari-cells)")
+            open_cut(cur, found, where)
     return res
 
 
