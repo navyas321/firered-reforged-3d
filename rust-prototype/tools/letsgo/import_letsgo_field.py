@@ -6313,8 +6313,8 @@ def wet_unit_made(unit):
     wet_rules.MANIFEST = private
     try:
         fm_ = maps_[mid]
-        sea_ = border_sea_cells(fm_, maps_, open_edge=True)
-        ponds_ = frozenset(c for g in area_rules.pond_groups(fm_, sea_) for c in g)      # BANK-RING: the waters inside the map (rule P's own gate)
+        sea_ = border_sea_cells(fm_, maps_, open_edge=True) if 'connections' in fm_ else None      # a map of the real world always has them
+        ponds_ = frozenset(c for g in area_rules.pond_groups(fm_, sea_) for c in g) if sea_ is not None else frozenset()      # BANK-RING: the waters inside the map (rule P's own gate)
         wet_rules.apply(out, mid, fm_, log=lines.append, maps=maps_, ponds=ponds_)
         wet_rules.record_tops(out, mid, maps_[mid], log=lines.append)
         riser_skirt.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # BUG-566bf2ad: the skirt under an open rim, the map's own files only
