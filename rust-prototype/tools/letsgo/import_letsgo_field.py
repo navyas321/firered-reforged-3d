@@ -2555,6 +2555,19 @@ def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None):
         parts = [p for p in t['parts'] if p['kind'] == 'tree']
         if not parts:
             continue
+        if trim is not None:
+            # viridian-canopy (BUG-36ea3b24): a trunk that stands over its own crown (Let's Go's camera never shows the top) ends in the crown
+            tx0, tz0 = md['root'][0], md['root'][1]
+            dy_t = thing_dy(t)
+            line, tall = area_rules.tall_trunk_plan(t['parts'], lambda x, z, dy=dy_t: ground_final(x, z) - dy)
+            for tri in tall:
+                key = area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE)
+                if min(v[1] for v in tri) >= line:
+                    trim.add(key)
+                else:
+                    md.setdefault('trim_clip', {})[key] = line / SCALE      # it runs from under the line to over it: cut at the line, never dropped
+            if tall:
+                log(f'{mid}: a tree\'s trunk stands over its crown: {len(tall)} trunk triangle(s) above the crown cut away (viridian-canopy)')
         tx, tz = (sum(p['centre'][i] for p in parts) / len(parts) for i in (0, 1))
         if area_rules.walkable(fm, round(tx), round(tz)):
             # SF-5 takes a tree whose middle stands on a cell one walks on; its crown is still cut where it hangs below head height over a
@@ -2639,6 +2652,7 @@ def scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprint
         aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints, entry_cells)
     if wants_tree_fits(cave, north):
         md['trim'] = set()
+        md['trim_clip'] = {}
         aparts = tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, md['trim'])
     md['fence_trim'] = fence_trim_of(md, aparts, fm, ground_final, mid)
     if md['fence_trim']:
@@ -4404,6 +4418,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         if cut_mark is not None:
             tile_squares = ground_cut.Squares(ground_cut.mark_squares(cut_mark, res))
             walls_gone = terrain.wall_keys_that_go(md['rec']['m'], md['root'], False, lambda tri, sq=tile_squares: ground_cut.fully_cut(tri, sq))
+        clip_line = md.get('trim_clip') or {}
+        def tree_clip(name, c, clip_line=clip_line):
+            # viridian-canopy: a trunk triangle over the crown's line that starts under it is cut there (gf2glb.clip_below), not dropped
+            return clip_line.get(area_rules.tri_key(c[0], c[1], c[2])) if clip_line and scenery_kinds.kind(name, md['cave']) == 'tree' else None
         def drop(name, c, seam=md['seam'], tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes, trim=trim, fence_trim=fence_trim):
             x, z = c[0] * s + tx, c[1] * s + tz
             # C39 (Q1, 12-08): a tree, hedge or boulder is judged at a seam by its foot (gf2glb.tri_info's last): the model on the foot's side
@@ -4471,7 +4489,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                       if md['cave'] else (lambda n, ny, marked=bool(mark_squares_model): seam_cut_material(n) and not (marked and scenery_kinds.standing_piece(n) == 'boulder'))) if cuts else None
         band = (lambda x, z, tx=tx, tz=tz: blend_at(fm, band_residuals, x * s + tx, z * s + tz) / s) if band_residuals else None
         gf2glb.SEATED[0] = 0
-        info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, water_lift=own_water_lift(md.get('own_sea'), (bridge_o if firered else md['offset'] + map_offset), bool(border_sea_cells(fm, maps, open_edge=True) & set(W_cells))),
+        info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, tree_clip=tree_clip, lift=lift, water_lift=own_water_lift(md.get('own_sea'), (bridge_o if firered else md['offset'] + map_offset), bool(border_sea_cells(fm, maps, open_edge=True) & set(W_cells))),
                               water_to=sea_water_to(bool(md.get('own_sea')) and not stand and 'sea_root' not in md and bool(border_sea_cells(fm, maps, open_edge=True) & set(W_cells))), shift=md['shift'], skip_parts=skip,
                               water_level=lake_level_at(lake_levels(bool(md.get('own_sea')) and not (stand or 'sea_root' in md), fm, grid, res, sea=border_sea_cells(fm, maps, open_edge=True) & set(W_cells)), tx, tz),
                               open_cut=cuts, cut_ground=cut_ground,
@@ -4526,7 +4544,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 # the sea kept by triangle lies only on FireRed's water cells (and under its bridges) inside the map, on every map
                 cut = water_cut(tx, tz, sea_cells(set(W_cells) | set(under_bridge) | wet_land_cells(fm), model_wet, down), (w, h))
                 to_datum = sea_water_to(joined and not laid and river_up is None)      # BUG-18d92d0a: the sea's sheet stands ON the datum, wherever its file was authored
-                info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root_, drop=drop, cut=cut, lift=(lambda x, z, d=down / SCALE: d) if (down or to_datum is not None) else None,
+                info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root_, drop=drop, tree_clip=tree_clip, cut=cut, lift=(lambda x, z, d=down / SCALE: d) if (down or to_datum is not None) else None,
                                      water_to=to_datum, band=sea_band, band_ground=(lambda n: scenery_kinds.kind(n) == 'water') if sea_band else None)
                 if without_meshes(dst, info):
                     log(mid, 'water from', area_, name, 'no water cell of this map is in it: no scene listed', info)
