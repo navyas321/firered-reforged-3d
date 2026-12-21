@@ -2506,7 +2506,7 @@ BODY_SLIDE_MAX = 0.5      # low-pieces-left: a building slides back for RED's bo
 SLIDE_STEP, SLIDE_MAX = 0.25, 2.0      # OB-4 (ii): a building slides back along its door's axis in quarter cells, at most two cells (SF-14's FIT_SHIFTS)
 
 
-def slide_back(parts, keep, src, dst, k, ground, fm, free, door, walked_only=True, exits=(), body=False, kx=1.0, kz=1.0, slide_max=SLIDE_MAX):
+def slide_back(parts, keep, src, dst, k, ground, fm, free, door, walked_only=True, exits=(), body=False, kx=1.0, kz=1.0, slide_max=None):
     """OB-4 (ii) (OWN-BUILDINGS-1221): a building whose only cells left on a cell one walks on are covered by parts that lie wholly in front of its door
     (`beyond_door`: Bill's Sea Cottage's deck, 1.5 to 1.8 cells before the door) slides back along the door's axis, away from the entry, by the least
     quarter cells (at most SLIDE_MAX) that leave none, none of the way out's cells (`exits`) under it and, OB-5, no water cell. Returns (dst', dy, cells
@@ -2526,7 +2526,7 @@ def slide_back(parts, keep, src, dst, k, ground, fm, free, door, walked_only=Tru
         if not set(cells) <= covered:
             return None      # something else than the parts in front of the door is on a cell one walks on: no slide mends it
     ox, oz = OUTWARD[door['opening']]
-    steps = int(round(slide_max / SLIDE_STEP))
+    steps = int(round((SLIDE_MAX if slide_max is None else slide_max) / SLIDE_STEP))
     for n in range(1, steps + 1):
         s_ = n * SLIDE_STEP
         dst_s = (dst[0] - ox * s_, dst[1] - oz * s_)
