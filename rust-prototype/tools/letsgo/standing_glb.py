@@ -10,6 +10,7 @@ y scale times the 32-bit file height (g - the matrix's y offset) / that scale, p
 import json
 import os
 import struct
+import glb_stage
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -40,7 +41,7 @@ class Glb:
     """A scene file's JSON and its binary chunk."""
 
     def __init__(self, path):
-        b = open(path, 'rb').read()
+        b = glb_stage.read(path)
         n = struct.unpack_from('<I', b, 12)[0]
         self.j = json.loads(b[20:20 + n])
         start = 20 + n + 8
@@ -135,10 +136,8 @@ class Glb:
         js = json.dumps(self.j, separators=(',', ':')).encode('utf-8')
         js += b' ' * (-len(js) % 4)
         bn = bytes(self.bin) + b'\0' * (-len(self.bin) % 4)
-        with open(path, 'wb') as f:
-            f.write(struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(bn)))
-            f.write(struct.pack('<II', len(js), 0x4E4F534A) + js)
-            f.write(struct.pack('<II', len(bn), 0x004E4942) + bn)
+        glb_stage.write(path, struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(bn)) + struct.pack('<II', len(js), 0x4E4F534A) + js
+                        + struct.pack('<II', len(bn), 0x004E4942) + bn)
 
     def mesh_nodes(self, tops=None, parent=I4):
         """[(node index path, node name path, world matrix)] of every node that holds a mesh, under `tops` (the scene's roots)."""
