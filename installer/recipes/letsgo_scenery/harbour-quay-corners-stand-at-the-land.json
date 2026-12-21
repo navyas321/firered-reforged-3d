@@ -1,0 +1,10 @@
+{
+  "id": "harbour-quay-corners-stand-at-the-land",
+  "areas": [
+    "ssanne_exterior",
+    "vermilion"
+  ],
+  "changes": "Where the ground laid for a walkable cell of the harbour reaches the water, its corner read the water's lowered bed across the shared line and sloped down into the sea, so the bank face above it stood as a green wedge on the water at the quay's corner. Such a corner now takes the height of the land cell's own ground",
+  "gains": "The quay beside the S.S. Anne has no green wedge standing on the water at its corner",
+  "at": "1.2.2"
+}

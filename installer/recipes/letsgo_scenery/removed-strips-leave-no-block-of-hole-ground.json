@@ -1,0 +1,9 @@
+{
+  "id": "removed-strips-leave-no-block-of-hole-ground",
+  "areas": [
+    "lavender"
+  ],
+  "changes": "The 1.2.1 fix did not reach Lavender: the samples a removed road strip stood on were already marked as ground the game draws itself, so none was settled and the game still drew its lawn at the strips' old height. Every such sample under a removed strip now takes the height of the road beside it",
+  "gains": "Lavender Town's road beside the south houses is level, with no lime block standing on it",
+  "at": "1.2.2"
+}

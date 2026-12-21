@@ -440,7 +440,21 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
     return quads, grass, rates
 
 
-def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None):
+def corner_height(res, grid, tiles, cx, cz, dx, dz):
+    """The height of the corner of the walk quad of cell (cx, cz) at (cx + dx, cz + dz) (dx, dz = +-0.5). BUG-1aadb31e (Vermilion's quay corner): where a water
+    cell shares the corner, the grid's samples across the shared line are the water's lowered bed (-2.62 beside the quay at 0.0), so the bilinear read
+    there pulled the land's corner down into the sea (0.0 -> -1.31) and the bank face above it stood as a wedge. Such a corner is read half a sample
+    inside the cell instead. `tiles`: the map's tiles (None: every corner is read where it is)."""
+    x, z = cx + dx, cz + dz
+    if tiles is not None:
+        sx, sz = (1 if dx > 0 else -1), (1 if dz > 0 else -1)
+        near = [(cx + sx, cz), (cx, cz + sz), (cx + sx, cz + sz)]
+        if any(0 <= nz < len(tiles) and 0 <= nx < len(tiles[0]) and tiles[nz][nx] == 'W' for nx, nz in near):
+            x, z = x - sx * 0.5 / res, z - sz * 0.5 / res
+    return terrain.sample(res, grid, x, z)
+
+
+def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tiles=None):
     """`<map>_walk.glb`: one quad per cell at the walking height of its corners, in the material (picture) of the walk surface it was taken from.
     `flat` ({cell: y}): a cell in it is drawn flat at that height (a pond's bed), not at the grid's.
     Returns the glb's manifest info, or None when there are no quads."""
@@ -472,7 +486,7 @@ def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None):
             base = len(pos)
             for dx, dz in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)):
                 x, z = cx + dx, cz + dz
-                pos.append((x, (flat[(cx, cz)] if flat and (cx, cz) in flat else terrain.sample(res, grid, x, z) + lift), z))
+                pos.append((x, (flat[(cx, cz)] if flat and (cx, cz) in flat else corner_height(res, grid, tiles, cx, cz, dx, dz) + lift), z))
                 uvs.append((rate[0] * x + rate[1] * z, rate[2] * x + rate[3] * z))
                 nrm.append((0.0, 1.0, 0.0))
             idx += [base, base + 2, base + 1, base, base + 3, base + 2]

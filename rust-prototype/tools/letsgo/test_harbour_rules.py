@@ -6,6 +6,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import harbour_rules as hr  # noqa: E402
+import terrain  # noqa: E402
 
 
 def fm_of(rows):
@@ -388,3 +389,50 @@ class DockFoam(unittest.TestCase):
         parts = [self.part((3, 0), ['wave_com'], (36.0, 37.0, 2.0, 3.0), ring)]
         self.assertEqual(hr.lone_foam(parts, [(60.0, 20.0)], -0.5), {(3, 0)}, 'the bridge piece is not drawn: nothing beside its ring')
         self.assertEqual(hr.lone_foam(parts, [(36.5, 2.0)], -0.5), set(), 'drawn, its ring stays')
+
+
+# Vermilion's quay corner, read from the 1.2.1 made height file: samples x 21.5-22 (cells 21 and 22) by z 38..39 (res 4); cell 21 is water (its bed lowered
+# to -2.62 at z 39), cell 22 is land at 0.0. The grid below is the window of cells x 21..22, z 38..39 put into a map of 24 x 40 tiles.
+VERM_WINDOW = [[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [-2.62, -2.62, -2.62, -2.62, 0.0, 0.0, 0.0, 0.0], [-2.62, -2.62, -2.62, -2.62, 0.0, 0.0, 0.0, 0.0], [-2.62, -2.62, -2.62, -2.62, 0.0, 0.0, 0.0, 0.0], [-2.62, -2.62, -2.62, -2.62, 0.0, 0.0, 0.0, 0.0]]
+VERM_TILES = ['.' * 24 for _ in range(40)]
+VERM_TILES[38] = '.' * 21 + 'W' + '.' * 2
+VERM_TILES[39] = '.' * 21 + 'W' + '.' * 2
+
+
+def _vermilion():
+    grid = [[0.0] * 96 for _ in range(160)]
+    for r, row in enumerate(VERM_WINDOW):
+        for c, v in enumerate(row):
+            grid[152 + r][84 + c] = v
+    return grid
+
+
+def _the_quay_corner_stands_at_the_land(read):
+    # the corner of the quay's land cell (22, 39) that touches the water cell (21, 39): (21.5, 39.5) is the cell's lower-left corner
+    y = read(-0.5, 0.5)
+    assert abs(y) < 0.3, f'the land cell corner at the water stands at {y}, the quay is at 0.0'
+
+
+def test_a_walk_quad_corner_beside_water_is_not_pulled_down_by_the_waters_bed():
+    grid = _vermilion()
+    _the_quay_corner_stands_at_the_land(lambda dx, dz: hr.corner_height(4, grid, VERM_TILES, 22, 39, dx, dz))
+    # corners with no water beside them are read where they are
+    assert hr.corner_height(4, grid, VERM_TILES, 22, 38, 0.5, 0.5) == terrain.sample(4, grid, 22.5, 38.5)
+
+
+def test_the_corner_read_as_1_2_1_did_stands_in_the_sea():
+    grid = _vermilion()
+    try:
+        _the_quay_corner_stands_at_the_land(lambda dx, dz: hr.corner_height(4, grid, None, 22, 39, dx, dz))
+    except AssertionError as e:
+        assert 'stands at -1.3' in str(e)
+    else:
+        raise AssertionError('the plain read was expected to pull the corner down')
+
+
+def test_the_setup_row_for_the_quay_corners_names_the_two_harbour_maps_measured():
+    # measured on the 1.2.1 made walk files: of the 15 maps with a walk file only these two have a corner that moves (vermilion 83 cells, ssanne_exterior 28)
+    import json
+    row = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
+                                      'harbour-quay-corners-stand-at-the-land.json'), encoding='utf-8'))
+    assert sorted(row['areas']) == ['ssanne_exterior', 'vermilion'] and row['at'] == '1.2.2'
