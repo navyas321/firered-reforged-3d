@@ -3572,6 +3572,7 @@ def door_panel_entry(mid, jobs, models, out, log, fm):
     two houses and hotel, Saffron's Gym and fan club, Route 8's hut, the Safari Zone's Center had no panel): its point and its own scale are the building's.
     Returns (the scene's manifest entry or None, a report: the frames of the models read that no instance fits, the instances no frame takes,
     `not_drawn` (kept empty, so a map's report keeps its shape: since BUG-b7ca2646 no drawn door is left without its panel for its building's fit),
+    `no_doorway`: the entries on a building with no doorway of its own (world_fit.MADE_FRONT: the middle of its front wall), which get no panel,
     `no_firered_door`: the entries whose Let's Go door pairs but where FireRed draws no door (no cell of
     the entry is a door FireRed animates: a cave door, an arrow warp), which get no panel, and `doors`: one record per panel, each at a door
     FireRed animates (door_panels.door_sound: MB_WARP_DOOR and a metatile of the door table of field_door.c): its `cells` (the warp cells of its
@@ -3590,7 +3591,7 @@ def door_panel_entry(mid, jobs, models, out, log, fm):
         by_rec.setdefault(id(job[0]), (job[0], []))[1].append(job)
     sources = {}
     records = {}      # the door record of each point of `sources`, in the same order
-    rep = dict(paired=0, frames_without=[], instances_without=[], not_drawn=[], doors=[], not_animated=[], no_firered_door=[])
+    rep = dict(paired=0, frames_without=[], instances_without=[], not_drawn=[], doors=[], not_animated=[], no_firered_door=[], no_doorway=[])
     panel_of = {}     # one door, one panel: (the building's model, its place, the door instance) -> the panel's record
     for rec, items in by_rec.values():
         insts = models.door_instances_of_model(rec['name'])
@@ -3605,6 +3606,9 @@ def door_panel_entry(mid, jobs, models, out, log, fm):
         rep['instances_without'] += [[rec['name'], insts[i]['model'], round(insts[i]['x']), round(insts[i]['z'])] for i in without_frame if i not in set_alone]
         by_frame = dict(pairs)
         for _, d, groot, dy, fit, cells in items:
+            if d['node'].startswith(world_fit.MADE_FRONT):      # the building has no doorway of its own: no frame a panel could hang in
+                rep['no_doorway'].append([rec['name'], [list(c) for c in cells]])
+                continue
             alone = d.get('instance')
             if alone is not None and (alone not in without_frame or insts[alone]['model'] != d['node']):
                 raise door_panels.DoorPanelBug('the door %s of %s at %s is no door instance without a frame of its zone' % (d['node'], rec['name'], d['centre']))
