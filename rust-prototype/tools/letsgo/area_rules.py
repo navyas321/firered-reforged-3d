@@ -3388,6 +3388,90 @@ def has_a_body(p):
     return max(sides) > 0 and min(sides) >= 0.25 * max(sides)
 
 
+LOW_HIGH = 0.5      # plain-blocks: a low thing is at most this high (tiles) at the scale it stands at
+LOW_CHOICES = 4      # plain-blocks: the nearest low things that fit; the cell's place in its 2 x 2 block names one (as the mounds do)
+
+
+def low_pool(things_by_model, rocks_by_model):
+    """plain-blocks (1.3.1): the things a blocked cell the import drew nothing on may stand, in the map's own order: [(model name, thing)] of WHOLE rocks, whole fences
+    and small trees (bushes) of the models given. Never a made-up piece: each is a thing of Let's Go's own, whole."""
+    rocks = [(n, dict(kind='rock', parts=p.get('stone') or [p], centre=p['centre'])) for n, ps in rocks_by_model for p in ps
+             if max(p['bbox'][1] - p['bbox'][0], p['bbox'][3] - p['bbox'][2]) >= ROCK_WHOLE and has_a_body(p) and not is_cliff_face(p)]
+    fences = _pool('fence', things_by_model, rocks_by_model, 0.0, False, True)
+    bushes = sources(things_by_model, 'tree')
+    return rocks + fences + bushes
+
+
+def _thing_high(t, k):
+    ys = [v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri]
+    return (max(ys) - min(ys)) * k if ys else 0.0
+
+
+def _inside_cell(t):
+    """The scale that keeps a thing inside its own cell (1.0 when it already is): the widest side of its parts' boxes at most one cell."""
+    side = max(max(p['bbox'][1] - p['bbox'][0], p['bbox'][3] - p['bbox'][2]) for p in t['parts'])
+    return 1.0 if side <= 1.0 else round(1.0 / side, 2)
+
+
+class LowFills:
+    """plain-blocks (1.3.1, D-260, D-703): a blocked cell the import drew nothing on (its fill was dropped because it lay over a cell one walks on, no thing of its kind
+    fits it, or it lies in the plain body of a building the game draws no slab for) takes a LOW thing of the map's own: a whole rock, fence or bush at most LOW_HIGH high
+    at the scale it stands at (never stretched), kept inside its own cell and standing on no cell one walks on or over a way in. The map's own models first, then the
+    neighbours', then `more()` (the area's) as every fill does. None when no thing of any tier fits: the cell is left as it was.
+    One object for a whole map: the pools are read once, and a cell avoids the rock its neighbours stand."""
+
+    def __init__(self, fm, things_by_model, rocks_by_model, ground, more=None):
+        self.fm, self.ground, self.more = fm, ground, more
+        self.tiers = [low_pool(things_by_model, rocks_by_model)]
+        self.late = None
+        self.ways = ways_in(fm)
+        self.keyed = {}      # cell -> the first part's key of the thing stood on it
+
+    def _tiers(self):
+        yield self.tiers[0]
+        if self.more is not None:
+            if self.late is None:
+                models_ = self.more()
+                self.late = low_pool(models_[0], models_[1])
+            yield self.late
+
+    def pick(self, x, z, kind):
+        """The fill record for cell (x, z) (its kind 'rock' or 'fence': a fence cell takes a fence first), or None."""
+        fm = self.fm
+        for pool in self._tiers():
+            order = {}
+            for n, _ in pool:
+                order.setdefault(n, len(order))
+            first = 'fence' if kind == 'fence' else 'rock'
+            ranked = sorted(pool, key=lambda s: (s[1]['kind'] != first, order[s[0]], math.hypot(s[1]['centre'][0] - x, s[1]['centre'][1] - z)))
+            fits = []
+            for n, t in ranked:
+                k = _inside_cell(t)
+                high = _thing_high(t, k)
+                if high <= 0 or high > LOW_HIGH + 1e-9:
+                    continue
+                if blocks_walk(fm, t, x, z, k, self.ground, {}, self.ways, 1.0, 1):
+                    continue
+                fits.append((n, t, k, t['parts'][0]['key']))
+                if len(fits) >= LOW_CHOICES:
+                    break
+            if not fits:
+                continue
+            near = {self.keyed[(x + a, z + b)] for a in (-1, 0, 1) for b in (-1, 0, 1) if (a or b) and (x + a, z + b) in self.keyed}
+            fits.sort(key=lambda f: (str(f[0]), f[3]))
+            pick = fits[(x % 2 + 2 * (z % 2)) % len(fits)]
+            if pick[3] in near:
+                pick = next((f for f in fits if f[3] not in near), pick)
+            n, t, k, key = pick
+            self.keyed[(x, z)] = key
+            p = t['parts'][0]
+            return dict(cell=[x, z], kind=kind, scale=k, shrunk=False, intrudes=0, low=True, source=dict(
+                model=n, group=p['key'][0], first=p['key'][1], at=[round(t['centre'][0], 2), round(t['centre'][1], 2)],
+                parts=[list(q['key']) for q in t['parts']],
+                low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3), **({'slice': True} if t.get('slice') else {})))
+        return None
+
+
 TREE_MIN = 1.5     # S-29: a tree fill is at least this wide (cells), as a tree is
 
 

@@ -727,6 +727,33 @@ pub fn kit_cave_ways(m: &Map) -> Vec<CaveWay> {
     out
 }
 
+/// sevii-cave-slabs: where Let's Go stands its cave ladder against its hole, as the offset of the ladder piece's middle from the middle of the
+/// warp's cell (x east, z south, tiles; the piece is not turned). READ from a made file of Let's Go's own cave with a ladder: Diglett's Cave's
+/// entrance rooms (digletts_cave_north_entrance_1.glb, material ladder001_r023d01): the ladder's footprint is x 5.29 to 6.11, z 3.56 to 4.07 on the
+/// warp cell (6, 4), so its middle lies (-0.30, -0.185) from the cell's middle, its width along x and its depth along z, no turn (`LADDER_TURN`).
+pub const LADDER_AT: (f32, f32) = (-0.30, -0.185);
+/// The turn of the ladder piece about y, radians: Let's Go's ladder in those rooms stands as the kit's piece is cut, width along x.
+pub const LADDER_TURN: f32 = 0.;
+/// How far below the cave floor the ladder's foot stands in its shaft, and how deep the shaft's dark walls and bottom reach (tiles). Let's Go's ladder
+/// stands from 0.85 below the floor to 1.07 above it (the same rooms).
+pub const LADDER_FOOT: f32 = 0.45;
+pub const SHAFT_DEPTH: f32 = 0.9;
+/// Where the ladder piece (`width` along x, `depth` along z) stands in its cell: `LADDER_AT`, kept within the cell's width (the shaft is one cell) and with its
+/// near face (the south one, towards the camera behind RED) not past the cell's middle, where RED arrives: the hole's far edge when Let's Go's own
+/// offset would reach the middle (it does: 0.07 past it); the piece may lean a hair into the wall behind the cell.
+pub fn ladder_stand(width: f32, depth: f32) -> (f32, f32) {
+    let (hw, hd) = (width / 2., depth / 2.);
+    (LADDER_AT.0.clamp(-0.5 + hw, 0.5 - hw), LADDER_AT.1.min(-hd))
+}
+/// Whether the kit's ground is drawn over `cell`: not over a ladder's cell (`ladders` = `kit_ladder_cells`), whose shaft stays open.
+pub fn ground_drawn(ladders: &[Cell], cell: Cell) -> bool {
+    !ladders.contains(&cell)
+}
+/// The cells of the ladders the kit draws on a map (their shaft is open: the ground is not drawn over them).
+pub fn kit_ladder_cells(m: &Map) -> Vec<Cell> {
+    kit_pieces(m).into_iter().filter(|w| w.kind == CaveWayKind::Ladder).map(|w| w.cell).collect()
+}
+
 /// BUG-c4a18854: the ways of `kit_cave_ways` the kit sets its piece at (presentation.rs spawn_kit_cave_ways): a ladder, a cave door's mouth,
 /// and a mouth in a cave's rock. A cave mouth is a cave's: on a map that is no cave an arrow warp's way out is the path walked out along
 /// (`path_out`), and no mouth is set in it (Berry Forest's way south had three, grey between the camera and the player, Pattern Bush's six).
@@ -792,6 +819,15 @@ pub fn door_frame(m: &Map, rows: &[KitDoor], boxes: &[[f32; 4]]) -> Vec<Cell> {
     let mut seen: Vec<Cell> = Vec::new();
     out.retain(|c| if seen.contains(c) { false } else { seen.push(*c); true });
     out
+}
+
+/// plain-blocks: the frame cells (`door_frame`) the import drew a thing of the map's own on (`drawn`: the cells of its fills, `Heights::fills`) stand no slab: the game
+/// draws a 1.5 high block only where nothing of the import's lies. A body cell that took a low rock, fence or bush shows that and the ground.
+pub fn frame_without_drawn(frame: Vec<Cell>, drawn: Option<&[(i32, i32)]>) -> Vec<Cell> {
+    match drawn {
+        Some(drawn) => frame.into_iter().filter(|c| !drawn.contains(&(c.0, c.1))).collect(),
+        None => frame,
+    }
 }
 
 /// BL-3283: the building behind a door the kit draws: the blocked cells of FireRed's building, from the cells behind the
@@ -1182,6 +1218,26 @@ mod tests {
         let room1: Vec<CaveWayKind> = kit_cave_ways(world.map("lost_cave_room1")).iter().map(|w| w.kind).collect();
         assert_eq!(room1.iter().filter(|k| **k == CaveWayKind::Ladder).count(), 1, "{room1:?}");
         assert_eq!(room1.len(), 5, "{room1:?}");
+    }
+
+    /// sevii-cave-slabs: the ladder of a cave the kit alone draws stands where Let's Go stands it against its hole (not on the cell's middle, where RED
+    /// arrives), and its cell is an open shaft: the ground is not drawn over it.
+    #[test]
+    fn the_kit_ladder_stands_at_the_hole_edge_and_its_cell_is_open() {
+        let (w, d) = (0.83, 0.51);
+        let (x, z) = ladder_stand(w, d);
+        assert!(x - w / 2. >= -0.5 - 1e-6 && x + w / 2. <= 0.5 + 1e-6, "inside the cell's width: x {x}");
+        assert!(z + d / 2. <= 1e-6, "its near face is not past the cell's middle, where RED stands: z {z}");
+        assert!(z < -0.2, "against the far edge, not on the middle: z {z}");
+        assert_eq!(LADDER_TURN, 0.);
+        // The ground is left open on exactly the ladders' cells.
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let room = world.map("lost_cave_entrance");
+        let cells = kit_ladder_cells(room);
+        assert_eq!(cells.len(), 1, "{cells:?}");
+        assert!(!ground_drawn(&cells, cells[0]), "the ladder's own cell is open");
+        assert!(ground_drawn(&cells, Cell(cells[0].0 + 1, cells[0].1)) && ground_drawn(&cells, Cell(cells[0].0, cells[0].1 + 1)), "the ground round it is drawn");
+        assert!(ground_drawn(&[], Cell(3, 3)));
     }
 
     /// Every map's lips: one lip cell for every south ledge cell, none for a side ledge (the world data has 49).
@@ -1725,6 +1781,24 @@ mod tests {
             // An entry with its Let's Go building (none listed): no kit door.
             assert!(doorless_rows(m, &indoor, &[]).is_empty());
         }
+    }
+
+    /// plain-blocks: on the Safari Zone's way out the import stands a low thing on every cell of the plain body but the four straight behind the doorway, and the game
+    /// draws no 1.5 high block over those; the four stay the door's plain back, and a map whose import drew no fills keeps its whole frame.
+    #[test]
+    fn the_frame_stands_no_slab_where_the_import_drew_a_thing() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let indoor = |id: &str| world.maps.iter().find(|m| m.id == id).is_some_and(|m| m.indoor);
+        let m = world.maps.iter().find(|m| m.id == "safari_zone_center").unwrap();
+        let rows = doorless_rows(m, &indoor, &[[26., 30.]]);
+        let frame = door_frame(m, &rows, &[]);
+        assert_eq!(frame.len(), 24);
+        let drawn: Vec<(i32, i32)> = frame.iter().map(|c| (c.0, c.1)).filter(|&(x, z)| !((24..=27).contains(&x) && z == 31)).collect();
+        let mut left = frame_without_drawn(frame.clone(), Some(&drawn));
+        left.sort_by_key(|c| c.0);
+        assert_eq!(left, (24..=27).map(|x| Cell(x, 31)).collect::<Vec<_>>(), "the door's own back stays a plain block");
+        assert_eq!(frame_without_drawn(frame.clone(), None), frame, "an import with no fills list: the whole frame");
+        assert_eq!(frame_without_drawn(frame.clone(), Some(&[])), frame, "no cell drawn: the whole frame");
     }
 
     /// BUG-17b513b8: since #1156 the rock beside a cave's exit is undergrowth at full size, kept clear of the opening, and its crown reached

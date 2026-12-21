@@ -809,6 +809,12 @@ def back_cover(tris, depth=0.1, grid=0.04):
     return hit / (nx * ny)
 
 
+def open_backed(tris, whole=0.9):
+    """loose-room-pieces (1.3.1): whether a piece made facing +z has an open back: its back plane (`back_cover`) is covered less than `whole`. `tris`: vertex tuples whose first
+    three numbers are the position (tiles), as `back_cover` takes them."""
+    return back_cover(tris) < whole
+
+
 def close_back(path, whole=0.9):
     """store-counters (5F, 12-21: a free-standing shelf is walked round, and its back shows what the model never drew, the open shelves seen
     from behind): a shelf whose back plane (`back_cover`) is covered less than `whole` gets one plain back panel in the piece's OWN material,
