@@ -176,6 +176,7 @@ mod team_screen;
 mod level_up_panel;
 mod hall_of_fame_screen;
 mod help_filter;
+mod help_flow;
 mod help_system;
 mod help_tables;
 mod help_texts;
