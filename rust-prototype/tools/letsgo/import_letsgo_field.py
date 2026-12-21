@@ -47,7 +47,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, mips, standing_glb, deck_level  # noqa: E402
+import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, mips, standing_glb, deck_level  # noqa: E402
 import stand_in  # noqa: E402
 import drop_ground  # noqa: E402
 import walk_ground  # noqa: E402
@@ -5725,27 +5725,31 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # fill (a Let's Go tree) stands through it.
     kit_body = door_rule.kit_body_cells(fm, maps, report.get('no_building', []))
     sources = place_fills(kit_body)
-    if sources:
+    # pewter-ledge-corner (1.3.1): where two runs of the model's cliff stop short of each other, their cross-sections are carried to where they meet (ledge_corner)
+    cliff_bridges, cliff_bridge_tris = ledge_corner.sources([os.path.join(out, os.path.basename(e['path'])) for e in entries_out if not e.get('fills') and e['path'].endswith('.glb')], models.work, mid)
+    if cliff_bridges:
+        log(mid, 'cliff runs closed where they stopped short of each other:', cliff_bridge_tris, 'triangles')
+    if sources or cliff_bridges:
         # S-3 as drawn: a fill that stands on a cell one walks on or over a way in is dropped. The fills' triangles are those
         # of each thing's own file at each place (no scene is merged to be measured); the scene is merged once, after.
         ways = area_rules.ways_in(fm)
         others = [t for p_, m_, t in mat_tris if scenery_kinds.is_standing(m_, cave) and not world_fit.walk_through(p_)]
-        dropped = fills_on_ways(fm, ground_final, ways, others, fill_triangles(sources, cave))
+        dropped = fills_on_ways(fm, ground_final, ways, others, fill_triangles(sources, cave)) if sources else set()
         if dropped:
             for f in heights['fill']:
                 if tuple(f['cell']) in dropped:
                     f['dropped'] = True
             sources = place_fills(dropped | kit_body)
             log(mid, 'fills dropped because they stood on a cell one walks on or over a way in:', len(dropped))
-        if sources:
-            glb_merge.merge(sources, fills_path)
+        if sources or cliff_bridges:
+            glb_merge.merge(sources + cliff_bridges, fills_path)
             cut_run = fence_fills_to_run(fills_path, fm, fill_ground)      # route8-fence-bits: a fence fill stays on its own cell run
             if cut_run:
                 log(mid, 'fence fill triangles cut or dropped where they lay over a cell one walks on:', cut_run)
             lifted = decal_ground.conform(fills_path, fill_ground)    # BUG-37debd39: a shadow decal lies on the drawn ground, 2 cm over it
             if lifted:
                 log(mid, 'shadow decals laid on the ground:', lifted, 'vertices')
-    if sources:
+    if sources or cliff_bridges:
         entries_out.append(dict(path='letsgo/%s' % os.path.basename(fills_path), source='SF-6 fills', fills=True,
                                 sha256=hashlib.sha256(open(fills_path, 'rb').read()).hexdigest()))
         log(mid, 'fills:', sum(len(p) for _, p in sources), 'cell(s) from', len(sources), "Let's Go thing(s)")
