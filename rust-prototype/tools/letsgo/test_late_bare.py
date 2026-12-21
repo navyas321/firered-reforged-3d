@@ -83,3 +83,55 @@ def test_it_is_the_last_pass_of_the_water_then_walls_step(monkeypatch):
     monkeypatch.setattr(imp, 'world', lambda: {})
     imp.water_then_walls('x', None, log=lambda *a: None)
     assert said == ['water pass', 'late bare', 'walls']
+
+
+# 12-21 (the coordinator, after Route 12's pictures): a pier's or bridge's cell gets no ground of ours at all; a land cell beside a pier gets its ground; a cave is not touched.
+PIER_TILES = ['W.W', '...', 'WXW']       # the middle column's top cell (1, 0) has water at x-1 and x+1; (1, 1) is land beside the pier's cells
+
+
+def pier(deck, marked=(), tiles=PIER_TILES, ground=()):
+    out = made(ground=list(ground), deck=list(deck), marked=marked)
+    return out, dict(tiles=tiles)
+
+
+def test_a_pier_cell_over_water_loses_its_marks_and_is_never_marked():
+    # cell (1, 0): the deck covers it, water on both sides; an old mark sits on it (a strip of ground the game laid beside the deck)
+    out, fm = pier(deck=[(1, 0)], marked=[(1, 0)], ground=[(0, 1), (1, 1), (2, 1)])
+    got = late_bare.apply(out, 'm', fm)
+    assert cells_of(got) == []
+    holes = json.load(open(os.path.join(out, 'm_height.json')))['holes']
+    assert sum(r.count('1') for r in holes) == 0, 'the old marks of a pier cell are taken out in the same pass'
+
+
+def test_a_cell_the_deck_covers_in_part_with_water_beside_it_is_a_pier_cell_too():
+    # the deck of Route 12's pier lies 0.25 of a cell off the cells' middle: its samples beside the deck show the water, they are no gap
+    out = made(ground=[(0, 1), (1, 1), (2, 1)], deck=[(1.375, 0)])      # the deck covers the right half of cell (1, 0) (a quarter at res 4)
+    got = late_bare.apply(out, 'm', dict(tiles=PIER_TILES))
+    assert cells_of(got) == []
+
+
+def test_a_land_cell_beside_a_pier_with_no_ground_gets_it():
+    out = made(ground=[(1, 1), (2, 1), (0, 1)], deck=[(1, 0)])
+    got = late_bare.apply(out, 'm', dict(tiles=['...', '...']))
+    assert cells_of(got) == [(0, 0), (2, 0)] and len(got) == 2 * RES * RES
+
+
+def test_a_cave_is_not_touched():
+    out = made(ground=[(0, 0), (2, 0), (1, 1)], deck=[(2, 1)], marked=[])
+    assert late_bare.apply(out, 'm', dict(tiles=TILES, map_type='MAP_TYPE_UNDERGROUND')) == []
+    assert sum(r.count('1') for r in json.load(open(os.path.join(out, 'm_height.json')))['holes']) == 0
+
+
+def test_a_floor_whose_material_reads_shadow_over_ground_is_ground():
+    """Seafoam B1F's floor: 'shadowtable02_t|grass01_r020d01...': classes() reads the first part (a tree) and calls it a standing piece; the second is a ground picture."""
+    tris = [t for c in [(0, 0), (2, 0), (1, 1), (2, 1)] for t in square(c, 0.0)]
+    out = made(ground=[(0, 0), (2, 0), (1, 1)], deck=[(2, 1)])
+    shadow = glb('shadowtable02_t|grass01_r020d01_floor', square((1, 0), 0.0))
+    os.replace(shadow, os.path.join(out, 'm_9.glb'))
+    entry = json.load(open(os.path.join(out, 'scenery.json')))
+    entry['m']['scenes'].append(dict(path='letsgo/m_9.glb'))
+    json.dump(entry, open(os.path.join(out, 'scenery.json'), 'w'))
+    assert late_bare.apply(out, 'm', dict(tiles=TILES), write=False) == []
+    # a fence-named piece alone is still no ground
+    out2 = made(ground=[(0, 0), (2, 0), (1, 1)], deck=[(2, 1)], standing=[(1, 0)])
+    assert cells_of(late_bare.apply(out2, 'm', dict(tiles=TILES), write=False)) == [(1, 0)]

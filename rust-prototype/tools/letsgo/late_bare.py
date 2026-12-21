@@ -12,27 +12,65 @@ import os
 
 import area_rules
 import harbour_rules
+import scenery_kinds
+
+
+DECK_SHARE = 1     # a walked cell is a deck cell when a deck piece covers at least this many of its samples in one row (a quarter of the cell at res 4): Route 12's pier
+                   # deck lies 0.25 of a cell off the middle of FireRed's two pier cells, so it covers only a quarter of the left one
+
+
+def _deck(name):
+    return scenery_kinds.kind(name.split('|')[0]) == 'bridge'
+
+
+GROUND_KINDS = ('ground', 'paving', 'bridge', 'walk', 'rock')
+
+
+def is_ground(cls, name):
+    """A drawn surface is ground when harbour_rules.classes calls it land, or when ANY part of its material name (the parts are joined by '|') is a ground picture: a cave
+    floor's material reads 'shadowtable02_t|grass01_r020d01...' (a shadow table laid over a grass picture), whose first part names a tree, and classes() reads the
+    first part only (Seafoam B1F (15,7): the floor was there and counted as a standing piece). classes() itself stays as it is: other rules read it."""
+    return cls == 'land' or any(scenery_kinds.kind(part) in GROUND_KINDS for part in name.split('|'))
+
+
+def plan(files, fm, holes, res):
+    """([(j, i)] to mark, [(j, i)] to unmark): 12-21. A DECK CELL (a walked cell a deck piece (a pier's, a bridge's) covers, `DECK_SHARE`, with FireRed water on a side of it)
+    gets no ground of ours at all: its old marks go, and nothing is marked on it, its samples beside the deck show the water under them. Any other walked sample with
+    neither ground ('land' layer) nor a mark is marked. A cave is left out (a map_type MAP_TYPE_UNDERGROUND: cave-late-bare)."""
+    if fm.get('map_type') == 'MAP_TYPE_UNDERGROUND':
+        return [], []
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    layers, _ = harbour_rules.classes(files, w, h, res)
+
+    def deck_cell(x, z):
+        if not any(0 <= x + dx < w and 0 <= z + dz < h and fm['tiles'][z + dz][x + dx] == 'W' for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+            return False
+        rows = [sum(1 for i in range(res) if any(cls == 'land' and _deck(n) for _, cls, n in layers.get((z * res + j, x * res + i), ()))) for j in range(res)]
+        return max(rows) >= DECK_SHARE
+    add, remove = [], []
+    for z in range(h):
+        for x in range(w):
+            if not area_rules.walkable(fm, x, z):
+                continue
+            deck = deck_cell(x, z)
+            for j in range(z * res, z * res + res):
+                for i in range(x * res, x * res + res):
+                    marked = holes[j][i] in ('1', 1, True)
+                    if deck:
+                        if marked:
+                            remove.append((j, i))
+                    elif not marked and not any(is_ground(cls, n) for _, cls, n in layers.get((j, i), ())):
+                        add.append((j, i))
+    return add, remove
 
 
 def missing_samples(files, fm, holes, res):
-    """[(j, i)]: the samples of walkable cells (area_rules.walkable) with no hole mark and no 'land' (ground, paving, bridge, walk surface, rock) drawn by `files`."""
-    w, h = len(fm['tiles'][0]), len(fm['tiles'])
-    layers, _ = harbour_rules.classes(files, w, h, res)
-    out = []
-    for j in range(h * res):
-        for i in range(w * res):
-            if holes[j][i] in ('1', 1, True):
-                continue
-            if not area_rules.walkable(fm, i // res, j // res):
-                continue
-            if any(cls == 'land' for _, cls, _ in layers.get((j, i), ())):
-                continue
-            out.append((j, i))
-    return out
+    """[(j, i)]: the samples `plan` marks (the others it unmarks are `plan`'s second list)."""
+    return plan(files, fm, holes, res)[0]
 
 
 def apply(out, mid, fm, log=print, write=True):
-    """The samples `missing_samples` names are marked in `<mid>_height.json` (written again unless `write` is False). Returns the list of samples."""
+    """The samples `plan` names are marked, and the marks of deck cells taken out, in `<mid>_height.json` (written again unless `write` is False). Returns the marked samples."""
     entry = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8')).get(mid)
     hpath = os.path.join(out, mid + '_height.json')
     if not isinstance(entry, dict) or not os.path.exists(hpath):
@@ -42,19 +80,31 @@ def apply(out, mid, fm, log=print, write=True):
     if not holes:
         return []
     files = [os.path.join(out, os.path.basename(e['path'])) for e in entry.get('scenes', [])]
-    got = missing_samples(files, fm, holes, heights['res'])
-    if got and write:
+    got, gone = plan(files, fm, holes, heights['res'])
+    if (got or gone) and write:
         rows = [list(r) for r in holes]
         for j, i in got:
             rows[j][i] = '1'
+        for j, i in gone:
+            rows[j][i] = '0'
         heights['holes'] = [''.join(r) for r in rows]
         with open(hpath + '.part', 'w', encoding='utf-8') as f:
             json.dump(heights, f)
         os.replace(hpath + '.part', hpath)
-    if got:
+    if got or gone:
         cells = sorted({(i // heights['res'], j // heights['res']) for j, i in got})
-        log(f'{mid}: late bare: {len(got)} sample(s) of {len(cells)} walked cell(s) had no ground in the finished files and no hole mark, now holes (first {cells[:6]})')
+        log(f'{mid}: late bare: {len(got)} sample(s) of {len(cells)} walked cell(s) had no ground in the finished files and no hole mark, now holes (first {cells[:6]}); {len(gone)} mark(s) of deck cells taken out')
     return got
+
+
+def unmarked(out, mid, fm):
+    """The marks `apply` would take out (a read: the row's maps)."""
+    entry = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8')).get(mid)
+    heights = json.load(open(os.path.join(out, mid + '_height.json'), encoding='utf-8'))
+    if not heights.get('holes'):
+        return []
+    files = [os.path.join(out, os.path.basename(e['path'])) for e in entry.get('scenes', [])]
+    return plan(files, fm, heights['holes'], heights['res'])[1]
 
 
 def unit(args):
