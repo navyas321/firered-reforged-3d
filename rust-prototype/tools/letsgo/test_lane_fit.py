@@ -211,6 +211,27 @@ def test_a_lane_cell_a_ground_rule_cut_is_no_missing_ground_and_a_cell_with_none
         ilf.lane_census('lane_test', fm, table, fm['rails'], holes, 1, lambda *_: None, drawn={(11, 70)})
 
 
+def test_a_cell_let_off_by_name_is_still_stale_when_it_is_no_hole_of_the_map_at_all():
+    # the let-off cells are still holes of the map when a ground rule cut some of their samples (Route 17's end rows): not stale; with no hole there, stale
+    import pytest
+    import import_letsgo_field as ilf
+    fm = route17_cross_rows()
+    fm['rails'] = lane_fit.rail_cells(fm, lane_fit.rides)
+    table = lane_fit.rail_table(fm, area_rules.walkable)
+    saved = dict(ilf.MAPS.get('lane_test', {}))
+    ilf.MAPS['lane_test'] = {'lane_no_ground': {(11, 70): 'measured'}}
+    try:
+        holes = [['0'] * 24 for _ in range(141)]
+        holes[70][11] = '1'
+        assert ilf.lane_census('lane_test', fm, table, fm['rails'], holes, 1, lambda *_: None, drawn={(11, 70)}) == []     # cut by a rule: still a hole, not stale
+        with pytest.raises(RuntimeError, match=r"1 cell\(s\) let off in MAPS that do not miss"):
+            ilf.lane_census('lane_test', fm, table, fm['rails'], [['0'] * 24 for _ in range(141)], 1, lambda *_: None)
+    finally:
+        ilf.MAPS.pop('lane_test', None)
+        if saved:
+            ilf.MAPS['lane_test'] = saved
+
+
 def test_ground_the_model_lacks_is_never_a_ground_rule_s_cut():
     import import_letsgo_field as ilf
     model_hole = [[False, True], [False, False]]      # sample (1, 0) the model has no ground under (md['holes'][j][i])

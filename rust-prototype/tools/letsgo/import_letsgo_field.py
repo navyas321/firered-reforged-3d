@@ -2846,16 +2846,18 @@ def lane_census(mid, fm, table, rail_fenced, holes, res, log=print, filled=(), d
     under the prefix `lane census REPORT`).
     `drawn` (line-import-route17): the samples (i, j) that are a hole only because a rule of the ground cut it (rule W's walk holes, rule D's cut mark),
     where the model has ground of its own: the game draws its own ground there, Let's Go's is not missing, so they are no miss. A sample the model
-    has no ground under at all is a miss whatever those rules did."""
+    has no ground under at all is a miss whatever those rules did. A cell let off by name must still be a hole of the map (as before), so the stale check
+    reads every hole, the drawn ones too."""
     row = MAPS.get(mid, {})
     let_fence, let_ground = dict(row.get('lane_no_fence', {})), dict(row.get('lane_no_ground', {}))
     rails = fm['rails']
     lane_cells = {(x, z) for z in range(len(fm['tiles'])) for x in range(table[z][0] + 1, table[z][1]) if lane_fit.rides(fm, x, z)}
+    bare_all = {(x, z) for x, z in lane_cells if any(holes[z * res + j][x * res + i] == '1' for j in range(res) for i in range(res))}
     bare = {(x, z) for x, z in lane_cells if any(holes[z * res + j][x * res + i] == '1' and (x * res + i, z * res + j) not in drawn for j in range(res) for i in range(res))}
     fenced = set(rail_fenced) | set(filled)
     no_fence = sorted(set(rails) - fenced - set(let_fence))
     no_ground = sorted(bare - set(let_ground))
-    stale = sorted((set(let_fence) - set(rails)) | (set(let_fence) & fenced) | (set(let_ground) - bare))
+    stale = sorted((set(let_fence) - set(rails)) | (set(let_fence) & fenced) | (set(let_ground) - bare_all))
     log(f"{mid}: lane fit: rail cells {len(rails)}, with a fence {len(set(rails) & fenced)}, let off by name {len(let_fence)}; "
         f"lane cells {len(lane_cells)}, with model ground {len(lane_cells - bare)}, let off by name {len(let_ground)}")
     report = []
