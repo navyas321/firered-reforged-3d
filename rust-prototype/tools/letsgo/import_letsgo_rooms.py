@@ -1490,6 +1490,18 @@ def without_tray_sheets(tris, name_of):
     return [t for t in tris if t[0] not in gone]
 
 
+def without_foreign_paper(tris, name_of):
+    """G17 (vp-lab-table-paper): a sheet of paper (a material named paper...) whose room code, the name after its last underscore, is no part of any
+    other material's code in the piece is another room's sheet: Oak's Lab's table piece (t001r0301) carries paper01_r025r01, a printed-paper atlas of
+    another building, and it drew as a white folded slab on the table. It is left off. A sheet of the piece's own room (the same code) stays, and so
+    does a piece with nothing but paper. `name_of`: a triangle's material index to its name."""
+    names = {t[0]: name_of(t[0]) for t in tris}
+    code = lambda n: n.rsplit("_", 1)[-1]
+    others = [code(n) for n in names.values() if n and not n.startswith("paper") and not n.startswith("tray") and not n.endswith("_shadow")]
+    gone = {m for m, n in names.items() if n.startswith("paper") and others and all(code(n) not in o and o not in code(n) for o in others)}
+    return [t for t in tris if t[0] not in gone]
+
+
 def with_glass(mdl, bones):
     """G18: the triangles of the glass beside a piece's parts (`glass_beside`), none when there is none."""
     glass = glass_beside(mdl, bones, mdl.extent(list(bones)) or ((0, 0), (0, 0), (0, 0)))
@@ -1543,6 +1555,7 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
         if not stairs:
             tris += with_glass(mdl, bones)     # G18: the glass beside the frame
             tris = without_tray_sheets(tris, lambda m: material_name(mdl, m))
+            tris = without_foreign_paper(tris, lambda m: material_name(mdl, m))
         if TIDY[0]:
             tris = tidy(tris)
         pts = [t[2][0][v] for t in tris for v in t[1]]
@@ -1566,6 +1579,7 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
     if not stairs:
         tris += with_glass(mdl, bones)     # G18: the glass beside the frame
         tris = without_tray_sheets(tris, lambda m: material_name(mdl, m))
+        tris = without_foreign_paper(tris, lambda m: material_name(mdl, m))
     return (tidy(tris) if TIDY[0] else tris), e, q, drop
 
 
