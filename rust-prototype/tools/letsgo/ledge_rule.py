@@ -21,13 +21,16 @@ def sample(res, grid, x, z):
 LEDGE_DROPS = {0x38: (1, 0), 0x39: (-1, 0), 0x3a: (0, -1), 0x3b: (0, 1)}  # world_fill.rs ledge_drop: the way each is jumped
 
 
-def ledge_stepped(res, grid, x, z, d):
+TOWN_NO_STEP = 0.05      # tiles: a fall across a town ledge's jump under this is no step of the model's own (Fuchsia's 0.002 to 0.004: flat ground)
+
+
+def ledge_stepped(res, grid, x, z, d, least=0.0):
     """R24: a ledge is a cell with a jump behaviour (MB_JUMP_*, `LEDGE_DROPS`: the way it is jumped is the behaviour's). The model steps at it when
     the ground falls across its whole jump: the ground at the ledge cell's middle is higher than at the middle of the cell it is jumped onto. No
     number: a ground that does not fall there has no ledge and gets FireRed's drop. The two heights are the grid's own samples at the two cells'
     middles (a middle lies halfway between four samples, `res` being even: each is weighed by a half of a half, so equal samples give their own
-    value exactly), compared as they are."""
-    return sample(res, grid, x, z) > sample(res, grid, x + d[0], z + d[1])
+    value exactly), compared as they are. `least`: the fall under which it is no step (a town's TOWN_NO_STEP; 0 elsewhere)."""
+    return sample(res, grid, x, z) > sample(res, grid, x + d[0], z + d[1]) + least
 
 
 def ledge_edge_falls(res, grid, x, z, d):
@@ -53,13 +56,13 @@ def town(fm):
     return fm.get('map_type') == 'MAP_TYPE_TOWN'
 
 
-def model_steps(grid, res, x, z, d):
+def model_steps(grid, res, x, z, d, least=0.0):
     """#755 under R24: the model's ground has its own ledge at ledge cell (x, z) (jumped toward d) when the ground falls from where one stands
     before the jump (the upper cell's centre) to where one lands (the foot cell's centre): `ledge_stepped`'s rule, no number, over the whole
     line one crosses. Asked only of a cell `ledge_stepped` passed over (the ground does not fall from the ledge cell's middle to the landing
     cell's), so the fall it finds lies before the ledge cell's middle: Cerulean's model steps a quarter cell inside the upper cell. A plain
     slope falls across the jump itself as well, so it is the model's step already by `ledge_stepped` and never reaches here."""
-    return sample(res, grid, x - d[0], z - d[1]) > sample(res, grid, x + d[0], z + d[1])
+    return sample(res, grid, x - d[0], z - d[1]) > sample(res, grid, x + d[0], z + d[1]) + least
 
 
 CLIFF_MATERIAL = 'cliff'      # Let's Go's cliff pieces wear materials named cliff01_com_..., cliff02_com_..., cliff03_com_...
