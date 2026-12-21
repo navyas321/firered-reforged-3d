@@ -880,26 +880,30 @@ def water_to_shift(levels, target):
     return target - min(levels)
 
 
-def capped_shift(levels, dys, cap):
-    """BUG-18d92d0a: the extra change (model units, never up) that keeps a lake's sheet, after the moves `dys` its parts take, at or under `cap`."""
-    if cap is None:
+LEVEL_SLACK = 0.5      # model units (a hundredth of a tile): a lake this near its level is where it stands (the safari ponds already stand BANK under their shore)
+
+
+def levelled_shift(levels, dys, level):
+    """Rule P: the extra change (model units, up or down) that puts a lake's sheet, after the moves `dys` its parts take, on `level`; 0 within LEVEL_SLACK."""
+    if level is None:
         return 0.0
-    return min(0.0, cap - (min(levels) + max(dys)))
+    d = level - (min(levels) + max(dys))
+    return 0.0 if abs(d) < LEVEL_SLACK else d
 
 
-def lake_shifts(levels, dys, centres, cap_at):
-    """BUG-18d92d0a: {part: the extra change (model units, never up)} for each part of a model's own lake: `levels` {part: its sheet's vertex heights},
-    `dys` {part: the move it takes}, `centres` {part: (x, z) of its middle}; `cap_at(x, z)` the highest the water may stand there (None: no cap). Each
-    part answers to the cap of its own place, so a pond whose shore is fine keeps its level."""
-    caps = {r: cap_at(*centres[r]) for r in levels}
+def lake_shifts(levels, dys, centres, level_at):
+    """Rule P: {part: the extra change (model units, up or down)} for each part of a model's own lake: `levels` {part: its sheet's vertex heights},
+    `dys` {part: the move it takes}, `centres` {part: (x, z) of its middle}; `level_at(x, z)` where the water stands there (None: nowhere in particular).
+    Each part answers to the level of its own place, so a pond whose shore is fine keeps its level."""
+    want = {r: level_at(*centres[r]) for r in levels}
     out = {}
     for r in levels:
-        if caps[r] is None:
+        if want[r] is None:
             out[r] = 0.0
             continue
-        # the parts of one pond (its sheet and its waves) answer to one cap and move together: the waves stay over the sheet
-        same = [q for q in levels if caps[q] == caps[r]]
-        out[r] = capped_shift([y for q in same for y in levels[q]], [dys[q] for q in same], caps[r])
+        # the parts of one pond (its sheet and its waves) answer to one level and move together: the waves stay over the sheet
+        same = [q for q in levels if want[q] == want[r]]
+        out[r] = levelled_shift([y for q in same for y in levels[q]], [dys[q] for q in same], want[r])
     return out
 
 
@@ -1286,7 +1290,7 @@ def two_sided(mat, mask):
 
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, water_lift=None, shift=None,
             skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, stand=None, authored=None, cut=None, band=None, band_ground=None, crowns=True,
-            under=None, bridge_band=None, seat_moves_only=False, rock_all=False, water_to=None, water_cap=None):
+            under=None, bridge_band=None, seat_moves_only=False, rock_all=False, water_to=None, water_level=None):
     """cut(material, ((x, z) of the three corners in model units)) -> None (the face is drawn whole) or the polygons of it to draw, each a list of
     barycentric weights of the corners ([] draws none): the face is replaced by those pieces, their vertices made between the corners' own
     (position, normal, pictures, colour). The face is asked only when `drop` has kept it (vermilion-canal-over-land-row14: tile_clip.clip_to_cells).
@@ -1300,7 +1304,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
     seat, seat_keys: the model's own ground (model units) and the shifted parts that stand on it (the signs): see `apply_shift`.
     flat(name, (centroid x, z, top y, corners), normal y): called for a triangle of a cliff or rock material; True lays the
     triangle's ground picture, not its face's (S-16: a cell one walks on never wears a cliff's face).
-    water_cap (BUG-18d92d0a, Route 22): cap_at(x, z) -> the highest (model units) the model's own lake may stand at that place (model units) after its moves, or None: each part comes down to it, never up.
+    water_level (rule P, vp-pond-level): level_at(x, z) -> where the model's own lake stands at that place (model units; None: nowhere in particular): each part of the lake is put on it, up as well as down, its waves above it as they were.
     water_to (BUG-18d92d0a): the level (model units) the model's own sea body is set on, its lowest vertex there; wins over water_lift.
     water_lift (SF-9h): the height (model units) a model's own water body takes in place of `lift`'s (the sea is the datum).
     thing_lift, is_ground: with both, an object that is not ground (a tree, a rock, a building: some material of it
@@ -1476,7 +1480,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                             bridged.add(r)
                 exact = {v: y for v, y in exact.items() if owner[v] not in bridged}      # a bridge's own rule holds its parts
                 seated -= bridged
-            if water_lift is not None or water_to is not None or water_cap is not None:
+            if water_lift is not None or water_to is not None or water_level is not None:
                 # SF-9h: a model's own water body (a sea sheet of its mesh) stays at the datum while the rest of the model takes `lift`.
                 # BUG-18d92d0a: with `water_to` the body is put ON that level instead (its lowest vertex there, the waves above it as they were).
                 body = [poly for poly in mesh['polys'] if scenery_kinds.is_water(m['materials'][poly['material']]['name'] or '')
@@ -1488,13 +1492,13 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     for r in {owner[v] for v in poly['faces']}:
                         if to_sheet is not None:
                             dy[r] = to_sheet
-                if water_to is None and water_cap is not None and body:
+                if water_to is None and water_level is not None and body:
                     verts_ = {}
                     for poly in body:
                         for v in poly['faces']:
                             verts_.setdefault(owner[v], set()).add(v)
                     extra_ = lake_shifts({r: [pos[v][1] for v in vs] for r, vs in verts_.items()}, {r: dy[r] for r in verts_},
-                                         {r: (sum(pos[v][0] for v in vs) / len(vs), sum(pos[v][2] for v in vs) / len(vs)) for r, vs in verts_.items()}, water_cap)
+                                         {r: (sum(pos[v][0] for v in vs) / len(vs), sum(pos[v][2] for v in vs) / len(vs)) for r, vs in verts_.items()}, water_level)
                     for r, d_ in extra_.items():
                         dy[r] += d_
             floor_v = set()
