@@ -2322,7 +2322,75 @@ def fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0, 
         _STRICT_FILL = False
 
 
-def _pool(kind, things_by_model, rocks_by_model, min_rock, posts_too=False):
+FENCE_TOUCH = 0.06      # fence-fill-whole: tiles; a post touches a rail when their boxes (plan, and height) lie this near or overlap
+
+
+def _fence_box(p):
+    ys = [v[1] for _, tri in p['tris'] for v in tri]
+    return p['bbox'], (min(ys), max(ys))
+
+
+FENCE_TALL = 0.25       # fence-fill-whole: tiles; a part at least FENCE_RAIL_MIN long and this tall is a whole fence by itself (Cerulean's picket panels: 2.7 to 2.9 long, 0.4 tall, foot on the
+                        # model's ground); a rail is 0.12 tall at most (read from the parts of Route 2, Viridian, Route 22, Route 17, Cerulean and Pallet: fixer3-runs\\fence-parts.md)
+FENCE_SPAN = 0.8        # two rails over the same posts are one piece when their runs overlap this much of the shorter one, on one line in plan
+
+
+def whole_fences(pool):
+    """fence-fill-whole: [(model name, thing)] of WHOLE fences made of the fence things of `pool` (each one part), per model:
+    - a part at least FENCE_RAIL_MIN long and FENCE_TALL tall is a whole fence by itself (a panel: rail and pickets in one mesh);
+    - a rail (a part at least FENCE_RAIL_MIN long, lower than FENCE_TALL) with the posts (the shorter parts) that touch it, in plan and in height, is ONE piece: the rail's own
+      underside stands on what the posts stand on, so a piece seated by its lowest vertex keeps the rail at the height Let's Go set it over its ground (Route 2's fill took a
+      lone rail 0.07 high and set it down on the grass: one thin grey rod). All the rails that touch the same posts over the same run (an upper and a lower rail) are one piece.
+    A rail no post touches makes none: it is never a donor alone while a whole one exists. A post two pieces touch is in both."""
+    by = {}
+    for name, t in pool:
+        by.setdefault(name, []).extend(t['parts'])
+    out = []
+    for name, parts in by.items():
+        boxes = [_fence_box(p) for p in parts]
+        long_ = [i for i, (b, _) in enumerate(boxes) if max(b[1] - b[0], b[3] - b[2]) >= FENCE_RAIL_MIN]
+        tall = [i for i in long_ if boxes[i][1][1] - boxes[i][1][0] >= FENCE_TALL]
+        rails = [i for i in long_ if i not in set(tall)]
+        short = [i for i in range(len(parts)) if i not in set(long_)]
+        for i in tall:
+            b = boxes[i][0]
+            out.append((name, dict(kind='fence', parts=[parts[i]], bbox=b, centre=((b[0] + b[1]) / 2, (b[2] + b[3]) / 2))))
+        posts_of = {}
+        for i in rails:
+            (x0, x1, z0, z1), (y0, y1) = boxes[i]
+            posts_of[i] = {j for j in short if boxes[j][0][0] <= x1 + FENCE_TOUCH and boxes[j][0][1] >= x0 - FENCE_TOUCH and boxes[j][0][2] <= z1 + FENCE_TOUCH
+                           and boxes[j][0][3] >= z0 - FENCE_TOUCH and boxes[j][1][0] <= y1 + FENCE_TOUCH and boxes[j][1][1] >= y0 - FENCE_TOUCH}
+        rails = [i for i in rails if posts_of[i]]
+        parent = {i: i for i in rails}
+
+        def find(a):
+            while parent[a] != a:
+                parent[a] = parent[parent[a]]
+                a = parent[a]
+            return a
+
+        def run(i):      # (along x?, the line's cross coordinate, from, to)
+            (x0, x1, z0, z1), _ = boxes[i]
+            return (True, (z0 + z1) / 2, x0, x1) if x1 - x0 >= z1 - z0 else (False, (x0 + x1) / 2, z0, z1)
+        for a in rails:
+            for b in rails:
+                if a < b and posts_of[a] & posts_of[b]:
+                    ra, rb = run(a), run(b)
+                    shorter = min(ra[3] - ra[2], rb[3] - rb[2])
+                    if ra[0] == rb[0] and abs(ra[1] - rb[1]) <= FENCE_TOUCH and min(ra[3], rb[3]) - max(ra[2], rb[2]) >= FENCE_SPAN * shorter:
+                        parent[find(a)] = find(b)
+        groups = {}
+        for i in rails:
+            groups.setdefault(find(i), []).append(i)
+        for rs in groups.values():
+            ps = sorted(set().union(*(posts_of[i] for i in rs)))
+            ks = rs + ps
+            bx = (min(boxes[k][0][0] for k in ks), max(boxes[k][0][1] for k in ks), min(boxes[k][0][2] for k in ks), max(boxes[k][0][3] for k in ks))
+            out.append((name, dict(kind='fence', parts=[parts[k] for k in ks], bbox=bx, centre=((bx[0] + bx[1]) / 2, (bx[2] + bx[3]) / 2))))
+    return out
+
+
+def _pool(kind, things_by_model, rocks_by_model, min_rock, posts_too=False, whole=False):
     """The things of a kind a fill can take from these models, in their order: [(model name, thing)]."""
     if kind == 'rock':
         # MC-11: a cave's stone (boulders(cave=True)) is one thing of all its parts, judged and placed by the whole stone
@@ -2338,6 +2406,9 @@ def _pool(kind, things_by_model, rocks_by_model, min_rock, posts_too=False):
         # vp-small-pieces G9: a fence a fill draws is a piece a cell wide, never a lone post. Where the models have none, a wider rail (scaled to
         # fit its cell), and only where they have no rail at all the posts: no fence cell is left open.
         # `posts_too`: the last resort of a cell no model of any tier has a rail for (_fill asks again with it).
+        if whole:
+            # fence-fill-whole: a donor is a WHOLE fence (a rail and the posts that touch it); none in these models = none here (the caller asks the next tier)
+            pool = whole_fences(pool)
         pool = [s for s in pool if is_fence_sized(s[1])] or [s for s in pool if is_fence_sized(s[1], FILL_WIDEST_FENCE)] or (pool if posts_too else [])
     return pool
 
@@ -2482,9 +2553,10 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                 # into its neighbours, and a walkable neighbour must have none of it: min_hit=1), at its size, then at 0.75; the posts only
                 # where no rail of any tier fits. Never a cell left open while any piece of fence exists.
                 chosen, shrunk, near, far = None, False, [], []
-                for posts_too in (False, True):
-                    near = ranked(_pool(kind, things_by_model, rocks_by_model, min_rock, posts_too), x, z)
-                    far = ranked(_pool(kind, late_models()[0], late_models()[1], min_rock, posts_too), x, z) if more is not None else []
+                for stage in ('whole', False, True):      # fence-fill-whole: a whole fence of the map, then the area's, then the kit's; only then a rail alone, then posts
+                    posts_too = stage is True
+                    near = ranked(_pool(kind, things_by_model, rocks_by_model, min_rock, posts_too, stage == 'whole'), x, z)
+                    far = ranked(_pool(kind, late_models()[0], late_models()[1], min_rock, posts_too, stage == 'whole'), x, z) if more is not None else []
                     for scales, sh in ((FILL_SCALES, False), (FILL_SHRINK, True)):
                         chosen = first(near, scales, x, z, 1) or first(far, scales, x, z, 1)
                         if chosen is not None:
