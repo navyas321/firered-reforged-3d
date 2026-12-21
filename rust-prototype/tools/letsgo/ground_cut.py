@@ -40,6 +40,12 @@ def holes_of_mark(mark):
     return [[bool(on) for on in row] for row in mark]
 
 
+def keep_covered(mark, covered):
+    """holes-paving: the mark with every sample `covered` (terrain.stood_on: the model's own ground surface already stands at the height the game walks on
+    there) taken out: paving, stone steps and the like stay, the game draws no ground over them. A copy."""
+    return [[bool(on) and not bool(cov) for on, cov in zip(row, crow)] for row, crow in zip(mark, covered)]
+
+
 def _key(p):
     return (round(p[0], 3), round(p[1], 3), round(p[2], 3))
 
@@ -151,3 +157,55 @@ def layer_past_edge_goes(mark, grid, res, width, height, x, z, y, over=0.25):
     i = min(max(int((x + 0.5) * res // 1), 0), width * res - 1)
     j = min(max(int((z + 0.5) * res // 1), 0), height * res - 1)
     return bool(mark[j][i]) and y > grid[j][i] + over
+
+
+LEDGE_DROPS = {0x38: (1, 0), 0x39: (-1, 0), 0x3a: (0, -1), 0x3b: (0, 1)}      # world_fill.rs ledge_drop: the behaviour code gives the way a ledge cell drops
+
+
+def ledge_runs(fm):
+    """The runs of FireRed's ledge cells ('L' with a jump behaviour): cells side by side across the drop that drop the same way (world_fill.rs ledge_runs),
+    as [(drop, row, first, last)]: a south or north drop runs along x in row `row` (a z), an east or west drop along z in column `row` (an x)."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    drop_of = lambda x, z: LEDGE_DROPS.get(fm['behaviors'][z * w + x]) if 0 <= x < w and 0 <= z < h and fm['tiles'][z][x] == 'L' else None
+    out = []
+    for d in LEDGE_DROPS.values():
+        across_x = d[1] != 0
+        for row in range(h if across_x else w):
+            i = 0
+            n = w if across_x else h
+            at = (lambda i, row=row: (i, row)) if across_x else (lambda i, row=row: (row, i))
+            while i < n:
+                if drop_of(*at(i)) == d:
+                    start = i
+                    while i + 1 < n and drop_of(*at(i + 1)) == d:
+                        i += 1
+                    out.append((d, row, start, i))
+                i += 1
+    return out
+
+
+def close_ledge_runs(mark, res, runs, walked):
+    """vp-ledge-run-one-drawer: one ledge run has one drawer. Along a ledge run, in the band of samples either side of its jump edge (the sample's middle from
+    1/res before the edge to 2/res past it, in the way it drops), every unmarked sample between the first and the last marked sample of the run (over the band's
+    rows together) is marked too, where `walked(cell x, cell z)` says the game draws that cell's ground. So the game's sheet is one piece along the run and
+    the cut takes Let's Go's bank at the gaps (the bank's strips and the game's sheets took turns along Route 22's row). A run with no marked sample, the
+    samples outside the first and last marked one, and the samples of a cell that is no part of the run are unchanged. A new mark, the input kept."""
+    out = [list(r) for r in mark]
+    nz, nx = len(mark), len(mark[0]) if mark else 0
+    centre = lambda k: (k + 0.5) / res - 0.5
+    for d, row, first, last in runs:
+        edge = row + 0.5 * (d[1] if d[1] else d[0])
+        across_x = d[1] != 0
+        sign = d[1] if across_x else d[0]
+        band = [k for k in range(nz if across_x else nx) if -1.0 / res < (centre(k) - edge) * sign < 2.0 / res]
+        span = [k for k in range(nx if across_x else nz) if first - 0.5 <= centre(k) <= last + 0.5]
+        cells = [(a, b) for b in band for a in span] if across_x else [(b, a) for b in band for a in span]
+        marked = [(i if across_x else j) for i, j in cells if mark[j][i]]
+        if not marked:
+            continue
+        lo, hi = min(marked), max(marked)
+        for i, j in cells:
+            k = i if across_x else j
+            if lo < k < hi and not mark[j][i] and walked(int(centre(i) + 0.5), int(centre(j) + 0.5)):
+                out[j][i] = True
+    return out

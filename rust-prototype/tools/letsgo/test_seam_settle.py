@@ -114,7 +114,7 @@ def test_the_easing_reaches_three_cells_in_and_its_slope_stays_under_the_walks_l
         row = [cell_height(grid, x, z) for x in range(6)]
         assert all(abs(a - b) <= 0.3 + 1e-6 for a, b in zip(row, row[1:])), row      # the walk's pop limit
         assert abs(row[5] - 3.5) < 0.02, row      # three cells in the ground is the map's own again (the far side of a 6-wide map)
-        assert abs(row[4] - 3.5) < 0.02, row
+        assert abs(row[4] - 3.5) < 0.07, row      # SEAM_LEVEL: a step of 1.0 is eased all the way, not to 0.25, so level_walkable carries 0.06 of it one cell further
 
 
 def test_a_pair_still_over_the_limit_is_named_never_left_silent():
@@ -147,3 +147,26 @@ def test_a_row_over_the_largest_step_between_two_eased_rows_is_not_moved():
     for j in range(mid * RES + 1, (mid + 1) * RES - 1):
         assert grid[j][0:RES] == before[j][0:RES], j      # the row of the 1.05 step: unchanged at the border's samples
     assert abs(cell_height(grid, 0, 2) - 4.4) < 0.3      # the neighbours were eased
+
+
+def test_a_border_the_rule_moved_goes_on_to_level_instead_of_stopping_at_the_walks_limit():
+    """Six pairs of the 1.3.0 line stood at 0.249 to 0.251: the rule stopped at the limit (0.25). The borders it moved end level (under SEAM_LEVEL, a rounding)."""
+    for theirs in (3.5 + 0.89, 3.5 + 0.4, 3.5 - 0.6):
+        maps, made, grid = strips(theirs=theirs)
+        imp.settle_borders(maps['a'], grid, RES, maps, made, log=QUIET)
+        assert max(steps(maps, made, grid)) <= 0.01, (theirs, steps(maps, made, grid))
+
+
+def test_what_holds_the_ground_still_holds_it_while_the_border_is_levelled():
+    """A ledge cell in the band is never moved; a border that was already within the limit is the hill's own tilt and is left; a drop over SEAM_EASE_MAX is left."""
+    rows = ['......'] * 8
+    rows[3] = '.L....'
+    maps, made, grid = strips(rows_a=rows, theirs=3.5 + 0.6)
+    ledge_before = [grid[j][i] for j in range(3 * RES, 4 * RES) for i in range(RES, 2 * RES)]
+    imp.settle_borders(maps['a'], grid, RES, maps, made, log=QUIET)
+    assert [grid[j][i] for j in range(3 * RES, 4 * RES) for i in range(RES, 2 * RES)] == ledge_before
+    assert max(steps(maps, made, grid)) <= 0.01
+    maps, made, grid = strips(theirs=3.5 + 0.2)
+    before = [row[:] for row in grid]
+    imp.settle_borders(maps['a'], grid, RES, maps, made, log=QUIET)
+    assert grid == before, 'a step within the limit is the hill, not this rule'

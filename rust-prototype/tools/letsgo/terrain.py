@@ -107,6 +107,41 @@ def ground_footprint(m, root, width, height, res, where, cave=False):
     return out
 
 
+STAND_TOL = 0.05      # a tile: how far the model's own surface may stand off the height the game walks on and still be the ground there (settle_bare_grid's)
+STAND_NORMAL = 0.5    # the y of a unit normal from which a face is stood on (a ramp), not a wall
+
+
+def stood_on(m, root, width, height, res, grid, offset=0.0, tol=STAND_TOL, cave=False):
+    """holes-paving: the samples (a boolean grid, rows of the map's sample grid) that a model's own up-facing ground surface (what `heightmap` is made of: ground,
+    paving, rock outside a cave; never a roof, a prop's top or a deck) covers at the height the game walks on there: `grid` (the game's height of each sample)
+    within `tol` of the surface's height + `offset` (the model's move onto the map). Such a sample is no hole: the model's surface stays and the game lays no
+    ground (no grass, no terrace face) over it. A prop's fill is no ground (SF-5c). Not for a cave (its floor is bent or levelled by its own rules)."""
+    tx, tz, s = root
+    W, H = width * res, height * res
+    out = [[False] * W for _ in range(H)]
+    fills = prop_fill_vertices(m, root, cave)
+    for gi, grp in enumerate(m['groups']):
+        mesh = m['meshes'][grp['mesh']]
+        n, cols = decode_vertices(mesh)
+        pts = np.array([(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]], dtype=np.float32)
+        fill = fills.get(gi, ())
+        for poly in mesh['polys']:
+            name = m['materials'][poly['material']]['name'] or ''
+            if not is_ground(name, cave) or _statue(m, grp, name):
+                continue
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                if f[t] in fill:
+                    continue
+                a, b, c = pts[f[t]], pts[f[t + 1]], pts[f[t + 2]]
+                if signed_normal_y((a, b, c)) < STAND_NORMAL:
+                    continue
+                for j, i, y in cover(a, b, c, res, W, H):
+                    if abs(grid[j][i] - (y + offset)) <= tol:
+                        out[j][i] = True
+    return out
+
+
 def wall_keys_that_go(m, root, cave, covered):
     """Rule D 2 (vp-ground-cut): the keys (`area_rules.tri_key` of a triangle's middle x, z and top, model units: what `drop` is told) of the ground
     model's walls that go because the top they hold up is cut away whole (`covered(tri)`: three (x, y, z) points, tile units). The triangles judged are
