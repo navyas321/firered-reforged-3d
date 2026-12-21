@@ -81,4 +81,77 @@ mod tests {
         assert_eq!(generated.lines().filter(|l| l.starts_with("pub const HELP_TEXT_")).count(), labels);
         assert!(super::super::help_texts::HELP_TEXT_EXIT == "EXIT" && super::super::help_texts::HELP_TEXT_WHAT_SHOULD_I_DO == "What should I do in this situation?");
     }
+
+    use super::super::help_tables as tab;
+
+    /// The text tables of each topic: the question or label and the answer or description an id opens (what to do, how to do, terms, about, type matchups).
+    fn topic_texts(topic: usize) -> (&'static [Option<&'static str>], &'static [Option<&'static str>]) {
+        match topic {
+            0 => (&tab::QUESTION_TEXT, &tab::ANSWER_TEXT),
+            1 => (&tab::HOW_TO_TEXT, &tab::HOW_TO_TEXT_TEXT),
+            2 => (&tab::TERM_TEXT, &tab::TERM_DEFINITION_TEXT),
+            3 => (&tab::GENERAL_TEXT, &tab::GENERAL_DESCRIPTION_TEXT),
+            _ => (&tab::TYPE_MATCHUP_TEXT, &tab::TYPE_MATCHUP_DESCRIPTION_TEXT),
+        }
+    }
+
+    /// Every id every context lists has its label and its text in that topic's tables, and each list ends with HELP_END.
+    #[test]
+    fn every_listed_id_has_its_texts() {
+        let mut listed = 0;
+        for (context, row) in tab::SUBMENU_LISTS.iter().enumerate() {
+            for (topic, list) in row.iter().enumerate() {
+                let Some(list) = list else { continue };
+                assert_eq!(list.last(), Some(&tab::HELP_END), "context {context} topic {topic}");
+                let (label, text) = topic_texts(topic);
+                for &id in &list[..list.len() - 1] {
+                    assert!(label.get(usize::from(id)).copied().flatten().is_some(), "context {context} topic {topic} id {id}: no label");
+                    assert!(text.get(usize::from(id)).copied().flatten().is_some(), "context {context} topic {topic} id {id}: no text");
+                    listed += 1;
+                }
+            }
+        }
+        assert!(listed > 300, "{listed}");
+    }
+
+    /// The tables are the C's: the player's house lists WHAT SHOULD I BE DOING first and its about list FIRST TIME PLAYING and its main topics are what to do, about and EXIT; a battle lists the
+    /// type matchups; the order of the main topics is about, what to do, how to do, terms, type matchups, exit.
+    #[test]
+    fn the_tables_are_the_c_s() {
+        let house = &tab::SUBMENU_LISTS[usize::from(PLAYERS_HOUSE)];
+        assert_eq!(house[0].unwrap()[0], 2, "what to do begins with WHAT SHOULD I BE DOING");
+        assert_eq!(house[3].unwrap()[0], 1, "about the game begins with the first-time question");
+        assert_eq!(tab::QUESTION_TEXT[1], Some(super::super::help_texts::HELP_TEXT_PLAYING_FOR_FIRST_TIME));
+        assert_eq!(tab::TOPIC_FLAGS[usize::from(PLAYERS_HOUSE)], [true, false, false, true, false, true]);
+        assert!(tab::SUBMENU_LISTS[usize::from(WILD_BATTLE)][4].is_some() && tab::TOPIC_FLAGS[usize::from(WILD_BATTLE)][4]);
+        assert_eq!(tab::TOPIC_ORDER, [3, 0, 1, 2, 4, 5]);
+        assert!(tab::SUBMENU_LISTS[usize::from(NONE)].iter().all(Option::is_none));
+    }
+
+    /// The filter is the C's switch: the first-time question always, the TOWN MAP's how-to only with the map in the BAG, the game's fundamentals 2 and 3
+    /// after the first and second badge, the basic terms always, a flag per row elsewhere.
+    #[test]
+    fn the_filter_is_the_c_s_switch() {
+        use super::super::help_filter::{need, Need};
+        assert_eq!(need(0, 1), Need::Always);
+        assert_eq!(need(0, 0), Need::Never);
+        assert_eq!(need(1, 14), Need::Item("ITEM_TOWN_MAP"));
+        assert_eq!(need(3, 5), Need::Flag("FLAG_BADGE01_GET"));
+        assert_eq!(need(3, 6), Need::Flag("FLAG_BADGE02_GET"));
+        assert_eq!(need(3, 1), Need::Always);
+        assert_eq!(need(4, 3), Need::Always);
+        assert_eq!(need(5, 1), Need::Never, "no topic past type matchups lists rows");
+        // Every id the contexts list is decided by one of the rows (a flag the save can have, or always).
+        let mut flags = std::collections::BTreeSet::new();
+        for row in tab::SUBMENU_LISTS.iter() {
+            for (topic, list) in row.iter().enumerate() {
+                for &id in list.iter().flat_map(|l| l.iter()).filter(|i| **i != tab::HELP_END) {
+                    if let Need::Flag(f) = need(topic, id) {
+                        flags.insert(f);
+                    }
+                }
+            }
+        }
+        assert!(flags.contains("FLAG_SYS_POKEMON_GET") && flags.contains("FLAG_WORLD_MAP_VIRIDIAN_CITY"), "{flags:?}");
+    }
 }
