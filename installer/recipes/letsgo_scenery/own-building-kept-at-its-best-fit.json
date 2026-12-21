@@ -1,0 +1,9 @@
+{
+  "id": "own-building-kept-at-its-best-fit",
+  "areas": [
+    "route2"
+  ],
+  "changes": "An entry's own Let's Go building that fits at no scale without keeping a cell or two one walks on under its walls, with no stand-in that fits either, was left out, and the game drew its own plain kit body and blue door with cobble cubes under it (Route 2's south gate house, its door 4.9 tiles from FireRed's entry). It is now drawn at FireRed's entry at its best fit, as the pinned maps always had it",
+  "gains": "Route 2's south gate house is the Let's Go gate, not a plain block of cobble cubes",
+  "at": "1.2.2"
+}

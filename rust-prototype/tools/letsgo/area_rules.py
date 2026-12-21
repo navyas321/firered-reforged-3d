@@ -1666,15 +1666,15 @@ def standing_triangles(mat_tris):
     return [tuple((v[0], v[2]) for v in t) for _, m, t in mat_tris if not scenery_kinds.is_ground(m)]
 
 
-def triangle_touches_square(tri, cx, cz):
+def triangle_touches_square(tri, cx, cz, half=0.5):
     """True when the xz triangle `tri` ((x, z) x3) overlaps the open square of cell (cx, cz) (x and z within 0.5 of it): the box test first,
     then the separating-axis test (a triangle and a square are convex: they are apart exactly when one of the square's two axes or one of
-    the triangle's three edge normals splits them)."""
+    the triangle's three edge normals splits them). `half` is the square's half side (0.5 the cell's own)."""
     x0, x1 = min(p[0] for p in tri), max(p[0] for p in tri)
     z0, z1 = min(p[1] for p in tri), max(p[1] for p in tri)
-    if not (x0 < cx + 0.5 and x1 > cx - 0.5 and z0 < cz + 0.5 and z1 > cz - 0.5):
+    if not (x0 < cx + half and x1 > cx - half and z0 < cz + half and z1 > cz - half):
         return False
-    corners = ((cx - 0.5, cz - 0.5), (cx + 0.5, cz - 0.5), (cx + 0.5, cz + 0.5), (cx - 0.5, cz + 0.5))
+    corners = ((cx - half, cz - half), (cx + half, cz - half), (cx + half, cz + half), (cx - half, cz + half))
     for i in range(3):
         (ax, az), (bx, bz) = tri[i], tri[(i + 1) % 3]
         nx, nz = az - bz, bx - ax
@@ -1724,6 +1724,33 @@ def fence_cells_nothing_touches(fm, cover, tris):
                     touched.add((x, z))
                     want.discard((x, z))
     return [(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row) if (x, z) in want]
+
+
+FENCE_BORDER = 0.05     # a model fence this near a cell's edge stands on its border (the posts are thin: a rail edge lies ON the border)
+
+
+def fence_cells_a_model_fence_stands_on(fm, cover, fence_tris):
+    """vp-fence-doubled (D-1273, G9): the blocked cells FireRed gives a fence (fill_kind) with a cover under 0.5 that the model's OWN fence
+    stands on or borders, as [(x, z)]. `fence_tris`: the xz triangles ((x, z) x3) of the fence nodes of the map's scenes. Let's Go's fence is
+    not laid on FireRed's grid: Route 2's posts stand at z 26.36 to 26.6, on the border of rows 26 and 27, and FireRed's fence row is 26. The
+    fence fill then added a second line at z 26.0 on (16,26) (17,26) (19,26) (20,26) (21,26). A fence the model draws on or beside the cell is
+    the cell's fence, whichever FireRed metatile it is (the fence runs of world_fit take only FireRed's five), so the cell is covered."""
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    want = {(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row)
+            if c == 'X' and cover[z][x] < 0.5 and fill_kind(fm, x, z) == 'fence'}
+    half = 0.5 + FENCE_BORDER
+    got = set()
+    for t in fence_tris:
+        if not want:
+            break
+        x0, x1 = min(p[0] for p in t), max(p[0] for p in t)
+        z0, z1 = min(p[1] for p in t), max(p[1] for p in t)
+        for z in range(max(0, math.floor(z0 - half)), min(h - 1, math.ceil(z1 + half)) + 1):
+            for x in range(max(0, math.floor(x0 - half)), min(w - 1, math.ceil(x1 + half)) + 1):
+                if (x, z) in want and triangle_touches_square(t, x, z, half):
+                    got.add((x, z))
+                    want.discard((x, z))
+    return sorted(got, key=lambda c: (c[1], c[0]))
 
 
 def touched_cells(fm, tri_boxes):

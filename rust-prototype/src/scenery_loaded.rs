@@ -86,6 +86,36 @@ pub(super) fn entry_line(map: &str, i: usize, file: &str, loaded: bool, made: Op
     )
 }
 
+/// The mesh nodes under the scene `(map, index)`: (shown, not shown), by inherited visibility.
+fn scene_mesh_nodes(meshes: &Query<(Entity, &Mesh3d, &InheritedVisibility)>, parents: &Query<&ChildOf>, owners: &Query<&presentation::LetsGoScene>, key: (&str, usize)) -> (usize, usize) {
+    let (mut shown, mut hidden) = (0, 0);
+    for (entity, _, visible) in meshes.iter() {
+        let mut at = entity;
+        let owner = loop {
+            if let Ok(o) = owners.get(at) {
+                break Some((o.0.as_str(), o.1));
+            }
+            match parents.get(at) {
+                Ok(p) => at = p.parent(),
+                Err(_) => break None,
+            }
+        };
+        if owner == Some(key) {
+            if visible.get() {
+                shown += 1;
+            } else {
+                hidden += 1;
+            }
+        }
+    }
+    (shown, hidden)
+}
+
+/// The shot log's second line of a scenery entry: its mesh nodes, shown and not shown.
+pub(super) fn mesh_nodes_line(map: &str, i: usize, file: &str, shown: usize, hidden: usize) -> String {
+    format!("scenery {map}[{i}] {file}: mesh nodes {shown} shown, {hidden} not shown")
+}
+
 /// The glTF meshes that carry Let's Go extras and have not been given their field material (no marker yet), with their material.
 type UnswappedMeshes<'w, 's> = Query<
     'w,
@@ -151,6 +181,7 @@ pub(super) fn track(
         UnswappedMeshes,
         Query<&ChildOf>,
         Query<&presentation::LetsGoScene>,
+        Query<(Entity, &Mesh3d, &InheritedVisibility)>,
     ),
     drawn_assets: (
         Query<(&Mesh3d, Option<&MeshMaterial3d<StandardMaterial>>, Option<&MeshMaterial3d<letsgo_material::FieldMaterial>>)>,
@@ -163,7 +194,7 @@ pub(super) fn track(
     let map = s.game.map.clone();
     let mut waiting: Vec<String> = Vec::new();
     let mut failed: Vec<String> = Vec::new();
-    let (shots, unswapped_q, parents, owners) = listing;
+    let (shots, unswapped_q, parents, owners, mesh_nodes) = listing;
     let mut entries: Vec<String> = Vec::new();
     let listing = shots.as_deref().is_some_and(|w| w.active());
     if s.dirty {
@@ -264,6 +295,9 @@ pub(super) fn track(
                     let shown = scenes.iter().find(|(sc, _, _)| sc.0 == *id && sc.1 == i).map(|(_, _, v)| *v != Visibility::Hidden);
                     let plain = shown.map(|_| owned.get(&(id.clone(), i)).map_or(0, |(p, d)| p.len() + d.len()));
                     entries.push(entry_line(id, i, file, handle.is_some_and(|h| server.is_loaded_with_dependencies(h)), shown, plain));
+                    // vp-scene-not-drawn: how many mesh nodes the scene instance holds and how many of them are not shown, so a run that lost nodes names the scene.
+                    let (drawn_nodes, hidden_nodes) = scene_mesh_nodes(&mesh_nodes, &parents, &owners, (id.as_str(), i));
+                    entries.push(mesh_nodes_line(id, i, file, drawn_nodes, hidden_nodes));
                 }
                 match residency.handles.get(id.as_str()).and_then(|hs| hs.get(i)) {
                     None => waiting.push(format!("{file} (not asked for yet)")),
@@ -531,6 +565,10 @@ mod tests {
         assert!(app.world().resource::<SceneryLoaded>().is(route), "false once nothing is on its way: {:?}", app.world().resource::<SceneryLoaded>().waiting);
     }
 
+    #[test]
+    fn a_scenes_mesh_nodes_are_named_in_the_shot_log() {
+        assert_eq!(mesh_nodes_line("viridian", 2, "viridian_1.glb", 120, 3), "scenery viridian[2] viridian_1.glb: mesh nodes 120 shown, 3 not shown");
+    }
     /// The log of a shot names each entry's state, so the state that lied is read, not guessed.
     #[test]
     fn an_entry_line_names_each_state() {
