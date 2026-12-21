@@ -425,6 +425,94 @@ pub(super) struct Way {
     pub maps: Vec<String>,
 }
 
+/// The pushes that open the way to `target` on the map he stands on (`story_boulders`): the boulders of the field (the pushable people, present), the other people as walls, a warp's
+/// cell no place to stand unless it is the target. First a way to the target with the boulders moved; failing that, a boulder pushed onto a floor switch (MB_STRENGTH_BUTTON), whose
+/// coord event may take the barrier away. `Ok(true)`: pushes were made and the way is to be planned again; `Ok(false)`: no push within the bound helps.
+fn push_the_way(app: &mut App, target: Cell) -> Result<bool, String> {
+    use super::story_boulders::{replay, solve, Floor, Want};
+    const BOUND: usize = 300_000;
+    let (map, pos) = here(app);
+    let world = app.world().resource::<Simulation>().world.clone();
+    let m = world.map(&map);
+    let (boulders, others): (Vec<Cell>, Vec<Cell>) = {
+        let field = app.world().resource::<Field>();
+        let present = field.actors.actors.iter().filter(|a| a.present);
+        let (b, o): (Vec<_>, Vec<_>) = present.partition(|a| firered_native_prototype::mew_truck::is_pushable_script(&a.object.script));
+        (b.iter().map(|a| a.at).collect(), o.iter().map(|a| a.at).collect())
+    };
+    if boulders.is_empty() {
+        return Ok(false);
+    }
+    let warps: HashSet<Cell> = m.warps.iter().map(|w| w.at).collect();
+    let (others_r, warps_r) = (&others, &warps);
+    let open_to = |goal: Cell| move |c: Cell| m.terrain_walkable(c) && !others_r.contains(&c) && (!warps_r.contains(&c) || c == goal);
+    let hole = |c: Cell| m.behavior(c) == firered_native_prototype::MB_FALL_WARP;
+    let door = |c: Cell| m.behavior(c) == 0x60;
+    let mut plans: Vec<(Vec<Cell>, Cell)> = Vec::new();
+    {
+        let open = open_to(target);
+        let floor = Floor { open: &open, hole: &hole, door: &door };
+        if let Some(keys) = solve(&floor, pos, &boulders, Want::Stand(target), BOUND) {
+            plans.push((keys, target));
+        } else {
+            for y in 0..m.height() as i32 {
+                for x in 0..m.width() as i32 {
+                    let c = Cell(x, y);
+                    if m.behavior(c) == firered_native_prototype::MB_STRENGTH_BUTTON {
+                        if let Some(keys) = solve(&floor, pos, &boulders, Want::Press(c), BOUND) {
+                            plans.push((keys, c));
+                            break;
+                        }
+                    }
+                }
+                if !plans.is_empty() {
+                    break;
+                }
+            }
+        }
+    }
+    let Some((keys, _)) = plans.into_iter().next() else { return Ok(false) };
+    if keys.is_empty() {
+        return Ok(false);
+    }
+    let open = open_to(target);
+    let floor = Floor { open: &open, hole: &hole, door: &door };
+    let expect = replay(&floor, pos, &boulders, &keys);
+    app.world_mut().resource_mut::<Simulation>().game.strength = true;
+    for (n, (d, (want_pos, want_boulders))) in keys.iter().zip(expect.iter()).enumerate() {
+        let before = (here(app).1, boulder_cells(app));
+        for _ in 0..20 {
+            {
+                let mut sim = app.world_mut().resource_mut::<Simulation>();
+                let sim = &mut *sim;
+                sim.game.tick(&sim.world, Input { direction: Some(*d), ..Default::default() });
+            }
+            frame(app, false);
+            if (here(app).1, boulder_cells(app)) != before {
+                break;
+            }
+        }
+        for _ in 0..80 {
+            frame(app, false);
+            if !app.world().resource::<Simulation>().game.busy() {
+                break;
+            }
+        }
+        let now = (here(app).1, boulder_cells(app));
+        if now.0 != *want_pos || now.1 != *want_boulders {
+            return Err(format!("{map}: boulder push {n} of {} ({d:?}) from {:?}: he is at {:?} with boulders {:?}; the search expected {want_pos:?} and {want_boulders:?}", keys.len(), before.0, now.0, now.1));
+        }
+    }
+    Ok(true)
+}
+
+/// The cells the field's boulders stand on, in order.
+fn boulder_cells(app: &App) -> Vec<Cell> {
+    let mut v: Vec<Cell> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && firered_native_prototype::mew_truck::is_pushable_script(&a.object.script)).map(|a| a.at).collect();
+    v.sort_by_key(|c| (c.0, c.1));
+    v
+}
+
 /// He walks from where he stands to `cell` on `map`: over the walkable cells to the warp that leads on, through each map by the warps, with the signs whose script
 /// `opens` names read from beside them when nothing else leaves a way (a card key door, a switch, a quiz), and every script the way starts run to its end. With
 /// `fight`, the way ends where a battle begins. `Err` names where the way stops.
@@ -437,6 +525,7 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
     let mut stepped_off: HashSet<(String, Cell)> = HashSet::new();
     let mut last_err = String::new();
     let mut pushed: HashSet<(String, Cell)> = HashSet::new();
+    let mut shoved: HashSet<(String, Cell, Cell)> = HashSet::new();
     let mut pushes: Vec<String> = Vec::new();
     for _ in 0..600 {
         let (cur, pos) = here(app);
@@ -516,6 +605,19 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
                 settle_all(app, said);
             }
             Err(e) if e.contains("no way over walkable cells") => {
+                // Boulders in the way: the pushes that open it (once for each cell he stands on), then the way is planned again.
+                if let Goal::At(t) = &goal {
+                    if shoved.insert((cur.clone(), pos, *t)) {
+                        match push_the_way(app, *t) {
+                            Ok(true) => {
+                                settle_all(app, said);
+                                continue;
+                            }
+                            Ok(false) => {}
+                            Err(why) => last_err = format!("{why}; {e}"),
+                        }
+                    }
+                }
                 let state = cells_hash(&app.world().resource::<Simulation>().world.map(&cur).cells) ^ if has(app, "FLAG_POKEMON_MANSION_SWITCH_STATE") { 0x9e37_79b9 } else { 0 };
                 let m = world.map(&cur);
                 let live: Vec<Cell> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && opens(&a.object.script)).map(|a| a.at).collect();
@@ -784,42 +886,6 @@ fn the_league_leads_from_its_center_through_five_rooms_to_the_hall_of_fame() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Victory Road 1F: the rock barrier at (12, 14) and (12, 15) (set on load until VAR_MAP_SCENE_VICTORY_ROAD_1F is 100) stands in the corridor to the north, and goes when a boulder is
-/// pushed onto the floor switch at (20, 16) (MB_STRENGTH_BUTTON: its coord event FloorSwitch). Three boulders stand on the floor: (7, 18) by the mouth, (4, 12) and (16, 3). The one
-/// by the mouth is the one: found by a search over (his cell, the boulders) on the floor's own cells (the trainers and the items stand), from the arrival cell (11, 20) to a boulder on
-/// the switch: 19 pushes in 44 steps. The pushes: the boulder (7, 18) south to (7, 19) from (7, 17); east along row 19 to (11, 19) from (6, 19); north to (12, 18) from (12, 20) pushed twice
-/// after it is at (12, 19) (the second push from (12, 19)); east along row 17 from (11, 17) to (18, 17); north from (19, 18) to (19, 16) and (19, 15); east to (20, 15) from (18, 15); south
-/// onto the switch (20, 16) from (20, 14). The steps, each a key held until he has moved (a push is a step into the boulder):
-const VICTORY_ROAD_1F_STEPS: [(i32, i32); 44] = [
-    (0, -1), (-1, 0), (-1, 0), (-1, 0), (-1, 0), (-1, 0), (0, -1), (0, -1), (1, 0), (0, 1), (-1, 0), (0, 1), (1, 0), (1, 0), (1, 0), (1, 0), (1, 0), (0, 1), (1, 0), (0, -1),
-    (0, -1), (-1, 0), (0, -1), (1, 0), (1, 0), (1, 0), (1, 0), (1, 0), (1, 0), (1, 0), (0, 1), (1, 0), (0, -1), (0, -1), (0, 1), (-1, 0), (-1, 0), (0, -1), (0, -1), (1, 0), (1, 0),
-    (0, -1), (1, 0), (0, 1),
-];
-
-/// The 44 steps of `VICTORY_ROAD_1F_STEPS` from (11, 20): each key is held (a turn, then the step, a boulder moving before him when he steps into it) until his cell has changed
-/// or twenty ticks have passed, then the frames of the step play out.
-fn victory_road_1f_boulder(app: &mut App) {
-    assert_eq!(here(app), ("victory_road_1f".to_string(), Cell(11, 20)), "the walk starts at the road's mouth");
-    for (n, (dx, dy)) in VICTORY_ROAD_1F_STEPS.iter().enumerate() {
-        let before = here(app).1;
-        for _ in 0..20 {
-            {
-                let mut sim = app.world_mut().resource_mut::<Simulation>();
-                let sim = &mut *sim;
-                sim.game.tick(&sim.world, firered_native_prototype::Input { direction: Some(Cell(*dx, *dy)), ..Default::default() });
-            }
-            frame(app, false);
-            if here(app).1 != before {
-                break;
-            }
-        }
-        for _ in 0..16 {
-            frame(app, false);
-        }
-        assert_ne!(here(app).1, before, "step {n} ({dx}, {dy}) from {before:?} moved him: the way is not clear (a boulder that would not go, a trainer's sighting)");
-    }
-}
-
 /// Route 23 from the gate on Route 22 with all eight badges: each guard's trigger recognises its badge, and the way goes on over Victory Road's floors to the Plateau.
 #[test]
 fn route_23_and_victory_road_lead_from_the_gate_to_the_plateau() {
@@ -830,8 +896,7 @@ fn route_23_and_victory_road_lead_from_the_gate_to_the_plateau() {
     let opens = |l: &str| l.contains("BadgeGuard") || l.contains("Switch");
     // The guards' way ends at Victory Road's mouth: the road is walked in, and the upper end of Route 23 (the Plateau's side) is reached from the road's far exit, not on foot from the south.
     let mouth = go(&mut app, "victory_road_1f", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("to the road's mouth: {e}"));
-    victory_road_1f_boulder(&mut app);
-    assert_eq!(var_of(&app, "VAR_MAP_SCENE_VICTORY_ROAD_1F"), 100, "the boulder is on the floor switch and the rock barrier is gone: said {said:?}");
+    assert_eq!(var_of(&app, "VAR_MAP_SCENE_VICTORY_ROAD_1F"), 100, "the boulder search pushed one onto the floor switch and the rock barrier is gone: said {said:?}");
     let mut first = go(&mut app, "victory_road_2f", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("into the road: {e}"));
     first.maps.extend(mouth.maps);
     let way = go(&mut app, "indigo_plateau", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("through the road to the Plateau: {e}"));
