@@ -10550,5 +10550,7 @@ mod fill_true_size {
         assert_eq!(fill_scale(1., 1., Vec3::new(1., 1., 1.), false), Vec3::new(1., 1., 1.));
         let s = fill_scale(7., 0.92, Vec3::new(1., 1., 1.), true);
         assert!((s.x - 7.).abs() < 1e-5 && s.z >= FILL_SCALE.0 && s.z <= FILL_SCALE.1);
+        // a copy that is not a bar stays within the clamp on a long run (stretched to the run it would be 6)
+        assert_eq!(fill_scale(6., 1., Vec3::new(1., 1., 1.), false).x, FILL_SCALE.1);
     }
 }
