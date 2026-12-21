@@ -386,7 +386,7 @@ pub(super) fn join_frames(frames: u32, fps: u32, bar: f64) -> u32 {
 /// The release tour's two scripted takes (promo/next/tour-takes.md): not reel shots (no cut, no card), filmed by name with `--reel` like them.
 /// door-open-anim: from two cells south of the Viridian Center's door (26,26) in, to the cell inside two rows above its exit warps (6..8,8), and back out
 /// to the cell south of the door. battle-wild-freeze: Route 1's battle (as route1-battle) with the battle screen held up 240 frames before the first move.
-pub(super) const TAKES: [Shot; 3] = [
+pub(super) const TAKES: [Shot; 4] = [
     Shot {
         name: "door-open-anim",
         start: ("viridian", Cell(26, 28)),
@@ -445,6 +445,28 @@ pub(super) const TAKES: [Shot; 3] = [
         battle: false,
         hold: 0,
         max_frames: 1500,
+    },
+    // The README's Nugget Bridge picture: RED on the bridge talks to ETHAN (12, 19) from (12, 20), facing north, and the battle opens. He is set down
+    // at (12, 21), NOT at (12, 22): the lass RELI at (10, 22) faces east and sees two cells (11, 22) and (12, 22), so a RED on that row is stopped by her
+    // before the stand (`nugget_bridge_start_and_stand_are_out_of_every_other_trainers_sight`). ETHAN faces west: the column x = 12 below him is not in his sight.
+    Shot {
+        name: "nugget-bridge",
+        start: ("route24", Cell(12, 21)),
+        waypoints: &[],
+        hour: 12.,
+        follower: Some("SPECIES_PIKACHU"),
+        roaming: false,
+        turn: None,
+        tail: 45,
+        cut_seconds: 5,
+        sound: Sound::Effects,
+        event: Event::Talk { stand: Cell(12, 20), face: NORTH },
+        party_extra: None,
+        lead_move: None,
+        event_frames: 2400,
+        battle: true,
+        hold: 0,
+        max_frames: 5000,
     },
 ];
 
@@ -1933,12 +1955,40 @@ mod tests {
     #[test]
     fn the_tour_takes_are_found_by_name_and_their_rows_hold() {
         let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        for name in ["door-open-anim", "battle-wild-freeze"] {
+        for name in ["door-open-anim", "battle-wild-freeze", "nugget-bridge"] {
             assert!(SHOTS.iter().all(|s| s.name != name) && TAKES.iter().any(|s| s.name == name), "{name}");
             let take = shot_named(name).unwrap();
             assert_eq!(shot_problems(&world, take), Vec::<String>::new(), "{name}");
         }
         let door = shot_named("door-open-anim").unwrap();
         assert_eq!((door.start, door.waypoints[0].0), (("viridian", Cell(26, 28)), "viridian_center"));
+    }
+    /// The Nugget Bridge take: RED is set down and walks to his stand without any trainer but ETHAN being able to see him (a trainer sees
+    /// `trainer_sight` cells straight ahead of the way he faces, FireRed's sight rule), so nobody stops him before the talk.
+    #[test]
+    fn nugget_bridge_start_and_stand_are_out_of_every_other_trainers_sight() {
+        let people = firered_native_prototype::actors::Data::source();
+        let take = shot_named("nugget-bridge").unwrap();
+        let Event::Talk { stand, face } = take.event else { panic!("a talk") };
+        let map = people.maps.get(take.start.0).expect("Route 24's people");
+        let ethan = Cell(stand.0 + face.0, stand.1 + face.1);
+        assert!(map.objects.iter().any(|o| o.at == ethan && o.script == "Route24_EventScript_Ethan"), "the stand faces ETHAN");
+        let mut others = 0;
+        for o in map.objects.iter().filter(|o| o.trainer_type != 0 && o.script != "Route24_EventScript_Ethan") {
+            // MOVEMENT_TYPE_FACE_UP 7, DOWN 8, LEFT 9, RIGHT 10 (event_object_movement.h).
+            let dir = match o.movement {
+                7 => Cell(0, -1),
+                8 => Cell(0, 1),
+                9 => Cell(-1, 0),
+                10 => Cell(1, 0),
+                other => panic!("{}: movement {other} is not a fixed facing", o.script),
+            };
+            others += 1;
+            let seen: Vec<Cell> = (1..=i32::from(o.trainer_sight)).map(|k| Cell(o.at.0 + dir.0 * k, o.at.1 + dir.1 * k)).collect();
+            for cell in [take.start.1, stand] {
+                assert!(!seen.contains(&cell), "{} at {:?} sees {cell:?}", o.script, o.at);
+            }
+        }
+        assert!(others >= 5, "the other trainers were read: {others}");
     }
 }
