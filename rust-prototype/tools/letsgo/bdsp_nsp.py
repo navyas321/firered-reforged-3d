@@ -224,13 +224,13 @@ class Section:
         self.enc = fs_header[4]
         self.prefix = bytes(reversed(fs_header[0x140:0x148]))
         self.fs = fs_header
-        if self.enc not in (3, 4):
-            raise NspError('a section with an encryption this reader does not know (%d)' % self.enc)
 
     def raw(self, off, size):
         return self.nsp.read(self.nca_name, self.start + off, size)
 
     def plain(self, off, size, generation=None):
+        if self.enc not in (3, 4):
+            raise NspError('a section with an encryption this reader does not know (%d)' % self.enc)
         return ctr_xor(self.key, self.prefix, generation, self.start + off, self.raw(off, size))
 
 

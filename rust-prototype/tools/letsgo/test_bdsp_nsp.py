@@ -248,11 +248,12 @@ CHOICES = r'C:\Users\navya\Downloads\workspace\firered-build\playtest-install-1.
 def test_the_real_game_files_give_the_bytes_of_the_bundles_an_unpack_made():
     c = json.load(open(CHOICES, encoding='utf-8'))
     game = nsp.open_game(c['bdsp_game']['path'], c['keys']['path'], (c.get('bdsp_update') or {}).get('path'))
+    lower = {k.lower(): k for k in game.files}       # the kept folder's names were lower-cased by the recorder (Windows paths ignore case)
     n = 0
     for root, _, files in os.walk(KEEP):
         for f in files:
             full = os.path.join(root, f)
-            rel = os.path.relpath(full, KEEP).replace('\\', '/')
+            rel = lower[os.path.relpath(full, KEEP).replace('\\', '/').lower()]
             assert hashlib.sha256(game.read(rel)).hexdigest() == hashlib.sha256(open(full, 'rb').read()).hexdigest(), rel
             n += 1
     assert n > 0
