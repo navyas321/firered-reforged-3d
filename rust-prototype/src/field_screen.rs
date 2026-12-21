@@ -12816,6 +12816,8 @@ mod day_care_tests;
 mod pad_chooser_tests;
 #[cfg(test)]
 mod tower_floor_tests;
+#[cfg(test)]
+mod field_move_cry_tests;
 
 #[cfg(test)]
 mod safari_tests;
