@@ -1670,6 +1670,27 @@ pub(crate) fn drawn_height(m: &firered_native_prototype::Map, g: &models::Height
     let outside = x < -0.5 || z < -0.5 || x > wf || z > hf;
     (if outside { beyond(x, z) } else { None }).unwrap_or_else(|| g.at(x, z))
 }
+/// GROUND-STEPS: the picture band's alpha at a lattice corner (ci, cj): 1 where any of the four samples round it is a hole (the outline), 0 at the corners one sample out.
+pub(crate) fn joint_alpha(holes: &[bool], nx: usize, nz: usize, ci: i32, cj: i32) -> f32 {
+    for j in cj - 1..=cj {
+        for i in ci - 1..=ci {
+            if i >= 0 && j >= 0 && (i as usize) < nx && (j as usize) < nz && holes.get(j as usize * nx + i as usize).copied().unwrap_or(false) {
+                return 1.;
+            }
+        }
+    }
+    0.
+}
+/// Whether a quad wears the band: a ring sample (no hole) the import listed, outdoors, not on a water tile, no ledge quad.
+pub(crate) fn wears_joint(hole: bool, listed: bool, cave: bool, tile: u8, ledge_quad: bool) -> bool {
+    !hole && listed && !cave && tile != b'W' && !ledge_quad
+}
+/// The quad's diagonal for the band's two triangles: false = corners 0-2, true = 1-3. The diagonal starts at the one corner that is whole when exactly one is (corner 1 or 3 then
+/// takes the 1-3 diagonal), so the fade cuts the stair's corner on the diagonal.
+pub(crate) fn joint_diagonal(alpha: [f32; 4]) -> bool {
+    let whole: Vec<usize> = (0..4).filter(|&n| alpha[n] > 0.5).collect();
+    whole.len() == 1 && whole[0] % 2 == 1
+}
 /// pits (GROUND-STEPS): how far over the walked height the drawn ground stands at a lattice corner (ci, cj): the mean, over every LISTED sample round it, of its `hole_rim`
 /// height (hundredths of a tile; 255 = not listed). A hole sample with no value counts as 0 (drawn at the walked height); a ring sample (no hole) with none is left out, so a
 /// corner on the outline is the model's own edge height. 0 where no sample counts or the import gave none.
@@ -1872,6 +1893,31 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
                         lawn.4.push([t[0], t[1], t[2], w]);
                     }
                     lawn.3.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+                }
+            }
+            // GROUND-STEPS: the ring quad (a kept sample a hole touches, which the game draws 0.012 under the model and nobody sees) is drawn once more 0.004 OVER the model in the hole's own
+            // lawn and soil, whole at the corners a hole touches and gone one sample out: the hole's picture runs on over the model's edge as a soft border along the hole's shape.
+            let ring_listed = g.hole_rim.get(j * nx + i).is_some_and(|&d| d != 255);
+            let ring_hole = g.holes.get(j * nx + i).copied().unwrap_or(false);
+            if only.is_some() && k == 0 && wears_joint(ring_hole, ring_listed, cave, tile, ledge_quad.is_some()) {
+                let alpha: [f32; 4] = std::array::from_fn(|n| joint_alpha(&g.holes, nx, nz, at[n].0 as i32, at[n].1 as i32));
+                if alpha.iter().any(|a| *a > 0.) {
+                    let split = joint_diagonal(alpha);
+                    let mut lay = |buf: &mut (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>), up: f32, tinted: bool, a_of: &dyn Fn(usize) -> f32| {
+                        let first = buf.0.len() as u32;
+                        for (n, p) in corners.iter().enumerate() {
+                            let t = if tinted { tint(p.x, p.z) } else { [1., 1., 1.] };
+                            buf.0.push([p.x, p.y + down + up, p.z]);
+                            buf.1.push(normal.to_array());
+                            buf.2.push([p.x, p.z]);
+                            buf.4.push([t[0], t[1], t[2], a_of(n)]);
+                        }
+                        buf.3.extend(if split { [first + 1, first + 2, first + 3, first + 1, first + 3, first] } else { [first, first + 1, first + 2, first, first + 2, first + 3] });
+                    };
+                    lay(&mut lawn, 0.004, true, &|n| alpha[n]);
+                    if weights.iter().any(|w| *w > 0.) {
+                        lay(&mut soil, 0.008, false, &|n| alpha[n] * weights[n]);
+                    }
                 }
             }
             if k == 0 && weights.iter().any(|w| *w > 0.) {
@@ -10177,6 +10223,30 @@ mod view_set_golden_tests {
 #[cfg(test)]
 mod hole_rim_tests {
     use super::*;
+    #[test]
+    fn the_joint_is_whole_on_the_outline_and_gone_one_sample_out() {
+        // 3 x 3 samples, the middle one a hole: the four corners round it are whole, the twelve others are not
+        let mut holes = vec![false; 9];
+        holes[4] = true;
+        let whole = (0..=3).flat_map(|cj| (0..=3).map(move |ci| (ci, cj))).filter(|&(ci, cj)| joint_alpha(&holes, 3, 3, ci, cj) == 1.).count();
+        assert_eq!(whole, 4);
+        assert!((1..=2).all(|c| joint_alpha(&holes, 3, 3, c, c) == 1.));
+        assert_eq!(joint_alpha(&holes, 3, 3, 0, 0), 0.);
+        // the ring quad at the corner of the hole (sample 0) has exactly one whole corner: the one it shares with the hole
+        let corners = [(0, 0), (0, 1), (1, 1), (1, 0)].map(|(ci, cj)| joint_alpha(&holes, 3, 3, ci, cj));
+        assert_eq!(corners.iter().filter(|a| **a == 1.).count(), 1);
+        assert!(!joint_diagonal(corners), "its whole corner is 2 (1, 1): the 0-2 diagonal starts at it");
+        assert!(joint_diagonal([0., 1., 0., 0.]) && joint_diagonal([0., 0., 0., 1.]) && !joint_diagonal([1., 0., 0., 0.]) && !joint_diagonal([0., 1., 1., 0.]));
+    }
+    #[test]
+    fn only_a_listed_outdoor_ring_sample_wears_the_joint() {
+        assert!(wears_joint(false, true, false, b'.', false));
+        assert!(!wears_joint(true, true, false, b'.', false), "a hole sample");
+        assert!(!wears_joint(false, false, false, b'.', false), "an unlisted one");
+        assert!(!wears_joint(false, true, true, b'.', false), "a cave");
+        assert!(!wears_joint(false, true, false, b'W', false), "a water tile");
+        assert!(!wears_joint(false, true, false, b'.', true), "a ledge quad");
+    }
     #[test]
     fn a_corner_takes_the_mean_of_the_listed_samples_round_it() {
         // 3 samples across: sample 0 no hole and not listed, samples 1 and 2 holes with 32 and 7 (hundredths), 255 = not listed
