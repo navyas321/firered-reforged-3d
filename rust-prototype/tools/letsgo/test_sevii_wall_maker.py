@@ -51,3 +51,25 @@ def test_a_ladder_shaft_reaches_made_faces_through_the_one_maker(monkeypatch):
     made_a, _ = f.sevii_wall_faces('m', fm, lambda x, z: 0.0, dict(LOOKS, band_height=0.95), is_wall, 'd.glb')
     made_b, _ = f.sevii_wall_faces('m', fm, lambda x, z: 0.0, dict(LOOKS, band_height=0.95), is_wall, 'd.glb', shafts={(0, 0)})
     assert made_b != made_a, 'the shafts reach made_faces through the one maker'
+
+
+def test_a_caves_lids_wear_the_donors_ceiling_where_it_has_one_and_its_walked_cells_have_none(monkeypatch):
+    # Q2 (BUG-2cf6cddb): no ceiling over the cells one walks on (the lids are the blocked cells' only); those lids wear the donor's tenjo picture where it draws one.
+    tri = ((0.0, 3.0, 0.0), (1.0, 3.0, 0.0), (0.0, 3.0, 1.0))
+    assert stand_in.ceiling_material([('floor01_x', tri), ('tenjo01_com', tri), ('tenjo02_com', tri), ('tenjo02_com', tri)]) == 'tenjo02_com'
+    assert stand_in.ceiling_material([('floor01_x', tri)]) is None
+    monkeypatch.setattr(stand_in, 'material_picture', lambda path, mat, dest: 'picture of ' + mat)
+    monkeypatch.setattr(stand_in, 'picture_rate', lambda faces, mat: 2.0)
+    pictures, rates = {'top': 'cliff top'}, {'top': 1.0}
+    f.sevii_ceiling_lids({'floor': [1], 'top': [1]}, pictures, rates, 'tenjo02_com', 'd.glb', [], 'x.png')
+    assert (pictures['top'], rates['top']) == ('picture of tenjo02_com', 2.0)
+    pictures, rates = {'top': 'cliff top'}, {'top': 1.0}
+    f.sevii_ceiling_lids({'floor': [1], 'top': [1]}, pictures, rates, None, 'd.glb', [], 'x.png')
+    assert pictures['top'] == 'cliff top', 'a donor with no ceiling keeps the cliff top'
+    # the lids are the blocked cells' (the walked cells' floor is not roofed): none is centred over a walked cell
+    fm, is_wall, cells = cave()
+    monkeypatch.undo()
+    monkeypatch.setattr(stand_in, 'glb_faces', lambda path, detail=False: [])
+    made, _ = f.sevii_wall_faces('m', fm, lambda x, z: 0.0, dict(LOOKS, band_height=0.95), is_wall, 'd.glb')
+    assert made['top']
+    assert all(1.0 < v[0] < 5.6 and 1.0 < v[2] < 5.6 for q in made['top'] for v in q), 'no lid reaches the walked ground away from the blocked block'

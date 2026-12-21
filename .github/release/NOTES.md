@@ -110,7 +110,7 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 **Not built yet:**
 
 - Story: Where [the table](#how-far-you-can-go-today) says *Not played through yet*, the story is in the game and the automatic play test has not played it through, so expect faults there. Saffron City's gates open when you hand a guard the TEA.
-- Sevii Islands: Let's Go has no Sevii Islands, so they are made from Let's Go's pieces by rule. Their 67 caves (Mt. Ember's paths, the Ember Spa, Icefall Cave and the rest) take a Let's Go cave's floor and walls: rock walls two to three tiles high on the cells you cannot walk on, the floor cut in, and no ceiling. Berry Forest and Pattern Bush are simple ground with trees. Out of doors, the cells you cannot walk on are low, flat-topped blocks of cliff.
+- Sevii Islands: Let's Go has no Sevii Islands, so they are made from Let's Go's pieces by rule. Their 67 caves (Mt. Ember's paths, the Ember Spa, Icefall Cave and the rest) take a Let's Go cave's floor and walls: rock walls two to three tiles high on the cells you cannot walk on, the floor cut in, the tops of the rock in the cave's own ceiling picture where it has one, and nothing over the ground you walk on. Berry Forest and Pattern Bush are simple ground with trees. Out of doors, the cells you cannot walk on are low, flat-topped blocks of cliff.
 - Game: The help system, the quest log and Teachy TV are coming in a later version.
 - Battle: Seven kinds of Poké Ball look like the nearest-coloured ball (a NEST BALL looks like a PREMIER BALL) unless you also give Setup your Pokémon Brilliant Diamond files.
 

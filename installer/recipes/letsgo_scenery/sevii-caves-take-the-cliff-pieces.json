@@ -69,7 +69,7 @@
     "tanoby_ruins_weepth_chamber",
     "three_island_dunsparce_tunnel"
   ],
-  "changes": "A Sevii cave's walls are made by the same maker as the islands' cliffs: the donor's own cliff pieces on one band grid with relief (or its hillside in terraces when it has none), not one flat face per side.",
-  "gains": "the Sevii caves' walls show rock with relief instead of flat boxes",
+  "changes": "A Sevii cave's walls are made by the same maker as the islands' cliffs: the donor's own cliff pieces on one band grid with relief (or its hillside in terraces when it has none), not one flat face per side. The tops of the blocked cells wear the donor cave's own ceiling picture where it has one, and nothing roofs the cells you walk on.",
+  "gains": "the Sevii caves' walls show rock with relief and a ceiling-picture top instead of flat boxes",
   "at": "1.3.2"
 }
