@@ -2160,5 +2160,57 @@ class StairsCutToCells(unittest.TestCase):
                              "the condominiums' model has no stairs part and no other room's flight up fits 2 x 2 cells whole: the line's is kept")
 
 
+class KitchenNeedsBody(unittest.TestCase):
+    """kitchen-needs-body: a kitchen piece without a body is no kitchen. Made-up part: two door-front lumps (and, in one case, a counter lump small enough to
+    join them) among 48 far-off specks (a heap: MANY_LUMPS). The counter run of Mr. Psychic's house is one lump too big for a cell's window, so its group of
+    doors alone had no counter top (two flat black panels)."""
+
+    @classmethod
+    def setUpClass(cls):
+        import import_letsgo_rooms
+        cls.R = import_letsgo_rooms
+
+    def _part(self, counter_width):
+        def quad(x0, x1, z0, z1, y):
+            cols = {0: [(x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1)]}
+            nr = [(0.0, 1.0, 0.0)] * 4
+            return [(0, (0, 1, 2), cols, nr), (0, (0, 2, 3), cols, nr)]
+        def door(x0, x1, z):
+            cols = {0: [(x0, 0.0, z), (x1, 0.0, z), (x1, 30.0, z), (x0, 30.0, z)]}
+            nr = [(0.0, 0.0, 1.0)] * 4
+            return [(0, (0, 1, 2), cols, nr), (0, (0, 2, 3), cols, nr)]
+        lumps = [((0, counter_width, 0, 100), quad(0, counter_width, 0, 100, 70)),
+                 ((10, 60, 40, 100), door(10, 60, 100)),
+                 ((65, 115, 40, 100), door(65, 115, 100))]
+        lumps += [((1000 + 10 * k, 1001 + 10 * k, 500, 501), quad(1000 + 10 * k, 1001 + 10 * k, 500, 501, 1)) for k in range(48)]
+        m = object.__new__(self.R.Model)
+        m.m = {"bones": [{"name": "bm_kitchen02", "parent": -1}]}
+        m.objects, m.splits, m.grouped, m.group_of, m.near_cache, m.lump_cache = {}, {}, {}, {}, {}, {}
+        m.lumps = lambda bone, _l=lumps: _l
+        m.lump_stack = lambda bone, _n=len(lumps): [[] for _ in range(_n)]
+        m.set_components = lambda bone: ({}, {})
+        m.lump_tops = lambda bone, _n=len(lumps): [50.0] * _n
+        m.figure_copies = lambda bone: []
+        return m
+
+    def test_a_group_of_doors_alone_is_no_kitchen(self):
+        m = self._part(300)        # the counter run is too big for the window: the groups are doors
+        groups = [g for g in m.lump_groups(0, (1, 1)) if len(m.objects[g][1]) == 4]
+        self.assertTrue(groups, "the made-up part offers a group of the two doors")
+        self.assertEqual(self.R.bodied_groups(m, groups, "kitchen", False), [], "doors with no top are no kitchen")
+
+    def test_other_kinds_and_shipped_rooms_keep_their_groups(self):
+        m = self._part(300)
+        groups = [g for g in m.lump_groups(0, (1, 1)) if len(m.objects[g][1]) == 4]
+        self.assertEqual(self.R.bodied_groups(m, groups, "shelf", False), groups)
+        self.assertEqual(self.R.bodied_groups(m, groups, "kitchen", True), groups, "a room the newest release shipped keeps its pieces")
+
+    def test_a_group_with_a_counter_top_is_kept(self):
+        m = self._part(100)        # the counter lump fits the window and joins the doors
+        groups = [g for g in m.lump_groups(0, (1, 1)) if len(m.objects[g][1]) > 4]
+        self.assertTrue(groups, "a group with the counter lump")
+        self.assertEqual(self.R.bodied_groups(m, groups, "kitchen", False), groups)
+
+
 if __name__ == "__main__":
     unittest.main()
