@@ -123,6 +123,17 @@ def test_stairs_the_model_already_steps_across_are_left_as_they_are():
     assert g == before
 
 
+def test_indigo_seam_stairs_whose_ground_is_a_landing_and_one_step_get_the_straight_slope():
+    # indigo-seam (Indigo Plateau (10..12, 18), 1.3.0): the model's ground over the stairs cell is flat, then falls 0.37 at the cell's far edge; its middle lies within
+    # STAIRS_FLAT of the straight slope, so it was read as "already rises" and left: a lip over the cell below. It rises across the stairs only where no step along it is over the
+    # limit; a landing and a step is not a rise.
+    fm = fm_of(ROWS, STAIRS)
+    g = grid_of(5, 9, lambda x, z: 0.5 if z < 4.5 else 0.0)
+    assert f.stairs_slope(fm, g, RES, log=lambda *_: None) == 3
+    col = [f.terrain.sample(RES, g, 2, 3.0 + k / RES) for k in range(0, 4 * RES)]
+    assert max(abs(a - b) for a, b in zip(col, col[1:])) <= f.CENTRE_STEP
+
+
 def test_a_map_without_stairs_is_not_touched():
     fm = fm_of(ROWS)
     g = grid_of(5, 9, lambda x, z: 0.5)

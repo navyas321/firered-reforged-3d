@@ -1063,7 +1063,9 @@ def stairs_slope(fm, grid, res, log=print):
                 lo, hi = a - 0.625, b + 0.625
                 A = terrain.sample(res, grid, *at(k, lo))
                 B = terrain.sample(res, grid, *at(k, hi))
-                if abs(terrain.sample(res, grid, *at(k, (a + b) / 2)) - (A + B) / 2) <= STAIRS_FLAT:
+                # indigo-seam: the model's own ground "already rises" only where it holds no step over the limit along the run (a landing and one step is no rise)
+                along = [terrain.sample(res, grid, *at(k, lo + n / res)) for n in range(int(round((hi - lo) * res)) + 1)]
+                if abs(terrain.sample(res, grid, *at(k, (a + b) / 2)) - (A + B) / 2) <= STAIRS_FLAT and max(abs(p - q) for p, q in zip(along, along[1:])) <= CENTRE_STEP:
                     continue
                 for v in range(a, b + 1):
                     cx, cz = at(k, v)

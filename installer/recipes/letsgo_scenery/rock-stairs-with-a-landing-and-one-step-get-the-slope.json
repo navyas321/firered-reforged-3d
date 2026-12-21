@@ -1,0 +1,12 @@
+{
+  "id": "rock-stairs-with-a-landing-and-one-step-get-the-slope",
+  "areas": [
+    "birth_island_exterior", "bond_bridge", "cape_brink", "cerulean", "five_island", "five_isle_meadow", "four_island", "green_path", "indigo_plateau",
+    "kindle_road", "kindle_road_ember_spa", "memorial_pillar", "mt_ember_exterior", "navel_rock_base", "navel_rock_exterior", "one_island", "route23",
+    "route24", "ruin_valley", "safari_zone_east", "safari_zone_north", "safari_zone_west", "sevault_canyon", "sevault_canyon_entrance", "seven_island",
+    "six_island", "tanoby_ruins", "three_isle_port", "two_island", "water_path"
+  ],
+  "changes": "Rock stairs whose ground in the model is a flat landing and then one drop at the cell's far edge were left as they were, which put a lip of over a third of a tile at the foot of the Indigo Plateau's grass stairs. Such stairs now get the same straight slope as the others.",
+  "gains": "the stairs up to the Indigo Plateau gate end in a slope, not a lip at the plaza",
+  "at": "1.3.1"
+}
