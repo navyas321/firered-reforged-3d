@@ -3050,6 +3050,8 @@ def door_panel_entry(mid, jobs, models, out, log, fm):
             rep['paired'] += 1
             lo, hi = [[round(p + sc * dm['unit'] * b, 3) for p, sc, b in zip(point[:3], point[3], bound)] for bound in dm['bounds']]
             panel_of[panel] = dict(cells=[list(c) for c in animated], facing=facing, sliding=sliding, box=dict(lo=lo, hi=hi))
+            if dm.get('leaves'):      # the door model has a motion file: the panel's leaves move as it moves them (door_panels.motion); else one piece, as before
+                panel_of[panel].update(leaves=json.loads(json.dumps(dm['leaves'])), length=dm['length'])
             records.setdefault(dm['file'], []).append(panel_of[panel])
     path = os.path.join(out, '%s_doors.glb' % mid)
     log(f"{mid}: door panels: {rep['paired']} set, {len(rep['frames_without'])} doorway frame(s) with no door instance, "
