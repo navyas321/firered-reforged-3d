@@ -1094,9 +1094,8 @@ BANK = 0.12      # S-17's rim: how far the land at a shore stands over the water
 LAKE_UNDER = 0.02    # tiles: a lake's top stands this far under the lowest walkable shore sample
 
 
-def lake_cap(grid, res, offset, water, walk):
-    """BUG-18d92d0a (Route 22): the highest a lake that is not the sea may stand: just under the lowest sample (the map's `offset` added) of a walkable dry
-    cell (`walk`) beside a cell of the lake (`water`), or None with no such cell."""
+def lowest_shore(grid, res, offset, water, walk):
+    """The lowest sample (the map's `offset` added) of a walkable dry cell (`walk`) beside a cell of the water group `water`, or None with no such cell."""
     low = None
     for (x, z) in walk:
         if (x, z) in water or not any((x + a, z + b) in water for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))):
@@ -1105,39 +1104,44 @@ def lake_cap(grid, res, offset, water, walk):
             for i in range(x * res, x * res + res):
                 if 0 <= j < len(grid) and 0 <= i < len(grid[0]) and (low is None or grid[j][i] + offset < low):
                     low = grid[j][i] + offset
+    return low
+
+
+def lake_cap(grid, res, offset, water, walk):
+    """BUG-18d92d0a (Route 22): the highest a lake that is not the sea may stand: just under the lowest sample (the map's `offset` added) of a walkable dry
+    cell (`walk`) beside a cell of the lake (`water`), or None with no such cell. (Rule P, `lake_level`, stands the lake lower still and also raises it.)"""
+    low = lowest_shore(grid, res, offset, water, walk)
     return None if low is None else low - LAKE_UNDER
 
 
-def lake_caps(own_lake, fm, grid, res):
-    """BUG-18d92d0a (Route 22, Fuchsia): {water cell: the highest its lake may stand, in tiles}: each group of four-neighbour water cells is capped by its own
-    walkable shore (`lake_cap`), so a pond whose shore is fine is never brought down by another's. {} for the sea (`own_lake` False)."""
+def lake_level(grid, res, offset, water, walk):
+    """Rule P (vp-pond-level, owner D-1287 'every pond just under its shore, as in FireRed'): where a lake that is not the sea stands: BANK (S-17's rim, 0.12)
+    under the lowest sample of its walked shore, or None with no such cell. Up as well as down: Viridian's pond stood a whole tile under its street."""
+    low = lowest_shore(grid, res, offset, water, walk)
+    return None if low is None else low - BANK
+
+
+def lake_levels(own_lake, fm, grid, res, sea=()):
+    """Rule P: {water cell: where its lake stands, in tiles}: each group of four-neighbour water cells that is a pond (area_rules.pond_groups: on a map with sea
+    water, `sea` being that water, per group) by its own walked shore (`lake_level`), so a pond whose shore is fine is never moved by another's. {} for the
+    sea (`own_lake` False)."""
     if not own_lake:
         return {}
-    water = set(area_rules.cells_of(fm, 'W'))
     walk = {(x, z) for z in range(len(fm['tiles'])) for x in range(len(fm['tiles'][0]))
             if area_rules.walkable(fm, x, z) and fm['tiles'][z][x] not in 'WL'}
-    out, rest = {}, set(water)
-    while rest:
-        todo = [rest.pop()]
-        group = set(todo)
-        while todo:
-            c = todo.pop()
-            for n in ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1)):
-                if n in rest:
-                    rest.discard(n)
-                    group.add(n)
-                    todo.append(n)
-        cap = lake_cap(grid, res, 0.0, group, walk)
-        if cap is not None:
-            out.update({c: cap for c in group})
+    out = {}
+    for group in area_rules.pond_groups(fm, sea):
+        level = lake_level(grid, res, 0.0, group, walk)
+        if level is not None:
+            out.update({c: level for c in group})
     return out
 
 
-def lake_cap_at(caps, tx, tz):
-    """`lake_caps` as gf2glb.convert's `water_cap`: (x, z) in model units of a model rooted at (tx, tz) tiles -> the cap in model units, or None."""
-    if not caps:
+def lake_level_at(levels, tx, tz):
+    """`lake_levels` as gf2glb.convert's `water_level`: (x, z) in model units of a model rooted at (tx, tz) tiles -> the level in model units, or None."""
+    if not levels:
         return None
-    return lambda x, z: (lambda c: None if c is None else c / SCALE)(caps.get(area_rules.cell_of(x * SCALE + tx, z * SCALE + tz)))
+    return lambda x, z: (lambda c: None if c is None else c / SCALE)(levels.get(area_rules.cell_of(x * SCALE + tx, z * SCALE + tz)))
 
 
 def flood_lift(grid, res, offset, sea, water, walk, firered):
@@ -4375,7 +4379,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         gf2glb.SEATED[0] = 0
         info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, water_lift=own_water_lift(md.get('own_sea'), (bridge_o if firered else md['offset'] + map_offset), bool(border_sea_cells(fm, maps, open_edge=True) & set(W_cells))),
                               water_to=sea_water_to(bool(md.get('own_sea')) and not stand and 'sea_root' not in md and bool(border_sea_cells(fm, maps, open_edge=True) & set(W_cells))), shift=md['shift'], skip_parts=skip,
-                              water_cap=lake_cap_at(lake_caps(bool(md.get('own_sea')) and not (stand or 'sea_root' in md or border_sea_cells(fm, maps, open_edge=True) & set(W_cells)), fm, grid, res), tx, tz),
+                              water_level=lake_level_at(lake_levels(bool(md.get('own_sea')) and not (stand or 'sea_root' in md), fm, grid, res, sea=border_sea_cells(fm, maps, open_edge=True) & set(W_cells)), tx, tz),
                               open_cut=cuts, cut_ground=cut_ground,
                               band=band, band_ground=(lambda n, cave=md['cave']: ground_material(n, cave)) if band else None,
                               flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, bridge_move=md.get('bridge_move'), soft=scenery_kinds.soft_of(md['cave']), leave_out=gf2glb.is_edge_card if md['cave'] else None,
@@ -6003,6 +6007,28 @@ def add_roof_heights(out, mid):
     os.replace(path + '.part', path)
 
 
+def released_body_cover(out, fms, log=print):
+    """pallet-cube-cells (D-1273, the coordinator's pick): a blocked stone cell of FireRed's building body (door_rule.drawn_body_cells) that the height file of a
+    released map leaves under half covered (cover under 0.5: Let's Go's building is narrower than FireRed's, Pallet's lab 5 cells against 7) is that
+    building's cell: cover 1.0, so the game stands no cube on it. The cell stays blocked; nothing is drawn there."""
+    for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
+        fm = fms[mid]
+        path = os.path.join(out, mid + '_height.json')
+        heights = json.load(open(path, encoding='utf-8'))
+        w = len(fm['tiles'][0])
+        stone = set(fm.get('stone_metatiles') or [])
+        cells = sorted(c for c in door_rule.drawn_body_cells(fm, fms)
+                       if (fm['cells'][c[1] * w + c[0]] & 0x3ff) in stone and heights['cover'][c[1]][c[0]] < 0.5)
+        if not cells:
+            continue
+        for x, z in cells:
+            heights['cover'][z][x] = 1.0
+        with open(path + '.part', 'w') as fh:
+            json.dump(heights, fh)
+        os.replace(path + '.part', path)
+        log(f'{mid}: {len(cells)} blocked stone cell(s) of a building body FireRed has more of than Let\'s Go draws get no cube: {cells}')
+
+
 DOOR_TABLE_ENV = 'FR3D_LETSGO_DOOR_TABLE'
 
 
@@ -6197,6 +6223,7 @@ def main(romfs, out, work, only=None, log=print):
                 # the released importer wrote.
                 for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
                     add_roof_heights(out, mid)
+                released_body_cover(out, world(), log=lambda *a: print(*a, flush=True))      # pallet-cube-cells
                 # find-building-doors-black-holes: the released maps' doors (their files stay byte for byte; the doors are one more scene of each)
                 released_door_panels(out, Models(romfs, work), world(), log=lambda *a: print(*a, flush=True))
                 # scenery.json names each file's sha256: the files written again get theirs (found by rule 19: Pallet Town's and Route 1's
