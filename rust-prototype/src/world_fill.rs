@@ -2090,11 +2090,11 @@ mod tests {
     fn a_walked_cell_s_last_quad_against_a_blocked_cell_is_an_edge_but_not_against_water_or_on_the_blocked_side() {
         let s = 0.25;
         let m = map(&["...", ".X.", "..."], vec![1; 9]);
-        assert!(edge_quad(&m, 1.0, 0.625, s), "the walked cell above the X, its last quad");
-        assert!(!edge_quad(&m, 1.0, 0.375, s), "one quad further in");
-        assert!(!edge_quad(&m, 1.0, 1.375, s), "the blocked side is cell_is_face's");
+        assert!(edge_quad(&m, 1.0, 0.375, s), "the walked cell above the X, its last quad");
+        assert!(!edge_quad(&m, 1.0, 0.125, s), "one quad further in");
+        assert!(!edge_quad(&m, 1.0, 0.625, s), "the blocked side is cell_is_face's");
         let w = map(&["...", ".W.", "..."], vec![1; 9]);
-        assert!(!edge_quad(&w, 1.0, 0.625, s), "water borders are the shore's");
+        assert!(!edge_quad(&w, 1.0, 0.375, s), "water borders are the shore's");
     }
 
     #[test]
