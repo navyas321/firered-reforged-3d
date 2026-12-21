@@ -2160,7 +2160,7 @@ mod texture_count_tests {
     fn a_files_gltf_is_kept_from_the_first_ask_and_let_go_with_its_scenes() {
         // glb-read-twice: the first holding of a place read its files a second time because nothing kept their pictures once the scenes' materials were
         // swapped; the file's Gltf is kept from the frame it is first wanted (its materials keep the pictures) and let go when no scene holds it.
-        use bevy::asset::AssetServer;
+        use bevy::asset::{AssetApp, AssetServer};
         let mut app = bevy::app::App::new();
         app.add_plugins((bevy::app::TaskPoolPlugin::default(), bevy::asset::AssetPlugin::default()));
         app.init_asset::<bevy::gltf::Gltf>();
