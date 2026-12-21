@@ -1554,6 +1554,75 @@ def glass_beside(mdl, bones, e):
     return out
 
 
+WALL_DEEP = 0.5       # ROOM-PIECES K3: a thing on a wall deeper than this many cells is offered as its front slice (every other wall thing today is 0.21 deep or less)
+WALL_SLICE = 0.3      # ... the slice is the 0.3 cell behind its front face
+PANE_TRIANGLES = 4    # ROOM-PIECES K4: a pane of at most this many triangles whose picture is only its animation is no piece
+
+
+def front_slice(mdl, bone, e, box):
+    """ROOM-PIECES K3: a thing on a wall is flat. For a part deeper (across the wall it stands on) than WALL_DEEP cell: its FRONT SLICE, the WALL_SLICE cell behind the face
+    `front_of` gives, cut by a plane (`clip_to_window`) and capped, as an object of the model; counted only when its front-facing triangles cover at least half of the part's
+    front outline (width x height). Returns (bone, extent) unchanged for a shallow part, (the slice, its extent) for a deep one, None when the slice is no candidate."""
+    q = front_of(mdl, e, box)
+    (x0, x1), (y0, y1), (z0, z1) = e
+    across_x = bool(q % 2)
+    if ((x1 - x0) if across_x else (z1 - z0)) <= WALL_DEEP * UNIT:
+        return bone, e
+    cache = mdl.__dict__.setdefault("slice_cache", {})
+    if (bone, q) not in cache:
+        cut = WALL_SLICE * UNIT
+        front = {0: z1, 1: x1, 2: z0, 3: x0}[q]
+        lo, hi = (front - cut, front + 1) if q in (0, 1) else (front - 1, front + cut)      # the plane beyond the front face is clear of it: the front is never cut or capped
+        window = ((lo, hi), (z0 - 1, z1 + 1)) if across_x else ((x0 - 1, x1 + 1), (lo, hi))
+        tris, _, _ = clip_to_window(mdl.triangles([bone]), window)
+        got = None
+        if tris:
+            axis = 0 if across_x else 2
+            other = 2 if across_x else 0
+            area = 0.0
+            for mi, f, cols, nr in tris:
+                ps = [cols[0][v] for v in f]
+                if all(abs(p[axis] - front) < 0.5 for p in ps):
+                    area += abs((ps[1][other] - ps[0][other]) * (ps[2][1] - ps[0][1]) - (ps[2][other] - ps[0][other]) * (ps[1][1] - ps[0][1])) / 2
+            if area >= 0.5 * ((z1 - z0) if across_x else (x1 - x0)) * (y1 - y0):
+                i = len(mdl.m["bones"]) + len(mdl.objects)
+                mdl.objects[i] = (bone, tris, "front")
+                got = (i, mdl.extent([i]))
+        cache[(bone, q)] = got
+        if got is None:
+            mdl.turned_down.append((mdl.name(bone), "K3: a thing on a wall is flat, and its front covers under half of its outline"))
+    return cache[(bone, q)]
+
+
+def pane_of_animation(romfs, mdl, bone):
+    """ROOM-PIECES K4 (a): a candidate of PANE_TRIANGLES triangles or fewer, of one material, whose model's animation file plays that material's transparency (`Transparent`):
+    the picture of a screen that is only its animation (the Trainer Tower's lobby monitor), no piece."""
+    tris = mdl.triangles([bone])
+    if not tris or len(tris) > PANE_TRIANGLES or len({t[0] for t in tris}) != 1:
+        return False
+    path = model_anim_file(romfs, mdl)
+    if not path:
+        return False
+    try:
+        with open(path, "rb") as fh:
+            moving = material_anim.decode(fh.read())["materials"]
+    except Exception:      # a file that does not decode is the importer's own business elsewhere; here it gives no reason to pass the part over
+        return False
+    name = mdl.m["materials"][tris[0][0]]["name"]
+    return "Transparent" in moving.get(name, {})
+
+
+def window_with_frame(mdl, bone):
+    """ROOM-PIECES K4 (b): a window candidate holds a triangle that is not glass. A lump of glass alone is offered as its whole part (frame and glass) when that part holds one,
+    else it is passed over. Returns the bone to use, or None."""
+    def has_frame(b):
+        return any(not scenery_kinds.is_glass(material_name(mdl, t[0])) for t in mdl.triangles([b]))
+    if has_frame(bone):
+        return bone
+    part = mdl.objects[bone][0] if bone in mdl.objects else mdl.m["bones"][bone]["parent"]
+    return part if part is not None and part >= 0 and has_frame(part) and mdl.name(part) != mdl.m["bones"][0]["name"] else None
+
+
 def made(mdl, bones, stairs, tris_wanted=True, leave=()):
     """RC-11n, the one place the importer decides how a part is made: its triangles (stairs without their home
     room's wall, RC-16b), their extent, and the quarter turns that make its front (stairs: its entry) look south.
@@ -3637,6 +3706,22 @@ def make_rooms(run, rooms, log=print, announce=None):
                         for rank, bone, e in cands:
                             if info["class"] in ("piece", "cushion") and e[1][0] > 150:
                                 continue  # on the wall, not standing
+                            if not frozen(name) and not kit_part and not pick:
+                                if info["class"] == "wall":
+                                    sliced = front_slice(mdl, bone, e, box)          # K3
+                                    if sliced is None:
+                                        continue
+                                    bone, e = sliced
+                                if "window" in words:                                # K4 (b)
+                                    framed = window_with_frame(mdl, bone)
+                                    if framed is None:
+                                        mdl.turned_down.append((mdl.name(bone), "K4: a window holds a frame, not glass alone"))
+                                        continue
+                                    if framed != bone:
+                                        bone, e = framed, mdl.extent([framed])
+                                if pane_of_animation(romfs, mdl, bone):               # K4 (a)
+                                    mdl.turned_down.append((mdl.name(bone), "K4: a pane whose picture is only its animation"))
+                                    continue
                             if stairs:
                                 way = flight_way(e)
                                 if way is None:
