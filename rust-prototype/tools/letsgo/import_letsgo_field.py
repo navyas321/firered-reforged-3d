@@ -53,6 +53,7 @@ import drop_ground  # noqa: E402
 import walk_ground  # noqa: E402
 import ground_cut  # noqa: E402
 import decal_ground  # noqa: E402
+import decal_late  # noqa: E402
 import ground_pictures  # noqa: E402
 import cliff_mesh  # noqa: E402
 import glb_stage  # noqa: E402 (below the path line: Setup's Python is isolated)
@@ -7457,6 +7458,7 @@ def wet_unit_made(unit):
         wet_rules.record_tops(out, mid, maps_[mid], log=lines.append)
         riser_skirt.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # BUG-566bf2ad: the skirt under an open rim, the map's own files only
         cave_mouth.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # BUG-3d511dda: a cave mouth over the floor of an underground room is set into the wall
+        decal_late.apply(out, mid, log=lines.append)      # saffron-strips: the scenes' shadow decals lie on the ground the passes left (a vertex under it or over no ground made thin black lines)
         entry = json.load(open(path, encoding='utf-8'))[mid]
     finally:
         wet_rules.MANIFEST = 'scenery.json'
