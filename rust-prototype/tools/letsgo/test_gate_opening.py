@@ -128,15 +128,28 @@ def test_a_gate_with_a_floor_of_its_own_gets_none_added():
 def test_lay_floor_marks_the_floorless_samples_as_holes_at_the_door_cells_level_and_leaves_the_rest():
     op = go.opening_of(gate_down(), (8.0, 19.0), 'down')
     res = 4
-    grid = [[9.0] * (20 * res) for _ in range(30 * res)]
+    grid = [[5.2] * (20 * res) for _ in range(30 * res)]
     mark = [[False] * (20 * res) for _ in range(30 * res)]
     has = lambda x, z: x < 8.0
     laid = go.lay_floor(mark, grid, op, 5.0, res, has)
     assert laid and laid == set(go.floorless(op, res, has))
     assert all(mark[j][i] and grid[j][i] == 5.0 for i, j in laid)
     keep = set(go.samples_of(op, res)) - laid
-    assert keep and all(not mark[j][i] and grid[j][i] == 9.0 for i, j in keep)      # a sample with a floor is left alone
+    assert keep and all(not mark[j][i] and grid[j][i] == 5.2 for i, j in keep)      # a sample with a floor is left alone
     assert sum(map(sum, mark)) == len(laid)
+
+
+def test_the_hill_that_goes_is_no_floor_so_the_samples_under_it_get_the_door_cells():
+    """Route 10's north gate: the model's own hill is the walked height between the posts (11.76 at its top, the door cell 9.27), so the model "has ground" at
+    those samples; but the rule drops that hill, and with no floor laid the mouth would be a gap."""
+    op = go.opening_of(gate_down(), (8.0, 19.0), 'down')
+    res, floor = 4, 9.27
+    grid = [[floor if (j + 0.5) / res - 0.5 > 18.5 else 11.76 for _ in range(20 * res)] for j in range(30 * res)]
+    mark = [[False] * (20 * res) for _ in range(30 * res)]
+    laid = go.lay_floor(mark, grid, op, floor, res, lambda x, z: True)
+    hill = {(i, j) for i, j in go.samples_of(op, res) if (j + 0.5) / res - 0.5 <= 18.5}
+    assert hill and laid == hill
+    assert all(mark[j][i] and grid[j][i] == floor for i, j in hill)
 
 
 def test_a_gate_without_a_dark_piece_gets_a_sheet_post_to_post_and_floor_to_lintel_and_one_with_it_gets_none():

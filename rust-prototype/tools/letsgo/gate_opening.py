@@ -98,7 +98,12 @@ def floorless(op, res, has_floor):
 def lay_floor(mark, grid, op, floor, res, has_floor):
     """The floorless samples of the opening (`floorless`) are given the door cell's ground: the grid there is `floor` and the sample joins `mark` (the
     holes the game draws its own ground over; the model's ground is cut along the mark). Changes `mark` and `grid` in place; returns the set of samples."""
-    laid = set(floorless(op, res, has_floor))
+    def floored(x, z):
+        i, j = int(round((x + 0.5) * res - 0.5)), int(round((z + 0.5) * res - 0.5))
+        y = grid[j][i] if 0 <= j < len(grid) and 0 <= i < len(grid[j]) else floor
+        return has_floor(x, z) and not goes(op, floor, x, y, z)      # the hill this rule drops is no floor: its samples get the door cell's
+
+    laid = set(floorless(op, res, floored))
     for i, j in laid:
         if 0 <= j < len(mark) and 0 <= i < len(mark[j]):
             mark[j][i] = True
