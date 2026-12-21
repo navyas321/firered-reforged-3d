@@ -63,6 +63,6 @@ def test_the_setup_row_names_the_maps_the_rule_cuts_on_the_shipped_files():
     connected = {m for m, v in imp.MAPS.items() if not v.get('released') and m in rows and not any(r['cave'] for r in rows[m])
                  and w[m].get('map_type') != 'MAP_TYPE_UNDERGROUND' and not w[m].get('indoor')
                  and any(c['map'] in rows and not any(r['cave'] for r in rows[c['map']]) for c in w[m].get('connections') or ())}
-    assert j['at'] == '1.3.1'
+    assert j['at'] == '1.3.2'
     assert j['areas'] == ['cerulean', 'cinnabar_island', 'indigo_plateau', 'lavender', 'pewter', 'route11', 'route12', 'route13', 'route15', 'route21_north', 'route21_south', 'route22', 'route23', 'route24', 'route3', 'route4', 'route6', 'route7', 'route9', 'saffron_connection', 'vermilion', 'viridian']
     assert set(j['areas']) <= connected, 'every named map is one the border pass reaches'
