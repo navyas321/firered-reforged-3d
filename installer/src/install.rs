@@ -2979,6 +2979,7 @@ mod tests {
         assert_eq!(super::letsgo_plan(&[scenery.clone()]).keyed_maps.as_deref(), Some("cerulean"), "route24 is named by an old row too: a floor");
         scenery.keyed_areas.clear();
         // With a stage a row names beside the maps: the stage runs whole, the maps by area, and only a map (never the stage name) goes to the key.
+        scenery.stages = [0, 1, 3, 4].iter().map(|i| super::LETSGO_SCRIPTS[*i].to_string()).collect();
         scenery.areas = Some(vec!["battle".into(), "cerulean".into(), "pewter".into()]);
         scenery.keyed_areas = vec!["battle".into(), "cerulean".into()];
         let plan = super::letsgo_plan(&[scenery.clone()]);
