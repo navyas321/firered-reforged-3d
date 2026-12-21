@@ -3474,7 +3474,7 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                 # D-1282 (stone-rows-turn): and the turn: a quarter-turn about its middle, by the cell's hash, that no cell sharing an edge has (two of the four are placed before
                 # a cell: one is always free), the next of the four where the turned rock would stand on a cell one walks on
                 lent = [mound_turn[c_] for c_ in ((x - 1, z), (x + 1, z), (x, z - 1), (x, z + 1)) if c_ in mound_turn]
-                first = (cell_hash(x, z) >> 8) % 4
+                first = (cell_hash(x, z) * 2654435761 >> 15) % 4
                 quarter, turned = 0, t
                 for q_ in sorted((q_ for q_ in range(4) if q_ not in lent), key=lambda q_: (q_ - first) % 4):
                     cand = turn_thing(t, q_)
