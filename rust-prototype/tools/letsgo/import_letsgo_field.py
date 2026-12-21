@@ -2867,19 +2867,21 @@ def tree_fit_maps(maps, rows_by_map):
     return sorted(m for m, v in maps.items() if not v.get('released') and not v.get('north') and m in rows_by_map and not any(r['cave'] for r in rows_by_map[m]))
 
 
-def scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprints, entry_cells, thing_dy, north, lift=None):
+def scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprints, entry_cells, thing_dy, north, lift=None, maps=None):
     """The two fits of a map's scene, in the order they always ran: buildings to their footprints, then trees (md['trim'] carries the cut)."""
     cave = md['cave']
+    # neighbour-crowns: a tree or a fence is measured against the cells the neighbours let one walk on past this map's border too (FireRed's tiles only)
+    tfm = area_rules.with_beyond(fm, maps) if maps else fm
     if wants_footprint_fits(cave, north):
         aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints, entry_cells, ground_final, lift)
     if wants_tree_fits(cave, north):
         md['trim'] = set()
         md['trim_clip'] = {}
-        aparts = tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, md['trim'])
+        aparts = tree_fits(md, aparts, tfm, ground_final, log, mid, thing_dy, md['trim'])
     aparts = prop_fits(md, aparts, placed, fm, ground_final, log, mid, thing_dy, entry_cells, lift)
     aparts = fence_run_fits(md, aparts, fm, ground_final, log, mid, entry_cells, lift)
     aparts = water_fits(md, aparts, fm, log, mid)
-    md['fence_trim'] = fence_trim_of(md, aparts, fm, ground_final, mid, lift)
+    md['fence_trim'] = fence_trim_of(md, aparts, tfm, ground_final, mid, lift)
     if md['fence_trim']:
         log(f"{mid}: {len(md['fence_trim'])} fence triangle(s) over cells one walks on cut away (BUG-2601b098)")
     return aparts
@@ -3677,7 +3679,7 @@ def tree_cut_one(out, models, fms, mid):
     root = released_root(mid, fms)
     hj = json.load(open(os.path.join(out, mid + '_height.json'), encoding='utf-8'))
     ground = lambda x, z, hj=hj: terrain.sample(hj['res'], hj['grid'], x, z)
-    decide = released_tree_decide(fms[mid], ground, root)
+    decide = released_tree_decide(area_rules.with_beyond(fms[mid], fms), ground, root)      # neighbour-crowns: Pallet's trees over Route 21
     for f in sorted(os.listdir(out)):
         if re.fullmatch(re.escape(mid) + r'_\d+\.glb', f):
             path = os.path.join(out, f)
@@ -4833,7 +4835,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         aparts = [p for p in md['aparts'] if p['key'] not in gone]
         aparts = [area_rules.moved_part(p, follow[p['key']]) if p['key'] in follow else p for p in aparts]      # a decor house stands where it follows
         up = lambda x, z, old=old, mres=md['res']: terrain.sample(res, grid, x, z) - terrain.sample(mres, old, x, z)
-        aparts = scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprints, [c for e in all_entries for c in e['cells']], thing_dy, north, lift=up)
+        aparts = scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprints, [c for e in all_entries for c in e['cells']], thing_dy, north, lift=up, maps=maps)
         ladder_keep = set()
         if cave:
             # MC-3 under D-899: each FireRed ladder warp to another floor of the cave is paired with the one Let's Go ladder on or within one cell of it and that

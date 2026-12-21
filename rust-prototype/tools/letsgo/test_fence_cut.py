@@ -70,7 +70,7 @@ def test_a_fence_is_measured_where_it_is_drawn_on_ground_the_importer_lifts():
 def test_the_importer_hands_the_part_lift_to_the_fence_cut():
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
     assert "area_rules.fence_cut(parts, fm, ground_final, free, lift, others)" in src
-    assert "thing_dy, north, lift=up)" in src
+    assert "thing_dy, north, lift=up, maps=maps)" in src      # neighbour-crowns: the call also hands the maps (a fence is measured against the neighbours' walked cells)
 
 
 def test_the_setup_row_names_the_maps_whose_fences_the_lift_reaches():
