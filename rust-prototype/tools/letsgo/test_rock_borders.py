@@ -43,13 +43,51 @@ def test_the_blocked_border_cells_take_the_level_of_the_walked_cell_that_ends_th
     assert abs(rock(grid, 5) - 3.0) < 0.05
 
 
-def test_a_map_that_is_not_sevii_keeps_its_own_ground():
+def test_a_map_that_is_not_sevii_is_eased_toward_the_neighbours_rock_not_set_to_the_walked_cells_level():
     maps, made, grid = pair(sevii=False)
     imp.settle_borders(maps['a'], grid, RES, maps, made, log=QUIET)
-    assert abs(rock(grid, 1) - 0.27) < 0.01
+    assert 0.27 < rock(grid, 1) and abs(rock(grid, 1) - 3.0) <= imp.ROCK_STEP + 0.01, rock(grid, 1)      # kanto-steps
 
 
 def test_a_neighbour_whose_rock_is_not_at_that_level_either_leaves_it():
     maps, made, grid = pair(theirs_rock=0.3)
     imp.settle_borders(maps['a'], grid, RES, maps, made, log=QUIET)
     assert abs(rock(grid, 1) - 0.27) < 0.01
+
+
+# kanto-steps: two blocked cells across a border of two Kanto maps that stand over ROCK_STEP apart are eased over the cells a player sees (a walked cell within 8)
+
+def kanto(rows=24):
+    col = ''.join('.' if z == 2 else 'X' for z in range(rows))
+    inner = lambda z: ('.' if z <= 4 else 'X') * (W - 1)       # a rock mass: walked ground only in the first rows
+    a = rows_map('a', [c + inner(z) for z, c in enumerate(col)], [dict(direction='left', map='b', offset=0)])
+    b = rows_map('b', [inner(z) + c for z, c in enumerate(col)], [dict(direction='right', map='a', offset=0)])
+    gb = flat(W, rows, 3.0)
+    ga = flat(W, rows, 3.0)['grid']
+    for z in range(rows):
+        if z != 2:
+            for j in range(RES):
+                for i in range(RES):
+                    ga[z * RES + j][i] = 5.0           # A's rock stands 2.0 over B's
+    return {'a': a, 'b': b}, {'b': gb}, ga
+
+
+def test_the_rock_steps_a_player_sees_are_eased_and_those_far_from_every_walked_cell_are_not():
+    maps, made, grid = kanto()
+    imp.settle_borders(maps['a'], grid, RES, maps, made, log=QUIET)
+    near = [abs(rock(grid, z) - 3.0) for z in (0, 1, 3, 4, 5)]
+    assert max(near) <= imp.ROCK_STEP + 0.01, near
+    assert abs(rock(grid, 14) - 5.0) < 0.01 and abs(rock(grid, 20) - 5.0) < 0.01, 'more than 8 cells from the walked cell: left'
+
+
+def test_a_rock_step_under_the_limit_or_beside_a_neighbour_not_made_is_left():
+    maps, made, grid = kanto()
+    small = [row[:] for row in grid]
+    for j in range(len(small)):
+        for i in range(RES):
+            if small[j][i] == 5.0:
+                small[j][i] = 3.4
+    imp.settle_borders(maps['a'], small, RES, maps, made, log=QUIET)
+    assert abs(rock(small, 4) - 3.4) < 0.01
+    imp.settle_borders(maps['a'], grid, RES, maps, {}, log=QUIET)
+    assert abs(rock(grid, 4) - 5.0) < 0.01

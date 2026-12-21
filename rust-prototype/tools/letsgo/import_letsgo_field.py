@@ -351,7 +351,20 @@ RISER_LIMIT = 0.3    # the walk's own pop (a step it cannot climb): two walkable
 CENTRE_STEP = 0.25   # the most a walkable cell's centre may differ from the centre of the cell beside it across a border (the walk's pop is 0.3)
 
 
-def soften_edges(fm, grid, res, maps, made, cap=CENTRE_STEP, rows=3, log=print, max_step=None, skip_cells=(), only=None):
+ROCK_STEP = 0.5      # ruin-valley-step, kanto-steps: two blocked cells across a border this far apart stand as a step in the rock
+ROCK_SEEN = 8        # kanto-steps: a step is one a player sees when a cell he walks on lies within this many cells of it
+ROCK_EASE_MAX = 4.0  # kanto-steps: the largest rock step eased (Route 7 to the Saffron connection: 3.22); more is the ground itself
+
+
+def walked_within(tiles, cell, r):
+    """Whether a cell one walks on (not blocked, not water) lies within `r` cells (a circle) of `cell` on this map."""
+    w, h = len(tiles[0]), len(tiles)
+    x0, z0 = cell
+    return any(tiles[z][x] not in 'XW' and (x - x0) ** 2 + (z - z0) ** 2 <= r * r
+               for z in range(max(0, z0 - r), min(h, z0 + r + 1)) for x in range(max(0, x0 - r), min(w, x0 + r + 1)))
+
+
+def soften_edges(fm, grid, res, maps, made, cap=CENTRE_STEP, rows=3, log=print, max_step=None, skip_cells=(), only=None, rocks=False):
     """A walkable cell never rises more than the walk allows in one step where FireRed has no ledge, at a border: the
     centres of two cells either side of a border (both walkable, no ledge) differ by at most `cap`. The edge's own height
     is kept (the seam stays level, WR-7); where the centres differ more, the map's ground is eased toward the neighbour's
@@ -359,7 +372,9 @@ def soften_edges(fm, grid, res, maps, made, cap=CENTRE_STEP, rows=3, log=print, 
     Only against a neighbour already made; one rule for every border. Changes `grid`; returns the cells eased.
     `max_step`: a step over it is a drop of the ground itself (a deck, a cliff), not a seam to ease: left as it is, and the cell's own width of
     ground at that row takes none of a neighbouring row's easing either (None: every step). `skip_cells`: cells whose ground the easing never moves
-    (a ledge, stairs or water cell in the band: their levels were set by their own rules). `only`: the neighbours' ids whose borders are eased (None: all)."""
+    (a ledge, stairs or water cell in the band: their levels were set by their own rules). `only`: the neighbours' ids whose borders are eased (None: all).
+    `rocks` (kanto-steps): the pairs eased are those where both cells are blocked (rock) and a walked cell lies within ROCK_SEEN cells of it, from a step of ROCK_STEP; the
+    ease goes down to `cap`."""
     H, W = len(grid), len(grid[0])
     eased = 0
     for c in fm['connections']:
@@ -370,14 +385,18 @@ def soften_edges(fm, grid, res, maps, made, cap=CENTRE_STEP, rows=3, log=print, 
         fixes = []
         left_alone = []
         for a, b, both in world_fit.shared_edge(fm, nm, c):
-            if not both or fm['tiles'][a[1]][a[0]] == 'L' or nm['tiles'][b[1]][b[0]] == 'L':
+            if rocks:
+                if fm['tiles'][a[1]][a[0]] != 'X' or nm['tiles'][b[1]][b[0]] != 'X' or not walked_within(fm['tiles'], a, ROCK_SEEN):
+                    continue
+            elif not both or fm['tiles'][a[1]][a[0]] == 'L' or nm['tiles'][b[1]][b[0]] == 'L':
                 continue
             own = terrain.sample(res, grid, a[0], a[1])
             theirs = terrain.sample(nb['res'], nb['grid'], b[0], b[1])
             step = own - theirs
-            if abs(step) > cap and max_step is not None and abs(step) > max_step:
+            over = ROCK_STEP if rocks else cap
+            if abs(step) > over and max_step is not None and abs(step) > max_step:
                 left_alone.append(a[0] if c['direction'] in ('up', 'down') else a[1])
-            if abs(step) > cap and (max_step is None or abs(step) <= max_step):
+            if abs(step) > over and (max_step is None or abs(step) <= max_step):
                 fixes.append((a[0] if c['direction'] in ('up', 'down') else a[1], -(step - math.copysign(cap, step))))
         if not fixes:
             continue
@@ -447,6 +466,10 @@ def settle_borders(fm, grid, res, maps, made, cap=CENTRE_STEP, passes=8, log=pri
     first = 0
     # The neighbours whose border stood over `cap` before: the borders this rule itself moves (route-seams-height-steps, decided 12-21: from a step of SEAM_VISIBLE, not only over `cap`: the hill's own tilt of 0.07 to 0.17 is a step a player sees).
     over = {other for other, _, _ in borders_left(fm, grid, res, maps, made, min(cap, SEAM_VISIBLE))}
+    if not stand_in.is_sevii(fm):
+        for n in range(passes):         # kanto-steps: the rock beside a neighbour's, over the borders a player sees, before the walked cells are settled (the easing tapers into the cells beside a run)
+            if not soften_edges(fm, grid, res, maps, made, cap, log=log if n == 0 else (lambda *_: None), max_step=ROCK_EASE_MAX, skip_cells=skip, rocks=True):
+                break
     for n in range(passes):
         moved = soften_edges(fm, grid, res, maps, made, cap, log=log if n == 0 else (lambda *_: None), max_step=SEAM_EASE_MAX, skip_cells=skip)
         first = first or moved
@@ -464,9 +487,6 @@ def settle_borders(fm, grid, res, maps, made, cap=CENTRE_STEP, passes=8, log=pri
     for other, cell, step in left:
         log(f"{fm['id']}: border step left: {fm['id']} {list(cell)} to {other}: {step:+.2f} (limit {cap})")
     return first, left
-
-
-ROCK_STEP = 0.5      # ruin-valley-step: a blocked border cell this far from the walked cell that ends its run stands on the model's ground, not FireRed's level
 
 
 def level_rock_borders(fm, grid, res, maps, made, log=print):
