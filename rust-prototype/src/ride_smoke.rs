@@ -383,6 +383,8 @@ pub(super) struct RideSmoke {
     push_seen: bool,
     /// Frames the field has been free in a row (Dismiss).
     free_for: u32,
+    /// TalkTo: the talk key went in (on a quiet field) since the step began; only then is a dialogue or script the talk's.
+    talk_pressed: bool,
     /// What the run noted for its checks (the money and the experience before).
     money: u32,
     /// Checks the script must have made to pass.
@@ -615,6 +617,12 @@ enum Talk {
 /// Whether RED is at the cell a talk put him on: the cell, and in free movement (`body`) the body within a quarter of a cell of its middle.
 fn at_talk_place(cell: Cell, want: Cell, body: Option<[f32; 2]>) -> bool {
     cell == want && body.is_none_or(|b| (b[0] - want.0 as f32).abs() <= 0.25 && (b[1] - want.1 as f32).abs() <= 0.25)
+}
+
+/// BUG-dd512430: whether a dialogue or script that is up (`up`) is the talk's own: only after the key went in on a quiet field. A script that was
+/// already running (Four Island's rival scene still ending when the talk step began) is not a talk the man has begun.
+fn talk_started(up: bool, pressed: bool) -> bool {
+    up && pressed
 }
 
 fn talk_move(quiet_for: u32, t: u32, started: bool, in_place: bool) -> Talk {
@@ -1396,6 +1404,7 @@ pub(super) fn drive(
             });
             if sm.t == 1 {
                 sm.free_for = 0;
+                sm.talk_pressed = false;
                 match found {
                     Some((c, face)) => {
                         let id = s.game.map.clone();
@@ -1411,12 +1420,16 @@ pub(super) fn drive(
                 }
             } else {
                 // BUG-62b49e98: the key goes in only while the field is quiet, again every 20 frames, until the talk has started.
-                let started = s.game.dialogue.is_some() || s.game.script_locked || s.game.pending_script.is_some();
-                if field.active() || started { sm.free_for = 0 } else { sm.free_for += 1 }
+                let up = s.game.dialogue.is_some() || s.game.script_locked || s.game.pending_script.is_some();
+                let started = talk_started(up, sm.talk_pressed);
+                if field.active() || up { sm.free_for = 0 } else { sm.free_for += 1 }
                 // C04 (BUG-e7cb81e4): RED may stand off the talk cell (a walk's arrow key stayed down over the uncounted map-load frames).
                 let in_place = found.is_none_or(|(c, _)| at_talk_place(s.game.position, c, s.free_active.then_some(s.free.position)));
                 match talk_move(sm.free_for, sm.t, started, in_place) {
-                    Talk::Press => keys.press(KeyCode::Space),
+                    Talk::Press => {
+                        sm.talk_pressed = true;
+                        keys.press(KeyCode::Space)
+                    }
                     Talk::Started => {
                         sm.free_for = 0;
                         sm.next();
@@ -2918,6 +2931,15 @@ mod tests {
 
     /// BUG-62b49e98: a talk starts only once the field is quiet and is pressed for again until it starts: the key pressed while a map was being rebuilt
     /// (Route 5's second talk) or while the arrival scene played (Four Island) was lost, and the smoke went on as though the man had spoken.
+    #[test]
+    fn a_script_already_running_when_the_talk_begins_is_not_the_talk() {
+        // BUG-dd512430 (C04, Four Island: the man gives the egg): the rival scene was still ending when the step began; its lock counted as the man's talk,
+        // the step went on, and the picture 60 frames later showed an empty field.
+        assert!(!talk_started(true, false), "a lock with no key pressed yet is someone else's");
+        assert!(talk_started(true, true), "a dialogue after the key went in is the talk's");
+        assert!(!talk_started(false, true), "nothing up: not started");
+    }
+
     #[test]
     fn a_talk_presses_on_quiet_frames_every_twenty_until_it_starts() {
         assert_eq!(talk_move(0, 5, true, true), Talk::Started, "a dialogue or script is up: the talk has started");
