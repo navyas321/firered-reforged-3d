@@ -1,0 +1,520 @@
+"""The riser skirt (BUG-566bf2ad, route4-door-sky): a wall from the open rim of a plate of ground down to its foot.
+
+Let's Go's cliffs are a hollow shell: flat sheets of ground one over the other, with the wall between them only where Let's Go's own camera could see it. Where the
+importer moves a thing that stood in front (Route 4's cave gate) a rim comes out bare, and a ray under the sheet leaves the model to the sky. This step lays the wall:
+one made file a map, `<map>_skirt.glb`, named in scenery.json the way `<map>_bank.glb` is, in the cliff picture of the plate's own model.
+
+A PLATE is the ground triangles that face up (normal y 0.9 or more) joined at their edges, one tile square or more. Its RIM is where no sheet goes on at the same
+height (within CONT_TOL). The FOOT of a rim piece (a quarter tile) is the highest ground under the point 0.5 outside it. A rim piece is OPEN when it stands more than
+CENTRE_STEP and at most MAX_DROP over its foot, no plate lies over its outer side within OVER_REACH, a level probe at some height between foot and rim meets no
+triangle, and a walkable cell lies on its outer side. Water, a way under, a door, a ledge and the ground the game draws stop it. See design RISER-SKIRT-1221."""
+import collections
+import hashlib
+import json
+import math
+import os
+import struct
+
+import area_rules
+import glb_merge
+import harbour_rules
+import scenery_kinds
+import terrain
+import wet_rules
+import world_fit
+
+SKIRT_FILE = '%s_skirt.glb'
+CENTRE_STEP = 0.25     # a rim stands more than this over its foot (the game's own centre step)
+MAX_DROP = 6.0         # and at most this
+PIECE = 0.25           # a rim is judged in pieces this long
+CONT_TOL = 0.12        # a sheet at the same height (within this) beyond an edge: the edge is a seam, no rim
+OVER_REACH = 2.6       # a plate over the outer side this near: the rim is inside the hill
+INSET = 0.03           # the skirt stands this far inside the rim
+MIN_RUN = 0.5          # an open run shorter than this gets none
+MIN_PLATE = 1.0        # a plate is at least this many tiles of ground
+SEE_FAR = 12.0         # a walkable cell this near on the outer side...
+SEE_SPREAD = 60        # ...within this many degrees either way
+PROBE_OUT, PROBE_IN, PROBE_STEP = 0.75, 0.5, 0.2
+WAY_UNDER = 1.2        # a walked cell this far under the plate on its inner side: a way under
+HOLE_NEAR = 0.25
+
+
+def _key(v):
+    return (round(v[0] * 100), round(v[1] * 100), round(v[2] * 100))
+
+
+def _normal_y(t):
+    ux, uy, uz = (t[1][i] - t[0][i] for i in range(3))
+    vx, vy, vz = (t[2][i] - t[0][i] for i in range(3))
+    n = (uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
+    ln = math.sqrt(sum(c * c for c in n))
+    return n[1] / ln if ln > 1e-12 else 0.0
+
+
+def _area_xz(t):
+    return abs((t[1][0] - t[0][0]) * (t[2][2] - t[0][2]) - (t[2][0] - t[0][0]) * (t[1][2] - t[0][2])) / 2
+
+
+def _cells(t):
+    return [(cx, cz) for cx in range(int(math.floor(min(v[0] for v in t))), int(math.floor(max(v[0] for v in t))) + 1)
+            for cz in range(int(math.floor(min(v[2] for v in t))), int(math.floor(max(v[2] for v in t))) + 1)]
+
+
+def _height_at(t, x, z):
+    """The height of triangle `t` at (x, z), or None outside it (a small margin counts as inside)."""
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = t
+    d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+    if abs(d) < 1e-12:
+        return None
+    l1 = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d
+    l2 = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d
+    l3 = 1 - l1 - l2
+    if min(l1, l2, l3) < -1e-6:
+        return None
+    return l1 * ay + l2 * by + l3 * cy
+
+
+class Index:
+    """Triangles by the tile cells their box touches."""
+
+    def __init__(self, tris):
+        self.tris = tris
+        self.cells = {}
+        for k, t in enumerate(tris):
+            for c in _cells(t):
+                self.cells.setdefault(c, []).append(k)
+
+    def at(self, x, z):
+        return [self.tris[k] for k in self.cells.get((int(math.floor(x)), int(math.floor(z))), ())]
+
+
+def _crosses(t, h, p0, p1):
+    """Whether triangle `t` meets the level segment p0 -> p1 ((x, z) points) at height h."""
+    ys = [v[1] for v in t]
+    if max(ys) < h or min(ys) > h or max(ys) - min(ys) < 1e-9:
+        return False
+    pts = []
+    for a, b in ((0, 1), (1, 2), (2, 0)):
+        ya, yb = t[a][1], t[b][1]
+        if (ya - h) * (yb - h) < 0:
+            u = (h - ya) / (yb - ya)
+            pts.append((t[a][0] + u * (t[b][0] - t[a][0]), t[a][2] + u * (t[b][2] - t[a][2])))
+        elif ya == h:
+            pts.append((t[a][0], t[a][2]))
+    if len(pts) < 2:
+        return False
+    q0, q1 = pts[0], pts[1] if pts[1] != pts[0] else pts[-1]
+    return _seg_meet(p0, p1, q0, q1)
+
+
+def _seg_meet(a, b, c, d):
+    def cr(o, p, q):
+        return (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0])
+    d1, d2, d3, d4 = cr(a, b, c), cr(a, b, d), cr(c, d, a), cr(c, d, b)
+    return ((d1 > 0) != (d2 > 0) or d1 == 0 or d2 == 0) and ((d3 > 0) != (d4 > 0) or d3 == 0 or d4 == 0) and not (d1 == d2 == 0 and not _overlap(a, b, c, d))
+
+
+def _overlap(a, b, c, d):
+    return max(min(a[0], b[0]), min(c[0], d[0])) <= min(max(a[0], b[0]), max(c[0], d[0])) and max(min(a[1], b[1]), min(c[1], d[1])) <= min(max(a[1], b[1]), max(c[1], d[1]))
+
+
+def plates(plate_tris):
+    """[(component id, tri)] of the plate triangles that belong to a plate of MIN_PLATE tiles or more (joined at shared edges); copies of one triangle once."""
+    seen, tris = set(), []
+    for t in plate_tris:
+        k = frozenset(_key(v) for v in t)
+        if len(k) < 3 or k in seen:
+            continue
+        seen.add(k)
+        tris.append(t)
+    parent = list(range(len(tris)))
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    by_edge = {}
+    for i, t in enumerate(tris):
+        for a, b in ((0, 1), (1, 2), (2, 0)):
+            e = frozenset((_key(t[a]), _key(t[b])))
+            if e in by_edge:
+                parent[find(i)] = find(by_edge[e])
+            else:
+                by_edge[e] = i
+    area = collections.Counter()
+    for i, t in enumerate(tris):
+        area[find(i)] += _area_xz(t)
+    return [(find(i), t) for i, t in enumerate(tris) if area[find(i)] >= MIN_PLATE]
+
+
+def boundary_edges(tris):
+    """[(a, b, n)] the edges (xyz points) that one plate triangle alone has, oriented so the outward side (n, a unit xz vector) is on the left of a -> b."""
+    count = collections.Counter()
+    for t in tris:
+        for a, b in ((0, 1), (1, 2), (2, 0)):
+            count[frozenset((_key(t[a]), _key(t[b])))] += 1
+    out = []
+    for t in tris:
+        c = ((t[0][0] + t[1][0] + t[2][0]) / 3, (t[0][2] + t[1][2] + t[2][2]) / 3)
+        for a, b in ((0, 1), (1, 2), (2, 0)):
+            if count[frozenset((_key(t[a]), _key(t[b])))] != 1:
+                continue
+            dx, dz = t[b][0] - t[a][0], t[b][2] - t[a][2]
+            ln = math.hypot(dx, dz)
+            if ln < 1e-6:
+                continue
+            nx, nz = -dz / ln, dx / ln          # left of a -> b
+            if (c[0] - t[a][0]) * nx + (c[1] - t[a][2]) * nz > 0:   # the triangle's inside is on the left: turn the edge round
+                out.append((t[b], t[a], (dz / ln * -1 * -1 and dz / ln, -dx / ln)))
+            else:
+                out.append((t[a], t[b], (nx, nz)))
+    return out
+
+
+def chains(edges):
+    """Edges joined end to end where they run on (their outward sides within 30 degrees): [[edge]] in order along the rim."""
+    start = collections.defaultdict(list)
+    for k, (a, b, n) in enumerate(edges):
+        start[_key(a)].append(k)
+    used, out = set(), []
+    nxt = {}
+    for k, (a, b, n) in enumerate(edges):
+        for j in start.get(_key(b), ()):
+            if j != k and edges[j][2][0] * n[0] + edges[j][2][1] * n[1] > 0.866:
+                nxt.setdefault(k, j)
+    has_prev = set(nxt.values())
+    for k in range(len(edges)):
+        if k in used or k in has_prev:
+            continue
+        run, j = [], k
+        while j is not None and j not in used:
+            used.add(j)
+            run.append(edges[j])
+            j = nxt.get(j)
+        out.append(run)
+    for k in range(len(edges)):      # a closed outline: no first edge
+        if k not in used:
+            run, j = [], k
+            while j is not None and j not in used:
+                used.add(j)
+                run.append(edges[j])
+                j = nxt.get(j)
+            out.append(run)
+    return out
+
+
+def pieces(chain):
+    """[(a, b, top_a, top_b, n, s0, s1)] quarter-tile pieces along a chain: xz ends, the rim's heights at them, the outward unit vector, the arc length at each end."""
+    out, s = [], 0.0
+    for a, b, n in chain:
+        ln = math.hypot(b[0] - a[0], b[2] - a[2])
+        k = max(1, int(math.ceil(ln / PIECE - 1e-9)))
+        for i in range(k):
+            u0, u1 = i / k, (i + 1) / k
+            pa = (a[0] + (b[0] - a[0]) * u0, a[2] + (b[2] - a[2]) * u0)
+            pb = (a[0] + (b[0] - a[0]) * u1, a[2] + (b[2] - a[2]) * u1)
+            out.append((pa, pb, a[1] + (b[1] - a[1]) * u0, a[1] + (b[1] - a[1]) * u1, n, s + ln * u0, s + ln * u1))
+        s += ln
+    return out
+
+
+class Map:
+    """What the rule reads of one map: its plates, what closes a probe, FireRed's tiles, the height grid and the placed buildings."""
+
+    def __init__(self, fm, plate_tris, solid_tris, grid, res, holes=(), buildings=()):
+        self.fm, self.grid, self.res = fm, grid, res
+        self.tiles = fm['tiles']
+        self.plate = plates(plate_tris)
+        self.index = Index([t for _, t in self.plate])
+        self.sheet = Index([t for t in plate_tris if abs(_normal_y(t)) >= 0.5 and _normal_y(t) > 0])
+        self.solid = Index(solid_tris)
+        self.buildings = buildings
+        self.holes = {(i, j) for j, row in enumerate(holes or ()) for i, v in enumerate(row) if v is True or v == '1'}
+        self.warps = {tuple(w['at']) for w in fm.get('warps') or [] if w.get('at')}
+
+    def ground(self, x, z):
+        return terrain.sample(self.res, self.grid, x, z)
+
+    def tile(self, x, z):
+        cx, cz = area_rules.cell_of(x, z)
+        if 0 <= cz < len(self.tiles) and 0 <= cx < len(self.tiles[0]):
+            return self.tiles[cz][cx]
+        return None
+
+    def walkable(self, x, z):
+        t = self.tile(x, z)
+        return t is not None and t not in 'XWL'
+
+    def is_hole(self, x, z):
+        return (int(math.floor((x + 0.5) * self.res)), int(math.floor((z + 0.5) * self.res))) in self.holes
+
+    def foot(self, x, z, below):
+        """The highest ground under (x, z) that is under `below`: a plate's, else the height grid's; None when neither is."""
+        best = None
+        for t in self.index.at(x, z):
+            h = _height_at(t, x, z)
+            if h is not None and h <= below and (best is None or h > best):
+                best = h
+        g = self.ground(x, z)
+        if g <= below and (best is None or g > best):
+            best = g
+        return best
+
+    def sees_ground(self, p, n):
+        for deg in range(-SEE_SPREAD, SEE_SPREAD + 1, 15):
+            r = math.radians(deg)
+            dx, dz = n[0] * math.cos(r) - n[1] * math.sin(r), n[0] * math.sin(r) + n[1] * math.cos(r)
+            d = 0.75
+            while d <= SEE_FAR:
+                if self.walkable(p[0] + dx * d, p[1] + dz * d) and self.tile(p[0] + dx * d, p[1] + dz * d) != 'L':
+                    return True
+                d += 0.5
+        return False
+
+    def judge(self, pc):
+        """None when the piece is open, else the reason it is not (a short word) ; the foot is returned in the second place."""
+        pa, pb, ta, tb, n, _, _ = pc
+        p = ((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2)
+        y = (ta + tb) / 2
+        out = (p[0] + n[0] * 0.05, p[1] + n[1] * 0.05)
+        for t in self.sheet.at(*out):                       # a sheet goes on at this height: a seam
+            h = _height_at(t, *out)
+            if h is not None and abs(h - y) <= CONT_TOL:
+                return 'seam', None
+        q = (p[0] + n[0] * 0.5, p[1] + n[1] * 0.5)
+        foot = self.foot(q[0], q[1], y - 0.02)
+        if foot is None:
+            return 'no foot', None
+        if y - foot <= CENTRE_STEP:
+            return 'low', foot
+        if y - foot > MAX_DROP:
+            return 'no foot within %g' % MAX_DROP, foot
+        if any(self.tile(p[0] + n[0] * d, p[1] + n[1] * d) == 'W' for d in (0.5, 1.0, 1.5)):      # the shore's own rules (W8, rule I) own what stands this near water
+            return 'water', foot
+        if 'L' in (self.tile(*q), self.tile(p[0] - n[0] * 0.5, p[1] - n[1] * 0.5)):
+            return 'ledge', foot
+        for bx0, bx1, bz0, bz1, _ in self.buildings:
+            if bx0 - 0.1 <= p[0] <= bx1 + 0.1 and bz0 - 0.1 <= p[1] <= bz1 + 0.1:
+                return 'door', foot
+        if self.is_hole(*p) or self.is_hole(p[0] + n[0] * HOLE_NEAR, p[1] + n[1] * HOLE_NEAR):
+            return 'game ground', foot
+        inner = (p[0] - n[0] * 0.5, p[1] - n[1] * 0.5)
+        if area_rules.cell_of(*inner) in self.warps or (self.walkable(*inner) and self.ground(*inner) <= y - WAY_UNDER):
+            return 'way under', foot
+        d = 0.3
+        while d <= OVER_REACH:
+            r = (p[0] + n[0] * d, p[1] + n[1] * d)
+            for t in self.sheet.at(*r):
+                h = _height_at(t, *r)
+                if h is not None and h > y + CONT_TOL:
+                    return 'inside the hill', foot
+            d += 0.3
+        if not self.sees_ground(p, n):
+            return 'faces nobody', foot
+        p0, p1 = (p[0] + n[0] * PROBE_OUT, p[1] + n[1] * PROBE_OUT), (p[0] - n[0] * PROBE_IN, p[1] - n[1] * PROBE_IN)
+        seen = {}
+        for t in self._near(p0, p1):
+            seen[id(t)] = t
+        h = foot + PROBE_STEP / 2
+        while h < y - 0.05:
+            if not any(_crosses(t, h, p0, p1) for t in seen.values()):
+                return None, foot
+            h += PROBE_STEP
+        return 'closed', foot
+
+    def _near(self, p0, p1):
+        cells = {(int(math.floor(x)), int(math.floor(z))) for x in (p0[0], p1[0], (p0[0] + p1[0]) / 2) for z in (p0[1], p1[1], (p0[1] + p1[1]) / 2)}
+        out = []
+        for c in cells:
+            out += [self.solid.tris[k] for k in self.solid.cells.get(c, ())]
+        return out
+
+
+def plan(m, log=lambda s: None):
+    """[(a, b, top_a, top_b, bottom, n, s0, s1, plate tri)]: the skirt faces of a map; `a`, `b` the xz ends 0.03 inside the rim."""
+    faces, stopped = [], collections.Counter()
+    for chain in chains(boundary_edges([t for _, t in m.plate])):
+        run = []
+
+        def close():
+            if sum(math.dist(f[0], f[1]) for f in run) >= MIN_RUN:
+                faces.extend(run)
+            run.clear()
+        for pc in pieces(chain):
+            why, foot = m.judge(pc)
+            if why is not None:
+                stopped[why] += 1
+                close()
+                continue
+            pa, pb, ta, tb, n, s0, s1 = pc
+            mid = ((pa[0] + pb[0]) / 2 - n[0] * 0.05, (pa[1] + pb[1]) / 2 - n[1] * 0.05)
+            under = [(abs(h - (ta + tb) / 2), id(t), t) for t in m.index.at(*mid) for h in [_height_at(t, *mid)] if h is not None]
+            tri = min(under)[2] if under else None
+            run.append(((pa[0] - n[0] * INSET, pa[1] - n[1] * INSET), (pb[0] - n[0] * INSET, pb[1] - n[1] * INSET), ta, tb, foot, n, s0, s1, tri))
+        close()
+    if faces:
+        log('%d face(s); stopped pieces %s' % (len(faces), dict(stopped)))
+    return faces
+
+
+def write_skirt(path, groups):
+    """`<map>_skirt.glb`: one vertical quad per face, looking outward, in the material each group names. `groups`: [((src file, material name), [face], rate)] with a face
+    (a, b, top_a, top_b, bottom, n, s0, s1); the picture runs along the rim (u = arc length x rate) and up the wall (v = -y x rate), at the donor's own rate."""
+    out = glb_merge.Out()
+    prims = []
+    for (src, name), faces, rate in groups:
+        j, b = glb_merge.read(src)
+        mi = next(k for k, mt in enumerate(j['materials']) if mt.get('name') == name)
+        material = wet_rules._copy_material(out, j, b, mi)
+        pos, uvs, idx, normals = [], [], [], []
+        for (a, c, ta, tc, bot, n, s0, s1, *_) in faces:
+            base = len(pos)
+            quad = [(a[0], bot, a[1]), (c[0], bot, c[1]), (c[0], tc, c[1]), (a[0], ta, a[1])]
+            e1 = [quad[1][k] - quad[0][k] for k in range(3)]
+            e2 = [quad[2][k] - quad[0][k] for k in range(3)]
+            nrm = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2])
+            flip = (nrm[0] * n[0] + nrm[1] * n[1]) < 0
+            for (x, y, z), s in zip(quad, (s0, s1, s1, s0)):
+                pos.append((x, y, z))
+                uvs.append((s * rate, -y * rate))
+                normals.append((float(n[0]), 0.0, float(n[1])))
+            idx += ([base, base + 2, base + 1, base, base + 3, base + 2] if flip else [base, base + 1, base + 2, base, base + 2, base + 3])
+        prims.append(dict(attributes=dict(POSITION=wet_rules._acc(out, pos, 'VEC3', 5126, 34962, True), NORMAL=wet_rules._acc(out, normals, 'VEC3', 5126, 34962),
+                                          TEXCOORD_0=wet_rules._acc(out, uvs, 'VEC2', 5126, 34962)),
+                          indices=wet_rules._acc(out, [(k,) for k in idx], 'SCALAR', 5125, 34963), material=material, mode=4))
+    out.j['meshes'].append(dict(name='riser_skirt', primitives=prims))
+    out.j['nodes'].append(dict(name='riser_skirt', mesh=0))
+    out.j['scenes'][0]['nodes'].append(0)
+    out.save(path)
+    return dict(meshes=1, materials=len(out.j['materials']), images=len(out.j.get('images', [])), skipped=[])
+
+
+def _steep(t):
+    return abs(_normal_y(t)) < 0.3
+
+
+class Looks:
+    """The cliff picture a skirt wears, from the faces of the area scenes: (file, material name) and the picture's rate for each plate triangle."""
+
+    def __init__(self, faces_of, meta):
+        # faces_of: {file: [(full material, tri, uv, node)]}; meta: {id(plate tri): (file, node)}
+        self.meta = meta
+        self.node_mats = collections.defaultdict(collections.Counter)
+        self.steep = {}
+        self.rates = collections.defaultdict(list)
+        for f, faces in faces_of.items():
+            tris = []
+            for full, t, uv, node in faces:
+                own = full.split('|')[0]
+                if not _steep(t) or scenery_kinds.kind(own) == 'water' or scenery_kinds.standing_piece(own) is not None:
+                    continue
+                self.node_mats[(f, node)][full] += 1
+                tris.append((full, t))
+                for a, b in ((0, 1), (1, 2), (2, 0)):
+                    d = math.dist(t[a], t[b])
+                    if d > 0 and uv is not None:
+                        self.rates[(f, full)].append(math.dist(uv[a], uv[b]) / d)
+            self.steep[f] = Index([t for _, t in tris])
+            self.steep[f].full = [full for full, _ in tris]
+            self.steep[f].by_tri = {id(t): full for full, t in tris}
+
+    def of(self, face, fallback):
+        """(file, material name) for a face: the plate's own node's commonest steep material, else the nearest steep triangle's within 3 tiles, else `fallback()`."""
+        tri = face[8]
+        f, node = self.meta.get(id(tri), (None, None))
+        if f is not None and self.node_mats.get((f, node)):
+            return f, self.node_mats[(f, node)].most_common(1)[0][0]
+        if f is not None:
+            mx, mz = (face[0][0] + face[1][0]) / 2, (face[0][1] + face[1][1]) / 2
+            idx, best = self.steep[f], None
+            for cx in range(int(mx) - 3, int(mx) + 4):
+                for cz in range(int(mz) - 3, int(mz) + 4):
+                    for k in idx.cells.get((cx, cz), ()):
+                        t = idx.tris[k]
+                        d = math.hypot(sum(v[0] for v in t) / 3 - mx, sum(v[2] for v in t) / 3 - mz)
+                        if d <= 3 and (best is None or d < best[0]):
+                            best = (d, idx.full[k])
+            if best:
+                return f, best[1]
+        return fallback(face)
+
+    def rate(self, key):
+        r = sorted(self.rates.get(key, ()))
+        return r[len(r) // 2] if r else 1.0 / wet_rules.SIDE_UV
+
+
+SKIP_PLATE = ('_doors', '_water', '_foam', '_bed', '_bank', '_wet', '_skirt', '_fills')
+
+
+def left_alone(entry, fm):
+    return bool(entry.get('cave') or entry.get('ground') == 'firered' or fm.get('map_type') == 'MAP_TYPE_UNDERGROUND')
+
+
+def read_map(out, mid, entry, fm):
+    """The rule's reading of one map from its files (nothing written): (faces, Looks, area files) or None when the map is left alone or has no height file."""
+    import stand_in
+    hpath = os.path.join(out, mid + '_height.json')
+    if left_alone(entry, fm) or not os.path.exists(hpath):
+        return None
+    heights = json.load(open(hpath, encoding='utf-8'))
+    faces_of, meta, plate_tris, solid = {}, {}, [], []
+    for e in entry['scenes']:
+        f = os.path.join(out, os.path.basename(e['path']))
+        base = os.path.basename(f)
+        if not os.path.exists(f) or e.get('fills') or e.get('doors') or any(base.endswith(k + '.glb') for k in ('_doors', '_water', '_foam', '_bed', '_fills', '_skirt')):
+            continue
+        try:
+            faces = stand_in.glb_faces(f, detail=True)
+        except (struct.error, ValueError, KeyError):
+            continue                    # not a glb we can read (a made-up stub of a test): nothing to judge
+        is_area = not e.get('building') and not any(base.endswith(k + '.glb') for k in ('_bank', '_wet'))
+        for full, t, uv, node in faces:
+            own = full.split('|')[0]
+            if scenery_kinds.kind(own) in ('water', 'tree') or scenery_kinds.standing_piece(own) is not None:
+                continue
+            solid.append(t)
+            if is_area and scenery_kinds.is_ground(own) and _normal_y(t) >= 0.9:
+                plate_tris.append(t)
+                meta[id(t)] = (f, node)
+        if is_area:
+            faces_of[f] = faces
+    m = Map(fm, plate_tris, solid, heights['grid'], heights['res'], heights.get('holes'), [tuple(b[:5]) for b in heights.get('buildings', [])])
+    return m, Looks(faces_of, meta), list(faces_of)
+
+
+def apply(out, mid, fm, log=print, maps=None):
+    """The step on one map of `out`: `<map>_skirt.glb` and its scenery.json entry (wet_rules.MANIFEST, the map's own file in a worker). A cave, a map on
+    FireRed's own ground and a map that already names its skirt are left. True when a file was written."""
+    mpath = os.path.join(out, wet_rules.MANIFEST)
+    manifest = json.load(open(mpath, encoding='utf-8'))
+    entry = manifest[mid]
+    if any(os.path.basename(e['path']) == SKIRT_FILE % mid for e in entry['scenes']):
+        return False
+    read = read_map(out, mid, entry, fm)
+    if read is None:
+        return False
+    m, looks, files = read
+    got = plan(m, log=lambda s: log('%s: %s' % (mid, s)))
+    if not got:
+        return False
+    fallback = lambda face: wet_rules.bank_material(files, face[4])
+    groups = collections.OrderedDict()
+    for face in got:
+        pick = looks.of(face, fallback)
+        if pick is None:
+            continue
+        groups.setdefault(pick, []).append(face)
+    if not groups:
+        return False
+    dst = os.path.join(out, SKIRT_FILE % mid)
+    parts = [((f, name), fs, looks.rate((f, name))) for (f, name), fs in groups.items()]
+    info = write_skirt(dst, parts)
+    entry['scenes'].append(dict(path='letsgo/%s' % (SKIRT_FILE % mid),
+                                source='the riser skirt: a wall from the open rim of a plate of ground down to its foot, in the cliff picture of its own model',
+                                sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
+    with open(mpath + '.part', 'w', encoding='utf-8') as fh:
+        json.dump(manifest, fh, indent=1)
+    os.replace(mpath + '.part', mpath)
+    log('%s: riser skirt: %d face(s) in %s' % (mid, sum(len(fs) for _, fs, _ in parts), SKIRT_FILE % mid))
+    return True
