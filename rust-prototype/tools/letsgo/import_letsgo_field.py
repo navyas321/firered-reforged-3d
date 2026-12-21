@@ -34,6 +34,7 @@ The rules (design SCENERY-fitted-ten-areas, WORLD-reads-as-it-plays):
 - The height file carries, per cell, how much the area's models cover it (WR-2, WR-3).
 """
 import gc
+import glob
 import hashlib
 import json
 import math
@@ -6323,8 +6324,38 @@ DOOR_TABLE_ENV = 'FR3D_LETSGO_DOOR_TABLE'
 def door_table(models):
     """The doors (with their kinds) and the boxes of every model of the world table, as a part process's `candidates` needs them:
     {(area, model, root): Models.doors_of}. One model read at a time."""
-    keys = {(r['area'], r['model'], (r['root'][0], r['root'][1], SCALE)) for rows in plan().values() for r in rows}
-    return {k: models.doors_of(*k) for k in sorted(keys)}
+    return {k: models.doors_of(*k) for k in door_keys()}
+
+
+def door_keys():
+    """The models of the world table, sorted: (area, model, root) for each."""
+    return sorted({(r['area'], r['model'], (r['root'][0], r['root'][1], SCALE)) for rows in plan().values() for r in rows})
+
+
+_DOOR_MODELS = None      # a door-table worker's own Models, over a work folder of its own (no two processes write one)
+
+
+def _door_start(romfs, work):
+    global _DOOR_MODELS
+    _DOOR_MODELS = Models(romfs, os.path.join(work, 'doors-%d' % os.getpid()))
+
+
+def _door_unit(key):
+    """One model of the table: its doors and boxes (Models.doors_of), made in a worker."""
+    return _DOOR_MODELS.doors_of(*key)
+
+
+def door_table_in_workers(romfs, work, n=None):
+    """door_table, the models read by worker processes (par.run_ordered) instead of one after another in the parent while every other process waits (98 s of the
+    1221 import's 104 s door handover): each model's doors depend on that model alone, so the table is the same, in the same order. Each worker reads over a work
+    folder of its own, taken away again."""
+    keys = door_keys()
+    try:
+        made = par.run_ordered(_door_unit, keys, n=n, initializer=_door_start, initargs=(romfs, work))
+    finally:
+        for f in glob.glob(os.path.join(glob.escape(work), 'doors-*')):
+            shutil.rmtree(f, ignore_errors=True)
+    return dict(zip(keys, made))
 
 
 def hand_over_doors(romfs, work, log=print):
@@ -6343,7 +6374,7 @@ def hand_over_doors(romfs, work, log=print):
             log(f'door table: the doors of {len(door_table_file.read(path))} models of the table, from the cache (key {k[:12]})')
             log(step_clock.startup_line())
             return path
-    table = door_table(Models(romfs, work))
+    table = door_table_in_workers(romfs, work)
     door_table_file.write(path, table)
     if cache:
         import_cache.put_file(cache, 'door-table', k, path)

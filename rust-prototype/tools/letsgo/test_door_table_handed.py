@@ -156,7 +156,8 @@ def test_a_whole_run_makes_the_table_once_whatever_the_number_of_parts():
             return real_door_table(models)
 
         f.Models = lambda romfs, work: MadeModels(work)
-        mp.setattr(f, 'door_table', counted)
+        # the table is made by worker processes (door_table_in_workers), which cannot see this stand-in Models: the call is made here, over the same stand-in
+        mp.setattr(f, 'door_table_in_workers', lambda romfs, work: counted(f.Models(romfs, work)))
         mp.setenv('FR3D_LETSGO_RELEASED_DONE', '1')
         mp.delenv(f.DOOR_TABLE_ENV, raising=False)
         mp.setattr(f, 'MAPS', {'a': {}, 'b': {}, 'c': {}, 'd': {}, 'e': {}})
