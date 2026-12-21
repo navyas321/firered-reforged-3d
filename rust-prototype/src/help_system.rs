@@ -80,7 +80,8 @@ pub struct Moment {
     pub battle_or_transition: bool,
     /// The egg hatching or the evolution scene is up.
     pub hatching_or_evolving: bool,
-    /// A script is running (the ferry's crossing among them). FireRed turns the help off only for the ferry; here every script holds the field, which is the stricter rule.
+    /// A script is running and no one is talking (a walk, a fade, a crossing). FireRed turns the help off only for the ferry; here the help
+    /// opens over a script's words, where the field's clocks stop under it, and not over a script's moves.
     pub scripted: bool,
 }
 
@@ -230,7 +231,7 @@ mod tests {
             ("the title screen", Moment { title: true, ..Moment::default() }),
             ("the battle's transition and the battle", Moment { battle_or_transition: true, ..Moment::default() }),
             ("an egg hatching or an evolution", Moment { hatching_or_evolving: true, ..Moment::default() }),
-            ("a script, the ferry's crossing among them", Moment { scripted: true, ..Moment::default() }),
+            ("a script that moves, the ferry's crossing among them", Moment { scripted: true, ..Moment::default() }),
         ] {
             assert!(!enabled_at(m), "{name}: off");
         }
