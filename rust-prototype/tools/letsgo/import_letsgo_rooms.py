@@ -3852,6 +3852,13 @@ def make_rooms(run, rooms, log=print, announce=None):
                                 # counters with the gate's floor between, is no counter). Not in a shipped room (RC-24).
                                 if not fixed and o not in mdl.objects:
                                     cands += [(rank0, t, mdl.extent([t])) for t in mdl.twins(o)]
+                        # statues-body: a part of identical whole figures (a donor's `statue_set`) offers each figure as a candidate in every place, not only the
+                        # room's own: a named piece or another building's statue is the figure on its pedestal, never the whole row of them.
+                        if place != "own room" and info["class"] == "piece":
+                            for rank0, o, _ in list(cands):
+                                part = mdl.objects[o][0] if o in mdl.objects else o
+                                if o not in mdl.objects and len(mdl.lumps(part)) >= MANY_LUMPS:
+                                    cands += [(rank0, g, mdl.extent([g])) for g in mdl.figure_copies(part)]
                         for rank, bone, e in cands:
                             if info["class"] in ("piece", "cushion") and e[1][0] > 150:
                                 continue  # on the wall, not standing
