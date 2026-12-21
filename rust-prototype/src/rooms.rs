@@ -318,6 +318,11 @@ pub fn thin_walls(map: &Map) -> bool {
 /// along the partition's foot (the Cinnabar Gym's long ledge, `look-cinnabar-gym-black-gap-under-left-l`). The room lays floor there.
 /// Read from the drawn walls themselves: a whole cell of `plan.walls` whose only drawn wall is a `PARTITION` across it.
 pub fn partition_floor(map: &Map, plan: &Plan) -> Vec<Cell> {
+    partition_floor_parts(map, plan).0
+}
+
+/// The partition floor and how many of its cells came from the one-cell rule (the rest are the thick-wall cells).
+fn partition_floor_parts(map: &Map, plan: &Plan) -> (Vec<Cell>, usize) {
     let drawn = drawn_walls(map, plan);
     let mut out = Vec::new();
     for b in &plan.walls {
@@ -336,8 +341,47 @@ pub fn partition_floor(map: &Map, plan: &Plan) -> Vec<Cell> {
             }
         }
     }
-    out
+    let thin = out.len();
+    // silph9f-black-slot: a wall MORE than one cell thick with floor on both sides is drawn as a partition on each face (`drawn_walls`) and nothing between: the
+    // cells between them are an open black slot (Silph Co. 9F, x 16..17 beside the machine). Floor under the whole thickness, the one-cell rule's answer.
+    let floor: std::collections::HashSet<Cell> = plan.floor.iter().copied().collect();
+    let solid: std::collections::HashSet<Cell> = plan.walls.iter().filter(|b| b.height != LEDGE && (b.rect.size()[0] - 1.).abs() < 0.01 && (b.rect.size()[1] - 1.).abs() < 0.01).map(|b| {
+        let [x, z] = b.rect.centre();
+        Cell(x.round() as i32, z.round() as i32)
+    }).collect();
+    let mut cells: Vec<Cell> = solid.iter().copied().collect();
+    cells.sort_by_key(|c| (c.1, c.0));
+    for c in cells {
+        if out.contains(&c) || floor.contains(&c) {
+            continue;
+        }
+        // Something stands in or hangs on the cell: its whole box is drawn, nothing is open.
+        if plan.pieces.iter().any(|p| (p.class != Class::Wall && !p.stand && p.rect.covers(c) > 0.5) || (p.class == Class::Wall && p.cells.contains(&c))) {
+            continue;
+        }
+        let between = |d: Cell| {
+            let mut n = c;
+            for k in 1..=THICK_WALL_MAX {
+                n = n.offset(d);
+                if floor.contains(&n) {
+                    return Some(k);
+                }
+                if !solid.contains(&n) {
+                    return None;
+                }
+            }
+            None
+        };
+        let slot = |d: Cell| matches!((between(d), between(Cell(-d.0, -d.1))), (Some(a), Some(b)) if a + b >= 3);
+        if slot(Cell(1, 0)) || slot(Cell(0, 1)) {
+            out.push(c);
+        }
+    }
+    (out, thin)
 }
+
+/// The thickest wall (cells) `partition_floor` looks across for floor on both sides.
+const THICK_WALL_MAX: usize = 6;
 
 /// The walls as drawn. A building's walls (every room rooms.json builds but the tunnel) are thin partitions (`PARTITION`): on each edge
 /// of a wall cell that faces the room, standing on the plane the whole cell's face stood on (what hangs on a wall stays put); a cell
@@ -3774,6 +3818,57 @@ mod tests {
         p.floor.push(Cell(4, 3));
         p.walls.retain(|b| b.rect != Rect::of_cell(Cell(4, 3)));
         assert!(!partition_floor(m, &p).contains(&Cell(4, 3)), "a floor cell is not a wall cell");
+    }
+
+    /// silph9f-black-slot: a wall two or more cells thick with floor on both sides is two partitions with nothing between them (Silph Co. 9F, x 16..17 beside the
+    /// machine: an open black slot). The cells between get floor; an outer wall (floor on one side only) and a floor cell get none.
+    #[test]
+    fn a_thick_wall_drawn_as_two_partitions_has_floor_between_them() {
+        let w = world();
+        let m = *built_maps(&w).iter().find(|m| m.width() >= 10 && m.height() >= 9).expect("a built room with room for the walls");
+        assert!(thin_walls(m), "the premise: the room's walls are drawn as partitions");
+        let wall = |c: Cell| WallBox { rect: Rect::of_cell(c), height: WALL_HIGH };
+        let mut p = Plan::default();
+        // x = 4..5 is a two-cell wall, x = 8..10 a three-cell one, each with floor on both sides; x = 0..1 an outer wall with floor on its east side only.
+        for z in 2..=7 {
+            for x in [4, 5, 8, 9, 10, 0, 1] {
+                p.walls.push(wall(Cell(x, z)));
+            }
+            for x in [3, 6, 7, 11, 2] {
+                p.floor.push(Cell(x, z));
+            }
+        }
+        let got = partition_floor(m, &p);
+        for z in 3..=6 {
+            for x in [4, 5, 8, 9, 10] {
+                assert!(got.contains(&Cell(x, z)), "({x}, {z}) lies between two partitions: floor");
+            }
+            for x in [0, 1, 2, 3, 6, 7, 11] {
+                assert!(!got.contains(&Cell(x, z)), "({x}, {z}) is an outer wall or already floor: none");
+            }
+        }
+        let mut once = got.clone();
+        once.sort_by_key(|c| (c.0, c.1));
+        once.dedup();
+        assert_eq!(once.len(), got.len(), "no cell twice");
+    }
+
+    /// silph9f-black-slot on the real room: Silph Co. 9F's wall x 16..17 (rows 8..18, floor on both sides) has floor between its partitions, whichever the rooms built.
+    /// A built room census (`SLOT_CENSUS=1 cargo test ... -- --nocapture`) prints every built room that has such cells.
+    #[test]
+    fn silph_9f_has_floor_in_its_thick_wall() {
+        let w = world();
+        let census = std::env::var("SLOT_CENSUS").is_ok();
+        for m in built_maps(&w) {
+            let p = plan(m);
+            let (got, thin) = partition_floor_parts(m, &p);
+            if census {
+                println!("SLOT {} {}", m.id, got.len() - thin);
+            }
+            if m.id == "silph_co_9f" {
+                assert!(got.contains(&Cell(16, 10)) && got.contains(&Cell(17, 10)), "the slot beside the machine is floor: {got:?}");
+            }
+        }
     }
 
     /// RC-27: Misty's pool is water, not floor: the water cells of Cerulean's gym (one may surf on them, as FireRed's) are in the
