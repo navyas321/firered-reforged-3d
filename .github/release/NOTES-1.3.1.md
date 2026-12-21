@@ -64,7 +64,12 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **A rock on the border between two Sevii maps** has its side toward the land of the map beside it, and the foot of that side is grass only beside a cell you can walk on.
 - **Cerulean Cave 1F:** bank faces look toward the water, and the pool's rim keeps its sheet and has a bed.
 - **Water Labyrinth has a bank and a bed.** The island of grass and path no longer stands as a thin sheet over the sea.
+- **Every shore has its bank.** A map with water whose shore edges had no face down to the water now gets one, so Water Labyrinth, One Island, Treasure Beach and Sevault Canyon have their banks where the rock or sand stops.
 - **Cave floors lie at their own height.** A walked cell of a cave floor, or of the S.S. Anne's dock, is no longer pulled up the rock beside it, which tore Victory Road 1F's sand into folded sheets with holes.
+- **A cave's floor has no unmade gap.** The last pass that lets the game draw its own ground where the finished files hold none now covers caves, on eleven cave maps, so a cell one walks on, such as Mt. Moon 1F's (4, 5), is no longer left with nothing.
+- **No rock with grass on its top stands in a cave.** Seafoam's ice, Mt. Moon and Diglett's Cave took stones from the outdoor model, some grass-topped; a cave now takes bare rock only, on fourteen maps.
+- **No dark crack where two floor pieces of a cave meet.** The higher piece has a thin wall down to the lower one, on eleven caves, as on Victory Road 3F on the way to the League.
+- **A gap in the ground one walks on runs from the path to the hill.** Where Let's Go has no ground under a stretch of walked cells the game draws its own, and it no longer takes one flat height that could stand a step over the path: the flat brown sheets over grass, pond and slope on Route 22 and the like are gone, on 26 maps.
 - **Mt. Ember's plateau fades with the camera** when its flat top lies over RED's head, so it no longer hides him whole.
 - **The pond in Fuchsia City has no dark patch.** The ground under a pond or the sea takes no shadow of a building beside it.
 - **Rocket Hideout B2F's elevator door** is cut away when its car stands between the camera and RED, as furniture is.
@@ -114,7 +119,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 Your saves and settings are kept. Click **Update** in the new setup; these changes are in the made files, so Setup remakes what they touch from your own game files:
 
 - **Adding Brilliant Diamond now works as 1.3.0 said.** Setup reads the game file directly, as it does Let's Go's, and no longer unpacks the whole game first. In 1.3.0 this did not work and Setup took the slow way.
-- Maps: cave floors, Sevii rock under houses, blocked cells, Water Labyrinth's bank, seam steps and border walls, ground drawn once, dirt paths, ledges, fences, trees and props over paths, back doors, the Tower, the Lab, Bill's cottage and the huts of Routes 5 to 8, caves' water, falls, stairs and ladders, Sevii banks, the S.S. Anne's dock, Route 12's pier, the floor under ponds, holes in the ground, gaps in the ground, sea beds and banks, foam, sea sheets, ledge rows, cave gates, soil edges, Nugget Bridge.
+- Maps: cave floors and stones, cave floor cracks, Sevii rock under houses, blocked cells, shore banks, gaps in the ground the game draws, seam steps and border walls, ground drawn once, dirt paths, ledges, fences, trees and props over paths, back doors, the Tower, the Lab, Bill's cottage and the huts of Routes 5 to 8, caves' water, falls, stairs and ladders, Sevii banks, the S.S. Anne's dock, Route 12's pier, the floor under ponds, holes in the ground, gaps in the ground, sea beds and banks, foam, sea sheets, ledge rows, cave gates, soil edges, Nugget Bridge.
 - Rooms: statues, free-standing machines, the Pokémon Centers' stairs and most rooms' back walls, stairs and roofs, the Route 5 Day Care, computers, wall things and windows, counters and shelves, Vermilion's Gym, Professor Oak's Lab, five houses' kitchens.
 
 ### What you get
@@ -159,7 +164,7 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - Game: The game can still pause for a moment as you cross from one map into the next: it is meant to be shorter now, but that has not been measured on this version, and a short one can still show.
 - Story: Some of what comes after the credits has not been played through yet: the second League run, the Trainer Tower, ARTICUNO, Navel Rock and Birth Island, the Master Trainers and MELTAN.
 - Maps: Seafoam Islands B3F: the fall to the floor below is drawn as a smooth steep slope, the floor is plates with ragged edges, a flat blue slab floats over the stairs, and by the water a rock slab hangs over the way at head height, with planks and bushes in the ice.
-- Maps: Celadon City: the condo's back door and the Safari Zone's entrance are drawn as plain blocks, and two plain cubes fill a fountain's basin.
+- Maps: Celadon City: the condo's back door is drawn as a plain block, and two plain cubes fill a fountain's basin.
 - Maps: Saffron City's connection road: a flat sheet of grass slants up over the hedges beside the road, thin black lines lie on the grass, and see-through sheets hang over the road.
 - Rooms: Some furniture is the wrong object or a cut piece: the Trainer Tower's lobby, the Route 5 Day Care, and a disc over the machines in Vermilion City's Gym. In Silph Co. 9F the floor between two low walls is an open black slot, and the Pewter Museum's glass cases are empty.
 

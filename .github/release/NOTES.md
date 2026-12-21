@@ -99,7 +99,7 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - Game: The game can still pause for a moment as you cross from one map into the next: it is meant to be shorter now, but that has not been measured on this version, and a short one can still show.
 - Story: Some of what comes after the credits has not been played through yet: the second League run, the Trainer Tower, ARTICUNO, Navel Rock and Birth Island, the Master Trainers and MELTAN.
 - Maps: Seafoam Islands B3F: the fall to the floor below is drawn as a smooth steep slope, the floor is plates with ragged edges, a flat blue slab floats over the stairs, and by the water a rock slab hangs over the way at head height, with planks and bushes in the ice.
-- Maps: Celadon City: the condo's back door and the Safari Zone's entrance are drawn as plain blocks, and two plain cubes fill a fountain's basin.
+- Maps: Celadon City: the condo's back door is drawn as a plain block, and two plain cubes fill a fountain's basin.
 - Maps: Saffron City's connection road: a flat sheet of grass slants up over the hedges beside the road, thin black lines lie on the grass, and see-through sheets hang over the road.
 - Rooms: Some furniture is the wrong object or a cut piece: the Trainer Tower's lobby, the Route 5 Day Care, and a disc over the machines in Vermilion City's Gym. In Silph Co. 9F the floor between two low walls is an open black slot, and the Pewter Museum's glass cases are empty.
 
