@@ -7970,9 +7970,13 @@ mod seam_tint_tests {
         fn a_raw_mesh_put_back_is_lifted_at_once_though_the_scene_is_not_made_again() {
             let mut f = read_again();
             assert_eq!(ys(&f.w, f.sea.id()), vec![0.; 3], "read again: raw");
-            f.w.run_system_once(super::super::unsettle_modified_scenes).unwrap();
+            // One schedule run twice, like the game's Update: the system's message reader keeps its place between runs. (`run_system_once` builds a
+            // fresh reader each call, which reads the same message again; that is the harness, not the game.)
+            let mut update = Schedule::default();
+            update.add_systems(super::super::unsettle_modified_scenes);
+            update.run(&mut f.w);
             assert_eq!(ys(&f.w, f.sea.id()), vec![0.5; 3], "lifted exactly once, with no settle after it");
-            f.w.run_system_once(super::super::unsettle_modified_scenes).unwrap();
+            update.run(&mut f.w);
             assert_eq!(ys(&f.w, f.sea.id()), vec![0.5; 3], "a further run with no new message lifts nothing");
         }
         /// (b) The scene is made again too (Bevy did not drop the event): the instance's `settle` finds the mesh lifted and skips it. The order is the game's own: Update (the modified-scene system) runs before the SpawnScene schedule that makes the scene again.
