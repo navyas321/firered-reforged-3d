@@ -10674,6 +10674,84 @@ mod four_island_scene_tests {
         Err(format!("still busy: locked {} dialogue {} entering {} waiting {} {}", s.game.script_locked, s.game.dialogue.is_some(), f.entering(), f.waiting_on(), f.stall_report()))
     }
 
+    /// Four Island's people as the scene has them: the field's actors for the map, the game on it, and the rival's (local id 10) own movement.
+    fn island() -> (Field, firered_native_prototype::Game, Session, firered_native_prototype::World) {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "four_island");
+        game.map = "four_island".into();
+        game.position = Cell(12, 13);
+        let session = Session::new_game(Default::default(), &mut game, &world);
+        let mut field = Field::new(0);
+        field.actors.load(&field.actor_data, "four_island", &session.state, &[]).unwrap();
+        (field, game, session, world)
+    }
+    fn tick(field: &mut Field, game: &mut firered_native_prototype::Game, world: &firered_native_prototype::World, frames: u32) {
+        let around = firered_native_prototype::actors::Around { world, frozen: true, selected: 0 };
+        for _ in 0..frames {
+            field.actors.tick(&field.data, game, &around).unwrap();
+        }
+    }
+
+    /// FireRed: a removed object's movement ends with it (RemoveObjectAndFreeTempObjEventId frees the object; its movement script is
+    /// no more). A person taken off the map while his walk is still under way holds no movement task, so the script's end is not held by him.
+    #[test]
+    fn a_person_taken_off_the_map_mid_walk_holds_no_movement_task() {
+        let (mut field, mut game, mut session, world) = island();
+        let exit = field.data.label("FourIsland_Movement_RivalExit").unwrap();
+        field.actors.apply(10, exit, &game);
+        tick(&mut field, &mut game, &world, 5);
+        assert!(field.actors.busy(), "the walk is under way");
+        field.actors.command(&mut session.state, "removeobject", 10, &[]).unwrap();
+        assert!(!field.actors.busy(), "tasks held by [{}]", field.actors.task_holders());
+    }
+
+    /// A scripted walk is not stopped by who stands in its way (the walk of a script goes through the cell: `step` asks for no collision), so a
+    /// person whose way is blocked by RED's cell still ends his task.
+    #[test]
+    fn a_scripted_walk_blocked_by_red_s_cell_still_ends() {
+        let (mut field, mut game, _session, world) = island();
+        let at = field.actors.actors.iter().find(|a| a.object.local_id == 10).unwrap().at;
+        game.position = Cell(at.0, at.1 + 1);
+        let exit = field.data.label("FourIsland_Movement_RivalExit").unwrap();
+        field.actors.apply(10, exit, &game);
+        tick(&mut field, &mut game, &world, 600);
+        assert!(!field.actors.busy(), "tasks held by [{}]", field.actors.task_holders());
+    }
+
+    /// RED's own task (applymovement 255) ends by itself, at the cell the free movement had him on or not.
+    #[test]
+    fn red_s_own_scripted_walk_ends() {
+        let (mut field, mut game, _session, world) = island();
+        let watch = field.data.label("FourIsland_Movement_PlayerWatchRivalExit").unwrap();
+        field.actors.apply(255, watch, &game);
+        assert!(field.actors.busy());
+        tick(&mut field, &mut game, &world, 600);
+        assert!(!field.actors.busy(), "tasks held by [{}]", field.actors.task_holders());
+    }
+
+    /// The check's Place onto Four Island from the Day Care's room (a map the field had taken in before): the scene plays and the hold ends.
+    #[test]
+    fn a_place_onto_four_island_from_another_map_plays_the_scene_out() {
+        let mut app = rig(8);
+        {
+            let mut sim = app.world_mut().resource_mut::<Simulation>();
+            sim.game.map = "four_island_day_care".into();
+            sim.game.position = Cell(6, 6);
+        }
+        for _ in 0..120 {
+            app.update();
+            app.world_mut().resource_mut::<Time>().advance_by(Duration::from_millis(8));
+        }
+        app.world_mut().resource_mut::<Simulation>().place("four_island", Cell(12, 13), Some(Cell(0, -1)));
+        for _ in 0..120 {
+            app.update();
+            app.world_mut().resource_mut::<Time>().advance_by(Duration::from_millis(8));
+        }
+        let r = mash(&mut app, 8, 12000);
+        assert!(r.is_ok(), "{r:?}");
+        assert_eq!(app.world().resource::<Session>().state.events.var_get(0x4086).unwrap(), 1, "the scene was played to its end");
+    }
+
     #[test]
     fn the_arrival_scene_ends_at_a_windows_frame_rate() {
         for frame_ms in [4_u64, 8, 16, 33] {
