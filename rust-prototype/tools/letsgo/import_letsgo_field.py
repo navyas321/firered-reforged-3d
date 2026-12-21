@@ -6346,10 +6346,10 @@ DOOR_TABLE_ENV = 'FR3D_LETSGO_DOOR_TABLE'
 def door_table(models):
     """The doors (with their kinds) and the boxes of every model of the world table, as a part process's `candidates` needs them:
     {(area, model, root): Models.doors_of}. One model read at a time."""
-    return {k: models.doors_of(*k) for k in door_keys()}
+    return {k: models.doors_of(*k) for k in table_model_keys()}
 
 
-def door_keys():
+def table_model_keys():
     """The models of the world table, sorted: (area, model, root) for each."""
     return sorted({(r['area'], r['model'], (r['root'][0], r['root'][1], SCALE)) for rows in plan().values() for r in rows})
 
@@ -6371,7 +6371,7 @@ def door_table_in_workers(romfs, work, n=None):
     """door_table, the models read by worker processes (par.run_ordered) instead of one after another in the parent while every other process waits (98 s of the
     1221 import's 104 s door handover): each model's doors depend on that model alone, so the table is the same, in the same order. Each worker reads over a work
     folder of its own, taken away again."""
-    keys = door_keys()
+    keys = table_model_keys()
     try:
         made = par.run_ordered(_door_unit, keys, n=n, initializer=_door_start, initargs=(romfs, work))
     finally:
