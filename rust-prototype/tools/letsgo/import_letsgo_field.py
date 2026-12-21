@@ -1121,25 +1121,16 @@ def lake_level(grid, res, offset, water, walk):
     return None if low is None else low - BANK
 
 
-def lake_levels(own_lake, fm, grid, res):
-    """Rule P: {water cell: where its lake stands, in tiles}: each group of four-neighbour water cells by its own walked shore (`lake_level`), so a pond
-    whose shore is fine is never moved by another's. {} for the sea (`own_lake` False)."""
+def lake_levels(own_lake, fm, grid, res, sea=()):
+    """Rule P: {water cell: where its lake stands, in tiles}: each group of four-neighbour water cells that is a pond (area_rules.pond_groups: on a map with sea
+    water, `sea` being that water, per group) by its own walked shore (`lake_level`), so a pond whose shore is fine is never moved by another's. {} for the
+    sea (`own_lake` False)."""
     if not own_lake:
         return {}
-    water = set(area_rules.cells_of(fm, 'W'))
     walk = {(x, z) for z in range(len(fm['tiles'])) for x in range(len(fm['tiles'][0]))
             if area_rules.walkable(fm, x, z) and fm['tiles'][z][x] not in 'WL'}
-    out, rest = {}, set(water)
-    while rest:
-        todo = [rest.pop()]
-        group = set(todo)
-        while todo:
-            c = todo.pop()
-            for n in ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1)):
-                if n in rest:
-                    rest.discard(n)
-                    group.add(n)
-                    todo.append(n)
+    out = {}
+    for group in area_rules.pond_groups(fm, sea):
         level = lake_level(grid, res, 0.0, group, walk)
         if level is not None:
             out.update({c: level for c in group})
@@ -4388,7 +4379,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         gf2glb.SEATED[0] = 0
         info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, water_lift=own_water_lift(md.get('own_sea'), (bridge_o if firered else md['offset'] + map_offset), bool(border_sea_cells(fm, maps, open_edge=True) & set(W_cells))),
                               water_to=sea_water_to(bool(md.get('own_sea')) and not stand and 'sea_root' not in md and bool(border_sea_cells(fm, maps, open_edge=True) & set(W_cells))), shift=md['shift'], skip_parts=skip,
-                              water_level=lake_level_at(lake_levels(bool(md.get('own_sea')) and not (stand or 'sea_root' in md or border_sea_cells(fm, maps, open_edge=True) & set(W_cells)), fm, grid, res), tx, tz),
+                              water_level=lake_level_at(lake_levels(bool(md.get('own_sea')) and not (stand or 'sea_root' in md), fm, grid, res, sea=border_sea_cells(fm, maps, open_edge=True) & set(W_cells)), tx, tz),
                               open_cut=cuts, cut_ground=cut_ground,
                               band=band, band_ground=(lambda n, cave=md['cave']: ground_material(n, cave)) if band else None,
                               flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, bridge_move=md.get('bridge_move'), soft=scenery_kinds.soft_of(md['cave']), leave_out=gf2glb.is_edge_card if md['cave'] else None,

@@ -105,15 +105,61 @@ def test_the_waves_of_a_pond_move_with_its_sheet_and_stay_above_it():
     assert extra == {0: -102.0, 1: -102.0, 2: 0.0}, extra
 
 
+# ---- the sea gate per water group (D-1287 'every pond'): a closed group of water cells is a pond even on a map that has sea water elsewhere
+
+def _world():
+    import register_areas
+    try:
+        return register_areas.world()
+    except FileNotFoundError as e:
+        print('skipped:', e)
+        return None
+
+
+def _sea(maps, mid):
+    return field.border_sea_cells(maps[mid], maps, open_edge=True)
+
+
+def test_route_6_pond_is_a_pond_though_its_map_has_sea_water():
+    maps = _world()
+    if maps is None:
+        return
+    sea = _sea(maps, 'route6')
+    assert sea, 'Route 6 has sea water at its south edge'
+    groups = field.area_rules.pond_groups(maps['route6'], sea)
+    assert [len(g) for g in groups] == [52] and (2, 23) in groups[0]
+
+
+def test_route_12_under_the_pier_vermilion_s_harbour_and_every_sea_group_stay_sea():
+    maps = _world()
+    if maps is None:
+        return
+    for mid in ('route12', 'vermilion', 'cerulean', 'cinnabar_island', 'route20', 'route21_north', 'route21_south', 'route13', 'route17', 'route18'):
+        assert field.area_rules.pond_groups(maps[mid], _sea(maps, mid)) == [], mid
+
+
+def test_a_group_that_meets_the_map_edge_or_lies_close_to_the_sea_is_sea_only_on_a_map_that_has_sea_water():
+    tiles = ['WWWWXXXXXXXXXXXXXXXX',          # the sea, at the left edge
+             'WWWW.XXXXXXXXXXXXXXXX',
+             'WWWW...XXXXXXXXXXXXXX',
+             '.....WW.....WW....WW.',          # a pond 3 cells from the sea, a closed pond far away, a lake at the right edge
+             '.....................']
+    fm = dict(id='t', tiles=tiles, behaviors=[0] * (len(tiles) * 20), connections=[], warps=[])
+    sea = {(x, z) for z in range(3) for x in range(4)}
+    far = {(12, 3), (13, 3)}
+    near = {(5, 3), (6, 3)}
+    edge = {(18, 3), (19, 3)}
+    assert [set(g) for g in field.area_rules.pond_groups(fm, sea)] == [far]
+    assert sorted(map(sorted, field.area_rules.pond_groups(fm))) == sorted(map(sorted, [far, near, edge, sea])), 'a map with no sea: every group of water is a pond, as before'
+
+
 # ---- the Setup row: every map on Let's Go's ground with a pond the importer levels (a map none of whose water is the one sea: the gate lake_levels is called under)
 
 def _pond_maps():
     import register_areas
     import test_walk_ground as tw
     maps = register_areas.world()
-    return sorted(m for m in tw.LETSGO_GROUND_MAPS
-                  if not (field.border_sea_cells(maps[m], maps, open_edge=True) & set(field.area_rules.cells_of(maps[m], 'W')))
-                  and field.area_rules.pond_groups(maps[m]))
+    return sorted(m for m in tw.LETSGO_GROUND_MAPS if field.area_rules.pond_groups(maps[m], _sea(maps, m)))
 
 
 def test_the_pond_row_names_the_maps_with_a_pond_computed_from_firereds_tiles():
@@ -121,8 +167,8 @@ def test_the_pond_row_names_the_maps_with_a_pond_computed_from_firereds_tiles():
     root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery')
     row = json.load(open(os.path.join(root, 'a-pond-stands-just-under-its-shore.json'), encoding='utf-8'))
     assert row['at'] == '1.2.2'
-    named = ['celadon', 'fuchsia', 'route10', 'route22', 'route23', 'route25', 'safari_zone_center', 'safari_zone_east', 'safari_zone_north', 'safari_zone_west', 'viridian']
-    assert sorted(row['areas']) == named
+    named = ['celadon', 'fuchsia', 'route6', 'route10', 'route22', 'route23', 'route25', 'safari_zone_center', 'safari_zone_east', 'safari_zone_north', 'safari_zone_west', 'viridian']
+    assert sorted(row['areas']) == sorted(named)
     try:
         got = _pond_maps()
     except FileNotFoundError as e:
