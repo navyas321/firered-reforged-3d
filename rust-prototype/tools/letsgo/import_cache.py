@@ -33,7 +33,7 @@ DOOR_TABLE_DATA = ('letsgo_roots.json', 'letsgo_kinds.json')
 RELEASED_DATA = ('letsgo_roots.json', 'letsgo_kinds.json')
 # (c) Bump a version when you cannot tell whether a change reaches the step (dynamic code, a file the lists do not name, a changed pinned input):
 DOOR_TABLE_CACHE_VERSION = 1
-RELEASED_CACHE_VERSION = 4      # 2: released_tree_cut cut nothing (c7f94c15); a result cached before is made again. 3: the door panels' leaves and their motion files; 4: a room machine's glass is written blend (G18)
+RELEASED_CACHE_VERSION = 5      # 5: the released maps tree cut decides on the file own triangles (1.3.1). 2: released_tree_cut cut nothing (c7f94c15); a result cached before is made again. 3: the door panels' leaves and their motion files; 4: a room machine's glass is written blend (G18)
 # (b) The door table: import_letsgo_field.door_table and plan, and what they call.
 DOOR_TABLE_FUNCTIONS = (
     # pictures written whole and renamed (door pictures once per run, 12-21)
@@ -172,7 +172,9 @@ RELEASED_FUNCTIONS = (
     ('import_letsgo_field', 'released_tree_cut'),
     ('import_letsgo_field', 'tree_cut_one'),
     ('import_letsgo_field', 'released_tree_doomed'),
+    ('import_letsgo_field', 'released_tree_decide'),
     ('released_trees', 'cut_triangles'),
+    ('released_trees', 'cut_by_primitive'),
     ('released_trees', 'released_ids'),
     ('world_fit', 'low_samples'),
     ('world_fit', 'low_samples_many'),

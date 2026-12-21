@@ -3401,6 +3401,29 @@ def released_tree_doomed(parts, fm, ground, root=(0.0, 0.0, 1.0)):
     return doomed
 
 
+def released_tree_decide(fm, ground, root):
+    """The released maps' tree cut on the file's own triangles (1.3.1; the model's triangles were looked for in the file by their place before, and the released
+    importer's per-tree lift and fit made none of them agree: Route 1 kept every low leaf). `decide(tris)` takes a tree primitive's triangles in file units and
+    returns a flag each, area_rules.low_crown_cut's rule on them: a triangle with a sample below head height over a cell one walks on, and a leaf card
+    (a vertex-joined group of at most CARD_TRIANGLES) whole when any of its triangles is. `root` (tx, tz, scale) puts the file's units in tiles; `ground(x, z)`
+    is the map's drawn ground. The trunk is another material (FieldObjectShader): it is not in the primitive."""
+    tx, tz, s = root
+
+    def decide(tris):
+        world = [tuple((v[0] * s + tx, v[1] * s, v[2] * s + tz) for v in t) for t in tris]
+        hit = []
+        for tri in world:
+            g = ground(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
+            hit.append(any(area_rules.walkable(fm, sx // world_fit.SUB, sz // world_fit.SUB) for sx, sz in world_fit.low_samples(tri, g)))
+        group = area_rules._vertex_groups(world)
+        size = {}
+        for gi in group:
+            size[gi] = size.get(gi, 0) + 1
+        taken = {gi for gi, h in zip(group, hit) if h and size[gi] <= area_rules.CARD_TRIANGLES}
+        return [h or gi in taken for h, gi in zip(hit, group)]
+    return decide
+
+
 def released_tree_cut(out, models, fms, log=print):
     """relfit (BUG-c7f94c15): the trees of each released map get the low-crown cut every other map's trees have (area_rules.low_crown_cut: the crown
     triangles below head height over a cell one walks on), taken out of the file's index buffers (released_trees.cut_triangles); nothing else of the files
@@ -3432,15 +3455,14 @@ def tree_cut_one(out, models, fms, mid):
     import released_trees
     lines = []
     root = released_root(mid, fms)
-    rec = models.get('area02', RELEASED_MODEL[mid], root)
     hj = json.load(open(os.path.join(out, mid + '_height.json'), encoding='utf-8'))
     ground = lambda x, z, hj=hj: terrain.sample(hj['res'], hj['grid'], x, z)
-    doomed = released_tree_doomed(models.aparts(rec), fms[mid], ground, root)
+    decide = released_tree_decide(fms[mid], ground, root)
     for f in sorted(os.listdir(out)):
         if re.fullmatch(re.escape(mid) + r'_\d+\.glb', f):
             path = os.path.join(out, f)
             before = open(path, 'rb').read()
-            after = released_trees.cut_triangles(before, doomed)
+            after = released_trees.cut_by_primitive(before, decide)
             if after != before:
                 open(path, 'wb').write(after)
                 lines.append(f'{f}: crown triangles below head height over a cell one walks on cut away (relfit)')

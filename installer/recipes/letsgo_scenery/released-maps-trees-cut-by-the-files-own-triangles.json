@@ -1,0 +1,10 @@
+{
+  "id": "released-maps-trees-cut-by-the-files-own-triangles",
+  "areas": [
+    "pallet",
+    "route1"
+  ],
+  "changes": "On Route 1 the trees' low leaves over the ground you walk on were never cut: the step that cut them looked each leaf up where the model has it, but the files of the first release lift and fit every tree on its own, so none was found. The cut now reads the leaves the file holds and takes those that hang below head height over a cell you walk on, as on every other map.",
+  "gains": "Route 1 (and Pallet Town) have no leaves at head height over the ground you walk on",
+  "at": "1.3.1"
+}
