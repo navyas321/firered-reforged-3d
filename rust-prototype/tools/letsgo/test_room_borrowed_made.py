@@ -164,3 +164,17 @@ def test_a_made_escalators_side_is_the_one_its_firered_warp_and_body_say_and_a_m
     # a Center laid the other way round (the body east of the warp) faces the other way: the check tells the two apart, so a plan turned the wrong way is caught
     assert side_from_landing([(5, 6), (6, 6)], (5, 6)) == "west" and side_from_landing([(5, 6), (4, 6)], (5, 6)) == "east"
     assert side_from_landing([(2, 3), (2, 4)], (2, 3)) == "north"
+
+
+def test_a_piece_the_search_would_take_from_another_kind_of_building_is_made_instead_for_the_kinds_read():
+    made = rooms.made_instead_of_anywhere
+    for kind in ("shutter", "machine", "plant", "lab machine", "diary"):
+        assert made(kind, "anywhere", "piece", False, False), kind
+    assert made("shutter", "anywhere", "wall", False, False)
+    assert made("machine", "anywhere, none fits: covers under half its cells", "piece", False, False), "a squeezed 'anywhere' pick is made too"
+    assert not made("machine", "own building", "piece", False, False), "the room's own building's piece comes first"
+    assert not made("machine", "same kind of building", "piece", False, False)
+    assert not made("machine", "own room", "piece", False, False)
+    assert not made("stairs up", "anywhere", "structure", True, False), "a way between floors is not made here"
+    assert not made("machine", "anywhere", "piece", False, True), "a released room keeps what it shipped with"
+    assert not made("window", "anywhere", "wall", False, False), "only the kinds read in the 1.3.1 rooms"
