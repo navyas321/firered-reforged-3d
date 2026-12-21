@@ -316,9 +316,9 @@ class Rules(unittest.TestCase):
         self.assertEqual(t[(0, 2)], dict(places=1, moves=1, words=[('fire', 1), ('muzzle', 1)]))
         self.assertEqual(t[(1, 15)]['words'], [('hit', 1)])
 
-    def test_the_shipped_move_table_is_the_games_536_moves_of_eighteen_types(self):
+    def test_the_shipped_move_table_is_the_games_556_moves_of_eighteen_types(self):
         m = E.shipped_moves()
-        self.assertEqual(len(m), 536)
+        self.assertEqual(len(m), 556)   # 536 + the 20 Gen 9 level-up moves of D-1280 (Let's Go has no timeline for them; they are shipped)
         self.assertEqual(len(set(m.values())), 18)
         self.assertEqual((m[52], m[55], m[22]), ('FIRE', 'WATER', 'GRASS'))
 
