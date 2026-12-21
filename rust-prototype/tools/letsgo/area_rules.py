@@ -1999,6 +1999,67 @@ def fence_cells_nothing_touches(fm, cover, tris):
 FENCE_BORDER = 0.05     # a model fence this near a cell's edge stands on its border (the posts are thin: a rail edge lies ON the border)
 
 
+FENCE_RAIL_MIN = 0.4    # route2-fence-posts: a fence piece with a rail is at least this long (Let's Go's rails are 0.5 to 3.5, a post 0.12 to 0.3)
+
+
+def fence_pieces(fence_tris):
+    """route2-fence-posts: the fence triangles (xz triangles ((x, z) x3), in the order given) as pieces: triangles whose xz boxes overlap or touch (to a
+    hundredth of a tile) are one piece, so a rail that runs through its posts is ONE piece with them. Returns (piece number of each triangle, {number:
+    (x0, x1, z0, z1)}). A piece is WHOLE when its long side is FENCE_RAIL_MIN or more (it has a rail); a post alone, or the side of one, is not."""
+    n = len(fence_tris)
+    parent = list(range(n))
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    boxes = [(min(p[0] for p in t), max(p[0] for p in t), min(p[1] for p in t), max(p[1] for p in t)) for t in fence_tris]
+    eps, bucket = 0.01, {}
+    for i, (x0, x1, z0, z1) in enumerate(boxes):
+        mine = [(a, b) for a in range(math.floor((x0 - eps) * 2), math.floor((x1 + eps) * 2) + 1) for b in range(math.floor((z0 - eps) * 2), math.floor((z1 + eps) * 2) + 1)]
+        for key in mine:
+            for j in bucket.get(key, ()):
+                a0, a1, b0, b1 = boxes[j]
+                if x0 <= a1 + eps and a0 <= x1 + eps and z0 <= b1 + eps and b0 <= z1 + eps:
+                    parent[find(i)] = find(j)
+            bucket.setdefault(key, []).append(i)
+    which = [find(i) for i in range(n)]
+    out = {}
+    for i, g in enumerate(which):
+        x0, x1, z0, z1 = boxes[i]
+        o = out.get(g)
+        out[g] = (x0, x1, z0, z1) if o is None else (min(o[0], x0), max(o[1], x1), min(o[2], z0), max(o[3], z1))
+    return which, out
+
+
+def whole_fence_cells(fm, fence_tris, want=None):
+    """route2-fence-posts: for the fence triangles drawn (xz, as `fence_pieces`): (cells, loose). `cells`: the blocked cells FireRed gives a fence (fill_kind;
+    or those of `want`) that a WHOLE piece (a rail) stands on or borders (FENCE_BORDER): the fence the model has there is that cell's fence. `loose`:
+    the indices of the triangles of every piece that is not whole and borders no such cell but borders a fence cell: posts and slivers a cut left
+    (the cell keeps the fill's fence instead; the leftovers go, so no second line stands beside it). A piece that borders no fence cell is none of
+    this rule's."""
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    if want is None:
+        want = {(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row) if c == 'X' and fill_kind(fm, x, z) == 'fence'}
+    half = 0.5 + FENCE_BORDER
+    which, boxes = fence_pieces(fence_tris)
+    touched = {}
+    for t, g in zip(fence_tris, which):
+        x0, x1 = min(p[0] for p in t), max(p[0] for p in t)
+        z0, z1 = min(p[1] for p in t), max(p[1] for p in t)
+        for z in range(max(0, math.floor(z0 - half)), min(h - 1, math.ceil(z1 + half)) + 1):
+            for x in range(max(0, math.floor(x0 - half)), min(w - 1, math.ceil(x1 + half)) + 1):
+                if (x, z) in want and triangle_touches_square(t, x, z, half):
+                    touched.setdefault(g, set()).add((x, z))
+    whole = {g for g, (x0, x1, z0, z1) in boxes.items() if max(x1 - x0, z1 - z0) >= FENCE_RAIL_MIN}
+    cells = set()
+    for g in whole:
+        cells |= touched.get(g, set())
+    loose = [i for i, g in enumerate(which) if g not in whole and touched.get(g) and not (touched[g] & cells)]
+    return cells, loose
+
+
 def fence_cells_a_model_fence_stands_on(fm, cover, fence_tris):
     """vp-fence-doubled (D-1273, G9): the blocked cells FireRed gives a fence (fill_kind) with a cover under 0.5 that the model's OWN fence
     stands on or borders, as [(x, z)]. `fence_tris`: the xz triangles ((x, z) x3) of the fence nodes of the map's scenes. Let's Go's fence is
@@ -2008,18 +2069,9 @@ def fence_cells_a_model_fence_stands_on(fm, cover, fence_tris):
     h, w = len(fm['tiles']), len(fm['tiles'][0])
     want = {(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row)
             if c == 'X' and cover[z][x] < 0.5 and fill_kind(fm, x, z) == 'fence'}
-    half = 0.5 + FENCE_BORDER
-    got = set()
-    for t in fence_tris:
-        if not want:
-            break
-        x0, x1 = min(p[0] for p in t), max(p[0] for p in t)
-        z0, z1 = min(p[1] for p in t), max(p[1] for p in t)
-        for z in range(max(0, math.floor(z0 - half)), min(h - 1, math.ceil(z1 + half)) + 1):
-            for x in range(max(0, math.floor(x0 - half)), min(w - 1, math.ceil(x1 + half)) + 1):
-                if (x, z) in want and triangle_touches_square(t, x, z, half):
-                    got.add((x, z))
-                    want.discard((x, z))
+    # route2-fence-posts: only a WHOLE piece (a rail, with or without its posts) is the cell's fence; posts alone or a sliver are not (the cut or the cull
+    # took the rails): the cell keeps the fill's fence.
+    got, _ = whole_fence_cells(fm, list(fence_tris), want)
     return sorted(got, key=lambda c: (c[1], c[0]))
 
 
