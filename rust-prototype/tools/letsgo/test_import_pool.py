@@ -397,7 +397,8 @@ def test_the_timing_lines_count_each_moment_once_under_its_one_reason():
         real = (field_parts.time.monotonic, field_parts.time.sleep, field_parts.par.MemoryGate)
         field_parts.time.monotonic = lambda: Clock.now
         field_parts.time.sleep = lambda seconds: setattr(Clock, 'now', Clock.now + seconds)
-        field_parts.par.MemoryGate = lambda: gate
+        # changed on purpose: the field parts ask for their own named gate (par.MemoryGate('field-parts')), so the stand-in takes the name
+        field_parts.par.MemoryGate = lambda *name: gate
         Clock.now = 0.0
         lines = []
         try:
