@@ -3823,6 +3823,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                                           lambda x, z: terrain.sample(res, grid, x, z))
             for j, row in enumerate(area_rules.pool_floor(grid, res, pools)):
                 grid[j][:] = row
+            falls = area_rules.cave_fall_plan(fm, pools, {(x, z - 1): terrain.sample(res, grid, x, z - 1) for g in area_rules.cave_falls(fm) for x, z in g},
+                                              lambda x, z: terrain.sample(res, grid, x, z))      # part F: the grid over a fall is the line from its head to its foot
+            for j, row in enumerate(area_rules.fall_grid(grid, res, falls)):
+                grid[j][:] = row
             terrace = terrace_ground(wet_fm, grid, res)
             height, _, node, _ = terrace
             for j in range(len(grid)):

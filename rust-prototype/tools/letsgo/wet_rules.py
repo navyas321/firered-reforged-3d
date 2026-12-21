@@ -2571,6 +2571,18 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
                                         source=("the wet rules (W1): ground on the walkable cells Let's Go's water covers" if name == names[0]
                                                 else "the wet rules (W2): the FireRed water cells Let's Go's water does not cover, in the map's own water material"),
                                         sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
+    # CAVE-FALLS-STAIRS part F: a cave's falls are one sheet a column from head to foot (write_fall), in the cave's own water material.
+    falls = area_rules.cave_falls(fm) if fm.get('map_type') == 'MAP_TYPE_UNDERGROUND' else []
+    body = next((n for n, (r_, p_) in sorted(got['rates'].items()) if scenery_kinds.is_water(n.split('|')[0]) and _kind(p_, n) == gf2glb.KIND_WATER), None)
+    if falls and body is not None and heights.get('grid') is not None:
+        ground = lambda x, z: terrain.sample(heights['res'], heights['grid'], x, z)
+        pools = area_rules.cave_pools(fm, {c: lv for c, lv, _ in water}, ground)
+        tops = {(x, z): ground(x, z) for g in falls for x, z0 in g for z in (z0 - 1,)}
+        plans = area_rules.cave_fall_plan(fm, pools, tops, ground)
+        dst = os.path.join(out, FALL_FILE % mid)
+        info = write_fall(dst, plans, got['rates'], body)
+        entry['scenes'].append(dict(path='letsgo/%s' % (FALL_FILE % mid), source="the wet rules (part F): the cave's falls, one sheet a column from the fall's head to its foot",
+                                    sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
     # W9 (v3, count 3): the sheet's fade stays at FireRed's shore; the interior and the edge that meets a neighbour's water carry the open-water alpha.
     # water-dress: on every map, whether or not this step added water or a bed (a map where it added nothing kept Let's Go's fade out over the sea).
     fade_step(mid, fm, files, entry, maps)
@@ -2763,3 +2775,34 @@ def record_tops(out, mid, fm, log=print):
     cells = sum(row.count('W') for row in fm['tiles'])
     log("%s: the water's top recorded on %d of its %d water cell(s) (BUG-6d255100)" % (mid, len(rows), cells))
     return True
+
+
+FALL_FILE = '%s_fall.glb'
+
+
+def write_fall(path, plans, rates, name):
+    """`<map>_fall.glb` (CAVE-FALLS-STAIRS part F): the sheets of a cave's falls, one strip a column from the fall's north edge (the head) to its south edge
+    (the foot), FALL_SHEET_OVER over the line, cut on the cell lines, in the water material `name` of the file `rates[name]` = (rate, src) was taken from; its
+    picture runs down the fall (v along the slope, u across). `plans`: area_rules.cave_fall_plan. Returns the manifest info."""
+    out = glb_merge.Out()
+    rate, src = rates[name]
+    j, b = glb_merge.read(src)
+    mi = next(k for k, m in enumerate(j['materials']) if m.get('name') == name)
+    material = _copy_material(out, j, b, mi)
+    pos, uvs, nrm, idx = [], [], [], []
+    for p in plans:
+        n = math.hypot(p['south'] - p['north'], p['head'] - p['foot'])
+        for x in sorted({c[0] for c in p['cells']}):
+            base = len(pos)
+            for xx, zz, yy, s in ((x - 0.5, p['north'], p['head'], 0.0), (x + 0.5, p['north'], p['head'], 0.0), (x + 0.5, p['south'], p['foot'], n), (x - 0.5, p['south'], p['foot'], n)):
+                pos.append((xx, yy + area_rules.FALL_SHEET_OVER, zz))
+                nrm.append((0.0, 1.0, 0.0))
+                uvs.append((rate[0] * xx, rate[3] * s))
+            idx += [base, base + 2, base + 1, base, base + 3, base + 2]
+    out.j['meshes'].append(dict(name='wet_fall', primitives=[dict(attributes=dict(POSITION=_acc(out, pos, 'VEC3', 5126, 34962, True), NORMAL=_acc(out, nrm, 'VEC3', 5126, 34962),
+                                                                                  TEXCOORD_0=_acc(out, uvs, 'VEC2', 5126, 34962)),
+                                                                 indices=_acc(out, [(k,) for k in idx], 'SCALAR', 5125, 34963), material=material, mode=4)]))
+    out.j['nodes'].append(dict(name='wet_fall', mesh=0))
+    out.j['scenes'][0]['nodes'].append(0)
+    out.save(path)
+    return dict(meshes=1, materials=len(out.j['materials']), images=len(out.j.get('images', [])), skipped=[])
