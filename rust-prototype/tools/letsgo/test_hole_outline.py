@@ -27,10 +27,26 @@ def test_a_holes_four_outer_corner_cells_are_eased_and_no_other_cell():
     assert hole_outline.eased_corners(['...', '.W.', '...'], {(1, 1)}) == {(1, 1): [(-1, -1), (1, -1), (1, 1), (-1, 1)]}
 
 
-def test_a_corner_beside_a_blocked_cell_or_another_water_cell_is_not_eased():
+def test_a_corner_beside_a_blocked_cell_or_another_water_cell_is_eased_only_with_land_on_one_side():
     assert hole_outline.eased_corners(['W..', '...'], {(0, 0)}) == {(0, 0): [(1, 1)]}          # the map's edge: only the corner inside the map
-    assert hole_outline.eased_corners(['.X.', '.W.', '...'], {(1, 1)}) == {(1, 1): [(1, 1), (-1, 1)]}      # a blocked cell beside it
+    assert hole_outline.eased_corners(['.X.', '.W.', '...'], {(1, 1)}) == {(1, 1): [(-1, -1), (1, -1), (1, 1), (-1, 1)]}      # rock on one side, land on the other
+    assert hole_outline.eased_corners(['XX.', 'XW.', 'X..'], {(1, 1)}) == {(1, 1): [(1, -1), (1, 1), (-1, 1)]}     # rock on both sides of a corner: no land, none
     assert hole_outline.eased_corners(['...', '.WW', '...'], {(1, 1), (2, 1)})[(1, 1)] == [(-1, -1), (-1, 1)]     # water beside it
+
+
+def test_a_hole_walled_by_rock_is_eased_where_land_or_rock_meets_it():
+    # a hole like Six Island's: rock round it, land on the west
+    rows = ['XXXXXXXXXXXXXXXX', 'XXXXXXX...XXXXXX', 'XXXX...WWWXXXXXX', 'XXXXXXXWWXXXXXXX']
+    got = hole_outline.eased_corners(rows, {(7, 2), (8, 2), (9, 2), (7, 3), (8, 3)})
+    assert got.get((7, 2)) == [(-1, -1)]                   # land to the west (6, 2) and to the north (7, 1)
+    assert hole_outline.eased_corners(['...', 'X.X', 'XWX'], {(1, 2)}) == {(1, 2): [(-1, -1), (1, -1)]}      # land to the north, rock to both sides
+
+
+def test_the_lid_triangle_beside_rock_takes_the_class_of_the_land_on_its_other_side():
+    tiles = ['.X.', '.W.', '...']
+    fm = dict(tiles=tiles, behaviors=[0] * 9, cells=[1] * 9)
+    got = stand_in.class_quads(fm, lambda x, z: 0.0, eased=hole_outline.eased_corners(tiles, {(1, 1)}))
+    assert set(got) == {'grass'} and len([q for q in got['grass'] if q[2] == q[3]]) == 4
 
 
 def test_the_outline_of_an_eased_cell_cuts_its_corner_across():

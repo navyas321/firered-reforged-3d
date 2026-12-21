@@ -394,7 +394,7 @@ def sea_offset(wet, covered):
 def class_quads(fm, ground, holes=(), eased=None):
     """SV-3: the floor quads of each ground class: {class: [quad]} (as made_faces' floor: four (x, y, z) corners on FireRed's
     ground), every cell one walks on in the quad list of its class.
-    sevii-lawn-holes: `eased` ({water cell: its eased corners}, hole_outline.eased_corners): the lid has a triangle over each, in the class of the land beside it on x
+    sevii-lawn-holes: `eased` ({water cell: its eased corners}, hole_outline.eased_corners): the lid has a triangle over each, in the class of the land beside it (on x, else on z)
     (a quad whose last two points are one: write_faces reads four points), its far sides the cut points the bank and the bed end at."""
     out, yellow = {}, yellow_ground(fm)
     for z in range(len(fm['tiles'])):
@@ -405,7 +405,8 @@ def class_quads(fm, ground, holes=(), eased=None):
             out.setdefault(cls, []).append([(x + dx, ground(x + dx, z + dz), z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
     for cell, corners in sorted((eased or {}).items()):
         for corner in corners:
-            cls = cell_class(fm, cell[0] + corner[0], cell[1], yellow)
+            beside = (cell[0] + corner[0], cell[1]) if hole_outline.is_land(fm['tiles'], cell[0] + corner[0], cell[1]) else (cell[0], cell[1] + corner[1])
+            cls = cell_class(fm, beside[0], beside[1], yellow)
             tri = [(px, ground(px, pz), pz) for px, pz in hole_outline.cut_points(cell, corner)]
             out.setdefault(cls, []).append(tri + [tri[-1]])
     return out

@@ -21,14 +21,22 @@ def is_land(tiles, x, z):
     return 0 <= z < len(tiles) and 0 <= x < len(tiles[0]) and tiles[z][x] not in ('X', 'W')
 
 
+def is_solid(tiles, x, z):
+    """A cell of the map that is not water: land or rock (a blocked cell)."""
+    return 0 <= z < len(tiles) and 0 <= x < len(tiles[0]) and tiles[z][x] != 'W'
+
+
 def eased_corners(tiles, cells):
-    """{cell: [(sx, sz), ...]} for each water cell of `cells` with an eased corner (the order of CORNERS)."""
+    """{cell: [(sx, sz), ...]} for each water cell of `cells` with an eased corner (the order of CORNERS): both sides of the corner and the cell beyond it are no water,
+    and at least one side is land (the lid's triangle takes its ground); the other may be rock, whose own face stands as it is: the cut's volume is closed by the lid, the
+    diagonal face and the rock's face."""
     out = {}
     for (cx, cz) in sorted(cells):
         if not (0 <= cz < len(tiles) and 0 <= cx < len(tiles[0])) or tiles[cz][cx] != 'W':
             continue
         got = [(sx, sz) for sx, sz in CORNERS
-               if is_land(tiles, cx + sx, cz) and is_land(tiles, cx, cz + sz) and is_land(tiles, cx + sx, cz + sz)]
+               if is_solid(tiles, cx + sx, cz) and is_solid(tiles, cx, cz + sz) and is_solid(tiles, cx + sx, cz + sz)
+               and (is_land(tiles, cx + sx, cz) or is_land(tiles, cx, cz + sz))]
         if got:
             out[(cx, cz)] = got
     return out
