@@ -215,7 +215,7 @@ mod tests {
     }
 
     /// What one lesson showed, played through the field's own list, the battle screen and the director frame by frame with no window.
-    struct Played { saw_battle: bool, voice: Vec<String>, ended: bool, diffs: Vec<String> }
+    struct Played { saw_battle: bool, voice: Vec<String>, ended: bool, diffs: Vec<String>, said: Vec<Vec<String>> }
 
     fn json_diff(path: &str, a: &serde_json::Value, b: &serde_json::Value, out: &mut Vec<String>) {
         if out.len() >= 10 || a == b {
@@ -296,7 +296,7 @@ mod tests {
         .init_resource::<super::super::field_hud::BoxPrinter>()
         .insert_resource(super::super::models::Catalog::empty(server))
         .add_systems(Update, (super::super::sound_device::advance, field_screen::update, super::super::battle_screen::controls, field_screen::send_in, drive, super::super::battle_director::run).chain());
-        let mut played = Played { saw_battle: false, voice: Vec::new(), ended: false, diffs: Vec::new() };
+        let mut played = Played { saw_battle: false, voice: Vec::new(), ended: false, diffs: Vec::new(), said: Vec::new() };
         let mut lists = 0;
         let mut was_list = false;
         for frame in 0..60_000u32 {
@@ -324,6 +324,12 @@ mod tests {
             if screen.active && screen.lesson.is_some() {
                 played.saw_battle = true;
                 played.voice = app.world().resource::<super::super::battle_director::Director>().player.shown.clone();
+            }
+            // What the POKe DUDE said in the text box, each box once.
+            if let Some((who, pages, _)) = &app.world().resource::<Simulation>().game.dialogue {
+                if who == "POK\u{e9} DUDE" && played.said.last() != Some(pages) {
+                    played.said.push(pages.clone());
+                }
             }
             let field = app.world().resource::<field_screen::Field>();
             if lists >= 2 && field.tv.is_none() && !screen.active {
@@ -355,5 +361,56 @@ mod tests {
             assert!(p.ended, "row {row}: the lesson and the list end by themselves");
             assert!(p.diffs.is_empty(), "row {row}: {:?}", p.diffs);
         }
+    }
+    /// One lesson played to its end in the rig: the greeting and the lesson's first text, the lesson (its battle with the voice-over, or its own text), its last text,
+    /// the list again, CANCEL; and RED's whole state the same after it.
+    fn lesson_plays_to_the_end(row: u16, lesson: Lesson, battle: bool) {
+        let p = play(row);
+        assert!(p.ended, "{lesson:?}: the lesson and the list end by themselves");
+        assert!(p.diffs.is_empty(), "{lesson:?}: {:?}", p.diffs);
+        assert_eq!(p.saw_battle, battle, "{lesson:?}: a battle lesson plays its battle, a text lesson none");
+        let intro = teachy_tv::pages(&format!("{}{}", teachy_tv::TEXT_POKEDUDE_SAYS_HELLO, teachy_tv::texts(lesson).0));
+        let outro = teachy_tv::pages(teachy_tv::texts(lesson).1);
+        assert_eq!(p.said.first(), Some(&intro), "{lesson:?}: the greeting and the first text come first");
+        assert_eq!(p.said.last(), Some(&outro), "{lesson:?}: the last text comes last");
+        if battle {
+            assert!(!p.voice.is_empty(), "{lesson:?}: the POKe DUDE's voice-over was shown in the battle");
+        }
+    }
+
+    #[test]
+    fn the_battle_lesson_plays_to_its_end() {
+        lesson_plays_to_the_end(0, Lesson::Battle, true);
+    }
+
+    #[test]
+    fn the_status_lesson_plays_to_its_end() {
+        lesson_plays_to_the_end(1, Lesson::Status, true);
+    }
+
+    #[test]
+    fn the_matchups_lesson_plays_to_its_end() {
+        lesson_plays_to_the_end(2, Lesson::Matchups, true);
+    }
+
+    #[test]
+    fn the_catching_lesson_plays_to_its_end() {
+        lesson_plays_to_the_end(3, Lesson::Catching, true);
+    }
+
+    /// The TMs lesson has no battle: after its first text the TM types text is said, then its last text.
+    #[test]
+    fn the_tms_lesson_plays_to_its_end() {
+        lesson_plays_to_the_end(4, Lesson::Tms, false);
+        let p = play(4);
+        let types = teachy_tv::pages(&format!("{}\\p{}", teachy_tv::TEXT_T_M_TYPES, teachy_tv::TEXT_READ_T_M_DESCRIPTION));
+        assert!(p.said.contains(&types), "the TMs lesson's own text was said between the first and the last");
+    }
+
+    /// REGISTER has no battle and no text of its own between: its first text goes straight to its last.
+    #[test]
+    fn the_register_lesson_plays_to_its_end() {
+        lesson_plays_to_the_end(5, Lesson::Register, false);
+        assert_eq!(play(5).said.len(), 2, "only the first and the last text");
     }
 }
