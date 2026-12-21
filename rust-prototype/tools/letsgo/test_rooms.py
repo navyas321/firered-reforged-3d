@@ -939,11 +939,13 @@ class Rules(unittest.TestCase):
         dead = [(c["map"], c["at"], self.R.fr_kind_at(world[c["map"]], table, c["at"], corrections, c["map"])) for c in rows
                 if self.R.fr_kind_at(world[c["map"]], table, c["at"], corrections, c["map"]) not in {p["kind"] for p in plans.get(c["map"], [])}]
         self.assertEqual(dead, [], "hand rows whose cell's kind the room's plan does not lay: never read")
-        # D-1285: 86 -> 68: the 18 rows that copied a lab rack in as every Center's healing machine are gone (the field kit's machine is the rule's pick).
-        # (+1: Oak's Lab's own machine by hand over its pin, D-1285; +1: its own window by hand over its pin, D-1290.)
-        # D-1288: 70 -> 69: Indigo Plateau's Center 2F's row that copied a lab rack in as its records machine is gone (the PC on its desk is the rule's pick).
-        # G22 (the Pewter Museum): 69 -> 71: its stairs up by hand (the building's own flight) and its chair by hand (a quarter turn); its counter row was already one.
-        self.assertEqual(len(rows), 71)
+        # What the census guarded was never the number: each hand row names a room that is built (a room of rooms.json with no status) and a cell of
+        # its map, once (two rows on one cell fight), and its kind is laid by the plan (the check above). A new row needs no count changed.
+        built = {r["map"] for r in load("rooms.json")["rooms"] if not r.get("status")}
+        self.assertEqual([c["map"] for c in rows if c["map"] not in built], [], "a hand row of a room that is not built is never read")
+        seen = [(c["map"], tuple(c["at"])) for c in rows]
+        self.assertEqual(sorted(k for k in set(seen) if seen.count(k) > 1), [], "two piece rows on one cell")
+        self.assertEqual([c["at"] for c in rows if not (0 <= c["at"][0] < len(world[c["map"]]["tiles"][0]) and 0 <= c["at"][1] < len(world[c["map"]]["tiles"]))], [], "a row off its map")
         self.assertNotIn(("SSAnne_1F_Corridor", [1, 7]), [(c["map"], c["at"]) for c in rows])
 
     def test_the_ss_anne_kitchens_counter_fits_each_of_its_counters_at_half_or_more(self):
