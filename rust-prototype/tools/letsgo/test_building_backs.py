@@ -83,7 +83,7 @@ def test_the_setup_row_lists_every_outdoor_map_with_an_arrow_way_into_a_room():
     import register_areas
     import world_fit
     import import_letsgo_field as imp
-    row = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
+    row = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
                                       'a-way-in-behind-a-building-that-stops-short-has-the-buildings-back.json'), encoding='utf-8'))
     try:
         maps = register_areas.world()
