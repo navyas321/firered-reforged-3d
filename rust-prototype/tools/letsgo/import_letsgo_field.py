@@ -82,6 +82,8 @@ def without_meshes(path, info):
 
 SCALE = 0.01
 PAIR_REACH = 8.0  # SF-4b
+OWN_WHOLE_ON = {'lavender', 'cinnabar_island', 'route25', 'route5', 'route6', 'route7', 'route8'}      # OB-7: the maps a building goes whole on (the first change's row)
+OWN_BUILDINGS = True      # OB-2 (OWN-BUILDINGS-1221): an entry no door pairs takes the nearest building no door holds (world_fit.own_building_pairs)
 
 # The maps the game draws Let's Go scenery on today (the README's "Let's Go scenery" column, read by
 # tests/readme_facts.rs). The importer makes these by default; every other map of letsgo_roots.json is made only when
@@ -2434,6 +2436,40 @@ def beyond_door(part, door, slack=0.05):
     return {'down': z0 >= dz1 - slack, 'up': z1 <= dz0 + slack, 'right': x0 >= dx1 - slack, 'left': x1 <= dx0 + slack}.get(door['opening'], False)
 
 
+SLIDE_STEP, SLIDE_MAX = 0.25, 2.0      # OB-4 (ii): a building slides back along its door's axis in quarter cells, at most two cells (SF-14's FIT_SHIFTS)
+
+
+def slide_back(parts, keep, src, dst, k, ground, fm, free, door, walked_only=True, exits=()):
+    """OB-4 (ii) (OWN-BUILDINGS-1221): a building whose only cells left on a cell one walks on are covered by parts that lie wholly in front of its door
+    (`beyond_door`: Bill's Sea Cottage's deck, 1.5 to 1.8 cells before the door) slides back along the door's axis, away from the entry, by the least
+    quarter cells (at most SLIDE_MAX) that leave none, none of the way out's cells (`exits`) under it and, OB-5, no water cell. Returns (dst', dy, cells
+    moved by) or None. `parts`: the kept parts (as placed_cells reads them); the door stays as the model has it, so the door stands that far behind its warp."""
+    kept = [p for p in parts if p['key'] in keep]
+    low = min((v[1] for p in kept for _, tri in p['tris'] for v in tri), default=0.0)      # (every judgement on the whole building's lowest point, as porch_off's)
+    cells, _ = area_rules.placed_cells(kept, src, dst, k, ground, fm, free, low=low, walked_only=walked_only)
+    if not cells:
+        return None
+    front = [p for p in kept if beyond_door(p, door)]
+    covered = set(area_rules.placed_cells(front, src, dst, k, ground, fm, free, low=low, walked_only=walked_only)[0]) if front else set()
+    if not set(cells) <= covered:
+        return None      # something else than the parts in front of the door is on a cell one walks on: no slide mends it
+    ox, oz = OUTWARD[door['opening']]
+    steps = int(round(SLIDE_MAX / SLIDE_STEP))
+    for n in range(1, steps + 1):
+        s_ = n * SLIDE_STEP
+        dst_s = (dst[0] - ox * s_, dst[1] - oz * s_)
+        cells_s, dy_s = area_rules.placed_cells(kept, src, dst_s, k, ground, fm, free, low=low, walked_only=walked_only)
+        if not cells_s and not set(exits) & set(area_rules.covered_cells(kept, src, dst_s, k, ground, fm=fm)) and not on_water(kept, src, dst_s, k, ground, fm):
+            return dst_s, dy_s, s_
+    return None
+
+
+def on_water(parts, src, dst, k, ground, fm, kx=1.0, kz=1.0):
+    """OB-5: whether any of a placed building stands on a water cell of the map (`W`)."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    return any(0 <= c[0] < w and 0 <= c[1] < h and fm['tiles'][c[1]][c[0]] == 'W' for c in area_rules.covered_cells(parts, src, dst, k, ground, kx=kx, kz=kz))
+
+
 def porch_off(parts, keep, src, dst, k, ground, fm, free, door, walked_only=True):
     """The parts of a placed building (a porch, steps) that stand over a cell one walks on, each judged alone, taken off `keep`, and with them the
     rest of any material whose parts all stand outside the door's wall (a porch is made of one material, some of its parts cover a cell only with
@@ -2643,7 +2679,12 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False, ta
             src = (src[0] + ox * recess, src[1] + oz * recess)
             dst = (dst[0] - ox * depth, dst[1] - oz * depth)
         uniform_fit = False
-        if base or (own and cand is cands[0]):
+        if not base and own and cand is cands[0] and d.get('ob2'):
+            # OB-5: the building an entry took by OB-2 never closes a walked cell in (a house's walls round the way out) and never stands on water
+            if exits is None:
+                exits = exit_cells(fm, entry0)
+            closed = dict(closed=exits) if exits else {}
+        elif base or (own and cand is cands[0]):
             closed = {}      # the entry's own building keeps its own measure (and every building, by next/0.17.0's rule)
         else:
             if exits is None:
@@ -2657,6 +2698,8 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False, ta
             keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'], walked_only=not r15)
             kept = [p for p in parts if p['key'] in keep_k]
             cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'], **closed, **apron(k), walked_only=not r15)
+            if not cells and d.get('ob2') and on_water(kept, src, dst, k, ground, fm):
+                continue      # OB-5: no water cell under a building an entry took by OB-2: the next scale
             if not cells:
                 item = dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=[], shrunk=False)
                 if own and cand is cands[0]:
@@ -2709,6 +2752,14 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False, ta
                     log(f'entry {entry["at"]} ({entry["kind"]}): building of {rec["name"]} {d["node"]} FITTED at its best pinned fit (scale {pin_best["scale"]}, axes '
                         f'{pin_best["axis"]}) CUT by pieces over {pin_best["cells"]} (D-1152)')
                     return dict(pin_best, cells=[], cut=tuple(sorted(tuple(c) for c in pin_best['cells'])))      # (its own building, first: no choice)
+            if own and cand is cands[0] and not base and not force:
+                # OB-4 (ii): its own building's deck in front of its door is the only thing on a walked cell: the building slides back (Bill's Sea Cottage)
+                for k in area_rules.BUILDING_SCALES:
+                    keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'], walked_only=not r15)
+                    slid = slide_back(parts, keep_k, src, dst, k, ground, fm, entry['cells'], d, walked_only=not r15, exits=way_out)
+                    if slid:
+                        log(f'entry {entry["at"]} ({entry["kind"]}): building of {rec["name"]} {d["node"]} slides back {slid[2]} cell(s) along its door (scale {k}, OB-4 ii): its deck stood on cells one walks on')
+                        return dict(rec=rec, door=d, keep=keep_k, scale=k, dy=slid[1], src=src, dst=slid[0], cells=[], shrunk=False)
             log(f'entry {entry["at"]} ({entry["kind"]}): building of {rec["name"]} {d["node"]} covers {len((pin_best or best or {}).get("cells", [])) or "cells"} cell(s) one walks on after every uniform and pinned fit: STAND-IN for this building (D-595)'
                 f'{" " + str((pin_best or {}).get("cells", [])[:6]) if pin_best else ""}')
             continue
@@ -3851,7 +3902,7 @@ def paired_doors(models, maps, mid):
         lane_map = dict(fm, ends=lane_fit.ends(fm, maps)) if MAPS.get(mid, {}).get('lane') else None
         fresh = (r['area'], r['model'], root, lane_map['id'] if lane_map else None) not in models.cache
         rec = models.get(r['area'], r['model'], root, lane=lane_map, log=quiet)
-        _, fit = world_fit.fit_moves(rec['wparts'], fm, maps, mid, quiet, entry_list=mine, limit=PAIR_REACH, cave=False, spare=instance_doors(models, mid, rec, quiet))
+        _, fit = world_fit.fit_moves(rec['wparts'], fm, maps, mid, quiet, entry_list=mine, limit=PAIR_REACH, cave=False, spare=instance_doors(models, mid, rec, quiet), own_buildings=OWN_BUILDINGS)
         for d_, tile in fit['paired']:
             found[tuple(tile)] = (r, d_['node'])
         if fresh:
@@ -4174,7 +4225,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # whatever its door node is called; only an entry with none that near gets a stand-in of its kind.
         # BUG-268a6413: an entry no drawn door pairs takes a door Let's Go sets with no doorway of its own (instance_doors), within the same reach.
         fn, fit = world_fit.fit_moves(rec['wparts'], fm, maps, mid, log, entry_list=md['entries'], limit=PAIR_REACH, cave=cave,
-                                      spare=instance_doors(models, mid, rec, log))
+                                      spare=instance_doors(models, mid, rec, log), own_buildings=OWN_BUILDINGS and not cave)
         md['fit'] = fit
         for d_ in list(fit['unmatched_door_list']) + [d for d, _ in fit['paired']]:
             d_['kind'] = wall_kind(d_, models.aparts(rec))      # these are doors read afresh by fit_moves
@@ -4184,7 +4235,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             if dx or dz:
                 md['shift'][(p['group'], p['first'])] = (dx / SCALE, dz / SCALE)
         centre = {(p['group'], p['first']): p['centre'] for p in rec['wparts']}
-        md['gone'] = {key for key in fit['gone_parts'] if key in centre and inside(centre[key])}
+        # OB-7: a building goes whole or not at all: its box's middle is asked of the map, not each part's (the Tower's back parts lay beyond the map's edge and stayed)
+        whole = fit.get('gone_buildings', []) if mid in OWN_WHOLE_ON else []      # (the maps whose Setup row says so: DECIDED, OB-7's other maps are the second change's)
+        in_whole = {tuple(k) for b in whole for k in b['keys']}
+        md['gone'] = {key for key in fit['gone_parts'] if key in centre and inside(centre[key]) and key not in in_whole}
+        for b in whole:
+            if inside(((b['box'][0] + b['box'][1]) / 2, (b['box'][2] + b['box'][3]) / 2)):
+                md['gone'] |= {tuple(k) for k in b['keys'] if tuple(k) in centre}
         md['own_doors'] = {tuple(tile): (rec, d) for d, tile in fit['paired']}
         for tile, (rec_, d_) in md['own_doors'].items():
             e_ = next((e for e in all_entries if tuple(e['at']) == tile), None)

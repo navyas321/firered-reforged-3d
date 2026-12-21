@@ -1,0 +1,117 @@
+"""own-buildings (1.3.1, OWN-BUILDINGS-1221 OB-2, OB-3, OB-4 i): an entry no door pairs takes the nearest building of the map's own model that no door holds,
+by the gap between its cell and the building's box; the building's door is its own door node (however far) or the middle of the front of its walls.
+No game files: made-up parts."""
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import world_fit  # noqa: E402
+import scenery_kinds  # noqa: E402
+
+WALL = 'bldg_pc_wall01_com'
+FM = {'tiles': ['.' * 30] * 24}
+
+
+def part(group, path, box, y=2.5, first=0):
+    x0, x1, z0, z1 = box
+    verts = [(x0, 0.0, z0), (x1, 0.0, z0), (x1, y, z1), (x0, y, z1), (x0, 0.0, z1), (x1, 0.0, z1)]
+    return dict(group=group, first=first, path=path, mats=[WALL], verts=verts, centre=((x0 + x1) / 2, (z0 + z1) / 2))
+
+
+def entry(at, kind='house', arrow=None):
+    return dict(at=at, cells=[at], kind=kind, map='x', arrow=arrow)
+
+
+def fit(parts, entries, **kw):
+    return world_fit.fit_moves(parts, FM, {}, 'test', log=lambda *a: None, entry_list=entries, limit=8.0, own_buildings=True, **kw)
+
+
+MANSION = lambda: [part(1, 'town009_00_obj/p_yashiki/base', (4.0, 12.0, 0.0, 6.0)), part(2, 'town009_00_obj/p_yashiki/roof', (4.5, 11.5, 0.0, 5.5))]
+LAB = lambda: [part(3, 'town009_00_obj/town009_lab/wall', (2.0, 7.0, 14.0, 18.0)), part(4, 'town009_00_obj/town009_lab/town009_00_doorway', (5.5, 6.5, 17.5, 17.9))]
+
+
+def test_entry_with_no_door_takes_the_nearest_unpaired_building_by_its_box():
+    """The Mansion's shape: no door part anywhere in it, the entry (8, 3) inside its box."""
+    parts = MANSION()
+    shift, rep = fit(parts, [entry((8, 3))])
+    assert [(o['tile'], o['groups']) for o in rep['own_buildings']] == [([8, 3], [1, 2])], rep
+    assert not rep['unmatched_tiles'] and not rep['buildings_without_door'] and not rep['gone_parts'], 'no stand-in and no group dropped'
+    assert shift(parts[0]) == shift(parts[1]) != (0.0, 0.0), 'the whole building moves with its door'
+
+
+def test_two_entries_two_buildings_nearest_first_one_to_one():
+    """The Mansion (box holds (8, 3), gap 0) and the Lab (its box 4.6 from (8, 9), its door node 8.6 away: past the reach of 8) against two entries."""
+    parts = MANSION() + LAB()
+    shift, rep = fit(parts, [entry((8, 3)), entry((8, 9))])
+    taken = {tuple(o['tile']): o['groups'] for o in rep['own_buildings']}
+    assert taken == {(8, 3): [1, 2], (8, 9): [3]}, rep['own_buildings']
+    lab = [o for o in rep['own_buildings'] if o['tile'] == [8, 9]][0]
+    assert lab['door'] == 'town009_00_doorway', 'the Lab sets its own door node, however far'
+    assert not rep['unmatched_doors'] and not rep['gone_parts']
+
+
+def test_front_middle_door_is_the_door_nodes_x():
+    """A walled box with a porch: the rule's door (middle of the front of the walls on the south side) is where a door part would stand, within 0.05."""
+    walls = part(1, 'town009_00_obj/b/wall', (10.0, 15.0, 0.0, 4.0), y=3.0)
+    porch = part(2, 'town009_00_obj/b/porch', (11.5, 13.5, 4.0, 5.0), y=0.3)      # steps in front: not walls (higher than 1.5? no, lower: within the band's reach)
+    door = world_fit.front_door(walls['verts'], 'down')
+    assert abs(door['centre'][0] - 12.5) < 0.05 and door['opening'] == 'down'
+    assert abs(door['bbox'][3] - 4.0) < 0.05
+    assert abs(world_fit.door_face(door)[0] - 12.5) < 0.05
+    assert porch['verts']
+
+
+def test_no_building_within_the_reach_is_left_to_the_stand_in():
+    parts = [part(1, 'town009_00_obj/b/wall', (22.0, 26.0, 0.0, 4.0))]
+    shift, rep = fit(parts, [entry((2, 20))])
+    assert not rep['own_buildings'] and rep['unmatched_tiles'] == [[2, 20]]
+
+
+def test_a_building_a_door_holds_is_no_ones_to_take():
+    parts = [part(1, 'town009_00_obj/b/wall', (10.0, 15.0, 0.0, 4.0)), part(2, 'town009_00_obj/b/town009_00_doorway', (12.0, 13.0, 4.0, 4.4))]
+    shift, rep = fit(parts, [entry((12, 7)), entry((12, 2))])
+    assert [o['tile'] for o in rep['own_buildings']] == [], 'the building has its door paired with (12, 7); (12, 2) gets no second building out of it'
+
+
+def test_hut_door_takes_a_hut_entry_and_no_gate_entry():
+    """OB-4 (i): the door of a hut of the Underground Path (`gate02_entrance`) is of kind hut, not gate: a hut entry takes it; a gate entry never does, and
+    a hut entry never takes a gate's door."""
+    hut = [part(1, 'road008_00_obj/bldg_gate02/body', (4.0, 8.0, 0.0, 4.0)), part(2, 'road008_00_obj/bldg_gate02/gate02_entrance', (5.5, 6.5, 4.0, 4.4))]
+    assert scenery_kinds.door_kind('gate02_entrance') == 'hut' and scenery_kinds.door_kind('bldg_gate02') == 'hut'
+    assert scenery_kinds.door_kind('route5_gate_entrance') == 'gate'
+    _, rep = fit(hut, [entry((6, 6), kind='hut')])
+    assert [(d['node'], t) for d, t in rep['paired']] == [('gate02_entrance', (6.0, 6.0))], rep['paired']
+    _, rep2 = fit(hut, [entry((6, 6), kind='gate')])
+    assert not rep2['paired'], 'a gate entry never takes the hut door'
+    gate = [part(1, 'road008_00_obj/bldg_gate/body', (4.0, 8.0, 0.0, 4.0)), part(2, 'road008_00_obj/bldg_gate/gate_entrance', (5.5, 6.5, 4.0, 4.4))]
+    _, rep3 = fit(gate, [entry((6, 6), kind='hut')])
+    assert not rep3['paired'], 'a hut entry never takes a gate door'
+
+
+def test_a_town_of_touching_houses_is_no_building_and_a_gate_entry_is_left_to_the_second_change():
+    """Saffron: forty houses side by side are one box 41 x 48 (no building: D-1126a's (22, 14) stays a stand-in); a gate's entry takes no building here."""
+    row = [part(g, 'town011_00_obj/area07_minka/h%d' % g, (2.0 + 5 * g, 7.0 + 5 * g, 2.0, 6.0)) for g in range(6)]
+    _, rep = fit(row, [entry((8, 8))])
+    assert not rep['own_buildings'] and rep['unmatched_tiles'] == [[8, 8]], rep['own_buildings']
+    _, rep2 = fit(MANSION(), [entry((8, 3), kind='gate')])
+    assert not rep2['own_buildings'], 'OB-2 asks no building for a gate entry in this change'
+
+
+def test_a_small_prop_is_no_building_for_an_entry_to_take():
+    """Saffron's (22, 14): the only unclaimed thing near it is a 1 x 0.9 part, which is no house (D-1126a: its stand-in stays)."""
+    _, rep = fit([part(1, 'town011_00_obj/area07_minka/x', (21.2, 22.2, 11.1, 12.0))], [entry((22, 14))])
+    assert not rep['own_buildings'] and rep['unmatched_tiles'] == [[22, 14]]
+
+
+def test_a_building_is_drawn_whole_or_not_at_all():
+    """OB-7: a tower whose back parts have their middle beyond the map's edge and whose node holds ivy of kind ground: the building goes as one set (its parts and
+    the ivy under its node), and the set's middle is asked of the map, not each part's."""
+    tower = [part(1, 'town009_00_obj/tower/front', (4.0, 8.0, 0.0, 3.0)), part(2, 'town009_00_obj/tower/back', (4.0, 8.0, -9.0, 0.0))]
+    ivy = dict(part(3, 'town009_00_obj/tower/kusa01', (4.0, 8.0, -2.0, 2.0)), mats=['kusa01_ground'])
+    _, rep = world_fit.fit_moves(tower + [ivy], FM, {}, 'test', log=lambda *a: None, entry_list=[], limit=8.0, own_buildings=True)
+    assert len(rep['gone_buildings']) == 1, rep['gone_buildings']
+    keys = {tuple(k) for k in rep['gone_buildings'][0]['keys']}
+    assert keys == {(1, 0), (2, 0), (3, 0)}, 'every part of the building and the ivy under its node'
+    assert (3, 0) not in {tuple(k) for k in rep['gone_parts']}, 'the importer reads gone_buildings; gone_parts stays as the fit has always listed it'
+    assert rep['gone_buildings'][0]['box'][2] == -9.0 and rep['gone_buildings'][0]['box'][3] == 3.0, 'one box, so one middle for the map to judge'
