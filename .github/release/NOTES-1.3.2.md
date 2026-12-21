@@ -15,6 +15,12 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **A ledge's end is no longer a torn brown wedge** in Pewter City and on Routes 4, 7, 9 and 22: where the game draws a ledge row's face itself, the low cap of Let's Go's bank beside the row's end goes with it, and so does a short wedge lying along the end.
 - **No square of lawn lies in the middle of dirt** where the game draws its own ground in a hole of Let's Go's: a part of a hole the model's ground did not cover wears the dirt or lawn of the nearest part that it did, not what FireRed's cell is, on 39 maps.
 - **Cave floors have no gaps on the cells you walk on.** Mt. Moon 1F, Mt. Moon B1F, Cerulean Cave 2F, both Diglett's Cave entrances, Rock Tunnel 1F, Seafoam Islands 1F to B2F and Victory Road 2F and 3F draw the game's own ground where the made files had none, on 11 cave maps.
+- **Holes in the model's ground meet its edge.** Where the game draws its own ground in a hole of Let's Go's, that ground eases down from the model's height at the hole's rim, and its lawn and soil run on over the edge as a soft border instead of stopping on a straight, stair-shaped line: the pit at Viridian City's west exit and on Pallet Town are gone.
+- **A cave's gate fades like the rock round it.** The arch of rock at the mouth of Diglett's Cave no longer lies over you at its north gate.
+- **A fountain's basin is empty of stone.** Celadon City's fountain has no stone standing in it.
+- **A cave's stones have no grass on them.** Grass-topped rocks no longer stand in Seafoam Islands' ice, Mt. Moon and Diglett's Cave, on 14 cave maps.
+- **Crossing between maps:** the ground of a map that comes into view beyond the new one is made a slice a frame, not all in the frame of the crossing, so the crossing's pause is meant to be shorter (not measured yet).
+- **A loading cover no longer lets a whole load reach the graphics card in one frame.** It is meant against the rare loss of the graphics device seen twice in picture runs; you should see nothing.
 
 **Rooms**
 
@@ -24,7 +30,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 
 Your saves and settings are kept. Click **Update** in the new setup; these changes are in the made files, so Setup remakes what they touch from your own game files:
 
-- Maps: grass cards beside cut lawns, steps and paving past a map's edge, the ground beside a seam between two models, cave floors and the steps between their pieces, ledge ends and the lawn squares in dirt.
+- Maps: grass cards beside cut lawns, steps and paving past a map's edge, the ground beside a seam between two models, cave floors and the steps between their pieces, ledge ends, the lawn squares in dirt, the edges of holes, Celadon's fountain and the stones of caves.
 - Rooms: the Day Cares and the Fan Clubs' tables.
 
 ### What you get
