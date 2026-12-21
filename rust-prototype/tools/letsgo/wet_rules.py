@@ -656,7 +656,7 @@ def shift_water(path, old, dy, reach=0.3):
         binary = bytes(b[start:])
         head = struct.pack('<II', len(js), 0x4E4F534A) + js
         total = 12 + len(head) + 8 + len(binary)
-        open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+        glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
     return len(moves)
 
 
@@ -894,7 +894,7 @@ def lift_fade(path, tiles, beyond):
         binary = bytes(b[start:])
         head = struct.pack('<II', len(js), 0x4E4F534A) + js
         total = 12 + len(head) + 8 + len(binary)
-        open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+        glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
     return done
 
 
@@ -1150,7 +1150,7 @@ def eased_of(entry, tiles, cells):
     return hole_outline.eased_corners(tiles, cells) if entry.get('sevii') and not entry.get('cave') else None
 
 
-def bank_faces(tiles, levels, ground, sides=None, ponds=frozenset(), closes=None, decked=None, eased=None):
+def bank_faces(tiles, levels, ground, sides=None, ponds=frozenset(), closes=None, decked=None, deck_over=None, eased=None):
     """W8 (BUG-c3924eae, v3, count 4): [(a, b, top_a, top_b, bottom, (dx, dz))]: for each land cell beside a FireRed water cell whose drawn ground stands over
     the water, a vertical face on the cells' shared line from the ground's edge down to SHORE_DOWN under the water. `levels`: {(x, z): the water's level}
     of the map's water cells; `ground`: GroundAt.at. The face looks toward the water. `sides(ends, (dx, dz))`: how low the land's own side reaches there
@@ -1164,7 +1164,10 @@ def bank_faces(tiles, levels, ground, sides=None, ponds=frozenset(), closes=None
     beside it (the middle and both ends, a little in) is all decked has none: the face stood under the deck, half a tile in from its edge, and showed below it as a torn wedge
     (Vermilion's pier front).
     sevii-lawn-holes: `eased` ({water cell: its eased corners}, hole_outline): a face on a side of such a cell ends EASE short of the eased corner, and a face stands on the
-    diagonal between the two cut points (its direction (sx, sz) is that of the corner), from the lid's triangle down to the same foot."""
+    diagonal between the two cut points (its direction (sx, sz) is that of the corner), from the lid's triangle down to the same foot.
+    BANK-ENDS-AT-THE-DECK (bank-loose-parts): `deck_over(x, z)`: a pier's deck stands over that place, ground drawn there or not. A face whose line, middle and both ends, is under
+    the deck on BOTH sides (the land's and the water's, a little in) stands wholly under it: it is not drawn. Its upper edge lay half a tile in from the deck's edge and showed
+    in the gap between the deck and the water as a torn wedge, also where the pier's own white tiles are ground (Vermilion's pier front, the first rule's cell with ground)."""
     w, h = len(tiles[0]), len(tiles)
     out = []
     kept = {}      # a closed edge of a pond's ring: (the line's end point) -> [(direction into the land, how far behind)]
@@ -1185,6 +1188,8 @@ def bank_faces(tiles, levels, ground, sides=None, ponds=frozenset(), closes=None
             if all(t is None for t in tops):
                 continue
             if decked is not None and all(decked(px + dx * 0.05, pz + dz * 0.05) for px, pz in ends + [(bx, bz)]):
+                continue
+            if deck_over is not None and all(deck_over(px + sd * dx * 0.05, pz + sd * dz * 0.05) for px, pz in ends + [(bx, bz)] for sd in (1, -1)):
                 continue
             tops = [lv if t is None else t for t in tops]
             pond = (cx, cz) in ponds and closes is not None
@@ -1633,7 +1638,7 @@ def cut_ground(path, level_of, which=GROUND, edges=None, deep=None, above=None, 
         binary = bytes(b[start:])
         head = struct.pack('<II', len(js), 0x4E4F534A) + js
         total = 12 + len(head) + 8 + len(binary)
-        open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+        glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
     return dropped
 
 
@@ -1696,7 +1701,7 @@ def cut_submerged(path, deep):
         binary = bytes(b[start:])
         head = struct.pack('<II', len(js), 0x4E4F534A) + js
         total = 12 + len(head) + 8 + len(binary)
-        open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+        glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
     return dropped
 
 
@@ -1793,7 +1798,7 @@ def cut_stray_land(path, wet, level, pier=frozenset()):
         binary = bytes(b[start:])
         head = struct.pack('<II', len(js), 0x4E4F534A) + js
         total = 12 + len(head) + 8 + len(binary)
-        open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+        glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
     return dropped
 
 
@@ -2005,7 +2010,7 @@ def take_slivers(path, tiles, beyond=frozenset()):
         binary = bytes(b[start:])
         head = struct.pack('<II', len(js), 0x4E4F534A) + js
         total = 12 + len(head) + 8 + len(binary)
-        open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+        glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
     return dropped
 
 
@@ -2123,7 +2128,7 @@ def take_foam(path, tiles, beside=None, beyond=frozenset(), bare=frozenset(), le
         binary = bytes(b[start:])
         head = struct.pack('<II', len(js), 0x4E4F534A) + js
         total = 12 + len(head) + 8 + len(binary)
-        open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+        glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
     return dropped, taken
 
 
@@ -2776,8 +2781,9 @@ def bank_step(out, mid, fm, files, entry, heights, res, water, log, skip_present
     # BANK-UNDER-DECK: a pier's deck over land with no ground of its own gets no face under it (Vermilion's pier front)
     decks = GroundAt(files, decks=True)
     decked = lambda x, z: bool(decks.at(x, z)) and not drawn.at(x, z)
+    deck_over = lambda x, z: bool(decks.at(x, z))      # BANK-ENDS-AT-THE-DECK: the deck over both sides of a face, ground or not
     faces = bank_faces(fm['tiles'], levels, top_at, lambda ends, d: own_side_foot(own, ends, d), ponds=ponds,
-                       closes=lambda ends, d, lv: own_side_closes(own, ends, d, lv), decked=decked,
+                       closes=lambda ends, d, lv: own_side_closes(own, ends, d, lv), decked=decked, deck_over=deck_over,
                        eased=eased_of(entry, fm['tiles'], levels)) if (material or pond_materials) else []
     if faces and skip_present:
         walls = []

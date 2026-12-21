@@ -496,7 +496,13 @@ def met_cells(fm, near, res):
     return out
 
 
-def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=None, met=()):  # `holes`: the height map's holes (what the files do not draw is known from the files themselves)
+def deck_samples(layers):
+    """bank-loose-parts: the samples (j, i) of `classes`' layers that a model's own deck covers: a piece whose picture is of the 'bridge' kind (a pier's or bridge's
+    planks). Its edges stand on whole tile numbers, the walk surface's on cell boundaries half a tile off: the walk surface keeps off these samples."""
+    return {k for k, items in layers.items() if any(c == 'land' and scenery_kinds.kind(n.split('|')[0]) == 'bridge' for _, c, n in items)}
+
+
+def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=None, met=(), decks=None):  # `holes`: the height map's holes (what the files do not draw is known from the files themselves)
     """R2: [(cell, full material name)] for each walkable cell with a sample that has no Let's Go ground or has water over it,
     with the nearest walk surface's material within REACH; and the cells left alone because the nearest surface is grass.
     D-890 (a cave floor): the floor's surface is any land of the model's own (its rock and ground are the floor), the nearest one at whatever
@@ -509,9 +515,13 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
     BUG-10a0a278 (Vermilion, the Fan Club's back wall): `met` are the blocked cells whose ground R2's meeting of a placed building set down
     (`met_cells`). Their Let's Go ground was taken away as a walkable cell's is, so each is laid the same way (a quad of the nearest walk
     surface, or left to the kit grass where that is grass); a blocked cell R2 did not reshape is still left to the game. Never in a cave (the
-    game draws no ground on a cave's blocked cells) and never on water."""
+    game draws no ground on a cave's blocked cells) and never on water.
+    bank-loose-parts (the pier's half cell): `decks`, a set, is filled with the samples (j, i) a model's own deck (a bridge piece) covers; `write_walk`
+    draws no walk surface over them."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     layers, rates = classes(files, w, h, res)
+    if decks is not None and not cave:
+        decks.update(deck_samples(layers))
     if bed is not None:
         layers = {k: kept for k, v in layers.items() for kept in [[t for t in v if not (t[1] == 'land' and t[0] < bed)]] if kept}
     fill = dry_cells(fm) if dry else None
@@ -576,7 +586,8 @@ def corner_height(res, grid, tiles, cx, cz, dx, dz, closed='W'):
     `tiles`: the map's tiles (None: every point is read where it is)."""
     x, z = cx + dx, cz + dz
     if tiles is not None:
-        sx, sz = (1 if dx > 0 else -1 if dx < 0 else 0), (1 if dz > 0 else -1 if dz < 0 else 0)
+        sx = 1 if dx >= 0.5 - 1e-9 else -1 if dx <= -0.5 + 1e-9 else 0       # (a point inside the cell's edge, on a sample line, is read as itself)
+        sz = 1 if dz >= 0.5 - 1e-9 else -1 if dz <= -0.5 + 1e-9 else 0
         near = [(cx + sx, cz + sz * k) for k in (0, 1) if sx and (k == 0 or sz)] + ([(cx, cz + sz)] if sz else [])
         if any(0 <= nz < len(tiles) and 0 <= nx < len(tiles[0]) and tiles[nz][nx] in closed for nx, nz in near):
             x, z = x - sx * 0.5 / res, z - sz * 0.5 / res
@@ -616,13 +627,15 @@ def riser_faces(cx, cz, flat, size, deep):
     return faces
 
 
-def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tiles=None, risers=False, size=None, deep=None, closed='W', cuts=None):
+def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tiles=None, risers=False, size=None, deep=None, closed='W', decks=None, cuts=None):
     """`<map>_walk.glb`: one quad per cell at the walking height of its corners, in the material (picture) of the walk surface it was taken from.
     `flat` ({cell: y}): a cell in it is drawn flat at that height (a pond's bed), not at the grid's.
     `risers` (one-island-slits): between two flat cells of different heights the higher one has an upright face down to the lower, and a flat cell on the map's border (`size` =
     (width, height)) a skirt down to `deep` (the bed's deepest height) on every side that leaves the map, where the map beside has its own bed at its own height:
     no slit is left for the sea to show through (the neighbour's cell can only be as high as `deep` or higher, and the higher of the two carries the face).
     `cuts` ({cell: eased corners}, hole_outline): a flat cell's polygon has each of those corners cut across (sevii-lawn-holes: the bed ends where the lid and the bank do).
+    `decks` (bank-loose-parts, `deck_samples`): the samples a model's own deck covers: a cell over some of them is laid only over the others, its quads ending exactly on
+    the deck's edge (a sample line); a cell over all of them is not laid. The walking heights are the grid's, as for a whole cell.
     Returns the glb's manifest info, or None when there are no quads."""
     if not quads:
         return None
@@ -651,7 +664,13 @@ def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tile
         for cx, cz in cells:
             corners = [(cx + dx, (flat[(cx, cz)] if flat and (cx, cz) in flat else corner_height(res, grid, tiles, cx, cz, dx, dz, closed) + lift), cz + dz)
                        for dx, dz in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5))]
-            if not (flat and (cx, cz) in flat) and quad_over_samples(res, grid, cx, cz, [c[1] for c in corners]):
+            under = {(a, b) for a in range(res) for b in range(res) if (cz * res + b, cx * res + a) in decks} if decks and not (flat and (cx, cz) in flat) else set()
+            if under:
+                # the deck carries part of this cell: a quad for each sample it does not carry, its corners on the sample lines at the grid's height
+                quads_at = [[(cx - 0.5 + a / res, corner_height(res, grid, tiles, cx, cz, -0.5 + a / res, -0.5 + b / res, closed) + lift, cz - 0.5 + b / res)
+                             for a, b in ((a0, b0), (a0 + 1, b0), (a0 + 1, b0 + 1), (a0, b0 + 1))]
+                            for b0 in range(res) for a0 in range(res) if (a0, b0) not in under]
+            elif not (flat and (cx, cz) in flat) and quad_over_samples(res, grid, cx, cz, [c[1] for c in corners]):
                 # The quad stands over the ground the player is stood on inside this cell (a shore: the corners read the land beside it, the cell's own
                 # samples are lower): laid on the grid's own sample lattice, each vertex at the grid's height, so no sample of it is over the player.
                 xs = [cx - 0.5] + [cx - 0.5 + (k + 0.5) / res for k in range(res)] + [cx + 0.5]
@@ -682,9 +701,13 @@ def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tile
                 # the face looks out toward `out`: the winding whose normal is that way
                 ex, ez = b[0] - a[0], b[1] - a[1]
                 idx += [base, base + 1, base + 2, base, base + 2, base + 3] if ex * out[1] - ez * out[0] > 0 else [base, base + 2, base + 1, base, base + 3, base + 2]
+        if not pos:
+            continue            # the deck carries every cell of this material
         mesh_prims.append(dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc(nrm, 'VEC3'), TEXCOORD_0=g.acc(uvs, 'VEC2')),
                                indices=g.acc(idx, 'SCALAR', comp=5125, target=34963),
                                material=mi, mode=4))
+    if not mesh_prims:
+        return None
     g.j['meshes'].append(dict(primitives=mesh_prims))
     g.j['nodes'].append(dict(name='harbour_walk', mesh=0))
     g.j['scenes'][0]['nodes'].append(0)

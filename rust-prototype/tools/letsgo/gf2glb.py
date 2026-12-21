@@ -1273,6 +1273,53 @@ def square_misses(fxz, sq):
     return False
 
 
+def card_middles(tris, place):
+    """card-with-its-ground: the middle (x, z) of the whole card each triangle belongs to. `tris` are triples of vertex keys (the file's own indices, or
+    anything hashable), `place(key)` the vertex's (x, z); triangles that share a vertex or a place (to 1e-4) are one card, whose middle is that of all its
+    distinct corners. A tuft's two triangles then take one middle, so a card is never half cut. Returns one (x, z) per triangle, in order."""
+    parent = {}
+
+    def find(a):
+        while parent.setdefault(a, a) != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    seen = {}
+    for tri in tris:
+        for v in tri:
+            x, z = place(v)
+            k = (round(x, 4), round(z, 4))
+            find(('v', v))
+            if k in seen:
+                parent[find(('v', v))] = find(('v', seen[k]))
+            else:
+                seen[k] = v
+        parent[find(('v', tri[1]))] = find(('v', tri[0]))
+        parent[find(('v', tri[2]))] = find(('v', tri[0]))
+    corners = {}
+    for tri in tris:
+        for v in tri:
+            x, z = place(v)
+            corners.setdefault(find(('v', tri[0])), {})[(round(x, 4), round(z, 4))] = (x, z)
+    out = []
+    for tri in tris:
+        pts = list(corners[find(('v', tri[0]))].values())
+        out.append((sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)))
+    return out
+
+
+def card_cut(xz, squares, middle=None):
+    """card-with-its-ground: a grass card (a cut card, `is_cut_card`: a tuft laid on the lawn) is never cut along the outline of the squares. It goes whole with
+    the ground it stands on, judged once for the whole card by its middle (`middle`, from `card_middles`; a lone triangle's own when None), as an encounter
+    grass is by its cell, or stays whole: cut along the outline it left a strip of card a fifth of a tile wide, a loose card beside Route 16's hedge. Same
+    answer as `cut_outside_squares`: ([], True) when the card goes, (the whole triangle, False) else."""
+    mx, mz = middle if middle is not None else (sum(p[0] for p in xz) / 3, sum(p[1] for p in xz) / 3)
+    if any(sq[0] < mx < sq[1] and sq[2] < mz < sq[3] for sq in squares):
+        return [], True
+    return [[(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]], False
+
+
 def cut_outside_squares(xz, squares):
     """Open cut (cave-ladder-openings-move-with-the-ladder): the triangle with corners `xz` ((x, z) each) minus the shape that is the union of
     `squares` ((x0, x1, z0, z1) each), exactly: the arithmetic is rational (every float is the exact fraction it stands for), so a square
@@ -1821,6 +1868,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             for pi, poly in enumerate(mesh['polys']):
                 mat_name = m['materials'][poly['material']]['name'] or ''
                 f = poly['faces']
+                card = is_cut_card(m['materials'][poly['material']])
+                middles = card_middles([(f[t], f[t + 1], f[t + 2]) for t in range(0, len(f) - 2, 3)], lambda v: (pos[v][0], pos[v][2])) if card else None
                 for t in range(0, len(f) - 2, 3):
                     tri = (f[t], f[t + 1], f[t + 2])
                     if tri[0] in gone:
@@ -1831,7 +1880,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     near = squares_near(open_cut, open_bounds, xz)
                     if not near:
                         continue
-                    pieces, changed = cut_outside_squares(xz, near)
+                    pieces, changed = card_cut(xz, near, middles[t // 3]) if card else cut_outside_squares(xz, near)
                     if not changed:
                         continue
                     if (pi, t) in flagged or (pi, t) in cuts:

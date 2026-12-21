@@ -115,3 +115,46 @@ def test_a_building_is_drawn_whole_or_not_at_all():
     assert keys == {(1, 0), (2, 0), (3, 0)}, 'every part of the building and the ivy under its node'
     assert (3, 0) not in {tuple(k) for k in rep['gone_parts']}, 'the importer reads gone_buildings; gone_parts stays as the fit has always listed it'
     assert rep['gone_buildings'][0]['box'][2] == -9.0 and rep['gone_buildings'][0]['box'][3] == 3.0, 'one box, so one middle for the map to judge'
+
+
+def test_a_gate_entry_takes_the_gate_house_of_its_own_model_and_no_other_building():
+    """Saffron's four gate houses (node `iriguti`): a gate's entry takes the one at it; a house that is no gate house is never a gate's (another route's gate stays a stand-in)."""
+    gate = [part(1, 'town011_00_obj/iriguti/wall', (2.0, 8.0, 25.0, 30.0)), part(2, 'town011_00_obj/iriguti/roof', (2.5, 7.5, 25.5, 29.5))]
+    shift, rep = fit(gate, [entry((8, 27), kind='gate')])
+    assert [(o['tile'], o['groups']) for o in rep['own_buildings']] == [([8, 27], [1, 2])], rep['own_buildings']
+    house = [part(1, 'town011_00_obj/area07_minka/h', (2.0, 8.0, 25.0, 30.0)), part(2, 'town011_00_obj/area07_minka/r', (2.5, 7.5, 25.5, 29.5))]
+    _, rep2 = fit(house, [entry((8, 27), kind='gate')])
+    assert not rep2['own_buildings'] and rep2['unmatched_tiles'] == [[8, 27]], 'a house is no gate house'
+
+
+def test_an_entry_in_a_row_of_houses_that_is_one_big_group_takes_the_house_row_with_its_door_at_the_entry():
+    """Saffron's (27, 21): every house of the town is three groups, so the groups are no building; the cluster of parts (four houses touching, 24 long) is."""
+    row = [part(7, 'town011_00_obj/area07_minka/h%d' % i, (6.0 * i, 6.0 * i + 6.0, 20.0, 23.0), first=i) for i in range(4)]
+    far = part(7, 'town011_00_obj/area07_minka/far', (40.0, 46.0, 40.0, 44.0), first=9)      # another house of the same group, far off: makes the group a town
+    shift, rep = fit(row + [far], [entry((9, 21))])
+    taken = [o for o in rep['own_buildings'] if o['tile'] == [9, 21]]
+    assert taken, rep['own_buildings']
+    assert abs(taken[0]['at'][0] - 9.0) <= 1.0, 'the door is at the entry\'s own house, not the row\'s middle (12): %s' % (taken[0]['at'],)
+    assert taken[0]['groups'] == [] and str(taken[0]['door']).startswith('own_building:row'), taken[0]
+
+
+def test_a_row_of_houses_that_holds_a_door_an_entry_took_is_not_taken_again():
+    row = [part(7, 'town011_00_obj/area07_minka/h%d' % i, (6.0 * i, 6.0 * i + 6.0, 20.0, 23.0), first=i) for i in range(4)]
+    far = part(7, 'town011_00_obj/area07_minka/far', (40.0, 46.0, 40.0, 44.0), first=9)
+    door = part(9, 'town011_00_obj/area07_minka/town009_00_doorway', (11.5, 12.5, 23.0, 23.4), first=0)
+    _, rep = fit(row + [far, door], [entry((12, 24)), entry((9, 21))])
+    assert [o['tile'] for o in rep['own_buildings']] == [], 'the row has its door: the entry (12, 24) takes that door and (9, 21) no second building out of the row'
+
+
+def test_every_group_of_a_building_an_entry_took_moves_with_it_when_its_front_lies_beyond_their_boxes():
+    """Cinnabar's Mansion: the door the rule sets is on the front of the lowest parts, and a porch group reaches 1.4 past the walls' boxes, so the door is more than
+    0.6 from the box of the body groups. The building is the groups the entry took: all of them are its own, none is left where it is, none is gone."""
+    body = part(1, 'town009_00_obj/p_yashiki/base', (4.0, 12.0, 0.0, 6.0))
+    roof = part(2, 'town009_00_obj/p_yashiki/roof', (4.5, 11.5, 0.0, 5.5))
+    porch = part(3, 'town009_00_obj/p_yashiki/porch', (7.0, 9.0, 6.0, 7.4), y=0.3)
+    parts = [body, roof, porch]
+    shift, rep = fit(parts, [entry((8, 3))])
+    assert [(o['tile'], o['groups']) for o in rep['own_buildings']] == [([8, 3], [1, 2, 3])], rep['own_buildings']
+    assert not rep['buildings_without_door'] and not rep['gone_parts'] and not rep['gone_buildings'], (rep['buildings_without_door'], rep['gone_parts'])
+    assert shift(body) == shift(roof) == shift(porch) != (0.0, 0.0), 'the whole building moves with its door'
+    assert {tuple(k) for k in rep['placed_parts']} == {(1, 0), (2, 0), (3, 0)}, 'and every group of it is a placed part'

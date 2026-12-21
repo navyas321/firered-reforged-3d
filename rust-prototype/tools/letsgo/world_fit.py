@@ -329,7 +329,10 @@ OWN_FRONT_BAND = 0.6        # ... and within this of the side that faces the ent
 OWN_DOOR_WIDTH = 1.0        # the door set on the front's middle: one cell wide
 OWN_MAX_SIDE = 12.0         # OB-2: a box with a side over this is a town's worth of houses touching, no building (Saffron's 41 x 48): no entry takes it
 OWN_MIN_AREA = 6.0          # OB-2: a box under this many cells (Saffron's 1 x 0.9 prop at (22, 11)) is no building to live in
-OWN_SKIP_KINDS = ('gate',)  # OB-2 (first change): a gate's entry is not paired by the building rule (Saffron's gate houses, Route 12's gate: OB-2's second change, D-1126a)
+OWN_SKIP_KINDS = ()         # (the first change skipped every gate's entry; a gate's entry now takes the map's own gate house only: OWN_GATE_NODES)
+OWN_GATE_NODES = ('iriguti', 'gate')      # OB-2: a building whose node name holds one of these is a gate house of the map's own model; a gate's entry takes no other building
+OWN_ROW_SIDE = 30.0         # OB-2: a row of houses (a cluster of parts of one of the model's big groups) longer than OWN_MAX_SIDE is a building up to this long (Saffron's 24)
+OWN_ROW_ID = 100000         # (the id a row of houses is given beside the model's group numbers)
 
 
 def way_side(fm, entry):
@@ -361,7 +364,38 @@ def box_gap(tile, box):
     return math.hypot(max(box[0] - x, 0.0, x - box[1]), max(box[2] - z, 0.0, z - box[3]))
 
 
-def front_door(verts, side):
+def part_clusters(parts, gap=0.25):
+    """OB-2: parts whose boxes lie within `gap` of each other are one cluster (a house, or a row of houses side by side): [[part]]."""
+    boxes = [_bbox(p['verts']) for p in parts]
+    parent = list(range(len(parts)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    order = sorted(range(len(parts)), key=lambda i: boxes[i][0])
+    active = []      # the boxes whose right edge still reaches the next one's left (sweep along x)
+    for i in order:
+        bi = boxes[i]
+        active = [k for k in active if boxes[k][1] + gap >= bi[0]]
+        for k in active:
+            bk = boxes[k]
+            if bk[2] - gap <= bi[3] and bi[2] - gap <= bk[3]:
+                parent[find(i)] = find(k)
+        active.append(i)
+    out = {}
+    for i in range(len(parts)):
+        out.setdefault(find(i), []).append(parts[i])
+    return list(out.values())
+
+
+def is_gate_house(parts):
+    """OB-2: parts of a gate house of the model (a node named `iriguti`, or holding `gate`)."""
+    return any(w in seg.lower() for p in parts for seg in (p['path'] or '').split('/')[1:2] for w in OWN_GATE_NODES)
+
+
+def front_door(verts, side, near=None):
     """OB-3 (c): a door on the middle of the front of a building's walls. `verts`: the building's vertices (x, y, z); `side`: the side that faces the way out.
     Of the vertices within OWN_FRONT_HEIGHT over the lowest, those within OWN_FRONT_BAND of that side: the middle of their extent along it. A door
     dict as `doors()` makes them (found False, no parts of its own)."""
@@ -371,8 +405,11 @@ def front_door(verts, side):
     at = {'down': max(v[2] for v in walls), 'up': min(v[2] for v in walls), 'right': max(v[0] for v in walls), 'left': min(v[0] for v in walls)}[side]
     key = 2 if side in ('up', 'down') else 0
     front = [v for v in walls if abs(v[key] - at) <= OWN_FRONT_BAND] or walls
-    mid = (min(v[ax] for v in front) + max(v[ax] for v in front)) / 2
+    lo, hi = min(v[ax] for v in front), max(v[ax] for v in front)
+    mid = (lo + hi) / 2
     hw = OWN_DOOR_WIDTH / 2
+    if near is not None and hi - lo > 2 * OWN_DOOR_WIDTH:
+        mid = min(max(near, lo + hw), hi - hw)      # a row of houses: the door is at the entry's own house
     if side == 'down':
         box = (mid - hw, mid + hw, at - 0.1, at)
     elif side == 'up':
@@ -394,9 +431,11 @@ def own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, li
     however far, that stands in its box; (c) the middle of the front of its walls, on the side that faces the entry's way out. `pairs` and `found` get
     the new pairs; returns the buildings taken: [(entry index, door index, [group])]."""
     groups = {}
+    gparts = {}
     for p in all_parts:
         if is_building(p) and not is_door(p) and not is_sign(p, cave):
             groups.setdefault(p['group'], []).extend(p['verts'])
+            gparts.setdefault(p['group'], []).append(p)
     paired = [found[i]['centre'] for i in pairs]
     free = {}
     for gi, vs in groups.items():
@@ -427,6 +466,24 @@ def own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, li
     boxes = {r: _bbox([v for g in gs for v in free[g]]) for r, gs in buildings.items()}
     for r in [r for r, b in boxes.items() if b[1] - b[0] > OWN_MAX_SIDE or b[3] - b[2] > OWN_MAX_SIDE or (b[1] - b[0]) * (b[3] - b[2]) < OWN_MIN_AREA]:
         del buildings[r], boxes[r]
+    bverts = {r: [v for g in gs for v in free[g]] for r, gs in buildings.items()}
+    bparts = {r: [p for g in gs for p in gparts[g]] for r, gs in buildings.items()}
+    # Houses side by side in one big group (Saffron's `area07_minka`: every house of the town is three groups): the groups are no building, their clusters
+    # of parts are. A cluster that holds a door an entry took is that entry's; a row up to OWN_ROW_SIDE long is one building.
+    rows = []
+    for gi, vs in groups.items():
+        b = _bbox(vs)
+        if b[1] - b[0] > OWN_MAX_SIDE or b[3] - b[2] > OWN_MAX_SIDE:
+            rows.extend(gparts[gi])
+    for n, cl in enumerate(part_clusters(rows) if rows else []):
+        vs = [v for p in cl for v in p['verts']]
+        b = _bbox(vs)
+        if b[1] - b[0] > OWN_ROW_SIDE or b[3] - b[2] > OWN_ROW_SIDE or (b[1] - b[0]) * (b[3] - b[2]) < OWN_MIN_AREA:
+            continue
+        if any(b[0] - 0.6 <= c[0] <= b[1] + 0.6 and b[2] - 0.6 <= c[1] <= b[3] + 0.6 for c in paired):
+            continue
+        r = OWN_ROW_ID + n
+        buildings[r], boxes[r], bverts[r], bparts[r] = [], b, vs, cl
     open_tiles = [j for j in range(len(tiles)) if j not in pairs.values() and kinds[j] not in OWN_SKIP_KINDS]
     if not open_tiles or not buildings:
         return []
@@ -435,6 +492,8 @@ def own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, li
     for gap, j, r in cand:
         if gap > limit or j in taken_t or r in taken_b:
             continue
+        if kinds[j] == 'gate' and not is_gate_house(bparts[r]):
+            continue      # (a gate's entry takes the map's own gate house or none: another route's gate is a stand-in)
         x0, x1, z0, z1 = boxes[r]
         # (a) a drawn door no entry took, standing in the building's box (however far from the entry)
         own = [i for i, d in enumerate(found) if i not in pairs and x0 - 1.0 <= d['centre'][0] <= x1 + 1.0 and z0 - 1.0 <= d['centre'][1] <= z1 + 1.0
@@ -451,12 +510,13 @@ def own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, li
                 dx, dz = tiles[j][0] - cx, tiles[j][1] - cz
                 inside = x0 <= tiles[j][0] <= x1 and z0 <= tiles[j][1] <= z1
                 side = 'down' if inside else (('right' if dx > 0 else 'left') if abs(dx) > abs(dz) else ('down' if dz > 0 else 'up'))
-            d = front_door([v for g in buildings[r] for v in free[g]], side)
-            d.update(node=MADE_FRONT + ','.join(str(g) for g in sorted(buildings[r])), kind=kinds[j],
-                     parts=[(p['group'], p['first']) for p in all_parts if p['group'] in buildings[r] and is_building(p)])
+            d = front_door(bverts[r], side, near=(tiles[j][0] if side in ('up', 'down') else tiles[j][1]) if r >= OWN_ROW_ID else None)
+            d.update(node=MADE_FRONT + (','.join(str(g) for g in sorted(buildings[r])) or 'row:%d' % (r - OWN_ROW_ID)), kind=kinds[j],
+                     parts=[(p['group'], p['first']) for p in (all_parts if buildings[r] else bparts[r]) if p['group'] in buildings[r] and is_building(p)] if buildings[r]
+                     else [(p['group'], p['first']) for p in bparts[r]])
             found.append(d)
             door_i, how = len(found) - 1, 'the middle of the front of its walls (%s)' % side
-        found[door_i] = dict(found[door_i], ob2=True)      # (OB-5: place_building asks more of a building an entry took by this rule)
+        found[door_i] = dict(found[door_i], ob2=True, own_groups=sorted(buildings[r]))      # (OB-5: place_building asks more of a building an entry took by this rule; own_groups: the groups it is)
         pairs[door_i] = j
         taken_t.add(j)
         taken_b.add(r)
@@ -531,9 +591,16 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=
     for gi, vs in groups.items():
         x0, x1, z0, z1 = _bbox(vs)
         inside = [k for k, (i, _, _) in enumerate(moves)
-                  if x0 - 0.6 <= found[i]['centre'][0] <= x1 + 0.6 and z0 - 0.6 <= found[i]['centre'][1] <= z1 + 0.6]
+                  if x0 - 0.6 <= found[i]['centre'][0] <= x1 + 0.6 and z0 - 0.6 <= found[i]['centre'][1] <= z1 + 0.6
+                  and not str(found[i].get('node', '')).startswith('own_building:row')]      # (a row of houses is a part of a big group: no group is its)
         if len(inside) == 1:
             owner[gi] = inside[0]
+    # OB-2: a building an entry took is those groups, whatever the box of each says of its door (the door on the front of the lowest parts lies beyond the boxes of
+    # the groups behind a porch: Cinnabar's Mansion kept two of six groups and lost the rest).
+    for k, (i, _, _) in enumerate(moves):
+        for g in found[i].get('own_groups', ()):
+            if g in groups:
+                owner[g] = k
     rects = {}
     for gi, k in owner.items():
         x0, x1, z0, z1 = _bbox(groups[gi])
