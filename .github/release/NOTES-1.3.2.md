@@ -11,9 +11,10 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Grass cards beside a cut lawn go whole.** A loose strip of grass card no longer stands along the cut of a lawn (the dark card beside Route 16's hedge): a card goes whole or stays whole, on 34 maps.
 - **Steps, paving and stone past a map's edge are cut where the next map draws the cell.** The way up to the Pokémon League no longer has treads floating over the paving before it, on 22 maps.
 - **The ground beside a seam between a map's two models takes the height you walk on,** so no step or hanging card stands at the seam (Route 18's teeth, feet in the ground), on 10 maps.
-- **Two floor pieces of a cave that meet at a small step are closed,** so no thin dark crack shows in the floor (Victory Road 3F, on the way to the League), in 11 caves.
-- **A ledge's end no longer stands torn beside its neighbour** in Pewter City and on Routes 4, 7, 9 and 22, and the game's own ground fills the holes beside it, on 39 maps.
-- **Cave floors have no gaps on the cells you walk on.** Mt. Moon 1F, Mt. Moon B1F, Cerulean Cave 2F, both Diglett's Cave entrances, Rock Tunnel 1F, Seafoam Islands 1F to B2F and Victory Road 2F and 3F draw the game's own ground where the made files had none.
+- **Two floor pieces of a cave that meet at a small step are closed,** so no thin dark crack shows in the floor (Victory Road 3F, on the way to the League), in 11 caves: Cerulean Cave, Mt. Moon, Rock Tunnel, Seafoam Islands and Victory Road.
+- **A ledge's end is no longer a torn brown wedge** in Pewter City and on Routes 4, 7, 9 and 22: where the game draws a ledge row's face itself, the low cap of Let's Go's bank beside the row's end goes with it, and so does a short wedge lying along the end.
+- **No square of lawn lies in the middle of dirt** where the game draws its own ground in a hole of Let's Go's: a part of a hole the model's ground did not cover wears the dirt or lawn of the nearest part that it did, not what FireRed's cell is, on 39 maps.
+- **Cave floors have no gaps on the cells you walk on.** Mt. Moon 1F, Mt. Moon B1F, Cerulean Cave 2F, both Diglett's Cave entrances, Rock Tunnel 1F, Seafoam Islands 1F to B2F and Victory Road 2F and 3F draw the game's own ground where the made files had none, on 11 cave maps.
 
 **Rooms**
 
@@ -23,7 +24,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 
 Your saves and settings are kept. Click **Update** in the new setup; these changes are in the made files, so Setup remakes what they touch from your own game files:
 
-- Maps: grass cards beside cut lawns, steps and paving past a map's edge, the ground beside a seam between two models, cave floors and the steps between their pieces, ledge ends and the ground beside them.
+- Maps: grass cards beside cut lawns, steps and paving past a map's edge, the ground beside a seam between two models, cave floors and the steps between their pieces, ledge ends and the lawn squares in dirt.
 - Rooms: the Day Cares and the Fan Clubs' tables.
 
 ### What you get
