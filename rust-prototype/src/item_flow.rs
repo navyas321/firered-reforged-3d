@@ -1236,7 +1236,8 @@ forgotten now.".to_string()]);
         let mut team = Team::default();
         teach(&mut team, &mut state, &data, &run, tm, slot);
         assert!(lines(&team)[0].contains("learned"));
-        assert!(take_asked_here().contains(&"level.up"), "a TM learned: the fanfare");
+        // The fanfare is for after the line is up (ui_cries::learned_fanfare): the flow only marks it pending, and plays nothing itself.
+        assert!(team.fanfare_pending && !take_asked_here().contains(&"level.up"), "a TM learned: the fanfare waits for its line");
         // A pokemon that cannot learn it: the refusal, no fanfare.
         let mut team = Team::default();
         teach(&mut team, &mut state, &data, &run, tm, 0);

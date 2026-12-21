@@ -53,6 +53,18 @@ pub(super) fn dex_cry(last: &mut Option<DexView>, now: DexView, replay: bool) ->
     (replay || !same_page).then_some(species)
 }
 
+/// Whether the learned-move fanfare is due: it waits for its line to be on the screen (Task_DoLearnedMoveFanfareAfterText: `!IsPartyMenuTextPrinterActive()`), and for the HP bars to
+/// stop (the note stays hidden while they run, pokemon_screen.rs).
+pub(super) fn fanfare_due(pending: bool, note_shown: bool, bars_running: bool) -> bool {
+    let _ = (pending, note_shown, bars_running);
+    false
+}
+
+/// The learned-move fanfare, asked once the line that says it is up.
+pub(super) fn learned_fanfare(mut team: ResMut<super::team_screen::Team>, screen: Res<super::pokemon_screen::PokemonScreen>) {
+    let _ = (&mut team, &screen);
+}
+
 /// The Summary's cry: the screen's Pokemon, asked when it comes up or changes.
 pub(super) fn summary(team: Res<super::team_screen::Team>, session: Res<super::persistence::Session>, mut sound: ResMut<super::sound_device::SoundPlayer>, mut last: Local<Option<(usize, bool)>>) {
     use super::team_screen::Mode;
@@ -129,6 +141,33 @@ mod tests {
         // An item's question comes up with no page before it.
         let mut last = None;
         assert!(summary_cry(&mut last, true, true, 3, mon(20, 20, 0)).is_some());
+    }
+
+    /// The learned-move fanfare is for after its line: not before the line is on the screen, not while the note is hidden under the HP bars, and once.
+    #[test]
+    fn the_learned_move_fanfare_waits_for_its_line() {
+        assert!(!fanfare_due(false, true, false), "nothing pending");
+        assert!(!fanfare_due(true, false, false), "the line is not up yet");
+        assert!(!fanfare_due(true, true, true), "the note is under the bars");
+        assert!(fanfare_due(true, true, false), "the line is up: the fanfare");
+    }
+
+    /// The system: the move is learned (the line queued) and nothing is heard; the frame the line is up, MUS_LEVEL_UP is asked for, once.
+    #[test]
+    fn the_system_asks_for_the_fanfare_when_the_line_is_up_and_only_then() {
+        use super::super::sound_device::take_asked_here;
+        let mut app = App::new();
+        app.init_resource::<super::super::team_screen::Team>().init_resource::<super::super::pokemon_screen::PokemonScreen>().add_systems(Update, learned_fanfare);
+        let _ = take_asked_here();
+        app.world_mut().resource_mut::<super::super::team_screen::Team>().fanfare_pending = true;
+        app.update();
+        assert!(take_asked_here().is_empty(), "the line is not up yet: nothing");
+        app.world_mut().resource_mut::<super::super::team_screen::Team>().note = Some("GEODUDE learned ROCK TOMB!".into());
+        app.update();
+        assert_eq!(take_asked_here(), ["level.up"], "the line is up: the fanfare");
+        app.update();
+        assert!(take_asked_here().is_empty(), "once");
+        assert!(!app.world().resource::<super::super::team_screen::Team>().fanfare_pending);
     }
 
     /// The POKeDEX: a seen kind's page coming up, the highlighted kind changing, and START each cry; FOUND HERE, an unseen kind and the screen closed are silent.
