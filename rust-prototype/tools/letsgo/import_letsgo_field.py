@@ -3308,6 +3308,7 @@ def footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints=None, en
             bf = area_rules.block_fit(cluster, fm, ground_final, free, lift)
             if bf is not None:
                 tx, tz = md['root'][0], md['root'][1]
+                md.setdefault('block_cells', []).extend(bf['group'])
                 for p in cluster:
                     if p['kind'] not in ('ground', 'walk'):
                         moved[p['key']] = area_rules.moved_part(p, bf)
@@ -5781,6 +5782,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     g = heights
     heights['cover'] = world_fit.cover([t for p, t in node_tris if not world_fit.walk_through(p)],
                                        lambda x, z, g=g: terrain.sample(g['res'], g['grid'], x, z), w, h)
+    area_rules.block_cover(md_list, heights['cover'])
     mats_by_scene = [(e, world_fit.glb_triangles(os.path.join(out, os.path.basename(e['path'])), materials=True)) for e in entries_out]
     mat_tris = [t for _, ts in mats_by_scene for t in ts]
     heights['buildings'] = world_fit.building_boxes(mat_tris)

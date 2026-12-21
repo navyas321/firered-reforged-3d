@@ -162,6 +162,24 @@ def test_fountain_takes_its_block():
     assert area_rules.block_fit([rim], dict(tiles=tiles), FLAT) is None
 
 
+def test_a_fitted_block_stands_whole_so_no_stone_stands_in_the_basin():
+    tiles = ['.........'] * 8
+    tiles[3] = '...XXX...'
+    tiles[4] = '...XXX...'
+    fm = dict(tiles=tiles)
+    rim = part_of((0, 0), ring_tris(4.1, 3.45, 1.7, 0.65), 'prop')
+    f = area_rules.block_fit([rim], fm, FLAT)
+    assert f['group'] == [(3, 3), (3, 4), (4, 3), (4, 4), (5, 3), (5, 4)], f['group']
+    cover = [[0.0] * 9 for _ in range(8)]
+    cover[3][3] = 0.2                                                   # the oval's corner cell: under half covered, a stone would stand on it
+    md = dict(block_cells=list(f['group']))
+    area_rules.block_cover([md, dict()], cover)
+    assert all(cover[z][x] == 1.0 for x, z in f['group']), cover
+    assert cover[3][2] == 0.0 and cover[2][3] == 0.0, 'the cells beside the block stay as they were'
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
+    assert "area_rules.block_cover(md_list, heights['cover'])" in src and "md.setdefault('block_cells', []).extend(bf['group'])" in src
+
+
 def gate_fixture():
     """A gate house on a block of 6 x 4 cells (x 3..8, z 1..4; its faces at x 2.5, 8.5, z 0.5, 4.5), its door in the west face."""
     tiles = ['..............'] * 6
