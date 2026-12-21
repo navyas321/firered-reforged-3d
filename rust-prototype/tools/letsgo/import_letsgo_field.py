@@ -3214,7 +3214,8 @@ def prop_fits(md, aparts, placed, fm, ground_final, log, mid, thing_dy, entry_ce
     behaviours = fm.get('behaviors') or []
     w = len(fm['tiles'][0])
     free = {(i % w, i // w) for i, b in enumerate(behaviours) if b in area_rules.DOOR_BEHAVIOURS} | {tuple(c) for c in entry_cells}
-    r = area_rules.over_walked_props(aparts, fm, ground_final, free, lift, thing_dy, keep=set(placed) | set(md['shift']))
+    # import clock 1.3.1: the grid is only read in here, so the rule asks it as an array (a prop's body box, tried at up to 288 places, was measured point by point in plain code)
+    r = area_rules.over_walked_props(aparts, fm, ground_final.frozen() if hasattr(ground_final, 'frozen') else ground_final, free, lift, thing_dy, keep=set(placed) | set(md['shift']))
     for line in r['notes']:
         log(f'{mid}: {line}')
     tx0, tz0 = md['root'][0], md['root'][1]
