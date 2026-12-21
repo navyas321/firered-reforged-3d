@@ -10,7 +10,8 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 
 - **The game starts fullscreen.** F11 or Alt+Enter switches it, and the Fullscreen row under Display in the options follows. Setup's box for it is ticked.
 - **A wild Pokémon beside a battle keeps living.** It no longer freezes where it stands.
-- **Doors open with their sound** as you walk through them, and the door you leave by opens too.
+- **Doors open as Let's Go's own do, with their sound.** A Pokémon Center's and a Gym's two leaves swing apart and a Mart's panel slides, as you walk in and as you leave.
+- **Flames burn in their real shape.** The fire on Charmander and nine other Pokémon is a flame again, not a bare shell.
 - **All twenty new Gen 9 moves play,** among them Raging Bull, Retaliate, Rage Fist, Axe Kick, Shed Tail, Snowscape and Chilly Reception. Under the Modern rules every Pokémon learns moves from the newest games' level-up lists.
 - **Every Pokémon Center has its real healing machine** on the counter, and its wall monitor, first-aid box and upstairs machines are Let's Go's own.
 - **Trainers look like their own class.** Bird keepers, jugglers, cue balls, super nerds, burglars, gamers, tamers, psychics, painters and engineers each wear their own Let's Go model, on the map and in battle, instead of a shared walking picture.
@@ -24,8 +25,8 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 
 - **The ground is level where FireRed is level, and drops where FireRed drops.** Ponds sit just under the shore you walk on, a drop falls at FireRed's wall, water or ledge, and ledges end in a point instead of a flat tan slab.
 - **After an update the ground meets where two maps join.** An update that remade some maps could leave a step in the ground at the border; the neighbours are remade too, among them Treasure Beach and the Water Labyrinth.
-- **Ground meets at the borders between maps** within a step, so the roads that cross a map border, such as Saffron City's connection roads and the Indigo Plateau, no longer end in a cliff.
-- **Fences stand whole.** A fence cell shows a fence with its rails, not a lone post, on 43 maps, and the fence is one line where FireRed has one.
+- **Ground meets at the borders between maps** within a step, so the roads that cross a map border, such as Saffron City's connection roads and the Indigo Plateau, no longer end in a cliff. Where the rule moved a border, the ground is levelled right across it.
+- **Fences stand whole.** A fence cell shows a fence with its rails, not a lone post, on 43 maps, and the fence is one line where FireRed has one. No lone posts are left where a cell has no rail, and no fence is drawn across a cell you can walk on beside a gate or a house.
 - **You can no longer walk through fences on lifted ground.** On Routes 8, 10, 15, 16 and 18 a fence that stands on raised ground now blocks you where it is drawn.
 - **Viridian Forest's trees keep their leaves over their trunks.** Trunks no longer stand bare above the crowns and end flat against the sky.
 - **No sky through open cliff edges.** A wall now runs down from a shelf of ground whose edge was open, so the patch of sky beside Route 4's cave gate, and the same gap on other maps, is closed.
@@ -33,7 +34,11 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Shores and river beds are drawn right.** A river, pond or Sevii sea bed wears the flat ground or the island's own sand or rock under the water, not a cliff's brown stripes, and Two Island's canal no longer has bare brown sides. Route 24's river is one height, with no step or grey slabs in it.
 - **Water looks right at the S.S. Anne's dock and the Sevii harbours.** No foam panels with an outline over open water, no green wedge on the quay's corner, and the sea runs out to the horizon at the dock and on Route 19.
 - **The S.S. Anne's jetty and gangway have their planks.** Most of them were missing and ended in ragged cuts; the whole bridge is drawn now.
-- **Oak's Lab is the lab.** Its computer is a computer, its machine and window are the lab's own, and the hole in the outer wall beside the machine is closed. The Pewter Museum's stairs, counter and chair are in place.
+- **Oak's Lab is the lab.** Its computer is a computer, its machine and window are the lab's own, and the hole in the outer wall beside the machine is closed, and the glass of its machine is see-through (so is Silph Co. 9F's). The Pewter Museum's stairs, counter and chair are in place.
+- **Shores, ledges and hedges are drawn right.** The ground beside a pond wears the ground next to it and joins it, a ledge is one piece, a row of ledge cells in town is built whole, and hedges show their leaves.
+- **Paving and steps stay whole.** The Pewter Museum's steps and the paving of 37 maps are no longer cut into and covered with grass.
+- **Stones stand on the ground.** A stone has no plain block under it any more, on 37 maps.
+- **Diglett's Cave's gate stands in the rock wall,** so you no longer walk through it, and the floor in front of the way out is as wide as it should be.
 - **Route 2's south gate house is Let's Go's gate house,** and no block of plain stone stands where a building's wall is, on Route 2 and across Kanto; the ground is drawn there instead.
 
 **Setup: what your Update remakes**
@@ -41,9 +46,9 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 Your saves and settings are kept. Click **Update** in the new setup; these changes are in the made files, so Setup remakes what they touch from your own game files (an update that finds none has nothing to remake):
 
 - Maps: the ground, ledges, ponds, fences, stone, trees, water and map borders named above.
-- Rooms: the Pokémon Centers, Professor Oak's Lab and the Pewter Museum.
+- Rooms: the Pokémon Centers, Professor Oak's Lab, Silph Co. 9F and the Pewter Museum.
 - People: the models of the trainers named above.
-- Pokémon: the Brilliant Diamond models, once you have chosen your Brilliant Diamond files.
+- Pokémon: the fire Pokémon's flames, and the Brilliant Diamond models, once you have chosen your Brilliant Diamond files.
 
 ### What you get
 
@@ -55,7 +60,7 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - **Caves with real rock.** Caves wear their own rock. The Sevii Islands' caves, Seafoam Islands B4F and Cerulean Cave B1F, which Let's Go does not draw as FireRed has them, are made from a cave's floor and rock walls two to three tiles high.
 - **A Pokémon that follows you**, riding, fishing, the BICYCLE, and CUT, FLASH and FLY with no Pokémon that knows them (Modern rules; the badge and its HM are still needed).
 - **A camera you control.** Third person, turned with the mouse or the right stick. It rises over a wall behind you and fades a tree so you still see yourself. Coming out of a door, the camera keeps behind RED instead of dropping inside the building he left.
-- **Doors that open.** Let's Go's doors open as RED walks in; every FireRed door of a drawn building has one.
+- **Doors that open.** Let's Go's doors open as RED walks in, two leaves at a Center or a Gym and a sliding panel at a Mart; every FireRed door of a drawn building has one.
 - **Screens and lights.** Monitors, signs and lights glow and animate.
 - **Tickets and ships.** The Eon Ticket and the other tickets open their ships (the Hall of Fame's and Celio's), as in FireRed.
 - **A start screen, three saves and an autosave.** CONTINUE plays on from your newest save.
@@ -74,7 +79,7 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 
 **Faults we know of:**
 
-- Maps: Here and there a place is drawn wrong: Route 4 shows a flat sand wedge on its grass and sky through a gap beside Mt. Moon's doorway, Route 24's riverbank ends in a flat tongue over the water, and Bulbasaur looks pale; a few other places are still drawn wrong here and there.
+- Maps: Here and there a place is drawn wrong: some of Route 4's ground shows flat patches of dirt on the grass, where the game's own ground has them; a few other places are still drawn wrong here and there.
 - Game: In play-test runs, two long checks did not finish in time: the one that plays every move's look in battle, and the controller check through the team screen and the boxes.
 - Game: The game can still pause for a moment as you cross from one map into the next: it is meant to be shorter now, but that has not been measured on this version, and a short one can still show.
 - Story: The Icefall Cave's ice puzzle has not been walked through by a test run.
@@ -82,13 +87,16 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - Maps: Where some maps meet there is still a small step in the ground, at most a quarter of a tile: Route 14 to Route 15, Route 12 to Route 13, and Routes 5, 7 and 8 and Lavender beside the Saffron City connection.
 - Maps: In the Safari Zone you can step slightly into one fence base.
 - Maps: In the Safari Zone, two or three cells block you with nothing drawn there.
-- Maps: In five caves, rock stands below head height on 20 cells, so you can see over it; the fix comes in the next release.
-- Pokémon: The fire on Charmander and nine other Pokémon is drawn as a bare shell instead of a flame; the fix comes in the next release.
+- Maps: Seafoam Islands B3F: the fall to the floor below is drawn as a smooth steep slope, the floor is plates with ragged edges, and a flat blue slab floats over the stairs.
+- Maps: Rock Tunnel: some of the floor shows flat grey plates.
+- Maps: The S.S. Anne: the sea beside the gangway shows see-through sheets with a jagged edge, and ends in a straight line.
+- Maps: Celadon City: the condo's back door and the Safari Zone's entrance are drawn as plain blocks.
+- Maps: Saffron City's connection road: thin black outline squares lie on the grass beside the road.
 
 **Not built yet:**
 
 - Story: Where [the table](#how-far-you-can-go-today) says *Not played through yet*, the story is in the game and the automatic play test has not played it through, so expect faults there. Saffron City's gates open when you hand a guard the TEA.
-- Sevii Islands: Let's Go has no Sevii Islands, so they are made from Let's Go's pieces by rule. Their 67 caves (Mt. Ember's paths, the Ember Spa, Icefall Cave and the rest) take a Let's Go cave's floor and walls: rock walls two to three tiles high on the cells you cannot walk on, the floor cut in, and no ceiling. Berry Forest and Pattern Bush are simple ground with trees. Out of doors, the cells you cannot walk on are low, flat-topped blocks of cliff, and the sea beside some islands is a flat lilac colour.
+- Sevii Islands: Let's Go has no Sevii Islands, so they are made from Let's Go's pieces by rule. Their 67 caves (Mt. Ember's paths, the Ember Spa, Icefall Cave and the rest) take a Let's Go cave's floor and walls: rock walls two to three tiles high on the cells you cannot walk on, the floor cut in, and no ceiling. Berry Forest and Pattern Bush are simple ground with trees. Out of doors, the cells you cannot walk on are low, flat-topped blocks of cliff.
 - Game: The help system, the quest log and Teachy TV are coming in a later version.
 - Battle: Seven kinds of Poké Ball look like the nearest-coloured ball (a NEST BALL looks like a PREMIER BALL) unless you also give Setup your Pokémon Brilliant Diamond files.
 
