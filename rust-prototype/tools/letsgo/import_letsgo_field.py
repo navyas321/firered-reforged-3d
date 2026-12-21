@@ -36,6 +36,7 @@ The rules (design SCENERY-fitted-ten-areas, WORLD-reads-as-it-plays):
 import gc
 import glob
 import hashlib
+import struct
 import json
 import math
 from fractions import Fraction
@@ -53,6 +54,7 @@ import walk_ground  # noqa: E402
 import ground_cut  # noqa: E402
 import decal_ground  # noqa: E402
 import cliff_mesh  # noqa: E402
+import over_neighbour
 import scene_ground  # noqa: E402
 import gate_join  # noqa: E402
 import tile_clip  # noqa: E402
@@ -6309,6 +6311,43 @@ def one_level_per_body(out, manifest, maps_, log=print):
         os.replace(os.path.join(out, m + '_height.json') + '.part', os.path.join(out, m + '_height.json'))
 
 
+def over_neighbour_pass(out, manifest, maps_, mids, log=print):
+    """route22-slabs: EACH MAP DRAWS ITS OWN CELLS (over_neighbour.py). Past its edge, over a cell its neighbour draws itself (walked, or blocked and covered by the
+    neighbour's own height file) and more than 0.6 above the neighbour's ground, a map's ground and rock pieces are cut away; the trees, hedges and boulders that stood on
+    them go; the border gets its face where the cut leaves a step. A map the run did not make, a released map and a map with no height file are left; only the maps in
+    question and their neighbours have their height files read."""
+    heights = over_neighbour.Heights(out)
+    for m in sorted(manifest):
+        if (mids is not None and m not in mids) or m not in maps_ or (MAPS.get(m) or {}).get('released'):
+            continue
+        if not any(c['map'] in maps_ for c in maps_[m].get('connections') or ()) or heights.get(m) is None:
+            continue
+        owners = {}
+        level_of = over_neighbour.levels(maps_[m], maps_, heights, owners=owners)
+        if not level_of:
+            continue
+        files = [os.path.join(out, os.path.basename(e['path'])) for e in manifest[m]['scenes']
+                 if os.path.exists(os.path.join(out, os.path.basename(e['path']))) and not e.get('building') and over_neighbour.is_glb(os.path.join(out, os.path.basename(e['path'])))]
+        cut, trees, against = 0, 0, set()
+        for nb in sorted(set(owners.values())):
+            sub = {c: lv for c, lv in level_of.items() if owners[c] == nb}
+            n = sum(wet_rules.cut_ground(f, sub, which=seam_cut_material) for f in files)
+            if n:
+                against.add(nb)
+                cut += n
+                ground = wet_rules.GroundAt(files).at
+                for f in files:
+                    gone, _ = wet_rules.take_trees(f, sub, ground, kinds=('tree', 'hedge', 'boulder'))
+                    trees += len(gone)
+        for e in manifest[m]['scenes']:
+            f = os.path.join(out, os.path.basename(e['path']))
+            if f in files:
+                e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
+        if cut:
+            log(f'{m}: {cut} ground or rock piece(s) over a cell a neighbour draws, more than {over_neighbour.RISE} above its ground, cut away; {trees} standing piece(s) with them (route22-slabs)')
+            over_neighbour.border_face_file(out, m, maps_[m], manifest[m], maps_, heights, sorted(against), log=log)
+
+
 def water_then_walls(out, mids, log=print, step=lambda name: None):
     """BUG-18d92d0a part 6: the wet rules (water_pass) edit the scenes (a bed, a bank, cut sheets, raised land), and <map>_walls.json is read from the scenes as
     written, so the walls are written AFTER the water pass over the same maps, in every path of the import."""
@@ -6325,6 +6364,7 @@ def water_pass(out, log=print, mids=None):
     manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
     maps_ = world()
     todo = [m for m in manifest if (mids is None or m in mids) and m in maps_ and os.path.exists(os.path.join(out, m + '_height.json'))]
+    over_neighbour_pass(out, manifest, maps_, mids, log=log)      # route22-slabs: first, on the files as the parts wrote them; the entries are saved with the pass's own below
     one_level_per_body(out, manifest, maps_, log=log)
     # water-pass-parallel: a map's wet rules read its own files and world.json's tiles (`maps_`), never another map's file, and write its own files
     # and its own entry of scenery.json. So the maps go through the importer's ordered pool (memory gate and worker rule as every other step: par.run_ordered),
