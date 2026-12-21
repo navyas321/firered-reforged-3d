@@ -175,6 +175,36 @@ class Wet(unittest.TestCase):
         got = wet_rules.plan(fm_of(tiles), [ground, water], grid, 1)
         self.assertEqual(got['raised'][0][1], 0.0, 'cell 1 is land: the cell takes its level, as before')
 
+    def pen(self, tiles, pit, behaviors=None):
+        """kp-fuchsia-pen: a made 5x5 map, ground 0 everywhere but the middle cell, which the model digs to `pit`; no water."""
+        folder = tempfile.mkdtemp()
+        grid = [[0.0] * 7 for _ in range(7)]
+        grid[2][2] = pit
+        path = os.path.join(folder, 'ground.glb')
+        hr.write_walk(path, [((x, z), 'grass01_com') for z in range(5) for x in range(5)], {}, [], grid, 1)
+        fm = fm_of(tiles)
+        if behaviors:
+            fm['behaviors'] = behaviors
+        return wet_rules.plan(fm, [path], grid, 1)
+
+    WALLED = ['.....', '.XXX.', '.X.X.', '.XXX.', '.....']
+
+    def test_a_walkable_pocket_walled_in_takes_the_level_of_the_land_beyond_its_wall(self):
+        # kp-fuchsia-pen: Kangaskhan's pen is walkable cells inside log walls, the model's pit (-1.26) under them, the land beyond the wall at -0.26: no water
+        # over it, no way out to drain to. FireRed has flat land there.
+        got = self.pen(self.WALLED, -1.0)
+        self.assertEqual(got['raised'], [((2, 2), 0.0, 'grass01_com')], "the pocket takes the walked land across its wall, in that land's ground")
+
+    def test_a_walled_pocket_that_is_not_under_the_land_beyond_is_left_alone(self):
+        self.assertEqual(self.pen(self.WALLED, 0.05)['raised'], [])
+        self.assertEqual(self.pen(self.WALLED, -0.05)['raised'], [], "a hair under the land: not a pit")
+        self.assertEqual(self.pen(self.WALLED, -0.3)['raised'], [], "a shallow step (Indigo Plateau's walled cells, 0.25): kept")
+        self.assertEqual(self.pen(self.WALLED, -1.0, behaviors=[0] * 12 + [0x10] + [0] * 12)['raised'], [], "a behaviour of its own: FireRed built that hollow")
+
+    def test_a_pocket_with_a_way_out_is_not_a_walled_pocket(self):
+        got = self.pen(['.....', '.XXX.', '.X.X.', '.X.X.', '.....'], -1.0)
+        self.assertEqual(got['raised'], [], "a gap in the wall joins the pocket to the open ground: it drains there, as before")
+
     def test_a_dip_at_the_shore_is_raised_to_the_water_when_the_land_inland_is_not_below_it(self):
         # water-flood (Vermilion): a land cell at the water's edge lay 0.1 .. 0.8 under the sea beside it while the land one cell further in was dry: a dip at the shore.
         tiles = ['..W']
