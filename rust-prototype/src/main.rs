@@ -55,6 +55,8 @@ mod hatch_screen;
 mod after_catch;
 mod closing_card;
 mod scripted_battle;
+mod teachy_tv;
+mod teachy_tv_battle;
 mod heal_screen;
 mod pc_screen;
 mod exhibit;
@@ -173,6 +175,10 @@ mod pokemon_screen;
 mod team_screen;
 mod level_up_panel;
 mod hall_of_fame_screen;
+mod help_filter;
+mod help_system;
+mod help_tables;
+mod help_texts;
 mod league_light;
 mod town_map_screen;
 mod diploma_screen;
@@ -204,7 +210,7 @@ use bevy::{
 };
 use firered_native_prototype::{Cell, Game, Input, TICK_HZ, World};
 use std::path::PathBuf;
-use fr3d_app_base::{FIELD_SKY, Hud, Own, PlayerPart, Preferences, RENDER_ASSET_BYTES_PER_FRAME, SceneCamera, Simulation, SpeedHint, TEST_FLAGS, TextPanel, cell_position, font_safe, next_game_speed, test_run};
+use fr3d_app_base::{FIELD_SKY, Hud, Own, PlayerPart, Preferences, DARK_ASSET_BYTES_PER_FRAME, RENDER_ASSET_BYTES_PER_FRAME, SceneCamera, Simulation, SpeedHint, TEST_FLAGS, TextPanel, cell_position, font_safe, next_game_speed, test_run};
 
 /// Whether this run uses GPU preprocessing (BL-3098, D-255): the player's setting, unless the hidden
 /// `--no-gpu-preprocessing` switch (BL-3081's measurements) turns it off for this run.
@@ -1730,7 +1736,7 @@ fn main() {
                 field_screen::replay,
                 (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, (escape_scene::drive, itemfinder_scene::drive, vs_seeker_scene::drive, ride_field::handle).chain(), fishing_scene::drive, shop_screen::controls, (trainer_card::controls, fame_screen::demo, fame_screen::controls, town_map_screen::controls, hall_of_fame_screen::controls).chain(), pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
-                (battle_screen::controls, field_screen::send_in, scripted_battle::drive, after_catch::drive, after_catch::effects, battle_director::run).chain(),
+                (battle_screen::controls, field_screen::send_in, scripted_battle::drive, teachy_tv_battle::drive, after_catch::drive, after_catch::effects, battle_director::run).chain(),
                 (field_screen::note_device, choice_screen::controls.after(menu_repeat::repeat), slot_screen::controls.after(menu_repeat::repeat), advance, sound_device::advance).chain(),
                 field_screen::update,
                 roaming::update,

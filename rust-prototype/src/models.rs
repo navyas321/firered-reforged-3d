@@ -789,6 +789,9 @@ pub(super) struct Heights {
     /// hole-picture: for each sample (as `grid`) the soil weight 0 to 9 that the model's own ground had at a hole sample, 255 where it had none (or the sample is no hole);
     /// empty when the import gave none. The game draws a hole's picture from it, so the hole wears what the model's ground showed there (presentation.rs `hole_soil_weights`).
     pub hole_soil: Vec<u8>,
+    /// pits: for each sample (as `grid`) how far over the walked height the drawn ground of a hole sample stands, in hundredths of a tile (a hole's rim meets the model's own
+    /// edge and eases down, ground_cut.hole_rim_rows), 255 where the sample is drawn at the walked height; empty when the import gave none. Drawn height only.
+    pub hole_rim: Vec<u8>,
     /// How much of each FireRed cell (row by row) the area's models cover with things more than a quarter of a
     /// tile high (WR-2); empty for an older import.
     pub cover: Vec<f32>,
@@ -841,7 +844,7 @@ impl Heights {
     /// A height map from its parts (tests).
     #[cfg(test)]
     pub fn new(res: usize, width: usize, height: usize, grid: Vec<f32>) -> Self {
-        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], hole_soil: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, water_floor: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ledge_covered: Default::default(), made_rock: Default::default(), ponds: vec![], water_top: HashMap::new(), walked_ground: false, lift: 0., moved: vec![], tops: vec![] }
+        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], hole_soil: vec![], hole_rim: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, water_floor: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ledge_covered: Default::default(), made_rock: Default::default(), ponds: vec![], water_top: HashMap::new(), walked_ground: false, lift: 0., moved: vec![], tops: vec![] }
     }
     /// Samples along z (the grid's rows).
     pub fn rows(&self) -> usize {
@@ -1332,12 +1335,18 @@ pub(super) struct RoomLook {
     /// with its own bar laid along them, as a counter's run is lengthened, not with blocks (presentation.rs spawn_fill).
     pub left_out_bars: HashMap<String, (Handle<Scene>, Vec3)>,
 }
+/// furn-never-left-out: whether the game leaves a piece of a room's manifest out. Never (the owner's rule of 12-21: no furniture is left undrawn): a piece scaled whole below the bound
+/// (`unbound`, still listed in the manifest as a fault) is drawn like any other, released room or not.
+pub(super) fn leaves_out(p: &serde_json::Value, released: bool) -> bool {
+    let _ = (p, released);
+    false
+}
 /// The bar of a piece of a room's manifest that the game leaves out (RC-19: `unbound`, the room not released) and that the import cut a
 /// straight bar for (`run`, tools/letsgo/import_letsgo_rooms.py counter_bars): the bar's file and size. The gatehouse counters: the Route
 /// 12 gate's counter, below the squeeze bound, showed its cells as blocks of the wall's picture; they are drawn with its bar. None for a piece
 /// the game draws, or one with no bar.
 pub(super) fn left_out_bar(p: &serde_json::Value, released: bool) -> Option<(String, [f32; 3])> {
-    if !p["unbound"].is_number() || released {
+    if !leaves_out(p, released) {
         return None;
     }
     let path = p["run"]["path"].as_str()?;
@@ -1651,7 +1660,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             .filter_map(|(kind, p)| {
                 let scene_of = |f: &str| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned()));
                 let scene = |k: &str| p[k].as_str().map(scene_of);
-                if p["unbound"].is_number() && !released {
+                if leaves_out(p, released) {
                     return None;
                 }
                 if p["joined_into"].is_string() {
@@ -2327,6 +2336,8 @@ fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::Value) -> O
             .flat_map(|row| row.as_str().unwrap_or("").bytes().map(|b| b == b'1').collect::<Vec<_>>()).collect();
         let hole_soil: Vec<u8> = h["hole_soil"].as_array().into_iter().flatten()
             .flat_map(|row| row.as_str().unwrap_or("").bytes().map(|b| if b.is_ascii_digit() { b - b'0' } else { 255 }).collect::<Vec<_>>()).collect();
+        let hole_rim: Vec<u8> = h["hole_rim"].as_array().into_iter().flatten()
+            .flat_map(|row| row.as_str().unwrap_or("").bytes().map(|b| if b >= b'0' { b - b'0' } else { 255 }).collect::<Vec<_>>()).collect();
         let mut cover: Vec<f32> = h["cover"].as_array().into_iter().flatten()
             .flat_map(|row| row.as_array().cloned().unwrap_or_default())
             .map(|v| v.as_f64().unwrap_or(0.) as f32).collect();
@@ -2384,6 +2395,7 @@ fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::Value) -> O
                 res: res as f32, width: num("width"), height: num("height"), grid, trees,
                 holes: if holes.len() == n { holes } else { vec![] },
                 hole_soil: if hole_soil.len() == n { hole_soil } else { vec![] },
+                hole_rim: if hole_rim.len() == n { hole_rim } else { vec![] },
                 cover: if cover.len() == cells { cover } else { vec![] },
                 edge_tints,
                 floor_tint,
@@ -4477,16 +4489,21 @@ mod tests {
     }
     /// The gatehouse counters: the bar a left-out counter (RC-19: `unbound`, the room not released) is drawn with is the one the import cut
     /// for it (`run`); a drawn piece, a released room's and a left-out piece with no bar have none.
+    /// furn-never-left-out (this test changed on purpose: the owner's rule of 12-21, no furniture is left undrawn): a piece scaled whole below the bound (`unbound`) is
+    /// DRAWN in every room, released or not, so the game has no left-out piece and no bar standing in for one; a kind's bar still lengthens a drawn piece's run (RoomPiece::run).
     #[test]
-    fn a_left_out_counter_keeps_the_bar_the_import_cut_for_it() {
+    fn a_piece_below_the_bound_is_drawn_never_left_out() {
         let run = serde_json::json!({"path": "letsgo/rooms/route12_northentrance_1f_counter_run.glb", "size": [0.8, 0.65, 0.571]});
-        let left_out = serde_json::json!({"path": "letsgo/rooms/route12_northentrance_1f_counter.glb", "unbound": 0.107, "run": run});
-        assert_eq!(super::left_out_bar(&left_out, false), Some(("letsgo/rooms/route12_northentrance_1f_counter_run.glb".to_string(), [0.8, 0.65, 0.571])));
-        assert_eq!(super::left_out_bar(&left_out, true), None, "a released room keeps its own piece");
-        let drawn = serde_json::json!({"path": "letsgo/rooms/route7_eastentrance_counter.glb", "run": run});
-        assert_eq!(super::left_out_bar(&drawn, false), None, "a drawn counter lengthens its own run (RoomPiece::run)");
-        let barless = serde_json::json!({"path": "letsgo/rooms/x_counter.glb", "unbound": 0.2});
-        assert_eq!(super::left_out_bar(&barless, false), None, "no bar: its cells show blocks");
+        for p in [
+            serde_json::json!({"path": "letsgo/rooms/route12_northentrance_1f_counter.glb", "unbound": 0.107, "run": run}),
+            serde_json::json!({"path": "letsgo/rooms/x_rubble.glb", "unbound": 0.2}),
+            serde_json::json!({"path": "letsgo/rooms/x_machine.glb", "unbound": 0.31}),
+        ] {
+            for released in [false, true] {
+                assert!(!super::leaves_out(&p, released), "{p} released {released}");
+                assert_eq!(super::left_out_bar(&p, released), None, "a drawn piece needs no stand-in bar");
+            }
+        }
     }
 
     #[test]

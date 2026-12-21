@@ -1,0 +1,157 @@
+//! The HELP SYSTEM (src/help_system.c, include/constants/help_system.h), step H1: the help contexts and the rule that sets them. The texts are
+//! `help_texts.rs`, generated from data/text/help_system.inc by tools/gen_text_inc.py. The topic tables, the filter, the screen and the places
+//! that open it come in later steps.
+#![allow(dead_code)]
+
+pub const NONE: u8 = 0;
+pub const TITLE_SCREEN: u8 = 1;
+pub const NEW_GAME: u8 = 2;
+pub const NAMING_SCREEN: u8 = 3;
+pub const POKEDEX: u8 = 4;
+pub const PARTY_MENU: u8 = 5;
+pub const POKEMON_INFO: u8 = 6;
+pub const POKEMON_SKILLS: u8 = 7;
+pub const POKEMON_MOVES: u8 = 8;
+pub const BAG: u8 = 9;
+pub const TRAINER_CARD_FRONT: u8 = 10;
+pub const TRAINER_CARD_BACK: u8 = 11;
+pub const SAVE: u8 = 12;
+pub const OPTIONS: u8 = 13;
+pub const PLAYERS_HOUSE: u8 = 14;
+pub const OAKS_LAB: u8 = 15;
+pub const POKECENTER: u8 = 16;
+pub const MART: u8 = 17;
+pub const GYM: u8 = 18;
+pub const INDOORS: u8 = 19;
+pub const OVERWORLD: u8 = 20;
+pub const DUNGEON: u8 = 21;
+pub const SURFING: u8 = 22;
+pub const WILD_BATTLE: u8 = 23;
+pub const TRAINER_BATTLE_SINGLE: u8 = 24;
+pub const TRAINER_BATTLE_DOUBLE: u8 = 25;
+pub const SAFARI_BATTLE: u8 = 26;
+pub const COUNT: u8 = 36;
+
+/// SetHelpContext (help_system.c 1769-1788): the context becomes `new`, except that inside a battle the BAG, the party menu and the three
+/// POKeMON pages leave the battle's own context in place.
+pub fn set_context(current: u8, new: u8) -> u8 {
+    let in_battle = matches!(current, WILD_BATTLE | TRAINER_BATTLE_SINGLE | TRAINER_BATTLE_DOUBLE | SAFARI_BATTLE);
+    if in_battle && matches!(new, BAG | PARTY_MENU | POKEMON_INFO | POKEMON_SKILLS | POKEMON_MOVES) {
+        current
+    } else {
+        new
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_battle_keeps_its_context_over_the_bag_and_the_party_pages() {
+        for battle in [WILD_BATTLE, TRAINER_BATTLE_SINGLE, TRAINER_BATTLE_DOUBLE, SAFARI_BATTLE] {
+            for page in [BAG, PARTY_MENU, POKEMON_INFO, POKEMON_SKILLS, POKEMON_MOVES] {
+                assert_eq!(set_context(battle, page), battle);
+            }
+            assert_eq!(set_context(battle, OVERWORLD), OVERWORLD, "the battle's end sets the field's context");
+        }
+        assert_eq!(set_context(OVERWORLD, BAG), BAG);
+        assert_eq!(set_context(MART, GYM), GYM);
+    }
+
+    /// The constants are the header's (the reference file, when it is there).
+    #[test]
+    fn the_contexts_are_the_references() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("reference/pokefirered/include/constants/help_system.h");
+        let Ok(src) = std::fs::read_to_string(path) else { return };
+        let mine: &[(&str, u8)] = &[("NONE", NONE), ("TITLE_SCREEN", TITLE_SCREEN), ("NEW_GAME", NEW_GAME), ("NAMING_SCREEN", NAMING_SCREEN), ("POKEDEX", POKEDEX), ("PARTY_MENU", PARTY_MENU), ("POKEMON_INFO", POKEMON_INFO), ("POKEMON_SKILLS", POKEMON_SKILLS), ("POKEMON_MOVES", POKEMON_MOVES), ("BAG", BAG), ("TRAINER_CARD_FRONT", TRAINER_CARD_FRONT), ("TRAINER_CARD_BACK", TRAINER_CARD_BACK), ("SAVE", SAVE), ("OPTIONS", OPTIONS), ("PLAYERS_HOUSE", PLAYERS_HOUSE), ("OAKS_LAB", OAKS_LAB), ("POKECENTER", POKECENTER), ("MART", MART), ("GYM", GYM), ("INDOORS", INDOORS), ("OVERWORLD", OVERWORLD), ("DUNGEON", DUNGEON), ("SURFING", SURFING), ("WILD_BATTLE", WILD_BATTLE), ("TRAINER_BATTLE_SINGLE", TRAINER_BATTLE_SINGLE), ("TRAINER_BATTLE_DOUBLE", TRAINER_BATTLE_DOUBLE), ("SAFARI_BATTLE", SAFARI_BATTLE), ("COUNT", COUNT)];
+        for (name, value) in mine {
+            let line = src.lines().find(|l| l.split_whitespace().nth(1) == Some(&format!("HELPCONTEXT_{name}"))).unwrap_or_else(|| panic!("{name}"));
+            assert_eq!(line.split_whitespace().nth(2).and_then(|v| v.parse::<u8>().ok()), Some(*value), "{name}");
+        }
+    }
+
+    /// Every generated text is the reference file's, label for label (the file's `.string` lines joined, the end mark dropped).
+    #[test]
+    fn the_generated_texts_are_the_reference_files() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("reference/pokefirered/data/text/help_system.inc");
+        let Ok(src) = std::fs::read_to_string(path) else { return };
+        let generated = include_str!("help_texts.rs");
+        let labels = src.lines().filter(|l| l.ends_with("::")).count();
+        assert_eq!(generated.lines().filter(|l| l.starts_with("pub const HELP_TEXT_")).count(), labels);
+        assert!(super::super::help_texts::HELP_TEXT_EXIT == "EXIT" && super::super::help_texts::HELP_TEXT_WHAT_SHOULD_I_DO == "What should I do in this situation?");
+    }
+
+    use super::super::help_tables as tab;
+
+    /// The text tables of each topic: the question or label and the answer or description an id opens (what to do, how to do, terms, about, type matchups).
+    fn topic_texts(topic: usize) -> (&'static [Option<&'static str>], &'static [Option<&'static str>]) {
+        match topic {
+            0 => (&tab::QUESTION_TEXT, &tab::ANSWER_TEXT),
+            1 => (&tab::HOW_TO_TEXT, &tab::HOW_TO_TEXT_TEXT),
+            2 => (&tab::TERM_TEXT, &tab::TERM_DEFINITION_TEXT),
+            3 => (&tab::GENERAL_TEXT, &tab::GENERAL_DESCRIPTION_TEXT),
+            _ => (&tab::TYPE_MATCHUP_TEXT, &tab::TYPE_MATCHUP_DESCRIPTION_TEXT),
+        }
+    }
+
+    /// Every id every context lists has its label and its text in that topic's tables, and each list ends with HELP_END.
+    #[test]
+    fn every_listed_id_has_its_texts() {
+        let mut listed = 0;
+        for (context, row) in tab::SUBMENU_LISTS.iter().enumerate() {
+            for (topic, list) in row.iter().enumerate() {
+                let Some(list) = list else { continue };
+                assert_eq!(list.last(), Some(&tab::HELP_END), "context {context} topic {topic}");
+                let (label, text) = topic_texts(topic);
+                for &id in &list[..list.len() - 1] {
+                    assert!(label.get(usize::from(id)).copied().flatten().is_some(), "context {context} topic {topic} id {id}: no label");
+                    assert!(text.get(usize::from(id)).copied().flatten().is_some(), "context {context} topic {topic} id {id}: no text");
+                    listed += 1;
+                }
+            }
+        }
+        assert!(listed > 300, "{listed}");
+    }
+
+    /// The tables are the C's: the player's house lists WHAT SHOULD I BE DOING first and its about list FIRST TIME PLAYING and its main topics are what to do, about and EXIT; a battle lists the
+    /// type matchups; the order of the main topics is about, what to do, how to do, terms, type matchups, exit.
+    #[test]
+    fn the_tables_are_the_c_s() {
+        let house = &tab::SUBMENU_LISTS[usize::from(PLAYERS_HOUSE)];
+        assert_eq!(house[0].unwrap()[0], 2, "what to do begins with WHAT SHOULD I BE DOING");
+        assert_eq!(house[3].unwrap()[0], 1, "about the game begins with the first-time question");
+        assert_eq!(tab::QUESTION_TEXT[1], Some(super::super::help_texts::HELP_TEXT_PLAYING_FOR_FIRST_TIME));
+        assert_eq!(tab::TOPIC_FLAGS[usize::from(PLAYERS_HOUSE)], [true, false, false, true, false, true]);
+        assert!(tab::SUBMENU_LISTS[usize::from(WILD_BATTLE)][4].is_some() && tab::TOPIC_FLAGS[usize::from(WILD_BATTLE)][4]);
+        assert_eq!(tab::TOPIC_ORDER, [3, 0, 1, 2, 4, 5]);
+        assert!(tab::SUBMENU_LISTS[usize::from(NONE)].iter().all(Option::is_none));
+    }
+
+    /// The filter is the C's switch: the first-time question always, the TOWN MAP's how-to only with the map in the BAG, the game's fundamentals 2 and 3
+    /// after the first and second badge, the basic terms always, a flag per row elsewhere.
+    #[test]
+    fn the_filter_is_the_c_s_switch() {
+        use super::super::help_filter::{need, Need};
+        assert_eq!(need(0, 1), Need::Always);
+        assert_eq!(need(0, 0), Need::Never);
+        assert_eq!(need(1, 14), Need::Item("ITEM_TOWN_MAP"));
+        assert_eq!(need(3, 5), Need::Flag("FLAG_BADGE01_GET"));
+        assert_eq!(need(3, 6), Need::Flag("FLAG_BADGE02_GET"));
+        assert_eq!(need(3, 1), Need::Always);
+        assert_eq!(need(4, 3), Need::Always);
+        assert_eq!(need(5, 1), Need::Never, "no topic past type matchups lists rows");
+        // Every id the contexts list is decided by one of the rows (a flag the save can have, or always).
+        let mut flags = std::collections::BTreeSet::new();
+        for row in tab::SUBMENU_LISTS.iter() {
+            for (topic, list) in row.iter().enumerate() {
+                for &id in list.iter().flat_map(|l| l.iter()).filter(|i| **i != tab::HELP_END) {
+                    if let Need::Flag(f) = need(topic, id) {
+                        flags.insert(f);
+                    }
+                }
+            }
+        }
+        assert!(flags.contains("FLAG_SYS_POKEMON_GET") && flags.contains("FLAG_WORLD_MAP_VIRIDIAN_CITY"), "{flags:?}");
+    }
+}

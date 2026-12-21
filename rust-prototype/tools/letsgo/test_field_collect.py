@@ -1,6 +1,6 @@
-"""FR3D_FIELD_COLLECT=1: a proof job's switch for the field importer. Each map's stop is said as "STOP <map>: <message>" and the run goes on, so one run
-lists every map that stops, and ends with exit code 4; without the switch the first stop ends the run as Setup needs. The tests run anywhere (no game files):
-they drive field_parts' own functions, which import_letsgo_field.py's per-map loops and its part runner call.
+"""stop-named-not-fatal: a map's own stop in a part is always collected (Setup too): said as "STOP <map>: <message>", the run goes on, and the parent hands the
+list to stopped.py (exit 3 after the last passes). No memory and a full disk still stop the run. The tests run anywhere (no game files): they drive field_parts'
+own functions, which import_letsgo_field.py's per-map loops and its part runner call.
 usage: python test_field_collect.py   (or pytest)
 """
 import os
@@ -40,56 +40,45 @@ def stops(kind):
     return make
 
 
-def test_without_the_switch_the_first_stop_is_raised_as_always():
+def test_a_map_own_stop_is_said_as_one_line_and_the_run_goes_on_with_no_switch():
     with Switch(None):
-        for kind in (SystemExit('field: a map stops'), ValueError('a named error')):
-            said = []
-            try:
-                p.attempt('route1', stops(kind), said.append)
-            except (SystemExit, ValueError) as raised:
-                assert raised is kind
-            else:
-                raise AssertionError('the stop was swallowed without the switch')
-            assert said == []
-        assert p.attempt('route1', lambda: 7, []) == (True, 7)
-
-
-def test_with_the_switch_a_stop_is_said_as_one_line_and_the_run_goes_on():
-    with Switch('1'):
         said = []
         assert p.attempt('route1', stops(SystemExit('field: a map stops')), said.append) == (False, None)
         assert p.attempt('route2', stops(ValueError('a named error')), said.append) == (False, None)
         assert said == ['STOP route1: SystemExit: field: a map stops', 'STOP route2: ValueError: a named error']
         assert p.attempt('route3', lambda: 'made', said.append) == (True, 'made') and len(said) == 2
-    with Switch('0'):
-        try:
-            p.attempt('route1', stops(ValueError('x')), [].append)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError('only 1 turns the switch on')
 
 
-def test_the_parent_lists_the_stops_of_its_parts_and_ends_with_exit_4():
-    with Switch('1'):
-        for line in ('field: route1 (1 of 3)', 'STOP route2: a named error', 'field memory: route2 100 bytes at most', 'STOP route3: another'):
+def test_no_memory_and_a_full_disk_are_no_maps_own_and_still_stop_the_run():
+    with Switch(None):
+        for kind in (MemoryError(), OSError(28, 'No space left on device')):
+            said = []
+            try:
+                p.attempt('route1', stops(kind), said.append)
+            except (MemoryError, OSError):
+                pass
+            else:
+                raise AssertionError('the run must stop')
+            assert said == []
+
+
+def test_the_parent_hands_the_stops_of_its_parts_to_the_list_of_stopped_maps():
+    with Switch(None):
+        for line in ('field: route1 (1 of 3)', 'STOP route2: ValueError: a named error', 'field memory: route2 100 bytes at most', 'STOP route3: another'):
             p.note(line)
-        assert p.STOPS == ['STOP route2: a named error', 'STOP route3: another']
-        said = []
-        try:
-            p.finish_collecting(said.append)
-        except SystemExit as end:
-            assert end.code == 4
-        else:
-            raise AssertionError('maps stopped and the run did not end with exit 4')
-        assert said[:2] == p.STOPS and 'field: 2 map(s) stop' in said[2]
-    with Switch('1'):
-        p.finish_collecting([].append)      # no map stopped: nothing happens
+        assert p.STOPS == ['STOP route2: ValueError: a named error', 'STOP route3: another']
+        got = []
+        p.finish_collecting(lambda mid, text: got.append((mid, text)))
+        assert got == [('route2', 'ValueError: a named error'), ('route3', 'another')]
+    with Switch(None):
+        got = []
+        p.finish_collecting(lambda mid, text: got.append(mid))      # no map stopped: nothing handed over
+        assert got == []
 
 
 def test_a_part_run_collects_its_stop_lines_and_a_failed_part_still_stops_the_run():
     say = 'import sys; print("field: a (1 of 1)"); print("STOP a: boom", flush=True); sys.exit(%d)'
-    with Switch('1'):
+    with Switch(None):
         p.run_part([sys.executable, '-c', say % 0], dict(os.environ))
         assert p.STOPS == ['STOP a: boom']
         try:
@@ -98,10 +87,6 @@ def test_a_part_run_collects_its_stop_lines_and_a_failed_part_still_stops_the_ru
             assert failed.returncode == 1
         else:
             raise AssertionError('a part that exits 1 must stop the run')
-    with Switch(None):
-        p.run_part([sys.executable, '-c', say % 0], dict(os.environ))
-        p.note('STOP a: boom')
-        assert p.STOPS == []      # without the switch the lines are not collected (the run would have stopped in the part itself)
 
 
 def test_a_stopped_map_is_reset_without_reading_a_height_file_it_never_wrote():

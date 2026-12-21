@@ -1989,3 +1989,12 @@ def test_every_map_with_water_cells_gets_the_bank_step_whatever_else_the_step_di
     assert wr.shore_bank_mode([], [], ['..', '.W']) == 'edge'      # today: no step
     assert wr.shore_bank_mode([], [], ['..', '..']) is None
     assert 'mode = shore_bank_mode(water, bed, fm' in open(wr.__file__, encoding='utf-8').read()
+
+
+def test_a_sand_face_half_over_the_water_is_cut_at_the_cells_edge(tmp_path):
+    # route21-sand-wedges: flat sand lying over a land cell and a water cell was kept whole (sand is no ground kind): a wedge out over the sea.
+    path = os.path.join(str(tmp_path), 'sand.glb')
+    hr.write_walk(path, [((x, 0), 'sand01_com') for x in (0, 1, 2)], {}, [], [[0.0] * 5] * 3, 1)
+    n = wet_rules.cut_ground(path, {(1, 0): -1.0})
+    assert n > 0, 'the sand over the water cell goes'
+    assert wet_rules.GROUND('sand01_com') and not wet_rules.GROUND('searock01_com')
