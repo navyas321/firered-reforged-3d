@@ -222,3 +222,52 @@ def test_the_model_reader_gives_the_ground_triangles_in_tiles_and_leaves_out_oth
     a, b, c = got[0]
     assert (a[0], a[1], a[2]) == (5.0, 0.1, 7.0) and (c[0], c[2]) == (6.0, 7.0), got
     assert terrain.signed_normal_y(got[0]) > scenery_kinds.FLOOR_NORMAL, 'the winding the importer reads is up'
+
+
+def gap_steps(grid, holes, hand):
+    """The pairs of four-neighbour samples, one of them a hole, whose heights differ by more than `hand`: a sheet that stands a step over or under the
+    ground beside it."""
+    h, w = len(grid), len(grid[0])
+    out = []
+    for j in range(h):
+        for i in range(w):
+            if not holes[j][i]:
+                continue
+            for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                a, b = i + di, j + dj
+                if 0 <= a < w and 0 <= b < h and abs(grid[j][i] - grid[b][a]) > hand:
+                    out.append(((i, j), (a, b)))
+    return out
+
+
+def test_a_gap_between_a_path_and_a_hill_blends_from_the_one_to_the_other_and_does_not_step():
+    fm = fm_of(['.' * 9])
+    tris = quad(-0.5, 1.5, -0.5, 0.5, 3.0) + quad(6.5, 8.5, -0.5, 0.5, 6.0)
+    old, grid, changed, holes, cells = rule_w(fm, tris, mask(9, 1, []))
+    gap = [grid[0][i] for i in range(2 * RES - RES // 2, 7 * RES - RES // 2)]
+    assert all(3.0 <= v <= 6.0 for v in gap), gap
+    assert gap == sorted(gap) and gap[0] < 3.6 and gap[-1] > 5.4, gap
+    assert max(b - a for a, b in zip(gap, gap[1:])) < 0.5, 'a flat step from the path to the hill: %s' % gap
+    mark = [[(i, j) in holes for i in range(9 * RES)] for j in range(RES)]
+    assert not gap_steps(grid[:RES], mark, 0.5)
+
+
+def test_a_gap_beside_a_hill_top_does_not_take_the_hills_level_over_a_path():
+    fm = fm_of(['........', '........'])
+    tris = quad(-0.5, 7.5, -0.5, 0.5, 3.0) + quad(5.5, 7.5, 0.5, 1.5, 6.0)
+    old, grid, changed, holes, cells = rule_w(fm, tris, mask(8, 2, []))
+    gap = [(i, j) for (i, j) in samples_of([(x, 1) for x in range(0, 4)]) if (i, j) in holes]
+    assert gap and max(grid[j][i] for i, j in gap) < 4.5, 'the gap far from the hill reads the path'
+    assert min(grid[j][i] for i, j in gap) >= 3.0 - 1e-9
+
+
+def test_the_made_route_22_has_no_hole_quad_a_hand_over_or_under_the_ground_beside_it():
+    import json
+    base = os.environ.get('FIRERED_MADE_LETSGO')
+    path = os.path.join(base, 'route22_height.json') if base else ''
+    if not os.path.exists(path):
+        import pytest
+        pytest.skip('no made Route 22 height file (FIRERED_MADE_LETSGO)')
+    h = json.load(open(path))
+    holes = [[c == '1' for c in row] for row in h['holes']]
+    assert not gap_steps(h['grid'], holes, 0.3)
