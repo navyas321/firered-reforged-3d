@@ -142,7 +142,15 @@ def finish(romfs, out, kinds, catalog, bu, bb):
         key_f = (v['kind'], v['form'], int(v['female']['Sex'])) if v['female'] else None
         units.append(dict(romfs=romfs, models=models, v=v, origin_hash=origin_hash, reader=reader, number=numbers.get(key_n), hit=hits.get(key_h),
                           female_hit=hits.get(key_f) if key_f else None))
-    for made in par.run_ordered(make_variant, units, n=None if reader else 1, memory=True):
+    done = [0]
+
+    def progress(i, unit, made):
+        """One line as each variant comes back (the order they finish in is no matter), so a log shows the loop moving and its pace."""
+        done[0] += 1
+        print('bdsp: variant %d/%d %s: %s (%.0f s)' % (done[0], len(units), made['key'], 'failed' if made['error'] else 'made', time.time() - t0), flush=True)
+
+    print('bdsp: %d variants to make' % len(units), flush=True)
+    for made in par.run_ordered(make_variant, units, n=None if reader else 1, memory=True, finished=progress):
         per_kind[made['key']] = made['looks']
         blends += made['blends']
         if made['error'] is None:
@@ -150,12 +158,14 @@ def finish(romfs, out, kinds, catalog, bu, bb):
         else:
             failed[made['key']] = made['error']
     # The seven balls Let's Go has no model of (bdsp_balls.py): one that cannot be read is listed with the failed kinds, never fatal.
+    print('bdsp: balls (%.0f s)' % (time.time() - t0), flush=True)
     ball_entries, ball_failed, ball_reports = bb.write_balls(romfs, models)
     entries += ball_entries
     failed.update(ball_failed)
     os.makedirs(models, exist_ok=True)
-    with open(path, 'w', encoding='utf-8') as f:
+    with open(path + '.tmp', 'w', encoding='utf-8') as f:      # under a temporary name, then renamed (as Let's Go's importer writes its list): a killed run never leaves half a list
         f.write(st.dumps(st.merge_manifest(manifest, entries)))
+    os.replace(path + '.tmp', path)
     summary = dict(asked=len(variants), written=len(entries), failed=failed, seconds=round(time.time() - t0, 1),
                    blends=blends, kinds=per_kind, balls=ball_reports)
     with open(os.path.join(out, 'bdsp-report.json'), 'w', encoding='utf-8') as f:
@@ -176,7 +186,9 @@ def main(argv):
             print(__doc__)
             return 2
         try:
+            t_unpack = time.time()
             romfs = rf.unpack(opt('--nsp'), opt('--keys'), opt('--work'), opt('--update-nsp'), opt('--hactool') or 'hactool')
+            print('bdsp: game files unpacked (%.0f s)' % (time.time() - t_unpack), flush=True)
         except rf.RomfsError as e:
             print('bdsp: ' + str(e))
             return 1
