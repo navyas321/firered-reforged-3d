@@ -110,19 +110,30 @@ pub(super) fn open_from_menu(mut screen: ResMut<HelpScreen>, mut menu: ResMut<su
 }
 
 /// Feeds the open help the keys pressed this frame.
-pub(super) fn input(mut screen: ResMut<HelpScreen>, keys: Res<ButtonInput<KeyCode>>, session: Res<persistence::Session>) {
-    let Some(f) = screen.flow.as_mut() else { return };
+pub(super) fn input(mut screen: ResMut<HelpScreen>, mut keys: ResMut<ButtonInput<KeyCode>>, session: Res<persistence::Session>) {
     let know = SaveKnows(&session);
+    take_keys(&mut screen.flow, &mut keys, &know);
+}
+
+/// The open help takes the keys it uses and no one else sees them: a script's dialogue waiting for A (the help may open over one) never gets the press that
+/// pages or closes the help. It runs first in the frame's chain, so what it takes is gone before the field reads the keys. Returns whether the help took any key.
+pub(super) fn take_keys(flow: &mut Option<Flow>, keys: &mut ButtonInput<KeyCode>, know: &dyn Know) -> bool {
+    let Some(f) = flow.as_mut() else { return false };
     let mut closed = false;
-    for k in keys.get_just_pressed().filter_map(|k| key_of(*k)) {
-        if f.press(k, &know) == Step::Closed {
+    let mut took = false;
+    let pressed: Vec<KeyCode> = keys.get_just_pressed().copied().collect();
+    for code in pressed {
+        let Some(k) = key_of(code) else { continue };
+        took = true;
+        keys.clear_just_pressed(code);
+        if !closed && f.press(k, know) == Step::Closed {
             closed = true;
-            break;
         }
     }
     if closed {
-        screen.flow = None;
+        *flow = None;
     }
+    took
 }
 
 /// Draws the help while it is open, takes it down when it closes.
@@ -175,6 +186,38 @@ pub(super) fn draw(mut c: Commands, mut screen: ResMut<HelpScreen>, fonts: Optio
 mod tests {
     use super::*;
     use crate::help_system as ctx;
+
+    struct Nothing;
+    impl Know for Nothing {
+        fn flag(&self, _: &str) -> bool { false }
+        fn item(&self, _: &str) -> bool { false }
+        fn any_hm(&self) -> bool { false }
+    }
+
+    /// Help over a dialogue: a key the open help uses never reaches the script's dialogue (the field reads the keys after), also the key that closes it; a key it does not use
+    /// is left for the game.
+    #[test]
+    fn a_key_pressed_while_the_help_is_open_never_reaches_the_script() {
+        let mut s = HelpScreen::default();
+        s.open(ctx::OVERWORLD);
+        let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(KeyCode::Space);
+        keys.press(KeyCode::KeyW);
+        assert!(take_keys(&mut s.flow, &mut keys, &Nothing));
+        assert!(!keys.just_pressed(KeyCode::Space), "A was the help's: the script's dialogue does not see it");
+        assert!(keys.just_pressed(KeyCode::KeyW), "a key the help does not use stays");
+        // B closes it at once; that press is the help's too.
+        let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(KeyCode::Escape);
+        assert!(take_keys(&mut s.flow, &mut keys, &Nothing));
+        assert!(!keys.just_pressed(KeyCode::Escape));
+        // Closed for good: the next press is the game's.
+        s.flow = None;
+        let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(KeyCode::Space);
+        assert!(!take_keys(&mut s.flow, &mut keys, &Nothing));
+        assert!(keys.just_pressed(KeyCode::Space), "no help up: the script gets A");
+    }
 
     #[test]
     fn the_window_keeps_the_cursor_in_seven_rows() {
