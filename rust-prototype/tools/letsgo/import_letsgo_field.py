@@ -4578,6 +4578,15 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     rail_fenced = set()     # R17: the rail cells of a lane map a kept fence piece stands on (the lane census below)
     clock.mark('entries')
     _OWN_MAP[0] = mid
+    # Speed review rec 4 (a tool change, no picture changes): the buildings step's own timing, one "field buildings time:" line per sub-step of this map
+    # (seconds), then the slowest entries and the joins; so an import names where Saffron's 16 minutes go. Only reads the clock.
+    bt_marks, bt_last = [], [time.time()]
+
+    def bt(name):
+        now = time.time()
+        bt_marks.append((name, now - bt_last[0]))
+        bt_last[0] = now
+    bt_entries, bt_joins = [], [0.0, 0]
     # Pass 1, every model: doors paired with entries (WR-10), and what has no FireRed place (SF-4).
     for md in md_list:
         rec = md['rec']
@@ -4616,6 +4625,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # its door on the entry, one scale within a quarter keeping its walls off every cell one walks on; if no candidate
     # can, the entry keeps the kind's stand-in (never below a quarter). Each is a scene of its own; the parts of every
     # paired building leave their model's scene.
+    bt('pass 1: doors paired with entries')
     ground_final = terrain.GridGround(res, grid)      # (= lambda x, z: terrain.sample(res, grid, x, z); place_building asks it frozen, in arrays)
     report['buildings'] = []
     # (set before any building of the map is judged: join_split_buildings judges its buildings by this map's measure, not the last map's)
@@ -4813,6 +4823,16 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             + (f'; the scale is under {gate_join.PORCH_SCALE}: the seam runs through the porch zone, the still decides' if both[0]['scale'] < gate_join.PORCH_SCALE else ''))
         return [dict(pl=pl_x, mid=fit['mid'], slope=fit['slope'], axis=axis, plane=plane, keep=keep_, seam=(ok, n), mirror=mirror and i_ == 1)
                 for i_, (pl_x, keep_) in enumerate(zip(both, keeps))]
+
+    _make_join = make_join
+
+    def make_join(*args):      # the same join, timed (bt_joins)
+        began = time.time()
+        try:
+            return _make_join(*args)
+        finally:
+            bt_joins[0] += time.time() - began
+            bt_joins[1] += 1
 
     def join_plan(e):
         t = tuple(e['at'])
@@ -5013,10 +5033,17 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         log(f'{mid}: entry {e["at"]} ({e["kind"]}): building of {rec["name"]} {d["node"]} at scale {k}'
             + (' (its own)' if mine else '') + (' SCALED DOWN' if pl['shrunk'] else ''))
         return None
-    deferred = [e for e in all_entries if place_entry(e) == WAIT]
+    bt('setup: fits alone, split-building joins, tables')
+    def timed_place(e, final=False):
+        began = time.time()
+        got = place_entry(e, final)
+        bt_entries.append((time.time() - began, tuple(e['at']), final))
+        return got
+    deferred = [e for e in all_entries if timed_place(e) == WAIT]
     for e in deferred:      # SF-4f: a door whose host was not placed when it came: after every other entry
-        place_entry(e, final=True)
+        timed_place(e, final=True)
     # SF-4c: an entry drawn by a host's building names the building placed for the host (a stand-in, when its own did not fit)
+    bt('place_entry for every entry')
     placed_at = {tuple(b['tile']): b for b in report['buildings'] if not b.get('shared')}
     for b in report['buildings']:
         if b.get('host') and tuple(b['host']) in placed_at:
@@ -5078,6 +5105,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # that SF-4c leaves to another door's building, or that no stand-in fits, has no doorway of its own. It gets an opening flush on the host's wall
     # at the cell the arrow points to: the wall cut over that cell, the kit's doorway frame (the door of a house model, as a stand-in uses), and a
     # dark inside; no building behind it.
+    bt('meeting the ground (sunk parts, cuts)')
     def make_donor_of(e_o, o_):
         """BUILDING-BACKS-1221 B4: a way in with no building of its own on its map (the Safari Zone's way out) takes the building Let's Go draws at the OTHER outdoor way into
         the same room (Fuchsia's Safari building): whole, unscaled, its rear wall on the face, its middle on the middle of the arrows; the door and the sign left out. The donor's
@@ -5167,6 +5195,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         log(f'{mid}: entry {e_o["at"]}: a back of {len(pieces_)} piece(s), gap {gap_:.2f}, from {rec_h["name"]} (BUILDING-BACKS-1221)')
         return pieces_[0][1]
 
+    bt('donors, backs: defined')
     back_cells = []
     for e_o in all_entries:
         o_ = back_opening(fm, e_o) if e_o['kind'] != 'cave' else None
@@ -5228,6 +5257,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # D-614 (maps batch 1): where a stand-in building takes an entry and the model's own building of that entry stands there too (its door
     # was too far from the entry to pair), the model's own building is hidden WHOLE, every part of its group as one unit; the stand-in
     # takes its place (D-595: a stand-in for that building alone; never some parts of a building hidden and others kept).
+    bt('backs and stand-ins')
     if map_generation(mid) >= 4:
         for md in md_list:
             taken_here = taken.get(md['rec']['name'], set())
@@ -5263,6 +5293,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     log(f'{mid}: the model own gate at x {x0:.1f}..{x1:.1f} z {z0:.1f}..{z1:.1f} ({len(keys)} parts) has no way in of FireRed: hidden whole (D-614)')
     # CAVE-GATE-OPEN-1221: an outdoor cave's gate has its opening between the posts, from the door cell's outer edge back to the gate's back; nothing of the
     # model's ground or cliffs stands in it above the floor one walks in on (gate_opening). `gate_openings`: [(opening, floor)] for this map's gates.
+    bt('generation 4 rules')
     gate_openings = []
     gate_laid = set()      # the samples a gate's floor was laid on (they wear dirt in the hole picture)
     if not cave:
@@ -5294,6 +5325,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 f'{op_o["depth"][0]:.2f}..{op_o["depth"][1]:.2f} along the way in, holds none of the model\'s ground or cliffs above the floor {floor_o:.2f} (CAVE-GATE-OPEN-1221)')
     # ledge-slabs (12-21): a ledge row has ONE bank. The cells a Let's Go cliff piece is the drop of are read from the models here (as covered_ledges does for a
     # town); of the rows the piece gives on few cells, the piece is cut from those cells (the game's face is drawn alone there).
+    bt('gate openings')
     bank_cut = []
     bank_caps = []
     if not cave and ledge_cells(fm):
@@ -5310,6 +5342,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # S-7: one grass for every patch. A patch of FireRed's tall grass (cells side by side) is drawn with the area's own
     # Let's Go grass when its models cover every cell of it, else with the kit's grass on every cell of it: never two
     # kinds in one patch.
+    bt('bank cuts')
     grass_have = set()
     for md in md_list:
         # C39: a batched tree mesh's parts know their tree (gf2glb.tree_ids), so SF-5 and the fills take a tree whole.
@@ -5333,6 +5366,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             lower_pond_beds(stand_grid, res, harbour_rules.one_water(True, area_rules.ponds(fm, lambda x, z: terrain.sample(res, grid, x, z)), [SEA_LEVEL])[1])
         else:
             lower_pond_beds(stand_grid, res, area_rules.ponds(fm, lambda x, z: terrain.sample(res, grid, x, z)))
+    bt('grass, jump cells, pond beds')
+    log(f"{mid}: field buildings time: " + ', '.join('%s %.1f s' % (n, t) for n, t in bt_marks))
+    for t_, at_, final_ in sorted(bt_entries, reverse=True)[:5]:
+        log(f"{mid}: field buildings time: entry {at_}{' (final)' if final_ else ''} took {t_:.1f} s of {len(bt_entries)} entries")
+    log(f"{mid}: field buildings time: {bt_joins[1]} mirror join(s) made, {bt_joins[0]:.1f} s")
     clock.mark('buildings')
     edge_squares = neighbour_ground_squares(fm, maps, made, later)      # D-1016 (a); BUG-7fe14cbb: the later neighbours' cells too
     forced_tree_cells = set()      # forest-crownless: the cells the bare tall trunks stood on (area_rules.bare_trunk); the fill's tree cells
