@@ -83,3 +83,14 @@ def test_no_gate_no_opening():
     assert go.opening_of([], (8.0, 19.0), 'down') is None
     one_post = [t for t in gate_down() if min(v[0] for v in t) >= 8.0]      # only the right post: nothing to frame an opening
     assert go.opening_of(one_post, (8.0, 19.0), 'down') is None
+
+
+def test_route_23s_mounds_over_the_door_cells_neighbours_go():
+    """Victory Road's door (5, 28): the gate is 3.9 deep (z 24.62..28.5) and the game's rock mounds beside and behind the door climb from 4.96 to the lintel."""
+    op = go.opening_of(gate_down(at=(5.0, 28.0), back=24.62, front=28.5), (5.0, 28.0), 'down')
+    floor = 4.96
+    for y, z in ((5.9, 27.2), (6.4, 26.4), (6.9, 25.8)):      # the slope in steps right behind the last lawn cell
+        assert go.goes(op, floor, 5.0, y, z)
+    assert go.goes(op, floor, 4.3, 6.2, 27.0) and go.goes(op, floor, 5.7, 6.2, 27.0)      # a mound whose edge reaches in from the side
+    assert not go.goes(op, floor, 5.0, 5.2, 27.0)      # the floor and its lip stay
+    assert not go.goes(op, floor, 3.5, 6.2, 27.0)      # a mound under a post

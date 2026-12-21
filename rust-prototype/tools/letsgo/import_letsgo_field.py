@@ -5836,6 +5836,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         ways = area_rules.ways_in(fm)
         others = [t for p_, m_, t in mat_tris if scenery_kinds.is_standing(m_, cave) and not world_fit.walk_through(p_)]
         dropped = fills_on_ways(fm, ground_final, ways, others, fill_triangles(sources, cave)) if sources else set()
+        if sources and gate_openings:      # CAVE-GATE-OPEN-1221: nor does a fill (a rock mound, stretched over its neighbours) stand in a cave gate's opening above its floor:
+            dropped |= {tuple(cell_) for cell_, tri_ in fill_triangles(sources, cave)      # the whole fill goes, as one that stands on a way in does
+                        if any(gate_opening.goes(op_, fl_, sum(v[0] for v in tri_) / 3, sum(v[1] for v in tri_) / 3, sum(v[2] for v in tri_) / 3) for op_, fl_ in gate_openings)}
         if dropped:
             for f in heights['fill']:
                 if tuple(f['cell']) in dropped and not f.get('low'):
