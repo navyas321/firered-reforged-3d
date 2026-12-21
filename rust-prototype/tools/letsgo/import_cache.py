@@ -33,7 +33,7 @@ DOOR_TABLE_DATA = ('letsgo_roots.json', 'letsgo_kinds.json')
 RELEASED_DATA = ('letsgo_roots.json', 'letsgo_kinds.json')
 # (c) Bump a version when you cannot tell whether a change reaches the step (dynamic code, a file the lists do not name, a changed pinned input):
 DOOR_TABLE_CACHE_VERSION = 1
-RELEASED_CACHE_VERSION = 2      # 2: released_tree_cut cut nothing (c7f94c15); a result cached before is made again
+RELEASED_CACHE_VERSION = 3      # 2: released_tree_cut cut nothing (c7f94c15); a result cached before is made again. 3: the door panels' leaves and their motion files
 # (b) The door table: import_letsgo_field.door_table and plan, and what they call.
 DOOR_TABLE_FUNCTIONS = (
     # pictures written whole and renamed (door pictures once per run, 12-21)
@@ -201,15 +201,20 @@ RELEASED_FUNCTIONS = (
     ('cave_arrival', '_u32'),
     ('cave_arrival', '_vec'),
     # door_panels
+    ('door_panels', '_at'),
+    ('door_panels', '_yaw'),
     ('door_panels', 'check_rotation'),
     ('door_panels', 'door_sound'),
     ('door_panels', 'doorways'),
     ('door_panels', 'entry_door_sound'),
     ('door_panels', 'export_models'),
     ('door_panels', 'frame_raw'),
+    ('door_panels', 'leaf_keys'),
     ('door_panels', 'instances'),
     ('door_panels', 'instances_of'),
     ('door_panels', 'model_file'),
+    ('door_panels', 'motion'),
+    ('door_panels', 'motion_file'),
     ('door_panels', 'pair'),
     ('door_panels', 'zone_models'),
     ('door_panels', 'zone_names'),
@@ -243,6 +248,14 @@ RELEASED_FUNCTIONS = (
     ('gf2glb', 'tree_ids'),
     ('gf2glb', 'tree_texture'),
     ('gf2glb', 'whole_standing'),
+    # gfbanm (the door models' motion files)
+    ('gfbanm', '_events'),
+    ('gfbanm', '_rot_track'),
+    ('gfbanm', '_union'),
+    ('gfbanm', '_vec_track'),
+    ('gfbanm', 'load'),
+    ('gfbanm', 'packed_quat'),
+    ('gfbanm', 'unpack_s15'),
     # gfbmdl
     ('gfbmdl', 'T.__init__'),
     ('gfbmdl', 'T._ind'),
@@ -295,7 +308,10 @@ RELEASED_FUNCTIONS = (
     ('import_letsgo_field', 'wall_kind'),
     ('import_letsgo_field', 'world'),
     # import_letsgo_kit
+    ('import_letsgo_kit', '_primitives'),
+    ('import_letsgo_kit', 'leaf_bone'),
     ('import_letsgo_kit', 'norms'),
+    ('import_letsgo_kit', 'piece_of_leaves'),
     ('import_letsgo_kit', 'piece_from_tris'),
     ('import_letsgo_kit', 'whole_model'),
     # lane_fit

@@ -1404,6 +1404,21 @@ pub struct DoorRecord {
     pub root: usize,
     #[serde(rename = "box")]
     pub box_: DoorBox,
+    /// The door's own motion, where the player's Let's Go files have one for its model (door_panels.py `motion`): one entry per leaf, each a node of
+    /// the panel called `node`, with the keys of its turn and shift. Empty: the panel moves as one piece, as before.
+    #[serde(default)]
+    pub leaves: Vec<DoorLeaf>,
+    /// The motion's last frame: an amount of 1.0 (the door open).
+    #[serde(default)]
+    pub length: f32,
+}
+/// One leaf of a door panel: the name of its node under the panel's `fill` node and its keys (frame, turn about y in radians, shift in the
+/// glb's units), the file's own.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+pub struct DoorLeaf {
+    pub node: String,
+    #[serde(default)]
+    pub keys: Vec<(f32, f32, [f32; 3])>,
 }
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 pub struct DoorBox {

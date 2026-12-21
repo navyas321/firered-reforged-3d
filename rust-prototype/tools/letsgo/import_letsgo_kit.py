@@ -17,8 +17,18 @@ def piece_from_tris(m, texdir, tris, out, center, v_from_bottom=False):
     bottom of its pictures (every model of the kit pack, buildmodel.gfpak: whole_model), so each V is written as 1 - V, glTF counting V
     from the top (BUG-ba92c067: read as they were, the Strength boulder's coordinates fell on the plain top of its picture and it was a
     plain grey block)."""
-    flip = (lambda t: (t[0], 1.0 - t[1])) if v_from_bottom else (lambda t: (t[0], t[1]))
     g = GLB()
+    primitives = _primitives(g, m, texdir, tris, center, v_from_bottom)
+    g.j['meshes'].append(dict(name=os.path.basename(out)[:-4], primitives=primitives))
+    g.j['nodes'].append(dict(name=os.path.basename(out)[:-4], mesh=0))
+    g.j['scenes'][0]['nodes'] = [0]
+    for k in ('textures', 'images'):
+        if not g.j[k]: del g.j[k]
+    g.save(out)
+
+def _primitives(g, m, texdir, tris, center, v_from_bottom):
+    """The primitives of `tris` as one piece in the file `g` (see piece_from_tris), their positions counted from `center`."""
+    flip = (lambda t: (t[0], 1.0 - t[1])) if v_from_bottom else (lambda t: (t[0], t[1]))
     cx, y0, cz = center
     prims = {}
     for mi, (a, b, c), cols, nrm in tris:
@@ -53,9 +63,18 @@ def piece_from_tris(m, texdir, tris, out, center, v_from_bottom=False):
         primitives.append(dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc(nr, 'VEC3'),
                                                TEXCOORD_0=g.acc(uv, 'VEC2'), TEXCOORD_1=g.acc(uv1, 'VEC2'), COLOR_0=g.acc(vc, 'VEC4')),
                                indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mid))
-    g.j['meshes'].append(dict(name=os.path.basename(out)[:-4], primitives=primitives))
-    g.j['nodes'].append(dict(name=os.path.basename(out)[:-4], mesh=0))
-    g.j['scenes'][0]['nodes'] = [0]
+    return primitives
+
+def piece_of_leaves(m, texdir, leaves, out, v_from_bottom=False):
+    """One piece of several parts that move on their own (a door of two leaves): `leaves` = [(name, tris, centre)], each written as a node of
+    its own named `name`, standing at `centre` (model units, times S), with its triangles' positions counted from `centre`, so a turn of the node is
+    a turn about its joint. The nodes are the file's top nodes, in the order given."""
+    g = GLB()
+    for name, tris, centre in leaves:
+        primitives = _primitives(g, m, texdir, tris, centre, v_from_bottom)
+        g.j['meshes'].append(dict(name=name, primitives=primitives))
+        g.j['nodes'].append(dict(name=name, mesh=len(g.j['meshes']) - 1, translation=[round(c * S, 6) for c in centre]))
+    g.j['scenes'][0]['nodes'] = list(range(len(leaves)))
     for k in ('textures', 'images'):
         if not g.j[k]: del g.j[k]
     g.save(out)
@@ -67,7 +86,14 @@ def norms(cols, n):
         out.append((v[0] / l, v[1] / l, v[2] / l))
     return out
 
-def whole_model(d, texdir, out, keep_origin=False):
+def leaf_bone(cols, tri):
+    """The bone a triangle is bound to: the one most of its three vertices are bound to (a vertex's first bone index, attribute 11); on a tie the
+    first corner's. A triangle belongs to one bone, so to one leaf of a door."""
+    ids = [int(cols[11][v][0]) for v in tri]
+    return max(set(ids), key=lambda b: (ids.count(b), -ids.index(b)))
+
+
+def whole_model(d, texdir, out, keep_origin=False, split=False):
     """One model of the kit pack (field/buildmodel.gfpak: the kit's grass, flowers, cut tree and Strength boulder, the door panels, the
     things) as a piece. Every model of that pack counts V from the bottom of its pictures: each of its cut-out materials whose two readings
     differ lands on the picture's opaque part more often read from the bottom (the encounter grass 98% against 62%, two door panels
@@ -86,9 +112,23 @@ def whole_model(d, texdir, out, keep_origin=False):
                 tris.append((poly['material'], (f[t], f[t + 1], f[t + 2]), cols, nr))
         xs += [p[0] for p in cols[0]]; ys += [p[1] for p in cols[0]]; zs += [p[2] for p in cols[0]]
     # keep_origin: the model's own origin stays the piece's (a door model is set by its origin: door_panels); `centre_x`: where its middle stands from it (model units); `bounds`: its box from the origin (model units, [low, high] of x, y, z), `unit`: the file's size of a model unit
-    piece_from_tris(m, texdir, tris, out, (0, 0, 0) if keep_origin else ((min(xs) + max(xs)) / 2, min(ys), (min(zs) + max(zs)) / 2), v_from_bottom=True)
+    leaves = None
+    if split:
+        # `split` (a door with its own motion file, door_panels.export_models): one node per bone the triangles are bound to, `leaf<n>` in the order of the
+        # bones, standing at that bone's own place and holding its triangles counted from it, so turning the node turns the leaf about its joint
+        if not keep_origin:
+            raise ValueError('a model is split into leaves only where it keeps its own origin')
+        if any(11 not in t[2] for t in tris):
+            raise ValueError('the model has no bone index on its vertices (attribute 11): it cannot be split into leaves')
+        by = {}
+        for t in tris:
+            by.setdefault(leaf_bone(t[2], t[1]), []).append(t)
+        leaves = [dict(bone=b, name=m['bones'][b]['name'], joint=tuple(m['bones'][b]['trans']), rot=tuple(m['bones'][b]['rot']), triangles=len(by[b])) for b in sorted(by)]
+        piece_of_leaves(m, texdir, [('leaf%d' % k, by[l['bone']], l['joint']) for k, l in enumerate(leaves)], out, v_from_bottom=True)
+    else:
+        piece_from_tris(m, texdir, tris, out, (0, 0, 0) if keep_origin else ((min(xs) + max(xs)) / 2, min(ys), (min(zs) + max(zs)) / 2), v_from_bottom=True)
     if keep_origin:
-        return dict(size=[round((max(xs) - min(xs)) * S, 2), round((max(ys) - min(ys)) * S, 2), round((max(zs) - min(zs)) * S, 2)], centre_x=(min(xs) + max(xs)) / 2,
+        return dict(leaves=leaves, size=[round((max(xs) - min(xs)) * S, 2), round((max(ys) - min(ys)) * S, 2), round((max(zs) - min(zs)) * S, 2)], centre_x=(min(xs) + max(xs)) / 2,
                     bounds=[[min(xs), min(ys), min(zs)], [max(xs), max(ys), max(zs)]], unit=S)
     return dict(size=[round((max(xs) - min(xs)) * S, 2), round((max(ys) - min(ys)) * S, 2), round((max(zs) - min(zs)) * S, 2)])
 
