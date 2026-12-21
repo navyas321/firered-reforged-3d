@@ -800,12 +800,15 @@ def bed_wears(own):
 def bank_material(files, top_level, bed=False, island=False):
     """(file, material name) of the face Let's Go itself draws a bank with on this map: the commonest steep (|normal y| < 0.3) triangle's material that is no
     water, wave or sea rock and reaches down to the water's level; None when the map has none. `island` (BUG-0493bfb0, a made Sevii island): its cliffs are
-    made to stand from the ground, half a tile over the sea, so none reaches the water: when none does, the commonest steep material of the files is the pick."""
+    made to stand from the ground, half a tile over the sea, so none reaches the water: when none does, the commonest steep material of the files is the pick.
+    `bed` (BUG-b2b70abb): a bed whose picture would be a cliff's wears the commonest flat ground Let's Go draws under the water when the files have some (Route 24: grass-and-soil), else the bank's; never plain grass (Pallet's pond: the owner saw a grass floor under the water)."""
     import collections
     seen = collections.Counter()
     src = {}
     near = collections.Counter()
     near_src = {}
+    floor = collections.Counter()
+    floor_src = {}
     for f in files:
         for _, mat, t in world_fit.glb_triangles(f, materials=True):
             own = (mat or '').split('|')[0]
@@ -817,6 +820,9 @@ def bank_material(files, top_level, bed=False, island=False):
             n = [(t[1][k] - t[0][k]) for k in range(3)], [(t[2][k] - t[0][k]) for k in range(3)]
             nx, ny, nz = (n[0][1] * n[1][2] - n[0][2] * n[1][1], n[0][2] * n[1][0] - n[0][0] * n[1][2], n[0][0] * n[1][1] - n[0][1] * n[1][0])
             ln = math.sqrt(nx * nx + ny * ny + nz * nz)
+            if bed and ln > 1e-9 and abs(ny) / ln > 0.9 and max(v[1] for v in t) <= top_level + 0.05 and not (own.startswith('grass') and not any(k in own for k in ('soil', 'sand', 'cliff', 'rock'))):
+                floor[own] += 1                     # BUG-b2b70abb: Let's Go's own flat ground under the water
+                floor_src.setdefault(own, f)
             if ln > 1e-9 and abs(ny) / ln < 0.3:
                 if reaches:
                     seen[own] += 1
@@ -826,6 +832,8 @@ def bank_material(files, top_level, bed=False, island=False):
                     near_src.setdefault(own, f)
     if not seen and island:
         seen, src = near, near_src
+    if floor and seen and seen.most_common(1)[0][0].startswith('cliff'):
+        seen, src = floor, floor_src                # a bed in a CLIFF picture (its stripes laid flat) wears the floor Let's Go draws under the water instead
     if not seen:
         return None
     own = seen.most_common(1)[0][0]
