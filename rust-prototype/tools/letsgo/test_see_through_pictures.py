@@ -26,13 +26,16 @@ def test_the_window_shader_is_see_through():
 def test_a_blended_picture_is_see_through_only_when_grey(tmp_path, monkeypatch):
     from PIL import Image
     Image.new("RGB", (8, 8), (120, 122, 121)).save(tmp_path / "glass.png")
-    Image.new("RGB", (8, 8), (40, 160, 200)).save(tmp_path / "bubble.png")
+    Image.new("RGB", (8, 8), (40, 160, 200)).save(tmp_path / "colour.png")
+    decal = Image.new("RGBA", (8, 8), (90, 90, 90, 160))
+    decal.putpixel((0, 0), (0, 0, 0, 0))
+    decal.resize((64, 64), Image.NEAREST).save(tmp_path / "bubble.png")
     mat = {"name": "m", "shader": "FieldObjectShader_room", "values": {"BlendMode": 5}}
 
     class Fake:
         m = {}
     monkeypatch.setattr(rooms.gf2glb, "choose", lambda *a: ("Texture01", None))
-    for name, seen in (("glass", True), ("bubble", False)):
+    for name, seen in (("glass", True), ("colour", False), ("bubble", False)):
         monkeypatch.setattr(rooms.gf2glb, "tex_name", lambda m, mat, sh, name=name: name)
         assert rooms.see_through(mat, Fake(), str(tmp_path)) is seen, name
 
