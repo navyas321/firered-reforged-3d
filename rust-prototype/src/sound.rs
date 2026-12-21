@@ -569,6 +569,8 @@ pub struct Sounds {
     /// Sixtieths of a second since the player began.
     pub frames60: u64,
     fanfare_left: u32,
+    /// Sixtieths of a second a one-shot effect still has to sound (what `waitse` waits for: IsSEPlaying).
+    effect_left: u32,
     fanfare_song: u16,
     fanfare_started: u64,
     /// Every fanfare wait that has ended, in order.
@@ -601,6 +603,7 @@ impl Sounds {
             carry: 0.0,
             frames60: 0,
             fanfare_left: 0,
+            effect_left: 0,
             fanfare_song: 0,
             fanfare_started: 0,
             waits: Vec::new(),
@@ -665,6 +668,10 @@ impl Sounds {
             self.pans.push((number, pan));
         }
         if let Some(clip) = self.bank.effect(number) {
+            if clip.repeat.is_none() && clip.rate > 0 {
+                let frames = (clip.frames() as u64 * u64::from(FRAMES_PER_SECOND)).div_ceil(u64::from(clip.rate)) as u32;
+                self.effect_left = self.effect_left.max(frames);
+            }
             let gain = volume_gain(self.sound_volume);
             self.mixer.play(Play { key: u32::from(number), kind: Kind::Effect, clip, gain, pan, semitones: 0.0, chorus: None, hold: None, release: 0, reverse: false });
         } else if self.bank.has_files() && self.missing.insert(number) {
@@ -739,6 +746,10 @@ impl Sounds {
         self.heal_active.then(|| self.frames60 - self.heal_started)
     }
     /// `waitfanfare`: a script waits while this is true.
+    /// An effect is still sounding (FireRed's IsSEPlaying, what `waitse` waits for). A looping effect is not waited for.
+    pub fn effect_waiting(&self) -> bool {
+        self.effect_left > 0
+    }
     pub fn fanfare_waiting(&self) -> bool {
         self.fanfare_left > 0
     }
@@ -817,6 +828,7 @@ impl Sounds {
                 self.waits.push(FanfareWait { song: self.fanfare_song, started: self.fanfare_started, ended: self.frames60 });
             }
         }
+        self.effect_left = self.effect_left.saturating_sub(1);
         if self.cry_left > 0 {
             self.cry_left -= 1;
             if self.cry_left == 0 {
@@ -1374,6 +1386,25 @@ mod tests {
 
     /// WS-8: an effect whose song loops (its `se-N.loop.json`) sounds until it is stopped, going back to its repeat's start; one without a mark
     /// plays once; a mark that does not fit its file is ignored.
+    /// `waitse` waits for the effect (scrcmd.c ScrCmd_waitse: IsSEPlaying), for exactly the effect's length on the sound clock; a silent install has nothing to wait for.
+    #[test]
+    fn an_effect_is_waited_for_for_its_length_and_a_missing_one_is_not() {
+        let samples: Vec<i16> = (0..OUT_RATE as usize / 2).map(|i| (i % 100) as i16).collect();
+        let (mut s, dir) = sounds_with(&[("se-5.wav", samples, OUT_RATE)]);
+        assert!(!s.effect_waiting());
+        s.effect_number(5);
+        assert!(s.effect_waiting(), "the effect has just begun");
+        for _ in 0..29 {
+            s.step();
+        }
+        assert!(s.effect_waiting(), "half a second is 30 sixtieths: still sounding at 29");
+        s.step();
+        assert!(!s.effect_waiting(), "over at its length");
+        s.effect_number(6);
+        assert!(!s.effect_waiting(), "no file for it: nothing to wait for");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn an_effect_with_a_repeat_sounds_until_it_is_stopped() {
         let samples: Vec<i16> = (0..100).map(|i| (i * 100) as i16).collect();

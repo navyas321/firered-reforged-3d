@@ -4564,6 +4564,7 @@ pub(super) fn update(
             field.card = None;
         }
         if let Some(wait) = field.waiting.clone() {
+            let message_wait = matches!(wait, Host::WaitMessage);
             match wait {
                 Host::WaitMovement { id, map } => {
                     field.target(map)?;
@@ -4574,6 +4575,10 @@ pub(super) fn update(
                 Host::WaitMessage | Host::WaitButton => {
                     if !advance {
                         return Ok(());
+                    }
+                    // text.c TextPrinterWaitWithDownArrow / TextPrinterWait: the press that turns a page (or closes the box) plays SE_SELECT.
+                    if message_wait {
+                        sound.sounds.hook("menu.confirm");
                     }
                     if let Some((_, pages, index)) = &mut simulation.game.dialogue {
                         if *index + 1 < pages.len() {
@@ -4746,8 +4751,8 @@ pub(super) fn update(
                     battle.demo = None;
                 }
                 // `waitfanfare`: the table's length of the fanfare, on the sound player's clock (Z-3).
-                Host::WaitSound(_) => {
-                    if sound.sounds.fanfare_waiting() {
+                Host::WaitSound(fanfare) => {
+                    if (fanfare && sound.sounds.fanfare_waiting()) || (!fanfare && sound.sounds.effect_waiting()) {
                         return Ok(());
                     }
                 }
@@ -5022,7 +5027,7 @@ pub(super) fn update(
                     // UnfreezeObjectEvents: everyone moves again from this command on.
                     Host::Release(_) => field.hold.released = true,
                     // The scripts' sounds (W-3, Z3): FireRed's own number, played by the sound player. A fanfare holds
-                    // the music and is waited for by `waitfanfare`; `waitse` does not wait (Z-7).
+                    // the music and is waited for by `waitfanfare`; `waitse` waits for the effect to end (ScrCmd_waitse: IsSEPlaying).
                     Host::Sound(song, fanfare) => {
                         if fanfare {
                             sound.sounds.fanfare(song);
@@ -5031,7 +5036,7 @@ pub(super) fn update(
                         }
                     }
                     Host::WaitSound(fanfare) => {
-                        if fanfare && sound.sounds.fanfare_waiting() {
+                        if (fanfare && sound.sounds.fanfare_waiting()) || (!fanfare && sound.sounds.effect_waiting()) {
                             field.waiting = Some(Host::WaitSound(true));
                             return Ok(());
                         }
@@ -11634,6 +11639,28 @@ mod no_save_tests {
             assert!(exits(&rig.app) > 0, "{how}: QUIT THE GAME closes the game");
             let _ = std::fs::remove_dir_all(rig.file.parent().unwrap());
         }
+    }
+
+    /// Audio census must-fix 3: the press that turns a page of a script's message plays SE_SELECT (text.c:560-563); a press while the page still prints does not.
+    #[test]
+    fn the_press_that_turns_a_page_plays_the_select_sound() {
+        let mut rig = waiting(Case::Message);
+        let select = firered_native_prototype::sound::song_number("SE_SELECT").unwrap();
+        let heard = |rig: &mut Rig| rig.app.world_mut().resource_mut::<super::super::sound_device::SoundPlayer>().sounds.take_requests().contains(&firered_native_prototype::sound::Request::Effect(select));
+        let _ = heard(&mut rig);
+        let mut pressed_at = None;
+        for n in 0..400 {
+            let before = rig.app.world().resource::<Simulation>().game.dialogue.as_ref().map(|(_, p, i)| (p.len(), *i, p.get(*i).cloned()));
+            tick(&mut rig.app, n % 4 == 0);
+            if heard(&mut rig) {
+                pressed_at = Some((n, before));
+                break;
+            }
+        }
+        let (n, before) = pressed_at.expect("a press at the arrow never played SE_SELECT");
+        assert!(n > 0, "not on the first frame of the page");
+        let after = rig.app.world().resource::<Simulation>().game.dialogue.as_ref().map(|(_, p, i)| (p.len(), *i, p.get(*i).cloned()));
+        assert_ne!(before, after, "the sound came with the page turning or the box closing");
     }
 
     /// Nothing the game writes is written while a script waits (field_control_avatar.c: input is not processed while a script's context
