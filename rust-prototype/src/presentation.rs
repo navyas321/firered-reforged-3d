@@ -2123,9 +2123,14 @@ fn floor_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::from_translation(origin()), NotShadowCaster));
     next
 }
+/// How far under the lowest ground of the height map (or its lowest water, `Heights::floor_level`) the flat WR-9 floor lies (a pond's bed is about two tiles down).
+const FLAT_FLOOR_DEPTH: f32 = 2.5;
+/// The height of the flat WR-9 floor. Under the border fill's water (a river's end past the map's edge, `fill_kind` Sea) the sheet ends below the water, never in it:
+/// `floor_level` is the map's lowest ground or water, and the sheet lies `FLAT_FLOOR_DEPTH` under that, so every water surface is above it.
+fn flat_floor_y(floor_level: f32) -> f32 {
+    floor_level - FLAT_FLOOR_DEPTH
+}
 fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, own: bool, beyond: &dyn Fn(f32, f32) -> Option<f32>, scenery_sea: &[String], wet: Option<f32>) {
-    /// How far under the lowest ground of the height map the floor lies (a pond's bed is about two tiles down).
-    const DEPTH: f32 = 2.5;
     /// Under ground the game draws itself: how far under its lowest corner in each tile.
     const UNDER: f32 = 0.35;
     const WIDER_OWN: i32 = FLOOR_WIDER_OWN;
@@ -2139,7 +2144,7 @@ fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered
         return;
     }
     // BUG-1a1549b5: under the map's lowest water too (`floor_level`), not its ground's alone.
-    let y = g.floor_level() - DEPTH;
+    let y = flat_floor_y(g.floor_level());
     let (mut points, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<u32>::new());
     for [x0, x1, z0, z1] in floor_rects(m.width(), m.height(), floor_reach(m), &|x, z| beyond(x, z).is_some()) {
         let first = points.len() as u32;
@@ -6291,6 +6296,18 @@ mod tests {
         assert_eq!(floor_height(14.0, Some(12.07)), 12.07, "a higher map's sheet drops to the lower neighbour's ground");
         assert_eq!(floor_height(12.0, Some(12.5)), 12.0, "never raised by a higher neighbour");
         assert_eq!(floor_height(14.0, None), 14.0, "no map beyond: as today");
+    }
+
+    /// Route 24's river ends at the map's edge and the border fill past it is the river's water (`world_fill::runs_on_water`): the striped WR-9 sheet
+    /// under that water lies below every water surface of the map, so it is never in or over the water, and it reaches there at all (the fill is
+    /// a border fill) with the sea over it.
+    #[test]
+    fn the_flat_floor_under_a_fills_water_ends_below_the_water() {
+        for (lowest_ground_or_water, sea) in [(10.0_f32, 10.0_f32), (10.0, 10.4), (9.2, 9.6)] {
+            let floor = flat_floor_y(lowest_ground_or_water);
+            assert!(floor <= sea - FLAT_FLOOR_DEPTH, "floor {floor} under water {sea}");
+            assert!(floor < sea, "the sheet ends below the water");
+        }
     }
 
     /// BUG-d0128367: a map's WR-9 floor reaches past its edge only where no other drawn map is. Route 21 South (24 x 50) over Cinnabar
