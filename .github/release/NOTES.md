@@ -184,7 +184,6 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - Link: Cable Club trades and battles, the Union Room, the Trade Center and Colosseum rooms, wireless minigames, Berry Crush, Mystery Gift, the e-Reader trainers, and easy chat outside MAIL are left out; the Pokémon Centers' upstairs says so.
 - Pokémon: With the FireRed original rules, 206 of the 386 Pokémon cannot be obtained: they need Johto or Hoenn sources, a trade or the clock, none of which one FireRed cartridge has. The Modern rules reach all 386.
 - Pokémon: Galarian forms and 26 of the Mega Evolutions are left out.
-- Story: A legendary Pokémon you have beaten does not come back.
 
 ### Report a problem
 

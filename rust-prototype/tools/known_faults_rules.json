@@ -4,8 +4,7 @@
     "kinds-out-of-reach-original": "owner D-1153: approved as known for 1.0.0",
     "generic-move-looks": "owner D-1153: approved as known for 1.0.0 (the seven balls with no model)",
     "link-features-left-out": "owner D-1134: link play approved out of 1.0.0 (R15: left out on purpose, no record)",
-    "galarian-and-other-megas": "owner D-108: only the forms Let's Go or Brilliant Diamond have come in; the rest are left out on purpose (R15, no record)",
-    "beaten-legendary-stays-gone": "owner D-495 (replaced by D-518, which keeps it): a beaten legendary is gone for good, in both presets (R15, no record)"
+    "galarian-and-other-megas": "owner D-108: only the forms Let's Go or Brilliant Diamond have come in; the rest are left out on purpose (R15, no record)"
   },
   "queue_signature": [
     {"match": "^look\\|route21-sand-wedges$", "entry": "route21-sand-wedges"},
