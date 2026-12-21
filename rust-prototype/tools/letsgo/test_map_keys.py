@@ -4,11 +4,10 @@ Three guards, run from rust-prototype/tools/letsgo:  python -I -m pytest -q test
 2. change one thing: exactly the maps that must move, move (a rule's text, a map's own sources, the global inputs, a function that is gone);
 3. the promise: the same key is the same files, byte for byte (a fake importer in a temp folder, made twice)."""
 import ast
-import hashlib
-import importlib
 import json
 import os
 import sys
+import types
 
 import pytest
 
@@ -46,11 +45,9 @@ def folder(tmp_path):
 
 def fake_make(folder, mid, source):
     """A fake importer: the map's file is its source run through the rules it uses, in a module loaded from `folder`."""
-    name = 'rules_%s' % hashlib.sha1(folder.encode()).hexdigest()[:8]
-    sys.modules.pop(name, None)
-    spec = importlib.util.spec_from_file_location(name, os.path.join(folder, 'rules.py'))
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    path = os.path.join(folder, 'rules.py')
+    mod = types.ModuleType('rules_fake')
+    exec(compile(open(path).read(), path, 'exec'), mod.__dict__)      # from the text: no cached bytecode of an earlier edit
     value = source
     for r in USES[mid]:
         value = getattr(mod, r)(value)
@@ -94,7 +91,8 @@ def test_every_import_map_call_is_traced():
 
 
 def test_every_data_file_a_map_make_can_open_is_named():
-    opened = set(step_reach.literals([('import_letsgo_field', 'import_map')]))
+    data = os.path.join(HERE, '..', '..', 'data')
+    opened = {n for n in step_reach.literals([('import_letsgo_field', 'import_map')]) if os.sep not in n and '/' not in n and '%' not in n and (os.path.isfile(os.path.join(HERE, n)) or os.path.isfile(os.path.join(data, n)))}
     named = set(map_keys.GLOBAL_DATA) | set(map_keys.PER_MAP_DATA)
     missing = sorted(opened - named)
     assert not missing, 'import_map can open %s: name each in map_keys.GLOBAL_DATA (changes every map) or map_keys.PER_MAP_DATA (the map\'s own sources)' % missing
@@ -147,12 +145,16 @@ def test_an_uncomputable_key_remakes_the_map(folder):
     assert map_keys.plan(entries, now, folder=folder)['remake'] == ['m1']
 
 
-def test_a_row_names_a_map_it_is_a_floor_until_a_row_may_be_overruled(folder):
+def test_a_row_is_a_floor_unless_it_is_keyed_and_the_reach_is_the_same(folder):
     before = make_all(folder, SOURCES)
-    entries = {m: e for m, (_, e) in before.items()}
+    entries = {m: dict(e, reach='r1') for m, (_, e) in before.items()}
     now = {m: {'sources': str(s)} for m, s in SOURCES.items()}
-    assert map_keys.plan(entries, now, folder=folder, forced=['m5'])['remake'] == ['m5']
-    assert map_keys.plan(entries, now, folder=folder, forced=['m5'], floor=False)['remake'] == []
+    plan = lambda **kw: map_keys.plan(entries, now, folder=folder, **kw)['remake']      # noqa: E731
+    assert plan(forced=['m5'], reach='r1') == ['m5'], 'an old row (not keyed) is a floor'
+    assert plan(forced=['m5'], keyed=['m5'], reach='r1') == [], 'a keyed row is overruled by an equal key'
+    assert plan(forced=['m5'], keyed=['m5'], reach='r2') == ['m5'], 'a function added to what the make reaches (a new rule): the keyed row stands'
+    assert plan(forced=['m5'], keyed=['m5'], reach='r1', floor=True) == []
+    assert plan(forced=['m5', 'm3'], keyed=['m5'], reach='r1') == ['m3'], 'one row keyed and one not'
 
 
 def test_keys_are_written_and_read_whole(folder, tmp_path):
@@ -170,7 +172,8 @@ def test_the_same_key_is_the_same_files_and_a_new_key_may_differ(folder, edit):
     before = make_all(folder, SOURCES)
     old, new = edit.split('|')
     path = os.path.join(folder, 'rules.py')
-    open(path, 'w').write(open(path).read().replace(old, new))
+    text = open(path).read()
+    open(path, 'w').write(text.replace(old, new))
     after = make_all(folder, SOURCES)
     for m in SOURCES:
         same_key = before[m][1]['key'] == after[m][1]['key']
@@ -179,3 +182,91 @@ def test_the_same_key_is_the_same_files_and_a_new_key_may_differ(folder, edit):
     # and a key that moved because of a change that reached the map is real: at least the maps that ran the rule differ in their files
     changed = [m for m in SOURCES if before[m][0] != after[m][0]]
     assert all(after[m][1]['key'] != before[m][1]['key'] for m in changed)
+
+
+# ---- the whole-reach key of a map nobody traced ----------------------------------------------------------------------------------------
+
+def test_a_map_with_no_trace_is_keyed_on_the_whole_reach_of_the_make(tmp_path):
+    import shutil
+    copy = str(tmp_path / 'letsgo')
+    shutil.copytree(HERE, copy, ignore=shutil.ignore_patterns('__pycache__', 'test_*.py', '*.pyc'))
+    base = map_keys.function_digest([map_keys.REACH_REF], copy)
+    with open(os.path.join(copy, 'a_new_rule_file.py'), 'w') as f:
+        f.write('X = 1\n')
+    assert map_keys.function_digest([map_keys.REACH_REF], copy) == base, 'a file the make does not reach moved the key'
+    m, q = next((m, q) for m, q in step_reach.call_path([('import_letsgo_field', 'import_map')], copy) if '.' not in q and m not in ('import_letsgo_field',) and not q.isupper())
+    path = os.path.join(copy, m + '.py')
+    src = open(path, encoding='utf-8').read()
+    node = next(n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name == q)
+    last = node.body[-1]
+    lines = src.split('\n')
+    lines.insert(last.lineno - 1, ' ' * last.col_offset + '_changed = 1')
+    open(path, 'w', encoding='utf-8').write('\n'.join(lines))
+    assert map_keys.function_digest([map_keys.REACH_REF], copy) != base, 'a change in %s.%s, which the make reaches, did not move the key' % (m, q)
+
+
+def test_the_reach_digest_moves_when_a_function_is_added_to_the_reach(tmp_path):
+    import shutil
+    copy = str(tmp_path / 'letsgo')
+    shutil.copytree(HERE, copy, ignore=shutil.ignore_patterns('__pycache__', 'test_*.py', '*.pyc'))
+    base = map_keys.reach_digest(copy)
+    m, q = next((m, q) for m, q in step_reach.call_path([('import_letsgo_field', 'import_map')], copy) if '.' not in q and m not in ('import_letsgo_field',) and not q.isupper())
+    path = os.path.join(copy, m + '.py')
+    src = open(path, encoding='utf-8').read()
+    node = next(n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name == q)
+    last = node.body[-1]
+    lines = src.split('\n')
+    lines.insert(last.lineno - 1, ' ' * last.col_offset + '_new_rule_for_the_test()')
+    open(path, 'w', encoding='utf-8').write('\n'.join(lines) + '\n\n\ndef _new_rule_for_the_test():\n    return 1\n')
+    assert map_keys.reach_digest(copy) != base, 'a function added to the reach (a new rule) did not move the reach digest'
+
+
+# ---- the importer's use of the keys (keyed_plan, finish_keys) ---------------------------------------------------------------------------
+
+@pytest.fixture
+def importer(monkeypatch, tmp_path):
+    import import_letsgo_field as ilf
+    monkeypatch.setattr(ilf, 'plan', lambda: {'m1': ['r1'], 'm2': ['r2'], 'm3': ['r3']})
+    monkeypatch.setattr(ilf, 'field_order', lambda wanted=None: (['m1', 'm2', 'm3'], ['m1', 'm2', 'm3']))
+    monkeypatch.setattr(ilf, 'MAPS', {'m1': {}, 'm2': {}, 'm3': {}})
+    monkeypatch.setattr(map_keys, 'function_digest', lambda refs, folder=HERE: 'f:' + ','.join(refs))
+    monkeypatch.setattr(map_keys, 'global_digest', lambda folder=HERE, romfs=None, out=None: 'g')
+    monkeypatch.setattr(map_keys, 'reach_digest', lambda *a, **k: 'reach1')
+    monkeypatch.setitem(ilf._KEY_GLOBALS, 'r', 'reach1')
+    monkeypatch.delenv('FR3D_LETSGO_KEYED_MAPS', raising=False)
+    out = tmp_path / 'out'
+    out.mkdir()
+    (out / 'scenery.json').write_text(json.dumps({'m1': {}, 'm2': {}, 'm3': {}}))
+    return ilf, str(out), {'m1': {'a': 1}, 'm2': {'a': 2}, 'm3': {'a': 3}}
+
+
+def test_the_first_run_after_keys_begin_keys_every_map_on_the_whole_reach(importer):
+    ilf, out, maps = importer
+    ilf.finish_keys(out, 'romfs', maps)
+    got = map_keys.load(out)
+    assert sorted(got) == ['m1', 'm2', 'm3'] and all(e['refs'] == [map_keys.REACH_REF] for e in got.values())
+
+
+def test_a_traced_map_takes_its_fragment_with_the_final_global_inputs(importer):
+    ilf, out, maps = importer
+    map_keys.RECORDED['m2'] = ['mod:f']
+    ilf.record_key('m2', ['r2'], maps, out, 'romfs')
+    assert os.path.exists(os.path.join(out, 'm2_key.json'))
+    ilf.finish_keys(out, 'romfs', maps)
+    got = map_keys.load(out)
+    assert got['m2']['refs'] == ['mod:f'] and got['m1']['refs'] == [map_keys.REACH_REF], 'the traced map keeps its trace, the others the whole reach'
+    assert not os.path.exists(os.path.join(out, 'm2_key.json')), 'the fragment is taken'
+    assert got['m2']['key'] == map_keys.combine(got['m2']['sources'], got['m2']['funcs'], 'g')
+
+
+def test_keyed_plan_follows_the_rows_with_no_keys_and_the_keys_with_them(importer, monkeypatch):
+    ilf, out, maps = importer
+    assert ilf.keyed_plan(out, 'romfs', ['m1', 'm3'], maps) == ['m1', 'm3'], 'no keys in the install: the rows'
+    ilf.finish_keys(out, 'romfs', maps)
+    assert ilf.keyed_plan(out, 'romfs', ['m1', 'm3'], maps) == ['m1', 'm3'], 'rows written before keys are a floor'
+    monkeypatch.setenv('FR3D_LETSGO_KEYED_MAPS', 'm1,m3')
+    assert ilf.keyed_plan(out, 'romfs', ['m1', 'm3'], maps) == [], 'keyed rows, every key equal: nothing is made'
+    assert ilf.keyed_plan(out, 'romfs', ['m1', 'm3'], dict(maps, m3={'a': 99})) == ['m3'], 'a map whose sources moved is made'
+    monkeypatch.setitem(ilf._KEY_GLOBALS, 'r', 'reach2')
+    assert ilf.keyed_plan(out, 'romfs', ['m1', 'm3'], maps) == ['m1', 'm3'], 'a function added to the reach: the keyed rows stand'
+    assert ilf.keyed_plan(out, 'romfs', ['m4'], maps) == ['m4'], 'a map the keys do not cover keeps the rows word'

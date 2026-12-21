@@ -1,41 +1,286 @@
-"""STUB (tests first)."""
-HERE = '.'
+"""A key for each map's made files, kept beside them (maps.keys.json): Setup remakes a map only when its key changed (SETUP-MAP-CACHE).
+
+A map's key is the sha256 of what its make read:
+  - its own sources (`sources`: the Let's Go rows, FireRed's layout and the map's row, as the importer holds them, given as one text),
+  - the source of every importer function that RAN while the map was made (`Trace`: recorded in the map's own process, kept in the entry as `refs`),
+  - the global inputs no rule is named for (`global_digest`: the data files of this folder named in GLOBAL_DATA, the kit and door table the map is drawn
+    with, the game's model files, and the version below).
+What the map reads of its neighbours is not in the key: an update's readers are made again by the importer's Cascade, when what they read changed.
+A new rule that starts to apply to a map ran in no earlier make, so no entry lists it: the recipe rows that name the map stay a floor (`plan`).
+A key that cannot be computed means the map is made again (`Uncomputable`, a function or module gone): the plan fails toward making, never toward keeping.
+"""
+import hashlib
+import json
+import os
+import sys
+
+import step_reach
+
+HERE = os.path.dirname(os.path.abspath(__file__))
 FILE = 'maps.keys.json'
-GLOBAL_DATA = ()
+VERSION = 1      # bump when you cannot tell whether a change reaches the keys (the format, the trace, a rule the trace cannot see)
+# The data files of this folder a map's make reads: a change in one moves every map. Test: test_map_keys.test_every_data_file_a_map_make_can_open_is_named.
+GLOBAL_DATA = ('cave_ladders_left.json', 'field-footprints.json', 'ground_pictures.json', 'letsgo_kinds.json', 'letsgo_roots.json', 'room_rules.json')
+# The data files a map reads only its own part of (its `sources` hold that part).
+PER_MAP_DATA = ('world.json',)
+# What earlier stages made that a map is drawn with, in the made folder: a change in one moves every map.
+OUT_INPUTS = ('door-table.bin', 'kit.json')
+RECORDED = {}      # map -> the refs of the functions that ran for it, in this process (`traced` with no sink)
 
 
 class Uncomputable(Exception):
-    pass
+    """A key that cannot be told: the map is made again."""
+
+
+def _ref_of(path, lineno, folder, cache):
+    """('module', 'name' or 'Class.method') of the top-level function or method of `path` whose text holds `lineno`; None if there is none."""
+    import ast
+    if path not in cache:
+        try:
+            tree = ast.parse(open(path, 'rb').read())
+        except (OSError, SyntaxError):
+            cache[path] = []
+            return None
+        spans = []
+        for n in tree.body:
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                spans.append((n.lineno - len(n.decorator_list), n.end_lineno, n.name))
+            elif isinstance(n, ast.ClassDef):
+                for m in n.body:
+                    if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        spans.append((m.lineno - len(m.decorator_list), m.end_lineno, '%s.%s' % (n.name, m.name)))
+        cache[path] = spans
+    for start, end, qual in cache[path]:
+        if start <= lineno <= end:
+            return (os.path.splitext(os.path.basename(path))[0], qual)
+    return None
 
 
 class Trace:
+    """Records the functions of the importer's folder that are called while it is open: `refs`, as sorted 'module:qualified name' texts. One entry
+    for each code object (Python 3.12's sys.monitoring disables the event after the first call, so the cost is one call each; before it, setprofile)."""
+
     def __init__(self, folder=HERE):
-        raise NotImplementedError
+        self.folder = os.path.normcase(os.path.abspath(folder)) + os.sep
+        self.codes = {}
+        self.refs = []
+        self._mon = hasattr(sys, 'monitoring')
+        self._tool = None
+
+    def _inside(self, code):
+        return os.path.normcase(os.path.abspath(code.co_filename)).startswith(self.folder) and code.co_filename.endswith('.py')
+
+    def __enter__(self):
+        if self._mon:
+            mon = sys.monitoring
+            for tool in (3, 4, 2):      # a free id (0 is the debugger, 1 coverage, 5 the profiler's)
+                if mon.get_tool(tool) is None:
+                    self._tool = tool
+                    break
+            else:
+                self._mon = False
+        if self._mon:
+            mon = sys.monitoring
+            mon.use_tool_id(self._tool, 'map_keys')
+
+            def start(code, offset):
+                if self._inside(code):
+                    self.codes[(code.co_filename, code.co_firstlineno)] = code
+                return mon.DISABLE
+            mon.register_callback(self._tool, mon.events.PY_START, start)
+            mon.set_events(self._tool, mon.events.PY_START)
+        else:
+            def prof(frame, event, arg):
+                if event == 'call':
+                    code = frame.f_code
+                    if (code.co_filename, code.co_firstlineno) not in self.codes and self._inside(code):
+                        self.codes[(code.co_filename, code.co_firstlineno)] = code
+            self._old = sys.getprofile()
+            sys.setprofile(prof)
+        return self
+
+    def __exit__(self, *exc):
+        if self._mon:
+            mon = sys.monitoring
+            mon.set_events(self._tool, 0)
+            mon.register_callback(self._tool, mon.events.PY_START, None)
+            mon.free_tool_id(self._tool)
+            mon.restart_events()
+        else:
+            sys.setprofile(self._old)
+        cache = {}
+        found = set()
+        for (path, line), code in self.codes.items():
+            ref = _ref_of(path, line, self.folder, cache)
+            if ref:
+                found.add('%s:%s' % ref)
+        self.refs = sorted(found)
+        return False
 
 
 def traced(mid, make, folder=HERE, sink=None):
-    raise NotImplementedError
+    """`make()` under a Trace: what it returns. The functions that ran are appended to `sink` as one list when given, else kept in RECORDED[mid]."""
+    if sink is None and not hasattr(sys, 'monitoring') and not os.environ.get('FR3D_MAP_KEYS'):
+        return make()      # Python before 3.12 (a developer's trial import) has no cheap trace: the map gets the whole-reach key (finish_keys)
+    t = Trace(folder)
+    with t:
+        result = make()
+    if sink is not None:
+        sink.append(t.refs)
+    else:
+        RECORDED[mid] = t.refs
+    return result
+
+
+REACH_REF = '*reach'      # a key made with no trace (the first update after keys begin): the refs are the whole reach of the make
 
 
 def function_digest(refs, folder=HERE):
-    raise NotImplementedError
+    """sha256 of the source of each ref ('module:name'), and of the constants of its module it mentions. Uncomputable when a module or function is gone."""
+    names = []
+    if REACH_REF in refs:
+        try:
+            return step_reach.digest([('import_letsgo_field', 'import_map')], folder)
+        except Exception as e:
+            raise Uncomputable('%s: %s' % (type(e).__name__, e))
+    for r in refs:
+        try:
+            m, q = r.split(':', 1)
+        except ValueError:
+            raise Uncomputable(r)
+        names.append((m, q))
+    try:
+        return step_reach.named_digest(names, folder)
+    except Exception as e:      # a module or function that is gone, a file that no longer parses: not a key
+        raise Uncomputable('%s: %s' % (type(e).__name__, e))
+
+
+def global_digest(folder=HERE, romfs=None, out=None):
+    """sha256 of the inputs no rule is named for: GLOBAL_DATA, the made kit and door table, the game's model files and the version."""
+    h = hashlib.sha256(('v%d\n' % VERSION).encode())
+    for n in GLOBAL_DATA:
+        p = os.path.join(folder, n)
+        h.update(n.encode() + b'\n')
+        if os.path.exists(p):
+            h.update(open(p, 'rb').read())
+    if out:
+        for n in OUT_INPUTS:
+            p = os.path.join(out, n)
+            h.update(n.encode() + b'\n')
+            if os.path.exists(p):
+                h.update(open(p, 'rb').read())
+    if romfs:
+        import import_cache
+        h.update(import_cache.romfs_identity(romfs).encode())
+    return h.hexdigest()
+
+
+def sha(text):
+    return hashlib.sha256(str(text).encode()).hexdigest()[:40]
+
+
+def combine(sources_sha, funcs_sha, global_digest=''):
+    """The key: the map's sources, the functions that ran, the global inputs."""
+    return sha('%s\n%s\n%s' % (sources_sha, funcs_sha, global_digest))
 
 
 def map_key(sources, refs, folder=HERE, global_digest=''):
-    raise NotImplementedError
+    return combine(sha(sources), function_digest(refs, folder), global_digest)
 
 
-def entry(sources, refs, folder=HERE, global_digest=''):
-    raise NotImplementedError
+def reach_digest(folder=HERE, roots=(('import_letsgo_field', 'import_map'),)):
+    """sha256 of the NAMES of the functions the make of a map can reach (not their text): it moves when a function is added or removed there, which is
+    how a new rule shows (a function no earlier make ran, so no entry lists it)."""
+    return hashlib.sha256('\n'.join('%s:%s' % mq for mq in step_reach.call_path(list(roots), folder)).encode()).hexdigest()[:40]
+
+
+def entry(sources, refs, folder=HERE, global_digest='', reach=''):
+    """The record kept for a map: its key, and what the key was made of (the refs, to be read again by the next update, and the reach)."""
+    sources_sha, funcs_sha = sha(sources), function_digest(refs, folder)
+    return {'key': combine(sources_sha, funcs_sha, global_digest), 'refs': list(refs), 'reach': reach, 'sources': sources_sha, 'funcs': funcs_sha}
+
+
+def rekey(e, global_digest, reach=None):
+    """The entry with its key made from its parts and the global inputs as they stand (the parts of a run do not know the final kit and door table)."""
+    e = dict(e, key=combine(e['sources'], e['funcs'], global_digest))
+    if reach is not None:
+        e['reach'] = reach
+    return e
 
 
 def load(out):
-    raise NotImplementedError
+    p = os.path.join(out, FILE)
+    if not os.path.exists(p):
+        return {}
+    try:
+        with open(p, encoding='utf-8') as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return d.get('maps', {}) if d.get('version') == VERSION else {}
 
 
 def save(out, entries):
-    raise NotImplementedError
+    """Whole, by a temporary name and a rename."""
+    p = os.path.join(out, FILE)
+    tmp = p + '.part%d' % os.getpid()
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump({'version': VERSION, 'maps': entries}, f, indent=1, sort_keys=True)
+    os.replace(tmp, p)
 
 
-def plan(old, now, folder=HERE, global_digest='', forced=(), floor=True):
-    raise NotImplementedError
+def plan(old, now, folder=HERE, global_digest='', forced=(), floor=True, keyed=(), reach=''):
+    """The maps to make again. `old`: the entries the install holds; `now`: {map: {'sources': text}} for the maps the game has. A map is made again
+    when it has no entry, when its key (from the refs its entry names, the new sources and the new global inputs) differs or cannot be told, or when a
+    recipe row names it (`forced`): a row is a floor, unless the map is in `keyed` (every row that names it was written keyed: its change is in a function
+    that already ran for the map) and the functions the make reaches are the same as when the map was made (`reach`: a function added is a new rule, which
+    no earlier make ran): then an equal key overrules the row. `floor` false lets an equal key overrule every row. Returns {'remake', 'kept', 'why'}."""
+    remake, kept, why = [], [], {}
+    for mid in sorted(now):
+        e = old.get(mid)
+        if not e:
+            remake.append(mid)
+            why[mid] = 'no key'
+            continue
+        try:
+            new_key = map_key(now[mid].get('sources', ''), e.get('refs', []), folder, global_digest)
+        except Uncomputable as u:
+            remake.append(mid)
+            why[mid] = 'uncomputable: %s' % u
+            continue
+        if new_key != e.get('key'):
+            remake.append(mid)
+            why[mid] = 'key moved'
+        elif mid in forced and floor and mid not in keyed:
+            remake.append(mid)
+            why[mid] = 'a row names it'
+        elif mid in forced and floor and e.get('reach') != reach:
+            remake.append(mid)
+            why[mid] = 'a row names it and the functions its make reaches are not the same (a new rule?)'
+        else:
+            kept.append(mid)
+    return {'remake': remake, 'kept': kept, 'why': why}
+
+
+def write_fragment(out, mid, e):
+    """The entry of a map just made, whole, as <map>_key.json beside its files (a part's folder is moved into the made folder file by file)."""
+    p = os.path.join(out, '%s_key.json' % mid)
+    tmp = p + '.part%d' % os.getpid()
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(e, f)
+    os.replace(tmp, p)
+
+
+def take_fragments(out):
+    """The entries the parts wrote, removed from the folder: {map: entry}."""
+    got = {}
+    for name in sorted(os.listdir(out)):
+        if name.endswith('_key.json'):
+            p = os.path.join(out, name)
+            try:
+                with open(p, encoding='utf-8') as f:
+                    got[name[:-len('_key.json')]] = json.load(f)
+            except (OSError, ValueError):
+                pass
+            os.remove(p)
+    return got

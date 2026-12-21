@@ -2039,6 +2039,10 @@ fn letsgo_import_cmd(work: &Path, romfs: &Path, scripts: &[&str], whole: bool, p
         Some(maps) => cmd.env("FR3D_LETSGO_FIELD_MAPS", maps),
         None => cmd.env_remove("FR3D_LETSGO_FIELD_MAPS"),
     };
+    match plan.keyed_maps.as_deref() {
+        Some(maps) => cmd.env("FR3D_LETSGO_KEYED_MAPS", maps),
+        None => cmd.env_remove("FR3D_LETSGO_KEYED_MAPS"),
+    };
     // The rooms the same way (D-1108): the rooms importer makes these over the rooms the game has and keeps every other room as it is.
     match plan.rooms.as_deref() {
         Some(rooms) => cmd.env("FR3D_LETSGO_ROOMS", rooms),
@@ -2055,6 +2059,8 @@ struct LetsGoPlan {
     field_maps: Option<String>,
     /// The rooms made for some rooms only (`FR3D_LETSGO_ROOMS`, rooms.json's room names, comma between), D-1108.
     rooms: Option<String>,
+    /// Of `field_maps`, the maps named only by keyed rows (`FR3D_LETSGO_KEYED_MAPS`): the importer skips one whose key stands (SETUP-MAP-CACHE).
+    keyed_maps: Option<String>,
 }
 
 /// The scripts to run for these groups and, when the scenery is made for some maps only (`Recipe::areas`), the maps the field importer
@@ -2065,10 +2071,11 @@ fn letsgo_plan(groups: &[crate::notes::Recipe]) -> LetsGoPlan {
     let scripts = crate::notes::stages_of(groups, &LETSGO_SCRIPTS);
     let areas = |group: &str| groups.iter().find(|g| g.group == group).and_then(|g| g.areas.as_ref()).map(|a| a.join(","));
     let rooms = areas("letsgo_rooms");
-    let Some(maps) = areas("letsgo_scenery") else { return LetsGoPlan { scripts, field_maps: None, rooms } };
+    let Some(maps) = areas("letsgo_scenery") else { return LetsGoPlan { scripts, field_maps: None, rooms, keyed_maps: None } };
+    let keyed = groups.iter().find(|g| g.group == "letsgo_scenery").map(|g| g.keyed_areas.join(",")).filter(|k| !k.is_empty());
     let scenery = &groups.iter().find(|g| g.group == "letsgo_scenery").expect("found above").stages;
     let scripts = scripts.into_iter().filter(|s| *s == LETSGO_SCRIPTS[0] || !scenery.iter().any(|x| x == s)).collect();
-    LetsGoPlan { scripts, field_maps: Some(maps), rooms }
+    LetsGoPlan { scripts, field_maps: Some(maps), rooms, keyed_maps: keyed }
 }
 
 /// The scripts alone, in that order (recipes.json names each group's).
@@ -2871,7 +2878,7 @@ mod tests {
         assert_eq!(plan.scripts, ["import_letsgo_field.py", "import_letsgo_kit.py", "import_letsgo_battle.py", "import_letsgo_spawns.py"]);
         // No scenery in the plan: no map list, the scripts of the groups made.
         let plan = super::letsgo_plan(&[group("letsgo_rooms", None)]);
-        assert_eq!(plan, super::LetsGoPlan { scripts: vec!["import_letsgo_rooms.py"], field_maps: None, rooms: None });
+        assert_eq!(plan, super::LetsGoPlan { scripts: vec!["import_letsgo_rooms.py"], field_maps: None, rooms: None, keyed_maps: None });
         // D-1108: the rooms for two rooms, with the scenery for one map: each list goes to its own importer.
         let plan = super::letsgo_plan(&[group("letsgo_scenery", Some(vec!["pewter"])), group("letsgo_rooms", Some(vec!["SSAnne_2F_Corridor", "SilphCo_3F"]))]);
         assert_eq!((plan.field_maps.as_deref(), plan.rooms.as_deref()), (Some("pewter"), Some("SSAnne_2F_Corridor,SilphCo_3F")));
@@ -2922,7 +2929,7 @@ mod tests {
         let env = |cmd: &std::process::Command, name: &str| cmd.get_envs().find(|(k, _)| *k == name).map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()));
         let env_of = |cmd: &std::process::Command| env(cmd, "FR3D_LETSGO_FIELD_MAPS");
         let rooms_of = |cmd: &std::process::Command| env(cmd, "FR3D_LETSGO_ROOMS");
-        let plan = |field_maps: Option<&str>, rooms: Option<&str>| super::LetsGoPlan { scripts: vec![], field_maps: field_maps.map(String::from), rooms: rooms.map(String::from) };
+        let plan = |field_maps: Option<&str>, rooms: Option<&str>| super::LetsGoPlan { scripts: vec![], field_maps: field_maps.map(String::from), rooms: rooms.map(String::from), keyed_maps: None };
         let work = Path::new("work");
         let romfs = Path::new("romfs");
         let all = &LETSGO_SCRIPTS[..];
@@ -2935,6 +2942,24 @@ mod tests {
         assert_eq!(env_of(&other), Some(None), "an update of other groups removes it too");
         let rooms = super::letsgo_import_cmd(work, romfs, &["import_letsgo_rooms.py"], false, &plan(None, Some("SSAnne_2F_Corridor,SilphCo_3F")));
         assert_eq!(rooms_of(&rooms), Some(Some("SSAnne_2F_Corridor,SilphCo_3F".to_string())), "D-1108: an update of named rooms passes exactly those rooms");
+        // SETUP-MAP-CACHE: the maps named only by keyed rows are passed too, and removed from every other run.
+        let keyed_of = |cmd: &std::process::Command| env(cmd, "FR3D_LETSGO_KEYED_MAPS");
+        let with_keys = super::LetsGoPlan { scripts: vec![], field_maps: Some("pewter,route24".into()), rooms: None, keyed_maps: Some("route24".into()) };
+        let keyed = super::letsgo_import_cmd(work, romfs, &["import_letsgo_field.py"], false, &with_keys);
+        assert_eq!(keyed_of(&keyed), Some(Some("route24".to_string())), "the keyed maps of an update are passed");
+        assert_eq!(keyed_of(&some), Some(None), "an update with no keyed rows removes the variable");
+        assert_eq!(keyed_of(&whole), Some(None), "a whole import removes it too");
+    }
+
+    /// SETUP-MAP-CACHE: the maps passed as keyed are the ones every named row wrote keyed; a map a row that is not keyed names is a floor.
+    #[test]
+    fn the_scenery_plan_passes_the_maps_only_keyed_rows_name() {
+        let row = |id: &str, areas: &[&str], keyed: bool| crate::notes::Row { id: id.into(), was: None, areas: areas.iter().map(|a| a.to_string()).collect(), changes: None, gains: None, keyed };
+        let mut scenery = crate::notes::Recipe { group: "letsgo_scenery".into(), folder: String::new(), from: String::new(), recipe: 1, stages: vec![], needs: vec![], rows: vec![
+            row("old", &["pewter", "route24"], false), row("new", &["route24", "cerulean"], true)], areas: Some(vec!["cerulean".into(), "pewter".into(), "route24".into()]), keyed_areas: vec!["cerulean".into()] };
+        assert_eq!(super::letsgo_plan(&[scenery.clone()]).keyed_maps.as_deref(), Some("cerulean"), "route24 is named by an old row too: a floor");
+        scenery.keyed_areas.clear();
+        assert_eq!(super::letsgo_plan(&[scenery]).keyed_maps, None, "no keyed map: nothing is passed");
     }
 
     #[test]

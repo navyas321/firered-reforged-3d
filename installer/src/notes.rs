@@ -23,6 +23,9 @@ pub struct Row {
     pub changes: Option<String>,
     /// What adding the files again gets ("all 151 Pokémon").
     pub gains: Option<String>,
+    /// SETUP-MAP-CACHE: the change is in a function that already ran for the maps it names (every row written from 1.3.2 on, by the recipe join): a map
+    /// whose key stands is not made again for it. A row before that is a floor: its maps are made again.
+    pub keyed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -42,6 +45,8 @@ pub struct Recipe {
     /// Set by `to_make` for a group it makes only because the table has rows its note lacks, every one of them naming the areas
     /// it touches: the areas to make again (maps, sorted, no repeats). None: the whole group is made.
     pub areas: Option<Vec<String>>,
+    /// Set with `areas`: of those maps, the ones named only by keyed rows (SETUP-MAP-CACHE). The importer may skip them when their key stands.
+    pub keyed_areas: Vec<String>,
 }
 
 impl Recipe {
@@ -95,10 +100,12 @@ pub fn recipes_of(text: &str) -> Vec<Recipe> {
                         areas: words(&row["areas"]),
                         changes: row["changes"].as_str().map(String::from),
                         gains: row["gains"].as_str().map(String::from),
+                        keyed: row["keyed"].as_bool().unwrap_or(false),
                     })
                 })
                 .collect(),
             areas: None,
+            keyed_areas: Vec::new(),
         })
         .collect()
 }
@@ -514,6 +521,9 @@ fn to_make_of(table: Vec<Recipe>, dir: &Path, from: &str, sources: &[Source], ag
     for (mut r, m) in all.into_iter().zip(make) {
         if m {
             r.areas = areas_to_make(&r, &notes, dir, &given, again, &key);
+            if r.areas.is_some() {
+                r.keyed_areas = keyed_areas_of(&r, &notes, &given, &key);
+            }
             made.push(r);
         }
     }
@@ -534,6 +544,18 @@ pub const NO_AREAS: &str = "none";
 pub const REFRESH_AREAS: &str = "numbers";
 /// What a row's `areas` may name besides maps: the scenery's other stages, which this version makes whole.
 const STAGE_AREAS: [&str; 3] = ["kit", "battle", "spawns"];
+
+/// SETUP-MAP-CACHE: of the areas the rows the note lacks name, the ones every such row that names them wrote keyed (sorted, no repeats). A map named by
+/// a row that is not keyed is not here: that row is a floor, and the map is made again.
+fn keyed_areas_of(r: &Recipe, notes: &[Note], given: &[(u64, String)], key: &dyn Fn(&[Source]) -> Vec<(u64, String)>) -> Vec<String> {
+    let Some(note) = notes.iter().find(|n| n.group == r.group && !n.sources.is_empty() && key(&n.sources) == given) else { return Vec::new() };
+    let missing = r.missing(note);
+    let mut keyed: Vec<String> = missing.iter().filter(|row| row.keyed).flat_map(|row| row.areas.iter().cloned()).collect();
+    keyed.retain(|a| !missing.iter().any(|row| !row.keyed && row.areas.contains(a)));
+    keyed.sort();
+    keyed.dedup();
+    keyed
+}
 
 /// The areas a group is made for, or None for the whole group: the note exists, was made from these same files, no file of it is missing,
 /// the player did not ask for it all again, the note holds no row the table lacks, and every row the note lacks names its areas (never "all",
@@ -632,8 +654,9 @@ mod tests {
             recipe,
             stages: Vec::new(),
             needs: Vec::new(),
-            rows: vec![Row { id: format!("{group}-{recipe}"), was: Some(recipe), areas: vec!["all".into()], changes: Some(gain.into()), gains: Some(gain.into()) }],
+            rows: vec![Row { id: format!("{group}-{recipe}"), was: Some(recipe), areas: vec!["all".into()], changes: Some(gain.into()), gains: Some(gain.into()), keyed: false }],
             areas: None,
+            keyed_areas: Vec::new(),
         };
         let pokemon = r("letsgo_pokemon", "Let's Go", 2, "all 151 Pokémon");
         let music = r("firered_music", "FireRed", 2, "the missing music");
@@ -1013,6 +1036,42 @@ mod tests {
             assert!(to_make(&dir, "Let's Go", &both, false).iter().any(|r| r.group == "letsgo_people"), "{why}: the plan lists letsgo_people");
             put("models/slice-models.json", whole);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// SETUP-MAP-CACHE: of the maps the missing scenery rows name, the ones named only by keyed rows are the keyed areas; a map any row that is not keyed names is a floor.
+    #[test]
+    fn the_scenery_keyed_areas_are_the_maps_only_keyed_rows_name() {
+        let dir = std::env::temp_dir().join(format!("fr3d-keyed-areas-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("assets/letsgo")).unwrap();
+        std::fs::write(dir.join("assets/letsgo/scenery.json"), r#"{"pewter":{"scenes":[],"ground":"letsgo"}}"#).unwrap();
+        let src = [Source { name: "lg.rom".into(), size: 8, fingerprint: "abc".into() }];
+        let table = |extra: &[serde_json::Value]| {
+            let mut v: serde_json::Value = serde_json::from_str(RECIPES_JSON).unwrap();
+            let g = v["recipes"].as_array_mut().unwrap().iter_mut().find(|r| r["group"] == "letsgo_scenery").unwrap();
+            for row in extra {
+                g["rows"].as_array_mut().unwrap().push(row.clone());
+            }
+            recipes_of(&v.to_string())
+        };
+        write(&dir, &[note("letsgo_scenery", src.to_vec(), "")]).unwrap();
+        let keyed = |extra: &[serde_json::Value]| to_make_of(table(extra), &dir, "Let's Go", &src, false).into_iter().find(|r| r.group == "letsgo_scenery").map(|r| (r.areas, r.keyed_areas));
+        let row = |id: &str, areas: &[&str], keyed: Option<bool>| {
+            let mut r = serde_json::json!({"id": id, "areas": areas, "changes": id, "gains": id});
+            if let Some(k) = keyed {
+                r["keyed"] = serde_json::json!(k);
+            }
+            r
+        };
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(keyed(&[row("a", &["route24", "pewter"], Some(true))]), Some((Some(names(&["pewter", "route24"])), names(&["pewter", "route24"]))), "keyed rows: every map they name is keyed");
+        assert_eq!(keyed(&[row("a", &["route24", "pewter"], None)]), Some((Some(names(&["pewter", "route24"])), vec![])), "a row with no word is a floor");
+        assert_eq!(
+            keyed(&[row("old", &["pewter"], Some(false)), row("new", &["pewter", "route24"], Some(true))]),
+            Some((Some(names(&["pewter", "route24"])), names(&["route24"]))),
+            "pewter is named by a row that is not keyed too: made again; route24 only by a keyed one"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
