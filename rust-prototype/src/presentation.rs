@@ -1639,6 +1639,31 @@ pub(crate) fn drawn_height(m: &firered_native_prototype::Map, g: &models::Height
     let outside = x < -0.5 || z < -0.5 || x > wf || z > hf;
     (if outside { beyond(x, z) } else { None }).unwrap_or_else(|| g.at(x, z))
 }
+/// pits: how far over the walked height the drawn ground stands at a lattice corner (ci, cj): the mean, over the HOLE samples round it, of their `hole_rim` height (hundredths
+/// of a tile; 255 = drawn at the walked height, 0 over it). 0 where no hole sample touches the corner or the import gave none.
+pub(crate) fn hole_rim_corner(rim: &[u8], holes: &[bool], nx: usize, nz: usize, ci: i32, cj: i32) -> f32 {
+    if rim.is_empty() {
+        return 0.;
+    }
+    let (mut sum, mut n) = (0., 0.);
+    for j in cj - 1..=cj {
+        for i in ci - 1..=ci {
+            if i < 0 || j < 0 || i as usize >= nx || j as usize >= nz {
+                continue;
+            }
+            let at = j as usize * nx + i as usize;
+            if holes.get(at).copied().unwrap_or(false) {
+                n += 1.;
+                if let Some(&d) = rim.get(at) {
+                    if d != 255 {
+                        sum += d as f32 / 100.;
+                    }
+                }
+            }
+        }
+    }
+    if n > 0. { sum / n } else { 0. }
+}
 /// hole-picture: the soil weight (0 to 1) at a lattice corner (ci, cj) of the samples round it that carry the model's own weight, None when none does.
 fn hole_soil_corner(soil: &[u8], nx: usize, nz: usize, ci: i32, cj: i32) -> Option<f32> {
     let (mut sum, mut n) = (0., 0.);
@@ -1734,7 +1759,16 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
                 Some(d) => height(x - d.0 as f32 / g.res(), z - d.1 as f32 / g.res()),
                 None => height(x, z),
             };
-            let corners = [(x0, z0), (x0, z1), (x1, z1), (x1, z0)].map(|(x, z)| Vec3::new(x, corner_height(x, z) - down - set_back, z));
+            // pits: where the model's own ground stands over the walked height round a hole's cut, the hole's rim is drawn at that height and eases down (the import's hole_rim);
+            // the height grid, the walk and the collision are not changed.
+            let rim = |ci: usize, cj: usize| if only.is_some() { hole_rim_corner(&g.hole_rim, &g.holes, nx, nz, ci as i32, cj as i32) } else { 0. };
+            let at = [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)];
+            let mut corner_at = 0;
+            let corners = [(x0, z0), (x0, z1), (x1, z1), (x1, z0)].map(|(x, z)| {
+                let (ci, cj) = at[corner_at];
+                corner_at += 1;
+                Vec3::new(x, corner_height(x, z) - down - set_back + rim(ci, cj), z)
+            });
             let ys = corners.map(|p| p.y);
             let rise = ys.iter().cloned().fold(f32::MIN, f32::max) - ys.iter().cloned().fold(f32::MAX, f32::min);
             // S-16: only a face wears the cliff picture: a quad over a cell one walks on (a ledge cell is a face) is ground,
@@ -10018,6 +10052,20 @@ mod view_set_golden_tests {
     }
 }
 
+#[cfg(test)]
+mod hole_rim_tests {
+    use super::*;
+    #[test]
+    fn a_corner_takes_the_mean_of_the_hole_samples_round_it() {
+        // 3 samples across: sample 0 no hole, samples 1 and 2 holes with 32 and 7 (hundredths), 255 = at the walked height
+        let (rim, holes) = ([255u8, 32, 7], [false, true, true]);
+        assert!((hole_rim_corner(&rim, &holes, 3, 1, 1, 0) - 0.32).abs() < 1e-6, "a corner on the cut outline meets the model's edge, the non-hole sample not counted");
+        assert!((hole_rim_corner(&rim, &holes, 3, 1, 2, 0) - 0.195).abs() < 1e-6, "between two hole samples: their mean");
+        assert_eq!(hole_rim_corner(&rim, &holes, 3, 1, 0, 0), 0., "no hole sample round it");
+        assert_eq!(hole_rim_corner(&[], &holes, 3, 1, 1, 0), 0., "an import with no key draws at the walked height");
+        assert_eq!(hole_rim_corner(&[255, 255, 255], &[true, true, true], 3, 1, 1, 0), 0., "a hole sample at the walked height is 0, not missing");
+    }
+}
 #[cfg(test)]
 mod hole_soil_tests {
     use super::*;

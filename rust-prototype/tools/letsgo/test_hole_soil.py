@@ -81,3 +81,29 @@ def test_an_unmarked_sample_of_a_marked_hole_wears_its_nearest_weight_and_a_hole
     grid = [[9, None, None, 2, None, None]]
     rows = ground_cut.hole_soil_rows(holes, [grid], 1, [lambda x, z: True])
     assert rows == ['9922..'], rows      # the two between wear their nearer marked neighbour; the gap is no hole and the lone sample has no weight in its own hole
+
+
+def test_a_hole_rim_meets_the_models_edge_and_eases_down_to_the_walked_height():
+    import ground_cut
+    holes = [[False] + [True] * 6 + [False]]      # one row: a hole of six samples between two that are no hole
+    over = [[None, 0.32, 0.30, 0.30, 0.30, 0.30, 0.32, None]]
+    rows = ground_cut.hole_rim_rows(holes, over)
+    # the two rim samples stand 0.32 over, each next one 0.125 lower, the middle two 0.07 over
+    assert rows == ['.' + chr(48 + 32) + chr(48 + 20) + chr(48 + 7) + chr(48 + 7) + chr(48 + 20) + chr(48 + 32) + '.'], rows
+
+
+def test_a_rim_within_near_or_over_most_or_with_no_model_ground_is_drawn_at_the_walked_height():
+    import ground_cut
+    holes = [[False, True, True, False]]
+    assert ground_cut.hole_rim_rows(holes, [[None, 0.1, 0.1, None]]) is None       # within 0.125: freed whole by near_holes, not a pit
+    assert ground_cut.hole_rim_rows(holes, [[None, 0.9, 0.9, None]]) is None       # a wall of the model's, not a pit
+    assert ground_cut.hole_rim_rows(holes, [[None, None, None, None]]) is None
+
+
+def test_a_hole_beside_water_a_ledge_paving_or_a_deck_has_no_rim_and_its_neighbour_keeps_its():
+    import ground_cut
+    holes = [[False, True, True, False, False, True, True, False]]      # two holes a gap apart
+    over = [[None, 0.3, 0.3, None, None, 0.3, 0.3, None]]
+    rows = ground_cut.hole_rim_rows(holes, over, {(3, 0)})      # a never sample touching the first hole: it has none, the second has its rim
+    assert rows == ['.' + '..' + '.' + '.' + chr(48 + 30) + chr(48 + 30) + '.'], rows
+    assert ground_cut.hole_rim_rows(holes, over, {(1, 0), (6, 0)}) is None       # a sample of each hole is in never

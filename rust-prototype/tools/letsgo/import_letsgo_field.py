@@ -543,6 +543,7 @@ def hole_never(md, fm, w, h, res, cut_mark, walk_holes):
 def uncut_near_holes(md, fm, w, h, res, grid, offset, cut_mark, walk_holes, log, mid):
     """ground-holes-uncut: `cut_mark` less the holes `ground_cut.near_holes` frees (terrain.stand_off reads the model's ground under each sample)."""
     off = terrain.stand_off(md['rec']['m'], md['root'], w, h, res, grid, offset)
+    md['stand_over'] = [[None if v is None else v[1] for v in row] for row in off]      # pits: how far the model's highest ground stands over the walked height (hole_rim reads it)
     freed = ground_cut.near_holes(cut_mark, off, hole_never(md, fm, w, h, res, cut_mark, walk_holes))
     n = sum(map(sum, freed))
     if n:
@@ -5744,6 +5745,17 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             soil_rows = ground_cut.hole_soil_rows(holes, [terrain.soil_weights(md['rec']['m'], md['root'], w, h, res, md['cave']) for md in md_list], res,
                                                   [lambda x, z, md=md: not area_rules.beyond(md['seam'], x, z) for md in md_list])
             soil_rows = gate_opening.dirt_rows(soil_rows, gate_laid, w * res, h * res)
+            # pits: where the model's ground stands over the walked height round a hole's cut, the drawn ground meets it and eases down to the walked height
+            overs = [md['stand_over'] for md in md_list if md.get('stand_over')]
+            if overs and not firered:
+                over_first = [[next((o[j][i] for o in overs if o[j][i] is not None), None) for i in range(len(holes[0]))] for j in range(len(holes))]
+                rim_never = set()
+                for md_n in md_list:
+                    rim_never |= hole_never(md_n, fm, w, h, res, holes, walk_holes) | terrain.rim_blockers(md_n['rec']['m'], md_n['root'], w, h, res)
+                rim_rows = ground_cut.hole_rim_rows(holes, over_first, rim_never)
+                if rim_rows is not None:
+                    heights['hole_rim'] = rim_rows
+                    log(mid, 'hole samples drawn at the model\'s edge height, easing down:', sum(1 for r in rim_rows for ch in r if ch != '.'))
             if soil_rows is not None:
                 heights['hole_soil'] = soil_rows
                 log(mid, 'hole samples with the model\'s own soil weight:', sum(1 for r in soil_rows for ch in r if ch != '.'))
