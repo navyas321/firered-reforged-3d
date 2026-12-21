@@ -1019,12 +1019,13 @@ mod tests {
             "PRECIPICE_BLADES", "PRESENT", "PSYCHIC", "PSYCHO_BOOST", "PSYCH_UP", "PSYSHOCK", "PSYSTRIKE", "PURSUIT", "QUICK_ATTACK", "RAIN_DANCE",
             "RAPID_SPIN", "REFRESH", "RETURN", "REVERSAL", "ROCK_SMASH", "SACRED_FIRE", "SEISMIC_TOSS", "SELF_DESTRUCT", "SHEER_COLD", "SILVER_WIND",
             "SKULL_BASH", "SKY_ATTACK", "SMELLING_SALT", "SNATCH", "SOLAR_BEAM", "SPIT_UP", "SPLASH", "STONE_EDGE", "STRENGTH", "SUBMISSION",
-            "SUBSTITUTE", "SUPERPOWER", "SWAGGER", "SWALLOW", "SWEET_KISS", "TAUNT", "THRASH", "THUNDER", "TRANSFORM", "TWISTER", "UPROAR",
+            "SUPERPOWER", "SWAGGER", "SWALLOW", "SWEET_KISS", "TAUNT", "THRASH", "THUNDER", "TRANSFORM", "TWISTER", "UPROAR",
             "VITAL_THROW", "VOLT_TACKLE", "WATER_PULSE", "WATER_SPOUT", "WAVE_CRASH", "WEATHER_BALL", "WILL_O_WISP", "WITHDRAW", "WOOD_HAMMER",
             "WRAP", "ZAP_CANNON",
         ];
         assert_eq!(generic, generic_today, "the moves that fall to the generic hit");
+        // D-1280 (Q4): SHED TAIL is paired with SUBSTITUTE by hand, so the two share one look: SUBSTITUTE is a family move now.
         assert_eq!(own, own_today, "the moves with a look of their own");
-        assert_eq!((own.len(), family.len(), generic.len()), (152, 400, 4));
+        assert_eq!((own.len(), family.len(), generic.len()), (151, 401, 4));
     }
 }
