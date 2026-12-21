@@ -3126,6 +3126,7 @@ def _pool(kind, things_by_model, rocks_by_model, min_rock, posts_too=False, whol
             # fence-fill-whole: a donor is a WHOLE fence (a rail and the posts that touch it); none in these models = none here (the caller asks the next tier)
             pool = whole_fences(pool)
         pool = [s for s in pool if is_fence_sized(s[1])] or [s for s in pool if is_fence_sized(s[1], FILL_WIDEST_FENCE)] or (pool if posts_too else [])
+        pool = [(n, slice_wide_fence(t)) for n, t in pool]      # route17-fence-rails: a wide fence is cut to its middle cell, never scaled down to fit it
     return pool
 
 
@@ -3312,7 +3313,7 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
             out.append(dict(cell=[x, z], kind=kind, scale=k, shrunk=shrunk, intrudes=intrudes, **(dict(mound_fallback=True) if (x, z) in mound else {}), source=dict(
                 model=name, group=p['key'][0], first=p['key'][1], at=[round(t['centre'][0], 2), round(t['centre'][1], 2)],
                 parts=[list(q['key']) for q in t['parts']],
-                low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3))))
+                low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3), **({'slice': True} if t.get('slice') else {}))))
     return out
 
 def is_cliff_face(p):
@@ -3345,6 +3346,46 @@ def is_sign_sized(t):
 
 FENCE_MIN = 1.0      # vp-small-pieces G9: a fence fill is at least this wide (cells): a rail. A post is 0.1 to 0.3 wide, a flat card 0.2
 FILL_WIDEST_FENCE = 99.0
+
+
+def _clip_tri_to_window(tri, x0, x1, z0, z1):
+    """The triangle `tri` (three (x, y, z) corners) cut to the plan window x0..x1, z0..z1 (Sutherland-Hodgman on the plan, heights carried along each edge), as triangles."""
+    poly = list(tri)
+    for axis, bound, keep_below in ((0, x0, False), (0, x1, True), (2, z0, False), (2, z1, True)):
+        out = []
+        for a, b in zip(poly, poly[1:] + poly[:1]):
+            ina = a[axis] <= bound if keep_below else a[axis] >= bound
+            inb = b[axis] <= bound if keep_below else b[axis] >= bound
+            if ina:
+                out.append(a)
+            if ina != inb:
+                f = (bound - a[axis]) / (b[axis] - a[axis])
+                out.append(tuple(a[i] + f * (b[i] - a[i]) for i in range(3)))
+        poly = out
+        if len(poly) < 3:
+            return []
+    return [(poly[0], poly[k], poly[k + 1]) for k in range(1, len(poly) - 1)]
+
+
+def slice_wide_fence(t):
+    """route17-fence-rails: a fence donor wider than a fill may be (FILL_WIDEST) is a long run of the model's (Route 17's guard rail is 9 cells across). Scaled to fit one
+    cell by `cell_fit` it came out 0.17 of its size: a rail 0.12 high and 0.02 thick lying on the ground, and its posts as thin as hairs. The cell takes the run's middle
+    cell instead, at its own size: the thing's triangles cut to the cell about its middle (the thing's file is cut the same way, import_letsgo_field.place_fills), marked
+    `slice`. A donor that is not wider comes back as it is."""
+    boxes = [p['bbox'] for p in t['parts'] if 'bbox' in p]
+    if not boxes or max(max(b[1] - b[0], b[3] - b[2]) for b in boxes) <= FILL_WIDEST + 0.05:
+        return t
+    cx, cz = t['centre']
+    parts = []
+    for p in t['parts']:
+        tris = [(m, c) for m, tri in p['tris'] for c in _clip_tri_to_window(tri, cx - 0.5, cx + 0.5, cz - 0.5, cz + 0.5)]
+        if tris:
+            xs = [v[0] for _, c in tris for v in c]
+            zs = [v[2] for _, c in tris for v in c]
+            parts.append(dict(p, tris=tris, bbox=(min(xs), max(xs), min(zs), max(zs))))
+    if not parts:
+        return t
+    return dict(t, parts=parts, slice=True, bbox=(min(p['bbox'][0] for p in parts), max(p['bbox'][1] for p in parts), min(p['bbox'][2] for p in parts), max(p['bbox'][3] for p in parts)))
 
 
 def is_fence_sized(t, widest=FILL_WIDEST + 0.05):
