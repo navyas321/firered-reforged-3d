@@ -20,7 +20,7 @@ def _romfs(tmp_path, data=b'x' * 10):
 
 
 def _run(monkeypatch, tmp_path, calls, name):
-    monkeypatch.setattr(field, 'door_table', lambda models: calls.append(1) or {('a', 'm', (0, 0, 1)): dict(doors=[1.5], boxes=None)})
+    monkeypatch.setattr(field, 'door_table_in_workers', lambda romfs, work: calls.append(1) or {('a', 'm', (0, 0, 1)): dict(doors=[1.5], boxes=None)})
     monkeypatch.setattr(field, 'Models', lambda romfs, work: None)
     monkeypatch.setattr(field, 'plan', lambda: {'x': [dict(area='a', model='m', root=(0, 0))]})
     work = tmp_path / name
@@ -59,7 +59,7 @@ def test_a_changed_game_file_or_changed_table_recomputes(monkeypatch, tmp_path):
     _run(monkeypatch, tmp_path, calls, 'w2')
     assert len(calls) == 2
     monkeypatch.setattr(field, 'plan', lambda: {'x': [dict(area='a', model='other', root=(0, 0))]})
-    monkeypatch.setattr(field, 'door_table', lambda models: calls.append(1) or {})
+    monkeypatch.setattr(field, 'door_table_in_workers', lambda romfs, work: calls.append(1) or {})
     work = tmp_path / 'w3'
     work.mkdir()
     field.hand_over_doors(str(tmp_path / 'romfs'), str(work), log=lambda *a: None)      # another table of models: another key

@@ -3279,19 +3279,57 @@ def released_tree_cut(out, models, fms, log=print):
     changes. Measured where the tree is drawn, on the map's own ground (<map>_height.json). No scale or move: the cut alone. Which triangles: released_tree_doomed."""
     import released_trees
     for mid in released_trees.released_ids(MAPS):
-        root = released_root(mid, fms)
-        rec = models.get('area02', RELEASED_MODEL[mid], root)
-        hj = json.load(open(os.path.join(out, mid + '_height.json'), encoding='utf-8'))
-        ground = lambda x, z, hj=hj: terrain.sample(hj['res'], hj['grid'], x, z)
-        doomed = released_tree_doomed(models.aparts(rec), fms[mid], ground, root)
-        for f in sorted(os.listdir(out)):
-            if re.fullmatch(re.escape(mid) + r'_\d+\.glb', f):
-                path = os.path.join(out, f)
-                before = open(path, 'rb').read()
-                after = released_trees.cut_triangles(before, doomed)
-                if after != before:
-                    open(path, 'wb').write(after)
-                    log(f'{f}: crown triangles below head height over a cell one walks on cut away (relfit)')
+        for line in tree_cut_one(out, models, fms, mid):
+            log(line)
+
+
+def released_tree_cut_in_workers(out, romfs, work, fms, log=print):
+    """released_tree_cut with each released map cut by a worker process (par.run_ordered; each its own files, over a work folder of its own, taken away
+    again), the lines said here in the maps' order: the same files as one after another. Not a root of the released cache's key: the key is the cut's code
+    (released_tree_cut and tree_cut_one), not how many processes run it."""
+    import released_trees
+    mids = list(released_trees.released_ids(MAPS))
+    try:
+        done = par.run_ordered(_tree_unit, [(out, mid) for mid in mids], initializer=_tree_start, initargs=(romfs, work, {mid: fms[mid] for mid in mids}))
+    finally:
+        for f in glob.glob(os.path.join(glob.escape(work), 'treecut-*')):
+            shutil.rmtree(f, ignore_errors=True)
+    for lines in done:
+        for line in lines:
+            log(line)
+
+
+def tree_cut_one(out, models, fms, mid):
+    """The cut of one released map's tree files (released_tree_cut's step): the lines it says, in the order it writes."""
+    import released_trees
+    lines = []
+    root = released_root(mid, fms)
+    rec = models.get('area02', RELEASED_MODEL[mid], root)
+    hj = json.load(open(os.path.join(out, mid + '_height.json'), encoding='utf-8'))
+    ground = lambda x, z, hj=hj: terrain.sample(hj['res'], hj['grid'], x, z)
+    doomed = released_tree_doomed(models.aparts(rec), fms[mid], ground, root)
+    for f in sorted(os.listdir(out)):
+        if re.fullmatch(re.escape(mid) + r'_\d+\.glb', f):
+            path = os.path.join(out, f)
+            before = open(path, 'rb').read()
+            after = released_trees.cut_triangles(before, doomed)
+            if after != before:
+                open(path, 'wb').write(after)
+                lines.append(f'{f}: crown triangles below head height over a cell one walks on cut away (relfit)')
+    return lines
+
+
+_TREE_RUN = None      # a tree-cut worker's own Models and the released maps' rows
+
+
+def _tree_start(romfs, work, fms):
+    global _TREE_RUN
+    _TREE_RUN = (Models(romfs, os.path.join(work, 'treecut-%d' % os.getpid())), fms)
+
+
+def _tree_unit(unit):
+    out, mid = unit
+    return tree_cut_one(out, _TREE_RUN[0], _TREE_RUN[1], mid)
 
 
 def released_door_panels(out, models, fms, log=print):
@@ -5835,6 +5873,12 @@ def field_order(wanted=None):
     return only, [m for m in plan() if m in only] + [m for m in HARBOURS if m in only] + sevii
 
 
+# The map whose part runs alone first in a whole run (field_parts.run_parts `first`): a map that reads no earlier map and is made from Let's Go's own
+# model, the quickest of those in the run of 12-21 (86 s against 190 s for the first in the table, Viridian; peak 2.3 GB, the maps' range is 1.2 to 5.0 GB):
+# the memory the gate starts from is measured in that time. Not a rule-made Sevii map (6 s, 1.3 GB: it would let more parts start than the memory holds).
+FIRST_UNIT = ('route21_north',)
+
+
 def neighbours_of(mid, maps):
     """The maps `mid` reads files of (R1): those it is connected to and those it takes fills from; the ones before it in the table are read."""
     return {c['map'] for c in maps[mid]['connections']} | set(fill_sources(mid, maps))
@@ -6324,10 +6368,10 @@ DOOR_TABLE_ENV = 'FR3D_LETSGO_DOOR_TABLE'
 def door_table(models):
     """The doors (with their kinds) and the boxes of every model of the world table, as a part process's `candidates` needs them:
     {(area, model, root): Models.doors_of}. One model read at a time."""
-    return {k: models.doors_of(*k) for k in door_keys()}
+    return {k: models.doors_of(*k) for k in table_model_keys()}
 
 
-def door_keys():
+def table_model_keys():
     """The models of the world table, sorted: (area, model, root) for each."""
     return sorted({(r['area'], r['model'], (r['root'][0], r['root'][1], SCALE)) for rows in plan().values() for r in rows})
 
@@ -6349,7 +6393,7 @@ def door_table_in_workers(romfs, work, n=None):
     """door_table, the models read by worker processes (par.run_ordered) instead of one after another in the parent while every other process waits (98 s of the
     1221 import's 104 s door handover): each model's doors depend on that model alone, so the table is the same, in the same order. Each worker reads over a work
     folder of its own, taken away again."""
-    keys = door_keys()
+    keys = table_model_keys()
     try:
         made = par.run_ordered(_door_unit, keys, n=n, initializer=_door_start, initargs=(romfs, work))
     finally:
@@ -6529,7 +6573,7 @@ def main(romfs, out, work, only=None, log=print):
                     if held:      # the released importer starts its manifest empty: the entries of the maps this run does not make stay
                         json.dump(keep_entries(held, json.load(open(path_, encoding='utf-8'))), open(path_, 'w', encoding='utf-8'), indent=1)
                 released_cut_cards(out, Models(romfs, work), log=lambda *a: print(*a, flush=True))
-                released_tree_cut(out, Models(romfs, work), world(), log=lambda *a: print(*a, flush=True))
+                released_tree_cut_in_workers(out, romfs, work, world(), log=lambda *a: print(*a, flush=True))
                 # The released importer writes its pictures as PNG with no chain: they are written again with their chains and ramps clamped, as
                 # every other picture of the game (mips.py, row scenery-textures-decoded); nothing else of the released files changes.
                 for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
@@ -6612,7 +6656,7 @@ def main(romfs, out, work, only=None, log=print):
         # Cascade: a reader is asked, as its turn comes, whether what it reads of the maps made by then changed.
         field_parts.run_parts(parts, {m: neighbours_of(m, maps_) for m in order}, out, work, launch,
                               say=say, workers=count, released=[m for m, v in MAPS.items() if v.get('released')],
-                              keep=cascade.keep if cascade else None)
+                              keep=cascade.keep if cascade else None, first=FIRST_UNIT)
         if cascade:
             cascade.finish()
         field_parts.finish_collecting()      # FR3D_FIELD_COLLECT=1: the maps that stopped, listed together, exit 4

@@ -27,11 +27,12 @@ def check(ok, said):
         wrong.append(said)
 
 
-def write_run(folder, slowest, avg, render_totals, dark_runs, walked=True, walk=WALK):
+def write_run(folder, slowest, avg, render_totals, dark_runs, walked=True, walk=WALK, bike=()):
     """A run folder as the stutter smoke writes it: the result, the frame log (dark runs of the given lengths in seconds, 0.1 s a
     frame) and the render log (one frame per total)."""
     os.makedirs(folder)
     crossings = [{'label': '%s->%s' % w, 'from': w[0], 'to': w[1], 'slowest_ms': ms} for w, ms in zip(walk, slowest)]
+    crossings += [{'label': label, 'from': a, 'to': b, 'slowest_ms': ms} for label, a, b, ms in bike]
     result = {'passed': False, 'average_ms': avg, 'crossings': crossings,
               'checks': [{'check': 'the whole route was walked', 'passed': walked, 'detail': ''}]}
     json.dump(result, open(os.path.join(folder, 'stutter-smoke-result.json'), 'w', encoding='utf-8'))
@@ -85,6 +86,17 @@ ok, _, failed = verdict(base, dict(base, walk=[WALK[1], WALK[0], WALK[2], WALK[3
 check(not ok and failed == ['the two runs did not cross the same borders in the same order'], 'a different walk is not compared (%s)' % failed)
 ok, lines, _ = verdict(base, dict(base, dark_runs=[]))
 check(ok and any(l.startswith('darkest way through: after 0.00s, base 0.50s') for l in lines), 'an after with no dark frame at all has no darkness to compare above the base')
+# The bicycle crossings (C13 gap, 12-21): the base's old script cannot make them, so they are not paired; each is told for the after alone.
+BIKE = [('route17->route18 bicycle #1', 'route17', 'route18', 90.0), ('route1->viridian bicycle #1', 'route1', 'viridian', 120.0)]
+ok, lines, failed = verdict(base, dict(base, bike=BIKE))
+check(ok and not failed, 'bicycle crossings the base cannot make are not a different walk, and under 200 ms they pass (%s)' % failed)
+check(sum(1 for l in lines if l.startswith('bicycle crossing')) == 2 and any('route17->route18 bicycle #1 (route17>route18): after 90.0 ms, limit 200.0 ms' in l for l in lines), 'the verdict prints each bicycle crossing with its limit')
+ok, _, failed = verdict(base, dict(base, bike=[BIKE[0], ('route1->viridian bicycle #1', 'route1', 'viridian', 200.5)]))
+check(not ok and failed == ['bicycle crossing route1->viridian bicycle #1'], 'a bicycle crossing over the 200 ms limit fails by name (%s)' % failed)
+ok, _, failed = verdict(dict(base, bike=BIKE), dict(base, bike=[BIKE[0], ('route1->viridian bicycle #1', 'route1', 'viridian', 121.0)]))
+check(not ok and failed == ['bicycle crossing route1->viridian bicycle #1'], 'where the base has the same bicycle crossing the after must be at or below it (%s)' % failed)
+ok, _, failed = verdict(base, dict(base, bike=BIKE, walked=False))
+check(not ok and failed == ['the after did not walk its whole route'], 'a bicycle walk that did not finish is told as an unfinished route (%s)' % failed)
 if wrong:
     print('%d wrong' % len(wrong))
     sys.exit(1)

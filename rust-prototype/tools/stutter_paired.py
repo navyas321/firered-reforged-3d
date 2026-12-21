@@ -8,20 +8,27 @@
 #   - the darkest way through a door (the longest run of fully dark frames, stutter-frames.csv `dark`);
 #   - the average frame (`average_ms`).
 # Both runs must have walked the whole route and crossed the same borders in the same order.
+# BICYCLE CROSSINGS (labels ending " bicycle #n": Route 17 into Route 18 down the Cycling Road, Route 1 into Viridian): the base build
+# players have walks its own old script, which cannot make them, so they are left out of the pairing above and told on their own for the
+# build under test: each is judged against the 200 ms frame limit this check already uses (RENDER_FRAME_MS), or at or below the base's
+# own crossing of that label when a base has one.
 # usage: python stutter_paired.py <base run folder> <after run folder>   (exit 0 pass, 1 fail; every crossing side by side; a failure's
 # last line is `failed: <rule>; <rule>`)
 # The same rule as the merge trains' paired stutter step.
 import csv
 import json
 import os
+import re
 import sys
 
 RENDER_FRAME_MS = 200.0
+BICYCLE_LABEL = re.compile(r' bicycle #\d+$')
 
 
 def read_run(folder):
     r = json.load(open(os.path.join(folder, 'stutter-smoke-result.json'), encoding='utf-8'))
-    cross = [(c['from'], c['to'], float(c['slowest_ms'])) for c in r['crossings']]
+    cross = [(c['from'], c['to'], float(c['slowest_ms'])) for c in r['crossings'] if not BICYCLE_LABEL.search(c.get('label', ''))]
+    bike = [(c['label'], c['from'], c['to'], float(c['slowest_ms'])) for c in r['crossings'] if BICYCLE_LABEL.search(c.get('label', ''))]
     rows = list(csv.DictReader(open(os.path.join(folder, 'stutter-render.csv'), encoding='utf-8')))
     over = sum(1 for x in rows if float(x['total_ms']) > RENDER_FRAME_MS)
     over_assets = sum(1 for x in rows if float(x['assets']) > RENDER_FRAME_MS)
@@ -37,7 +44,7 @@ def read_run(folder):
     if began is not None:
         dark.append(float(frames[-1]['t_s']) - began)
     walked = [c for c in r['checks'] if c.get('check') == 'the whole route was walked']
-    return dict(cross=cross, over=over, over_assets=over_assets, dark=dark, avg=float(r['average_ms']), walked=bool(walked and walked[0]['passed']))
+    return dict(cross=cross, bike=bike, over=over, over_assets=over_assets, dark=dark, avg=float(r['average_ms']), walked=bool(walked and walked[0]['passed']))
 
 
 def compare(base, after):
@@ -52,6 +59,14 @@ def compare(base, after):
         base['over'], after['over'], base['over_assets'], after['over_assets']))
     lines.append('darkness of each way through (s): base %s; after %s' % (' '.join('%.2f' % x for x in base['dark']), ' '.join('%.2f' % x for x in after['dark'])))
     failed = []
+    base_bike = {b[0]: b[3] for b in base['bike']}
+    for label, a_from, a_to, ms in after['bike']:
+        limit = base_bike.get(label, RENDER_FRAME_MS)
+        good = ms <= limit
+        if not good:
+            failed.append('bicycle crossing %s' % label)
+        lines.append('bicycle crossing %s (%s>%s): after %.1f ms, %s %.1f ms: %s' % (
+            label, a_from, a_to, ms, 'base' if label in base_bike else 'limit', limit, 'at or below' if good else 'ABOVE'))
     for side, run in (('base', base), ('after', after)):
         if not run['walked']:
             failed.append('the %s did not walk its whole route' % side)
