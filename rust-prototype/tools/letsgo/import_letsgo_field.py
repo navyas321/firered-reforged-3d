@@ -47,6 +47,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, mips, standing_glb  # noqa: E402
 import stand_in  # noqa: E402
+import walk_ground  # noqa: E402
 import ground_cut  # noqa: E402
 import decal_ground  # noqa: E402
 import cliff_mesh  # noqa: E402
@@ -3299,9 +3300,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # no ground under it, nor does the game fill any), so the seam is levelled to the deck and the player walks on it.
     for md in md_list:
         md['bridge_skip'] = lambda x, z: False      # CE-10: a bridge piece is never cut at a seam between two models of one frame
+        md['deck'] = set()      # rule W: a bridge's deck samples are the walk, as they are
         for (j, i), y in deck_surface(models.aparts(md['bridge_rec']), maps[mid], md['res'], md['bridge_skip']).items():
             md['grid'][j][i] = y
             md['holes'][j][i] = False
+            md['deck'].add((i, j))
     # SV-B: the donor, standing in for a model of the map's own: never drawn as one (md_list stays empty), asked where a model's
     # buildings, things and sea are.
     stand = []
@@ -3358,6 +3361,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     band_residuals = None      # D-1016 (b): the blend of the model's own ground, which its ground pieces in the band take too
     seam_walk = seam_low = None      # CE-3c, SF-9f: what the seams did to the walk and to the ground (seam_fields), a model-ground map's only
     map_offset = 0.0
+    walk_changed, walk_holes = set(), set()      # rule W: the samples (i, j) whose height it changed, and the walk holes
     bridge_o = 0.0      # CE-3: how far the bridge's geometry moves (tiles): the map's offset, never the ground's per-sample change (CE-3c: but what the seams did to the walk, on a model-ground map)
     if firered:
         res, new = terrain.firered_ground(fm['tiles'], 0.0, 8, south=({z for x, z, d in ledge_cells(fm) if d == (0, 1)} if north else None))  # 8 per tile: steep terrace faces
@@ -3381,6 +3385,21 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         if not cave:
             stairs_slope(fm, grid, res, log)
     else:
+        # Rule W (vp-ground-walk-level, D-1273): a walked cell reads Let's Go's walk ground only (up-facing, not under its water), a gap takes the nearest
+        # walk ground through walked cells and is a hole for the game. It runs after the choice of ground above (which reads the ledges as the model has them).
+        if not cave and not area_rules.harbour(fm) and mid not in HARBOURS:
+            wcells = walk_ground.walk_cells(fm)
+            for md in md_list:
+                wanted = [[walk_ground.sample_cell(i, j, res) in wcells for i in range(w * res)] for j in range(h * res)]
+                walk = walk_ground.walk_grid(walk_ground.walk_tris(md['rec']['m'], md['root'], w, h), res, w * res, h * res, wanted,
+                                             terrain.water_mask([md['rec']['m']], md['root'], w, h, res))
+                own = lambda i, j, md=md: not area_rules.beyond(md['seam'], (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5)
+                ch, ho = walk_ground.level(fm, md['grid'], res, walk, wcells, own=own, keep=lambda i, j, md=md: (i, j) in md.get('deck', ()))
+                walk_changed |= ch
+                walk_holes |= ho
+            if walk_changed or walk_holes:
+                own_grid = join_heights(md_list, res, w, h)
+                log(f'{mid}: rule W: {len(walk_changed)} walked sample(s) read the walk ground instead of what lies over or under it, {len(walk_holes)} walk hole(s) the game draws')
         # S-1: a model's own ground is levelled to its neighbours like FireRed's (the same edge_level, the same
         # blend); S-2: its ledges are given FireRed's drop. Where that reshapes the ground, the model's ground is
         # taken away and the game draws the height map there (the holes below), one level kept as an offset.
@@ -3417,7 +3436,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             # follows it), for the bridges and the area's sea, which are drawn from the model and move with the map as a whole (CE-3, SF-9e)
             still = without_seams(fm, level, res)
             seam_walk, seam_low = seam_fields(fm, [[a - b for a, b in zip(ra, rb)] for ra, rb in zip(grid, still)], res)
-        diff = [[abs(a - b) > 0.004 for a, b in zip(ra, rb)] for ra, rb in zip(grid, level)]
+        diff = [[abs(a - b) > 0.004 or (i, j) in walk_changed for i, (a, b) in enumerate(zip(ra, rb))] for j, (ra, rb) in enumerate(zip(grid, level))]      # rule W's change is a reshaping too
         if any(any(r) for r in diff) and cave and MAPS.get(mid, {}).get('terraced'):
             # MC-10: a cave's levelled floor is the model's own floor bent to it (convert's `bend`): its triangles and its walls' feet follow the
             # levelled ground vertex by vertex, so none is taken away and the game fills no hole.
@@ -4446,6 +4465,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                      for ii in range(max(0, i - 1), min(len(water[0]), i + 2))) for i in range(len(water[0]))] for j in range(len(water))]
         # CE-3: the game fills no ground under a bridge (the river runs there, or the deck is the ground).
         holes = [[holes[j][i] and (mark_holes[j][i] or not wetr[j][i]) and (i // res, j // res) not in bridge_cells for i in range(len(holes[0]))] for j in range(len(holes))]
+        for i, j in walk_holes:      # rule W: a walk hole is a hole for the game whatever Let's Go's water mask says
+            if (i // res, j // res) not in bridge_cells:
+                holes[j][i] = True
         if cave:
             # MC-3: Let's Go's opening round a ladder stays drawn: the game does not fill it (the walking height is the ground's).
             for j in range(h * res):
