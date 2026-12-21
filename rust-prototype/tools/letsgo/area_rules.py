@@ -1977,7 +1977,7 @@ def _pool(kind, things_by_model, rocks_by_model, min_rock):
                      and has_a_body(s[1]) and not is_cliff_face(s[1])]
             rocks = whole or rocks
         return [(n, dict(kind='rock', parts=p.get('stone') or [p], centre=p['centre'])) for n, p in rocks]
-    return [s for s in sources(things_by_model, kind) if kind != 'tree' or is_tree_sized(s[1])]
+    return [s for s in sources(things_by_model, kind) if (kind != 'tree' or is_tree_sized(s[1])) and (kind != 'sign' or is_sign_sized(s[1]))]
 
 
 def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0, more=None, mound=()):
@@ -2153,6 +2153,16 @@ def has_a_body(p):
 
 
 TREE_MIN = 1.5     # S-29: a tree fill is at least this wide (cells), as a tree is
+
+
+SIGN_MIN = 1.0     # vp-sign-block: a sign fill is at least this high (cells); the kit's own signpost, which the game stands on every sign cell a file leaves bare, is 1.51
+
+
+def is_sign_sized(t):
+    """vp-sign-block: a sign FireRed blocks a cell with is drawn by a thing as tall as a post. Let's Go's `signboard01_01_area02` is a stone slab
+    (0.6 to 0.8 high, no post): taken as the fill it stood in the cell of the kit's signpost, a post through a white block (G10 of the census)."""
+    ys = [y for p in t['parts'] for _, tri in p['tris'] for _, y, _ in tri]
+    return not ys or max(ys) - min(ys) >= SIGN_MIN
 
 
 def is_tree_sized(t):
