@@ -88,6 +88,7 @@ SCALE = 0.01
 PAIR_REACH = 8.0  # SF-4b
 # (OB-7 was a set of the maps the first change's row named; it holds on every map now: a building goes whole or not at all)
 OWN_KINDS = ('ground', 'prop', 'walk')      # OB-1: the kinds of part besides building and door that a building's own node holds
+OWN_TOUCH = 0.25      # OB-1: a part of another kind belongs to the building when its box lies within this of the building's (or of another such part)
 _OWN_MAP = [None]      # the map being imported (set at its pass 1): building_of reads it for OB-1
 OWN_BUILDINGS = True      # OB-2 (OWN-BUILDINGS-1221): an entry no door pairs takes the nearest building no door holds (world_fit.own_building_pairs)
 
@@ -2077,8 +2078,21 @@ def building_of(models, rec, door):
             keep = {k for k in keep if k in owned or (k not in others and nearest(k) == 0)}
     if _OWN_MAP[0] is not None:
         # OB-1: the parts of any other kind under the building's own node (the Mansion's ivy, steps) belong to the building: they move, scale and go with it.
+        # (only those that touch it, directly or through each other: Saffron's `area07_minka` is one node for every house of the town, and the 20 pieces of
+        # the row at (19, 21) were in the keep of every house of it, so the second house placed was refused as `on a building already placed`)
         nodes = {node_of(p) for p in parts if p['key'] in keep} - {None}
-        keep = keep | {p['key'] for p in models.boxes(rec) if p['kind'] in OWN_KINDS and node_of(p) in nodes}
+        near = [p for p in models.boxes(rec) if p['kind'] in OWN_KINDS and node_of(p) in nodes]
+        boxes = [p['bbox'] for p in parts if p['key'] in keep]
+        grown = True
+        while grown and near:
+            grown = False
+            for p in list(near):
+                b = p['bbox']
+                if any(b[0] <= o[1] + OWN_TOUCH and b[1] >= o[0] - OWN_TOUCH and b[2] <= o[3] + OWN_TOUCH and b[3] >= o[2] - OWN_TOUCH for o in boxes):
+                    keep.add(p['key'])
+                    boxes.append(b)
+                    near.remove(p)
+                    grown = True
     _BUILDINGS[key] = (rec, keep)       # (the record is kept so its id stays its own)
     return keep
 
