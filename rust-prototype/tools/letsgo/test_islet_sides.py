@@ -48,26 +48,34 @@ def coast_cliff():
     return wall((1.5, -0.5), (1.5, 2.5), -1.0, 0.5)
 
 
+SAND = ['cliff06_com_sand01_com|cliff06_com']
+
+
 class IsletSides(unittest.TestCase):
     def test_the_sides_and_slope_of_an_islet_in_the_sea_all_go(self):
         tris = islet() + top() + coast_cliff()
-        gone = ground_cut.islet_groups_that_go(tris, [''] * len(tris), wet)
+        gone = ground_cut.islet_groups_that_go(tris, SAND * len(tris), wet)
         side = set(range(len(islet())))
         self.assertTrue(side <= gone, "no triangle of the islet's sides or its sand slope is left above the sea")
 
     def test_the_islets_own_top_stays(self):
         tris = islet() + top()
-        gone = ground_cut.islet_groups_that_go(tris, [''] * len(tris), wet)
+        gone = ground_cut.islet_groups_that_go(tris, SAND * len(tris), wet)
         self.assertFalse(gone & set(range(len(islet()), len(tris))), "the grass top the player walks on is no side")
 
     def test_a_cliff_with_a_foot_on_dry_land_stays(self):
         tris = islet() + coast_cliff()
-        gone = ground_cut.islet_groups_that_go(tris, [''] * len(tris), wet)
+        gone = ground_cut.islet_groups_that_go(tris, SAND * len(tris), wet)
         self.assertFalse(gone & set(range(len(islet()), len(tris))), "a coast's cliff keeps its face")
+
+    def test_a_ring_of_grass_cliff_stays(self):
+        tris = islet()
+        gone = ground_cut.islet_groups_that_go(tris, ['cliff01_com_grass01_com|grass01_com'] * len(tris), wet)
+        self.assertFalse(gone, "only the donor's sand cliff and block are an islet's pieces")
 
     def test_a_piece_goes_whole_or_stays_whole(self):
         tris = islet()
-        gone = ground_cut.islet_groups_that_go(tris, [''] * len(tris), wet)
+        gone = ground_cut.islet_groups_that_go(tris, SAND * len(tris), wet)
         self.assertIn(len(gone), (0, len(tris)))
 
 
