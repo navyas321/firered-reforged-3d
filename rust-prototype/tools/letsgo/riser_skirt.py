@@ -289,7 +289,7 @@ class Map:
             return 'low', foot
         if y - foot > MAX_DROP:
             return 'no foot within %g' % MAX_DROP, foot
-        if self.tile(*q) == 'W':
+        if any(self.tile(p[0] + n[0] * d, p[1] + n[1] * d) == 'W' for d in (0.5, 1.0, 1.5)):      # the shore's own rules (W8, rule I) own what stands this near water
             return 'water', foot
         if 'L' in (self.tile(*q), self.tile(p[0] - n[0] * 0.5, p[1] - n[1] * 0.5)):
             return 'ledge', foot
@@ -347,27 +347,26 @@ def plan(m, log=lambda s: None):
                 close()
                 continue
             pa, pb, ta, tb, n, s0, s1 = pc
-            run.append(((pa[0] - n[0] * INSET, pa[1] - n[1] * INSET), (pb[0] - n[0] * INSET, pb[1] - n[1] * INSET), ta, tb, foot, n, s0, s1))
+            mid = ((pa[0] + pb[0]) / 2 - n[0] * 0.05, (pa[1] + pb[1]) / 2 - n[1] * 0.05)
+            under = [(abs(h - (ta + tb) / 2), id(t), t) for t in m.index.at(*mid) for h in [_height_at(t, *mid)] if h is not None]
+            tri = min(under)[2] if under else None
+            run.append(((pa[0] - n[0] * INSET, pa[1] - n[1] * INSET), (pb[0] - n[0] * INSET, pb[1] - n[1] * INSET), ta, tb, foot, n, s0, s1, tri))
         close()
     log('riser skirt: %d face(s); stopped pieces %s' % (len(faces), dict(stopped)))
     return faces
 
 
-def maps_named(faces):
-    return bool(faces)
-
-
-def write_skirt(path, groups, rate=1.0):
-    """`<map>_skirt.glb`: one vertical quad per face, looking outward, in the material each group names. `groups`: [((src file, material name), [face])] with a face
+def write_skirt(path, groups):
+    """`<map>_skirt.glb`: one vertical quad per face, looking outward, in the material each group names. `groups`: [((src file, material name), [face], rate)] with a face
     (a, b, top_a, top_b, bottom, n, s0, s1); the picture runs along the rim (u = arc length x rate) and up the wall (v = -y x rate), at the donor's own rate."""
     out = glb_merge.Out()
     prims = []
-    for (src, name), faces in groups:
+    for (src, name), faces, rate in groups:
         j, b = glb_merge.read(src)
         mi = next(k for k, mt in enumerate(j['materials']) if mt.get('name') == name)
         material = wet_rules._copy_material(out, j, b, mi)
         pos, uvs, idx, normals = [], [], [], []
-        for (a, c, ta, tc, bot, n, s0, s1) in faces:
+        for (a, c, ta, tc, bot, n, s0, s1, *_) in faces:
             base = len(pos)
             quad = [(a[0], bot, a[1]), (c[0], bot, c[1]), (c[0], tc, c[1]), (a[0], ta, a[1])]
             e1 = [quad[1][k] - quad[0][k] for k in range(3)]
@@ -393,11 +392,124 @@ def _steep(t):
     return abs(_normal_y(t)) < 0.3
 
 
-def pick_material(face_tri, files_tris, fallback):
-    """The cliff picture of the plate's own model for a skirt under `face_tri`: (file, node, material name) of the commonest steep material in the plate's own node,
-    else the nearest steep triangle's in that file within 3 tiles, else `fallback`."""
-    raise NotImplementedError
+class Looks:
+    """The cliff picture a skirt wears, from the faces of the area scenes: (file, material name) and the picture's rate for each plate triangle."""
+
+    def __init__(self, faces_of, meta):
+        # faces_of: {file: [(full material, tri, uv, node)]}; meta: {id(plate tri): (file, node)}
+        self.meta = meta
+        self.node_mats = collections.defaultdict(collections.Counter)
+        self.steep = {}
+        self.rates = collections.defaultdict(list)
+        for f, faces in faces_of.items():
+            tris = []
+            for full, t, uv, node in faces:
+                own = full.split('|')[0]
+                if not _steep(t) or scenery_kinds.kind(own) == 'water' or scenery_kinds.standing_piece(own) is not None:
+                    continue
+                self.node_mats[(f, node)][full] += 1
+                tris.append((full, t))
+                for a, b in ((0, 1), (1, 2), (2, 0)):
+                    d = math.dist(t[a], t[b])
+                    if d > 0 and uv is not None:
+                        self.rates[(f, full)].append(math.dist(uv[a], uv[b]) / d)
+            self.steep[f] = Index([t for _, t in tris])
+            self.steep[f].full = [full for full, _ in tris]
+            self.steep[f].by_tri = {id(t): full for full, t in tris}
+
+    def of(self, face, fallback):
+        """(file, material name) for a face: the plate's own node's commonest steep material, else the nearest steep triangle's within 3 tiles, else `fallback()`."""
+        tri = face[8]
+        f, node = self.meta.get(id(tri), (None, None))
+        if f is not None and self.node_mats.get((f, node)):
+            return f, self.node_mats[(f, node)].most_common(1)[0][0]
+        if f is not None:
+            mx, mz = (face[0][0] + face[1][0]) / 2, (face[0][1] + face[1][1]) / 2
+            idx, best = self.steep[f], None
+            for cx in range(int(mx) - 3, int(mx) + 4):
+                for cz in range(int(mz) - 3, int(mz) + 4):
+                    for k in idx.cells.get((cx, cz), ()):
+                        t = idx.tris[k]
+                        d = math.hypot(sum(v[0] for v in t) / 3 - mx, sum(v[2] for v in t) / 3 - mz)
+                        if d <= 3 and (best is None or d < best[0]):
+                            best = (d, idx.full[k])
+            if best:
+                return f, best[1]
+        return fallback(face)
+
+    def rate(self, key):
+        r = sorted(self.rates.get(key, ()))
+        return r[len(r) // 2] if r else 1.0 / wet_rules.SIDE_UV
+
+
+SKIP_PLATE = ('_doors', '_water', '_foam', '_bed', '_bank', '_wet', '_skirt', '_fills')
+
+
+def left_alone(entry, fm):
+    return bool(entry.get('cave') or entry.get('ground') == 'firered' or fm.get('map_type') == 'MAP_TYPE_UNDERGROUND')
+
+
+def read_map(out, mid, entry, fm):
+    """The rule's reading of one map from its files (nothing written): (faces, Looks, area files) or None when the map is left alone or has no height file."""
+    import stand_in
+    hpath = os.path.join(out, mid + '_height.json')
+    if left_alone(entry, fm) or not os.path.exists(hpath):
+        return None
+    heights = json.load(open(hpath, encoding='utf-8'))
+    faces_of, meta, plate_tris, solid = {}, {}, [], []
+    for e in entry['scenes']:
+        f = os.path.join(out, os.path.basename(e['path']))
+        base = os.path.basename(f)
+        if not os.path.exists(f) or e.get('fills') or e.get('doors') or any(base.endswith(k + '.glb') for k in ('_doors', '_water', '_foam', '_bed', '_fills', '_skirt')):
+            continue
+        faces = stand_in.glb_faces(f, detail=True)
+        is_area = not e.get('building') and not any(base.endswith(k + '.glb') for k in ('_bank', '_wet'))
+        for full, t, uv, node in faces:
+            own = full.split('|')[0]
+            if scenery_kinds.kind(own) in ('water', 'tree') or scenery_kinds.standing_piece(own) is not None:
+                continue
+            solid.append(t)
+            if is_area and scenery_kinds.is_ground(own) and _normal_y(t) >= 0.9:
+                plate_tris.append(t)
+                meta[id(t)] = (f, node)
+        if is_area:
+            faces_of[f] = faces
+    m = Map(fm, plate_tris, solid, heights['grid'], heights['res'], heights.get('holes'), [tuple(b[:5]) for b in heights.get('buildings', [])])
+    return m, Looks(faces_of, meta), list(faces_of)
 
 
 def apply(out, mid, fm, log=print, maps=None):
-    raise NotImplementedError
+    """The step on one map of `out`: `<map>_skirt.glb` and its scenery.json entry (wet_rules.MANIFEST, the map's own file in a worker). A cave, a map on
+    FireRed's own ground and a map that already names its skirt are left. True when a file was written."""
+    mpath = os.path.join(out, wet_rules.MANIFEST)
+    manifest = json.load(open(mpath, encoding='utf-8'))
+    entry = manifest[mid]
+    if any(os.path.basename(e['path']) == SKIRT_FILE % mid for e in entry['scenes']):
+        return False
+    read = read_map(out, mid, entry, fm)
+    if read is None:
+        return False
+    m, looks, files = read
+    got = plan(m, log=lambda s: log('%s: %s' % (mid, s)))
+    if not got:
+        return False
+    fallback = lambda face: wet_rules.bank_material(files, face[4])
+    groups = collections.OrderedDict()
+    for face in got:
+        pick = looks.of(face, fallback)
+        if pick is None:
+            continue
+        groups.setdefault(pick, []).append(face)
+    if not groups:
+        return False
+    dst = os.path.join(out, SKIRT_FILE % mid)
+    parts = [((f, name), fs, looks.rate((f, name))) for (f, name), fs in groups.items()]
+    info = write_skirt(dst, parts)
+    entry['scenes'].append(dict(path='letsgo/%s' % (SKIRT_FILE % mid),
+                                source='the riser skirt: a wall from the open rim of a plate of ground down to its foot, in the cliff picture of its own model',
+                                sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
+    with open(mpath + '.part', 'w', encoding='utf-8') as fh:
+        json.dump(manifest, fh, indent=1)
+    os.replace(mpath + '.part', mpath)
+    log('%s: riser skirt: %d face(s) in %s' % (mid, sum(len(fs) for _, fs, _ in parts), SKIRT_FILE % mid))
+    return True

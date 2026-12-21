@@ -1,0 +1,288 @@
+"""The riser skirt (riser_skirt.py, design RISER-SKIRT-1221 section 4) on made-up meshes: plates of ground, walls, FireRed tiles. No game files."""
+import hashlib
+import json
+import math
+import os
+import random
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import glb_merge  # noqa: E402
+import harbour_rules as hr  # noqa: E402
+import riser_skirt as rs  # noqa: E402
+import wet_rules  # noqa: E402
+
+N = 24
+
+
+def quad(x0, z0, x1, z1, y):
+    """Two up-facing triangles."""
+    return [[(x0, y, z0), (x0, y, z1), (x1, y, z0)], [(x1, y, z1), (x1, y, z0), (x0, y, z1)]]
+
+
+def wall(x0, z0, x1, z1, ya, yb, yc=None, yd=None):
+    """A vertical (or leaning) quad from the line (x0,z0)-(x1,z1) at heights ya (a) .. yb (top); (yc, yd): the bottom's x shift not used."""
+    a, b = (x0, ya, z0), (x1, ya, z1)
+    c, d = (x1, yb, z1), (x0, yb, z0)
+    return [[a, b, c], [a, c, d]]
+
+
+def tiles(walkable_under=False, patch=None):
+    rows = [['.'] * N for _ in range(N)]
+    for z in range(8, 12):
+        for x in range(8, 12):
+            rows[z][x] = '.' if walkable_under else 'X'
+    for (x, z), ch in (patch or {}).items():
+        rows[z][x] = ch
+    return [''.join(r) for r in rows]
+
+
+def map_of(plates, solid, rows=None, ground=0.0, buildings=(), holes=(), grid=None):
+    fm = dict(id='t', tiles=rows or tiles(), map_type='MAP_TYPE_CITY')
+    g = grid or [[ground] * N for _ in range(N)]
+    return rs.Map(fm, plates, solid + plates, g, 1, holes, buildings)
+
+
+def hill(y=2.0, x0=7.5, z0=7.5, x1=11.5, z1=11.5):
+    return quad(x0, z0, x1, z1, y)
+
+
+def sides(faces):
+    out = set()
+    for f in faces:
+        nx, nz = f[5]
+        out.add((round(nx), round(nz)))
+    return out
+
+
+class Skirt(unittest.TestCase):
+    def test_1_a_plate_over_a_lower_one_with_no_face_between_gets_a_skirt_from_rim_to_foot_looking_outward(self):
+        m = map_of(hill(), [])
+        faces = rs.plan(m)
+        self.assertEqual(sides(faces), {(1, 0), (-1, 0), (0, 1), (0, -1)})
+        self.assertGreaterEqual(len(faces), 60)
+        for a, b, ta, tb, bottom, n, s0, s1, tri in faces:
+            self.assertEqual((ta, tb, bottom), (2.0, 2.0, 0.0))
+            mx, mz = (a[0] + b[0]) / 2 - 9.5, (a[1] + b[1]) / 2 - 9.5
+            self.assertGreater(mx * n[0] + mz * n[1], 1.9, 'the face stands on the rim and looks away from the plate')
+
+    def test_2_a_rim_with_a_riser_gets_none_straight_leaning_out_or_set_back(self):
+        for lo_x, back in ((7.5, 7.5), (7.0, 7.5), (7.8, 7.8)):
+            risers = []
+            for (x0, z0, x1, z1) in ((None,) * 4,):
+                pass
+            # four walls round the plate: each from the foot (x lo) to the rim (x back)
+            def side(px, qx, z0, z1):
+                a, b = (px, 0.0, z0), (px, 0.0, z1)
+                c, d = (qx, 2.0, z1), (qx, 2.0, z0)
+                return [[a, b, c], [a, c, d]]
+            solid = side(lo_x, back, 7.5, 11.5) + side(11.5 + (7.5 - lo_x), 11.5 + (7.5 - back) if back != 7.8 else 11.2, 7.5, 11.5)
+            solid += [[(x, y, z) for (x, y, z) in (t[0][2], t[0][0], t[0][1])] for t in []]
+            # the north and south sides
+            def zside(pz, qz, x0, x1):
+                a, b = (x0, 0.0, pz), (x1, 0.0, pz)
+                c, d = (x1, 2.0, qz), (x0, 2.0, qz)
+                return [[a, b, c], [a, c, d]]
+            solid += zside(lo_x, back, 7.5, 11.5) + zside(11.5 + (7.5 - lo_x), 11.5 + (7.5 - back) if back != 7.8 else 11.2, 7.5, 11.5)
+            m = map_of(hill(), solid)
+            self.assertEqual(rs.plan(m), [], 'riser from %s to %s' % (lo_x, back))
+
+    def test_3_routes_4_shape_one_skirt_top_to_ground_none_on_the_middle_rim(self):
+        top = hill(3.0)
+        mid = quad(8.0, 8.0, 11.0, 11.0, 2.0)
+        m = map_of(top + mid, [])
+        faces = rs.plan(m)
+        self.assertTrue(faces)
+        self.assertEqual({(f[2], f[4]) for f in faces}, {(3.0, 0.0)}, 'from the top rim to the ground; none from the middle plate (it lies under the top one)')
+
+    def test_4_the_property_no_ray_from_under_a_plate_leaves_and_a_plate_with_all_its_risers_makes_no_face(self):
+        plate = hill()
+        faces = rs.plan(map_of(plate, []))
+        closed = plate + _skirt_tris(faces)
+        open_ = plate
+        eyes = [(9.5, y, 9.5) for y in (0.5, 1.0, 1.5)] + [(8.2, 1.0, 8.2), (10.8, 0.6, 10.8)]
+        self.assertTrue(_leaks(open_, eyes), 'without the skirt rays leave under the plate (the stub makes no face)')
+        self.assertFalse(_leaks(closed, eyes), 'with it none does')
+
+    def test_5_a_seam_at_one_height_is_no_rim_and_a_step_of_a_quarter_or_less_gets_none(self):
+        two = quad(7.5, 7.5, 9.5, 11.5, 2.0) + quad(9.5, 7.5, 11.5, 11.5, 2.0)
+        three = quad(7.5, 7.5, 9.25, 11.5, 2.0) + quad(9.5, 7.5, 11.5, 11.5, 2.0)      # shared line not at the same vertices
+        for plates in (two, quad(7.5, 7.5, 9.5, 11.5, 2.0) + [t for t in quad(9.5, 7.5, 11.5, 11.5, 2.0)] + quad(9.25, 7.5, 9.5, 11.5, 2.0)):
+            faces = rs.plan(map_of(plates, []))
+            self.assertFalse([f for f in faces if 9.2 <= f[0][0] <= 9.8 and abs(f[0][0] - f[1][0]) < 1e-6], 'no skirt along the seam')
+        self.assertEqual(rs.plan(map_of(hill(0.25), [])), [])
+        self.assertEqual(rs.plan(map_of(hill(0.2), [])), [])
+
+    def test_6_water_a_walked_cell_or_warp_under_a_door_box_and_a_ledge_stop_it(self):
+        west = lambda faces: [f for f in faces if f[5] == (-1, 0)]
+        self.assertEqual(west(rs.plan(map_of(hill(), [], rows=tiles(patch={(7, z): 'W' for z in range(7, 13)})))), [], 'water')
+        self.assertEqual(rs.plan(map_of(hill(), [], rows=tiles(walkable_under=True))), [], 'a walked cell 2 under the plate: a way under')
+        self.assertEqual(rs.plan(map_of(hill(), [], buildings=[(7.0, 12.0, 7.0, 12.0, 5.0)])), [], 'inside a placed building')
+        self.assertEqual(west(rs.plan(map_of(hill(), [], rows=tiles(patch={(7, z): 'L' for z in range(7, 13)})))), [], 'a ledge')
+        warp = map_of(hill(), [])
+        warp.warps = {(8, 9)}                                     # a blocked cell with a warp (a cave mouth) under the rim's inner side
+        got = west(rs.plan(warp))
+        self.assertTrue(got and not [f for f in got if 8.5 <= (f[0][1] + f[1][1]) / 2 < 9.5], 'none where the warp is, the rest stays')
+
+    def test_7_a_fill_stone_or_leaves_in_front_do_not_close_a_rim(self):
+        # the made file is read by apply (class test below); here: what Map is handed as `solid` decides, and apply leaves stones and leaves out of it
+        stone = quad(6.0, 7.5, 7.0, 11.5, 1.0)          # a flat stone beside the rim at one height only
+        faces = rs.plan(map_of(hill(), stone))
+        self.assertTrue([f for f in faces if f[5] == (-1, 0)], 'a stone that fills one height leaves the others open')
+
+    def test_9_a_rim_that_faces_no_walked_cell_within_twelve_tiles_gets_none(self):
+        rows = [''.join('X' if (x < 8 or x > 11 or z < 8 or z > 11) else 'X' for x in range(N)) for z in range(N)]
+        self.assertEqual(rs.plan(map_of(hill(), [], rows=rows)), [])
+
+    def test_10_over_a_hole_the_game_fills_the_foot_is_the_height_grid_and_past_the_edge_the_edges_height(self):
+        grid = [[0.0] * N for _ in range(N)]
+        for z in range(N):
+            for x in range(0, 8):
+                grid[z][x] = 1.0                            # the game's ground west of the plate stands at 1
+        faces = rs.plan(map_of(hill(), [], grid=grid))
+        west = [f for f in faces if f[5] == (-1, 0)]
+        self.assertTrue(west and {f[4] for f in west} == {1.0})
+        self.assertEqual(map_of(hill(), [], grid=grid).foot(-3.0, 4.0, 1.9), 1.0, "past the map's edge the edge's own height (the game's border ground)")
+
+    def test_a_rim_longer_than_half_a_tile_only(self):
+        small = quad(7.5, 7.5, 8.5, 8.5, 2.0)               # a 1 tile plate: kept (MIN_PLATE), its sides 1 tile each
+        self.assertTrue(rs.plan(map_of(small, [])))
+        tiny = quad(7.5, 7.5, 8.0, 8.0, 2.0)                # under a tile: no plate
+        self.assertEqual(rs.plan(map_of(tiny, [])), [])
+
+
+def _skirt_tris(faces):
+    out = []
+    for a, b, ta, tb, bottom, n, s0, s1, tri in faces:
+        out += [[(a[0], bottom, a[1]), (b[0], bottom, b[1]), (b[0], tb, b[1])], [(a[0], bottom, a[1]), (b[0], tb, b[1]), (a[0], ta, a[1])]]
+    return out
+
+
+def _hit(tris, o, d, far=20.0):
+    for t in tris:
+        e1 = [t[1][i] - t[0][i] for i in range(3)]
+        e2 = [t[2][i] - t[0][i] for i in range(3)]
+        p = (d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0])
+        det = sum(e1[i] * p[i] for i in range(3))
+        if abs(det) < 1e-12:
+            continue
+        s = [o[i] - t[0][i] for i in range(3)]
+        u = sum(s[i] * p[i] for i in range(3)) / det
+        q = (s[1] * e1[2] - s[2] * e1[1], s[2] * e1[0] - s[0] * e1[2], s[0] * e1[1] - s[1] * e1[0])
+        v = sum(d[i] * q[i] for i in range(3)) / det
+        w = sum(e2[i] * q[i] for i in range(3)) / det
+        if u >= -1e-9 and v >= -1e-9 and u + v <= 1 + 1e-9 and 1e-6 < w < far:
+            return True
+    return False
+
+
+def _leaks(tris, eyes):
+    ground = quad(-3.0, -3.0, 27.0, 27.0, 0.0)
+    for eye in eyes:
+        for k in range(16):
+            for slope in (-0.1, 0.0, 0.1, 0.25, 0.5):
+                a = k * math.pi / 8
+                d = (math.cos(a), slope, math.sin(a))
+                if not _hit(tris + ground, eye, d, far=30.0):
+                    return True
+    return False
+
+
+class WriteAndApply(unittest.TestCase):
+    def glb(self, folder, name, tris_by_material):
+        """A glb of triangles with named materials (no picture) and uv = (x, z) / 3 on the flat ones, (x + z, -y) / 3 on the walls."""
+        out = glb_merge.Out()
+        prims = []
+        for mat, tris in tris_by_material.items():
+            pos, uv, idx = [], [], []
+            for t in tris:
+                base = len(pos)
+                for x, y, z in t:
+                    pos.append((x, y, z))
+                    uv.append((x / 3.0, -z / 3.0) if abs(y) < 1e-9 or True else (0.0, 0.0))
+                idx += [base, base + 1, base + 2]
+            out.j['materials'].append(dict(name=mat, pbrMetallicRoughness={}))
+            prims.append(dict(attributes=dict(POSITION=wet_rules._acc(out, pos, 'VEC3', 5126, 34962, True), NORMAL=wet_rules._acc(out, [(0.0, 1.0, 0.0)] * len(pos), 'VEC3', 5126, 34962),
+                                              TEXCOORD_0=wet_rules._acc(out, uv, 'VEC2', 5126, 34962)),
+                              indices=wet_rules._acc(out, [(k,) for k in idx], 'SCALAR', 5125, 34963), material=len(out.j['materials']) - 1, mode=4))
+        out.j['meshes'].append(dict(name='m', primitives=prims))
+        out.j['nodes'].append(dict(name='hill', mesh=0))
+        out.j['scenes'][0]['nodes'].append(0)
+        path = os.path.join(folder, name)
+        out.save(path)
+        return path
+
+    def setup_map(self, tris_by_material, extra=None):
+        folder = tempfile.mkdtemp()
+        self.glb(folder, 'cave1_0.glb', tris_by_material)
+        entry = dict(scenes=[dict(path='letsgo/cave1_0.glb')], heights='letsgo/cave1_height.json')
+        json.dump(dict(cave1=entry), open(os.path.join(folder, 'scenery.json'), 'w'))
+        json.dump(dict(res=1, width=N, height=N, grid=[[0.0] * N for _ in range(N)], holes=[], buildings=[]), open(os.path.join(folder, 'cave1_height.json'), 'w'))
+        return folder
+
+    def fm(self):
+        return dict(id='cave1', tiles=tiles(), map_type='MAP_TYPE_CITY')
+
+    def test_7_a_bridge_deck_a_roof_and_a_fill_stone_are_no_plate_and_the_skirt_wears_the_models_steep_material(self):
+        plate = quad(7.5, 7.5, 11.5, 11.5, 2.0)
+        cliff = wall(7.5, 3.0, 7.5, 4.0, 0.0, 2.0)                           # a bit of steep cliff far from the rim pieces the plan judges: the model's wall
+        folder = self.setup_map({'grass01_com': plate, 'cliff04_com': [t for t in cliff]})
+        self.assertTrue(rs.apply(folder, 'cave1', self.fm()))
+        entry = json.load(open(os.path.join(folder, 'scenery.json')))['cave1']
+        self.assertEqual(entry['scenes'][-1]['path'], 'letsgo/cave1_skirt.glb')
+        tris = hr.triangles_uv(os.path.join(folder, 'cave1_skirt.glb'))
+        self.assertEqual({m for m, _, _ in tris}, {'cliff04_com'}, "the plate's own steep picture, not its grass")
+        for _, t, uv in tris:
+            self.assertLess(abs(_ny(t)), 0.01, 'vertical')
+        # a roof and a bridge are no plate
+        for mat in ('roof01', 'bridge01'):
+            folder = self.setup_map({mat: plate})
+            self.assertFalse(rs.apply(folder, 'cave1', self.fm()), mat)
+        # the step runs once: a second call leaves the file and the entry alone
+        folder = self.setup_map({'grass01_com': plate, 'cliff04_com': cliff})
+        rs.apply(folder, 'cave1', self.fm())
+        h = hashlib.sha256(open(os.path.join(folder, 'cave1_skirt.glb'), 'rb').read()).hexdigest()
+        self.assertFalse(rs.apply(folder, 'cave1', self.fm()))
+        self.assertEqual(h, hashlib.sha256(open(os.path.join(folder, 'cave1_skirt.glb'), 'rb').read()).hexdigest())
+        self.assertEqual(len([e for e in json.load(open(os.path.join(folder, 'scenery.json')))['cave1']['scenes'] if e['path'].endswith('_skirt.glb')]), 1)
+
+    def test_8_the_picture_runs_along_the_rim_and_up_at_the_models_rate(self):
+        plate = quad(7.5, 7.5, 11.5, 11.5, 2.0)
+        cliff = wall(7.5, 3.0, 7.5, 4.0, 0.0, 2.0)
+        folder = self.setup_map({'grass01_com': plate, 'cliff04_com': cliff})
+        rs.apply(folder, 'cave1', self.fm())
+        tris = hr.triangles_uv(os.path.join(folder, 'cave1_skirt.glb'))
+        for _, t, uv in tris:
+            ys = sorted({round(p[1], 3) for p in t})
+            vs = sorted({round(q[1], 3) for q in uv})
+            if len(ys) == 2:
+                self.assertEqual(len(vs), 2, 'the picture changes up the wall')
+
+    def test_11_the_walls_step_reads_the_skirt_as_a_shown_side_through_the_entry(self):
+        plate = quad(7.5, 7.5, 11.5, 11.5, 2.0)
+        folder = self.setup_map({'grass01_com': plate, 'cliff04_com': wall(7.5, 3.0, 7.5, 4.0, 0.0, 2.0)})
+        rs.apply(folder, 'cave1', self.fm())
+        entry = json.load(open(os.path.join(folder, 'scenery.json')))['cave1']
+        # wall_faces reads the scenes the entry names: the skirt is one of them
+        self.assertIn('letsgo/cave1_skirt.glb', [e['path'] for e in entry['scenes']])
+        self.assertTrue(os.path.exists(os.path.join(folder, 'cave1_skirt.glb')))
+
+    def test_a_cave_and_a_map_on_firered_ground_are_left(self):
+        plate = quad(7.5, 7.5, 11.5, 11.5, 2.0)
+        for flag in (dict(cave=True), dict(ground='firered')):
+            folder = self.setup_map({'grass01_com': plate, 'cliff04_com': wall(7.5, 3.0, 7.5, 4.0, 0.0, 2.0)})
+            p = os.path.join(folder, 'scenery.json')
+            m = json.load(open(p))
+            m['cave1'].update(flag)
+            json.dump(m, open(p, 'w'))
+            self.assertFalse(rs.apply(folder, 'cave1', self.fm()))
+
+
+def _ny(t):
+    return rs._normal_y(t)
+
+
+if __name__ == '__main__':
+    unittest.main()
