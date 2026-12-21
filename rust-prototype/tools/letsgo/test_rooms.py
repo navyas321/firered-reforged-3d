@@ -2211,6 +2211,16 @@ class KitchenNeedsBody(unittest.TestCase):
         self.assertTrue(groups, "a group with the counter lump")
         self.assertEqual(self.R.bodied_groups(m, groups, "kitchen", False), groups)
 
+    def test_a_whole_figure_a_part_is_made_of_twice_is_asked_by_its_own_outline(self):
+        """12-21: a kitchen part that is two identical units side by side gives them as whole figures (`figure_copies`), objects no lump group was recorded for: the question for their body
+        ended the import of every room after it."""
+        m = self._part(300)
+        unit, doors = m.lumps(0)[0][1], m.lumps(0)[1][1]
+        m.extents = {}
+        m.triangles = lambda ids: [t for i in ids for t in m.objects[i][1]]
+        m.objects[900], m.objects[901] = (0, unit, "outline0"), (0, doors, "outline1")
+        self.assertEqual(self.R.bodied_groups(m, [900, 901], "kitchen", False), [900], "the unit has its top, the doors have none")
+
 
 if __name__ == "__main__":
     unittest.main()

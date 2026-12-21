@@ -106,3 +106,22 @@ def test_staging_reads_a_file_from_disk_once_and_writes_it_once(tmp_path):
         builtins.open = real_open
     assert disk == ['rb', 'wb'], disk
     assert open(path, 'rb').read() == b'glTF-one-a-b-c'
+
+
+def test_the_cut_over_an_unconnected_map_never_cuts_a_tree(tmp_path, monkeypatch):
+    """The cut over a map the game shows beside this one without a connection takes every piece there but a tree's parts: a tree goes whole (take_trees) or stands whole. A trunk that
+    leaned over such a cell lost the triangles its crown hangs from, and the next reading of the file's trees stopped the whole import (TreeCrownOwner, 1.3.1)."""
+    out, maps_, manifest = setup(tmp_path, monkeypatch, {'a': 10})
+    monkeypatch.setattr(over_neighbour, 'unconnected_levels', lambda fm, maps, m, owners=None: (owners.__setitem__((5, 5), 'far'), {(5, 5): 0.0})[1])
+    asked = {}
+    real = wet_rules.cut_ground
+
+    def spy(path, sub, which=None, **k):
+        if which is not wet_rules.WATER_SHEET:
+            asked[tuple(sorted(sub))] = {n: bool(which(n)) for n in ('tree01_com', 'area02_tree2', 'rock02_com', 'grass01_com')}
+        return real(path, sub, which=which, **k)
+
+    monkeypatch.setattr(wet_rules, 'cut_ground', spy)
+    imp.over_neighbour_pass(out, manifest, maps_, None, log=lambda line: None)
+    assert asked[((5, 5),)] == {'tree01_com': False, 'area02_tree2': False, 'rock02_com': True, 'grass01_com': True}
+    assert asked[((0, 0),)]['tree01_com'] is False, 'a connected neighbour never cut a tree'
