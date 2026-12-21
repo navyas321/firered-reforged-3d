@@ -228,6 +228,12 @@ pub(super) fn load_glb<A: Asset>(server: &AssetServer, path: bevy::asset::AssetP
     server.load(path)
 }
 
+/// Whether the asset server already holds the plain `path` of a glTF file as loading or loaded (`load_glb` then reads nothing).
+pub(super) fn plain_path_known(server: &AssetServer, path: &str) -> bool {
+    use bevy::asset::LoadState;
+    server.get_path_id(bevy::asset::AssetPath::from(path.to_owned())).is_some_and(|id| !matches!(server.get_load_state(id), None | Some(LoadState::NotLoaded | LoadState::Failed(_))))
+}
+
 /// A kind's model key: its FireRed name by the one key rule (battle::kind_key_of: nidoran_f, mr_mime), whatever the
 /// player named it.
 pub(super) fn species_key(data: &firered_native_prototype::core::Data, species: u16) -> String {
@@ -2206,9 +2212,13 @@ pub(super) fn collect_meshes(
 ) {
     use bevy::asset::RenderAssetUsages;
     for e in events.read() {
-        let AssetEvent::Added { id } = e else { continue };
+        // SEA-LOST-1221 change 1: a `Modified` too. A file read again puts a main-world-only copy over a mesh that was handed over: `Assets::insert` over bytes that
+        // are still there is a `Modified`, the extract frees the card's copy of every modified id and extracts none without `RENDER_WORLD`, and the mesh never came
+        // back. It waits for the hand-over like a new one (once: a mesh already waiting is not listed twice).
+        let (AssetEvent::Added { id } | AssetEvent::Modified { id }) = e else { continue };
         let Some(mesh) = meshes.get(*id) else { continue };
-        if mesh.asset_usage != RenderAssetUsages::MAIN_WORLD {
+        // (only a `Modified` can be listed already; the list is walked for that one only, never for the thousands of `Added` of a crossing)
+        if mesh.asset_usage != RenderAssetUsages::MAIN_WORLD || (matches!(e, AssetEvent::Modified { .. }) && hand.waiting.iter().any(|(w, _, _)| w == id)) {
             continue;
         }
         let file = server.get_path(*id).map(|p| p.path().to_string_lossy().replace('\\', "/"));
@@ -6485,5 +6495,73 @@ mod afloat_shadow_tests {
     fn the_system_is_registered_in_the_game() {
         let main = include_str!("main.rs");
         assert!(main.contains("models::afloat_casts_no_shadow"), "main.rs adds the system");
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod mesh_handover_tests {
+    use super::*;
+    use bevy::asset::io::Reader;
+    use bevy::asset::{AssetLoader, AssetPlugin, LoadContext, RenderAssetUsages};
+
+    /// A reader of "a scene file" that makes one mesh for the main world only, as `load_scenery_glb` has the glTF reader make them.
+    #[derive(Default)]
+    pub(crate) struct OneMesh;
+    impl AssetLoader for OneMesh {
+        type Asset = Mesh;
+        type Settings = ();
+        type Error = std::io::Error;
+        async fn load(&self, _reader: &mut dyn Reader, _settings: &(), _cx: &mut LoadContext<'_>) -> Result<Mesh, Self::Error> {
+            let mut mesh = Mesh::from(Rectangle::new(2., 2.));
+            mesh.asset_usage = RenderAssetUsages::MAIN_WORLD;
+            Ok(mesh)
+        }
+        fn extensions(&self) -> &[&str] {
+            &["glb"]
+        }
+    }
+
+    /// The app of the hand-over: the two systems the game runs, one map holding `a.glb`, no upload limit. Returns it with its folder and the mesh `a.glb` loads.
+    pub(super) fn handover_app(name: &str) -> (App, firered_native_prototype::TestPath, Handle<Mesh>) {
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-handover-{}-{}", firered_native_prototype::test_run_id(), name));
+        std::fs::create_dir_all(&dir).expect("the test makes its own folder");
+        std::fs::write(dir.join("a.glb"), b"x").expect("the test writes its file");
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin { file_path: dir.to_string_lossy().into(), ..default() }))
+            .init_asset::<Mesh>()
+            .register_asset_loader(OneMesh)
+            .init_resource::<MeshHandover>()
+            .init_resource::<crate::gpu_uploads::GpuUploads>()
+            .insert_resource(bevy::render::render_asset::RenderAssetBytesPerFrame::new(usize::MAX))
+            .insert_resource(SceneResidency { for_map: "pallet".into(), now: vec!["pallet".into()], ..default() })
+            .insert_resource(Scenery { scenes: HashMap::from([("pallet".to_string(), vec!["a.glb".to_string()])]), ..default() })
+            .add_systems(Update, (collect_meshes, give_meshes).chain());
+        let handle: Handle<Mesh> = app.world().resource::<AssetServer>().load("a.glb");
+        while !matches!(app.world().resource::<AssetServer>().load_state(&handle), bevy::asset::LoadState::Loaded) {
+            app.update();
+        }
+        (app, dir, handle)
+    }
+
+    /// Row mesh-never-uploaded (SEA-LOST-1221, change 1): a file read again puts a main-world-only copy over a mesh that was handed over (`Modified`, not
+    /// `Added`: the extract frees the card's copy and takes nothing back). The new copy is handed over like the first: its usage holds the render world.
+    #[test]
+    fn a_main_world_copy_put_over_a_handed_over_mesh_is_handed_over_again() {
+        let (mut app, _dir, handle) = handover_app("again");
+        for _ in 0..2 {
+            app.update();
+        }
+        let usage = |app: &App| app.world().resource::<Assets<Mesh>>().get(&handle).expect("the mesh is there").asset_usage;
+        assert!(usage(&app).contains(RenderAssetUsages::RENDER_WORLD), "the first copy was handed over");
+        // The file is read again: a main-world-only copy of the same mesh lands over the handed-over one.
+        let mut copy = Mesh::from(Rectangle::new(2., 2.));
+        copy.asset_usage = RenderAssetUsages::MAIN_WORLD;
+        app.world_mut().resource_mut::<Assets<Mesh>>().insert(&handle, copy).expect("the insert");
+        assert!(!usage(&app).contains(RenderAssetUsages::RENDER_WORLD));
+        for _ in 0..2 {
+            app.update();
+        }
+        assert!(usage(&app).contains(RenderAssetUsages::RENDER_WORLD), "the copy that landed over it is handed over again");
+        assert!(app.world().resource::<MeshHandover>().waiting.is_empty());
     }
 }
