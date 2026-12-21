@@ -1132,10 +1132,11 @@ fn field_progress(output: &str) -> Option<(String, usize, usize)> {
 /// and the walls (`field: walls <map> (n of N)`). Each owns a share of the stage's bar, in the order they run, so a pass counting from 1 again moves the
 /// bar on and never back. Shares from measured times: the maps about 39 minutes on 8 workers, the water pass about 24 minutes one map at a time; the walls
 /// pass follows the water pass and is short (taken as a twentieth of the water pass's time).
-// ONE place for the shares: the three must add up to 1 (a test holds it); the water pass's PR sets them again when the pass gets short.
-const SCENERY_MAPS_SHARE: f32 = 0.62;
-const SCENERY_WATER_SHARE: f32 = 0.37;
-const SCENERY_WALLS_SHARE: f32 = 0.01;
+// ONE place for the shares (they add up to 1; a test holds it). Seconds of a whole run on 8 workers: maps 2305 (156 parts, 6.15 workers busy); water pass
+// 1440 one map at a time = 1440 / 8 = 180 through the pool; walls about a twentieth of the water pass, 72 / 8 = 9; total 2494: 0.924 / 0.072 / 0.004.
+const SCENERY_MAPS_SHARE: f32 = 0.924;
+const SCENERY_WATER_SHARE: f32 = 0.072;
+const SCENERY_WALLS_SHARE: f32 = 0.004;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum SceneryPass {
