@@ -1903,7 +1903,7 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
                 let alpha: [f32; 4] = std::array::from_fn(|n| joint_alpha(&g.holes, nx, nz, at[n].0 as i32, at[n].1 as i32));
                 if alpha.iter().any(|a| *a > 0.) {
                     let split = joint_diagonal(alpha);
-                    let mut lay = |buf: &mut (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>), up: f32, tinted: bool, a_of: &dyn Fn(usize) -> f32| {
+                    let lay = |buf: &mut (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>), up: f32, tinted: bool, a_of: &dyn Fn(usize) -> f32| {
                         let first = buf.0.len() as u32;
                         for (n, p) in corners.iter().enumerate() {
                             let t = if tinted { tint(p.x, p.z) } else { [1., 1., 1.] };
