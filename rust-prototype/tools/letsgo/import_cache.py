@@ -315,6 +315,7 @@ RELEASED_FUNCTIONS = (
     ('import_letsgo_kit', 'piece_from_tris'),
     ('scenery_kinds', 'is_glass'),
     ('scenery_kinds', 'is_see_through_glass'),
+    ('import_letsgo_kit', 'blend5_mode'),
     ('import_letsgo_kit', 'whole_model'),
     # lane_fit
     ('lane_fit', '_runs'),
