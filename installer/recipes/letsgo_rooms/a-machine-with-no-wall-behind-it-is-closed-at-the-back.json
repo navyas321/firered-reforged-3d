@@ -1,0 +1,16 @@
+{
+  "id": "a-machine-with-no-wall-behind-it-is-closed-at-the-back",
+  "areas": [
+    "CinnabarIsland_PokemonLab_ExperimentRoom",
+    "CinnabarIsland_PokemonLab_ResearchRoom",
+    "FiveIsland_RocketWarehouse",
+    "PowerPlant",
+    "RocketHideout_B3F",
+    "RocketHideout_B4F",
+    "SafariZone_SecretHouse",
+    "SaffronCity_CopycatsHouse_2F"
+  ],
+  "changes": "A machine or computer that stands in the middle of a room, with no wall behind it, took a model piece whose back is open, so the room saw into its empty back. Such a piece is now a machine of Let's Go's that is closed at the back (the nearest in size), and an open one is kept only where no machine anywhere is closed and fits.",
+  "gains": "the computers and machines standing out in a room show a closed back instead of an open one, in eight rooms",
+  "at": "1.3.1"
+}
