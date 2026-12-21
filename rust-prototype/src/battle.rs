@@ -4710,6 +4710,16 @@ impl Battle {
             self.sure_hit_by[opposite(side)] = Some(side);
         }
     }
+    /// SHED TAIL's way in (sim/pokemon.ts copyVolatileFrom for the one volatile `substitute`): the newcomer has the SUBSTITUTE with the HP it had and nothing else
+    /// of the one that left; everything else is a plain coming in (`enter`).
+    pub fn enter_keeping_substitute(&mut self, side: usize, mon: Mon) {
+        let kept = (self.mons[side].status2 & (1 << 24) != 0).then_some(self.substitute_hp[side]);
+        self.enter(side, mon);
+        if let Some(hp) = kept {
+            self.mons[side].status2 |= 1 << 24;
+            self.substitute_hp[side] = hp;
+        }
+    }
     /// The player's trainer number and name, given by the field as a battle starts (gSaveBlock2Ptr's, which IsOtherTrainer reads).
     /// Without them (a test's battle) every Pokemon is the player's own.
     pub fn set_owner(&mut self, trainer_id: u32, player_name: &str) {

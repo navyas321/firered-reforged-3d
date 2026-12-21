@@ -1,0 +1,7 @@
+{
+  "id": "bd-unused-parts-not-made",
+  "areas": "none",
+  "changes": "The Brilliant Diamond import no longer makes what nothing in the game uses: the female looks (no rule picks a female model), the 2 MB report file, and the landing clip (the game plays none). An install that has them keeps them; nothing is made again for this row",
+  "gains": "",
+  "at": "1.2.2"
+}

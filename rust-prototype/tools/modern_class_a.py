@@ -28,7 +28,7 @@ STAT = {'atk': 'ATTACK', 'def': 'DEFENSE', 'spe': 'SPEED', 'spa': 'SPECIAL_ATTAC
 # Effects the engine authors itself (battle_data.rs: BattleScript_ModernOwn and the like), not FireRed's.
 # added-moves-shields-guards: a status move's one raise of three stages on its user (the simulator's boost of 3, "rose drastically!") is
 # EFFECT_<STAT>_UP_3, the engine's BattleScript_Modern<Stat>Up3 (FireRed's EFFECT_<STAT>_UP_2 script with 3 for its 2).
-MODERN_EFFECTS = {'EFFECT_MODERN_OWN', 'EFFECT_MODERN_COPYCAT', 'EFFECT_MODERN_FIXED', 'EFFECT_MODERN_PHANTOM', 'EFFECT_MODERN_DEFOG', 'EFFECT_MODERN_FLOWER_SHIELD', 'EFFECT_SPECIAL_ATTACK_DOWN_2', 'EFFECT_MODERN_ON_HIT', 'EFFECT_MODERN_TOXIC_THREAD'} | {f'EFFECT_{s}_UP_3' for s in STAT.values()}
+MODERN_EFFECTS = {'EFFECT_MODERN_OWN', 'EFFECT_MODERN_COPYCAT', 'EFFECT_MODERN_FIXED', 'EFFECT_MODERN_PHANTOM', 'EFFECT_MODERN_DEFOG', 'EFFECT_MODERN_FLOWER_SHIELD', 'EFFECT_SPECIAL_ATTACK_DOWN_2', 'EFFECT_MODERN_ON_HIT', 'EFFECT_MODERN_TOXIC_THREAD', 'EFFECT_MODERN_SHED_TAIL'} | {f'EFFECT_{s}_UP_3' for s in STAT.values()}
 # FireRed's stat ids (include/constants/battle.h STAT_ATK ... STAT_EVASION), for MA-3 part 2's extra changes.
 STAT_ID = {'atk': 1, 'def': 2, 'spe': 3, 'spa': 4, 'spd': 5, 'accuracy': 6, 'evasion': 7}
 # Showdown's order of a move's boosts (its boost table's key order), which the lines follow.
@@ -412,6 +412,9 @@ SPECIALS = [
     # SWITCHEROO: the simulator writes TRICK's code again with its own name: FireRed's TRICK, Dark.
     (r"'\[from\] move: Switcheroo'", 'EFFECT_TRICK', ('same_as', 'MOVE_TRICK')),
     (r"target\.setType\('Water'\)", 'EFFECT_MODERN_OWN', (('own', 'soak'), ('line', 'STRINGID_MODERN_SOAK'))),
+    # SHED TAIL (D-1280, design GEN9-EIGHT-MOVES section 8): its own script (BattleScript_ModernShedTail), then the switch after the move (the generator's own
+    # rule takes only `selfSwitch: true`, so this line carries the field); the newcomer keeps the substitute alone (engine: Battle::enter_keeping_substitute).
+    (r"selfSwitch: 'shedtail'", 'EFFECT_MODERN_SHED_TAIL', (('own', 'shed_tail'), ('self_switch', True), ('line', 'STRINGID_MODERN_SHED_TAIL'))),
     # added-moves-terrains: a terrain of the field for five turns (engine: `modernown`, the three terrains' own conditions).
     # added-moves-rooms-gravity-tailwind: the rooms, gravity and tailwind (engine: `modernown`).
     (r"\tpseudoWeather: 'trickroom',", 'EFFECT_MODERN_OWN', (('own', 'trick_room'), ('line', 'STRINGID_MODERN_TRICK_ROOM'))),
