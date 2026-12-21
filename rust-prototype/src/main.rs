@@ -55,6 +55,7 @@ mod hatch_screen;
 mod after_catch;
 mod closing_card;
 mod scripted_battle;
+mod teachy_tv;
 mod heal_screen;
 mod pc_screen;
 mod exhibit;
