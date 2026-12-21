@@ -1251,7 +1251,7 @@ def clip_below(poly, ys, level):
     return [w for w, _ in out] if len(out) >= 3 else []
 
 
-def cut_ground(path, level_of, which=GROUND, edges=None, deep=None, above=None, kinds=None, core=None):
+def cut_ground(path, level_of, which=GROUND, edges=None, deep=None, above=None, kinds=None, core=None, up=None):
     """The file's ground (the materials `which` says of their own name: GROUND, `scenery_kinds.is_ground`) is taken off the cells of `level_of`
     ({(x, z): water level}) where it lies above that level. A triangle that lies on such cells alone goes when its middle is above the level
     (a frozen map's mesh: its index list is made shorter in place, nothing else of the file moves). BUG-28b42c09: a triangle that lies on
@@ -1269,7 +1269,10 @@ def cut_ground(path, level_of, which=GROUND, edges=None, deep=None, above=None, 
     W7 (BUG-c3924eae): `deep` ({(x, z): the water's level}, FireRed's water cells), when given, also takes the ground that lies wholly more than BED
     under the level of its cell (every corner of the piece of the triangle on the cell): Let's Go's pond is water at -0.5 over a bed ground at
     -2.0, and it showed through the water's 0.9 alpha as a dark rectangle beside the cells FireRed adds, which have no ground under them.
-    The ground above the level is cut only where `level_of` says so, as before."""
+    The ground above the level is cut only where `level_of` says so, as before.
+
+    CAVE-FALLS-STAIRS part S: `up` (a normal y), when given, makes only the triangles that face up by more than it candidates: a cave's floor is cut over the
+    cells of its stairs and the walls beside them stay (`level_of` of -inf takes the whole of the floor there)."""
     deep = deep or {}
     # BUG-c3924eae (v3, count 2): on a water cell of a pond with added water that Let's Go's own water covers (`above`: {(x, z): level}, the
     # map's own cells of `deep`), a piece of ground over the water's level goes as on any other water cell: nothing but water stands above the water.
@@ -1315,6 +1318,9 @@ def cut_ground(path, level_of, which=GROUND, edges=None, deep=None, above=None, 
                     return n_old + len(made) - 1
                 for t in range(0, len(idx) - 2, 3):
                     ks = idx[t:t + 3]
+                    if up is not None and terrain.tri_normal_y([pos[k] for k in ks]) <= up:
+                        keep += ks
+                        continue
                     corners = [(pos[k][0], pos[k][2]) for k in ks]
                     xs, zs = [c[0] for c in corners], [c[1] for c in corners]
                     near = {(cx, cz) for cx in range(math.floor(min(xs) + 0.5), math.floor(max(xs) + 0.5) + 1)

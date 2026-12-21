@@ -3146,3 +3146,81 @@ def fall_grid(grid, res, plans):
                 if cell_of((i + 0.5) / res - 0.5, z) in p['cells']:
                     row[i] = round(p['head'] + (p['foot'] - p['head']) * (z - p['north']) / (p['south'] - p['north']), 3)
     return out
+
+
+STAIRS_BEHAVIOUR = 0x2A
+OWN_TREADS = 0.6      # a floor whose up-facing area is this share level (within TREAD_FLAT) over a run already has Let's Go's own treads
+TREAD_FLAT = 0.02
+TREADS_A_CELL = 4      # treads laid a cell: one a sample (res 4)
+
+
+def _tri_area_up(tri):
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = tri
+    ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az)      # y of the cross product (up-facing when positive in this winding or its mirror)
+    return abs(ny) / 2.0
+
+
+def cave_stairs(fm, grid, res, floor_tris):
+    """CAVE-FALLS-STAIRS part S: the treads of a cave's stairs (0x2A) where the model's own floor over them has none. Each run (a patch of stairs cells in a
+    row or column with a walkable cell at both ends) gets TREADS_A_CELL treads a cell from its low end to its high end, the tops stepping evenly between
+    the ground at 0.625 before the run and at 0.625 after it (stairs_slope's own ends). `floor_tris` are the model's floor triangles (tiles, ((x, y, z) x 3)).
+    Where 60% (OWN_TREADS) or more of the floor's up-facing area over the run lies level the floor is left. Returns dict(treads=[dict(top=(x0, z0, x1, z1, y))],
+    risers=[dict(riser=(x0, z0, x1, z1, y0, y1))], cut=[the floor triangles over the cells of a run that is given treads], cells={those cells and the cells at the flight's two ends}, flats=[dict(cell, y): those two cells, to be laid level at the flight's end height]); each tread
+    and riser also names its run's `cell` at the low end (the floor material of that cell is the tread's)."""
+    import terrain
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    stairs = {(i % w, i // w) for i, b in enumerate(fm.get('behaviors') or []) if b == STAIRS_BEHAVIOUR}
+    out = dict(treads=[], risers=[], cut=[], cells=set(), flats=[])
+    for group in patches(stairs):
+        for axis in (1, 0):
+            other = 1 - axis
+            runs = []
+            ok = True
+            for k in sorted({c[other] for c in group}):
+                vs = sorted(c[axis] for c in group if c[other] == k)
+                if vs[-1] - vs[0] + 1 != len(vs):
+                    ok = False
+                    break
+                runs.append((k, vs[0], vs[-1]))
+            at = lambda k, v, axis=axis: (k, v) if axis == 1 else (v, k)
+            if not ok or not all(walkable(fm, *at(k, a - 1)) and walkable(fm, *at(k, b + 1)) and at(k, a - 1) not in stairs and at(k, b + 1) not in stairs for k, a, b in runs):
+                continue
+            for k, a, b in runs:
+                cells = {at(k, v) for v in range(a, b + 1)}
+                mine = [t for t in floor_tris if cell_of(sum(v[0] for v in t) / 3, sum(v[2] for v in t) / 3) in cells]
+                up = [t for t in mine if _tri_area_up(t) > 0]
+                total = sum(_tri_area_up(t) for t in up)
+                level = sum(_tri_area_up(t) for t in up if max(v[1] for v in t) - min(v[1] for v in t) <= TREAD_FLAT)
+                if total and level >= OWN_TREADS * total:
+                    continue
+                A = terrain.sample(res, grid, *at(k, a - 0.625))
+                B = terrain.sample(res, grid, *at(k, b + 0.625))
+                n = (b - a + 1) * TREADS_A_CELL
+                low_cell = at(k, a) if B >= A else at(k, b)
+                step = (B - A) / n
+                sign = 1 if B >= A else -1
+                for q in range(n):
+                    # along the axis, from the run's low end: tread q covers [t0, t1]; its top is the (q+1)th level
+                    lo_end, hi_end = (a - 0.5, b + 0.5) if sign > 0 else (b + 0.5, a - 0.5)
+                    t0 = lo_end + sign * q / TREADS_A_CELL
+                    t1 = t0 + sign / TREADS_A_CELL
+                    y = round(min(A, B) + abs(step) * (q + 1), 3)
+                    p0, p1 = (min(t0, t1), max(t0, t1))
+                    box = (k - 0.5, p0, k + 0.5, p1) if axis == 1 else (p0, k - 0.5, p1, k + 0.5)
+                    x0, z0, x1, z1 = (box[0], box[1], box[2], box[3]) if axis == 1 else (box[0], box[1], box[2], box[3])
+                    if axis == 1:
+                        x0, x1, z0, z1 = k - 0.5, k + 0.5, p0, p1
+                        edge = (x0, z0 if sign > 0 else z1, x1, z0 if sign > 0 else z1)
+                    else:
+                        x0, x1, z0, z1 = p0, p1, k - 0.5, k + 0.5
+                        edge = (x0 if sign > 0 else x1, z0, x0 if sign > 0 else x1, z1)
+                    out['treads'].append(dict(top=(x0, z0, x1, z1, y), cell=low_cell))
+                    out['risers'].append(dict(riser=edge + (round(y - abs(step), 3), y), cell=low_cell))
+                out['cut'].extend(mine)
+                out['cells'] |= cells
+                # the cell a flight begins at and the cell it ends at lie level with the flight's end (the bend is the flight's own)
+                for end, y in ((at(k, a - 1), A), (at(k, b + 1), B)):
+                    out['flats'].append(dict(cell=end, y=round(y, 3)))
+                    out['cells'].add(end)
+            break
+    return out
