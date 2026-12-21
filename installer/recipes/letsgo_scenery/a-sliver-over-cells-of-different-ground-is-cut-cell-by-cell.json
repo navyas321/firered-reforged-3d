@@ -1,0 +1,14 @@
+{
+  "id": "a-sliver-over-cells-of-different-ground-is-cut-cell-by-cell",
+  "areas": [
+    "lavender",
+    "route22",
+    "route23",
+    "route3",
+    "route4",
+    "saffron_connection"
+  ],
+  "changes": "A long thin piece of one map's ground or rock that lay past its edge over several cells of the neighbour at different heights was judged by its middle cell alone: Route 23's cliff slivers, eleven tiles long, stayed a metre over Route 22's low cells because their middle lay over its high terrace, and hung in the air as a long brown strip north of the path. Each part now goes by the height of the cell it lies over.",
+  "gains": "no long brown strip hangs in the air past a map's edge, on six maps",
+  "at": "1.3.1"
+}

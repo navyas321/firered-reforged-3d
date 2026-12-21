@@ -563,3 +563,37 @@ def test_a_cliff_with_a_side_picture_set_reads_the_side_set_upright_and_other_fa
     assert near(got['a|cliff02_area02'], [(0.0, 1.0), (1.0, 0.75), (0.5, 0.0)])
     assert near(got['b|grass01_com'], uv0) and near(got['c|cliff02_area02'], uv0)
     assert near([uv for _, _, uv in stand_in.glb_faces(path)][0], uv0)      # the plain read is unchanged
+
+
+def test_two_walls_of_different_height_have_a_face_between_them():
+    """icefall-dunsparce: a terrace step is two wall cells side by side whose tops differ (the ground under them rises); the face between them, from
+    the lower top to the higher, was never made (a side was made only against a cell that is no wall), so the step stood open and black under its top
+    (Icefall Cave 1F). Hand-made row: floor, wall (ground 0), wall (ground 1), floor."""
+    fm = made(['.XX.'], 'secondary/cave')
+    is_wall = lambda x, z: fm['tiles'][z][x] == 'X'
+    ground = lambda x, z: 1.0 if x > 1.5 else 0.0
+    faces = stand_in.made_faces(fm, ground, dict(wall_height=2.0), is_wall)
+    # the cells' tops: wall (1, 0) at 0 + 2, wall (2, 0) at 1 + 2; the face lies on their shared edge x = 1.5 between y 2 and 3
+    between = [q for q in faces['wall'] if all(abs(p[0] - 1.5) < 1e-6 for p in q)]
+    assert between, 'no face on the edge between the two walls'
+    ys = sorted({round(p[1], 6) for q in between for p in q})
+    assert ys == [2.0, 3.0], ys
+    # two walls of one height need none
+    flat = stand_in.made_faces(fm, lambda x, z: 0.0, dict(wall_height=2.0), is_wall)
+    assert not [q for q in flat['wall'] if all(abs(p[0] - 1.5) < 1e-6 for p in q)]
+
+
+def test_a_ladder_stands_against_the_holes_far_edge_in_an_open_shaft():
+    """sevii-cave-slabs: Let's Go's offset of its ladder from the warp's cell (read from Diglett's Cave's rooms: (-0.30, -0.185)), kept inside the cell's width
+    and with the piece's near face not past the cell's middle, where RED arrives; the ladder's cell has no floor and four walls and a bottom."""
+    dx, dz = stand_in.ladder_stand()
+    w, d = stand_in.LADDER_SIZE
+    assert -0.5 - 1e-9 <= dx - w / 2 and dx + w / 2 <= 0.5 + 1e-9, dx
+    assert dz + d / 2 <= 1e-9 and dz < -0.2, dz
+    fm = made(['...', '.l.', '...'], 'secondary/cave')
+    faces = stand_in.made_faces(fm, lambda x, z: 0.0, dict(wall_height=2.0), lambda x, z: False, (), (), shafts={(1, 1)})
+    floors = [q for q in faces['floor'] if all(abs(p[0] - 1) <= .5 and abs(p[2] - 1) <= .5 for p in q)]
+    assert [round(q[0][1], 6) for q in floors] == [-stand_in.SHAFT_DEPTH], floors        # no floor on the cell, only its bottom
+    sides = [q for q in faces['wall'] if all(p[1] <= 1e-9 for p in q) or (min(p[1] for p in q) < 0)]
+    assert len(sides) == 4, sides
+    assert all(min(p[1] for p in q) == -stand_in.SHAFT_DEPTH and max(p[1] for p in q) == 0.0 for q in sides)

@@ -15,6 +15,20 @@ def made_map(rows, **kw):
                      connections=[], props=[]), **kw)
 
 
+def test_a_cave_fill_takes_no_stone_with_grass_on_it_and_keeps_the_bare_ones():
+    def stone(*mats):
+        return dict(kind='rock', tris=[(m, ((0, 0, 0), (1, 0, 0), (0, 1, 0))) for m in mats], bbox=(0, 1, 0, 1), centre=(0.5, 0.5))
+    grassy = stone('rock01_com_grass01_com|rock01_com', 'rock01_com_grass01_com|grass01_com')
+    bare = stone('rock01_com|rock01_com')
+    assert area_rules.has_grass(grassy) and not area_rules.has_grass(bare)
+    pool = [('road020_00', [grassy, bare]), ('road003_00', [grassy])]
+    got = area_rules.bare_stones(True, pool)
+    assert got == [('road020_00', [bare]), ('road003_00', [])], got
+    assert area_rules.bare_stones(False, pool) == pool, 'an outdoor map keeps its grassy stones'
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
+    assert "rocks_by_model[:] = area_rules.bare_stones(cave, rocks_by_model)" in src
+
+
 def test_seam_is_the_middle_of_the_overlap():
     # Route 2's way: a south model on rows 40-79 and a north model on rows 0-49 of a 24 x 80 map.
     south, north = [0, 24, 40, 80], [0, 24, 0, 50]
@@ -762,6 +776,37 @@ def test_a_model_fence_on_the_border_of_a_fence_row_covers_the_cells_it_borders(
     assert got == [(16, 26), (17, 26), (19, 26), (20, 26), (21, 26)], got
 
 
+def _route4_fence_row():
+    # Route 4 (97..107, 5): FireRed's fence row 5 (water, row 6, below it); Let's Go's rails of that fence stand at z 5.72 to 5.78, 0.75 off, over x 97.25..107.75,
+    # with posts every cell on the same line.
+    fm = made_map(['.' * 110] * 9, fence_metatiles=[230])
+    w = 110
+    for x in range(97, 108):
+        fm['tiles'][5] = fm['tiles'][5][:x] + 'X' + fm['tiles'][5][x + 1:]
+        fm['cells'][5 * w + x] = 230
+    rails = [((97.25, 5.72), (107.75, 5.72), (107.75, 5.78)), ((97.25, 5.72), (107.75, 5.78), (97.25, 5.78))]
+    posts = [((x - 0.09, 5.70), (x + 0.09, 5.70), (x + 0.09, 5.80)) for x in range(98, 108)]
+    return fm, [[0.0] * w for _ in range(9)], rails, posts
+
+
+def test_a_model_fence_that_runs_along_a_fence_row_within_a_cell_is_that_rows_fence():
+    """Route 4 (97..107, 5) (decided 12-21): Let's Go's rails 0.75 off FireRed's fence row, beside all of it: one fence there, Let's Go's own, so the fence fill and
+    the game's own pickets (walls file) lay none."""
+    fm, cover, rails, posts = _route4_fence_row()
+    got = area_rules.fence_cells_a_model_fence_stands_on(fm, cover, rails + posts)
+    assert got == [(x, 5) for x in range(97, 108)], got
+
+
+def test_a_model_fence_two_cells_off_or_beside_little_of_the_row_is_not_its_fence():
+    fm, cover, rails, posts = _route4_fence_row()
+    far = [((97.25, 6.3), (107.75, 6.3), (107.75, 6.36))]
+    assert area_rules.fence_cells_a_model_fence_stands_on(fm, cover, far) == [], 'a rail 1.3 cells off the row is another fence'
+    past = [((90.0, 5.72), (100.0, 5.72), (100.0, 5.78))]      # 3.5 of its 10 tiles lie beside the row's cells: not most of it
+    assert area_rules.fence_cells_a_model_fence_stands_on(fm, cover, past) == []
+    short = [((101.0, 5.72), (103.0, 5.72), (103.0, 5.78))]    # all of its length beside three cells of the row
+    assert area_rules.fence_cells_a_model_fence_stands_on(fm, cover, short) == [(101, 5), (102, 5), (103, 5)]
+
+
 def test_posts_alone_are_not_the_cells_fence():
     """route2-fence-posts: Route 2 (16..21,26) in 1.3.0 had only the six posts left (the cull took the rails, whose middle z 26.5 is on row 27): the posts
     counted as the cells' fence and the fill stood none, so six thin sticks stood in the grass. A post, or its side, is not a fence piece."""
@@ -984,3 +1029,92 @@ def test_the_made_rock_cells_of_a_sevii_map_are_listed_for_the_camera_boom_and_o
     fm['fence_metatiles'] = [244]
     assert import_letsgo_field.made_rock_cells(fm, built={(2, 0)}) == [[1, 0]]
     assert import_letsgo_field.made_rock_cells(made_map(['...']), built=()) == []
+
+
+# --- safari-cells part 1: a kindless cell inside a building's bounding box that nothing of the building stands on ---------------------------
+
+def test_a_kindless_cell_in_a_buildings_box_with_nothing_over_it_takes_a_mound():
+    # Cinnabar (12,11) and (16,11), and 37 more on 16 maps: FireRed blocks them, no kind, beside a walked cell; the building's bounding box holds
+    # them (building_cells) but no triangle of it stands over them (cover 0.0): the box is only its bounding rectangle, so they take the mound.
+    dry = [[0.0, 0.0], [0.0, 0.0]]
+    got = area_rules.bare_kindless({(0, 1), (1, 1)}, dry, line_cells=set(), building_cells={(0, 1), (1, 1)})
+    assert got == {(0, 1), (1, 1)}, got
+
+
+def test_a_kindless_cell_a_building_stands_over_a_little_stays_with_the_building():
+    dry = [[0.0, 0.0], [0.0, 0.25]]
+    got = area_rules.bare_kindless({(0, 1), (1, 1)}, dry, line_cells=set(), building_cells={(0, 1), (1, 1)})
+    assert got == {(0, 1)}, got       # (1,1): a wall reaches 0.25 into it, so the building keeps it
+
+
+def test_a_kindless_cell_a_line_piece_holds_or_half_covered_keeps_what_it_has():
+    dry = [[0.5, 0.0], [0.0, 0.0]]
+    got = area_rules.bare_kindless({(0, 0), (0, 1), (1, 1)}, dry, line_cells={(0, 1)}, building_cells=set())
+    assert got == {(1, 1)}, got       # (0,0) half covered, (0,1) held by a line piece
+
+
+def test_saffron_road_squares_a_shadow_decal_is_no_part_of_a_thing_a_fill_plants():
+    # saffron-road-squares (BUG-37debd39): Saffron's connection held 64 copies of a 112-triangle shadow decal (0.08 x 0.05 triangles, blended: black squares on the road)
+    # in its fills: `things` joins a tree's shadow to its tree, and a shadow with no trunk near is a "tree" of its own, which the fill planted. A thing a fill plants
+    # carries none of the decal parts (the game draws no shadow of its own for the planted thing), and a thing of nothing else is no thing.
+    trunk = part('tree', (0, 0), ('area02_tree1_tree_miki',))
+    crown = part('tree', (0.2, 0.1), ('area02_tree1_leaf',))
+    shade = part('walk', (0.1, 0.1), ('shadow01_01_2|shadow01_01',))
+    lone = part('walk', (9, 9), ('shadow01_01_2|shadow01_01',))
+    made = [t for t in area_rules.things([trunk, crown, shade, lone]) if t['kind'] == 'tree']
+    assert any(p is lone for t in made for p in t['parts']), 'the decal alone is a thing (a tree) today'
+    pool = area_rules.sources([('m', made)], 'tree')
+    names = [n for _, t in pool for p in t['parts'] for n, _ in p['tris']]
+    assert names and not any('shadow' in n for n in names), names
+    assert len(pool) == 1 and {p['key'] for p in pool[0][1]['parts']} == {trunk['key'], crown['key']}
+
+
+def test_seafoam_plates_a_ceiling_piece_is_no_rock_fill():
+    # seafoam-b3f-plates: Seafoam's fills were all `tenjo_01` parts (the cave's roof): slabs and cubes standing on the floor. A part wholly in a
+    # ceiling picture is no boulder; a rock of the same size in a rock picture still is.
+    def part(material, n):
+        tris = [(material, ((0.0, 0.0, 0.0), (0.6, 0.0, 0.0), (0.0, 0.6, 0.6))), (material, ((0.6, 0.0, 0.0), (0.6, 0.6, 0.6), (0.0, 0.6, 0.6))),
+                (material, ((0.0, 0.0, 0.6), (0.6, 0.0, 0.6), (0.3, 0.6, 0.3)))]
+        xs = [v[0] for _, tr in tris for v in tr]
+        zs = [v[2] for _, tr in tris for v in tr]
+        bbox = (min(xs), max(xs), min(zs), max(zs))
+        return dict(group=0, first=n * 8, path='x', tris=tris, bbox=bbox, centre=((bbox[0] + bbox[1]) / 2, (bbox[2] + bbox[3]) / 2),
+                    low=0.0, key=(0, n * 8), kind='rock')
+    ceiling, rock = part('tenjo_01_r020d01_01|tenjo_01_r020d01', 0), part('rock03_r020d01', 1)
+    assert area_rules.is_ceiling(ceiling) and not area_rules.is_ceiling(rock)
+    assert area_rules.boulders([ceiling, rock], cave=True) == [rock]
+    assert area_rules.boulders([ceiling], cave=True) == []
+
+
+def _route5_fence_column():
+    # Route 5 (19, 0..8): FireRed's fence column (metatile 230) with a gap at (19,3). The model's fence there ends in a rail 0.59 long ACROSS the column
+    # (x 18.35 to 18.94 at z 3.4, its post at x 18.76 to 18.94): the cut took the rest of that fence off the walked cells to the west, and this end stood
+    # loose over the blocked cell, so the cell counted as covered and the fill laid no fence there.
+    fm = made_map(['.' * 24] * 10, fence_metatiles=[230])
+    w = 24
+    for z in range(0, 9):
+        fm['tiles'][z] = fm['tiles'][z][:19] + 'X' + fm['tiles'][z][20:]
+        fm['cells'][z * w + 19] = 230
+    return fm, [[0.0] * w for _ in range(10)]
+
+
+def test_a_rail_across_the_fence_column_is_no_fence_cell_s_fence_and_is_left_over():
+    fm, cover = _route5_fence_column()
+    stub = [((18.35, 3.37), (18.85, 3.37), (18.85, 3.43)), ((18.85, 3.35), (18.94, 3.35), (18.94, 3.45))]
+    cells, loose = area_rules.whole_fence_cells(fm, stub)
+    assert cells == set(), cells
+    assert sorted(loose) == [0, 1], 'the stub is taken away and the fill lays the cell its fence'
+    assert area_rules.fence_cells_a_model_fence_stands_on(fm, cover, stub) == []
+
+
+def test_a_rail_along_the_fence_column_still_covers_its_cells():
+    fm, cover = _route5_fence_column()
+    along = [((18.97, 4.4), (19.03, 4.4), (19.03, 5.5))]
+    cells, loose = area_rules.whole_fence_cells(fm, along)
+    assert (19, 4) in cells and (19, 5) in cells and loose == []
+    # a rail that turns the fence's corner: its row has a fence cell beside the one it stands on
+    fm['tiles'][3] = fm['tiles'][3][:20] + 'X' + fm['tiles'][3][21:]
+    fm['cells'][3 * 24 + 20] = 230
+    across = [((19.0, 3.4), (20.0, 3.4), (20.0, 3.45))]
+    cells, loose = area_rules.whole_fence_cells(fm, across)
+    assert (20, 3) in cells and loose == []

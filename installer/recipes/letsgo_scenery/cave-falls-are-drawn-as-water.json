@@ -1,0 +1,11 @@
+{
+  "id": "cave-falls-are-drawn-as-water",
+  "areas": [
+    "icefall_cave_entrance",
+    "kindle_road_ember_spa",
+    "seafoam_islands_b3f"
+  ],
+  "changes": "A cave's waterfalls were bare rock and cave floor: no water ran down them. Each fall is now one sheet of the cave's water from its head to its foot, and the floor over a fall is the straight slope between them that one climbs.",
+  "gains": "the falls of Seafoam Islands B3F, Icefall Cave and the Ember Spa show water running down",
+  "at": "1.3.1"
+}

@@ -33,7 +33,7 @@ def read_kind(romfs, r):
     mesh = dict(name='Body', pos=[br.convert_vertex(v) for v in ((0, 0, 0), (1, 0, 0), (0, 1, 0))], nrm=[br.convert_vertex((0, 0, 1))] * 3,
                 uv=[(0, 1), (1, 1), (0, 0)], joints=[(0, 0, 0, 0)] * 3, weights=[(1.0, 0, 0, 0)] * 3, skin_nodes=[2], ibm=[ibm],
                 prims=[(br.convert_triangles([(0, 1, 2)]), 0)], hidden=False)
-    png = tr.tiny_png()[:-12] + bytes([r['MonsNo'] % 256, r['Rare'], r['Sex'], 7]) * 3 if r['Rare'] else tr.tiny_png()[:-12] + bytes([r['MonsNo'] % 256]) * 12
+    png = tr.tiny_png(r['MonsNo'] % 100 + 100 * (1 + r['Sex'] % 2) if r['Rare'] else r['MonsNo'] % 100)
     mat = tr.material('Body', png, (br.GL_MIRROR, br.GL_REPEAT))
     clip = bc.Clip(tr.walk_clip())
     chosen = {role: ('ba20_buturi01' if role == 'Attack' else 'fi20_walk01', clip) for role in ('Idle', 'Walk', 'Run', 'Attack', 'Hurt')}

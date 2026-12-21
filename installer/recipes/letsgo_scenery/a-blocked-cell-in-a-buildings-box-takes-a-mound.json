@@ -1,0 +1,24 @@
+{
+  "id": "a-blocked-cell-in-a-buildings-box-takes-a-mound",
+  "areas": [
+    "celadon",
+    "cerulean",
+    "cinnabar_island",
+    "five_island",
+    "four_island",
+    "fuchsia",
+    "indigo_plateau",
+    "lavender",
+    "route10",
+    "route4",
+    "saffron",
+    "seven_island",
+    "three_island",
+    "two_island",
+    "vermilion",
+    "viridian"
+  ],
+  "changes": "The cells FireRed blocks beside a building's front, where the building itself stands nothing, were left as bare ground. They now take a rock mound like the other blocked cells you meet.",
+  "gains": "no empty patch that blocks you beside a house front",
+  "at": "1.3.1"
+}

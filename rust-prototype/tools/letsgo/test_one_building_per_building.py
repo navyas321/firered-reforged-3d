@@ -413,7 +413,8 @@ def test_a_made_celadon_has_one_building_for_the_mansion_and_nothing_round_its_b
     # SF-4f: the back door one goes in by, (30, 4), is not drawn by the mansion, whose back stops short of (30, 5); no stand-in opening north
     # fits behind it (SF-4e), and next/0.17.0's there, Bill's house, stands round the cell one steps out onto (SF-4d beats the bound), so none
     # stands there
-    assert (30.0, 4.0) not in by_tile and [30.0, 4.0] in fit.get('no_building', [])
+    # BUILDING-BACKS-1221: it stays undrawn by a building of its own, and now has a BACK (the mansion's own parts carried to its face): not the kit's panel
+    assert (30.0, 4.0) not in by_tile and [30.0, 4.0] not in fit.get('no_building', []) and [30.0, 4.0] in [b_['tile'] for b_ in fit.get('backs', [])]
     assert not [b for b in fit['standins'] if tuple(b['tile']) in ((29.0, 5.0), (30.0, 4.0), (31.0, 5.0))]
     # the boxes the camera reads: none holds a cell of the path behind the mansion (x 27..41, rows 2 and 3)
     boxes = json.load(open(os.path.join(folder, 'celadon_height.json'), encoding='utf-8'))['buildings']

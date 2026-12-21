@@ -1,0 +1,20 @@
+{
+  "id": "a-walked-cell-with-no-ground-in-the-finished-files-is-the-games-ground",
+  "areas": [
+    "celadon",
+    "fuchsia",
+    "route12",
+    "route16",
+    "route20",
+    "route21_north",
+    "route21_south",
+    "route22",
+    "route23",
+    "route24",
+    "ssanne_exterior",
+    "vermilion"
+  ],
+  "changes": "A later step of the import could open a gap in a map's ground over a cell one walks on, and the game drew nothing there, so the stone and water under it showed (Route 12: grey and blue squares in the dirt beside the pier). The last step of the import now marks every walked sample that has no ground and no mark as ground the game draws itself; a pier's or bridge's own cells over water get none, and cave maps are left as they are.",
+  "gains": "Route 12's pier and eleven other maps lose gaps in the ground over paths",
+  "at": "1.3.1"
+}

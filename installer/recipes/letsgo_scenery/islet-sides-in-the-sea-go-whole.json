@@ -1,0 +1,11 @@
+{
+  "id": "islet-sides-in-the-sea-go-whole",
+  "areas": [
+    "route20",
+    "route21_north",
+    "route21_south"
+  ],
+  "changes": "The donor's islets stand in FireRed's sea. A piece of an islet's block or cliff (its vertical sides, its sloped sand and its striped underside, one piece wherever the triangles share corners) (the donor's sand cliff and block) whose foot is a closed ring, at least 7 in 10 of it beside water, now goes whole, where it was cut triangle by triangle and left wedges, spikes and a striped band above the sea. The bank skirt closes the edge.",
+  "gains": "Route 21 South's islets no longer show sand wedges or a striped underside above the sea",
+  "at": "1.3.1"
+}

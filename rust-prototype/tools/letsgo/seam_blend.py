@@ -166,14 +166,15 @@ def blend_at(fm, residuals, x, z, rows=3):
     return total
 
 
-def blend_edges(fm, grid, res, residuals, rows=3):
+def blend_edges(fm, grid, res, residuals, rows=3, deck_rows=None):
     """WR-7: where two neighbours disagree, the ground is blended toward each edge's own height over the three rows
-    nearest it, so no step is left at any seam (blend_at, one connection after the other, each rounded as it is added)."""
+    nearest it, so no step is left at any seam (blend_at, one connection after the other, each rounded as it is added).
+    `deck_rows` ({direction: rows}, deck_level.deck_rows): a border a bridge's deck crosses is blended over the deck's own run, one straight tilt."""
     H, W = len(grid), len(grid[0])
     for c, cells in residuals:
         for j in range(H):
             for i in range(W):
                 x, z = (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
-                add = blend_at(fm, [(c, cells)], x, z, rows)
+                add = blend_at(fm, [(c, cells)], x, z, (deck_rows or {}).get(c['direction'], rows))
                 if add:
                     grid[j][i] = round(grid[j][i] + add, 3)

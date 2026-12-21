@@ -14,6 +14,7 @@ import json
 import math
 import os
 import struct
+import glb_stage
 import threading
 import time
 
@@ -323,7 +324,150 @@ def spare_takes(door, tile):
     return holds and side <= 1.0
 
 
-def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=3.0, cave=False, spare=()):
+OWN_FRONT_HEIGHT = 1.5      # OB-3 (c): the front of a building's walls is read on what stands within this over its lowest point
+OWN_FRONT_BAND = 0.6        # ... and within this of the side that faces the entry's way out
+OWN_DOOR_WIDTH = 1.0        # the door set on the front's middle: one cell wide
+OWN_MAX_SIDE = 12.0         # OB-2: a box with a side over this is a town's worth of houses touching, no building (Saffron's 41 x 48): no entry takes it
+OWN_MIN_AREA = 6.0          # OB-2: a box under this many cells (Saffron's 1 x 0.9 prop at (22, 11)) is no building to live in
+OWN_SKIP_KINDS = ('gate',)  # OB-2 (first change): a gate's entry is not paired by the building rule (Saffron's gate houses, Route 12's gate: OB-2's second change, D-1126a)
+
+
+def way_side(fm, entry):
+    """OB-3 (c): the side of a building that faces an entry's way out ('up', 'down', 'left', 'right'): an arrow warp's cell says it (one walks in the way the
+    arrow points, so the way out is the other side), else the side most of the cells beside the entry's cells one walks on are on; None when no side has more."""
+    if entry.get('arrow'):
+        return OPPOSITE[entry['arrow']]
+    cells = {tuple(c) for c in entry['cells']}
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    count = {}
+    for x, z in cells:
+        for side, (dx, dz) in (('up', (0, -1)), ('down', (0, 1)), ('left', (-1, 0)), ('right', (1, 0))):
+            nx, nz = x + dx, z + dz
+            if (nx, nz) not in cells and 0 <= nx < w and 0 <= nz < h and fm['tiles'][nz][nx] not in 'XW':
+                count[side] = count.get(side, 0) + 1
+    top = max(count.values()) if count else 0
+    best = [s for s, n in count.items() if n == top]
+    return best[0] if len(best) == 1 else None
+
+
+def refuses(entry_kind, door_kind):
+    """#11 (G25), OB-4 (i): a hut's entry never takes a gate's door, and a hut's own door (`gate02_entrance`, `bldg_gate02`: the Underground Path's) takes only a hut's entry."""
+    return (entry_kind == 'hut' and door_kind == 'gate') or (door_kind == 'hut' and entry_kind != 'hut')
+
+
+def box_gap(tile, box):
+    """The distance from an entry's cell to a box (x0, x1, z0, z1): 0 inside it."""
+    x, z = tile
+    return math.hypot(max(box[0] - x, 0.0, x - box[1]), max(box[2] - z, 0.0, z - box[3]))
+
+
+def front_door(verts, side):
+    """OB-3 (c): a door on the middle of the front of a building's walls. `verts`: the building's vertices (x, y, z); `side`: the side that faces the way out.
+    Of the vertices within OWN_FRONT_HEIGHT over the lowest, those within OWN_FRONT_BAND of that side: the middle of their extent along it. A door
+    dict as `doors()` makes them (found False, no parts of its own)."""
+    low = min(v[1] for v in verts) + OWN_FRONT_HEIGHT
+    walls = [v for v in verts if v[1] <= low]
+    ax = 0 if side in ('up', 'down') else 2      # the axis the side runs along
+    at = {'down': max(v[2] for v in walls), 'up': min(v[2] for v in walls), 'right': max(v[0] for v in walls), 'left': min(v[0] for v in walls)}[side]
+    key = 2 if side in ('up', 'down') else 0
+    front = [v for v in walls if abs(v[key] - at) <= OWN_FRONT_BAND] or walls
+    mid = (min(v[ax] for v in front) + max(v[ax] for v in front)) / 2
+    hw = OWN_DOOR_WIDTH / 2
+    if side == 'down':
+        box = (mid - hw, mid + hw, at - 0.1, at)
+    elif side == 'up':
+        box = (mid - hw, mid + hw, at, at + 0.1)
+    elif side == 'right':
+        box = (at - 0.1, at, mid - hw, mid + hw)
+    else:
+        box = (at, at + 0.1, mid - hw, mid + hw)
+    return dict(centre=((box[0] + box[1]) / 2, (box[2] + box[3]) / 2), bbox=box, opening=side, found=False)
+
+
+MADE_FRONT = 'own_building:'      # the node name of a door that is no doorway of the model: the middle of a building's front wall (own_building_pairs); no panel hangs in it
+
+
+def own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, limit, cave, log, map_id):
+    """OB-2 (OWN-BUILDINGS-1221): after the doors are paired as they are, each entry still unmatched takes the nearest building of the map's own model that
+    no door holds, by the gap between the entry's cell and the building's box, nearest first, one to one, within `limit`. A building is the building
+    parts that touch (a quarter tile) of the groups no paired door holds. Its door, in this order (OB-3): (a) a drawn door of the model no entry took,
+    however far, that stands in its box; (c) the middle of the front of its walls, on the side that faces the entry's way out. `pairs` and `found` get
+    the new pairs; returns the buildings taken: [(entry index, door index, [group])]."""
+    groups = {}
+    for p in all_parts:
+        if is_building(p) and not is_door(p) and not is_sign(p, cave):
+            groups.setdefault(p['group'], []).extend(p['verts'])
+    paired = [found[i]['centre'] for i in pairs]
+    free = {}
+    for gi, vs in groups.items():
+        x0, x1, z0, z1 = _bbox(vs)
+        held = [c for c in paired if x0 - 0.6 <= c[0] <= x1 + 0.6 and z0 - 0.6 <= c[1] <= z1 + 0.6]
+        if not held:
+            free[gi] = vs
+    if not free:
+        return []
+    # the buildings: groups whose boxes touch are one
+    ids = sorted(free)
+    parent = {g: g for g in ids}
+
+    def find(g):
+        while parent[g] != g:
+            parent[g] = parent[parent[g]]
+            g = parent[g]
+        return g
+    box = {g: _bbox(free[g]) for g in ids}
+    for i, a in enumerate(ids):
+        for b in ids[i + 1:]:
+            ba, bb = box[a], box[b]
+            if ba[0] - 0.25 <= bb[1] and bb[0] - 0.25 <= ba[1] and ba[2] - 0.25 <= bb[3] and bb[2] - 0.25 <= ba[3]:
+                parent[find(b)] = find(a)
+    buildings = {}
+    for g in ids:
+        buildings.setdefault(find(g), []).append(g)
+    boxes = {r: _bbox([v for g in gs for v in free[g]]) for r, gs in buildings.items()}
+    for r in [r for r, b in boxes.items() if b[1] - b[0] > OWN_MAX_SIDE or b[3] - b[2] > OWN_MAX_SIDE or (b[1] - b[0]) * (b[3] - b[2]) < OWN_MIN_AREA]:
+        del buildings[r], boxes[r]
+    open_tiles = [j for j in range(len(tiles)) if j not in pairs.values() and kinds[j] not in OWN_SKIP_KINDS]
+    if not open_tiles or not buildings:
+        return []
+    cand = sorted((box_gap(tiles[j], boxes[r]), j, r) for j in open_tiles for r in buildings)
+    taken_t, taken_b, out = set(), set(), []
+    for gap, j, r in cand:
+        if gap > limit or j in taken_t or r in taken_b:
+            continue
+        x0, x1, z0, z1 = boxes[r]
+        # (a) a drawn door no entry took, standing in the building's box (however far from the entry)
+        own = [i for i, d in enumerate(found) if i not in pairs and x0 - 1.0 <= d['centre'][0] <= x1 + 1.0 and z0 - 1.0 <= d['centre'][1] <= z1 + 1.0
+               and not refuses(kinds[j], d.get('kind'))]
+        if own:
+            i = min(own, key=lambda i: math.hypot(found[i]['centre'][0] - tiles[j][0], found[i]['centre'][1] - tiles[j][1]))
+            door_i, how = i, 'its own door ' + str(found[i].get('node'))
+        else:
+            if kinds[j] == 'hut' or any(i not in pairs and x0 - 1.0 <= d['centre'][0] <= x1 + 1.0 and z0 - 1.0 <= d['centre'][1] <= z1 + 1.0 for i, d in enumerate(found)):
+                continue      # (a hut entry has its own door's building only; a building whose own door the kind refuses is another kind's)
+            side = way_side(fm, entry_rows[j])
+            if side is None:
+                cx, cz = (x0 + x1) / 2, (z0 + z1) / 2
+                dx, dz = tiles[j][0] - cx, tiles[j][1] - cz
+                inside = x0 <= tiles[j][0] <= x1 and z0 <= tiles[j][1] <= z1
+                side = 'down' if inside else (('right' if dx > 0 else 'left') if abs(dx) > abs(dz) else ('down' if dz > 0 else 'up'))
+            d = front_door([v for g in buildings[r] for v in free[g]], side)
+            d.update(node=MADE_FRONT + ','.join(str(g) for g in sorted(buildings[r])), kind=kinds[j],
+                     parts=[(p['group'], p['first']) for p in all_parts if p['group'] in buildings[r] and is_building(p)])
+            found.append(d)
+            door_i, how = len(found) - 1, 'the middle of the front of its walls (%s)' % side
+        found[door_i] = dict(found[door_i], ob2=True)      # (OB-5: place_building asks more of a building an entry took by this rule)
+        pairs[door_i] = j
+        taken_t.add(j)
+        taken_b.add(r)
+        out.append((j, door_i, sorted(buildings[r])))
+        log(f"{map_id}: entry tile {tiles[j]} ({kinds[j]}) takes the nearest building no door holds (OB-2): groups {sorted(buildings[r])} at x {x0:.1f}..{x1:.1f} z {z0:.1f}..{z1:.1f}, "
+            f"{gap:.1f} cells away, door: {how}")
+    return out
+
+
+
+def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=3.0, cave=False, spare=(), own_buildings=False):
     """The rule (WR-10): each drawn door is paired with FireRed's nearest entry tile, and its building (every building
     part whose group's box holds that door and no other) moves so the door's opening lies on the entry tile's face.
     Each sign (a signboard, or a mailbox part of a building) moves onto FireRed's nearest sign cell. Returns
@@ -343,21 +487,22 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=
         found.append(dict(centre=(x, z), bbox=(x - 0.5, x + 0.5, z - 0.5, z + 0.5), opening=opening, found=False, tile=t))
     # #11 (G25): the Underground Path's hut is no gatehouse: a drawn gate's door is never paired with a hut's entry (Route 5's gate was drawn on the
     # hut and again, as a stand-in, on the Saffron gate: one building twice).
-    pairs = _match([d['centre'] for d in found], tiles, limit, ok=lambda i, j: not (kinds[j] == 'hut' and found[i].get('kind') == 'gate'))
+    pairs = _match([d['centre'] for d in found], tiles, limit, ok=lambda i, j: not refuses(kinds[j], found[i].get('kind')))
     drawn_n = len(found)      # found[drawn_n:]: the spare doors paired below
     if spare:
         free = [j for j in range(len(tiles)) if j not in pairs.values()]
         taken = _match([d['centre'] for d in spare], [tiles[j] for j in free], limit,
-                       ok=lambda i, j: not (kinds[free[j]] == 'hut' and spare[i].get('kind') == 'gate') and spare_takes(spare[i], tiles[free[j]]))
+                       ok=lambda i, j: not refuses(kinds[free[j]], spare[i].get('kind')) and spare_takes(spare[i], tiles[free[j]]))
         found = list(found)
         for i, j in sorted(taken.items()):
             pairs[len(found)] = free[j]
             found.append(spare[i])
             log(f"{map_id}: entry tile {tiles[free[j]]} takes the door Let's Go sets with no doorway of its own ({spare[i]['node']} at "
                 f"{spare[i]['centre'][0]:.2f},{spare[i]['centre'][1]:.2f}): its building is the one round it")
+    own_taken = own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, limit, cave, log, map_id) if own_buildings else []
     moves = []  # (door index, dx, dz)
     report = dict(doors=[], unmatched_doors=[], unmatched_tiles=[], buildings_without_door=[], signs=[], unmatched_signs=[],
-                  gone_parts=[], placed_parts=[], unmatched_door_list=[], paired=[])
+                  gone_parts=[], placed_parts=[], unmatched_door_list=[], paired=[], own_buildings=[], gone_buildings=[])
     for i, d in enumerate(found):
         if i not in pairs:
             report['unmatched_doors'].append([round(c, 2) for c in d['centre']])
@@ -371,10 +516,11 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=
         moves.append((i, tx - fx, tz - fz))
         report['doors'].append(dict(tile=list(tile), opening=d['opening'], move=[round(tx - fx, 3), round(tz - fz, 3)]))
         report['paired'].append((d, tile))
+    report['own_buildings'] = [dict(tile=list(tiles[j]), groups=gs, door=found[i].get('node'), at=[round(c, 2) for c in found[i]['centre']]) for j, i, gs in own_taken]
     for j, t in enumerate(tiles):
         if j not in pairs.values():
             report['unmatched_tiles'].append(list(t))
-            log(f'{map_id}: entry tile {t} has no drawn door within 3 tiles: its building is left where the model has it')
+            log(f'{map_id}: entry tile {t} has no drawn door within {limit:g} tiles: its building is left where the model has it')
     # Each building group's box (all its parts), and the doors in it.
     groups = {}
     for p in all_parts:
@@ -404,6 +550,26 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=
             report['buildings_without_door'].append(dict(group=gi, bbox=[round(c, 2) for c in b]))
             report['gone_parts'].extend((p['group'], p['first']) for p in all_parts if p['group'] == gi)
             log(f'{map_id}: building part (group {gi}) at x {b[0]:.1f}..{b[1]:.1f} z {b[2]:.1f}..{b[3]:.1f} has no door found: left where it is')
+    # OB-7: what goes goes whole. The groups of a building no door holds are one building where their boxes touch; every part of it goes with it (its other
+    # kinds too: the Mansion's ivy hangs under its node and is of kind ground), and the importer judges the building's box middle against the map, not each part's.
+    gone_groups = sorted({g for g, _ in report['gone_parts'] if g in groups and g not in owner and not any(
+        r[0] - 0.3 <= (_bbox(groups[g])[0] + _bbox(groups[g])[1]) / 2 <= r[1] + 0.3 and r[2] - 0.3 <= (_bbox(groups[g])[2] + _bbox(groups[g])[3]) / 2 <= r[3] + 0.3
+        for r in keeping)})
+    sets = []
+    for g in gone_groups:
+        b = _bbox(groups[g])
+        hit = [st for st in sets if any(st['box'][0] - 0.25 <= b[1] and b[0] - 0.25 <= st['box'][1] and st['box'][2] - 0.25 <= b[3] and b[2] - 0.25 <= st['box'][3] for _ in [0])]
+        merged = dict(groups={g}, box=b)
+        for st in hit:
+            merged['groups'] |= st['groups']
+            merged['box'] = (min(merged['box'][0], st['box'][0]), max(merged['box'][1], st['box'][1]), min(merged['box'][2], st['box'][2]), max(merged['box'][3], st['box'][3]))
+            sets.remove(st)
+        sets.append(merged)
+    report['gone_buildings'] = []
+    for st in sets:
+        nodes = {'/'.join(p['path'].split('/')[:2]) for p in all_parts if p['group'] in st['groups']}
+        keys = sorted({(p['group'], p['first']) for p in all_parts if p['group'] in st['groups'] or ('/'.join(p['path'].split('/')[:2]) in nodes and '/' in p['path'] and not is_door(p) and not is_building(p) and not is_sign(p, cave))})
+        report['gone_buildings'].append(dict(groups=sorted(st['groups']), box=[round(c, 2) for c in st['box']], keys=keys))
     # Signs: parts clustered into pieces, each piece onto the nearest FireRed sign cell.
     sign_parts = [p for p in all_parts if is_sign(p, cave)]
     pieces = []
@@ -614,6 +780,45 @@ def low_samples_many(tris, gs, head=HEAD, step=0.1, chunk=256):
     return np.concatenate(xs), np.concatenate(zs)
 
 
+def low_samples_split(tris, gs, head=HEAD, step=0.1, chunk=256):
+    """`low_samples_many`'s points, kept apart by triangle: [(sx, sz)] one pair of int arrays per triangle given, in the order `low_samples` meets its points (the lattice's order), so
+    `set(zip(sx.tolist(), sz.tolist()))` is the very set `low_samples` returns for it, made by the same inserts. The caller has dropped the triangles `low_samples` would pass
+    over, as for `low_samples_many` (same arithmetic per point; test_low_samples_split)."""
+    import numpy as np
+    T = len(tris)
+    out = [None] * T
+    if not T:
+        return out
+    A, B, C = tris[:, 0], tris[:, 1], tris[:, 2]
+    u_, v_, w_ = B - A, C - B, A - C
+    longest = np.maximum(np.maximum(np.sqrt(u_[:, 0] * u_[:, 0] + u_[:, 1] * u_[:, 1] + u_[:, 2] * u_[:, 2]),
+                                    np.sqrt(v_[:, 0] * v_[:, 0] + v_[:, 1] * v_[:, 1] + v_[:, 2] * v_[:, 2])),
+                         np.sqrt(w_[:, 0] * w_[:, 0] + w_[:, 1] * w_[:, 1] + w_[:, 2] * w_[:, 2])) / step
+    n = np.clip(np.ceil(longest), 1, 48).astype(int)
+    for i in np.nonzero(np.abs(longest - np.round(longest)) < 1e-6)[0].tolist():
+        n[i] = _edge_steps([tuple(float(x) for x in v) for v in tris[i]], step)
+    empty = np.zeros(0, dtype=int)
+    for size in np.unique(n).tolist():
+        if (size,) not in _lattice:
+            uv = [(i / size, j / size) for i in range(size + 1) for j in range(size + 1 - i)]
+            _lattice[(size,)] = (np.array([p[0] for p in uv], dtype=float), np.array([p[1] for p in uv], dtype=float))
+        u, v = _lattice[(size,)]
+        which = np.nonzero(n == size)[0]
+        for at in range(0, len(which), chunk):
+            idx = which[at:at + chunk]
+            a, b, c, g = A[idx], B[idx], C[idx], gs[idx][:, None]
+            py = a[:, 1:2] + u[None, :] * (b[:, 1:2] - a[:, 1:2]) + v[None, :] * (c[:, 1:2] - a[:, 1:2])
+            keep = ((py - g) > HIGH) & ((py - g) < head)
+            px = a[:, 0:1] + u[None, :] * (b[:, 0:1] - a[:, 0:1]) + v[None, :] * (c[:, 0:1] - a[:, 0:1])
+            pz = a[:, 2:3] + u[None, :] * (b[:, 2:3] - a[:, 2:3]) + v[None, :] * (c[:, 2:3] - a[:, 2:3])
+            SX = np.floor((px + 0.5) * SUB).astype(int)
+            SZ = np.floor((pz + 0.5) * SUB).astype(int)
+            for r, i in enumerate(idx.tolist()):
+                m = keep[r]
+                out[i] = (SX[r][m], SZ[r][m]) if m.any() else (empty, empty)
+    return out
+
+
 def cover(tris, ground, width, height):
     """Share of each cell (rows of `width`) covered by triangles standing more than HIGH above the ground there.
     `tris`: [(x, y, z) * 3] in tiles; `ground(x, z)`: the ground's height."""
@@ -684,7 +889,7 @@ def glb_triangles(path, materials=False, pictures=False):
     Inside `kept_parses()` a file that has not changed for CACHE_AGE seconds is parsed once (key: path, size, mtime_ns, the two flags): a changed size or file time
     parses it again, a file written moments ago is never kept. What is handed out is the caller's own: a new list and new triangle lists."""
     cache = getattr(_kept, 'cache', None)
-    if cache is None:
+    if cache is None or glb_stage.staged(path):
         return _read_triangles(path, materials, pictures)
     try:
         st = os.stat(path)
@@ -714,7 +919,7 @@ def _read_triangles(path, materials=False, pictures=False):
     PARSES += 1
     # numpy (the water pass spent 37% of a map here): the accessors come out as arrays and the node matrix is applied in float64 in the order the
     # per-vertex sum always had (((m0 x + m1 y) + m2 z) + m3), so every coordinate is the same float as before.
-    b = open(path, 'rb').read()
+    b = glb_stage.read(path)
     n = struct.unpack_from('<I', b, 12)[0]
     j = json.loads(b[20:20 + n])
     bin_start = 20 + n + 8
@@ -1060,6 +1265,45 @@ def body_boxes(mats_by_scene):
     manifest entry), whose cells stay the rock cells FireRed draws round the door. `mats_by_scene`: [(scene entry, [(node path,
     material, triangle)])]."""
     return building_boxes([t for s, ts in mats_by_scene if not s.get('mouth') for t in ts])
+
+
+def tri_sample_lows(tri):
+    """The fine-grid samples a triangle covers seen from above, each with the triangle's height at the sample's middle: {(sx, sz): y}. A wall seen edge on covers no sample from above: its
+    footprint's samples (along the line it stands on) get the wall's lowest corner, its foot."""
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = tri
+    out = {}
+    d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+    if abs(d) < 1e-9:
+        n = max(1, int(math.ceil(math.hypot(max(ax, bx, cx) - min(ax, bx, cx), max(az, bz, cz) - min(az, bz, cz)) * SUB * 2)))
+        foot = min(ay, by, cy)
+        pts = [(ax, az), (bx, bz), (cx, cz)]
+        far = max(((p, q) for p in pts for q in pts), key=lambda pq: (pq[0][0] - pq[1][0]) ** 2 + (pq[0][1] - pq[1][1]) ** 2)
+        for k in range(n + 1):
+            t = k / n
+            x, z = far[0][0] + (far[1][0] - far[0][0]) * t, far[0][1] + (far[1][1] - far[0][1]) * t
+            out[(math.floor((x + 0.5) * SUB), math.floor((z + 0.5) * SUB))] = foot
+        return out
+    for sx in range(math.floor((min(ax, bx, cx) + 0.5) * SUB), math.ceil((max(ax, bx, cx) + 0.5) * SUB) + 1):
+        for sz in range(math.floor((min(az, bz, cz) + 0.5) * SUB), math.ceil((max(az, bz, cz) + 0.5) * SUB) + 1):
+            px, pz = (sx + 0.5) / SUB - 0.5, (sz + 0.5) / SUB - 0.5
+            l1 = ((bz - cz) * (px - cx) + (cx - bx) * (pz - cz)) / d
+            l2 = ((cz - az) * (px - cx) + (ax - cx) * (pz - cz)) / d
+            if l1 >= 0 and l2 >= 0 and l1 + l2 <= 1:
+                out[(sx, sz)] = l1 * ay + l2 * by + (1 - l1 - l2) * cy
+    return out
+
+
+def building_plan(mat_tris):
+    """The plan of the buildings drawn by an area's scenes on the fine grid: {(sx, sz): the lowest height the building has over that sample}, every sample (SUB to a cell, `tri_sample_lows`)
+    that a triangle of building material covers seen from above (a roof, an eave, a floor) or stands on (a wall's foot). Inside the walls the lowest is the floor or the wall's foot; under an
+    eave it is the eave's underside. Where `building_boxes` gives a rectangle, this gives the building's own shape (an L stays an L). `mat_tris`: as `building_boxes`."""
+    out = {}
+    for _, mat, tri in mat_tris:
+        if mat and scenery_kinds.kind(mat) == 'building':
+            for k, y in tri_sample_lows(tri).items():
+                if k not in out or y < out[k]:
+                    out[k] = y
+    return out
 
 
 def building_cells(fm, boxes):

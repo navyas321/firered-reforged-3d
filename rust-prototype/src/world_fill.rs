@@ -413,6 +413,13 @@ pub const EDGE_AGAINST_BLOCKED: bool = true;
 /// Read from FireRed's own cells and behaviour codes alone, so it holds for a map with no `walked_ground` too. A ledge's jump edge (`ledge_face_quad` says `Some(true)`) is not an edge here:
 /// the ledge rule owns it. The game turns such a quad into a face when it also rises over `FACE_SLOPE` of its width (`presentation::edge_face`).
 pub fn edge_quad(m: &Map, cx: f32, cz: f32, step: f32) -> bool {
+    edge_quad_with(m, cx, cz, step, true)
+}
+
+/// `edge_quad`, with kind (a) (the walked cell beside a ledge run's end) switched by `ledge_ends`. battle-lawn-slab: on a map whose ground is the game's own height grid
+/// (no `walked_ground`) the ramp in the gap beside a ledge row eased down from the ledge's full height, and its steep quads were face too, so the brown face ran down the ramp
+/// on a diagonal; there the gap's quads are ground and the face ends square at the run's last cell (`ledge_end_dir`).
+pub fn edge_quad_with(m: &Map, cx: f32, cz: f32, step: f32, ledge_ends: bool) -> bool {
     let (x, z) = (cx.round() as i32, cz.round() as i32);
     if !m.in_bounds(Cell(x, z)) || ledge_face_quad(m, cx, cz, step) == Some(true) {
         return false;
@@ -430,7 +437,7 @@ pub fn edge_quad(m: &Map, cx: f32, cz: f32, step: f32) -> bool {
             if EDGE_AGAINST_BLOCKED && tile(m, n.0, n.1) == b'X' {
                 return true;
             }
-            if let Some(q) = ledge_drop(m, n.0, n.1) {
+            if let Some(q) = ledge_drop(m, n.0, n.1).filter(|_| ledge_ends) {
                 if q.0 * d.0 + q.1 * d.1 == 0 {
                     return true;
                 }
@@ -442,6 +449,38 @@ pub fn edge_quad(m: &Map, cx: f32, cz: f32, step: f32) -> bool {
         }
     }
     false
+}
+
+/// ledge-ends-torn: whether the quad centred at (`cx`, `cz`) is in a ledge cell within one quad of its run's END, against the walked cell beside it along the run (the ledge side of
+/// `edge_quad`'s kind (a)). The end of a run is a thin wall from the ledge's top down to the ground the way round slopes away on; its quads rise from nothing at the top to the
+/// ledge's full drop, and a threshold on each quad's rise cut the wall in steps with grass squares in it. The wall is one face: every quad of this column that rises at all.
+pub fn ledge_end_side(m: &Map, cx: f32, cz: f32, step: f32) -> bool {
+    ledge_end_dir(m, cx, cz, step).is_some()
+}
+
+/// `ledge_end_side`, the way along the run toward the walked cell beside its end (the side the end wall faces).
+pub fn ledge_end_dir(m: &Map, cx: f32, cz: f32, step: f32) -> Option<Cell> {
+    let (x, z) = (cx.round() as i32, cz.round() as i32);
+    if !m.in_bounds(Cell(x, z)) || ledge_face_quad(m, cx, cz, step) == Some(true) {
+        return None;
+    }
+    let q = ledge_drop(m, x, z)?;
+    [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter().find(|d| {
+        let along = (cx - x as f32) * d.0 as f32 + (cz - z as f32) * d.1 as f32;
+        let n = (x + d.0, z + d.1);
+        along > 0.5 - step + 1e-4 && q.0 * d.0 + q.1 * d.1 == 0 && !matches!(tile(m, n.0, n.1), b'X' | b'W' | b'L')
+    })
+}
+
+/// battle-lawn-slab: whether a quad corner (`x`, `z`) of the ledge cell (`ex`, `ez`) whose end wall faces `end_dir` lies on that end's cell edge: its height is read one quad inward.
+pub fn on_end_edge(end_dir: Option<Cell>, ex: f32, ez: f32, x: f32, z: f32) -> Option<Cell> {
+    end_dir.filter(|d| (x - ex) * d.0 as f32 + (z - ez) * d.1 as f32 > 0.5 - 1e-3)
+}
+
+/// The ledge cell of `run` that the point `u` along it (tiles, in the run's frame: the cell `k` spans `k - 0.5 .. k + 0.5`) lies in.
+pub fn run_cell_at(run: &LedgeRun, u: f32) -> (i32, i32) {
+    let k = (u + 0.5).floor() as i32;
+    if run.drop.1 != 0 { (k, run.row) } else { (run.row, k) }
 }
 
 /// What the ground drawing asks for a quad centred at (`cx`, `cz`): `ledge_face_quad`, on a map whose ground says it is drawn by FireRed's cells (`walked_ground`) and
@@ -711,6 +750,33 @@ pub fn kit_cave_ways(m: &Map) -> Vec<CaveWay> {
     out
 }
 
+/// sevii-cave-slabs: where Let's Go stands its cave ladder against its hole, as the offset of the ladder piece's middle from the middle of the
+/// warp's cell (x east, z south, tiles; the piece is not turned). READ from a made file of Let's Go's own cave with a ladder: Diglett's Cave's
+/// entrance rooms (digletts_cave_north_entrance_1.glb, material ladder001_r023d01): the ladder's footprint is x 5.29 to 6.11, z 3.56 to 4.07 on the
+/// warp cell (6, 4), so its middle lies (-0.30, -0.185) from the cell's middle, its width along x and its depth along z, no turn (`LADDER_TURN`).
+pub const LADDER_AT: (f32, f32) = (-0.30, -0.185);
+/// The turn of the ladder piece about y, radians: Let's Go's ladder in those rooms stands as the kit's piece is cut, width along x.
+pub const LADDER_TURN: f32 = 0.;
+/// How far below the cave floor the ladder's foot stands in its shaft, and how deep the shaft's dark walls and bottom reach (tiles). Let's Go's ladder
+/// stands from 0.85 below the floor to 1.07 above it (the same rooms).
+pub const LADDER_FOOT: f32 = 0.45;
+pub const SHAFT_DEPTH: f32 = 0.9;
+/// Where the ladder piece (`width` along x, `depth` along z) stands in its cell: `LADDER_AT`, kept within the cell's width (the shaft is one cell) and with its
+/// near face (the south one, towards the camera behind RED) not past the cell's middle, where RED arrives: the hole's far edge when Let's Go's own
+/// offset would reach the middle (it does: 0.07 past it); the piece may lean a hair into the wall behind the cell.
+pub fn ladder_stand(width: f32, depth: f32) -> (f32, f32) {
+    let (hw, hd) = (width / 2., depth / 2.);
+    (LADDER_AT.0.clamp(-0.5 + hw, 0.5 - hw), LADDER_AT.1.min(-hd))
+}
+/// Whether the kit's ground is drawn over `cell`: not over a ladder's cell (`ladders` = `kit_ladder_cells`), whose shaft stays open.
+pub fn ground_drawn(ladders: &[Cell], cell: Cell) -> bool {
+    !ladders.contains(&cell)
+}
+/// The cells of the ladders the kit draws on a map (their shaft is open: the ground is not drawn over them).
+pub fn kit_ladder_cells(m: &Map) -> Vec<Cell> {
+    kit_pieces(m).into_iter().filter(|w| w.kind == CaveWayKind::Ladder).map(|w| w.cell).collect()
+}
+
 /// BUG-c4a18854: the ways of `kit_cave_ways` the kit sets its piece at (presentation.rs spawn_kit_cave_ways): a ladder, a cave door's mouth,
 /// and a mouth in a cave's rock. A cave mouth is a cave's: on a map that is no cave an arrow warp's way out is the path walked out along
 /// (`path_out`), and no mouth is set in it (Berry Forest's way south had three, grey between the camera and the player, Pattern Bush's six).
@@ -776,6 +842,15 @@ pub fn door_frame(m: &Map, rows: &[KitDoor], boxes: &[[f32; 4]]) -> Vec<Cell> {
     let mut seen: Vec<Cell> = Vec::new();
     out.retain(|c| if seen.contains(c) { false } else { seen.push(*c); true });
     out
+}
+
+/// plain-blocks: the frame cells (`door_frame`) the import drew a thing of the map's own on (`drawn`: the cells of its fills, `Heights::fills`) stand no slab: the game
+/// draws a 1.5 high block only where nothing of the import's lies. A body cell that took a low rock, fence or bush shows that and the ground.
+pub fn frame_without_drawn(frame: Vec<Cell>, drawn: Option<&[(i32, i32)]>) -> Vec<Cell> {
+    match drawn {
+        Some(drawn) => frame.into_iter().filter(|c| !drawn.contains(&(c.0, c.1))).collect(),
+        None => frame,
+    }
 }
 
 /// BL-3283: the building behind a door the kit draws: the blocked cells of FireRed's building, from the cells behind the
@@ -1166,6 +1241,26 @@ mod tests {
         let room1: Vec<CaveWayKind> = kit_cave_ways(world.map("lost_cave_room1")).iter().map(|w| w.kind).collect();
         assert_eq!(room1.iter().filter(|k| **k == CaveWayKind::Ladder).count(), 1, "{room1:?}");
         assert_eq!(room1.len(), 5, "{room1:?}");
+    }
+
+    /// sevii-cave-slabs: the ladder of a cave the kit alone draws stands where Let's Go stands it against its hole (not on the cell's middle, where RED
+    /// arrives), and its cell is an open shaft: the ground is not drawn over it.
+    #[test]
+    fn the_kit_ladder_stands_at_the_hole_edge_and_its_cell_is_open() {
+        let (w, d) = (0.83, 0.51);
+        let (x, z) = ladder_stand(w, d);
+        assert!(x - w / 2. >= -0.5 - 1e-6 && x + w / 2. <= 0.5 + 1e-6, "inside the cell's width: x {x}");
+        assert!(z + d / 2. <= 1e-6, "its near face is not past the cell's middle, where RED stands: z {z}");
+        assert!(z < -0.2, "against the far edge, not on the middle: z {z}");
+        assert_eq!(LADDER_TURN, 0.);
+        // The ground is left open on exactly the ladders' cells.
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let room = world.map("lost_cave_entrance");
+        let cells = kit_ladder_cells(room);
+        assert_eq!(cells.len(), 1, "{cells:?}");
+        assert!(!ground_drawn(&cells, cells[0]), "the ladder's own cell is open");
+        assert!(ground_drawn(&cells, Cell(cells[0].0 + 1, cells[0].1)) && ground_drawn(&cells, Cell(cells[0].0, cells[0].1 + 1)), "the ground round it is drawn");
+        assert!(ground_drawn(&[], Cell(3, 3)));
     }
 
     /// Every map's lips: one lip cell for every south ledge cell, none for a side ledge (the world data has 49).
@@ -1711,6 +1806,24 @@ mod tests {
         }
     }
 
+    /// plain-blocks: on the Safari Zone's way out the import stands a low thing on every cell of the plain body but the four straight behind the doorway, and the game
+    /// draws no 1.5 high block over those; the four stay the door's plain back, and a map whose import drew no fills keeps its whole frame.
+    #[test]
+    fn the_frame_stands_no_slab_where_the_import_drew_a_thing() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let indoor = |id: &str| world.maps.iter().find(|m| m.id == id).is_some_and(|m| m.indoor);
+        let m = world.maps.iter().find(|m| m.id == "safari_zone_center").unwrap();
+        let rows = doorless_rows(m, &indoor, &[[26., 30.]]);
+        let frame = door_frame(m, &rows, &[]);
+        assert_eq!(frame.len(), 24);
+        let drawn: Vec<(i32, i32)> = frame.iter().map(|c| (c.0, c.1)).filter(|&(x, z)| !((24..=27).contains(&x) && z == 31)).collect();
+        let mut left = frame_without_drawn(frame.clone(), Some(&drawn));
+        left.sort_by_key(|c| c.0);
+        assert_eq!(left, (24..=27).map(|x| Cell(x, 31)).collect::<Vec<_>>(), "the door's own back stays a plain block");
+        assert_eq!(frame_without_drawn(frame.clone(), None), frame, "an import with no fills list: the whole frame");
+        assert_eq!(frame_without_drawn(frame.clone(), Some(&[])), frame, "no cell drawn: the whole frame");
+    }
+
     /// BUG-17b513b8: since #1156 the rock beside a cave's exit is undergrowth at full size, kept clear of the opening, and its crown reached
     /// 0.2 into the cell one walks on in front of it (Seafoam Islands 1F (5, 21) and (7, 21), beside the way out (6, 21)): nine cells of the
     /// caves one walked through. It keeps clear of that cell too (`jamb_fronts`), moving back into the rock at full size; the opening stays empty.
@@ -2130,6 +2243,21 @@ mod tests {
     }
 
     #[test]
+    fn the_ledge_side_of_a_runs_end_is_one_column_of_quads_beside_the_way_round() {
+        let mut m = map(&["..............", "XXLL.LLLL..LLL", ".............."], vec![1; 42]);
+        let row: Vec<u16> = m.tiles[1].bytes().map(|c| if c == b'L' { MB_JUMP_SOUTH } else { 0 }).collect();
+        m.behaviors = [vec![0; 14], row, vec![0; 14]].concat();
+        let s = 0.125;
+        assert!(ledge_end_side(&m, 8.4375, 1.0625, s), "the ledge cell at its run's end, a row from the top");
+        assert!(ledge_end_side(&m, 8.4375, 0.8125, s), "the same column higher up");
+        assert!(!ledge_end_side(&m, 8.5625, 1.0625, s), "the walked side is the way round's ground");
+        assert!(!ledge_end_side(&m, 8.3125, 1.0625, s), "the second quad in");
+        assert!(!ledge_end_side(&m, 8.4375, 1.4375, s), "the jump edge is the ledge rule's");
+        assert!(!ledge_end_side(&m, 7.5625, 1.0625, s), "between two cells of one run");
+        assert!(!ledge_end_side(&m, 1.5625, 1.0625, s), "a run's end against X is not a way round");
+    }
+
+    #[test]
     fn a_walked_cell_s_last_quad_against_a_blocked_cell_is_an_edge_but_not_against_water_or_on_the_blocked_side() {
         let s = 0.25;
         let m = map(&["...", ".X.", "..."], vec![1; 9]);
@@ -2138,6 +2266,26 @@ mod tests {
         assert!(!edge_quad(&m, 1.0, 0.625, s), "the blocked side is cell_is_face's");
         let w = map(&["...", ".W.", "..."], vec![1; 9]);
         assert!(!edge_quad(&w, 1.0, 0.375, s), "water borders are the shore's");
+    }
+
+    #[test]
+    fn a_ledge_rows_face_ends_square_at_its_last_cell_and_the_gap_beside_it_is_ground() {
+        // Row 1: ledges at cells 1, 2 and 5, 6 (jumped south) with a two-cell gap (3, 4); row 2 is the ground below.
+        let mut m = map(&["XXXXXXXX", "XLL..LLX", "........"], vec![1; 24]);
+        for x in [1usize, 2, 5, 6] {
+            m.behaviors[8 + x] = MB_JUMP_SOUTH;
+        }
+        let step = 0.25;
+        // The gap's quad beside the run's end (cell 3, its first column) was a face by `edge_quad` kind (a); with the end switched off it is ground.
+        assert!(edge_quad(&m, 2.625, 1.0, step), "kind (a) alone calls it an edge");
+        assert!(!edge_quad_with(&m, 2.625, 1.0, step, false), "with ledge ends off the gap is ground");
+        // The ledge side stays the run's end wall, and says which way the gap is.
+        assert_eq!(ledge_end_dir(&m, 2.375, 0.875, step), Some(Cell(1, 0)));
+        assert_eq!(ledge_end_dir(&m, 1.0, 0.875, step), None, "a quad inside the run has no end");
+        // Its corners on the gap side are read one quad inward; the others as they are.
+        let d = ledge_end_dir(&m, 2.375, 0.875, step);
+        assert_eq!(on_end_edge(d, 2.0, 1.0, 2.5, 0.75), Some(Cell(1, 0)));
+        assert_eq!(on_end_edge(d, 2.0, 1.0, 2.25, 0.75), None);
     }
 
     #[test]
@@ -2222,6 +2370,17 @@ mod tests {
     fn an_l_cell_that_does_not_jump_stops_with_a_named_error() {
         let m = map(&["L."], vec![1; 2]);
         ledge_face_quad(&m, 0.0, 0.0, 0.25);
+    }
+
+    #[test]
+    fn a_lip_sample_reads_the_cell_it_lies_in() {
+        let south = LedgeRun { row: 11, from: 3, to: 11, drop: Cell(0, 1) };
+        assert_eq!(run_cell_at(&south, 3.0), (3, 11));
+        assert_eq!(run_cell_at(&south, 3.49), (3, 11));
+        assert_eq!(run_cell_at(&south, 3.51), (4, 11));
+        assert_eq!(run_cell_at(&south, 2.6), (3, 11));
+        let east = LedgeRun { row: 15, from: 4, to: 6, drop: Cell(1, 0) };
+        assert_eq!(run_cell_at(&east, 5.0), (15, 5));
     }
 
     #[test]

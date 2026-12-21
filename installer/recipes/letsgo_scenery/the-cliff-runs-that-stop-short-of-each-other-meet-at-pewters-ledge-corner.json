@@ -1,0 +1,9 @@
+{
+  "id": "the-cliff-runs-that-stop-short-of-each-other-meet-at-pewters-ledge-corner",
+  "areas": [
+    "pewter"
+  ],
+  "changes": "Where two runs of the model's cliff stop short of each other (Pewter's west wall turns east at the ledge: the north-south run ends 1 tile before the east-west run starts, and the east corner the same way), the cross-section of each run is carried to the line where they meet, a mitre, so the wall has no open corner. Counted by the rule itself over the 158 maps the importer makes with 1.3.0's files: one changes (Pewter, two corners, 48 triangles); the rest are the same.",
+  "gains": "no open corner in the cliff of Pewter's ledge",
+  "at": "1.3.1"
+}

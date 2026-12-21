@@ -45,6 +45,11 @@ def map_of(plates, solid, rows=None, ground=0.0, buildings=(), holes=(), grid=No
     return rs.Map(fm, plates, solid + plates + list(lips), g, 1, holes, buildings, lips)
 
 
+def _cave(m):
+    m.seams_only = True
+    return m
+
+
 def hill(y=2.0, x0=7.5, z0=7.5, x1=11.5, z1=11.5):
     return quad(x0, z0, x1, z1, y)
 
@@ -136,6 +141,20 @@ class LipSheet(unittest.TestCase):
             mx, mz = (a[0] + b[0]) / 2 - 9.5, (a[1] + b[1]) / 2 - 9.5
             self.assertGreater(mx * n[0] + mz * n[1], 1.9, 'the face stands on the rim and looks away from the plate')
 
+    def test_a_bend_of_the_rim_shares_one_point_between_the_two_faces_it_joins(self):
+        # route4-gate-sky: each piece stood 0.03 inside the rim along ITS OWN normal, so two pieces of different normals met a bend with their ends 0.012 apart: a
+        # crack of sky between the faces beside Route 4's gate (and an overlap at a corner of the other turn). The two ends are one point, the mitre of the two insets.
+        for plates in (hill(), quad(7.5, 7.5, 11.5, 11.5, 2.0) + [[(11.5, 2.0, 11.5), (13.5, 2.0, 9.5), (11.5, 2.0, 9.5)]]):
+            faces = rs.plan(map_of(plates, []))
+            ends = [(i, p) for i, f in enumerate(faces) if len(f) == 9 and f[4] is not None for p in (f[0], f[1])]
+            near = 0
+            for i, p in ends:
+                for j, q in ends:
+                    if i < j and math.dist(p, q) < 0.1:
+                        near += 1
+                        self.assertLess(math.dist(p, q), 1e-9, 'two faces of one rim meet at a bend and their ends are %.4f apart: %s %s' % (math.dist(p, q), p, q))
+            self.assertGreater(near, 0)
+
     def test_2_a_rim_with_a_riser_gets_none_straight_leaning_out_or_set_back(self):
         for lo_x, back in ((7.5, 7.5), (7.0, 7.5), (7.8, 7.8)):
             risers = []
@@ -182,6 +201,45 @@ class LipSheet(unittest.TestCase):
             self.assertFalse([f for f in faces if 9.2 <= f[0][0] <= 9.8 and abs(f[0][0] - f[1][0]) < 1e-6], 'no skirt along the seam')
         self.assertEqual(rs.plan(map_of(hill(0.25), [])), [])
         self.assertEqual(rs.plan(map_of(hill(0.2), [])), [])
+
+    def test_5a_outdoors_a_small_step_between_two_plates_stays_a_seam(self):
+        faces = rs.plan(map_of(quad(7.5, 7.5, 9.5, 11.5, 2.0) + quad(9.5, 7.5, 11.5, 11.5, 2.09), []))
+        self.assertFalse([f for f in faces if 9.3 <= f[0][0] <= 9.7 and abs(f[0][0] - f[1][0]) < 1e-6], 'no skirt outdoors')
+
+    def test_5b_two_floor_pieces_that_meet_at_a_small_step_get_a_thin_skirt_on_the_higher_piece(self):
+        """vr3f-crack: Victory Road 3F's two floor pieces meet at z 11.5 with 0.09 between them; nothing closed the step and a ray under the higher piece saw the dark."""
+        low, high = quad(7.5, 7.5, 9.5, 11.5, 2.0), quad(9.5, 7.5, 11.5, 11.5, 2.09)
+        cave = map_of(low + high, [])
+        cave.seams_only = True
+        faces = rs.plan(cave)
+        along = [f for f in faces if 9.3 <= f[0][0] <= 9.7 and abs(f[0][0] - f[1][0]) < 1e-6]
+        self.assertTrue(along, 'a skirt along the step')
+        self.assertTrue(all(f[5] == (-1, 0) for f in along), 'looking toward the lower piece')
+        self.assertTrue(all(abs(f[2] - 2.09) < 1e-6 and f[4] <= 2.0 for f in along), 'from the higher rim down to the lower piece')
+        for hairline in (2.01, 2.0):
+            self.assertFalse([f for f in rs.plan(_cave(map_of(low + quad(9.5, 7.5, 11.5, 11.5, hairline), []))) if 9.3 <= f[0][0] <= 9.7 and abs(f[0][0] - f[1][0]) < 1e-6], 'a step of a hair or none is a seam')
+
+    def test_5c_a_cave_gets_only_the_small_step_skirt_and_no_rim_skirt(self):
+        low, high = quad(7.5, 7.5, 9.5, 11.5, 2.0), quad(9.5, 7.5, 11.5, 11.5, 2.09)
+        cave = map_of(low + high, [])
+        cave.seams_only = True
+        faces = rs.plan(cave)
+        self.assertTrue([f for f in faces if 9.3 <= f[0][0] <= 9.7 and abs(f[0][0] - f[1][0]) < 1e-6], 'the step is closed in a cave too')
+        self.assertEqual([f for f in faces if not (9.3 <= f[0][0] <= 9.7 and abs(f[0][0] - f[1][0]) < 1e-6)], [], 'a cave plate rim over a drop gets no skirt')
+        hill_cave = map_of(hill(), [])
+        hill_cave.seams_only = True
+        self.assertEqual(rs.plan(hill_cave), [])
+        self.assertTrue(rs.cave_of({'cave': True}, {}) and rs.cave_of({}, {'map_type': 'MAP_TYPE_UNDERGROUND'}) and not rs.cave_of({'cave': True, 'ground': 'firered'}, {}) and not rs.cave_of({}, {'map_type': 'MAP_TYPE_CITY'}))
+
+    def test_5d_the_setup_row_names_the_caves_whose_files_have_a_small_step(self):
+        """THE RULE THAT NAMES THE ROW'S MAPS: a cave whose floor pieces meet at a step over SEAM_STEP and within CONT_TOL (read_map and plan over the files 1.3.0 made, with
+        and without the rule): cerulean_cave_1f/2f, mt_moon_b2f, rock_tunnel_b1f, seafoam_islands_1f/b1f/b2f/b3f, victory_road_1f/2f/3f."""
+        row = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
+                           'two-floor-pieces-of-a-cave-that-meet-at-a-small-step-are-closed.json')
+        j = json.load(open(row, encoding='utf-8'))
+        self.assertEqual(j['at'], '1.3.1')
+        self.assertEqual(j['areas'], ['cerulean_cave_1f', 'cerulean_cave_2f', 'mt_moon_b2f', 'rock_tunnel_b1f', 'seafoam_islands_1f', 'seafoam_islands_b1f',
+                                      'seafoam_islands_b2f', 'seafoam_islands_b3f', 'victory_road_1f', 'victory_road_2f', 'victory_road_3f'])
 
     def test_6_water_a_walked_cell_or_warp_under_a_door_box_and_a_ledge_stop_it(self):
         west = lambda faces: [f for f in faces if f[5] == (-1, 0)]
@@ -375,3 +433,40 @@ class LipRow(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SkirtWinding(unittest.TestCase):
+    def test_a_skirt_face_looks_outward_in_all_four_directions(self):
+        # cerulean-cave-1f: the winding was tested on the cross product's y where its z was meant (the same slip as the bank's): a face looking north or south
+        # was never turned, so one of the two looked into the rock.
+        folder = tempfile.mkdtemp()
+        src = os.path.join(folder, 'soil.glb')
+        hr.write_walk(src, [((0, 0), 'soil05_com')], {}, [], [[0.0] * 8], 1)
+        for n in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            for swap in (False, True):
+                a, c = ((1.5, -0.5), (1.5, 0.5)) if n[0] else ((-0.5, 1.5), (0.5, 1.5))
+                a, c = (c, a) if swap else (a, c)
+                dst = os.path.join(folder, 'skirt.glb')
+                rs.write_skirt(dst, [((src, 'soil05_com'), [(a, c, 0.0, 0.0, -0.8, n, 0.0, 1.0)], 1.0)])
+                for _, tri, _ in hr.triangles_uv(dst):
+                    p, q, r = tri
+                    e1 = [q[k] - p[k] for k in range(3)]
+                    e2 = [r[k] - p[k] for k in range(3)]
+                    cross = (e1[1] * e2[2] - e1[2] * e2[1], e1[0] * e2[1] - e1[1] * e2[0])
+                    self.assertGreater(cross[0] * n[0] + cross[1] * n[1], 0, 'normal %s, swap %s' % (n, swap))
+
+
+
+def test_the_banks_material_is_read_once_for_a_level_not_once_for_a_face():
+    """Import clock 1.3.1: the skirt's fallback pick (wet_rules.bank_material over every triangle of every file) was asked once for each face: it is asked once for each level."""
+    real, asked = wet_rules.bank_material, []
+    wet_rules.bank_material = lambda files, level, **k: asked.append(level) or ('f.glb', 'cliff_%s' % level)
+    try:
+        pick = rs.bank_pick_by_level(['a.glb', 'b.glb'])
+        faces = [((0, 0), (1, 0), 0, 1, 0.0), ((1, 0), (2, 0), 0, 1, 0.0), ((2, 0), (3, 0), 0, 1, 1.5), ((3, 0), (4, 0), 0, 1, 0.0), ((4, 0), (5, 0), 0, 1, 1.5)]
+        got = [pick(f) for f in faces]
+        assert got == [('f.glb', 'cliff_0.0')] * 2 + [('f.glb', 'cliff_1.5')] + [('f.glb', 'cliff_0.0'), ('f.glb', 'cliff_1.5')]
+        assert asked == [0.0, 1.5]      # today's code: five calls, one for each face
+    finally:
+        wet_rules.bank_material = real
+    assert 'fallback = bank_pick_by_level(files)' in open(rs.__file__, encoding='utf-8').read()

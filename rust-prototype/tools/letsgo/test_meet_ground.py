@@ -37,6 +37,21 @@ def test_the_ground_meets_a_building_and_nothing_stays_sunk():
     assert area_rules.sunk_parts([part], (0, 0), (0, 0), 1.0, 0.0, ground) == []
 
 
+def test_the_ground_a_lifted_building_stands_over_is_raised_to_it_not_left_a_pit():
+    # Route 7's Underground Path hut: the sill lift (at most SILL_LIFT_MAX over the door's ground) leaves the walked ground 0.6 under the floor, under the
+    # foundation and on the apron: a pit the building stands over. The ground meets it from below too; a drop deeper than the lift is no pit it made.
+    res, w, h = 2, 12, 12
+    grid = [[-0.6] * (w * res) for _ in range(h * res)]
+    part = box_building(4.0, 8.0, 3.0, 6.0)
+    deep = (int((6.0 + 0.5) * res), int((3.5 + 0.5) * res))                      # one sample of the foundation over a drop of 1.5
+    grid[deep[1]][deep[0]] = -1.5
+    area_rules.meet_ground(grid, res, w, h, [part], (0, 0), (0, 0), 1.0, 0.0, [(5, 6), (6, 6)])
+    assert grid[int((4.5 + 0.5) * res)][int((5.0 + 0.5) * res)] == 0.0           # under the foundation: at the building's lowest vertex
+    assert grid[int((6.0 + 0.5) * res)][int((5.0 + 0.5) * res)] == 0.0           # the apron cell in front of the door: at the floor
+    assert grid[deep[1]][deep[0]] == -1.5                                        # a drop deeper than a lift: left as it is
+    assert grid[int((1.0 + 0.5) * res)][int((1.0 + 0.5) * res)] == -0.6          # far off: as it was
+
+
 def test_a_door_set_back_in_its_front_is_a_recess_not_a_depth_of_the_building():
     # A front 1.25 cells before the door's slab (a gate's wings): the recess is that, and 0 for a door that is the front.
     part = box_building(0.0, 4.0, 3.0, 6.0)

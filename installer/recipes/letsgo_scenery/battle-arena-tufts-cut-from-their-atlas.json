@@ -1,0 +1,9 @@
+{
+  "id": "battle-arena-tufts-cut-from-their-atlas",
+  "areas": [
+    "battle"
+  ],
+  "changes": "The battle arenas' grass tufts (the Grass arena's FieldGrassShader04 cards) were made by an older importer that left them on the model's first coordinates and the plain picture: about 88 percent of the cards landed on an empty part of the picture. The arenas are made again by the same importer that makes the field's tufts, which cuts each card from the tuft atlas by the model's second coordinates.",
+  "gains": "grass tufts on the battle arena that show as tufts, not as bare patches",
+  "at": "1.3.1"
+}

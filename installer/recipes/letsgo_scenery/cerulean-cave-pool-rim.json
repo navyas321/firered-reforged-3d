@@ -1,0 +1,10 @@
+{
+  "id": "cerulean-cave-pool-rim",
+  "areas": [
+    "cerulean_cave_1f",
+    "seafoam_islands_b3f"
+  ],
+  "changes": "Let's Go's cave pool runs a cell wider than FireRed's water cells over a pit with no ground (Cerulean Cave 1F: the strips west of the big pool and by its northern bays). The water sheet over those cells was cut off with the sheet over land beside a pond, and no bed was laid: the pit showed black. A blocked cell beside a water cell that the model's water covers and no ground does is now the pool's rim: its sheet stays and it has the pool's bed.",
+  "gains": "no black void behind the water in Cerulean Cave 1F (the pool reaches its rock walls)",
+  "at": "1.3.1"
+}

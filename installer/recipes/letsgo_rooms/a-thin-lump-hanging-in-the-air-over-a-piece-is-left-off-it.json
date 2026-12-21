@@ -1,0 +1,9 @@
+{
+  "id": "a-thin-lump-hanging-in-the-air-over-a-piece-is-left-off-it",
+  "areas": [
+    "CinnabarIsland_PokemonLab_ExperimentRoom"
+  ],
+  "changes": "A thin lump (under 0.3 thick) that starts over a cell above the piece's lowest point, with nothing of the piece within 0.4 of it and nothing that reaches it from the floor, is left off the piece. Over the 1.3.0 pieces only the Cinnabar Lab experiment room's machine loses one: a sheet and a wedge of 21 triangles over the machine's body.",
+  "gains": "no dark red wedge floating on the back wall of the Cinnabar Lab's experiment room",
+  "at": "1.3.1"
+}

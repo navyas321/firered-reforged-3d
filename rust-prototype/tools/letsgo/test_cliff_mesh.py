@@ -465,3 +465,18 @@ def test_a_wall_side_beside_water_goes_down_to_the_bed_and_a_side_beside_land_is
     # the lids and every height the grid gives are as before
     levels = lambda m_: {round(v[1], 6) for q in m_['top'] for v in q}
     assert levels(made) == levels(base_made) and grid2['n'] == grid['n']
+
+
+def test_a_wall_side_at_the_maps_sea_edge_goes_down_to_the_bed_too():
+    """one-island-bank: a rock cell on the map's last row had NO south side at all (nothing stood past the edge to face), so the island's rock was a hollow lid over the sea there and its
+    foot stood 0.5 over the water beside it. A side at the map's edge where the sea goes on (`outside`) is a side beside water: it stands down to the bed."""
+    fm = dict(tiles=['.' * 7 for _ in range(7)])
+    cells = {(x, z) for x in range(2, 5) for z in range(4, 7)}
+    t = cliff_mesh.band_templates(donor())
+    run = lambda **kw: cliff_mesh.mesh_faces(fm, lambda x, z: 0.0, LOOKS, lambda x, z: (x, z) in cells, t, made_faces=stand_in.made_faces, wall_runs=stand_in.wall_runs, **kw)
+    south = lambda x, z: z > 6.4 and 2.5 < x < 4.5
+    _, base, _ = run(water=lambda x, z: False, bed=-0.8)
+    _, edge, grid = run(water=lambda x, z: False, bed=-0.8, outside=lambda x, z: True)
+    assert _lowest_y(base, south) >= -1e-6
+    assert _lowest_y(edge, south) <= -0.8 and _lowest_y(edge, south) > -0.8 - 2 * grid['bh']
+    assert _lowest_y(edge, lambda x, z: z < 4.0) == _lowest_y(base, lambda x, z: z < 4.0)

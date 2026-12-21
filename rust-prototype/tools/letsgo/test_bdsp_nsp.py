@@ -208,7 +208,7 @@ def test_a_wrong_keys_file_or_a_missing_file_fails_in_words_without_a_key(tmp_pa
     assert 'no such file' in str(e.value)
 
 
-def test_an_update_is_read_over_the_game_range_by_range(tmp_path):
+def test_an_update_is_read_over_the_game_range_by_range(tmp_path, monkeypatch):
     make_base(tmp_path)
     new = dict(BASE)
     new['Data/b.bin'] = b'N' * 100                      # the update changes this file and no other
@@ -236,6 +236,14 @@ def test_an_update_is_read_over_the_game_range_by_range(tmp_path):
     for p, body in new.items():
         assert g.read(p) == body, p
     assert g.read('Data/a.bin') == BASE['Data/a.bin'] and g.read('Data/b.bin') == b'N' * 100
+    # the importer opens them with this very reader (no made-up opener): 1.3.0 called it with an argument it does not have, so every import fell back to unpacking
+    import bdsp_import
+    monkeypatch.setattr(bdsp_import, 'needed_paths', lambda game: game.list())
+    folder = bdsp_import.read_in_place(str(tmp_path / 'game.nsp'), str(tmp_path / 'prod.keys'), str(tmp_path / 'work'), str(tmp_path / 'update.nsp'))
+    for p, body in new.items():
+        assert open(os.path.join(folder, *p.split('/')), 'rb').read() == body, p
+    alone = bdsp_import.read_in_place(str(tmp_path / 'game.nsp'), str(tmp_path / 'prod.keys'), str(tmp_path / 'work2'))
+    assert open(os.path.join(alone, 'Data', 'b.bin'), 'rb').read() == BASE['Data/b.bin'], 'without an update: the game alone'
 
 
 # ---------------------------------------------------------------- the real files

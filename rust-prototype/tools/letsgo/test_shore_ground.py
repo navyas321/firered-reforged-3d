@@ -160,6 +160,89 @@ class ShoreGround(unittest.TestCase):
         for c in [(x, 2) for x in range(5)]:
             self.assertGreater(levels[c], -0.2, "%s stands at the land beside it, not at the water's top: %s" % (c, levels[c]))
 
+    def test_a_walked_cell_under_a_models_pond_takes_the_walked_land_beside_it_not_the_blocked_pit_round_it(self):
+        # fuchsia-pen: the Kangaskhan pen is land to FireRed (walkable cells) but Let's Go draws a pond there, walled in logs: the walls' cells FireRed blocks keep the model's pit
+        # (-1.26). The pen's cells took the LOWEST level of every cell beside them, the blocked pit included, so the land was dug to the pond's bed with no water over it
+        # (the water is cut to FireRed's water cells). They take the level of the cells FireRed lets one walk beside them: no dig where FireRed has land.
+        f = self.folder()
+        tiles = ['.....', 'X...X', 'XXXXX']
+        pit = -1.26
+        land = cells_file(f, [(x, 0, 0.0) for x in range(5)] + [(x, z, pit) for x in range(5) for z in (1, 2)], 'land.glb')
+        water = cells_file(f, [(x, 1, -0.5) for x in (1, 2, 3)], 'water.glb', material='sea_com', kind=5)
+        grid = [[0.0] * 5, [pit] * 5, [pit] * 5]
+        fm = dict(id='t', tiles=tiles, cells=[0] * 15, map_type='MAP_TYPE_CITY')
+        got = wet_rules.plan(fm, [land, water], grid, 1)
+        levels = {c: lv for c, lv, _ in got['raised']}
+        for c in [(1, 1), (2, 1), (3, 1)]:
+            self.assertIn(c, levels)
+            self.assertGreater(levels[c], -0.2, "%s is land to FireRed: it stands at the walked land beside it, not in the blocked pit: %s" % (c, levels[c]))
+
+    def _dug_plan(self, rows, map_type='MAP_TYPE_CITY', tiles=None):
+        """plan() of a map whose land file has `rows` of ground heights (one per cell) and no water anywhere."""
+        f = self.folder()
+        h, w = len(rows), len(rows[0])
+        land = cells_file(f, [(x, z, rows[z][x]) for z in range(h) for x in range(w)], 'land.glb')
+        fm = dict(id='t', tiles=tiles or ['.' * w] * h, cells=[0] * (w * h), map_type=map_type)
+        return wet_rules.plan(fm, [land], [list(r) for r in rows], 1)
+
+    def test_a_dry_basin_the_model_digs_on_walked_land_takes_the_land_beside_it(self):
+        # fuchsia-strip: Fuchsia's wood-walled basin at (8..10,37): FireRed lets one walk there, the land round it stands at 0.24, the model's floor at -0.26, and there is
+        # no water over it (so the pen rule never saw it). A walked cell with no way out of its hollow under the land round it is land, never a dig.
+        rows = [[0.24] * 5, [0.24, -0.26, -0.26, -0.26, 0.24], [0.24] * 5]
+        got = self._dug_plan(rows)
+        levels = {c: lv for c, lv, _ in got['raised']}
+        self.assertEqual(sorted(got['dug']), [(1, 1), (2, 1), (3, 1)])
+        for c in got['dug']:
+            self.assertAlmostEqual(levels[tuple(c)], 0.24, places=2, msg="%s stands at the land beside it: %s" % (c, levels))
+
+    def test_a_dry_basin_with_a_step_in_its_floor_is_one_hollow(self):
+        rows = [[0.24] * 6, [0.24, 0.06, -0.07, -0.06, 0.12, 0.24], [0.24] * 6]
+        self.assertEqual(sorted(self._dug_plan(rows)['dug']), [(1, 1), (2, 1), (3, 1), (4, 1)])
+
+    def test_a_hollow_with_a_behaviour_of_its_own_is_left(self):
+        # FireRed's own basins and slopes (rock stairs 0x2a, a bike slope, a cave mouth) carry a behaviour: Ruin Valley's and Route 17's hollows stay.
+        f = self.folder()
+        rows = [[0.24] * 5, [0.24, -0.26, -0.26, -0.26, 0.24], [0.24] * 5]
+        land = cells_file(f, [(x, z, rows[z][x]) for z in range(3) for x in range(5)], 'land.glb')
+        for code, dug in ((0x00, 3), (0x02, 3), (0x2a, 0), (0x1b, 0)):
+            beh = [0] * 15
+            beh[7] = code
+            fm = dict(id='t', tiles=['.....'] * 3, cells=[0] * 15, map_type='MAP_TYPE_CITY', behaviors=beh)
+            self.assertEqual(len(wet_rules.plan(fm, [land], [list(r) for r in rows], 1)['dug']), dug, hex(code))
+
+    def test_a_slope_a_big_valley_a_cave_floor_and_a_row_open_to_the_edge_are_not_dug(self):
+        slope = [[0.4 - 0.1 * x for x in range(5)] for _ in range(3)]
+        self.assertEqual(self._dug_plan(slope)['dug'], [])
+        valley = [[0.24] * 7] + [[0.24] + [-0.26] * 5 + [0.24]] * 3 + [[0.24] * 7]       # 15 cells: a valley of the map
+        self.assertEqual(self._dug_plan(valley)['dug'], [])
+        pit = [[0.24] * 5, [0.24, -0.26, -0.26, -0.26, 0.24], [0.24] * 5]
+        self.assertEqual(self._dug_plan(pit, map_type='MAP_TYPE_UNDERGROUND')['dug'], [])
+        edge = [[0.24] * 5, [-0.26, -0.26, 0.24, 0.24, 0.24], [0.24] * 5]       # opens onto the map's edge: a way out at its own level
+        self.assertEqual(self._dug_plan(edge)['dug'], [])
+        deep = [[0.24] * 5, [0.24, -1.26, -1.26, -1.26, 0.24], [0.24] * 5]       # 1.5 under: a place FireRed built sunk, not a dig
+        self.assertEqual(self._dug_plan(deep)['dug'], [])
+
+    def test_a_hollow_of_the_games_own_made_ground_is_no_dug_cell(self):
+        # Ruin Valley (1.3.1): a Sevii map's ground is made by the game (sevii_floor_grass), none of it is Let's Go's, and its slopes hold small hollows. The rule is for a pit Let's Go's
+        # ground digs; here it found no ground of Let's Go's beside the cells to take a level from and stopped the whole import.
+        f = self.folder()
+        rows = [[0.24] * 5, [0.24, -0.26, -0.26, -0.26, 0.24], [0.24] * 5]
+        made = cells_file(f, [(x, z, rows[z][x]) for z in range(3) for x in range(5)], 'made.glb', material='sevii_floor_grass')
+        fm = dict(id='t', tiles=['.....'] * 3, cells=[0] * 15, map_type='MAP_TYPE_ROUTE')
+        got = wet_rules.plan(fm, [made], [list(r) for r in rows], 1)
+        self.assertEqual((got['dug'], got['raised']), ([], []))
+
+    def test_a_dug_cell_with_no_ground_of_lets_gos_beside_it_stays_as_it_is(self):
+        # the pit is Let's Go's, the land round it the game's own: nothing to take a level and a ground from, and the cell is dry, so it stays; a cell under water still stops with its name.
+        f = self.folder()
+        rows = [[0.24] * 5, [0.24, -0.26, -0.26, -0.26, 0.24], [0.24] * 5]
+        pit = [(1, 1), (2, 1), (3, 1)]
+        made = cells_file(f, [(x, z, 0.24) for z in range(3) for x in range(5) if (x, z) not in pit], 'made.glb', material='sevii_floor_grass')
+        own = cells_file(f, [(x, z, -0.26) for x, z in pit], 'own.glb')
+        fm = dict(id='t', tiles=['.....'] * 3, cells=[0] * 15, map_type='MAP_TYPE_ROUTE')
+        got = wet_rules.plan(fm, [made, own], [list(r) for r in rows], 1)
+        self.assertEqual((got['dug'], got['raised']), ([], []))
+
     def test_a_t_junction_between_two_filled_cells_is_no_outer_edge(self):
         # cell A (x 0..1) is two triangles, cell B (x 1..2) is cut finer along the shared line x = 1; a short ground edge stands 0.1 off that line, beside the T vertex:
         # the shared line's vertices are inside the filled area and stay where they are, the true outer edge (x = 2) has no ground near.

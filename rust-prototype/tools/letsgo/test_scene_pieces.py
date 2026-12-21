@@ -72,6 +72,53 @@ class KindsMustBeKnown(unittest.TestCase):
             R.deck_pieces("scene.glb", "dest", "SSAnne_Deck", [{"kind": "table", "cells": [[1, 1]], "size": [1.0, 1.0]}], None, print)
 
 
+class CutPieceKeepsItsPictureNumbers(unittest.TestCase):
+    """ssanne-deck-pictures: the deck tables named Texture3 in a file that held one texture: cut_part renumbered a material's glTF texture indices and left
+    its Let's Go extras (lg.tex, lg.cloud) as they were in the scene."""
+
+    def scene_with_four_pictures(self):
+        from PIL import Image
+        d = tempfile.mkdtemp()
+        g = gf2glb.GLB()
+        ids = []
+        for k in range(4):
+            Image.new("RGBA", (2, 2), (k * 60, 10, 10, 255)).save(os.path.join(d, f"t{k}.png"))
+            ids.append(g.image(os.path.join(d, f"t{k}.png")))
+        g.j["materials"].append(dict(name="m", pbrMetallicRoughness=dict(baseColorTexture=dict(index=ids[2])),
+                                     extras=dict(lg=dict(tex=[ids[2], -1, ids[3], -1, -1, -1], cloud=ids[1]))))
+        pos = [(0.0, 0.0, 0.0), (0.0, 80.0, 100.0), (100.0, 80.0, 100.0), (100.0, 0.0, 0.0)]
+        g.j["meshes"].append(dict(name="table", primitives=[dict(attributes=dict(POSITION=g.acc(pos, "VEC3", minmax=True)),
+                                                                 indices=g.acc([0, 1, 2, 0, 2, 3], "SCALAR", 5125, 34963), material=0)]))
+        g.j["nodes"] += [dict(name="letsgo_root", children=[1]), dict(name="table", mesh=0)]
+        g.j["scenes"][0]["nodes"] = [0]
+        path = os.path.join(d, "s.glb")
+        g.save(path)
+        return path
+
+    def test_every_texture_number_in_a_cut_pieces_materials_is_one_the_file_holds_and_names_the_same_picture(self):
+        src = self.scene_with_four_pictures()
+        sj, sb = P._read_glb(src)
+        dst = os.path.join(tempfile.mkdtemp(), "t.glb")
+        P.cut_part(src, "table", dst)
+        j, _ = P._read_glb(dst)
+        lg = j["materials"][0]["extras"]["lg"]
+        held = len(j.get("textures", []))
+        used = [t for t in lg["tex"] if t >= 0] + [lg["cloud"]] + [j["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["index"]]
+        self.assertTrue(all(0 <= t < held for t in used), (used, held))
+        smat = sj["materials"][0]["extras"]["lg"]
+        for new, old in ((lg["tex"][0], smat["tex"][0]), (lg["tex"][2], smat["tex"][2]), (lg["cloud"], smat["cloud"])):
+            self.assertEqual(j["images"][j["textures"][new]["source"]]["name"] if "name" in j["images"][0] else new, sj["images"][sj["textures"][old]["source"]]["name"] if "name" in sj["images"][0] else new)
+        self.assertEqual(lg["tex"][1], -1)
+        self.assertEqual(lg["tex"][0], j["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["index"], "the same picture is the same texture")
+
+
+class WriterRefusesAMissingTexture(unittest.TestCase):
+    def test_a_file_whose_material_names_a_texture_it_does_not_hold_is_not_written(self):
+        j = dict(asset=dict(version="2.0"), textures=[dict(source=0)], materials=[dict(extras=dict(lg=dict(tex=[3, -1])))])
+        with self.assertRaises(SystemExit):
+            P._write_glb(os.path.join(tempfile.mkdtemp(), "x.glb"), j, b"")
+
+
 class CutPieces(unittest.TestCase):
     def test_a_part_is_cut_out_whole_and_centred_on_its_cell(self):
         path = scene_with_parts([("table02", (30, 4), (1.0, 1.0)), ("shipchair01", (31, 4), (0.5, 0.5))])

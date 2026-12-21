@@ -367,7 +367,10 @@ def _cross_y(a, b, c):
     return (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2])
 
 
-def mesh_faces(fm, ground, looks, is_wall, templates, holes=(), beds=(), made_faces=None, wall_runs=None, grass=None, plain=(), water=None, bed=None):
+LAND = 'land'      # what `outside` answers for a cell past the border that the map beside lets one walk on (mesh_faces)
+
+
+def mesh_faces(fm, ground, looks, is_wall, templates, holes=(), beds=(), made_faces=None, wall_runs=None, grass=None, plain=(), water=None, bed=None, outside=None):
     """(made, meshes, grid): `made` = made_faces' floors with the walls' lids (`top`, or `wall` when the donor has no cliff top) and the lips on them; `meshes` =
     {material: [(three world vertices, three uvs)]}: every wall side as the templates tiled on the map's one band grid (band g stands between g * bh and
     (g + 1) * bh over the whole map, up to its lip); `grid` = dict(n, bh, steps): bands to the wall height, their height, how many sides are a step between two walls.
@@ -376,7 +379,10 @@ def mesh_faces(fm, ground, looks, is_wall, templates, holes=(), beds=(), made_fa
     stands on grass wears the donor's first template (the grass-footed one); every other band wears the last (the soil one). `plain`: {(x, z, side)} whose faced
     cell is a way in: the side keeps its flat face. The shape (BUG-a30905d0, design SEVII-CLIFF-EDGES): each side leans back and bends at its posts, by a fixed
     offset per post and row. `water(x, z)` with `bed` (a height): a side whose faced cell is water starts at the grid level under `bed`, not at the ground's (BUG-6660a320:
-    the rock stands in the sea down to its bed, no sky between its foot and the water)."""
+    the rock stands in the sea down to its bed, no sky between its foot and the water). `outside(x, z)` (one-island-bank): a side at the map's edge whose faced cell is outside the map is a side beside
+    water when it says so (the sea goes on past the border): it is made too, and stands down to `bed`; without it such a side is not made. `outside` may also answer 'land'
+    (one-island-slits): a walked cell of the map beside lies past the border, so the side is made, from the lid down to the ground, and not down to the bed (the rock of this map
+    over the land of that one, no gap between them for the sky to show through); True is the sea, as before."""
     made = made_faces(fm, ground, looks, is_wall, holes, beds)
     made['wall'] = []
     lidkind = 'top' if 'top' in looks else 'wall'
@@ -395,9 +401,11 @@ def mesh_faces(fm, ground, looks, is_wall, templates, holes=(), beds=(), made_fa
     for x, z in cells:
         for sx, sz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
             nx, nz = x + sx, z + sz
-            if not (0 <= nx < w and 0 <= nz < h):
+            off = not (0 <= nx < w and 0 <= nz < h)
+            beyond = outside(nx, nz) if off and outside is not None else False
+            if off and (not beyond or (bed is None and beyond is not LAND)):
                 continue
-            if is_wall(nx, nz):
+            if not off and is_wall(nx, nz):
                 if hi[(nx, nz)] < hi[(x, z)]:
                     ranges[(x, z, (sx, sz))] = (hi[(nx, nz)], hi[(x, z)], False)
                     steps += 1
@@ -405,7 +413,7 @@ def mesh_faces(fm, ground, looks, is_wall, templates, holes=(), beds=(), made_fa
             a = (x + sx * .5 - sz * .5, z + sz * .5 + sx * .5)
             b = (x + sx * .5 + sz * .5, z + sz * .5 - sx * .5)
             lo = min(math.floor(min(ground(*a), ground(*b)) / bh + 1e-9), hi[(x, z)] - 1)
-            if water is not None and bed is not None and water(nx, nz):
+            if bed is not None and ((off and beyond is not LAND) or (not off and water is not None and water(nx, nz))):
                 lo = min(lo, math.floor(bed / bh + 1e-9))      # the bed is under the ground: the side is the longer by the bands down to it
             ranges[(x, z, (sx, sz))] = (lo, hi[(x, z)], True)
     # a side whose walked cell has a wall side on its opposite edge too (a way one cell wide): the foot stands little outside and the foot band's relief is halved,

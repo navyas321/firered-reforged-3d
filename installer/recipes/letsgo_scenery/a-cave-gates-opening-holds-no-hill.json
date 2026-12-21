@@ -1,0 +1,22 @@
+{
+  "id": "a-cave-gates-opening-holds-no-hill",
+  "areas": [
+    "cerulean",
+    "kindle_road",
+    "outcast_island",
+    "resort_gorgeous",
+    "route10",
+    "route11",
+    "route2",
+    "route20",
+    "route23",
+    "route4",
+    "ruin_valley",
+    "sevault_canyon",
+    "tanoby_ruins",
+    "three_isle_port"
+  ],
+  "changes": "Between the posts of a cave's stone gate outdoors, from the cell in front of it back to the last tile before the gate's back, none of Let's Go's hillside or cliff steps and none of the game's rock mounds stands above the floor one walks in on. The north entrance of Rock Tunnel and the door of Victory Road no longer show a slope of earth between their posts",
+  "gains": "Cave entrances with an open mouth between their posts (Rock Tunnel's north door, Victory Road's door)",
+  "at": "1.3.1"
+}

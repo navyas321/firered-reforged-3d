@@ -1267,6 +1267,8 @@ fn main() {
         .insert_resource(ClearColor(FIELD_SKY))
         .init_resource::<presentation::WorldShift>()
         .init_resource::<presentation::SettledMeshes>()
+        .init_resource::<presentation::SettleQueue>()
+        .init_resource::<letsgo_material::MadeWater>()
         .init_resource::<presentation::BorderTrees>()
         .init_resource::<presentation::TerrainAhead>()
         .init_resource::<presentation::Pace>()
@@ -1693,6 +1695,7 @@ fn main() {
         .add_systems(Update, presentation::build_ahead_border.after(persistence::update).before(stutter_smoke::mark_rebuild_start))
         .add_systems(Update, presentation::hide_ahead_pieces.after(presentation::build_ahead_scenery))
         .add_systems(Update, presentation::release_pieces.after(presentation::rebuild))
+        .add_systems(Update, presentation::settle_queued.after(presentation::release_pieces))
         .add_systems(Last, fade::drawn)
         .add_systems(Update, stutter_smoke::mark_rebuild_start.before(presentation::rebuild))
         .add_systems(Update, stutter_smoke::mark_rebuild_end.after(presentation::rebuild))
@@ -1714,8 +1717,11 @@ fn main() {
         .add_systems(PostUpdate, display::pointer)
         .add_systems(Update, scene_anim::play.after(letsgo_material::swap))
         .add_systems(Update, letsgo_material::side_uv_cliffs.after(letsgo_material::swap))
+        .add_systems(Update, letsgo_material::fade_made_rock.after(letsgo_material::swap))
         .add_systems(Update, letsgo_material::plain_broadleaf_trees.after(letsgo_material::swap))
-        .add_systems(Update, (letsgo_material::swap, letsgo_material::pool_water, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, presentation::cut_wall_view, presentation::exit_pane_view, letsgo_material::fade_diag, letsgo_material::clear_near_eye).chain())
+        .add_systems(Update, (letsgo_material::soil_lawns, letsgo_material::soil_edge_material).chain().after(letsgo_material::swap))
+        .add_systems(Update, (letsgo_material::swap, letsgo_material::pool_water, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, presentation::cut_wall_view, presentation::cut_piece_view, presentation::exit_pane_view, letsgo_material::fade_diag, letsgo_material::clear_near_eye).chain())
+        .add_systems(Update, (letsgo_material::record_made_water, letsgo_material::outer_water_look).chain().after(letsgo_material::swap))
         .add_systems(
             Update,
             (

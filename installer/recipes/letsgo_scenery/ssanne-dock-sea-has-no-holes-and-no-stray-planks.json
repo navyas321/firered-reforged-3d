@@ -1,0 +1,9 @@
+{
+  "id": "ssanne-dock-sea-has-no-holes-and-no-stray-planks",
+  "areas": [
+    "ssanne_exterior"
+  ],
+  "changes": "The S.S. Anne's dock: the sea is laid over every water cell the donor's sheet left bare (the ship's berth and a strip beside the jetty, where the sea bed showed through as a dark rectangle), and bridge planks that lie mostly over the water no longer stand out beyond the jetty's end.",
+  "gains": "no dark rectangle in the sea at the pier and no loose planks at the jetty's end",
+  "at": "1.3.1"
+}

@@ -17,7 +17,7 @@ import import_letsgo_field as f  # noqa: E402
 import test_field_cascade as c  # noqa: E402
 import test_made_maps_passes as t  # noqa: E402
 
-FIELD = re.compile(r'^field: (walls|wet rules) (\S+) \((\d+) of (\d+)\)$')
+FIELD = re.compile(r'^field: (walls|wet rules|borders) (\S+) \((\d+) of (\d+)\)$')
 
 
 def said(step):
@@ -48,6 +48,16 @@ def test_the_water_pass_says_each_map_as_it_begins_and_how_long_it_took():
     assert [m.group(2) for m in begins] == [re.match(r'field: wet rules (\S+) took', l).group(1) for l in took]
 
 
+def test_the_border_pass_says_each_map_as_it_begins():
+    lines = said(lambda out: f.water_pass(out, log=lambda *a: None))
+    borders = [FIELD.match(l) for l in lines if l.startswith('field: borders ')]
+    assert borders and all(borders), lines
+    assert sorted(int(m.group(3)) for m in borders) == list(range(1, len(borders) + 1))
+    assert {int(m.group(4)) for m in borders} == {len(borders)}
+    first_wet = next(i for i, l in enumerate(lines) if l.startswith('field: wet rules '))
+    assert all(i < first_wet for i, l in enumerate(lines) if l.startswith('field: borders ')), 'the border pass is the water pass\'s first step'
+
+
 def test_a_part_of_a_whole_run_says_nothing_its_parent_does():
     os.environ['FR3D_LETSGO_FIELD_BASE'] = '3'
     try:
@@ -61,5 +71,5 @@ def test_a_part_of_a_whole_run_says_nothing_its_parent_does():
 
 def test_the_lines_are_not_the_ones_the_parent_numbers_as_areas():
     import field_parts
-    for line in ('field: walls route1 (3 of 90)', 'field: wet rules route1 (3 of 90)', 'field: wet rules route1 took 12.5 s'):
+    for line in ('field: walls route1 (3 of 90)', 'field: wet rules route1 (3 of 90)', 'field: wet rules route1 took 12.5 s', 'field: borders route1 (3 of 90)'):
         assert not field_parts.FIELD_LINE.match(line), line

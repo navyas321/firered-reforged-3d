@@ -37,7 +37,7 @@ def test_the_house_beside_the_mart_follows_it_squeezed_by_at_most_10_percent_ont
 
 def test_cerulean_is_in_the_decor_maps_and_the_row_names_it():
     import json
-    assert 'cerulean' in area_rules.DECOR_MAPS, 'the rule never ran on Cerulean at v1.1.0'
+    assert area_rules.decor_on(False), 'the rule never ran on Cerulean at v1.1.0'
     assert 'cerulean' not in area_rules.DECOR_DEEP_MAPS, 'the deep squeezes stay Celadon\'s'
     row = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
                                       'cerulean-house-beside-the-mart-follows-it.json'), encoding='utf-8'))

@@ -33,12 +33,12 @@ def ledge_stepped(res, grid, x, z, d, least=0.0):
     return sample(res, grid, x, z) > sample(res, grid, x + d[0], z + d[1]) + least
 
 
-def ledge_edge_falls(res, grid, x, z, d):
+def ledge_edge_falls(res, grid, x, z, d, least=0.0):
     """BUG-247379e8: the ground falls across the jump EDGE of ledge cell (x, z): from the quarter before the edge to the quarter after it, the two
     ground quads either side of it where the game draws the cliff face (world_fill.rs ledge_face_quad, a quad's middle a quarter from the edge).
     No number, as `ledge_stepped`: a model whose own step lies half a cell early passes the middle-to-middle test and leaves the face on level
-    ground (a flat slab); it falls nowhere across the edge, so the ledge gets FireRed's drop."""
-    return sample(res, grid, x + d[0] * 0.25, z + d[1] * 0.25) > sample(res, grid, x + d[0] * 0.75, z + d[1] * 0.75)
+    ground (a flat slab); it falls nowhere across the edge, so the ledge gets FireRed's drop. `least`: the fall under which it is flat ground (a town's TOWN_NO_STEP; 0 elsewhere)."""
+    return sample(res, grid, x + d[0] * 0.25, z + d[1] * 0.25) > sample(res, grid, x + d[0] * 0.75, z + d[1] * 0.75) + least
 
 
 def ledge_step_off_the_face(res, grid, x, z, d, step):
@@ -102,3 +102,41 @@ def spanning_ledge_cells(ledges, cliff_tris, ground, tolerance=SPAN_TOLERANCE):
         if top is not None and top >= upper - tolerance and bottom <= lower + tolerance:
             out.append([x, z])
     return sorted(out)
+
+
+def one_bank(ledges, covered):
+    """A ledge row has ONE bank (ledge-slabs, 12-21): `ledges` is [(x, z, d)] (ledge_cells), `covered` the cells a Let's Go cliff piece is the drop of
+    (spanning_ledge_cells). A run is the cells of one drop side by side. Where the piece gives the drop on most of a run's cells (more than half) it is
+    drawn alone: every cell of the run, its ends included, is covered (the game draws no face and no lip there). Where it does not, the game's face is
+    drawn alone and the piece is cut from the run: its covered cells are returned as `cut`. -> (covered cells as sorted [[x, z]], cut cells as sorted [[x, z]])."""
+    have = {tuple(c) for c in covered}
+    runs = {}
+    for x, z, d in ledges:
+        runs.setdefault((tuple(d), z if d[1] else x), []).append((x, z))
+    whole, cut = set(), set()
+    for (d, _), cells in runs.items():
+        cells.sort(key=lambda c: c[0] if d[1] else c[1])
+        along = lambda c: c[0] if d[1] else c[1]
+        stretch = [cells[0]]
+        for c in cells[1:] + [None]:
+            if c is not None and along(c) == along(stretch[-1]) + 1:
+                stretch.append(c)
+                continue
+            n = sum(1 for s in stretch if s in have)
+            if n * 2 > len(stretch):
+                whole.update(stretch)
+            else:
+                cut.update(s for s in stretch if s in have)
+            stretch = [c] if c is not None else []
+    return sorted([x, z] for x, z in whole), sorted([x, z] for x, z in cut)
+
+
+def in_cut_zone(zones, x, z):
+    """Whether the point (x, z) lies in the jump zone of one of `zones` [(x, z, d)] (as spanning_ledge_cells reads it: from the cell's middle to the middle of the cell
+    it is jumped onto, half a cell either side)."""
+    for cx, cz, d in zones:
+        along = (x - cx) * d[0] + (z - cz) * d[1]
+        across = abs((x - cx) * d[1]) + abs((z - cz) * d[0])
+        if 0.0 <= along <= 1.0 and across <= 0.5:
+            return True
+    return False

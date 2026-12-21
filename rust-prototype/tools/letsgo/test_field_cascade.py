@@ -184,7 +184,7 @@ def test_what_a_reader_reads_is_only_the_edge_band_the_holes_and_the_res():
         view = f.height_view('r1', 'n', maps, heights)
         # n's bottom cells, their samples and one more row above: rows 5 to 7, every column
         assert [(j, i) for j, i, _ in view['grid']] == [(j, i) for j in range(5, 8) for i in range(COLS)]
-        assert view['res'] == RES and view['shape'] == (ROWS, COLS) and view['holes'] == heights['holes'] and set(view) == {'res', 'shape', 'grid', 'holes'}
+        assert view['res'] == RES and view['shape'] == (ROWS, COLS) and view['holes'] == heights['holes'] and set(view) == {'res', 'shape', 'grid', 'holes', 'deck_edge'}
         assert f.reads_of('r1', 'n', maps) == ('height', 'kept') and f.reads_of('w', 'n', maps) == ('kept',) and f.reads_of('x', 'n', maps) == ()
         assert f.height_view('r1', 'n', maps, dict(heights, fill=[2], trees=[1])) == view, 'a key no reader reads changes nothing'
         assert f.height_view('r1', 'n', maps, dict(heights, res=4)) != view
@@ -419,7 +419,7 @@ def decision_for_r1(changes, snapshot, wet=(), cached=False):
         if not snapshot:
             return c.keep(['r1'], {'n'})
         height = json.load(open(os.path.join(out, 'n_height.json')))
-        json.dump({k: height[k] for k in f.HEIGHT_READS}, open(os.path.join(snap, 'n_edge.json'), 'w'))
+        json.dump({k: height[k] for k in f.HEIGHT_READS if k in height}, open(os.path.join(snap, 'n_edge.json'), 'w'))
         shutil.move(os.path.join(out, 'n_kept.json'), os.path.join(snap, 'n_kept.json'))
         os.remove(os.path.join(out, 'n_height.json'))
         return c.keep(['r1'], {'n'}, {'n': snap})

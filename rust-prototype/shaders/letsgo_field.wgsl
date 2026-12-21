@@ -162,6 +162,8 @@ const F_GRASS: u32 = 524288u;
 const F_BUILDING: u32 = 1048576u;
 // The player's own materials (letsgo_material.rs F_SCENT_KEEP): SWEET SCENT's red leaves out exactly his sprite's palette.
 const F_SCENT_KEEP: u32 = 2097152u;
+// The importer's made rock worn as the plain material wore it (letsgo_material.rs F_PLAIN): neither SWEET SCENT's red nor the weather's shade.
+const F_PLAIN: u32 = 1073741824u;
 // A person's or Pokemon's material drawn with a plain material (letsgo_material.rs F_SCENT_OBJECT): SWEET SCENT reddens it as an object.
 const F_SCENT_OBJECT: u32 = 4194304u;
 // Leaves (letsgo_material.rs F_LEAVES, D-862): a tree, hedge or potted plant, cleared whole in front of the lens at any height.
@@ -169,8 +171,15 @@ const F_LEAVES: u32 = 8388608u;
 const F_POOL: u32 = 33554432u;
 // A Let's Go grass card (letsgo_material.rs is_grass_card): lit by its own normal on both faces.
 const F_CARD: u32 = 67108864u;
-// A flat ground or paving piece (letsgo_material.rs F_FLAT): the camera-line fade below never thins it.
+// A flat ground or paving piece (letsgo_material.rs F_FLAT): the camera-line fade below never thins it, unless it lies within 0.6 of his head or above (a ledge's grass top between a high camera and him, cutaway::flat_spared).
 const F_FLAT: u32 = 134217728u;
+// The soil layer's edge (letsgo_material.rs F_SOIL and soil_edge, which this is): a ground's second, see-through layer takes its alpha (the soil weight) moved by the
+// grey cloud picture (slot 4, 0.5 when absent) read at the pixel's place in the world, then cut between SOIL_LO and SOIL_HI.
+const F_SOIL: u32 = 2147483648u;
+const SOIL_LO: f32 = 0.4;
+const SOIL_HI: f32 = 0.8;
+const SOIL_AMP: f32 = 0.4;
+const SOIL_CLOUD_SCALE: f32 = 0.25;
 // A Let's Go hedge (letsgo_material.rs F_HEDGE, FieldTreeShader01): its cards take the material's rim colour (foliage_shading).
 const F_HEDGE: u32 = 268435456u;
 // The same bit marks exactly the Pokemon materials (letsgo_material::keeps_painted_darks: kind CHAR, a shader starting "Poke"):
@@ -581,6 +590,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.N = normalize(in.world_normal);
         pbr_input.world_normal = normalize(in.world_normal);
     }
+    if ((lg.flags & F_SOIL) != 0u) {
+        var n = 0.5;
+        if ((lg.flags & F_T4) != 0u) {
+            n = textureSample(t4_tex, t4_smp, in.world_position.xz * SOIL_CLOUD_SCALE).r;
+        }
+        let a = pbr_input.material.base_color.a;
+        pbr_input.material.base_color.a = smoothstep(SOIL_LO, SOIL_HI, a + (n - 0.5) * SOIL_AMP);
+    }
     // The importer's threshold is tested on the original alpha: alpha_discard below makes masked
     // survivors opaque. swap() also sets the material's own Mask cutoff to it, so the shadow and
     // depth passes (which use the base material's shaders) cut the same pixels.
@@ -606,7 +623,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // S-12: scenery on the line from the camera to the player (above his waist) is thinned to about 15 percent by a dither.
     // BUG-3d7a0fff (cutaway::fades): never water or its waves: RED surfs on it, his carrier standing on the ground under it, so the water
     // lay in the band above his waist and the dither cut a square hole round him in it, about three tiles wide, down to the dark bed.
-    if (fade_data.a.w > 0.0 && lg.kind != KIND_CHAR && lg.kind != KIND_SKY && lg.kind != KIND_WATER && lg.kind != KIND_WAVE && lg.kind != KIND_FIRE && (lg.flags & F_FLAT) == 0u) {
+    if (fade_data.a.w > 0.0 && lg.kind != KIND_CHAR && lg.kind != KIND_SKY && lg.kind != KIND_WATER && lg.kind != KIND_WAVE && lg.kind != KIND_FIRE && ((lg.flags & F_FLAT) == 0u || in.world_position.y > fade_data.b.y - 0.6)) {
         let eye = fade_data.a.xyz;
         let head = fade_data.b.xyz;
         let line = head - eye;
@@ -733,7 +750,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // background's (palette.c 411-437): their value is e.y, the world's e.x.
     let object = lg.kind == KIND_CHAR || (lg.flags & F_SCENT_OBJECT) != 0u;
     let scent = select(fade_data.e.x, fade_data.e.y, object);
-    if (scent > 0.0 && (lg.flags & F_SCENT_KEEP) == 0u) {
+    if (scent > 0.0 && (lg.flags & (F_SCENT_KEEP | F_PLAIN)) == 0u) {
         // BlendPalette (palette.c): each channel moves toward the colour by y/16, on the palette's own (sRGB) values, with the exact transfer.
         let encoded = srgb_encode(max(out.color.rgb, vec3<f32>(0.0)));
         let blended = mix(encoded, vec3<f32>(1.0, 0.0, 0.0), clamp(scent, 0.0, 1.0));
@@ -743,7 +760,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // The weather's shade is a gamma shift of the palette (field_weather.c 442-475), so it is done per material, last, on the colour as the display
     // shows it (no more than full: a palette colour is never past it): an object event's palette (a person or a Pokemon, KIND_CHAR) takes the alt
     // table, which leaves the first three steps alone; everything else the map's palettes make takes the normal one.
-    let shade = 1.0 - select(fade_data.shade.x, fade_data.shade.y, lg.kind == KIND_CHAR);
+    let shade = 1.0 - select(fade_data.shade.x, fade_data.shade.y, lg.kind == KIND_CHAR) * select(1.0, 0.0, (lg.flags & F_PLAIN) != 0u);
     if (shade < 1.0) {
         out.color = vec4<f32>(srgb_decode(min(srgb_encode(out.color.rgb), vec3<f32>(1.0)) * shade), out.color.a);
     }

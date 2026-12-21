@@ -1,0 +1,20 @@
+{
+  "id": "a-gate-doorway-is-a-thin-slab",
+  "areas": [
+    "route11",
+    "route12",
+    "route15",
+    "route16",
+    "route18",
+    "route2",
+    "route5",
+    "route6",
+    "route7",
+    "route8",
+    "saffron",
+    "viridian_forest"
+  ],
+  "changes": "The dark inside of a gate house's doorway is a thin slab in the doorway instead of a black block as deep as the room behind it. With the gate faded round the hero (Viridian Forest's gate, Route 16's gates), no black block as wide as the gate stands in front of the wall",
+  "gains": "Gate houses whose doorway shows a dark slab in the doorway",
+  "at": "1.3.1"
+}

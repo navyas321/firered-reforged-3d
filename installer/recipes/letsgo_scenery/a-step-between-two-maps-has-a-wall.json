@@ -1,0 +1,32 @@
+{
+  "id": "a-step-between-two-maps-has-a-wall",
+  "areas": [
+    "cerulean",
+    "fuchsia",
+    "indigo_plateau",
+    "lavender",
+    "pewter",
+    "route10",
+    "route11",
+    "route12",
+    "route13",
+    "route15",
+    "route16",
+    "route17",
+    "route21_north",
+    "route22",
+    "route23",
+    "route24",
+    "route25",
+    "route3",
+    "route4",
+    "route7",
+    "route9",
+    "saffron_connection",
+    "vermilion",
+    "viridian"
+  ],
+  "changes": "Where two maps meet over ground nobody walks on (a hedge, a fence line, a cliff foot) and stand at different heights, the step was left open on the border line: from some angles a slit, with the neighbour's ground showing over it (Saffron Connection beside Route 8). The importer now stands a wall on the border line from the higher ground to just under the lower, in the cliff picture of the map made later; a step under a quarter of a tile or over six, water, and places where something already stands there get none.",
+  "gains": "no open slit where two maps of different height meet over unwalked ground",
+  "at": "1.3.1"
+}

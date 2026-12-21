@@ -1,0 +1,9 @@
+{
+  "id": "a-sea-bed-never-wears-a-flower-card",
+  "areas": [
+    "route19"
+  ],
+  "changes": "The floor under Route 19's sea was drawn in the picture of a flower card (flat dark green plates with rows of flower dots at its north shore). It now wears the ground, cliff, soil, sand or rock of the shore",
+  "gains": "No flower-dotted plates under or beside the water at Route 19's north shore",
+  "at": "1.3.1"
+}

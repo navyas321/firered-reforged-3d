@@ -1,0 +1,15 @@
+{
+  "id": "paving-over-a-staying-hole-is-laid-on-the-walked-height",
+  "areas": [
+    "celadon",
+    "route22",
+    "safari_zone_center",
+    "safari_zone_east",
+    "safari_zone_north",
+    "safari_zone_west",
+    "saffron_connection"
+  ],
+  "changes": "Where Let's Go's paving or stone was dropped for the game to draw a flat sheet in its place (Saffron's border, Celadon, the Safari Zone, Route 22), the paving is now cut at the sample lines and laid on the height one walks on, so it keeps its own picture and edges.",
+  "gains": "Paved ground in Saffron City's border, Celadon City, the Safari Zone and Route 22 keeps its paving instead of a plain sheet",
+  "at": "1.3.1"
+}

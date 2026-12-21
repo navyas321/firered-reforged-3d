@@ -786,6 +786,9 @@ pub(super) struct Heights {
     /// The samples (as `grid`) where the area's own model has no ground and the game draws it (BL-3103); empty
     /// when the import gave none (a map whose ground the game draws whole, or an older import).
     pub holes: Vec<bool>,
+    /// hole-picture: for each sample (as `grid`) the soil weight 0 to 9 that the model's own ground had at a hole sample, 255 where it had none (or the sample is no hole);
+    /// empty when the import gave none. The game draws a hole's picture from it, so the hole wears what the model's ground showed there (presentation.rs `hole_soil_weights`).
+    pub hole_soil: Vec<u8>,
     /// How much of each FireRed cell (row by row) the area's models cover with things more than a quarter of a
     /// tile high (WR-2); empty for an older import.
     pub cover: Vec<f32>,
@@ -838,7 +841,7 @@ impl Heights {
     /// A height map from its parts (tests).
     #[cfg(test)]
     pub fn new(res: usize, width: usize, height: usize, grid: Vec<f32>) -> Self {
-        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, water_floor: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ledge_covered: Default::default(), made_rock: Default::default(), ponds: vec![], water_top: HashMap::new(), walked_ground: false, lift: 0., moved: vec![], tops: vec![] }
+        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], hole_soil: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, water_floor: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ledge_covered: Default::default(), made_rock: Default::default(), ponds: vec![], water_top: HashMap::new(), walked_ground: false, lift: 0., moved: vec![], tops: vec![] }
     }
     /// Samples along z (the grid's rows).
     pub fn rows(&self) -> usize {
@@ -2182,7 +2185,10 @@ pub(super) fn load_scenery_glb(server: &AssetServer, file: &str) -> Handle<Scene
 /// Which of `waiting` (map, bytes) go to the render world this frame, by index: every one of `own` (the player's map), then the others
 /// in the order of `order` (a map not in it is let go: none of its meshes), as long as `budget` bytes are not used up, and at least one a
 /// frame; `None`: no budget (the cover is up or a way through's darkness hides the place), every one.
-pub(super) fn handover_pick(waiting: &[(&str, usize)], own: &str, order: &[String], budget: Option<usize>) -> Vec<usize> {
+/// `ahead` (PAUSE-LEFT-1221 cut 1): the maps held for the border he is walking to, nearest first. Their meshes take only what is LEFT of the same
+/// budget, and only once every drawn map's mesh is picked this frame: never in the dark (`None`), never while a drawn map still waits, never a
+/// forced one a frame, and nothing for a map that is not held (in neither list).
+pub(super) fn handover_pick(waiting: &[(&str, usize)], own: &str, order: &[String], ahead: &[String], budget: Option<usize>) -> Vec<usize> {
     let rank = |m: &str| order.iter().position(|o| o == m);
     let mut out: Vec<usize> = (0..waiting.len()).filter(|&i| waiting[i].0 == own || (budget.is_none() && rank(waiting[i].0).is_some())).collect();
     let Some(budget) = budget else { return out };
@@ -2191,6 +2197,19 @@ pub(super) fn handover_pick(waiting: &[(&str, usize)], own: &str, order: &[Strin
     let mut used: usize = out.iter().map(|&i| waiting[i].1).sum();
     for i in rest {
         if used >= budget && !out.is_empty() {
+            break;
+        }
+        used += waiting[i].1;
+        out.push(i);
+    }
+    let drawn: Vec<usize> = (0..waiting.len()).filter(|&i| waiting[i].0 == own || rank(waiting[i].0).is_some()).collect();
+    if drawn.iter().any(|i| !out.contains(i)) || used >= budget {
+        return out;
+    }
+    let mut early: Vec<usize> = (0..waiting.len()).filter(|&i| !drawn.contains(&i) && ahead.iter().any(|a| a == waiting[i].0)).collect();
+    early.sort_by_key(|&i| (ahead.iter().position(|a| a == waiting[i].0), i));
+    for i in early {
+        if used >= budget {
             break;
         }
         used += waiting[i].1;
@@ -2245,7 +2264,8 @@ pub(super) fn collect_meshes(
 /// Gives the waiting meshes to the render world a budget a frame (`MeshHandover`, `handover_pick`): the player's map (`SceneResidency::
 /// for_map`) whole, then the other drawn maps in `SceneResidency::now`'s order; all of the drawn maps' at once while a way through's
 /// darkness is full. A mesh of a map not drawn now waits (its map may be drawn again while the mesh is still loaded: no second `Added`
-/// comes for it); one whose asset is gone leaves the list. `GpuUploads::held_back` counts the drawn maps' meshes still waiting.
+/// comes for it); one whose asset is gone leaves the list. `GpuUploads::held_back` counts the drawn maps' meshes still waiting. The maps held ahead
+/// (`SceneResidency::ahead`) get theirs early from what is left of the budget (`handover_pick`), by this same path: a mesh given leaves `waiting`.
 pub(super) fn give_meshes(
     mut meshes: ResMut<Assets<Mesh>>,
     held: Res<SceneResidency>,
@@ -2260,7 +2280,10 @@ pub(super) fn give_meshes(
         let dark = fade.as_ref().is_some_and(|f| f.alpha() >= 1.);
         let budget = if dark { None } else { limit.max_bytes };
         let list: Vec<(&str, usize)> = hand.waiting.iter().map(|(_, m, b)| (m.as_str(), *b)).collect();
-        let picked: HashSet<usize> = handover_pick(&list, &held.for_map, &held.now, budget).into_iter().collect();
+        // The maps held for the border he walks to (the nearest border's neighbour first): their meshes go early, from what the drawn maps leave of the budget.
+        let mut ahead: Vec<String> = held.ahead.keys().cloned().collect();
+        ahead.sort_by_key(|m| (held.ahead_via.as_deref() != Some(m.as_str()), m.clone()));
+        let picked: HashSet<usize> = handover_pick(&list, &held.for_map, &held.now, &ahead, budget).into_iter().collect();
         let mut n = 0;
         hand.waiting.retain(|(id, _, _)| {
             let go = picked.contains(&n);
@@ -2302,6 +2325,8 @@ fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::Value) -> O
         let res = num("res").max(1);
         let holes: Vec<bool> = h["holes"].as_array().into_iter().flatten()
             .flat_map(|row| row.as_str().unwrap_or("").bytes().map(|b| b == b'1').collect::<Vec<_>>()).collect();
+        let hole_soil: Vec<u8> = h["hole_soil"].as_array().into_iter().flatten()
+            .flat_map(|row| row.as_str().unwrap_or("").bytes().map(|b| if b.is_ascii_digit() { b - b'0' } else { 255 }).collect::<Vec<_>>()).collect();
         let mut cover: Vec<f32> = h["cover"].as_array().into_iter().flatten()
             .flat_map(|row| row.as_array().cloned().unwrap_or_default())
             .map(|v| v.as_f64().unwrap_or(0.) as f32).collect();
@@ -2358,6 +2383,7 @@ fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::Value) -> O
             return Some(Heights {
                 res: res as f32, width: num("width"), height: num("height"), grid, trees,
                 holes: if holes.len() == n { holes } else { vec![] },
+                hole_soil: if hole_soil.len() == n { hole_soil } else { vec![] },
                 cover: if cover.len() == cells { cover } else { vec![] },
                 edge_tints,
                 floor_tint,
@@ -4828,14 +4854,58 @@ mod tests {
         let order: Vec<String> = ["route3", "route4", "pewter", "cerulean", "route2"].map(String::from).to_vec();
         let waiting = [("cerulean", 3), ("route3", 5), ("pewter", 2), ("route4", 2), ("viridian", 1), ("route3", 4), ("route4", 2)];
         // The player's map whole (9 bytes past a budget of 4), nothing else that frame.
-        assert_eq!(handover_pick(&waiting, "route3", &order, Some(4)), vec![1, 5]);
+        assert_eq!(handover_pick(&waiting, "route3", &order, &[], Some(4)), vec![1, 5]);
         // Standing on Route 2: Route 3's meshes first, then Route 4's, until the budget is used up.
-        assert_eq!(handover_pick(&waiting, "route2", &order, Some(10)), vec![1, 5, 3]);
+        assert_eq!(handover_pick(&waiting, "route2", &order, &[], Some(10)), vec![1, 5, 3]);
         // One a frame even when that one is past the budget; a map not drawn (Viridian) never.
-        assert_eq!(handover_pick(&waiting[..1], "route2", &order, Some(1)), vec![0]);
-        assert_eq!(handover_pick(&waiting[4..5], "route2", &order, Some(100)), Vec::<usize>::new());
+        assert_eq!(handover_pick(&waiting[..1], "route2", &order, &[], Some(1)), vec![0]);
+        assert_eq!(handover_pick(&waiting[4..5], "route2", &order, &[], Some(100)), Vec::<usize>::new());
         // No budget (the cover is up, or a door's darkness): every drawn map's.
-        assert_eq!(handover_pick(&waiting, "route2", &order, None), vec![0, 1, 2, 3, 5, 6]);
+        assert_eq!(handover_pick(&waiting, "route2", &order, &[], None), vec![0, 1, 2, 3, 5, 6]);
+    }
+
+    /// PAUSE-LEFT-1221 cut 1: the maps held for the border he walks to get their meshes by the same budget, after the drawn maps.
+    #[test]
+    fn a_map_held_ahead_gets_its_meshes_by_the_budget_before_it_is_drawn() {
+        use super::handover_pick;
+        let order: Vec<String> = ["route2"].map(String::from).to_vec();
+        let ahead: Vec<String> = ["route3", "route4"].map(String::from).to_vec();
+        // drawn Route 2 (2 bytes), ahead Route 4 (3), Route 3 (3 + 3): Route 2's, then Route 3's until the budget of 7 is used up (2 + 3 + 3 > 7 stops after the second)
+        let waiting = [("route4", 3), ("route3", 3), ("route2", 2), ("route3", 3), ("viridian", 1)];
+        assert_eq!(handover_pick(&waiting, "route2", &order, &ahead, Some(7)), vec![2, 1, 3]);
+        // a bigger budget reaches the next ahead map, never a map held for nothing (Viridian)
+        assert_eq!(handover_pick(&waiting, "route2", &order, &ahead, Some(100)), vec![2, 1, 3, 0]);
+    }
+
+    #[test]
+    fn an_ahead_map_never_takes_the_budget_from_a_drawn_one() {
+        use super::handover_pick;
+        let order: Vec<String> = ["route2", "route1"].map(String::from).to_vec();
+        let ahead: Vec<String> = ["route3"].map(String::from).to_vec();
+        // the drawn maps' meshes (4 + 4) fill the budget of 5 after one is forced past it: no ahead mesh, and none while a drawn one still waits
+        let waiting = [("route3", 1), ("route2", 4), ("route1", 4)];
+        assert_eq!(handover_pick(&waiting, "route2", &order, &ahead, Some(5)), vec![1, 2]);
+        assert_eq!(handover_pick(&waiting, "route2", &order, &ahead, Some(4)), vec![1]);
+        // budget used exactly by the drawn: nothing left, no forced one for the ahead map
+        assert_eq!(handover_pick(&waiting, "route2", &order, &ahead, Some(8)), vec![1, 2]);
+    }
+
+    #[test]
+    fn an_ahead_map_waits_in_the_dark_when_there_is_no_budget() {
+        use super::handover_pick;
+        let order: Vec<String> = ["route2"].map(String::from).to_vec();
+        let ahead: Vec<String> = ["route3"].map(String::from).to_vec();
+        let waiting = [("route3", 1), ("route2", 4)];
+        assert_eq!(handover_pick(&waiting, "route2", &order, &ahead, None), vec![1]);
+    }
+
+    #[test]
+    fn a_map_in_no_list_still_waits() {
+        use super::handover_pick;
+        let order: Vec<String> = ["route2"].map(String::from).to_vec();
+        let waiting = [("viridian", 1), ("route3", 1)];
+        assert_eq!(handover_pick(&waiting, "route2", &order, &["route4".to_string()], Some(100)), Vec::<usize>::new());
+        assert_eq!(handover_pick(&waiting, "route2", &order, &[], Some(100)), Vec::<usize>::new());
     }
 
     /// held-map-set (hms-stutter4, 12-09): a way through's darkness waits for the meshes handed over in it until they are on the GPU: while a
@@ -6523,6 +6593,11 @@ pub(crate) mod mesh_handover_tests {
 
     /// The app of the hand-over: the two systems the game runs, one map holding `a.glb`, no upload limit. Returns it with its folder and the mesh `a.glb` loads.
     pub(super) fn handover_app(name: &str) -> (App, firered_native_prototype::TestPath, Handle<Mesh>) {
+        handover_app_of(name, "pallet", SceneResidency { for_map: "pallet".into(), now: vec!["pallet".into()], ..default() })
+    }
+
+    /// `handover_app`, the file `a.glb` belonging to `map` and the residency as given.
+    pub(super) fn handover_app_of(name: &str, map: &str, residency: SceneResidency) -> (App, firered_native_prototype::TestPath, Handle<Mesh>) {
         let dir = firered_native_prototype::TestPath::new(format!("fr3d-handover-{}-{}", firered_native_prototype::test_run_id(), name));
         std::fs::create_dir_all(&dir).expect("the test makes its own folder");
         std::fs::write(dir.join("a.glb"), b"x").expect("the test writes its file");
@@ -6533,8 +6608,8 @@ pub(crate) mod mesh_handover_tests {
             .init_resource::<MeshHandover>()
             .init_resource::<crate::gpu_uploads::GpuUploads>()
             .insert_resource(bevy::render::render_asset::RenderAssetBytesPerFrame::new(usize::MAX))
-            .insert_resource(SceneResidency { for_map: "pallet".into(), now: vec!["pallet".into()], ..default() })
-            .insert_resource(Scenery { scenes: HashMap::from([("pallet".to_string(), vec!["a.glb".to_string()])]), ..default() })
+            .insert_resource(residency)
+            .insert_resource(Scenery { scenes: HashMap::from([(map.to_string(), vec!["a.glb".to_string()])]), ..default() })
             .add_systems(Update, (collect_meshes, give_meshes).chain());
         let handle: Handle<Mesh> = app.world().resource::<AssetServer>().load("a.glb");
         while !matches!(app.world().resource::<AssetServer>().load_state(&handle), bevy::asset::LoadState::Loaded) {
@@ -6563,5 +6638,48 @@ pub(crate) mod mesh_handover_tests {
         }
         assert!(usage(&app).contains(RenderAssetUsages::RENDER_WORLD), "the copy that landed over it is handed over again");
         assert!(app.world().resource::<MeshHandover>().waiting.is_empty());
+    }
+
+    /// PAUSE-LEFT-1221 cut 1 / SEA-LOST-1221: a mesh of a map held ahead is handed over early by the same path (it leaves `waiting`); when the map is
+    /// drawn afterwards it is not handed over a second time, and a map no longer held ahead gets nothing.
+    #[test]
+    fn an_ahead_maps_mesh_handed_over_early_and_then_drawn_is_not_handed_over_a_second_time() {
+        let mut ahead = SceneResidency { for_map: "pallet".into(), now: vec!["pallet".into()], ..default() };
+        ahead.ahead.insert("route1".into(), Vec::new());
+        let (mut app, _dir, handle) = handover_app_of("early", "route1", ahead);
+        for _ in 0..2 {
+            app.update();
+        }
+        let usage = |app: &App| app.world().resource::<Assets<Mesh>>().get(&handle).expect("the mesh is there").asset_usage;
+        assert!(usage(&app).contains(RenderAssetUsages::RENDER_WORLD), "held ahead: handed over early, from the budget");
+        assert!(app.world().resource::<MeshHandover>().waiting.is_empty(), "it left the waiting list by the same path");
+        let first = app.world().resource::<MeshHandover>().given_at;
+        assert!(first.is_some());
+        // the crossing: Route 1 is drawn now, a later extract
+        app.world_mut().resource_mut::<crate::gpu_uploads::GpuUploads>().extracts = 9;
+        {
+            let mut held = app.world_mut().resource_mut::<SceneResidency>();
+            held.ahead.clear();
+            held.for_map = "route1".into();
+            held.now = vec!["route1".into()];
+        }
+        for _ in 0..2 {
+            app.update();
+        }
+        assert_eq!(app.world().resource::<MeshHandover>().given_at, first, "nothing was handed over a second time");
+        assert!(usage(&app).contains(RenderAssetUsages::RENDER_WORLD));
+        assert!(app.world().resource::<MeshHandover>().waiting.is_empty());
+    }
+
+    /// A map no longer held ahead (he turned round): a mesh of it that waits is given nothing.
+    #[test]
+    fn a_map_no_longer_held_ahead_is_given_nothing() {
+        let (mut app, _dir, handle) = handover_app_of("turned", "route1", SceneResidency { for_map: "pallet".into(), now: vec!["pallet".into()], ..default() });
+        for _ in 0..2 {
+            app.update();
+        }
+        let usage = |app: &App| app.world().resource::<Assets<Mesh>>().get(&handle).expect("the mesh is there").asset_usage;
+        assert!(!usage(&app).contains(RenderAssetUsages::RENDER_WORLD), "held for nothing: it waits");
+        assert_eq!(app.world().resource::<MeshHandover>().waiting.len(), 1);
     }
 }

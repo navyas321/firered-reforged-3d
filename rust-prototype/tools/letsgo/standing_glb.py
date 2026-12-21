@@ -7,9 +7,11 @@ vertex's world place is the matrix times its file position, as world_fit.glb_tri
 height grid's at the foot's world place) when its world height is `on_ground(m, g)`: the height the file can hold nearest to it, the matrix's
 y scale times the 32-bit file height (g - the matrix's y offset) / that scale, plus the offset. Standard library only.
 """
+import hashlib
 import json
 import os
 import struct
+import glb_stage
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -40,7 +42,8 @@ class Glb:
     """A scene file's JSON and its binary chunk."""
 
     def __init__(self, path):
-        b = open(path, 'rb').read()
+        b = glb_stage.read(path)
+        self.digest = hashlib.blake2b(b, digest_size=16).digest()      # of the bytes read: what a result made from this file alone is kept by
         n = struct.unpack_from('<I', b, 12)[0]
         self.j = json.loads(b[20:20 + n])
         start = 20 + n + 8
@@ -135,10 +138,8 @@ class Glb:
         js = json.dumps(self.j, separators=(',', ':')).encode('utf-8')
         js += b' ' * (-len(js) % 4)
         bn = bytes(self.bin) + b'\0' * (-len(self.bin) % 4)
-        with open(path, 'wb') as f:
-            f.write(struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(bn)))
-            f.write(struct.pack('<II', len(js), 0x4E4F534A) + js)
-            f.write(struct.pack('<II', len(bn), 0x004E4942) + bn)
+        glb_stage.write(path, struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(bn)) + struct.pack('<II', len(js), 0x4E4F534A) + js
+                        + struct.pack('<II', len(bn), 0x004E4942) + bn)
 
     def mesh_nodes(self, tops=None, parent=I4):
         """[(node index path, node name path, world matrix)] of every node that holds a mesh, under `tops` (the scene's roots)."""
@@ -160,31 +161,55 @@ class Glb:
     def pieces(self, node, m):
         """(scenery_kinds.standing_pieces of a mesh node's standing triangles, {vertex key: world place}, [every triangle's keys]); a vertex
         key is (POSITION accessor, vertex index). Its crowns hang from the trunks the file names (mesh extras `lg_crowns`)."""
-        mesh = self.j['meshes'][self.j['nodes'][node]['mesh']]
-        tris, places, every = [], {}, []
-        for p in mesh['primitives']:
-            ai = p['attributes']['POSITION']
-            pos = self.read(ai)
-            idx = [k[0] for k in self.read(p['indices'])] if 'indices' in p else list(range(len(pos)))
-            mat = self.j['materials'][p['material']].get('name', '') if 'material' in p else ''
-            lg = mat.split('|')[0]
-            standing = scenery_kinds.standing_piece(lg) is not None
-            for t in range(0, len(idx) - 2, 3):
-                keys = tuple((ai, idx[t + q]) for q in range(3))
-                every.append(keys)
-                if standing:
-                    for k in keys:
-                        if k not in places:
-                            places[k] = world(m, pos[k[1]])
-                    tris.append((lg, self.shader_of.get(mat), keys))
-        # The tree each crown part hangs from, as gf2glb.convert decided it from the file (mesh extras `lg_crowns`, gf2glb.owner_runs: runs
-        # of the vertex numbers of the POSITION accessor every primitive shares).
-        owner = {}
-        for ai in {k[0] for t in tris for k in t[2]}:
-            for first, count, trunk in (mesh.get('extras') or {}).get('lg_crowns', []):
-                for v in range(first, first + count):
-                    owner[(ai, v)] = (ai, trunk)
+        mesh_i = self.j['nodes'][node]['mesh']
+        held = self.__dict__.get('_static') if self.__dict__.get('_shared') else None      # a file held to place the same thing again and again (`share`): what the mesh alone says is made once
+        st = held.get(mesh_i) if held is not None else None
+        if st is None:
+            mesh = self.j['meshes'][mesh_i]
+            tris, vkeys, every, seen = [], [], [], set()
+            for p in mesh['primitives']:
+                ai = p['attributes']['POSITION']
+                pos = self.read(ai)
+                idx = [k[0] for k in self.read(p['indices'])] if 'indices' in p else list(range(len(pos)))
+                mat = self.j['materials'][p['material']].get('name', '') if 'material' in p else ''
+                lg = mat.split('|')[0]
+                standing = scenery_kinds.standing_piece(lg) is not None
+                for t in range(0, len(idx) - 2, 3):
+                    keys = tuple((ai, idx[t + q]) for q in range(3))
+                    every.append(keys)
+                    if standing:
+                        for k in keys:
+                            if k not in seen:
+                                seen.add(k)
+                                vkeys.append(k)
+                        tris.append((lg, self.shader_of.get(mat), keys))
+            # The tree each crown part hangs from, as gf2glb.convert decided it from the file (mesh extras `lg_crowns`, gf2glb.owner_runs: runs
+            # of the vertex numbers of the POSITION accessor every primitive shares).
+            owner = {}
+            for ai in {k[0] for t in tris for k in t[2]}:
+                for first, count, trunk in (mesh.get('extras') or {}).get('lg_crowns', []):
+                    for v in range(first, first + count):
+                        owner[(ai, v)] = (ai, trunk)
+            st = (tris, vkeys, every, owner)
+            if held is not None:
+                held[mesh_i] = st
+        tris, vkeys, every, owner = st
+        places = {k: world(m, self.read(k[0])[k[1]]) for k in vkeys}
         return scenery_kinds.standing_pieces(tris, places.__getitem__, owner), places, every
+
+    def share(self):
+        """Hold this file to be read by many placements (`seat_fill`): what a mesh says by itself (its triangles' keys, its crown owners) is kept per mesh. The file is then
+        never written: a placement that moves pieces works on `private()`."""
+        self.__dict__['_shared'] = True
+        self.__dict__.setdefault('_static', {})
+        return self
+
+    def private(self):
+        """A copy of this file that may be changed (the shared one never is)."""
+        import copy
+        g = Glb.__new__(Glb)
+        g.j, g.bin, g.shader_of = copy.deepcopy(self.j), bytearray(self.bin), self.shader_of
+        return g
 
 
 def _set_down(g, pieces, every, moves):
@@ -244,7 +269,7 @@ def _set_down(g, pieces, every, moves):
         g.write_array(ai, arr)
 
 
-def seat_fill(thing, point, ground, out):
+def seat_fill(thing, point, ground, out, held=None):
     """A fill's thing (a scene file made with every foot at height 0, gf2glb `stand`) placed at `point` (x, z[, scale]): (the file to place,
     the placement's height) so that each piece's foot stands on `ground(x, z)` (the grid's height at the foot's world place) as the census
     reads it (`on_ground`); a card of a trunkless tree (`card`) is not set on it: it moves by the ground change at its foot against the placement and
@@ -254,7 +279,9 @@ def seat_fill(thing, point, ground, out):
     x, z = point[0], point[1]
     k = point[2] if len(point) > 2 else 1.0
     ky = point[3] if len(point) > 3 else 1.0      # a mound's stretch upward (BUG-b63569f9)
-    g = Glb(thing)
+    if held is not None and thing not in held:
+        held[thing] = Glb(thing).share()
+    g = held[thing] if held is not None else Glb(thing)      # `held`: {file: its Glb}, one per thing a map places on many cells, never changed
 
     def placed(ty):
         node = dict(name='fill', translation=[x, ty, z], children=list(g.j['scenes'][g.j.get('scene', 0)]['nodes']))
@@ -293,6 +320,8 @@ def seat_fill(thing, point, ground, out):
         if all(want[i] == (0.0 if p['card'] else g.read(p['foot'][0])[p['foot'][1]][1]) for i, p in enumerate(pieces) if p['foot'] is not None):
             continue
         moved = True
+        if held is not None and g is held.get(thing):
+            g = g.private()      # (the pieces and the places stay the shared file's: the same numbers)
         moves = {}
         for i, p in enumerate(pieces):
             if p['foot'] is not None:

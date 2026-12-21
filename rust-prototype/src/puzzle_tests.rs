@@ -505,3 +505,106 @@ fn every_room_of_the_lost_cave_can_be_reached_from_the_entrance() {
     let (_, exit) = decomp_warps::WARPS.iter().find(|(m, _)| *m == "FiveIsland_LostCave_Entrance").unwrap();
     assert!(exit.iter().any(|r| !r.2.starts_with("FiveIsland_LostCave")), "the entrance leads out of the cave");
 }
+
+/// One key press on the ice, settled: the step, and the slide the ice adds (ForcedMovement_Slip), until he is his own again.
+fn press_on_ice(world: &World, game: &Game, d: Cell) -> Game {
+    let mut g = game.clone();
+    g.facing = d;
+    g.continuous = true;
+    // From land at the water's edge SURF jumps onto the water (UseSurfEffect), and a surfer at land's edge jumps onto it (stop_surfing): a step of the field
+    // screen, not of `tick`, so the walk asks for them as the player does.
+    if g.surf.is_none() {
+        g.start_surf(world, crate::surf::Surfer { species: 131, slot: 0, pid: 0 });
+    } else {
+        g.stop_surfing(world, d);
+    }
+    g.tick(world, Input { direction: Some(d), run: false, interact: false });
+    let mut ticks = 0;
+    while g.motion.is_some() || g.slip {
+        g.tick(world, Input { direction: Some(d), run: false, interact: false });
+        ticks += 1;
+        assert!(ticks < 4000, "the ice never lets him go from {:?} {:?}", game.map, game.position);
+    }
+    g
+}
+
+/// icefall-puzzle-test: the Icefall Cave's ice walked through the game's own step (`Game::tick`: collisions, warps, the slide on B1F's ice) and FireRed's own ice
+/// rule for 1F's thin ice (`specials_rest::ice_step`: a first step cracks it, a second breaks it, and the map's OnFrame script falls him through the hole to
+/// B1F at the cell he stands on, scripts.inc FallDownHole: warphole). Breadth first from the cave's entrance over (map, cell, which thin ice is cracked):
+/// a way exists to a cell beside the HM07 ball on 1F, and from there a way back out to the entrance map; every fall lands on a cell B1F lets him stand on.
+#[test]
+fn the_icefall_caves_ice_can_be_walked_to_the_hm07_ball_and_back_out() {
+    use crate::specials_rest::{ice_step, IceStep, ICEFALL_1F, ICE_COORDS};
+    use std::collections::{HashMap, VecDeque};
+    let world = world();
+    let (entrance, f1, b1) = (id_of(&world, "FourIsland_IcefallCave_Entrance"), id_of(&world, "FourIsland_IcefallCave_1F"), id_of(&world, "FourIsland_IcefallCave_B1F"));
+    assert_eq!(world.map(&f1).source, ICEFALL_1F);
+    let ball = Cell(12, 16); // FourIsland_IcefallCave_1F map.json: the item ball of FourIsland_IcefallCave_1F_EventScript_ItemHM07
+    let mut scratch = crate::core::State::new(&crate::core::Data::source(), 42, 1234);
+    let mut falls: Vec<(Cell, Cell)> = Vec::new();
+    type Key = (String, i32, i32, u16);
+    let key = |g: &Game, mask: u16| -> Key { (g.map.clone(), g.position.0, g.position.1, mask) };
+    // One press from a node: the game's own step, then the ice rule on 1F.
+    let mut step = |g: &Game, mask: u16, d: Cell, falls: &mut Vec<(Cell, Cell)>| -> (Game, u16) {
+        let mut next = press_on_ice(&world, g, d);
+        let mut mask = mask;
+        if next.map == f1 && next.position != g.position {
+            for i in 0..ICE_COORDS.len() {
+                scratch.events.flag_clear(i as u16 + 1);
+                if mask & (1 << i) != 0 {
+                    scratch.events.flag_set(i as u16 + 1);
+                }
+            }
+            match ice_step(ICEFALL_1F, next.position, &mut scratch).unwrap() {
+                IceStep::Nothing => {}
+                IceStep::Cracks(c) => mask |= 1 << ICE_COORDS.iter().position(|(x, z)| Cell(*x, *z) == c).unwrap(),
+                IceStep::Breaks(c) => {
+                    falls.push((c, c));
+                    next.map = b1.clone();
+                    next.position = c;
+                    next.elevation = world.map(&b1).elevation(c);
+                    assert!(world.map(&b1).terrain_walkable(c), "the fall from the 1F ice at {c:?} lands on B1F's {c:?}, which is no floor");
+                }
+            }
+        }
+        (next, mask)
+    };
+    let search = |from: Game, from_mask: u16, goal: &dyn Fn(&Game) -> bool, step: &mut dyn FnMut(&Game, u16, Cell, &mut Vec<(Cell, Cell)>) -> (Game, u16), falls: &mut Vec<(Cell, Cell)>| -> Option<(Game, u16, usize)> {
+        let mut seen: HashMap<Key, usize> = HashMap::new();
+        let mut queue = VecDeque::new();
+        seen.insert(key(&from, from_mask), 0);
+        queue.push_back((from, from_mask, 0usize));
+        while let Some((g, mask, n)) = queue.pop_front() {
+            if goal(&g) {
+                return Some((g, mask, n));
+            }
+            assert!(seen.len() < 400_000, "the search is out of hand");
+            for d in [NORTH, SOUTH, EAST, WEST] {
+                let (next, m2) = step(&g, mask, d, falls);
+                let k = key(&next, m2);
+                if !seen.contains_key(&k) {
+                    seen.insert(k, n + 1);
+                    queue.push_back((next, m2, n + 1));
+                }
+            }
+        }
+        let mut maps: Vec<&str> = seen.keys().map(|k| k.0.as_str()).collect();
+        maps.sort();
+        maps.dedup();
+        eprintln!("icefall: the search ended with {} states on {maps:?}", seen.len());
+        eprintln!("icefall: states {:?}", seen.keys().map(|k| (k.0.as_str(), k.1, k.2)).collect::<Vec<_>>());
+        None
+    };
+    // The way in from Four Island's beach is over water: SURF is taken as known (the cave asks for it in FireRed too), a LAPRAS of the party's first slot.
+    let mut start = Game::new(&world, &entrance);
+    let beside_ball = |g: &Game| g.map == f1 && (g.position.0 - ball.0).abs() + (g.position.1 - ball.1).abs() == 1;
+    let (at_ball, mask, presses) = search(start, 0, &beside_ball, &mut step, &mut falls).unwrap_or_else(|| panic!("no way from the entrance to a cell beside the HM07 ball at {ball:?} on 1F: a fault of our game"));
+    eprintln!("icefall: the HM07 ball at {ball:?} is reached in {presses} presses, standing at {:?} (thin ice cracked: {mask:#b}); falls met in the search: {}", at_ball.position, falls.len());
+    let back = |g: &Game| g.map == entrance;
+    let (_, _, out) = search(at_ball, mask, &back, &mut step, &mut falls).unwrap_or_else(|| panic!("no way back out to the entrance from the HM07 ball"));
+    eprintln!("icefall: and back out in {out} presses");
+    assert!(!falls.is_empty(), "the search walked the thin ice: it met at least one fall");
+    for (from, lands) in &falls {
+        assert_eq!(from, lands, "a fall through 1F's ice at {from:?} lands on the same cell of B1F (warphole)");
+    }
+}

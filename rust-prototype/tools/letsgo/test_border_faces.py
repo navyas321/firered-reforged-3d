@@ -101,6 +101,37 @@ def test_blocked_rows_keep_their_level():
         assert all(abs(v - (2.73 + offset)) < 0.002 for v in grid[j]), (j, grid[j])
 
 
+
+
+def test_no_face_where_the_game_draws_the_edge_sample_itself():
+    """Design section 9, read in presentation::spawn_ground_rows: a hole's quad at a map's edge reaches 0.25 past it and takes the neighbour's height at its outer
+    corners, so the game closes the step there: no face where either edge sample is a hole."""
+    a, maps, grid, made = pair()
+    own_holes = {(i, j) for j in range(2 * RES, 4 * RES) for i in range(3 * RES, 4 * RES)}      # a's last sample column on the blocked rows
+    assert rs.border_faces(a, grid, RES, maps, made, holes=own_holes) == []
+    a, maps, grid, made = pair()
+    made['b']['holes'] = ['0' * (4 * RES) if j < 2 * RES else '1' + '0' * (4 * RES - 1) for j in range(4 * RES)]      # b's first column on the blocked rows
+    assert rs.border_faces(a, grid, RES, maps, made) == []
+    made['b']['holes'] = None
+    assert len(rs.border_faces(a, grid, RES, maps, made)) == 8
+
+
+def test_a_border_gets_its_faces_once_from_one_caller():
+    """After the merge of the stack and route22-slabs (held-stack-2): riser_skirt.apply (via _border_faces_of) is the ONE place a border's face is made. No other
+    importer module calls border_faces or writes a `<map>_border.glb`, so a pair cut by over_neighbour is not faced twice."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    callers = []
+    for name in sorted(os.listdir(here)):
+        if not name.endswith('.py') or name.startswith('test_'):
+            continue
+        text = open(os.path.join(here, name), encoding='utf-8').read()
+        if name != 'riser_skirt.py' and ('border_faces(' in text or '_border.glb' in text):
+            callers.append(name)
+    assert callers == [], callers
+    text = open(os.path.join(here, 'riser_skirt.py'), encoding='utf-8').read()
+    assert text.count('border_faces(fm, m.grid') == 1 and text.count('+ _border_faces_of(out, mid') == 1
+
+
 if __name__ == '__main__':
     for name, fn in sorted(globals().items()):
         if name.startswith('test_') and callable(fn):

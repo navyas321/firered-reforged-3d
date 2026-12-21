@@ -1,0 +1,9 @@
+{
+  "id": "town-ledge-step-before-the-face-is-built",
+  "areas": [
+    "cerulean"
+  ],
+  "changes": "Three of Cerulean's ledge cells had the ground's step lying before the cliff face the game draws, so the face stood as a flat slab on level ground and the bank by the Pokemon Center ended in a torn corner. Those cells are now built like any ledge on flat ground, with a drop one can see.",
+  "gains": "the bank right of Cerulean's Pokemon Center and the ledge at (11,16) show a real drop with clean ends",
+  "at": "1.3.1"
+}

@@ -1,0 +1,11 @@
+{
+  "id": "a-lawn-over-a-path-cell-is-the-games-dirt",
+  "areas": [
+    "celadon", "cerulean", "cinnabar_island", "fuchsia", "indigo_plateau", "lavender", "pewter", "route10", "route11", "route12", "route13", "route14",
+    "route15", "route16", "route18", "route22", "route23", "route24", "route25", "route3", "route4", "route6", "route7", "route9", "safari_zone_center",
+    "safari_zone_east", "safari_zone_north", "safari_zone_west", "saffron", "saffron_connection", "vermilion", "viridian", "viridian_forest"
+  ],
+  "changes": "The model's own lawn that stood at the walking height took the ground away from the game even over a path, so flat lime sheets lay on Route 4's and Route 3's dirt. A lawn now covers the ground only where the game draws grass too; over a path (and the soft edge of its soil) the dirt is the game's.",
+  "gains": "Route 4 and Route 3 show their dirt path, with the soft edge into the grass, instead of lime sheets",
+  "at": "1.3.1"
+}

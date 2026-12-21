@@ -18,7 +18,10 @@ fn recipes(root: &Path) {
 }
 
 fn main() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // Asked when the script runs, not when it was compiled: a build folder shared by several work trees keeps the compiled script, and the folder of the
+    // tree that compiled it first would give its rows to every other tree.
+    let root = std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets it");
+    let root = Path::new(&root);
     recipes(root);
     let version_file = root.join("../VERSION");
     println!("cargo:rerun-if-changed={}", version_file.display());

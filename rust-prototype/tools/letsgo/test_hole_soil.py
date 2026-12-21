@@ -1,0 +1,75 @@
+"""hole-picture: where the importer cuts the model's ground and the game draws a hole's sample, the game wears what the model's own ground showed there: the soil
+weight (the vertex colour's red channel, as the soil layer reads it) at the sample's middle, 0 (lawn) to 9 (whole dirt), and nothing where the model had no ground.
+The models are built in the mesh form gf2glb.decode_vertices reads (as test_stood_on_ground does), with a colour attribute (type 7)."""
+import os
+import struct
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import terrain  # noqa: E402
+
+GRASS = 'greenblend01_com'
+ROOF = 'roof02_01_area03'
+RES = 4
+ROOT = (0.0, 0.0, 1.0)
+
+
+def model(quads):
+    """quads: [(material, x0, x1, weight at x0, weight at x1, y)] over z -0.5..0.5 (one cell tall), facing up; each is two triangles."""
+    pts, polys, mats = [], [], []
+    for k, (name, x0, x1, w0, w1, y) in enumerate(quads):
+        base = len(pts)
+        pts += [(x0, y, -0.5, w0), (x0, y, 0.5, w0), (x1, y, -0.5, w1), (x1, y, 0.5, w1)]
+        polys.append(dict(material=k, faces=[base + i for i in (0, 1, 2, 2, 1, 3)]))
+        mats.append(dict(name=name))
+    data = b''.join(struct.pack('<3f4B', x, yy, z, int(round(w * 255)), 0, 0, 255) for x, yy, z, w in pts)
+    mesh = dict(attrs=[dict(type=0, fmt=0, count=3), dict(type=7, fmt=3, count=4)], data=data, polys=polys)
+    return dict(groups=[dict(mesh=0, bone=0)], meshes=[mesh], materials=mats, bones=[dict(name='x', parent=-1)])
+
+
+def weights(quads, **kw):
+    return terrain.soil_weights(model(quads), ROOT, 3, 1, RES, **kw)
+
+
+def column(w, i):
+    return [row[i] for row in w]
+
+
+def test_a_lawn_sample_is_0_and_a_dirt_sample_is_9():
+    w = weights([(GRASS, -0.5, 0.5, 0.18, 0.18, 0.0), (GRASS, 0.5, 2.5, 1.0, 1.0, 0.0)])
+    assert set(column(w, 0)) == {2}, w          # 0.18 * 9 = 1.6: the lawn's weight, never dirt
+    assert set(column(w, 3)) == {2}
+    assert set(column(w, 5)) == {9} and set(column(w, 11)) == {9}
+
+
+def test_a_sample_the_model_has_no_ground_on_has_none():
+    w = weights([(GRASS, -0.5, 0.5, 1.0, 1.0, 0.0)])
+    assert set(column(w, 0)) == {9}
+    assert set(column(w, 8)) == {None}
+
+
+def test_the_weight_is_blended_across_a_triangle():
+    w = weights([(GRASS, -0.5, 2.5, 0.0, 1.0, 0.0)])
+    row = w[0]
+    assert row[0] < row[6] < row[11], row       # rises along the quad
+    assert row[0] == 0 and row[11] == 9
+
+
+def test_a_roof_is_no_ground_and_the_higher_surface_wins():
+    w = weights([(ROOF, -0.5, 2.5, 1.0, 1.0, 3.0)])
+    assert all(v is None for row in w for v in row)
+    w = weights([(GRASS, -0.5, 2.5, 1.0, 1.0, 0.0), (GRASS, -0.5, 2.5, 0.0, 0.0, 0.5)])
+    assert set(column(w, 4)) == {0}, w          # the upper surface covers the lower
+
+
+def test_a_hole_sample_wears_the_first_models_weight_and_none_where_no_model_had_ground():
+    import ground_cut
+    holes = [[True, True, False, True]]
+    g1 = [[9, None, 5, None]]
+    g2 = [[1, 3, 2, None]]
+    rows = ground_cut.hole_soil_rows(holes, [g1, g2], 1, [lambda x, z: True, lambda x, z: True])
+    assert rows == ['93.' + '.'], rows           # sample 0 the first model's 9, sample 1 the second's 3, sample 2 no hole, sample 3 no ground
+    # a model's weight past its seam does not count
+    rows = ground_cut.hole_soil_rows(holes, [g1, g2], 1, [lambda x, z: x > 0.9, lambda x, z: True])
+    assert rows == ['13..'], rows
+    assert ground_cut.hole_soil_rows([[False]], [[[9]]], 1, [lambda x, z: True]) is None

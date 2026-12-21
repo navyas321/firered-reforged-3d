@@ -58,7 +58,9 @@ def test_the_cut_holds_for_a_wall_that_reaches_head_height_too():
     assert chosen is not None and chosen['cut'] == ((6, 4), (7, 4)) and (2, 0) in chosen['keep'], lines
 
 
-def test_more_than_two_cells_stay_a_stand_in():
+def test_more_than_two_cells_stay_a_stand_in(monkeypatch):
+    # (a strip wholly in front of the door is mended by sliding the building back, OB-4 ii: test_place_building; this test is D-1152's own rule, without the slide)
+    monkeypatch.setattr(imp, 'SLIDE_MAX', 0.0)
     chosen, lines = place(0.5, width=3.0)
     assert chosen is not None and 'cut' not in chosen and len(chosen['cells']) == 3, (chosen, lines)
     assert any('STAND-IN for this building (D-595)' in l for l in lines), lines
@@ -136,3 +138,10 @@ def test_force_on_a_fit_that_covers_cells_is_no_clean_fit():
         chosen, lines = place(0.5, force=force)
         assert chosen is None or chosen['cells'] or chosen.get('cut'), (force, chosen, lines)
         assert chosen is None or chosen['scale'] in (force[0], 1.0)
+
+
+def test_a_strip_wholly_in_front_of_the_door_slides_the_building_back_in_place_building():
+    """OB-4 (ii) through place_building: the 3-cell strip that kept the building a stand-in (above) lies wholly in front of the door: the building is kept, slid back."""
+    chosen, lines = place(0.5, width=3.0)
+    assert chosen is not None and chosen['cells'] == [] and chosen['dst'][1] < 4.0 + 0.5 - 0.99, (chosen['dst'], lines)
+    assert any('slides back' in l for l in lines), lines

@@ -161,7 +161,7 @@ def test_a_kind_that_fails_early_still_gets_the_folder_a_killed_run_left_as_old_
 
 
 def test_a_look_an_earlier_run_made_and_this_run_drops_is_not_there_after_the_run(tmp_path):
-    other = tr.tiny_png()[:-12] + b'\x00' * 12
+    other = tr.tiny_png(1)
     cat = [info(row(152)), info(row(152, 0, 0, 1))]
     bu = made_up_bu(lambda r: other if r['Rare'] else tr.tiny_png())
     assert bi.finish('romfs', str(tmp_path), [152], cat, bu, NO_BALLS) == 0
@@ -226,7 +226,7 @@ def made_up_bu(png_of):
 
 
 def test_the_finished_importer_writes_models_and_a_manifest_beside_letsgos(tmp_path):
-    other = tr.tiny_png()[:-12] + b'\x00' * 12    # a different byte string; the glb only carries it
+    other = tr.tiny_png(1)    # another picture
     cat = [dict(row(152), BattleScale=1.5, WalkSpeed=1.0, RunSpeed=3.0), dict(row(152, 0, 0, 1), BattleScale=1.5, WalkSpeed=1.0, RunSpeed=3.0),
            dict(row(153), BattleScale=1.0, WalkSpeed=1.0, RunSpeed=2.0), dict(row(153, 0, 0, 1), BattleScale=1.0, WalkSpeed=1.0, RunSpeed=2.0)]
     bu = made_up_bu(lambda r: other if (r['MonsNo'] == 152 and r['Rare']) else tr.tiny_png())

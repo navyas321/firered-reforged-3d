@@ -7,6 +7,7 @@ node of the scene whose name holds one of the words is a candidate; the candidat
 `size_cost` measure: the ratio of each side) is taken, ties by name. A piece whose kind has no words (a made piece, `made`) or no candidate in this
 scene is LISTED, never guessed. This module is the rule on the scene's own node boxes: `node_boxes` reads them, `take` chooses."""
 
+import os
 import scene_fit
 
 UNIT = 100.0
@@ -117,6 +118,14 @@ def _read_glb(path):
 def _write_glb(path, j, blob):
     import json
     import struct
+    # The property: no file names a texture it does not hold (a number in a material's textureInfos, lg.tex or lg.cloud).
+    held = len(j.get("textures", []))
+    for m in j.get("materials", []):
+        lg = (m.get("extras") or {}).get("lg") or {}
+        named = [t for t in lg.get("tex", []) if t >= 0] + [lg.get("cloud", -1)] * (lg.get("cloud", -1) >= 0)
+        named += [v["index"] for h in (m.get("pbrMetallicRoughness", {}), m) for k, v in h.items() if isinstance(v, dict) and k.endswith("Texture") and "index" in v]
+        if any(not 0 <= t < held for t in named):
+            raise SystemExit(f"scene_pieces: {os.path.basename(path)}: a material names texture(s) {sorted(set(named))} but the file holds {held}")
     blob = bytes(blob) + b"\0" * (-len(blob) % 4)
     j["buffers"] = [dict(byteLength=len(blob))]
     body = json.dumps(j, separators=(",", ":")).encode()
@@ -195,6 +204,13 @@ def cut_part(src, part, dst):
                 for key, val in list(holder.items()):
                     if isinstance(val, dict) and "index" in val and key.endswith("Texture"):
                         val["index"] = texture(val["index"])
+            # The Let's Go extras name textures by the same numbers (lg.tex slots, -1 for none, and lg.cloud): renumbered with them, and the picture
+            # they name is copied too (ssanne-deck-pictures: the tables named Texture3 in a file holding one texture).
+            lg = (m.get("extras") or {}).get("lg")
+            if lg:
+                lg["tex"] = [texture(t) if t >= 0 else t for t in lg.get("tex", [])]
+                if lg.get("cloud", -1) >= 0:
+                    lg["cloud"] = texture(lg["cloud"])
             maps["materials"][i] = len(new["materials"])
             new["materials"].append(m)
         return maps["materials"][i]

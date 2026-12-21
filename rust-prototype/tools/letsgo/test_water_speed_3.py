@@ -71,7 +71,11 @@ def test_the_water_sheet_function_is_what_the_files_hold_after_a_rewrite():
     write_glb(p, [dict(mesh=0)], flat, [(0, 0)] * 3, [0, 1, 2], kind=gf2glb.KIND_WATER)
     sheet = wet_rules._water_sheets([p])
     assert sheet(1.0, 1.0) and not sheet(3.5, 3.5)
+    before = os.stat(p).st_mtime_ns
     write_glb(p, [dict(mesh=0)], [(10, 0, 10), (14, 0, 10), (10, 0, 14)], [(0, 0)] * 3, [0, 1, 2], kind=gf2glb.KIND_WATER)
+    # the file's state is (path, size, mtime_ns): two writes of the same size inside one clock tick (Windows' coarse file time) look the same, so the test makes the
+    # second write's time differ, as a real rewrite minutes later does (flaked once in #1481's suite)
+    os.utime(p, ns=(before + 10_000_000, before + 10_000_000))
     sheet = wet_rules._water_sheets([p])
     assert sheet(11.0, 11.0) and not sheet(1.0, 1.0)
     wet_rules._PER_FILE.clear()

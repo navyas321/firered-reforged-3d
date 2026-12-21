@@ -183,3 +183,110 @@ def test_low_crown_cut_keeps_a_big_crown_at_triangle_level():
     part = dict(key=(0, 0), kind='tree', tris=tris, bbox=(1.0, 3.2, 1.9, 2.2), centre=(2.0, 2.1))
     cut = area_rules.low_crown_cut([part], fm, ground)
     assert 0 < len(cut) < len(tris), 'the cut stays triangle by triangle on a large joined crown'
+
+
+def test_every_trees_low_crown_over_walked_cells_is_cut_whatever_the_fit_measured():
+    """BUG-f7011e49, BUG-c7f94c15 (1.3.1): the tree fit counts a cell as covered only from a share of its samples, the crown cut takes a triangle that has ONE
+    sample over a walked cell. A tree on a blocked cell whose crown spills a hand's breadth over a walked cell (the fit finds nothing to fit) or whose fitted
+    scale 'cleared' it by that count kept those triangles in the made files (Saffron, Routes 1 to 18, Viridian Forest: 122 cells). tree_fits now cuts
+    every tree's crown by the rule on the parts as the fit leaves them, naming each triangle by the model's own (unmoved) place."""
+    import import_letsgo_field as imp
+    import math
+    fm = dict(tiles=['.....', '.....', '..X..', '.....', '.....'])
+    ground = lambda x, z: 0.0
+    tris = [('miki', ((1.9, 0.0, 1.9), (2.1, 0.0, 1.9), (2.1, 1.0, 2.1)))]
+    for i in range(12):
+        a, b = 2 * math.pi * i / 12, 2 * math.pi * (i + 1) / 12
+        r = 0.8
+        tris.append(('happa', ((2.0, 1.0, 2.0), (2.0 + r * math.cos(a), 1.0, 2.0 + r * math.sin(a)), (2.0 + r * math.cos(b), 1.0, 2.0 + r * math.sin(b)))))
+    part = dict(key=(0, 0), kind='tree', tris=tris, bbox=(1.2, 2.8, 1.2, 2.8), centre=(2.0, 2.0))
+    assert area_rules.tree_fit([part], fm, ground) is None, 'the fit sees nothing to fit: the spill is under its share of samples'
+    assert area_rules.low_crown_cut([part], fm, ground), 'but the rule takes triangles over the walked cell beside'
+    trim = set()
+    md = dict(root=(0.0, 0.0), shift={})
+    imp.tree_fits(md, [part], fm, ground, lambda *a, **k: None, 'made_up', lambda t: 0.0, trim)
+    want = {area_rules.tri_key(sum(v[0] for v in t) / 3 / imp.SCALE, sum(v[2] for v in t) / 3 / imp.SCALE, max(v[1] for v in t) / imp.SCALE) for t in area_rules.low_crown_cut([part], fm, ground)}
+    assert want and want <= trim, (len(want), len(trim))
+
+
+# ---- neighbour-crowns (1.3.1): a tree or a fence is measured against the cells the NEIGHBOURS let one walk on past the map's border ----
+
+def _two_maps():
+    """A (5 x 4, all open but the blocked cell (4, 1) at its right border) and B (3 x 4) to its right at offset 0; B's cell (1, 2) blocks, its (2, 3) is water."""
+    a = dict(tiles=['.....', '....X', '.....', '.....'], connections=[dict(map='b', direction='right', offset=0)])
+    b = dict(tiles=['...', '...', '.X.', '..W'], connections=[dict(map='a', direction='left', offset=0)])
+    return a, {'a': a, 'b': b}
+
+
+def test_beyond_walked_places_the_neighbours_walked_cells_by_the_connection_offset():
+    a, maps = _two_maps()
+    got = area_rules.beyond_walked(a, maps)
+    assert (5, 0) in got and (7, 1) in got and (5, 2) in got, 'B cell (xb, zb) lies at (5 + xb, zb)'
+    assert (6, 2) not in got and (7, 3) not in got, 'a blocking and a water cell of the neighbour are not walked'
+    assert all(not (0 <= x < 5 and 0 <= z < 4) for x, z in got), 'only cells outside the map'
+    b = maps['b']
+    assert (-1, 0) in area_rules.beyond_walked(b, maps) and (-1, 1) not in area_rules.beyond_walked(b, maps), 'B sees A to its left: A (4, 1) blocks'
+    off = dict(b, connections=[dict(map='a', direction='left', offset=1)])
+    assert (-1, 1) in area_rules.beyond_walked(off, maps) and (-1, 2) not in area_rules.beyond_walked(off, maps), 'offset 1: A (4, 1) lies at (-1, 2) and blocks'
+
+
+def test_beyond_walked_keeps_the_cells_only_to_a_depth():
+    a, maps = _two_maps()
+    far = dict(maps, b=dict(maps['b'], tiles=['.' * 30] * 4))
+    got = area_rules.beyond_walked(a, far, depth=3)
+    assert max(x for x, _ in got) == 5 + 2 and (8, 0) not in got
+
+
+def test_walkable_counts_a_neighbours_cell_beyond_the_border_only_when_told():
+    a, maps = _two_maps()
+    assert not area_rules.walkable(a, 5, 0) and not area_rules.walkable(a, -1, 0)
+    fm = area_rules.with_beyond(a, maps)
+    assert area_rules.walkable(fm, 5, 0) and not area_rules.walkable(fm, 6, 2)
+    assert area_rules.walkable(fm, 1, 1) and not area_rules.walkable(fm, 4, 1), 'inside the map FireRed\'s own cells decide'
+
+
+def _crown_over(cell_x, cell_z):
+    """A crown card 1.4 up, 0.4 tiles wide, centred on the given cell, of a tree whose trunk stands on (4, 1)."""
+    tris = [('miki', ((3.9, 0.0, 0.9), (4.1, 0.0, 0.9), (4.1, 1.0, 1.1))),
+            ('happa', ((cell_x - 0.2, 1.4, cell_z - 0.2), (cell_x + 0.2, 1.4, cell_z - 0.2), (cell_x, 1.4, cell_z + 0.2)))]
+    return dict(key=(0, 0), kind='tree', tris=tris, bbox=(3.8, cell_x + 0.2, 0.8, cell_z + 0.2), centre=(4.0, 1.0))
+
+
+def test_a_crown_over_a_neighbours_walked_cell_is_cut_but_over_its_blocked_cell_it_stays():
+    a, maps = _two_maps()
+    fm = area_rules.with_beyond(a, maps)
+    ground = lambda x, z: 0.0
+    over_walked = _crown_over(5.0, 0.0)
+    assert not area_rules.low_crown_cut([over_walked], a, ground), 'measured on this map alone it hangs over nothing'
+    assert len(area_rules.low_crown_cut([over_walked], fm, ground)) == 1
+    over_blocked = _crown_over(6.0, 2.0)
+    assert not area_rules.low_crown_cut([over_blocked], fm, ground), 'B blocks (6, 2): nothing walks under it'
+
+
+def test_the_tree_fit_runs_with_the_neighbours_cells_and_the_import_trims_the_crown_over_them():
+    import import_letsgo_field as imp
+    a, maps = _two_maps()
+    fm = area_rules.with_beyond(a, maps)
+    ground = lambda x, z: 0.0
+    part = _crown_over(5.0, 0.0)
+    trim = set()
+    md = dict(root=(0.0, 0.0), shift={})
+    imp.tree_fits(md, [part], fm, ground, lambda *a, **k: None, 'made_up', lambda t: 0.0, trim)
+    want = {area_rules.tri_key(sum(v[0] for v in t) / 3 / imp.SCALE, sum(v[2] for v in t) / 3 / imp.SCALE, max(v[1] for v in t) / imp.SCALE) for t in area_rules.low_crown_cut([part], fm, ground)}
+    assert want and want <= trim
+    plain = set()
+    imp.tree_fits(dict(root=(0.0, 0.0), shift={}), [part], a, ground, lambda *a, **k: None, 'made_up', lambda t: 0.0, plain)
+    assert not plain, 'without the neighbour the same tree is left alone'
+
+
+def test_a_fence_over_a_neighbours_walked_cell_is_cut():
+    a, maps = _two_maps()
+    fm = area_rules.with_beyond(a, maps)
+    ground = lambda x, z: 0.0
+    # a rail 0.5 high lying across cell (5, 0), a rail across the blocked cell (6, 2) of the neighbour
+    rail = lambda cx, cz: dict(key=(cx, cz), kind='fence', tris=[('rail', ((cx - 0.5, 0.5, cz - 0.4), (cx + 0.5, 0.5, cz - 0.4), (cx + 0.5, 0.5, cz + 0.4))),
+                                                                  ('rail', ((cx - 0.5, 0.5, cz - 0.4), (cx + 0.5, 0.5, cz + 0.4), (cx - 0.5, 0.5, cz + 0.4)))],
+                               bbox=(cx - 0.5, cx + 0.5, cz - 0.4, cz + 0.4), centre=(cx, cz))
+    assert not area_rules.fence_cut([rail(5.0, 0.0)], a, ground)
+    assert area_rules.fence_cut([rail(5.0, 0.0)], fm, ground), 'a neighbour\'s walked cell has a fence in it: cut'
+    assert not area_rules.fence_cut([rail(6.0, 2.0)], fm, ground), 'the neighbour blocks that cell'

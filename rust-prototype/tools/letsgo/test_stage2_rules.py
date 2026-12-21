@@ -109,9 +109,10 @@ def test_755_a_town_s_ledge_the_model_already_steps_at_is_left_as_it_is_and_has_
     res = 4
     grid = [[0.5 if (j + 0.5) / res - 0.5 < 1.25 else 0.0 for _ in range(5 * res)] for j in range(5 * res)]
     assert not any(imp.ledge_stepped(res, grid, x, 2, (0, 1)) for x in (1, 2, 3)) and all(imp.model_steps(grid, res, x, 2, (0, 1)) for x in (1, 2, 3))
-    before = [row[:] for row in grid]
-    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 0
-    assert grid == before
+    # cerulean-edges (coordinator 12-21): this step lies before the face quads (no fall across the jump edge), so the game's face would stand on level ground
+    # (a flat slab): #755's reason, the model's own drawn step, does not hold and the cells are built. The no-trench half of #755 is kept: no trench results.
+    assert not any(imp.ledge_edge_falls(res, grid, x, 2, (0, 1)) for x in (1, 2, 3))
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 3
     assert imp.ledge_trenches(fm, grid, res) == []
 
 
@@ -203,8 +204,9 @@ def test_755_a_built_ledge_beside_the_model_s_own_step_slopes_down_to_it():
         fm['behaviors'][10 + x] = 0x3b
     res = 4
     pos = lambda k: (k + 0.5) / res - 0.5
-    grid = [[0.5 if (2.5 <= pos(i) < 3.5 and pos(j) < 1.25) else 0.0 for i in range(5 * res)] for j in range(5 * res)]
-    assert imp.model_steps(grid, res, 3, 2, (0, 1)) and not imp.model_steps(grid, res, 2, 2, (0, 1))
+    # cerulean-edges: the east cell's ground falls across its face (the step at z 2.5), so it is the model's own; (a step before the face is built, below)
+    grid = [[0.5 if (2.5 <= pos(i) < 3.5 and pos(j) < 2.5) else 0.0 for i in range(5 * res)] for j in range(5 * res)]
+    assert imp.ledge_stepped(res, grid, 3, 2, (0, 1)) and not imp.ledge_stepped(res, grid, 2, 2, (0, 1))
     assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 2
     at = lambda x, z: grid[round((z + 0.5) * res - 0.5)][round((x + 0.5) * res - 0.5)]
     # The middle cell's last sample toward the east (0.125 from the cell's edge), on its flat top (0.375 toward the drop): RIDGE_END's slope.
@@ -213,7 +215,7 @@ def test_755_a_built_ledge_beside_the_model_s_own_step_slopes_down_to_it():
     assert at(1.875, 2.375) == imp.LEDGE_STEP
     # The east cell is the model's own: untouched.
     east = [(i, j) for j in range(5 * res) for i in range(5 * res) if 2.5 <= pos(i) < 3.5]
-    assert [grid[j][i] for i, j in east] == [0.5 if pos(j) < 1.25 else 0.0 for i, j in east]
+    assert [grid[j][i] for i, j in east] == [0.5 if pos(j) < 2.5 else 0.0 for i, j in east]
 
 
 def test_755_the_ledge_numbers_are_the_game_s_own():
@@ -497,12 +499,11 @@ def test_c2364d7b_a_house_is_never_a_follower_when_it_is_not_a_decor_house_or_no
     assert area_rules.decor_houses(g3 + h3, fm3, gone, {(1, 0)}, [], [c3], set(), set()) == ({(2, 0)}, {})
 
 
-def test_c2364d7b_the_rule_runs_on_the_maps_it_is_proven_on_only():
-    # CHANGED (BUG-c2364d7b, option A decided 12-18): the old assertion kept Cerulean out of the list because its house beside the Mart was not yet measured
-    # ('Cerulean needs the same debug line'); the 1.1.0 files and the rule's own run on Cerulean's real parts (test_cerulean_decor.py) now say it follows the
-    # Mart squeezed by at most 10%, so Cerulean joins; Vermilion, Lavender and Cinnabar stay out until a census.
-    assert area_rules.DECOR_MAPS == ('celadon', 'cerulean', 'saffron_connection')
-    assert not {'vermilion', 'lavender', 'cinnabar_island'} & set(area_rules.DECOR_MAPS)
+def test_ob6_the_decor_rule_runs_on_every_outdoor_map_and_no_cave():
+    # CHANGED (OB-6): the rule was a list of the maps it was proven on (celadon, cerulean, saffron_connection). It refuses a cell one walks on, an entry, water and a door
+    # by itself, so it runs on every outdoor map; a cave keeps its own rules.
+    assert area_rules.decor_on(False) and not area_rules.decor_on(True)
+    assert not hasattr(area_rules, 'DECOR_MAPS')
 
 
 # --- BUG-c2364d7b, Celadon (12-17): a decor house on cells FireRed blocks stays; it is left out only on cells one walks on or as a duplicate ---------
@@ -629,10 +630,16 @@ def test_bug_247379e8_a_ground_that_falls_across_the_jump_edge_is_kept_and_a_tow
     assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 0
     # A ground that rises across the edge falls nowhere there.
     assert not imp.ledge_edge_falls(res, [[0.0] * (3 * res) if (j + 0.5) / res - 0.5 < 1.5 else [0.25] * (3 * res) for j in range(3 * res)], 1, 1, d)
-    # A town's ledge is the kit's raised ledge, built only where the model has no step of its own (#755): the early step stays as it was.
-    fm, grid = _ledge_ground_where(res, 0.6, 1.1, map_type='MAP_TYPE_TOWN')
+    # A town's ledge is the kit's raised ledge, built only where the model has no step of its own (#755): the step across the face stays as it was.
+    fm, grid = _ledge_ground_where(res, 1.0, 1.6, map_type='MAP_TYPE_TOWN')
     before = [row[:] for row in grid]
+    assert imp.ledge_edge_falls(res, grid, 1, 1, d, imp.TOWN_NO_STEP)
     assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 0 and grid == before
+    # ledge-face-seen: the early step (before the face quads) is no step of the model's own in a town either: the face would stand on level ground (a
+    # flat slab, the riser bare), so the cell is built like a flat-ground ledge (it was left as the model's own, #755's first reading).
+    fm, grid = _ledge_ground_where(res, 0.6, 1.1, map_type='MAP_TYPE_TOWN')
+    assert not imp.ledge_edge_falls(res, grid, 1, 1, d, imp.TOWN_NO_STEP)
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 1
 
 
 def test_fuchsia_wedge_a_town_s_ledge_on_ground_that_barely_falls_is_built_whole():
@@ -649,3 +656,55 @@ def test_fuchsia_wedge_a_town_s_ledge_on_ground_that_barely_falls_is_built_whole
     assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 4
     at = lambda x, z: grid[round((z + 0.5) * res - 0.5)][round((x + 0.5) * res - 0.5)]
     assert at(2.0625, 1.4375) == at(3.0625, 1.4375) == at(2.5625, 1.4375) and at(2.0625, 1.4375) > 1.4, 'one level over the run\'s middle cells'
+
+
+def test_cerulean_edges_a_town_ledge_cell_is_the_model_s_own_step_only_where_the_ground_falls_across_its_face():
+    # cerulean-edges (#755 narrowed): the model's own step is left as it is because the model draws the drop. Where the ground falls from the upper cell to
+    # the landing cell but NOT across the jump edge's face quads (a quarter either side), the game's face stands on level ground: a flat slab, and
+    # #755's reason does not hold. That cell is built like a flat-ground ledge; a cell whose ground does fall across its face stays the model's.
+    rows = ['.....', '.....', '.LL..', '.....', '.....']
+    fm = rows_map('m', rows, map_type='MAP_TYPE_TOWN')
+    for x in (1, 2):
+        fm['behaviors'][10 + x] = 0x3b
+    res = 4
+    pos = lambda k: (k + 0.5) / res - 0.5
+    # x = 1: the step lies at z 1.25 (before the cell's middle, none across its face); x = 2: the step lies across the face, z 2.5
+    grid = [[0.5 if pos(j) < (1.25 if pos(i) < 1.5 else 2.5) else 0.0 for i in range(5 * res)] for j in range(5 * res)]
+    assert imp.model_steps(grid, res, 1, 2, (0, 1)) and imp.model_steps(grid, res, 2, 2, (0, 1))
+    assert not imp.ledge_edge_falls(res, grid, 1, 2, (0, 1)) and imp.ledge_edge_falls(res, grid, 2, 2, (0, 1))
+    before = [row[:] for row in grid]
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 1
+    east = [(i, j) for j in range(5 * res) for i in range(5 * res) if 1.5 <= pos(i) < 2.5]
+    assert [grid[j][i] for i, j in east] == [before[j][i] for i, j in east], 'the cell whose ground falls across its face is untouched'
+    west = [(i, j) for j in range(5 * res) for i in range(5 * res) if 0.5 <= pos(i) < 1.5]
+    assert [grid[j][i] for i, j in west] != [before[j][i] for i, j in west], 'the cell with no fall across its face is built'
+
+
+def test_ledge_face_seen_a_town_ledge_whose_ground_falls_off_the_face_is_built_unless_a_cliff_piece_covers_it():
+    # ledge-face-seen (Fuchsia (4,30..34) and (28,30..34): the ground falls between the cell's middle and a quarter beyond it, level over the two quarters
+    # either side of the jump edge where the game draws its face; the middle-to-middle test passes it): in a town the cell is built like a flat-ground ledge,
+    # so the face stands where the ground falls. A cell a Let's Go cliff piece covers (Viridian (7..40,30)) has no game face: its ground is left as it is.
+    res = 8
+    d = imp.LEDGE_DROPS[0x3b]
+    fm, grid = _ledge_ground_where(res, 0.6, 1.1, map_type='MAP_TYPE_TOWN')
+    assert imp.ledge_stepped(res, grid, 1, 1, d, imp.TOWN_NO_STEP) and not imp.ledge_edge_falls(res, grid, 1, 1, d, imp.TOWN_NO_STEP)
+    before = [row[:] for row in grid]
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None, covered={(1, 1)}) == 0 and grid == before
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None, covered=set()) == 1 and grid != before
+    # the same ground under a fall under TOWN_NO_STEP across the edge is flat: also built (the Fuchsia wedge), and a map that is no town keeps its own rule
+    fm, grid = _ledge_ground_where(res, 0.6, 1.1)
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 1
+
+
+def test_ledge_face_seen_covered_ledges_reads_the_cliff_pieces_of_the_models_before_the_ground_is_shaped(monkeypatch):
+    # A cliff piece whose triangles lie over the ledge cell's jump zone and reach from the upper ground (0) to the lower (-0.5) covers it; a town only.
+    res = 8
+    fm, grid = _ledge_ground_where(res, 0.6, 1.1, map_type='MAP_TYPE_TOWN')
+    piece = [[(0.8, 0.0, 1.2), (1.2, 0.0, 1.3), (1.0, -0.5, 1.6)]]
+    monkeypatch.setattr(imp.terrain, 'cliff_triangles', lambda m, root, prefix: piece)
+    md = [{'rec': {'m': None}, 'root': (0, 0, 1.0)}]
+    assert imp.covered_ledges(fm, md, grid, res) == {(1, 1)}
+    fm2, grid2 = _ledge_ground_where(res, 0.6, 1.1)
+    assert imp.covered_ledges(fm2, md, grid2, res) == set()
+    monkeypatch.setattr(imp.terrain, 'cliff_triangles', lambda m, root, prefix: [])
+    assert imp.covered_ledges(fm, md, grid, res) == set()

@@ -72,10 +72,15 @@ def test_a_ledge_a_neighbour_not_made_and_a_drop_of_the_ground_itself_are_left_a
     assert imp.settle_borders(maps['a'], grid, RES, maps, made, log=QUIET)[0] == 0 and grid == before
 
 
-def test_a_step_already_within_the_limit_is_left_alone():
-    maps, made, grid = strips(theirs=3.5 + 0.2)
+def test_a_step_under_what_one_sees_is_left_alone_and_one_over_it_is_levelled():
+    # route-seams-height-steps (decided 12-21; was "a step within the limit is left alone": the 0.25 was the walk's pop, no other reason stood in the
+    # decisions, and 0.07 to 0.17 at a border one walks is seen). Under SEAM_VISIBLE (0.05) it is the blend's rounding and stays.
+    maps, made, grid = strips(theirs=3.5 + 0.04)
     before = [row[:] for row in grid]
     assert imp.settle_borders(maps['a'], grid, RES, maps, made, log=QUIET)[0] == 0 and grid == before
+    maps, made, grid = strips(theirs=3.5 + 0.2)
+    imp.settle_borders(maps['a'], grid, RES, maps, made, log=QUIET)
+    assert max(steps(maps, made, grid)) <= 0.01
 
 
 def test_the_levelling_after_it_keeps_the_border_and_leaves_no_riser():
@@ -158,7 +163,7 @@ def test_a_border_the_rule_moved_goes_on_to_level_instead_of_stopping_at_the_wal
 
 
 def test_what_holds_the_ground_still_holds_it_while_the_border_is_levelled():
-    """A ledge cell in the band is never moved; a border that was already within the limit is the hill's own tilt and is left; a drop over SEAM_EASE_MAX is left."""
+    """A ledge cell in the band is never moved; a border under SEAM_VISIBLE is rounding and is left; a drop over SEAM_EASE_MAX is left."""
     rows = ['......'] * 8
     rows[3] = '.L....'
     maps, made, grid = strips(rows_a=rows, theirs=3.5 + 0.6)
@@ -166,7 +171,7 @@ def test_what_holds_the_ground_still_holds_it_while_the_border_is_levelled():
     imp.settle_borders(maps['a'], grid, RES, maps, made, log=QUIET)
     assert [grid[j][i] for j in range(3 * RES, 4 * RES) for i in range(RES, 2 * RES)] == ledge_before
     assert max(steps(maps, made, grid)) <= 0.01
-    maps, made, grid = strips(theirs=3.5 + 0.2)
+    maps, made, grid = strips(theirs=3.5 + 0.04)
     before = [row[:] for row in grid]
     imp.settle_borders(maps['a'], grid, RES, maps, made, log=QUIET)
-    assert grid == before, 'a step within the limit is the hill, not this rule'
+    assert grid == before, 'a step under what one sees is the blend\'s rounding, not this rule (route-seams-height-steps)'

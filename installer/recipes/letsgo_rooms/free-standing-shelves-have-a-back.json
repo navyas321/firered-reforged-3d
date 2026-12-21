@@ -1,0 +1,20 @@
+{
+  "id": "free-standing-shelves-have-a-back",
+  "areas": [
+    "CeladonCity_DepartmentStore_2F",
+    "CeladonCity_DepartmentStore_4F",
+    "CeladonCity_DepartmentStore_5F",
+    "CinnabarIsland_Mart",
+    "FourIsland_Mart",
+    "FuchsiaCity_Mart",
+    "LavenderTown_Mart",
+    "SaffronCity_Mart",
+    "SevenIsland_Mart",
+    "SixIsland_Mart",
+    "ThreeIsland_Mart",
+    "VermilionCity_Mart"
+  ],
+  "changes": "A shelf that stands free in the room is walked round, and the model drew its shelves from the front only (Celadon's fifth floor had a back for the upper half, none below), so from behind one saw into the shelves. A shelf whose back plane is open now gets one plain back panel in its own material over its whole width and height.",
+  "gains": "Shelves that stand free in the shops show a plain back from behind instead of the open shelves",
+  "at": "1.3.1"
+}

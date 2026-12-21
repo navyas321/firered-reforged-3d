@@ -1,0 +1,14 @@
+{
+  "id": "a-gap-beside-a-row-of-warp-cells-is-no-way-up-to-it",
+  "areas": [
+    "route12",
+    "route2",
+    "route5",
+    "safari_zone_center",
+    "saffron",
+    "viridian_forest"
+  ],
+  "changes": "An entry of several warp cells in one row (the Safari Zone's three cells in its south wall, Route 12's gate) is walked up to from across the row, not from ground that goes on beside its end. The building is now asked for with its door opening to the side one walks up from, where it was asked for with no side: the Safari Zone's entrance and Route 12's gate can take a Let's Go building instead of the game's own kit pieces (a dark board in a frame set in plain stone blocks). Six maps the importer makes have such an entry (counted over FireRed's maps by the rule itself; a seventh, the Mansion's 1F, is not made); the other gates there keep the building they have unless their door order changes.",
+  "gains": "the Safari Zone entrance is a building, not a board set in stone",
+  "at": "1.3.1"
+}

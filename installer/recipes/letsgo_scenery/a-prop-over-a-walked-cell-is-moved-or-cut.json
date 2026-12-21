@@ -1,0 +1,15 @@
+{
+  "id": "a-prop-over-a-walked-cell-is-moved-or-cut",
+  "areas": [
+    "celadon",
+    "fuchsia",
+    "pewter",
+    "safari_zone_center",
+    "safari_zone_east",
+    "ssanne_exterior",
+    "vermilion"
+  ],
+  "changes": "A bench, railing or planter whose middle stood on a cell FireRed blocks but whose back legs, posts or shrubs reached over a cell one walks on stayed whole over it. Such a piece is now moved to the nearest place that leaves every walked cell free, or cut by its separate pieces, or taken away when it has no place near.",
+  "gains": "benches, railings and planters that never stand over a cell you walk on",
+  "at": "1.3.1"
+}

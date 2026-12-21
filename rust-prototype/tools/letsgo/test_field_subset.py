@@ -62,6 +62,22 @@ def test_a_file_the_entry_names_goes_with_its_map_even_if_the_rules_do_not_write
         assert not os.path.exists(os.path.join(d, 'route24_old_name.glb'))
 
 
+def test_a_border_glb_of_an_update_from_1_3_0_goes_with_its_maps_files_and_leaves_the_entry_to_the_new_run():
+    """held-stack-2: no rule writes <map>_border.glb now (riser_skirt.apply faces every border once), but a 1.3.0 folder has one, named in its scenery.json entry.
+    The update clears it with the map's other files, whether the entry names it or not; the entry is the new run's to write."""
+    with tempfile.TemporaryDirectory() as d:
+        names = made_folder(d)
+        open(os.path.join(d, 'route24_border.glb'), 'w').write('x')
+        open(os.path.join(d, 'route2_border.glb'), 'w').write('x')
+        manifest = json.load(open(os.path.join(d, 'scenery.json')))
+        manifest['route24']['scenes'].append({'path': 'letsgo/route24_border.glb'})      # route2's is not named: the file name alone takes it
+        json.dump(manifest, open(os.path.join(d, 'scenery.json'), 'w'))
+        gone = f.clear_maps(d, ['route24', 'route2'])
+        assert 'route24_border.glb' in gone and 'route2_border.glb' in gone
+        assert not os.path.exists(os.path.join(d, 'route24_border.glb')) and not os.path.exists(os.path.join(d, 'route2_border.glb'))
+        assert os.path.exists(os.path.join(d, 'viridian_0.glb'))
+
+
 def test_a_name_that_is_no_map_of_the_importer_stops_the_run():
     try:
         f.field_order('route24,not_a_map')

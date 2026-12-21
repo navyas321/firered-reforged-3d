@@ -1,0 +1,18 @@
+{
+  "id": "trees-over-the-neighbours-walked-cells",
+  "areas": [
+    "cerulean",
+    "indigo_plateau",
+    "lavender",
+    "pallet",
+    "route19",
+    "route22",
+    "route8",
+    "saffron_connection",
+    "vermilion",
+    "viridian"
+  ],
+  "changes": "A tree near a map's edge whose leaves reach over the next map's ground was never checked against that ground, so the leaves hung at head height over cells you walk on there (Route 23 under Route 22's trees, Route 1 and Route 2 under Viridian's, Route 11 under Vermilion's). A map's trees and fences are now measured against the cells its neighbours let you walk on as well; the low leaves over them are cut by the same rule as inside a map.",
+  "gains": "Trees at the edges of Route 22, Viridian City, Vermilion City, Cerulean City, Lavender Town, Pallet Town, Indigo Plateau and two roads no longer have leaves in your way at head height over the next map's paths",
+  "at": "1.3.1"
+}

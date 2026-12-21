@@ -1,0 +1,9 @@
+{
+  "id": "a-ramp-the-blend-made-takes-the-stairs-it-runs-through-with-it",
+  "areas": [
+    "saffron_connection"
+  ],
+  "changes": "Where the blend toward a neighbouring map raises or lowers the ground more than half a tile under the model's own stairs, flower beds and low walls, the game's ramp is drawn and those pieces no longer stand through it: they are taken away whole (Saffron Connection: flower beds and wall posts stood in, over or under the grass ramp from Route 5's gate). A map with no blend, every other piece, and a row of three or more posts of one kind (a fence line) are untouched.",
+  "gains": "no flower bed or low wall poking through or hanging beside a ramp",
+  "at": "1.3.1"
+}

@@ -1,0 +1,9 @@
+{
+  "id": "a-town-ledge-whose-ground-falls-before-its-face-is-built",
+  "areas": [
+    "fuchsia", "viridian"
+  ],
+  "changes": "In a town a ledge cell whose ground falls half a cell before the place where the game draws the ledge's face had its face drawn on level ground: a flat slab with the real drop bare beside it. Those cells (Fuchsia's two side ledges) are built like a ledge on flat ground, so the face stands where the ground falls. A ledge a Let's Go cliff piece covers (Viridian's south row) is left as it was.",
+  "gains": "Fuchsia's side ledges show a drop with a face, not a flat slab",
+  "at": "1.3.1"
+}

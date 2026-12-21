@@ -1,0 +1,28 @@
+{
+  "id": "a-blocked-rock-cell-nothing-is-drawn-on-shows-a-low-thing-of-the-map",
+  "areas": [
+    "bond_bridge",
+    "cerulean_cave_1f",
+    "digletts_cave_b1f",
+    "digletts_cave_north_entrance",
+    "digletts_cave_south_entrance",
+    "green_path",
+    "kindle_road",
+    "mt_moon_1f",
+    "mt_moon_b1f",
+    "pewter",
+    "rock_tunnel_1f",
+    "safari_zone_center",
+    "safari_zone_east",
+    "safari_zone_north",
+    "seafoam_islands_1f",
+    "vermilion",
+    "victory_road_1f",
+    "victory_road_2f",
+    "victory_road_3f",
+    "viridian_forest"
+  ],
+  "changes": "A blocked rock or fence cell the import drew nothing on (its rock was dropped because it lay over a cell one walks on, no rock of the map fitted it, or it lay in the plain body behind the Safari Zone's way out) showed the game's own grey block, up to a chest-high slab behind the Safari Zone Center's way out. Such a cell now stands a low whole rock, fence or bush of the map's own, at most half a tile high and inside its own cell; the slab behind the way out is left only straight behind the doorway.",
+  "gains": "the Safari Zone Center's south edge, Viridian Forest and the other maps' bare blocked cells show a small rock or fence of the map instead of a grey block",
+  "at": "1.3.1"
+}

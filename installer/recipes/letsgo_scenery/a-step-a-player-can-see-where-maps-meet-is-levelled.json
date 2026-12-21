@@ -1,0 +1,16 @@
+{
+  "id": "a-step-a-player-can-see-where-maps-meet-is-levelled",
+  "areas": [
+    "route12",
+    "route14",
+    "route22",
+    "route24",
+    "route3",
+    "saffron_connection",
+    "three_island",
+    "water_path"
+  ],
+  "changes": "Where two maps meet on ground one walks, a step of 0.05 to 0.25 of a tile between them (Route 14 to Route 15 0.17, Route 12 to Route 13 0.17, Route 8 to the Saffron connection 0.14, Route 11 to Route 12 0.13, Three Island to Bond Bridge 0.14, Green Path to Water Path 0.10, Cerulean to Route 24 0.09, Pewter to Route 3 0.08) is now levelled over the three rows beside the border, as steps over 0.25 already were. A ledge, stairs, water and a bridge deck keep their ground.",
+  "gains": "no small step in the ground where two maps meet",
+  "at": "1.3.1"
+}
