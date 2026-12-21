@@ -384,6 +384,9 @@ def front_door(verts, side):
     return dict(centre=((box[0] + box[1]) / 2, (box[2] + box[3]) / 2), bbox=box, opening=side, found=False)
 
 
+MADE_FRONT = 'own_building:'      # the node name of a door that is no doorway of the model: the middle of a building's front wall (own_building_pairs); no panel hangs in it
+
+
 def own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, limit, cave, log, map_id):
     """OB-2 (OWN-BUILDINGS-1221): after the doors are paired as they are, each entry still unmatched takes the nearest building of the map's own model that
     no door holds, by the gap between the entry's cell and the building's box, nearest first, one to one, within `limit`. A building is the building
@@ -449,7 +452,7 @@ def own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, li
                 inside = x0 <= tiles[j][0] <= x1 and z0 <= tiles[j][1] <= z1
                 side = 'down' if inside else (('right' if dx > 0 else 'left') if abs(dx) > abs(dz) else ('down' if dz > 0 else 'up'))
             d = front_door([v for g in buildings[r] for v in free[g]], side)
-            d.update(node='own_building:%s' % ','.join(str(g) for g in sorted(buildings[r])), kind=kinds[j],
+            d.update(node=MADE_FRONT + ','.join(str(g) for g in sorted(buildings[r])), kind=kinds[j],
                      parts=[(p['group'], p['first']) for p in all_parts if p['group'] in buildings[r] and is_building(p)])
             found.append(d)
             door_i, how = len(found) - 1, 'the middle of the front of its walls (%s)' % side
