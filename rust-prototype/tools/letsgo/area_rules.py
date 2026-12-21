@@ -3043,18 +3043,35 @@ def fill_kind(fm, x, z):
     return 'rock'
 
 
+DOOR_LINE = 2      # pewter-museum-rocks: how far in front of a door (cells, in a straight line) no mound stands
+
+
 def kindless_beside_walk(fm):
     """BUG-70e70b97 (gaps-new-cells): the blocked cells of no kind (FireRed's metatile is no tree, fence, stone, bush or signpost, so the game's own filler stands
     nothing on it: world_fill.rs, D-716) that touch a cell one walks on (8 neighbours): the player meets them, and they showed bare ground or a 0.22 pebble
-    (Fuchsia's strip south of the lake, Viridian Forest's (1,9), Route 2's (12,2)). They take a mound like a stone cell. Outdoors only (a cave's rock has its own rule)."""
+    (Fuchsia's strip south of the lake, Viridian Forest's (1,9), Route 2's (12,2)). They take a mound like a stone cell. Outdoors only (a cave's rock has its own rule).
+    Not the cells in front of a door (pewter-museum-rocks): a warp's own cell, and the cells in a straight line from it at most DOOR_LINE away with only cells one
+    walks on between, stand clear: a person-high mound there hid the hero at the museum's door. Every other kindless cell takes its mound as before (D-1210)."""
     if fm.get('indoor') or fm.get('map_type') == 'MAP_TYPE_UNDERGROUND':
         return set()
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    clear = set()
+    for wp in fm.get('warps') or []:
+        if not wp.get('at'):
+            continue
+        ax, az = wp['at']
+        clear.add((ax, az))
+        for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            for n in range(1, DOOR_LINE + 1):
+                c = (ax + dx * n, az + dz * n)
+                clear.add(c)
+                if not walkable(fm, *c):
+                    break
     stone, bush = set(fm.get('stone_metatiles') or []), set(fm.get('bush_metatiles') or [])
     out = set()
     for z in range(h):
         for x in range(w):
-            if fm['tiles'][z][x] != 'X':
+            if fm['tiles'][z][x] != 'X' or (x, z) in clear:
                 continue
             mid = fm['cells'][z * w + x] & 0x3ff
             if mid in stone or mid in bush or fill_kind(fm, x, z) != 'rock' or fm['behaviors'][z * w + x] == 0x84:
