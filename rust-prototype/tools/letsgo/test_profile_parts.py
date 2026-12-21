@@ -42,3 +42,21 @@ def test_no_maps_means_the_parent(monkeypatch, tmp_path):
     monkeypatch.setenv('FR3D_PROFILE_PARTS', str(tmp_path))
     profile_parts.run(lambda: None, ['s.py', 'r', 'o'])
     assert len(list(tmp_path.glob('parent-*.prof'))) == 1
+
+
+def test_a_rooms_worker_writes_one_file_for_each_room_and_unset_writes_none(monkeypatch, tmp_path):
+    # the rooms importer: import_letsgo_rooms._make_one runs each room under run_named(room map), the parent under "parent"
+    monkeypatch.delenv('FR3D_PROFILE_PARTS', raising=False)
+    got = []
+    assert profile_parts.run_named('PalletTown_ProfessorOaksLab', lambda: got.append(2) or 7) == 7 and got == [2] and list(tmp_path.iterdir()) == []
+    d = tmp_path / 'rooms'
+    monkeypatch.setenv('FR3D_PROFILE_PARTS', str(d))
+    assert profile_parts.run_named('PalletTown_ProfessorOaksLab', lambda: sum(range(100))) == 4950
+    profile_parts.run_named('parent', lambda: None)
+    names = sorted(f.name.rsplit('-', 1)[0] for f in d.iterdir())
+    assert names == ['PalletTown_ProfessorOaksLab', 'parent']
+
+
+def test_the_rooms_importer_runs_each_room_and_its_parent_through_run_named():
+    src = open(os.path.join(HERE, 'import_letsgo_rooms.py'), encoding='utf-8').read()
+    assert 'profile_parts.run_named(room["map"]' in src and 'profile_parts.run_named("parent"' in src

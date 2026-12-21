@@ -3924,7 +3924,8 @@ def _make_one(room):
     import par
     lines = []
     try:
-        made = make_one_room(_RUN, room, lines)
+        import profile_parts      # FR3D_PROFILE_PARTS=<dir>: this room's own cProfile file; unset, the room is made as ever
+        made = profile_parts.run_named(room["map"], lambda: make_one_room(_RUN, room, lines))
     except MemoryError as e:
         raise par.out_of_memory("rooms: " + room["map"]) from e      # the stop Setup shows names the room, not a bare MemoryError
     made["log"] = lines
@@ -4154,4 +4155,5 @@ def fr_kind_at(fr, table, at, corrections=(), name=None):
 if __name__ == "__main__":
     if len(sys.argv) != 3:
         raise SystemExit(__doc__)
-    import_rooms(sys.argv[1], sys.argv[2])
+    import profile_parts      # FR3D_PROFILE_PARTS=<dir>: one cProfile file for this process (`parent`); unset, the import runs as ever
+    profile_parts.run_named("parent", lambda: import_rooms(sys.argv[1], sys.argv[2]))
