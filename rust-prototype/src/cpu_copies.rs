@@ -31,6 +31,8 @@ pub(super) struct MeshBounds {
     /// (once each: a second time only logs, so a file that keeps losing a mesh is not read in a loop).
     gone_said: std::collections::HashSet<AssetId<Mesh>>,
     pub reloaded: Vec<String>,
+    /// `[mesh-usage]` lines (SEA-LOST-1221 s2): said in tool runs only (`GpuWatch { on }`).
+    pub say_usage: bool,
     /// How many meshes were let go, and how many bytes (vertex + index) they held.
     pub released: usize,
     pub released_bytes: usize,
@@ -62,29 +64,174 @@ fn gpu_missing(
     }
 }
 
-/// Puts the watcher in the render world and its shared set in both worlds (no render sub app, as in a test: nothing is watched). Only for the runs that
-/// ask the answer (the picture tool, the story bot, the smokes: `qa`); a player's game walks no render mesh and clones no set.
-fn watch_gpu(app: &mut App) {
+/// Render world, after the allocator has allocated and freed, in EVERY game (SEA-LOST-1221 change 2): keeps the set from what changed this frame only. An id the
+/// extract lists as modified that has a `RenderMesh` and no slice is added; an id that has a slice, or no `RenderMesh` any more (removed), is dropped. No pass over all
+/// the meshes: the set the main world reads (`bring_back`) is empty unless something is lost.
+fn gpu_lost(
+    allocator: Res<bevy::render::mesh::allocator::MeshAllocator>,
+    meshes: Res<bevy::render::render_asset::RenderAssets<bevy::render::mesh::RenderMesh>>,
+    extracted: Option<Res<bevy::render::render_asset::ExtractedAssets<bevy::render::mesh::RenderMesh>>>,
+    out: Res<GpuMissing>,
+) {
+    let off = |id: &AssetId<Mesh>| meshes.get(*id).is_some_and(|m| m.vertex_count > 0) && allocator.mesh_vertex_slice(id).is_none();
+    let Ok(mut set) = out.0.lock() else { return };
+    set.retain(|id| off(id));
+    for id in extracted.iter().flat_map(|x| x.modified.iter()) {
+        if off(id) {
+            set.insert(*id);
+        }
+    }
+}
+
+/// Puts the watcher in the render world and its shared set in both worlds (no render sub app, as in a test: nothing is watched). `full`: the tool runs (the picture
+/// tool, the story bot, the smokes: `qa`) read every render mesh each frame; a player's game keeps the set from the changed ids only (`gpu_lost`).
+fn watch_gpu(app: &mut App, full: bool) {
     use bevy::render::{Render, RenderApp, RenderSystems};
     let shared = GpuMissing::default();
     app.insert_resource(shared.clone());
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
-        render.insert_resource(shared).add_systems(Render, gpu_missing.in_set(RenderSystems::Prepare));
+        if full {
+            render.insert_resource(shared).add_systems(Render, gpu_missing.in_set(RenderSystems::Prepare));
+        } else {
+            render.insert_resource(shared).add_systems(Render, gpu_lost.in_set(RenderSystems::Prepare));
+        }
     }
 }
 
-/// The plugin that does `watch_gpu`, when `on` (a tool or test run): added after the render plugins, so the render sub app is there.
+/// The plugin that does `watch_gpu`, in every game; `on` (a tool or test run) is the full scan and the `[mesh-usage]` lines: added after the render plugins, so the render sub app is there.
 pub(super) struct GpuWatch {
     pub on: bool,
 }
 impl Plugin for GpuWatch {
     fn build(&self, _app: &mut App) {}
     fn finish(&self, app: &mut App) {
+        watch_gpu(app, self.on);
         if self.on {
-            watch_gpu(app);
+            app.init_resource::<MeshBounds>();
+            app.world_mut().resource_mut::<MeshBounds>().say_usage = true;
         }
     }
 }
+
+/// A scenery mesh a drawn map uses that holds no slice on the card (`bring_back`).
+#[derive(Debug, Clone)]
+pub(super) struct Lost {
+    pub id: AssetId<Mesh>,
+    pub file: String,
+    pub map: String,
+    pub frames: u32,
+    pub bytes: bool,
+    pub waiting: bool,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Back {
+    HandOver(AssetId<Mesh>),
+    Reload(String),
+    Error(String),
+}
+/// The hand-over of the scene files' meshes (`models::collect_meshes`, `bring_back`, `models::give_meshes`, in that order), in every game and in the tests that
+/// run the game's own setup (main.rs adds it where it added the two systems).
+pub(super) struct HandOver;
+impl Plugin for HandOver {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<crate::models::MeshHandover>()
+            .add_systems(Update, (crate::models::collect_meshes, bring_back, crate::models::give_meshes).chain().after(presentation::keep_scenes));
+    }
+}
+
+/// Frames a mesh has had no slice on the card before `bring_back` acts (a normal hand-over step is shorter, and `waiting` covers the usual case).
+pub(super) const BACK_AFTER: u32 = 30;
+
+/// What to do for the meshes of drawn maps that hold no slice on the card (SEA-LOST-1221 change 3): one with its bytes in the main world is handed over; one with
+/// none has its file read again, once a file for each call and twice at most (`tried`, by file), then the error line, then nothing. A mesh under `BACK_AFTER`
+/// frames, one of a map not drawn, or one the hand-over still waits for, is left.
+pub(super) fn back_plan(lost: &[Lost], drawn: &[String], tried: &mut HashMap<String, u8>) -> Vec<Back> {
+    let mut out = Vec::new();
+    let mut filed: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    for l in lost {
+        if l.frames < BACK_AFTER || l.waiting || !drawn.contains(&l.map) {
+            continue;
+        }
+        if l.bytes {
+            // two hand-overs of one mesh at most, then the error line once: a mesh that never takes a slice is not handed over for ever
+            let n = tried.entry(format!("{}#{:?}", l.file, l.id)).or_insert(0);
+            match *n {
+                0 | 1 => out.push(Back::HandOver(l.id)),
+                2 => out.push(Back::Error(l.file.clone())),
+                _ => continue,
+            }
+            *n += 1;
+            continue;
+        }
+        if !filed.insert(l.file.as_str()) {
+            continue;
+        }
+        let n = tried.entry(l.file.clone()).or_insert(0);
+        match *n {
+            0 | 1 => out.push(Back::Reload(l.file.clone())),
+            2 => out.push(Back::Error(l.file.clone())),
+            _ => continue,
+        }
+        *n += 1;
+    }
+    out
+}
+
+/// Main world, Update before `give_meshes`: brings back a scenery mesh of a drawn map that has no slice on the card (`GpuMissing`) for `BACK_AFTER` frames: handed
+/// over when its bytes are there, else its file read again (`back_plan`). Costs a frame the lock of a set that is empty unless something is lost.
+pub(super) fn bring_back(
+    missing: Option<Res<GpuMissing>>,
+    server: Res<AssetServer>,
+    scenery: Res<crate::models::Scenery>,
+    held: Res<crate::models::SceneResidency>,
+    hand: Res<crate::models::MeshHandover>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut frames: Local<HashMap<AssetId<Mesh>, u32>>,
+    mut tried: Local<HashMap<String, u8>>,
+    mut owner: Local<HashMap<String, String>>,
+) {
+    use bevy::asset::RenderAssetUsages;
+    let Some(missing) = missing else { return };
+    let set: Vec<AssetId<Mesh>> = missing.0.lock().map(|s| s.iter().copied().collect()).unwrap_or_default();
+    frames.retain(|id, _| set.contains(id));
+    if set.is_empty() {
+        return;
+    }
+    if owner.is_empty() {
+        *owner = scenery.scenes.iter().flat_map(|(m, files)| files.iter().map(move |f| (f.replace('\\', "/"), m.clone()))).collect();
+    }
+    tried.retain(|f, _| owner.get(f.split('#').next().unwrap_or(f)).is_some_and(|m| held.now.contains(m)));
+    let mut lost = Vec::new();
+    for id in set {
+        let n = frames.entry(id).or_insert(0);
+        *n += 1;
+        let Some(file) = server.get_path(id).map(|p| p.without_label().path().to_string_lossy().replace('\\', "/")) else { continue };
+        let Some(map) = owner.get(&file) else { continue };
+        lost.push(Lost { id, file, map: map.clone(), frames: *n, bytes: meshes.get(id).is_some(), waiting: hand.waiting.iter().any(|(w, _, _)| *w == id) });
+    }
+    lost.sort_by(|a, b| (a.file.as_str(), a.frames).cmp(&(b.file.as_str(), b.frames)));
+    let t = crate::stutter_smoke::seconds();
+    for act in back_plan(&lost, &held.now, &mut tried) {
+        match act {
+            Back::HandOver(id) => {
+                if let Some(mesh) = meshes.get_mut(id) {
+                    mesh.asset_usage = RenderAssetUsages::default();
+                }
+                frames.insert(id, 0);
+                eprintln!("[mesh-back] t={t:.3} {id:?} has no slice on the GPU: handed over again");
+            }
+            Back::Reload(file) => {
+                for l in lost.iter().filter(|l| l.file == file) {
+                    frames.insert(l.id, 0);
+                }
+                eprintln!("[mesh-back] t={t:.3} {file}: a mesh with no slice on the GPU and no bytes: the file is read again");
+                server.reload(file);
+            }
+            Back::Error(file) => eprintln!("[mesh-back] ERROR {file}: still not on the GPU"),
+        }
+    }
+}
+
 
 /// Whether `entity` is part of a Let's Go scene (it or an ancestor carries the scene's mark).
 fn in_scenery(entity: Entity, parents: &Query<&ChildOf>, scenes: &Query<(), With<presentation::LetsGoScene>>) -> bool {
@@ -112,22 +259,44 @@ pub(super) fn release(
     mut kept: ResMut<MeshBounds>,
     mut events: MessageReader<AssetEvent<Mesh>>,
     server: Res<AssetServer>,
+    hand: Option<Res<crate::models::MeshHandover>>,
 ) {
     // The meshes this frame's extract reads as new or changed (this runs after the asset events are sent): Bevy frees the render world's copy of
     // every `Modified` id (MeshAllocator::free_meshes) and puts back only what it can extract, so a mesh that changed this frame keeps its bytes
     // for this extract and goes on a quiet frame (a mesh whose bytes went in the frame it changed was never drawn again: vp-scene-not-drawn).
     let mut changed: std::collections::HashSet<AssetId<Mesh>> = std::collections::HashSet::new();
     let mut modified: Vec<AssetId<Mesh>> = Vec::new();
+    let mut again: Vec<AssetId<Mesh>> = Vec::new();
+    let waiting_for = |id: AssetId<Mesh>| hand.as_ref().is_some_and(|h| h.waiting.iter().any(|(w, _, _)| *w == id));
     for e in events.read() {
-        match e {
+        let (kind, id) = match e {
             AssetEvent::Added { id } => {
                 changed.insert(*id);
+                ("Added", *id)
             }
             AssetEvent::Modified { id } => {
                 changed.insert(*id);
                 modified.push(*id);
+                ("Modified", *id)
             }
-            _ => {}
+            _ => continue,
+        };
+        let value = meshes.get(id);
+        // SEA-LOST-1221 change 4: bytes put back for both worlds (a file read again, or the hand-over of a copy that landed over a mesh) go again on the next
+        // quiet frame, as the first ones did.
+        if kept.let_go.contains(&id) && value.is_some_and(for_render_world) {
+            again.push(id);
+        }
+        if kept.say_usage && kind == "Modified" && value.is_none_or(|m| !for_render_world(m)) {
+            if let Some(path) = server.get_path(id).filter(|p| p.to_string().contains(".glb#")) {
+                eprintln!("[mesh-usage] t={:.3} {path} {kind}: value {}, in the hand-over list {}", crate::stutter_smoke::seconds(),
+                    if value.is_none() { "absent" } else { "main world only" }, if waiting_for(id) { "yes" } else { "no" });
+            }
+        }
+    }
+    for id in again {
+        if kept.let_go.remove(&id) && !kept.due.contains(&id) {
+            kept.due.push(id);
         }
     }
     // The meshes due from the frame before: the extract between the two frames has taken the render world's copy.
@@ -156,7 +325,8 @@ pub(super) fn release(
     // A change for a mesh that has no bytes in the main world: the state in which Bevy frees its GPU copy and has nothing to put back. The rule
     // above should leave none; if one is met the file is read again (once), which puts every mesh of it back with bytes, and it is said.
     for id in modified {
-        if !kept.let_go.contains(&id) || meshes.get(id).is_some() {
+        // (change 4: not only a mesh with no bytes: a value that is there but for the main world only, that no hand-over waits for, is the same loss)
+        if !kept.let_go.contains(&id) || meshes.get(id).is_some_and(|m| for_render_world(m) || waiting_for(id)) {
             continue;
         }
         let path = server.get_path(id).map(|p| p.without_label().to_string());
@@ -275,10 +445,17 @@ mod tests {
     /// A main world with Bevy's own mesh extract (`RenderAssetPlugin<RenderMesh>`) on a real render sub app, and `release` / `restore` where the
     /// game runs them (PostUpdate, after the bounds and after the asset events are sent, main.rs).
     fn with_render_world() -> App {
+        with_render_world_at(None)
+    }
+    /// (`folder`: the asset server reads its files from there, for a test whose mesh comes from a file)
+    fn with_render_world_at(folder: Option<&std::path::Path>) -> App {
         use bevy::app::SubApp;
         use bevy::render::{mesh::RenderMesh, render_asset::RenderAssetPlugin, ExtractSchedule, RenderApp};
         let mut app = App::new();
-        app.add_plugins(AssetPlugin::default()).init_asset::<Mesh>().init_resource::<MeshBounds>();
+        if folder.is_some() {
+            app.add_plugins(bevy::app::TaskPoolPlugin::default());
+        }
+        app.add_plugins(AssetPlugin { file_path: folder.map_or_else(|| AssetPlugin::default().file_path, |f| f.to_string_lossy().into()), ..default() }).init_asset::<Mesh>().init_resource::<MeshBounds>();
         app.add_systems(PostUpdate, (bevy::camera::visibility::calculate_bounds, release, restore).chain().after(bevy::asset::AssetEventSystems));
         let mut render = SubApp::new();
         render.add_schedule(Schedule::new(ExtractSchedule));
@@ -435,16 +612,197 @@ mod tests {
         assert!(app.world().resource::<MeshBounds>().gone_said.contains(&cliff.id()), "the change for a mesh with no bytes is met");
     }
 
-    /// A player's game (no tool mode) never writes the shared set: nothing is inserted in either world and no render system is added; a tool run has both.
+    /// A player's game and a tool run both have the shared set in both worlds (SEA-LOST-1221 change 2); the tool run alone reads every render mesh each frame
+    /// and says `[mesh-usage]`.
     #[test]
-    fn the_gpu_watch_is_only_there_in_a_tool_run() {
+    fn the_gpu_watch_is_in_every_game_and_a_tool_run_scans_all() {
         use bevy::render::RenderApp;
         let mut off = with_render_world();
         GpuWatch { on: false }.finish(&mut off);
-        assert!(off.world().get_resource::<GpuMissing>().is_none() && off.sub_app(RenderApp).world().get_resource::<GpuMissing>().is_none(), "no tool mode: nothing is watched");
+        let (main_off, render_off) = (off.world().get_resource::<GpuMissing>().expect("main"), off.sub_app(RenderApp).world().get_resource::<GpuMissing>().expect("render"));
+        assert!(std::sync::Arc::ptr_eq(&main_off.0, &render_off.0), "a player's game watches too, by the changed ids");
+        assert!(!off.world().resource::<MeshBounds>().say_usage, "and says no [mesh-usage] line");
         let mut on = with_render_world();
         GpuWatch { on: true }.finish(&mut on);
         let (main, render) = (on.world().get_resource::<GpuMissing>().expect("main"), on.sub_app(RenderApp).world().get_resource::<GpuMissing>().expect("render"));
         assert!(std::sync::Arc::ptr_eq(&main.0, &render.0), "one set, both worlds");
+        assert!(on.world().resource::<MeshBounds>().say_usage);
+    }
+
+    /// Row mesh-never-uploaded (SEA-LOST-1221, change 1): a file read again puts a main-world-only copy over a mesh that is on the card (its bytes still in the main
+    /// world: `Modified`). Bevy frees the card's copy of every `modified` id and takes back only what it extracts, so every such id must be extracted again. The
+    /// app runs the two systems of the hand-over as the game does (Update), the extract, and a scene file's mesh read for the main world only.
+    #[test]
+    fn a_main_world_copy_over_a_mesh_on_the_gpu_is_extracted_again() {
+        use bevy::render::{mesh::RenderMesh, render_asset::ExtractedAssets, RenderApp};
+        use bevy::asset::RenderAssetUsages;
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-gpu-again-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(&dir).expect("folder");
+        std::fs::write(dir.join("a.glb"), b"x").expect("file");
+        let mut app = with_render_world_at(Some(&dir));
+        app.register_asset_loader(crate::models::mesh_handover_tests::OneMesh)
+            .init_resource::<crate::models::MeshHandover>()
+            .init_resource::<crate::gpu_uploads::GpuUploads>()
+            .insert_resource(bevy::render::render_asset::RenderAssetBytesPerFrame::new(usize::MAX))
+            .insert_resource(crate::models::SceneResidency { for_map: "pallet".into(), now: vec!["pallet".into()], ..default() })
+            .insert_resource({
+                let mut scenery = crate::models::Scenery::default();
+                scenery.scenes = HashMap::from([("pallet".to_string(), vec!["a.glb".to_string()])]);
+                scenery
+            })
+            .add_systems(Update, (crate::models::collect_meshes, crate::models::give_meshes).chain());
+        let handle: Handle<Mesh> = app.world().resource::<AssetServer>().load("a.glb");
+        let root = app.world_mut().spawn(presentation::LetsGoScene("pallet".into(), 0)).id();
+        app.world_mut().spawn((Mesh3d(handle.clone()), ChildOf(root)));
+        // (the read of the file ends by itself; then the mesh is handed over and extracted in the frame it lands)
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            app.update();
+            extract(&mut app);
+            if taken(&app).iter().any(|(id, _)| *id == handle.id()) {
+                break;
+            }
+            assert!(std::time::Instant::now() < until, "the mesh was never extracted: {:?}", app.world().resource::<AssetServer>().load_state(&handle));
+        }
+        assert!(app.world().resource::<Assets<Mesh>>().get(&handle).is_some(), "the main world still holds the bytes the frame the card took them");
+        // The file is read again: the main-world-only copy lands over it while the bytes are still there.
+        let mut copy = quad();
+        copy.asset_usage = RenderAssetUsages::MAIN_WORLD;
+        app.world_mut().resource_mut::<Assets<Mesh>>().insert(&handle, copy).expect("insert");
+        let mut seen = false;
+        for _ in 0..3 {
+            app.update();
+            extract(&mut app);
+            let x = app.sub_app(RenderApp).world().resource::<ExtractedAssets<RenderMesh>>();
+            let taken: Vec<_> = x.extracted.iter().map(|(id, _)| *id).collect();
+            for id in &x.modified {
+                seen = true;
+                assert!(taken.contains(id), "{id:?} changed and was not extracted: Bevy frees its GPU copy and nothing puts it back");
+            }
+        }
+        assert!(seen, "the copy over it reached the extract as a change");
+    }
+
+    /// SEA-LOST-1221 change 4: a change to a main-world-only value of a mesh whose bytes were let go, that no hand-over waits for, is named (`[mesh-gone]`).
+    #[test]
+    fn a_change_to_a_main_world_only_value_is_named() {
+        use bevy::asset::RenderAssetUsages;
+        let mut app = with_render_world();
+        let cliff = app.world_mut().resource_mut::<Assets<Mesh>>().add(quad());
+        let root = app.world_mut().spawn(presentation::LetsGoScene("route11".into(), 0)).id();
+        app.world_mut().spawn((Mesh3d(cliff.clone()), ChildOf(root)));
+        for _ in 0..3 {
+            app.update();
+        }
+        assert!(app.world().resource::<MeshBounds>().released(cliff.id()));
+        let mut copy = quad();
+        copy.asset_usage = RenderAssetUsages::MAIN_WORLD;
+        app.world_mut().resource_mut::<Assets<Mesh>>().insert(&cliff, copy).expect("insert");
+        app.update();
+        assert!(app.world().resource::<MeshBounds>().gone_said.contains(&cliff.id()), "a main-world-only copy over a mesh that was let go is met");
+    }
+
+    /// SEA-LOST-1221 change 4: a file read again puts the bytes of a let-go mesh back for both worlds (`Added`); they go again on the next quiet frame.
+    #[test]
+    fn the_bytes_of_a_file_read_again_go_again() {
+        let mut app = with_render_world();
+        let cliff = app.world_mut().resource_mut::<Assets<Mesh>>().add(quad());
+        let root = app.world_mut().spawn(presentation::LetsGoScene("route11".into(), 0)).id();
+        app.world_mut().spawn((Mesh3d(cliff.clone()), ChildOf(root)));
+        for _ in 0..3 {
+            app.update();
+        }
+        assert!(app.world().resource::<MeshBounds>().released(cliff.id()) && app.world().resource::<Assets<Mesh>>().get(&cliff).is_none());
+        app.world_mut().resource_mut::<Assets<Mesh>>().insert(&cliff, quad()).expect("insert");
+        app.update();
+        app.update();
+        app.update();
+        assert!(app.world().resource::<Assets<Mesh>>().get(&cliff).is_none(), "the bytes of the copy that came back are let go again");
+    }
+
+    fn lost(id: AssetId<Mesh>, file: &str, map: &str, frames: u32, bytes: bool) -> Lost {
+        Lost { id, file: file.into(), map: map.into(), frames, bytes, waiting: false }
+    }
+
+    /// SEA-LOST-1221 change 3, `back_plan` alone: a mesh a drawn map uses that has had no slice on the card for 30 frames is handed over when its bytes are in the
+    /// main world, else its file is read again, once a file and twice at most, then an error line; a map not drawn, a mesh under 30 frames or one that waits for
+    /// the hand-over is left.
+    #[test]
+    fn a_wanted_mesh_off_the_gpu_is_handed_over_or_its_file_read_once() {
+        let mut store = Assets::<Mesh>::default();
+        let (a, b) = (store.reserve_handle().id(), store.reserve_handle().id());
+        let drawn = vec!["route11".to_string()];
+        let mut tried = HashMap::new();
+        // Bytes there: handed over, twice at most for one mesh, then the error line once, then nothing (a mesh that never takes a slice).
+        let there = [lost(a, "letsgo/route11_4.glb", "route11", 30, true)];
+        assert_eq!(back_plan(&there, &drawn, &mut tried), vec![Back::HandOver(a)]);
+        assert_eq!(back_plan(&there, &drawn, &mut tried), vec![Back::HandOver(a)]);
+        assert_eq!(back_plan(&there, &drawn, &mut tried), vec![Back::Error("letsgo/route11_4.glb".into())]);
+        assert_eq!(back_plan(&there, &drawn, &mut tried), Vec::<Back>::new());
+        tried.clear();
+        // Bytes gone: the file is read again once for both of its meshes.
+        let both = [lost(a, "letsgo/route11_4.glb", "route11", 30, false), lost(b, "letsgo/route11_4.glb", "route11", 31, false)];
+        assert_eq!(back_plan(&both, &drawn, &mut tried), vec![Back::Reload("letsgo/route11_4.glb".into())]);
+        // The second try (a holding later still lost), then the error, then nothing.
+        assert_eq!(back_plan(&both, &drawn, &mut tried), vec![Back::Reload("letsgo/route11_4.glb".into())]);
+        assert_eq!(back_plan(&both, &drawn, &mut tried), vec![Back::Error("letsgo/route11_4.glb".into())]);
+        assert_eq!(back_plan(&both, &drawn, &mut tried), Vec::<Back>::new());
+        // Not yet 30 frames, a map not drawn, a mesh the hand-over still holds: nothing.
+        let mut fresh = HashMap::new();
+        assert!(back_plan(&[lost(a, "f.glb", "route11", 29, false)], &drawn, &mut fresh).is_empty());
+        assert!(back_plan(&[lost(a, "f.glb", "lavender", 99, false)], &drawn, &mut fresh).is_empty());
+        let mut waits = lost(a, "f.glb", "route11", 99, true);
+        waits.waiting = true;
+        assert!(back_plan(&[waits], &drawn, &mut fresh).is_empty() && fresh.is_empty());
+    }
+
+    /// SEA-LOST-1221 change 3 through the game's own setup (`HandOver`, the plugin main.rs adds): a mesh put into `GpuMissing` by hand and left there for
+    /// 30 frames is handed over (its usage is set again: a `Modified` for it), and not before.
+    #[test]
+    fn a_mesh_left_in_gpu_missing_for_30_frames_is_handed_over_by_the_game_setup() {
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-bring-back-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(&dir).expect("folder");
+        std::fs::write(dir.join("a.glb"), b"x").expect("file");
+        #[derive(Resource, Default)]
+        struct Seen(Vec<AssetId<Mesh>>);
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin { file_path: dir.to_string_lossy().into(), ..default() }))
+            .init_asset::<Mesh>()
+            .register_asset_loader(crate::models::mesh_handover_tests::OneMesh)
+            .init_resource::<crate::gpu_uploads::GpuUploads>()
+            .init_resource::<Seen>()
+            .insert_resource(bevy::render::render_asset::RenderAssetBytesPerFrame::new(usize::MAX))
+            .insert_resource(crate::models::SceneResidency { for_map: "pallet".into(), now: vec!["pallet".into()], ..default() })
+            .insert_resource({
+                let mut scenery = crate::models::Scenery::default();
+                scenery.scenes = HashMap::from([("pallet".to_string(), vec!["a.glb".to_string()])]);
+                scenery
+            })
+            .insert_resource(GpuMissing::default())
+            .add_plugins(HandOver)
+            .add_systems(Last, |mut ev: MessageReader<AssetEvent<Mesh>>, mut seen: ResMut<Seen>| {
+                for e in ev.read() {
+                    if let AssetEvent::Modified { id } = e {
+                        seen.0.push(*id);
+                    }
+                }
+            });
+        let handle: Handle<Mesh> = app.world().resource::<AssetServer>().load("a.glb");
+        while !matches!(app.world().resource::<AssetServer>().load_state(&handle), bevy::asset::LoadState::Loaded) {
+            app.update();
+        }
+        for _ in 0..4 {
+            app.update();
+        }
+        app.world_mut().resource_mut::<Seen>().0.clear();
+        app.world().resource::<GpuMissing>().0.lock().unwrap().insert(handle.id());
+        for _ in 0..(BACK_AFTER - 1) {
+            app.update();
+        }
+        assert!(app.world().resource::<Seen>().0.is_empty(), "not before 30 frames");
+        for _ in 0..3 {
+            app.update();
+        }
+        assert!(app.world().resource::<Seen>().0.contains(&handle.id()), "30 frames in the set: handed over again");
     }
 }
