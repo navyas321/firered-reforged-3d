@@ -1889,14 +1889,15 @@ def take_slivers(path, tiles, beyond=frozenset()):
     return dropped
 
 
-def take_foam(path, tiles, beside=None, beyond=frozenset(), bare=frozenset()):
+def take_foam(path, tiles, beside=None, beyond=frozenset(), bare=frozenset(), level=None):
     """W5 (BUG-1f182ae4): Let's Go's shore foam (a part of a water-kind material, E6's rule, not a name: the wave kind, FieldWaterShader02, whose
     pieces rise over the water) stands at ITS shore. Where FireRed's water is wider than Let's Go's the cut leaves a ribbon of it standing in
     open water (Pallet's pond: 8 triangles at x 8.7 to 8.9, up to 0.22 over the water, across a pond that runs to x 10.5). On FireRed's water
     cells foam stays only in the shore half of a shore cell (`shore_quarter`): a triangle is cut at the quarter cells' edges (tile_clip, in a
     plane where the quarter cells are the unit squares: s = 2x + 0.5) and the pieces off the shore half go; a triangle wholly in it stays whole.
     `beside`: a harbour's foam that rings a drawn thing stays whole wherever it lies (see `foam_beside_things`); a function of a triangle's corners. `beyond`: the connected maps' water cells (`past_water`), where a map's edge is no shore.
-    Returns (triangles taken or cut, the foam's area taken off in square cells)."""
+    `level` (a harbour's sea level, wave-cut-runs-out): the corners a cut makes on its new straight edge come down to it, so the wave runs out over the
+    triangle and does not end in the donor's raised step (a rim 0.2 up). Returns (triangles taken or cut, the foam's area taken off in square cells)."""
     j, b, start = harbour_rules._read(path)
     b = bytearray(b)
     children = {c for nd in j['nodes'] for c in nd.get('children', [])}
@@ -1971,6 +1972,11 @@ def take_foam(path, tiles, beside=None, beyond=frozenset(), bare=frozenset()):
                         a = j['accessors'][ai]
                         floats = a['componentType'] == 5126 or a.get('normalized', False)
                         rows += [_mix(rows, ks, ws, normal=key == 'NORMAL', floats=floats) for ks, ws in made]
+                        if key == 'POSITION' and level is not None and floats:
+                            ys_, ty_ = m[1][1], m[1][3]
+                            low = (level - ty_) / ys_ if ys_ else None
+                            if low is not None:
+                                rows[n_old:] = [(r[0], min(r[1], low), r[2]) + tuple(r[3:]) for r in rows[n_old:]]
                         if floats and a['componentType'] != 5126:
                             rows = [tuple(int(round(v)) for v in r) for r in rows]
                         p['attributes'][key] = _append(j, b, start, rows, ai)
@@ -2682,7 +2688,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     level = heights.get('water')     # a harbour's sea level: its foam that rings a drawn thing stays (the dock's own test), the rest follows the shore half
     pond_cells = frozenset(ponds or ())
     bare = bare_quarters(fm['tiles'], pond_cells, foam_before) if pond_cells and foam_before else frozenset()      # BANK-RING K4
-    foam = [0 if sea else take_foam(f, fm['tiles'], foam_beside_things(f, files, level) if level is not None else None, beyond, bare)[0] for f in files]
+    foam = [0 if sea else take_foam(f, fm['tiles'], foam_beside_things(f, files, level) if level is not None else None, beyond, bare, level)[0] for f in files]
     sliv = [take_slivers(f, fm['tiles'], beyond) if any('W' in row for row in fm['tiles']) else 0 for f in files]
     strips = [] if sea else shore_strips(fm['tiles'], foam_before, foam_triangles(files), pond_cells)
     if any(foam) or any(sliv) or strips:
