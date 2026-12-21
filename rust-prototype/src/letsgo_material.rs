@@ -60,6 +60,12 @@ const F_POOL: u32 = 33554432;
 const F_CARD: u32 = 67108864;
 /// A flat ground or paving piece (`is_flat_ground`): the camera-line fade (S-12) never thins it (letsgo_field.wgsl, cutaway::fades_piece).
 const F_FLAT: u32 = 134217728;
+/// A Let's Go hedge (`is_hedge`: FieldTreeShader01): its leaf cards get the material's own rim colour (letsgo_field.wgsl, foliage_shading); a tree's are as before.
+const F_HEDGE: u32 = 268435456;
+/// Whether a Let's Go shader is the hedge's (FieldTreeShader01). A broadleaf tree (04, 05), a conifer (02) and the grass cards are not.
+fn is_hedge(shader: &str) -> bool {
+    shader == "FieldTreeShader01"
+}
 /// Whether a field material (gf2glb's "<name>|<texture>") is ground or paving by the importer's kinds table (`scenery_kinds.kind`).
 fn is_flat_ground(material: &str) -> bool {
     static KINDS: std::sync::OnceLock<sky_band::Kinds> = std::sync::OnceLock::new();
@@ -938,6 +944,7 @@ pub(super) fn swap(
         let shader = lg["shader"].as_str().unwrap_or("");
         if shader.starts_with("FieldTreeShader") || shader.starts_with("FieldEncGrassShader") { flags |= F_FOLIAGE; }
         if shader.starts_with("FieldEncGrassShader") { flags |= F_GRASS; }
+        if is_hedge(shader) { flags |= F_HEDGE; }
         if lg["building"].as_u64() == Some(1) { flags |= F_BUILDING; }
         if lg["foliage"].as_u64() == Some(1) { flags |= F_LEAVES; }
         if material_name.is_some_and(|n| is_flat_ground(&n.0)) { flags |= F_FLAT; }
@@ -2986,5 +2993,25 @@ mod leaf_from_bottom_tests {
         let block = body.split("F_T1").nth(1).unwrap().split("let lit").next().unwrap();
         assert!(!block.contains("in.uv "), "{block}");
         assert!(!block.contains("in.uv)"), "{block}");
+    }
+
+    /// vp-hedge-cards (G8): a hedge (FieldTreeShader01) is the one foliage that takes the material's own rim colour, and the shader adds it from
+    /// `rim_color` at the edge facing away, at the leaf's level; a tree (04, 05), a conifer (02) and the grass cards keep what they had.
+    #[test]
+    fn a_hedge_takes_the_materials_rim_colour_and_a_tree_does_not() {
+        assert!(is_hedge("FieldTreeShader01"), "the hedge");
+        for no in ["FieldTreeShader02", "FieldTreeShader04", "FieldTreeShader05", "FieldEncGrassShader01", "FieldObjectShader", ""] {
+            assert!(!is_hedge(no), "{no} is not a hedge");
+        }
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains(&format!("const F_HEDGE: u32 = {}u;", F_HEDGE)), "the shader holds F_HEDGE with Rust's value");
+        let body = shader.split("fn foliage_shading(").nth(1).expect("foliage_shading").split("\n}\n").next().unwrap();
+        let rim = body.split("F_HEDGE").nth(1).expect("the hedge's rim line");
+        assert!(rim.contains("lg.rim_color.rgb"), "the rim is the material's rim colour: {rim}");
+        assert!(rim.contains("lg.rim.x"), "at the strength the file gives: {rim}");
+        assert!(rim.contains("pow(1.0 - ndv, 3.0)"), "at the edge, as the other rims: {rim}");
+        assert!(rim.contains("level"), "at the leaf's own level: {rim}");
+        let crown = body.split("F_T1").nth(1).unwrap().split("let lit").next().unwrap();
+        assert!(!crown.contains("F_HEDGE"), "a crown's own block is not touched: {crown}");
     }
 }
