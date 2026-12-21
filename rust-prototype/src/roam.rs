@@ -1763,6 +1763,7 @@ mod tests {
         let player = stand(map);
         let mut ctx = f.ctx("route1", player, &walk, &nobody);
         let mut st = RoamState::new(9);
+        st.tick(DT, &ctx);
         let mut cells: Vec<Cell> = grounds(map).patch_of.keys().copied().filter(|c| (3..=8).contains(&chebyshev(*c, player))).collect();
         cells.sort_unstable_by_key(|c| (c.1, c.0));
         let walkers: Vec<u32> = [0, cells.len() / 3, 2 * cells.len() / 3].iter().map(|i| st.place("Pidgey", 3, cells[*i], Movement::Walk(1.5))).collect();
@@ -1793,6 +1794,9 @@ mod tests {
         let mut ctx = f.ctx("route1", player, &walk, &ground);
         ctx.battle = true;
         let mut st = RoamState::new(21);
+        ctx.battle = false;
+        st.tick(DT, &ctx);
+        ctx.battle = true;
         let mut cells: Vec<Cell> = grounds(map).patch_of.keys().copied().filter(|c| chebyshev(*c, player) >= 4).collect();
         cells.sort_unstable_by_key(|c| (c.1, c.0));
         let every = (cells.len() / 40).max(1);
@@ -1800,8 +1804,9 @@ mod tests {
             st.place("Pidgey", 3, cells[(i * every) % cells.len()], Movement::Walk(1.5));
         }
         // One that set out for a cell of the battle before it began.
-        let edge = *cells.iter().find(|c| chebyshev(**c, player) == 4).expect("a cell at the edge");
-        let inside = [Cell(1, 0), Cell(-1, 0), Cell(0, 1), Cell(0, -1)].iter().map(|d| Cell(edge.0 + d.0, edge.1 + d.1)).find(|c| ground(*c)).expect("a cell inside");
+        let next = |c: &Cell| [Cell(1, 0), Cell(-1, 0), Cell(0, 1), Cell(0, -1)].iter().map(|d| Cell(c.0 + d.0, c.1 + d.1)).find(|n| ground(*n) && map.elevation(*n) == map.elevation(*c));
+        let edge = *cells.iter().find(|c| chebyshev(**c, player) == 4 && next(c).is_some()).expect("a cell at the edge");
+        let inside = next(&edge).unwrap();
         let turning = st.place("Pidgey", 3, edge, Movement::Walk(1.5));
         {
             let r = st.roamers.iter_mut().find(|r| r.id == turning).unwrap();
