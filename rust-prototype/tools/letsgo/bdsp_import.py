@@ -259,7 +259,7 @@ def read_in_place(nsp_path, keys_path, work, update_path=None, opener=None, erro
         opener, error = opener or bdsp_nsp.open_game, error or bdsp_nsp.NspError
     dest = os.path.join(work, 'romfs')
     try:
-        game = opener(nsp_path, keys_path, update_nsp_path=update_path)
+        game = opener(nsp_path, keys_path, update_nsp=update_path)
         paths = needed_paths(game)
         written = game.materialize(paths, dest)
     except InPlaceError:

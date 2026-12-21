@@ -104,7 +104,7 @@ pub(super) struct Art {
     kit_fence: Option<(Handle<Scene>, f32)>,
     /// stills11-caves-no-exits: Let's Go's cave ladder and its cave mouth (with its size in tiles: width, height, depth), when the player's
     /// import has them: the ways of a map the kit alone draws (world_fill::kit_cave_ways).
-    kit_ladder: Option<Handle<Scene>>,
+    kit_ladder: Option<(Handle<Scene>, Vec3)>,
     kit_cave_mouth: Option<(Handle<Scene>, Vec3)>,
     kit_grass_piece: Handle<Scene>,
     /// Undergrowth for a blocked cell nothing else shows and FireRed's round bush (world_fill, WR-3, D-716): Let's Go's small tree,
@@ -592,8 +592,13 @@ pub(super) fn setup(
         },
         kit_ladder: {
             let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
-            let file = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/ladder.glb");
-            file.exists().then(|| scene("letsgo/kit/ladder.glb"))
+            let root = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into());
+            let size = std::fs::read_to_string(root.join("letsgo/kit/kit.json"))
+                .ok()
+                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                .and_then(|v| Some(Vec3::new(v["ladder"]["size"][0].as_f64()? as f32, v["ladder"]["size"][1].as_f64()? as f32, v["ladder"]["size"][2].as_f64()? as f32)))
+                .unwrap_or(Vec3::new(0.83, 1.47, 0.51));
+            root.join("letsgo/kit/ladder.glb").exists().then(|| (scene("letsgo/kit/ladder.glb"), size))
         },
         kit_cave_mouth: {
             let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
@@ -1642,6 +1647,10 @@ fn ground_row_count(m: &firered_native_prototype::Map, g: &models::Heights) -> u
 /// passes (a slice of the terrain pre-built ahead of a border, `build_ahead`) and gives the next row, the row count when the
 /// last is made. Whole, in one go, it is the same ground as before (the quads of every row are the same).
 #[allow(clippy::too_many_arguments)]
+/// Whether a ground is a cave's: the caller says so, or FireRed's map type does.
+fn rock_or_cave(rock: bool, m: &firered_native_prototype::Map) -> bool {
+    rock || m.map_type == "MAP_TYPE_UNDERGROUND"
+}
 fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, only: Option<&[bool]>, rock: bool, down: f32, tint: &dyn Fn(f32, f32) -> [f32; 3], beyond: &dyn Fn(f32, f32) -> Option<f32>, first_row: usize, until: Option<std::time::Instant>) -> usize {
     /// A quad rising more than this (tiles) across its corners is a face.
     const STEEP: f32 = 0.2;
@@ -1657,11 +1666,19 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
     let mut parts: [(Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>); 3] = Default::default();
     let mut soil: (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>) = Default::default();
     let mut next_row = nz;
+    let ladder_cells = if only.is_none() && rock_or_cave(rock, m) { super::world_fill::kit_ladder_cells(m) } else { Vec::new() };
     let mut cell_face: std::collections::HashMap<(i32, i32), bool> = std::collections::HashMap::new();
     for j in first_row..nz {
         for i in 0..nx {
             if only.is_some_and(|o| !o.get(j * nx + i).copied().unwrap_or(false)) {
                 continue;
+            }
+            // sevii-cave-slabs: a ladder's cell is an open shaft (spawn_kit_cave_ways stands its dark walls and bottom).
+            if only.is_none() && !ladder_cells.is_empty() {
+                let cell = Cell(((lattice(g, i) + lattice(g, i + 1)) / 2.).round() as i32, ((lattice(g, j) + lattice(g, j + 1)) / 2.).round() as i32);
+                if !super::world_fill::ground_drawn(&ladder_cells, cell) {
+                    continue;
+                }
             }
             // Each corner from its own index, so a quad's right edge is its neighbour's left edge to the last bit
             // (x0 + step drifted from the next quad's x0 and left hairline cracks at a grazing look, M2).
@@ -2440,10 +2457,27 @@ fn spawn_kit_cave_ways(c: &mut Commands, a: &Art, m: &firered_native_prototype::
     for w in super::world_fill::kit_pieces(m) {
         match w.kind {
             CaveWayKind::Ladder => {
-                if let Some(ladder) = &a.kit_ladder {
-                    let (x, z) = (w.cell.0 as f32, w.cell.1 as f32);
-                    let y = ground.map_or(0., |g| g.at(x, z));
-                    spawn_scene(c, ladder, (geo(), Transform::from_translation(Vec3::new(x, y, z) + origin())));
+                // sevii-cave-slabs: the cell is an open shaft (the ground is not drawn over it, `spawn_ground_rows`): dark sides and bottom, and the ladder
+                // stands in it at Let's Go's own place against the hole's far edge (world_fill::ladder_stand), its foot below the floor.
+                let (x, z) = (w.cell.0 as f32, w.cell.1 as f32);
+                let y = ground.map_or(0., |g| g.at(x, z));
+                let shaft = super::world_fill::is_cave(m);
+                let depth = super::world_fill::SHAFT_DEPTH;
+                if shaft {
+                    block(c, a, Vec3::new(x, y - depth, z), Vec3::new(1., 0.05, 1.), DARK);
+                }
+                for (at, size) in [
+                    (Vec3::new(x, y - depth / 2., z - 0.5), Vec3::new(1., depth, 0.02)),
+                    (Vec3::new(x, y - depth / 2., z + 0.5), Vec3::new(1., depth, 0.02)),
+                    (Vec3::new(x - 0.5, y - depth / 2., z), Vec3::new(0.02, depth, 1.)),
+                    (Vec3::new(x + 0.5, y - depth / 2., z), Vec3::new(0.02, depth, 1.)),
+                ].into_iter().filter(|_| shaft) {
+                    block(c, a, at, size, DARK);
+                }
+                if let Some((ladder, size)) = &a.kit_ladder {
+                    let (dx, dz) = super::world_fill::ladder_stand(size.x, size.z);
+                    let t = Transform::from_translation(Vec3::new(x + dx, y - if shaft { super::world_fill::LADDER_FOOT } else { 0. }, z + dz) + origin()).with_rotation(Quat::from_rotation_y(super::world_fill::LADDER_TURN));
+                    spawn_scene(c, ladder, (geo(), t));
                 }
             }
             CaveWayKind::Mouth(into) => {
@@ -4717,7 +4751,9 @@ fn spawn_scenery(
     let bodies = if kit_on && (!lg || overlay) {
         door_bodies(map, world, scenery_doors)
     } else {
-        super::world_fill::door_frame(map, &doorless, ground.map_or(&[][..], |g| g.buildings.as_slice()))
+        // plain-blocks: a cell of the body the import stood a low thing of the map's own on has no slab; the cells it drew nothing on keep theirs.
+        let frame = super::world_fill::door_frame(map, &doorless, ground.map_or(&[][..], |g| g.buildings.as_slice()));
+        super::world_fill::frame_without_drawn(frame, ground.and_then(|g| g.fills.as_deref()))
     };
     if kit_on && !lg {
         use super::world_fill::{KIT_LEDGE_FRONT, KIT_LEDGE_TOP, KIT_RIDGE_END};

@@ -1495,6 +1495,22 @@ QUARTER = {}    # (map, model key, part name) -> the quarter turns a hand row (`
 TIDY = [False]   # set per kind by the selection: a floor piece's triangles are tidied (RC-22, RC-20)
 TRIM = [False]   # set per kind by the selection: a counter is cut to its roofed part (without_open_bay, store-counters)
 SHELF_KINDS = ("shelf", "bookshelf")    # store-counters: the kinds whose free-standing pieces are closed at the back (room_cover.close_back)
+OPEN_BACK_KINDS = ("machine", "computer", "lab machine", "network machine", "records machine", "record machine")    # loose-room-pieces: the kinds whose model piece may be open at the back (a computer, a machine's service side)
+
+
+def free_standing_kind(plan, kind):
+    """loose-room-pieces: whether the room's plan (room-plans.json) stands a piece of `kind` with no wall behind it (no `against_wall`): its back shows to the room."""
+    return any(q["kind"] == kind and not q.get("against_wall") for q in plan)
+
+
+def open_back_of(mdl, bone, under, q, e):
+    """loose-room-pieces: whether the candidate `bone` (with its support `under`), made turned `q` quarter turns as the room lays it (facing south, the file's +z), is open at its back
+    (room_cover.open_backed): the same measure close_back makes on the written file, on the same positions (counted from the piece's middle, in tiles)."""
+    centre = ((e[0][0] + e[0][1]) / 2, (e[2][0] + e[2][1]) / 2)
+    tris = turned(mdl.triangles([bone] + ([under] if under is not None else [])), q, centre)
+    return room_cover.open_backed([tuple(tuple(x / UNIT for x in t[2][0][v][:3]) for v in t[1]) for t in tris])
+
+
 COVER_WORDS = {"cloth", "tablecloth", "futon", "quilt", "blanket", "bed", "mat", "sofa", "cushion"}
 CHIP = 20.0      # a loose bit lying on the floor under this high and under this wide (units) is a chip, not the piece
 BIT = 8.0        # a part whose lowest point is this far above the floor, with nothing of its piece under it, floats
@@ -3935,11 +3951,16 @@ def make_rooms(run, rooms, log=print, announce=None):
                 continue
             stairs = info["class"] == "structure"
             words = list(STAIR_WORDS) if stairs else info["letsgo"]
+            # loose-room-pieces (1.3.1): an open-backed piece stands only with its back to a wall: where the room stands a piece of this kind with none behind it, the pick
+            # is a machine closed at the back (the nearest in size of the first place that has one); only when none anywhere fits is an open one taken, as before.
+            closed_wanted = kind in OPEN_BACK_KINDS and info["class"] == "piece" and not stairs and not frozen(name) and free_standing_kind(plans[name], kind)
             hand = [c for c in rooms_data["corrections"] if c["map"] == name and c.get("piece") and fr_kind_at(fr, table, c["at"], rooms_data["corrections"], name) == kind]
             found = None
             pin = pinned.get(name, {}).get("pieces", {}).get(kind)
             if info.get("piece"):
                 # D-1288: the kind IS one named source piece here (the Centers' records machine and wireless monitor: the PC on its desk the 1F PC is).
+                if pin and pin["source"] != info["piece"]:
+                    thawed.add((name, kind))      # statue-figures-rest: a released room's shipped part gives way to the kind's named figure
                 pin = {"source": info["piece"]}
                 hand = [c for c in hand if c["piece"] == info["piece"]]
             if pin and kit_replaces(info, pin["source"]):
@@ -3973,6 +3994,12 @@ def make_rooms(run, rooms, log=print, announce=None):
                         for o in list(pool):
                             part = mdl.objects[o][0] if o in mdl.objects else o
                             pool += mdl.lump_groups(part, pin.get("piece_cells", want[:2]), contain=bool(how), close=(how == "closed"), figures=False)
+                    elif info.get("piece") and info["class"] == "piece":
+                        # statue-figures-rest: the kind IS one named piece of another model here (the League's statue): its figure copies are candidates, as everywhere else.
+                        for o in list(pool):
+                            part = mdl.objects[o][0] if o in mdl.objects else o
+                            if o not in mdl.objects and len(mdl.lumps(part)) >= MANY_LUMPS:
+                                pool += list(mdl.figure_copies(part))      # as the search path adds them
                     named = {mdl.name(o): o for o in pool}
                     by_bone = {b["name"]: i for i, b in enumerate(mdl.m["bones"])}
                     bone = named.get(part_names[0], by_bone.get(part_names[0]))
@@ -4249,6 +4276,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                             if ext_m is None:
                                 continue
                             way_ok = True
+                            if closed_wanted and not kit_part and not pick and open_back_of(mdl, bone, under, q, e):
+                                way_ok = False      # loose-room-pieces: an open back with no wall behind it: only when no place has a closed one (the fallback)
                             if stairs and not kind.endswith("down") and not kind.startswith("escalator"):
                                 way_ok = way_up_whole(mdl, bone, kind, squeeze(ext_m, q, cells), sides.get(kind, "south"), max(room_kinds.groups.get(kind, [set()]), key=len))
                             if info["class"] == "wall" and not kit_part:   # (D-1288: the kit's own wall piece, the Centers' monitor, is shrunk to its cells below)
@@ -4295,7 +4324,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                         found = best[1:] + (place,)
                         break
                 if not found and fallback is not None:
-                    found = fallback[1:] + ("anywhere: no way up of its kind reaches the height a way up leads to and stands whole on its cells; the nearest in size",)
+                    found = fallback[1:] + (("anywhere: no machine closed at the back fits, and the room stands one with no wall behind it; the nearest in size (loose-room-pieces)" if closed_wanted
+                                             else "anywhere: no way up of its kind reaches the height a way up leads to and stands whole on its cells; the nearest in size"),)
                 runs = list(dict.fromkeys([tuple(want[:2])] + [tuple(w) for w in wants_of.get(kind, [])]))
                 if not found and own_base is not None and left_out_next() and not frozen(name) and all(fitted_run_fits(own_base[1], own_base[2], r) for r in runs):
                     # BUG-cf3f1557, BUG-66a5e4aa (the owner's ruling, 12-14): a piece the room would leave out, whose own building holds the

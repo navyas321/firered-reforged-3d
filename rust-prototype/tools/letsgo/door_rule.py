@@ -144,14 +144,13 @@ def bare_body_cells(fm, maps, cover):
                   if fm['tiles'][c[1]][c[0]] == 'X' and (fm['cells'][c[1] * w + c[0]] & 0x3ff) in stone and cover[c[1]][c[0]] < 0.5)
 
 
-def kit_body_cells(fm, maps, no_building):
-    """The cells of the buildings the game draws with kit pieces: for each entry of `no_building` (the entry's middle, as the
-    importer lists it), the body behind its doorway (its warp cells and the alcove cells beside them)."""
+def _kit_bodies(fm, maps, no_building):
+    """[(body cells, the cells straight behind the doorway)] of each entry of `no_building` the kit draws a building behind (kit_body_cells)."""
     indoor = lambda mid: maps.get(mid, {}).get('indoor', False)
     extra = {}
     for c, i in doorway_cells(fm, fm['warps'], indoor):
         extra[c] = i
-    out = set()
+    out = []
     for at in no_building:
         mine = [w for w in fm['warps'] if indoor(w['map']) and abs(w['at'][0] - at[0]) <= 1.01 and abs(w['at'][1] - at[1]) <= 1.01]
         if not mine:
@@ -160,5 +159,30 @@ def kit_body_cells(fm, maps, no_building):
         if into is None:
             continue
         span = [tuple(w['at']) for w in mine] + [c for c, i in extra.items() if fm['warps'][i] in mine]
-        out |= building_body(fm, span, into)
+        out.append((building_body(fm, span, into), {(c[0] + into[0], c[1] + into[1]) for c in span}))
+    return out
+
+
+def kit_body_cells(fm, maps, no_building):
+    """The cells of the buildings the game draws with kit pieces: for each entry of `no_building` (the entry's middle, as the
+    importer lists it), the body behind its doorway (its warp cells and the alcove cells beside them)."""
+    out = set()
+    for body, _ in _kit_bodies(fm, maps, no_building):
+        out |= body
+    return out
+
+
+BESIDE_BUILDING = 1.5      # plain-blocks: a body with a cell this near (tiles) a Let's Go building's drawn box is that building's other side, not a plain body
+
+
+def plain_body_cells(fm, maps, no_building, boxes):
+    """plain-blocks (1.3.1): of the kit's building bodies (kit_body_cells), the cells of those that stand beside no building Let's Go drew (`boxes`: its buildings' ground
+    boxes x0, x1, z0, z1): a plain body (the Safari Zone's way out, whose cells the game stood a 1.5 high slab on), minus the cells straight behind the doorway, which stay the
+    door's own plain back. A body beside a drawn building (the Celadon Mansion's back door, Route 12's gate house) is a real building's wall: left as it is.
+    -> the set of cells that take a low thing of the map's own."""
+    out = set()
+    for body, behind in _kit_bodies(fm, maps, no_building):
+        if any(b[0] - BESIDE_BUILDING <= c[0] <= b[1] + BESIDE_BUILDING and b[2] - BESIDE_BUILDING <= c[1] <= b[3] + BESIDE_BUILDING for c in body for b in boxes):
+            continue
+        out |= body - behind
     return out

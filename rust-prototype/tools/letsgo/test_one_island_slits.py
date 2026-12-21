@@ -94,7 +94,7 @@ def test_the_cell_past_the_border_is_land_where_the_neighbour_is_walked_and_the_
     sea = dict(id='s', tiles=['WWWW', '....'], connections=[dict(direction='up', offset=0, map='two')])
     assert F.sea_beyond_edge(sea, dict(s=sea, two=two))(1, -1) is True, 'the sea edge stays the sea'
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
-    assert 'outside=sea_beyond_edge(fm, maps)' in src and 'out, built, log, maps))' in src
+    assert 'outside=sea_beyond_edge(fm, maps)' in src and 'out, built, log, maps, ' in src      # the call also passes the building plan after `maps` (made rock under a building); the pin is that `maps` is passed
     assert area_rules.beyond_walked
 
 
