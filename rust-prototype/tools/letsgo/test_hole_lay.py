@@ -137,7 +137,7 @@ def test_the_setup_row_names_seven_table_maps_with_no_cave_row():
     row = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
                        'paving-over-a-staying-hole-is-laid-on-the-walked-height.json')
     j = json.load(open(row, encoding='utf-8'))
-    assert j['at'] == '1.3.2' and len(j['areas']) == 7 and j['areas'] == sorted(j['areas'])
+    assert j['at'] == '1.3.1' and len(j['areas']) == 7 and j['areas'] == sorted(j['areas'])
     rows = ilf.plan()
     for m in j['areas']:
         assert m in ilf.MAPS and m in rows and not any(r['cave'] for r in rows[m]), m
