@@ -651,6 +651,27 @@ def _cut_card_texture(m, mat, texdir):
     return name
 
 
+def mask_alpha_at(png_path):
+    """A reader of a baked mask picture's alpha: f(u, v) -> 0..255 at the model's second coordinates (V from the picture's bottom, repeating), as the
+    game turns and reads them (letsgo_material `picture_turn`)."""
+    from PIL import Image
+    a = Image.open(png_path).convert('RGBA').getchannel('A')
+    w, hgt = a.size
+    return lambda u, v: a.getpixel((int((u % 1.0) * w) % w, min(hgt - 1, int((1.0 - (v % 1.0)) * hgt))))
+
+
+def split_mask_card(idx, uv2, alpha_at, solid=250):
+    """The triangles (a flat list of vertex numbers, three to a triangle) of a blended soil card, split in two: the inside, whose three corners read ONE point of
+    the mask (`uv2(vertex)`: the model's second coordinates) and that point is solid, and the rim, the rest. The inside is plain soil laid by the first
+    coordinates like the ground round it; only the rim needs the mask. Returns (inside, rim)."""
+    inside, rim = [], []
+    for k in range(0, len(idx) - 2, 3):
+        tri = idx[k:k + 3]
+        pts = [tuple(round(c, 4) for c in uv2(v)[:2]) for v in tri]
+        (inside if pts[0] == pts[1] == pts[2] and alpha_at(*pts[0]) >= solid else rim).extend(tri)
+    return inside, rim
+
+
 def decoration_texture(m, mat, texdir):
     """S-18: a card (a grass tuft lying on the ground) whose shape is a picture of its own: Let's Go's grass-decoration shader
     cuts the card out of the alpha of its 'alpha01' picture (an atlas of tufts, indexed by the model's second coordinates) and
@@ -1890,15 +1911,26 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         primitives = []
         # C44: a fence's posts and rails are one primitive each fence, never one for every fence of the area.
         pieces = []
+        plain = set()      # pieces that are the inside of a blended soil card: plain soil by the first coordinates, no mask (split_mask_card)
         for (mi, s, uvt), idx in prims.items():
             if 'fence' in (m['materials'][mi]['name'] or '').lower() or 'fance' in (m['materials'][mi]['name'] or '').lower():
                 pieces.extend(((mi, s, uvt), unit) for unit in fence_units(pos, idx))
             else:
-                pieces.append(((mi, s, uvt), idx))
-        for (mi, s, uvt), idx in pieces:
+                inner = None
+                if 4 in cols and (m['materials'][mi]['shader'] or '') == 'FieldGrassShader02' and m['materials'][mi].get('values', {}).get('BlendMode', 0) == 5:
+                    bake = decoration_texture(m, m['materials'][mi], texdir)
+                    if bake and bake.endswith('__maskmean'):
+                        uv_src = list(cols[4]) + uv_ext.get(4, [])
+                        inner, idx = split_mask_card(idx, lambda v, u_=uv_src: u_[v], mask_alpha_at(os.path.join(texdir, bake + '.png')))
+                if inner:
+                    pieces.append(((mi, s, uvt), inner))
+                    plain.add(len(pieces) - 1)
+                if idx:
+                    pieces.append(((mi, s, uvt), idx))
+        for pn, ((mi, s, uvt), idx) in enumerate(pieces):
             mat = m['materials'][mi]
             tn = tree_texture(m, mat, texdir) if s == 'TREE' else (tex_name(m, mat, s) if s else None)
-            decor = decoration_texture(m, mat, texdir)     # S-18: a card whose shape is its own alpha picture
+            decor = None if pn in plain else decoration_texture(m, mat, texdir)     # S-18: a card whose shape is its own alpha picture
             if decor and reads_second_set(decor) and 4 not in cols:
                 decor = None                               # BL-3289: no second coordinates to read the atlas by
             if decor:
