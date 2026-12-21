@@ -389,6 +389,36 @@ def lip_sheet(m, pc, tri):
     return (a, b, top, top, y, n, s0, s1, tri)
 
 
+def _joint(p, n1, n2):
+    """route4-gate-sky: the one point two faces share at a bend of the rim `p` whose pieces look along `n1` and `n2`: the mitre of the two insets, so the faces meet
+    (each piece stood INSET inside the rim along its own normal, which left a crack between the faces at a bend: 0.012 wide on Route 4's gate, a notch at a corner). A
+    bend sharper than 150 degrees (normals nearly opposed) takes the middle of the two insets."""
+    k = 1.0 + n1[0] * n2[0] + n1[1] * n2[1]
+    if k < 0.2:
+        return (p[0] - (n1[0] + n2[0]) / 2 * INSET, p[1] - (n1[1] + n2[1]) / 2 * INSET)
+    return (p[0] - (n1[0] + n2[0]) / k * INSET, p[1] - (n1[1] + n2[1]) / k * INSET)
+
+
+def join_bends(faces):
+    """route4-gate-sky: where two skirt faces end at the same point of the rim (within a chain or across two) and look different ways, both ends move to `_joint`'s one
+    point. A rim point with ends of more than two faces, or of faces looking the same way, is left as it is. -> the faces, in the same order."""
+    ends = collections.defaultdict(list)
+    for i, f in enumerate(faces):
+        for k in (0, 1):
+            ends[(round(f[k][0] + f[5][0] * INSET, 4), round(f[k][1] + f[5][1] * INSET, 4))].append((i, k))
+    out = [list(f) for f in faces]
+    for p, at in ends.items():
+        if len(at) != 2 or at[0][0] == at[1][0]:
+            continue
+        (i, ki), (j, kj) = at
+        n1, n2 = faces[i][5], faces[j][5]
+        if max(abs(n1[0] - n2[0]), abs(n1[1] - n2[1])) < 1e-6:
+            continue
+        q = _joint(p, n1, n2)
+        out[i][ki], out[j][kj] = q, q
+    return [tuple(f) for f in out]
+
+
 def plan(m, log=lambda s: None):
     """[(a, b, top_a, top_b, bottom, n, s0, s1, plate tri)]: the skirt faces of a map; `a`, `b` the xz ends 0.03 inside the rim. Behind a skirted run, where a lip band
     stands over it (and LIP_MARGIN past its ends), the back sheet of each piece comes after the run's skirt faces (lip_sheet)."""
@@ -427,7 +457,7 @@ def plan(m, log=lambda s: None):
                     sheets.append(sh)
     if faces:
         log('%d face(s), %d back sheet(s); stopped pieces %s' % (len(faces), len(sheets), dict(stopped)))
-    return faces + sheets
+    return join_bends(faces) + sheets
 
 
 BORDER_FOOT = 0.05      # a border face's foot goes this far under the lower ground

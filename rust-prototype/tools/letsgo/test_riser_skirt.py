@@ -136,6 +136,20 @@ class LipSheet(unittest.TestCase):
             mx, mz = (a[0] + b[0]) / 2 - 9.5, (a[1] + b[1]) / 2 - 9.5
             self.assertGreater(mx * n[0] + mz * n[1], 1.9, 'the face stands on the rim and looks away from the plate')
 
+    def test_a_bend_of_the_rim_shares_one_point_between_the_two_faces_it_joins(self):
+        # route4-gate-sky: each piece stood 0.03 inside the rim along ITS OWN normal, so two pieces of different normals met a bend with their ends 0.012 apart: a
+        # crack of sky between the faces beside Route 4's gate (and an overlap at a corner of the other turn). The two ends are one point, the mitre of the two insets.
+        for plates in (hill(), quad(7.5, 7.5, 11.5, 11.5, 2.0) + [[(11.5, 2.0, 11.5), (13.5, 2.0, 9.5), (11.5, 2.0, 9.5)]]):
+            faces = rs.plan(map_of(plates, []))
+            ends = [(i, p) for i, f in enumerate(faces) if len(f) == 9 and f[4] is not None for p in (f[0], f[1])]
+            near = 0
+            for i, p in ends:
+                for j, q in ends:
+                    if i < j and math.dist(p, q) < 0.1:
+                        near += 1
+                        self.assertLess(math.dist(p, q), 1e-9, 'two faces of one rim meet at a bend and their ends are %.4f apart: %s %s' % (math.dist(p, q), p, q))
+            self.assertGreater(near, 0)
+
     def test_2_a_rim_with_a_riser_gets_none_straight_leaning_out_or_set_back(self):
         for lo_x, back in ((7.5, 7.5), (7.0, 7.5), (7.8, 7.8)):
             risers = []
