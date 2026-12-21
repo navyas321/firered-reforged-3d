@@ -1156,3 +1156,27 @@ fn the_cycling_road_is_ridden_from_route_16_to_route_18s_gate() {
     assert_eq!(here(&app).0, "route18_gate_1f");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The ferry, both ways, with the TRI-PASS (VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F 1) and the harbour's scene set (VAR_MAP_SCENE_VERMILION_CITY 3: the S.S. ANNE has sailed, the
+/// Seagallop is at the pier): the sailor on Vermilion's pier, A, the counter's list answered with ONE ISLAND, the ferry scene to the end and he is in One Island's harbour; there the
+/// harbour's sailor, answered with VERMILION CITY, takes him back to the pier.
+#[test]
+fn the_ferry_runs_from_vermilion_to_one_island_and_back() {
+    let (mut app, dir) = story("vermilion", spawn_of("vermilion"), &["VAR_MAP_SCENE_VERMILION_CITY=3", "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F=1"]);
+    winning();
+    let mut said = vec![];
+    let none = |_: &str| false;
+    go(&mut app, "vermilion", Cell(24, 32), &none, false, &mut said).unwrap_or_else(|e| panic!("to the ferry's sailor: {e}"));
+    destination(Some("One Island"));
+    talk(&mut app, Cell(24, 33), false, &mut said);
+    settle_all(&mut app, &mut said);
+    assert!(here(&app).0.starts_with("one_island"), "the ferry arrives at One Island: {:?} said {said:?}", here(&app));
+    destination(None);
+    go_beside(&mut app, "one_island_harbor", Cell(8, 6), &none, false, &mut said).unwrap_or_else(|e| panic!("to the harbour's sailor: {e}"));
+    destination(Some("Vermilion"));
+    talk(&mut app, Cell(8, 6), false, &mut said);
+    settle_all(&mut app, &mut said);
+    destination(None);
+    assert_eq!(here(&app).0, "vermilion", "the ferry brings him back to the pier: said {said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
