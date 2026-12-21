@@ -1776,8 +1776,17 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
     std::fs::create_dir_all(&switch).map_err(|e| e.to_string())?;
     let base_nca = lgdir.join("game.nca");
     let update_nca = lgdir.join("update.nca");
-    let romfs = lgdir.join("romfs");
+    let work_romfs = lgdir.join("romfs");
+    // The unpacked files kept by the last run (romfs_cache): reused when they were made from these very files, else unpacked again and kept.
+    let cache = crate::romfs_cache::Cache::new(dir);
+    let sources: Vec<&Path> = std::iter::once(lg.game.path.as_path()).chain(lg.update.as_ref().map(|u| u.path.as_path())).collect();
+    let fingerprint = crate::romfs_cache::fingerprint(&sources).ok();
+    let kept = fingerprint.as_deref().and_then(|f| cache.lookup(f));
     let result = (|| {
+      let romfs = if let Some(kept) = kept {
+        cx.mark("Let's Go: unpacked files kept from the last run are the same: reused");
+        kept
+      } else {
         cx.mark("Let's Go: copying the game's program out of your files");
         cx.activity("Opening your Let's Go game", Some(0.));
         let total = lg.game.program.size + lg.update.as_ref().map_or(0, |u| u.program.size);
@@ -1810,7 +1819,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         }
         cmd.current_dir(&lgdir);
         let unpacked = run_tool_with(&mut cmd, cx, true, |cx, _: &str| {
-            let written = system::folder_size(&romfs);
+            let written = system::folder_size(&work_romfs);
             cx.fraction((written as f32 / expected as f32).min(0.99));
         });
         let _ = std::fs::remove_dir_all(&switch);
@@ -1819,9 +1828,15 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         if unpacked.as_ref().is_err_and(|e| e == CANCELLED) {
             return Err(CANCELLED.into());
         }
-        if unpacked.is_err() || !romfs.join("bin/archive").is_dir() {
+        if unpacked.is_err() || !work_romfs.join("bin/archive").is_dir() {
             return Err("Setup couldn't open your Let's Go game. Check that the keys file comes from a Switch whose system version is at least as new as the game and its update, and that the game files are complete.".into());
         }
+        // Kept for the next run (about 6 GB in the install's .setup-cache); when it cannot be kept (a full drive) this run goes on with what it unpacked.
+        match fingerprint.as_deref().map(|f| cache.store(f, &work_romfs)) {
+            Some(Ok(path)) => path,
+            _ => work_romfs.clone(),
+        }
+      };
 
         cx.mark("Let's Go: unpacked");
         let assets = repo(work).join("rust-prototype/assets");
@@ -3034,6 +3049,7 @@ mod tests {
         }
         assert!(!marker.exists(), "removed when the work ends");
         assert!(system::is_setup_file(system::UPDATING));
+        assert!(system::is_setup_file(crate::romfs_cache::FOLDER), "uninstall takes the kept unpacked files with the rest");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
