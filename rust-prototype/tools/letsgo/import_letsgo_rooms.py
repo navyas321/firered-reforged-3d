@@ -631,7 +631,7 @@ class Model:
             bone, _, k = self.objects[i]
             if "," in str(k):
                 return str(k)  # parts taken together (RC-12): their own names
-            return "%s#%s" % (self.m["bones"][bone]["name"], k)
+            return "%s#%s" % (self.name(bone) if bone in self.objects else self.m["bones"][bone]["name"], k)      # an object cut from an object (K3's front slice of a lump group) is named after its base object
         return self.m["bones"][i]["name"]
 
     def under(self, i):
@@ -1003,12 +1003,34 @@ class Model:
             out.append(([min(p[0] for p in pts), max(p[0] for p in pts), min(p[2] for p in pts), max(p[2] for p in pts)], g))
         return out
 
-    def lump_groups(self, bone, want, most=12, contain=True, close=True):
+    def figure_copies(self, bone):
+        """A part that is two or more identical whole figures side by side (the Champion room's `statue_set`: two statues, each a body of
+        loose lumps standing on its pedestal) as the figures, one object each: the floor outlines of its lumps joined where they touch
+        (`outlines`), every one with the same number of triangles and the same width, height and depth. Else [] (a heap of rocks differs:
+        its objects are not copies of one). Only a part of MANY_LUMPS lumps or more is asked."""
+        key = ("figures", bone)
+        if key not in self.splits:
+            self.splits[key] = []
+            ids = self.outlines(bone)
+            if len(ids) >= 2:
+                sizes = []
+                for i in ids:
+                    e = self.extent([i])
+                    sizes.append((len(self.objects[i][1]),) + tuple(round((hi - lo) / 2) for lo, hi in e))
+                if len(set(sizes)) == 1:
+                    self.splits[key] = list(ids)
+        return self.splits[key]
+
+    def groups_cut_the_figures(self, groups, copies):
+        """Whether no lump group of `groups` holds a whole figure of `copies` (as many triangles as one copy): every group is a cut one."""
+        return not any(len(self.objects[g][1]) >= len(self.objects[copies[0]][1]) for g in groups)
+
+    def lump_groups(self, bone, want, most=12, contain=True, close=True, figures=True):
         """The Pewter rock ruling, as a rule for any cluster part: a piece of `want` cells takes one lump, or a small
         group of lumps side by side, of the part: its floor outline within the cells' size (a quarter more at most)
         and covering at least half of them. Returns up to `most` such groups as new objects (in self.objects), the
         fullest first (outline times height)."""
-        key = (bone, tuple(want), contain, close)
+        key = (bone, tuple(want), contain, close, figures)
         if key in self.splits:
             return self.splits[key]
         lumps = self.lumps(bone)
@@ -1120,6 +1142,13 @@ class Model:
             ids.append(i)
             if len(ids) >= most:
                 break
+        copies = self.figure_copies(bone) if (contain and close and figures) else []
+        if copies and self.groups_cut_the_figures(ids, copies):
+            # statues-body: a part of identical whole figures (the Champion room's two statues: each 52 loose lumps of one body on its
+            # pedestal) is no heap of rocks when no group of its lumps holds a whole figure: the groups cut a body to the cell's outline and
+            # kept its feet, arms and horns. Each figure whole instead. (A group that is a whole figure, a plant of a pair, stays as it was.)
+            self.splits[key] = copies
+            return copies
         self.splits[key] = ids
         return ids
 
@@ -1343,7 +1372,7 @@ def hand_part(mdl, part_name, cells, contain=True):
         return by_name[part_name]
     lump = re.fullmatch(r"(.+)#lumps(\d+)", part_name)
     if lump and lump.group(1) in by_name:
-        groups = mdl.lump_groups(by_name[lump.group(1)], cells, contain=contain)
+        groups = mdl.lump_groups(by_name[lump.group(1)], cells, contain=contain, figures=False)   # a row names the groups the heap rule makes, as it did
     else:
         obj = re.fullmatch(r"(.+)#(\d+)", part_name)
         groups = mdl.split(by_name[obj.group(1)]) if obj and obj.group(1) in by_name else []
@@ -1387,6 +1416,8 @@ WAY_NOTES = []   # D-956: each flight whose way by its whole part differs from i
 ROOM = [None]   # the map whose room is being made (set by make_rooms as each room begins)
 QUARTER = {}    # (map, model key, part name) -> the quarter turns a hand row (`"quarter"`) fixes for that part in that map's room only (a released room that uses the same part keeps its own turn): 0.17.2, the Mart's counter bar is laid as modelled (long side along its depth)
 TIDY = [False]   # set per kind by the selection: a floor piece's triangles are tidied (RC-22, RC-20)
+TRIM = [False]   # set per kind by the selection: a counter is cut to its roofed part (without_open_bay, store-counters)
+SHELF_KINDS = ("shelf", "bookshelf")    # store-counters: the kinds whose free-standing pieces are closed at the back (room_cover.close_back)
 COVER_WORDS = {"cloth", "tablecloth", "futon", "quilt", "blanket", "bed", "mat", "sofa", "cushion"}
 CHIP = 20.0      # a loose bit lying on the floor under this high and under this wide (units) is a chip, not the piece
 BIT = 8.0        # a part whose lowest point is this far above the floor, with nothing of its piece under it, floats
@@ -1518,6 +1549,56 @@ def material_name(mdl, index):
     """The name of a model's material by its index ("" for an index the model has none at)."""
     materials = mdl.m.get("materials", [])
     return materials[index]["name"] if 0 <= index < len(materials) else ""
+
+
+def without_open_bay(tris, unit=None):
+    """store-counters (3F of the Celadon Department Store): a counter laid in a run is whole pieces side by side along it, so each must be roofed from end
+    to end. Let's Go's 3F counter is a bay one cell long with its top plus a second cell of open floor behind a partition (a clerk's space: 1.0 x 1.8, top over
+    0.11 to 0.88 of it): laid every 1.8 along a run it left every second cell open, a box with no top. The piece is cut to its roofed part: when the
+    counter's flat top covers the piece's whole width and one stretch of its length that touches one end, and the other end of the length is open for
+    0.3 cell or more (and the near end for less than 0.1), the triangles that lie in the open end are left off; the partition that closes the roofed
+    part stays. A counter that is a frame (a Pokemon Center's, a Mart's L: top covers the length too, round a well) or has a top all over is not touched.
+    Triangles are (material, (a, b, c), model), the vertices t[2][0]; y is up, a cell is `unit`."""
+    unit = UNIT if unit is None else unit
+    ps = [[t[2][0][v] for v in t[1]] for t in tris]
+    if not ps:
+        return tris
+    ymax = max(p[1] for q in ps for p in q)
+    top = []
+    for q in ps:
+        a = [q[1][k] - q[0][k] for k in range(3)]
+        b = [q[2][k] - q[0][k] for k in range(3)]
+        n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+        ln = (n[0] ** 2 + n[1] ** 2 + n[2] ** 2) ** 0.5
+        if ln > 1e-9 and abs(n[1]) / ln > 0.9 and min(p[1] for p in q) >= ymax - 0.12 * unit:
+            top.append(q)
+    if not top:
+        return tris
+
+    def covered(spans, lo, hi):
+        """The share of lo..hi the spans cover."""
+        spans = sorted((max(a, lo), min(b, hi)) for a, b in spans if b > lo and a < hi)
+        got, reach = 0.0, lo
+        for a, b in spans:
+            if b > max(a, reach):
+                got += b - max(a, reach)
+                reach = b
+        return got / max(hi - lo, 1e-9)
+    for axis, across in ((0, 2), (2, 0)):
+        lo, hi = min(p[axis] for q in ps for p in q), max(p[axis] for q in ps for p in q)
+        wlo, whi = min(p[across] for q in ps for p in q), max(p[across] for q in ps for p in q)
+        if covered([(min(p[across] for p in q), max(p[across] for p in q)) for q in top], wlo, whi) < 0.95:
+            continue
+        along = [(min(p[axis] for p in q), max(p[axis] for p in q)) for q in top]
+        t0, t1 = min(a for a, _ in along), max(b for _, b in along)
+        if t1 - t0 < 0.5 * unit or covered(along, t0, t1) < 0.9:
+            continue
+        (gap_lo, gap_hi) = (t0 - lo, hi - t1)
+        if gap_lo > 0.3 * unit and gap_hi < 0.1 * unit:
+            return [t for t, q in zip(tris, ps) if sum(p[axis] for p in q) / 3 >= t0 - 0.03 * unit]
+        if gap_hi > 0.3 * unit and gap_lo < 0.1 * unit:
+            return [t for t, q in zip(tris, ps) if sum(p[axis] for p in q) / 3 <= t1 + 0.03 * unit]
+    return tris
 
 
 def without_tray_sheets(tris, name_of):
@@ -1658,7 +1739,7 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
     The side it then faces in the room is the plan's (room-plans.json), never decided here. Selection, the count and
     the cut all call this, so the part is fitted in the frame it is made in. The shape is worked out once for a part
     set; the triangles come back only when asked for (the cut), None otherwise (the selection reads the shape)."""
-    key = (tuple(bones), bool(stairs), TIDY[0], tuple(leave))
+    key = (tuple(bones), bool(stairs), TIDY[0], TRIM[0], tuple(leave))
     if key not in mdl.made_cache:
         drop = tuple(wall_parts(mdl, bones[0])) if stairs else ()
         tris = mdl.triangles(bones, drop + tuple(leave))
@@ -1666,6 +1747,8 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
             tris += with_glass(mdl, bones)     # G18: the glass beside the frame
             tris = without_tray_sheets(tris, lambda m: material_name(mdl, m))
             tris = without_foreign_paper(tris, lambda m: material_name(mdl, m))
+            if TRIM[0]:
+                tris = without_open_bay(tris)
         if TIDY[0]:
             tris = tidy(tris)
         pts = [t[2][0][v] for t in tris for v in t[1]]
@@ -1690,6 +1773,8 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
         tris += with_glass(mdl, bones)     # G18: the glass beside the frame
         tris = without_tray_sheets(tris, lambda m: material_name(mdl, m))
         tris = without_foreign_paper(tris, lambda m: material_name(mdl, m))
+        if TRIM[0]:
+            tris = without_open_bay(tris)
     return (tidy(tris) if TIDY[0] else tris), e, q, drop
 
 
@@ -3607,6 +3692,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         left_why = None
         for kind, want in sorted(kinds.items()):
             TIDY[0] = table["kinds"][kind]["class"] == "piece" and not (kind.endswith(" up") or kind.endswith(" down") or kind == "stairs")
+            TRIM[0] = kind == "counter"
             info = scoped(table["kinds"][kind], name)
             if info["class"] == "structure" and kind not in ("stairs", "stairs up", "stairs down", "escalator up", "escalator down"):
                 continue
@@ -3656,7 +3742,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                         how = pin.get("grouping")
                         for o in list(pool):
                             part = mdl.objects[o][0] if o in mdl.objects else o
-                            pool += mdl.lump_groups(part, pin.get("piece_cells", want[:2]), contain=bool(how), close=(how == "closed"))
+                            pool += mdl.lump_groups(part, pin.get("piece_cells", want[:2]), contain=bool(how), close=(how == "closed"), figures=False)
                     named = {mdl.name(o): o for o in pool}
                     by_bone = {b["name"]: i for i, b in enumerate(mdl.m["bones"])}
                     bone = named.get(part_names[0], by_bone.get(part_names[0]))
@@ -3861,6 +3947,13 @@ def make_rooms(run, rooms, log=print, announce=None):
                                 # counters with the gate's floor between, is no counter). Not in a shipped room (RC-24).
                                 if not fixed and o not in mdl.objects:
                                     cands += [(rank0, t, mdl.extent([t])) for t in mdl.twins(o)]
+                        # statues-body: a part of identical whole figures (a donor's `statue_set`) offers each figure as a candidate in every place, not only the
+                        # room's own: a named piece or another building's statue is the figure on its pedestal, never the whole row of them.
+                        if place != "own room" and info["class"] == "piece":
+                            for rank0, o, _ in list(cands):
+                                part = mdl.objects[o][0] if o in mdl.objects else o
+                                if o not in mdl.objects and len(mdl.lumps(part)) >= MANY_LUMPS:
+                                    cands += [(rank0, g, mdl.extent([g])) for g in mdl.figure_copies(part)]
                         for rank, bone, e in cands:
                             if info["class"] in ("piece", "cushion") and e[1][0] > 150:
                                 continue  # on the wall, not standing
@@ -4078,6 +4171,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 continue
             bones = [bone] + ([ch["under"]] if ch["under"] is not None else [])
             TIDY[0] = info["class"] == "piece" and not stairs
+            TRIM[0] = kind == "counter" and not stairs
             tris, e, q, drop = made(mdl, bones, stairs)
             if place == "anywhere" and kind in HANGING_KINDS:
                 tris, hung = without_hanging(tris, ch["floor"])      # vermilion-gym-machines: what hangs from the other building's ceiling is not the piece
@@ -4091,6 +4185,11 @@ def make_rooms(run, rooms, log=print, announce=None):
             ptex = texdir if mdl.folder == own.folder else lent_textures(romfs, own.folder, mdl.folder, work)
             floor = ch["floor"]
             write_piece(mdl, ptex, tris, os.path.join(dest, file), (centre[0], floor, centre[1]))
+            if kind in SHELF_KINDS and not stairs and not str(place).startswith("pinned") and any(q["kind"] == kind and not q.get("against_wall") for q in plans[name]):
+                # store-counters (5F): a shelf that stands free is walked round: a back where the model has none (room_cover.close_back)
+                share = room_cover.close_back(os.path.join(dest, file))
+                if share is not None:
+                    log(f"rooms: {name}: {kind}: its back plane was {share:.0%} covered; a plain back panel in its own material closes it (a shelf the room walks round)")
             # LOOK-scenery-animations, built rooms: the piece's own sidecar with the tracks of the materials that came from its source model
             # (the source decides, never the name alone); the mirror uses the same one (same materials).
             sidecar_path = material_anim.write_piece_sidecar(os.path.join(dest, file), [(model_anim_file(romfs, mdl), {m["name"] for m in mdl.m["materials"]})], log, f"{name}: {kind}")

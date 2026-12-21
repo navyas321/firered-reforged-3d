@@ -1,0 +1,10 @@
+{
+  "id": "a-block-face-between-two-walked-cells-is-not-drawn",
+  "areas": [
+    "vermilion",
+    "ssanne_exterior"
+  ],
+  "changes": "The harbour's concrete block under a quay or pier has side faces in the grass picture. A face with water beside it was already left out; a face between two cells one walks on, their walking levels within a tenth of a cell, is the block's inside, and where the deck's two layers step at the quay's end it showed as a lime line below the player's feet. It is left out too.",
+  "gains": "No lime line at the end of Vermilion's quay",
+  "at": "1.3.1"
+}
