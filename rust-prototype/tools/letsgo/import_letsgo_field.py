@@ -2757,15 +2757,28 @@ def bound_building(models, cands, entry, fm, ground, log=print, pinned=False):
     return old
 
 
+_SLIDE_MEMO = dict(fm=None, ground=None, memo={})      # place_building's body-box measure, once per placement in a map
+
+
 def place_building(models, cands, entry, fm, ground, log=print, pinned=False, taken=(), base=False, r15=False, force=None):
     """`_place_building`'s placement, slid back where the building reaches into the space RED's body takes over a cell he walks on (low-pieces-left, 1.3.1)."""
     pl = _place_building(models, cands, entry, fm, ground, log, pinned=pinned, taken=taken, base=base, r15=r15, force=force)
     if pl is None or base or not fm or not pl.get('keep') or 'rec' not in pl or 'door' not in pl or pl['door'].get('opening') not in OUTWARD or pl.get('cells'):
         return pl      # (a building that keeps cells under its walls is placed at the entry as it is)
-    parts = [p for p in building_parts(models, pl['rec'], pl['door']) if p['key'] in pl['keep']]
     kx, kz = pl.get('axis', (1.0, 1.0))
-    slid = slide_back(parts, pl['keep'], pl['src'], pl['dst'], pl['scale'], ground, fm, entry['cells'], pl['door'], walked_only=not r15,
-                      exits=set(exit_cells(fm, entry)), body=True, kx=kx, kz=kz, slide_max=min(SLIDE_MAX, BODY_SLIDE_MAX))
+    # import clock 1.3.1 (Saffron's buildings step 433 s -> 1152 s): an entry's building is placed again and again (the bound's two, the single, each option, the join) and every call
+    # measured the same placed building against the body box over all its triangles. One measure per placement in a map (the memo is the map's: a new map or ground resets it).
+    if _SLIDE_MEMO['fm'] is not fm or _SLIDE_MEMO['ground'] is not ground:
+        _SLIDE_MEMO.update(fm=fm, ground=ground, memo={})
+    key = (pl['rec'].get('name'), pl['door'].get('node'), tuple(sorted(pl['keep'])), tuple(pl['src']), tuple(pl['dst']), pl['scale'], kx, kz, tuple(entry['at']),
+           tuple(map(tuple, entry['cells'])), bool(r15))
+    if key in _SLIDE_MEMO['memo']:
+        slid = _SLIDE_MEMO['memo'][key]
+    else:
+        parts = [p for p in building_parts(models, pl['rec'], pl['door']) if p['key'] in pl['keep']]
+        slid = slide_back(parts, pl['keep'], pl['src'], pl['dst'], pl['scale'], ground, fm, entry['cells'], pl['door'], walked_only=not r15,
+                          exits=set(exit_cells(fm, entry)), body=True, kx=kx, kz=kz, slide_max=min(SLIDE_MAX, BODY_SLIDE_MAX))
+        _SLIDE_MEMO['memo'][key] = slid
     if slid is None:
         return pl
     log(f'entry {entry["at"]} ({entry["kind"]}): building of {pl["rec"]["name"]} {pl["door"]["node"]} reached into the space RED\'s body takes: slid back {slid[2]} cell(s) along its door (low-pieces-left)')
