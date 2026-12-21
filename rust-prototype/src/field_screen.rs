@@ -5194,6 +5194,10 @@ pub(super) fn update(
                             field.waiting = Some(Host::WaitWarpFx);
                             return Ok(());
                         }
+                        // ScrCmd_warp is DoWarp, which plays SE_EXIT as the screen fades; warpsilent is DoDiveWarp, which does not.
+                        if how.plays_exit() {
+                            sound.sounds.hook("exit");
+                        }
                         warp_by_script(&mut field, &mut simulation, &mut session, number, x, y)?;
                         if how == WarpHow::SpinEnter {
                             // SavePlayerFacingDirectionForTeleport: he comes down facing as he did.
