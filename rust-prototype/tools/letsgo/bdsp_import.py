@@ -274,6 +274,17 @@ def read_in_place(nsp_path, keys_path, work, update_path=None, opener=None, erro
     return dest
 
 
+def unitypy_ready():
+    """Load the Unity reader and its picture decoders now: a PC without UnityPy stops here in a moment with one plain line, not after the game's files
+    were opened (1.0.0's stage ran 5.5 minutes first). Returns the line to print, or None when the reader loads."""
+    import bdsp_unity as bu
+    try:
+        bu._unitypy()
+    except (SystemExit, ImportError) as e:
+        return 'bdsp: ' + str(getattr(e, 'code', None) or e)
+    return None
+
+
 def main(argv):
     args = [a for a in argv if not a.startswith('--')]
     flags = [a for a in argv if a.startswith('--')]
@@ -285,6 +296,11 @@ def main(argv):
         return 0
     kinds_text = next((f.split('=', 1)[1] for f in flags if f.startswith('--kinds=')), '%d-%d' % (br.FIRST_KIND, br.LAST_KIND))
     opt = lambda name: next((f.split('=', 1)[1] for f in flags if f.startswith(name + '=')), None)
+    if '--read-in-place' in flags or opt('--nsp'):      # before any game file is opened or unpacked: the reader must load
+        failure = unitypy_ready()
+        if failure:
+            print(failure)
+            return 1
     if '--read-in-place' in flags:      # the first step of Setup's stage: only the files the kinds read, into <work>/romfs; the stages run after, on that folder
         if not opt('--nsp') or not opt('--keys') or not opt('--work'):
             print(__doc__)
