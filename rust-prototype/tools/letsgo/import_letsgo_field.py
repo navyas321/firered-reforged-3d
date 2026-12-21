@@ -3211,7 +3211,7 @@ def scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprint
     aparts = prop_fits(md, aparts, placed, fm, ground_final, log, mid, thing_dy, entry_cells, lift)
     aparts = fence_run_fits(md, aparts, fm, ground_final, log, mid, entry_cells, lift)
     aparts = water_fits(md, aparts, fm, log, mid)
-    md['fence_trim'] = fence_trim_of(md, aparts, tfm, ground_final, mid, lift)
+    md['fence_trim'] = fence_trim_of(md, aparts, tfm, ground_final, mid, lift) | set(md.get('run_cut') or ())
     if md['fence_trim']:
         log(f"{mid}: {len(md['fence_trim'])} fence triangle(s) over cells one walks on cut away (BUG-2601b098)")
     return aparts
@@ -3234,6 +3234,7 @@ def fence_run_fits(md, aparts, fm, ground_final, log, mid, entry_cells, lift=Non
     for line in r['notes']:
         log(f'{mid}: {line}')
     tx0, tz0 = md['root'][0], md['root'][1]
+    md['run_cut'] = {area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE) for tri in r['cut']}
     for key, f in r['moved'].items():
         md['shift'][key] = (f['dx'] / SCALE, f['dz'] / SCALE, f['kx'], f['kz'], (f['cx'] - tx0) / SCALE, (f['cz'] - tz0) / SCALE)
     return [area_rules.moved_part(p, r['moved'][p['key']]) if p['key'] in r['moved'] else p for p in aparts]

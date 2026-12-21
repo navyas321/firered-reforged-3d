@@ -102,3 +102,29 @@ def test_the_importer_moves_fence_runs_with_the_same_hand_as_props():
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
     assert 'area_rules.fence_run_moves(' in src and "md['shift'][key]" in src[src.index('def fence_run_fits'):]
     assert "'safari_zone_center': {(40, 6)}" in src, 'Safari (40,6) stays as it was left'
+
+
+OPEN_TILES = ['.......', '.......', '.......']       # nothing FireRed blocks: a rail in the middle of a way
+
+
+def test_a_rail_down_the_middle_of_open_cells_is_cut_away_not_left_standing():
+    # Route 16: a rail along the centre of walked cells no quarter-tile slide clears; every side of its cells is walked, so it stands beside nothing FireRed blocks.
+    run = run_at(1.0)
+    fm = dict(tiles=OPEN_TILES)
+    assert slivers(run, fm)
+    res = area_rules.fence_run_moves(run, fm, GROUND)
+    assert res['moved'] == {}
+    expected = {t for p in run for _, t in p['tris']}
+    assert expected and set(res['cut']) <= expected and len(res['cut']) >= len(expected) // 2, 'the rail and the posts over those cells go'
+    assert any('cut away' in n for n in res['notes']), res['notes']
+
+
+def test_a_fence_that_stays_beside_a_blocked_cell_is_not_cut():
+    run = [rail((0, 0), 1.0, 5.0, 0.15), rail((0, 3), 1.0, 5.0, 0.95), post((0, 1), 1.0, 0.55, r=0.45), post((0, 2), 5.0, 0.55, r=0.45)]
+    res = area_rules.fence_run_moves(run, dict(tiles=TILES), GROUND)
+    assert res['cut'] == []
+
+
+def test_the_importer_takes_the_run_cut_with_the_fence_cut():
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
+    assert "md['run_cut']" in src and "| set(md.get('run_cut') or ())" in src
