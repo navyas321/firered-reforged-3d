@@ -21,12 +21,14 @@ import sys
 import tempfile
 import time
 import traceback
+import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import bdsp_clips as bc
 import bdsp_reader as br
 import bdsp_stages as st
+import par
 
 
 def parse_kinds(text):
@@ -44,13 +46,76 @@ def parse_kinds(text):
     return sorted(out)
 
 
+_STAND_IN = {}      # the reader a run in this process uses when it is not bdsp_unity itself (a test's stand-in; it cannot be handed to a worker)
+
+
+def make_variant(unit):
+    """One variant (a kind's form): its looks read and written as models, its folder put in place, and the manifest entry it makes. The unit of work
+    run_ordered hands to a worker, so everything it needs is in the unit (picklable) and everything it gives back is in the result: the key, the entry
+    (None when it failed), the error text (None when it did not), the looks' report and the blend lines. It writes only the variant's own folder."""
+    import importlib
+    import bdsp_clips as bc
+    import bdsp_measure as bm
+    import import_letsgo_pokemon as lp      # drawn_height: Let's Go's size rule (D-16, D-33)
+    bu = importlib.import_module(unit['reader']) if unit['reader'] else _STAND_IN['bu']
+    v, models, romfs = unit['v'], unit['models'], unit['romfs']
+    blends, looks, entry, error = [], {}, None, None
+    try:
+        st.restore_folder(os.path.join(models, v['key']))     # before anything can fail this kind: a killed run's only copy of its folder
+        made, clips, speed, missing = {}, None, {}, []
+        if st.shiny_problems(v):
+            raise ValueError('; '.join(st.shiny_problems(v)))
+        for look, row, _ in st.files_of(v):
+            try:
+                sk, meshes, materials, chosen, rep = bu.read_kind(romfs, row)
+                looks[look] = dict(bundle=row['AssetBundleName'], materials=rep['materials'], undrawn_submeshes=rep['undrawn_submeshes'],
+                                   missing_roles=rep['missing_roles'])
+                lacking = [r for r in bc.REQUIRED if r not in chosen]
+                if lacking or not meshes:
+                    raise ValueError(('no clip for ' + ', '.join(lacking)) if lacking else 'no mesh could be read')
+                data, report = br.write_model(sk, meshes, materials, chosen)
+                br.parse_glb(data)
+            except Exception as ex:
+                raise ValueError('%s: %s: %s' % (look, type(ex).__name__, ex))      # BD-10: a look that cannot be read fails the kind
+            made[look] = data
+            blends += ['%s %s: %s: %s, alpha x %r' % (v['key'], look, m['material'], m.get('blend') or 'alpha', m.get('alpha_factor', 1.0))
+                       for m in rep['materials'] if m.get('blend') or 'alpha_factor' in m]
+            if look == 'normal':
+                clips, missing = report, rep['missing_roles']
+                speed = {r: bc.travel_speed(chosen[r][1], unit['origin_hash']) for r in ('Idle', 'Walk', 'Run') if r in chosen}
+        kept = st.keep_looks(made)
+        # The tables first, then the measure and the entry: a kind that fails on any of them fails before any of its files is written (a rerun
+        # into the same folder never meets files whose manifest entry is an older run's).
+        if unit['number'] is None or unit['hit'] is None:     # a kind the tables do not hold is a failure of that kind, not an entry without numbers
+            raise ValueError('the tables hold no %s for %s' % ('PokemonInfo row' if unit['number'] is None else 'MotionTimingData row with a hit frame',
+                                                               (v['kind'], v['form'])))
+        if v['female'] and unit['female_hit'] is None:     # the female look takes the female row of the table: without it the run fails
+            raise ValueError('the tables hold no MotionTimingData row with a hit frame for the female look %s' % ((v['kind'], v['form'], int(v['female']['Sex'])),))
+        st.game_key(v['kind'], v['form'])                 # BD-23: a look the game has no key for fails here, named
+        # BD-23: the size it is drawn at, by Let's Go's rule on its own height (bdsp_measure.py); measured on a scratch copy of the normal look and the
+        # entry made BEFORE a file is written to the model's folder: nothing that can fail a kind comes after its folder is put in place.
+        with tempfile.TemporaryDirectory() as scratch:
+            probe = os.path.join(scratch, v['key'] + '.glb')
+            with open(probe, 'wb') as f:
+                f.write(kept['normal'][0])
+            own = bm.own_height(probe)
+        e = st.manifest_entry(v, kept, clips, unit['number'], unit['hit'], speed, female_hits=unit['female_hit'] if v['female'] else None,
+                              own_m=round(own, 4), drawn_m=lp.drawn_height(own),
+                              measures=st.measured_fields(kept['normal'][0], v['key'], recorded=[round(speed[r], 4) for r in ('Idle', 'Walk', 'Run')]))   # foot-slide-rate: stride_speed, plant_start_s, clip_warp, clip_rate
+        # The kind's folder is replaced whole, only when every file is written (st.put_folder).
+        st.put_folder(os.path.join(models, v['key']), {v['key'] + dict(st.LOOKS)[look] + '.glb': data for look, (data, _) in kept.items()})
+        e['missing_roles'] = missing
+        entry = e
+    except Exception as ex:      # BD-10: one bad kind is listed, never fatal
+        error = '%s: %s' % (type(ex).__name__, ex)
+        traceback.print_exc(limit=2)
+    return dict(key=v['key'], entry=entry, error=error, looks=looks, blends=blends)
+
+
 def finish(romfs, out, kinds, catalog, bu, bb):
     """The finished importer (0.20.0 stages, bdsp_stages.py): per kind and form the normal, shiny and female looks, the model's folder
     models/<key>/ and the manifest slice-models.json beside it, with the game's per-kind numbers and hit frames where the tables read; and the seven
     balls by `bb` (bdsp_balls; the tests give a stand-in, as `bu` stands in for bdsp_unity)."""
-    import bdsp_clips as bc
-    import bdsp_measure as bm
-    import import_letsgo_pokemon as lp      # drawn_height: Let's Go's size rule (D-16, D-33)
     variants = st.choose_variants(catalog, set(kinds))
     print('bdsp: PokemonInfo row fields: %s' % ', '.join(sorted(catalog[0])))     # the real names, for the log (BD-19)
     # A table that cannot be read ends the run (st.TableError, or SystemExit from the reader), named: no numbers and no hit frames is not a model.
@@ -66,58 +131,24 @@ def finish(romfs, out, kinds, catalog, bu, bb):
         failed['table'] = (failed.get('table', '') + '; ' if 'table' in failed else '') + problem
     blends, per_kind = [], {}
     origin_hash = bc.crc_path(br.SKELETON_ROOT)
+    # The variants are made by every core but one (par.run_ordered, as Let's Go's Pokemon are; FR3D_IMPORT_WORKERS=1: by this one, in order). A variant writes
+    # only its own folder; what it adds to the list, the report and the failures is put together here after, in the variants' own order, so the files, the
+    # manifest and the report are those of a one-core run. A stand-in reader (a test's) cannot be handed to another process: those run here, one by one.
+    reader = getattr(bu, '__name__', None) if isinstance(bu, types.ModuleType) and sys.modules.get(getattr(bu, '__name__', None)) is bu else None
+    _STAND_IN['bu'] = bu
+    units = []
     for v in variants:
-        try:
-            st.restore_folder(os.path.join(models, v['key']))     # before anything can fail this kind: a killed run's only copy of its folder
-            made, clips, speed, missing, looks = {}, None, {}, [], {}
-            if st.shiny_problems(v):
-                raise ValueError('; '.join(st.shiny_problems(v)))
-            for look, row, _ in st.files_of(v):
-                try:
-                    sk, meshes, materials, chosen, rep = bu.read_kind(romfs, row)
-                    looks[look] = dict(bundle=row['AssetBundleName'], materials=rep['materials'], undrawn_submeshes=rep['undrawn_submeshes'],
-                                       missing_roles=rep['missing_roles'])
-                    lacking = [r for r in bc.REQUIRED if r not in chosen]
-                    if lacking or not meshes:
-                        raise ValueError(('no clip for ' + ', '.join(lacking)) if lacking else 'no mesh could be read')
-                    data, report = br.write_model(sk, meshes, materials, chosen)
-                    br.parse_glb(data)
-                except Exception as ex:
-                    raise ValueError('%s: %s: %s' % (look, type(ex).__name__, ex))      # BD-10: a look that cannot be read fails the kind
-                made[look] = data
-                blends += ['%s %s: %s: %s, alpha x %r' % (v['key'], look, m['material'], m.get('blend') or 'alpha', m.get('alpha_factor', 1.0))
-                           for m in rep['materials'] if m.get('blend') or 'alpha_factor' in m]
-                if look == 'normal':
-                    clips, missing = report, rep['missing_roles']
-                    speed = {r: bc.travel_speed(chosen[r][1], origin_hash) for r in ('Idle', 'Walk', 'Run') if r in chosen}
-            kept = st.keep_looks(made)
-            # The tables first, then the measure and the entry: a kind that fails on any of them fails before any of its files is written (a rerun
-            # into the same folder never meets files whose manifest entry is an older run's).
-            key_n, key_h = (v['kind'], v['form']), (v['kind'], v['form'], int(v['normal']['Sex']))
-            if key_n not in numbers or key_h not in hits:     # a kind the tables do not hold is a failure of that kind, not an entry without numbers
-                raise ValueError('the tables hold no %s for %s' % ('PokemonInfo row' if key_n not in numbers else 'MotionTimingData row with a hit frame', key_n))
-            key_f = (v['kind'], v['form'], int(v['female']['Sex'])) if v['female'] else None
-            if key_f is not None and key_f not in hits:     # the female look takes the female row of the table: without it the run fails
-                raise ValueError('the tables hold no MotionTimingData row with a hit frame for the female look %s' % (key_f,))
-            st.game_key(v['kind'], v['form'])                 # BD-23: a look the game has no key for fails here, named
-            # BD-23: the size it is drawn at, by Let's Go's rule on its own height (bdsp_measure.py); measured on a scratch copy of the normal look and the
-            # entry made BEFORE a file is written to the model's folder: nothing that can fail a kind comes after its folder is put in place.
-            with tempfile.TemporaryDirectory() as scratch:
-                probe = os.path.join(scratch, v['key'] + '.glb')
-                with open(probe, 'wb') as f:
-                    f.write(kept['normal'][0])
-                own = bm.own_height(probe)
-            e = st.manifest_entry(v, kept, clips, numbers[key_n], hits[key_h], speed, female_hits=hits[key_f] if key_f else None,
-                                  own_m=round(own, 4), drawn_m=lp.drawn_height(own),
-                                  measures=st.measured_fields(kept['normal'][0], v['key'], recorded=[round(speed[r], 4) for r in ('Idle', 'Walk', 'Run')]))   # foot-slide-rate: stride_speed, plant_start_s, clip_warp, clip_rate
-            # The kind's folder is replaced whole, only when every file is written (st.put_folder).
-            st.put_folder(os.path.join(models, v['key']), {v['key'] + dict(st.LOOKS)[look] + '.glb': data for look, (data, _) in kept.items()})
-            e['missing_roles'] = missing
-            entries.append(e)
-        except Exception as ex:      # BD-10: one bad kind is listed, never fatal
-            failed[v['key']] = '%s: %s' % (type(ex).__name__, ex)
-            traceback.print_exc(limit=2)
-        per_kind[v['key']] = looks
+        key_n, key_h = (v['kind'], v['form']), (v['kind'], v['form'], int(v['normal']['Sex']))
+        key_f = (v['kind'], v['form'], int(v['female']['Sex'])) if v['female'] else None
+        units.append(dict(romfs=romfs, models=models, v=v, origin_hash=origin_hash, reader=reader, number=numbers.get(key_n), hit=hits.get(key_h),
+                          female_hit=hits.get(key_f) if key_f else None))
+    for made in par.run_ordered(make_variant, units, n=None if reader else 1, memory=True):
+        per_kind[made['key']] = made['looks']
+        blends += made['blends']
+        if made['error'] is None:
+            entries.append(made['entry'])
+        else:
+            failed[made['key']] = made['error']
     # The seven balls Let's Go has no model of (bdsp_balls.py): one that cannot be read is listed with the failed kinds, never fatal.
     ball_entries, ball_failed, ball_reports = bb.write_balls(romfs, models)
     entries += ball_entries
