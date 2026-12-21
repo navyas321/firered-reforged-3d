@@ -2023,6 +2023,7 @@ def instance_doors(models, mid, rec, log=print):
             out.append(door)
         return out
     got, _ = door_step(mid, f"the doors Let's Go sets with no doorway of {rec['name']}", read, log)
+    rec['instance_doors'] = got or []      # (building_of cuts a terrace between them)
     return got or []
 
 
@@ -2142,6 +2143,23 @@ def building_of(models, rec, door):
                 c = ((b[0] + b[1]) / 2, (b[2] + b[3]) / 2)
                 return min(range(len(centres)), key=lambda i: math.hypot(c[0] - centres[i][0], c[1] - centres[i][1]))
             keep = {k for k in keep if k in owned or (k not in others and nearest(k) == 0)}
+    # The doors Let's Go sets with no doorway of their own (instance_doors) are rivals too: they own no parts, so the cut above never saw them, and a terrace of houses
+    # under one node (Saffron's area07_minka03: 2357 parts) was ONE building for every door in it. The first entry placed took it whole, and the doors of the others
+    # 'stopped short' and got a generic stand-in. The terrace is cut between the doors that stand in it, each part to the nearest door's house.
+    ap_ = None
+    rivals_i = [d2 for d2 in (rec.get('instance_doors') or ()) if d2 is not door and d2['centre'] != door['centre']
+                and any(p['key'] in keep and p['bbox'][0] - 0.3 <= d2['centre'][0] <= p['bbox'][1] + 0.3 and p['bbox'][2] - 0.3 <= d2['centre'][1] <= p['bbox'][3] + 0.3
+                        for p in parts)]
+    if rivals_i:
+        ap_ = {p['key']: p for p in parts}
+        centres_i = [door['centre']] + [d2['centre'] for d2 in rivals_i]
+
+        def nearest_i(k):
+            b = ap_[k]['bbox']
+            c = ((b[0] + b[1]) / 2, (b[2] + b[3]) / 2)
+            return min(range(len(centres_i)), key=lambda i: math.hypot(c[0] - centres_i[i][0], c[1] - centres_i[i][1]))
+        owned_i = set(door.get('parts', []))
+        keep = {k for k in keep if k in owned_i or nearest_i(k) == 0}
     if _OWN_MAP[0] is not None:
         # OB-1: the parts of any other kind under the building's own node (the Mansion's ivy, steps) belong to the building: they move, scale and go with it.
         # (only those that touch it, directly or through each other: Saffron's `area07_minka` is one node for every house of the town, and the 20 pieces of
