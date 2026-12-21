@@ -815,7 +815,7 @@ pub(super) fn drive(
             // two badges are won; the follower chosen as FOLLOW chooses it; RED set down facing his first step.
             session.state.play = Some(firered_native_prototype::core::Play::Story);
             let persistence::Session { state, data, .. } = &mut *session;
-            let done = state.events.var_set(OAK_SCENE_VAR, 3).and_then(|_| {
+            let done = state.events.var_set(OAK_SCENE_VAR, 3).and_then(|_| state.events.var_set(FOUR_ISLAND_SCENE_VAR, 1)).and_then(|_| {
                 for badge in 0..2 {
                     state.events.flag_set(super::trainer_card::FIRST_BADGE_FLAG + badge);
                 }
@@ -1279,6 +1279,9 @@ pub(super) fn act(
 
 /// VAR_MAP_SCENE_PALLET_TOWN_OAK (include/constants/vars.h 0x4050): OAK's trigger on Pallet's north edge fires while it is 0.
 const OAK_SCENE_VAR: u16 = 0x4050;
+/// VAR_MAP_SCENE_FOUR_ISLAND (include/constants/vars.h 0x4086): the rival's arrival scene (FourIsland_OnFrame) locks the player and waits for a key
+/// on its message while it is 0; the sevii take stood in it 500 frames (12-21). 1 is the value the scene itself sets when it ends.
+const FOUR_ISLAND_SCENE_VAR: u16 = 0x4086;
 
 /// A line of the closing-card take's own words (card), with the colour it shows at full strength.
 #[derive(Component)]
