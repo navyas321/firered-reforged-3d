@@ -162,6 +162,10 @@ def _add(out, j, b):
         return len(out.j['accessors']) - 1
     mesh_map = {}
     for mi, mesh in enumerate(j.get('meshes', [])):
+        # A part a cut took every triangle of draws nothing: it is left out, and a mesh with no part left is no mesh (a node keeps its place without one).
+        mesh = dict(mesh, primitives=[p for p in mesh['primitives'] if 'indices' not in p or j['accessors'][p['indices']]['count']])
+        if not mesh['primitives']:
+            continue
         prims = []
         # The vertices each set of attributes is used for, by every primitive of the mesh that shares it.
         used = {}
@@ -192,7 +196,7 @@ def _add(out, j, b):
     parent = {c: i for i, nd in enumerate(nodes) for c in nd.get('children', [])}
     keep = set()
     for i, nd in enumerate(nodes):
-        if 'mesh' in nd:
+        if nd.get('mesh') in mesh_map:
             k = i
             while k is not None and k not in keep:
                 keep.add(k)
@@ -238,7 +242,7 @@ def merge(sources, path):
 
         def copy(i):
             nd = {k: v for k, v in nodes[i].items() if k not in ('children', 'mesh')}
-            if 'mesh' in nodes[i]:
+            if nodes[i].get('mesh') in mesh_map:
                 nd['mesh'] = mesh_map[nodes[i]['mesh']]
             kids = [copy(c) for c in nodes[i].get('children', []) if c in keep]
             if kids:
@@ -249,7 +253,7 @@ def merge(sources, path):
             x, y, z = pt[:3]
             k = pt[3] if len(pt) > 3 else 1.0
             kids = [copy(r) for r in roots if r in keep]
-            node = dict(name='fill', translation=[x, y, z], children=kids)
+            node = dict(name='fill', translation=[x, y, z], **({'children': kids} if kids else {}))
             scale = list(k) if isinstance(k, (tuple, list)) else [k, k, k]
             if scale != [1.0, 1.0, 1.0]:
                 node['scale'] = scale
