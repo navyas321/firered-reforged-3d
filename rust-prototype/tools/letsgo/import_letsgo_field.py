@@ -6190,9 +6190,43 @@ def sevii_sea(mid, fm, models, area):
     return (area, name), (float(-off[0]), float(-off[1]), SCALE)
 
 
-def sevii_wall_cell(fm, x, z, built=()):
-    """SV-3: a blocked cell of a Sevii map that is a cliff wall: one area_rules.fill_kind calls rock (a tree, a sign, a fence, a building's cell is ground)."""
-    return fm['tiles'][z][x] == 'X' and (x, z) not in built and area_rules.fill_kind(fm, x, z) == 'rock'
+STONE_GROUP = 2      # BUG-2cf6cddb: a group of blocked rock cells this small is a stone FireRed draws, not a cliff
+PORT_GROUP = 15      # BUG-2cf6cddb: the biggest group an arrow warp opens into that is still a building (FireRed's port: 5 x 3 cells under each pier)
+
+
+def sevii_spared(fm, built=()):
+    """BUG-2cf6cddb (C3): the blocked rock cells of a Sevii map that are NOT a cliff wall, as a set. Rock is what FireRed draws as rock, not what is left over:
+    a group (4-connected) of at most STONE_GROUP cells is a stone, and a group of at most PORT_GROUP cells that an arrow warp opens into is a building's cells
+    (the port at a pier), never a wall."""
+    t = fm['tiles']
+    h, w = len(t), len(t[0])
+    rock = {(x, z) for z in range(h) for x in range(w) if t[z][x] == 'X' and (x, z) not in built and area_rules.fill_kind(fm, x, z) == 'rock'}
+    opened = set()
+    if len(fm.get('behaviors') or []) == w * h:
+        opened = set(stand_in.opened(fm, {c: v for c, v in stand_in.warp_looks(fm).items() if v[0] == 'arrow'}))
+    spared, seen = set(), set()
+    for start in sorted(rock):
+        if start in seen:
+            continue
+        group, todo = set(), [start]
+        while todo:
+            c = todo.pop()
+            if c in group or c not in rock:
+                continue
+            group.add(c)
+            todo += [(c[0] + dx, c[1] + dz) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))]
+        seen |= group
+        if len(group) <= STONE_GROUP or (len(group) <= PORT_GROUP and group & opened):
+            spared |= group
+    return spared
+
+
+def sevii_wall_cell(fm, x, z, built=(), spared=None):
+    """SV-3: a blocked cell of a Sevii map that is a cliff wall: one area_rules.fill_kind calls rock (a tree, a sign, a fence, a building's cell is ground),
+    and that sevii_spared does not spare (a lone stone, the port a pier's arrow warp opens into). `spared`: sevii_spared's set, when the caller has it."""
+    if fm['tiles'][z][x] != 'X' or (x, z) in built or area_rules.fill_kind(fm, x, z) != 'rock':
+        return False
+    return (x, z) not in (sevii_spared(fm, built) if spared is None else spared)
 
 
 def sea_beyond_edge(fm, maps=None):
@@ -6227,7 +6261,8 @@ def grass_beside(fm, maps=None):
 def made_rock_cells(fm, built=()):
     """BUG-2561de2a: [[x, z]] of the cells sevii_ground draws as a cliff wall, written to the height file as `made_rock`: the game's camera boom stops at them (`clear_boom`),
     as the cover the same cells carry would let it pass them as a thing that fades."""
-    return [[x, z] for z in range(len(fm['tiles'])) for x in range(len(fm['tiles'][0])) if sevii_wall_cell(fm, x, z, built)]
+    spared = sevii_spared(fm, built)
+    return [[x, z] for z in range(len(fm['tiles'])) for x in range(len(fm['tiles'][0])) if sevii_wall_cell(fm, x, z, built, spared)]
 
 
 def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=None, plan=()):
@@ -6241,7 +6276,8 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=No
     names = sorted(f[:-4] for f in os.listdir(rec['texdir']) if f.endswith('.png'))
     picture_of = lambda m_: stand_in.pictures_in(m_, names)
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
-    rock = lambda x, z: sevii_wall_cell(fm, x, z, built)
+    spared = sevii_spared(fm, built)
+    rock = lambda x, z: sevii_wall_cell(fm, x, z, built, spared)
     quads = stand_in.class_quads(fm, ground)
     for z in range(h):
         for x in range(w):
