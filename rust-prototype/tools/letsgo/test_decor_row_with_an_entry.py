@@ -68,4 +68,4 @@ def test_saffron_is_the_one_map_that_slides_and_its_row_names_it():
     assert area_rules.DECOR_SLIDE_MAPS == ('saffron',)
     row = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
                                       'saffron-houses-south-of-the-road-keep-their-walls.json'), encoding='utf-8'))
-    assert row['areas'] == list(area_rules.DECOR_SLIDE_MAPS) and row['at'] == '1.3.1'
+    assert row['areas'] == list(area_rules.DECOR_SLIDE_MAPS) and row['at'] == '1.3.2'
