@@ -2659,6 +2659,20 @@ def fence_trim_of(md, aparts, fm, ground_final, mid, lift=None):
             for tri in area_rules.fence_cut(parts, fm, ground_final, free, lift)}
 
 
+def fence_leftover_trim(md, kept, fm, mid, already=()):
+    """route2-fence-posts: after the cull and the fence cut, the fence triangles of the kept things that are LEFTOVERS: a piece with no rail (a post, a post's
+    side, a sliver) on a cell FireRed gives a fence that no whole piece stands on (area_rules.whole_fence_cells), as the keys `drop` looks them up by.
+    The cell then has no model fence and the fence fill plans its fence there (Route 2 (16..21,26): the cull took the rails, whose middle z 26.5 is on
+    row 27, and six posts stood alone in the grass). `already`: the keys the fence cut took. None on a cave, a lane map or a map in FENCE_CUT_SKIP."""
+    if md['cave'] or mid in FENCE_CUT_SKIP or fm.get('rails'):
+        return set()
+    tx0, tz0 = md['root'][0], md['root'][1]
+    key = lambda tri: area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE)
+    tris = [tri for t in kept if t['kind'] == 'fence' for p in t['parts'] if p['kind'] == 'fence' for _, tri in p['tris'] if key(tri) not in already]
+    _, loose = area_rules.whole_fence_cells(fm, [tuple((v[0], v[2]) for v in tri) for tri in tris])
+    return {key(tris[i]) for i in loose}
+
+
 def tree_fit_maps(maps, rows_by_map):
     """The maps the tree fit newly reaches: made by this importer, not `north`, not a cave (the maps `north` already carries are in the row of 1.1.0)."""
     return sorted(m for m, v in maps.items() if not v.get('released') and not v.get('north') and m in rows_by_map and not any(r['cave'] for r in rows_by_map[m]))
@@ -4466,7 +4480,12 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             return True
         sky_ground_max = (max(max(row) for row in old) if old else 0.0) + md['offset'] + map_offset
         trim = md.get('trim') or set()
-        fence_trim = md.get('fence_trim') or set()
+        fence_trim = set(md.get('fence_trim') or ())
+        leftover = fence_leftover_trim(md, kept, fm, mid, fence_trim)
+        if leftover:
+            log(f"{mid}: {len(leftover)} fence triangle(s) of pieces with no rail on cells FireRed gives a fence cut away: the cell keeps the fill's fence (route2-fence-posts)")
+        fence_trim |= leftover
+        md['fence_trim'] = fence_trim
         # vp-ground-cut (rule D, VP-GROUND-DESIGN section 3): on an outdoor map the ground the game redraws is cut EXACTLY along the marked samples
         # (not dropped by its middle), a wall goes with the top it holds up, and a blocked cell keeps its ground (the mark stops at the walked cell's
         # edge). `cut_mark` is that mark; its squares go to the cut below, and its samples are the holes (`md['cut_mark']`, read at the holes).
