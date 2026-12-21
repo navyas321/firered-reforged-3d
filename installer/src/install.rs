@@ -617,8 +617,8 @@ fn import_bdsp(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Option<&
     let free = system::free_space(work);
     let mut run = |cx: &mut Ctx, cmd: &mut std::process::Command| {
         run_tool_with(cmd, cx, true, |cx, seen: &str| {
-            if seen.contains("bdsp: PokemonInfo row fields") {
-                cx.fraction(0.5);
+            if let Some((text, fraction)) = bdsp_bar(seen) {
+                cx.activity(&text, Some(fraction));
             }
         })
     };
@@ -1052,12 +1052,21 @@ struct ToolOutput {
     field: String,
     /// The last "pokemon <n>/<total> <key>: ..." line the Pokémon importer printed.
     pokemon: String,
+    /// The last "bdsp: variant <n>/<total> <key>: ..." line the Brilliant Diamond importer printed.
+    bdsp: String,
+    /// The last line saying where the Brilliant Diamond importer is outside its variants: its game files opened, the balls.
+    bdsp_phase: String,
+}
+
+/// Whether a line is one of the Brilliant Diamond importer's progress lines.
+fn is_bdsp_progress(line: &str) -> bool {
+    line.starts_with("bdsp: variant ") || line == "bdsp: balls" || line.starts_with("bdsp: balls (") || line.starts_with("bdsp: game files ")
 }
 
 impl ToolOutput {
     fn push(&mut self, line: String) {
         self.lines += 1;
-        if line.starts_with("== ") || line.starts_with("field: ") || line.starts_with("field memory: ") || (line.starts_with("pokemon ") && line.contains('/')) {
+        if line.starts_with("== ") || line.starts_with("field: ") || line.starts_with("field memory: ") || (line.starts_with("pokemon ") && line.contains('/')) || is_bdsp_progress(&line) {
             self.fresh.push(line.clone());
         }
         if line.starts_with("== ") {
@@ -1068,6 +1077,11 @@ impl ToolOutput {
         }
         if line.starts_with("pokemon ") && line.contains('/') {
             self.pokemon = line.clone();
+        }
+        if line.starts_with("bdsp: variant ") {
+            self.bdsp = line.clone();
+        } else if is_bdsp_progress(&line) {
+            self.bdsp_phase = line.clone();
         }
         self.tail.push_back(line);
         if self.tail.len() > 400 {
@@ -1083,6 +1097,12 @@ impl ToolOutput {
         if !self.pokemon.is_empty() {
             text += "\n";
             text += &self.pokemon;
+        }
+        for line in [&self.bdsp_phase, &self.bdsp] {
+            if !line.is_empty() {
+                text += "\n";
+                text += line;
+            }
         }
         text
     }
@@ -1600,6 +1620,24 @@ fn pokemon_added(line: &str) -> String {
         out += &format!(" Not added: {}.", names.join(", "));
     }
     out
+}
+
+/// What the Brilliant Diamond stage's bar says and how far it is, from the importer's lines: a quarter once its game files are open (read in place
+/// or unpacked), then up to 95% as "bdsp: variant <n>/<total> <key>: ..." lines come, and 95% for the balls. None before any of its lines.
+fn bdsp_bar(output: &str) -> Option<(String, f32)> {
+    let building = "Building Brilliant Diamond's Pokémon";
+    let variant = output.lines().rev().find(|l| l.starts_with("bdsp: variant ")).and_then(|l| {
+        let (n, rest) = l["bdsp: variant ".len()..].split_once('/')?;
+        let (n, total): (usize, usize) = (n.parse().ok()?, rest.split(' ').next()?.parse().ok()?);
+        (total > 0).then_some((n.min(total), total))
+    });
+    let phase = output.lines().rev().find(|l| l.starts_with("bdsp: balls") || l.starts_with("bdsp: game files "));
+    match (variant, phase) {
+        (_, Some(l)) if l.starts_with("bdsp: balls") => Some((format!("{building}: the balls"), 0.95)),
+        (Some((n, total)), _) => Some((format!("{building}: {n} of {total}"), 0.25 + 0.7 * n as f32 / total as f32)),
+        (None, Some(_)) => Some((building.to_string(), 0.25)),
+        (None, None) => None,
+    }
 }
 
 /// How far the Pokémon importer is: the last "pokemon <n>/<total> <key>: ..." line it printed.
@@ -2869,6 +2907,44 @@ mod tests {
             out.push(l.to_string());
         }
         assert_eq!(pokemon_progress(&out.progress_text()), Some((4, 151)));
+    }
+
+    #[test]
+    fn the_brilliant_diamond_bar_moves_with_the_importers_lines() {
+        let mut out = ToolOutput::default();
+        assert_eq!(bdsp_bar(&out.progress_text()), None);
+        for l in ["bdsp: 268 kinds asked, 268 in the game table", "bdsp: 268 variants to make"] {
+            out.push(l.to_string());
+        }
+        assert_eq!(bdsp_bar(&out.progress_text()), None, "only the lines that say where it is count");
+        out.push("bdsp: variant 67/268 shiny-025: made (3 s)".to_string());
+        let (text, fraction) = bdsp_bar(&out.progress_text()).unwrap();
+        assert_eq!(text, "Building Brilliant Diamond's Pokémon: 67 of 268");
+        assert!((fraction - (0.25 + 0.7 * 67.0 / 268.0)).abs() < 1e-6, "{fraction}");
+        out.push("bdsp: variant 268/268 x: failed: boom (1 s)".to_string());
+        assert!((bdsp_bar(&out.progress_text()).unwrap().1 - 0.95).abs() < 1e-6, "the last variant fills to 95%");
+        out.push("bdsp: balls (4 s)".to_string());
+        assert_eq!(bdsp_bar(&out.progress_text()), Some(("Building Brilliant Diamond's Pokémon: the balls".to_string(), 0.95)));
+    }
+
+    #[test]
+    fn the_brilliant_diamond_bar_starts_at_a_quarter_when_the_game_files_are_open_and_never_divides_by_nothing() {
+        for line in ["bdsp: game files unpacked (586 s)", "bdsp: game files read in place (127 files, 20 MB written)"] {
+            let mut out = ToolOutput::default();
+            out.push(line.to_string());
+            assert_eq!(bdsp_bar(&out.progress_text()), Some(("Building Brilliant Diamond's Pokémon".to_string(), 0.25)), "{line}");
+        }
+        assert_eq!(bdsp_bar("bdsp: variant 3/0 x: made (1 s)"), None);
+        assert_eq!(bdsp_bar("bdsp: variant x/9 y: made (1 s)"), None);
+    }
+
+    #[test]
+    fn the_brilliant_diamond_lines_reach_the_setup_log_and_no_other_bdsp_line_does() {
+        let mut out = ToolOutput::default();
+        for l in ["bdsp: PokemonInfo row fields: A, B", "bdsp: variant 1/9 a: made (2 s)", "bdsp: balls (4 s)", "bdsp: 9 of 9 models written (3 balls), 0 failed, 12 s"] {
+            out.push(l.to_string());
+        }
+        assert_eq!(out.fresh, ["bdsp: variant 1/9 a: made (2 s)", "bdsp: balls (4 s)"]);
     }
 
     #[test]

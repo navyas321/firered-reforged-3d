@@ -209,7 +209,7 @@ pub const DESCRIPTIONS: &[(&str, &str)] = &[
     ("MOVE_WORRY_SEED", "A seed that causes worry makes the foe's ability INSOMNIA."),
     ("MOVE_ZEN_HEADBUTT", "The user focuses its willpower and rams the foe. It may make it flinch."),
     // D-1280: the Gen 9 moves the newest level-up lists give (the plain ones first; the eight that need engine code have their line here and are owed
-    // at their levels until the engine builds them, engine.rs ADDED_NOT_ON_ENGINE).
+    // at their levels until the engine builds them, NOT_ON_ENGINE below).
     ("MOVE_AURA_SPHERE", "The user fires a blast of aura. It is sure to hit."),
     ("MOVE_SMART_STRIKE", "The user stabs with a sharp horn. It is sure to hit."),
     ("MOVE_HYPER_DRILL", "A spinning horn pierces the foe, even through PROTECT."),
@@ -230,6 +230,13 @@ pub const DESCRIPTIONS: &[(&str, &str)] = &[
     ("MOVE_SNOWSCAPE", "Snow falls for five turns. It raises the DEFENSE of ICE-type POKéMON."),
     ("MOVE_CHILLY_RECEPTION", "A bad joke makes it snow for five turns. The user then switches out."),
     ("MOVE_SHED_TAIL", "The user spends half its HP on a SUBSTITUTE for the POKéMON it switches to."),
+];
+
+/// The added moves (modern.json added_moves) the engine does not claim yet: their scripts reach a command not built. The ONE hand-kept list (the engine's
+/// test and the battle screen both read it): a move leaves it when the engine builds it, and the engine test fails if it disagrees with what the engine
+/// claims, either way. One name per line, sorted (a test checks), so two changes that each add or remove a move do not touch the same line.
+/// D-1280: every Gen 9 level-up move is built (design/GEN9-EIGHT-MOVES.md); the list is empty and may not grow.
+pub const NOT_ON_ENGINE: &[&str] = &[
 ];
 
 /// Whether a move is one of the moves Modern adds (a row of the shipped table's `added_moves`).
@@ -295,6 +302,19 @@ pub fn add_to(data: &mut crate::core::Data) -> Result<(), String> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// The one list of moves the engine does not claim is sorted, has no name twice, and names only added moves (so a merge of two changes that each
+    /// touch a different line is still a valid list, and a typo is caught).
+    #[test]
+    fn the_not_on_engine_list_is_sorted_unique_and_added_moves_only() {
+        let mut sorted: Vec<&str> = NOT_ON_ENGINE.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted, NOT_ON_ENGINE, "one name per line, sorted, no name twice");
+        for m in NOT_ON_ENGINE {
+            assert!(is_added(m), "{m} is no added move");
+        }
+    }
 
     /// MA-W point 1: every added move has a number above FireRed's 354 that no FireRed move or other added move has,
     /// and the number is the row's own: the same numbers come out of a table with a row added later (or one taken

@@ -130,6 +130,20 @@ def drawn_body_cells(fm, maps):
     return out
 
 
+def bare_body_cells(fm, maps, cover):
+    """cobble-all-maps (D-703; D-1277's pick for Pallet, extended to every map): the blocked stone cells of FireRed's building bodies (`drawn_body_cells`) that
+    the map's `cover` (rows of 0..1, the share a Let's Go piece fills) leaves under half, as a sorted [(x, z)]. FireRed's building is wider than Let's Go's
+    (Pallet's lab 7 cells, 5), or Let's Go has none there (a gate house, the Safari entrance): the game would stand its kit cube on each. A cube is a stone
+    block for a rock or ledge tile, never a stand-in for a building's wall (D-703), so these cells get cover 1.0 and nothing drawn; they stay blocked. Only 'X'
+    cells (a door cell is walked), only stone metatiles; a cell a model piece already covers (cover 0.5 or more) is not here."""
+    if fm.get('indoor') or fm.get('map_type') == 'MAP_TYPE_UNDERGROUND':      # outdoors only: a room's or a cave's stone is its own rule
+        return []
+    w = len(fm['tiles'][0])
+    stone = set(fm.get('stone_metatiles') or [])
+    return sorted(c for c in drawn_body_cells(fm, maps)
+                  if fm['tiles'][c[1]][c[0]] == 'X' and (fm['cells'][c[1] * w + c[0]] & 0x3ff) in stone and cover[c[1]][c[0]] < 0.5)
+
+
 def kit_body_cells(fm, maps, no_building):
     """The cells of the buildings the game draws with kit pieces: for each entry of `no_building` (the entry's middle, as the
     importer lists it), the body behind its doorway (its warp cells and the alcove cells beside them)."""
