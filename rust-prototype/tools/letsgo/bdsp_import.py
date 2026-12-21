@@ -1,6 +1,6 @@
 """Brilliant Diamond importer, the part 0.18.0 builds: models and the nine clips of kinds 152 to 386, one .glb each.
 
-usage: python -I tools/letsgo/bdsp_import.py <Brilliant Diamond RomFS root> <output folder> [--kinds 152-386 | 152,163,248] [--dry-run] [--plain] [--report] [--no-balls]
+usage: python -I tools/letsgo/bdsp_import.py <Brilliant Diamond RomFS root> <output folder> [--kinds 152-386 | 152,163,248] [--dry-run] [--plain] [--report] [--no-people] [--no-balls]
        or: python -I tools/letsgo/bdsp_import.py --refresh-numbers <the game's assets folder>      (sizes and strides again from the made models; opens no game file)
        or: python -I tools/letsgo/bdsp_import.py <output folder> --nsp=<game.nsp> [--update-nsp=<update.nsp>] --keys=<prod.keys> --work=<scratch folder> [--hactool=<hactool.exe>]
 
@@ -168,7 +168,7 @@ def refresh_numbers(assets):
     return len(todo)
 
 
-def finish(romfs, out, kinds, catalog, bu, bb, report=True, balls=True):
+def finish(romfs, out, kinds, catalog, bu, bb, report=True, balls=True, people=False):
     """The finished importer (0.20.0 stages, bdsp_stages.py): per kind and form the normal, shiny and female looks, the model's folder
     models/<key>/ and the manifest slice-models.json beside it, with the game's per-kind numbers and hit frames where the tables read; and the seven
     balls by `bb` (bdsp_balls; the tests give a stand-in, as `bu` stands in for bdsp_unity)."""
@@ -222,6 +222,14 @@ def finish(romfs, out, kinds, catalog, bu, bb, report=True, balls=True):
     with open(path + '.tmp', 'w', encoding='utf-8') as f:      # under a temporary name, then renamed (as Let's Go's importer writes its list): a killed run never leaves half a list
         f.write(st.dumps(st.merge_manifest(manifest, entries)))
     os.replace(path + '.tmp', path)
+    if people:      # bd-trainer-classes (D-1322): the trainer classes Let's Go has no person of, made from Brilliant Diamond's own trainers; a class that cannot be made is
+        import bdsp_people     # listed, and the game draws its Let's Go stand-in
+        print('bdsp: people (%.0f s)' % (time.time() - t0), flush=True)
+        try:
+            bdsp_people.check_table(bu.read_trainer_types(romfs))
+            failed.update(bdsp_people.make_people(romfs, out, bu))
+        except (bdsp_people.PeopleError, SystemExit) as ex:
+            failed['people'] = str(getattr(ex, 'code', None) or ex)
     summary = dict(asked=len(variants), written=len(entries), failed=failed, seconds=round(time.time() - t0, 1),
                    blends=blends, kinds=per_kind, balls=ball_reports)
     if report:      # a 2 MB file nothing reads: written only when asked for (--report); the failures are in the log lines above and in the last line
@@ -248,6 +256,8 @@ def needed_paths(game):
         if t not in game.files:
             raise InPlaceError('the game holds no file ' + t.rsplit('/', 1)[1])
     want.update(tables)
+    import bdsp_people
+    want.update(bdsp_people.needed_paths(game))      # bd-trainer-classes: the people of the trainer classes Let's Go has no person of
     want.update(p for s in bb.SEQUENCES for p in game.list(_ASSISTANT + 'Battle/btlv/waza/sequence/' + s) if p.endswith(s))
     for n, _ in bb.BALLS:
         want.update(game.list(_ASSISTANT + 'Characters/objects/ob02%02d_00' % n))
@@ -344,7 +354,7 @@ def main(argv):
         return 0
     if '--plain' not in flags:
         import bdsp_balls
-        return finish(romfs, out, kinds, catalog, bu, bdsp_balls, report='--report' in flags, balls='--no-balls' not in flags)
+        return finish(romfs, out, kinds, catalog, bu, bdsp_balls, report='--report' in flags, balls='--no-balls' not in flags, people='--no-people' not in flags)
     os.makedirs(out, exist_ok=True)
     reports, failed, t0 = {}, {}, time.time()
     for k in sorted(rows):
