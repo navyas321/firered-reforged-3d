@@ -105,3 +105,38 @@ def test_a_pane_whose_picture_is_only_its_animation_is_passed_over(tmp_path):
         assert R.pane_of_animation(str(tmp_path), many, 1) is False, 'more than four triangles is a thing, not a pane'
     finally:
         R.material_anim.decode = real
+
+
+# ---- K7: a counter has a flat top over most of its plan --------------------------------------------------------------------------------------
+
+def test_a_part_whose_top_covers_almost_none_of_its_plan_is_no_counter():
+    # the Safari rest houses' `counter`: ground layers 2000 x 1300 and low panels, no top of a counter's height over its plan
+    ground = box_tris(0, 0.0, 2000.0, 0.0, 2.0, 0.0, 1300.0)
+    panel = box_tris(0, 900.0, 1000.0, 0.0, 59.0, 500.0, 502.0)
+    bad = model([("counter", 0, ground + panel)], ["floor01"])
+    # a flat bench 280 x 90 with its top at 65: the top covers the whole plan
+    good = model([("counter", 0, box_tris(0, 0.0, 280.0, 0.0, 65.0, 0.0, 90.0))], ["wood01"])
+    assert R.top_share(good.triangles([1])) > 0.9
+    assert R.top_share(bad.triangles([1])) < R.COUNTER_TOP_MIN
+    assert R.is_no_counter(bad, 1) and bad.turned_down and 'K7' in bad.turned_down[0][1]
+    assert not R.is_no_counter(good, 1) and not good.turned_down
+
+
+def test_a_lump_hanging_over_the_piece_in_another_material_is_left_off():
+    body = box_tris(0, 0.0, 80.0, 0.0, 110.0, 0.0, 80.0)
+    wedge = box_tris(1, 10.0, 60.0, 190.0, 215.0, 10.0, 60.0)          # 0.8 over the body, thin, another material
+    two = body + wedge
+    items = [(t[0], [t[2][0][v] for v in t[1]]) for t in two]
+    gone = R.floating_lumps(items)
+    assert gone and all(two[i][0] == 1 for i in gone) and len(gone) == len(wedge)
+    assert len(R.without_floating(two)) == len(body)
+    # a lamp on a wall piece with nothing else, a lump that stands near the body, a lump of the body's own material: stay
+    assert not R.floating_lumps([(t[0], [t[2][0][v] for v in t[1]]) for t in wedge])
+    near = body + box_tris(1, 10.0, 60.0, 120.0, 222.0, 10.0, 60.0)
+    assert not R.floating_lumps([(t[0], [t[2][0][v] for v in t[1]]) for t in near])
+    own = body + box_tris(0, 10.0, 60.0, 180.0, 222.0, 10.0, 60.0)
+    assert not R.floating_lumps([(t[0], [t[2][0][v] for v in t[1]]) for t in own])
+    crate = body + box_tris(0, 10.0, 60.0, 180.0, 222.0, 10.0, 60.0)     # a crate (0.42 tall) in the air is a crate, not a stray sheet
+    assert not R.floating_lumps([(t[0], [t[2][0][v] for v in t[1]]) for t in crate], other_material=False)
+    same = body + box_tris(0, 10.0, 60.0, 190.0, 215.0, 10.0, 60.0)       # the wedge's material is the body's own (Cinnabar machine01): left off all the same
+    assert R.floating_lumps([(t[0], [t[2][0][v] for v in t[1]]) for t in same], other_material=False)
