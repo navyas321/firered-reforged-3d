@@ -152,8 +152,12 @@ pub(super) fn prompts(pad_ui: bool, pad: &Pad, look: bool, ride: Option<bool>, s
     if look {
         v.push(if pad_ui { p("R-stick", "LOOK") } else { p("Mouse", "LOOK") });
     }
+    // D-1271: the screen switch is on the bar like MENU and the rest: the first of the working keys, or holding View, as the pages say it.
+    v.push(if pad_ui { p(&format!("Hold {}", pad.name(Gb::Select)), FULLSCREEN_ACTION) } else { p(&super::bindings::key_name(super::bindings::FULLSCREEN[0]), FULLSCREEN_ACTION) });
     v
 }
+/// The prompt bar's name for the screen switch.
+pub(super) const FULLSCREEN_ACTION: &str = "FULLSCREEN";
 
 /// The prompt bar's items while a list is open (LP-6): Choose, and Back only when B is allowed, read from the list's own
 /// state and named for the device in use (D-103). None while no list takes input.
@@ -446,15 +450,21 @@ mod tests {
     #[test]
     fn the_bar_names_the_device_in_use() {
         let keys = prompts(false, &Pad::default(), true, None, true);
-        assert_eq!(keys.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["MOVE", "RUN", "TALK", "MENU", "TEAM", "LOOK"]);
+        assert_eq!(keys.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["MOVE", "RUN", "TALK", "MENU", "TEAM", "LOOK", "FULLSCREEN"]);
+        // D-1271: the screen switch is on the bar: a working key on the keyboard (one of the pages' three), holding View on a pad.
+        assert_eq!(keys.last().unwrap(), &("F11".to_string(), "FULLSCREEN".to_string()));
+        assert!(super::super::bindings::FULLSCREEN.contains(&KeyCode::F11));
+        let pad_bar = prompts(true, &Pad::default(), false, None, true);
+        assert_eq!(pad_bar.last().unwrap(), &("Hold View".to_string(), "FULLSCREEN".to_string()));
+        assert_eq!(pad_bar.last().unwrap().0, format!("Hold {}", Pad::default().name(Gb::Select)), "named as the pad names it");
         assert_eq!(keys[2].0, "Space");
         let buttons = prompts(true, &Pad::default(), false, None, true);
-        assert_eq!(buttons.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["L-stick", "B", "A", "Menu", "X"]);
+        assert_eq!(buttons.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["L-stick", "B", "A", "Menu", "X", "Hold View"]);
         for (g, _) in &buttons {
             assert!(super::super::gamepad::keyboard_keys_named(g).is_empty(), "{g}");
         }
         // The ride button where riding is allowed (D-261): X on the keyboard, Y on the controller; GET OFF while he rides.
-        let riding = |pad_ui: bool, on: bool| prompts(pad_ui, &Pad::default(), false, Some(on), true).pop().unwrap();
+        let riding = |pad_ui: bool, on: bool| prompts(pad_ui, &Pad::default(), false, Some(on), true).into_iter().find(|x| x.1 == "RIDE" || x.1 == "GET OFF").unwrap(); // D-1271: FULLSCREEN is now the bar's last item, so the ride item is found by name
         assert_eq!(riding(false, false), ("X".to_string(), "RIDE".to_string()));
         assert_eq!(riding(true, false), ("Y".to_string(), "RIDE".to_string()));
         assert_eq!(riding(true, true).1, "GET OFF");

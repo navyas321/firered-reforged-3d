@@ -140,7 +140,7 @@ impl App {
             }
             None => (true, true),
         };
-        let fullscreen = installed.as_ref().is_some_and(|(d, _)| system::config_value(d, "fullscreen").as_deref() == Some("1"));
+        let fullscreen = system::fullscreen_default(installed.as_ref().map(|(d, _)| d.as_path()));
         let icon = crate::icon().map(|(rgba, w, h)| {
             cc.egui_ctx.load_texture(
                 "icon",
