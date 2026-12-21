@@ -19,23 +19,26 @@ def is_ground(name, cave=False):
 def cover(a, b, c, res, W, H):
     """The grid samples (j, i, height) a triangle (points in tile units) covers: sample (i, j) is at tile coordinates
     ((i + 0.5)/res - 0.5, (j + 0.5)/res - 0.5)."""
-    xs = (np.array([a[0], b[0], c[0]]) + 0.5) * res - 0.5
-    zs = (np.array([a[2], b[2], c[2]]) + 0.5) * res - 0.5
-    x0, x1 = max(0, int(math.floor(xs.min()))), min(W - 1, int(math.ceil(xs.max())))
-    z0, z1 = max(0, int(math.floor(zs.min()))), min(H - 1, int(math.ceil(zs.max())))
+    # import-hot-spots: plain floats (436,090 calls on one map's water pass, each making two numpy arrays); the same IEEE operations in the same order.
+    xs = [(a[0] + 0.5) * res - 0.5, (b[0] + 0.5) * res - 0.5, (c[0] + 0.5) * res - 0.5]
+    zs = [(a[2] + 0.5) * res - 0.5, (b[2] + 0.5) * res - 0.5, (c[2] + 0.5) * res - 0.5]
+    x0, x1 = max(0, int(math.floor(min(xs)))), min(W - 1, int(math.ceil(max(xs))))
+    z0, z1 = max(0, int(math.floor(min(zs)))), min(H - 1, int(math.ceil(max(zs))))
     if x0 > x1 or z0 > z1:
         return
     d = (zs[1] - zs[2]) * (xs[0] - xs[2]) + (xs[2] - xs[1]) * (zs[0] - zs[2])
     if abs(d) < 1e-9:
         return
+    ya, yb, yc = a[1], b[1], c[1]
+    A1, B1, A2, B2 = zs[1] - zs[2], xs[2] - xs[1], zs[2] - zs[0], xs[0] - xs[2]
     for j in range(z0, z1 + 1):
         for i in range(x0, x1 + 1):
-            l1 = ((zs[1] - zs[2]) * (i - xs[2]) + (xs[2] - xs[1]) * (j - zs[2])) / d
-            l2 = ((zs[2] - zs[0]) * (i - xs[2]) + (xs[0] - xs[2]) * (j - zs[2])) / d
+            l1 = (A1 * (i - xs[2]) + B1 * (j - zs[2])) / d
+            l2 = (A2 * (i - xs[2]) + B2 * (j - zs[2])) / d
             l3 = 1 - l1 - l2
             if l1 < -1e-4 or l2 < -1e-4 or l3 < -1e-4:
                 continue
-            yield j, i, l1 * a[1] + l2 * b[1] + l3 * c[1]
+            yield j, i, l1 * ya + l2 * yb + l3 * yc
 
 
 def _bone_path(m, i):
