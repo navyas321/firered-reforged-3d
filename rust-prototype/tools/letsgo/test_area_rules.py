@@ -15,6 +15,20 @@ def made_map(rows, **kw):
                      connections=[], props=[]), **kw)
 
 
+def test_a_cave_fill_takes_no_stone_with_grass_on_it_and_keeps_the_bare_ones():
+    def stone(*mats):
+        return dict(kind='rock', tris=[(m, ((0, 0, 0), (1, 0, 0), (0, 1, 0))) for m in mats], bbox=(0, 1, 0, 1), centre=(0.5, 0.5))
+    grassy = stone('rock01_com_grass01_com|rock01_com', 'rock01_com_grass01_com|grass01_com')
+    bare = stone('rock01_com|rock01_com')
+    assert area_rules.has_grass(grassy) and not area_rules.has_grass(bare)
+    pool = [('road020_00', [grassy, bare]), ('road003_00', [grassy])]
+    got = area_rules.bare_stones(True, pool)
+    assert got == [('road020_00', [bare]), ('road003_00', [])], got
+    assert area_rules.bare_stones(False, pool) == pool, 'an outdoor map keeps its grassy stones'
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
+    assert "rocks_by_model[:] = area_rules.bare_stones(cave, rocks_by_model)" in src
+
+
 def test_seam_is_the_middle_of_the_overlap():
     # Route 2's way: a south model on rows 40-79 and a north model on rows 0-49 of a 24 x 80 map.
     south, north = [0, 24, 40, 80], [0, 24, 0, 50]
