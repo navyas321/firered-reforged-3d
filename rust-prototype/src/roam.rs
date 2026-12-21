@@ -415,8 +415,11 @@ pub struct RoamCtx<'a> {
     pub both: bool,
     /// The setting is on (roaming, and wild Pokémon at all).
     pub enabled: bool,
-    /// Dialogue, menus, scripts or a battle: nothing moves or touches.
+    /// Dialogue, menus or scripts: nothing moves or touches.
     pub frozen: bool,
+    /// A battle runs beside them: the Pokemon that are out go on living as in the field (they pause, notice, walk and leave in their time),
+    /// but none touches the player, none appears, the one whose battle it is stands where it stood, and `blocked` holds the cells the battle stands on.
+    pub battle: bool,
     /// The player's drawn position and tile.
     pub player_pos: [f32; 2],
     pub player_cell: Cell,
@@ -534,6 +537,10 @@ impl RoamState {
         if ctx.frozen {
             return events;
         }
+        if ctx.battle {
+            self.move_roamers(dt, ctx, &mut events);
+            return events;
+        }
         self.grace = (self.grace - dt).max(0.);
         if let Some((_, t)) = &mut self.no_spawn {
             *t -= dt;
@@ -615,7 +622,20 @@ impl RoamState {
         let mut gone = Vec::new();
         for i in 0..self.roamers.len() {
             let id = self.roamers[i].id;
+            // The one whose battle runs stands where it stood (it is not drawn: the battle's own model is).
+            if ctx.battle && self.contact == Some(id) {
+                continue;
+            }
             let mut r = self.roamers[i].clone();
+            if ctx.battle && r.phase == Phase::Wander && (ctx.blocked)(r.cell) {
+                // A step into a cell the battle stands on, begun before it: it turns back where it is, or, when it came from such a cell too, stands.
+                if (ctx.blocked)(r.from) {
+                    continue;
+                }
+                std::mem::swap(&mut r.from, &mut r.cell);
+                r.progress = 1. - r.progress;
+                r.facing = toward(r.from, r.cell);
+            }
             r.age += dt;
             let repelled = ctx.repel_lead_level.is_some_and(|lead| r.level < lead);
             let far = chebyshev(r.cell, ctx.player_cell) > FAR;
@@ -1116,6 +1136,7 @@ mod tests {
                 both: false,
                 enabled: true,
                 frozen: false,
+                battle: false,
                 player_pos: [player.0 as f32, player.1 as f32],
                 player_cell: player,
                 can_battle: true,
@@ -1307,6 +1328,7 @@ mod tests {
             both: false,
             enabled: true,
             frozen: false,
+            battle: false,
             player_pos: [player.0 as f32, player.1 as f32],
             player_cell: player,
             can_battle,
@@ -1384,6 +1406,7 @@ mod tests {
             both: false,
             enabled: true,
             frozen: false,
+            battle: false,
             player_pos: [5., 5.],
             player_cell: player,
             can_battle: true,
@@ -1432,6 +1455,7 @@ mod tests {
             both: false,
             enabled: true,
             frozen: false,
+            battle: false,
             player_pos: [10., 7.],
             player_cell: player,
             can_battle: true,
@@ -1490,6 +1514,7 @@ mod tests {
             both: false,
             enabled: true,
             frozen: false,
+            battle: false,
             player_pos: [0., 0.],
             player_cell: Cell(0, 0),
             can_battle: false,
@@ -1561,6 +1586,7 @@ mod tests {
             both: false,
             enabled: true,
             frozen: false,
+            battle: false,
             player_pos: pos,
             player_cell: cell,
             can_battle: false, // no spawns: only the placed Pokémon
@@ -1726,6 +1752,70 @@ mod tests {
         assert_eq!(before, after);
         ctx.frozen = false;
         assert!(st.tick(DT, &ctx).contains(&RoamEvent::Contact(id)));
+    }
+
+    /// A battle runs beside the roaming Pokemon (D-1272): the ones out go on walking, none touches the player, none appears, the one whose
+    /// battle it is stands where it stood.
+    #[test]
+    fn a_battle_beside_them_lets_them_live_but_starts_nothing() {
+        let f = Fixture::new();
+        let map = f.world.map("route1");
+        let player = stand(map);
+        let mut ctx = f.ctx("route1", player, &walk, &nobody);
+        let mut st = RoamState::new(9);
+        let mut cells: Vec<Cell> = grounds(map).patch_of.keys().copied().filter(|c| (3..=8).contains(&chebyshev(*c, player))).collect();
+        cells.sort_unstable_by_key(|c| (c.1, c.0));
+        let walkers: Vec<u32> = [0, cells.len() / 3, 2 * cells.len() / 3].iter().map(|i| st.place("Pidgey", 3, cells[*i], Movement::Walk(1.5))).collect();
+        let foe = st.place("Rattata", 3, player, Movement::Walk(1.5));
+        st.contact = Some(foe);
+        let at = |st: &RoamState, id: u32| st.get(id).map(|r| (r.cell, r.from));
+        let foe_at = at(&st, foe);
+        let start: Vec<_> = walkers.iter().map(|id| at(&st, *id)).collect();
+        ctx.battle = true;
+        let mut moved = false;
+        for _ in 0..3_000 {
+            for e in st.tick(DT, &ctx) {
+                assert!(!matches!(e, RoamEvent::Contact(_) | RoamEvent::Spawned(_)), "a battle runs: {e:?}");
+            }
+            moved |= walkers.iter().zip(&start).any(|(id, a)| at(&st, *id).is_some_and(|b| Some(b) != *a));
+            assert_eq!(at(&st, foe), foe_at, "the one whose battle it is stands where it stood");
+        }
+        assert!(moved, "the others walk about while the battle runs");
+    }
+
+    /// The same battle holds none of them onto a cell it stands on, neither by a new step nor by one begun before it (that one turns back).
+    #[test]
+    fn a_battle_beside_them_keeps_them_off_its_cells() {
+        let f = Fixture::new();
+        let map = f.world.map("route1");
+        let player = stand(map);
+        let ground = |c: Cell| chebyshev(c, player) <= 3;
+        let mut ctx = f.ctx("route1", player, &walk, &ground);
+        ctx.battle = true;
+        let mut st = RoamState::new(21);
+        let mut cells: Vec<Cell> = grounds(map).patch_of.keys().copied().filter(|c| chebyshev(*c, player) >= 4).collect();
+        cells.sort_unstable_by_key(|c| (c.1, c.0));
+        let every = (cells.len() / 40).max(1);
+        for i in 0..cells.len().min(40) {
+            st.place("Pidgey", 3, cells[(i * every) % cells.len()], Movement::Walk(1.5));
+        }
+        // One that set out for a cell of the battle before it began.
+        let edge = *cells.iter().find(|c| chebyshev(**c, player) == 4).expect("a cell at the edge");
+        let inside = [Cell(1, 0), Cell(-1, 0), Cell(0, 1), Cell(0, -1)].iter().map(|d| Cell(edge.0 + d.0, edge.1 + d.1)).find(|c| ground(*c)).expect("a cell inside");
+        let turning = st.place("Pidgey", 3, edge, Movement::Walk(1.5));
+        {
+            let r = st.roamers.iter_mut().find(|r| r.id == turning).unwrap();
+            (r.phase, r.from, r.cell, r.progress) = (Phase::Wander, edge, inside, 0.3);
+        }
+        st.tick(DT, &ctx);
+        let r = st.get(turning).unwrap();
+        assert_eq!((r.cell, r.from), (edge, inside), "the step into the battle's cell turns back");
+        for _ in 0..60_000 {
+            st.tick(DT, &ctx);
+            for r in &st.roamers {
+                assert!(!ground(r.cell), "{} stands on or walks onto a cell of the battle: {:?}", r.id, r.cell);
+            }
+        }
     }
 
     // Test 10: same seed, same event log.
