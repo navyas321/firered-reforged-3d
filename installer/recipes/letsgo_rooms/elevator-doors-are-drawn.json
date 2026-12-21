@@ -1,0 +1,29 @@
+{
+  "id": "elevator-doors-are-drawn",
+  "areas": [
+    "CeladonCity_DepartmentStore_1F",
+    "CeladonCity_DepartmentStore_2F",
+    "CeladonCity_DepartmentStore_3F",
+    "CeladonCity_DepartmentStore_4F",
+    "CeladonCity_DepartmentStore_5F",
+    "RocketHideout_B1F",
+    "RocketHideout_B2F",
+    "RocketHideout_B4F",
+    "SilphCo_10F",
+    "SilphCo_11F",
+    "SilphCo_1F",
+    "SilphCo_2F",
+    "SilphCo_3F",
+    "SilphCo_4F",
+    "SilphCo_5F",
+    "SilphCo_6F",
+    "SilphCo_7F",
+    "SilphCo_8F",
+    "SilphCo_9F",
+    "TrainerTower_Lobby",
+    "TrainerTower_Roof"
+  ],
+  "changes": "An elevator's doors are drawn: a door whose leaves stand a little behind its frame is counted by what looks into the room, and a part named for the elevator is never left out, so the wall no longer shows plain where the lift is",
+  "gains": "the elevator doors in the department store, Silph Co., the Rocket Hideout and the Trainer Tower",
+  "at": "1.3.2"
+}

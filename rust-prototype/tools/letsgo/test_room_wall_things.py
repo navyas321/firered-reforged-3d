@@ -140,3 +140,18 @@ def test_a_lump_hanging_over_the_piece_in_another_material_is_left_off():
     assert not R.floating_lumps([(t[0], [t[2][0][v] for v in t[1]]) for t in crate], other_material=False)
     same = body + box_tris(0, 10.0, 60.0, 190.0, 215.0, 10.0, 60.0)       # the wedge's material is the body's own (Cinnabar machine01): left off all the same
     assert R.floating_lumps([(t[0], [t[2][0][v] for v in t[1]]) for t in same], other_material=False)
+
+
+def test_a_door_whose_leaves_stand_behind_its_frame_is_a_candidate():
+    """furn-elevator-door (cause D): the frame ring is on the front plane (z 230), the two leaves 5 units (0.05 cell) behind it: their faces look into the room and count."""
+    frame = box_tris(0, 0.0, 250.0, 0.0, 20.0, 200.0, 230.0) + box_tris(0, 0.0, 250.0, 300.0, 320.0, 200.0, 230.0)
+    leaves = box_tris(1, 20.0, 125.0, 20.0, 300.0, 150.0, 225.0) + box_tris(1, 125.0, 230.0, 20.0, 300.0, 150.0, 225.0)
+    door = model([("bm_elevator_door", 0, frame + leaves)], ["steel01", "steel02"])
+    got = R.front_slice(door, 1, door.extent([1]), BOX)
+    assert got is not None and got[0] != 1, "the slice is the candidate: the leaves' faces count"
+
+
+def test_a_part_named_elevator_is_never_no_candidate():
+    hollow = model([("bm_elevator01", 0, box_tris(0, 0.0, 250.0, 0.0, 20.0, 200.0, 230.0) + box_tris(0, 0.0, 250.0, 300.0, 320.0, 0.0, 230.0))], ["steel01"])
+    got = R.front_slice(hollow, 1, hollow.extent([1]), BOX)
+    assert got is not None and got[0] != 1
