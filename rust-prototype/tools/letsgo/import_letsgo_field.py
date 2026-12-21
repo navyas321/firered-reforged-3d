@@ -4595,7 +4595,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                               water_level=lake_level_at(lake_levels(bool(md.get('own_sea')) and not (stand or 'sea_root' in md), fm, grid, res, sea=border_sea_cells(fm, maps, open_edge=True) & set(W_cells)), tx, tz),
                               open_cut=cuts, cut_ground=cut_ground,
                               band=band, band_ground=(lambda n, cave=md['cave']: ground_material(n, cave)) if band else None,
-                              flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, bridge_move=md.get('bridge_move'), soft=scenery_kinds.soft_of(md['cave']), leave_out=gf2glb.is_edge_card if md['cave'] else None,
+                              flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, bridge_move=md.get('bridge_move'), soft=scenery_kinds.soft_of(md['cave']), leave_out=gf2glb.is_cave_left_out if md['cave'] else None,
                               bridge_band=(lambda x, z, tx=tx, tz=tz: seam_walk(x * s + tx, z * s + tz) / s) if seam_walk else None,
                               thing_lift=thing_lift, stand=stand_at, authored=authored_at, seat_moves_only=not firered, bend=bend_fn, collapsed=collapsed_fn if bend_fn else None, floor_face=(lambda n, ny, cave=md['cave']: scenery_kinds.is_floor_face(n, ny, cave)) if bent else None,
                               is_ground=((lambda n, cave=md['cave']: scenery_kinds.is_floor_or_wall(n, cave)) if bent else
