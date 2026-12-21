@@ -75,6 +75,17 @@ def to_image(t):
     im = Image.frombytes('RGBA', (wb * 4, hb * 4), raw, 'raw', 'BGRA')
     return im.crop((0, 0, t['w'], t['h']))
 
+def put_whole(tmp, dest):
+    """Renames a picture written whole to its place. Windows refuses to replace a file another process has open for reading (WinError 5): the parts of a run
+    read one folder of pictures and make the same bytes, so the picture already there is the right one and the temp file is dropped."""
+    try:
+        os.replace(tmp, dest)
+    except PermissionError:
+        if not os.path.exists(dest):
+            raise
+        os.remove(tmp)
+
+
 def export(d, outdir):
     """Every picture of the BNTX `d` as `outdir`/<name>.png; the names written. A picture in a format FMTS does not read is skipped (and
     said); any other error stops the export: a picture that fails to decode or save (a MemoryError among them) is never a skip."""
@@ -87,7 +98,7 @@ def export(d, outdir):
         dest = os.path.join(outdir, t['name'] + '.png')
         tmp = '%s.%d.part' % (dest, os.getpid())      # written whole under a temp name, then renamed: a reader of a shared folder never sees half
         to_image(t).save(tmp, format='PNG')
-        os.replace(tmp, dest)
+        put_whole(tmp, dest)
         names.append(t['name'])
     return names
 

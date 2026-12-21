@@ -10,6 +10,7 @@ import hashlib
 import itertools
 import sys, os, json, struct, math, io
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bntx
 import gfbmdl
 import mips
 import scenery_kinds
@@ -559,7 +560,7 @@ def save_picture(img, path):
     pictures, so a reader never sees half a file, and a second writer of the same bytes only replaces a whole file with an equal one."""
     tmp = '%s.%d.part' % (path, os.getpid())
     img.save(tmp, format='PNG')
-    os.replace(tmp, path)
+    bntx.put_whole(tmp, path)
 
 
 def tree_texture(m, mat, texdir):

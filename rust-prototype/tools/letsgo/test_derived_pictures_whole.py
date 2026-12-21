@@ -46,3 +46,15 @@ def test_every_derived_picture_of_gf2glb_goes_through_the_helper():
     src = open(os.path.join(HERE, 'gf2glb.py'), encoding='utf-8').read()
     assert src.count('.save(path)') == 0, 'a derived picture written straight into the folder'
     assert src.count('save_picture(') >= 6
+
+
+def test_a_second_writer_while_another_process_reads_the_picture_does_not_stop_the_part(tmp_path):
+    """Windows: os.replace over a file that is open for reading raises PermissionError; the part would have ended there."""
+    import bntx
+    dest, tmp = tmp_path / 'a.png', tmp_path / 'a.png.1.part'
+    dest.write_bytes(b'whole')
+    tmp.write_bytes(b'whole')
+    with open(dest, 'rb') as reader:
+        bntx.put_whole(str(tmp), str(dest))
+        assert reader.read() == b'whole'
+    assert dest.read_bytes() == b'whole' and not tmp.exists()
