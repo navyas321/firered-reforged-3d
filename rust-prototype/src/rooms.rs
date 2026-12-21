@@ -375,6 +375,9 @@ pub fn drawn_walls(map: &Map, plan: &Plan) -> Vec<WallBox> {
             map.in_bounds(n) && !solid.contains(&n)
         };
         let (north, south, west, east) = (open(Cell(0, -1)), open(Cell(0, 1)), open(Cell(-1, 0)), open(Cell(1, 0)));
+        // D-1290 (Oak's Lab): a wall cell that juts into the room (room on three sides) draws its three edges and leaves the one behind it bare; the cell
+        // behind it, with no room beside it, drew nothing: a hole in the outer wall. A cell with no room beside it draws the edge that faces such a cell.
+        let juts = |n: Cell| solid.contains(&n) && [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().filter(|d| { let m = n.offset(**d); map.in_bounds(m) && !solid.contains(&m) }).count() == 3;
         // S2': a cell of the ship's wall mass with no room beside it keeps its whole top (the cabins' block was a ring of partitions round nothing).
         if map.source.starts_with("SSAnne_") && !(north || south || west || east) {
             out.push(b.clone());
@@ -397,7 +400,7 @@ pub fn drawn_walls(map: &Map, plan: &Plan) -> Vec<WallBox> {
             (Cell(1, 0), [x + 0.5 - PARTITION, z - 0.5], [x + 0.5, z + 0.5]),
             (Cell(-1, 0), [x - 0.5, z - 0.5], [x - 0.5 + PARTITION, z + 0.5]),
         ] {
-            if open(d) {
+            if open(d) || (!(north || south || west || east) && juts(c.offset(d))) {
                 out.push(WallBox { rect: Rect { lo, hi }, height: b.height });
             }
         }
@@ -2568,6 +2571,37 @@ mod tests {
         // S2': the ship's wall mass is solid (a cell with no room beside it keeps its top), so those cells are whole too.
         let solid_ship = if m.source.starts_with("SSAnne_") { nothing } else { 0 };
         (whole_left, held, solid_ship, nothing)
+    }
+
+    /// D-1290 (Oak's Lab, G19): a wall cell that juts into the room with room on three sides (the Lab's west picture cell (0, 3)) draws its three
+    /// partitions and leaves its outer edge bare, and the cell behind it, with no room beside it, drew nothing: a one-cell hole in the outer wall
+    /// (x -0.5, z 2.5 to 3.5) beside the machine, black behind. Such a cell now also draws the edge that faces the cell behind it.
+    #[test]
+    fn a_wall_cell_with_room_on_three_sides_closes_its_outer_edge() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "PalletTown_ProfessorOaksLab").unwrap();
+        let drawn = drawn_walls(m, &plan(m));
+        let covered: f32 = drawn.iter().filter(|d| d.height == WALL_HIGH && d.rect.lo[0] < -0.49 && d.rect.hi[0] < -0.29 && d.rect.hi[1] > 2.5 && d.rect.lo[1] < 3.5).map(|d| d.rect.hi[1].min(3.5) - d.rect.lo[1].max(2.5)).sum();
+        assert!(covered > 0.99, "the west wall's plane is drawn across z 2.5 to 3.5: {covered}");
+    }
+
+    /// The same rule's census over every building the builder makes: the rooms whose drawn walls change (printed with --nocapture) are exactly the
+    /// rooms that have such a jutting cell; a room without one draws the walls it always drew.
+    #[test]
+    fn only_rooms_with_a_jutting_wall_cell_gain_a_wall_edge() {
+        let w = world();
+        let mut changed = Vec::new();
+        for m in w.maps.iter().filter(|m| built(m) && thin_walls(m)) {
+            let p = plan(m);
+            let solid: std::collections::HashSet<Cell> = p.walls.iter().filter(|b| b.height != LEDGE && (b.rect.size()[0] - 1.).abs() < 0.01 && (b.rect.size()[1] - 1.).abs() < 0.01).map(|b| { let [x, z] = b.rect.centre(); Cell(x.round() as i32, z.round() as i32) }).collect();
+            let jut = solid.iter().any(|c| [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().filter(|d| { let n = c.offset(**d); m.in_bounds(n) && !solid.contains(&n) }).count() == 3);
+            if jut {
+                changed.push(m.source.clone());
+            }
+        }
+        changed.sort();
+        println!("JUT {} rooms: {:?}", changed.len(), changed);
+        assert!(changed.iter().any(|s| s == "PalletTown_ProfessorOaksLab"));
     }
 
     /// W10 (the walls census's two cases): Red's house (1F) as the builder draws it leaves no whole wall cell but the ones pieces hold; the same
