@@ -1945,6 +1945,17 @@ def shore_strips(tiles, before, after, ponds=()):
 FOAM_FILE = '%s_foam.glb'
 
 
+FOAM_U_PER_TILE = 0.69     # foam-teeth: Let's Go's own wave pieces run u along the shore by this much a tile (cerulean_cave_1f_1: the median of 45 edges, 0.27 to 0.79 over a bend)
+FOAM_V_SHORE, FOAM_V_FAR = 0.15, 0.85     # and v across it, from the shore's edge out to the water's end (the same pieces' own range)
+
+
+def foam_uv(x, z, along, far):
+    """foam-teeth: the picture coordinates of a corner of a foam strip: u along the strip (FOAM_U_PER_TILE a tile along its direction `along`, a unit vector,
+    counted from the map's origin so collinear strips share one phase), v across it (FOAM_V_SHORE at the shore's edge, FOAM_V_FAR at the far end, `far`). The foam
+    picture is one band running along u: one flat rule over the whole map (rate * x, rate * z, as for water) made each metre of a strip cross it twice."""
+    return (FOAM_U_PER_TILE * (x * along[0] + z * along[1]), FOAM_V_FAR if far else FOAM_V_SHORE)
+
+
 def write_foam(path, strips, rates):
     """`<map>_foam.glb`: one quad for each strip of `shore_strips`, in the foam material of the file it was taken from, copied whole (its pictures,
     samplers and Let's Go extras: the game draws it as it draws that file's own foam). The strip rises from its low height out in the water to its
@@ -1968,10 +1979,12 @@ def write_foam(path, strips, rates):
         pos, uvs, nrm, idx = [], [], [], []
         for x0, z0, x1, z1, depth, lo, hi, _, _, (ox, oz) in items:
             base = len(pos)
-            for (x, z, y) in ((x0, z0, hi), (x1, z1, hi), (x1 + ox * depth, z1 + oz * depth, lo), (x0 + ox * depth, z0 + oz * depth, lo)):
+            length = math.hypot(x1 - x0, z1 - z0) or 1.0
+            along = ((x1 - x0) / length, (z1 - z0) / length)
+            for k, (x, z, y) in enumerate(((x0, z0, hi), (x1, z1, hi), (x1 + ox * depth, z1 + oz * depth, lo), (x0 + ox * depth, z0 + oz * depth, lo))):
                 pos.append((x, y, z))
                 nrm.append((0.0, 1.0, 0.0))
-                uvs.append((rate[0] * x + rate[1] * z, rate[2] * x + rate[3] * z))
+                uvs.append(foam_uv(x, z, along, k >= 2))      # foam-teeth: u along the strip, v across it
             # wound so the quad faces up whichever way the strip runs
             cross = (x1 - x0) * oz * depth - (z1 - z0) * ox * depth
             idx += [base, base + 1, base + 2, base, base + 2, base + 3] if cross < 0 else [base, base + 2, base + 1, base, base + 3, base + 2]
