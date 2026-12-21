@@ -5404,6 +5404,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         if cut_mark is not None:
             tile_squares = ground_cut.Squares(ground_cut.mark_squares(cut_mark, res))
             walls_gone = terrain.wall_keys_that_go(md['rec']['m'], md['root'], False, lambda tri, sq=tile_squares: ground_cut.fully_cut(tri, sq))
+        # seam-gap-closed (Route 18's teeth): a ground triangle past this model's seam that no other model's ground covers is in no file: it stays here
+        seam_orphans = set()
+        if md['seam'] and not md['cave'] and len(md_list) > 1:
+            seam_orphans = terrain.seam_orphans(terrain.ground_tris_of(md['rec']['m'], md['root'], False),
+                                                [t for o in md_list if o is not md for _, t in terrain.ground_tris_of(o['rec']['m'], o['root'], o['cave'])], md['seam'])
         # route21-shards: the donor's islets stand in FireRed water; a piece of their block or cliff whose foot rings water goes whole (the bank skirt closes the edge)
         def near_water(x, z, fm=fm):
             return any(0 <= cz < len(fm['tiles']) and 0 <= cx < len(fm['tiles'][cz]) and fm['tiles'][cz][cx] == 'W'
@@ -5413,12 +5418,12 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         def tree_clip(name, c, clip_line=clip_line):
             # viridian-canopy: a trunk triangle over the crown's line that starts under it is cut there (gf2glb.clip_below), not dropped
             return clip_line.get(area_rules.tri_key(c[0], c[1], c[2])) if clip_line and scenery_kinds.kind(name, md['cave']) == 'tree' else None
-        def drop(name, c, seam=md['seam'], tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes, trim=trim, fence_trim=fence_trim, prop_trim=prop_trim):
+        def drop(name, c, seam=md['seam'], seam_orphans=seam_orphans, tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes, trim=trim, fence_trim=fence_trim, prop_trim=prop_trim):
             x, z = c[0] * s + tx, c[1] * s + tz
             # C39 (Q1, 12-08): a tree, hedge or boulder is judged at a seam by its foot (gf2glb.tri_info's last): the model on the foot's side
             # draws it whole, the other none; anything else by the triangle's middle.
             sx, sz = (c[4][0] * s + tx, c[4][1] * s + tz) if c[4] is not None else (x, z)
-            if area_rules.seam_cuts(scenery_kinds.kind(name, cave), area_rules.beyond(seam, sx, sz)):
+            if area_rules.seam_cuts(scenery_kinds.kind(name, cave), area_rules.beyond(seam, sx, sz)) and not (c[4] is None and area_rules.tri_key(c[0], c[1], c[2]) in seam_orphans and terrain.is_ground(name, cave)):
                 return True
             kind = scenery_kinds.kind(name, cave)
             cell = area_rules.cell_of(x, z)
