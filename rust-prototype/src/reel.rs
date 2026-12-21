@@ -149,13 +149,15 @@ pub(super) const SHOTS: [Shot; 9] = [
     // A second follower walk in another place: Cerulean's street, from the south road up to the row of the Pokemon Center and east along it.
     Shot {
         name: "cerulean-walk",
-        start: ("cerulean", Cell(12, 29)),
-        waypoints: &[("cerulean", Cell(12, 22)), ("cerulean", Cell(30, 22))],
+        // 1.3.0: along row 22 only, from x 13 east to the wall at x 38 (the old way came up x 12 and looked north at the ledge bank (11,16),(12,16), which
+        // 1.3.0 still draws as a flat slab with no drop: fails-1221.md). Signs (20,25) and (27,21), house fronts, the Center's roof and door on the way.
+        start: ("cerulean", Cell(13, 22)),
+        waypoints: &[("cerulean", Cell(37, 22))],
         hour: 12.,
         follower: Some("SPECIES_PIKACHU"),
         roaming: false,
         turn: None,
-        tail: 30,
+        tail: 60,
         cut_seconds: 5,
         sound: Sound::Effects,
         event: Event::None,
@@ -386,7 +388,7 @@ pub(super) fn join_frames(frames: u32, fps: u32, bar: f64) -> u32 {
 /// The release tour's two scripted takes (promo/next/tour-takes.md): not reel shots (no cut, no card), filmed by name with `--reel` like them.
 /// door-open-anim: from two cells south of the Viridian Center's door (26,26) in, to the cell inside two rows above its exit warps (6..8,8), and back out
 /// to the cell south of the door. battle-wild-freeze: Route 1's battle (as route1-battle) with the battle screen held up 240 frames before the first move.
-pub(super) const TAKES: [Shot; 4] = [
+pub(super) const TAKES: [Shot; 5] = [
     Shot {
         name: "door-open-anim",
         start: ("viridian", Cell(26, 28)),
@@ -395,7 +397,7 @@ pub(super) const TAKES: [Shot; 4] = [
         follower: None,
         roaming: false,
         turn: None,
-        tail: 45,
+        tail: 12,
         cut_seconds: 4,
         sound: Sound::Effects,
         event: Event::None,
@@ -445,6 +447,28 @@ pub(super) const TAKES: [Shot; 4] = [
         battle: false,
         hold: 0,
         max_frames: 1500,
+    },
+    // The reel's door shot (1.3.0): RED walks up Viridian's Center road to its door, the two leaves swing apart, he goes in and across the floor to the
+    // counter (upright furniture, the healing machine, the monitor). Cells: (26,27) is open, row 30 is walled from x 23 on; he stands three steps from the door,
+    // facing north, so nothing south of the Center (the lime squares of the south entry (24,37), the pond's white teeth) is in the picture.
+    Shot {
+        name: "center-door",
+        start: ("viridian", Cell(26, 29)),
+        waypoints: &[("viridian_center", Cell(7, 5))],
+        hour: 12.,
+        follower: None,
+        roaming: false,
+        turn: None,
+        tail: 30,
+        cut_seconds: 5,
+        sound: Sound::Effects,
+        event: Event::None,
+        party_extra: None,
+        lead_move: None,
+        event_frames: 0,
+        battle: false,
+        hold: 0,
+        max_frames: 3000,
     },
     // The README's Nugget Bridge picture: RED on the bridge talks to ETHAN (12, 19) from (12, 20), facing north, and the battle opens. He is set down
     // at (12, 21), NOT at (12, 22): the lass RELI at (10, 22) faces east and sees two cells (11, 22) and (12, 22), so a RED on that row is stopped by her
