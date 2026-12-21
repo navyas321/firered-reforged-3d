@@ -130,3 +130,15 @@ def roof_underside(tris, op, floor, top):
     lo, hi = op['lat']
     over = [min(v[1] for v in t) for t in tris if max(v[lat_i] for v in t) > lo + 1e-6 and min(v[lat_i] for v in t) < hi - 1e-6 and min(v[1] for v in t) > floor + 0.5]
     return min(over) if over else top - UNDER_ROOF
+
+
+def dirt_rows(rows, laid, cols, nrows):
+    """hole-picture: the picture rows of the hole samples ('0' to '9' soil weight, '.' none; None when no hole had one) with the samples the gate's floor was laid on
+    (`lay_floor`) at 9, dirt. `cols` x `nrows` is the grid's size. No laid sample: the rows as they are."""
+    if not laid:
+        return rows
+    out = [list(r) for r in rows] if rows is not None else [['.'] * cols for _ in range(nrows)]
+    for i, j in laid:
+        if 0 <= j < len(out) and 0 <= i < len(out[j]):
+            out[j][i] = '9'
+    return [''.join(r) for r in out]

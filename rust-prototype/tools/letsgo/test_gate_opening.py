@@ -174,3 +174,11 @@ def test_the_dark_sheet_ends_under_the_lintels_underside_or_a_little_under_the_t
     assert under < top and abs(under - LINTEL) < 1e-6, 'the lintel quad over the opening starts at LINTEL: its underside'
     assert under <= top - 0.15 + 1e-9
     assert go.roof_underside([], op, 5.0, 7.5) == 7.5 - go.UNDER_ROOF
+
+
+def test_the_floor_samples_of_a_gate_wear_dirt_in_the_hole_picture_rows():
+    rows = ['....', '.3..', '....']
+    got = go.dirt_rows(rows, {(1, 1), (2, 2)}, 4, 3)
+    assert got == ['....', '.9..', '..9.']
+    assert go.dirt_rows(None, {(0, 0)}, 2, 2) == ['9.', '..']
+    assert go.dirt_rows(rows, set(), 4, 3) == rows and go.dirt_rows(None, set(), 4, 3) is None

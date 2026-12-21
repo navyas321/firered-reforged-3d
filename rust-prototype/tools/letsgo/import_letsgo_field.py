@@ -5021,6 +5021,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # CAVE-GATE-OPEN-1221: an outdoor cave's gate has its opening between the posts, from the door cell's outer edge back to the gate's back; nothing of the
     # model's ground or cliffs stands in it above the floor one walks in on (gate_opening). `gate_openings`: [(opening, floor)] for this map's gates.
     gate_openings = []
+    gate_laid = set()      # the samples a gate's floor was laid on (they wear dirt in the hole picture)
     if not cave:
         for at_o, (pl_o, rec_o, d_o) in sorted(pl_of.items()):
             e_o = next((e for e in all_entries if tuple(e['at']) == at_o), None)
@@ -5308,6 +5309,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             # walking height) are given the door cell's ground and are holes: the game draws its own ground there (hole ground is drawn over blocked cells outdoors)
             for op_f, floor_f in gate_openings:
                 laid = gate_opening.lay_floor(cut_mark, grid, op_f, floor_f, res, lambda x, z, st=stood: bool(st[min(len(st) - 1, max(0, int((z + 0.5) * res)))][min(len(st[0]) - 1, max(0, int((x + 0.5) * res)))]))
+                gate_laid |= laid
                 log(f"{mid}: a gate's opening: {len(laid)} floorless sample(s) between the posts are given the door cell's ground {floor_f:.2f} (CAVE-GATE-OPEN-1221)")
         md['cut_mark'] = cut_mark
         mark_squares_model = ground_cut.mark_squares(cut_mark, res, (tx, tz, s)) if cut_mark is not None else []
@@ -5648,6 +5650,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             # hole-picture: each hole sample the model had ground at (the importer cut it, and the game draws it) wears that ground's soil weight
             soil_rows = ground_cut.hole_soil_rows(holes, [terrain.soil_weights(md['rec']['m'], md['root'], w, h, res, md['cave']) for md in md_list], res,
                                                   [lambda x, z, md=md: not area_rules.beyond(md['seam'], x, z) for md in md_list])
+            soil_rows = gate_opening.dirt_rows(soil_rows, gate_laid, w * res, h * res)
             if soil_rows is not None:
                 heights['hole_soil'] = soil_rows
                 log(mid, 'hole samples with the model\'s own soil weight:', sum(1 for r in soil_rows for ch in r if ch != '.'))
