@@ -176,6 +176,7 @@ def _keep(path, owner):
 # search and then reads the file as `kept_owners` reads any kept mesh. The search was one process's work, one mesh after another (Viridian City:
 # 414 s of a cold map, 123 meshes), while Setup runs only two or three maps at once (each needs gigabytes) on a PC with many more cores.
 # FR3D_CROWN_WORKERS: how many helpers each map's process has (import_letsgo_field.main sets it); 0 or unset: none, the search is done here.
+# A worker of a pool has none either (_prefetch_pool).
 _PENDING = {}      # id(mesh) -> the future of the search a helper was given for that mesh. The mesh itself is NOT held (a record the import lightens
                    # lets go of its model): a later mesh given the same id only waits for a search that ends, then reads its own name or searches.
 _POOL = []         # [the helpers' pool, or None when it could not be made], made on first use, stopped after each map (clear_caches)
@@ -204,10 +205,12 @@ def _prefetch_pool():
             n = int(os.environ.get('FR3D_CROWN_WORKERS') or 0)
         except ValueError:
             n = 0
+        import concurrent.futures, multiprocessing
         made = None
-        if n > 0 and os.environ.get('FR3D_CROWN_OWNERS'):
+        # Never in a process that is itself a pool's worker (par.run_ordered: the door table, the released maps' tree cut): a worker process waits
+        # at its end for every process it started, and helpers wait for work until they are told to stop, so the import stood still for ever (12-21).
+        if n > 0 and os.environ.get('FR3D_CROWN_OWNERS') and multiprocessing.parent_process() is None:
             try:
-                import concurrent.futures, multiprocessing
                 made = concurrent.futures.ProcessPoolExecutor(max_workers=n, mp_context=multiprocessing.get_context('spawn'))
             except Exception:
                 made = None
