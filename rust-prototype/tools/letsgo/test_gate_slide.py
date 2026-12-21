@@ -90,3 +90,17 @@ def test_slide_back_front_only_still_refuses_what_is_not_a_deck():
     src, dst = (4.0, 4.5), (3.5, 3.5)
     assert imp.slide_back(parts, keep, src, dst, 1.0, lambda x, z: 0.0, fm, [(3, 4), (4, 4)], door, walked_only=True) is None
     assert imp.slide_back(parts, keep, src, dst, 1.0, lambda x, z: 0.0, fm, [(3, 4), (4, 4)], door, walked_only=True, front_only=False) is not None
+
+
+def test_place_entry_binds_second_for_every_entry_not_only_where_a_door_stops_short():
+    """place_entry (nested in import_map, so no test can call it alone) read `second` for every entry that is not a join but assigned it only in the
+    branch where a door's building stops short of it: UnboundLocalError on a plain entry. The name must be bound by a statement of the function's own
+    top level (not inside an if) before its first read."""
+    import ast
+    tree = ast.parse(open(imp.__file__, encoding='utf-8').read())
+    fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == 'place_entry')
+    bound_at = [st.lineno for st in fn.body if isinstance(st, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'second' or
+                (isinstance(t, ast.Tuple) and any(isinstance(e, ast.Name) and e.id == 'second' for e in t.elts)) for t in st.targets)]
+    read_at = [n.lineno for n in ast.walk(fn) if isinstance(n, ast.Name) and n.id == 'second' and isinstance(n.ctx, ast.Load)]
+    assert read_at, 'place_entry no longer reads second'
+    assert bound_at and min(bound_at) < min(read_at), f'second is read at {min(read_at)} but bound at the top level at {bound_at}'

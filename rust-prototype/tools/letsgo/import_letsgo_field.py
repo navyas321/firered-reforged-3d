@@ -4770,7 +4770,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # one, with its own door slab beside the first's) stands over it. SF-4f: when that building stands at the door; one that stops
         # short of a door one can go in by (Route 16's gates, three cells and one cell short of their east doors) leaves the door a
         # stand-in that stands at it, else the game's own pieces (BL-3283), and never a second copy.
-        mine_door, bound = own, False
+        mine_door, bound, second = own, False, None
         if own is not None and jp is None:
             theirs = building_of(models, *own)
             at_p = next((tile_p for rec_p, keep_p, tile_p in placed_buildings if rec_p is own[0] and theirs & keep_p), None)
