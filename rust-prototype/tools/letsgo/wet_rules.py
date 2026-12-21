@@ -886,10 +886,13 @@ SIDE_REACH = 0.6    # W8: the land's own side stands up to this far inside the l
 SIDE_UV = 3.0       # W8: the land's own sides take their picture top-down, u = x / 3 and v = -z / 3 (tiles): a bank face laid here takes the same
 
 
+SIDE_RATE_MIN = 0.2    # v per tile up a face: under it the picture hardly changes with height (Pallet's 0.07, a little on 12 maps: 0.03..0.16) and is laid top-down as today; 0.5 to 1.04 on the rest
+
+
 def side_rate(src, name):
     """BANK-RING K1: the picture rates of Let's Go's own steep faces (|normal y| < 0.3) of material `name` in the file `src`: (ru, rv) = the median of |du/ds| (u per
     tile along the face) and of dv/dy (v per tile up it), over the faces whose picture changes with height. None when it has no steep face of that material, or none
-    whose picture changes with height by 0.02 per tile or more (Pallet's, Route 17's...: the land's sides are mapped top-down there, `SIDE_UV` stays)."""
+    whose picture changes with height by SIDE_RATE_MIN per tile or more (Pallet's 0.07, Route 17's...: the land's sides are mapped top-down there, `SIDE_UV` stays)."""
     short = (name or '').split('|')[0]
     us, vs = [], []
     for mat, tri, uv in harbour_rules.triangles_uv(src):
@@ -914,7 +917,7 @@ def side_rate(src, name):
             continue
         du_s, du_y = (u1 * y2 - u2 * y1) / det, (s1 * u2 - s2 * u1) / det
         dv_s, dv_y = (v1 * y2 - v2 * y1) / det, (s1 * v2 - s2 * v1) / det
-        if abs(dv_y) >= 0.02:
+        if abs(dv_y) >= SIDE_RATE_MIN:
             us.append(abs(du_s))
             vs.append(dv_y if abs(du_y) < 0.5 * abs(dv_y) else None)
     vs = [v for v in vs if v is not None]
@@ -1642,7 +1645,7 @@ def take_slivers(path, tiles, beyond=frozenset()):
     return dropped
 
 
-def take_foam(path, tiles, beside=None, beyond=frozenset()):
+def take_foam(path, tiles, beside=None, beyond=frozenset(), bare=frozenset()):
     """W5 (BUG-1f182ae4): Let's Go's shore foam (a part of a water-kind material, E6's rule, not a name: the wave kind, FieldWaterShader02, whose
     pieces rise over the water) stands at ITS shore. Where FireRed's water is wider than Let's Go's the cut leaves a ribbon of it standing in
     open water (Pallet's pond: 8 triangles at x 8.7 to 8.9, up to 0.22 over the water, across a pond that runs to x 10.5). On FireRed's water
@@ -1700,7 +1703,7 @@ def take_foam(path, tiles, beside=None, beyond=frozenset()):
                     xs, zs = [c[0] for c in corners], [c[1] for c in corners]
                     near = {(qx, qz) for qx in range(math.floor(min(xs) + 0.5), math.floor(max(xs) + 0.5) + 1)
                             for qz in range(math.floor(min(zs) + 0.5), math.floor(max(zs) + 0.5) + 1)}
-                    stay = {q for q in near if shore_quarter(q[0], q[1], tiles, beyond)}
+                    stay = {q for q in near if shore_quarter(q[0], q[1], tiles, beyond) and q not in bare}      # BANK-RING K4: `bare`: the quarters beside an edge not served
                     pieces = None if stay == near else tile_clip.clip_to_cells(corners, stay)
                     if pieces is None:
                         keep += ks
@@ -1773,16 +1776,76 @@ def foam_triangles(files):
     return out
 
 
+POND_FOAM_NEAR = 4.0   # BANK-RING K4: a pond "had foam" when some of Let's Go's foam lies within this many cells of its water; its strips take the nearest foam's picture and heights
+
+
+def edge_served(tiles_cell, d, foam):
+    """BANK-RING K4 rule 8: whether Let's Go's foam serves the pond edge of water cell `tiles_cell` toward `d` (water to land): at each of four points along the
+    edge (1/8, 3/8, 5/8, 7/8) some foam triangle's box spans the point along the edge and reaches into the band from 0.1 on the water side of the line to SIDE_REACH on
+    the land side. `foam`: foam_triangles' rows (the box is item 7)."""
+    cx, cz = tiles_cell
+    dx, dz = d
+    mx, mz = cx + dx * 0.5, cz + dz * 0.5
+    for t in (0.125, 0.375, 0.625, 0.875):
+        if not any((f[7][2] <= (mz - 0.5 + t) <= f[7][3] and _band_hit(f[7][0], f[7][1], mx, dx)) if dx else
+                   (f[7][0] <= (mx - 0.5 + t) <= f[7][1] and _band_hit(f[7][2], f[7][3], mz, dz)) for f in foam):
+            return False
+    return True
+
+
+def _band_hit(lo, hi, line, d):
+    """Whether [lo, hi] (a box's extent across the edge) reaches into the band from 0.1 on the water side of `line` to SIDE_REACH on the land side (`d` = +1 when the
+    land is toward larger coordinates)."""
+    a, b = (line - 0.1, line + SIDE_REACH) if d > 0 else (line - SIDE_REACH, line + 0.1)
+    return hi > a and lo < b
+
+
+def _pond_strip(mid, tangent, ends, depth, near, off):
+    """A pond edge's strip as shore_strips' row: along the edge's line through `mid` in direction `tangent`, its two ends moved along it by `ends`:
+    ends[0] for the end at -tangent, ends[1] for the end at +tangent; positive runs on past the edge's end, negative cuts back."""
+    mx, mz = mid
+    tx, tz = tangent
+    a = (mx - tx * (0.5 + ends[0]), mz - tz * (0.5 + ends[0]))
+    b = (mx + tx * (0.5 + ends[1]), mz + tz * (0.5 + ends[1]))
+    return (a[0], a[1], b[0], b[1], depth, near[2], near[3], near[5], near[6], off)
+
+
+def pond_edges(tiles, ponds):
+    """[(cell, (dx, dz))] every edge between a water cell of `ponds` and a cell of the map that is not water (the map's border is no edge)."""
+    w, h = len(tiles[0]), len(tiles)
+    out = []
+    for (x, z) in sorted(ponds):
+        if not (0 <= x < w and 0 <= z < h) or tiles[z][x] != 'W':
+            continue
+        for d in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            nx, nz = x + d[0], z + d[1]
+            if 0 <= nx < w and 0 <= nz < h and tiles[nz][nx] != 'W':
+                out.append(((x, z), d))
+    return out
+
+
+def bare_quarters(tiles, ponds, foam):
+    """BANK-RING K4: the quarter cells (shore_quarter's: cell k's are 2k and 2k+1) of a pond's water cells that lie beside an edge Let's Go's foam does not serve and
+    beside no edge it does: its foam is taken (take_foam `bare`), the strip lays the foam on the line instead."""
+    unserved, kept = set(), set()
+    for cell, d in pond_edges(tiles, ponds):
+        qs = {(2 * cell[0] + a, 2 * cell[1] + b) for a in (0, 1) for b in (0, 1)
+              if (not d[0] or a == (1 if d[0] > 0 else 0)) and (not d[1] or b == (1 if d[1] > 0 else 0))}
+        (kept if edge_served(cell, d, foam) else unserved).update(qs)
+    return frozenset(unserved - kept)
+
+
 FOAM_HAD = 1.5     # cells: foam this near the middle of a shore edge before W5 means the edge had foam
 
 
-def shore_strips(tiles, before, after):
+def shore_strips(tiles, before, after, ponds=()):
     """W6 (D-1150): the FireRed shore edges (a water cell and a cell of the map that is not water side by side) that had foam within FOAM_HAD of
     their middle before W5 and have none reaching into their shore half after it each get a strip along the edge on the water side, laid in the material and
     at the height of the nearest foam there was: [(x0, z0, x1, z1, depth, low y, high y, material name, file)] with (x0, z0)-(x1, z1) the edge's
     line (the strip is on the water side of it, `depth` out from it)."""
     w, h = len(tiles[0]), len(tiles)
     out = []
+    ponds = frozenset(ponds)
     for z in range(h):
         for x in range(w):
             if tiles[z][x] != 'W':
@@ -1792,6 +1855,28 @@ def shore_strips(tiles, before, after):
                 if not (0 <= nx < w and 0 <= nz < h) or tiles[nz][nx] == 'W':
                     continue
                 mx, mz = x + dx * 0.5, z + dz * 0.5
+                if (x, z) in ponds:
+                    # BANK-RING K4: a pond's edge Let's Go's foam does not serve gets a strip on its line whether or not W5 took foam there; a served edge keeps the model's foam
+                    pool = [t for t in before if abs(t[0] - x) <= POND_FOAM_NEAR + 1 and abs(t[1] - z) <= POND_FOAM_NEAR + 1]
+                    if not pool or edge_served((x, z), (dx, dz), before):
+                        continue
+                    near = min(pool, key=lambda t: math.hypot(t[0] - mx, t[1] - mz))
+                    depth = min(max(near[4], 0.15), 0.5)
+                    tx, tz = (0, 1) if dx else (1, 0)
+                    ends = []
+                    for sign in (-1, 1):
+                        cw = (x + sign * tx, z + sign * tz)
+                        nw = (nx + sign * tx, nz + sign * tz)
+                        water = lambda c: 0 <= c[0] < w and 0 <= c[1] < h and tiles[c[1]][c[0]] == 'W'
+                        inside = 0 <= cw[0] < w and 0 <= cw[1] < h
+                        if inside and not water(cw):
+                            ends.append(-depth if dx else 0.0)       # a corner of the water: the strip on the x-facing edge is cut back by the strip's depth, the other runs to the corner (no overlap, no bare square)
+                        elif inside and water(cw) and water(nw):
+                            ends.append(depth if dx else 0.0)   # a corner of a land cell: the strip on the x-facing edge runs on by its depth to the corner, the other ends at it (one square, once)
+                        else:
+                            ends.append(0.0)
+                    out.append(_pond_strip((mx, mz), (tx, tz), ends, depth, near, (-dx, -dz)))
+                    continue
                 had = [t for t in before if math.hypot(t[0] - mx, t[1] - mz) <= FOAM_HAD]
                 if not had:
                     continue
@@ -2243,9 +2328,11 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     foam_before = [] if sea else foam_triangles(files)
     beyond = past_water(fm, maps) if maps is not None else set()
     level = heights.get('water')     # a harbour's sea level: its foam that rings a drawn thing stays (the dock's own test), the rest follows the shore half
-    foam = [0 if sea else take_foam(f, fm['tiles'], foam_beside_things(f, files, level) if level is not None else None, beyond)[0] for f in files]
+    pond_cells = frozenset(ponds or ())
+    bare = bare_quarters(fm['tiles'], pond_cells, foam_before) if pond_cells and foam_before else frozenset()      # BANK-RING K4
+    foam = [0 if sea else take_foam(f, fm['tiles'], foam_beside_things(f, files, level) if level is not None else None, beyond, bare)[0] for f in files]
     sliv = [take_slivers(f, fm['tiles'], beyond) if any('W' in row for row in fm['tiles']) else 0 for f in files]
-    strips = [] if sea else shore_strips(fm['tiles'], foam_before, foam_triangles(files))
+    strips = [] if sea else shore_strips(fm['tiles'], foam_before, foam_triangles(files), pond_cells)
     if any(foam) or any(sliv) or strips:
         for e, f, n in zip(entry['scenes'], files, [a + b for a, b in zip(foam, sliv)]):
             if n:

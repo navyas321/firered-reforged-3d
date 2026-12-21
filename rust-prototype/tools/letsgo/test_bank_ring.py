@@ -163,3 +163,58 @@ def test_8_the_sea_keeps_the_old_rule_and_the_ponds_rule_asks_only_ponds():
     sea = wet_rules.bank_faces(tiles, {(1, 1): LEVEL}, lambda x, z: [0.28], lambda e, d: wet_rules.own_side_foot(index, e, d),
                                ponds=frozenset(), closes=lambda e, d, lv: wet_rules.own_side_closes(index, e, d, lv))
     assert sorted(f[5] for f in sea) == [(0, -1), (0, 1), (1, 0)], 'a sea shore (no pond): the part-covering side closes its edge as today'
+
+
+# ---- K4: foam on every edge the model's own foam does not serve --------------------------------------------------------------------------------------
+def foam_row(x, z, box=None, width=0.25):
+    """A foam_triangles row: (x, z, low y, high y, width, material, file, box)."""
+    return (x, z, -0.45, -0.3, width, 'foam01', 'src.glb', box or (x - 0.1, x + 0.1, z - 0.1, z + 0.1))
+
+
+def band_area(strips):
+    """Area of strips ((x0, z0, x1, z1, depth, ..., (ox, oz)): rectangles) and the area of their union (grid of 0.01)."""
+    cells, total = set(), 0.0
+    for x0, z0, x1, z1, depth, *_, (ox, oz) in strips:
+        ax0, ax1 = sorted((x0, x1 + ox * depth))
+        az0, az1 = sorted((z0, z1 + oz * depth))
+        total += (ax1 - ax0) * (az1 - az0)
+        for i in range(int(round(ax0 * 100)), int(round(ax1 * 100))):
+            for k in range(int(round(az0 * 100)), int(round(az1 * 100))):
+                cells.add((i, k))
+    return total, len(cells) / 10000.0
+
+
+def test_3_the_strips_of_an_L_pond_do_not_overlap_and_leave_no_bare_square():
+    tiles = ['.....', '.W...', '.WWW.', '.....']
+    ponds = {(1, 1), (1, 2), (2, 2), (3, 2)}
+    strips = wet_rules.shore_strips(tiles, [foam_row(1.0, 1.0, (0.0, 4.0, 0.0, 3.0))] if False else [foam_row(9.0, 9.0, (8.9, 9.1, 8.9, 9.1)) for _ in range(1)], [], ponds)
+    assert strips == [], 'foam 8 cells away is no foam of this pond'
+    # a foam row of a small box near the pond, not on any edge (so no edge is served)
+    near = foam_row(2.0, 0.0, (1.9, 2.1, -0.1, 0.1))
+    strips = wet_rules.shore_strips(tiles, [near], [near], ponds)
+    total, union = band_area(strips)
+    depth = strips[0][4]
+    assert abs(total - union) < 1e-6, 'no overlap'
+    assert abs(union - depth * (10 - 4 * depth)) < 1e-6, ('the band of the ring, corners closed: depth x (ring length - 4 depth)', union, depth)
+
+
+def test_5_an_edge_served_by_the_models_own_foam_keeps_it_and_the_other_edges_lose_theirs():
+    tiles = ['...', '.W.', '...']
+    ponds = {(1, 1)}
+    # the model's foam lies along the west edge (x 0.5): a box across the whole edge into the land side; nothing on the other three
+    west = foam_row(0.5, 1.0, (0.4, 0.8, 0.5, 1.5))
+    off = foam_row(1.0, 0.9, (0.9, 1.1, 0.85, 0.95))          # a patch 0.4 off the north bank
+    assert wet_rules.edge_served((1, 1), (-1, 0), [west, off]) is True
+    assert wet_rules.edge_served((1, 1), (0, -1), [west, off]) is False
+    bare = wet_rules.bare_quarters(tiles, ponds, [west, off])
+    assert (2, 2) not in bare and (2, 3) not in bare, 'the west quarters beside the served edge are kept'
+    assert len(bare) >= 2
+    strips = wet_rules.shore_strips(tiles, [west, off], [west, off], ponds)
+    assert sorted(s[9] for s in strips) == [(-1, 0), (0, -1), (0, 1)], [s[9] for s in strips]
+    assert len(strips) == 3, 'one strip on each of the three edges the model does not serve, none on the served one'
+
+
+def test_10_a_faces_foot_is_the_beds_level():
+    assert wet_rules.SHORE_DOWN == wet_rules.BED_DEPTH
+    faces = ring(['...', '.W.', '...'])
+    assert {round(f[4], 6) for f in faces} == {round(LEVEL - wet_rules.BED_DEPTH, 6)}
