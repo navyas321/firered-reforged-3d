@@ -680,7 +680,7 @@ def read_map(out, mid, entry, fm):
 
 def _border_faces_of(out, mid, fm, m, maps, log):
     """`border_faces` for one map of `out`: the made neighbours are those before it in the table (`maps`' order), read from their height files."""
-    if not maps or mid not in maps:
+    if not maps or mid not in maps or getattr(m, 'seams_only', False):      # a cave has no border faces (vr3f-crack: only the small step between floor pieces)
         return []
     order = list(maps)
     made = {}
@@ -714,7 +714,7 @@ def apply(out, mid, fm, log=print, maps=None):
         return False
     m, looks, files = read
     got = plan(m, log=lambda s: log('%s: %s' % (mid, s)))
-    got = got + ([] if m.seams_only else _border_faces_of(out, mid, fm, m, maps, log))
+    got = got + _border_faces_of(out, mid, fm, m, maps, log)
     if not got:
         return False
     fallback = lambda face: wet_rules.bank_material(files, face[4])
