@@ -42,6 +42,11 @@ pub(super) fn set(app: &mut App, name: &str) {
     app.world_mut().resource_mut::<Session>().state.events.flag_set(id);
 }
 
+pub(super) fn var_of(app: &App, name: &str) -> u16 {
+    let id = named(app, name);
+    app.world().resource::<Session>().state.events.var_get(id).unwrap()
+}
+
 pub(super) fn set_var(app: &mut App, name: &str, value: u16) {
     let id = named(app, name);
     app.world_mut().resource_mut::<Session>().state.events.var_set(id, value).unwrap();
@@ -84,7 +89,7 @@ pub(super) fn story(map: &str, at: Cell, flags: &[&str]) -> (App, firered_native
     app.world_mut().entity_mut(window).insert(bevy::window::CursorOptions::default());
     for _ in 0..6000u32 {
         let on_message = matches!(app.world().resource::<Field>().waiting, Some(Host::WaitMessage | Host::WaitButton));
-        frame(&mut app, on_message);
+        key(&mut app, if on_message { Some(KeyCode::Space) } else { None });
         if quiet(&app) {
             return (app, dir);
         }
@@ -104,6 +109,11 @@ fn key(app: &mut App, k: Option<KeyCode>) {
     app.update();
 }
 
+/// The field waits on a screen of its own (the Hall of Fame's record, the credits): the scene's script is over what these tests follow.
+fn parked(app: &App) -> bool {
+    app.world().resource::<Field>().waiting_on().to_string().contains("WaitState")
+}
+
 /// Runs frames as a player plays them: A on every fourth for the messages, YES on every question, until the field has been quiet for a good while or a battle has begun.
 pub(super) fn settle(app: &mut App, said: &mut Vec<String>) {
     let mut quiet = 0u32;
@@ -112,7 +122,8 @@ pub(super) fn settle(app: &mut App, said: &mut Vec<String>) {
             let field = app.world().resource::<Field>();
             if field.wants_choice() {
                 let list = field.choice().unwrap();
-                let row = list.rows.iter().position(|r| r.left.eq_ignore_ascii_case("yes")).unwrap_or(0);
+                let answer = if said.last().is_some_and(|l| l.contains("nickname")) { "no" } else { "yes" };
+                let row = list.rows.iter().position(|r| r.left.eq_ignore_ascii_case(answer)).unwrap_or(0);
                 Some(if list.cursor() < row { KeyCode::ArrowDown } else if list.cursor() > row { KeyCode::ArrowUp } else { KeyCode::Space })
             } else {
                 None
@@ -131,16 +142,37 @@ pub(super) fn settle(app: &mut App, said: &mut Vec<String>) {
             }
         }
         quiet = if n > 4 && idle(app) { quiet + 1 } else { 0 };
-        if battle_on(app) || quiet > 60 {
+        if battle_on(app) || quiet > 60 || (n > 300 && parked(app)) {
             return;
         }
     }
     panic!("the game never settled: {said:?} waiting on {}", app.world().resource::<Field>().waiting_on());
 }
 
+/// Where a walk ends: on a cell (or the warp on it), or past one edge of the map where a connection leads on.
+#[derive(Debug, Clone)]
+pub(super) enum Goal {
+    At(Cell),
+    Edge(String),
+}
+
+impl Goal {
+    fn reached(&self, m: &firered_native_prototype::Map, at: Cell, warped: bool, now: Cell) -> bool {
+        match self {
+            Goal::At(t) => warped && at == *t || (!warped && now == *t && now == at),
+            Goal::Edge(d) => warped && !m.in_bounds(at) && match d.as_str() {
+                "left" => m.in_bounds(Cell(at.0 + 1, at.1)),
+                "right" => m.in_bounds(Cell(at.0 - 1, at.1)),
+                "up" => m.in_bounds(Cell(at.0, at.1 + 1)),
+                _ => m.in_bounds(Cell(at.0, at.1 - 1)),
+            },
+        }
+    }
+}
+
 /// The cells he walks through to `target` on this map by the game's own step (collision, elevation, ledges), found over copies of the game: breadth first, a press that
 /// moves him is an edge. A step onto `target` that takes him to another map (a warp) reaches it.
-fn plan(app: &App, target: Cell) -> Result<Vec<Cell>, String> {
+fn plan(app: &App, goal: &Goal) -> Result<Vec<Cell>, String> {
     let sim = app.world().resource::<Simulation>();
     let (world, start) = (&sim.world, sim.game.clone());
     let map = start.map.clone();
@@ -166,7 +198,7 @@ fn plan(app: &App, target: Cell) -> Result<Vec<Cell>, String> {
             let at = Cell(g.position.0 + d.0, g.position.1 + d.1);
             let next = settle_step(&g, d);
             let warped = next.map != map;
-            if warped && at == target || (!warped && next.position == target && next.position == at) {
+            if goal.reached(&sim.world.map(&map), at, warped, next.position) {
                 let mut path = vec![];
                 let mut k = key(&g);
                 while let Some((prev, _)) = came.get(&k) {
@@ -187,22 +219,28 @@ fn plan(app: &App, target: Cell) -> Result<Vec<Cell>, String> {
             }
         }
     }
-    Err(format!("{map}: no way over walkable cells from {:?} to {target:?}", start.position))
+    let aim = if let Goal::At(c) = goal { *c } else { Cell(0, 0) };
+    let nearest = seen.iter().min_by_key(|k| (k.0 - aim.0).abs() + (k.1 - aim.1).abs()).copied();
+    Err(format!("{map}: no way over walkable cells from {:?} to {goal:?} ({} cells reached, nearest {nearest:?})", start.position, seen.len()))
 }
 
 /// He walks to `target`: the path of `plan`, a key held toward each next cell until he stands on it; it stops, `Ok(true)`, the moment a script or battle takes over, and
 /// `Ok(false)` when he stands on the target or a warp has taken him to another map.
 pub(super) fn walk_to(app: &mut App, target: Cell) -> Result<bool, String> {
+    walk_goal(app, &Goal::At(target))
+}
+
+fn walk_goal(app: &mut App, goal: &Goal) -> Result<bool, String> {
     let start_map = here(app).0;
     let taken = |app: &App| {
         let field = app.world().resource::<Field>();
         let game = &app.world().resource::<Simulation>().game;
         field.active() || field.sighting() || battle_on(app) || game.pending_script.is_some()
     };
-    if here(app).1 == target {
+    if matches!(goal, Goal::At(t) if here(app).1 == *t) {
         return Ok(false);
     }
-    let path = plan(app, target)?;
+    let path = plan(app, goal)?;
     for step in path {
         let mut ticks = 0;
         loop {
@@ -255,7 +293,7 @@ fn settle_all(app: &mut App, said: &mut Vec<String>) {
             }
         }
         settle(app, said);
-        if !battle_on(app) && idle(app) {
+        if !battle_on(app) && (idle(app) || parked(app)) {
             return;
         }
     }
@@ -316,10 +354,11 @@ fn map_path(world: &firered_native_prototype::World, from: &str, to: &str) -> Op
             path.reverse();
             return Some(path);
         }
-        for w in &world.map(&m).warps {
-            if world.maps.iter().any(|x| x.id == w.map) && !came.contains_key(&w.map) {
-                came.insert(w.map.clone(), m.clone());
-                queue.push_back(w.map.clone());
+        let here_map = world.map(&m);
+        for next in here_map.warps.iter().map(|w| &w.map).chain(here_map.connections.iter().map(|c| &c.map)) {
+            if world.maps.iter().any(|x| &x.id == next) && !came.contains_key(next) {
+                came.insert(next.clone(), m.clone());
+                queue.push_back(next.clone());
             }
         }
     }
@@ -346,14 +385,19 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
             return Ok(Way { maps });
         }
         let world = app.world().resource::<Simulation>().world.clone();
-        let target = if cur == map {
-            cell
+        let (target, goal) = if cur == map {
+            (cell, Goal::At(cell))
         } else {
             let path = map_path(&world, &cur, map).ok_or_else(|| format!("no warp leads from {cur} to {map}"))?;
             let next = &path[1];
-            world.map(&cur).warps.iter().find(|w| &w.map == next).map(|w| w.at).ok_or_else(|| format!("{cur}: no warp to {next}"))?
+            let here_map = world.map(&cur);
+            match (here_map.warps.iter().find(|w| &w.map == next), here_map.connections.iter().find(|c| &c.map == next)) {
+                (Some(w), _) => (w.at, Goal::At(w.at)),
+                (None, Some(c)) => (Cell(-1, -1), Goal::Edge(c.direction.clone())),
+                _ => return Err(format!("{cur}: no warp or connection to {next}")),
+            }
         };
-        match walk_to(app, target) {
+        match walk_goal(app, &goal) {
             Ok(true) => {
                 if fight {
                     settle(app, said);
@@ -375,12 +419,15 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
                 let live: Vec<Cell> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && opens(&a.object.script)).map(|a| a.at).collect();
                 let signs: Vec<Cell> = m.signs.iter().filter(|s| opens(&s.script)).map(|s| s.at).chain(live).collect();
                 let mut did = false;
+                let mut diag = format!("signs {signs:?}");
                 'signs: for at in signs {
                     if read.contains(&(cur.clone(), at, state)) {
                         continue;
                     }
                     for n in beside_cells(app, at) {
-                        if walk_to(app, n).is_ok() && here(app) == (cur.clone(), n) {
+                        let r = walk_to(app, n);
+                        diag += &format!(" [{at:?} from {n:?}: {:?}]", r.as_ref().map(|_| ()).map_err(|e| e.clone()));
+                        if r.is_ok() && here(app) == (cur.clone(), n) {
                             read.insert((cur.clone(), at, state));
                             read_facing(app, at, fight, said);
                             did = true;
@@ -389,13 +436,21 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
                     }
                 }
                 if !did {
-                    return Err(format!("{cur}: no way from {pos:?} to {target:?}, and no door left to read; said {said:?}"));
+                    return Err(format!("{cur}: no way from {pos:?} to {target:?}, and no door left to read; said {said:?}; {diag}; around the target {:?}", {
+                        let sim = app.world().resource::<Simulation>();
+                        let mm = sim.world.map(&cur);
+                        let actors: Vec<_> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && (a.at.0 - target.0).abs() < 4 && (a.at.1 - target.1).abs() < 4).map(|a| (a.at, a.object.script.clone())).collect();
+                        let cells: Vec<_> = (-2..=2).flat_map(|dy| (-2..=2).map(move |dx| (dx, dy))).map(|(dx, dy)| (Cell(target.0 + dx, target.1 + dy), mm.terrain_walkable(Cell(target.0 + dx, target.1 + dy)))).collect();
+                        (actors, cells)
+                    }));
                 }
             }
             Err(e) => return Err(e),
         }
     }
-    Err(format!("the way to {map} {cell:?} never ends; he is at {:?}", here(app)))
+    let field = app.world().resource::<Field>();
+    let game = &app.world().resource::<Simulation>().game;
+    Err(format!("the way to {map} {cell:?} never ends; he is at {:?}; active {} sighting {} battle {} pending {:?} waiting {} label {} said {said:?}", here(app), field.active(), field.sighting(), battle_on(app), game.pending_script, field.waiting_on(), field.script_label))
 }
 
 /// To a cell beside `target` on `map`, the first of them he reaches.
