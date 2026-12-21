@@ -93,12 +93,24 @@ def run_part(cmd, env):
         subprocess.run(cmd, check=True, env=env)
         return
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace', bufsize=1, env=env)
-    for raw in proc.stdout:
-        line = raw.rstrip('\r\n')
-        print(line, flush=True)
-        note(line)
-    if proc.wait():
-        raise subprocess.CalledProcessError(proc.returncode, cmd)
+
+    def pump():
+        for raw in proc.stdout:
+            line = raw.rstrip('\r\n')
+            print(line, flush=True)
+            note(line)
+    reader = threading.Thread(target=pump, daemon=True)
+    reader.start()
+    code = proc.wait()
+    # The pipe ends when the part AND everything that holds it ends: a pool worker or helper left running by a part that is over keeps it open, and a read
+    # to the pipe's end never returned (sea1, 12-17, 16 minutes). The part's own end ends the wait: its lines get a few seconds to arrive, then what still
+    # holds the pipe is ended (kill_part) and the reader let go.
+    reader.join(10)
+    if reader.is_alive():
+        kill_part(proc)
+        reader.join(10)
+    if code:
+        raise subprocess.CalledProcessError(code, cmd)
 
 
 def finish_collecting(say=lambda line: print(line, flush=True)):
