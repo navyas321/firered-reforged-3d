@@ -11205,10 +11205,18 @@ pub(crate) mod tests {
     }
 
 
-    /// The added moves (modern.json added_moves, 182) the engine does not claim yet: their scripts reach a command not built. The list may only
+    /// The added moves (modern.json added_moves, 202) the engine does not claim yet: their scripts reach a command not built. The list may only
     /// shrink (a claimed move is removed here); a move outside it that stops being claimed fails the test. Each is the engine's work to build,
     /// from Showdown's rule (showdown-src), and until then plays as "But it failed!" (run_move_or_fail) where the game reaches it.
+    // D-1280: the seven Gen 9 level-up moves whose effect needs engine code of its own (design/GEN9-EIGHT-MOVES.md); each leaves this list with its card.
     const ADDED_NOT_ON_ENGINE: &[&str] = &[
+        "MOVE_AXE_KICK",
+        "MOVE_CHILLY_RECEPTION",
+        "MOVE_RAGE_FIST",
+        "MOVE_RAGING_BULL",
+        "MOVE_RETALIATE",
+        "MOVE_SHED_TAIL",
+        "MOVE_SNOWSCAPE",
     ];
 
 
@@ -11729,6 +11737,98 @@ pub(crate) mod tests {
         assert_eq!(b.mons[1].hp, 999 - taken * 3 / 2, "{:?}", b.log);
         // attackedBy's order: of two hits of the other side the last counts (a hit of 41 gives 61, not 62).
         let (mut b, all) = own_battle(&["MOVE_METAL_BURST"], "Rattata");
+        b.hits_taken[0] = vec![(1, 90), (1, 41)];
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[1].hp, 999 - 61, "{:?}", b.log);
+    }
+
+    /// D-1280 (the owner: "Add"): the twelve plain Gen 9 level-up moves are FireRed's effects with the pinned source's numbers. Each row is what moves.ts says,
+    /// and the effect that is not a number plays on a turn: HEADLONG RUSH's own DEFENSE and SP. DEF drop, MYSTICAL FIRE's SP. ATK drop, WAVE CRASH's recoil, the two
+    /// hits of DUAL WINGBEAT and TWIN BEAM, STORM THROW's sure critical hit, POWER TRIP's twenty for each raised stage.
+    #[test]
+    fn the_plain_gen9_moves_do_what_the_pinned_source_says() {
+        let (d, fire) = data();
+        let (d, all) = (d.with_modern_numbers().unwrap(), fire.with_modern_numbers().unwrap());
+        set_modern(true);
+        // The rows: power, accuracy (0: never misses), PP, type, effect, and the one flag HYPER DRILL lacks.
+        for (m, power, acc, pp, kind) in [
+            ("MOVE_AURA_SPHERE", 80, 0, 20, "TYPE_FIGHTING"), ("MOVE_SMART_STRIKE", 70, 0, 10, "TYPE_STEEL"), ("MOVE_HYPER_DRILL", 100, 100, 5, "TYPE_NORMAL"),
+            ("MOVE_SLUDGE_WAVE", 95, 100, 10, "TYPE_POISON"), ("MOVE_MYSTICAL_FIRE", 75, 100, 10, "TYPE_FIRE"), ("MOVE_DUAL_WINGBEAT", 40, 90, 10, "TYPE_FLYING"),
+            ("MOVE_TWIN_BEAM", 40, 100, 10, "TYPE_PSYCHIC"), ("MOVE_WAVE_CRASH", 120, 100, 10, "TYPE_WATER"), ("MOVE_HEADLONG_RUSH", 120, 100, 5, "TYPE_GROUND"),
+            ("MOVE_STORM_THROW", 60, 100, 10, "TYPE_FIGHTING"), ("MOVE_PSYSTRIKE", 100, 100, 10, "TYPE_PSYCHIC"), ("MOVE_POWER_TRIP", 20, 100, 10, "TYPE_DARK"),
+        ] {
+            let row = &all.moves[m];
+            assert_eq!((row.power, row.accuracy, row.pp, row.kind.as_str()), (power, acc, pp, kind), "{m}");
+            assert!(runs_today(&all, m), "{m}: {:?}", missing(&all, m, BUILT));
+        }
+        assert_eq!(all.moves["MOVE_SLUDGE_WAVE"].effect, "EFFECT_POISON_HIT");
+        assert_eq!(all.moves["MOVE_SLUDGE_WAVE"].secondary_chance, 10);
+        assert!(!all.moves["MOVE_HYPER_DRILL"].flags.iter().any(|f| f == "FLAG_PROTECT_AFFECTED"), "HYPER DRILL goes through PROTECT");
+        assert!(all.moves["MOVE_STORM_THROW"].will_crit);
+        assert_eq!(all.moves["MOVE_PSYSTRIKE"].defensive_stat.as_deref(), Some("def"));
+        let go = |m: &str, secondary: bool| {
+            let mut b = Battle::new(&d, 6);
+            (b.flags, b.split) = (3, true);
+            b.mons[0] = mon(&d, "Bulbasaur", 40, &[m], &all);
+            b.mons[1] = mon(&d, "Charmander", 30, &["MOVE_GROWL"], &all);
+            (b.mons[0].stats[0], b.mons[0].hp) = (999, 999);
+            (b.mons[1].stats[0], b.mons[1].hp) = (999, 999);
+            b.log.clear();
+            battle::tell(serde_json::Map::from_iter([
+                ("secondary".to_string(), serde_json::json!(secondary)),
+                ("crit".to_string(), serde_json::json!(false)),
+                ("hit".to_string(), serde_json::json!(true)),
+            ]));
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let _ = battle::untell();
+            let flat: Vec<String> = b.log.iter().map(|l| l.replace('\n', " ")).collect();
+            (b, flat)
+        };
+        let (b, log) = go("MOVE_HEADLONG_RUSH", false);
+        assert_eq!((b.mons[0].stages[1], b.mons[0].stages[4]), (5, 5), "{log:?}");
+        assert!(b.mons[1].hp < 999, "{log:?}");
+        let (b, log) = go("MOVE_MYSTICAL_FIRE", true);
+        assert_eq!(b.mons[1].stages[3], 5, "{log:?}");
+        let (b, log) = go("MOVE_WAVE_CRASH", false);
+        let (dealt, recoil) = (999 - i32::from(b.mons[1].hp), 999 - i32::from(b.mons[0].hp));
+        assert!(dealt > 0 && recoil == dealt / 3, "{dealt} dealt, {recoil} recoil: {log:?}");
+        for m in ["MOVE_DUAL_WINGBEAT", "MOVE_TWIN_BEAM"] {
+            let (b, log) = go(m, false);
+            assert!(b.mons[1].hp < 999 && log.iter().any(|l| l.contains("Hit 2 time(s)!")), "{m}: {log:?}");
+        }
+        let (_, log) = go("MOVE_STORM_THROW", false);
+        assert!(log.iter().any(|l| l.contains("critical hit")), "STORM THROW is a critical hit though the roll said no: {log:?}");
+        // POWER TRIP: 20 and 20 for each stage the user has gained (STORED POWER's formula).
+        is_power("MOVE_POWER_TRIP", "Rattata", |p| p, |_| {});
+        is_power("MOVE_POWER_TRIP", "Rattata", |p| p + 60, |b| (b.mons[0].stages[0], b.mons[0].stages[2]) = (8, 7));
+    }
+
+    /// COMEUPPANCE (moves.ts comeuppance, D-1280; design GEN9-EIGHT-MOVES section 1): METAL BURST's rule word for word, DARK, with contact: one and a half
+    /// times the damage the user took from the other side this turn, either kind of move, to whoever dealt it, the last hit counting; it fails when nothing
+    /// hit the user. No engine code of its own: the row (EFFECT_MODERN_FIXED, own and test "metal_burst") is all it is.
+    #[test]
+    fn comeuppance_returns_one_and_a_half_times_the_last_hit_of_the_other_side() {
+        let (mut b, all) = own_battle(&["MOVE_COMEUPPANCE"], "Rattata");
+        assert!(runs_today(&all, "MOVE_COMEUPPANCE"), "{:?}", missing(&all, "MOVE_COMEUPPANCE", BUILT));
+        // Nothing hit the user this turn: "But it failed!", the foe whole.
+        assert!(run_move(&mut b, &all, 0, 0).unwrap().result & FAILED != 0 && b.mons[1].hp == 999, "{:?}", b.log);
+        // The foe's TACKLE (physical), then COMEUPPANCE: one and a half times what it took, rounded down.
+        b.mons[1].moves[0] = "MOVE_TACKLE".into();
+        run_move(&mut b, &all, 1, 0).unwrap();
+        let taken = 999 - b.mons[0].hp;
+        assert_eq!((taken, b.hits_taken[0].clone()), (20, vec![(1, 20)]), "{:?}", b.log);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[1].hp, 999 - taken * 3 / 2, "{:?}", b.log);
+        // A special move counts as well (METAL BURST's and COUNTER's difference from COUNTER and MIRROR COAT is that there is none).
+        let (mut b, all) = own_battle(&["MOVE_COMEUPPANCE"], "Rattata");
+        b.mons[1].moves[0] = "MOVE_EMBER".into();
+        run_move(&mut b, &all, 1, 0).unwrap();
+        let taken = 999 - b.mons[0].hp;
+        assert!(taken > 0, "{:?}", b.log);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[1].hp, 999 - taken * 3 / 2, "{:?}", b.log);
+        // Of two hits of the other side the last counts (a hit of 41 gives 61, not 62).
+        let (mut b, all) = own_battle(&["MOVE_COMEUPPANCE"], "Rattata");
         b.hits_taken[0] = vec![(1, 90), (1, 41)];
         run_move(&mut b, &all, 0, 0).unwrap();
         assert_eq!(b.mons[1].hp, 999 - 61, "{:?}", b.log);
@@ -13983,7 +14083,7 @@ pub(crate) mod tests {
         let shrank: Vec<&&str> = known.difference(&now).collect();
         assert!(grew.is_empty(), "added moves the engine stopped claiming (or new ones): {grew:?}");
         assert!(shrank.is_empty(), "added moves the engine now claims: remove them from ADDED_NOT_ON_ENGINE: {shrank:?}");
-        assert_eq!(names.len(), 182);
+        assert_eq!(names.len(), 202);
         assert!(missing.is_empty(), "{} with no animation: {missing:#?}", missing.len());
         assert_eq!(played, (names.len() - unclaimed.len()) * 2, "every claimed added move is played by both sides");
     }
