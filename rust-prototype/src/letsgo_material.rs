@@ -2166,14 +2166,14 @@ mod texture_count_tests {
         app.init_asset::<bevy::gltf::Gltf>();
         let server = app.world().resource::<AssetServer>().clone();
         let mut held = super::GlbTextures::default();
-        let wanted: HashSet<String> = ["letsgo/a_0.glb".to_string(), "letsgo/b_0.glb".to_string()].into();
+        let wanted: std::collections::HashSet<String> = ["letsgo/a_0.glb".to_string(), "letsgo/b_0.glb".to_string()].into();
         held.keep_roots(&server, &wanted, None);
         assert_eq!(held.roots.len(), 2, "both files' Gltf are kept the frame they are first wanted");
         let first = held.roots["letsgo/a_0.glb"].id();
         held.keep_roots(&server, &wanted, None);
         assert_eq!(held.roots["letsgo/a_0.glb"].id(), first, "a file already kept is not asked again");
-        let live: HashSet<String> = ["letsgo/a_0.glb".to_string()].into();
-        held.keep_roots(&server, &HashSet::new(), Some(&live));
+        let live: std::collections::HashSet<String> = ["letsgo/a_0.glb".to_string()].into();
+        held.keep_roots(&server, &std::collections::HashSet::new(), Some(&live));
         assert!(held.roots.contains_key("letsgo/a_0.glb") && !held.roots.contains_key("letsgo/b_0.glb"), "the one no scene holds is let go");
     }
     #[test]
