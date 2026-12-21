@@ -786,6 +786,9 @@ pub(super) struct Heights {
     /// The samples (as `grid`) where the area's own model has no ground and the game draws it (BL-3103); empty
     /// when the import gave none (a map whose ground the game draws whole, or an older import).
     pub holes: Vec<bool>,
+    /// hole-picture: for each sample (as `grid`) the soil weight 0 to 9 that the model's own ground had at a hole sample, 255 where it had none (or the sample is no hole);
+    /// empty when the import gave none. The game draws a hole's picture from it, so the hole wears what the model's ground showed there (presentation.rs `hole_soil_weights`).
+    pub hole_soil: Vec<u8>,
     /// How much of each FireRed cell (row by row) the area's models cover with things more than a quarter of a
     /// tile high (WR-2); empty for an older import.
     pub cover: Vec<f32>,
@@ -838,7 +841,7 @@ impl Heights {
     /// A height map from its parts (tests).
     #[cfg(test)]
     pub fn new(res: usize, width: usize, height: usize, grid: Vec<f32>) -> Self {
-        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, water_floor: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ledge_covered: Default::default(), made_rock: Default::default(), ponds: vec![], water_top: HashMap::new(), walked_ground: false, lift: 0., moved: vec![], tops: vec![] }
+        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], hole_soil: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, water_floor: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ledge_covered: Default::default(), made_rock: Default::default(), ponds: vec![], water_top: HashMap::new(), walked_ground: false, lift: 0., moved: vec![], tops: vec![] }
     }
     /// Samples along z (the grid's rows).
     pub fn rows(&self) -> usize {
@@ -2322,6 +2325,8 @@ fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::Value) -> O
         let res = num("res").max(1);
         let holes: Vec<bool> = h["holes"].as_array().into_iter().flatten()
             .flat_map(|row| row.as_str().unwrap_or("").bytes().map(|b| b == b'1').collect::<Vec<_>>()).collect();
+        let hole_soil: Vec<u8> = h["hole_soil"].as_array().into_iter().flatten()
+            .flat_map(|row| row.as_str().unwrap_or("").bytes().map(|b| if b.is_ascii_digit() { b - b'0' } else { 255 }).collect::<Vec<_>>()).collect();
         let mut cover: Vec<f32> = h["cover"].as_array().into_iter().flatten()
             .flat_map(|row| row.as_array().cloned().unwrap_or_default())
             .map(|v| v.as_f64().unwrap_or(0.) as f32).collect();
@@ -2378,6 +2383,7 @@ fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::Value) -> O
             return Some(Heights {
                 res: res as f32, width: num("width"), height: num("height"), grid, trees,
                 holes: if holes.len() == n { holes } else { vec![] },
+                hole_soil: if hole_soil.len() == n { hole_soil } else { vec![] },
                 cover: if cover.len() == cells { cover } else { vec![] },
                 edge_tints,
                 floor_tint,
