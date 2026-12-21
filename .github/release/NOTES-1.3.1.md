@@ -66,6 +66,8 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Lavender Town:** the Pokémon Tower's own doorway pairs with FireRed's door.
 - **Silph Co. 9F:** a wall two or more cells thick has floor between its two partitions.
 - **Crossing between maps:** the next maps' scenes are given to the game a frame's budget at a time, nearest first, and stay hidden until they are ready.
+- **Viridian Forest's tall bare trunks:** a trunk that ends bare over cells you cannot walk is taken out whole and the cell gets the game's own tree.
+- **Paving over a hole is laid at the height you walk on,** at the borders of Saffron City, and on Celadon City, the Safari Zone and Route 22.
 - **Trees no longer hang low leaves over paths.** A crown's low leaves over a cell you walk on are cut on 25 maps, and trees and fences over water you surf on are moved or cut on 8 maps.
 - **The floor under a pond or river is soil or rock, not a lime lawn,** on 13 maps.
 - **Houses Let's Go draws that FireRed has no door for stay where the model has them,** and a building is drawn whole or not at all, on every map.
@@ -130,7 +132,6 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 **Faults we know of:**
 
 - Maps: Grass lies in flat squares and sheets with straight or stepped edges on dirt and sand, with small pits in places, in Viridian City, Pallet Town and on Routes 3, 4, 14 and 22. Some slopes end in torn, jagged edges, as at Viridian City's west exit.
-- Viridian Forest: Many tree trunks end flat against the sky, with no leaves on top.
 - Maps: White teeth stand along the edge of some pond, cave and quay water: the ponds of Viridian City, Route 6 and Route 22, Route 14's shore, Cerulean Cave and Vermilion City's quay.
 - Maps: Some of Kanto's landmarks are not drawn as themselves: a plain house stands at the door of Lavender Town's Pokémon Tower, Cinnabar Island's Pokémon Lab and Bill's cottage, most of Cinnabar's Pokémon Mansion is missing, and some of Saffron City's houses are not there.
 - Maps: The end of a ledge is a torn brown wedge instead of a clean end, on Route 1 and in Pewter City.
