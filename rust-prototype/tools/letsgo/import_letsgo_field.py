@@ -5918,6 +5918,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             lowered[(x, z)] = heights['cover'][z][x]
             heights['cover'][z][x] = 0.49
         log(f"{mid}: blocked cells of no kind a player meets: {len(kindless)}, bare {len(bare)}, held covered by a lake's water sheet or a crown {len(forced)}: they take a mound (BUG-70e70b97)")
+    rocks_by_model[:] = area_rules.bare_stones(cave, rocks_by_model)      # a cave's stone has no grass on it
     heights['fill'] = area_rules.fill(dict(fm, forced_tree_cells=forced_tree_cells) if forced_tree_cells else fm, heights['cover'], things_by_model, rocks_by_model,
                                       ground=lambda x, z: terrain.sample(res, grid, x, z), min_rock=area_rules.ROCK_WHOLE if north else 0.0, strict=map_generation(mid) >= 4,
                                       more=rest_of_the_area, mound=mound_cells)

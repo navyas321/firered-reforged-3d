@@ -3699,6 +3699,17 @@ def is_ceiling(p):
     return bool(p['tris']) and all((name or '').lower().startswith('tenjo') for name, _ in p['tris'])
 
 
+def has_grass(p):
+    """A part with a grass, lawn or leaf material on any of its triangles (the kinds table: `scenery_kinds.is_grass`, `is_foliage`; a material name `a|b` names two)."""
+    return any(scenery_kinds.is_grass(seg) or scenery_kinds.is_foliage(seg) for n, _ in p['tris'] for seg in str(n).split('|'))
+
+
+def bare_stones(cave, rocks_by_model):
+    """In a cave a fill takes no stone with grass or leaves on it (Route 20's rock01_com_grass01_com stood in Seafoam's ice): [(model, rocks)] with those parts left out of each model's
+    rocks. A bare rock of the same outdoor model stays, and a cell whose every stone had grass takes the nearest bare one that fits (the fill's own choice among what is left)."""
+    return [(n, [p for p in rocks if not has_grass(p)]) for n, rocks in rocks_by_model] if cave else list(rocks_by_model)
+
+
 def boulders(parts, cave=False):
     """Rock parts small enough to stand as a thing of their own (SF-6's rock for a rock cell). MC-11: a cave model's rock is the whole stone
     (`stones`, its parts in `stone`), judged whole: a stone's face alone is no rock (stood on a blocked cell it was a thin dark slab tilted in
