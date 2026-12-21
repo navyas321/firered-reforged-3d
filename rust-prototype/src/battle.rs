@@ -2714,6 +2714,10 @@ pub struct Battle {
     /// the Pokemon then in battle, and its move then meets whoever came in.
     #[serde(skip)]
     pub foe_decided: Option<usize>,
+    /// A scripted lesson's foe move (the TEACHY TV's POKe DUDE battles, battle_controller_pokedude.c 2100-2300: the opponent's cursor is
+    /// scripted too): the move slot the foe uses this turn, ahead of its own choice. None: the foe chooses.
+    #[serde(skip)]
+    pub script_foe: Option<usize>,
     #[serde(default)]
     pub is_wild: bool,
     /// TA-1, TA-2: the TRAINERS and WILD POKEMON rows and this trainer's level (`ai_smart`); a battle from before the rows is ORIGINAL.
@@ -3403,6 +3407,7 @@ impl Battle {
             winner: None,
             last_ai: None,
             foe_decided: None,
+            script_foe: None,
             log: vec![
                 "RIVAL sent out SQUIRTLE! Go, CHARMANDER!".into(),
                 "OAK: A battle is won by reducing your opponent's HP to zero.".into(),
@@ -3617,6 +3622,7 @@ impl Battle {
             winner: None,
             last_ai: None,
             foe_decided: None,
+            script_foe: None,
             // Empty: a matchup says nothing of its own. The rival practice battle's two lines are its own (field_screen::practice_rival); every
             // other battle's opening is the director's, and OAK speaks in the first rival battle only (battle_director::oak_first_battle_start).
             log: Vec::new(),
@@ -3822,6 +3828,7 @@ impl Battle {
             winner: None,
             last_ai: None,
             foe_decided: None,
+            script_foe: None,
             log: vec![format!("Wild {w_name} appeared! Go, {p_name}!")],
             is_wild: true,
             smart_ai: Default::default(),
@@ -5020,6 +5027,10 @@ impl Battle {
         Ok(DoubleAction::Move { slot, target: Some(target) })
     }
     fn foe_choice(&mut self, data: &Data) -> Result<usize, String> {
+        if let Some(slot) = self.script_foe.filter(|s| *s < self.mons[1].moves.len()) {
+            self.last_ai = None;
+            return Ok(slot);
+        }
         // A trainer's Pokemon chooses by FireRed's decision scripts; while a comparison case is told (MA-0), the case
         // names the choice for a trainer too ("foe_slot"), as the simulator's battles have no decision scripts.
         if !self.is_wild && !TELLING.with(std::cell::Cell::get) && self.smart_ai.smart_trainers {

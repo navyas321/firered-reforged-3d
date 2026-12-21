@@ -105,6 +105,9 @@ PC_ON_DESK = "r025r01/r025r0101_00:pc01_1+bm_desk02_1"
 LEAGUE_STATUE = "t010champ/t010champ01_00:statue_set#outline0"
 NAMED = {"PC": [PC_ON_DESK], "computer": [PC_ON_DESK], "gym statue": ["t010champ/t010champ01_00:statue_set"]}
 SCOPED = {"monitor": {"PokemonCenter": {"kit": ["buildmodel/pc_machine:com_pc_display"]}},
+          # day-care-pieces (12-21): the Day Care's counter group (Four Island: a 4-cell and a 2-cell arm) is the department store's counter section (a top and a front, one
+          # cell wide: 1.0 x 1.8), laid whole along each arm, not a whole 6.9 x 2.8 counter of another building squeezed to 0.72. Route 5's Day Care has no counter.
+          "counter": {"PokemonDayCare": {"piece": "t007r05/t007r0503_00:r0503_counter#lumps10"}},
           "first-aid box": {"PokemonCenter": {"made": "firstaid"}, "TrainerTower": {"made": "firstaid"}},
           "records machine": {"PokemonCenter": {"piece": PC_ON_DESK}},
           "wireless monitor": {"PokemonCenter": {"piece": PC_ON_DESK}},
@@ -134,11 +137,11 @@ CERULEAN_UNCLEAR = {("CeruleanGym", (0x294,)): "picture", ("BikeShop", (0x28b,))
 # pictures of them (research/furniture-work/rooms/SSAnne_*.png and the others) by the builder, for the planning session
 # to confirm: the cabins' striped and green bands are the wall itself (a printed wall, not a blind or a rug), the
 # deck's white domes are round tables on a stand, the captain's grey box is his armchair, the Day Care's white box
-# on the wall is a machine, the glass panels of the gates' upper floors are windows, and the Gym's two grey ribbed
+# on the wall is the top of its computer (day-care-pieces, 12-21: the PC kind, the same as the cell below it), the glass panels of the gates' upper floors are windows, and the Gym's two grey ribbed
 # columns beside the back panel are pillars (Let's Go's Gym has a part of that name).
 VERMILION_UNCLEAR = {("GenericBuilding2", (0x2a8, 0x2a9)): "window", ("SSAnne", (0x291,)): "wall",
                      ("SSAnne", (0x292,)): "wall", ("SSAnne", (0x304,)): "chair", ("SSAnne", (0x377,)): "table",
-                     ("FanClubDaycare", (0x2e0,)): "machine", ("VermilionGym", (0x2a0, 0x2a8)): "pillar"}
+                     ("FanClubDaycare", (0x2e0,)): "PC", ("VermilionGym", (0x2a0, 0x2a8)): "pillar"}
 
 
 # 0.18.0 (Pokemon Tower, Rocket Hideout): the seven "unclear" Silph Co metatiles of the Hideout's floors, named by the Let's

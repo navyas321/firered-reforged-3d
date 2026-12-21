@@ -78,14 +78,20 @@ def test_the_result_does_not_depend_on_the_order_the_maps_run_in(folder):
     assert {k: v for k, v in one.items()} == {k: v for k, v in two.items()}
 
 
-def test_a_map_that_fails_ends_the_pass_and_leaves_the_manifest_as_it_was(folder):
+def test_a_map_that_fails_stops_only_itself_and_the_pass_goes_on(folder):
+    # changed by stop-named-not-fatal: a map whose own wet rule raises used to end the pass (ValueError raised here, the manifest as it was);
+    # it is now named at the end, keeps its entry and files, and the other maps are made (test_stopped.py has the files side)
+    import stopped
+    stopped.STOPPED.clear()
     out, touched, seen, fail_on = folder
     fail_on[0] = 'b'
-    before = open(os.path.join(out, 'scenery.json')).read()
-    with pytest.raises(ValueError, match='boom b'):
-        imp.water_pass(out, log=lambda s: None)
-    assert open(os.path.join(out, 'scenery.json')).read() == before
+    before = json.load(open(os.path.join(out, 'scenery.json')))
+    imp.water_pass(out, log=lambda s: None)
+    after = json.load(open(os.path.join(out, 'scenery.json')))
+    assert after['b'] == before['b'], 'the stopped map keeps its entry'
+    assert [m for m, _, _ in stopped.STOPPED] == ['b'] and 'boom b' in stopped.STOPPED[0][2]
     assert wet_rules.MANIFEST == 'scenery.json', 'a failed map does not leave a worker pointed at a private manifest'
+    stopped.STOPPED.clear()
 
 
 def test_the_progress_lines_count_to_n_of_n(folder, capsys):

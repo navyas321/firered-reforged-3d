@@ -678,6 +678,16 @@ pub(super) fn controls(
             hand.by_key();
             break;
         }
+        // The TEACHY TV (FieldUseFunc_TeachyTv, item_use.c 518-546): USE opens its list; the BAG and the menu close, the lesson ends on the field.
+        if uses_town_map(press, &bag.mode, bag.pocket, bag.registered_here, current.map(|(id, _)| id), session.data.ids.get("ITEM_TEACHY_TV").copied()) {
+            field.tv_open = true;
+            menu.leave_for_field();
+            bag.open = false;
+            bag.just_closed = true;
+            bag.mode = Mode::List;
+            hand.by_key();
+            break;
+        }
         // An item with a field use of its own: the use-function table (FIELD_USES).
         if press == Press::Confirm && matches!(&bag.mode, Mode::Actions(i) if actions_for(bag.pocket, bag.registered_here)[*i] == Action::Use) {
             let row = current.and_then(|(id, _)| {
