@@ -1,0 +1,12 @@
+{
+  "id": "a-building-body-firered-has-more-of-gets-no-cube-on-any-map",
+  "areas": [
+    "route2",
+    "safari_zone_center",
+    "vermilion",
+    "viridian_forest"
+  ],
+  "changes": "A building FireRed has beside a door can be wider than the one Let's Go draws, or Let's Go can draw none (the two gate houses of Viridian Forest, the Safari Zone's entrance, a stretch of Vermilion's harbour wall, the south gate house of Route 2): the stone cells of its body stood a plain stone cube each. They now get no cube and nothing is drawn there; the cells stay blocked.",
+  "gains": "no stray stone cubes beside gate houses and the Safari entrance",
+  "at": "1.2.2"
+}

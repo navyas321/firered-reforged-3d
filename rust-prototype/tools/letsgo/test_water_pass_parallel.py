@@ -1,0 +1,130 @@
+"""water-pass-parallel: the wet rules and the walls of each map go through the importer's ordered pool. Made-up maps and stand-in rules, no game files."""
+import json
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import import_letsgo_field as imp  # noqa: E402
+import par  # noqa: E402
+import wet_rules  # noqa: E402
+
+MAPS = {m: dict(tiles=['..'], connections=[]) for m in ('a', 'b', 'c')}
+
+
+@pytest.fixture
+def folder(tmp_path, monkeypatch):
+    out = str(tmp_path)
+    json.dump({m: dict(scenes=[], tag=m) for m in MAPS}, open(os.path.join(out, 'scenery.json'), 'w'))
+    for m in MAPS:
+        json.dump(dict(res=1, grid=[[0.0]]), open(os.path.join(out, m + '_height.json'), 'w'))
+    monkeypatch.setattr(imp, 'world', lambda: MAPS)
+    monkeypatch.setattr(imp, 'one_level_per_body', lambda *a, **k: None)
+    monkeypatch.setattr(par, 'workers', lambda units=None, memory_each=0: 1)      # the units run here, one after another: the stand-ins below see them
+    touched = []
+    seen_manifests = []
+
+    def apply(out_, mid, fm, log=print, maps=None):
+        path = os.path.join(out_, wet_rules.MANIFEST)
+        seen_manifests.append(wet_rules.MANIFEST)
+        m = json.load(open(path))
+        assert list(m) == [mid], 'the map reads a manifest that holds its own entry only'
+        m[mid]['wet'] = mid.upper()
+        json.dump(m, open(path, 'w'))
+        touched.append(path)
+        log(f'{mid}: wet')
+        if mid == fail_on[0]:
+            raise ValueError('boom ' + mid)
+        return True
+
+    fail_on = [None]
+    monkeypatch.setattr(wet_rules, 'apply', apply)
+    monkeypatch.setattr(wet_rules, 'record_tops', lambda out_, mid, fm, log=print: log(f'{mid}: tops'))
+    return out, touched, seen_manifests, fail_on
+
+
+def manifest(out):
+    return json.load(open(os.path.join(out, 'scenery.json')))
+
+
+def test_every_map_gets_its_own_result_in_the_one_manifest(folder):
+    out, touched, seen, _ = folder
+    lines, said = [], []
+    imp.water_pass(out, log=lines.append)
+    m = manifest(out)
+    assert {k: v['wet'] for k, v in m.items()} == {'a': 'A', 'b': 'B', 'c': 'C'}
+    assert list(m) == ['a', 'b', 'c'], 'scenery.json keeps its order'
+    assert sorted(lines) == ['a: tops', 'a: wet', 'b: tops', 'b: wet', 'c: tops', 'c: wet']
+    assert not [f for f in os.listdir(out) if f.startswith('scenery-wet-')], 'the private manifests are removed'
+    assert wet_rules.MANIFEST == 'scenery.json'
+
+
+def test_two_maps_never_write_one_file(folder):
+    out, touched, seen, _ = folder
+    imp.water_pass(out, log=lambda s: None)
+    assert len(set(touched)) == len(touched) == 3, touched
+    assert all(os.path.basename(t) == f'scenery-wet-{os.path.basename(t)[12:-5]}.json' for t in touched)
+    assert os.path.join(out, 'scenery.json') not in touched, 'no map writes the shared manifest'
+
+
+def test_the_result_does_not_depend_on_the_order_the_maps_run_in(folder):
+    out, touched, seen, _ = folder
+    imp.water_pass(out, log=lambda s: None, mids=['a', 'b', 'c'])
+    one = manifest(out)
+    json.dump({m: dict(scenes=[], tag=m) for m in ('c', 'a', 'b')}, open(os.path.join(out, 'scenery.json'), 'w'))
+    imp.water_pass(out, log=lambda s: None)
+    two = manifest(out)
+    assert {k: v for k, v in one.items()} == {k: v for k, v in two.items()}
+
+
+def test_a_map_that_fails_ends_the_pass_and_leaves_the_manifest_as_it_was(folder):
+    out, touched, seen, fail_on = folder
+    fail_on[0] = 'b'
+    before = open(os.path.join(out, 'scenery.json')).read()
+    with pytest.raises(ValueError, match='boom b'):
+        imp.water_pass(out, log=lambda s: None)
+    assert open(os.path.join(out, 'scenery.json')).read() == before
+    assert wet_rules.MANIFEST == 'scenery.json', 'a failed map does not leave a worker pointed at a private manifest'
+
+
+def test_the_progress_lines_count_to_n_of_n(folder, capsys):
+    out, *_ = folder
+    imp.water_pass(out, log=lambda s: None)
+    lines = [l for l in capsys.readouterr().out.splitlines() if l.startswith('field: wet rules') and ' of ' in l]
+    assert lines == ['field: wet rules a (1 of 3)', 'field: wet rules b (2 of 3)', 'field: wet rules c (3 of 3)']
+
+
+def test_the_walls_of_each_map_go_through_the_pool_and_say_their_lines(tmp_path, monkeypatch, capsys):
+    out = str(tmp_path)
+    json.dump({m: dict(scenes=[]) for m in MAPS}, open(os.path.join(out, 'scenery.json'), 'w'))
+    for m in MAPS:
+        json.dump(dict(res=1, grid=[[0.0]]), open(os.path.join(out, m + '_height.json'), 'w'))
+    monkeypatch.setattr(imp, 'world', lambda: MAPS)
+    monkeypatch.setattr(par, 'workers', lambda units=None, memory_each=0: 1)
+    written = []
+    monkeypatch.setattr(imp.wall_faces, 'write_walls', lambda out_, mid, entry, fm, ground, bc: written.append(mid) or [(1, 1)])
+    monkeypatch.setattr(imp, 'walls_without_no_cube', lambda out_, mid, cells, hj: cells)
+    monkeypatch.setattr(imp.prop_blocks, 'write_blocks', lambda out_, mid, entry, fm, log: written.append(mid + '-blocks'))
+    lines = []
+    imp.write_walls(out, log=lines.append)
+    assert written == ['a', 'a-blocks', 'b', 'b-blocks', 'c', 'c-blocks']
+    assert len(lines) == 3 and all('blocked cells with a side nothing shows' in l for l in lines)
+    walls = [l for l in capsys.readouterr().out.splitlines() if l.startswith('field: walls')]
+    assert walls == ['field: walls a (1 of 3)', 'field: walls b (2 of 3)', 'field: walls c (3 of 3)']
+
+
+def test_two_real_worker_processes_run_the_real_wet_rules_over_made_up_maps(tmp_path, monkeypatch):
+    """The pool really spawns (no stand-ins: they cannot cross into a worker): each worker gets the parent's world table, runs wet_unit, and the entries come back."""
+    out = str(tmp_path)
+    maps = {m: dict(id=m, tiles=['..', '..'], connections=[], warps=[]) for m in ('a', 'b')}
+    json.dump({m: dict(scenes=[]) for m in maps}, open(os.path.join(out, 'scenery.json'), 'w'))
+    for m in maps:
+        json.dump(dict(res=1, grid=[[0.0, 0.0], [0.0, 0.0]], holes=['00', '00'], ponds=[]), open(os.path.join(out, m + '_height.json'), 'w'))
+    monkeypatch.setattr(imp, 'world', lambda: maps)
+    monkeypatch.setattr(imp, 'one_level_per_body', lambda *a, **k: None)
+    monkeypatch.setattr(par, 'workers', lambda units=None, memory_each=0: 2)
+    lines = []
+    imp.water_pass(out, log=lines.append)
+    assert sorted(manifest(out)) == ['a', 'b']
+    assert not [f for f in os.listdir(out) if f.startswith('scenery-wet-')]

@@ -297,6 +297,25 @@ def test_shares_and_a_second_secondary_ride_on_the_row():
     two_status = dict(base, name='Mixed', secondaries=[{'chance': 10, 'status': 'brn'}, {'chance': 10, 'status': 'par'}])
     assert ca.effect_of(two_status)[0] is None
 
+def test_the_generated_header_counts_are_the_lists_lengths():
+    # the counts are made from the two lists in one place (document); no tracked file holds a number two changes could both edit
+    import json
+    doc = json.loads(ca.document({'a': {}, 'b': {}, 'c': {}}, {'d': 'why'}))
+    assert doc['counts'] == {'rows': 3, 'left': 1}
+    assert doc['counts'] == {'rows': len(doc['rows']), 'left': len(doc['left'])}
+
+
+def test_the_effect_and_special_lists_are_one_entry_per_line_and_sorted():
+    # two changes that each add an entry must not edit the same line, and a merge that interleaves them stays in order
+    src = pathlib.Path(ca.__file__).read_text(encoding='utf-8').replace('\r\n', '\n')
+    for name in ('NO_CODE_SPECIALS', 'MODERN_EFFECTS'):
+        start = src.index(name + ' = {\n')
+        body = src[start:src.index('\n}', start)].split('\n')[1:]
+        entries = [line.strip().rstrip(',').strip("'") for line in body]
+        assert all(line.startswith("    '") and line.endswith("',") for line in body), name + ': one quoted entry per line'
+        assert entries == sorted(entries) and len(entries) == len(set(entries)), name + ': sorted, no entry twice'
+
+
 if __name__ == '__main__':
     tests = [f for n, f in sorted(globals().items()) if n.startswith('test_')]
     for t in tests:

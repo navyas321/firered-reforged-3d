@@ -154,14 +154,16 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
     most a part process has held as each of its maps ends (its "field memory:" line, said by the process itself). A process that fails stops
     the run: the others are ended and the error raised. Returns nothing; scenery.json in `out` then holds the released maps' entries and
     each part's, in the parts' order.
-    `keep(part, made)` (an update that names some maps: import_letsgo_field.Cascade.keep) is asked once for each part, as soon as every part
-    it waits for is done and before it starts; `made` is the maps of the parts made and done in this run. None: the part is made. Else it is
+    `keep(part, made[, snapshots])` (an update that names some maps: import_letsgo_field.Cascade.keep) is asked once for each part, as soon as every part
+    it waits for is done or (edge-early) running with its edge final, and before it starts; `made` is the maps of the parts made and done in this run, and those
+    running with their edge final, whose folders are `snapshots` {map: the part's folder} (the argument is left out when there are none). None: the part is made. Else it is
     why the part is not made: it counts as done at once, its maps' files stay as `out` holds them, and `kept_line` is said. Unset, every
     part is made, as before."""
     deps = dependencies(parts, neighbours)
     # EDGE-EARLY: a part waits for the earlier parts it reads of only until each has said its edge data is final (`<map>_edge.done` in its folder), not until it
-    # ends; off in an update that asks `keep` (that decision reads files only a finished part leaves) and with FR3D_FIELD_EDGE_EARLY=0.
-    early = keep is None and os.environ.get('FR3D_FIELD_EDGE_EARLY', '1') != '0'
+    # ends; off with FR3D_FIELD_EDGE_EARLY=0. An update's `keep` (Cascade) is asked at that same moment: what it compares of a map still running is its
+    # edge snapshot (`<map>_edge.json`, `<map>_kept.json` in the part's folder), exactly the files the maps beside it read, equal to the final ones.
+    early = os.environ.get('FR3D_FIELD_EDGE_EARLY', '1') != '0'
     where = {m: i for i, part in enumerate(parts) for m in part}
     total = sum(len(p) for p in parts)
     bases = [sum(len(p) for p in parts[:j]) for j in range(len(parts))]
@@ -193,7 +195,7 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
 
     def edge_part(n):
         """The running part that makes map `n` when every map of it has said its edge data is final, else None."""
-        if not early or n in entries or n in base_entries:
+        if not early or n in entries:      # (a map in `base_entries` but made in this run, an update's, is still read from its snapshot: `out` holds the old files)
             return None
         k = where.get(n)
         if k is None or k not in running:
@@ -211,6 +213,7 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
         part = parts[j]
         part_out = os.path.join(work, 'part%d' % j, 'out')
         part_work = os.path.join(work, 'part%d' % j, 'work')
+        shutil.rmtree(os.path.join(work, 'part%d' % j), ignore_errors=True)      # what a run that died left (an edge marker of the old part) never stands for this one
         os.makedirs(part_out, exist_ok=True)
         os.makedirs(part_work, exist_ok=True)
         seeded = {}
@@ -317,7 +320,8 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
                     # Asked once, when every part it reads of is done (a part it does not wait for is later and never read): what decides
                     # is in files that no longer change. A part kept is done at once, so a later part that waits only for it is asked in this pass.
                     asked.add(j)
-                    why = keep(parts[j], set(made_maps))
+                    snaps = {m: running[d][2] for d in deps[j] if d in running for m in parts[d]}      # EDGE-EARLY: parts still running, their edge final
+                    why = keep(parts[j], set(made_maps) | set(snaps), snaps) if snaps else keep(parts[j], set(made_maps))
                     if why is not None:
                         pending.remove(j)
                         done.add(j)

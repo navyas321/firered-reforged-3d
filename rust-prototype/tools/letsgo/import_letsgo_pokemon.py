@@ -148,10 +148,10 @@ def kinds(root):
     return out
 
 
-def clips_for(pack, ride=True):
+def clips_for(pack, ride=True, files=None):
     """The clips the game plays, found by the names the pack's own animation config gives its files (BL-3124), and the
     Pokemon's riding motions where its config has a ride state (RideIdle, RideWalk, RideJump: ride_rule)."""
-    files = gfpak.read(pack)
+    files = gfpak.read(pack) if files is None else files
     named = anim_names.resolve(files, gfpak.name_hashes(pack))
     clips = clips_from_named(named)
     if ride:  # a Mega Evolution is a state of a battle: it is never ridden
@@ -223,7 +223,8 @@ def make_kind(job):
     ops, sizes = [], 0
     moves = height = None
     try:
-        clips = clips_for(pack, ride=not other)
+        files = gfpak.read(pack)      # once per kind: the clips and both conversions (the model and the shiny one) read it from here
+        clips = clips_for(pack, ride=not other, files=files)
         # A pack whose config names no battle or field wait: let the converter find Idle / Walk / Run by their
         # motion instead (battle clips then use Idle).
         by_motion = clips['Idle'] is None
@@ -231,7 +232,7 @@ def make_kind(job):
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         tmp = dst + '.new'
         info = char2glb.convert(pack, tmp, clips=None if by_motion else clips, size_rule=drawn_height,
-                                walk_floor_pct=WALK_FLOOR.get(key, (None,))[0], max_raise_m=MAX_RAISE_M.get(key, 0.10))
+                                walk_floor_pct=WALK_FLOOR.get(key, (None,))[0], max_raise_m=MAX_RAISE_M.get(key, 0.10), files=files)
         height = info['height']
         if 'Idle' not in info['clips']:
             os.remove(tmp)
@@ -276,7 +277,7 @@ def make_kind(job):
         sdst = os.path.join(models, key, key + '_shiny.glb')
         stmp = sdst + '.new'
         char2glb.convert(pack, stmp, clips=None if by_motion else clips, size_rule=drawn_height, shiny=True,
-                      max_raise_m=MAX_RAISE_M.get(key, 0.10))
+                      max_raise_m=MAX_RAISE_M.get(key, 0.10), files=files)
         sha = hashlib.sha256(open(stmp, 'rb').read()).hexdigest()
         if sha == sha256:
             os.remove(stmp)

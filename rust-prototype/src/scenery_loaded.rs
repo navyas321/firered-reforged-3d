@@ -36,6 +36,8 @@ pub(super) struct SceneryLoaded {
     /// One line per scenery.json entry of the map in view, with its state (`entry_line`): worked out only while pictures are being shot, so a picture that
     /// shows less than it should names which state lied.
     pub entries: Vec<String>,
+    /// tour-log: what the mesh nodes shown in the pictured maps lack (worked out only while pictures are being shot; `tour_counts`).
+    pub tour: TourCounts,
 }
 
 impl SceneryLoaded {
@@ -210,6 +212,175 @@ fn owned_unswapped(
         }
     }
     out
+}
+
+/// tour-log: the state of one picture a material binds (`pic_state`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Pic {
+    Present,
+    /// Not in the store and not on its way: never asked for, or let go (a dropped handle).
+    Missing,
+    Loading,
+    Failed,
+}
+
+/// The state of a picture handle in the store: present, still loading, failed, or missing (in no state the other log lines read).
+pub(super) fn pic_state(images: &Assets<Image>, server: &AssetServer, handle: &Handle<Image>) -> Pic {
+    if images.get(handle).is_some() {
+        return Pic::Present;
+    }
+    match server.load_state(handle) {
+        LoadState::Loading => Pic::Loading,
+        LoadState::Failed(_) => Pic::Failed,
+        _ => Pic::Missing,
+    }
+}
+
+/// What one shown mesh node lacks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct NodeFacts {
+    pub mesh_missing: bool,
+    pub material_missing: bool,
+    /// The base colour picture of its material: None when the material binds none (or is missing).
+    pub pic: Option<Pic>,
+    /// Its own flag is not Hidden but an ancestor hides it (inherited visibility false).
+    pub hidden_by_parent: bool,
+    /// Inherited visibility true but the view does not see it (view visibility false: culled by the frustum or a stale bounding box).
+    pub not_in_view: bool,
+    /// Its render layers share no layer with the camera's.
+    pub other_layers: bool,
+}
+
+/// The numbers of the tour-log line, over the mesh nodes shown (own flag not Hidden) in the pictured maps.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TourCounts {
+    pub nodes: usize,
+    pub meshes_missing: usize,
+    pub materials_missing: usize,
+    pub pictures_missing: usize,
+    pub pictures_loading: usize,
+    pub pictures_failed: usize,
+    pub hidden_by_parent: usize,
+    pub not_in_view: usize,
+    pub other_layers: usize,
+    /// The camera's render layers, written out.
+    pub camera_layers: String,
+}
+
+pub(super) fn tally(facts: &[NodeFacts], camera_layers: String) -> TourCounts {
+    let mut c = TourCounts { nodes: facts.len(), camera_layers, ..Default::default() };
+    for f in facts {
+        c.meshes_missing += usize::from(f.mesh_missing);
+        c.materials_missing += usize::from(f.material_missing);
+        match f.pic {
+            Some(Pic::Missing) => c.pictures_missing += 1,
+            Some(Pic::Loading) => c.pictures_loading += 1,
+            Some(Pic::Failed) => c.pictures_failed += 1,
+            _ => {}
+        }
+        c.hidden_by_parent += usize::from(f.hidden_by_parent);
+        c.not_in_view += usize::from(f.not_in_view);
+        c.other_layers += usize::from(f.other_layers);
+    }
+    c
+}
+
+/// The line a picture's log carries (the GPU copy of a picture lives in the render world and cannot be asked from here: `not in view` and the
+/// upload wait stand for it).
+pub(super) fn tour_line(camera: &str, c: &TourCounts) -> String {
+    format!(
+        "tour-log: {camera} meshes missing {}, materials missing {}, pictures missing {} loading {} failed {}, hidden by parent {}, not in view {} (nodes {}, camera layers {}, nodes on other layers {})",
+        c.meshes_missing, c.materials_missing, c.pictures_missing, c.pictures_loading, c.pictures_failed, c.hidden_by_parent, c.not_in_view, c.nodes, c.camera_layers, c.other_layers
+    )
+}
+
+type TourNodes<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Mesh3d,
+        &'static Visibility,
+        &'static InheritedVisibility,
+        &'static ViewVisibility,
+        Option<&'static bevy::camera::visibility::RenderLayers>,
+        Option<&'static MeshMaterial3d<StandardMaterial>>,
+        Option<&'static MeshMaterial3d<letsgo_material::FieldMaterial>>,
+    ),
+>;
+
+/// The facts of every mesh node under a scene of one of the `drawn` maps whose own flag is not Hidden.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn node_facts(
+    nodes: &TourNodes,
+    parents: &Query<&ChildOf>,
+    owners: &Query<&presentation::LetsGoScene>,
+    drawn: &HashSet<String>,
+    camera_layers: &bevy::camera::visibility::RenderLayers,
+    mesh_assets: &Assets<Mesh>,
+    standard: &Assets<StandardMaterial>,
+    field: Option<&Assets<letsgo_material::FieldMaterial>>,
+    images: &Assets<Image>,
+    server: &AssetServer,
+) -> Vec<NodeFacts> {
+    let mut out = Vec::new();
+    for (entity, mesh, own, inherited, view, layers, plain, lg) in nodes.iter() {
+        if *own == Visibility::Hidden {
+            continue;
+        }
+        let mut at = entity;
+        let owner = loop {
+            if let Ok(o) = owners.get(at) {
+                break Some(o.0.as_str());
+            }
+            match parents.get(at) {
+                Ok(p) => at = p.parent(),
+                Err(_) => break None,
+            }
+        };
+        if !owner.is_some_and(|m| drawn.contains(m)) {
+            continue;
+        }
+        let mut f = NodeFacts { mesh_missing: mesh_assets.get(&mesh.0).is_none(), ..Default::default() };
+        if let Some(m) = plain {
+            match standard.get(&m.0) {
+                None => f.material_missing = true,
+                Some(m) => f.pic = m.base_color_texture.as_ref().map(|h| pic_state(images, server, h)),
+            }
+        } else if let Some(m) = lg {
+            match field.and_then(|a| a.get(&m.0)) {
+                None => f.material_missing = true,
+                Some(m) => f.pic = m.base.base_color_texture.as_ref().map(|h| pic_state(images, server, h)),
+            }
+        }
+        f.hidden_by_parent = !inherited.get();
+        f.not_in_view = inherited.get() && !view.get();
+        f.other_layers = !layers.cloned().unwrap_or_default().intersects(camera_layers);
+        out.push(f);
+    }
+    out
+}
+
+/// tour-log: each frame while pictures are being shot, count what the shown mesh nodes of the pictured maps lack (`SceneryLoaded::tour`).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn tour_counts(
+    shots: Option<Res<super::world_shots::WorldShots>>,
+    s: Res<Simulation>,
+    mut out: ResMut<SceneryLoaded>,
+    nodes: TourNodes,
+    parents: Query<&ChildOf>,
+    owners: Query<&presentation::LetsGoScene>,
+    cameras: Query<(&Camera, Option<&bevy::camera::visibility::RenderLayers>), With<Camera3d>>,
+    (mesh_assets, standard, field, images, server): (Res<Assets<Mesh>>, Res<Assets<StandardMaterial>>, Option<Res<Assets<letsgo_material::FieldMaterial>>>, Res<Assets<Image>>, Res<AssetServer>),
+) {
+    if !shots.as_deref().is_some_and(|w| w.active()) {
+        return;
+    }
+    let map = s.game.map.clone();
+    let drawn: HashSet<String> = if s.world.map(&map).indoor { std::iter::once(map).collect() } else { presentation::in_view(&s.world, &map).0.into_iter().map(|(id, _)| id).collect() };
+    let layers = cameras.iter().find(|(c, _)| c.is_active).and_then(|(_, l)| l.cloned()).unwrap_or_default();
+    let facts = node_facts(&nodes, &parents, &owners, &drawn, &layers, &mesh_assets, &standard, field.as_deref(), &images, &server);
+    out.tour = tally(&facts, format!("{layers:?}"));
 }
 
 /// Works the verdict out each frame, after the place is built (`rebuild`), its scenes given their pieces and fitted.
@@ -716,5 +887,67 @@ mod tests {
         let (plain, dead) = &owned[&("pallet".to_string(), 0)];
         assert!(plain.is_empty(), "not a wait");
         assert_eq!(dead, &vec!["hedge".to_string()], "named as failed");
+    }
+
+    /// tour-log: a made-up world. A node whose picture handle was dropped counts as a missing picture, one still on its way as loading; a child of a
+    /// hidden parent counts as hidden by parent (its own flag is not Hidden); a shown node the view does not see counts as not in view; a node whose
+    /// mesh or material asset is gone counts as such; a node under another map or hidden by its own flag is not counted.
+    #[test]
+    fn the_tour_log_counts_what_shown_nodes_lack() {
+        use bevy::camera::visibility::RenderLayers;
+        let dir = std::env::temp_dir().join("tour-log-counts-probe");
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin { file_path: dir.to_string_lossy().into(), ..default() }))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<Image>();
+        let server = app.world().resource::<AssetServer>().clone();
+        let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(Mesh::from(Cuboid::default()));
+        let gone_mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(Mesh::from(Cuboid::default()));
+        app.world_mut().resource_mut::<Assets<Mesh>>().remove(&gone_mesh);
+        let present = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
+        let dropped = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
+        app.world_mut().resource_mut::<Assets<Image>>().remove(&dropped);
+        let loading: Handle<Image> = server.load("fx/loading-probe.png");
+        let mut material = |tex: Handle<Image>| app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial { base_color_texture: Some(tex), ..default() });
+        let (m_ok, m_dropped, m_loading) = (material(present), material(dropped), material(loading));
+        let gone_material = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
+        app.world_mut().resource_mut::<Assets<StandardMaterial>>().remove(&gone_material);
+        let root = |app: &mut App, map: &str, own: Visibility, inherited: InheritedVisibility| app.world_mut().spawn((presentation::LetsGoScene(map.to_string(), 0), own, inherited)).id();
+        let node = |app: &mut App, parent: Entity, mesh: &Handle<Mesh>, m: &Handle<StandardMaterial>, own: Visibility, inherited: InheritedVisibility| {
+            app.world_mut().spawn((ChildOf(parent), Mesh3d(mesh.clone()), MeshMaterial3d(m.clone()), own, inherited, ViewVisibility::default())).id()
+        };
+        let shown = root(&mut app, "pallet", Visibility::Inherited, InheritedVisibility::VISIBLE);
+        let hidden_root = root(&mut app, "pallet", Visibility::Hidden, InheritedVisibility::HIDDEN);
+        let other_map = root(&mut app, "route1", Visibility::Inherited, InheritedVisibility::VISIBLE);
+        node(&mut app, shown, &mesh, &m_ok, Visibility::Inherited, InheritedVisibility::VISIBLE); // fine, only not in view (default view visibility)
+        node(&mut app, shown, &mesh, &m_dropped, Visibility::Inherited, InheritedVisibility::VISIBLE); // dropped picture
+        node(&mut app, shown, &mesh, &m_loading, Visibility::Inherited, InheritedVisibility::VISIBLE); // picture still loading
+        node(&mut app, shown, &gone_mesh, &m_ok, Visibility::Inherited, InheritedVisibility::VISIBLE); // mesh asset gone
+        node(&mut app, shown, &mesh, &gone_material, Visibility::Inherited, InheritedVisibility::VISIBLE); // material asset gone
+        node(&mut app, hidden_root, &mesh, &m_ok, Visibility::Inherited, InheritedVisibility::HIDDEN); // child of a hidden parent
+        node(&mut app, shown, &mesh, &m_ok, Visibility::Hidden, InheritedVisibility::HIDDEN); // own flag hidden: not counted here
+        node(&mut app, other_map, &mesh, &m_dropped, Visibility::Inherited, InheritedVisibility::VISIBLE); // another map: not counted
+        let drawn: HashSet<String> = ["pallet".to_string()].into_iter().collect();
+        let counts = app
+            .world_mut()
+            .run_system_once(move |nodes: TourNodes, p: Query<&ChildOf>, o: Query<&presentation::LetsGoScene>, mesh_assets: Res<Assets<Mesh>>, standard: Res<Assets<StandardMaterial>>, images: Res<Assets<Image>>, server: Res<AssetServer>| {
+                tally(&node_facts(&nodes, &p, &o, &drawn, &RenderLayers::default(), &mesh_assets, &standard, None, &images, &server), "Layer0".into())
+            })
+            .unwrap();
+        // The hidden root has no Mesh3d; the parent of the sixth node is the hidden_root, whose own flag is Hidden but the NODE's own flag is Inherited.
+        assert_eq!(counts.nodes, 6, "{counts:?}");
+        assert_eq!(counts.meshes_missing, 1, "{counts:?}");
+        assert_eq!(counts.materials_missing, 1, "{counts:?}");
+        assert_eq!(counts.pictures_missing, 1, "a node with a dropped picture handle counts as missing: {counts:?}");
+        assert_eq!(counts.pictures_loading, 1, "{counts:?}");
+        assert_eq!(counts.pictures_failed, 0, "{counts:?}");
+        assert_eq!(counts.hidden_by_parent, 1, "a child of a hidden parent counts as hidden by parent: {counts:?}");
+        assert_eq!(counts.not_in_view, 5, "the five shown nodes the view does not see: {counts:?}");
+        assert_eq!(counts.other_layers, 0, "{counts:?}");
+        assert_eq!(
+            tour_line("viridian-02", &counts),
+            "tour-log: viridian-02 meshes missing 1, materials missing 1, pictures missing 1 loading 1 failed 0, hidden by parent 1, not in view 5 (nodes 6, camera layers Layer0, nodes on other layers 0)"
+        );
     }
 }
