@@ -271,6 +271,61 @@ def wall_keys_that_go(m, root, cave, covered):
     return {keys[i] for i in ground_cut.walls_that_go(tris, covered)}
 
 
+def seam_orphans(own, others, seam):
+    """seam-gap-closed (Route 18's teeth): the keys of the ground triangles of one model (`own`: [(key, ((x, z) x 3 in tiles))]) whose middle lies past
+    the model's `seam` (area_rules.beyond: left to the model on the other side) where NO triangle of the other models' ground (`others`: [((x, z) x 3)])
+    covers that middle. Left to a neighbour that draws nothing there, the triangle is in no file: its part on this side of the seam is a gap the sea shows
+    through. Such a triangle stays with the model that has it (the cut at the marked samples still takes what the game redraws)."""
+    import area_rules
+    buckets = {}
+    for tri in others:
+        for cx in range(int(min(p[0] for p in tri) // 1), int(max(p[0] for p in tri) // 1) + 1):
+            for cz in range(int(min(p[1] for p in tri) // 1), int(max(p[1] for p in tri) // 1) + 1):
+                buckets.setdefault((cx, cz), []).append(tri)
+
+    def inside(tri, x, z):
+        (ax, az), (bx, bz), (cx, cz) = tri
+        d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+        if abs(d) < 1e-12:
+            return False
+        u = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d
+        v = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d
+        return u >= -1e-9 and v >= -1e-9 and u + v <= 1 + 1e-9
+    out = set()
+    for key, tri in own:
+        x, z = sum(p[0] for p in tri) / 3, sum(p[1] for p in tri) / 3
+        if not area_rules.beyond(seam, x, z):
+            continue
+        if not any(inside(o, x, z) for o in buckets.get((int(x // 1), int(z // 1)), ())):
+            out.add(key)
+    return out
+
+
+def ground_tris_of(m, root, cave):
+    """The ground triangles of a model as ([(key, ((x, z) x 3 in tiles))]) with the keys `drop` is told (`area_rules.tri_key`); the ones `wall_keys_that_go` reads."""
+    import area_rules
+    tx, tz, s = root
+    fills = prop_fill_vertices(m, root, cave)
+    out = []
+    for gi, grp in enumerate(m['groups']):
+        mesh = m['meshes'][grp['mesh']]
+        n, cols = decode_vertices(mesh)
+        raw = cols[0]
+        fill = fills.get(gi, ())
+        for poly in mesh['polys']:
+            name = m['materials'][poly['material']]['name'] or ''
+            if not is_ground(name, cave) or _statue(m, grp, name):
+                continue
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                if f[t] in fill:
+                    continue
+                ids = f[t:t + 3]
+                out.append((area_rules.tri_key(sum(raw[v][0] for v in ids) / 3, sum(raw[v][2] for v in ids) / 3, max(raw[v][1] for v in ids)),
+                            tuple((raw[v][0] * s + tx, raw[v][2] * s + tz) for v in ids)))
+    return out
+
+
 def islet_keys_that_go(m, root, cave, in_water):
     """route21-shards: the keys (`area_rules.tri_key`, model units: what `drop` is told) of the ground model's triangles in a piece that stands on water cells only
     (`ground_cut.islet_groups_that_go`). The triangles judged are the ones `wall_keys_that_go` reads."""

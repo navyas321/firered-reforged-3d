@@ -144,3 +144,17 @@ def test_a_row_of_houses_that_holds_a_door_an_entry_took_is_not_taken_again():
     door = part(9, 'town011_00_obj/area07_minka/town009_00_doorway', (11.5, 12.5, 23.0, 23.4), first=0)
     _, rep = fit(row + [far, door], [entry((12, 24)), entry((9, 21))])
     assert [o['tile'] for o in rep['own_buildings']] == [], 'the row has its door: the entry (12, 24) takes that door and (9, 21) no second building out of the row'
+
+
+def test_every_group_of_a_building_an_entry_took_moves_with_it_when_its_front_lies_beyond_their_boxes():
+    """Cinnabar's Mansion: the door the rule sets is on the front of the lowest parts, and a porch group reaches 1.4 past the walls' boxes, so the door is more than
+    0.6 from the box of the body groups. The building is the groups the entry took: all of them are its own, none is left where it is, none is gone."""
+    body = part(1, 'town009_00_obj/p_yashiki/base', (4.0, 12.0, 0.0, 6.0))
+    roof = part(2, 'town009_00_obj/p_yashiki/roof', (4.5, 11.5, 0.0, 5.5))
+    porch = part(3, 'town009_00_obj/p_yashiki/porch', (7.0, 9.0, 6.0, 7.4), y=0.3)
+    parts = [body, roof, porch]
+    shift, rep = fit(parts, [entry((8, 3))])
+    assert [(o['tile'], o['groups']) for o in rep['own_buildings']] == [([8, 3], [1, 2, 3])], rep['own_buildings']
+    assert not rep['buildings_without_door'] and not rep['gone_parts'] and not rep['gone_buildings'], (rep['buildings_without_door'], rep['gone_parts'])
+    assert shift(body) == shift(roof) == shift(porch) != (0.0, 0.0), 'the whole building moves with its door'
+    assert {tuple(k) for k in rep['placed_parts']} == {(1, 0), (2, 0), (3, 0)}, 'and every group of it is a placed part'

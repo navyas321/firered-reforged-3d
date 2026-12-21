@@ -851,6 +851,12 @@ def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occ
         wbox = _walls_box(cl, box)
         inplace_why = ''
         wcells = standing_cells(cl, wbox) if max(box[1] - box[0], box[3] - box[2]) > DECOR_LONG else footprint_cells(wbox)      # OB-6: a long cluster by what it stands on
+        long_ = max(box[1] - box[0], box[3] - box[2]) > DECOR_LONG
+        if not wcells and long_ and 0 <= (box[0] + box[1]) / 2 < w and 0 <= (box[2] + box[3]) / 2 < h:
+            # OB-6: a long cluster that stands on no cell by the placement's measure (a canopy, thin pillars: no cell has half of its samples under them) is in nothing's
+            # way; it stays where the model has it (Route 23's two colonnades were left out whole as 'no building touched'). SF-5 cuts what stands over a walked cell.
+            stay |= {p['key'] for p in cl}
+            continue
         if wcells:
             unfit = [(x, z) for x, z in wcells if not (0 <= x < w and 0 <= z < h and fm['tiles'][z][x] == 'X' and (x, z) not in entry_cells)]
             if unfit:
@@ -2457,6 +2463,16 @@ def _blocked_group(fm, cell):
     return group
 
 
+def block_cover(mds, cover):
+    """A piece fitted onto its block (rule F) stands on every cell of that block, so no filler stands in it: the fountain's oval basin leaves the block's corner cells under
+    half covered and a stone stood in each. Sets each fitted block's cells (`md['block_cells']`) to covered whole in `cover` ([row][column])."""
+    for md in mds:
+        for x, z in md.get('block_cells', ()):
+            if 0 <= z < len(cover) and 0 <= x < len(cover[z]):
+                cover[z][x] = 1.0
+    return cover
+
+
 def block_fit(cluster, fm, ground, free=(), lift=None):
     """Rule F (OVER-WALKED-CELLS-1221), a fountain or any standing piece no entry places: its BLOCK is the 4-joined group of blocked cells (no water) that holds the cell
     under the middle of its low samples (none there, or a group of more than twice the piece's box: no block). The piece's low box is centred on the block's box and
@@ -2484,7 +2500,7 @@ def block_fit(cluster, fm, ground, free=(), lift=None):
     if kx < BLOCK_FIT_MIN or kz < BLOCK_FIT_MIN:
         return None
     cx, cz = (min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2
-    fit = dict(cx=cx, cz=cz, kx=kx, kz=kz, dx=(bx0 + bx1) / 2 - cx, dz=(bz0 + bz1) / 2 - cz)
+    fit = dict(cx=cx, cz=cz, kx=kx, kz=kz, dx=(bx0 + bx1) / 2 - cx, dz=(bz0 + bz1) / 2 - cz, group=sorted(group))
     if over_walked([moved_part(p, fit) for p in parts], fm, ground, free, lift):
         return None
     return fit
@@ -3624,6 +3640,17 @@ def is_ceiling(p):
     """seafoam-b3f-plates: a part drawn wholly in a cave's ceiling picture (`tenjo*`, the model's roof over the cave) is no rock: Seafoam's 1F, B1F, B2F
     and B3F fills were every one a ceiling piece (322, 292, 258, 371), a slab or a cube of the roof stood on a blocked cell of the floor."""
     return bool(p['tris']) and all((name or '').lower().startswith('tenjo') for name, _ in p['tris'])
+
+
+def has_grass(p):
+    """A part with a grass, lawn or leaf material on any of its triangles (the kinds table: `scenery_kinds.is_grass`, `is_foliage`; a material name `a|b` names two)."""
+    return any(scenery_kinds.is_grass(seg) or scenery_kinds.is_foliage(seg) for n, _ in p['tris'] for seg in str(n).split('|'))
+
+
+def bare_stones(cave, rocks_by_model):
+    """In a cave a fill takes no stone with grass or leaves on it (Route 20's rock01_com_grass01_com stood in Seafoam's ice): [(model, rocks)] with those parts left out of each model's
+    rocks. A bare rock of the same outdoor model stays, and a cell whose every stone had grass takes the nearest bare one that fits (the fill's own choice among what is left)."""
+    return [(n, [p for p in rocks if not has_grass(p)]) for n, rocks in rocks_by_model] if cave else list(rocks_by_model)
 
 
 def boulders(parts, cave=False):

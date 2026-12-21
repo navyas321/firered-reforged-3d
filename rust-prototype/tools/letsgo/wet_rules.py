@@ -1129,7 +1129,7 @@ def own_side_closes(index, ends, d, level):
     return ('over', foot, max(back, 0.0))
 
 
-def bank_faces(tiles, levels, ground, sides=None, ponds=frozenset(), closes=None, decked=None):
+def bank_faces(tiles, levels, ground, sides=None, ponds=frozenset(), closes=None, decked=None, deck_over=None):
     """W8 (BUG-c3924eae, v3, count 4): [(a, b, top_a, top_b, bottom, (dx, dz))]: for each land cell beside a FireRed water cell whose drawn ground stands over
     the water, a vertical face on the cells' shared line from the ground's edge down to SHORE_DOWN under the water. `levels`: {(x, z): the water's level}
     of the map's water cells; `ground`: GroundAt.at. The face looks toward the water. `sides(ends, (dx, dz))`: how low the land's own side reaches there
@@ -1141,7 +1141,10 @@ def bank_faces(tiles, levels, ground, sides=None, ponds=frozenset(), closes=None
     behind its line gets a RETURN face, from its end straight into the land to that side: same top and foot, the same normal.
     BANK-UNDER-DECK: `decked(x, z)`: a pier's deck stands over the land at that place and no ground is drawn there. A face stands at the edge of land the files draw; an edge whose land
     beside it (the middle and both ends, a little in) is all decked has none: the face stood under the deck, half a tile in from its edge, and showed below it as a torn wedge
-    (Vermilion's pier front)."""
+    (Vermilion's pier front).
+    BANK-ENDS-AT-THE-DECK (bank-loose-parts): `deck_over(x, z)`: a pier's deck stands over that place, ground drawn there or not. A face whose line, middle and both ends, is under
+    the deck on BOTH sides (the land's and the water's, a little in) stands wholly under it: it is not drawn. Its upper edge lay half a tile in from the deck's edge and showed
+    in the gap between the deck and the water as a torn wedge, also where the pier's own white tiles are ground (Vermilion's pier front, the first rule's cell with ground)."""
     w, h = len(tiles[0]), len(tiles)
     out = []
     kept = {}      # a closed edge of a pond's ring: (the line's end point) -> [(direction into the land, how far behind)]
@@ -1160,6 +1163,8 @@ def bank_faces(tiles, levels, ground, sides=None, ponds=frozenset(), closes=None
             if all(t is None for t in tops):
                 continue
             if decked is not None and all(decked(px + dx * 0.05, pz + dz * 0.05) for px, pz in ends + [(bx, bz)]):
+                continue
+            if deck_over is not None and all(deck_over(px + sd * dx * 0.05, pz + sd * dz * 0.05) for px, pz in ends + [(bx, bz)] for sd in (1, -1)):
                 continue
             tops = [lv if t is None else t for t in tops]
             pond = (cx, cz) in ponds and closes is not None
@@ -2625,8 +2630,9 @@ def bank_step(out, mid, fm, files, entry, heights, res, water, log, skip_present
     # BANK-UNDER-DECK: a pier's deck over land with no ground of its own gets no face under it (Vermilion's pier front)
     decks = GroundAt(files, decks=True)
     decked = lambda x, z: bool(decks.at(x, z)) and not drawn.at(x, z)
+    deck_over = lambda x, z: bool(decks.at(x, z))      # BANK-ENDS-AT-THE-DECK: the deck over both sides of a face, ground or not
     faces = bank_faces(fm['tiles'], levels, top_at, lambda ends, d: own_side_foot(own, ends, d), ponds=ponds,
-                       closes=lambda ends, d, lv: own_side_closes(own, ends, d, lv), decked=decked) if (material or pond_materials) else []
+                       closes=lambda ends, d, lv: own_side_closes(own, ends, d, lv), decked=decked, deck_over=deck_over) if (material or pond_materials) else []
     if faces and skip_present:
         walls = []
         for f in files:

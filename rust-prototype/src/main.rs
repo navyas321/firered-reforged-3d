@@ -204,7 +204,7 @@ use bevy::{
 };
 use firered_native_prototype::{Cell, Game, Input, TICK_HZ, World};
 use std::path::PathBuf;
-use fr3d_app_base::{FIELD_SKY, Hud, Own, PlayerPart, Preferences, RENDER_ASSET_BYTES_PER_FRAME, SceneCamera, Simulation, SpeedHint, TEST_FLAGS, TextPanel, cell_position, font_safe, next_game_speed, test_run};
+use fr3d_app_base::{FIELD_SKY, Hud, Own, PlayerPart, Preferences, DARK_ASSET_BYTES_PER_FRAME, RENDER_ASSET_BYTES_PER_FRAME, SceneCamera, Simulation, SpeedHint, TEST_FLAGS, TextPanel, cell_position, font_safe, next_game_speed, test_run};
 
 /// Whether this run uses GPU preprocessing (BL-3098, D-255): the player's setting, unless the hidden
 /// `--no-gpu-preprocessing` switch (BL-3081's measurements) turns it off for this run.

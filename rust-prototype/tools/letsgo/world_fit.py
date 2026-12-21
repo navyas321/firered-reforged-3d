@@ -513,7 +513,7 @@ def own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, li
                      else [(p['group'], p['first']) for p in bparts[r]])
             found.append(d)
             door_i, how = len(found) - 1, 'the middle of the front of its walls (%s)' % side
-        found[door_i] = dict(found[door_i], ob2=True)      # (OB-5: place_building asks more of a building an entry took by this rule)
+        found[door_i] = dict(found[door_i], ob2=True, own_groups=sorted(buildings[r]))      # (OB-5: place_building asks more of a building an entry took by this rule; own_groups: the groups it is)
         pairs[door_i] = j
         taken_t.add(j)
         taken_b.add(r)
@@ -592,6 +592,12 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=
                   and not str(found[i].get('node', '')).startswith('own_building:row')]      # (a row of houses is a part of a big group: no group is its)
         if len(inside) == 1:
             owner[gi] = inside[0]
+    # OB-2: a building an entry took is those groups, whatever the box of each says of its door (the door on the front of the lowest parts lies beyond the boxes of
+    # the groups behind a porch: Cinnabar's Mansion kept two of six groups and lost the rest).
+    for k, (i, _, _) in enumerate(moves):
+        for g in found[i].get('own_groups', ()):
+            if g in groups:
+                owner[g] = k
     rects = {}
     for gi, k in owner.items():
         x0, x1, z0, z1 = _bbox(groups[gi])
