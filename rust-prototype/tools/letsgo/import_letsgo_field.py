@@ -527,6 +527,23 @@ def level_rock_borders(fm, grid, res, maps, made, log=print):
 STAIRS = 0x2A      # CE-4: FireRed's rock stairs (a behavior): a rise between two levels, like a ledge, never levelled across
 
 
+def uncut_near_holes(md, fm, w, h, res, grid, offset, cut_mark, walk_holes, log, mid):
+    """ground-holes-uncut: `cut_mark` less the holes `ground_cut.near_holes` frees (terrain.stand_off reads the model's ground under each sample)."""
+    off = terrain.stand_off(md['rec']['m'], md['root'], w, h, res, grid, offset)
+    wet = terrain.water_mask([md['rec']['m']], md['root'], w, h, res)
+    ledges = {(x, z) for z, row in enumerate(fm['tiles']) for x, t in enumerate(row) if t == 'L'} | set(stairs_cells(fm))
+    never = set(walk_holes or ())
+    for j, row in enumerate(cut_mark):
+        for i, on in enumerate(row):
+            if on and (wet[j][i] or (i // res, j // res) in ledges):
+                never.add((i, j))
+    freed = ground_cut.near_holes(cut_mark, off, never)
+    n = sum(map(sum, freed))
+    if n:
+        log(f"{mid}: ground-holes-uncut: {n} marked sample(s) are no hole: the model's own ground stands within {ground_cut.NEAR} of the walked height under the whole hole")
+    return ground_cut.without_freed(cut_mark, freed)
+
+
 def stairs_cells(fm):
     """CE-4: the cells with FireRed's rock stairs behavior (0x2A)."""
     behaviors = fm.get('behaviors')
@@ -5274,6 +5291,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 walk_holes.intersection_update(left)
                 if before != len(walk_holes):
                     log(f"{mid}: one drawer a sample: {before - len(walk_holes)} of {before} walk hole(s) are no hole: the model's own ground already stands at the walking height there")
+        if cut_mark is not None and not firered:
+            # ground-holes-uncut (design GROUND-HOLES-1221): a hole the model's own ground stands within NEAR of the walked height under in every one of its
+            # samples needs no cut: it stays the model's, whole. Never a walk hole, a sample under the model's water, or a ledge or stairs cell.
+            cut_mark = uncut_near_holes(md, fm, w, h, res, grid, md['offset'] + map_offset, cut_mark, walk_holes, log, mid)
         if cut_mark is not None:
             # vp-ledge-run-one-drawer: along one ledge run the game's sheet is one piece: the mark is closed between its first and last marked sample
             cut_mark = ground_cut.close_ledge_runs(cut_mark, res, ground_cut.ledge_runs(fm), lambda cx, cz: area_rules.walkable(fm, cx, cz))
