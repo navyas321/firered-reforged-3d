@@ -4449,6 +4449,8 @@ pub(super) struct TerrainAhead {
     held: Vec<u64>,
     /// The map the pieces are in the frame of.
     frame: String,
+    /// Maps a crossing found in view with no terrain made, left to `build_ahead` (`terrain_waits_for_slices`); a rebuild sets them.
+    late: Vec<String>,
 }
 struct AheadJob {
     id: String,
@@ -4535,7 +4537,11 @@ pub(super) fn build_ahead(
         return;
     }
     let cur = s.game.map.clone();
-    let plan = if s.world.map(&cur).indoor || !kit.ready { Vec::new() } else { ahead_plan(&s, &scenery, &preferences, ahead_limit(!ahead.held.is_empty(), pace.0)) };
+    let mut plan = if s.world.map(&cur).indoor || !kit.ready { Vec::new() } else { ahead_plan(&s, &scenery, &preferences, ahead_limit(!ahead.held.is_empty(), pace.0)) };
+    if !ahead.late.is_empty() {
+        let in_now: Vec<String> = in_view(&s.world, &cur).0.into_iter().map(|(id, _)| id).collect();
+        late_plan(&mut plan, &ahead.late, &ahead.ready, &in_now, &cur);
+    }
     if ahead.frame != cur {
         // (the map changed without a rebuild having cleared it: a door; the pieces went with the rebuild)
         ahead.clear();
@@ -4739,6 +4745,21 @@ fn scene_moves(held: &[u64], plan: &[(String, String)]) -> (Vec<u64>, Option<usi
     let gone = held.iter().copied().filter(|t| !planned.contains(t)).collect();
     let make = planned.iter().position(|t| !held.contains(t));
     (gone, make)
+}
+/// BUG-24511ded (map-pause-left): the ground of a map newly in view that `build_ahead` did not finish when the player crossed was made
+/// whole on the crossing's own frame (80 to 130 ms of mesh building in the logs of the crossings). A map that is not the one the player
+/// stands in is a map beyond it: it waits (`TerrainAhead::late`) and `build_ahead` makes it a slice a frame, as it did before the border.
+fn terrain_waits_for_slices(crossing: bool, id: &str, current: &str, adopted: bool) -> bool {
+    crossing && id != current && !adopted
+}
+/// The maps `build_ahead` goes on with after a crossing (`late`): those still in view of the map the player is on (`in_view_now`) whose
+/// terrain is not whole yet (`ready`: map tags), each in the view of the map he is on. First after the maps the border plan names.
+fn late_plan(plan: &mut Vec<(String, String)>, late: &[String], ready: &[u64], in_view_now: &[String], current: &str) {
+    for id in late {
+        if in_view_now.contains(id) && !ready.contains(&map_tag(id)) && !plan.iter().any(|(k, _)| k == id) {
+            plan.push((id.clone(), current.to_string()));
+        }
+    }
 }
 /// At a crossing: whether the pieces made ahead with this tag are kept (their map is drawn from the new place).
 fn adopts(tag: u64, wanted: &[u64]) -> bool {
@@ -6238,6 +6259,9 @@ pub(super) fn rebuild(
     // their places and parts instead of made again (a neighbour's person is the map's own person across the border, and back).
     let mut scenery_adopted: Vec<u64> = Vec::new();
     let cur_tag = map_tag(&m.id);
+    // The maps the last crossing left to `build_ahead`: the rebuild made their scenery under the same tag as the ground made since, so a whole one is drawn
+    // already, scenery and all (never made a second time).
+    let was_late: Vec<u64> = ahead.late.iter().map(|id| map_tag(id)).collect();
     let mut kept_people: Vec<(PersonKey, Entity)> = Vec::new();
     // The border fill made ahead for this view (`BorderAhead`, in this map's frame) is taken at a crossing; any other goes.
     let fill_ahead = border_ahead.take(&m.id).filter(|_| crossing);
@@ -6276,6 +6300,9 @@ pub(super) fn rebuild(
                     if !adopted.contains(&p.0) {
                         adopted.push(p.0);
                     }
+                    if was_late.contains(&p.0) && !drawn.contains(&p.0) {
+                        drawn.push(p.0);
+                    }
                 } else {
                     c.entity(e).despawn();
                 }
@@ -6290,6 +6317,7 @@ pub(super) fn rebuild(
         }
     }
     ahead.clear();
+    ahead.late.clear();
     scene_ahead.clear();
     // A map's Let's Go scenes are kept while the map is drawn (moved with the origin at a crossing), and despawned the frame it is not
     // (held-map-set: `keep_scenes` let go of its files the same frame, so its meshes and pictures go with its last entity).
@@ -6345,12 +6373,17 @@ pub(super) fn rebuild(
             let ground = if lg { scenery.heights.get(id.as_str()) } else { None };
             let own = lg && scenery.own_ground.contains(id.as_str());
             let tint = ground_tint(&s.world, &scenery, id);
-            if (!lg || overlay) && !adopted.contains(&map_tag(id)) {
+            // BUG-24511ded: a map beyond the one the player is in, whose terrain was not finished ahead, is made a slice a frame after the crossing.
+            let waits = kit.ready && terrain_wanted(&scenery, &preferences, id) && terrain_waits_for_slices(crossing, id, &m.id, adopted.contains(&map_tag(id)));
+            if waits {
+                ahead.late.push(id.clone());
+            }
+            if (!lg || overlay) && !adopted.contains(&map_tag(id)) && !waits {
                 if let (true, Some(g)) = (own, ground) {
                     timed!(sp.terrain, spawn_own_ground(&mut c, &a, &mut meshes, map, g, &tint));
                 }
             }
-            if let (true, Some(g), false) = (lg && kit.ready, ground, adopted.contains(&map_tag(id))) {
+            if let (true, Some(g), false, false) = (lg && kit.ready, ground, adopted.contains(&map_tag(id)), waits) {
                 // The ground of the map beside this one at a point of this map's frame.
                 let beyond = |x: f32, z: f32| {
                     cell_anywhere(&s.world, &maps, x + o.x, z + o.z)
@@ -10135,6 +10168,30 @@ mod ahead_reach_tests {
         assert_eq!(ahead_limit(false, 16), AHEAD_NEAR);
         assert_eq!(ahead_limit(true, 16), AHEAD_DROP);
         assert_eq!(ahead_limit(false, 4), 32);
+    }
+
+    /// map-pause-left: the ground of a map beyond the one the player crosses into, that was not finished ahead, was made whole on the crossing's own frame
+    /// (80 to 130 ms in the logs); it waits for `build_ahead`'s slices. The map he stands in, a map whose ground is whole, and every other rebuild are as before.
+    #[test]
+    fn a_crossing_leaves_the_ground_of_a_map_beyond_to_slices() {
+        assert!(terrain_waits_for_slices(true, "viridian_city", "route1", false), "a map beyond, not finished ahead: it waits");
+        assert!(!terrain_waits_for_slices(true, "route1", "route1", false), "the map the player stands in is made on the frame");
+        assert!(!terrain_waits_for_slices(true, "viridian_city", "route1", true), "a map whose ground was made ahead is kept");
+        assert!(!terrain_waits_for_slices(false, "viridian_city", "route1", false), "a door, a new game or a setting makes every map as before");
+    }
+
+    /// The maps left late are planned while they stay in view and are not whole, after the border's own plan, each in the view of the map he is on.
+    #[test]
+    fn the_maps_left_late_are_planned_while_in_view_and_not_whole() {
+        let mut plan = vec![("route2".to_string(), "viridian_city".to_string())];
+        let late = vec!["pewter".to_string(), "route2".to_string(), "route22".to_string(), "route21".to_string()];
+        let in_view_now = vec!["route1".to_string(), "pewter".to_string(), "route2".to_string(), "route22".to_string()];
+        late_plan(&mut plan, &late, &[map_tag("route22")], &in_view_now, "route1");
+        assert_eq!(plan, vec![("route2".to_string(), "viridian_city".to_string()), ("pewter".to_string(), "route1".to_string())],
+            "pewter is late and in view; route2 is planned already; route22 is whole; route21 is no longer in view");
+        let mut none = Vec::new();
+        late_plan(&mut none, &[], &[], &in_view_now, "route1");
+        assert!(none.is_empty());
     }
 
     /// The pace the planners read: free movement's tiles a second (60 ticks / pace), else the step under way, else nothing (the last is kept).
