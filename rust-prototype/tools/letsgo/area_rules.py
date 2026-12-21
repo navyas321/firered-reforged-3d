@@ -1771,7 +1771,9 @@ def fence_cut(parts, fm, ground, free=(), lift=None, others=()):
         for n, tri in p['tris']:
             g = ground(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
             own = world_fit.low_samples(tri, g - dy)
-            owner.append((tri, own))
+            # a triangle is taken away by any sample it has over a cut cell, at any height up to head: a rail or a post's foot under the census line (0.25) is
+            # part of the same fence (tour-05 Route 8: the lower rail lay on the grass). The cells themselves are still named by the samples above the line.
+            owner.append((tri, own | world_fit.low_samples(tri, g - dy, high=-1e9)))
             for sx, sz in own:
                 samples.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), set()).add((sx, sz))
     free = set(free)
