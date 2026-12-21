@@ -65,7 +65,7 @@ def test_caves_with_w_only_keep_their_water():
 
 # --- the row's map list comes from the rule (CAVE-FALLS-STAIRS part W, #1447) ---
 ROW = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery', 'cave-currents-and-falls-are-water.json')
-WORLD = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'data', 'world.json')
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def _before_model(fm):
@@ -83,7 +83,8 @@ def _before_sevii(fm):
 
 def _world():
     import json
-    return {m['id']: m for m in json.load(open(WORLD, encoding='utf-8'))['maps']}
+    import game_data
+    return {m['id']: m for m in json.load(open(game_data.data_file('world.json', os.path.dirname(os.path.dirname(HERE))), encoding='utf-8'))['maps']}
 
 
 def _maps_the_rule_changes():
