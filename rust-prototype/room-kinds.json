@@ -487,7 +487,10 @@
    "letsgo": [],
    "in": {
     "PokemonCenter": {
-     "none": true
+     "made": "firstaid"
+    },
+    "TrainerTower": {
+     "made": "firstaid"
     }
    }
   },

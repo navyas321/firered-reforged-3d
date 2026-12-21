@@ -3402,6 +3402,39 @@ def porthole_piece(out, w, d):
                              ("glass", (0.20, 0.34, 0.48, 1.0), [("disc", 0.0, cy, 0.0, glass, depth + 0.012, 20)])])
 
 
+def machine_piece(out, w, d):
+    """kp-room-furniture: a machine made by rule where the room's own model has none (the Vermilion Gym): a grey cabinet on FireRed's cells (`w` x `d`
+    cells less a hand's width each side), a dark panel with a lit strip on its south face, a vent on top. Floor at y = 0, one cell to a metre."""
+    hx, hz, h = max(w - 0.2, 0.3) / 2, max(d - 0.2, 0.3) / 2, 1.1
+    body = [((-hx, 0.0, -hz), (hx, h, hz))]
+    panel = [((-hx * 0.8, h * 0.45, hz), (hx * 0.8, h * 0.85, hz + 0.02))]
+    strip = [((-hx * 0.6, h * 0.55, hz + 0.02), (hx * 0.6, h * 0.62, hz + 0.03))]
+    top = [((-hx * 0.5, h, -hz * 0.5), (hx * 0.5, h + 0.06, hz * 0.5))]
+    return _made_parts(out, [("body", (0.62, 0.64, 0.68, 1.0), body), ("panel", (0.12, 0.14, 0.18, 1.0), panel),
+                             ("strip", (0.45, 0.95, 0.60, 1.0), strip), ("vent", (0.30, 0.32, 0.36, 1.0), top)])
+
+
+def firstaid_piece(out, w, d):
+    """The Pokemon Centers' first-aid box (FireRed's red-cross box on the counter; Let's Go has none, D-1288 drew nothing, the owner 16:15 reversed it): made by rule on
+    its cell, a white case 0.6 of the cell wide and 0.3 high standing on the counter (0.9 up), a red cross on its south face and a darker lid. `w`, `d` are the cells."""
+    hx, hz = min(max(w, 1.0) * 0.3, 0.4), min(max(d, 1.0) * 0.2, 0.3)
+    y0, y1 = 0.9, 1.2
+    case = [((-hx, y0, -hz), (hx, y1, hz))]
+    lid = [((-hx * 1.04, y1, -hz * 1.04), (hx * 1.04, y1 + 0.03, hz * 1.04))]
+    cross = [((-0.04, y0 + 0.05, hz), (0.04, y1 - 0.05, hz + 0.01)), ((-0.11, y0 + 0.11, hz), (0.11, y0 + 0.19, hz + 0.01))]
+    return _made_parts(out, [("case", (0.93, 0.93, 0.90, 1.0), case), ("lid", (0.70, 0.70, 0.68, 1.0), lid), ("cross", (0.80, 0.10, 0.10, 1.0), cross)])
+
+
+def statue_piece(out, w, d):
+    """kp-room-furniture: a statue made by rule where the room's own model has none (the Trainer Tower lobby's, on its plinth): a stone plinth on FireRed's
+    cells (`w` x `d` cells less a hand's width), a stone figure on it, shoulders and head, a metre and a half over the plinth. Floor at y = 0."""
+    hx, hz = max(w - 0.2, 0.3) / 2, max(d - 0.2, 0.3) / 2
+    plinth = [((-hx, 0.0, -hz), (hx, 0.45, hz))]
+    fx, fz = min(hx, hz) * 0.5, min(hx, hz) * 0.35
+    figure = [((-fx, 0.45, -fz), (fx, 1.35, fz)), ((-fx * 1.3, 1.0, -fz), (fx * 1.3, 1.35, fz)), ((-fx * 0.45, 1.35, -fz * 0.8), (fx * 0.45, 1.75, fz * 0.8))]
+    return _made_parts(out, [("plinth", (0.58, 0.56, 0.52, 1.0), plinth), ("figure", (0.72, 0.70, 0.66, 1.0), figure)])
+
+
 def glb_box(path):
     """The (min, max) corners of every position a glb holds, in its own units."""
     import struct
@@ -3980,12 +4013,17 @@ def make_rooms(run, rooms, log=print, announce=None):
             info = scoped(table["kinds"][kind], name)
             if info["class"] == "structure" and kind not in ("stairs", "stairs up", "stairs down", "escalator up", "escalator down"):
                 continue
-            if info.get("made") in ("beam", "door", "porthole"):
+            if info.get("made") in ("beam", "door", "porthole", "firstaid"):
                 made_here[kind] = want
                 continue
             if info.get("none"):
                 # D-1288: Let's Go has no such thing (the Centers' first-aid box): nothing is drawn on its cell, the counter under it stays.
                 log(f"rooms: {name}: {kind}: Let's Go has no piece of its own for it (D-1288): nothing is drawn")
+                continue
+            if made_how(rooms_data, name, kind):
+                # kp-room-furniture (12-21, owner 16:15: nothing of FireRed's furniture is left out): a room whose own model has no such thing is not given a
+                # stand-in from another room (the Trainer Tower lobby's statue was the Champion room's): the piece is made here by rule, on FireRed's cells.
+                made_here[kind] = want
                 continue
             stairs = info["class"] == "structure"
             words = list(STAIR_WORDS) if stairs else info["letsgo"]
@@ -4445,10 +4483,13 @@ def make_rooms(run, rooms, log=print, announce=None):
         for kind, want in sorted(made_here.items()):
             bw, bd = want_of.get(kind, want[:2])
             file = f"{stem}_{re.sub(r'[^a-z0-9]+', '_', kind.lower())}.glb"
-            how = table["kinds"][kind]["made"]
-            size, ys = {"beam": beam_piece, "door": door_piece, "porthole": porthole_piece}[how](os.path.join(dest, file), bw, bd)
+            how = made_how(rooms_data, name, kind) or scoped(table["kinds"][kind], name)["made"]
+            size, ys = {"beam": beam_piece, "door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece}[how](os.path.join(dest, file), bw, bd)
             entry["pieces"][kind] = {"path": "letsgo/rooms/" + file, "source": "made:" + how,
-                                     "found": "made by rule (RC-28): Let's Go's Gym has no beam part" if how == "beam" else "made by rule (S1): the S.S. ANNE's rooms have no " + how + " part of their own",
+                                     "found": ("made by rule (RC-28): Let's Go's Gym has no beam part" if how == "beam" else
+                                               f"made by rule (kp-room-furniture): the room's own model has no {how} part, and none is taken from another room" if how in ("machine", "statue") else
+                                               "made by rule (D-1288, owner 16:15): Let's Go has no first-aid box, and the Center's cell is not left bare" if how == "firstaid" else
+                                               "made by rule (S1): the S.S. ANNE's rooms have no " + how + " part of their own"),
                                      "size": size, "y": ys, "side": sides.get(kind, "south"),
                                      "want": [round(bw, 3), round(bd, 3)], "counted": [1.0, 1.0], "worst": 1.0}
             log(f"rooms: {name}: {kind} <- made:{how} ({bw} x {bd} cells)")
@@ -4894,6 +4935,15 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             f.write(json.dumps(data, indent=1) + chr(10))
         log(f"rooms: pinned {wanted} in room-plans-released.json")
     return manifest
+
+
+def made_how(rooms_data, name, kind):
+    """How the rooms table's `made_by_rule` list has this kind of this room made (`machine`, `statue`), or None: the room's own model has no part of the kind,
+    so the piece is made by rule on FireRed's cells, whatever the pinned release or the search would have taken from another room."""
+    for r in rooms_data.get("made_by_rule", []):
+        if r["map"] == name and r["kind"] == kind:
+            return r["how"]
+    return None
 
 
 def fr_kind_at(fr, table, at, corrections=(), name=None):

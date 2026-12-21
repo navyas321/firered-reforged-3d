@@ -353,5 +353,9 @@
   {"map": "FourIsland_Mart", "at": [3, 2], "piece": "t009fs01/t009fs01_00:counter_01", "quarter": 0, "why": "0.17.4: the Mart's counter is Let's Go's own counter (its wood top and body, one bar laid once along each arm of FireRed's counter), no gap in the run"},
   {"map": "SixIsland_Mart", "at": [3, 2], "piece": "t009fs01/t009fs01_00:counter_01", "quarter": 0, "why": "0.17.4: the Mart's counter is Let's Go's own counter (its wood top and body, one bar laid once along each arm of FireRed's counter), no gap in the run"},
   {"map": "SevenIsland_Mart", "at": [3, 2], "piece": "t009fs01/t009fs01_00:counter_01", "quarter": 0, "why": "0.17.4: the Mart's counter is Let's Go's own counter (its wood top and body, one bar laid once along each arm of FireRed's counter), no gap in the run"}
-]
+],
+ "made_by_rule": [
+  {"map": "TrainerTower_Lobby", "kind": "statue", "how": "statue", "why": "kp-room-furniture: the lobby's own model has no statue part (it holds fountain_L and fountain_R, which stand as the model has them); the Champion room's statue, pinned there from the release, was a stand-in from another room. The statue is made by rule on its plinth cell."},
+  {"map": "VermilionCity_Gym", "kind": "machine", "how": "machine", "why": "kp-room-furniture: the gym's own model has no machine part; the search took the Trainer Tower's machine_08 ('anywhere', worst 0.55), a stand-in from another room with a part hung 0.63 to 1.59 m up. The machine is made by rule on FireRed's cells."}
+ ]
 }
