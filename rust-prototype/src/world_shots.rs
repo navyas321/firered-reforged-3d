@@ -599,6 +599,7 @@ pub(super) fn drive(
             for e in &loaded.entries {
                 eprintln!("world shots: {}: {e}", shot.name);
             }
+            eprintln!("{}", super::scenery_loaded::tour_line(&shot.name, &loaded.tour));
             w.done = true;
             w.index = w.shots.len();
             exit.write(AppExit::from_code(SCENE_FAILED as u8));
@@ -618,6 +619,7 @@ pub(super) fn drive(
         for e in &loaded.entries {
             eprintln!("world shots: {}: {e}", shot.name);
         }
+        eprintln!("{}", super::scenery_loaded::tour_line(&shot.name, &loaded.tour));
         // The camera's record goes beside the picture: the transform the last frame drew with (presentation.rs), after every lift and shortening.
         match &view.seen {
             Some(cam) => {
