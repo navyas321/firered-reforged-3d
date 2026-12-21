@@ -12013,14 +12013,17 @@ pub(crate) mod tests {
         told_rolls(true, false);
         run_move(&mut b, &all, 1, 0).unwrap();
         let _ = battle::untell();
-        b.mons[1].moves[0] = "MOVE_TACKLE".into();
+        // SLAM is 75% accurate: a told miss is a miss (a 100% move is never rolled).
+        b.mons[1].moves[0] = "MOVE_SLAM".into();
         told_rolls(false, false);
         run_move(&mut b, &all, 1, 0).unwrap();
         let _ = battle::untell();
+        assert_eq!(b.times_hit[0], [0; 6], "a status move and a miss: {:?}", b.log);
         b.mons[0].status = 1 << 3;
         b.weather |= WEATHER_HAIL;
         end_of_turn(&mut b, &all).unwrap();
         assert!(b.mons[0].hp < 999, "poison and hail hurt it: {:?}", b.log);
+        assert_eq!(b.times_hit[0], [0; 6], "poison and hail: {:?}", b.log);
         told_rolls(true, false);
         run_move(&mut b, &all, 0, 1).unwrap();
         let _ = battle::untell();
@@ -12042,6 +12045,7 @@ pub(crate) mod tests {
         // A partner's EARTHQUAKE counts: double battle, battler 1's hit on battler 0 and battler 0's own EARTHQUAKE on its partner at 2.
         let (d, mut b) = known_doubles([&["MOVE_SPLASH"], &["MOVE_SPLASH"], &["MOVE_SPLASH"], &["MOVE_SPLASH"]], 6);
         b.mons[0].moves[0] = "MOVE_TACKLE".into();
+        b.modern_details = true; // the count is Modern's
         told_rolls(true, false);
         known_turn(&mut b, &d, [Some(2), None, None, None]);
         let _ = battle::untell();
