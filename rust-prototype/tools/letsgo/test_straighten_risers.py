@@ -88,3 +88,39 @@ def test_the_setup_row_names_the_rule_at_1_3_0():
     p = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery', 'walked-ground-has-no-fold.json')
     row = json.load(open(p, encoding='utf-8'))
     assert row['at'] == '1.3.0' and 'viridian' in row['areas'] and len(row['areas']) == 26
+
+
+# viridian-west-seam (GRID-EDGES-1221 open item): the fold lies in the seam cell too (Viridian (0,18) and Route 22 (47,8) hold the same 3.5 to 4.335 step in their shared column;
+# the cell centres stand 0.03 apart, so settle_borders sees none). A border cell is straightened: whole when the map beside it is made later, all but the seam samples when it is made.
+def west_map():
+    return fm_of(rows(), [{'direction': 'left', 'map': 'beside'}])
+
+
+def test_a_border_cell_whose_neighbour_is_made_later_is_straightened_whole():
+    fm = west_map()
+    g, level = grids()
+    f.straighten_risers(fm, g, level, RES, log=lambda *_: None, made={})
+    assert biggest_step(g) <= 0.08 + 1e-9, 'the seam column too: the map beside is levelled to it later'
+    assert f.riser_cells(fm, g, level, RES, made={}) == set()
+
+
+def test_a_border_cell_whose_neighbour_is_made_keeps_the_seam_column_and_the_rest_is_a_ramp():
+    fm = west_map()
+    g, level = grids()
+    # the seam column is a made one: a straight line (the neighbour's own straightening)
+    line = [3.57, 3.60, 3.65, 3.73, 3.753, 3.804, 3.859, 3.918, 3.977, 4.035, 4.065, 4.065, 5.30, 5.30, 5.30, 5.30]
+    for j in range(16):
+        g[j][0] = line[j]
+    col0 = [row[0] for row in g]
+    f.straighten_risers(fm, g, level, RES, log=lambda *_: None, made={'beside': {}})
+    assert [row[0] for row in g] == col0, 'the seam samples are the neighbour\'s: untouched'
+    assert max(abs(g[j][1] - g[j][0]) for j in range(12)) <= 0.1, 'and the first column inside meets it with no step'
+    assert max(abs(g[j][i] - g[j + 1][i]) for j in range(11) for i in range(1, 12)) <= 0.08 + 1e-9, 'no fold inside the cell'
+
+
+def test_a_border_cell_is_still_left_alone_when_the_caller_names_no_made_maps():
+    fm = west_map()
+    g, level = grids()
+    before = [r[:] for r in g]
+    f.straighten_risers(fm, g, level, RES, log=lambda *_: None)
+    assert [r[0:4] for r in g[4:8]] == [r[0:4] for r in before[4:8]]
