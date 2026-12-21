@@ -1,0 +1,14 @@
+{
+  "id": "a-wide-fence-fills-with-its-middle-cell",
+  "areas": [
+    "route11",
+    "route14",
+    "route16",
+    "route17",
+    "route7",
+    "vermilion"
+  ],
+  "changes": "A cell FireRed blocks with a fence took a long run of Let's Go's fence (Route 17's guard rail is 9 cells across) scaled down to fit the cell: a rail 0.12 high and as thin as a hair lying flat on the ground, with its posts as thin as hairs. The cell now takes the run's middle cell at the fence's own size.",
+  "gains": "Route 17's guard rails (254 of them lay flat on the dirt) and the few such fences of Routes 7, 11, 14 and 16 and Vermilion",
+  "at": "1.3.1"
+}
