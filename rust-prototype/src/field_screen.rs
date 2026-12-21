@@ -114,9 +114,9 @@ pub(super) struct Field {
     /// The scripted battle `special StartOldManTutorialBattle` plays (the old man's lesson unless a test names another row).
     pub(super) lesson_row: Option<&'static super::scripted_battle::Row>,
     /// The list a script asked for (choice_list.rs, LP-12), open or suspended; drawn by choice_screen.rs.
-    choice: Option<ChoiceList>,
+    pub(super) choice: Option<ChoiceList>,
     /// The answer the player gave it this frame (choice_screen::controls): the value and whether the list closes.
-    choice_answer: Option<(u16, bool)>,
+    pub(super) choice_answer: Option<(u16, bool)>,
     /// The real buttons of the device in use, by the Game Boy name a table line's {BUTTON:X} mark uses (own_words.rs, OW-3).
     buttons: std::collections::HashMap<String, String>,
     remaining: f64,
@@ -317,6 +317,9 @@ pub(super) struct Field {
     pub(super) pc: firered_native_prototype::pc_menu::Screen,
     /// The player's PC's item storage while its script waits for it (item_pc.rs): the lists it asks are the field's own.
     pub(super) item_pc: Option<firered_native_prototype::item_pc::Flow>,
+    /// The TEACHY TV while it is on (teachy_tv.rs's flow: its list and texts are the field's own list and text box), and the key item's request to open it.
+    pub(super) tv: Option<TvPlay>,
+    pub(super) tv_open: bool,
     /// How many messages the field has shown (each script `Host::Message`, each new thing the item PC says): the box's printer starts a new
     /// message when this has moved, even when the pages are the same ones again (AddTextPrinter is called for each).
     pub(super) messages: u64,
@@ -569,6 +572,8 @@ impl Field {
             double_fill: None,
             pc: Default::default(),
             item_pc: None,
+            tv: None,
+            tv_open: false,
             messages: 0,
             item_pc_was_asking: false,
             easy_chat: None,
@@ -3187,6 +3192,133 @@ fn easy_chat_step(field: &mut Field, session: &mut Session, keys: &ButtonInput<K
     Ok(false)
 }
 
+/// The TEACHY TV while it plays: its flow, the state put aside for a lesson's battle, and whether that battle is on.
+pub(super) struct TvPlay {
+    flow: super::teachy_tv::Flow,
+    saved: Option<super::teachy_tv_battle::Saved>,
+    battling: bool,
+}
+
+/// Puts up what the TEACHY TV's flow asks now: the POKe DUDE's pages in the text box, or the list of lessons.
+fn tv_show(field: &mut Field, simulation: &mut Simulation) {
+    use super::teachy_tv::Out;
+    let Some(tv) = field.tv.as_ref() else { return };
+    field.messages += 1;
+    match tv.flow.out() {
+        Out::Say(pages) => {
+            field.choice = None;
+            field.waiting = None;
+            simulation.game.dialogue = Some(("POK\u{e9} DUDE".into(), pages, 0));
+        }
+        Out::List { lines, cursor } => {
+            let rows = lines.iter().map(|l| firered_native_prototype::choice_list::Row { left: (*l).to_string(), right: String::new() }).collect();
+            field.choice = Some(ChoiceList::from_rows(rows, cursor, Some(firered_native_prototype::choice_list::SCR_MENU_CANCEL), (1, 1)));
+            field.choice_answer = None;
+            simulation.game.dialogue = None;
+            field.waiting = Some(Host::Choice(Request::PcMenu));
+        }
+        Out::Battle(_) | Out::Done => {}
+    }
+}
+
+/// The TEACHY TV is asked for (the key item): its list comes up and the field holds.
+fn tv_open(field: &mut Field, simulation: &mut Simulation, session: &Session) {
+    let has_case = session.data.ids.get("ITEM_TM_CASE").is_some_and(|id| session.state.bag.has(&session.data, *id, 1));
+    field.tv = Some(TvPlay { flow: super::teachy_tv::Flow::new(has_case), saved: None, battling: false });
+    simulation.game.script_locked = true;
+    tv_show(field, simulation);
+}
+
+/// One frame of the TEACHY TV. True while it holds the field (its list or text is up); false while a lesson's battle plays (the battle's own
+/// systems run) or when it is not on. A lesson's battle is a wild battle on the lesson's party, and RED's whole state is put back after it.
+fn tv_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session, battle: &mut super::battle_screen::Screen, keys: &ButtonInput<KeyCode>, printing: bool) -> bool {
+    use super::teachy_tv::Out;
+    if std::mem::take(&mut field.tv_open) && field.tv.is_none() {
+        tv_open(field, simulation, session);
+    }
+    let Some(mut tv) = field.tv.take() else { return false };
+    if tv.battling {
+        if battle.active || field.waiting.is_some() {
+            field.tv = Some(tv);
+            return false;
+        }
+        tv.battling = false;
+        battle.lesson = None;
+        battle.demo = None;
+        if let Some(saved) = tv.saved.take() {
+            super::teachy_tv_battle::restore(session, saved);
+        }
+        simulation.game.script_locked = true;
+        tv.flow.battle_over();
+        field.tv = Some(tv);
+        tv_show(field, simulation);
+        return true;
+    }
+    let advance = !printing && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
+    match tv.flow.out() {
+        Out::Done => {
+            field.choice = None;
+            field.waiting = None;
+            simulation.game.dialogue = None;
+            simulation.game.script_locked = false;
+            return true;
+        }
+        Out::Say(_) => match simulation.game.dialogue.as_mut() {
+            Some((_, pages, index)) => {
+                if advance {
+                    if *index + 1 < pages.len() {
+                        *index += 1;
+                    } else {
+                        simulation.game.dialogue = None;
+                    }
+                }
+            }
+            None => {
+                tv.flow.said();
+                field.tv = Some(tv);
+                tv_show(field, simulation);
+                return true;
+            }
+        },
+        Out::List { .. } => {
+            if let Some((value, _)) = field.choice_answer.take() {
+                field.choice = None;
+                field.waiting = None;
+                tv.flow.answer((value != firered_native_prototype::choice_list::SCR_MENU_CANCEL).then_some(usize::from(value)));
+                field.tv = Some(tv);
+                tv_show(field, simulation);
+                return true;
+            }
+        }
+        Out::Battle(lesson) => {
+            simulation.game.dialogue = None;
+            let started = super::teachy_tv_battle::begin(session, lesson).and_then(|(saved, foe)| {
+                let name = session.data.species_label(foe.species);
+                let level = foe.level;
+                tv.saved = Some(saved);
+                battle.lesson = super::teachy_tv_battle::Playing::new(lesson);
+                begin_wild_battle_as(&name, level, 0, Ghost::None, Some(foe), field, simulation, session, battle)
+            });
+            match started {
+                Ok(()) => tv.battling = true,
+                Err(e) => {
+                    eprintln!("[teachy-tv] lesson not started: {e}");
+                    battle.lesson = None;
+                    if let Some(saved) = tv.saved.take() {
+                        super::teachy_tv_battle::restore(session, saved);
+                    }
+                    tv.flow.battle_over();
+                    field.tv = Some(tv);
+                    tv_show(field, simulation);
+                    return true;
+                }
+            }
+        }
+    }
+    field.tv = Some(tv);
+    !matches!(field.tv.as_ref().map(|t| t.battling), Some(true))
+}
+
 /// Shows what the item storage asks now: a list (the field's list part, with the line FireRed prints under it in the text box), a line
 /// to read, or the quantity (the text box says the question and the amount).
 fn item_pc_show(field: &mut Field, simulation: &mut Simulation, session: &Session) {
@@ -4397,6 +4529,9 @@ pub(super) fn update(
                 simulation.game.script_locked = true;
             }
         }
+    }
+    if tv_step(&mut field, &mut simulation, &mut session, &mut battle, &keys, printer.printing()) {
+        return;
     }
     if step_events(&mut field, &mut simulation, &mut session, &prefs, &replay, &mut battle, &roamers, &mut sound, started) {
         return;
