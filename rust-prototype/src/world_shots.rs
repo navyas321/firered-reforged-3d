@@ -91,6 +91,8 @@ pub(super) struct Shot {
     pub face: Option<f32>,
     /// The Trainer Card is open over the field in this picture (the card as the START menu opens it, its badges the shot's `flags`).
     pub card: bool,
+    /// Pixels of the picture (0,0 its top left) whose ray is cast against every mesh drawn: the hits go into the still's camera line (`pick.rs`).
+    pub pick: Vec<[f32; 2]>,
 }
 
 /// The camera override a shot asks for: the boom's length, never shortened by scenery.
@@ -285,6 +287,13 @@ pub(super) fn parse(text: &str) -> Result<Vec<Shot>, String> {
                 flags: s["flags"].as_array().map(|a| a.iter().filter_map(|v| v.as_u64()).map(|v| v as u16).collect()).unwrap_or_default(),
                 face: s["face"].as_f64().map(|v| v as f32),
                 card: s["card"].as_bool().unwrap_or(false),
+                pick: match s.get("pick").filter(|p| !p.is_null()) {
+                    None => Vec::new(),
+                    Some(p) => p
+                        .as_array()
+                        .and_then(|a| a.iter().map(|px| Some([px[0].as_f64()? as f32, px[1].as_f64()? as f32])).collect::<Option<Vec<_>>>())
+                        .ok_or(format!("shot pick is not a list of [x, y] pixels: {s}"))?,
+                },
             })
         })
         .collect()
@@ -599,6 +608,7 @@ pub(super) fn drive(
             for e in &loaded.entries {
                 eprintln!("world shots: {}: {e}", shot.name);
             }
+            eprintln!("{}", super::scenery_loaded::tour_line(&shot.name, &loaded.tour));
             w.done = true;
             w.index = w.shots.len();
             exit.write(AppExit::from_code(SCENE_FAILED as u8));
@@ -618,6 +628,7 @@ pub(super) fn drive(
         for e in &loaded.entries {
             eprintln!("world shots: {}: {e}", shot.name);
         }
+        eprintln!("{}", super::scenery_loaded::tour_line(&shot.name, &loaded.tour));
         // The camera's record goes beside the picture: the transform the last frame drew with (presentation.rs), after every lift and shortening.
         match &view.seen {
             Some(cam) => {
@@ -625,6 +636,9 @@ pub(super) fn drive(
                 let path = dir.join(format!("{}.camera.json", shot.name));
                 if let Err(e) = std::fs::write(&path, serde_json::to_string_pretty(&record).unwrap_or_default()) {
                     eprintln!("world shots: {}: the camera record {} was not written: {e}", shot.name, path.display());
+                } else if !shot.pick.is_empty() {
+                    let (pixels, to) = (shot.pick.clone(), path.clone());
+                    c.queue(move |w: &mut bevy::ecs::world::World| super::pick::append(w, &to, &pixels));
                 }
             }
             None => eprintln!("world shots: {}: no camera frame yet, no camera record", shot.name),
@@ -1209,6 +1223,16 @@ mod tests {
 
     /// The camera record of a still has a fixed form: the camera's real eye, target, view direction, field of view, the boom and pitch it used
     /// and the ones asked for, and the player's cell; and it carries the transform the frame drew with, not the one requested.
+    /// A shot's `pick` is a list of pixels; none asked is none; anything else is refused by name.
+    #[test]
+    fn a_shot_may_ask_for_the_pieces_under_pixels() {
+        let one = |extra: &str| parse(&format!(r#"[{{"name": "a", "map": "pallet", "x": 1, "z": 1, "look": 0, "pitch": 0.5{extra}}}]"#));
+        assert!(one("").unwrap()[0].pick.is_empty());
+        assert_eq!(one(r#", "pick": [[800, 450], [12.5, 30]]"#).unwrap()[0].pick, vec![[800., 450.], [12.5, 30.]]);
+        assert!(one(r#", "pick": [[800]]"#).unwrap_err().contains("pick"));
+        assert!(one(r#", "pick": 5"#).unwrap_err().contains("pick"));
+    }
+
     #[test]
     fn a_tour_stills_camera_record_carries_the_transform_the_frame_drew_with() {
         let drawn = Transform::from_xyz(3., 6., 9.).looking_at(Vec3::new(3., 1., 4.), Vec3::Y);

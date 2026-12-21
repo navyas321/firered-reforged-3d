@@ -1,7 +1,10 @@
 //! The door panels open (row door-opening-animation, lead's D-1005): while a door sequence runs (`Game::door_warp`, door_anim.rs), the
 //! panel of that door in the map's door scene turns or slides by the door's `open_amount`; every other panel stands as the importer
-//! laid it. A normal door turns 90 degrees inward about the vertical edge on its left as seen from outside; a sliding door slides its
-//! full width along the wall (`door_anim::pose`).
+//! laid it. A door whose model has a motion file in the player's Let's Go files (the record's `leaves`) is moved as that file moves it: each
+//! leaf (a node of the panel, `leaf<n>`) is turned about its own joint and shifted by the file's keys (`door_anim::leaf_pose`), at every frame
+//! of the opening (`Door::motion_amount`): the Center's and the Gym's two leaves open from the middle, a house door swings by its file's angle.
+//! A record without leaves moves as one piece as before: a normal door turns 90 degrees inward about the vertical edge on its left as seen from
+//! outside, a sliding door slides its full width along the wall (`door_anim::pose`).
 //!
 //! A panel is found by the importer's record: the map's door scene (`LetsGoScene(map, scene)`) has the panels as its top nodes (each a
 //! `fill` node, glb_merge), in the order the record's `root` counts them. The loader puts them under one root entity of its own, the child
@@ -25,20 +28,30 @@ pub(super) fn posed(base: &Transform, record: &DoorRecord, amount: f32) -> Trans
     }
 }
 
+/// A leaf's node as it stands `pose` from the transform it had laid: shifted by the file's shift, turned about its own origin (its joint).
+pub(super) fn leaf_posed(base: &Transform, pose: door_anim::LeafPose) -> Transform {
+    Transform {
+        translation: base.translation + Vec3::from(pose.shift),
+        rotation: Quat::from_rotation_y(pose.turn) * base.rotation,
+        scale: base.scale,
+    }
+}
+
 /// How far open the door that has `cells` (every cell of its record) of `map` is now: the sequence under way is the one door of the map that is
 /// moving, and it moves the panel of the record that has the cell it is at (a gate's two cells are one panel).
-fn amount(s: &Simulation, held: &Option<(String, Cell, u32)>, map: &str, cells: &[(i32, i32)]) -> f32 {
+fn amount(s: &Simulation, held: &Option<(String, Cell, u32)>, map: &str, cells: &[(i32, i32)], motion: bool) -> f32 {
     let has = |c: &Cell| cells.contains(&(c.0, c.1));
     if let Some((m, c, step)) = held {
         // A picture's door (world_shots `door`): held at its step.
         if m == map && has(c) {
             let door = if *step + 1 == door_anim::STEPS { door_anim::Door::Open } else { door_anim::Door::Opening(step * door_anim::STEP_FRAMES) };
-            return door.open_amount();
+            return if motion { door.motion_amount() } else { door.open_amount() };
         }
     }
+    let shown = |d: door_anim::Door| if motion { d.motion_amount() } else { d.open_amount() };
     match (&s.game.door_warp, &s.game.door_exit) {
-        (Some(w), _) if s.game.map == map && has(&w.cell) => w.entering.door.open_amount(),
-        (_, Some(x)) if x.map == map && has(&x.cell) => x.exiting.door.open_amount(),
+        (Some(w), _) if s.game.map == map && has(&w.cell) => shown(w.entering.door),
+        (_, Some(x)) if x.map == map && has(&x.cell) => shown(x.exiting.door),
         _ => 0.0,
     }
 }
@@ -106,6 +119,30 @@ pub(super) fn animate(
                     continue;
                 }
             };
+            if !record.leaves.is_empty() {
+                // The door's own motion: the panel's node stays where the importer laid it, each leaf is posed by its keys.
+                let kids = children.get(node).ok();
+                for leaf in &record.leaves {
+                    let found = kids.and_then(|k| k.iter().find(|e| names.get(*e).is_ok_and(|n| n.as_str() == leaf.node)));
+                    let Some(leaf_node) = found else {
+                        skip(scene, record.root, format!("its leaf {:?} is not under the panel (its door at {:?})", leaf.node, record.cells));
+                        continue;
+                    };
+                    let Ok((mut t, base)) = nodes.get_mut(leaf_node) else {
+                        skip(scene, record.root, format!("its leaf {:?} has no transform (its door at {:?})", leaf.node, record.cells));
+                        continue;
+                    };
+                    let Some(base) = base.map(|b| b.0) else {
+                        c.entity(leaf_node).insert(PanelBase(*t));
+                        continue;      // posed from the next frame, when the base is on the node
+                    };
+                    let want = leaf_posed(&base, door_anim::leaf_pose(&leaf.keys, record.length, amount(&s, &shots.held_door, &scene.0, &record.cells, true)));
+                    if *t != want {
+                        *t = want;
+                    }
+                }
+                continue;
+            }
             let Ok((mut t, base)) = nodes.get_mut(node) else {
                 skip(scene, record.root, format!("its node has no transform (its door at {:?})", record.cells));
                 continue;
@@ -117,7 +154,7 @@ pub(super) fn animate(
                     continue;      // posed from the next frame, when the base is on the node
                 }
             };
-            let want = posed(&base, record, amount(&s, &shots.held_door, &scene.0, &record.cells));
+            let want = posed(&base, record, amount(&s, &shots.held_door, &scene.0, &record.cells, false));
             if *t != want {
                 *t = want;
             }
@@ -131,7 +168,7 @@ mod tests {
     use crate::models::DoorBox;
 
     fn record(sliding: bool, facing: (i32, i32), lo: [f32; 3], hi: [f32; 3]) -> DoorRecord {
-        DoorRecord { cells: vec![(3, 4)], facing, sliding, root: 0, box_: DoorBox { lo, hi } }
+        DoorRecord { cells: vec![(3, 4)], facing, sliding, root: 0, box_: DoorBox { lo, hi }, leaves: vec![], length: 0.0 }
     }
 
     /// The game's own Pallet Town simulation, as `animate` reads it.
@@ -207,8 +244,8 @@ mod tests {
     /// then the panels). The door held open is record root 1's: only its panel moves; root 0's panel, the loader's root and the scene stay.
     #[test]
     fn with_two_records_under_the_loaders_root_only_the_asked_doors_panel_moves() {
-        let first = DoorRecord { cells: vec![(3, 4)], facing: (0, 1), sliding: true, root: 0, box_: DoorBox { lo: [2.5, 0.5, 4.9], hi: [3.5, 2.5, 5.1] } };
-        let second = DoorRecord { cells: vec![(8, 4)], facing: (0, 1), sliding: true, root: 1, box_: DoorBox { lo: [7.5, 0.5, 4.9], hi: [8.5, 2.5, 5.1] } };
+        let first = DoorRecord { cells: vec![(3, 4)], facing: (0, 1), sliding: true, root: 0, box_: DoorBox { lo: [2.5, 0.5, 4.9], hi: [3.5, 2.5, 5.1] }, leaves: vec![], length: 0.0 };
+        let second = DoorRecord { cells: vec![(8, 4)], facing: (0, 1), sliding: true, root: 1, box_: DoorBox { lo: [7.5, 0.5, 4.9], hi: [8.5, 2.5, 5.1] }, leaves: vec![], length: 0.0 };
         let mut app = app_with(Some(("m", Cell(8, 4), 3)), "m", models::DoorPanels { scene: 1, records: vec![first, second] });
         let (a, b) = (Transform::from_xyz(3.5, 0.5, 5.0), Transform::from_xyz(8.5, 0.5, 5.0));
         let (wrapper, nodes) = door_scene(&mut app, "m", 1, &[("fill", a), ("fill", b)]);
@@ -309,5 +346,83 @@ mod tests {
         let wrapper = app.world_mut().spawn((Transform::default(), ChildOf(root))).id();
         app.update();
         assert_eq!(*app.world().get::<Transform>(wrapper).unwrap(), Transform::default());
+    }
+
+    /// A made door of two leaves under its panel's `fill` node, as the importer writes it for the Center: leaf0 turns -60 degrees about y and leaf1 +60,
+    /// both standing at their joint behind the doorway.
+    fn two_leaves(held_step: u32) -> (App, Entity, [Entity; 2]) {
+        let keys = |turn: f32| vec![(0.0, 0.0, [0.0; 3]), (10.0, turn, [0.0; 3])];
+        let mut rec = record(true, (0, 1), [9.5, 0.5, 4.9], [10.5, 2.5, 5.1]);
+        rec.leaves = vec![
+            models::DoorLeaf { node: "leaf0".into(), keys: keys(-std::f32::consts::FRAC_PI_3) },
+            models::DoorLeaf { node: "leaf1".into(), keys: keys(std::f32::consts::FRAC_PI_3) },
+        ];
+        rec.length = 10.0;
+        let mut app = app_with(Some(("m", Cell(3, 4), held_step)), "m", models::DoorPanels { scene: 2, records: vec![rec] });
+        let panel_at = Transform::from_xyz(10.0, 0.5, 5.0);
+        let (_, nodes) = door_scene(&mut app, "m", 2, &[("fill", panel_at)]);
+        let joint = Transform::from_xyz(0.0, 0.0, -0.6);
+        let w = app.world_mut();
+        let leaves = ["leaf0", "leaf1"].map(|n| w.spawn((joint, Visibility::default(), Name::new(n), ChildOf(nodes[0]))).id());
+        (app, nodes[0], leaves)
+    }
+
+    /// The Center's door: shut, the leaves stand as laid; open, the one has turned to -60 degrees and the other to +60 about its own joint, the panel
+    /// node itself never moved (a leaf's node is posed, not the door's whole).
+    #[test]
+    fn the_two_leaves_of_a_door_turn_about_their_own_joints_as_the_file_says_and_the_panel_stays() {
+        for (step, turn) in [(0, 0.0), (3, std::f32::consts::FRAC_PI_3)] {
+            let (mut app, panel, leaves) = two_leaves(step);
+            for _ in 0..3 {
+                app.update();
+            }
+            let at = |e: Entity| *app.world().get::<Transform>(e).unwrap();
+            assert_eq!(at(panel), Transform::from_xyz(10.0, 0.5, 5.0), "the panel's own node stays where the importer laid it");
+            assert_eq!(at(leaves[0]).translation, Vec3::new(0.0, 0.0, -0.6), "turned about its joint, not moved");
+            assert!(at(leaves[0]).rotation.angle_between(Quat::from_rotation_y(-turn)) < 1e-5, "leaf0 at step {step}");
+            assert!(at(leaves[1]).rotation.angle_between(Quat::from_rotation_y(turn)) < 1e-5, "leaf1 at step {step}");
+        }
+    }
+
+    /// Between FireRed's steps the leaves are drawn evenly: a picture held at step 1 (a quarter of the opening) shows a quarter of the turn.
+    #[test]
+    fn a_door_with_a_motion_is_drawn_between_the_steps_not_in_four_jumps() {
+        let (mut app, _, leaves) = two_leaves(1);
+        for _ in 0..3 {
+            app.update();
+        }
+        let turned = app.world().get::<Transform>(leaves[1]).unwrap().rotation;
+        assert!(turned.angle_between(Quat::from_rotation_y(std::f32::consts::FRAC_PI_3 * 0.25)) < 1e-5);
+    }
+
+    /// A leaf the panel does not have is said once and skipped; the other leaf still moves and nothing stops.
+    #[test]
+    fn a_leaf_the_panel_does_not_have_is_skipped_and_the_other_leaf_still_opens() {
+        let (mut app, panel, leaves) = two_leaves(3);
+        app.world_mut().entity_mut(leaves[0]).insert(Name::new("renamed"));
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(*app.world().get::<Transform>(leaves[0]).unwrap(), Transform::from_xyz(0.0, 0.0, -0.6), "its node is not called leaf0 now: it stands");
+        assert!(app.world().get::<Transform>(leaves[1]).unwrap().rotation.angle_between(Quat::from_rotation_y(std::f32::consts::FRAC_PI_3)) < 1e-5);
+        assert_eq!(*app.world().get::<Transform>(panel).unwrap(), Transform::from_xyz(10.0, 0.5, 5.0));
+    }
+
+    /// A one-leaf slide: the leaf is shifted by the file's shift along the wall, not turned; a manifest record without `leaves` is read as before.
+    #[test]
+    fn a_one_leaf_slide_is_the_files_shift_and_a_record_without_keys_reads_as_before() {
+        let mut rec = record(true, (0, 1), [9.5, 0.5, 4.9], [10.5, 2.5, 5.1]);
+        rec.leaves = vec![models::DoorLeaf { node: "leaf0".into(), keys: vec![(0.0, 0.0, [0.0; 3]), (10.0, 0.0, [1.02, 0.0, 0.0])] }];
+        rec.length = 10.0;
+        let mut app = app_with(Some(("m", Cell(3, 4), 3)), "m", models::DoorPanels { scene: 2, records: vec![rec] });
+        let (_, nodes) = door_scene(&mut app, "m", 2, &[("fill", Transform::from_xyz(10.0, 0.5, 5.0))]);
+        let leaf = app.world_mut().spawn((Transform::default(), Visibility::default(), Name::new("leaf0"), ChildOf(nodes[0]))).id();
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(*app.world().get::<Transform>(leaf).unwrap(), Transform::from_xyz(1.02, 0.0, 0.0));
+        let json = serde_json::json!({"cells": [[3, 4]], "facing": [0, 1], "sliding": true, "root": 0, "box": {"lo": [9.5, 0.5, 4.9], "hi": [10.5, 2.5, 5.1]}});
+        let read: DoorRecord = serde_json::from_value(json).unwrap();
+        assert!(read.leaves.is_empty() && read.length == 0.0, "a manifest from before has no keys: the door moves as it did");
     }
 }

@@ -56,17 +56,23 @@ def wanted(table):
     return out
 
 
-def named_clips(pack_path):
-    """The pack's clips by name; a second look of a person (tr0031_02_karate) holds none of its own and moves
+_NAMED = {}      # pack path -> its clips by name, in this process: a person's pack is asked for by the battle clips, the clips and the shared base
+
+
+def named_clips(pack_path, files=None):
+    """The pack's clips by name (read once per process: `files` is the pack's own files when the caller has them already); a second look of a person (tr0031_02_karate) holds none of its own and moves
     with its first look's clips (tr0031_00_karate). The names are the pack config's own (anim_names, BL-3124)."""
-    named = anim_names.resolve(gfpak.read(pack_path), gfpak.name_hashes(pack_path))
+    if pack_path in _NAMED:
+        return _NAMED[pack_path]
+    named = anim_names.resolve(gfpak.read(pack_path) if files is None else files, gfpak.name_hashes(pack_path))
     base = os.path.join(os.path.dirname(pack_path), os.path.basename(pack_path)[:7] + '00' + os.path.basename(pack_path)[9:])
     if not named and base != pack_path and os.path.exists(base):
-        named = anim_names.resolve(gfpak.read(base), gfpak.name_hashes(base))
+        named = named_clips(base)      # the first look's names, resolved once for every second look of it
+    _NAMED[pack_path] = named
     return named
 
 
-def clips_for(pack_path, row, by_name=False):
+def clips_for(pack_path, row, by_name=False, files=None):
     """None (char2glb finds a person's Idle/Walk/Run by how far each clip travels), {} for a thing (no clips), or
     clips by name: the row's standing clip as Idle (PM-9), else the field wait; the pack's walk and run where it
     has them (a person with no walk, Lance, stands)."""
@@ -74,7 +80,7 @@ def clips_for(pack_path, row, by_name=False):
         return {}
     if not row.get('clip') and not by_name:
         return None
-    named = named_clips(pack_path)
+    named = named_clips(pack_path, files)
     if row.get('clip') and row['clip'] not in named:
         raise ValueError('no clip %s in %s' % (row['clip'], row['pack']))
     idle = named[row['clip']] if row.get('clip') else anim_names.pick(named, 'fi0001_wait01', 'wait01')
@@ -92,10 +98,10 @@ BATTLE_CLIPS = (('BattleIdle', 'ba0001_wait01_loop'), ('Throw', 'ba0030_ball01')
                 ('Bow', 'ev9999_bow01'))
 
 
-def battle_clips(pack_path):
+def battle_clips(pack_path, files=None):
     """{model clip name: clip} of the battle clips the pack has: the wait in a battle, the throw of a ball, the start of
     a defeat and its loop, and the pose the trainer first shows as a battle's picture comes in, and the talking loop. A pack without one has none."""
-    named = named_clips(pack_path)
+    named = named_clips(pack_path, files)
     return {name: named[label] for name, label in BATTLE_CLIPS if label in named}
 
 
@@ -113,7 +119,8 @@ def make_person(job):
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     tmp = dst + '.new'
     try:
-        battle = {} if folder == 'ob' else battle_clips(src)
+        files = gfpak.read(src)      # once per person: the battle clips, the clips and the model read it from here
+        battle = {} if folder == 'ob' else battle_clips(src, files)
         # The player's own model also gets the rider's motions of every kind the rider's pack holds (RD-6, ride_rule).
         # A failure here stops this step in plain words: without them no kind is rideable, and that must not pass quietly.
         sea = None
@@ -133,11 +140,11 @@ def make_person(job):
             except Exception as e:
                 lines.append("people: no bicycle look for RED (%s): the BICYCLE keeps FireRed's refusal line" % (str(e) or type(e).__name__))
         try:
-            info = char2glb.convert(src, tmp, clips=clips_for(src, row), stand=True, battle_clips=battle)
+            info = char2glb.convert(src, tmp, clips=clips_for(src, row, files=files), stand=True, battle_clips=battle, files=files)
         except ValueError as e:
             if 'no walk/run loops' not in str(e):
                 raise
-            info = char2glb.convert(src, tmp, clips=clips_for(src, row, by_name=True), stand=True, battle_clips=battle)
+            info = char2glb.convert(src, tmp, clips=clips_for(src, row, by_name=True, files=files), stand=True, battle_clips=battle, files=files)
             lines.append('%s clips by name: %s' % (key, info['clips']))
     except Exception as e:
         if os.path.exists(tmp): os.remove(tmp)

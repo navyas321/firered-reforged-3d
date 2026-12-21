@@ -198,6 +198,8 @@ const GAS_SPEED_B: vec2<f32> = vec2<f32>(-0.05, -0.1);
 // moves their content toward v = 0, the tip: the flame flows up.
 const FIRE_SPEED_A: vec2<f32> = vec2<f32>(0.0, 0.4);
 const FIRE_SPEED_B: vec2<f32> = vec2<f32>(0.05, 0.7);
+// A masked flame (design/FIRE-MASK-1221.md): the pixel is thrown away where its two mask pictures together fall under this (letsgo_material::flame_cut).
+const FLAME_CUT: f32 = 0.5;
 const PI: f32 = 3.141592653589793;
 const LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
 // In a cast shadow a surface reads at most this far round the light table (the shadow-colour band).
@@ -533,6 +535,25 @@ fn fire(in: VertexOutput) -> vec4<f32> {
     let uv = vec2<f32>(0.0);
 #endif
     let t = globals.time;
+    var cuv = uv;
+    if ((lg.flags & F_T4) != 0u) {
+        // A masked flame: the mesh is Let's Go's FireMask mesh. Its own UV reads the two mask pictures (sliding by scroll_b); the core's pictures are
+        // read at the second UV set, the core shell's UV carried onto the mask by the importer, scaled by the core's own scales (scroll_a).
+        let m0 = textureSample(t4_tex, t4_smp, uv + lg.scroll_b.xy * t).r;
+        var m1 = 1.0;
+        if ((lg.flags & F_T5) != 0u) {
+            m1 = textureSample(t5_tex, t5_smp, uv + lg.scroll_b.zw * t).r;
+        }
+        if (m0 * m1 < FLAME_CUT) {
+            discard;
+        }
+#ifdef VERTEX_UVS_B
+        cuv = in.uv_b;
+#endif
+        let ha = textureSample(t0_tex, t0_smp, cuv * lg.scroll_a.xy + FIRE_SPEED_A * t).r;
+        let hb = textureSample(t1_tex, t1_smp, cuv * lg.scroll_a.zw + FIRE_SPEED_B * t).r;
+        return vec4<f32>(mix(lg.base.rgb, lg.deep.rgb, saturate(0.5 * (ha + hb))) * lg.light_ref, 1.0);
+    }
     var a = 0.5;
     var b = 0.5;
     var shape = 1.0;

@@ -588,6 +588,34 @@ pub fn forget_templates(saved: &mut HashMap<String, Vec<Template>>, entered: &st
     saved.remove(entered);
 }
 
+/// The trainer picture (`TRAINER_PIC_...`) of the class of the trainer a placed person battles, for each person of FireRed's maps whose script starts
+/// with a trainer battle (`peek_trainer`, the field's own reading) and whose class has a model of its own in people-models.json (`own`): keyed
+/// (map, local id). Read once from the game's own data.
+fn own_class_pics() -> &'static HashMap<(String, u16), String> {
+    static PICS: std::sync::OnceLock<HashMap<(String, u16), String>> = std::sync::OnceLock::new();
+    PICS.get_or_init(|| {
+        let (actors, scripts, core) = (Data::source(), Scripts::source(), crate::core::Data::source());
+        let table = crate::people_models::table();
+        let mut out = HashMap::new();
+        for (map, m) in &actors.maps {
+            for o in m.objects.iter().filter(|o| o.trainer_type != 0) {
+                let Some(trainer) = crate::field::Vm::start(&scripts, &o.script).ok().and_then(|vm| vm.peek_trainer(&scripts)) else { continue };
+                let Some(pic) = core.trainers.get(&trainer.to_string()).map(|t| t.pic.as_str()).filter(|p| table.is_own_class(p)) else { continue };
+                out.insert((map.clone(), o.local_id), pic.to_string());
+            }
+        }
+        out
+    })
+}
+/// What a person is drawn as on the map: its picture, marked with its trainer's class when that class has a model of its own (a BIRD KEEPER is
+/// not a ROCKER); `graphics` is the picture as a variable resolved it.
+fn own_class_graphics(map: &str, object: &Object, graphics: String) -> String {
+    match own_class_pics().get(&(map.to_string(), object.local_id)) {
+        Some(pic) => crate::people_models::table().own_class_graphics(&graphics, pic),
+        None => graphics,
+    }
+}
+
 impl Actors {
     pub fn load(
         &mut self,
@@ -833,6 +861,15 @@ impl Actors {
             a.task = None;
         }
     }
+    /// Who still holds a movement task, for a failure line: the player and each person by local id, with `-` after one taken off the map.
+    pub fn task_holders(&self) -> String {
+        let mut who: Vec<String> = Vec::new();
+        if self.player.is_some() {
+            who.push("player".into());
+        }
+        who.extend(self.actors.iter().filter(|a| a.task.is_some()).map(|a| format!("{}{}", a.object.local_id, if a.present { "" } else { "-" })));
+        who.join(",")
+    }
     pub fn busy(&self) -> bool {
         self.player.is_some() || self.actors.iter().any(|a| a.task.is_some())
     }
@@ -859,7 +896,7 @@ impl Actors {
                 // The elevation the person has on its cell now (BUG-77067ad1), not its template's.
                 elevation: a.current_elevation(here),
                 movement: format!("{}", a.object.movement),
-                graphics: crate::people_models::table().resolve(&a.object.graphics, |v| state.events.var_get(v).ok()),
+                graphics: own_class_graphics(&self.map, &a.object, crate::people_models::table().resolve(&a.object.graphics, |v| state.events.var_get(v).ok())),
                 local_id: a.object.local_id,
                 leaving: a.also(),
                 invisible: !a.visible,
@@ -877,6 +914,10 @@ impl Actors {
     pub fn remove(&mut self, id: u16, state: &mut State) {
         if let Some(a) = self.object(id) {
             a.present = false;
+            // The object is gone and its movement with it (RemoveObjectEventByLocalIdAndMap frees it): a walk under way holds nothing after
+            // this, so the script's end (`busy`) is not held by a person nobody can see.
+            a.task = None;
+            a.walk = Default::default();
             removed(&a.object, state);
         }
     }
@@ -2145,6 +2186,24 @@ mod tests {
         assert_eq!(actors.actors[i].current_elevation(world.map(GAME_CORNER)), 0);
         actors.sync(&mut world, &state);
         assert_eq!(world.map(GAME_CORNER).npcs.iter().find(|n| n.script == DADDY).map(|n| n.elevation), Some(0));
+    }
+
+    /// A trainer of a class with a model of its own is drawn as that class on the map: Route 13's BIRD KEEPER Sebastian walks as a ROCKER in FireRed's
+    /// data and is drawn with the bird keeper's model; the PICNICKER beside him, whose class has no model of its own, stays what FireRed lends it.
+    #[test]
+    fn a_trainer_of_a_class_with_a_model_of_its_own_is_drawn_as_that_class() {
+        let (data, core) = (Data::source(), crate::core::Data::source());
+        let mut world = World::load(&crate::game_data("world.json")).unwrap();
+        let state = State::new(&core, 42, 1234);
+        let mut actors = Actors::default();
+        actors.load(&data, "route13", &state, &[]).unwrap();
+        actors.sync(&mut world, &state);
+        let table = crate::people_models::table();
+        let sebastian = world.map("route13").npcs.iter().find(|n| n.script == "Route13_EventScript_Sebastian").expect("Sebastian");
+        assert_eq!(crate::people_models::model_key(&sebastian.graphics), Some("tr0043_00_birdkeeper"), "{}", sebastian.graphics);
+        assert!(table.is_person(&sebastian.graphics));
+        let alma = world.map("route13").npcs.iter().find(|n| n.script == "Route13_EventScript_Alma").expect("Alma");
+        assert_eq!(alma.graphics, "OBJ_EVENT_GFX_PICNICKER", "a class with no model of its own keeps its picture");
     }
 
     /// PM-8 (BL-3109, design test 4): Viridian's transition script sets the old man's picture through

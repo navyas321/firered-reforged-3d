@@ -395,3 +395,49 @@ def test_a_wet_maps_readers_are_kept_when_what_they_read_is_what_a_run_with_the_
         assert made3[:2] == ['n', 'r1'] and 'r2' in made3, made3
         for r in (root1, root2, root3):
             shutil.rmtree(r, ignore_errors=True)
+
+
+def decision_for_r1(changes, snapshot, wet=(), cached=False):
+    """Cascade.keep for the reader r1 once n is made with `changes`: from n's files in the folder (as when its part has ended) or from n's edge
+    snapshot (its part running, the files not in the folder yet). None when r1 is made again, else why it is kept."""
+    with MadeUpTable() as maps, tempfile.TemporaryDirectory() as base, tempfile.TemporaryDirectory() as root:
+        base_folder(base, maps, wet)
+        source = dict(SOURCE, n=dict(SOURCE['n'], **changes))
+        out, work, snap = os.path.join(root, 'out'), os.path.join(root, 'work'), os.path.join(root, 'snap')
+        shutil.copytree(base, out)
+        os.makedirs(work)
+        os.makedirs(snap)
+        named, readers = f.update_plan(out, ['n'], ORDER, maps)
+        c = f.Cascade(out, work, maps, named, readers, ORDER, log=lambda line: None)
+        c.keep_before()
+        if cached:      # a developer's trial run with the cache, which says the reader took the same view of the wet map before
+            c.signatures = object()
+            c.same_signature = lambda reader, nb: True
+        f.clear_maps(out, named)
+        c.hold()
+        make('n', out, source, maps)
+        if not snapshot:
+            return c.keep(['r1'], {'n'})
+        height = json.load(open(os.path.join(out, 'n_height.json')))
+        json.dump({k: height[k] for k in f.HEIGHT_READS}, open(os.path.join(snap, 'n_edge.json'), 'w'))
+        shutil.move(os.path.join(out, 'n_kept.json'), os.path.join(snap, 'n_kept.json'))
+        os.remove(os.path.join(out, 'n_height.json'))
+        return c.keep(['r1'], {'n'}, {'n': snap})
+
+
+def test_a_reader_is_decided_from_the_running_map_s_edge_snapshot_as_from_its_final_files():
+    for changes in ({}, {'bottom': 2.5}, {'hole': True}, {'kept': 'k-n-new'}, {'top': 1.5}):
+        assert decision_for_r1(changes, True) == decision_for_r1(changes, False), changes
+    assert decision_for_r1({'bottom': 2.5}, True) is None, 'what r1 reads changed: made again'
+    assert decision_for_r1({}, True) is not None, 'nothing changed: kept'
+
+
+def test_a_wet_map_s_reader_is_made_again_from_a_snapshot():
+    assert decision_for_r1({}, True, wet=('n',)) is None
+
+
+def test_case4_a_wet_dependency_is_made_again_from_a_snapshot_even_when_the_cache_says_the_view_is_the_same():
+    """Case 4: the wet rules raise a map's cells after its readers read it, so a snapshot (taken before them) stands for no view the cache could have
+    kept. From the final files the cache's word is taken (the reader is kept); from a snapshot the reader is made again, never fewer files."""
+    assert decision_for_r1({}, False, wet=('n',), cached=True) is not None, 'final files and a same signature: kept, as before this change'
+    assert decision_for_r1({}, True, wet=('n',), cached=True) is None, 'a snapshot of a wet map: made again'

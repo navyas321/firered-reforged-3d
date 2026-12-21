@@ -271,7 +271,7 @@ def _measured(func, unit):
     return func(unit), peak_memory()
 
 
-def run_ordered(func, units, n=None, started=None, finished=None, initializer=None, initargs=(), memory=False):
+def run_ordered(func, units, n=None, started=None, finished=None, initializer=None, initargs=(), memory=False, longest_first=None):
     """[func(unit) for unit in units], the units done by `n` processes (default `workers(len(units))`), the results in the
     units' own order. `func` must be a function a module defines at its top (a worker process imports it by name) and
     its units and results must be picklable. One process (n = 1, or one unit) runs the units here, one after another (after
@@ -282,8 +282,18 @@ def run_ordered(func, units, n=None, started=None, finished=None, initializer=No
     result)` as its result comes back (in the order they finish). An error in a unit stops the run and is raised here; a worker process
     that ends while units are left (the executor's BrokenProcessPool) stops it with `WorkerDied`, naming each process and its exit code.
     Python 3.12 (Setup's embedded Python, make_payload.py; CI) raises that by itself. Python 3.10's executor can wait for ever instead
-    when a large unit is queued (terminate_broken joins a feeder blocked on its pipe; fixed in 3.12): run the importers with 3.12."""
+    when a large unit is queued (terminate_broken joins a feeder blocked on its pipe; fixed in 3.12): run the importers with 3.12.
+    `longest_first(unit)`: a figure for how long a unit will take (a size of what it reads: nothing measured in this run); the units are handed to the
+    workers by it, the largest first (equal figures in the units' own order), so a long unit does not begin last and end the run alone. The results are
+    still returned in the units' own order; `started` and `finished` are given the unit's place in the order it was handed out."""
     units = list(units)
+    if longest_first is not None and len(units) > 1:
+        order = sorted(range(len(units)), key=lambda i: -longest_first(units[i]))      # (sorted is stable: equal figures keep the units' order)
+        got = run_ordered(func, [units[i] for i in order], n, started, finished, initializer, initargs, memory)
+        results = [None] * len(units)
+        for place, i in enumerate(order):
+            results[i] = got[place]
+        return results
     n = workers(len(units)) if n is None else min(n, max(1, len(units)))
     results = [None] * len(units)
     if n <= 1:
@@ -300,8 +310,10 @@ def run_ordered(func, units, n=None, started=None, finished=None, initializer=No
     # unpickle its work, so this module's own folder is on sys.path while the pool runs, whoever imported it and however (12-09: a
     # system Python run of import_battle_art, which took the folder off before its pool ran, had every worker die at start with
     # "No module named 'par'"; Setup's embedded Python lists the folder in its ._pth, make_payload.py).
+    # FIRST on it: tools/letsgo_released holds modules of the same names (import_letsgo_field, terrain, world_fit), and with that folder ahead a worker
+    # imported the released one and died at start (12-21, a test process; a run of the importer itself has only its own folder on the path).
     here = os.path.dirname(os.path.abspath(__file__))
-    added = here not in sys.path
+    added = sys.path[:1] != [here]
     if added:
         sys.path.insert(0, here)
     try:

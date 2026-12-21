@@ -17,6 +17,8 @@ use std::collections::{HashMap, HashSet};
 
 pub(super) type FieldMaterial = ExtendedMaterial<StandardMaterial, LgExt>;
 
+/// The material's slot 4 holds a picture (bit i of the flags is slot i); the masked flame's first mask picture.
+const F_T4: u32 = 16;
 const F_ON: u32 = 256;
 const F_BLEND5: u32 = 512;
 const F_SIDE_UV1: u32 = 1024;
@@ -353,6 +355,20 @@ pub(super) fn fire_mix(a: f32, b: f32, shape: f32, outer: [f32; 3], core: [f32; 
     let heat = (0.5 * (a + b)).clamp(0., 1.);
     let mix = |o: f32, c: f32| o + (c - o) * heat;
     [mix(outer[0], core[0]), mix(outer[1], core[1]), mix(outer[2], core[2]), shape.clamp(0., 1.)]
+}
+
+/// BUG-3e9810ab, design/FIRE-MASK-1221.md: a flame made from Let's Go's FireMask meshes. The importer writes the mask mesh as the flame (kind 9) with its two mask
+/// pictures in slots 4 and 5; the shader discards the pixels where the two together fall under a half and fills the rest with the core's colour. A flame with no
+/// slot-4 picture is the earlier import's whole shell, drawn as before.
+pub(super) fn flame_masked(kind: u32, flags: u32) -> bool {
+    kind == KIND_FIRE && flags & F_T4 != 0
+}
+
+/// The cut of a masked flame: true where the pixel is kept (the two mask pictures together reach a half), false where it is thrown away. The shader's
+/// `fire()` (`discard` under FLAME_CUT 0.5) is this rule.
+#[allow(dead_code)]
+pub(super) fn flame_cut(m0: f32, m1: f32) -> bool {
+    m0 * m1 >= 0.5
 }
 
 /// A Let's Go material that is an overlay decal by its own material data: BlendMode 5 (`values.BlendMode`, written as `extras.lg.blend5`;
@@ -801,6 +817,7 @@ pub(super) fn side_uv_cliffs(
     mut c: Commands,
     drawn: Query<(Entity, &Mesh3d, &GltfMaterialExtras, Option<&bevy::gltf::GltfMaterialName>), Without<SideUvSeen>>,
     mut meshes: ResMut<Assets<Mesh>>,
+    bounds: Res<super::cpu_copies::MeshBounds>,
 ) {
     use bevy::mesh::{Indices, VertexAttributeValues as V};
     for (entity, mesh, extras, name) in &drawn {
@@ -809,7 +826,13 @@ pub(super) fn side_uv_cliffs(
             c.entity(entity).insert(SideUvSeen);
             continue;
         }
-        let Some(m) = meshes.get(&mesh.0) else { continue };
+        let Some(m) = meshes.get(&mesh.0) else {
+            // Its bytes were let go (cpu_copies): the first entity of the mesh changed it already; not read again every frame.
+            if bounds.released(mesh.0.id()) {
+                c.entity(entity).insert(SideUvSeen);
+            }
+            continue;
+        };
         let (Some(V::Float32x3(pos)), Some(V::Float32x2(uv0)), Some(V::Float32x2(uv1))) =
             (m.attribute(Mesh::ATTRIBUTE_POSITION), m.attribute(Mesh::ATTRIBUTE_UV_0), m.attribute(Mesh::ATTRIBUTE_UV_1)) else {
             c.entity(entity).insert(SideUvSeen);
@@ -870,6 +893,9 @@ pub(super) fn swap(
             }
             if *kind == KIND_GAS {
                 gas_entity(&mut c, entity, shading.effects);
+            }
+            if flame_masked(*kind, *flags) {
+                c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
             }
             continue;
         }
@@ -1034,6 +1060,9 @@ pub(super) fn swap(
         if kind == KIND_GAS {
             gas_entity(&mut c, entity, shading.effects);
         }
+        if flame_masked(kind, flags) {
+            c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+        }
     }
 }
 
@@ -1130,6 +1159,12 @@ fn uses_ramp(shader: &str) -> bool {
     matches!(shader, "FieldTreeShader04" | "FieldTreeShader05")
 }
 
+/// Whether a Let's Go tree material names its leaf picture's places counted from the picture's bottom: a broadleaf crown (FieldTreeShader04, 05)
+/// and a hedge (FieldTreeShader01). A hedge has no ramp, so `uses_ramp` stays false for it.
+fn reads_leaf_picture_from_bottom(shader: &str) -> bool {
+    uses_ramp(shader) || is_hedge(shader)
+}
+
 /// A material's flag bits with the ramp bit (bit 1) cleared when the material is a tree that does not use a ramp: a conifer's
 /// second picture is another colour picture (S-6), read as a ramp it drew the conifers grey-white.
 fn tree_bits(kind: u32, shader: &str, flags: u32) -> u32 {
@@ -1153,6 +1188,7 @@ pub(super) fn plain_broadleaf_trees(
     mut c: Commands,
     drawn: Query<(Entity, &Mesh3d, &GltfMaterialExtras), Without<PlainSeen>>,
     mut meshes: ResMut<Assets<Mesh>>,
+    bounds: Res<super::cpu_copies::MeshBounds>,
 ) {
     for (entity, mesh, extras) in &drawn {
         let wanted = serde_json::from_str::<serde_json::Value>(&extras.value).is_ok_and(|j| wants_plain_vertices(&j["lg"]));
@@ -1160,7 +1196,12 @@ pub(super) fn plain_broadleaf_trees(
             c.entity(entity).insert(PlainSeen);
             continue;
         }
-        let Some(m) = meshes.get(&mesh.0) else { continue };
+        let Some(m) = meshes.get(&mesh.0) else {
+            if bounds.released(mesh.0.id()) {
+                c.entity(entity).insert(PlainSeen);
+            }
+            continue;
+        };
         if m.attribute(Mesh::ATTRIBUTE_COLOR).is_some() {
             if let Some(m) = meshes.get_mut(&mesh.0) {
                 plain_vertices(m);
@@ -1170,10 +1211,10 @@ pub(super) fn plain_broadleaf_trees(
     }
 }
 
-/// The picture transform a material is drawn with: a Let's Go broadleaf tree (FieldTreeShader04 or 05) reads its leaf picture from the
-/// bottom (v -> 1 - v), after any transform the file gave; every other material keeps the one it has.
+/// The picture transform a material is drawn with: a Let's Go broadleaf tree (FieldTreeShader04 or 05) and a hedge (FieldTreeShader01) read their
+/// leaf picture from the bottom (v -> 1 - v), after any transform the file gave; every other material keeps the one it has.
 fn leaf_uv_transform(shader: &str, current: Affine2) -> Affine2 {
-    if !uses_ramp(shader) {
+    if !reads_leaf_picture_from_bottom(shader) {
         return current;
     }
     // (u, v) -> (u, 1 - v), applied after the transform the file carries.
@@ -2943,7 +2984,7 @@ mod plain_tree_tests {
         fn count(mut r: MessageReader<AssetEvent<Mesh>>, mut n: ResMut<Edits>) {
             n.0 += r.read().filter(|e| matches!(e, AssetEvent::Modified { .. })).count();
         }
-        app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Mesh>().init_resource::<Edits>().add_systems(Update, (plain_broadleaf_trees, count).chain());
+        app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Mesh>().init_resource::<Edits>().init_resource::<super::cpu_copies::MeshBounds>().add_systems(Update, (plain_broadleaf_trees, count).chain());
         let (kit, pallet, conifer);
         {
             let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
@@ -2993,11 +3034,30 @@ mod leaf_from_bottom_tests {
         }
     }
 
-    /// Conifers, hedges, plants and trunks keep the transform they have; a transform the file gave is kept, the flip comes after it.
+    /// holes-hedge (hedge-heaps): a hedge (FieldTreeShader01) counts its leaf picture from the bottom as a crown does, whatever transform the file gave.
     #[test]
-    fn nothing_but_a_broadleaf_crown_is_flipped_and_a_files_own_transform_is_kept() {
+    fn a_hedge_reads_its_leaf_picture_from_the_bottom() {
+        let t = leaf_uv_transform("FieldTreeShader01", Affine2::IDENTITY);
+        let p = t.transform_point2(Vec2::new(0.25, 0.1));
+        assert!((p - Vec2::new(0.25, 0.9)).length() < 1e-6, "{p:?}");
         let own = Affine2::from_scale_angle_translation(Vec2::new(2.0, 3.0), 0.0, Vec2::new(0.5, 0.0));
-        for shader in ["FieldTreeShader02", "FieldTreeShader01", "FieldObjectShader", "FieldGrassShader04", ""] {
+        let q = own.transform_point2(Vec2::new(0.25, 0.1));
+        assert!((leaf_uv_transform("FieldTreeShader01", own).transform_point2(Vec2::new(0.25, 0.1)) - Vec2::new(q.x, 1.0 - q.y)).length() < 1e-6);
+    }
+
+    /// A hedge has no ramp: the ramp bit stays cleared for it (`tree_bits`), though it reads its picture from the bottom.
+    #[test]
+    fn a_hedge_has_no_ramp() {
+        assert!(!uses_ramp("FieldTreeShader01"));
+        assert!(reads_leaf_picture_from_bottom("FieldTreeShader01"));
+        assert_eq!(tree_bits(KIND_TREE, "FieldTreeShader01", 0b10), 0);
+    }
+
+    /// Conifers, plants and trunks keep the transform they have; a transform the file gave is kept, the flip comes after it.
+    #[test]
+    fn nothing_but_a_crown_or_a_hedge_is_flipped_and_a_files_own_transform_is_kept() {
+        let own = Affine2::from_scale_angle_translation(Vec2::new(2.0, 3.0), 0.0, Vec2::new(0.5, 0.0));
+        for shader in ["FieldTreeShader02", "FieldObjectShader", "FieldGrassShader04", ""] {
             assert_eq!(leaf_uv_transform(shader, own), own, "{shader:?} is left as it is");
         }
         let flipped = leaf_uv_transform("FieldTreeShader05", own);
@@ -3033,5 +3093,64 @@ mod leaf_from_bottom_tests {
         assert!(rim.contains("level"), "at the leaf's own level: {rim}");
         let crown = body.split("F_T1").nth(1).unwrap().split("let lit").next().unwrap();
         assert!(!crown.contains("F_HEDGE"), "a crown's own block is not touched: {crown}");
+    }
+}
+
+#[cfg(test)]
+mod flame_mask_tests {
+    use super::*;
+
+    /// BUG-3e9810ab (design/FIRE-MASK-1221.md): a flame made from Let's Go's mask meshes is cut by its two mask pictures; the shader's `fire()` is `flame_cut`.
+    #[test]
+    fn a_flame_is_kept_where_the_two_masks_together_reach_a_half() {
+        assert!(flame_cut(1., 1.));
+        assert!(!flame_cut(1., 0.));
+        assert!(!flame_cut(0., 1.));
+        assert!(!flame_cut(0.4, 1.));
+    }
+
+    /// Only a flame that carries a mask picture (slot 4) is the masked one; a flame made before has none, and the gas keeps its own way.
+    #[test]
+    fn a_flame_with_a_mask_picture_is_the_masked_one_and_nothing_else_is() {
+        assert!(flame_masked(KIND_FIRE, F_T4));
+        assert!(flame_masked(KIND_FIRE, F_T4 | 3));
+        assert!(!flame_masked(KIND_FIRE, 3), "a flame of the earlier import (no mask picture) is drawn as it was");
+        assert!(!flame_masked(KIND_GAS, F_T4));
+        assert!(!flame_masked(0, F_T4));
+    }
+
+    /// The shader draws the masked flame: it discards by the two mask pictures, slides them by `scroll_b`, takes the colour pictures at the second UV set scaled by
+    /// `scroll_a`; the gas holds none of it.
+    #[test]
+    fn the_shader_cuts_the_flame_by_its_masks_and_colours_it_at_the_second_uv_set() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let body = shader.split("fn fire(").nth(1).expect("a fire() function").split("\n}\n").next().unwrap();
+        for word in ["discard", "t4_tex", "t5_tex", "in.uv_b", "lg.scroll_a", "lg.scroll_b", "FLAME_CUT"] {
+            assert!(body.contains(word), "fire() holds {word}");
+        }
+        assert!(shader.contains("const FLAME_CUT: f32 = 0.5;"), "the cut is the same half as flame_cut");
+        let gas = shader.split("fn gas(").nth(1).expect("a gas() function").split("\n}\n").next().unwrap();
+        for word in ["FLAME_CUT", "scroll_b"] {
+            assert!(!gas.contains(word), "gas() has no {word}");
+        }
+        assert!(body.contains("if ((lg.flags & F_T4) != 0u)"), "the cut is only for a flame with a mask picture");
+    }
+
+    /// The masked flame leaves the blended phase and the shadow passes: the pipeline key did not grow, and swap gives the entity no shadow.
+    #[test]
+    fn a_masked_flame_adds_nothing_to_the_pipeline_key_and_swap_gives_it_no_shadow() {
+        let plain = LgExt::default();
+        let flame = LgExt { p: LgParams { flags: F_T4 | 3, ..Default::default() }, ..Default::default() };
+        assert_eq!(LgKey::from(&flame).decal, LgKey::from(&plain).decal);
+        let src = include_str!("letsgo_material.rs");
+        assert!(src.matches("flame_masked(kind, ").count() >= 2, "the made path and the cached path both give the masked flame no shadow");
+        assert!(src.contains("NotShadowReceiver"));
+    }
+
+    /// The shared F_T4 bit is the shader's.
+    #[test]
+    fn the_shader_holds_f_t4_with_rusts_value() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains(&format!("const F_T4: u32 = {}u;", F_T4)));
     }
 }

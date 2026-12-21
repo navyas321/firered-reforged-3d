@@ -19,23 +19,26 @@ def is_ground(name, cave=False):
 def cover(a, b, c, res, W, H):
     """The grid samples (j, i, height) a triangle (points in tile units) covers: sample (i, j) is at tile coordinates
     ((i + 0.5)/res - 0.5, (j + 0.5)/res - 0.5)."""
-    xs = (np.array([a[0], b[0], c[0]]) + 0.5) * res - 0.5
-    zs = (np.array([a[2], b[2], c[2]]) + 0.5) * res - 0.5
-    x0, x1 = max(0, int(math.floor(xs.min()))), min(W - 1, int(math.ceil(xs.max())))
-    z0, z1 = max(0, int(math.floor(zs.min()))), min(H - 1, int(math.ceil(zs.max())))
+    # import-hot-spots: plain floats (436,090 calls on one map's water pass, each making two numpy arrays); the same IEEE operations in the same order.
+    xs = [(a[0] + 0.5) * res - 0.5, (b[0] + 0.5) * res - 0.5, (c[0] + 0.5) * res - 0.5]
+    zs = [(a[2] + 0.5) * res - 0.5, (b[2] + 0.5) * res - 0.5, (c[2] + 0.5) * res - 0.5]
+    x0, x1 = max(0, int(math.floor(min(xs)))), min(W - 1, int(math.ceil(max(xs))))
+    z0, z1 = max(0, int(math.floor(min(zs)))), min(H - 1, int(math.ceil(max(zs))))
     if x0 > x1 or z0 > z1:
         return
     d = (zs[1] - zs[2]) * (xs[0] - xs[2]) + (xs[2] - xs[1]) * (zs[0] - zs[2])
     if abs(d) < 1e-9:
         return
+    ya, yb, yc = a[1], b[1], c[1]
+    A1, B1, A2, B2 = zs[1] - zs[2], xs[2] - xs[1], zs[2] - zs[0], xs[0] - xs[2]
     for j in range(z0, z1 + 1):
         for i in range(x0, x1 + 1):
-            l1 = ((zs[1] - zs[2]) * (i - xs[2]) + (xs[2] - xs[1]) * (j - zs[2])) / d
-            l2 = ((zs[2] - zs[0]) * (i - xs[2]) + (xs[0] - xs[2]) * (j - zs[2])) / d
+            l1 = (A1 * (i - xs[2]) + B1 * (j - zs[2])) / d
+            l2 = (A2 * (i - xs[2]) + B2 * (j - zs[2])) / d
             l3 = 1 - l1 - l2
             if l1 < -1e-4 or l2 < -1e-4 or l3 < -1e-4:
                 continue
-            yield j, i, l1 * a[1] + l2 * b[1] + l3 * c[1]
+            yield j, i, l1 * ya + l2 * yb + l3 * yc
 
 
 def _bone_path(m, i):
@@ -100,6 +103,41 @@ def ground_footprint(m, root, width, height, res, where, cave=False):
                 a, b, c = pts[f[t]], pts[f[t + 1]], pts[f[t + 2]]
                 if where((a[0] + b[0] + c[0]) / 3, (a[2] + b[2] + c[2]) / 3):
                     for j, i, _ in cover(a, b, c, res, W, H):
+                        out[j][i] = True
+    return out
+
+
+STAND_TOL = 0.05      # a tile: how far the model's own surface may stand off the height the game walks on and still be the ground there (settle_bare_grid's)
+STAND_NORMAL = 0.5    # the y of a unit normal from which a face is stood on (a ramp), not a wall
+
+
+def stood_on(m, root, width, height, res, grid, offset=0.0, tol=STAND_TOL, cave=False):
+    """holes-paving: the samples (a boolean grid, rows of the map's sample grid) that a model's own up-facing ground surface (what `heightmap` is made of: ground,
+    paving, rock outside a cave; never a roof, a prop's top or a deck) covers at the height the game walks on there: `grid` (the game's height of each sample)
+    within `tol` of the surface's height + `offset` (the model's move onto the map). Such a sample is no hole: the model's surface stays and the game lays no
+    ground (no grass, no terrace face) over it. A prop's fill is no ground (SF-5c). Not for a cave (its floor is bent or levelled by its own rules)."""
+    tx, tz, s = root
+    W, H = width * res, height * res
+    out = [[False] * W for _ in range(H)]
+    fills = prop_fill_vertices(m, root, cave)
+    for gi, grp in enumerate(m['groups']):
+        mesh = m['meshes'][grp['mesh']]
+        n, cols = decode_vertices(mesh)
+        pts = np.array([(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]], dtype=np.float32)
+        fill = fills.get(gi, ())
+        for poly in mesh['polys']:
+            name = m['materials'][poly['material']]['name'] or ''
+            if not is_ground(name, cave) or _statue(m, grp, name):
+                continue
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                if f[t] in fill:
+                    continue
+                a, b, c = pts[f[t]], pts[f[t + 1]], pts[f[t + 2]]
+                if signed_normal_y((a, b, c)) < STAND_NORMAL:
+                    continue
+                for j, i, y in cover(a, b, c, res, W, H):
+                    if abs(grid[j][i] - (y + offset)) <= tol:
                         out[j][i] = True
     return out
 
@@ -597,6 +635,44 @@ def sample_lerp(res, grid, x, z):
 
 
 from ledge_rule import sample  # noqa: E402,F401  (the one bilinear sample of a height grid; the ledge rule reads the ground by it)
+
+
+class GridGround:
+    """`sample(res, grid, x, z)` as a callable of (x, z): the ground of a map that is still being made (the grid may be written between two calls, so
+    this holds nothing of it). `frozen()` is the same ground for a stretch in which the grid is only read (one building's placement), holding the grid as
+    an array so that `many` can ask for a whole array of places at once."""
+
+    def __init__(self, res, grid):
+        self.res, self.grid = res, grid
+
+    def __call__(self, x, z):
+        return sample(self.res, self.grid, x, z)
+
+    def frozen(self):
+        return FrozenGridGround(self.res, self.grid)
+
+
+class FrozenGridGround(GridGround):
+    def __init__(self, res, grid):
+        super().__init__(res, grid)
+        self.array = np.array(grid, dtype=float)
+
+    def frozen(self):
+        return self
+
+    def many(self, xs, zs):
+        """`sample` at every (xs[i], zs[i]) (float arrays): the same operations in the same order on each place, so every height is the very
+        float `sample` gives for it."""
+        H, W = self.array.shape
+        gx = np.minimum(np.maximum((xs + 0.5) * self.res - 0.5, 0.0), W - 1)
+        gz = np.minimum(np.maximum((zs + 0.5) * self.res - 0.5, 0.0), H - 1)
+        x0, z0 = gx.astype(np.int64), gz.astype(np.int64)
+        x1, z1 = np.minimum(x0 + 1, W - 1), np.minimum(z0 + 1, H - 1)
+        fx, fz = gx - x0, gz - z0
+        a = self.array
+        top = a[z0, x0] * (1 - fx) + a[z0, x1] * fx
+        bottom = a[z1, x0] * (1 - fx) + a[z1, x1] * fx
+        return top * (1 - fz) + bottom * fz
 
 
 def up_ground(files):

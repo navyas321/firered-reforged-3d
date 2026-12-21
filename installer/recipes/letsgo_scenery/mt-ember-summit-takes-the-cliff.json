@@ -1,0 +1,9 @@
+{
+  "id": "mt-ember-summit-takes-the-cliff",
+  "areas": [
+    "mt_ember_summit"
+  ],
+  "changes": "Mount Ember's summit was drawn from a flat wall stand-in (about 1,100 triangles); the made cliff of the Sevii islands, standing down to the sea bed, now draws it (about 54,000 triangles). The row that names the other islands names the exterior, which does not change, and not the summit, which does.",
+  "gains": "the summit of Mount Ember is drawn with the same cliff as the other Sevii islands",
+  "at": "1.2.2"
+}

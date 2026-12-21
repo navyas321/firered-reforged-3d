@@ -33,11 +33,16 @@ DOOR_TABLE_DATA = ('letsgo_roots.json', 'letsgo_kinds.json')
 RELEASED_DATA = ('letsgo_roots.json', 'letsgo_kinds.json')
 # (c) Bump a version when you cannot tell whether a change reaches the step (dynamic code, a file the lists do not name, a changed pinned input):
 DOOR_TABLE_CACHE_VERSION = 1
-RELEASED_CACHE_VERSION = 2      # 2: released_tree_cut cut nothing (c7f94c15); a result cached before is made again
+RELEASED_CACHE_VERSION = 4      # 2: released_tree_cut cut nothing (c7f94c15); a result cached before is made again. 3: the door panels' leaves and their motion files; 4: a room machine's glass is written blend (G18)
 # (b) The door table: import_letsgo_field.door_table and plan, and what they call.
 DOOR_TABLE_FUNCTIONS = (
+    # pictures written whole and renamed (door pictures once per run, 12-21)
+    ('import_letsgo_field', 'table_model_keys'),
+    ('bntx', 'put_whole'),
     # area_rules
     ('area_rules', 'model_parts'),
+    ('area_rules', '_tri_arrays'),
+    ('area_rules', '_tri_centres'),
     ('area_rules', 'object_of'),
     ('area_rules', 'part_kind'),
     ('area_rules', 'prop_fills'),
@@ -106,6 +111,7 @@ DOOR_TABLE_FUNCTIONS = (
     ('scenery_kinds', 'door_node'),
     ('scenery_kinds', 'is_building_sign'),
     ('scenery_kinds', 'is_door_node'),
+    ('scenery_kinds', '_node_says'),
     ('scenery_kinds', 'is_foot_part'),
     ('scenery_kinds', 'is_sign_node'),
     ('scenery_kinds', 'is_statue_stone'),
@@ -150,6 +156,11 @@ DOOR_TABLE_FUNCTIONS = (
 
 # The released step: the pinned released importer (every file of tools/letsgo_released, hashed whole), then its rewrites in import_letsgo_field and mips.
 RELEASED_FUNCTIONS = (
+    # pictures written whole and renamed; the parent's door folder; the numpy reader (speed-ups of 12-21)
+    ('bntx', 'put_whole'),
+    ('gf2glb', 'save_picture'),
+    ('import_letsgo_field', 'door_pictures_dir'),
+    ('world_fit', '_read_triangles'),
     # the released maps' tree cut (c7f94c15)
     ('area_rules', 'cell_of'),
     ('area_rules', 'low_crown_cut'),
@@ -159,12 +170,16 @@ RELEASED_FUNCTIONS = (
     ('area_rules', 'walkable'),
     ('import_letsgo_field', 'released_root'),
     ('import_letsgo_field', 'released_tree_cut'),
+    ('import_letsgo_field', 'tree_cut_one'),
     ('import_letsgo_field', 'released_tree_doomed'),
     ('released_trees', 'cut_triangles'),
     ('released_trees', 'released_ids'),
     ('world_fit', 'low_samples'),
+    ('world_fit', 'low_samples_many'),
     # area_rules
     ('area_rules', 'model_parts'),
+    ('area_rules', '_tri_arrays'),
+    ('area_rules', '_tri_centres'),
     ('area_rules', 'object_of'),
     ('area_rules', 'part_kind'),
     ('area_rules', 'prop_fills'),
@@ -186,15 +201,20 @@ RELEASED_FUNCTIONS = (
     ('cave_arrival', '_u32'),
     ('cave_arrival', '_vec'),
     # door_panels
+    ('door_panels', '_at'),
+    ('door_panels', '_yaw'),
     ('door_panels', 'check_rotation'),
     ('door_panels', 'door_sound'),
     ('door_panels', 'doorways'),
     ('door_panels', 'entry_door_sound'),
     ('door_panels', 'export_models'),
     ('door_panels', 'frame_raw'),
+    ('door_panels', 'leaf_keys'),
     ('door_panels', 'instances'),
     ('door_panels', 'instances_of'),
     ('door_panels', 'model_file'),
+    ('door_panels', 'motion'),
+    ('door_panels', 'motion_file'),
     ('door_panels', 'pair'),
     ('door_panels', 'zone_models'),
     ('door_panels', 'zone_names'),
@@ -228,6 +248,14 @@ RELEASED_FUNCTIONS = (
     ('gf2glb', 'tree_ids'),
     ('gf2glb', 'tree_texture'),
     ('gf2glb', 'whole_standing'),
+    # gfbanm (the door models' motion files)
+    ('gfbanm', '_events'),
+    ('gfbanm', '_rot_track'),
+    ('gfbanm', '_union'),
+    ('gfbanm', '_vec_track'),
+    ('gfbanm', 'load'),
+    ('gfbanm', 'packed_quat'),
+    ('gfbanm', 'unpack_s15'),
     # gfbmdl
     ('gfbmdl', 'T.__init__'),
     ('gfbmdl', 'T._ind'),
@@ -280,8 +308,13 @@ RELEASED_FUNCTIONS = (
     ('import_letsgo_field', 'wall_kind'),
     ('import_letsgo_field', 'world'),
     # import_letsgo_kit
+    ('import_letsgo_kit', '_primitives'),
+    ('import_letsgo_kit', 'leaf_bone'),
     ('import_letsgo_kit', 'norms'),
+    ('import_letsgo_kit', 'piece_of_leaves'),
     ('import_letsgo_kit', 'piece_from_tris'),
+    ('scenery_kinds', 'is_glass'),
+    ('scenery_kinds', 'is_see_through_glass'),
     ('import_letsgo_kit', 'whole_model'),
     # lane_fit
     ('lane_fit', '_runs'),
@@ -311,6 +344,7 @@ RELEASED_FUNCTIONS = (
     ('scenery_kinds', 'door_node'),
     ('scenery_kinds', 'is_building_sign'),
     ('scenery_kinds', 'is_door_node'),
+    ('scenery_kinds', '_node_says'),
     ('scenery_kinds', 'is_foot_part'),
     ('scenery_kinds', 'is_sign_node'),
     ('scenery_kinds', 'is_statue_stone'),
@@ -347,6 +381,8 @@ RELEASED_FUNCTIONS = (
     # world_fit
     ('world_fit', '_bbox'),
     ('world_fit', '_components'),
+    ('world_fit', '_edge_steps'),
+    ('world_fit', 'low_samples_many'),
     ('world_fit', 'bone_path'),
     ('world_fit', 'building_boxes'),
     ('world_fit', 'door_face'),

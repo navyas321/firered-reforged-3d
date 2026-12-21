@@ -99,6 +99,46 @@ def test_a_share_that_is_not_a_number_of_bytes_stops_the_run():
             os.environ['FR3D_IMPORT_MEMORY'] = old
 
 
+class _Held:
+    """A worker as the gate reads it: (what it holds now, the most it has held)."""
+
+    def __init__(self, now, peak):
+        self.now, self.peak = now, peak
+
+    def read(self):
+        return self.now, self.peak
+
+
+def test_the_people_gate_lets_a_players_pc_make_several_people_at_once_and_a_busy_pc_one():
+    """The trainers' step (80 people, a person's worker holds 0.66 GB at start and 0.83 GB after six people: the measured figure) under import_all's share of
+    the memory free at the start (0.25): on a player's 16 GB PC with 10 GB free the step may take 2.5 GB, so three people at once and no fourth; on a busy
+    32 GB PC (an import of eight workers beside it, the commit left below the figure) the second is held back and the people are made one at a time."""
+    gb = 1 << 30
+    figure = int(0.83 * gb)
+    old = os.environ.get('FR3D_IMPORT_MEMORY')
+    try:
+        os.environ['FR3D_IMPORT_MEMORY'] = str(int(10 * gb * 0.25))
+        player = par.MemoryGate()
+        assert not player.may_start(1, [_Held(int(0.66 * gb), int(0.66 * gb))], free=12 * gb), 'nothing measured yet: the first person runs alone'
+        player.measure(figure)
+        for running in (1, 2):
+            workers = [_Held(int(0.8 * gb), figure)] * running
+            assert player.may_start(running, workers, free=12 * gb), '%d running: one more fits the 2.5 GB share' % running
+        assert not player.may_start(3, [_Held(int(0.8 * gb), figure)] * 3, free=12 * gb), 'a fourth would pass the share'
+        busy = par.MemoryGate()
+        busy.measure(figure)
+        assert busy.may_start(0, [], free=0), 'a person always starts while none runs'
+        os.environ['FR3D_IMPORT_MEMORY'] = str(int(24 * gb * 0.25))
+        busy = par.MemoryGate()
+        busy.measure(figure)
+        assert not busy.may_start(1, [_Held(int(0.8 * gb), figure)], free=int(0.8 * gb)), 'the other import holds the commit: the second person waits'
+        assert busy.may_start(1, [_Held(int(0.8 * gb), figure)], free=int(1.0 * gb)), 'and starts when the commit is let go'
+    finally:
+        os.environ.pop('FR3D_IMPORT_MEMORY', None)
+        if old is not None:
+            os.environ['FR3D_IMPORT_MEMORY'] = old
+
+
 def test_the_gate_counts_what_running_workers_may_still_take():
     # A real worker process that holds 96 MiB: ProcessMemory reads it, and the gate's figure is the most it has held.
     child = subprocess.Popen([sys.executable, '-I', '-c', 'import sys, time; b = bytearray(96 << 20); print("ready", flush=True); sys.stdin.read()'],
@@ -208,7 +248,7 @@ for m in maps:
 '''
 
 
-def run_fake(parts, capacity, root, hold=''):
+def run_fake(parts, capacity, root, hold='', first=()):
     out = os.path.join(root, 'out')
     work = os.path.join(root, 'work')
     os.makedirs(out)
@@ -223,7 +263,7 @@ def run_fake(parts, capacity, root, hold=''):
         return subprocess.Popen([sys.executable, '-I', '-u', script, 'romfs', part_out] + part, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                 env=dict(os.environ, FAKE_PAR=os.path.dirname(os.path.abspath(par.__file__)), FAKE_HOLD=hold,
                                          FAKE_NEIGHBOURS=json.dumps({m: sorted(n) for m, n in NEIGHBOURS.items()})))
-    field_parts.run_parts(parts, NEIGHBOURS, out, work, launch, say=lines.append, workers=capacity, released=['z0'])
+    field_parts.run_parts(parts, NEIGHBOURS, out, work, launch, say=lines.append, workers=capacity, released=['z0'], first=first)
     return {n: open(os.path.join(out, n), 'rb').read() for n in sorted(os.listdir(out))}, lines
 
 
@@ -778,3 +818,37 @@ if __name__ == '__main__':
                 traceback.print_exc()
                 print('FAIL', name, e)
     sys.exit(1 if failed else 0)
+
+
+def test_a_quick_map_that_reads_no_earlier_map_runs_alone_first_and_the_files_are_the_same():
+    order = ['a1', 'a2', 'b1', 'b2', 'c1', 'd1', 'e1']
+    single = field_parts.partition(order, ())
+    free_commit = par.free_commit
+    par.free_commit = lambda: 1 << 50
+    try:
+        with tempfile.TemporaryDirectory() as plain, tempfile.TemporaryDirectory() as quick:
+            files_plain, _ = run_fake(single, 4, plain)
+            files_quick, lines = run_fake(single, 4, quick, first=('e1',))
+    finally:
+        par.free_commit = free_commit
+    assert files_quick == files_plain, 'which part goes first changes no file'
+    begun = [l.split(' ')[1] for l in lines if l.startswith('field: ')]
+    assert begun[0] == 'e1', 'the quick map is the first to start: %s' % lines
+    measured = lines.index(next(l for l in lines if l.startswith('field memory: e1 ')))
+    assert min(i for i, l in enumerate(lines) if l.startswith('field: ') and l.split(' ')[1] != 'e1') > measured, 'nothing else starts before its peak is said: %s' % lines
+
+
+def test_the_quick_map_is_not_taken_first_when_it_reads_an_earlier_map_or_an_update_asks():
+    order = ['a1', 'a2', 'b1', 'b2', 'c1', 'd1', 'e1']
+    single = field_parts.partition(order, ())
+    with tempfile.TemporaryDirectory() as root:
+        _, lines = run_fake(single, 1, root, first=('a2', 'e1'))      # a2 reads a1 (earlier): the next of the list, e1, is the first
+    assert [l.split(' ')[1] for l in lines if l.startswith('field: ')][0] == 'e1'
+    with tempfile.TemporaryDirectory() as root:
+        _, lines = run_fake(single, 1, root, first=('a2',))      # none free: the table's order
+    assert [l.split(' ')[1] for l in lines if l.startswith('field: ')][0] == 'a1'
+
+
+def test_the_importer_names_the_quick_first_unit():
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
+    assert "FIRST_UNIT = ('route21_north',)" in src and 'first=FIRST_UNIT' in src

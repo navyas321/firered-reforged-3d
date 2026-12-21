@@ -1,0 +1,7 @@
+{
+  "id": "flames-in-their-real-shape",
+  "areas": "all",
+  "changes": "Flames in their real shape: Charmander's tail and the other fire Pokémon (Charmeleon, Charizard and its Megas, Ponyta, Rapidash, Alolan Marowak, Magmar, Moltres). Let's Go draws a flame through a mask mesh and fills it with the core's pictures; Setup used to draw the bare core shell, a flat shard, and now makes the flame as Let's Go draws it.",
+  "gains": "flames in their real shape (Charmander's tail and the other fire Pokémon)",
+  "at": "1.2.2"
+}

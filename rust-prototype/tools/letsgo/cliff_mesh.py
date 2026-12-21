@@ -367,7 +367,7 @@ def _cross_y(a, b, c):
     return (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2])
 
 
-def mesh_faces(fm, ground, looks, is_wall, templates, holes=(), beds=(), made_faces=None, wall_runs=None, grass=None, plain=()):
+def mesh_faces(fm, ground, looks, is_wall, templates, holes=(), beds=(), made_faces=None, wall_runs=None, grass=None, plain=(), water=None, bed=None):
     """(made, meshes, grid): `made` = made_faces' floors with the walls' lids (`top`, or `wall` when the donor has no cliff top) and the lips on them; `meshes` =
     {material: [(three world vertices, three uvs)]}: every wall side as the templates tiled on the map's one band grid (band g stands between g * bh and
     (g + 1) * bh over the whole map, up to its lip); `grid` = dict(n, bh, steps): bands to the wall height, their height, how many sides are a step between two walls.
@@ -375,7 +375,8 @@ def mesh_faces(fm, ground, looks, is_wall, templates, holes=(), beds=(), made_fa
     a side toward a lower wall from that wall's lid to its own. `grass(x, z)`: whether the cell is grass (default: every cell is): only a lowest band that
     stands on grass wears the donor's first template (the grass-footed one); every other band wears the last (the soil one). `plain`: {(x, z, side)} whose faced
     cell is a way in: the side keeps its flat face. The shape (BUG-a30905d0, design SEVII-CLIFF-EDGES): each side leans back and bends at its posts, by a fixed
-    offset per post and row."""
+    offset per post and row. `water(x, z)` with `bed` (a height): a side whose faced cell is water starts at the grid level under `bed`, not at the ground's (BUG-6660a320:
+    the rock stands in the sea down to its bed, no sky between its foot and the water)."""
     made = made_faces(fm, ground, looks, is_wall, holes, beds)
     made['wall'] = []
     lidkind = 'top' if 'top' in looks else 'wall'
@@ -404,6 +405,8 @@ def mesh_faces(fm, ground, looks, is_wall, templates, holes=(), beds=(), made_fa
             a = (x + sx * .5 - sz * .5, z + sz * .5 + sx * .5)
             b = (x + sx * .5 + sz * .5, z + sz * .5 - sx * .5)
             lo = min(math.floor(min(ground(*a), ground(*b)) / bh + 1e-9), hi[(x, z)] - 1)
+            if water is not None and bed is not None and water(nx, nz):
+                lo = min(lo, math.floor(bed / bh + 1e-9))      # the bed is under the ground: the side is the longer by the bands down to it
             ranges[(x, z, (sx, sz))] = (lo, hi[(x, z)], True)
     # a side whose walked cell has a wall side on its opposite edge too (a way one cell wide): the foot stands little outside and the foot band's relief is halved,
     # so the hero does not brush rock on both sides

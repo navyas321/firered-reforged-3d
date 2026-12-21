@@ -93,6 +93,11 @@ pub struct Row {
     /// (the tail) and in front of it (the nose), measured from its model's bounds (the Let's Go import). `settle` reads it.
     #[serde(default)]
     pub foot: Option<[f32; 3]>,
+    /// A trainer picture's row (`pics`) that says the pack is the CLASS's own model: a placed trainer of that class is drawn with it on the map and in
+    /// its battle, not with the shared walking picture FireRed lends the class (BIRD KEEPER and JUGGLER walk as a ROCKER). Unmarked rows keep the
+    /// picture's model (a RANGER has no model of its own: its row is only a stand-in).
+    #[serde(default)]
+    pub own: bool,
     #[serde(skip)]
     key: Option<String>,
 }
@@ -126,6 +131,8 @@ pub enum Drawn {
 }
 
 const PREFIX: &str = "OBJ_EVENT_GFX_";
+/// Joins a picture and the trainer picture of its class in a person's graphics (`Table::own_class_graphics`).
+pub const CLASS_MARK: char = '~';
 /// FireRed's VAR_OBJ_GFX_ID_0 (include/constants/vars.h); _1.._F follow it.
 const VAR_OBJ_GFX_ID_0: u16 = 0x4010;
 
@@ -190,7 +197,20 @@ impl Table {
         self.aliases.get(name).map_or(name, String::as_str)
     }
     pub fn row(&self, graphics: &str) -> Option<&Row> {
+        // A trainer of a class with a model of its own (`own_class_graphics`): "<picture>~<TRAINER_PIC_...>" is drawn by the class's row.
+        if let Some((_, pic)) = graphics.split_once(CLASS_MARK) {
+            return self.pics.get(pic).filter(|r| r.own);
+        }
         self.kinds.get(self.kind(graphics))
+    }
+    /// The picture a placed trainer of class picture `pic` is drawn by on the map: its own walking picture `graphics` marked with the class when the
+    /// class's row has a model of its own, else `graphics` as it is.
+    pub fn own_class_graphics(&self, graphics: &str, pic: &str) -> String {
+        if self.pics.get(pic).is_some_and(|r| r.own && r.key().is_some()) { format!("{graphics}{CLASS_MARK}{pic}") } else { graphics.to_string() }
+    }
+    /// Whether the class picture `pic` is drawn by a model of its own (its row's `own`): its battle takes the class's model before the person's.
+    pub fn is_own_class(&self, pic: &str) -> bool {
+        self.pics.get(pic).is_some_and(|r| r.own && r.key().is_some())
     }
     pub fn drawn(&'static self, graphics: &str) -> Drawn {
         match self.row(graphics) {
@@ -407,6 +427,31 @@ mod tests {
     /// The map tour's stand-in reasons (stills-13), through this table: a swimmer on the water has a row (SWIMMER_M_WATER), so it is drawn
     /// by its model when the catalog holds the key, is "not imported" when it does not, and "failed to load" when its model failed; a picture
     /// with no row is named so.
+    /// The classes drawn by a model of their own (`own` rows): exactly the twelve pictures of the eleven classes Let's Go models itself (a BIRD KEEPER is
+    /// not a Rocker), each a person pack; the classes FireRed lends a stand-in (RANGER, BREEDER, the couples) stay as they were.
+    #[test]
+    fn the_own_class_rows_are_the_twelve_pictures_of_the_eleven_classes() {
+        let own: Vec<&str> = table().pics.iter().filter(|(_, r)| r.own).map(|(p, _)| p.as_str()).collect();
+        let want = ["BIRD_KEEPER", "BURGLAR", "CUE_BALL", "ENGINEER", "GAMER", "JUGGLER", "PAINTER", "PSYCHIC_F", "PSYCHIC_M", "SCIENTIST", "SUPER_NERD", "TAMER"].map(|c| format!("TRAINER_PIC_{c}"));
+        assert_eq!(own, want.iter().map(String::as_str).collect::<Vec<_>>());
+        for p in &own {
+            let row = &table().pics[*p];
+            assert!(row.kind == Kind::Person && row.key().is_some(), "{p}");
+        }
+        assert_eq!(pic_key("TRAINER_PIC_SCIENTIST"), Some("tr0044_00_researcher"), "Let's Go's own researcher, not the lab townsman");
+        assert!(!table().is_own_class("TRAINER_PIC_RANGER_M") && !table().is_own_class("TRAINER_PIC_BUG_CATCHER"));
+    }
+    /// A person's picture marked with its class is drawn by the class's row; an unmarked class keeps the picture.
+    #[test]
+    fn a_picture_marked_with_an_own_class_is_that_class_s_model() {
+        let t = table();
+        let g = t.own_class_graphics("OBJ_EVENT_GFX_ROCKER", "TRAINER_PIC_BIRD_KEEPER");
+        assert_ne!(g, "OBJ_EVENT_GFX_ROCKER");
+        assert_eq!(model_key(&g), Some("tr0043_00_birdkeeper"));
+        assert!(t.is_person(&g));
+        assert_eq!(model_key("OBJ_EVENT_GFX_ROCKER"), Some("tr0041_00_denkigroup"), "a Rocker who is no bird keeper");
+        assert_eq!(t.own_class_graphics("OBJ_EVENT_GFX_CAMPER", "TRAINER_PIC_RANGER_M"), "OBJ_EVENT_GFX_CAMPER");
+    }
     #[test]
     fn a_stand_in_is_named_with_why() {
         let key = model_key("OBJ_EVENT_GFX_SWIMMER_M_WATER").expect("the swimmer has a row");
@@ -751,6 +796,11 @@ mod tests {
         };
         let mut pairs = 0;
         for (pic, row) in &t.pics {
+            // A row marked `own` is the CLASS's own model, which differs from the shared walking picture of the object kind by design
+            // (TRAINER_PIC_SCIENTIST is Let's Go's researcher, the object kind SCIENTIST the lab townsman): every other pair is still checked.
+            if row.own {
+                continue;
+            }
             if let Some(kind) = kind_of(pic) {
                 pairs += 1;
                 assert_eq!(row.pack, t.kinds[&kind].pack, "{pic} and {kind}");

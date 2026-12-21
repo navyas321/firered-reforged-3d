@@ -1,0 +1,181 @@
+"""The shore rule's ground fill (shore_ground.py, wet_rules.plan W1): a filled quad is the ground beside it, closed to it, never over it. Made shores, no game files."""
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gf2glb  # noqa: E402
+import harbour_rules as hr  # noqa: E402
+import wet_rules  # noqa: E402
+
+GROUND = dict(kind=1, shader='FieldGroundShader01', tex=[], cloud=-1)
+SHADER = dict(kind=5, shader='FieldOceanShader07', tex=[], cloud=-1)
+MAT = 'grass01_com_grass04_com|grass04_com'
+ROOT = 3.0                       # the model's own offset: the ground's picture is (x + ROOT) / 3, never x / 3
+
+
+def uv0(x, z):
+    return ((x + ROOT) / 3.0, -z / 3.0)
+
+
+def uv1(x, z):
+    return (x / 10.0, z / 10.0)
+
+
+def tint(x, z):
+    return (0.2 + 0.1 * x, 0.5, 0.2, 1.0)
+
+
+def ground_file(folder, quads, name='ground.glb', material=MAT, extras=GROUND, tinted=True):
+    """quads [(x0, x1, z0, z1, y)] of Let's Go's own ground: the field ground shader, a vertex tint, two picture sets."""
+    g = gf2glb.GLB()
+    mi = g.material(material, None, False, False, extras=extras)
+    pos, nrm, a, b, col, idx = [], [], [], [], [], []
+    for x0, x1, z0, z1, y in quads:
+        base = len(pos)
+        for x, z in ((x0, z0), (x1, z0), (x1, z1), (x0, z1)):
+            pos.append((x, y, z))
+            nrm.append((0.0, 1.0, 0.0))
+            a.append(uv0(x, z))
+            b.append(uv1(x, z))
+            col.append(tint(x, z))
+        idx += [base, base + 2, base + 1, base, base + 3, base + 2]
+    at = dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc(nrm, 'VEC3'), TEXCOORD_0=g.acc(a, 'VEC2'))
+    if tinted:
+        at['TEXCOORD_1'] = g.acc(b, 'VEC2')
+        at['COLOR_0'] = g.acc(col, 'VEC4')
+    g.j['meshes'].append(dict(primitives=[dict(attributes=at, indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mi, mode=4)]))
+    g.j['nodes'].append(dict(name='ground', mesh=0))
+    g.j['scenes'][0]['nodes'].append(0)
+    path = os.path.join(folder, name)
+    g.save(path)
+    return path
+
+
+def cells_file(folder, cells, name, material=MAT, kind=1):
+    """Flat quads [(cx, cz, y)], one cell each, kind `kind` (1 ground, 5 water)."""
+    g = gf2glb.GLB()
+    mi = g.material(material, None, False, True, extras=dict(kind=kind, shader='FieldGroundShader01' if kind == 1 else 'FieldOceanShader07', tex=[], cloud=-1))
+    pos, idx = [], []
+    for cx, cz, y in cells:
+        base = len(pos)
+        pos += [(cx + dx, y, cz + dz) for dx, dz in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5))]
+        idx += [base, base + 2, base + 1, base, base + 3, base + 2]
+    uvs = [(0.25 * p[0], 0.25 * p[2]) for p in pos]
+    g.j['meshes'].append(dict(primitives=[dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * len(pos), 'VEC3'),
+                                                               TEXCOORD_0=g.acc(uvs, 'VEC2')),
+                                               indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mi, mode=4)]))
+    g.j['nodes'].append(dict(name='n', mesh=0))
+    g.j['scenes'][0]['nodes'].append(0)
+    path = os.path.join(folder, name)
+    g.save(path)
+    return path
+
+
+def wet_file(folder, cells, y=0.0):
+    """What harbour_rules.write_walk writes for filled cells: a plain material, one quad a cell, a picture rate and nothing of the ground's look."""
+    path = os.path.join(folder, 'wet.glb')
+    grid = [[y] * 12 for _ in range(4)]
+    hr.write_walk(path, [(c, MAT) for c in cells], {}, [], grid, 1)
+    return path
+
+
+def read(path):
+    import shore_ground
+    return shore_ground.read_prims(path)
+
+
+class ShoreGround(unittest.TestCase):
+    def folder(self):
+        return tempfile.mkdtemp()
+
+    def test_the_filled_quad_wears_the_grounds_own_material_tint_and_pictures(self):
+        import shore_ground
+        f = self.folder()
+        ground = ground_file(f, [(-0.5, 2.5, -0.5, 0.5, 0.0)])
+        wet = wet_file(f, [(3, 0)])
+        before = read(wet)[0]
+        self.assertIsNone(before['lg'], "the made quad is a plain material: the fault")
+        shore_ground.dress(wet, [ground])
+        prim = read(wet)[0]
+        self.assertEqual((prim['lg'] or {}).get('shader'), 'FieldGroundShader01', "the ground's shader")
+        self.assertEqual(prim['name'], MAT)
+        for p, u, v, c in zip(prim['pos'], prim['uv0'], prim['uv1'], prim['col']):
+            self.assertAlmostEqual(u[0], uv0(p[0], p[2])[0], 4, "the picture goes on from the ground's, the model's offset included")
+            self.assertAlmostEqual(u[1], uv0(p[0], p[2])[1], 4)
+            self.assertAlmostEqual(v[0], uv1(p[0], p[2])[0], 4)
+            self.assertAlmostEqual(c[0], tint(min(p[0], 2.5), p[2])[0], 3, "the tint is the ground's, held at its edge where the quad goes past it")
+
+    def test_the_quad_reaches_the_grounds_real_edge(self):
+        import shore_ground
+        f = self.folder()
+        ground = ground_file(f, [(-0.5, 2.4, -0.5, 0.5, 0.0)])         # the ground's own edge is 0.1 short of the cell line 2.5
+        wet = wet_file(f, [(3, 0)])
+        self.assertAlmostEqual(min(p[0] for p in read(wet)[0]['pos']), 2.5)
+        got = shore_ground.dress(wet, [ground])
+        self.assertAlmostEqual(min(p[0] for p in read(wet)[0]['pos']), 2.4, 4, "no strip between the ground and the filled cell")
+        self.assertGreater(got['stitched'], 0)
+
+    def test_a_step_of_a_quarter_or_more_is_left_a_step(self):
+        import shore_ground
+        f = self.folder()
+        ground = ground_file(f, [(-0.5, 2.4, -0.5, 0.5, 0.3)])         # 0.3 higher than the quad: a step (a bank's), never closed by a slanted quad
+        wet = wet_file(f, [(3, 0)])
+        shore_ground.dress(wet, [ground])
+        self.assertAlmostEqual(min(p[0] for p in read(wet)[0]['pos']), 2.5)
+
+    def test_a_quad_over_the_ground_it_repeats_is_not_written(self):
+        import shore_ground
+        f = self.folder()
+        ground = ground_file(f, [(-0.5, 3.5, -0.5, 0.5, 0.0)])         # the ground is under the cell already
+        wet = wet_file(f, [(3, 0)], y=0.0)                              # the quad stands 0.004 over it
+        got = shore_ground.dress(wet, [ground])
+        self.assertEqual(got['left'], 0)
+        self.assertFalse(os.path.exists(wet), "nothing left of the file")
+        self.assertGreater(got['dropped'], 0)
+
+    def test_a_quad_under_the_ground_is_not_written_and_one_with_no_ground_is(self):
+        import shore_ground
+        f = self.folder()
+        ground = ground_file(f, [(-0.5, 3.5, -0.5, 0.5, 0.0)])
+        wet = wet_file(f, [(3, 0), (6, 0)], y=-0.3)                     # (3,0) lies under it, (6,0) has none beside it
+        got = shore_ground.dress(wet, [ground])
+        xs = [p[0] for pr in read(wet) for p in pr['pos']]
+        self.assertEqual(got['left'] > 0, True)
+        self.assertGreater(min(xs), 5.4, "only the cell with no ground of its own is left")
+
+    def test_a_walked_cell_two_deep_in_the_shore_takes_the_land_level_not_the_water_top(self):
+        # Pallet's (7,16): row 1 is walkable cells over Let's Go's water with dry land behind; row 2 touches the water cells (row 3, which Let's Go's water leaves bare: a ground of its own there) and, as the rings ran,
+        # found only water to take its level from (-0.5, the water's top) beside row 1's 0.0: a pit one cell deep.
+        f = self.folder()
+        tiles = ['.....', '.....', '.....', 'WWWWW']
+        land = cells_file(f, [(x, 0, 0.0) for x in range(5)] + [(x, z, -0.8) for x in range(5) for z in (1, 2, 3)], 'land.glb')
+        water = cells_file(f, [(x, z, -0.5) for x in range(5) for z in (1, 2)], 'water.glb', material='sea_com', kind=5)
+        grid = [[0.0] * 5 for _ in range(4)]
+        fm = dict(id='t', tiles=tiles, cells=[0] * 20, map_type='MAP_TYPE_CITY')
+        got = wet_rules.plan(fm, [land, water], grid, 1)
+        levels = {c: lv for c, lv, _ in got['raised']}
+        self.assertEqual(sorted(levels)[:1], [(0, 1)])
+        for c in [(x, 2) for x in range(5)]:
+            self.assertGreater(levels[c], -0.2, "%s stands at the land beside it, not at the water's top: %s" % (c, levels[c]))
+
+    def test_a_t_junction_between_two_filled_cells_is_no_outer_edge(self):
+        # cell A (x 0..1) is two triangles, cell B (x 1..2) is cut finer along the shared line x = 1; a short ground edge stands 0.1 off that line, beside the T vertex:
+        # the shared line's vertices are inside the filled area and stay where they are, the true outer edge (x = 2) has no ground near.
+        import shore_ground
+
+        class Edge:
+            def boundary(self):
+                return [((0.9, 0.45), (0.9, 0.55), (0.0, 0.0))]
+        y = 0.0
+        tris = [[[0, y, 0], [1, y, 0], [1, y, 1]], [[0, y, 0], [1, y, 1], [0, y, 1]],
+                [[1, y, 0], [2, y, 0], [2, y, 0.5]], [[1, y, 0], [2, y, 0.5], [1, y, 0.5]],
+                [[1, y, 0.5], [2, y, 0.5], [2, y, 1]], [[1, y, 0.5], [2, y, 1], [1, y, 1]]]
+        shore_ground.stitch(tris, Edge())
+        self.assertEqual([v for t in tris for v in t if abs(v[0] - 0.9) < 1e-9], [], "no vertex on the shared line is pulled")
+        self.assertIn([1, y, 0.5], [v for t in tris for v in t], "the T vertex stays")
+
+
+if __name__ == '__main__':
+    unittest.main()

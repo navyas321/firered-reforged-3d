@@ -126,6 +126,37 @@ pub struct Status {
 
 pub type Shared = Arc<Mutex<Status>>;
 
+/// How long every sign of work must stay still before the window says so (the player decides: nothing is stopped by itself in the window).
+pub const QUIET_AFTER: Duration = Duration::from_secs(5 * 60);
+
+/// Whether the job has shown no sign of work for `QUIET_AFTER`: the three signs a helper gives (a new line, processor time, bytes written: all in
+/// `Status.pulse`) and what the window itself shows (the activity, the bar, the parts' states and messages). `look` is told the time since the work began
+/// (a test hands in its own clock); it answers the whole minutes of quiet once they reach five, and None again with the next sign of work.
+#[derive(Default)]
+pub struct QuietWatch {
+    seen: Option<(u64, u64, String, Option<u32>, Vec<(State, String)>)>,
+    since: Duration,
+}
+
+/// The line under the bar once everything has been still for five minutes. What is true after Stop: the parts already finished are kept (each leaves its
+/// note as it ends); the part that was running starts over, for Setup keeps no cache of its own.
+pub fn quiet_line(minutes: u64) -> String {
+    format!("Nothing has happened for {minutes} minutes. You can stop and start again: the parts already finished are kept.")
+}
+
+impl QuietWatch {
+    pub fn look(&mut self, s: &Status, now: Duration) -> Option<u64> {
+        let signs = (s.pulse, s.lines, s.activity.clone(), s.fraction.map(f32::to_bits), s.parts.iter().map(|p| (p.state, p.message.clone())).collect::<Vec<_>>());
+        if s.finished || self.seen.as_ref() != Some(&signs) {
+            self.seen = Some(signs);
+            self.since = now;
+            return None;
+        }
+        let quiet = now.saturating_sub(self.since);
+        (quiet >= QUIET_AFTER).then(|| quiet.as_secs() / 60)
+    }
+}
+
 pub struct Job {
     pub status: Shared,
     pub cancel: Arc<AtomicBool>,
@@ -383,6 +414,14 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
     let mut bd_remade = false;
     let mut bd_row_refreshed = false;
     let bd_groups = plan.bdsp.as_ref().map(|_| crate::notes::to_make(&plan.dir, "Brilliant Diamond", &bd_sources, plan.again.bdsp)).unwrap_or_default();
+    // Brilliant Diamond's reading beside the Let's Go importer: only when both are made in this run and Brilliant Diamond makes models (a row that
+    // only writes numbers, or none, opens no game file).
+    let bd_beside_wanted = plan.letsgo.is_some()
+        && !lg_groups.is_empty()
+        && plan.bdsp.is_some()
+        && !bd_groups.is_empty()
+        && bd_step(bd_groups.first().and_then(|g| g.areas.clone()), false).import;
+    let mut bd_beside_run = BdBeside::Off;
     let names = |groups: &[crate::notes::Recipe]| groups.iter().map(|g| g.group.as_str()).collect::<Vec<_>>().join(", ");
     let needs_tools = !rom_groups.is_empty() || !lg_groups.is_empty() || !bd_groups.is_empty();
     let tools = if needs_tools { prepare_tools(plan, &work, &mut cx) } else { Ok(()) };
@@ -408,9 +447,14 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
     }
     if let Some(lg) = &plan.letsgo {
         cx.part(index, State::Running, "");
+        if bd_beside_wanted && tools.is_ok() {
+            if let Some(bd) = &plan.bdsp {
+                bd_beside_run = bd_beside(bd, &work);
+            }
+        }
         let nothing = lg_groups.is_empty();
         cx.mark(&if nothing { "Let's Go: already made from these files by this version; nothing to make".to_string() } else { format!("Let's Go: making {}", names(&lg_groups)) });
-        let result = if nothing { Ok(String::new()) } else { tools.clone().and_then(|_| import_letsgo(lg, &plan.dir, &work, &mut cx, &lg_groups)) };
+        let result = if nothing { Ok(String::new()) } else { tools.clone().and_then(|_| import_letsgo(lg, &plan.dir, &work, &mut cx, &lg_groups, &mut bd_beside_run)) };
         if let Ok(added) = &result {
             let made: Vec<_> = lg_groups
                 .iter()
@@ -449,7 +493,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             format!("Brilliant Diamond: making {}", names(&bd_groups))
         });
         bd_remade = !nothing;
-        let result = if nothing { Ok(()) } else { tools.clone().and_then(|_| import_bdsp(bd, &plan.dir, &work, &mut cx, kinds.as_deref())) };
+        let result = if nothing { Ok(()) } else { tools.clone().and_then(|_| import_bdsp(bd, &plan.dir, &work, &mut cx, kinds.as_deref(), &mut bd_beside_run)) };
         // A row written on the models already made (their numbers measured again): no game file is opened, no model is made again.
         let result = result.and_then(|_| if row_refresh { tools.clone().and_then(|_| refresh_bdsp_numbers(&plan.dir, &work, &mut cx)) } else { Ok(()) });
         bd_row_refreshed = row_refresh && result.is_ok();
@@ -612,38 +656,53 @@ fn bdsp_space_message(unpack: bool, need: u64) -> String {
 /// What runs a helper command of the Brilliant Diamond stage: the real one is `run_tool_with`; a test hands in its own.
 type BdRunner<'a> = dyn FnMut(&mut Ctx, &mut std::process::Command) -> Result<Vec<String>, String> + 'a;
 
+/// The arguments that name Brilliant Diamond's files and the work folder, for the reading and for the unpack alike. The keys go by path only.
+fn bd_sources(cmd: &mut std::process::Command, bd: &Bdsp, bdwork: &Path) {
+    let path_arg = |cmd: &mut std::process::Command, name: &str, path: &Path| {
+        let mut a = std::ffi::OsString::from(format!("--{name}="));
+        a.push(path);
+        cmd.arg(a);
+    };
+    path_arg(cmd, "nsp", &bd.game.path);
+    if let Some(u) = &bd.update {
+        path_arg(cmd, "update-nsp", &u.path);
+    }
+    path_arg(cmd, "keys", &bd.keys.path);
+    path_arg(cmd, "work", bdwork);
+}
+
+/// The reading to start beside the Let's Go importer: the same command the part itself would run first, the work folder made.
+fn bd_beside(bd: &Bdsp, work: &Path) -> BdBeside {
+    let bdwork = work.join("bdsp");
+    if std::fs::create_dir_all(&bdwork).is_err() {
+        return BdBeside::Off;
+    }
+    let mut cmd = python_cmd(work, "tools/letsgo/bdsp_import.py");
+    cmd.arg("--read-in-place");
+    bd_sources(&mut cmd, bd, &bdwork);
+    BdBeside::Waiting { cmd, room: BDSP_READ_IN_PLACE, work: work.to_path_buf() }
+}
+
 /// `kinds`: the national numbers to make again (a row that names kinds); the other models and the balls are left as the game has them.
-fn import_bdsp(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Option<&[String]>) -> Result<(), String> {
+fn import_bdsp(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Option<&[String]>, beside: &mut BdBeside) -> Result<(), String> {
     let free = system::free_space(work);
     let mut run = |cx: &mut Ctx, cmd: &mut std::process::Command| {
         run_tool_with(cmd, cx, true, |cx, seen: &str| {
-            if seen.contains("bdsp: PokemonInfo row fields") {
-                cx.fraction(0.5);
+            if let Some((text, fraction)) = bdsp_bar(seen) {
+                cx.activity(&text, Some(fraction));
             }
         })
     };
-    import_bdsp_with(bd, dir, work, cx, kinds, free, &mut run)
+    import_bdsp_with(bd, dir, work, cx, kinds, free, &mut run, Some(beside))
 }
 
 /// The stage. First way: the importer's `--read-in-place` step opens the two game files where they are and writes only the files the kinds read
 /// (under 0.8 GB) into the work folder, then the importer runs on that folder: no copy of the program files, no unpack. Way back: when that step
 /// fails for any reason, one plain line goes to the log and the stage goes on as it always did (the importer copies and unpacks the game with
 /// hactool); only then is the large share of free disk asked for. The keys are given by path to the importer, never logged or written.
-fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Option<&[String]>, free: Option<u64>, run: &mut BdRunner) -> Result<(), String> {
+fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Option<&[String]>, free: Option<u64>, run: &mut BdRunner, beside: Option<&mut BdBeside>) -> Result<(), String> {
     let bdwork = work.join("bdsp");
-    let path_arg = |cmd: &mut std::process::Command, name: &str, path: &Path| {
-        let mut a = std::ffi::OsString::from(format!("--{name}="));
-        a.push(path);
-        cmd.arg(a);
-    };
-    let sources = |cmd: &mut std::process::Command| {
-        path_arg(cmd, "nsp", &bd.game.path);
-        if let Some(u) = &bd.update {
-            path_arg(cmd, "update-nsp", &u.path);
-        }
-        path_arg(cmd, "keys", &bd.keys.path);
-        path_arg(cmd, "work", &bdwork);
-    };
+    let sources = |cmd: &mut std::process::Command| bd_sources(cmd, bd, &bdwork);
     let kinds_args = |cmd: &mut std::process::Command| {
         if let Some(kinds) = kinds {
             cmd.arg(format!("--kinds={}", kinds.join(",")));
@@ -656,10 +715,20 @@ fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Opt
     std::fs::create_dir_all(&bdwork).map_err(|e| e.to_string())?;
     // The first way.
     cx.activity("Reading Brilliant Diamond's game files", Some(0.0));
-    let mut read = python_cmd(work, "tools/letsgo/bdsp_import.py");
-    read.arg("--read-in-place");
-    sources(&mut read);
-    let first = run(cx, &mut read);
+    // Read beside the Let's Go importer (BdBeside): its end is taken up here; none made, it reads now as it always did.
+    let beside_end = match beside {
+        Some(b) => b.finish(cx),
+        None => None,
+    };
+    let first = match beside_end {
+        Some(done) => done.map(|()| Vec::new()),
+        None => {
+            let mut read = python_cmd(work, "tools/letsgo/bdsp_import.py");
+            read.arg("--read-in-place");
+            sources(&mut read);
+            run(cx, &mut read)
+        }
+    };
     let result = match first {
         Ok(_) => {
             cx.activity("Building Brilliant Diamond's Pokémon", Some(0.25));
@@ -833,89 +902,277 @@ fn run_tool(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool) -> 
 /// so long steps can show real progress. Returns the output's last lines (scrubbed) once the tool has
 /// ended: a result a tool prints as its very last line is read from these, never from a tick, which
 /// may not come again after it.
-fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool, mut tick: impl FnMut(&Ctx, &str)) -> Result<Vec<String>, String> {
-    // Output is read through pipes and scrubbed line by line in memory: the raw text (hactool's
-    // can name keys) never touches the disk, even if setup is killed.
-    cx.stop = None;
-    let out = Arc::new(Mutex::new(ToolOutput::default()));
-    cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).stdin(std::process::Stdio::null());
-    cx.log(&format!("> {:?} {:?}", cmd.get_program(), cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>()));
-    let mut child = cmd.spawn().map_err(|e| format!("could not start a helper program ({e})"))?;
-    // Joined right after it starts, before it can start programs of its own.
-    let tree = system::ProcessTree::adopt(&child);
-    let readers: Vec<_> = [
-        child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>),
-        child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>),
-    ]
-    .into_iter()
-    .flatten()
-    .map(|pipe| {
-        let out = out.clone();
-        std::thread::spawn(move || {
-            let mut reader = std::io::BufReader::new(pipe);
-            let mut raw = Vec::new();
-            while std::io::BufRead::read_until(&mut reader, b'\n', &mut raw).is_ok_and(|n| n > 0) {
-                let line = String::from_utf8_lossy(&raw).trim_end().to_string();
-                raw.clear();
-                out.lock().unwrap().push(if scrub_keys { scrub(&line) } else { line });
-            }
+fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool, tick: impl FnMut(&Ctx, &str)) -> Result<Vec<String>, String> {
+    run_tool_beside(cmd, cx, scrub_keys, tick, &mut BdBeside::Off)
+}
+
+/// How long the last lines of an ended helper are waited for, and again after its tree is ended.
+const READERS_GRACE: Duration = Duration::from_secs(5);
+
+/// A helper program Setup started and owns: its process tree, the pipes it is read through (scrubbed line by line in memory) and what it printed.
+/// Whoever started it ends it: `kill` here, never the helper itself and never a thread waiting on it (BD-beside: a process waiting for ever for one
+/// it started stopped Setup once, 55b402a9ae).
+struct Tool {
+    child: std::process::Child,
+    tree: Option<system::ProcessTree>,
+    out: Arc<Mutex<ToolOutput>>,
+    readers: Vec<std::thread::JoinHandle<()>>,
+    seen_work: (u64, (u64, u64)),
+}
+
+/// What a helper that ended with a failure leaves: the words for the part and the `Stop` (the helper's last error line).
+struct ToolFailed {
+    message: String,
+    stop: Stop,
+}
+
+impl Tool {
+    fn start(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool) -> Result<Tool, String> {
+        // Output is read through pipes and scrubbed line by line in memory: the raw text (hactool's
+        // can name keys) never touches the disk, even if setup is killed.
+        let out = Arc::new(Mutex::new(ToolOutput::default()));
+        cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).stdin(std::process::Stdio::null());
+        cx.log(&format!("> {:?} {:?}", cmd.get_program(), cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>()));
+        let mut child = cmd.spawn().map_err(|e| format!("could not start a helper program ({e})"))?;
+        // Joined right after it starts, before it can start programs of its own.
+        let tree = system::ProcessTree::adopt(&child);
+        let readers: Vec<_> = [
+            child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>),
+            child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|pipe| {
+            let out = out.clone();
+            std::thread::spawn(move || {
+                let mut reader = std::io::BufReader::new(pipe);
+                let mut raw = Vec::new();
+                while std::io::BufRead::read_until(&mut reader, b'\n', &mut raw).is_ok_and(|n| n > 0) {
+                    let line = String::from_utf8_lossy(&raw).trim_end().to_string();
+                    raw.clear();
+                    out.lock().unwrap().push(if scrub_keys { scrub(&line) } else { line });
+                }
+            })
         })
-    })
-    .collect();
+        .collect();
+        Ok(Tool { child, tree, out, readers, seen_work: (0, (0, 0)) })
+    }
+
+    /// One look: the exit status when it has ended, else None. Still working: a new line, processor time used, or bytes written since the last look
+    /// (Setup's no-progress watch counts each of these as progress).
+    fn look(&mut self, cx: &Ctx) -> Result<Option<std::process::ExitStatus>, String> {
+        if let Some(status) = self.child.try_wait().map_err(|e| e.to_string())? {
+            return Ok(Some(status));
+        }
+        let work = (self.out.lock().unwrap().lines, self.tree.as_ref().map_or((0, 0), system::ProcessTree::activity));
+        if work != self.seen_work {
+            cx.pulse(work.0 - self.seen_work.0);
+            self.seen_work = work;
+        }
+        Ok(None)
+    }
+
+    /// The pipes' last lines, once the helper has ended. A program the helper left behind can still hold the pipes (its own child that outlived it): then the
+    /// readers never end and Setup waited for ever, deaf to Stop. So: a few seconds for the last lines, then the helper's tree is ended (that closes the
+    /// pipes) and a few seconds more; a reader still not done is let go (the lines read so far are kept).
+    fn read_to_the_end(&mut self) {
+        let wait = |readers: &[std::thread::JoinHandle<()>], limit: Duration| {
+            let began = std::time::Instant::now();
+            while readers.iter().any(|r| !r.is_finished()) && began.elapsed() < limit {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            readers.iter().all(|r| r.is_finished())
+        };
+        let readers = std::mem::take(&mut self.readers);
+        if !wait(&readers, READERS_GRACE) {
+            match &self.tree {
+                Some(tree) => tree.kill(),
+                None => drop(self.child.kill()),
+            }
+            wait(&readers, READERS_GRACE);
+        }
+        for r in readers {
+            if r.is_finished() {
+                let _ = r.join();
+            }
+        }
+    }
+
+    /// Ends the helper and its tree and waits for it.
+    fn kill(&mut self) {
+        match &self.tree {
+            Some(tree) => tree.kill(),
+            None => drop(self.child.kill()),
+        }
+        let _ = self.child.wait();
+    }
+
+    /// The helper has ended with `status`: its pipes are read to their end, its lines are counted and logged, and a failure is returned with its `Stop`.
+    fn end(mut self, cx: &mut Ctx, status: std::process::ExitStatus) -> Result<Vec<String>, ToolFailed> {
+        self.read_to_the_end();
+        // The pipes are read to their end now: a step that printed and ended between two looks has its lines counted too.
+        let printed = self.out.lock().unwrap().lines;
+        if printed != self.seen_work.0 {
+            cx.pulse(printed - self.seen_work.0);
+        }
+        log_progress(cx, &self.out);
+        let lines: Vec<String> = std::mem::take(&mut self.out.lock().unwrap().tail).into();
+        for line in &lines {
+            cx.log(line);
+        }
+        if status.success() {
+            return Ok(lines);
+        }
+        // The stop stays a stop: the helper's last error line is kept and logged so the failed part can name it (the v0.20.0 Setup failed on a player's PC
+        // with no line in the result or the log that said why).
+        let stop = Stop { cause: stop_cause(&lines), script: failed_script(&lines), stages: self.out.lock().unwrap().stages.join("\n") };
+        if let Some(cause) = &stop.cause {
+            cx.log(&format!("STOPPED: {cause}"));
+        }
+        Err(ToolFailed { message: format!("helper exit code {}", status.code().unwrap_or(-1)), stop })
+    }
+}
+
+impl Drop for Tool {
+    /// A helper still running when its owner lets go of it (an early return, a panic) is ended with it: nothing is left running on the player's PC.
+    fn drop(&mut self) {
+        if self.child.try_wait().ok().flatten().is_none() {
+            self.kill();
+        }
+    }
+}
+
+/// `run_tool_with` with a second helper beside it (Brilliant Diamond's reading, started and read by `BdBeside`): looked at on every round of the main
+/// helper's loop, by the same thread, so nothing waits on anything. A cancel ends both. The main helper's failure ends the second (it is read again by
+/// its own part). The second is left running when the main one ends well: its own part takes it up (`BdBeside::finish`).
+fn run_tool_beside(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool, mut tick: impl FnMut(&Ctx, &str), beside: &mut BdBeside) -> Result<Vec<String>, String> {
+    cx.stop = None;
+    let mut tool = Tool::start(cmd, cx, scrub_keys)?;
     let mut polls = 0u32;
-    let mut seen_work = (0u64, (0u64, 0u64));
     let status = loop {
-        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+        if let Some(status) = tool.look(cx)? {
             break status;
         }
-        // Still working: a new line, processor time used, or bytes written since the last look. Setup's
-        // no-progress watch counts each of these as progress.
-        let work = (out.lock().unwrap().lines, tree.as_ref().map_or((0, 0), system::ProcessTree::activity));
-        if work != seen_work {
-            cx.pulse(work.0 - seen_work.0);
-            seen_work = work;
-        }
         if cx.cancelled() {
-            match &tree {
-                Some(tree) => tree.kill(),
-                None => drop(child.kill()),
-            }
-            let _ = child.wait();
-            log_progress(cx, &out);
+            tool.kill();
+            beside.end();
+            log_progress(cx, &tool.out);
             return Err(CANCELLED.into());
         }
-        log_progress(cx, &out);
+        log_progress(cx, &tool.out);
         polls += 1;
         if polls % 5 == 0 {
-            let seen = out.lock().unwrap().progress_text();
+            let seen = tool.out.lock().unwrap().progress_text();
             tick(cx, &seen);
+            beside.look(cx, &seen);
         }
         std::thread::sleep(Duration::from_millis(200));
     };
-    for r in readers {
-        let _ = r.join();
+    match tool.end(cx, status) {
+        Ok(lines) => Ok(lines),
+        Err(failed) => {
+            beside.end();
+            cx.stop = Some(failed.stop);
+            Err(failed.message)
+        }
     }
-    // The pipes are read to their end now: a step that printed and ended between two looks has its lines counted too.
-    let printed = out.lock().unwrap().lines;
-    if printed != seen_work.0 {
-        cx.pulse(printed - seen_work.0);
+}
+
+/// Brilliant Diamond's "reading the game files" (`bdsp_import.py --read-in-place`) beside the Let's Go importer. It reads only Brilliant Diamond's own
+/// files and writes only the work folder's `bdsp`; the Let's Go importer reads its own unpacked game and writes its own copy. One thread (Setup's) owns
+/// both helpers: it looks at this one on every round of the Let's Go helper's loop, and ends it when it stops or fails; the helper never waits for
+/// the other. It starts only once the importer has begun its first stage (import_all.py has shared the memory out by then, so its workers keep their
+/// share) and only with room on the disk for both. A failure here is kept for the Brilliant Diamond part: it reads again as it always did, and says its
+/// own words.
+enum BdBeside {
+    /// No reading beside: Brilliant Diamond's part reads as it always did.
+    Off,
+    /// To start when the importer has begun, if `room` bytes are free by then.
+    Waiting { cmd: std::process::Command, room: u64, work: PathBuf },
+    Running(Tool),
+    /// Ended: Ok, or the failure with what the helper printed last.
+    Done(Result<(), ToolFailed>),
+}
+
+impl BdBeside {
+    /// The importer's output `seen` says whether it has begun ("== <script>"): then the reading starts.
+    fn look(&mut self, cx: &mut Ctx, seen: &str) {
+        if let BdBeside::Waiting { cmd, room, work } = self {
+            if !seen.lines().any(|l| l.starts_with("== ")) {
+                return;
+            }
+            if system::free_space(work).is_some_and(|free| free < *room) {
+                cx.log("Brilliant Diamond: not enough room to read its files beside Let's Go's import; it reads them after");
+                *self = BdBeside::Off;
+                return;
+            }
+            let mut cmd = std::mem::replace(cmd, std::process::Command::new(""));
+            cx.mark("Brilliant Diamond: reading its game files, beside Let's Go's import");
+            *self = match Tool::start(&mut cmd, cx, true) {
+                Ok(tool) => BdBeside::Running(tool),
+                Err(_) => BdBeside::Off,
+            };
+        } else if let BdBeside::Running(tool) = self {
+            if let Ok(Some(status)) = tool.look(cx) {
+                if let BdBeside::Running(tool) = std::mem::replace(self, BdBeside::Off) {
+                    *self = BdBeside::Done(tool.end(cx, status).map(|_| ()));
+                }
+            }
+        }
     }
-    log_progress(cx, &out);
-    let lines: Vec<String> = std::mem::take(&mut out.lock().unwrap().tail).into();
-    for line in &lines {
-        cx.log(line);
+
+    /// Stops the reading (Setup was cancelled, or the Let's Go helper failed): the helper and its tree end here.
+    fn end(&mut self) {
+        if let BdBeside::Running(tool) = self {
+            tool.kill();
+        }
+        if matches!(self, BdBeside::Running(_) | BdBeside::Waiting { .. }) {
+            *self = BdBeside::Off;
+        }
     }
-    if status.success() {
-        return Ok(lines);
+
+    /// The Brilliant Diamond part takes the reading up: None when none was made beside (it reads itself), else its end, waited for in rounds of 200 ms that
+    /// look at the cancel. A reading that failed leaves its stop in `cx.stop` and its error, as the part's own read would have.
+    fn finish(&mut self, cx: &mut Ctx) -> Option<Result<(), String>> {
+        loop {
+            match self {
+                BdBeside::Off | BdBeside::Waiting { .. } => return None,
+                BdBeside::Done(_) => break,
+                BdBeside::Running(tool) => {
+                    if cx.cancelled() {
+                        tool.kill();
+                        *self = BdBeside::Off;
+                        return Some(Err(CANCELLED.into()));
+                    }
+                    match tool.look(cx) {
+                        Ok(Some(status)) => {
+                            if let BdBeside::Running(tool) = std::mem::replace(self, BdBeside::Off) {
+                                *self = BdBeside::Done(tool.end(cx, status).map(|_| ()));
+                            }
+                        }
+                        Ok(None) => {
+                            if let BdBeside::Running(t) = self {
+                                log_progress(cx, &t.out);
+                            }
+                            std::thread::sleep(Duration::from_millis(200));
+                        }
+                        Err(e) => {
+                            *self = BdBeside::Off;
+                            return Some(Err(e));
+                        }
+                    }
+                }
+            }
+        }
+        match std::mem::replace(self, BdBeside::Off) {
+            BdBeside::Done(Ok(())) => Some(Ok(())),
+            BdBeside::Done(Err(failed)) => {
+                cx.stop = Some(failed.stop);
+                Some(Err(failed.message))
+            }
+            _ => None,
+        }
     }
-    // The stop stays a stop: the helper's last error line is kept and logged so the failed part can name it (the v0.20.0 Setup failed on a player's PC
-    // with no line in the result or the log that said why).
-    let stop = Stop { cause: stop_cause(&lines), script: failed_script(&lines), stages: out.lock().unwrap().stages.join("\n") };
-    if let Some(cause) = &stop.cause {
-        cx.log(&format!("STOPPED: {cause}"));
-    }
-    cx.stop = Some(stop);
-    Err(format!("helper exit code {}", status.code().unwrap_or(-1)))
 }
 
 /// What a helper program that ended with a failure printed: the line that says why (`stop_cause`), the script of the stage that failed
@@ -1050,24 +1307,49 @@ struct ToolOutput {
     fresh: Vec<String>,
     /// The last "field: <area> (n of N)" line the scenery importer printed.
     field: String,
+    /// Whether a "field: wet rules <map> (n of N)" line has come: the water pass has begun.
+    water_seen: bool,
     /// The last "pokemon <n>/<total> <key>: ..." line the Pokémon importer printed.
     pokemon: String,
+    /// The last "bdsp: variant <n>/<total> <key>: ..." line the Brilliant Diamond importer printed.
+    bdsp: String,
+    /// The last line saying where the Brilliant Diamond importer is outside its variants: its game files opened, the balls.
+    bdsp_phase: String,
+}
+
+/// Whether a line is one of the Brilliant Diamond importer's progress lines.
+fn is_bdsp_progress(line: &str) -> bool {
+    line.starts_with("bdsp: variant ") || line == "bdsp: balls" || line.starts_with("bdsp: balls (") || line.starts_with("bdsp: game files ")
 }
 
 impl ToolOutput {
     fn push(&mut self, line: String) {
         self.lines += 1;
-        if line.starts_with("== ") || line.starts_with("field: ") || line.starts_with("field memory: ") || (line.starts_with("pokemon ") && line.contains('/')) {
+        if line.starts_with("== ") || line.starts_with("field: ") || line.starts_with("field memory: ") || (line.starts_with("pokemon ") && line.contains('/')) || is_bdsp_progress(&line) {
             self.fresh.push(line.clone());
         }
         if line.starts_with("== ") {
             self.stages.push(line.clone());
         }
-        if line.starts_with("field: ") {
-            self.field = line.clone();
+        // Only a line that carries a count is the importer's place: "field: wet rules x took 26 s", "field: x is made again" and the like
+        // changed the bar's place to the start of the stage (setup-map-count).
+        // The walls of the two released maps are written (and counted "1 of 2") near the start of the stage, before any map is made: a walls line
+        // is the walls PASS only once the water pass has begun.
+        if let Some((area, _, _)) = line.starts_with("field: ").then(|| field_progress(&line)).flatten() {
+            if area.starts_with("wet rules ") {
+                self.water_seen = true;
+            }
+            if !area.starts_with("walls ") || self.water_seen {
+                self.field = line.clone();
+            }
         }
         if line.starts_with("pokemon ") && line.contains('/') {
             self.pokemon = line.clone();
+        }
+        if line.starts_with("bdsp: variant ") {
+            self.bdsp = line.clone();
+        } else if is_bdsp_progress(&line) {
+            self.bdsp_phase = line.clone();
         }
         self.tail.push_back(line);
         if self.tail.len() > 400 {
@@ -1084,6 +1366,12 @@ impl ToolOutput {
             text += "\n";
             text += &self.pokemon;
         }
+        for line in [&self.bdsp_phase, &self.bdsp] {
+            if !line.is_empty() {
+                text += "\n";
+                text += line;
+            }
+        }
         text
     }
 }
@@ -1095,6 +1383,88 @@ fn field_progress(output: &str) -> Option<(String, usize, usize)> {
     let (n, total) = counts.strip_suffix(')')?.split_once(" of ")?;
     let (n, total) = (n.trim().parse().ok()?, total.trim().parse().ok()?);
     (total > 0 && !area.is_empty()).then(|| (area.to_string(), n, total))
+}
+
+/// The scenery stage runs three counted passes one after the other: the maps (`field: <map> (n of N)`), the water pass (`field: wet rules <map> (n of N)`)
+/// and the walls (`field: walls <map> (n of N)`). Each owns a share of the stage's bar, in the order they run, so a pass counting from 1 again moves the
+/// bar on and never back. Shares from measured times: the maps about 39 minutes on 8 workers, the water pass about 24 minutes one map at a time; the walls
+/// pass follows the water pass and is short (taken as a twentieth of the water pass's time).
+// ONE place for the shares (they add up to 1; a test holds it). Seconds of a whole run on 8 workers: maps 2305 (156 parts, 6.15 workers busy); water pass
+// 1440 one map at a time = 1440 / 8 = 180 through the pool; walls about a twentieth of the water pass, 72 / 8 = 9; total 2494: 0.924 / 0.072 / 0.004.
+const SCENERY_MAPS_SHARE: f32 = 0.924;
+const SCENERY_WATER_SHARE: f32 = 0.072;
+const SCENERY_WALLS_SHARE: f32 = 0.004;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum SceneryPass {
+    Maps,
+    Water,
+    Walls,
+}
+
+/// Where the scenery importer is: the pass, what it works on (in a player's words), and its count `n of of`.
+#[derive(Debug, Clone, PartialEq)]
+struct SceneryProgress {
+    pass: SceneryPass,
+    area: String,
+    n: usize,
+    of: usize,
+}
+
+/// A map's id in words: `viridian_forest` -> `Viridian Forest`, `route22` -> `Route 22`, `seafoam_islands_b3f` -> `Seafoam Islands B3F` (a floor code
+/// keeps its letters together in capitals; any other word is split from its number).
+fn area_words(area: &str) -> String {
+    let is_floor = |w: &str| {
+        let d = w.strip_prefix('b').unwrap_or(w);
+        d.len() >= 2 && d.ends_with('f') && d[..d.len() - 1].chars().all(|c| c.is_ascii_digit())
+    };
+    area.split('_')
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            if is_floor(w) {
+                return w.to_uppercase();
+            }
+            let cut = w.find(|c: char| c.is_ascii_digit()).filter(|&i| i > 0);
+            let (word, num) = cut.map_or((w, ""), |i| (&w[..i], &w[i..]));
+            let mut c = word.chars();
+            let head = c.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str());
+            if num.is_empty() { head } else { format!("{head} {num}") }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The scenery importer's place from its last counted `field:` line, with the pass that line belongs to.
+fn scenery_progress(output: &str) -> Option<SceneryProgress> {
+    let (area, n, of) = field_progress(output)?;
+    let (pass, area) = if let Some(rest) = area.strip_prefix("wet rules ") {
+        (SceneryPass::Water, rest.to_string())
+    } else if let Some(rest) = area.strip_prefix("walls ") {
+        (SceneryPass::Walls, rest.to_string())
+    } else {
+        (SceneryPass::Maps, area.split(" kept,").next().unwrap_or(&area).to_string())
+    };
+    Some(SceneryProgress { pass, area: area_words(&area), n, of })
+}
+
+impl SceneryProgress {
+    /// The scenery stage's own fraction: the passes before this one are done, this one is `n - 1` maps in (the map `n` has begun, not ended).
+    fn fraction(&self) -> f32 {
+        let (before, share) = match self.pass {
+            SceneryPass::Maps => (0.0, SCENERY_MAPS_SHARE),
+            SceneryPass::Water => (SCENERY_MAPS_SHARE, SCENERY_WATER_SHARE),
+            SceneryPass::Walls => (SCENERY_MAPS_SHARE + SCENERY_WATER_SHARE, SCENERY_WALLS_SHARE),
+        };
+        before + share * (self.n.min(self.of) as f32 - 1.0).max(0.0) / self.of as f32
+    }
+    /// What runs, in a player's words.
+    fn words(&self) -> String {
+        match self.pass {
+            SceneryPass::Maps => format!("Scenery: {}, map {} of {}", self.area, self.n, self.of),
+            SceneryPass::Water => format!("Water and shores: {}, map {} of {}", self.area, self.n, self.of),
+            SceneryPass::Walls => format!("Walls: {}, map {} of {}", self.area, self.n, self.of),
+        }
+    }
 }
 
 /// The no-progress watch of a window-less run. Returns None when the job finishes, and Some((what it was doing, how
@@ -1369,7 +1739,7 @@ fn hex(bytes: &[u8]) -> String {
 /// makes the same files either way: the scenery scripts read only the game's files and their own unpacked textures,
 /// the rooms read only the room models, the people list the trees and props already there, and the Pokémon read
 /// only their own packs.
-fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[crate::notes::Recipe]) -> Result<String, String> {
+fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[crate::notes::Recipe], beside: &mut BdBeside) -> Result<String, String> {
     let mut added = String::new();
     let plan = letsgo_plan(groups);
     let scripts = &plan.scripts;
@@ -1379,6 +1749,11 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
     // Pokémon into models.
     let (writes_letsgo, writes_models) = (made("letsgo_scenery") || made("letsgo_rooms"), made("letsgo_people") || made("letsgo_pokemon"));
     let need = letsgo_space(lg);
+    // The reading of Brilliant Diamond's files beside this import needs its own room as well: both are asked for at once, and short of both it is not
+    // started (no new refusal: the part reads after, with its own check, as it always did).
+    if system::free_space(work).is_some_and(|free| free < need + BDSP_READ_IN_PLACE) {
+        beside.end();
+    }
     if system::free_space(work).is_some_and(|free| free < need) {
         return Err(format!(
             "There isn't enough free disk space. Unpacking Let's Go needs about {} GB while it unpacks; free up some space and try again.",
@@ -1473,22 +1848,24 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         cx.activity(&format!("Building Let's Go models: {first} (1 of {total})"), Some(0.0));
         let mut cmd = letsgo_import_cmd(work, &romfs, scripts, whole, &plan);
         // import_all.py prints "== <script>" as it starts each of its stages.
-        let output = run_tool_with(&mut cmd, cx, false, |cx, seen: &str| {
+        // The bar of this step only grows (setup-map-count): a line without a count, or a pass that counts from 1 again, never moves it back.
+        let mut high = 0.0f32;
+        let output = run_tool_beside(&mut cmd, cx, false, |cx, seen: &str| {
             if let Some((i, name)) = letsgo_stage(seen, scripts) {
                 // The Pokémon stage is the long one: it prints "pokemon <n>/<total> ..." per kind. The scenery stage
-                // prints "field: <area> (n of N)" per area.
-                match (pokemon_progress(seen).filter(|_| name == POKEMON_STAGE), field_progress(seen).filter(|_| name == FIELD_STAGE)) {
-                    (Some((n, of)), _) => {
-                        cx.activity(&format!("Building Let's Go models: Pokémon {n} of {of} ({i} of {total})"), Some((i as f32 - 1.0 + n as f32 / of as f32) / total as f32))
-                    }
-                    (None, Some((area, n, of))) => cx.activity(
-                        &format!("Building Let's Go models: {name}, {area} ({n} of {of}) ({i} of {total})"),
-                        Some((i as f32 - 1.0 + (n.min(of) as f32 - 1.0).max(0.0) / of as f32) / total as f32),
+                // prints "field: <area> (n of N)" per map, then the same for its water and walls passes.
+                let (text, fraction) = match (pokemon_progress(seen).filter(|_| name == POKEMON_STAGE), scenery_progress(seen).filter(|_| name == FIELD_STAGE)) {
+                    (Some((n, of)), _) => (
+                        format!("Building Let's Go models: Pokémon {n} of {of} ({i} of {total})"),
+                        (i as f32 - 1.0 + n as f32 / of as f32) / total as f32,
                     ),
-                    (None, None) => cx.activity(&format!("Building Let's Go models: {name} ({i} of {total})"), Some((i - 1) as f32 / total as f32)),
-                }
+                    (None, Some(p)) => (format!("Building Let's Go models: {} ({i} of {total})", p.words()), (i as f32 - 1.0 + p.fraction()) / total as f32),
+                    (None, None) => (format!("Building Let's Go models: {name} ({i} of {total})"), (i - 1) as f32 / total as f32),
+                };
+                high = high.max(fraction);
+                cx.activity(&text, Some(high));
             }
-        })
+        }, beside)
         .map_err(|e| if e == CANCELLED { e } else { letsgo_stop_message(cx.stop.as_ref(), scripts) })?;
         // The count is the importer's last line, so it is read once the importer has ended.
         added = pokemon_count(&output);
@@ -1600,6 +1977,24 @@ fn pokemon_added(line: &str) -> String {
         out += &format!(" Not added: {}.", names.join(", "));
     }
     out
+}
+
+/// What the Brilliant Diamond stage's bar says and how far it is, from the importer's lines: a quarter once its game files are open (read in place
+/// or unpacked), then up to 95% as "bdsp: variant <n>/<total> <key>: ..." lines come, and 95% for the balls. None before any of its lines.
+fn bdsp_bar(output: &str) -> Option<(String, f32)> {
+    let building = "Building Brilliant Diamond's Pokémon";
+    let variant = output.lines().rev().find(|l| l.starts_with("bdsp: variant ")).and_then(|l| {
+        let (n, rest) = l["bdsp: variant ".len()..].split_once('/')?;
+        let (n, total): (usize, usize) = (n.parse().ok()?, rest.split(' ').next()?.parse().ok()?);
+        (total > 0).then_some((n.min(total), total))
+    });
+    let phase = output.lines().rev().find(|l| l.starts_with("bdsp: balls") || l.starts_with("bdsp: game files "));
+    match (variant, phase) {
+        (_, Some(l)) if l.starts_with("bdsp: balls") => Some((format!("{building}: the balls"), 0.95)),
+        (Some((n, total)), _) => Some((format!("{building}: {n} of {total}"), 0.25 + 0.7 * n as f32 / total as f32)),
+        (None, Some(_)) => Some((building.to_string(), 0.25)),
+        (None, None) => None,
+    }
 }
 
 /// How far the Pokémon importer is: the last "pokemon <n>/<total> <key>: ..." line it printed.
@@ -1973,7 +2368,7 @@ mod tests {
             commands.push(line.clone());
             answer(commands.len() - 1, &line, cx)
         };
-        let result = import_bdsp_with(&bd, &dir.join("game"), &dir.join("work"), &mut cx, kinds.as_deref(), free, &mut run);
+        let result = import_bdsp_with(&bd, &dir.join("game"), &dir.join("work"), &mut cx, kinds.as_deref(), free, &mut run, None);
         drop(cx);
         let log = std::fs::read_to_string(&log_path).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
@@ -2736,6 +3131,83 @@ mod tests {
         assert_eq!(system::Registry::real().snapshot(), players, "a run with its own key leaves the player's Uninstall entry as it was");
     }
 
+    /// setup-map-count: the line sequence of a whole run's scenery stage (a short cut of a real log, no paths): the maps, lines with no count, the
+    /// water pass counting from 1 again, the walls pass. The stage's fraction never falls and ends at the stage's end.
+    #[test]
+    fn the_scenery_bar_never_falls_through_a_whole_run_of_lines() {
+        let lines = [
+            "== import_letsgo_field.py",
+            "field: the released areas (0 of 6)",
+            "field: the released maps are copied from the cache (key 490b79057256), not made again",
+            "field: walls pallet (1 of 2)",
+            "field: walls route1 (2 of 2)",
+            "field: viridian (1 of 6)",
+            "field memory: viridian 4000 bytes at most",
+            "field: cerulean_cave_b1f: no Let's Go row: Let's Go redrew this floor",
+            "field: route22 (2 of 6)",
+            "field: route2 kept, nothing it reads changed (3 of 6)",
+            "field: viridian_forest is made again: what it reads of route2 changed",
+            "field: dotted_hole_1f (4 of 6)",
+            "field: navel_rock_1f (5 of 6)",
+            "field: ssanne_exterior (6 of 6)",
+            "field: wet rules pallet (1 of 8)",
+            "field: wet rules pallet took 26.2 s",
+            "field: wet rules route1 (2 of 8)",
+            "field: wet rules route1 took 1.0 s",
+            "field: wet rules viridian took 39.9 s",
+            "field: wet rules viridian_forest (8 of 8)",
+            "field: wet rules viridian_forest took 17.5 s",
+            "field: walls pallet (1 of 8)",
+            "field: walls route1 (2 of 8)",
+            "field: walls viridian_forest (8 of 8)",
+        ];
+        let mut out = ToolOutput::default();
+        let (mut last, mut seen_water, mut seen_walls) = (0.0f32, false, false);
+        for l in lines {
+            out.push(l.to_string());
+            if let Some(p) = scenery_progress(&out.progress_text()) {
+                let f = p.fraction();
+                assert!(f >= last, "the bar fell from {last} to {f} at {l:?}");
+                last = f;
+                seen_water |= p.pass == SceneryPass::Water;
+                seen_walls |= p.pass == SceneryPass::Walls;
+            }
+        }
+        assert!(seen_water && seen_walls);
+        let end = scenery_progress(&out.progress_text()).unwrap();
+        assert_eq!((end.pass, end.n, end.of), (SceneryPass::Walls, 8, 8));
+        assert!(end.fraction() > SCENERY_MAPS_SHARE + SCENERY_WATER_SHARE - 1e-4 && end.fraction() <= 1.0);
+        assert_eq!(end.words(), "Walls: Viridian Forest, map 8 of 8");
+        assert_eq!(area_words("seafoam_islands_b3f"), "Seafoam Islands B3F");
+        assert_eq!(area_words("route22"), "Route 22");
+        assert_eq!(area_words("mt_moon_1f"), "Mt Moon 1F");
+        assert_eq!(area_words("route21_north"), "Route 21 North");
+    }
+
+    #[test]
+    fn a_line_without_a_count_changes_neither_bar_nor_text() {
+        let mut out = ToolOutput::default();
+        for l in ["== import_letsgo_field.py", "field: route22 (3 of 40)"] {
+            out.push(l.to_string());
+        }
+        let before = (out.progress_text(), scenery_progress(&out.progress_text()));
+        for l in ["field: wet rules route22 took 26.2 s", "field: the released maps are copied from the cache (key ab), not made again", "field: route3 is made again: x", "field: walls pallet (1 of 2)"] {
+            out.push(l.to_string());
+        }
+        assert_eq!((out.progress_text(), scenery_progress(&out.progress_text())), before);
+        assert_eq!(before.1.unwrap().words(), "Scenery: Route 22, map 3 of 40");
+    }
+
+    #[test]
+    fn the_passes_own_their_share_in_the_order_they_run() {
+        let mk = |pass, n, of| SceneryProgress { pass, area: String::new(), n, of }.fraction();
+        assert!(mk(SceneryPass::Maps, 156, 156) <= SCENERY_MAPS_SHARE);
+        assert!((mk(SceneryPass::Water, 1, 158) - SCENERY_MAPS_SHARE).abs() < 1e-6);
+        assert!(mk(SceneryPass::Water, 158, 158) <= SCENERY_MAPS_SHARE + SCENERY_WATER_SHARE);
+        assert!((mk(SceneryPass::Walls, 1, 158) - (SCENERY_MAPS_SHARE + SCENERY_WATER_SHARE)).abs() < 1e-6);
+        assert!((SCENERY_MAPS_SHARE + SCENERY_WATER_SHARE + SCENERY_WALLS_SHARE - 1.0).abs() < 1e-6);
+    }
+
     #[test]
     fn the_field_line_is_read_for_the_part_text() {
         assert_eq!(field_progress("== import_letsgo_field.py\nfield: route22 (3 of 40)"), Some(("route22".to_string(), 3, 40)));
@@ -2752,6 +3224,228 @@ mod tests {
     }
 
     /// Runs `script` in PowerShell as Setup runs a helper, in a thread; the job is finished when it ends.
+    // ---- BD beside Let's Go (BdBeside): stand-in helpers are PowerShell scripts; each writes its process id into a file of the test's own folder. ----
+
+    fn ps(script: &str) -> std::process::Command {
+        let mut cmd = system::hidden("powershell.exe");
+        cmd.args(["-NoProfile", "-NonInteractive", "-Command", script]);
+        cmd
+    }
+
+    fn alive(pid_file: &Path) -> bool {
+        let Ok(pid) = std::fs::read_to_string(pid_file) else { return false };
+        let out = std::process::Command::new("tasklist").args(["/FI", &format!("PID eq {}", pid.trim()), "/NH"]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).contains(pid.trim())
+    }
+
+    fn wait_for(file: &Path) {
+        for _ in 0..200 {
+            if file.exists() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("{} never came", file.display());
+    }
+
+    fn with_cx<R>(cancel: &AtomicBool, f: impl FnOnce(&mut Ctx) -> R) -> R {
+        let st: Shared = Default::default();
+        let repaint = || {};
+        let mut cx = Ctx { st: &st, cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
+        f(&mut cx)
+    }
+
+    /// The main helper prints its first stage line after a moment and runs on; the reading must start only then, run while the main runs, and be
+    /// taken up whole by the part afterwards.
+    #[test]
+    fn the_reading_starts_when_the_importer_has_begun_and_the_part_takes_it_up() {
+        let dir = crate::testdir::TestDir::new("beside-order");
+        let d = dir.path().to_string_lossy().replace('\'', "''");
+        let main = format!("Start-Sleep -Milliseconds 300; [Console]::Out.WriteLine('== import_letsgo_field.py'); Start-Sleep -Seconds 4; Set-Content '{d}\\main-ended' x");
+        let side = format!("Set-Content '{d}\\side-started' x; Start-Sleep -Seconds 1; Set-Content '{d}\\side-ended' x");
+        let cancel = AtomicBool::new(false);
+        with_cx(&cancel, |cx| {
+            let mut beside = BdBeside::Waiting { cmd: ps(&side), room: 0, work: dir.path().to_path_buf() };
+            assert!(!dir.path().join("side-started").exists());
+            let out = run_tool_beside(&mut ps(&main), cx, false, |_, _| {}, &mut beside);
+            assert!(out.is_ok(), "{out:?}");
+            assert!(dir.path().join("side-started").exists(), "the reading never began beside the importer");
+            assert!(dir.path().join("main-ended").exists());
+            assert!(matches!(beside, BdBeside::Done(Ok(()))) || matches!(beside, BdBeside::Running(_)), "the reading is neither running nor ended");
+            assert_eq!(beside.finish(cx), Some(Ok(())));
+            assert!(dir.path().join("side-ended").exists());
+            assert_eq!(beside.finish(cx), None, "a reading is taken up once");
+        });
+    }
+
+    /// The reading fails, the importer goes on and ends well; the failure comes out of `finish` as the Brilliant Diamond part's own, with its cause.
+    #[test]
+    fn a_reading_that_fails_is_the_brilliant_diamond_parts_own_error() {
+        let dir = crate::testdir::TestDir::new("beside-fails");
+        let main = "[Console]::Out.WriteLine('== import_letsgo_field.py'); Start-Sleep -Seconds 3";
+        let side = "[Console]::Out.WriteLine('bdsp: the keys file does not fit this game'); exit 2";
+        let cancel = AtomicBool::new(false);
+        with_cx(&cancel, |cx| {
+            let mut beside = BdBeside::Waiting { cmd: ps(side), room: 0, work: dir.path().to_path_buf() };
+            let out = run_tool_beside(&mut ps(main), cx, false, |_, _| {}, &mut beside);
+            assert!(out.is_ok(), "the importer is not failed by the reading: {out:?}");
+            assert!(cx.stop.is_none(), "the importer's own stop is empty");
+            let got = beside.finish(cx);
+            assert!(matches!(got, Some(Err(_))), "{got:?}");
+            assert_eq!(cx.stop.as_ref().and_then(|s| s.cause.clone()).as_deref(), Some("bdsp: the keys file does not fit this game"));
+        });
+    }
+
+    /// The importer fails while the reading runs: the reading is ended by the thread that started it, and the importer's cause is the one shown.
+    #[test]
+    fn an_importer_that_fails_ends_the_reading_and_shows_its_own_cause() {
+        let dir = crate::testdir::TestDir::new("beside-main-fails");
+        let d = dir.path().to_string_lossy().replace('\'', "''");
+        let main = "[Console]::Out.WriteLine('== import_letsgo_field.py'); Start-Sleep -Seconds 3; [Console]::Out.WriteLine('the field importer broke'); exit 3";
+        let side = format!("Set-Content '{d}\\side.pid' $PID; Start-Sleep -Seconds 100");
+        let cancel = AtomicBool::new(false);
+        with_cx(&cancel, |cx| {
+            let mut beside = BdBeside::Waiting { cmd: ps(&side), room: 0, work: dir.path().to_path_buf() };
+            let out = run_tool_beside(&mut ps(main), cx, false, |_, _| {}, &mut beside);
+            assert!(out.is_err());
+            assert_eq!(cx.stop.as_ref().and_then(|s| s.cause.clone()).as_deref(), Some("the field importer broke"));
+            wait_for(&dir.path().join("side.pid"));
+            assert!(!alive(&dir.path().join("side.pid")), "the reading was left running");
+            assert_eq!(beside.finish(cx), None, "the part reads for itself after");
+        });
+    }
+
+    /// Stop (or Repair) while both run: both are ended at once, the answer is the cancel, and nothing is left running.
+    #[test]
+    fn a_stop_while_both_run_ends_both() {
+        let dir = crate::testdir::TestDir::new("beside-cancel");
+        let d = dir.path().to_string_lossy().replace('\'', "''");
+        let main = format!("Set-Content '{d}\\main.pid' $PID; [Console]::Out.WriteLine('== import_letsgo_field.py'); Start-Sleep -Seconds 100");
+        let side = format!("Set-Content '{d}\\side.pid' $PID; Start-Sleep -Seconds 100");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (flag, side_pid) = (cancel.clone(), dir.path().join("side.pid"));
+        let stopper = std::thread::spawn(move || {
+            wait_for(&side_pid);
+            flag.store(true, Ordering::SeqCst);
+        });
+        with_cx(&cancel, |cx| {
+            let mut beside = BdBeside::Waiting { cmd: ps(&side), room: 0, work: dir.path().to_path_buf() };
+            let out = run_tool_beside(&mut ps(&main), cx, false, |_, _| {}, &mut beside);
+            assert_eq!(out, Err(CANCELLED.to_string()));
+            assert!(!alive(&dir.path().join("main.pid")) && !alive(&dir.path().join("side.pid")), "a helper was left running");
+            assert_eq!(beside.finish(cx), None);
+        });
+        stopper.join().unwrap();
+    }
+
+    /// Stop while the importer has ended and the part waits for the reading: the reading is ended and the part answers with the cancel.
+    #[test]
+    fn a_stop_while_the_part_waits_for_the_reading_ends_it() {
+        let dir = crate::testdir::TestDir::new("beside-cancel-late");
+        let d = dir.path().to_string_lossy().replace('\'', "''");
+        let main = "[Console]::Out.WriteLine('== import_letsgo_field.py'); Start-Sleep -Seconds 2";
+        let side = format!("Set-Content '{d}\\side.pid' $PID; Start-Sleep -Seconds 100");
+        let cancel = Arc::new(AtomicBool::new(false));
+        with_cx(&cancel, |cx| {
+            let mut beside = BdBeside::Waiting { cmd: ps(&side), room: 0, work: dir.path().to_path_buf() };
+            assert!(run_tool_beside(&mut ps(main), cx, false, |_, _| {}, &mut beside).is_ok());
+            wait_for(&dir.path().join("side.pid"));
+            cancel.store(true, Ordering::SeqCst);
+            assert_eq!(beside.finish(cx), Some(Err(CANCELLED.to_string())));
+            assert!(!alive(&dir.path().join("side.pid")), "the reading was left running");
+        });
+    }
+
+    /// No room for both (the disk check asked at the start): the reading never starts, no refusal comes of it, and the part reads for itself.
+    #[test]
+    fn without_room_for_both_the_reading_is_not_started() {
+        let dir = crate::testdir::TestDir::new("beside-room");
+        let d = dir.path().to_string_lossy().replace('\'', "''");
+        let main = "[Console]::Out.WriteLine('== import_letsgo_field.py'); Start-Sleep -Seconds 2";
+        let side = format!("Set-Content '{d}\\side-started' x");
+        let cancel = AtomicBool::new(false);
+        with_cx(&cancel, |cx| {
+            let mut beside = BdBeside::Waiting { cmd: ps(&side), room: u64::MAX, work: dir.path().to_path_buf() };
+            assert!(run_tool_beside(&mut ps(main), cx, false, |_, _| {}, &mut beside).is_ok());
+            assert!(!dir.path().join("side-started").exists());
+            assert_eq!(beside.finish(cx), None);
+        });
+    }
+
+    /// The part after a reading beside: a reading that ended well means no second reading (the importer runs on the folder it wrote); one that failed
+    /// leaves the way back as today (the unpack); none made reads as before (the existing tests).
+    #[test]
+    fn the_part_after_a_reading_beside_skips_it_or_takes_the_way_back() {
+        for (name, failed) in [("ok", false), ("failed", true)] {
+            let dir = crate::testdir::TestDir::new(&format!("beside-part-{name}"));
+            let keys = dir.path().join("prod.keys");
+            std::fs::write(&keys, "header_key = 00\n").unwrap();
+            let bd = bd_for_test(&keys);
+            let stop = Stop { cause: Some("bdsp: no".into()), script: None, stages: String::new() };
+            let mut beside = BdBeside::Done(if failed { Err(ToolFailed { message: "helper exit code 2".into(), stop }) } else { Ok(()) });
+            let cancel = AtomicBool::new(false);
+            let mut commands: Vec<String> = Vec::new();
+            let mut run = |_: &mut Ctx, cmd: &mut std::process::Command| {
+                commands.push(cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" "));
+                Ok(vec![])
+            };
+            let result = with_cx(&cancel, |cx| import_bdsp_with(&bd, &dir.path().join("game"), &dir.path().join("work"), cx, None, Some(40 << 30), &mut run, Some(&mut beside)));
+            assert_eq!(result, Ok(()));
+            assert_eq!(commands.len(), 1, "{commands:?}");
+            if failed {
+                assert!(commands[0].contains("hactool"), "the way back unpacks: {commands:?}");
+            } else {
+                assert!(!commands[0].contains("--read-in-place") && commands[0].contains("romfs"), "the importer alone runs: {commands:?}");
+            }
+        }
+    }
+
+    /// A helper that ends and leaves a program behind that still holds its pipes (a stand-in: cmd starts a ping in the background and ends): the lines
+    /// printed are kept, Setup goes on within seconds, and the program left behind is ended with the helper's tree. It used to wait for the ping.
+    #[test]
+    fn a_program_left_behind_on_the_pipe_does_not_hold_setup_for_ever() {
+        let st: Shared = Default::default();
+        let cancel = AtomicBool::new(false);
+        let repaint = || {};
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
+        let mut cmd = system::hidden("cmd.exe");
+        cmd.args(["/C", "start /B ping -n 40 127.0.0.1 > nul & echo the last line"]);
+        let began = std::time::Instant::now();
+        let out = run_tool_with(&mut cmd, &mut cx, false, |_, _| {});
+        let took = began.elapsed();
+        let lines = out.expect("the helper ended well");
+        assert!(lines.iter().any(|l| l == "the last line"), "{lines:?}");
+        assert!(took < Duration::from_secs(20), "Setup waited {took:?} for a program the helper left behind");
+    }
+
+    fn signs(pulse: u64, activity: &str) -> Status {
+        Status { pulse, activity: activity.into(), ..Default::default() }
+    }
+
+    /// The window says it after five minutes with no sign of work, at once not before, and the line goes with the next sign of any kind.
+    #[test]
+    fn the_window_says_it_after_five_quiet_minutes_and_the_next_sign_takes_it_away() {
+        let mut watch = QuietWatch::default();
+        let min = |m: u64| Duration::from_secs(m * 60);
+        assert_eq!(watch.look(&signs(7, "Building"), min(0)), None);
+        assert_eq!(watch.look(&signs(7, "Building"), min(4) + Duration::from_secs(59)), None, "not yet five minutes");
+        assert_eq!(watch.look(&signs(7, "Building"), min(5)), Some(5));
+        assert_eq!(watch.look(&signs(7, "Building"), min(8)), Some(8));
+        assert_eq!(watch.look(&signs(8, "Building"), min(9)), None, "a sign of work (processor time, bytes, a line)");
+        assert_eq!(watch.look(&signs(8, "Building"), min(13)), None);
+        assert_eq!(watch.look(&signs(8, "Building"), min(14)), Some(5));
+        assert_eq!(watch.look(&signs(8, "Next step"), min(15)), None, "what the window shows moved");
+        let mut done = signs(8, "Next step");
+        done.finished = true;
+        assert_eq!(watch.look(&done, min(40)), None, "nothing is said of a finished job");
+    }
+
+    #[test]
+    fn the_quiet_line_names_what_stop_keeps() {
+        let line = quiet_line(5);
+        assert_eq!(line, "Nothing has happened for 5 minutes. You can stop and start again: the parts already finished are kept.");
+    }
+
     fn helper_job(script: &str) -> (Shared, Arc<AtomicBool>, std::thread::JoinHandle<()>) {
         let st: Shared = Default::default();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -2869,6 +3563,44 @@ mod tests {
             out.push(l.to_string());
         }
         assert_eq!(pokemon_progress(&out.progress_text()), Some((4, 151)));
+    }
+
+    #[test]
+    fn the_brilliant_diamond_bar_moves_with_the_importers_lines() {
+        let mut out = ToolOutput::default();
+        assert_eq!(bdsp_bar(&out.progress_text()), None);
+        for l in ["bdsp: 268 kinds asked, 268 in the game table", "bdsp: 268 variants to make"] {
+            out.push(l.to_string());
+        }
+        assert_eq!(bdsp_bar(&out.progress_text()), None, "only the lines that say where it is count");
+        out.push("bdsp: variant 67/268 shiny-025: made (3 s)".to_string());
+        let (text, fraction) = bdsp_bar(&out.progress_text()).unwrap();
+        assert_eq!(text, "Building Brilliant Diamond's Pokémon: 67 of 268");
+        assert!((fraction - (0.25 + 0.7 * 67.0 / 268.0)).abs() < 1e-6, "{fraction}");
+        out.push("bdsp: variant 268/268 x: failed: boom (1 s)".to_string());
+        assert!((bdsp_bar(&out.progress_text()).unwrap().1 - 0.95).abs() < 1e-6, "the last variant fills to 95%");
+        out.push("bdsp: balls (4 s)".to_string());
+        assert_eq!(bdsp_bar(&out.progress_text()), Some(("Building Brilliant Diamond's Pokémon: the balls".to_string(), 0.95)));
+    }
+
+    #[test]
+    fn the_brilliant_diamond_bar_starts_at_a_quarter_when_the_game_files_are_open_and_never_divides_by_nothing() {
+        for line in ["bdsp: game files unpacked (586 s)", "bdsp: game files read in place (127 files, 20 MB written)"] {
+            let mut out = ToolOutput::default();
+            out.push(line.to_string());
+            assert_eq!(bdsp_bar(&out.progress_text()), Some(("Building Brilliant Diamond's Pokémon".to_string(), 0.25)), "{line}");
+        }
+        assert_eq!(bdsp_bar("bdsp: variant 3/0 x: made (1 s)"), None);
+        assert_eq!(bdsp_bar("bdsp: variant x/9 y: made (1 s)"), None);
+    }
+
+    #[test]
+    fn the_brilliant_diamond_lines_reach_the_setup_log_and_no_other_bdsp_line_does() {
+        let mut out = ToolOutput::default();
+        for l in ["bdsp: PokemonInfo row fields: A, B", "bdsp: variant 1/9 a: made (2 s)", "bdsp: balls (4 s)", "bdsp: 9 of 9 models written (3 balls), 0 failed, 12 s"] {
+            out.push(l.to_string());
+        }
+        assert_eq!(out.fresh, ["bdsp: variant 1/9 a: made (2 s)", "bdsp: balls (4 s)"]);
     }
 
     #[test]

@@ -36,6 +36,10 @@ pub(super) struct SceneryLoaded {
     /// One line per scenery.json entry of the map in view, with its state (`entry_line`): worked out only while pictures are being shot, so a picture that
     /// shows less than it should names which state lied.
     pub entries: Vec<String>,
+    /// tour-log: what the mesh nodes shown in the pictured maps lack (worked out only while pictures are being shot; `tour_counts`).
+    pub tour: TourCounts,
+    /// The scenes whose mesh nodes lost a material, already named in the log: (map, scene, nodes), so each state is said once.
+    pub reported: HashSet<(String, usize, usize)>,
 }
 
 impl SceneryLoaded {
@@ -165,8 +169,62 @@ pub(super) fn pictures_line(map: &str, i: usize, file: &str, loading: usize, fai
 }
 
 /// The shot log's second line of a scenery entry: its mesh nodes, shown and not shown.
-pub(super) fn mesh_nodes_line(map: &str, i: usize, file: &str, shown: usize, hidden: usize) -> String {
-    format!("scenery {map}[{i}] {file}: mesh nodes {shown} shown, {hidden} not shown")
+pub(super) fn mesh_nodes_line(map: &str, i: usize, file: &str, shown: usize, hidden: usize, not_on_gpu: usize) -> String {
+    format!("scenery {map}[{i}] {file}: mesh nodes {shown} shown, {hidden} not shown, {not_on_gpu} not on the GPU")
+}
+
+
+/// A material that is not in its store and is not on its way either: it was there and is gone, or was never made. The node never draws, and nothing
+/// waits for it (`in_flight` is false). (A mesh's bytes being gone from the main world is NOT this: cpu_copies lets them go on purpose, 6439 of 6501
+/// nodes of a whole picture; what a mesh lacks is a slice on the GPU, `off_gpu`.)
+pub(super) fn lost<A: Asset>(assets: &Assets<A>, server: &AssetServer, handle: &Handle<A>) -> bool {
+    assets.get(handle).is_none() && !server.load_state(handle).is_loading()
+}
+
+/// A scenery mesh that is not on the GPU: the render world's allocator holds no slice for it (`cpu_copies::GpuMissing`, written by a render-world
+/// system), or it is still for the main world only (waiting in `models::give_meshes`' hand-over): either way a node of it draws nothing yet.
+pub(super) fn off_gpu(id: AssetId<Mesh>, missing: &HashSet<AssetId<Mesh>>, meshes: &Assets<Mesh>) -> bool {
+    missing.contains(&id) || meshes.get(id).is_some_and(|m| !m.asset_usage.contains(bevy::asset::RenderAssetUsages::RENDER_WORLD))
+}
+
+/// What a scene lost: its mesh nodes whose material is not in its store, and those whose mesh is not on the GPU.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Lost {
+    pub materials: usize,
+    pub off_gpu: usize,
+}
+
+/// The lost nodes (`(entity, material lost, mesh not on the GPU)`, from the one pass over the mesh nodes `track` already makes) by the scene that owns
+/// each: only the scenes in `drawn` (a person's model or a neighbour outside the set is not counted). The owner is looked for only for a lost node.
+pub(super) fn lost_by_scene(
+    nodes: &[(Entity, bool, bool)],
+    parents: &Query<&ChildOf>,
+    owners: &Query<&presentation::LetsGoScene>,
+    drawn: &HashSet<(String, usize)>,
+) -> HashMap<(String, usize), Lost> {
+    let mut out: HashMap<(String, usize), Lost> = HashMap::new();
+    for &(entity, material, gpu) in nodes {
+        let mut at = entity;
+        let owner = loop {
+            if let Ok(o) = owners.get(at) {
+                break Some((o.0.clone(), o.1));
+            }
+            match parents.get(at) {
+                Ok(p) => at = p.parent(),
+                Err(_) => break None,
+            }
+        };
+        let Some(key) = owner.filter(|k| drawn.contains(k)) else { continue };
+        let e = out.entry(key).or_default();
+        e.materials += usize::from(material);
+        e.off_gpu += usize::from(gpu);
+    }
+    out
+}
+
+/// The log line for a scene whose nodes lost a material (said once per state).
+pub(super) fn lost_line(map: &str, i: usize, file: &str, l: &Lost) -> String {
+    format!("[scenery] ERROR {map} scene {i} ({file}): {} mesh node(s) whose material is not in its store (never drawn)", l.materials)
 }
 
 /// The glTF meshes that carry Let's Go extras and have not been given their field material (no marker yet), with their material.
@@ -212,6 +270,182 @@ fn owned_unswapped(
     out
 }
 
+/// tour-log: the state of one picture a material binds (`pic_state`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Pic {
+    Present,
+    /// Not in the store and not on its way: never asked for, or let go (a dropped handle).
+    Missing,
+    Loading,
+    Failed,
+}
+
+/// The state of a picture handle in the store: present, still loading, failed, or missing (in no state the other log lines read).
+pub(super) fn pic_state(images: &Assets<Image>, server: &AssetServer, handle: &Handle<Image>) -> Pic {
+    if images.get(handle).is_some() {
+        return Pic::Present;
+    }
+    match server.load_state(handle) {
+        LoadState::Loading => Pic::Loading,
+        LoadState::Failed(_) => Pic::Failed,
+        _ => Pic::Missing,
+    }
+}
+
+/// What one shown mesh node lacks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct NodeFacts {
+    pub mesh_missing: bool,
+    /// Its mesh has no slice in the render world's allocator (or is still for the main world only): it draws nothing.
+    pub not_on_gpu: bool,
+    pub material_missing: bool,
+    /// The base colour picture of its material: None when the material binds none (or is missing).
+    pub pic: Option<Pic>,
+    /// Its own flag is not Hidden but an ancestor hides it (inherited visibility false).
+    pub hidden_by_parent: bool,
+    /// Inherited visibility true but the view does not see it (view visibility false: culled by the frustum or a stale bounding box).
+    pub not_in_view: bool,
+    /// Its render layers share no layer with the camera's.
+    pub other_layers: bool,
+}
+
+/// The numbers of the tour-log line, over the mesh nodes shown (own flag not Hidden) in the pictured maps.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TourCounts {
+    pub nodes: usize,
+    pub meshes_missing: usize,
+    pub not_on_gpu: usize,
+    pub materials_missing: usize,
+    pub pictures_missing: usize,
+    pub pictures_loading: usize,
+    pub pictures_failed: usize,
+    pub hidden_by_parent: usize,
+    pub not_in_view: usize,
+    pub other_layers: usize,
+    /// The camera's render layers, written out.
+    pub camera_layers: String,
+}
+
+pub(super) fn tally(facts: &[NodeFacts], camera_layers: String) -> TourCounts {
+    let mut c = TourCounts { nodes: facts.len(), camera_layers, ..Default::default() };
+    for f in facts {
+        c.meshes_missing += usize::from(f.mesh_missing);
+        c.not_on_gpu += usize::from(f.not_on_gpu);
+        c.materials_missing += usize::from(f.material_missing);
+        match f.pic {
+            Some(Pic::Missing) => c.pictures_missing += 1,
+            Some(Pic::Loading) => c.pictures_loading += 1,
+            Some(Pic::Failed) => c.pictures_failed += 1,
+            _ => {}
+        }
+        c.hidden_by_parent += usize::from(f.hidden_by_parent);
+        c.not_in_view += usize::from(f.not_in_view);
+        c.other_layers += usize::from(f.other_layers);
+    }
+    c
+}
+
+/// The line a picture's log carries (the GPU copy of a picture lives in the render world and cannot be asked from here: `not in view` and the
+/// upload wait stand for it).
+pub(super) fn tour_line(camera: &str, c: &TourCounts) -> String {
+    format!(
+        "tour-log: {camera} meshes missing {}, meshes not on the GPU {}, materials missing {}, pictures missing {} loading {} failed {}, hidden by parent {}, not in view {} (nodes {}, camera layers {}, nodes on other layers {})",
+        c.meshes_missing, c.not_on_gpu, c.materials_missing, c.pictures_missing, c.pictures_loading, c.pictures_failed, c.hidden_by_parent, c.not_in_view, c.nodes, c.camera_layers, c.other_layers
+    )
+}
+
+type TourNodes<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Mesh3d,
+        &'static Visibility,
+        &'static InheritedVisibility,
+        &'static ViewVisibility,
+        Option<&'static bevy::camera::visibility::RenderLayers>,
+        Option<&'static MeshMaterial3d<StandardMaterial>>,
+        Option<&'static MeshMaterial3d<letsgo_material::FieldMaterial>>,
+    ),
+>;
+
+/// The facts of every mesh node under a scene of one of the `drawn` maps whose own flag is not Hidden.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn node_facts(
+    nodes: &TourNodes,
+    parents: &Query<&ChildOf>,
+    owners: &Query<&presentation::LetsGoScene>,
+    drawn: &HashSet<String>,
+    camera_layers: &bevy::camera::visibility::RenderLayers,
+    mesh_assets: &Assets<Mesh>,
+    standard: &Assets<StandardMaterial>,
+    field: Option<&Assets<letsgo_material::FieldMaterial>>,
+    images: &Assets<Image>,
+    server: &AssetServer,
+    on_no_gpu: &dyn Fn(AssetId<Mesh>) -> bool,
+) -> Vec<NodeFacts> {
+    let mut out = Vec::new();
+    for (entity, mesh, own, inherited, view, layers, plain, lg) in nodes.iter() {
+        if *own == Visibility::Hidden {
+            continue;
+        }
+        let mut at = entity;
+        let owner = loop {
+            if let Ok(o) = owners.get(at) {
+                break Some(o.0.as_str());
+            }
+            match parents.get(at) {
+                Ok(p) => at = p.parent(),
+                Err(_) => break None,
+            }
+        };
+        if !owner.is_some_and(|m| drawn.contains(m)) {
+            continue;
+        }
+        let mut f = NodeFacts { mesh_missing: mesh_assets.get(&mesh.0).is_none(), not_on_gpu: on_no_gpu(mesh.0.id()), ..Default::default() };
+        if let Some(m) = plain {
+            match standard.get(&m.0) {
+                None => f.material_missing = true,
+                Some(m) => f.pic = m.base_color_texture.as_ref().map(|h| pic_state(images, server, h)),
+            }
+        } else if let Some(m) = lg {
+            match field.and_then(|a| a.get(&m.0)) {
+                None => f.material_missing = true,
+                Some(m) => f.pic = m.base.base_color_texture.as_ref().map(|h| pic_state(images, server, h)),
+            }
+        }
+        f.hidden_by_parent = !inherited.get();
+        f.not_in_view = inherited.get() && !view.get();
+        f.other_layers = !layers.cloned().unwrap_or_default().intersects(camera_layers);
+        out.push(f);
+    }
+    out
+}
+
+/// tour-log: each frame while pictures are being shot, count what the shown mesh nodes of the pictured maps lack (`SceneryLoaded::tour`).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn tour_counts(
+    shots: Option<Res<super::world_shots::WorldShots>>,
+    s: Res<Simulation>,
+    mut out: ResMut<SceneryLoaded>,
+    nodes: TourNodes,
+    parents: Query<&ChildOf>,
+    owners: Query<&presentation::LetsGoScene>,
+    cameras: Query<(&Camera, Option<&bevy::camera::visibility::RenderLayers>), With<Camera3d>>,
+    (mesh_assets, standard, field, images, server): (Res<Assets<Mesh>>, Res<Assets<StandardMaterial>>, Option<Res<Assets<letsgo_material::FieldMaterial>>>, Res<Assets<Image>>, Res<AssetServer>),
+    gpu: Option<Res<super::cpu_copies::GpuMissing>>,
+) {
+    if !shots.as_deref().is_some_and(|w| w.active()) {
+        return;
+    }
+    let map = s.game.map.clone();
+    let drawn: HashSet<String> = if s.world.map(&map).indoor { std::iter::once(map).collect() } else { presentation::in_view(&s.world, &map).0.into_iter().map(|(id, _)| id).collect() };
+    let layers = cameras.iter().find(|(c, _)| c.is_active).and_then(|(_, l)| l.cloned()).unwrap_or_default();
+    let missing: HashSet<AssetId<Mesh>> = gpu.as_ref().map(|g| g.0.lock().map(|s| s.clone()).unwrap_or_default()).unwrap_or_default();
+    let facts = node_facts(&nodes, &parents, &owners, &drawn, &layers, &mesh_assets, &standard, field.as_deref(), &images, &server, &|id| off_gpu(id, &missing, &mesh_assets));
+    out.tour = tally(&facts, format!("{layers:?}"));
+}
+
 /// Works the verdict out each frame, after the place is built (`rebuild`), its scenes given their pieces and fitted.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn track(
@@ -242,6 +476,7 @@ pub(super) fn track(
         Res<Assets<StandardMaterial>>,
         Option<Res<Assets<letsgo_material::FieldMaterial>>>,
         Res<Assets<Image>>,
+        Option<Res<super::cpu_copies::GpuMissing>>,
     ),
 ) {
     let map = s.game.map.clone();
@@ -278,23 +513,39 @@ pub(super) fn track(
     if let Some(mip) = mip.as_ref().filter(|m| m.0 > 0) {
         waiting.push(format!("{} textures' mip chains are not built", mip.0));
     }
-    let (meshes, mesh_assets, standard, field_materials, images) = drawn_assets;
+    let (meshes, mesh_assets, standard, field_materials, images, gpu) = drawn_assets;
     let (mut no_mesh, mut no_material, mut no_picture) = (0usize, 0usize, 0usize);
-    for (_, mesh, plain, lg) in &meshes {
+    // The nodes that can never be drawn: found in the same pass (a lookup the pass makes anyway), the owner of each only afterwards.
+    let mut lost_nodes: Vec<(Entity, bool, bool)> = Vec::new();
+    let gpu_missing: HashSet<AssetId<Mesh>> = gpu.as_ref().map(|g| g.0.lock().map(|s| s.clone()).unwrap_or_default()).unwrap_or_default();
+    for (entity, mesh, plain, lg) in &meshes {
+        let on_no_gpu = off_gpu(mesh.0.id(), &gpu_missing, &mesh_assets);
         if in_flight(&mesh_assets, &server, &mesh.0) {
             no_mesh += 1;
         }
+        let mut material_gone = false;
         if let Some(m) = plain {
             match standard.get(&m.0) {
-                None => no_material += usize::from(server.load_state(&m.0).is_loading()),
+                None => {
+                    let loading = server.load_state(&m.0).is_loading();
+                    no_material += usize::from(loading);
+                    material_gone |= !loading;
+                }
                 Some(m) => no_picture += usize::from(standard_pictures(m).any(|h| in_flight(&images, &server, h))),
             }
         }
         if let Some(m) = lg {
             match field_materials.as_ref().and_then(|a| a.get(&m.0)) {
-                None => no_material += usize::from(server.load_state(&m.0).is_loading()),
+                None => {
+                    let loading = server.load_state(&m.0).is_loading();
+                    no_material += usize::from(loading);
+                    material_gone |= !loading;
+                }
                 Some(m) => no_picture += usize::from(standard_pictures(&m.base).chain(m.extension.pictures()).any(|h| in_flight(&images, &server, h))),
             }
+        }
+        if on_no_gpu || material_gone {
+            lost_nodes.push((entity, material_gone, on_no_gpu));
         }
     }
     if no_mesh > 0 {
@@ -320,6 +571,7 @@ pub(super) fn track(
             }
         }
     }
+    let lost_scenes = if lost_nodes.is_empty() { HashMap::new() } else { lost_by_scene(&lost_nodes, &parents, &owners, &drawn_scenes) };
     let owned = owned_unswapped(&unswapped_q, &parents, &owners, &drawn_scenes, |h| matches!(server.load_state(h), LoadState::Failed(_)));
     for ((id, i), (_, dead)) in owned.iter().filter(|(_, (_, dead))| !dead.is_empty()) {
         let file = scenery.scenes[id.as_str()].get(*i).cloned().unwrap_or_default();
@@ -350,10 +602,24 @@ pub(super) fn track(
                     entries.push(entry_line(id, i, file, handle.is_some_and(|h| server.is_loaded_with_dependencies(h)), shown, plain));
                     // vp-scene-not-drawn: how many mesh nodes the scene instance holds and how many of them are not shown, so a run that lost nodes names the scene.
                     let (drawn_nodes, hidden_nodes) = scene_mesh_nodes(&mesh_nodes, &parents, &owners, (id.as_str(), i));
-                    entries.push(mesh_nodes_line(id, i, file, drawn_nodes, hidden_nodes));
+                    // a node whose material is lost is visible and draws nothing: it counts as not shown; one whose mesh is not on the GPU is counted beside
+                    let off = lost_scenes.get(&(id.clone(), i)).copied().unwrap_or_default();
+                    let gone = off.materials.min(drawn_nodes);
+                    let (drawn_nodes, hidden_nodes) = (drawn_nodes - gone, hidden_nodes + gone);
+                    entries.push(mesh_nodes_line(id, i, file, drawn_nodes, hidden_nodes, off.off_gpu));
                     // A field material draws nothing while a picture it binds is missing (Bevy tries again next update) and for good when that picture failed.
                     let (loading, lost) = scene_pictures(&meshes, &parents, &owners, field_materials.as_deref(), &images, &server, (id.as_str(), i));
                     entries.push(pictures_line(id, i, file, loading, lost));
+                }
+                if let Some(l) = lost_scenes.get(&(id.clone(), i)) {
+                    // A node whose material is gone never draws: said once per state in the log. A node whose mesh is not on the GPU is waited for (a hand-over
+                    // still going on is nothing to say; one that never ends is named by the shot at its cap).
+                    if l.materials > 0 && out.reported.insert((id.clone(), i, l.materials)) {
+                        eprintln!("{}", lost_line(id, i, file, l));
+                    }
+                    if l.materials > 0 || l.off_gpu > 0 {
+                        waiting.push(format!("{file} ({} mesh node(s) with no material in its store, {} not on the GPU)", l.materials, l.off_gpu));
+                    }
                 }
                 match residency.handles.get(id.as_str()).and_then(|hs| hs.get(i)) {
                     None => waiting.push(format!("{file} (not asked for yet)")),
@@ -628,7 +894,7 @@ mod tests {
 
     #[test]
     fn a_scenes_mesh_nodes_are_named_in_the_shot_log() {
-        assert_eq!(mesh_nodes_line("viridian", 2, "viridian_1.glb", 120, 3), "scenery viridian[2] viridian_1.glb: mesh nodes 120 shown, 3 not shown");
+        assert_eq!(mesh_nodes_line("viridian", 2, "viridian_1.glb", 120, 3, 0), "scenery viridian[2] viridian_1.glb: mesh nodes 120 shown, 3 not shown, 0 not on the GPU");
     }
     /// The log of a shot names each entry's state, so the state that lied is read, not guessed.
     #[test]
@@ -716,5 +982,102 @@ mod tests {
         let (plain, dead) = &owned[&("pallet".to_string(), 0)];
         assert!(plain.is_empty(), "not a wait");
         assert_eq!(dead, &vec!["hedge".to_string()], "named as failed");
+    }
+
+    /// tour-log: a made-up world. A node whose picture handle was dropped counts as a missing picture, one still on its way as loading; a child of a
+    /// hidden parent counts as hidden by parent (its own flag is not Hidden); a shown node the view does not see counts as not in view; a node whose
+    /// mesh or material asset is gone counts as such; a node under another map or hidden by its own flag is not counted.
+    #[test]
+    fn the_tour_log_counts_what_shown_nodes_lack() {
+        use bevy::camera::visibility::RenderLayers;
+        let dir = std::env::temp_dir().join("tour-log-counts-probe");
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin { file_path: dir.to_string_lossy().into(), ..default() }))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<Image>();
+        let server = app.world().resource::<AssetServer>().clone();
+        let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(Mesh::from(Cuboid::default()));
+        let gone_mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(Mesh::from(Cuboid::default()));
+        app.world_mut().resource_mut::<Assets<Mesh>>().remove(&gone_mesh);
+        let present = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
+        let dropped = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
+        app.world_mut().resource_mut::<Assets<Image>>().remove(&dropped);
+        let loading: Handle<Image> = server.load("fx/loading-probe.png");
+        let mut material = |tex: Handle<Image>| app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial { base_color_texture: Some(tex), ..default() });
+        let (m_ok, m_dropped, m_loading) = (material(present), material(dropped), material(loading));
+        let gone_material = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
+        app.world_mut().resource_mut::<Assets<StandardMaterial>>().remove(&gone_material);
+        let root = |app: &mut App, map: &str, own: Visibility, inherited: InheritedVisibility| app.world_mut().spawn((presentation::LetsGoScene(map.to_string(), 0), own, inherited)).id();
+        let node = |app: &mut App, parent: Entity, mesh: &Handle<Mesh>, m: &Handle<StandardMaterial>, own: Visibility, inherited: InheritedVisibility| {
+            app.world_mut().spawn((ChildOf(parent), Mesh3d(mesh.clone()), MeshMaterial3d(m.clone()), own, inherited, ViewVisibility::default())).id()
+        };
+        let shown = root(&mut app, "pallet", Visibility::Inherited, InheritedVisibility::VISIBLE);
+        let hidden_root = root(&mut app, "pallet", Visibility::Hidden, InheritedVisibility::HIDDEN);
+        let other_map = root(&mut app, "route1", Visibility::Inherited, InheritedVisibility::VISIBLE);
+        node(&mut app, shown, &mesh, &m_ok, Visibility::Inherited, InheritedVisibility::VISIBLE); // fine, only not in view (default view visibility)
+        node(&mut app, shown, &mesh, &m_dropped, Visibility::Inherited, InheritedVisibility::VISIBLE); // dropped picture
+        node(&mut app, shown, &mesh, &m_loading, Visibility::Inherited, InheritedVisibility::VISIBLE); // picture still loading
+        node(&mut app, shown, &gone_mesh, &m_ok, Visibility::Inherited, InheritedVisibility::VISIBLE); // mesh asset gone
+        node(&mut app, shown, &mesh, &gone_material, Visibility::Inherited, InheritedVisibility::VISIBLE); // material asset gone
+        node(&mut app, hidden_root, &mesh, &m_ok, Visibility::Inherited, InheritedVisibility::HIDDEN); // child of a hidden parent
+        node(&mut app, shown, &mesh, &m_ok, Visibility::Hidden, InheritedVisibility::HIDDEN); // own flag hidden: not counted here
+        node(&mut app, other_map, &mesh, &m_dropped, Visibility::Inherited, InheritedVisibility::VISIBLE); // another map: not counted
+        let drawn: HashSet<String> = ["pallet".to_string()].into_iter().collect();
+        let counts = app
+            .world_mut()
+            .run_system_once(move |nodes: TourNodes, p: Query<&ChildOf>, o: Query<&presentation::LetsGoScene>, mesh_assets: Res<Assets<Mesh>>, standard: Res<Assets<StandardMaterial>>, images: Res<Assets<Image>>, server: Res<AssetServer>| {
+                tally(&node_facts(&nodes, &p, &o, &drawn, &RenderLayers::default(), &mesh_assets, &standard, None, &images, &server, &|_| false), "Layer0".into())
+            })
+            .unwrap();
+        // The hidden root has no Mesh3d; the parent of the sixth node is the hidden_root, whose own flag is Hidden but the NODE's own flag is Inherited.
+        assert_eq!(counts.nodes, 6, "{counts:?}");
+        assert_eq!(counts.meshes_missing, 1, "{counts:?}");
+        assert_eq!(counts.materials_missing, 1, "{counts:?}");
+        assert_eq!(counts.pictures_missing, 1, "a node with a dropped picture handle counts as missing: {counts:?}");
+        assert_eq!(counts.pictures_loading, 1, "{counts:?}");
+        assert_eq!(counts.pictures_failed, 0, "{counts:?}");
+        assert_eq!(counts.hidden_by_parent, 1, "a child of a hidden parent counts as hidden by parent: {counts:?}");
+        assert_eq!(counts.not_in_view, 5, "the five shown nodes the view does not see: {counts:?}");
+        assert_eq!(counts.other_layers, 0, "{counts:?}");
+        assert_eq!(
+            tour_line("viridian-02", &counts),
+            "tour-log: viridian-02 meshes missing 1, meshes not on the GPU 0, materials missing 1, pictures missing 1 loading 1 failed 0, hidden by parent 1, not in view 5 (nodes 6, camera layers Layer0, nodes on other layers 0)"
+        );
+    }
+
+    /// The detector, without a window: a scenery node whose mesh the render world has no slice for (`off_gpu`) is found with its scene; a node whose mesh
+    /// is on the GPU is not, and a node of a scene outside the drawn set is not counted. A mesh whose bytes are gone from the main world is the designed
+    /// state of scenery and is NOT a finding.
+    #[test]
+    fn a_scenery_node_whose_mesh_has_no_gpu_copy_is_found_with_its_scene() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default())).init_asset::<Mesh>().init_asset::<StandardMaterial>();
+        let (kept, no_slice, waiting) = {
+            let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
+            let mut held = Mesh::from(Cuboid::default());
+            held.asset_usage = bevy::asset::RenderAssetUsages::MAIN_WORLD;
+            (meshes.add(Mesh::from(Cuboid::default())), meshes.add(Mesh::from(Cuboid::default())), meshes.add(held))
+        };
+        let scene = |w: &mut bevy::ecs::world::World, map: &str, i: usize| w.spawn(presentation::LetsGoScene(map.to_string(), i)).id();
+        let (a, b, outside) = (scene(app.world_mut(), "route22", 3), scene(app.world_mut(), "route22", 3), scene(app.world_mut(), "pallet", 0));
+        let node = |w: &mut bevy::ecs::world::World, parent: Entity, h: &Handle<Mesh>| w.spawn((Mesh3d(h.clone()), ChildOf(parent))).id();
+        node(app.world_mut(), a, &kept);
+        node(app.world_mut(), b, &no_slice);
+        node(app.world_mut(), b, &waiting);
+        node(app.world_mut(), outside, &no_slice);
+        // The render world's allocator holds no slice for `no_slice`; `waiting` is still for the main world only; `kept` is on the GPU.
+        let missing: HashSet<AssetId<Mesh>> = [no_slice.id()].into_iter().collect();
+        let found = app
+            .world_mut()
+            .run_system_once(move |meshes: Res<Assets<Mesh>>, q: Query<(Entity, &Mesh3d)>, parents: Query<&ChildOf>, owners: Query<&presentation::LetsGoScene>| {
+                let nodes: Vec<(Entity, bool, bool)> = q.iter().filter(|(_, m)| off_gpu(m.0.id(), &missing, &meshes)).map(|(e, _)| (e, false, true)).collect();
+                let drawn: HashSet<(String, usize)> = [("route22".to_string(), 3)].into_iter().collect();
+                lost_by_scene(&nodes, &parents, &owners, &drawn)
+            })
+            .unwrap();
+        assert_eq!(found.len(), 1, "only the drawn scene: {found:?}");
+        assert_eq!(found[&("route22".to_string(), 3)], Lost { materials: 0, off_gpu: 2 });
+        assert_eq!(mesh_nodes_line("route22", 3, "route22_3.glb", 66, 0, 2), "scenery route22[3] route22_3.glb: mesh nodes 66 shown, 0 not shown, 2 not on the GPU");
     }
 }
