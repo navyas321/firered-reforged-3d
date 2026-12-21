@@ -5512,6 +5512,36 @@ def made_here(order, want):
     return [k for k in list(order) + list(HARBOURS) if not want or k in want]
 
 
+class FieldCount:
+    """setup-map-count: Setup's window counts the lines "field: <map> (n of N)" a run prints (field_parts.FIELD_LINE), one for each map the run makes. The
+    main loop printed its own and the three loops after it (the Sevii maps made by rule, the islands, the harbours) printed none, so a whole run's count
+    stood at 58 of 156 while 98 maps were made. Every map of every loop now comes through `each`, which prints exactly one line, before the map is made."""
+
+    def __init__(self, total, done=0, say=None):
+        self.total, self.done, self.counted = total, done, set()
+        self.say = say or (lambda line: print(line, flush=True))
+
+    def each(self, mids):
+        for mid in mids:
+            if mid in self.counted:
+                continue      # no map is counted twice
+            self.counted.add(mid)
+            self.done += 1
+            self.say(f'field: {mid} ({self.done} of {self.total})')
+            yield mid
+
+
+def field_made(order, want, caves, isles, harbours):
+    """The maps one process makes, in its four loops' order (main table, Sevii caves with the rowless floors, Sevii islands, harbours), `want` (None or empty: all) cut."""
+    pick = lambda ms: [m for m in ms if not want or m in want]      # noqa: E731
+    seen, out = set(), []
+    for m in pick(order) + pick(caves) + pick(isles) + pick(harbours):
+        if m not in seen:
+            seen.add(m)
+            out.append(m)
+    return out
+
+
 def sevii_maps(maps):
     """SV-1, SV-7, SV-9: the maps make_sevii makes: the Sevii caves (stand_in.is_sevii, no sky) with no row of the table. A map
     with a row is never among them, so every file of those maps is made as before (SV-9)."""
@@ -6433,14 +6463,13 @@ def main(romfs, out, work, only=None, log=print):
             print(f'field: {m}: {NO_LETSGO_ROW[m]}', flush=True)
     # One line per area, before the area is made (a part made alone numbers its areas from FR3D_LETSGO_FIELD_BASE of
     # FR3D_LETSGO_FIELD_TOTAL, which the whole run above sets).
-    field_total = int(os.environ.get('FR3D_LETSGO_FIELD_TOTAL') or len([k for k in order if not want or k in want]))
-    field_done = int(os.environ.get('FR3D_LETSGO_FIELD_BASE') or 0)
+    caves_ = sevii_maps(maps) + rowless_caves(maps)
+    isles = sevii_islands(maps)
+    field_total = int(os.environ.get('FR3D_LETSGO_FIELD_TOTAL') or len(field_made(order, want, caves_, isles, list(HARBOURS))))
+    counter = FieldCount(field_total, int(os.environ.get('FR3D_LETSGO_FIELD_BASE') or 0))
     stopped = []      # the maps of this process that stopped (only with FR3D_FIELD_COLLECT=1, field_parts.attempt)
-    for mid, rows in plan().items():
-        if want and mid not in want:
-            continue
-        field_done += 1
-        print(f'field: {mid} ({field_done} of {field_total})', flush=True)
+    for mid in counter.each(m for m in plan() if not want or m in want):
+        rows = plan()[mid]
         # A map is levelled to the maps made BEFORE it in the table's order, as in a whole run: a run of some maps
         # takes no height from a map that comes after (a stale file of an earlier run).
         for k in [k for k in made if k in order and order.index(k) >= order.index(mid)]:
@@ -6461,19 +6490,18 @@ def main(romfs, out, work, only=None, log=print):
         print(f'field memory: {mid} {peak} bytes at most', flush=True)     # field_parts.MEMORY_LINE: how many parts run at once
         print(field_parts.time_line(mid, seconds, peak, len(entry.get('models', []))), flush=True)      # one line per map at its end; the parent's table of the slowest reads it
     # SV-A (design SEVII-look-by-rule): the Sevii caves, which Let's Go has no model of, made from their donor by FireRed's own data.
-    for mid in sevii_maps(maps) + rowless_caves(maps):
-        if want is None or mid in want:
-            ok, entry = field_parts.attempt(mid, lambda: make_sevii(mid, maps[mid], models, out, log))
-            if not ok:
-                stopped.append(mid)
-                continue
-            manifest[mid] = entry
-            json.dump(manifest, open(path, 'w'), indent=1)
-            print(f'field memory: {mid} {par.peak_memory()} bytes at most', flush=True)
+    for mid in counter.each(m for m in caves_ if want is None or m in want):
+        ok, entry = field_parts.attempt(mid, lambda: make_sevii(mid, maps[mid], models, out, log))
+        if not ok:
+            stopped.append(mid)
+            continue
+        manifest[mid] = entry
+        json.dump(manifest, open(path, 'w'), indent=1)
+        print(f'field memory: {mid} {par.peak_memory()} bytes at most', flush=True)
     # SV-B: the Sevii islands under the open sky, through the same import with their donor standing in for a model of their own.
-    isles = sevii_islands(maps)
     for k, mid in enumerate(isles):
         if want is None or mid in want:
+            next(counter.each([mid]))
             ok, entry = field_parts.attempt(mid, lambda: import_map(mid, [], maps, models, out, made, log, set(isles[k + 1:]), donor=stand_in.donor(maps[mid])))
             reset_process_state(models, made, mid, out, stopped=not ok)
             if not ok:
@@ -6484,6 +6512,7 @@ def main(romfs, out, work, only=None, log=print):
             print(f'field memory: {mid} {par.peak_memory()} bytes at most', flush=True)
     for mid in HARBOURS:
         if want is None or mid in want:
+            next(counter.each([mid]))
             ok, entry = field_parts.attempt(mid, lambda: make_exterior(mid, models, out))
             if not ok:
                 stopped.append(mid)
