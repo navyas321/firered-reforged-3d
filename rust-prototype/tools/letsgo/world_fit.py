@@ -14,6 +14,7 @@ import json
 import math
 import os
 import struct
+import glb_stage
 import threading
 import time
 
@@ -516,7 +517,7 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=
     for j, t in enumerate(tiles):
         if j not in pairs.values():
             report['unmatched_tiles'].append(list(t))
-            log(f'{map_id}: entry tile {t} has no drawn door within 3 tiles: its building is left where the model has it')
+            log(f'{map_id}: entry tile {t} has no drawn door within {limit:g} tiles: its building is left where the model has it')
     # Each building group's box (all its parts), and the doors in it.
     groups = {}
     for p in all_parts:
@@ -846,7 +847,7 @@ def glb_triangles(path, materials=False, pictures=False):
     Inside `kept_parses()` a file that has not changed for CACHE_AGE seconds is parsed once (key: path, size, mtime_ns, the two flags): a changed size or file time
     parses it again, a file written moments ago is never kept. What is handed out is the caller's own: a new list and new triangle lists."""
     cache = getattr(_kept, 'cache', None)
-    if cache is None:
+    if cache is None or glb_stage.staged(path):
         return _read_triangles(path, materials, pictures)
     try:
         st = os.stat(path)
@@ -876,7 +877,7 @@ def _read_triangles(path, materials=False, pictures=False):
     PARSES += 1
     # numpy (the water pass spent 37% of a map here): the accessors come out as arrays and the node matrix is applied in float64 in the order the
     # per-vertex sum always had (((m0 x + m1 y) + m2 z) + m3), so every coordinate is the same float as before.
-    b = open(path, 'rb').read()
+    b = glb_stage.read(path)
     n = struct.unpack_from('<I', b, 12)[0]
     j = json.loads(b[20:20 + n])
     bin_start = 20 + n + 8

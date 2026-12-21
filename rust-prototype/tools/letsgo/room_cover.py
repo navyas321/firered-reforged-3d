@@ -776,6 +776,78 @@ def _write_glb(dst, j, binary, prims, name):
         f.write(data)
 
 
+def back_cover(tris, depth=0.1, grid=0.04):
+    """The share (0..1) of a piece's back plane (its width by its height, at its lowest z: a piece is made facing +z) that triangles facing
+    -z cover within `depth` of that plane. `tris`: vertex tuples whose first three numbers are the position."""
+    pts = [v[:3] for t in tris for v in t]
+    if not pts:
+        return 1.0
+    x0, x1 = min(p[0] for p in pts), max(p[0] for p in pts)
+    y0, y1 = min(p[1] for p in pts), max(p[1] for p in pts)
+    z0 = min(p[2] for p in pts)
+    back = []
+    for t in tris:
+        a, b, c = (v[:3] for v in t)
+        n = ((b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]), (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]),
+             (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
+        if n[2] < 0 and abs(n[2]) > 0.9 * math.sqrt(n[0] ** 2 + n[1] ** 2 + n[2] ** 2) and (a[2] + b[2] + c[2]) / 3 < z0 + depth:
+            back.append((a, b, c))
+    nx, ny = max(1, int((x1 - x0) / grid)), max(1, int((y1 - y0) / grid))
+    hit = 0
+    for i in range(nx):
+        for k in range(ny):
+            px, py = x0 + (i + .5) * (x1 - x0) / nx, y0 + (k + .5) * (y1 - y0) / ny
+            for a, b, c in back:
+                d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+                if abs(d) < 1e-12:
+                    continue
+                l1 = ((b[1] - c[1]) * (px - c[0]) + (c[0] - b[0]) * (py - c[1])) / d
+                l2 = ((c[1] - a[1]) * (px - c[0]) + (a[0] - c[0]) * (py - c[1])) / d
+                if l1 >= -1e-6 and l2 >= -1e-6 and 1 - l1 - l2 >= -1e-6:
+                    hit += 1
+                    break
+    return hit / (nx * ny)
+
+
+def close_back(path, whole=0.9):
+    """store-counters (5F, 12-21: a free-standing shelf is walked round, and its back shows what the model never drew, the open shelves seen
+    from behind): a shelf whose back plane (`back_cover`) is covered less than `whole` gets one plain back panel in the piece's OWN material,
+    over its whole width and height at the plane, facing -z, with the picture position and colour of a vertex of the piece's own back
+    (else of its largest face). The file keeps its materials and pictures. Returns the share covered before, or None when it was whole."""
+    j, binary, prims = _glb_prims(path)
+    tris = [t for p in prims for t in p[4]]
+    share = back_cover(tris)
+    if share >= whole:
+        return None
+    pts = [v[:3] for t in tris for v in t]
+    x0, x1 = min(p[0] for p in pts), max(p[0] for p in pts)
+    y0, y1 = min(p[1] for p in pts), max(p[1] for p in pts)
+    z0 = min(p[2] for p in pts)
+
+    def area(t):
+        a, b, c = (v[:3] for v in t)
+        u, w = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+        return math.sqrt((u[1] * w[2] - u[2] * w[1]) ** 2 + (u[2] * w[0] - u[0] * w[2]) ** 2 + (u[0] * w[1] - u[1] * w[0]) ** 2) / 2
+
+    near = [(area(t), pi, t) for pi, p in enumerate(prims) for t in p[4] if min(v[2] for v in t) < z0 + 0.1]
+    pick = max(near or [(area(t), pi, t) for pi, p in enumerate(prims) for t in p[4]], key=lambda q: q[0])
+    pr = prims[pick[1]]
+    names, comps = pr[2], pr[3]
+    sample = pick[2][0]
+    n0 = sum(comps[:names.index("NORMAL")]) if "NORMAL" in names else None
+
+    def vert(x, y):
+        w = list(sample)
+        w[0], w[1], w[2] = x, y, z0
+        if n0 is not None:
+            w[n0], w[n0 + 1], w[n0 + 2] = 0.0, 0.0, -1.0
+        return tuple(w)
+    a, b, c, d = vert(x0, y0), vert(x0, y1), vert(x1, y1), vert(x1, y0)
+    out = [(p[0], p[2], p[3], list(p[4]) + ([(a, b, c), (a, c, d)] if i == pick[1] else [])) for i, p in enumerate(prims)]
+    _write_glb(path, j, binary, out, os.path.splitext(os.path.basename(path))[0])
+    return share
+
+
 def fitted_piece(src, dst, want, part_words):
     """BUG-cf3f1557, BUG-66a5e4aa (the owner's ruling, 12-14: made pieces, chosen by rule): Let's Go's own part on its base (`src`, a piece
     file the import wrote: Silph Co. 9F's telephone on its table) fitted to one of FireRed's runs of the kind, `want` = (width, depth) in
