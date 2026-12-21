@@ -6239,7 +6239,6 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=No
     (stand_in.donor_looks); a cell a placed building shows (`built`, world_fit.building_cells) is no wall: the building stands on it. Only the donor's parts that wear a class's or a cliff's picture are made into the glb it is measured
     from. Returns the scene."""
     names = sorted(f[:-4] for f in os.listdir(rec['texdir']) if f.endswith('.png'))
-    picture_of = lambda m_: stand_in.pictures_in(m_, names)
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     rock = lambda x, z: sevii_wall_cell(fm, x, z, built)
     quads = stand_in.class_quads(fm, ground)
@@ -6263,9 +6262,9 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=No
         path = os.path.join(work, '%s_%s_ground_and_cliffs.glb' % (rec_['area'], rec_['name']))
         if not os.path.exists(path):
             gf2glb.convert(rec_['tmp'], rec_['texdir'], path, root=(0.0, 0.0, SCALE), skip_parts={(p['group'], p['first']) for p in rec_['wparts']} - keep)
-        return path, stand_in.glb_faces(path), lambda m_: stand_in.pictures_in(m_, names_)
+        return path, stand_in.glb_faces(path), stand_in.shown_picture_of(stand_in.shown_pictures(path), names_)      # BUG-305f1886: a material counts for the picture it shows
 
-    measured, faces, _ = measured_of(rec)
+    measured, faces, picture_of = measured_of(rec)
     looks = stand_in.outdoor_looks([(m_, t) for m_, t, _ in faces])      # BUG-a30905d0: the donor's cliff and its cliff top, as the caves' walls
     templates = cliff_mesh.band_templates(stand_in.glb_faces(measured, detail=True)) if 'top' in looks else {}      # BUG-a30905d0: the donor's own cliff pieces (cliff_01, _02, _03)
     meshes_ = {}

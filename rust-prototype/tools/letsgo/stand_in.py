@@ -253,6 +253,9 @@ CLASS_DONORS = {
     # Cinnabar (town009_00) has no part in a sand picture (its pack holds sand01_com, worn by no face, so it has no rate); 19 of the
     # 28 islands have sand cells. Route 21's beach (road021_00, area02 as Cinnabar) wears sand01_com on 330 parts (cliff06_com_sand01_com).
     'sand': ('area02', 'road021_00'),
+    # BUG-305f1886: Cinnabar shows a rock picture (cliff02_area02) only on cliff sides and cliff tops that wear grass, never lying flat; a class's picture must be flat
+    # on its donor, so rock takes the same beach route's rock picture (rock01_com, worn by its stones). A donor with no flat rock stops the import, naming the map.
+    'rock': ('area02', 'road021_00'),
 }
 
 # SV-3: the metatiles FireRed draws its yellow ground with, the ground of its paths and its beaches: every metatile of the islands'
@@ -324,19 +327,50 @@ def pictures_in(material, names):
     return out
 
 
+def shown_pictures(path):
+    """{material: the name of the picture it SHOWS} of a glb: Let's Go names a material `blend|shown` (cliff02_area02_grass01_com|grass01_com: a cliff's
+    top that wears grass); glb_faces keeps the part before the bar, so this is the part after it."""
+    import json as _json
+    import struct
+    b = open(path, 'rb').read()
+    n = struct.unpack_from('<I', b, 12)[0]
+    j = _json.loads(b[20:20 + n])
+    out = {}
+    for mat in j.get('materials', []):
+        name, bar, shown = mat.get('name', '').partition('|')
+        if bar and shown:
+            out[name] = shown
+    return out
+
+
+def shown_picture_of(shown, names):
+    """`picture_of` for class_pictures that counts a material for the picture it shows (`shown`: shown_pictures) when that is one of the donor's pictures, else for
+    the pictures its name is made of (pictures_in)."""
+    def of(material):
+        got = pictures_in(shown[material], names) if material in shown else []
+        return got or pictures_in(material, names)
+    return of
+
+
 def class_pictures(faces, picture_of, mid=None, wanted=GROUND_CLASSES):
     """SV-3: {class: (picture name, material)} for each class of `wanted`: of the donor's pictures the class's CLASS_PICTURES
     pattern takes, the one on the most up-facing area (`faces` [(material, tri)], `picture_of(material)` the material's pictures),
     with the material it lies on most (its rate is that material's). A class the donor has no picture for stops the import
     (SeviiError, naming the map and the class)."""
-    area, by_material = {}, {}
+    area, by_material, steep = {}, {}, {}
     for m, t in faces:
-        if _normal_y(t) < FLOOR_NORMAL:
+        ny = _normal_y(t)
+        if abs(ny) < FLOOR_NORMAL:
+            for pic in picture_of(m):
+                steep[pic] = steep.get(pic, 0.0) + _area(t)
+        if ny < FLOOR_NORMAL:
             continue
         a = _area(t)
         for pic in picture_of(m):
             area[pic] = area.get(pic, 0.0) + a
             by_material[(pic, m)] = by_material.get((pic, m), 0.0) + a
+    # BUG-305f1886: a picture the donor shows on more steep area than flat is a cliff's SIDE picture: laid flat it is a plank. No class wears one.
+    area = {p: a for p, a in area.items() if a > steep.get(p, 0.0)}
     out = {}
     for cls, pat in CLASS_PICTURES:
         if cls not in wanted:
