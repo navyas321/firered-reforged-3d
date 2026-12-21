@@ -4,7 +4,7 @@ Let's Go sets a column, a flowerbed, a stone, a rock or a block level on its own
 stairs) one end of the piece floats: the planter on Saffron's connection hangs 0.4 over the ramp at its north end. This step lays a wall from the lower edge of such a
 piece down to the ground, in the piece's own material, made by `riser_skirt.write_skirt` (the skirt of an open rim: one face maker).
 
-A PIECE is the triangles of one node of one made scene of a kind in PROP_MATERIALS, joined at their corners. Its FOOT is the corners within FOOT_BAND of its lowest. It is
+A PIECE is the triangles of one node of one made scene of a kind in PROP_MATERIALS, joined at their corners and by touching boxes. Its FOOT is the corners with nothing of the piece lower beside them. It is
 closed when part of the foot hangs HANG or more over the ground under it and part of it does not: a piece that hangs on every side (a lamp on a wall, a balcony box) is no
 foot and is left. Each lower edge of the piece (an edge of one triangle only, both corners in the foot) that hangs more than TOUCH gets a face from the edge down to the
 lower of the ground at its two ends. Fences, signs, grass, a ship's parts and a house's parts are none of these kinds and stay as they are."""
@@ -24,7 +24,8 @@ import wet_rules
 PROP_FILE = '%s_propskirt.glb'
 PROP_MATERIALS = re.compile(r'^(column|flowerbed|flower0|bm_flower|stone0|rock0|block0)')
 HANG = 0.35         # tiles: part of the foot this far over the ground makes the piece one to close
-FOOT_BAND = 0.05    # the corners this near the piece's lowest are its foot
+FOOT_BAND = 0.05    # a corner is a foot when no corner of the piece within NEAR lies more than this under it
+NEAR = 0.3          # tiles
 TOUCH = 0.05        # a lower edge hanging no more than this over the ground gets no face
 BELOW = 0.02        # the face ends this far under the ground (the ground hides it)
 JOIN = 0.05         # tiles: sheets of one node whose boxes come this near are one piece
@@ -94,7 +95,15 @@ def plan_piece(piece, ground):
     span = max(max(xs) - min(xs), max(zs) - min(zs))
     if span > MAX_SPAN or span < MIN_SPAN or max(ys) - y0 > MAX_HIGH:
         return []
-    foot = {_key(v) for v in vs if v[1] < y0 + FOOT_BAND}
+    # the foot: the corners with nothing of the piece lower within NEAR tiles (a planter that steps up with the model's stairs has a foot at every step)
+    cell = collections.defaultdict(list)
+    for v in vs:
+        cell[(int(math.floor(v[0] / NEAR)), int(math.floor(v[2] / NEAR)))].append(v)
+
+    def lowest(v):
+        cx, cz = int(math.floor(v[0] / NEAR)), int(math.floor(v[2] / NEAR))
+        return not any(w[1] < v[1] - FOOT_BAND and math.hypot(w[0] - v[0], w[2] - v[2]) < NEAR for i in (-1, 0, 1) for j in (-1, 0, 1) for w in cell.get((cx + i, cz + j), ()))
+    foot = {_key(v) for v in vs if lowest(v)}
     gap = {k: k[1] - ground(k[0], k[2]) for k in foot}
     if max(gap.values()) < HANG or min(gap.values()) >= HANG:
         return []
