@@ -67,6 +67,8 @@ enum Stage {
     TypingRival,
     ConfirmRival,
     Closing,
+    /// The player's picture shrinks away (oak_speech.c Task_OakSpeech_SetUpExitAnimation, ShrinkPlayerPic, FadePlayerPicToBlack) before the game begins.
+    Shrink,
     Done,
 }
 
@@ -83,6 +85,14 @@ const OAK: [&str; 5] = [
     "gOakSpeech_Text_IStudyPokemon",
     "gOakSpeech_Text_TellMeALittleAboutYourself",
 ];
+
+/// The wait before the shrink begins (Task_OakSpeech_LetsGo: tTimer = 30 after the text), the shrink's steps (every 20 frames the scale delta falls 32 from 256 until it is
+/// 96: five steps), SE_WARP_IN on the shrink timer's 40th frame, and the fade to black that follows (tPlayerPicFadeOutTimer = 36).
+pub const SHRINK_WAIT: u32 = 30;
+pub const SHRINK_STEP: u32 = 20;
+pub const SHRINK_STEPS: u32 = 5;
+pub const SHRINK_WARP_AT: u32 = 40;
+pub const SHRINK_FADE: u32 = 36;
 
 pub struct Welcome {
     intro: Intro,
@@ -108,6 +118,10 @@ pub struct Welcome {
     exit_left: u32,
     /// NIDORAN F's cry is due (oak_speech.c Task_OakSpeech_IntroducePokemon: `PlayCry_Normal(INTRO_SPECIES, 0)` as "is inhabited far and wide" is printed): the screen takes it.
     cry_due: bool,
+    /// Frames since the closing line was read (the shrink's clock).
+    shrink: u32,
+    /// SE_WARP_IN is due now (once).
+    warp_due: bool,
 }
 
 impl Welcome {
@@ -128,6 +142,8 @@ impl Welcome {
             guide_only: false,
             exit_left: 0,
             cry_due: false,
+            shrink: 0,
+            warp_due: false,
         }
     }
     /// The controls guide alone (OPTION's HELP): its pages, A on the last or B on the first closes it.
@@ -168,6 +184,17 @@ impl Welcome {
     }
     /// Time passes (sixtieths of a second): the exit jingle plays its length and OAK comes.
     pub fn tick(&mut self, frames: u32) -> Result<(), String> {
+        if self.stage == Stage::Shrink {
+            let before = self.shrink;
+            self.shrink += frames;
+            let warp = SHRINK_WAIT + SHRINK_WARP_AT;
+            if before < warp && self.shrink >= warp {
+                self.warp_due = true;
+            }
+            if self.shrink >= SHRINK_WAIT + SHRINK_STEP * SHRINK_STEPS + SHRINK_FADE {
+                return self.go(Stage::Done);
+            }
+        }
         if self.stage == Stage::Exit {
             self.exit_left = self.exit_left.saturating_sub(frames);
             if self.exit_left == 0 {
@@ -213,8 +240,8 @@ impl Welcome {
             Stage::Oak | Stage::Gender => Some(Figure::Oak),
             Stage::YourName | Stage::TypingPlayer | Stage::ConfirmPlayer => Some(Figure::Player),
             Stage::WhatWasHisName | Stage::RivalMenu | Stage::TypingRival | Stage::ConfirmRival => Some(Figure::Rival),
-            Stage::Closing if self.said == "gOakSpeech_Text_LetsGo" => Some(Figure::Player),
-            Stage::Closing => Some(Figure::Rival),
+            Stage::Closing | Stage::Shrink if self.said == "gOakSpeech_Text_LetsGo" => Some(Figure::Player),
+            Stage::Closing | Stage::Shrink => Some(Figure::Rival),
         }
     }
     /// NIDORAN F is out of its ball: from IsInhabitedFarAndWide to the end of IStudyPokemon (FireRed releases it
@@ -257,6 +284,23 @@ impl Welcome {
             self.cry_due = true;
         }
     }
+    /// The player's picture's scale (across, down) while it shrinks (SetBgAffine with Q_8_8_inv of the scale delta less 8 across and 16 down, the delta 256 less 32 at
+    /// each step); None before and after.
+    pub fn shrink_scale(&self) -> Option<(f32, f32)> {
+        if self.stage != Stage::Shrink || self.shrink < SHRINK_WAIT {
+            return None;
+        }
+        let steps = ((self.shrink - SHRINK_WAIT) / SHRINK_STEP).min(SHRINK_STEPS) as f32;
+        if steps == 0. {
+            return None;
+        }
+        let (old, now) = (256. - 32. * (steps - 1.), 256. - 32. * steps);
+        Some(((old - 8.) / 256., (now - 16.) / 256.))
+    }
+    /// Whether SE_WARP_IN is due now (once, 40 frames into the shrink).
+    pub fn take_warp(&mut self) -> bool {
+        std::mem::take(&mut self.warp_due)
+    }
     /// Whether NIDORAN F's cry is due now (once, as its page is printed).
     pub fn take_cry(&mut self) -> bool {
         std::mem::take(&mut self.cry_due)
@@ -275,6 +319,7 @@ impl Welcome {
             Stage::ConfirmRival => self.say(&["gOakSpeech_Text_ConfirmRivalName"])?,
             Stage::Closing => self.say(&["gOakSpeech_Text_RememberRivalsName", "gOakSpeech_Text_LetsGo"])?,
             Stage::Exit => self.exit_left = EXIT_FRAMES,
+            Stage::Shrink => self.shrink = 0,
             Stage::Guide(_) | Stage::RivalMenu | Stage::Done => {}
         }
         Ok(())
@@ -292,7 +337,7 @@ impl Welcome {
             Stage::Oak => Stage::YourName,
             Stage::YourName => Stage::TypingPlayer,
             Stage::WhatWasHisName => Stage::RivalMenu,
-            Stage::Closing => Stage::Done,
+            Stage::Closing => Stage::Shrink,
             other => other,
         };
         self.go(next)
@@ -328,7 +373,7 @@ impl Welcome {
             }
             return Ok(());
         }
-        if self.stage == Stage::Exit {
+        if matches!(self.stage, Stage::Exit | Stage::Shrink) {
             return Ok(());
         }
         match key {
@@ -482,6 +527,37 @@ mod tests {
         }
         assert_eq!(w.figure(), Some(Figure::Player), "LetsGo with the player");
         read_on(&mut w);
+        assert!(w.done());
+        assert!(w.take_warp() && !w.take_warp(), "SE_WARP_IN once, as the player's picture shrinks");
+    }
+
+    /// oak_speech.c Task_OakSpeech_ShrinkPlayerPic: after the 30 frames' wait the picture shrinks a step every 20 frames (five steps, the scale delta 256 down to 96),
+    /// SE_WARP_IN plays on the 40th frame of the shrink, and the fade to black (36 frames) ends it.
+    #[test]
+    fn the_players_picture_shrinks_with_the_warp_sound_at_its_frame() {
+        let mut w = welcome(false);
+        w.go(Stage::Closing).unwrap();
+        while w.stage == Stage::Closing {
+            w.press(Key::A).unwrap();
+        }
+        assert_eq!(w.stage, Stage::Shrink);
+        assert_eq!(w.figure(), Some(Figure::Player));
+        let (mut sounds, mut scales) = (Vec::new(), Vec::new());
+        for frame in 1..=SHRINK_WAIT + SHRINK_STEP * SHRINK_STEPS + SHRINK_FADE {
+            w.tick(1).unwrap();
+            if w.take_warp() {
+                sounds.push(frame);
+            }
+            if let Some(s) = w.shrink_scale() {
+                if scales.last() != Some(&s) {
+                    scales.push(s);
+                }
+            }
+        }
+        assert_eq!(sounds, [SHRINK_WAIT + SHRINK_WARP_AT], "once, on the 40th frame of the shrink");
+        assert_eq!(scales.len(), 5, "five steps");
+        assert!((scales[0].0 - 248. / 256.).abs() < 1e-6 && (scales[0].1 - 208. / 256.).abs() < 1e-6);
+        assert!((scales[4].0 - 120. / 256.).abs() < 1e-6 && (scales[4].1 - 80. / 256.).abs() < 1e-6, "{:?}", scales[4]);
         assert!(w.done());
     }
 
