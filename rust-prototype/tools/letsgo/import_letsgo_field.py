@@ -6284,7 +6284,10 @@ def wet_unit_made(unit):
         json.dump({mid: entry}, fh, indent=1)
     wet_rules.MANIFEST = private
     try:
-        wet_rules.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)
+        fm_ = maps_[mid]
+        sea_ = border_sea_cells(fm_, maps_, open_edge=True)
+        ponds_ = frozenset(c for g in area_rules.pond_groups(fm_, sea_) for c in g)      # BANK-RING: the waters inside the map (rule P's own gate)
+        wet_rules.apply(out, mid, fm_, log=lines.append, maps=maps_, ponds=ponds_)
         wet_rules.record_tops(out, mid, maps_[mid], log=lines.append)
         riser_skirt.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # BUG-566bf2ad: the skirt under an open rim, the map's own files only
         cave_mouth.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # BUG-3d511dda: a cave mouth over the floor of an underground room is set into the wall
