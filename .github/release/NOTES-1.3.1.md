@@ -43,6 +43,13 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Cave ladders stand in an open shaft,** against the far edge of the hole as in Let's Go's own caves, in the caves Setup makes by rule (Lost Cave, Navel Rock, Mt. Ember, Icefall Cave and the other made caves). Where two rock walls of different height stand side by side, as on Icefall Cave 1F's terraces, the step between them has a face.
 - **Diglett's Cave:** the ground round a ladder is floor, and only the ladder's own cell stays open.
 - **Land past a map's edge has a bank at each step** between two neighbouring pieces of it, so no sky shows through the drop.
+- **A map's sea does not lie over the next map's land.** The water sheet that ran past a map's edge is cut over every cell its neighbour draws itself, on twelve maps, among them Route 19, Route 21 north, Cinnabar Island and the Seven Island group.
+- **Holes in Let's Go's ground wear what its own ground showed there,** dirt or lawn, also where FireRed's cell is grass, on 46 maps.
+- **A hole the model's ground nearly reaches is not cut:** the torn strip in the paving before Fuchsia City's Pokémon Center and small lawn patches on Route 4 are no longer cut out of the ground.
+- **The soft edge of a soil card has plain soil inside** and only its rim keeps the soft mask, so the flat pale sheets with straight sides below Route 10's cave are gone.
+- **A ledge row has one bank,** not Let's Go's soil bank beside a striped face and a green lip.
+- **Cave gates are open between their posts:** the hill's slope no longer stands in the way in at Route 10's north entrance to Rock Tunnel and Route 23's door of Victory Road, and the opening has a floor.
+- **Nugget Bridge's two halves meet at one level,** with no dark hairline across the deck.
 - **The sea past a map's edge** wears the map's own water.
 - **One Island:** the Sevii bed has its steps, and the rock has its side over the next map's land.
 - **Cerulean Cave 1F:** bank faces look toward the water, and the pool's rim keeps its sheet and has a bed.
@@ -76,6 +83,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Counters, shelves, cupboards and tables along a wall are whole pieces at true size,** in 27 rooms.
 - **Vermilion City's Gym has no disc floating over its machines and no dark slabs on its walls;** the same machine in Five Island's Rocket Warehouse and Rocket Hideout B1F and B3F is mended.
 - **Professor Oak's Lab's round tables show no white folded slab.**
+- **A kitchen that was only two black door fronts is not drawn so** in Mr. Psychic's house, Saffron City's house, Copycat's house 1F, Celadon City's first house and the Route 16 house: a kitchen piece must have a body.
 - **A statue stands whole,** the figure on its pedestal, in six rooms; a gym with no statue of its own takes the League's.
 - **A machine or computer that stands free in a room is closed at its back,** in 8 rooms.
 - **Counters are roofed from end to end,** as in Celadon Department Store 3F, and a shelf that stands free has a back.
@@ -89,8 +97,8 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 Your saves and settings are kept. Click **Update** in the new setup; these changes are in the made files, so Setup remakes what they touch from your own game files:
 
 - **Adding Brilliant Diamond now works as 1.3.0 said.** Setup reads the game file directly, as it does Let's Go's, and no longer unpacks the whole game first. In 1.3.0 this did not work and Setup took the slow way.
-- Maps: cave floors, Sevii rock under houses, blocked cells, Water Labyrinth's bank, seam steps and border walls, ground drawn once, dirt paths, ledges, fences, trees and props over paths, back doors, caves' water, falls, stairs and ladders, Sevii banks, the S.S. Anne's dock, Route 12's pier, the floor under ponds.
-- Rooms: statues, free-standing machines, the Pokémon Centers' stairs and most rooms' back walls, stairs and roofs, the Route 5 Day Care, computers, wall things and windows, counters and shelves, Vermilion's Gym, Professor Oak's Lab.
+- Maps: cave floors, Sevii rock under houses, blocked cells, Water Labyrinth's bank, seam steps and border walls, ground drawn once, dirt paths, ledges, fences, trees and props over paths, back doors, caves' water, falls, stairs and ladders, Sevii banks, the S.S. Anne's dock, Route 12's pier, the floor under ponds, holes in the ground, sea sheets, ledge rows, cave gates, soil edges, Nugget Bridge.
+- Rooms: statues, free-standing machines, the Pokémon Centers' stairs and most rooms' back walls, stairs and roofs, the Route 5 Day Care, computers, wall things and windows, counters and shelves, Vermilion's Gym, Professor Oak's Lab, five houses' kitchens.
 
 ### What you get
 
