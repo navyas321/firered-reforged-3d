@@ -4910,13 +4910,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             heights['cover'][f['cell'][1]][f['cell'][0]] = 1.0
     # vp-cobble-rest (D-1273, G3): a stone cell the model's own wall (rock or building pieces) lies on is covered by it: the game stands its kit cube only where nothing of
     # the model's lies. Cover counts the area a piece fills, so a thin cliff piece along a cell left it under half and the cube stood in front of it too.
-    model_wall = area_rules.stone_cells_a_model_wall_touches(
-        fm, heights['cover'], [tuple((v[0], v[2]) for v in t) for p_, m_, t in mat_tris if scenery_kinds.kind(m_, cave) in ('rock', 'building') and not world_fit.walk_through(p_)])
-    for x, z in model_wall:
-        heights['cover'][z][x] = 1.0
-    if model_wall:
-        log(f'{mid}: {len(model_wall)} stone cell(s) FireRed blocks that the models own wall lies on are covered by it: the game stands no cube there')
-    cover_bare_bodies(fm, maps, heights['cover'], log=lambda *a: log(*a))      # cobble-all-maps: the rest of a building's body FireRed has more of (after the model's wall)
+    cover_model_walls_and_bodies(mid, fm, maps, heights, mat_tris, cave, log)
     if holes is not None and lane:
         # R17: the census counts the fence the fills WROTE (drawn: a Let's Go thing in <map>_fills.glb), so it is read here, after place_fills.
         lane_census(mid, fm, lane['table'], rail_fenced, heights['holes'], res, log,
@@ -5647,6 +5641,18 @@ def end_step_line(line):
         print(line, flush=True)
 
 
+def walls_without_no_cube(out, mid, cells, hj):
+    """cobble-all-maps: the game zeroes the cover of every cell of <map>_walls.json (models.rs) and stands its filler (a cube, on a stone cell) there, so a cell
+    the rule gave no cube (`no_cube` of the height file: a building body FireRed has more of than Let's Go draws) must not be in the file. Rewrites it without
+    them and returns the cells left."""
+    skip = {tuple(c) for c in hj.get('no_cube', [])}
+    if not skip or not ({tuple(c) for c in cells} & skip):
+        return cells
+    left = [c for c in cells if tuple(c) not in skip]
+    json.dump({'cells': [list(c) for c in left]}, open(os.path.join(out, wall_faces.walls_name(mid)), 'w'))
+    return left
+
+
 def write_walls(out, mids=None, log=print):
     """D-260: <map>_walls.json for every map of scenery.json (or `mids`), from the scenes as written: the blocked cells that still
     show nothing on a side one meets them from. The game stands its own filler on each (models.rs reads the file, world_fill.rs
@@ -5662,6 +5668,7 @@ def write_walls(out, mids=None, log=print):
         if manifest[mid].get('cave'):
             fm = area_rules.with_closed_ledges_as_wall(fm)[0]      # MC-2: the importer makes a cave's closed ledge cells wall
         cells = wall_faces.write_walls(out, mid, manifest[mid], fm, lambda x, z, hj=hj: terrain.sample(hj['res'], hj['grid'], x, z), bridge_cover)
+        cells = walls_without_no_cube(out, mid, cells, hj)
         log(f'{mid}: blocked cells with a side nothing shows, left to the game own filler (D-260): {len(cells)}')
         # D-1020: a solid prop (a fountain) over cells FireRed lets walk: the game refuses a step onto them (<map>_blocks.json, models.rs).
         prop_blocks.write_blocks(out, mid, manifest[mid], fm, log)
@@ -6078,6 +6085,24 @@ def add_roof_heights(out, mid):
     os.replace(path + '.part', path)
 
 
+def cover_model_walls_and_bodies(mid, fm, maps, heights, mat_tris, cave, log=print):
+    """vp-cobble-rest (D-1273, G3) and cobble-all-maps (D-703): the cover of a map's stone cells, in this order. (1) A stone cell the model's own wall (rock or
+    building pieces, `mat_tris`: [(path, material, triangle)]) lies on is covered by it: the game stands its kit cube only where nothing of the model's lies.
+    Cover counts the area a piece fills, so a thin cliff piece along a cell left it under half and the cube stood in front of it too. (2) A blocked stone cell of
+    a FireRed building body that is still bare gets cover 1.0 and is written to the height file's `no_cube` (write_walls leaves it out of <map>_walls.json:
+    the game zeroes the cover of every cell that file lists, and its cube would stand again)."""
+    model_wall = area_rules.stone_cells_a_model_wall_touches(
+        fm, heights['cover'], [tuple((v[0], v[2]) for v in t) for p_, m_, t in mat_tris if scenery_kinds.kind(m_, cave) in ('rock', 'building') and not world_fit.walk_through(p_)])
+    for x, z in model_wall:
+        heights['cover'][z][x] = 1.0
+    if model_wall:
+        log(f'{mid}: {len(model_wall)} stone cell(s) FireRed blocks that the models own wall lies on are covered by it: the game stands no cube there')
+    bodies = cover_bare_bodies(fm, maps, heights['cover'], log=lambda *a: log(*a))
+    if bodies:
+        heights['no_cube'] = sorted({tuple(c) for c in heights.get('no_cube', [])} | set(bodies))
+    return bodies
+
+
 def cover_bare_bodies(fm, fms, cover, log=print):
     """cobble-all-maps (D-703, D-1277 extended from the released maps to every map): the blocked stone cells of a FireRed building body that Let's Go's piece
     leaves under half covered (door_rule.bare_body_cells) get cover 1.0: the game stands no cube on them, nothing is drawn, they stay blocked.
@@ -6101,6 +6126,7 @@ def released_body_cover(out, fms, log=print):
         cells = cover_bare_bodies(fm, fms, heights['cover'], lambda *a: None)
         if not cells:
             continue
+        heights['no_cube'] = sorted({tuple(c) for c in heights.get('no_cube', [])} | set(cells))
         for x, z in cells:
             heights['cover'][z][x] = 1.0
         with open(path + '.part', 'w') as fh:
