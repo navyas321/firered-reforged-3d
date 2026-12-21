@@ -905,3 +905,37 @@ fn the_berry_forest_leads_to_lostelle_and_the_game_corner_gives_the_moon_stone()
     assert!(has(&app, "FLAG_GOT_MOON_STONE_FROM_JOYFUL_GAME_CORNER"), "the MOON STONE: {said:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A gym leader's battle from the gym's door: the leader is not beaten yet, the way is the gym's own (its switches and its trees read on the way as `opens` says), and
+/// a cell beside him, talked to, begins the battle.
+fn gym_leads_to_its_leader(map: &str, leader_script: &str, beside: Cell, badges: usize, opens: &dyn Fn(&str) -> bool) {
+    let (mut app, dir) = story(map, spawn_of(map), &BADGES[..badges]);
+    let _ = Vm::start(&Field::new(0).data, leader_script).ok().and_then(|vm| vm.peek_trainer(&Field::new(0).data)).map(|t| app.world_mut().resource_mut::<Session>().state.events.flag_clear(0x500 + t));
+    let mut said = vec![];
+    go_beside(&mut app, map, beside, opens, true, &mut said).unwrap_or_else(|e| panic!("{map}: to the leader: {e}"));
+    if !battle_on(&app) {
+        talk(&mut app, beside, true, &mut said);
+    }
+    assert!(battle_on(&app), "{map}: the leader battles: {said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Vermilion's Gym with two badges: from the door, the trash cans are read (the switch under one of them, then the next, FireRed's VAR_0x8004 and the two gates), the
+/// electric gates open, and LT. SURGE at (5,2) battles.
+#[test]
+fn vermilions_gym_opens_by_its_trash_cans_and_leads_to_lt_surge() {
+    gym_leads_to_its_leader("vermilion_gym", "VermilionCity_Gym_EventScript_LtSurge", Cell(5, 3), 2, &|l: &str| l.contains("_TrashCan"));
+}
+
+/// Celadon's Gym with three badges: from the door, the CUT trees inside the gym are cut where they stand in the way, and ERIKA at (6,4) battles.
+#[test]
+fn celadons_gym_leads_by_its_cut_trees_to_erika() {
+    gym_leads_to_its_leader("celadon_gym", "CeladonCity_Gym_EventScript_Erika", Cell(6, 5), 3, &|l: &str| l.contains("CutTree"));
+}
+
+/// Saffron's Gym with six badges: from the door, the warp pads from room to room (each lands in the next room, by FireRed's own warp events) lead to the room of
+/// SABRINA at (14,11), and she battles.
+#[test]
+fn saffrons_gym_leads_by_its_warp_pads_to_sabrina() {
+    gym_leads_to_its_leader("saffron_gym", "SaffronCity_Gym_EventScript_Sabrina", Cell(14, 12), 6, &|_: &str| false);
+}
