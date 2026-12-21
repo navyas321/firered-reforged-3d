@@ -147,6 +147,45 @@ def stood_on(m, root, width, height, res, grid, offset=0.0, tol=STAND_TOL, cave=
     return out
 
 
+def soil_weights(m, root, width, height, res, cave=False, channel=0):
+    """hole-picture: for each grid sample (rows of the map's sample grid) the soil weight of the model's own ground at the sample's middle, 0 to 9 (the vertex
+    colour's `channel`, red, as gf2glb reads it for the soil layer: 0 the lawn's 0.17, 9 whole dirt), or None where the model's up-facing ground surface does not
+    cover it. The topmost surface wins where two lie over each other. The same surface `stood_on` and `heightmap` read (ground, paving, outdoor rock; a prop's fill
+    and a statue are no ground). The game draws the picture of a hole sample from this, so a hole wears what the model's own ground showed there."""
+    tx, tz, s = root
+    W, H = width * res, height * res
+    top = [[None] * W for _ in range(H)]
+    out = [[None] * W for _ in range(H)]
+    fills = prop_fill_vertices(m, root, cave)
+    for gi, grp in enumerate(m['groups']):
+        mesh = m['meshes'][grp['mesh']]
+        n, cols = decode_vertices(mesh)
+        if 7 not in cols:
+            continue
+        pts = np.array([(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]], dtype=np.float32)
+        weight = [c[channel] / 255.0 for c in cols[7]]
+        fill = fills.get(gi, ())
+        for poly in mesh['polys']:
+            name = m['materials'][poly['material']]['name'] or ''
+            if not is_ground(name, cave) or _statue(m, grp, name):
+                continue
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                if f[t] in fill:
+                    continue
+                ids = f[t:t + 3]
+                a, b, c = pts[ids[0]], pts[ids[1]], pts[ids[2]]
+                if signed_normal_y((a, b, c)) < STAND_NORMAL:
+                    continue
+                # cover() gives the height; the weight is the same barycentric blend, so it is read through three covers of the corners' own values
+                wa, wb, wc = (weight[v] for v in ids)
+                for (j, i, y), (_, _, k) in zip(cover(a, b, c, res, W, H), cover((a[0], wa, a[2]), (b[0], wb, b[2]), (c[0], wc, c[2]), res, W, H)):
+                    if top[j][i] is None or y > top[j][i]:
+                        top[j][i] = y
+                        out[j][i] = max(0, min(9, int(round(k * 9))))
+    return out
+
+
 def stand_off(m, root, width, height, res, grid, offset=0.0, cave=False):
     """ground-holes-uncut: per sample (a grid of rows) `(off, over)` or None. `off`: how far the walked height `grid` stands from the nearest up-facing
     ground face of the model (the faces `stood_on` reads: ground, paving, rock outside a cave; a prop's fill, a statue, a wall and a roof are none) at
