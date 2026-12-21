@@ -570,8 +570,7 @@ def main():
                    'letsgo_level_up_kinds': sum(1 for s in species.values() if 'letsgo_level_up' in s),
                    'newest_level_up_kinds': len(newest), 'newest_level_up_left_out': left_out, 'newest_level_up_from': newest_from,
                    'alolan_forms': len(forms), 'alolan_level_up_left_out': forms_left_out,
-                   'added_species': len(new_kinds), 'added_species_level_up_left_out': new_kinds_left_out,
-                   'class_a_rows': len(class_rows), 'class_a_left': len(class_left)},
+                   'added_species': len(new_kinds), 'added_species_level_up_left_out': new_kinds_left_out},
     }, indent=1, sort_keys=True))
     print(f'newest level-up lists: {len(newest)} kinds; left out (not in the game): {left_out}')
     print(f'{len(moves)} moves, {len(species)} kinds, {len(chart)} type-chart rows, {len(added)} added moves')

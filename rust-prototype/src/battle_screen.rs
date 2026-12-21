@@ -3912,11 +3912,10 @@ mod tests {
             crate::battle_screen::engine_set_modern(modern);
             let engine = firered_native_prototype::engine::active().expect("the engine's data");
             // Left out: MOVE_UNAVAILABLE (a marker, no move); an added move under FireRed's rules (added_moves: Modern's tables alone hold it,
-            // and nothing offers it under FireRed's); and under Modern's, an added move the engine does not build yet (engine.rs ADDED_NOT_ON_ENGINE:
+            // and nothing offers it under FireRed's); and under Modern's, an added move the engine does not build yet (added_moves::NOT_ON_ENGINE (the one list):
             // it plays as "But it failed!" and is in neither battle table).
-            let not_on_engine: [&str; 0] = []; // engine.rs ADDED_NOT_ON_ENGINE (D-1280): every Gen 9 level-up move is built
             for (name, id) in s.data.ids.iter().filter(|(k, _)| k.starts_with("MOVE_") && k.as_str() != "MOVE_NONE" && k.as_str() != firered_native_prototype::engine::MOVE_UNAVAILABLE
-                && !(firered_native_prototype::added_moves::is_added(k) && (!modern || not_on_engine.contains(&k.as_str())))) {
+                && !(firered_native_prototype::added_moves::is_added(k) && (!modern || firered_native_prototype::added_moves::NOT_ON_ENGINE.contains(&k.as_str())))) {
                 let core = s.data.moves.get(id).map(|m| m.pp);
                 let screen = screen_data.move_data(name).map(|m| m.pp);
                 let eng = firered_native_prototype::engine::move_of(engine, name).ok().map(|m| m.pp);
