@@ -58,19 +58,29 @@ No remake is needed for Route 19's sea: it is in the game, not in the made files
 
 **Faults we know of:**
 
-- Maps: Here and there a place is drawn wrong: Route 4 shows a flat sand wedge on its grass and sky through a gap beside Mt. Moon's doorway, Route 24's riverbank ends in a flat tongue over the water, and Bulbasaur looks pale; a few other places are still drawn wrong here and there.
+- Maps: Flat squares of lime grass lie on dirt paths, with small pits cut into the path, in Viridian City. Some slopes end in torn, jagged edges, as at Viridian City's west exit.
+- Viridian Forest: Many tree trunks end flat against the sky, with no leaves on top.
+- Maps: White teeth stand along the edge of some pond, cave and quay water: the ponds of Viridian City, Route 6 and Route 22, Cerulean Cave and Vermilion City's quay.
+- Caves: Flat grey slabs and torn sheets lie on the floor of Victory Road 1F and 3F and of Rock Tunnel.
+- Caves: A cave wall's flat top can hide you, in the Altering Cave and at both ends of Diglett's Cave. At Diglett's Cave's south end a black pit also lies at your feet.
+- Route 4: Pale slivers of sky show under the floor of the Mt. Moon gate, and the ground beside it is torn into wedges.
+- Fuchsia City: A dug pen has a black floor and no water, a strip of raised grass lies on the paving beside a wood-walled pit, and a dark patch lies in a pond.
+- Cerulean Cave: On 1F a black void lies behind the water, and the grey floor is flat sheets with straight edges.
 - Game: In play-test runs, two long checks did not finish in time: the one that plays every move's look in battle, and the controller check through the team screen and the boxes.
-- Game: The game can still pause for a moment as you cross from one map into the next: the pause is shorter than it was, but a short one can still show.
+- Game: The game can still pause for a moment as you cross from one map into the next: it is meant to be shorter now, but that has not been measured on this version, and a short one can still show.
 - Story: The Icefall Cave's ice puzzle has not been walked through by a test run.
 - Story: Some of what comes after the credits has not been played through yet: the second League run, the Trainer Tower, ARTICUNO, Navel Rock and Birth Island, the Master Trainers and MELTAN.
-- Maps: 31 of 56 borders between outdoor maps still have a step in the ground height; the biggest, Route 21 into Cinnabar Island, is a step you can see.
-- Maps: In the Safari Zone you can step slightly into one fence base.
-- Maps: In the Safari Zone, two or three cells block you with nothing drawn there.
+- Maps: Where some maps meet there is still a small step in the ground, at most a quarter of a tile: Routes 7 and Lavender beside the Saffron City connection.
+- Maps: Seafoam Islands B3F: the floor is plates with ragged edges.
+- Maps: The S.S. Anne: the sea beside the gangway shows see-through sheets with a jagged edge, and ends in a straight line.
+- Maps: Celadon City: the Safari Zone's entrance is drawn as plain blocks.
+- Maps: Some lamps and a curved roof stand over cells you can walk on, so you walk through them, as in Celadon City and Fuchsia City.
+- Vermilion City: The pier's end is a ragged deck with a hole in it, and thin lime slivers and a seam lie on the water by the quay.
 
 **Not built yet:**
 
 - Story: Where [the table](#how-far-you-can-go-today) says *Not played through yet*, the story is in the game and the automatic play test has not played it through, so expect faults there. Saffron City's gates open when you hand a guard the TEA.
-- Sevii Islands: Let's Go has no Sevii Islands, so they are made from Let's Go's pieces by rule. Their 67 caves (Mt. Ember's paths, the Ember Spa, Icefall Cave and the rest) take a Let's Go cave's floor and walls: rock walls two to three tiles high on the cells you cannot walk on, the floor cut in, and no ceiling. Berry Forest and Pattern Bush are simple ground with trees. Out of doors, the cells you cannot walk on are low, flat-topped blocks of cliff, and the sea beside some islands is a flat lilac colour.
+- Sevii Islands: Let's Go has no Sevii Islands, so they are made from Let's Go's pieces by rule. Their 67 caves (Mt. Ember's paths, the Ember Spa, Icefall Cave and the rest) take a Let's Go cave's floor and walls: rock walls two to three tiles high on the cells you cannot walk on, the floor cut in, and no ceiling. Berry Forest and Pattern Bush are simple ground with trees. Out of doors, the cells you cannot walk on are low, flat-topped blocks of cliff.
 - Game: The help system, the quest log and Teachy TV are coming in a later version.
 - Battle: Seven kinds of Poké Ball look like the nearest-coloured ball (a NEST BALL looks like a PREMIER BALL) unless you also give Setup your Pokémon Brilliant Diamond files.
 
