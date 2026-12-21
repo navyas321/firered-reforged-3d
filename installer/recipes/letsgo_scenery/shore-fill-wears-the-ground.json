@@ -9,5 +9,5 @@
   ],
   "changes": "Where the shore of a pond or the sea has dry ground the game had to fill in (a walkable cell Let's Go's water lies over), the filled ground is now the ground beside it: the same grass or soil picture and shading in place of a second, lighter green with hard edges, reaching the ground's own edge with no dark gap, and not laid over ground that is already there (Pallet Town's strip of sand over the grass). A filled cell beside the pond also stands at the level of the land beside it, not half a tile down at the water's level.",
   "gains": "Pallet Town's pond shore is one ground with no patches of a second green, no dark cracks and no strip of sand over the grass; the same fill on Fuchsia City, Route 14, Seafoam Islands B3F and Cerulean Cave 1F matches the ground beside it",
-  "at": "1.1.0"
+  "at": "1.3.0"
 }
