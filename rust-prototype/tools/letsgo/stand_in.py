@@ -374,8 +374,11 @@ def class_pictures(faces, picture_of, mid=None, wanted=GROUND_CLASSES):
         for pic in picture_of(m):
             area[pic] = area.get(pic, 0.0) + a
             by_material[(pic, m)] = by_material.get((pic, m), 0.0) + a
-    # BUG-305f1886: a picture the donor shows on more steep area than flat is a cliff's SIDE picture: laid flat it is a plank. No class wears one.
-    area = {p: a for p, a in area.items() if a > steep.get(p, 0.0)}
+    # BUG-305f1886: a cliff or rock picture the donor shows on more steep area than flat is a cliff's SIDE picture: laid flat it is a plank. No class wears one.
+    # Only a cliff's or rock's picture is judged so: the ground pictures (grass, soil, sand) are ground whatever a cliff of the donor wears them on (Cinnabar's grass01_com shows
+    # on more steep area than flat on the made files, its cliffs' grassy sides, and is every island's grass).
+    rock_pat = next(pat for cls, pat in CLASS_PICTURES if cls == 'rock')
+    area = {p: a for p, a in area.items() if not re.match(rock_pat, p) or a > steep.get(p, 0.0)}
     out = {}
     for cls, pat in CLASS_PICTURES:
         if cls not in wanted:
