@@ -17,6 +17,9 @@ const LESSON_BAG: [(&str, u16); 7] = [("ITEM_POTION", 1), ("ITEM_ANTIDOTE", 1), 
 pub(super) fn begin(session: &mut Session, lesson: Lesson) -> Result<(Saved, Pokemon), String> {
     let saved = Saved { state: session.state.clone() };
     let Session { data, state, .. } = &mut *session;
+    // A lesson is the same every time it is watched: its battle draws from a generator of its own (put back with the rest of the state), so no critical hit or miss
+    // of this run's luck takes the foe out before the POKe DUDE's voice-over on it (the app test saw ODDISH faint to a lucky HYPER FANG in the full suite run).
+    state.rng = firered_native_prototype::core::Rng { state: 0x7EAC_4E00 + lesson as u32, calls: 0 };
     let (own, foe) = teachy_tv::make_sides(data, &mut state.rng, lesson)?;
     state.party = own;
     for slot in state.bag.pockets.iter_mut().flatten() {
