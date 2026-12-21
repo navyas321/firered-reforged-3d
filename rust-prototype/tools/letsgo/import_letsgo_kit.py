@@ -27,42 +27,45 @@ def piece_from_tris(m, texdir, tris, out, center, v_from_bottom=False, blend_rul
     g.save(out)
 
 ALPHA_EDGE = 0.02      # a picture's alpha (times the vertex alpha) at or under this is empty, at or over 1 - this is full
-ALPHA_MIDDLE = 0.01    # the share of samples that may lie between empty and full for a picture still to count as only empty and full (its soft edge)
+ALPHA_MIDDLE = 0.01    # the share of samples that may lie between empty and full for the rest still to count as only empty and full (its soft edge)
 SAMPLES = 6            # the lattice a triangle is read at: SAMPLES + 1 points along each edge
 
 
-def blend5_mode(mat, texpath, uvs, alphas):
-    """see-through-solid: how a BlendMode 5 material of a room piece is to be drawn, by what its picture shows where its triangles lie, never by its name:
-    'opaque' (the picture's alpha, times the vertex alpha, is full over the whole area: as before), 'mask' (only full or empty: a cut-out) or 'blend' (anything between:
-    a tube's glass, a shelf's front, a screen). `uvs`: for each triangle three (u, v) as the model counts them (V from the bottom: the picture's row is 1 - v);
-    `alphas`: the vertex alpha of each corner, 0..1. A material with no picture is 'opaque'."""
+def blend5_split(texpath, uvs, alphas):
+    """see-through-solid: (full, how) for the triangles of a BlendMode 5 material of a room piece, by what its picture shows where each lies, never by its name.
+    `uvs`: for each triangle three (u, v) as the model counts them (V from the bottom: the picture's row is 1 - v); `alphas`: the vertex alpha of each corner, 0..1.
+    `full[i]`: the picture's alpha times the vertex alpha is at or over 1 - ALPHA_EDGE at every sample of triangle i (a lattice over its area): it stays opaque.
+    `how`: None when every triangle is full (or there is no picture), else how the others are drawn: 'mask' (together only full or empty samples) or 'blend'."""
     import numpy as np
     from PIL import Image
     if not texpath or not os.path.exists(texpath):
-        return 'opaque'
+        return [True] * len(uvs), None
     img = np.asarray(Image.open(texpath).convert('RGBA'), dtype=float)[:, :, 3] / 255.0
     h, w = img.shape
     n = SAMPLES
     lat = [(i / n, j / n) for i in range(n + 1) for j in range(n + 1 - i)]
     a = np.array([(1 - x - y, x, y) for x, y in lat])           # (P, 3) barycentric weights
-    vals = []
+    full, rest = [], []
     for tri_uv, tri_a in zip(uvs, alphas):
         uv = np.array(tri_uv, dtype=float)
         u = a @ uv[:, 0]
         v = 1.0 - a @ uv[:, 1]
         col = np.clip(np.floor((u % 1.0) * w).astype(int), 0, w - 1)
         row = np.clip(np.floor((v % 1.0) * h).astype(int), 0, h - 1)
-        vals.append(img[row, col] * (a @ np.array(tri_a, dtype=float)))
-    if not vals:
-        return 'opaque'
-    v = np.concatenate(vals)
-    full = v >= 1.0 - ALPHA_EDGE
-    empty = v <= ALPHA_EDGE
-    if (~full).mean() <= ALPHA_MIDDLE:
-        return 'opaque'
-    if (~(full | empty)).mean() <= ALPHA_MIDDLE:
-        return 'mask'
-    return 'blend'
+        vals = img[row, col] * (a @ np.array(tri_a, dtype=float))
+        full.append(bool((vals >= 1.0 - ALPHA_EDGE).all()))
+        if not full[-1]:
+            rest.append(vals)
+    if not rest:
+        return full, None
+    v = np.concatenate(rest)
+    middle = ~((v >= 1.0 - ALPHA_EDGE) | (v <= ALPHA_EDGE))
+    return full, ('mask' if middle.mean() <= ALPHA_MIDDLE else 'blend')
+
+
+def blend5_mode(texpath, uvs, alphas):
+    """The whole of a material as one: 'opaque' (every triangle full), else the mode of blend5_split."""
+    return blend5_split(texpath, uvs, alphas)[1] or 'opaque'
 
 
 def _primitives(g, m, texdir, tris, center, v_from_bottom, blend_rule=False):
@@ -82,37 +85,53 @@ def _primitives(g, m, texdir, tris, center, v_from_bottom, blend_rule=False):
     primitives = []
     for mi, faces in prims.items():
         mat = m['materials'][mi]
-        pos, nr, uv, uv1, vc, idx = [], [], [], [], [], []
-        for a, b, c, cols, nrm in faces:
-            for v in (a, b, c):
-                p = cols[0][v]
-                pos.append(((p[0] - cx) * S, (p[1] - y0) * S, (p[2] - cz) * S))
-                nr.append(nrm[v])
-                uv.append(flip(cols.get(3, [(0, 0)] * (v + 1))[v]))
-                uv1.append(flip(cols.get(4, [(0, 0)] * (v + 1))[v]))
-                k = cols.get(7, [(255, 255, 255, 255)] * (v + 1))[v]
-                vc.append(tuple(x / 255.0 for x in k))
-                idx.append(len(idx))
+        def arrays(fs):
+            pos, nr, uv, uv1, vc, idx = [], [], [], [], [], []
+            for a, b, c, cols, nrm in fs:
+                for v in (a, b, c):
+                    p = cols[0][v]
+                    pos.append(((p[0] - cx) * S, (p[1] - y0) * S, (p[2] - cz) * S))
+                    nr.append(nrm[v])
+                    uv.append(flip(cols.get(3, [(0, 0)] * (v + 1))[v]))
+                    uv1.append(flip(cols.get(4, [(0, 0)] * (v + 1))[v]))
+                    k = cols.get(7, [(255, 255, 255, 255)] * (v + 1))[v]
+                    vc.append(tuple(x / 255.0 for x in k))
+                    idx.append(len(idx))
+            return dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc(nr, 'VEC3'),
+                                        TEXCOORD_0=g.acc(uv, 'VEC2'), TEXCOORD_1=g.acc(uv1, 'VEC2'), COLOR_0=g.acc(vc, 'VEC4')),
+                        indices=g.acc(idx, 'SCALAR', comp=5125, target=34963))
         s, _ = choose(mat['shader'] or '', mat, m, 1.0, 0.0)
         tn = tree_texture(m, mat, texdir) if s == 'TREE' else (tex_name(m, mat, s) if s else None)
         mask = mat['switches'].get('DiscardEnable', False) or mat['switches'].get('TextureAlphaTestEnable', False)
         ex = lg_extras(g, m, mat, mat['shader'] or '', texdir, tn)
         cutoff = min(ex['discard'], 0.6) if mask and ex['discard'] > 0 else 0.5
         see_through = scenery_kinds.is_see_through_glass(mat)      # G18: a machine's glass is blended, not drawn solid
+        texpath = os.path.join(texdir, tn + '.png') if tn else None
+        rest, rest_mode = [], None
         if blend_rule and mat['values'].get('BlendMode', 0) == 5 and ex['kind'] == gf2glb.KIND_PLAIN:      # the game itself honours blend5 for the grass, water, wave and fire kinds
-            # see-through-solid: a room piece's BlendMode 5 material is drawn as its picture is, not as its name says (the rule replaces the glass test)
-            how = blend5_mode(mat, os.path.join(texdir, tn + '.png') if tn else None,
-                              [[cols.get(3, [(0, 0)] * (v + 1))[v] for v in (a, b, c)] for a, b, c, cols, nrm in faces],
-                              [[cols.get(7, [(255, 255, 255, 255)] * (v + 1))[v][3] / 255.0 for v in (a, b, c)] for a, b, c, cols, nrm in faces])
-            see_through = how == 'blend'
-            if how == 'mask':
-                mask = True
-            elif how == 'blend':
-                mask = False
-        mid = g.material(mat['name'], os.path.join(texdir, tn + '.png') if tn else None, mask and not see_through, True, None, ex, cutoff, see_through)
-        primitives.append(dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc(nr, 'VEC3'),
-                                               TEXCOORD_0=g.acc(uv, 'VEC2'), TEXCOORD_1=g.acc(uv1, 'VEC2'), COLOR_0=g.acc(vc, 'VEC4')),
-                               indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mid))
+            # see-through-solid: a room piece's BlendMode 5 material is drawn as its picture is, not as its name says (the rule replaces the glass test). A BLEND
+            # primitive writes no depth, so it is decided per triangle: the triangles whose covered area is full stay in the opaque primitive as they were, the
+            # others go to a second primitive of the mesh with the same picture and extras, BLEND, or MASK when they are only full or empty. A material with
+            # no full triangle is the one primitive, drawn as its triangles are.
+            full, how = blend5_split(texpath, [[cols.get(3, [(0, 0)] * (v + 1))[v] for v in (a, b, c)] for a, b, c, cols, nrm in faces],
+                                     [[cols.get(7, [(255, 255, 255, 255)] * (v + 1))[v][3] / 255.0 for v in (a, b, c)] for a, b, c, cols, nrm in faces])
+            see_through = False
+            if how is not None:
+                if any(full):
+                    rest = [f for f, fl in zip(faces, full) if not fl]
+                    faces = [f for f, fl in zip(faces, full) if fl]
+                    rest_mode = how
+                else:
+                    mask, see_through = how == 'mask', how == 'blend'
+        mid = g.material(mat['name'], texpath, mask and not see_through, True, None, ex, cutoff, see_through)
+        primitives.append(dict(arrays(faces), material=mid))
+        if rest:
+            # the same picture and extras under the same name (the animation sidecar finds a material by it), as a material of its own
+            before = len(g.j['materials'])
+            mid2 = g.material(mat['name'] + '\0' + rest_mode, texpath, rest_mode == 'mask', True, None, ex, 0.5, rest_mode == 'blend')
+            if len(g.j['materials']) > before:
+                g.j['materials'][mid2]['name'] = mat['name']
+            primitives.append(dict(arrays(rest), material=mid2))
     return primitives
 
 def piece_of_leaves(m, texdir, leaves, out, v_from_bottom=False):
