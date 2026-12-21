@@ -622,7 +622,7 @@ class Rules(unittest.TestCase):
         m.m = {"bones": [{"name": "root", "parent": -1}, {"name": "vent01_03", "parent": 0}]}
         m.objects, m.splits = {7: (1, [], 0), 8: (1, [], 1)}, {1: [7, 8]}
         m.split = lambda bone: m.splits.get(bone, [])
-        m.lump_groups = lambda bone, cells, contain=True: []
+        m.lump_groups = lambda bone, cells, contain=True, figures=True: []
         self.assertEqual(self.R.hand_part(m, "vent01_03", (1, 1)), 1, "a part by its own name")
         self.assertEqual(self.R.hand_part(m, "vent01_03#1", (1, 1)), 8, "an object of a cluster part")
         with self.assertRaises(SystemExit):
@@ -646,7 +646,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(m.name(whole), "stairs01#lumps0", "the name a row gave")
         self.assertEqual(m.whole_of_group(6), 6, "a group that touches nothing outside it comes back as it is")
         # the one rule for every row: hand_part gives the whole of a lump group, not the group
-        m.lump_groups = lambda bone, cells, contain=True: [5, 6]
+        m.lump_groups = lambda bone, cells, contain=True, figures=True: [5, 6]
         self.assertEqual(R.hand_part(m, "stairs01#lumps0", (2, 3)), whole)
         self.assertEqual(R.hand_part(m, "stairs01#lumps1", (2, 3)), 6)
 
