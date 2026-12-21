@@ -683,7 +683,13 @@ def footprint_cells(bbox, margin=DECOR_MARGIN):
     return out
 
 
-DECOR_MAPS = ('celadon', 'cerulean', 'saffron_connection')     # BUG-c2364d7b: the maps the rule is proven on (census, 12-17); Vermilion, Lavender and Cinnabar are not, for after 1.0.0
+DECOR_LONG = 8.0      # OB-6: a cluster whose box is longer than this on a side (Route 23's colonnades, up to 10 x 27) is judged by the cells its standing triangles cover, not by its box: the box holds the path it lines
+
+
+def decor_on(cave):
+    """OB-6: the decor-house rule runs on every outdoor map (it was a list of the maps it was proven on: celadon, cerulean, saffron_connection). It already refuses every cell one walks on, an entry, water
+    and a door, so a map with no such house changes in nothing."""
+    return not cave
 
 
 def decor_buildings(parts, fm, gone, placed, door_nodes, node_of, entry_cells, why=None):
@@ -752,6 +758,54 @@ def _walls_box(cl, box):
     return (min(v[0] for v in pts), max(v[0] for v in pts), min(v[2] for v in pts), max(v[2] for v in pts))
 
 
+def standing_cells(cl, box):
+    """OB-6: the cells a long cluster of parts stands on, by the placement's own dense measure (`covered_cells`): every triangle of the cluster is sampled at
+    `world_fit.SUB` per cell where it lies between HIGH and head height over the cluster's lowest point (`world_fit.low_samples`, the lattice is cut by the triangle's
+    size, so a triangle many cells long reaches every cell it crosses), and a cell with half of its samples or more is stood on. A colonnade's box holds the path between its
+    columns; its samples do not. The cluster's box cells (`footprint_cells`) when its parts carry no triangles."""
+    ys = [v[1] for p in cl for _, tri in (p.get('tris') or ()) for v in tri]
+    if not ys:
+        return footprint_cells(box)
+    low = min(ys)
+    seen = set()
+    for p in cl:
+        for _, tri in (p.get('tris') or ()):
+            seen |= world_fit.low_samples(tri, low)
+    count = {}
+    for sx, sz in seen:
+        c = (sx // world_fit.SUB, sz // world_fit.SUB)
+        count[c] = count.get(c, 0) + 1
+    return sorted(c for c, n in count.items() if n >= world_fit.SUB ** 2 / 2)
+
+
+def house_with_its_other_kinds(whole, present, decor, follow):
+    """OB-7: the parts of other kinds under a building's node (its ivy, its steps) belong to it. When a house of `whole` (world_fit's gone_buildings: {box, keys}) stays where
+    the model has it (`decor`, a set of keys) or follows a building (`follow`, key -> fit), the parts of it that are no house part of their own stay with it, or follow the
+    same way, and are never left out beside it. `present`: the keys of the model's parts. Changes `decor` and `follow` in place."""
+    for b in whole:
+        ks = {tuple(k) for k in b['keys']} & present
+        if ks & set(follow):
+            fit = follow[sorted(ks & set(follow))[0]]
+            follow.update({k: fit for k in ks - decor - set(follow)})
+        elif ks & decor:
+            decor |= ks
+
+
+def buildings_left_out(whole, gone, parts, why, reach):
+    """OB-8: the buildings of `whole` that go (every part of them is in `gone`, what is left after the stay and follow steps): [{box, parts, triangles, why}]. The reason is the
+    one the decor step named for a cluster in its box, else that no entry took it within `reach`."""
+    out = []
+    for b in whole:
+        ks = {tuple(k) for k in b['keys']} & set(gone)
+        if not ks:
+            continue
+        bx = b['box']
+        near = [w for w in why if w[2][0] <= bx[1] and bx[0] <= w[2][1] and w[2][2] <= bx[3] and bx[2] <= w[2][3]]
+        out.append(dict(box=[round(c, 2) for c in bx], parts=len(ks), triangles=sum(len(p.get('tris') or ()) for p in parts if p['key'] in ks),
+                        why=near[0][0] if near else f'no entry within {reach:g}'))
+    return out
+
+
 def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occupied, why=None, deep=False):
     """BUG-c2364d7b (design DECOR-HOUSE-CARRY-REVIEW, pick D): the decorative houses Let's Go draws beside the buildings of a town. A decor house is a
     CLUSTER (building_clusters: boxes within a quarter tile) of the building parts SF-4 left out (`gone`) that no placed building took (`placed`), with
@@ -782,16 +836,19 @@ def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occ
         # In place (Celadon, 12-17): by the cells the house's WALLS stand on (the triangles below head height: eaves over a walked row are no wall on it), and
         # left out only on cells one walks on or as a duplicate: a placed building's cover on MOST of its cells (a 0.7-cell overlap at one edge is not).
         wbox = _walls_box(cl, box)
-        wcells = footprint_cells(wbox)
+        inplace_why = ''
+        wcells = standing_cells(cl, wbox) if max(box[1] - box[0], box[3] - box[2]) > DECOR_LONG else footprint_cells(wbox)      # OB-6: a long cluster by what it stands on
         if wcells:
             unfit = [(x, z) for x, z in wcells if not (0 <= x < w and 0 <= z < h and fm['tiles'][z][x] == 'X' and (x, z) not in entry_cells)]
+            if unfit:
+                inplace_why = f'stands on cells FireRed walks or leaves open, e.g. {unfit[:3]}; '      # OB-8: the reason is named
             if not unfit and 2 * sum(1 for c_ in wcells if c_ in occupied) <= len(wcells):
                 stay |= {p['key'] for p in cl}
                 continue
         bad = lands(box, set())
         touching = [c for c in carriers if any(_box_gap(p['bbox'], b) <= FOLLOW_TOUCH for p in cl for b in c['boxes'])]
         if len(touching) != 1 or not touching[0]['own']:
-            named(f'{len(touching)} building(s) touched' + ('' if len(touching) != 1 else ', not its own'))
+            named(inplace_why + f'{len(touching)} building(s) touched' + ('' if len(touching) != 1 else ', not its own'))
             continue
         c = touching[0]
         hb = carried_box(box, c)
@@ -3126,6 +3183,7 @@ def _pool(kind, things_by_model, rocks_by_model, min_rock, posts_too=False, whol
             # fence-fill-whole: a donor is a WHOLE fence (a rail and the posts that touch it); none in these models = none here (the caller asks the next tier)
             pool = whole_fences(pool)
         pool = [s for s in pool if is_fence_sized(s[1])] or [s for s in pool if is_fence_sized(s[1], FILL_WIDEST_FENCE)] or (pool if posts_too else [])
+        pool = [(n, slice_wide_fence(t)) for n, t in pool]      # route17-fence-rails: a wide fence is cut to its middle cell, never scaled down to fit it
     return pool
 
 
@@ -3312,7 +3370,7 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
             out.append(dict(cell=[x, z], kind=kind, scale=k, shrunk=shrunk, intrudes=intrudes, **(dict(mound_fallback=True) if (x, z) in mound else {}), source=dict(
                 model=name, group=p['key'][0], first=p['key'][1], at=[round(t['centre'][0], 2), round(t['centre'][1], 2)],
                 parts=[list(q['key']) for q in t['parts']],
-                low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3))))
+                low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3), **({'slice': True} if t.get('slice') else {}))))
     return out
 
 def is_cliff_face(p):
@@ -3345,6 +3403,46 @@ def is_sign_sized(t):
 
 FENCE_MIN = 1.0      # vp-small-pieces G9: a fence fill is at least this wide (cells): a rail. A post is 0.1 to 0.3 wide, a flat card 0.2
 FILL_WIDEST_FENCE = 99.0
+
+
+def _clip_tri_to_window(tri, x0, x1, z0, z1):
+    """The triangle `tri` (three (x, y, z) corners) cut to the plan window x0..x1, z0..z1 (Sutherland-Hodgman on the plan, heights carried along each edge), as triangles."""
+    poly = list(tri)
+    for axis, bound, keep_below in ((0, x0, False), (0, x1, True), (2, z0, False), (2, z1, True)):
+        out = []
+        for a, b in zip(poly, poly[1:] + poly[:1]):
+            ina = a[axis] <= bound if keep_below else a[axis] >= bound
+            inb = b[axis] <= bound if keep_below else b[axis] >= bound
+            if ina:
+                out.append(a)
+            if ina != inb:
+                f = (bound - a[axis]) / (b[axis] - a[axis])
+                out.append(tuple(a[i] + f * (b[i] - a[i]) for i in range(3)))
+        poly = out
+        if len(poly) < 3:
+            return []
+    return [(poly[0], poly[k], poly[k + 1]) for k in range(1, len(poly) - 1)]
+
+
+def slice_wide_fence(t):
+    """route17-fence-rails: a fence donor wider than a fill may be (FILL_WIDEST) is a long run of the model's (Route 17's guard rail is 9 cells across). Scaled to fit one
+    cell by `cell_fit` it came out 0.17 of its size: a rail 0.12 high and 0.02 thick lying on the ground, and its posts as thin as hairs. The cell takes the run's middle
+    cell instead, at its own size: the thing's triangles cut to the cell about its middle (the thing's file is cut the same way, import_letsgo_field.place_fills), marked
+    `slice`. A donor that is not wider comes back as it is."""
+    boxes = [p['bbox'] for p in t['parts'] if 'bbox' in p]
+    if not boxes or max(max(b[1] - b[0], b[3] - b[2]) for b in boxes) <= FILL_WIDEST + 0.05:
+        return t
+    cx, cz = t['centre']
+    parts = []
+    for p in t['parts']:
+        tris = [(m, c) for m, tri in p['tris'] for c in _clip_tri_to_window(tri, cx - 0.5, cx + 0.5, cz - 0.5, cz + 0.5)]
+        if tris:
+            xs = [v[0] for _, c in tris for v in c]
+            zs = [v[2] for _, c in tris for v in c]
+            parts.append(dict(p, tris=tris, bbox=(min(xs), max(xs), min(zs), max(zs))))
+    if not parts:
+        return t
+    return dict(t, parts=parts, slice=True, bbox=(min(p['bbox'][0] for p in parts), max(p['bbox'][1] for p in parts), min(p['bbox'][2] for p in parts), max(p['bbox'][3] for p in parts)))
 
 
 def is_fence_sized(t, widest=FILL_WIDEST + 0.05):
