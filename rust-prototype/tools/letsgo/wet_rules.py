@@ -888,12 +888,12 @@ SHORE_DOWN = 0.3     # W8: a bank face runs down to this far under the water
 BANK_FILE = '%s_bank.glb'
 
 
-BED_REFUSED = ('sign', 'bridge', 'fence', 'paving', 'building', 'door', 'prop', 'tree', 'water')   # kinds (scenery_kinds.kind) a bed never wears: a prop's picture
+BED_REFUSED = ('sign', 'bridge', 'fence', 'paving', 'building', 'door', 'prop', 'tree', 'water', 'walk')   # kinds (scenery_kinds.kind) a bed never wears: a prop's picture
 
 
 def bed_wears(own):
     """BUG-18d92d0a (water-bed-ground): whether a material may be a bed's: ground, cliff, soil, sand or rock; never a prop's picture (a signboard under Route 19's sea, a
-    bridge, a fence, a tile, a cave's ceiling `tenjo*`)."""
+    bridge, a fence, a tile, a cave's ceiling `tenjo*`), nor a walk-through card (Route 19's flower cards lie under its sea: their flat faces made its whole bed wear the flower picture)."""
     return scenery_kinds.kind(own) not in BED_REFUSED and not own.startswith('tenjo') and scenery_kinds.standing_piece(own) in (None, 'boulder')
 
 
