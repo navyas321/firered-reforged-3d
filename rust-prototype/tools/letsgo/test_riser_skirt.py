@@ -284,5 +284,16 @@ def _ny(t):
     return rs._normal_y(t)
 
 
+class SkirtRow(unittest.TestCase):
+    def test_the_setup_row_names_the_maps_the_rule_makes_a_skirt_on_in_the_1_2_1_files(self):
+        # measured with riser_skirt.read_map + plan over the 1.2.1 made files of every map (read only); the release's one import confirms it
+        row = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
+                                          'an-open-cliff-edge-gets-a-wall-down-to-the-ground.json'), encoding='utf-8'))
+        self.assertEqual(row['at'], '1.2.2')
+        self.assertEqual(row['areas'], ['cerulean', 'cinnabar_island', 'fuchsia', 'lavender', 'pallet', 'route10', 'route15', 'route16', 'route17', 'route22', 'route23', 'route24',
+                                        'route25', 'route3', 'route4', 'route9', 'safari_zone_center', 'safari_zone_east', 'safari_zone_north', 'saffron', 'saffron_connection',
+                                        'ssanne_exterior', 'vermilion'])
+
+
 if __name__ == '__main__':
     unittest.main()
