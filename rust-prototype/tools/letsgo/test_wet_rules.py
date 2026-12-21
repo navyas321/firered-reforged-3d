@@ -1205,6 +1205,56 @@ class Wet(unittest.TestCase):
         self.assertEqual(sum(1 for t in tris if all(1.8 < v[2] < 2.5 and 2.4 < v[0] < 3.6 for v in t)), 2, "the ring round the rock is whole")
         self.assertFalse([t for t in tris if all(v[0] > 3.95 for v in t)], "the loose foam in open water is gone")
 
+    def sea_sheet(self, folder, box=(-19.0, 78.0, -46.0, 60.0), level=-0.5):
+        """A harbour's sea file: one flat sea_com sheet (two triangles) over `box` (x0, x1, z0, z1), its picture running at 0.25 a tile."""
+        g = gf2glb.GLB()
+        mi = g.material('sea_com', None, False, True, color=(0.35, 0.5, 0.95, 1.0), extras=dict(kind=5, shader='FieldWaterShader01', tex=[], cloud=-1))
+        x0, x1, z0, z1 = box
+        pos = [(x0, level, z0), (x1, level, z0), (x1, level, z1), (x0, level, z1)]
+        uv = [(0.25 * x, 0.25 * z) for x, _, z in pos]
+        prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * 4, 'VEC3'), TEXCOORD_0=g.acc(uv, 'VEC2')),
+                    indices=g.acc([0, 2, 1, 0, 3, 2], 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
+        g.j['meshes'].append(dict(primitives=[prim]))
+        g.j['nodes'].append(dict(name='sea', mesh=0))
+        g.j['scenes'][0]['nodes'].append(0)
+        path = os.path.join(folder, 'sea.glb')
+        g.save(path)
+        return path
+
+    def test_the_sea_goes_on_past_the_donors_rectangle_on_every_open_side(self):
+        # BUG-bb4a0f42 (S.S. Anne's dock): the donor's sea is a rectangle that ends in a straight edge with the sky beyond.
+        folder = tempfile.mkdtemp()
+        sea = self.sea_sheet(folder)
+        self.assertEqual(wet_rules.sea_rectangle(sea), (-19.0, 78.0, -46.0, 60.0, -0.5, 'sea_com'))
+        far = os.path.join(folder, 'far.glb')
+        self.assertTrue(wet_rules.write_sea_apron(far, sea, ['up', 'down', 'left', 'right']))
+        tris = list(wet_rules.world_fit.glb_triangles(far, materials=True))
+        self.assertEqual(len(tris), 8, "four quads, two triangles each")
+        vs = [v for _, _, t in tris for v in t]
+        reach = wet_rules.SEA_REACH
+        self.assertEqual((min(v[0] for v in vs), max(v[0] for v in vs), min(v[2] for v in vs), max(v[2] for v in vs)), (-19.0 - reach, 78.0 + reach, -46.0 - reach, 60.0 + reach))
+        self.assertTrue(all(abs(v[1] + 0.5) < 1e-6 for v in vs), "level with the sheet")
+        self.assertTrue(all(mat == 'sea_com' for _, mat, _ in tris), "in the sheet's own material")
+        # no overlap with the sheet and none between quads: the areas add up to the big square less the sheet
+        area = sum(abs((t[1][0] - t[0][0]) * (t[2][2] - t[0][2]) - (t[2][0] - t[0][0]) * (t[1][2] - t[0][2])) / 2 for _, _, t in tris)
+        self.assertAlmostEqual(area, (97.0 + 2 * reach) * (106.0 + 2 * reach) - 97.0 * 106.0, places=0)
+        # every triangle faces up
+        for _, _, ((ax, _, az), (bx, _, bz), (cx, _, cz)) in tris:
+            self.assertLess((bx - ax) * (cz - az) - (cx - ax) * (bz - az), 0)
+        # the picture runs on at the sheet's own rate
+        us = {(round(x, 3), round(z, 3)): uv for _, t, uv in wet_rules.harbour_rules.triangles_uv(far) for (x, _, z), uv in zip(t, uv)}
+        self.assertEqual(us[(78.0 + reach, 60.0 + reach)], (0.25 * (78.0 + reach), 0.25 * (60.0 + reach)))
+
+    def test_the_sea_goes_on_only_past_the_open_sides(self):
+        folder = tempfile.mkdtemp()
+        sea = self.sea_sheet(folder)
+        far = os.path.join(folder, 'far.glb')
+        self.assertTrue(wet_rules.write_sea_apron(far, sea, ['down']))
+        vs = [v for _, _, t in wet_rules.world_fit.glb_triangles(far, materials=True) for v in t]
+        self.assertEqual((min(v[2] for v in vs), max(v[2] for v in vs)), (60.0, 60.0 + wet_rules.SEA_REACH), "south of the sheet only")
+        self.assertEqual((min(v[0] for v in vs), max(v[0] for v in vs)), (-19.0, 78.0), "no wider than the sheet")
+        self.assertIsNone(wet_rules.write_sea_apron(far, sea, []))
+
     def test_a_flat_foam_streak_in_open_water_on_a_harbour_map_goes_and_one_with_no_sheet_under_it_stays(self):
         # A foam piece lying at the sea's level is foam like any other: out of the shore half it goes, unless no water sheet lies under it (it is the
         # surface there, and taking it would leave a hole in the sea).
