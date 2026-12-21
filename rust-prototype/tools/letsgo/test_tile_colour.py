@@ -73,5 +73,6 @@ def test_every_colour_taking_maker_is_given_the_tile_colour_by_the_importer():
     assert "tint = cell_tone(proto, world.get(name)" in src and "colour_of=(lambda cells: cell_tone(proto, fr, cells))" in src
     for how in R.COLOURED:
         maker = {"machine": R.machine_piece, "statue": R.statue_piece, "firstaid": R.firstaid_piece, "barrel": R.barrel_piece, "crate": R.crate_piece,
-                 "block": R.block_piece, "elevator": R.elevator_door_piece}[how]
+                 "block": R.block_piece, "elevator": R.elevator_door_piece, "pc": R.pc_piece, "table": R.table_piece, "fridge": R.fridge_piece, "panel": R.panel_piece,
+                 "pillar": R.pillar_piece, "vent": R.vent_piece, "cable": R.cable_piece, "escalator_up": R.escalator_up_piece, "escalator_down": R.escalator_down_piece}[how]
         assert "colour" in maker.__code__.co_varnames[:maker.__code__.co_argcount], how

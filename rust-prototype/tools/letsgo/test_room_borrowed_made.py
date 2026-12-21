@@ -94,3 +94,35 @@ def test_the_table_makes_every_centers_escalators_and_none_is_borrowed():
     assert len(ups) == 15 and len(downs) == 19 and all(r["how"] == "escalator_up" for r in ups) and all(r["how"] == "escalator_down" for r in downs)
     assert rooms.made_how(t, "ViridianCity_PokemonCenter_2F", "escalator down") == "escalator_down"
     assert rooms.made_how(t, "VermilionCity_PokemonCenter_1F", "escalator up") == "escalator_up"
+
+
+def _treads(maker, w, d, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(rooms, "_made_parts", lambda out, parts: seen.update(parts={k: s for k, _, s in parts}) or ((w, 1.0, d), (0.0, 1.0)))
+    maker("x.glb", w, d)
+    return seen["parts"]["treads"]
+
+
+def test_a_made_way_up_starts_at_the_front_where_the_player_steps_on_and_climbs_away_from_it(monkeypatch):
+    # The piece is made facing south (+z, the side one steps on from: design of room_cover/placement turns it to the plan's side). An escalator up is low at the front and
+    # high at the back; one down is high (the floor) at the front and sinks toward the back. A flipped sign would carry the player onto the wrong end.
+    up = sorted(_treads(rooms.escalator_up_piece, 1.0, 2.0, monkeypatch), key=lambda b: -b[1][2])        # front (largest z) first
+    tops = [b[1][1] for b in up]
+    assert tops == sorted(tops) and tops[0] < 0.5 and tops[-1] >= 2.5, "up: the front tread at the floor, the back at the height it leads to"
+    down = sorted(_treads(rooms.escalator_down_piece, 1.0, 2.0, monkeypatch), key=lambda b: -b[1][2])
+    tops = [b[1][1] for b in down]
+    assert tops == sorted(tops, reverse=True) and tops[0] > -0.5 and tops[-1] <= -2.5, "down: the front tread at the floor, sinking to the back"
+    for b in up + down:
+        assert b[0][2] >= -1.0 - 1e-9 and b[1][2] <= 1.0 + 1e-9, "every tread lies on the two cells' run"
+
+
+def test_every_escalator_row_has_the_plan_the_piece_is_turned_by_and_one_run_the_maker_is_made_for():
+    plans = json.load(open(os.path.join(PROTO, "room-plans.json"), encoding="utf-8"))
+    plans = plans.get("rooms", plans)
+    for r in table()["made_by_rule"]:
+        if "escalator" not in r["kind"]:
+            continue
+        here = [p for p in plans[r["map"]] if p["kind"] == r["kind"]]
+        assert len(here) == 1, (r["map"], "one escalator of the kind in the room, so the made piece has one run and one side")
+        assert here[0]["side"] in ("south", "east", "west", "north") and here[0]["size"] == [1.0, 2.0], (r["map"], here[0])
+        assert len(here[0]["cells"]) == 2, "the two cells the piece stands on"
