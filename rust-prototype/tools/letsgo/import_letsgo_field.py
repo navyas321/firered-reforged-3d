@@ -7309,7 +7309,7 @@ def border_unit(unit):
     files = [os.path.join(out, os.path.basename(e['path'])) for e in scenes
              if os.path.exists(os.path.join(out, os.path.basename(e['path']))) and not e['building'] and over_neighbour.is_glb(os.path.join(out, os.path.basename(e['path'])))]
     cut, trees = 0, 0
-    with glb_stage.staging():
+    with glb_stage.staging(), wet_rules.holding_ground():
         ground = None      # the ground the files draw, read again only after a cut changed it (a tree taken never does)
         for nb in sorted(set(owners.values())):
             sub = {c: lv for c, lv in level_of.items() if owners[c] == nb}
