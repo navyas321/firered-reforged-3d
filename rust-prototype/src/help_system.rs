@@ -85,6 +85,11 @@ pub struct Moment {
     pub scripted: bool,
 }
 
+/// Whether a script keeps the help off: one that moves people does, one that only talks (a line of words is up) does not.
+pub fn script_keeps_help_off(field_free: bool, talking: bool) -> bool {
+    !field_free && !talking
+}
+
 /// gHelpSystemEnabled for this moment.
 pub fn enabled_at(m: Moment) -> bool {
     !(m.title || m.battle_or_transition || m.hatching_or_evolving || m.scripted)
@@ -223,6 +228,14 @@ mod tests {
         assert!(ruins && names.len() == 7 && names[0].contains("Monean"), "{names:?}");
         assert_eq!(context_for_map(names[0], false, false, false), OVERWORLD);
         assert_eq!(context_for_map(names[0], false, false, true), DUNGEON);
+    }
+    #[test]
+    fn the_help_opens_over_a_talking_script_and_not_over_one_that_moves_people() {
+        assert!(!script_keeps_help_off(true, false), "no script: the help is free");
+        assert!(!script_keeps_help_off(false, true), "a script that talks: the help opens");
+        assert!(script_keeps_help_off(false, false), "a script that moves people: the help stays off");
+        let m = |free, talking| Moment { scripted: script_keeps_help_off(free, talking), ..Moment::default() };
+        assert!(enabled_at(m(false, true)) && !enabled_at(m(false, false)));
     }
     #[test]
     fn the_help_is_off_exactly_where_firered_turns_it_off() {
