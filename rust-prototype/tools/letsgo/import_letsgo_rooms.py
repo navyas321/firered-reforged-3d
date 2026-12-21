@@ -3517,13 +3517,61 @@ def table_piece(out, w, d, colour=None):
     return _made_parts(out, [("top", tone(colour, (0.66, 0.48, 0.30, 1.0)), top), ("legs", tone(colour, (0.48, 0.34, 0.20, 1.0), 0.7), legs)])
 
 
+def fridge_piece(out, w, d, colour=None):
+    """borrowed-furn-b (the Marts' drinks fridge): a cooler made over its cells (`w` x `d`, a hand's width less) where the Mart's own model has none, so none is taken from a
+    house: a tall case 1.7 high, a glass door panel on its south face with a handle bar, a cap on top. Floor at y = 0. FireRed's tile colour, as the other makers."""
+    hx, hz, h = max(w - 0.2, 0.3) / 2, max(d - 0.2, 0.3) / 2, 1.7
+    body = [((-hx, 0.0, -hz), (hx, h, hz))]
+    door = [((-hx * 0.85, 0.12, hz), (hx * 0.85, h - 0.15, hz + 0.02))]
+    bar = [((hx * 0.6, 0.6, hz + 0.02), (hx * 0.72, 1.2, hz + 0.05))]
+    cap = [((-hx * 1.02, h, -hz * 1.02), (hx * 1.02, h + 0.05, hz * 1.02))]
+    return _made_parts(out, [("case", tone(colour, (0.80, 0.84, 0.86, 1.0)), body), ("glass", (0.55, 0.72, 0.80, 1.0), door),
+                             ("handle", tone(colour, (0.35, 0.35, 0.38, 1.0), 0.5), bar), ("cap", tone(colour, (0.62, 0.66, 0.68, 1.0), 0.8), cap)])
+
+
+def panel_piece(out, w, d, colour=None):
+    """borrowed-furn-b (a Mart's poster, a Gym's picture): a flat panel hung on the wall behind its cells where the room's own model has none: a frame a hand's width in from the
+    cell's sides, 0.8 high at 1.0, 0.04 deep against the wall (its back, -z). Facing south like the other makers."""
+    hx, hz = max(w - 0.2, 0.3) / 2, max(d, 0.1) / 2
+    frame = [((-hx, 1.0, -hz), (hx, 1.8, -hz + 0.04))]
+    inner = [((-hx * 0.88, 1.06, -hz + 0.04), (hx * 0.88, 1.74, -hz + 0.06))]
+    return _made_parts(out, [("frame", tone(colour, (0.45, 0.34, 0.22, 1.0), 0.7), frame), ("face", tone(colour, (0.85, 0.80, 0.68, 1.0), 1.2), inner)])
+
+
+def pillar_piece(out, w, d, colour=None):
+    """borrowed-furn-b (the Trainer Tower's pillars, a lamp post): a square column on its cell, a hand's width in, floor to the ceiling (2.8) with a wider foot and cap."""
+    r = min(max(w - 0.3, 0.3), max(d - 0.3, 0.3)) / 2
+    shaft = [((-r, 0.0, -r), (r, 2.8, r))]
+    foot = [((-r * 1.3, 0.0, -r * 1.3), (r * 1.3, 0.2, r * 1.3))]
+    cap = [((-r * 1.3, 2.6, -r * 1.3), (r * 1.3, 2.8, r * 1.3))]
+    return _made_parts(out, [("shaft", tone(colour, (0.70, 0.68, 0.64, 1.0)), shaft), ("ends", tone(colour, (0.60, 0.58, 0.54, 1.0), 0.85), foot + cap)])
+
+
+def vent_piece(out, w, d, colour=None):
+    """borrowed-furn-b (the Mansion's and the Warehouse's vents): a grille on the wall behind its cells where the room's own model has none: a frame 0.7 wide and 0.5 high at 1.9,
+    0.04 deep against the wall, with four slats across it."""
+    hx, hz = min(max(w - 0.3, 0.3), 0.7) / 2, max(d, 0.1) / 2
+    frame = [((-hx, 1.9, -hz), (hx, 2.4, -hz + 0.04))]
+    slats = [((-hx * 0.85, 1.95 + 0.11 * i, -hz + 0.04), (hx * 0.85, 1.98 + 0.11 * i, -hz + 0.07)) for i in range(4)]
+    return _made_parts(out, [("frame", tone(colour, (0.50, 0.50, 0.52, 1.0)), frame), ("slats", tone(colour, (0.22, 0.22, 0.24, 1.0), 0.5), slats)])
+
+
+def cable_piece(out, w, d, colour=None):
+    """borrowed-furn-b (the Cable Club's link on the One Island Center): FireRed draws the cable on its cell (a wire machine's picture), so it is made: a low link box on the floor
+    with a cord loop beside it, a hand's width in from the cell's sides."""
+    hx, hz = max(w - 0.3, 0.3) / 2, max(d - 0.3, 0.3) / 2
+    box = [((-hx, 0.0, -hz), (hx, 0.25, hz))]
+    cord = [((-hx * 0.9, 0.25, hz * 0.2), (hx * 0.9, 0.29, hz * 0.4))]
+    return _made_parts(out, [("box", tone(colour, (0.55, 0.55, 0.58, 1.0)), box), ("cord", tone(colour, (0.15, 0.15, 0.17, 1.0), 0.4), cord)])
+
+
 def made_when_unbound(info, kind, stairs, released):
     """furn-made-by-rule slice 2: whether a kind whose nearest piece fits no run within the bound (RC-19, which the game drops: its cells show blocks) is made by rule instead: a
     furniture kind of class piece, in a room that is not released (a released room keeps what it shipped with), never a way up and never the counter (its own straight bar draws it)."""
     return info["class"] == "piece" and not stairs and not released and kind != "counter"
 
 
-COLOURED = ("machine", "statue", "firstaid", "barrel", "crate", "block", "elevator", "pc", "table")      # the makers that take FireRed's tile colour (the S1 door and porthole, and the beam, keep their own)
+COLOURED = ("machine", "statue", "firstaid", "barrel", "crate", "block", "elevator", "pc", "table", "fridge", "panel", "pillar", "vent", "cable")      # the makers that take FireRed's tile colour (the S1 door and porthole, and the beam, keep their own)
 
 
 def made_how_for(kind):
@@ -3545,6 +3593,16 @@ def made_how_for(kind):
         return "pc"
     if k == "table":
         return "table"
+    if "fridge" in k:
+        return "fridge"
+    if k in ("poster", "picture"):
+        return "panel"
+    if "pillar" in k or "lamp post" in k:
+        return "pillar"
+    if k == "vent":
+        return "vent"
+    if k == "cable":
+        return "cable"
     return "block"
 
 
@@ -3640,7 +3698,7 @@ def deck_pieces(dst, dest, map_name, plan, kinds, log, turn=0, colour_of=None):
         name = f"{map_name}_made_{j:02d}_{re.sub(r'[^a-z0-9]+', '_', x['kind'].lower())}.glb"
         w, d = x["size"]
         maker = {"door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
-                 "crate": crate_piece, "block": block_piece, "beam": beam_piece, "elevator": elevator_door_piece}[how]
+                 "crate": crate_piece, "block": block_piece, "beam": beam_piece, "elevator": elevator_door_piece, "fridge": fridge_piece, "panel": panel_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece}[how]
         maker(os.path.join(dest, name), w, d, **({"colour": colour_of(x["cells"])} if colour_of and how in COLOURED else {}))
         cells = x["cells"]
         at = [(min(c[0] for c in cells) + max(c[0] for c in cells)) / 2, (min(c[1] for c in cells) + max(c[1] for c in cells)) / 2]
@@ -4646,7 +4704,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             bw, bd = want_of.get(kind, want[:2])
             file = f"{stem}_{re.sub(r'[^a-z0-9]+', '_', kind.lower())}.glb"
             how = made_how(rooms_data, name, kind) or made_by_how.get(kind) or scoped(table["kinds"][kind], name)["made"]
-            maker = {"beam": beam_piece, "door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece, "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece}[how]
+            maker = {"beam": beam_piece, "door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece, "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece, "fridge": fridge_piece, "panel": panel_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece}[how]
             tint = cell_tone(proto, world.get(name), next((p["cells"] for p in plans[name] if p["kind"] == kind), None))
             size, ys = maker(os.path.join(dest, file), bw, bd, **({"colour": tint} if how in COLOURED else {}))
             entry["pieces"][kind] = {"path": "letsgo/rooms/" + file, "source": "made:" + how,
@@ -4655,6 +4713,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                                                "made by rule (D-1288, owner 16:15): Let's Go has no first-aid box, and the Center's cell is not left bare" if how == "firstaid" else
                                                f"made by rule (furn-made-by-rule): no part of any room names a {kind}, so none is taken and none is left out" if how in ("barrel", "crate", "block", "elevator") else
                                                f"made by rule (rooms-wrong-furniture): the Day Care's own model has no {how} part, and none is cut from another house" if how in ("pc", "table") else
+                                               f"made by rule (borrowed-furn-b): the room's own model has no {kind} part, so none is taken from another room's" if how in ("fridge", "panel", "pillar", "vent", "cable") else
                                                "made by rule (S1): the S.S. ANNE's rooms have no " + how + " part of their own"),
                                      "size": size, "y": ys, "side": sides.get(kind, "south"),
                                      "want": [round(bw, 3), round(bd, 3)], "counted": [1.0, 1.0], "worst": 1.0}
