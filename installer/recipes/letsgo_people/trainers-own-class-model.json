@@ -1,0 +1,7 @@
+{
+  "id": "trainers-own-class-model",
+  "areas": "all",
+  "changes": "The Scientist class's own model (Let's Go's researcher) is made: a trainer of a class Let's Go models itself is drawn as that class, on the map and in its battle, not as the person FireRed lends it",
+  "gains": "bird keepers, jugglers, cue balls, scientists and their like looking like their own class",
+  "at": "1.2.2"
+}

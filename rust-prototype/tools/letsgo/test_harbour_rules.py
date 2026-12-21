@@ -144,6 +144,19 @@ class BridgeWhole(unittest.TestCase):
         not_a_bridge = self.piece(3, ['obj01_area09|obj01'], 34.2, 44.8)
         self.assertEqual(hr.bridge_pieces_off([over_water, over_land, not_a_bridge], dry), {(1, 0)})
 
+    def test_a_triangle_of_a_bridge_piece_the_dock_keeps_is_never_dropped_by_its_cell(self):
+        """BUG-85f4b3db (jetty): a piece bridge_pieces_off keeps is drawn whole; the town's dry-cell test (a triangle's middle and corners over dry cells the pier
+        leaves bare) is for the town's ground and took 1040 of 1316 triangles of the jetty's planks (276 stayed)."""
+        self.assertTrue(hr.bridge_stays_whole('roadbrige01_area09|roadbrige01'))
+        self.assertTrue(hr.bridge_stays_whole('roadbrige02_area09'))
+        self.assertFalse(hr.bridge_stays_whole('obj01_area09|obj01'), 'the pier planks and every other material keep the town test')
+        self.assertFalse(hr.bridge_stays_whole(''))
+        self.assertFalse(hr.bridge_stays_whole(None))
+        # the same material rule bridge_pieces_off decides a piece by
+        over_land = self.piece(2, ['roadbrige01_area09|roadbrige01'], 47.2, 55.8)
+        self.assertEqual(hr.bridge_pieces_off([over_land], {(x, z) for x in range(46, 58) for z in (2, 3)}), set())
+        self.assertTrue(all(hr.bridge_stays_whole(m) for m in over_land['mats']))
+
     def test_partly_cut_names_the_pieces_cut_by_more_than_a_third(self):
         full = {'bridge': 1316, 'whole': 100, 'gone': 50, 'nick': 100}
         kept = {'bridge': 296, 'whole': 100, 'nick': 90}

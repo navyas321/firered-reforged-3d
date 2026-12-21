@@ -617,8 +617,8 @@ fn import_bdsp(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Option<&
     let free = system::free_space(work);
     let mut run = |cx: &mut Ctx, cmd: &mut std::process::Command| {
         run_tool_with(cmd, cx, true, |cx, seen: &str| {
-            if seen.contains("bdsp: PokemonInfo row fields") {
-                cx.fraction(0.5);
+            if let Some((text, fraction)) = bdsp_bar(seen) {
+                cx.activity(&text, Some(fraction));
             }
         })
     };
@@ -1050,24 +1050,49 @@ struct ToolOutput {
     fresh: Vec<String>,
     /// The last "field: <area> (n of N)" line the scenery importer printed.
     field: String,
+    /// Whether a "field: wet rules <map> (n of N)" line has come: the water pass has begun.
+    water_seen: bool,
     /// The last "pokemon <n>/<total> <key>: ..." line the Pokémon importer printed.
     pokemon: String,
+    /// The last "bdsp: variant <n>/<total> <key>: ..." line the Brilliant Diamond importer printed.
+    bdsp: String,
+    /// The last line saying where the Brilliant Diamond importer is outside its variants: its game files opened, the balls.
+    bdsp_phase: String,
+}
+
+/// Whether a line is one of the Brilliant Diamond importer's progress lines.
+fn is_bdsp_progress(line: &str) -> bool {
+    line.starts_with("bdsp: variant ") || line == "bdsp: balls" || line.starts_with("bdsp: balls (") || line.starts_with("bdsp: game files ")
 }
 
 impl ToolOutput {
     fn push(&mut self, line: String) {
         self.lines += 1;
-        if line.starts_with("== ") || line.starts_with("field: ") || line.starts_with("field memory: ") || (line.starts_with("pokemon ") && line.contains('/')) {
+        if line.starts_with("== ") || line.starts_with("field: ") || line.starts_with("field memory: ") || (line.starts_with("pokemon ") && line.contains('/')) || is_bdsp_progress(&line) {
             self.fresh.push(line.clone());
         }
         if line.starts_with("== ") {
             self.stages.push(line.clone());
         }
-        if line.starts_with("field: ") {
-            self.field = line.clone();
+        // Only a line that carries a count is the importer's place: "field: wet rules x took 26 s", "field: x is made again" and the like
+        // changed the bar's place to the start of the stage (setup-map-count).
+        // The walls of the two released maps are written (and counted "1 of 2") near the start of the stage, before any map is made: a walls line
+        // is the walls PASS only once the water pass has begun.
+        if let Some((area, _, _)) = line.starts_with("field: ").then(|| field_progress(&line)).flatten() {
+            if area.starts_with("wet rules ") {
+                self.water_seen = true;
+            }
+            if !area.starts_with("walls ") || self.water_seen {
+                self.field = line.clone();
+            }
         }
         if line.starts_with("pokemon ") && line.contains('/') {
             self.pokemon = line.clone();
+        }
+        if line.starts_with("bdsp: variant ") {
+            self.bdsp = line.clone();
+        } else if is_bdsp_progress(&line) {
+            self.bdsp_phase = line.clone();
         }
         self.tail.push_back(line);
         if self.tail.len() > 400 {
@@ -1084,6 +1109,12 @@ impl ToolOutput {
             text += "\n";
             text += &self.pokemon;
         }
+        for line in [&self.bdsp_phase, &self.bdsp] {
+            if !line.is_empty() {
+                text += "\n";
+                text += line;
+            }
+        }
         text
     }
 }
@@ -1095,6 +1126,88 @@ fn field_progress(output: &str) -> Option<(String, usize, usize)> {
     let (n, total) = counts.strip_suffix(')')?.split_once(" of ")?;
     let (n, total) = (n.trim().parse().ok()?, total.trim().parse().ok()?);
     (total > 0 && !area.is_empty()).then(|| (area.to_string(), n, total))
+}
+
+/// The scenery stage runs three counted passes one after the other: the maps (`field: <map> (n of N)`), the water pass (`field: wet rules <map> (n of N)`)
+/// and the walls (`field: walls <map> (n of N)`). Each owns a share of the stage's bar, in the order they run, so a pass counting from 1 again moves the
+/// bar on and never back. Shares from measured times: the maps about 39 minutes on 8 workers, the water pass about 24 minutes one map at a time; the walls
+/// pass follows the water pass and is short (taken as a twentieth of the water pass's time).
+// ONE place for the shares (they add up to 1; a test holds it). Seconds of a whole run on 8 workers: maps 2305 (156 parts, 6.15 workers busy); water pass
+// 1440 one map at a time = 1440 / 8 = 180 through the pool; walls about a twentieth of the water pass, 72 / 8 = 9; total 2494: 0.924 / 0.072 / 0.004.
+const SCENERY_MAPS_SHARE: f32 = 0.924;
+const SCENERY_WATER_SHARE: f32 = 0.072;
+const SCENERY_WALLS_SHARE: f32 = 0.004;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum SceneryPass {
+    Maps,
+    Water,
+    Walls,
+}
+
+/// Where the scenery importer is: the pass, what it works on (in a player's words), and its count `n of of`.
+#[derive(Debug, Clone, PartialEq)]
+struct SceneryProgress {
+    pass: SceneryPass,
+    area: String,
+    n: usize,
+    of: usize,
+}
+
+/// A map's id in words: `viridian_forest` -> `Viridian Forest`, `route22` -> `Route 22`, `seafoam_islands_b3f` -> `Seafoam Islands B3F` (a floor code
+/// keeps its letters together in capitals; any other word is split from its number).
+fn area_words(area: &str) -> String {
+    let is_floor = |w: &str| {
+        let d = w.strip_prefix('b').unwrap_or(w);
+        d.len() >= 2 && d.ends_with('f') && d[..d.len() - 1].chars().all(|c| c.is_ascii_digit())
+    };
+    area.split('_')
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            if is_floor(w) {
+                return w.to_uppercase();
+            }
+            let cut = w.find(|c: char| c.is_ascii_digit()).filter(|&i| i > 0);
+            let (word, num) = cut.map_or((w, ""), |i| (&w[..i], &w[i..]));
+            let mut c = word.chars();
+            let head = c.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str());
+            if num.is_empty() { head } else { format!("{head} {num}") }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The scenery importer's place from its last counted `field:` line, with the pass that line belongs to.
+fn scenery_progress(output: &str) -> Option<SceneryProgress> {
+    let (area, n, of) = field_progress(output)?;
+    let (pass, area) = if let Some(rest) = area.strip_prefix("wet rules ") {
+        (SceneryPass::Water, rest.to_string())
+    } else if let Some(rest) = area.strip_prefix("walls ") {
+        (SceneryPass::Walls, rest.to_string())
+    } else {
+        (SceneryPass::Maps, area.split(" kept,").next().unwrap_or(&area).to_string())
+    };
+    Some(SceneryProgress { pass, area: area_words(&area), n, of })
+}
+
+impl SceneryProgress {
+    /// The scenery stage's own fraction: the passes before this one are done, this one is `n - 1` maps in (the map `n` has begun, not ended).
+    fn fraction(&self) -> f32 {
+        let (before, share) = match self.pass {
+            SceneryPass::Maps => (0.0, SCENERY_MAPS_SHARE),
+            SceneryPass::Water => (SCENERY_MAPS_SHARE, SCENERY_WATER_SHARE),
+            SceneryPass::Walls => (SCENERY_MAPS_SHARE + SCENERY_WATER_SHARE, SCENERY_WALLS_SHARE),
+        };
+        before + share * (self.n.min(self.of) as f32 - 1.0).max(0.0) / self.of as f32
+    }
+    /// What runs, in a player's words.
+    fn words(&self) -> String {
+        match self.pass {
+            SceneryPass::Maps => format!("Scenery: {}, map {} of {}", self.area, self.n, self.of),
+            SceneryPass::Water => format!("Water and shores: {}, map {} of {}", self.area, self.n, self.of),
+            SceneryPass::Walls => format!("Walls: {}, map {} of {}", self.area, self.n, self.of),
+        }
+    }
 }
 
 /// The no-progress watch of a window-less run. Returns None when the job finishes, and Some((what it was doing, how
@@ -1473,20 +1586,22 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         cx.activity(&format!("Building Let's Go models: {first} (1 of {total})"), Some(0.0));
         let mut cmd = letsgo_import_cmd(work, &romfs, scripts, whole, &plan);
         // import_all.py prints "== <script>" as it starts each of its stages.
+        // The bar of this step only grows (setup-map-count): a line without a count, or a pass that counts from 1 again, never moves it back.
+        let mut high = 0.0f32;
         let output = run_tool_with(&mut cmd, cx, false, |cx, seen: &str| {
             if let Some((i, name)) = letsgo_stage(seen, scripts) {
                 // The Pokémon stage is the long one: it prints "pokemon <n>/<total> ..." per kind. The scenery stage
-                // prints "field: <area> (n of N)" per area.
-                match (pokemon_progress(seen).filter(|_| name == POKEMON_STAGE), field_progress(seen).filter(|_| name == FIELD_STAGE)) {
-                    (Some((n, of)), _) => {
-                        cx.activity(&format!("Building Let's Go models: Pokémon {n} of {of} ({i} of {total})"), Some((i as f32 - 1.0 + n as f32 / of as f32) / total as f32))
-                    }
-                    (None, Some((area, n, of))) => cx.activity(
-                        &format!("Building Let's Go models: {name}, {area} ({n} of {of}) ({i} of {total})"),
-                        Some((i as f32 - 1.0 + (n.min(of) as f32 - 1.0).max(0.0) / of as f32) / total as f32),
+                // prints "field: <area> (n of N)" per map, then the same for its water and walls passes.
+                let (text, fraction) = match (pokemon_progress(seen).filter(|_| name == POKEMON_STAGE), scenery_progress(seen).filter(|_| name == FIELD_STAGE)) {
+                    (Some((n, of)), _) => (
+                        format!("Building Let's Go models: Pokémon {n} of {of} ({i} of {total})"),
+                        (i as f32 - 1.0 + n as f32 / of as f32) / total as f32,
                     ),
-                    (None, None) => cx.activity(&format!("Building Let's Go models: {name} ({i} of {total})"), Some((i - 1) as f32 / total as f32)),
-                }
+                    (None, Some(p)) => (format!("Building Let's Go models: {} ({i} of {total})", p.words()), (i as f32 - 1.0 + p.fraction()) / total as f32),
+                    (None, None) => (format!("Building Let's Go models: {name} ({i} of {total})"), (i - 1) as f32 / total as f32),
+                };
+                high = high.max(fraction);
+                cx.activity(&text, Some(high));
             }
         })
         .map_err(|e| if e == CANCELLED { e } else { letsgo_stop_message(cx.stop.as_ref(), scripts) })?;
@@ -1600,6 +1715,24 @@ fn pokemon_added(line: &str) -> String {
         out += &format!(" Not added: {}.", names.join(", "));
     }
     out
+}
+
+/// What the Brilliant Diamond stage's bar says and how far it is, from the importer's lines: a quarter once its game files are open (read in place
+/// or unpacked), then up to 95% as "bdsp: variant <n>/<total> <key>: ..." lines come, and 95% for the balls. None before any of its lines.
+fn bdsp_bar(output: &str) -> Option<(String, f32)> {
+    let building = "Building Brilliant Diamond's Pokémon";
+    let variant = output.lines().rev().find(|l| l.starts_with("bdsp: variant ")).and_then(|l| {
+        let (n, rest) = l["bdsp: variant ".len()..].split_once('/')?;
+        let (n, total): (usize, usize) = (n.parse().ok()?, rest.split(' ').next()?.parse().ok()?);
+        (total > 0).then_some((n.min(total), total))
+    });
+    let phase = output.lines().rev().find(|l| l.starts_with("bdsp: balls") || l.starts_with("bdsp: game files "));
+    match (variant, phase) {
+        (_, Some(l)) if l.starts_with("bdsp: balls") => Some((format!("{building}: the balls"), 0.95)),
+        (Some((n, total)), _) => Some((format!("{building}: {n} of {total}"), 0.25 + 0.7 * n as f32 / total as f32)),
+        (None, Some(_)) => Some((building.to_string(), 0.25)),
+        (None, None) => None,
+    }
 }
 
 /// How far the Pokémon importer is: the last "pokemon <n>/<total> <key>: ..." line it printed.
@@ -2736,6 +2869,83 @@ mod tests {
         assert_eq!(system::Registry::real().snapshot(), players, "a run with its own key leaves the player's Uninstall entry as it was");
     }
 
+    /// setup-map-count: the line sequence of a whole run's scenery stage (a short cut of a real log, no paths): the maps, lines with no count, the
+    /// water pass counting from 1 again, the walls pass. The stage's fraction never falls and ends at the stage's end.
+    #[test]
+    fn the_scenery_bar_never_falls_through_a_whole_run_of_lines() {
+        let lines = [
+            "== import_letsgo_field.py",
+            "field: the released areas (0 of 6)",
+            "field: the released maps are copied from the cache (key 490b79057256), not made again",
+            "field: walls pallet (1 of 2)",
+            "field: walls route1 (2 of 2)",
+            "field: viridian (1 of 6)",
+            "field memory: viridian 4000 bytes at most",
+            "field: cerulean_cave_b1f: no Let's Go row: Let's Go redrew this floor",
+            "field: route22 (2 of 6)",
+            "field: route2 kept, nothing it reads changed (3 of 6)",
+            "field: viridian_forest is made again: what it reads of route2 changed",
+            "field: dotted_hole_1f (4 of 6)",
+            "field: navel_rock_1f (5 of 6)",
+            "field: ssanne_exterior (6 of 6)",
+            "field: wet rules pallet (1 of 8)",
+            "field: wet rules pallet took 26.2 s",
+            "field: wet rules route1 (2 of 8)",
+            "field: wet rules route1 took 1.0 s",
+            "field: wet rules viridian took 39.9 s",
+            "field: wet rules viridian_forest (8 of 8)",
+            "field: wet rules viridian_forest took 17.5 s",
+            "field: walls pallet (1 of 8)",
+            "field: walls route1 (2 of 8)",
+            "field: walls viridian_forest (8 of 8)",
+        ];
+        let mut out = ToolOutput::default();
+        let (mut last, mut seen_water, mut seen_walls) = (0.0f32, false, false);
+        for l in lines {
+            out.push(l.to_string());
+            if let Some(p) = scenery_progress(&out.progress_text()) {
+                let f = p.fraction();
+                assert!(f >= last, "the bar fell from {last} to {f} at {l:?}");
+                last = f;
+                seen_water |= p.pass == SceneryPass::Water;
+                seen_walls |= p.pass == SceneryPass::Walls;
+            }
+        }
+        assert!(seen_water && seen_walls);
+        let end = scenery_progress(&out.progress_text()).unwrap();
+        assert_eq!((end.pass, end.n, end.of), (SceneryPass::Walls, 8, 8));
+        assert!(end.fraction() > SCENERY_MAPS_SHARE + SCENERY_WATER_SHARE - 1e-4 && end.fraction() <= 1.0);
+        assert_eq!(end.words(), "Walls: Viridian Forest, map 8 of 8");
+        assert_eq!(area_words("seafoam_islands_b3f"), "Seafoam Islands B3F");
+        assert_eq!(area_words("route22"), "Route 22");
+        assert_eq!(area_words("mt_moon_1f"), "Mt Moon 1F");
+        assert_eq!(area_words("route21_north"), "Route 21 North");
+    }
+
+    #[test]
+    fn a_line_without_a_count_changes_neither_bar_nor_text() {
+        let mut out = ToolOutput::default();
+        for l in ["== import_letsgo_field.py", "field: route22 (3 of 40)"] {
+            out.push(l.to_string());
+        }
+        let before = (out.progress_text(), scenery_progress(&out.progress_text()));
+        for l in ["field: wet rules route22 took 26.2 s", "field: the released maps are copied from the cache (key ab), not made again", "field: route3 is made again: x", "field: walls pallet (1 of 2)"] {
+            out.push(l.to_string());
+        }
+        assert_eq!((out.progress_text(), scenery_progress(&out.progress_text())), before);
+        assert_eq!(before.1.unwrap().words(), "Scenery: Route 22, map 3 of 40");
+    }
+
+    #[test]
+    fn the_passes_own_their_share_in_the_order_they_run() {
+        let mk = |pass, n, of| SceneryProgress { pass, area: String::new(), n, of }.fraction();
+        assert!(mk(SceneryPass::Maps, 156, 156) <= SCENERY_MAPS_SHARE);
+        assert!((mk(SceneryPass::Water, 1, 158) - SCENERY_MAPS_SHARE).abs() < 1e-6);
+        assert!(mk(SceneryPass::Water, 158, 158) <= SCENERY_MAPS_SHARE + SCENERY_WATER_SHARE);
+        assert!((mk(SceneryPass::Walls, 1, 158) - (SCENERY_MAPS_SHARE + SCENERY_WATER_SHARE)).abs() < 1e-6);
+        assert!((SCENERY_MAPS_SHARE + SCENERY_WATER_SHARE + SCENERY_WALLS_SHARE - 1.0).abs() < 1e-6);
+    }
+
     #[test]
     fn the_field_line_is_read_for_the_part_text() {
         assert_eq!(field_progress("== import_letsgo_field.py\nfield: route22 (3 of 40)"), Some(("route22".to_string(), 3, 40)));
@@ -2869,6 +3079,44 @@ mod tests {
             out.push(l.to_string());
         }
         assert_eq!(pokemon_progress(&out.progress_text()), Some((4, 151)));
+    }
+
+    #[test]
+    fn the_brilliant_diamond_bar_moves_with_the_importers_lines() {
+        let mut out = ToolOutput::default();
+        assert_eq!(bdsp_bar(&out.progress_text()), None);
+        for l in ["bdsp: 268 kinds asked, 268 in the game table", "bdsp: 268 variants to make"] {
+            out.push(l.to_string());
+        }
+        assert_eq!(bdsp_bar(&out.progress_text()), None, "only the lines that say where it is count");
+        out.push("bdsp: variant 67/268 shiny-025: made (3 s)".to_string());
+        let (text, fraction) = bdsp_bar(&out.progress_text()).unwrap();
+        assert_eq!(text, "Building Brilliant Diamond's Pokémon: 67 of 268");
+        assert!((fraction - (0.25 + 0.7 * 67.0 / 268.0)).abs() < 1e-6, "{fraction}");
+        out.push("bdsp: variant 268/268 x: failed: boom (1 s)".to_string());
+        assert!((bdsp_bar(&out.progress_text()).unwrap().1 - 0.95).abs() < 1e-6, "the last variant fills to 95%");
+        out.push("bdsp: balls (4 s)".to_string());
+        assert_eq!(bdsp_bar(&out.progress_text()), Some(("Building Brilliant Diamond's Pokémon: the balls".to_string(), 0.95)));
+    }
+
+    #[test]
+    fn the_brilliant_diamond_bar_starts_at_a_quarter_when_the_game_files_are_open_and_never_divides_by_nothing() {
+        for line in ["bdsp: game files unpacked (586 s)", "bdsp: game files read in place (127 files, 20 MB written)"] {
+            let mut out = ToolOutput::default();
+            out.push(line.to_string());
+            assert_eq!(bdsp_bar(&out.progress_text()), Some(("Building Brilliant Diamond's Pokémon".to_string(), 0.25)), "{line}");
+        }
+        assert_eq!(bdsp_bar("bdsp: variant 3/0 x: made (1 s)"), None);
+        assert_eq!(bdsp_bar("bdsp: variant x/9 y: made (1 s)"), None);
+    }
+
+    #[test]
+    fn the_brilliant_diamond_lines_reach_the_setup_log_and_no_other_bdsp_line_does() {
+        let mut out = ToolOutput::default();
+        for l in ["bdsp: PokemonInfo row fields: A, B", "bdsp: variant 1/9 a: made (2 s)", "bdsp: balls (4 s)", "bdsp: 9 of 9 models written (3 balls), 0 failed, 12 s"] {
+            out.push(l.to_string());
+        }
+        assert_eq!(out.fresh, ["bdsp: variant 1/9 a: made (2 s)", "bdsp: balls (4 s)"]);
     }
 
     #[test]

@@ -8575,6 +8575,37 @@ pub(crate) mod trainer_battle_tests {
         assert_eq!((screen.trainer_graphics.as_deref(), screen.trainer_pic.as_deref()), (None, Some("TRAINER_PIC_RIVAL_EARLY")));
     }
 
+    /// A BIRD KEEPER's battle is drawn by the bird keeper's model, not the Rocker's picture the person walks as; a BUG CATCHER's (a class with no model
+    /// of its own) is still the person's.
+    #[test]
+    fn a_trainer_of_a_class_with_a_model_of_its_own_is_drawn_as_that_class_in_battle() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "route13");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+        session.state.party.push(mon);
+        let mut field = Field::new(0);
+        let mut screen = super::super::battle_screen::Screen::new(false);
+        field.actors.load(&firered_native_prototype::actors::Data::source(), "route13", &session.state, &[]).unwrap();
+        let rocker = field.actors.actors.iter().find(|a| a.object.script == "Route13_EventScript_Sebastian" && a.present).map(|a| a.object.local_id).expect("Sebastian");
+        field.selected = rocker;
+        let number = session.data.trainers.iter().find(|(_, t)| t.key == "TRAINER_BIRD_KEEPER_SEBASTIAN").map(|(n, _)| n.parse::<u16>().unwrap()).unwrap();
+        start_trainer_battle(&mut field, &mut screen, &mut session, number).unwrap();
+        assert_eq!(screen.trainer_graphics.as_deref(), Some("OBJ_EVENT_GFX_ROCKER"));
+        assert_eq!(screen.foe_specs(), ["TRAINER_PIC_BIRD_KEEPER", "OBJ_EVENT_GFX_ROCKER"]);
+        assert_eq!(firered_native_prototype::people_models::pic_key(screen.foe_specs()[0]), Some("tr0043_00_birdkeeper"));
+        // A BUG CATCHER of Route 1: the person's picture first, as before.
+        let mut game = firered_native_prototype::Game::new(&world, "route1");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+        session.state.party.push(mon);
+        field.actors.load(&firered_native_prototype::actors::Data::source(), "route1", &session.state, &[]).unwrap();
+        let boy = field.actors.actors.iter().find(|a| a.object.graphics == "OBJ_EVENT_GFX_BOY" && a.present).map(|a| a.object.local_id).expect("the boy of Route 1");
+        field.selected = boy;
+        start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
+        assert_eq!(screen.foe_specs(), ["OBJ_EVENT_GFX_BOY", "TRAINER_PIC_BUG_CATCHER"]);
+    }
+
     /// 0.17.0 (D-521, D-533, MG-13b, MG-13f) through the real path of a trainer's battle: ERIKA's fight under MODERN with the KEY STONE
     /// in the bag has VILEPLUME (the last of her two Pokemon that share both of VENUSAUR's types) replaced by a level 29 VENUSAUR
     /// holding VENUSAURITE, the other side with a Key Stone, her team still three; with no KEY STONE, or under FireRed's own rules, her
