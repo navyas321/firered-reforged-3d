@@ -1195,4 +1195,34 @@ mod tests {
         assert_eq!(fingerprint(&a).unwrap(), fingerprint(&a).unwrap());
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// A row made for a version up to the one published is in that release already: an install at that version is never made it again. For a
+    /// version in this table, the rows that name that version or an older one are exactly the ones that release has (the tag v1.2.1's 160). A row
+    /// added since names a later version (the next release's). A VERSION with no entry here asserts nothing about the count, so nothing fails at a
+    /// release cut: whoever wants the guard for a version adds its entry.
+    #[test]
+    fn no_row_added_since_the_published_version_names_that_version_or_an_older_one() {
+        const PUBLISHED_ROWS: [(&str, usize); 1] = [("1.2.1", 160)];
+        let key = |v: &str| -> Vec<u32> { v.split('.').map(|p| p.parse().unwrap()).collect() };
+        let version = key(env!("CARGO_PKG_VERSION"));
+        let mut older = Vec::new();
+        for group in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("recipes")).unwrap().flatten().filter(|d| d.path().is_dir()) {
+            for row in std::fs::read_dir(group.path()).unwrap().flatten() {
+                let name = row.file_name().to_string_lossy().to_string();
+                if name.starts_with('_') || !name.ends_with(".json") {
+                    continue;
+                }
+                let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(row.path()).unwrap()).unwrap();
+                if let Some(at) = v["at"].as_str() {
+                    if key(at) <= version {
+                        older.push(name);
+                    }
+                }
+            }
+        }
+        older.sort();
+        if let Some((_, count)) = PUBLISHED_ROWS.iter().find(|(v, _)| *v == env!("CARGO_PKG_VERSION")) {
+            assert_eq!(older.len(), *count, "rows made for {} or older, beyond the published release's: {older:?}", env!("CARGO_PKG_VERSION"));
+        }
+    }
 }

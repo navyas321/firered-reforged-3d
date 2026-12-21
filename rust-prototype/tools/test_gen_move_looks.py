@@ -117,7 +117,7 @@ class Shipped(unittest.TestCase):
         doc = g.build(modern, rows, tasks, gen_move_o1.load_files(HERE.parent))
         want = set(modern['moves']) | set(modern['added_moves'])
         self.assertEqual(set(doc['moves']), want)
-        self.assertEqual(len(want), 536)
+        self.assertEqual(len(want), 556)
         checked = json.loads((HERE.parent / 'move-looks.json').read_text(encoding='utf-8'))
         self.assertEqual(checked, doc, 'move-looks.json is not what tools/gen_move_looks.py writes: run it again')
         o1 = json.loads((HERE.parent / 'move-o1.json').read_text(encoding='utf-8'))
