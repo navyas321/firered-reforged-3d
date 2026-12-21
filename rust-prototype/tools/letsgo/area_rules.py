@@ -2044,6 +2044,42 @@ def fence_pieces(fence_tris):
     return which, out
 
 
+FENCE_ROW_REACH = 1.0   # route4-slanted-rails: a model fence's rail runs along FireRed's fence row when its line lies within one cell of the row's middle
+FENCE_ROW_SHARE = 0.5   # ... and at least this share of its length lies beside the row's cells
+FENCE_ROW_OVER = 0.25   # a cell is the piece's when it lies over at least this much of the cell's width
+
+
+def fence_row_beside(want, box, reach=FENCE_ROW_REACH, share=FENCE_ROW_SHARE):
+    """route4-slanted-rails (owner's decision 12-21: ONE fence there, Let's Go's own): the cells of `want` (FireRed's fence cells) that a whole fence piece
+    with the box `box` (x0, x1, z0, z1) runs along: Let's Go's fence is not laid on FireRed's grid (Route 4's rails stand at z 5.72 to 5.78, FireRed's row
+    is 5, 0.75 off, over the water row below it), so the importer's fence fill and the game's own pickets stood a second fence beside it. The piece runs
+    along the row or column whose middle line is within `reach` of its own and which holds the most of its length beside `want` cells (the nearest on a
+    tie); it is that row's fence when `share` of its length lies beside them. Returns the cells of that row it lies over (at least FENCE_ROW_OVER of each)."""
+    x0, x1, z0, z1 = box
+    along_x = (x1 - x0) >= (z1 - z0)
+    lo, hi, line = (x0, x1, (z0 + z1) / 2) if along_x else (z0, z1, (x0 + x1) / 2)
+    length = hi - lo
+    if length <= 0:
+        return set()
+    best = None
+    for row in range(math.floor(line - reach + 0.5), math.floor(line + reach + 0.5) + 1):
+        if abs(row - line) > reach:
+            continue
+        got = {}
+        for (cx, cz) in want:
+            c, r = (cx, cz) if along_x else (cz, cx)
+            if r != row:
+                continue
+            over = min(hi, c + 0.5) - max(lo, c - 0.5)
+            if over >= FENCE_ROW_OVER:
+                got[(cx, cz)] = over
+        total = sum(got.values())
+        if got and total >= share * length:
+            if best is None or (total, -abs(row - line)) > best[0]:
+                best = ((total, -abs(row - line)), set(got))
+    return best[1] if best else set()
+
+
 def whole_fence_cells(fm, fence_tris, want=None):
     """route2-fence-posts: for the fence triangles drawn (xz, as `fence_pieces`): (cells, loose). `cells`: the blocked cells FireRed gives a fence (fill_kind;
     or those of `want`) that a WHOLE piece (a rail) stands on or borders (FENCE_BORDER): the fence the model has there is that cell's fence. `loose`:
@@ -2067,6 +2103,7 @@ def whole_fence_cells(fm, fence_tris, want=None):
     cells = set()
     for g in whole:
         cells |= touched.get(g, set())
+        cells |= fence_row_beside(want, boxes[g])
     loose = [i for i, g in enumerate(which) if g not in whole and touched.get(g) and not (touched[g] & cells)]
     return cells, loose
 

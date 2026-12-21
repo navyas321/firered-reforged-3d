@@ -202,3 +202,21 @@ def test_a_cell_with_a_drawn_stone_is_left_out_of_the_walls_file_so_the_game_sta
     left = f.walls_without_no_cube(out, 'route22', cells, hj)
     assert left == [(7, 19), (8, 19), (9, 19)]
     assert json.load(open(os.path.join(out, 'route22_walls.json'))) == {'cells': [[7, 19], [8, 19], [9, 19]]}
+
+
+def test_a_cell_the_models_own_fence_is_is_left_out_of_the_walls_file_so_the_game_stands_no_pickets_there():
+    """route4-slanted-rails (owner 12-21): the cells of FireRed's fence row that Let's Go's fence runs along (`model_fence` of the height file) are that fence's:
+    the game's own filler (white pickets, stood from the walls file) is a second fence on them (Route 4 (97..107, 5); Route 2 (16..21, 26))."""
+    import tempfile
+    out = tempfile.mkdtemp()
+    cells = [(97, 5), (98, 5), (1, 7)]
+    json.dump({'cells': [list(c) for c in cells]}, open(os.path.join(out, 'route4_walls.json'), 'w'))
+    left = f.walls_without_no_cube(out, 'route4', cells, {'model_fence': [[97, 5], [98, 5]]})
+    assert left == [(1, 7)]
+    assert json.load(open(os.path.join(out, 'route4_walls.json'))) == {'cells': [[1, 7]]}
+
+
+def test_the_importer_records_the_models_own_fence_cells_and_does_not_lower_them():
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
+    assert "heights['model_fence'] = sorted(list(c) for c in model_fence)" in src
+    assert "not in {tuple(c) for c in heights.get('model_fence', [])}" in src
