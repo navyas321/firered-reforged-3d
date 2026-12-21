@@ -10,6 +10,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 
 - **Rock stairs in caves are a straight slope with steps you can see,** in the terraced caves of eight maps.
 - **Water in caves is water.** The falls of Seafoam Islands B3F, Icefall Cave and the Ember Spa run with water from top to foot. The currents among the water in Seafoam Islands B3F and B4F are water too, each pool has one level with a floor under it, and the warps there lie in water.
+- **Seafoam Islands' rock is not filled with ceiling slabs.** Cells of rock on 1F, B1F, B2F and B3F are filled with the cave's rock, not with pieces of its ceiling.
 - **Ground meets between maps within a small step.** Steps of a twentieth of a tile and more are levelled, at borders such as Route 14 and Route 15, Route 12 and Route 13, Route 8 and the Saffron City connection, Three Island and Bond Bridge, Water Path and Green Path, Route 24 and Cerulean City, and Route 3 and Pewter City.
 - **Route 5's way into Saffron City's connection road and Route 23's way up to the Indigo Plateau run level.** The stairs, flower beds and low walls the ground ran through are gone, and the stairs with a landing and one step are one straight slope.
 - **Route 12's pier keeps its height into Route 13.** The deck no longer falls over four planks.
@@ -54,6 +55,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Counters, shelves, cupboards and tables along a wall are whole pieces at true size,** in 27 rooms.
 - **Vermilion City's Gym has no disc floating over its machines and no dark slabs on its walls;** the same machine in Five Island's Rocket Warehouse and Rocket Hideout B1F and B3F is mended.
 - **Professor Oak's Lab's round tables show no white folded slab.**
+- **A window's glass is no longer a wall's picture.** Lorelei's house, the Safari Zone's entrance, office and rest houses and the 2F of five route gates no longer show a grey glass reflection on their walls, floors or skirting bands, in 14 rooms.
 
 **Setup: what your Update remakes**
 
