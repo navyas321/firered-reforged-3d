@@ -1558,13 +1558,20 @@ pub(crate) fn ground_base(measured: Option<[f32; 3]>, cave: bool) -> [f32; 3] {
 /// Which of spawn_ground's three pictures a quad wears: 2 the cliff picture for a face, else 1 the soil for a cave's floor, else 0 the grass.
 /// D-1007: whether the cell of FireRed's tile `tile` is drawn as a face (the cliff picture) over all its quads, from the rises of its quads
 /// (`rises`, tiles). A ledge cell (L: FireRed's jump behaviours) is a face when any of its quads rises at all; a blocked or water cell
-/// (X, W) when any rises over `steep`; a cell one walks on is never a face, at any slope.
+/// (X, W) when any rises over `steep`; a cell one walks on is never a face, at any slope, except its edge quads (`edge_face`).
 pub(crate) fn cell_is_face(tile: u8, mut rises: impl Iterator<Item = f32>, steep: f32) -> bool {
     match tile {
         b'L' => rises.any(|r| r > 0.),
         b'X' | b'W' => rises.any(|r| r > steep),
         _ => false,
     }
+}
+/// A ground quad on an EDGE of FireRed's cells (`world_fill::edge_quad`) rises more than this share of its own width to be a face (0.2 at 4 samples a tile, 0.1 at 8: today's `STEEP`).
+pub(crate) const FACE_SLOPE: f32 = 0.8;
+/// Whether a quad of side `step` that rises `rise` across its corners is a face because it stands on an edge of FireRed's cells (a ledge run's end, a walked cell's last quad against a
+/// blocked one): the half-step the lattice makes of a step on a cell border is drawn as two quads, and one lies in the cell one walks on (Route 1's ledge ends, Viridian's west exit).
+pub(crate) fn edge_face(on_edge: bool, rise: f32, step: f32) -> bool {
+    on_edge && rise > FACE_SLOPE * step
 }
 /// The cliff picture is tiled by height (v = -y * 2) and has a band of green moss at its top and foot, so a FLAT floor at the wrong
 /// height wore it as a green sheet (Diglett's Cave's south entrance): only a face wears it, and underground nothing is grass.
@@ -1650,7 +1657,9 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             // D-1007: FireRed's cell decides, one answer per cell. A cell one walks on is ground at any slope (`walked`); the quads either side of a ledge's jump edge are its
             // face (`ledge_quad`); a blocked or water cell is one face or none over all its quads (`cell_is_face`), so the picture never flips inside a cell. A file that does not say
             // `walked_ground` keeps the quad's own rise.
-            let face = if let Some(ledge_face) = ledge_quad {
+            let face = if edge_face(super::world_fill::edge_quad(m, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res()), rise, 1. / g.res()) {
+                true
+            } else if let Some(ledge_face) = ledge_quad {
                 ledge_face
             } else if g.walked_ground && !walked && m.in_bounds(Cell(mx, mz)) {
                 let res = g.res().round() as i32;
@@ -6034,6 +6043,28 @@ mod tests {
         assert!(!cell_is_face(b'X', column[..1].iter().cloned(), 0.2));
         assert_eq!(ground_kind(cell_is_face(b'L', column.iter().cloned(), 0.2), false), 2);
         assert_eq!(ground_kind(cell_is_face(b'.', column.iter().cloned(), 0.2), false), 0);
+    }
+    /// Route 1's ledge end, Viridian's wedge and the west exit's wall (design GRID-EDGES-1221): a quad on an edge is a face from 0.8 of its width.
+    #[test]
+    fn a_quad_on_an_edge_that_rises_over_four_fifths_of_its_width_is_a_face() {
+        assert!(edge_face(true, 0.155, 0.125) && edge_face(true, 0.185, 0.125), "Route 1's two side quads, which today's 0.2 calls grass");
+        assert!(!edge_face(true, 0.03, 0.125), "the side's top row");
+        assert!(!edge_face(false, 0.344, 0.125), "a slope inside a walked cell stays ground (D-1007)");
+        assert!(edge_face(true, 0.63, 0.25), "the west exit's wall quad");
+        assert!(edge_face(true, 0.23, 0.25), "Viridian's wedge");
+        assert!(!edge_face(true, 0.105, 0.25));
+    }
+    /// The half-step itself: a step across a cell's border that the grid holds exactly is drawn as TWO quads of half the step each (a corner on the border is the mean of the
+    /// samples either side), so a 0.31 step shows as 0.155 twice: under `STEEP` 0.2 both stay grass, one of them in the cell one walks on.
+    #[test]
+    fn a_step_on_a_cell_border_is_drawn_as_two_quads_of_half_the_step() {
+        let (w, h, res) = (2usize, 1usize, 8usize);
+        let row: Vec<f32> = (0..w * res).map(|i| if i < 8 { 1.50 } else { 1.19 }).collect();
+        let g = models::Heights::new(res, w, h, (0..h * res).flat_map(|_| row.clone()).collect());
+        let at = |i: usize| g.at(lattice(&g, i), 0.0);
+        let (left, border, right) = (at(7), at(8), at(9));
+        assert!(((left - border).abs() - 0.155).abs() < 0.002 && ((border - right).abs() - 0.155).abs() < 0.002, "{left} {border} {right}");
+        assert!((left - border).abs() < 0.2 && edge_face(true, (left - border).abs(), 1. / res as f32));
     }
     /// A map whose import made no ground picture is never asked for one (it drew the block ground and logged "Path not found").
     #[test]
