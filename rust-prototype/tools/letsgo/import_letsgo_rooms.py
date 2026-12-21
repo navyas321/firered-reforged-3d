@@ -3940,6 +3940,8 @@ def make_rooms(run, rooms, log=print, announce=None):
             pin = pinned.get(name, {}).get("pieces", {}).get(kind)
             if info.get("piece"):
                 # D-1288: the kind IS one named source piece here (the Centers' records machine and wireless monitor: the PC on its desk the 1F PC is).
+                if pin and pin["source"] != info["piece"]:
+                    thawed.add((name, kind))      # statue-figures-rest: a released room's shipped part gives way to the kind's named figure
                 pin = {"source": info["piece"]}
                 hand = [c for c in hand if c["piece"] == info["piece"]]
             if pin and kit_replaces(info, pin["source"]):
@@ -3973,6 +3975,12 @@ def make_rooms(run, rooms, log=print, announce=None):
                         for o in list(pool):
                             part = mdl.objects[o][0] if o in mdl.objects else o
                             pool += mdl.lump_groups(part, pin.get("piece_cells", want[:2]), contain=bool(how), close=(how == "closed"), figures=False)
+                    elif info.get("piece") and info["class"] == "piece":
+                        # statue-figures-rest: the kind IS one named piece of another model here (the League's statue): its figure copies are candidates, as everywhere else.
+                        for o in list(pool):
+                            part = mdl.objects[o][0] if o in mdl.objects else o
+                            if o not in mdl.objects and len(mdl.lumps(part)) >= MANY_LUMPS:
+                                pool += list(mdl.figure_copies(part))      # as the search path adds them
                     named = {mdl.name(o): o for o in pool}
                     by_bone = {b["name"]: i for i, b in enumerate(mdl.m["bones"])}
                     bone = named.get(part_names[0], by_bone.get(part_names[0]))
