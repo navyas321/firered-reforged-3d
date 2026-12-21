@@ -26,6 +26,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **A building that reaches into RED's space slides back,** by the least quarter of a cell, on nine maps: the gates of Routes 2, 15 and 16, a Five Island house, Six Island's shop, Pallet's houses, and eaves on Routes 8, Six and Seven Island and Celadon.
 - **Cells FireRed blocks beside a building's front show a rock mound** instead of bare ground, 40 cells on 17 maps.
 - **Back doors stand in the building's own back.** Where FireRed's back door walks you in, the building's wall, windows and roof reach the door, on Celadon's mansion, the gates on Route 12 and Route 16, and the Safari Zone's way out, which takes Fuchsia's Safari building.
+- **A gate house's doorway is a thin slab, not a dark box as deep as the room.** With the house faded round RED, the box no longer stands in front of the wall as a black block, at Viridian Forest's gate and the gates of Routes 2, 5, 6, 7, 8, 11, 12, 15, 16 and 18 and Saffron City's.
 - **The S.S. Anne's dock has no holes in its sea and no stray planks at the jetty's end.**
 - **A wave at a harbour's edge runs out at the sea's level,** on 11 harbour maps: the S.S. Anne's gangway no longer shows a jagged, floating rim of foam.
 - **Vermilion City's harbour has no plain cubes beside the row of stones.**
@@ -119,7 +120,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 Your saves and settings are kept. Click **Update** in the new setup; these changes are in the made files, so Setup remakes what they touch from your own game files:
 
 - **Adding Brilliant Diamond now works as 1.3.0 said.** Setup reads the game file directly, as it does Let's Go's, and no longer unpacks the whole game first. In 1.3.0 this did not work and Setup took the slow way.
-- Maps: cave floors and stones, cave floor cracks, Sevii rock under houses, blocked cells, shore banks, gaps in the ground the game draws, seam steps and border walls, ground drawn once, dirt paths, ledges, fences, trees and props over paths, back doors, the Tower, the Lab, Bill's cottage and the huts of Routes 5 to 8, caves' water, falls, stairs and ladders, Sevii banks, the S.S. Anne's dock, Route 12's pier, the floor under ponds, holes in the ground, gaps in the ground, sea beds and banks, foam, sea sheets, ledge rows, cave gates, soil edges, Nugget Bridge.
+- Maps: cave floors and stones, cave floor cracks, Sevii rock under houses, blocked cells, shore banks, gaps in the ground the game draws, gate doorways, seam steps and border walls, ground drawn once, dirt paths, ledges, fences, trees and props over paths, back doors, the Tower, the Lab, Bill's cottage and the huts of Routes 5 to 8, caves' water, falls, stairs and ladders, Sevii banks, the S.S. Anne's dock, Route 12's pier, the floor under ponds, holes in the ground, gaps in the ground, sea beds and banks, foam, sea sheets, ledge rows, cave gates, soil edges, Nugget Bridge.
 - Rooms: statues, free-standing machines, the Pokémon Centers' stairs and most rooms' back walls, stairs and roofs, the Route 5 Day Care, computers, wall things and windows, counters and shelves, Vermilion's Gym, Professor Oak's Lab, five houses' kitchens.
 
 ### What you get
