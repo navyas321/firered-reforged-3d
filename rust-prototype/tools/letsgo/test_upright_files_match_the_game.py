@@ -63,6 +63,14 @@ def test_every_writer_that_turns_is_one_the_game_leaves():
             assert names_ending or names_list, f'{name} turns a whole model into a file the game would turn again'
 
 
+def test_an_ending_no_writer_lays_any_more_stays_in_the_games_list():
+    """held-stack-2: riser_skirt.apply faces every border (no `<map>_border.glb` is written now), but a player's install of 1.3.0 has such files until its update makes
+    the maps again: the game keeps turning them. An ending with no writer is allowed; only a writer with no ending is a fault."""
+    assert '_border.glb' in _endings()
+    writers = ' '.join(open(os.path.join(HERE, n), encoding='utf-8').read() for n in _callers())
+    assert '_border.glb' not in writers.replace("'_border.glb' in ", '')
+
+
 def test_write_piece_turns_only_a_kit_pack_piece():
     src = open(os.path.join(HERE, 'import_letsgo_rooms.py'), encoding='utf-8').read()
     assert 'v_from_bottom=mdl.folder == KIT' in src.replace('\r\n', '\n')
