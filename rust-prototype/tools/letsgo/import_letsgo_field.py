@@ -4601,6 +4601,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             lower_pond_beds(stand_grid, res, area_rules.ponds(fm, lambda x, z: terrain.sample(res, grid, x, z)))
     clock.mark('buildings')
     edge_squares = neighbour_ground_squares(fm, maps, made, later)      # D-1016 (a); BUG-7fe14cbb: the later neighbours' cells too
+    forced_tree_cells = set()      # forest-crownless: the cells the bare tall trunks stood on (area_rules.bare_trunk); the fill's tree cells
     # Pass 3, every model's own scene: SF-5, SF-8, SF-9, SF-10, ground; without the buildings placed above.
     for md in md_list:
         rec, root, s, fit = md['rec'], md['root'], SCALE, md['fit']
@@ -4702,6 +4703,16 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # SF-5 measured where things will be drawn: on the map's final ground, each part moved up as convert moves it (`up`, defined above the scene fits).
         culled, kept, n_culled = area_rules.cull(aparts, fm, ground_final, keep=set(placed) | ladder_keep, log=log, lift=up, by_cell=north, thing_dy=thing_dy)
         culled = culled | md.get('over_gone', set())      # rule P: the props that have no place near (prop_fits)
+        # forest-crownless (BUG-36ea3b24): a tall trunk that ends bare (no leaf card within BARE_REACH of its cut top) over cells FireRed blocks is taken out whole; its cells
+        # are tree cells for the fill, which plants the model's own tree there (a map's tree count never falls: a cell the fill cannot plant is named below)
+        bare_out = [(t_, c_) for t_ in kept for c_ in [area_rules.bare_trunk(t_, fm, ground_final, up, thing_dy)] if c_]
+        if bare_out:
+            gone_bare = {id(t_) for t_, _ in bare_out}
+            culled = culled | {p_['key'] for t_, _ in bare_out for p_ in t_['parts']}
+            kept = [t_ for t_ in kept if id(t_) not in gone_bare]
+            for _, c_ in bare_out:
+                forced_tree_cells |= c_
+            log(f'{mid} {md["row"]["model"]}: {len(bare_out)} tall trunk(s) ending bare taken out whole, {sum(len(c_) for _, c_ in bare_out)} cell(s) left for the fill to plant a tree on (forest-crownless)')
         culled_total += n_culled
         strip_boxes += [p_['bbox'] for p_ in aparts if p_.get('raised') and p_['key'] in culled]      # BUG-65bc14c9: where a raised strip stood (tiles)
         # SF-5b: a thing taken away that lay over the ground (a flower bed) leaves the ground Let's Go painted under it for it: where that is of a
@@ -5246,7 +5257,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             lowered[(x, z)] = heights['cover'][z][x]
             heights['cover'][z][x] = 0.49
         log(f"{mid}: blocked cells of no kind a player meets: {len(kindless)}, bare {len(bare)}, held covered by a lake's water sheet or a crown {len(forced)}: they take a mound (BUG-70e70b97)")
-    heights['fill'] = area_rules.fill(fm, heights['cover'], things_by_model, rocks_by_model,
+    heights['fill'] = area_rules.fill(dict(fm, forced_tree_cells=forced_tree_cells) if forced_tree_cells else fm, heights['cover'], things_by_model, rocks_by_model,
                                       ground=lambda x, z: terrain.sample(res, grid, x, z), min_rock=area_rules.ROCK_WHOLE if north else 0.0, strict=map_generation(mid) >= 4,
                                       more=rest_of_the_area, mound=mound_cells)
     if mound_cells:
