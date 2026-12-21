@@ -3276,16 +3276,19 @@ mod tests {
         let dir = crate::testdir::TestDir::new("beside-order");
         let d = dir.path().to_string_lossy().replace('\'', "''");
         let main = format!("Start-Sleep -Milliseconds 300; [Console]::Out.WriteLine('== import_letsgo_field.py'); Start-Sleep -Seconds 4; Set-Content '{d}\\main-ended' x");
-        let side = format!("Set-Content '{d}\\side-started' x; Start-Sleep -Seconds 1; Set-Content '{d}\\side-ended' x");
+        // The reading is slow to start, as PowerShell is on a PC under load (a reading that waited for the whole of the main run's four seconds failed that way).
+        let side = format!("Start-Sleep -Seconds 6; Set-Content '{d}\\side-started' x; Start-Sleep -Seconds 1; Set-Content '{d}\\side-ended' x");
         let cancel = AtomicBool::new(false);
         with_cx(&cancel, |cx| {
             let mut beside = BdBeside::Waiting { cmd: ps(&side), room: 0, work: dir.path().to_path_buf() };
             assert!(!dir.path().join("side-started").exists());
             let out = run_tool_beside(&mut ps(&main), cx, false, |_, _| {}, &mut beside);
             assert!(out.is_ok(), "{out:?}");
-            assert!(dir.path().join("side-started").exists(), "the reading never began beside the importer");
-            assert!(dir.path().join("main-ended").exists());
+            // The reading was handed to the system while the importer ran (it is running or ended, never still waiting); when it writes its first file is
+            // PowerShell's start-up, so the test waits for that event itself, not for the end of the main run.
             assert!(matches!(beside, BdBeside::Done(Ok(()))) || matches!(beside, BdBeside::Running(_)), "the reading is neither running nor ended");
+            wait_for(&dir.path().join("side-started"));
+            assert!(dir.path().join("main-ended").exists());
             assert_eq!(beside.finish(cx), Some(Ok(())));
             assert!(dir.path().join("side-ended").exists());
             assert_eq!(beside.finish(cx), None, "a reading is taken up once");

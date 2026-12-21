@@ -291,3 +291,36 @@ def test_the_lifted_once_row_is_what_the_shipped_files_say():
         return
     import fence_high_maps
     assert sorted(fence_high_maps.maps_with_high_fences(folder)) == sorted(_sky_fence_row()['areas'])
+
+
+def test_a_mask_cards_soil_is_its_mean_colour_not_a_stretch_of_the_picture_read_by_the_mask_coordinates():
+    """A blended card reads its mask by the model's second coordinates (inside = one texel, the rim = a strip), so a bake that put the soil PICTURE under
+    those coordinates drew the card's inside as one texel of it: a flat pale sheet on the ground. The bake carries the soil's mean colour."""
+    d = tempfile.mkdtemp()
+    soil = Image.new('RGBA', (8, 8), (200, 160, 90, 255))
+    for x in range(4):
+        for y in range(8):
+            soil.putpixel((x, y), (40, 20, 10, 255))          # a dark half, a light half
+    soil.save(os.path.join(d, 'soil.png'))
+    mask = Image.new('RGBA', (8, 8), (255, 255, 255, 0))
+    mask.putpixel((1, 1), (255, 255, 255, 200))
+    mask.save(os.path.join(d, 'rim.png'))
+    m = dict(textures=['rim', 'soil'])
+    mat = dict(shader='FieldGrassShader02', values=dict(BlendMode=5), maps=[('green_hikari', 0), ('TextureMap01', 1)])
+    out = Image.open(os.path.join(d, gf2glb._masked_blend_texture(m, mat, d) + '.png')).convert('RGBA')
+    assert out.getpixel((1, 1)) == (120, 90, 50, 200), 'the mean of the soil, under the mask alpha'
+    assert out.getpixel((0, 0))[3] == 0
+
+
+def test_the_inside_of_a_blended_soil_card_is_plain_soil_and_only_the_rim_keeps_the_mask():
+    d = tempfile.mkdtemp()
+    ramp = Image.new('RGBA', (4, 8), (200, 160, 90, 0))
+    for y in range(8):
+        for x in range(4):
+            ramp.putpixel((x, y), (200, 160, 90, 255 if y >= 6 else 0))      # solid at the picture's bottom (v near 0), clear at its top
+    ramp.save(os.path.join(d, 'm.png'))
+    uv = {0: (-0.05, 0.01), 1: (-0.05, 0.01), 2: (-0.05, 0.01), 3: (0.0, 0.01), 4: (0.0, 0.98), 5: (0.26, 0.98)}
+    inside, rim = gf2glb.split_mask_card([0, 1, 2, 3, 4, 5], lambda v: uv[v], gf2glb.mask_alpha_at(os.path.join(d, 'm.png')))
+    assert inside == [0, 1, 2] and rim == [3, 4, 5]
+    clear = {0: (0.3, 0.98)}
+    assert gf2glb.split_mask_card([0, 0, 0], lambda v: clear[v], gf2glb.mask_alpha_at(os.path.join(d, 'm.png'))) == ([], [0, 0, 0]), 'one point, but a clear one: not inside'

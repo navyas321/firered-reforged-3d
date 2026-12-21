@@ -36,7 +36,8 @@ def test_the_importer_writes_the_list_into_a_map_with_ledges_from_the_cliff_mate
     src = open(os.path.join(HERE, 'import_letsgo_field.py'), encoding='utf-8').read()
     # BUG-247379e8 (Route 10 (3,65)): the list is the cells where a cliff piece spans the ground's drop (spanning_ledge_cells), no longer the cells a piece
     # merely lies in; the importer's call changed with it.
-    assert "heights['ledge_covered'] = spanning_ledge_cells(ledge_cells(fm)" in src
+    # ledge-slabs (12-21): the list is then read one bank to a row (ledge_rule.one_bank), so the call is wrapped; the spanning rule itself is the same
+    assert "heights['ledge_covered'] = ledge_rule.one_bank(ledge_cells(fm), spanning_ledge_cells(ledge_cells(fm)" in src
     assert "m_.startswith(CLIFF_MATERIAL)" in src
     assert ledge_rule.CLIFF_MATERIAL == 'cliff'
 

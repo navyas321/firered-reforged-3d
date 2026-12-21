@@ -66,6 +66,7 @@ import door_table_file  # noqa: E402
 import step_clock  # noqa: E402
 import import_cache  # noqa: E402
 from ledge_rule import CLIFF_MATERIAL, LEDGE_DROPS, TOWN_NO_STEP, ledge_edge_falls, ledge_step_off_the_face, ledge_stepped, model_steps, spanning_ledge_cells, town  # noqa: E402  (R24: the one ledge rule, shared with tools/world_gaps_report.py)
+import ledge_rule  # noqa: E402
 
 def scene_convert(*args, **kwargs):
     """gf2glb.convert for a map's scenes (args: the model, its textures, the file to write)."""
@@ -524,6 +525,23 @@ def level_rock_borders(fm, grid, res, maps, made, log=print):
 
 
 STAIRS = 0x2A      # CE-4: FireRed's rock stairs (a behavior): a rise between two levels, like a ledge, never levelled across
+
+
+def uncut_near_holes(md, fm, w, h, res, grid, offset, cut_mark, walk_holes, log, mid):
+    """ground-holes-uncut: `cut_mark` less the holes `ground_cut.near_holes` frees (terrain.stand_off reads the model's ground under each sample)."""
+    off = terrain.stand_off(md['rec']['m'], md['root'], w, h, res, grid, offset)
+    wet = terrain.water_mask([md['rec']['m']], md['root'], w, h, res)
+    ledges = {(x, z) for z, row in enumerate(fm['tiles']) for x, t in enumerate(row) if t == 'L'} | set(stairs_cells(fm))
+    never = set(walk_holes or ())
+    for j, row in enumerate(cut_mark):
+        for i, on in enumerate(row):
+            if on and (wet[j][i] or (i // res, j // res) in ledges):
+                never.add((i, j))
+    freed = ground_cut.near_holes(cut_mark, off, never)
+    n = sum(map(sum, freed))
+    if n:
+        log(f"{mid}: ground-holes-uncut: {n} marked sample(s) are no hole: the model's own ground stands within {ground_cut.NEAR} of the walked height under the whole hole")
+    return ground_cut.without_freed(cut_mark, freed)
 
 
 def stairs_cells(fm):
@@ -5011,6 +5029,16 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 if (x1 - x0) <= 10 and (z1 - z0) <= 10:
                     md['gone'] |= keys
                     log(f'{mid}: the model own gate at x {x0:.1f}..{x1:.1f} z {z0:.1f}..{z1:.1f} ({len(keys)} parts) has no way in of FireRed: hidden whole (D-614)')
+    # ledge-slabs (12-21): a ledge row has ONE bank. The cells a Let's Go cliff piece is the drop of are read from the models here (as covered_ledges does for a
+    # town); of the rows the piece gives on few cells, the piece is cut from those cells (the game's face is drawn alone there).
+    bank_cut = []
+    if not cave and ledge_cells(fm):
+        tris_b = [t for md in md_list for t in terrain.cliff_triangles(md['rec']['m'], md['root'], CLIFF_MATERIAL)]
+        have_b = spanning_ledge_cells(ledge_cells(fm), tris_b, lambda x, z: terrain.sample(res, grid, x, z))
+        _, cut_b = ledge_rule.one_bank(ledge_cells(fm), have_b)
+        bank_cut = [(x_b, z_b, d_b) for x_b, z_b, d_b in ledge_cells(fm) if [x_b, z_b] in cut_b]
+        if bank_cut:
+            log(f'{mid}: ledge rows with one bank: the model\'s own piece is cut from {len(bank_cut)} cell(s) of rows it gives the drop on few cells of, the game\'s face is drawn alone there')
     # S-7: one grass for every patch. A patch of FireRed's tall grass (cells side by side) is drawn with the area's own
     # Let's Go grass when its models cover every cell of it, else with the kit's grass on every cell of it: never two
     # kinds in one patch.
@@ -5263,6 +5291,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 walk_holes.intersection_update(left)
                 if before != len(walk_holes):
                     log(f"{mid}: one drawer a sample: {before - len(walk_holes)} of {before} walk hole(s) are no hole: the model's own ground already stands at the walking height there")
+        if cut_mark is not None and not firered:
+            # ground-holes-uncut (design GROUND-HOLES-1221): a hole the model's own ground stands within NEAR of the walked height under in every one of its
+            # samples needs no cut: it stays the model's, whole. Never a walk hole, a sample under the model's water, or a ledge or stairs cell.
+            cut_mark = uncut_near_holes(md, fm, w, h, res, grid, md['offset'] + map_offset, cut_mark, walk_holes, log, mid)
         if cut_mark is not None:
             # vp-ledge-run-one-drawer: along one ledge run the game's sheet is one piece: the mark is closed between its first and last marked sample
             cut_mark = ground_cut.close_ledge_runs(cut_mark, res, ground_cut.ledge_runs(fm), lambda cx, cz: area_rules.walkable(fm, cx, cz))
@@ -5304,6 +5336,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 return False                                                 # CE-3: under a bridge; CE-5: a fountain's own water
             if kind == 'water' and (firered or not water_on(c, tx, tz, wet)):
                 return True                                                  # SF-9; on FireRed's own ground the game draws its water cells
+            if bank_cut and name.lower().startswith(CLIFF_MATERIAL) and ledge_rule.in_cut_zone(bank_cut, sx, sz):
+                return True                                                  # ledge-slabs: a ledge row has one bank; this row's is the game's face
             if cut_mark is not None and c[4] is None and terrain.is_ground(name, cave) and ground_cut.layer_past_edge_goes(cut_mark, grid, res, w, h, sx, sz, c[2] * s + md['offset'] + map_offset):
                 return True                                                  # rule D 4: a layer past the edge goes with the ground it stood on
             if reshaped is not None and terrain.is_ground(name, cave) and in_reshaped(sx, sz):
@@ -5599,6 +5633,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     if holes is not None:
         heights['holes'] = [''.join('1' if v else '0' for v in row) for row in holes]
         log(mid, 'ground missing from the model at', sum(r.count('1') for r in heights['holes']), 'samples (drawn by the game)')
+        if not cave:
+            # hole-picture: each hole sample the model had ground at (the importer cut it, and the game draws it) wears that ground's soil weight
+            soil_rows = ground_cut.hole_soil_rows(holes, [terrain.soil_weights(md['rec']['m'], md['root'], w, h, res, md['cave']) for md in md_list], res,
+                                                  [lambda x, z, md=md: not area_rules.beyond(md['seam'], x, z) for md in md_list])
+            if soil_rows is not None:
+                heights['hole_soil'] = soil_rows
+                log(mid, 'hole samples with the model\'s own soil weight:', sum(1 for r in soil_rows for ch in r if ch != '.'))
         if cave:
             # MC-2: the walkable cells whose floor is the game's hole fill, not Let's Go's: the target is none.
             # A ladder's opening is wider than the ladder: the ring round the cells kept drawn (ladder_cells) is the game's fill, in rock
@@ -5724,8 +5765,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     heights['grass_missing'] = [[x, z] for x, z in sorted(kit_grass)]
     # BUG-247379e8: the ledge cells where a Let's Go cliff piece spans the ground's drop: the game draws no cliff face of its own there (the piece is the cliff).
     if ledge_cells(fm):
-        heights['ledge_covered'] = spanning_ledge_cells(ledge_cells(fm), [t for _, m_, t in mat_tris if m_.startswith(CLIFF_MATERIAL)],
-                                                        lambda x, z: terrain.sample(res, grid, x, z))
+        heights['ledge_covered'] = ledge_rule.one_bank(ledge_cells(fm), spanning_ledge_cells(ledge_cells(fm), [t for _, m_, t in mat_tris if m_.startswith(CLIFF_MATERIAL)],
+                                                        lambda x, z: terrain.sample(res, grid, x, z)))[0]      # ledge-slabs: one bank to a row
     clock.mark('fill')
     # SF-6 drawn: each Let's Go thing a fill takes is made once (its middle at the origin, its foot at height 0, in
     # the work folder), and all of them stand on their cells in ONE scene of the map (glb_merge: meshes and pictures
