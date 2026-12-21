@@ -1958,7 +1958,7 @@ def reset_process_state(models, made, mid, out, stopped=False):
     gf2glb._FITTED.clear()
     gf2glb.clear_caches()      # S-9's caches keep every picture, model and decoded mesh a run ever read (keyed by id(): never safe once a model is dropped), and _OWNERS every mesh with its crown owners
     if stopped:
-        made.pop(mid, None)      # FR3D_FIELD_COLLECT=1: the map stopped before it wrote its height file; nothing of it is kept for the maps after it
+        made.pop(mid, None)      # the map stopped before it wrote its height file; nothing of it is kept for the maps after it
     else:
         # import_map writes the height file before it returns: a missing file is a fault and stops here by its name
         with open(os.path.join(out, mid + '_height.json'), encoding='utf-8') as f:
@@ -7966,7 +7966,7 @@ def main(romfs, out, work, only=None, log=print):
                 done += len(part)
             if cascade:
                 cascade.finish()
-            field_parts.finish_collecting()      # FR3D_FIELD_COLLECT=1: the maps that stopped, listed together, exit 4
+            field_parts.finish_collecting(lambda mid, text: stopped.STOPPED.append((mid, 'parts', text)))      # the maps a part stopped: said with the others' at the end, exit 3
             made = made_maps(named, cascade, released_ran)
             water_then_walls(out, made, log=log, step=timeline.to)      # the maps made here: the others' walls are the folder's (made_maps); walls after the wet rules
             if cascade:
@@ -7997,7 +7997,7 @@ def main(romfs, out, work, only=None, log=print):
                               keep=cascade.keep if cascade else None, first=FIRST_UNIT)
         if cascade:
             cascade.finish()
-        field_parts.finish_collecting()      # FR3D_FIELD_COLLECT=1: the maps that stopped, listed together, exit 4
+        field_parts.finish_collecting(lambda mid, text: stopped.STOPPED.append((mid, 'parts', text)))      # the maps a part stopped: said with the others' at the end, exit 3
         # each part wrote the walls of its own maps before this water pass: written again over the maps made, now that the wet rules have edited their scenes
         water_then_walls(out, made_maps(named, cascade, released_ran), log=log, step=timeline.to)
         if cascade:
@@ -8031,7 +8031,7 @@ def main(romfs, out, work, only=None, log=print):
     isles = sevii_islands(maps)
     field_total = int(os.environ.get('FR3D_LETSGO_FIELD_TOTAL') or len(field_made(order, want, caves_, isles, list(HARBOURS))))
     counter = FieldCount(field_total, int(os.environ.get('FR3D_LETSGO_FIELD_BASE') or 0))
-    stopped = []      # the maps of this process that stopped (only with FR3D_FIELD_COLLECT=1, field_parts.attempt)
+    part_stopped = []      # the maps of this process that stopped (field_parts.attempt)
     for mid in counter.each(m for m in plan() if not want or m in want):
         rows = plan()[mid]
         # A map is levelled to the maps made BEFORE it in the table's order, as in a whole run: a run of some maps
@@ -8044,7 +8044,7 @@ def main(romfs, out, work, only=None, log=print):
         # Nothing this map held is left for the next one: a lone run of the next map starts with none of it (reset_process_state).
         reset_process_state(models, made, mid, out, stopped=not ok)
         if not ok:
-            stopped.append(mid)      # FR3D_FIELD_COLLECT=1: said as "STOP <map>: ..."; the next map goes on
+            part_stopped.append(mid)      # said as "STOP <map>: ..."; the next map goes on
             continue
         manifest[mid] = entry
         seconds = time.time() - t0
@@ -8057,7 +8057,7 @@ def main(romfs, out, work, only=None, log=print):
     for mid in counter.each(m for m in caves_ if want is None or m in want):
         ok, entry = field_parts.attempt(mid, lambda: make_sevii(mid, maps[mid], models, out, log))
         if not ok:
-            stopped.append(mid)
+            part_stopped.append(mid)
             continue
         manifest[mid] = entry
         json.dump(manifest, open(path, 'w'), indent=1)
@@ -8069,7 +8069,7 @@ def main(romfs, out, work, only=None, log=print):
             ok, entry = field_parts.attempt(mid, lambda: import_map(mid, [], maps, models, out, made, log, set(isles[k + 1:]), donor=stand_in.donor(maps[mid])))
             reset_process_state(models, made, mid, out, stopped=not ok)
             if not ok:
-                stopped.append(mid)
+                part_stopped.append(mid)
                 continue
             manifest[mid] = entry
             json.dump(manifest, open(path, 'w'), indent=1)
@@ -8079,15 +8079,18 @@ def main(romfs, out, work, only=None, log=print):
             next(counter.each([mid]))
             ok, entry = field_parts.attempt(mid, lambda: make_exterior(mid, models, out))
             if not ok:
-                stopped.append(mid)
+                part_stopped.append(mid)
                 continue
             manifest[mid] = entry
             log(f'{mid}: the harbour of {HARBOURS[mid]["like"]} drawn at its own place: pier, sea and ship')
             json.dump(manifest, open(path, 'w'), indent=1)
             print(f'field memory: {mid} {par.peak_memory()} bytes at most', flush=True)
     log(step_clock.startup_line())      # what this process spent on its own start-up (a call inside a step is also in that step's seconds)
-    if not os.environ.get('FR3D_LETSGO_NO_WALLS') and not stopped:
+    if not os.environ.get('FR3D_LETSGO_NO_WALLS') and not part_stopped:
         write_walls(out, made_here(order + sevii_made(maps), want), log=log)
+    if part_stopped and os.environ.get('FR3D_LETSGO_FIELD_BASE') is None:      # no parent to take the STOP lines: this run ends with them (exit 3)
+        stopped.STOPPED.extend((m, 'parts', 'see its STOP line above') for m in part_stopped)
+        finish_stopped(log)
 
 
 if __name__ == '__main__':
