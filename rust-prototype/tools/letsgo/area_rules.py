@@ -1753,6 +1753,29 @@ def fence_cells_a_model_fence_stands_on(fm, cover, fence_tris):
     return sorted(got, key=lambda c: (c[1], c[0]))
 
 
+def stone_cells_a_model_wall_touches(fm, cover, tris):
+    """vp-cobble-rest (D-1273, G3): the blocked cells FireRed draws as its own stone block (a wall, roof, rock or cliff face: the map's `stone_metatiles`) with a
+    cover under 0.5 that a piece of the model's own wall (`tris`: the xz triangles ((x, z) x3) of its rock and building kinds) really lies on, as
+    [(x, z)]. Cover counts the area a piece fills, so a thin cliff piece along a cell leaves it under half and the game stood its kit cube there as well
+    (Viridian Forest: 43 of 59 cells). The model's wall is that cell's wall: covered by it, no cube. A cell nothing of the model lies on keeps its cube."""
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    stone = set(fm.get('stone_metatiles') or [])
+    want = {(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row)
+            if c == 'X' and cover[z][x] < 0.5 and (fm['cells'][z * w + x] & 0x3ff) in stone}
+    got = set()
+    for t in tris:
+        if not want:
+            break
+        x0, x1 = min(p[0] for p in t), max(p[0] for p in t)
+        z0, z1 = min(p[1] for p in t), max(p[1] for p in t)
+        for z in range(max(0, math.floor(z0 - 0.5) + 1), min(h - 1, math.ceil(z1 + 0.5) - 1) + 1):
+            for x in range(max(0, math.floor(x0 - 0.5) + 1), min(w - 1, math.ceil(x1 + 0.5) - 1) + 1):
+                if (x, z) in want and triangle_touches_square(t, x, z):
+                    got.add((x, z))
+                    want.discard((x, z))
+    return sorted(got, key=lambda c: (c[1], c[0]))
+
+
 def touched_cells(fm, tri_boxes):
     """A grid (rows of booleans, as the map's tiles) of the cells a triangle's xz box overlaps (`tri_boxes`: [(x0, x1, z0, z1)])."""
     h, w = len(fm['tiles']), len(fm['tiles'][0])
