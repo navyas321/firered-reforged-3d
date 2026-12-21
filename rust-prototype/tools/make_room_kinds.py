@@ -102,11 +102,16 @@ PC_ON_DESK = "r025r01/r025r0101_00:pc01_1+bm_desk02_1"
 # ROOM-PIECES K7: the one piece a kind is named for, searched right after the room's own model and the kit's: the Centers' computer on its desk, for a room with none of its own.
 # (The first-aid box has no word above: Let's Go draws none outside a Center, so nothing is drawn.)
 # A gym with no statue of its own (Viridian Gym) takes the League's statue: the champion room's figure (statue-whole-figure).
+LEAGUE_STATUE = "t010champ/t010champ01_00:statue_set#outline0"
 NAMED = {"PC": [PC_ON_DESK], "computer": [PC_ON_DESK], "gym statue": ["t010champ/t010champ01_00:statue_set"]}
 SCOPED = {"monitor": {"PokemonCenter": {"kit": ["buildmodel/pc_machine:com_pc_display"]}},
           "first-aid box": {"PokemonCenter": {"none": True}},
           "records machine": {"PokemonCenter": {"piece": PC_ON_DESK}},
-          "wireless monitor": {"PokemonCenter": {"piece": PC_ON_DESK}}}
+          "wireless monitor": {"PokemonCenter": {"piece": PC_ON_DESK}},
+          # statue-figures-rest: FireRed draws a creature on the pedestal in these rooms (read from the tileset pictures: the plinth's upper half stands on the cell above), so
+          # the statue is the League's figure on its pedestal, not Let's Go's bare plaque. A released room's pin gives way to it.
+          "statue": {"PokemonMansion": {"piece": LEAGUE_STATUE}, "TrainerTower": {"piece": LEAGUE_STATUE}, "Route22_NorthEntrance": {"piece": LEAGUE_STATUE}},
+          "gym statue": {"ViridianCity_Gym": {"piece": LEAGUE_STATUE}}}
 # RC-15: rugs and the chairs at a table are pieces like any other, though FireRed lets one walk on them (plain cells,
 # so the names file, which lists fixture cells only, has none). Named by the rooms helper from FireRed's own room pictures
 # (research/furniture-work/rooms/PalletTown_PlayersHouse_1F.png and _2F.png), for the planning session to confirm.
