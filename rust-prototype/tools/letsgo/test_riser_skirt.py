@@ -362,6 +362,16 @@ class WriteAndApply(unittest.TestCase):
     def fm(self):
         return dict(id='cave1', tiles=tiles(), map_type='MAP_TYPE_CITY')
 
+    def test_lip_step_goes_through_apply_to_a_skirt_file_in_the_scenery_entry(self):
+        """pallet-bank-end, run to its end on a made-up map: a piece 0.35 high beside a lip 0.5 high: apply writes a skirt file for the rim that faces the lip."""
+        folder = self.setup_map({'grass01_com': quad(7.5, 7.5, 9.5, 11.5, 0.35) + quad(9.5, 7.5, 11.5, 11.5, 0.5), 'cliff04_com': wall(7.5, 3.0, 7.5, 4.0, 0.0, 0.5)})
+        self.assertTrue(rs.apply(folder, 'cave1', self.fm()), 'the rim facing the lip gets a skirt file')
+        entry = json.load(open(os.path.join(folder, 'scenery.json')))['cave1']
+        self.assertEqual(entry['scenes'][-1]['path'], 'letsgo/cave1_skirt.glb')
+        tris = [t for _, ts, _ in hr.triangles_uv(os.path.join(folder, 'cave1_skirt.glb')) for t in [ts]]
+        wall_at_the_step = [t for t in tris if all(abs(v[0] - 9.5) < 0.1 for v in t) and min(v[1] for v in t) < 0.05 and max(v[1] for v in t) > 0.3]
+        self.assertTrue(wall_at_the_step, 'a wall stands from the ground up to the piece at the step beside the lip')
+
     def test_7_a_bridge_deck_a_roof_and_a_fill_stone_are_no_plate_and_the_skirt_wears_the_models_steep_material(self):
         plate = quad(7.5, 7.5, 11.5, 11.5, 2.0)
         cliff = wall(7.5, 3.0, 7.5, 4.0, 0.0, 2.0)                           # a bit of steep cliff far from the rim pieces the plan judges: the model's wall
