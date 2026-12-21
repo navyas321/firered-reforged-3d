@@ -1,6 +1,6 @@
 //! MA-W (D-374, BL-3149; design BATTLE-modern-added-moves.md MM-11, MM-13 and section 4): the moves later games
 //! added reach the game. Each has a number in the game's tables (saves hold it), its name and a line for the
-//! screens, and the kinds numbered 1 to 151 learn by Let's Go's level-up lists under MODERN BATTLES. Every row comes
+//! screens, and every kind numbered 1 to 386 learns by the newest games' level-up list it has (D-1277) under MODERN BATTLES. Every row comes
 //! from Modern's shipped table (data/modern.json, made by tools/import_modern.py from the pinned source); nothing of
 //! another game's text is shipped: the lines below are written for this game.
 //!
@@ -223,7 +223,7 @@ pub fn name(id: &str) -> Option<&'static str> {
 /// Puts the added moves into the game's tables (core::Data::source): each one's number (`number`) under its constant
 /// name, its PP, type, power, accuracy and priority as the screens read FireRed's (the shipped table's: an added move
 /// has no FireRed numbers, so it shows these under either rule set), its name and its line; and Let's Go's level-up
-/// lists for the kinds numbered 1 to 151, by the game's numbers, read only under MODERN BATTLES
+/// lists (D-1277: the newest games', every kind 1 to 386), by the game's numbers, read only under MODERN BATTLES
 /// (core::Data::level_up_moves). Err names a row that breaks the number rule or meets a number already taken.
 pub fn add_to(data: &mut crate::core::Data) -> Result<(), String> {
     let table = modern_table();
@@ -330,9 +330,9 @@ pub(crate) mod tests {
         }
         // The owner's SEED BOMB: its description is the line the learn / forget panel shows.
         assert!(d.text.move_description(d.ids["MOVE_SEED_BOMB"]).is_some_and(|l| l.starts_with("The user slams a barrage of hard-shelled seeds")));
-        // Let's Go's list for kinds 1 to 151 only.
-        assert_eq!(d.modern_learnsets.len(), 151);
-        assert!(!d.modern_learnsets.contains_key(&d.ids["SPECIES_CHIKORITA"]));
+        // D-1277: the newest games' list for every kind 1 to 386.
+        assert_eq!(d.modern_learnsets.len(), 386);
+        assert!(d.modern_learnsets.contains_key(&d.ids["SPECIES_CHIKORITA"]));
     }
 
     use crate::core::{Data, OtId, Pokemon, Rng};
@@ -473,6 +473,39 @@ pub(crate) mod tests {
         assert!(squirtle.contains(&[3, d.ids["MOVE_WATER_GUN"]]), "the newest list: WATER GUN at 3, not Let's Go's 18");
     }
 
+    /// D-1277: under MODERN BATTLES every kind numbered 1 to 386, a kind above 151 and a kind under it that is no starter, learns by the newest
+    /// games' list (not Let's Go's, not FireRed's); under FireRed's rules all 386 keep FireRed's list; and no list names a move without a number
+    /// and a name in the game (a move of the newest list the game lacks is left out by the generator, D-457).
+    #[test]
+    fn every_kind_learns_by_the_newest_list_under_modern() {
+        let fire = Data::source();
+        let mut modern = Data::source();
+        modern.use_modern_numbers(true);
+        let table = modern_table();
+        let mut kinds = 0;
+        for (kind, row) in table["species"].as_object().unwrap() {
+            let Some(newest) = row.get("newest_level_up").and_then(|l| l.as_array()) else { continue };
+            kinds += 1;
+            let id = modern.ids[kind.as_str()];
+            let list = modern.level_up_moves(id);
+            assert_eq!(list.len(), newest.len(), "{kind}");
+            assert!(!list.is_empty(), "{kind}");
+            for [level, mv] in list {
+                assert!(*level >= 1 && modern.moves.contains_key(mv) && modern.text.move_name(*mv).is_some(), "{kind}: move {mv} has no number or name");
+            }
+            // FireRed's rules: FireRed's own list, bit for bit.
+            assert_eq!(fire.level_up_moves(id), fire.species[&id].learnset.as_slice(), "{kind}");
+        }
+        assert_eq!(kinds, 386);
+        // One above 151 and one under it that is no starter: the newest list's first lines, and not what they had.
+        let chikorita = modern.ids["SPECIES_CHIKORITA"];
+        let (growl, tackle, leaf) = (modern.ids["MOVE_GROWL"], modern.ids["MOVE_TACKLE"], modern.ids["MOVE_RAZOR_LEAF"]);
+        assert!(modern.level_up_moves(chikorita).contains(&[6, leaf]) && modern.level_up_moves(chikorita).contains(&[1, growl]) && modern.level_up_moves(chikorita).contains(&[1, tackle]));
+        assert!(!fire.level_up_moves(chikorita).contains(&[6, leaf]), "FireRed's CHIKORITA learns RAZOR LEAF later");
+        let pidgey = modern.ids["SPECIES_PIDGEY"];
+        assert!(modern.level_up_moves(pidgey).contains(&[5, modern.ids["MOVE_SAND_ATTACK"]]) && !modern.level_up_moves(pidgey).contains(&[3, modern.ids["MOVE_SAND_ATTACK"]]), "not Let's Go's list (SAND ATTACK at 3)");
+    }
+
     /// MA-W point 2: wild and trainers' Pokemon without set moves take Let's Go's list under MODERN BATTLES (through
     /// the gate), and never an added move under FireRed's rules.
     #[test]
@@ -500,7 +533,7 @@ pub(crate) mod tests {
 
     /// MA-W point 2: under FireRed's rules every list is FireRed's, bit for bit: each kind's level-up list is its
     /// learnset, and a Pokemon made at any level (wild, gift, trainer) knows what the old code gave it
-    /// (GiveBoxMonInitialMoveset over the learnset). Under MODERN BATTLES kinds above 151 keep FireRed's.
+    /// (GiveBoxMonInitialMoveset over the learnset). Under MODERN BATTLES every kind takes the newest games' list (D-1277), and the loop below holds FireRed's for all 386.
     #[test]
     fn firered_rules_are_unchanged() {
         let fire = Data::source();
@@ -537,7 +570,7 @@ pub(crate) mod tests {
         let mut modern = Data::source();
         modern.use_modern_numbers(true);
         let chikorita = modern.ids["SPECIES_CHIKORITA"];
-        assert_eq!(modern.level_up_moves(chikorita), fire.species[&chikorita].learnset.as_slice());
+        assert_ne!(modern.level_up_moves(chikorita), fire.species[&chikorita].learnset.as_slice(), "D-1277: a kind above 151 learns by the newest list");
         let pidgey = modern.ids["SPECIES_PIDGEY"];
         assert_ne!(modern.level_up_moves(pidgey), fire.species[&pidgey].learnset.as_slice());
     }
