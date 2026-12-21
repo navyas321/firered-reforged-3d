@@ -126,6 +126,37 @@ pub struct Status {
 
 pub type Shared = Arc<Mutex<Status>>;
 
+/// How long every sign of work must stay still before the window says so (the player decides: nothing is stopped by itself in the window).
+pub const QUIET_AFTER: Duration = Duration::from_secs(5 * 60);
+
+/// Whether the job has shown no sign of work for `QUIET_AFTER`: the three signs a helper gives (a new line, processor time, bytes written: all in
+/// `Status.pulse`) and what the window itself shows (the activity, the bar, the parts' states and messages). `look` is told the time since the work began
+/// (a test hands in its own clock); it answers the whole minutes of quiet once they reach five, and None again with the next sign of work.
+#[derive(Default)]
+pub struct QuietWatch {
+    seen: Option<(u64, u64, String, Option<u32>, Vec<(State, String)>)>,
+    since: Duration,
+}
+
+/// The line under the bar once everything has been still for five minutes. What is true after Stop: the parts already finished are kept (each leaves its
+/// note as it ends); the part that was running starts over, for Setup keeps no cache of its own.
+pub fn quiet_line(minutes: u64) -> String {
+    format!("Nothing has happened for {minutes} minutes. You can stop and start again: the parts already finished are kept.")
+}
+
+impl QuietWatch {
+    pub fn look(&mut self, s: &Status, now: Duration) -> Option<u64> {
+        let signs = (s.pulse, s.lines, s.activity.clone(), s.fraction.map(f32::to_bits), s.parts.iter().map(|p| (p.state, p.message.clone())).collect::<Vec<_>>());
+        if s.finished || self.seen.as_ref() != Some(&signs) {
+            self.seen = Some(signs);
+            self.since = now;
+            return None;
+        }
+        let quiet = now.saturating_sub(self.since);
+        (quiet >= QUIET_AFTER).then(|| quiet.as_secs() / 60)
+    }
+}
+
 pub struct Job {
     pub status: Shared,
     pub cancel: Arc<AtomicBool>,
@@ -875,6 +906,9 @@ fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool
     run_tool_beside(cmd, cx, scrub_keys, tick, &mut BdBeside::Off)
 }
 
+/// How long the last lines of an ended helper are waited for, and again after its tree is ended.
+const READERS_GRACE: Duration = Duration::from_secs(5);
+
 /// A helper program Setup started and owns: its process tree, the pipes it is read through (scrubbed line by line in memory) and what it printed.
 /// Whoever started it ends it: `kill` here, never the helper itself and never a thread waiting on it (BD-beside: a process waiting for ever for one
 /// it started stopped Setup once, 55b402a9ae).
@@ -938,6 +972,32 @@ impl Tool {
         Ok(None)
     }
 
+    /// The pipes' last lines, once the helper has ended. A program the helper left behind can still hold the pipes (its own child that outlived it): then the
+    /// readers never end and Setup waited for ever, deaf to Stop. So: a few seconds for the last lines, then the helper's tree is ended (that closes the
+    /// pipes) and a few seconds more; a reader still not done is let go (the lines read so far are kept).
+    fn read_to_the_end(&mut self) {
+        let wait = |readers: &[std::thread::JoinHandle<()>], limit: Duration| {
+            let began = std::time::Instant::now();
+            while readers.iter().any(|r| !r.is_finished()) && began.elapsed() < limit {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            readers.iter().all(|r| r.is_finished())
+        };
+        let readers = std::mem::take(&mut self.readers);
+        if !wait(&readers, READERS_GRACE) {
+            match &self.tree {
+                Some(tree) => tree.kill(),
+                None => drop(self.child.kill()),
+            }
+            wait(&readers, READERS_GRACE);
+        }
+        for r in readers {
+            if r.is_finished() {
+                let _ = r.join();
+            }
+        }
+    }
+
     /// Ends the helper and its tree and waits for it.
     fn kill(&mut self) {
         match &self.tree {
@@ -949,9 +1009,7 @@ impl Tool {
 
     /// The helper has ended with `status`: its pipes are read to their end, its lines are counted and logged, and a failure is returned with its `Stop`.
     fn end(mut self, cx: &mut Ctx, status: std::process::ExitStatus) -> Result<Vec<String>, ToolFailed> {
-        for r in std::mem::take(&mut self.readers) {
-            let _ = r.join();
-        }
+        self.read_to_the_end();
         // The pipes are read to their end now: a step that printed and ended between two looks has its lines counted too.
         let printed = self.out.lock().unwrap().lines;
         if printed != self.seen_work.0 {
@@ -3340,6 +3398,52 @@ mod tests {
                 assert!(!commands[0].contains("--read-in-place") && commands[0].contains("romfs"), "the importer alone runs: {commands:?}");
             }
         }
+    }
+
+    /// A helper that ends and leaves a program behind that still holds its pipes (a stand-in: cmd starts a ping in the background and ends): the lines
+    /// printed are kept, Setup goes on within seconds, and the program left behind is ended with the helper's tree. It used to wait for the ping.
+    #[test]
+    fn a_program_left_behind_on_the_pipe_does_not_hold_setup_for_ever() {
+        let st: Shared = Default::default();
+        let cancel = AtomicBool::new(false);
+        let repaint = || {};
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
+        let mut cmd = system::hidden("cmd.exe");
+        cmd.args(["/C", "start /B ping -n 40 127.0.0.1 > nul & echo the last line"]);
+        let began = std::time::Instant::now();
+        let out = run_tool_with(&mut cmd, &mut cx, false, |_, _| {});
+        let took = began.elapsed();
+        let lines = out.expect("the helper ended well");
+        assert!(lines.iter().any(|l| l == "the last line"), "{lines:?}");
+        assert!(took < Duration::from_secs(20), "Setup waited {took:?} for a program the helper left behind");
+    }
+
+    fn signs(pulse: u64, activity: &str) -> Status {
+        Status { pulse, activity: activity.into(), ..Default::default() }
+    }
+
+    /// The window says it after five minutes with no sign of work, at once not before, and the line goes with the next sign of any kind.
+    #[test]
+    fn the_window_says_it_after_five_quiet_minutes_and_the_next_sign_takes_it_away() {
+        let mut watch = QuietWatch::default();
+        let min = |m: u64| Duration::from_secs(m * 60);
+        assert_eq!(watch.look(&signs(7, "Building"), min(0)), None);
+        assert_eq!(watch.look(&signs(7, "Building"), min(4) + Duration::from_secs(59)), None, "not yet five minutes");
+        assert_eq!(watch.look(&signs(7, "Building"), min(5)), Some(5));
+        assert_eq!(watch.look(&signs(7, "Building"), min(8)), Some(8));
+        assert_eq!(watch.look(&signs(8, "Building"), min(9)), None, "a sign of work (processor time, bytes, a line)");
+        assert_eq!(watch.look(&signs(8, "Building"), min(13)), None);
+        assert_eq!(watch.look(&signs(8, "Building"), min(14)), Some(5));
+        assert_eq!(watch.look(&signs(8, "Next step"), min(15)), None, "what the window shows moved");
+        let mut done = signs(8, "Next step");
+        done.finished = true;
+        assert_eq!(watch.look(&done, min(40)), None, "nothing is said of a finished job");
+    }
+
+    #[test]
+    fn the_quiet_line_names_what_stop_keeps() {
+        let line = quiet_line(5);
+        assert_eq!(line, "Nothing has happened for 5 minutes. You can stop and start again: the parts already finished are kept.");
     }
 
     fn helper_job(script: &str) -> (Shared, Arc<AtomicBool>, std::thread::JoinHandle<()>) {
