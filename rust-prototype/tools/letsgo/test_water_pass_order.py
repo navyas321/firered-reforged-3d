@@ -34,3 +34,23 @@ def test_the_water_passes_figure_is_the_bytes_of_the_files_the_rules_read_not_th
     entry = {'scenes': [{'path': 'letsgo/' + n} for n in ('a_ground.glb', 'a_2.glb', 'a_bed.glb', 'a_bank.glb', 'a_foam.glb', 'a_skirt.glb', 'a_gone.glb')]}
     assert field.water_pass_size(str(tmp_path), entry) == 1300
     assert field.water_pass_size(str(tmp_path), {}) == 0
+
+
+def test_a_file_too_big_to_keep_is_handed_out_as_parsed_and_is_not_kept(tmp_path, monkeypatch):
+    # bond_bridge-wet: a parse too big for the kept table (CACHE_MAX) was copied once more before it was handed out; it is the caller's own already
+    import world_fit
+    path = str(tmp_path / 'a.glb')
+    open(path, 'wb').write(b'x')
+    os.utime(path, (1, 1))
+    made = [('n', [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)])] * 5
+    monkeypatch.setattr(world_fit, '_read_triangles', lambda *a, **k: made)
+    monkeypatch.setattr(world_fit, 'CACHE_MAX', 3)
+    with world_fit.kept_parses():
+        got = world_fit.glb_triangles(path)
+        assert got is made, 'handed out as parsed'
+        assert world_fit.glb_triangles(path) is made, 'and not kept: parsed again'
+    monkeypatch.setattr(world_fit, 'CACHE_MAX', 100)
+    with world_fit.kept_parses():
+        first = world_fit.glb_triangles(path)
+        second = world_fit.glb_triangles(path)
+        assert first == made and second == made and first is not made and second is not first, 'a kept one is copied for every caller'
