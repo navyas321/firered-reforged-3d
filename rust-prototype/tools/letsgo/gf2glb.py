@@ -558,6 +558,11 @@ def is_edge_card(mat):
     return is_cut_card(mat) or ((mat.get('shader') or '') == 'FieldGrassShader02' and mat.get('values', {}).get('BlendMode', 0) == 5)
 
 
+def is_cave_left_out(mat):
+    """A material a cave does not draw: a rock's edge card (is_edge_card) or a patch laid on the floor (scenery_kinds.is_floor_patch)."""
+    return is_edge_card(mat) or scenery_kinds.is_floor_patch(mat.get('name'))
+
+
 def save_picture(img, path):
     """Writes a derived picture under a temp name of this process and renames it (os.replace): the parts of a run read one folder of
     pictures, so a reader never sees half a file, and a second writer of the same bytes only replaces a whole file with an equal one."""

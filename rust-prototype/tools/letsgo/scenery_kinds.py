@@ -32,6 +32,7 @@ def table():
         t['_rows'] = [(r['kind'], [re.compile(p) for p in r['patterns']]) for r in t['materials']]
         t['_cave_rows'] = [(r['kind'], [re.compile(p) for p in r['patterns']]) for r in t.get('cave_materials', [])]
         t['_doors'] = [(r['kind'], [re.compile(p) for p in r['patterns']]) for r in t['door_kinds']]
+        t['_floor_patches'] = [re.compile(p) for p in t.get('floor_patches', [])]
         t['_deck'] = [re.compile(p) for p in t.get('bridge_deck', [])]
         t['_fountains'] = [re.compile(p) for p in t.get('fountains', [])]
         t['_foliage_props'] = [re.compile(p) for p in t['foliage_props']]
@@ -49,6 +50,13 @@ def kind(material, cave=False):
         rows = (table()['_cave_rows'] if cave else []) + table()['_rows']
         _cache[key] = next((k for k, pats in rows if any(p.search(n) for p in pats)), None)
     return _cache[key]
+
+
+def is_floor_patch(material):
+    """A patch of ground laid on a cave's floor whose soft edge is a mask the game does not read (letsgo_kinds.json `floor_patches`):
+    a cave leaves it out and the floor under it shows."""
+    n = (material or '').lower()
+    return any(p.search(n) for p in table()['_floor_patches'])
 
 
 def is_ground(material, cave=False):
