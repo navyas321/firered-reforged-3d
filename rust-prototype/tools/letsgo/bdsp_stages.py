@@ -214,12 +214,15 @@ def hit_frames(rows):
 
 # ---- S4: the manifest entry ----
 
-def measured_fields(glb_bytes, key='', recorded=None):
+def measured_fields(glb_bytes, key='', recorded=None, path=None):
     """The fields stride_speed.import_fields writes for a made model (stride_speed, plant_start_s, and clip_warp / clip_rate where a clip
     needs them), measured as Let's Go's importer measures its own: the speed the ground must pass for a planted foot to stand still. A model
-    whose clips cannot be read has none (the game plays its recorded clip_speed), and says so; one kind never fails the run."""
+    whose clips cannot be read has none (the game plays its recorded clip_speed), and says so; one kind never fails the run.
+    path: a file already holding glb_bytes (make_variant writes the model once for all its measures); None writes a scratch copy."""
     import tempfile
     import stride_speed
+    if path is not None:
+        return stride_speed.import_fields(path, key, recorded=recorded)
     with tempfile.TemporaryDirectory() as scratch:
         p = os.path.join(scratch, 'measure.glb')
         with open(p, 'wb') as f:
@@ -227,11 +230,17 @@ def measured_fields(glb_bytes, key='', recorded=None):
         return stride_speed.import_fields(p, key, recorded=recorded)
 
 
-def field_idle_fields(glb_bytes):
+def field_idle_fields(glb_bytes, path=None):
     """{field_idle: bool} for a made model that has a FieldIdle clip (Let's Go's rule, bdsp_field_idle), {} for one that has none; a model whose
     clips cannot be read has none either, and never fails the run (the game plays its battle idle)."""
     import tempfile
     import bdsp_field_idle
+    if path is not None:
+        try:
+            choice = bdsp_field_idle.field_idle_of(path)
+        except Exception:
+            return {}
+        return {} if choice is None else dict(field_idle=choice)
     with tempfile.TemporaryDirectory() as scratch:
         p = os.path.join(scratch, 'field.glb')
         with open(p, 'wb') as f:

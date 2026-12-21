@@ -2023,6 +2023,7 @@ def instance_doors(models, mid, rec, log=print):
             out.append(door)
         return out
     got, _ = door_step(mid, f"the doors Let's Go sets with no doorway of {rec['name']}", read, log)
+    rec['instance_doors'] = got or []      # (building_of cuts a terrace between them)
     return got or []
 
 
@@ -2142,6 +2143,23 @@ def building_of(models, rec, door):
                 c = ((b[0] + b[1]) / 2, (b[2] + b[3]) / 2)
                 return min(range(len(centres)), key=lambda i: math.hypot(c[0] - centres[i][0], c[1] - centres[i][1]))
             keep = {k for k in keep if k in owned or (k not in others and nearest(k) == 0)}
+    # The doors Let's Go sets with no doorway of their own (instance_doors) are rivals too: they own no parts, so the cut above never saw them, and a terrace of houses
+    # under one node (Saffron's area07_minka03: 2357 parts) was ONE building for every door in it. The first entry placed took it whole, and the doors of the others
+    # 'stopped short' and got a generic stand-in. The terrace is cut between the doors that stand in it, each part to the nearest door's house.
+    ap_ = None
+    rivals_i = [d2 for d2 in (rec.get('instance_doors') or ()) if d2 is not door and d2['centre'] != door['centre']
+                and any(p['key'] in keep and p['bbox'][0] - 0.3 <= d2['centre'][0] <= p['bbox'][1] + 0.3 and p['bbox'][2] - 0.3 <= d2['centre'][1] <= p['bbox'][3] + 0.3
+                        for p in parts)]
+    if rivals_i:
+        ap_ = {p['key']: p for p in parts}
+        centres_i = [door['centre']] + [d2['centre'] for d2 in rivals_i]
+
+        def nearest_i(k):
+            b = ap_[k]['bbox']
+            c = ((b[0] + b[1]) / 2, (b[2] + b[3]) / 2)
+            return min(range(len(centres_i)), key=lambda i: math.hypot(c[0] - centres_i[i][0], c[1] - centres_i[i][1]))
+        owned_i = set(door.get('parts', []))
+        keep = {k for k in keep if k in owned_i or nearest_i(k) == 0}
     if _OWN_MAP[0] is not None:
         # OB-1: the parts of any other kind under the building's own node (the Mansion's ivy, steps) belong to the building: they move, scale and go with it.
         # (only those that touch it, directly or through each other: Saffron's `area07_minka` is one node for every house of the town, and the 20 pieces of
@@ -3292,7 +3310,7 @@ def scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprint
     aparts = prop_fits(md, aparts, placed, fm, ground_final, log, mid, thing_dy, entry_cells, lift)
     aparts = fence_run_fits(md, aparts, fm, ground_final, log, mid, entry_cells, lift)
     aparts = water_fits(md, aparts, fm, log, mid)
-    md['fence_trim'] = fence_trim_of(md, aparts, tfm, ground_final, mid, lift)
+    md['fence_trim'] = fence_trim_of(md, aparts, tfm, ground_final, mid, lift) | set(md.get('run_cut') or ())
     if md['fence_trim']:
         log(f"{mid}: {len(md['fence_trim'])} fence triangle(s) over cells one walks on cut away (BUG-2601b098)")
     return aparts
@@ -3315,6 +3333,7 @@ def fence_run_fits(md, aparts, fm, ground_final, log, mid, entry_cells, lift=Non
     for line in r['notes']:
         log(f'{mid}: {line}')
     tx0, tz0 = md['root'][0], md['root'][1]
+    md['run_cut'] = {area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE) for tri in r['cut']}
     for key, f in r['moved'].items():
         md['shift'][key] = (f['dx'] / SCALE, f['dz'] / SCALE, f['kx'], f['kz'], (f['cx'] - tx0) / SCALE, (f['cz'] - tz0) / SCALE)
     return [area_rules.moved_part(p, r['moved'][p['key']]) if p['key'] in r['moved'] else p for p in aparts]
