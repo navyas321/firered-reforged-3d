@@ -293,6 +293,12 @@ def seam_cut_material(name, cave=False):
     return ground_material(name, cave) or (not cave and scenery_kinds.kind(name, cave) == 'rock')
 
 
+def far_cut_material(name):
+    """What the border pass cuts over a map the game shows beside this one without a connection (route6-under-saffron): every material but a tree's. A tree there goes whole
+    (wet_rules.take_trees, by its foot) or stands whole: a trunk cut in part leaves its crown hanging from triangles no file holds (TreeCrownOwner stopped 1.3.1's import)."""
+    return scenery_kinds.standing_piece(name) != 'tree'
+
+
 def neighbour_ground_squares(fm, maps, made, later=()):
     """D-1016 (a): where the map that holds a cell draws its ground. The squares (x0, x1, z0, z1; tile units, a cell's middle at a whole
     number, so every side is a half) of the cells of each neighbour made BEFORE this map (`made`: its height file; R1) that the game draws
@@ -7320,7 +7326,7 @@ def border_unit(unit):
                 for f in files:
                     gone, _ = wet_rules.take_trees(f, sub, ground, kinds=('tree', 'hedge', 'boulder'))
                     trees += len(gone)
-            n = sum(wet_rules.cut_ground(f, sub, which=(lambda own: True) if far_nb else seam_cut_material) for f in files)
+            n = sum(wet_rules.cut_ground(f, sub, which=far_cut_material if far_nb else seam_cut_material) for f in files)
             n += wet_rules.cut_water_over(files, sub)      # sea-past-edge: this map's sea past its edge over what the neighbour draws itself, whatever the heights
             if n:
                 cut += n
