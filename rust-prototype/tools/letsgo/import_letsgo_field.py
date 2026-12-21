@@ -1879,6 +1879,7 @@ def reset_map_state():
     map made a later map cut a building between doors that, alone, it left whole)."""
     _DOOR_MAPS.clear()
     _BUILDINGS.clear()
+    _SLIDE_MEMO.update(fm=None, ground=None, memo={})
 
 
 def reset_process_state(models, made, mid, out, stopped=False):
