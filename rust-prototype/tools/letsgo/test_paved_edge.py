@@ -1,5 +1,6 @@
-"""indigo-floating-steps: a stair or paving piece of a map that lies past its edge over a cell a connected neighbour draws PAVING on goes whatever its height
-(no RISE test): the neighbour's paving is the floor there and a tread standing over it floats (Indigo Plateau's south treads over Route 23)."""
+"""indigo-floating-steps: a stair, paving or stone piece of a map that lies past its edge over a cell a neighbour draws itself (a cell one walks on, or a blocked cell
+its height file covers) goes whatever its height (no RISE test) and whatever that cell wears: the neighbour's own ground is the floor there and a tread standing over it
+floats (Indigo Plateau's south treads over Route 23; Saffron Connection's step group over Route 5's lawn)."""
 import os
 import sys
 
@@ -15,47 +16,45 @@ STONE = 'stone01_area01'
 GRASS = 'greenblend01_com'
 
 
-def test_paved_cells_are_the_cells_an_up_facing_paving_triangle_lies_on():
-    path = glb(PAVING, square((1, 1), 4.0))
-    assert O.paved_cells([path]) == {(1, 1)}
-    assert O.paved_cells([glb(GRASS, square((1, 1), 4.0))]) == set()        # lawn is no paving
-    wall = [((0.5, 4.0, 1.5), (0.5, 5.0, 1.5), (0.5, 4.0, 2.5))]            # upright
-    assert O.paved_cells([glb(PAVING, wall)]) == set()
-
-
-def test_paved_levels_put_the_neighbours_paved_cells_in_this_maps_frame_at_minus_infinity():
+def test_drawn_levels_put_every_cell_the_neighbour_draws_at_minus_infinity():
     mine, maps, heights = maps_and_heights()
-    lv = O.paved_levels(mine, maps, {'west': {(3, 1), (2, 2)}})
-    assert lv == {(-1, 1): float('-inf'), (-2, 2): float('-inf')}
-    assert O.paved_levels(mine, maps, {'west': set()}) == {}
+    level_of = O.levels(mine, maps, heights)
+    assert level_of
+    assert O.drawn_levels(level_of) == {c: float('-inf') for c in level_of}
+    assert O.drawn_levels({}) == {}
 
 
 def cut(name, y, cell=(-1, 1)):
     mine, maps, heights = maps_and_heights()
     level_of = O.levels(mine, maps, heights)
-    psub = {c: lv for c, lv in O.paved_levels(mine, maps, {'west': {(3, 1)}}).items() if c in level_of}
+    psub = O.drawn_levels(level_of)
     path = glb(name, square(cell, y))
     wet_rules.cut_ground(path, psub, which=lambda own: imp.scenery_kinds.kind(own) in ('paving', 'rock'))
     return [t for t in read_tris(path) if t[0] != t[1]]
 
 
-def test_a_tread_below_the_rise_line_over_a_paved_neighbour_cell_goes_and_a_lawn_stays():
-    assert cut(STONE, 4.4) == [], 'a stone tread 0.4 over the neighbour paving: under the 0.6 line, it goes now'
+def test_a_tread_under_the_rise_line_over_a_cell_the_neighbour_draws_goes_and_a_lawn_stays():
+    assert cut(STONE, 4.4) == [], 'a stone tread 0.4 over the neighbour: under the 0.6 line, it goes now'
     assert cut(PAVING, 3.9) == []
     assert len(cut(GRASS, 4.4)) == 2, 'lawn is not cut by this rule'
-    assert len(cut(STONE, 4.4, cell=(-2, 1))) == 2, 'a cell the neighbour draws no paving on keeps its tread'
 
 
-def test_the_importer_cuts_paved_cells_in_the_over_neighbour_pass():
+def test_a_step_over_the_neighbours_lawn_goes_too():
+    """Saffron Connection's step group (paving material, 2.7 to 6.4 high) stood over Route 5's lawn: the cell wears lawn, not paving, and the piece went on standing."""
+    assert cut(PAVING, 4.4) == [], 'a paving step over a lawn cell of the neighbour'
+    assert cut(PAVING, 9.0) == [], 'and one far above it'
+
+
+def test_the_importer_cuts_the_cells_a_neighbour_draws_in_the_over_neighbour_pass():
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
-    assert 'over_neighbour.paved_levels(maps_[m], maps_, paved)' in src and "('paving', 'rock')" in src
+    assert 'over_neighbour.drawn_levels(level_of)' in src and "('paving', 'rock')" in src
 
 
 def test_the_setup_row_names_the_maps_the_rule_cuts_on_the_shipped_files():
     """THE RULE THAT NAMES THE ROW'S MAPS: a map is named when, in the files 1.3.0 made, it has a stone or paving piece (scenery_kinds 'paving' or 'rock') that lies
-    over a cell past its edge on which a CONNECTED neighbour draws paving (over_neighbour.paved_cells, paved_levels, as border_unit cuts them). Read from those files
-    (every outdoor map with a connection run through wet_rules.cut_ground on a copy): cerulean, indigo_plateau, route12, route15, route22, route23, route24, route4.
-    A player's update makes every map named in a row again, so the row names only these, not the 35 outdoor maps that merely have a connection."""
+    over a cell past its edge that a neighbour draws itself (over_neighbour.levels, drawn_levels, as border_unit cuts them). Read from those files
+    (every outdoor map with a connection run through wet_rules.cut_ground on a copy): cerulean, cinnabar_island, indigo_plateau, lavender, pewter, route11, route12, route13, route15, route21_north, route21_south, route22, route23, route24, route3, route4, route6, route7, route9, saffron_connection, vermilion, viridian.
+    A player's update makes every map named in a row again, so the row names only these, not every outdoor map that merely has a connection."""
     import json
     row = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
                        'a-stair-over-a-neighbours-paving-past-the-edge-goes.json')
@@ -65,5 +64,5 @@ def test_the_setup_row_names_the_maps_the_rule_cuts_on_the_shipped_files():
                  and w[m].get('map_type') != 'MAP_TYPE_UNDERGROUND' and not w[m].get('indoor')
                  and any(c['map'] in rows and not any(r['cave'] for r in rows[c['map']]) for c in w[m].get('connections') or ())}
     assert j['at'] == '1.3.1'
-    assert j['areas'] == ['cerulean', 'indigo_plateau', 'route12', 'route15', 'route22', 'route23', 'route24', 'route4']
+    assert j['areas'] == ['cerulean', 'cinnabar_island', 'indigo_plateau', 'lavender', 'pewter', 'route11', 'route12', 'route13', 'route15', 'route21_north', 'route21_south', 'route22', 'route23', 'route24', 'route3', 'route4', 'route6', 'route7', 'route9', 'saffron_connection', 'vermilion', 'viridian']
     assert set(j['areas']) <= connected, 'every named map is one the border pass reaches'

@@ -7192,11 +7192,10 @@ def border_unit(unit):
                 for f in files:
                     gone, _ = wet_rules.take_trees(f, sub, ground, kinds=('tree', 'hedge', 'boulder'))
                     trees += len(gone)
-        # indigo-floating-steps: a stair or paving piece of this map over a cell a connected neighbour draws PAVING on goes whatever its height (no RISE test): the
-        # neighbour's paving is the floor there and a tread standing over it floats (Indigo Plateau's south treads over Route 23's paved cells)
-        paved = {nb: over_neighbour.paved_cells([g for g in sorted(glob.glob(os.path.join(out, nb + '_[0-9]*.glb'))) if over_neighbour.is_glb(g)])
-                 for nb in sorted({c['map'] for c in maps_[m].get('connections') or ()} & set(maps_))}
-        psub = {c: lv for c, lv in over_neighbour.paved_levels(maps_[m], maps_, paved).items() if c in level_of}
+        # indigo-floating-steps: a stair, paving or stone piece of this map over a cell a neighbour draws itself (a cell of `level_of`) goes whatever its height (no RISE test)
+        # and whatever that cell wears: the neighbour's own ground is the floor there and a tread standing over it floats (Indigo Plateau's south treads over Route 23;
+        # Saffron Connection's step group over Route 5's lawn)
+        psub = over_neighbour.drawn_levels(level_of)
         if psub:
             n = sum(wet_rules.cut_ground(f, psub, which=lambda own: scenery_kinds.kind(own) in ('paving', 'rock')) for f in files)
             paved_cut = n
