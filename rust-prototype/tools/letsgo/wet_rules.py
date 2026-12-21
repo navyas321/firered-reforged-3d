@@ -2570,6 +2570,21 @@ def _water_cell_of(face):
             int(math.floor(mz - dz * 0.5 + 0.5)) if dz else int(math.floor(mz + 1e-6)))
 
 
+def land_top_at(drawn_at, grid_at, island):
+    """sand-pads-on-planks: the heights a bank face tops out at on a land edge: the ground the files draw there, else the height grid. The grid blends toward the water
+    cell beside it, so sampled at a point 0.05 inside a shore cell it reads 0.07 to 0.45 under the cell's own height (Five Island: -0.112 at the pad's edge, the pad
+    at 0.0): the face stopped under the pad and showed as a strip of wood-striped cliff under a floating sand slab. On a made Sevii island (`island`) the fallback reads
+    the grid at the middle of the land cell the point lies in: a made island's cells are flat. Every other map keeps the point's own sample."""
+    def at(x, z):
+        got = drawn_at(x, z)
+        if got:
+            return got
+        if island:
+            return [grid_at(math.floor(x + 0.5), math.floor(z + 0.5))]
+        return [grid_at(x, z)]
+    return at
+
+
 def bank_step(out, mid, fm, files, entry, heights, res, water, log, skip_present=False, ponds=None):
     """W8 (v3, count 4): a face under every land edge at FireRed's shore, down to under the water: the map's own bank material, a file of its own. Run on
     every map with water cells the files draw a sheet over (`skip_present`: not on an edge that already has a steep face, the way the EDGE count reads one), also when the step has no water to draw and no bed to keep (water-edge). True when a file was added."""
@@ -2596,7 +2611,7 @@ def bank_step(out, mid, fm, files, entry, heights, res, water, log, skip_present
             pond_materials[frozenset(g)] = pick
     drawn = GroundAt(files)
     # Where the files draw no ground at the land edge (a piece a later step of the import adds), the grid's height there is the edge's top.
-    top_at = lambda x, z: drawn.at(x, z) or [terrain.sample(res, heights['grid'], x, z)]
+    top_at = land_top_at(drawn.at, lambda x, z: terrain.sample(res, heights['grid'], x, z), bool(entry.get('sevii')))
     own = own_side_index([(m, tri) for f in files for _, m, tri in world_fit.glb_triangles(f, materials=True)])
     faces = bank_faces(fm['tiles'], levels, top_at, lambda ends, d: own_side_foot(own, ends, d), ponds=ponds,
                        closes=lambda ends, d, lv: own_side_closes(own, ends, d, lv)) if (material or pond_materials) else []
