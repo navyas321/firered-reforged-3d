@@ -54,6 +54,7 @@ mod trade_scene;
 mod hatch_screen;
 mod after_catch;
 mod closing_card;
+mod ui_cries;
 mod scripted_battle;
 mod heal_screen;
 mod pc_screen;
