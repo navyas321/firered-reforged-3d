@@ -27,6 +27,11 @@ class Fake:
         self.mats = sorted({b[2] for b in bones})
         self.m = {'bones': [{'name': b[0], 'parent': b[1]} for b in bones], 'materials': [{'name': n} for n in self.mats]}
 
+    folder = 't003r01'
+
+    def name(self, i):
+        return self.bones[i][0]
+
     def under(self, i):
         out = [i]
         for j, b in enumerate(self.bones):
