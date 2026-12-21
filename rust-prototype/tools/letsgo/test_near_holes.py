@@ -97,7 +97,7 @@ def test_importer_calls_near_holes_after_one_drawer_and_before_the_ledge_runs():
     b = src.index('cut_mark = uncut_near_holes(md, fm')
     c = src.index('ground_cut.close_ledge_runs(cut_mark')
     assert a < b < c
-    assert 'ground_cut.near_holes(cut_mark, off, never)' in src
+    assert 'ground_cut.near_holes(cut_mark, off, hole_never(' in src      # hole_never: the one place the never set is made (shared with the laid rule)
 
 
 def test_the_setup_row_names_thirty_eight_table_maps_with_no_cave_row():

@@ -1273,6 +1273,53 @@ def square_misses(fxz, sq):
     return False
 
 
+def card_middles(tris, place):
+    """card-with-its-ground: the middle (x, z) of the whole card each triangle belongs to. `tris` are triples of vertex keys (the file's own indices, or
+    anything hashable), `place(key)` the vertex's (x, z); triangles that share a vertex or a place (to 1e-4) are one card, whose middle is that of all its
+    distinct corners. A tuft's two triangles then take one middle, so a card is never half cut. Returns one (x, z) per triangle, in order."""
+    parent = {}
+
+    def find(a):
+        while parent.setdefault(a, a) != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    seen = {}
+    for tri in tris:
+        for v in tri:
+            x, z = place(v)
+            k = (round(x, 4), round(z, 4))
+            find(('v', v))
+            if k in seen:
+                parent[find(('v', v))] = find(('v', seen[k]))
+            else:
+                seen[k] = v
+        parent[find(('v', tri[1]))] = find(('v', tri[0]))
+        parent[find(('v', tri[2]))] = find(('v', tri[0]))
+    corners = {}
+    for tri in tris:
+        for v in tri:
+            x, z = place(v)
+            corners.setdefault(find(('v', tri[0])), {})[(round(x, 4), round(z, 4))] = (x, z)
+    out = []
+    for tri in tris:
+        pts = list(corners[find(('v', tri[0]))].values())
+        out.append((sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)))
+    return out
+
+
+def card_cut(xz, squares, middle=None):
+    """card-with-its-ground: a grass card (a cut card, `is_cut_card`: a tuft laid on the lawn) is never cut along the outline of the squares. It goes whole with
+    the ground it stands on, judged once for the whole card by its middle (`middle`, from `card_middles`; a lone triangle's own when None), as an encounter
+    grass is by its cell, or stays whole: cut along the outline it left a strip of card a fifth of a tile wide, a loose card beside Route 16's hedge. Same
+    answer as `cut_outside_squares`: ([], True) when the card goes, (the whole triangle, False) else."""
+    mx, mz = middle if middle is not None else (sum(p[0] for p in xz) / 3, sum(p[1] for p in xz) / 3)
+    if any(sq[0] < mx < sq[1] and sq[2] < mz < sq[3] for sq in squares):
+        return [], True
+    return [[(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]], False
+
+
 def cut_outside_squares(xz, squares):
     """Open cut (cave-ladder-openings-move-with-the-ladder): the triangle with corners `xz` ((x, z) each) minus the shape that is the union of
     `squares` ((x0, x1, z0, z1) each), exactly: the arithmetic is rational (every float is the exact fraction it stands for), so a square
@@ -1313,6 +1360,71 @@ def cut_outside_squares(xz, squares):
     if not changed:
         return [[(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]], False
     return [[tuple(float(w) for w in ws) for ws in poly] for poly in pieces], True
+
+
+def split_by_squares(xz, squares):
+    """paving-holes-laid: the triangle with corners `xz` ((x, z) each) cut along `squares` ((x0, x1, z0, z1) each, disjoint): (inside, outside), two lists of
+    convex pieces as in `cut_outside_squares` (barycentric weight triples over the corners), `inside` the parts that lie in a square, `outside` the
+    rest. Every piece has an area; the arithmetic is exact. A triangle no square covers any area of is one outside piece."""
+    from fractions import Fraction as F
+    fxz = [(float(x), float(z)) for x, z in xz]
+    squares = [sq for sq in squares if not square_misses(fxz, sq)]
+    outside, changed = cut_outside_squares(xz, squares) if squares else ([[(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]], False)
+    if not changed:
+        return [], outside
+    exz = [(F(x), F(z)) for x, z in xz]
+    one, zero = F(1), F(0)
+    inside = []
+    for x0, x1, z0, z1 in squares:
+        x0, x1, z0, z1 = F(x0), F(x1), F(z0), F(z1)
+        poly = [(one, zero, zero), (zero, one, zero), (zero, zero, one)]
+        for f in (lambda x, z: x - x0, lambda x, z: x1 - x, lambda x, z: z - z0, lambda x, z: z1 - z):
+            poly = _keep_side(poly, exz, f)
+            if len(poly) < 3:
+                break
+        if len(poly) >= 3 and _poly_area(poly, exz) > 0:
+            inside.append([tuple(float(w) for w in ws) for ws in poly])
+    return inside, outside
+
+
+def lay_ground_faces(polys, names, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old, lay, skip):
+    """paving-holes-laid: a paving or stone face (material `lay['ground'](name)`, normal y of at least `lay['up']`, not `skip(poly index, first index, corners)`)
+    that lies over laid ground (`lay['squares']`, model units) is cut at every laid sample's lines, all its pieces kept; a vertex strictly inside the laid ground
+    (`lay['y'](x, z)` a height, not None) takes that height, a vertex on the outline keeps its own (no slit against the ground beside it). Returns {(poly, first
+    index): [triangles of vertex ids]}; `pos` gets the new vertices (and the moved heights)."""
+    bounds = square_bounds(lay['squares'])
+    ground_v, other_v = set(), set()
+    for poly, name in zip(polys, names):
+        (ground_v if lay['ground'](name) else other_v).update(poly['faces'])
+    touched, opened = set(), {}
+    for pi, (poly, name) in enumerate(zip(polys, names)):
+        if not lay['ground'](name):
+            continue
+        f = poly['faces']
+        for t in range(0, len(f) - 2, 3):
+            tri = (f[t], f[t + 1], f[t + 2])
+            if skip(pi, t, tri) or sum(nrm[v][1] for v in tri) / 3 < lay['up']:
+                continue
+            xz = [(pos[v][0], pos[v][2]) for v in tri]
+            near = squares_near(lay['squares'], bounds, xz)
+            if not near:
+                continue
+            inside_p, outside_p = split_by_squares(xz, near)
+            if not inside_p:
+                continue
+            out_tris = []
+            for piece in inside_p + outside_p:
+                ids = [mix_vertex(tri, ws, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old) for ws in piece]
+                touched.update(ids)
+                out_tris.extend((ids[0], ids[k], ids[k + 1]) for k in range(1, len(ids) - 1))
+            opened[(pi, t)] = out_tris
+    for v in touched:
+        if v < n_old and (v not in ground_v or v in other_v):
+            continue
+        y = lay['y'](pos[v][0], pos[v][2])
+        if y is not None:
+            pos[v] = (pos[v][0], y, pos[v][2])
+    return opened
 
 
 def clip_below(ys, line):
@@ -1391,7 +1503,7 @@ def two_sided(mat, mask):
 
 
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, water_lift=None, shift=None,
-            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, stand=None, authored=None, cut=None, band=None, band_ground=None, crowns=True,
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, stand=None, authored=None, cut=None, band=None, band_ground=None, lay=None, crowns=True,
             under=None, bridge_band=None, seat_moves_only=False, rock_all=False, water_to=None, water_level=None, tree_clip=None):
     """cut(material, ((x, z) of the three corners in model units)) -> None (the face is drawn whole) or the polygons of it to draw, each a list of
     barycentric weights of the corners ([] draws none): the face is replaced by those pieces, their vertices made between the corners' own
@@ -1756,6 +1868,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             for pi, poly in enumerate(mesh['polys']):
                 mat_name = m['materials'][poly['material']]['name'] or ''
                 f = poly['faces']
+                card = is_cut_card(m['materials'][poly['material']])
+                middles = card_middles([(f[t], f[t + 1], f[t + 2]) for t in range(0, len(f) - 2, 3)], lambda v: (pos[v][0], pos[v][2])) if card else None
                 for t in range(0, len(f) - 2, 3):
                     tri = (f[t], f[t + 1], f[t + 2])
                     if tri[0] in gone:
@@ -1766,7 +1880,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     near = squares_near(open_cut, open_bounds, xz)
                     if not near:
                         continue
-                    pieces, changed = cut_outside_squares(xz, near)
+                    pieces, changed = card_cut(xz, near, middles[t // 3]) if card else cut_outside_squares(xz, near)
                     if not changed:
                         continue
                     if (pi, t) in flagged or (pi, t) in cuts:
@@ -1820,6 +1934,10 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                         continue
                     pieces = clip_below([cols[0][a][1], cols[0][b2][1], cols[0][c][1]], line)
                     face_cuts[(pi, t)] = cut_face_triangles(pieces, (a, b2, c), lambda ids, w: mix_vertex(ids, w, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old))
+        if lay is not None and lay['squares']:
+            # paving-holes-laid (lay_ground_faces): the paving over laid ground is cut at every laid sample's lines and laid on the walked height
+            opened.update(lay_ground_faces(mesh['polys'], [mt['name'] or '' for mt in m['materials']], pos, nrm, colr, uv_ext, col_ext, src_cols, n_old, lay,
+                                           lambda pi, t, tri: tri[0] in gone or (pi, t) in flagged or (pi, t) in cuts or (pi, t) in opened))
         pa = g.acc(pos, 'VEC3', minmax=True)
         na = g.acc(nrm, 'VEC3')
         mask = light_mask(m, mesh, cols, texdir)

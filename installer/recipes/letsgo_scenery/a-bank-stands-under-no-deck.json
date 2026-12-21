@@ -1,0 +1,12 @@
+{
+  "id": "a-bank-stands-under-no-deck",
+  "areas": [
+    "route12",
+    "route13",
+    "ssanne_exterior",
+    "vermilion"
+  ],
+  "changes": "The bank face at a shore stood on the cell line even where the land beside it is a pier's deck with no ground of its own, half a tile in from the deck's edge, and showed under the deck as a torn orange wedge (Vermilion's pier front). A face now stands only at the edge of land that is drawn: none under a deck",
+  "gains": "no torn bank wedge under a pier's front on 4 maps",
+  "at": "1.3.1"
+}

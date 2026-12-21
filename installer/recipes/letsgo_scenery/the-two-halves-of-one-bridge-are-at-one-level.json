@@ -1,0 +1,9 @@
+{
+  "id": "the-two-halves-of-one-bridge-are-at-one-level",
+  "areas": [
+    "route24"
+  ],
+  "changes": "Nugget Bridge is drawn from two Let's Go models, and each half was moved by the height its own ground was raised by along the seam, so the deck and both rails met in a step of 0.07 with no riser, a dark hairline across the bridge. The two halves now move together by the first model's height: the deck and the rails meet.",
+  "gains": "Nugget Bridge's deck and rails are one piece, with no line across them",
+  "at": "1.3.1"
+}

@@ -35,7 +35,6 @@ The rules (design SCENERY-fitted-ten-areas, WORLD-reads-as-it-plays):
 """
 import gc
 import glob
-import glb_stage
 import hashlib
 import struct
 import json
@@ -48,7 +47,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, mips, standing_glb, deck_level  # noqa: E402
+import gate_opening, hole_lay, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, mips, standing_glb, deck_level  # noqa: E402
 import stand_in  # noqa: E402
 import drop_ground  # noqa: E402
 import walk_ground  # noqa: E402
@@ -56,6 +55,8 @@ import ground_cut  # noqa: E402
 import decal_ground  # noqa: E402
 import ground_pictures  # noqa: E402
 import cliff_mesh  # noqa: E402
+import glb_stage  # noqa: E402 (below the path line: Setup's Python is isolated)
+import late_bare  # noqa: E402
 import over_neighbour
 import fence_run
 import building_backs
@@ -527,9 +528,8 @@ def level_rock_borders(fm, grid, res, maps, made, log=print):
 STAIRS = 0x2A      # CE-4: FireRed's rock stairs (a behavior): a rise between two levels, like a ledge, never levelled across
 
 
-def uncut_near_holes(md, fm, w, h, res, grid, offset, cut_mark, walk_holes, log, mid):
-    """ground-holes-uncut: `cut_mark` less the holes `ground_cut.near_holes` frees (terrain.stand_off reads the model's ground under each sample)."""
-    off = terrain.stand_off(md['rec']['m'], md['root'], w, h, res, grid, offset)
+def hole_never(md, fm, w, h, res, cut_mark, walk_holes):
+    """The samples of `cut_mark` no hole rule frees or lays: walk holes, samples under the model's water, ledge and stairs cells."""
     wet = terrain.water_mask([md['rec']['m']], md['root'], w, h, res)
     ledges = {(x, z) for z, row in enumerate(fm['tiles']) for x, t in enumerate(row) if t == 'L'} | set(stairs_cells(fm))
     never = set(walk_holes or ())
@@ -537,11 +537,41 @@ def uncut_near_holes(md, fm, w, h, res, grid, offset, cut_mark, walk_holes, log,
         for i, on in enumerate(row):
             if on and (wet[j][i] or (i // res, j // res) in ledges):
                 never.add((i, j))
-    freed = ground_cut.near_holes(cut_mark, off, never)
+    return never
+
+
+def uncut_near_holes(md, fm, w, h, res, grid, offset, cut_mark, walk_holes, log, mid):
+    """ground-holes-uncut: `cut_mark` less the holes `ground_cut.near_holes` frees (terrain.stand_off reads the model's ground under each sample)."""
+    off = terrain.stand_off(md['rec']['m'], md['root'], w, h, res, grid, offset)
+    freed = ground_cut.near_holes(cut_mark, off, hole_never(md, fm, w, h, res, cut_mark, walk_holes))
     n = sum(map(sum, freed))
     if n:
         log(f"{mid}: ground-holes-uncut: {n} marked sample(s) are no hole: the model's own ground stands within {ground_cut.NEAR} of the walked height under the whole hole")
     return ground_cut.without_freed(cut_mark, freed)
+
+
+def bridge_offset(md):
+    """route24-deck-line: the move onto the map the bridge pieces of model `md` take. A bridge drawn by two models of one Let's Go frame (Nugget Bridge:
+    road024_00 and town004_00, C37) is one bridge at one level: the later model's pieces take the lead model's offset (`md['bridge_lead']`), not the one
+    its own ground was raised by along the seam (which left a step of 0.07 and no riser across the deck and both rails). Any other model: its own."""
+    return (md.get('bridge_lead') or md)['offset']
+
+
+def lay_paving_holes(md, fm, w, h, res, grid, offset, cut_mark, walk_holes, log, mid):
+    """paving-holes-laid: (`cut_mark` less the holes `hole_lay.lay_holes` lays, the `lay` for gf2glb.convert or None): paving and stone over a staying hole is
+    cut at the sample lines and laid on the walked height instead of dropped for the game's sheet."""
+    root = md['root']
+    info = hole_lay.layers(md['rec']['m'], root, w, h, res, offset)
+    laid = hole_lay.lay_holes(cut_mark, info, grid, hole_never(md, fm, w, h, res, cut_mark, walk_holes))
+    n = sum(map(sum, laid))
+    if not n:
+        return cut_mark, None
+    log(f"{mid}: paving-holes-laid: {n} marked sample(s) are no hole: the model's paving or stone over them is laid on the walked height")
+    tx, tz, s = root
+    lay = dict(squares=hole_lay.lay_squares(laid, res, root), ground=hole_lay.paving_kind, up=terrain.STAND_NORMAL,
+               y=lambda x, z, laid=laid, grid=grid, tx=tx, tz=tz, s=s: (terrain.sample(res, grid, x * s + tx, z * s + tz) / s
+                                                                       if hole_lay.inside(laid, res, x * s + tx, z * s + tz) else None))
+    return ground_cut.without_freed(cut_mark, laid), lay
 
 
 def stairs_cells(fm):
@@ -1632,6 +1662,13 @@ def give_low_things(fills, lows, wanted):
         f['was'] = was
         took.add(tuple(f['cell']))
     return took
+
+
+def fills_in_gate_openings(fill_tris, gate_openings):
+    """CAVE-GATE-OPEN-1221: the cells of the fills that have a triangle in a cave gate's opening above its floor. `fill_tris`: [(cell, triangle)] as fill_triangles
+    gives them; `gate_openings`: [(opening, floor)] (gate_opening.opening_of, the ground at the door cell)."""
+    return {tuple(cell) for cell, tri in fill_tris
+            if any(gate_opening.goes(op, fl, sum(v[0] for v in tri) / 3, sum(v[1] for v in tri) / 3, sum(v[2] for v in tri) / 3) for op, fl in gate_openings)}
 
 
 def fills_on_ways(fm, ground, ways, other_tris, fill_tris):
@@ -4091,6 +4128,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         if lead is not None and md is not lead and md['area'] == lead['area'] and md['root'] != lead['root']:
             md['bridge_move'] = ((lead['root'][0] - md['root'][0]) / SCALE, (lead['root'][1] - md['root'][1]) / SCALE)
             md['bridge_rec'] = models.get(md['area'], md['row']['model'], lead['root'])
+            md['bridge_lead'] = lead
     # CE-3: a bridge's deck is the ground of the cells one walks on over it: it goes into the model's height map (where the model has
     # no ground under it, nor does the game fill any), so the seam is levelled to the deck and the player walks on it.
     for md in md_list:
@@ -5029,6 +5067,37 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 if (x1 - x0) <= 10 and (z1 - z0) <= 10:
                     md['gone'] |= keys
                     log(f'{mid}: the model own gate at x {x0:.1f}..{x1:.1f} z {z0:.1f}..{z1:.1f} ({len(keys)} parts) has no way in of FireRed: hidden whole (D-614)')
+    # CAVE-GATE-OPEN-1221: an outdoor cave's gate has its opening between the posts, from the door cell's outer edge back to the gate's back; nothing of the
+    # model's ground or cliffs stands in it above the floor one walks in on (gate_opening). `gate_openings`: [(opening, floor)] for this map's gates.
+    gate_openings = []
+    gate_laid = set()      # the samples a gate's floor was laid on (they wear dirt in the hole picture)
+    if not cave:
+        for at_o, (pl_o, rec_o, d_o) in sorted(pl_of.items()):
+            e_o = next((e for e in all_entries if tuple(e['at']) == at_o), None)
+            if e_o is None or e_o['kind'] != 'cave' or d_o.get('opening') not in gate_opening.OUTWARD:
+                continue
+            src_o, dst_o, k_o = pl_o['src'], pl_o['dst'], pl_o['scale']
+            kx_o, kz_o = pl_o.get('axis') or (1.0, 1.0)
+            tris_o = [tuple((dst_o[0] + k_o * kx_o * (v[0] - src_o[0]), v[1], dst_o[1] + k_o * kz_o * (v[2] - src_o[1])) for v in tri)
+                      for p_o in building_parts(models, rec_o, d_o) if p_o['key'] in pl_o['keep'] for _, tri in p_o['tris']]
+            op_o = gate_opening.opening_of(tris_o, at_o, d_o['opening'])
+            if op_o is None:
+                continue
+            floor_o = terrain.sample(res, grid, at_o[0], at_o[1])
+            gate_openings.append((op_o, floor_o))
+            glb_g = glb_of.get(tuple(at_o))
+            if glb_g and os.path.exists(glb_g):
+                # a gate reads as a way in with a black mouth between its posts: one without a dark piece gets a sheet (gate_opening.dark_sheet)
+                names_g = [m_.get('name') for m_ in scene_ground._read(glb_g)[0].get('materials', [])]
+                sheet_g = gate_opening.dark_sheet(op_o, floor_o, gate_opening.roof_underside(tris_o, op_o, floor_o, max(v[1] for t_ in tris_o for v in t_)), names_g)
+                if sheet_g is not None:
+                    scene_ground.dark_sheet(glb_g, sheet_g['a'], sheet_g['b'], sheet_g['y0'], sheet_g['y1'])
+                    for r_ in entries_out:
+                        if r_['path'].endswith(os.path.basename(glb_g)):
+                            r_['sha256'] = hashlib.sha256(open(glb_g, 'rb').read()).hexdigest()
+                    log(f'{mid}: entry {list(at_o)} (cave): the gate has no dark piece: a dark sheet between its posts, {sheet_g["y0"]:.2f}..{sheet_g["y1"]:.2f} high (CAVE-GATE-OPEN-1221)')
+            log(f'{mid}: entry {list(at_o)} (cave): the gate\'s opening, between its posts at {op_o["lat"][0]:.2f}..{op_o["lat"][1]:.2f} and '
+                f'{op_o["depth"][0]:.2f}..{op_o["depth"][1]:.2f} along the way in, holds none of the model\'s ground or cliffs above the floor {floor_o:.2f} (CAVE-GATE-OPEN-1221)')
     # ledge-slabs (12-21): a ledge row has ONE bank. The cells a Let's Go cliff piece is the drop of are read from the models here (as covered_ledges does for a
     # town); of the rows the piece gives on few cells, the piece is cut from those cells (the game's face is drawn alone there).
     bank_cut = []
@@ -5295,9 +5364,17 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             # ground-holes-uncut (design GROUND-HOLES-1221): a hole the model's own ground stands within NEAR of the walked height under in every one of its
             # samples needs no cut: it stays the model's, whole. Never a walk hole, a sample under the model's water, or a ledge or stairs cell.
             cut_mark = uncut_near_holes(md, fm, w, h, res, grid, md['offset'] + map_offset, cut_mark, walk_holes, log, mid)
+            cut_mark, md['lay'] = lay_paving_holes(md, fm, w, h, res, grid, md['offset'] + map_offset, cut_mark, walk_holes, log, mid)
         if cut_mark is not None:
             # vp-ledge-run-one-drawer: along one ledge run the game's sheet is one piece: the mark is closed between its first and last marked sample
             cut_mark = ground_cut.close_ledge_runs(cut_mark, res, ground_cut.ledge_runs(fm), lambda cx, cz: area_rules.walkable(fm, cx, cz))
+        if cut_mark is not None and gate_openings and not firered:
+            # CAVE-GATE-OPEN-1221: with the hill cut away, the samples between a gate's posts that no ground stands on (`stood`: the model's own ground at the
+            # walking height) are given the door cell's ground and are holes: the game draws its own ground there (hole ground is drawn over blocked cells outdoors)
+            for op_f, floor_f in gate_openings:
+                laid = gate_opening.lay_floor(cut_mark, grid, op_f, floor_f, res, lambda x, z, st=stood: bool(st[min(len(st) - 1, max(0, int((z + 0.5) * res)))][min(len(st[0]) - 1, max(0, int((x + 0.5) * res)))]))
+                gate_laid |= laid
+                log(f"{mid}: a gate's opening: {len(laid)} floorless sample(s) between the posts are given the door cell's ground {floor_f:.2f} (CAVE-GATE-OPEN-1221)")
         md['cut_mark'] = cut_mark
         mark_squares_model = ground_cut.mark_squares(cut_mark, res, (tx, tz, s)) if cut_mark is not None else []
         walls_gone = set()
@@ -5336,6 +5413,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 return False                                                 # CE-3: under a bridge; CE-5: a fountain's own water
             if kind == 'water' and (firered or not water_on(c, tx, tz, wet)):
                 return True                                                  # SF-9; on FireRed's own ground the game draws its water cells
+            if gate_openings and terrain.is_ground(name, cave) and any(gate_opening.goes(op_, fl_, sx, c[2] * s + md['offset'] + map_offset, sz) for op_, fl_ in gate_openings):
+                return True                                                  # CAVE-GATE-OPEN-1221: no ground or cliff stands between a cave gate's posts above its floor
             if bank_cut and name.lower().startswith(CLIFF_MATERIAL) and ledge_rule.in_cut_zone(bank_cut, sx, sz):
                 return True                                                  # ledge-slabs: a ledge row has one bank; this row's is the game's face
             if cut_mark is not None and c[4] is None and terrain.is_ground(name, cave) and ground_cut.layer_past_edge_goes(cut_mark, grid, res, w, h, sx, sz, c[2] * s + md['offset'] + map_offset):
@@ -5372,7 +5451,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 return True
             return False
         dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
-        bridge_dy = (bridge_o if firered else md['offset'] + map_offset) / s     # CE-3: the bridge moves by the map's offset (CE-3c: and by the seams' change of the walk, bridge_band)
+        bridge_dy = (bridge_o if firered else bridge_offset(md) + map_offset) / s     # route24-deck-line: one bridge, one level. CE-3: the bridge moves by the map's offset (CE-3c: and by the seams' change of the walk, bridge_band)
         # BL-3264: a sign moved onto FireRed's sign cell is set on the model's own ground there (apply_shift).
         seat = lambda x, z, old=old, mres=md['res'], tx=tx, tz=tz: terrain.sample(mres, old, x * s + tx, z * s + tz) / s
         seat_keys = {(p['group'], p['first']) for p in rec['wparts'] if world_fit.is_sign(p, md['cave'])}
@@ -5390,7 +5469,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                               water_to=sea_water_to(bool(md.get('own_sea')) and not stand and 'sea_root' not in md and bool(border_sea_cells(fm, maps, open_edge=True) & set(W_cells))), shift=md['shift'], skip_parts=skip,
                               water_level=lake_level_at(lake_levels(bool(md.get('own_sea')) and not (stand or 'sea_root' in md), fm, grid, res, sea=border_sea_cells(fm, maps, open_edge=True) & set(W_cells)), tx, tz),
                               open_cut=cuts, cut_ground=cut_ground,
-                              band=band, band_ground=(lambda n, cave=md['cave']: ground_material(n, cave)) if band else None,
+                              lay=md.get('lay'), band=band, band_ground=(lambda n, cave=md['cave']: ground_material(n, cave)) if band else None,
                               flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, bridge_move=md.get('bridge_move'), soft=scenery_kinds.soft_of(md['cave']), leave_out=gf2glb.is_cave_left_out if md['cave'] else None,
                               bridge_band=(lambda x, z, tx=tx, tz=tz: seam_walk(x * s + tx, z * s + tz) / s) if seam_walk else None,
                               thing_lift=thing_lift, stand=stand_at, authored=authored_at, seat_moves_only=not firered, bend=bend_fn, collapsed=collapsed_fn if bend_fn else None, floor_face=(lambda n, ny, cave=md['cave']: scenery_kinds.is_floor_face(n, ny, cave)) if bent else None,
@@ -5637,6 +5716,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             # hole-picture: each hole sample the model had ground at (the importer cut it, and the game draws it) wears that ground's soil weight
             soil_rows = ground_cut.hole_soil_rows(holes, [terrain.soil_weights(md['rec']['m'], md['root'], w, h, res, md['cave']) for md in md_list], res,
                                                   [lambda x, z, md=md: not area_rules.beyond(md['seam'], x, z) for md in md_list])
+            soil_rows = gate_opening.dirt_rows(soil_rows, gate_laid, w * res, h * res)
             if soil_rows is not None:
                 heights['hole_soil'] = soil_rows
                 log(mid, 'hole samples with the model\'s own soil weight:', sum(1 for r in soil_rows for ch in r if ch != '.'))
@@ -5856,6 +5936,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         ways = area_rules.ways_in(fm)
         others = [t for p_, m_, t in mat_tris if scenery_kinds.is_standing(m_, cave) and not world_fit.walk_through(p_)]
         dropped = fills_on_ways(fm, ground_final, ways, others, fill_triangles(sources, cave)) if sources else set()
+        if sources and gate_openings:      # CAVE-GATE-OPEN-1221: nor does a fill (a rock mound, stretched over its neighbours) stand in a cave gate's opening above its floor:
+            dropped |= fills_in_gate_openings(fill_triangles(sources, cave), gate_openings)      # the whole fill goes, as one that stands on a way in does
         if dropped:
             for f in heights['fill']:
                 if tuple(f['cell']) in dropped and not f.get('low'):
@@ -7211,6 +7293,7 @@ def water_then_walls(out, mids, log=print, step=lambda name: None):
     written, so the walls are written AFTER the water pass over the same maps, in every path of the import."""
     step('water pass')
     water_pass(out, log=print, mids=mids)
+    late_bare.run(out, mids, world(), log=log)      # route12-bridge-end: the LAST pass that changes a map's files (late_bare.py); the walls read the scenes, not the holes
     step('walls')
     write_walls(out, mids, log=log)
 
