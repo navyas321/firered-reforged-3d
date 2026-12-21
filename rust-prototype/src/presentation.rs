@@ -9283,7 +9283,7 @@ mod seam_tint_tests {
         let mut w = world();
         let lone = w.resource_mut::<Assets<Mesh>>().add(tri(vec![[1., 0., 1.], [2., 0., 1.], [1., 0., 2.]]));
         let shared = w.resource_mut::<Assets<Mesh>>().add(tri(vec![[3., 0., 3.], [4., 0., 3.], [3., 0., 4.]]));
-        let want_box = super::drawn_box(w.resource::<Assets<Mesh>>().get(&shared).unwrap()).unwrap();
+        let want_box = super::drawn_box(w.resource::<Assets<Mesh>>().get(&shared).unwrap()).unwrap().expect("the shared mesh draws");
         let (root, [s1, s2]) = scene(&mut w, &lone, &shared);
         let first = run(&mut w, root).expect("the first instance settles").expect("route1 was moved");
         assert_eq!((first.in_place, first.whole), (1, 2), "{first:?}");
