@@ -260,6 +260,7 @@ def same_frame(maps, root, frm, to):
     return (r[0], r[1], s)
 
 
+import seam_blend
 from seam_blend import along_samples, edge_level, BLEND_INSET, blend_at, blend_edges
 
 
@@ -1069,14 +1070,15 @@ def level_with_sea(fm, grid, res, maps, made, log, later, sea):
     water = {k: set(map(tuple, area_rules.cells_of(m, 'W'))) for k, m in maps.items()}
     offset, residuals = edge_level(fm, grid, res, maps, made, log, later, water=water)
     if sea is None:
-        return offset, residuals
+        return offset, seam_blend.walk_residuals(fm, maps, residuals, res)
     walk = {(x, z) for z in range(len(fm['tiles'])) for x in range(len(fm['tiles'][0]))
             if area_rules.walkable(fm, x, z) and fm['tiles'][z][x] != 'W' and fm['tiles'][z][x] != 'L'}
     new = flood_lift(grid, res, offset, sea['level'], water.get(fm['id'], set()), walk, sea['firered'])
     if abs(new - offset) > 1e-9:
         log(f"{fm['id']}: SF-9h land under the sea after its level {offset:+.3f}: the level is {new:+.3f} (the sea stays at {sea['level']})")
         offset, residuals = edge_level(fm, grid, res, maps, made, log, later, water=water, fixed=new)
-    return offset, residuals
+    # BUG-3ef82d8b: the blend is for the walk: only the rows one can walk across keep their residual (seam_blend.walk_residuals).
+    return offset, seam_blend.walk_residuals(fm, maps, residuals, res)
 
 
 BANK = 0.12      # S-17's rim: how far the land at a shore stands over the water's top

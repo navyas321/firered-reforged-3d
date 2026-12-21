@@ -39,7 +39,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit
 # 12-17 (BUG-ddda6afb, design SEAM-RELEASED-MAPS-DESIGN.md): the seam blend is the live importer's own (gf2glb has put ../letsgo on the path);
 # `terrain` and `world_fit` it reads are the modules imported here.
-from seam_blend import edge_level, blend_edges
+from seam_blend import edge_level, blend_edges, walk_residuals
 
 PALLET = (-8.86, 0.09, 0.01)
 MAPS = {
@@ -137,6 +137,7 @@ def main(romfs, out, work):
                 res, old = terrain.heightmap(m, root, w, h)
                 res, new = terrain.firered_ground(fm['tiles'], 0.0, 8)  # 8 per tile: steep terrace faces
                 offset, residuals = edge_level(fm, new, res, maps, made, later=[c['map'] for c in fm['connections'] if c['map'] not in made])
+                residuals = walk_residuals(fm, maps, residuals, res)
                 new = [[round(v + offset, 3) for v in row] for row in new]
                 blend_edges(fm, new, res, residuals)
                 tx, tz, sc = root
