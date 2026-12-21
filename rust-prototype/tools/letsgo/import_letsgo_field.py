@@ -4509,6 +4509,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             cut_mark = ground_cut.keep_covered(cut_mark, stood)
             if kept_marks != sum(map(sum, cut_mark)):
                 log(f"{mid}: holes-paving: {kept_marks - sum(map(sum, cut_mark))} of {kept_marks} marked sample(s) are no hole: the model's own ground already stands at the walking height there")
+        if cut_mark is not None:
+            # vp-ledge-run-one-drawer: along one ledge run the game's sheet is one piece: the mark is closed between its first and last marked sample
+            cut_mark = ground_cut.close_ledge_runs(cut_mark, res, ground_cut.ledge_runs(fm), lambda cx, cz: area_rules.walkable(fm, cx, cz))
         md['cut_mark'] = cut_mark
         mark_squares_model = ground_cut.mark_squares(cut_mark, res, (tx, tz, s)) if cut_mark is not None else []
         walls_gone = set()
