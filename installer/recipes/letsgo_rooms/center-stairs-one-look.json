@@ -1,0 +1,10 @@
+{
+  "id": "center-stairs-one-look",
+  "areas": [
+    "VermilionCity_PokemonCenter_1F",
+    "CeruleanCity_PokemonCenter_1F"
+  ],
+  "changes": "Vermilion's and Cerulean's Pokémon Centers lay the same stairs to the upper floor as every other Center (the gatehouse's railed flight) in place of Red's house's plain brown steps with no rail, which two hand rows had put there",
+  "gains": "one look for the stairs of every Pokémon Center, with its rail",
+  "at": "1.3.1"
+}

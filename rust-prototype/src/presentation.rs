@@ -3515,12 +3515,12 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         }
         frame.spawn(c, meshes, trim.material.clone());
     }
-    // RC-11g: the wall's foot is capped.
-    for b in drawn.iter().filter(|b| b.height == firered_native_prototype::rooms::LEDGE) {
-        let [cx, cz] = b.rect.centre();
-        let [w, d] = b.rect.size();
-        block(c, a, Vec3::new(cx, b.height + 0.02, cz), Vec3::new(w, 0.04, d + 0.04), WOOD);
+    // RC-11g: the wall's foot is capped (room-low-blocks (a): in the wall's own picture, never the plain WOOD colour).
+    let mut caps = Quads { rows: look.wall_rows, ..Default::default() };
+    for b in firered_native_prototype::rooms::ledge_caps(&drawn) {
+        caps.block(b.rect, b.height, look.wall.1);
     }
+    caps.spawn(c, meshes, look.wall.0.clone());
     // RC-16: one mat per doorway, reaching its opening; nothing else beyond the room's last row.
     let doors: Vec<firered_native_prototype::Mat> = plan
         .door_mats
@@ -5640,8 +5640,15 @@ pub(super) fn rebuild(
             spawn_mats(&mut c, &a, &mut meshes, &rest);
             // RC-23: going up, the warp cell's first step is a riser of the stairs' own wood, as wide as the stairs and as high as
             // their first step, joined to them. Going down the first step is the stairwell's rim: nothing is drawn.
-            for (cell, _) in steps.iter().filter(|(c, up)| *up && m.warps.iter().any(|w| w.at == *c && s.world.maps.iter().any(|n| n.id == w.map))) {
-                block(&mut c, &a, Vec3::new(cell.0 as f32, STEP_RISE / 2., cell.1 as f32), Vec3::new(0.96, STEP_RISE, 0.96), WOOD);
+            let up: Vec<Cell> = steps.iter().filter(|(c, up)| *up && m.warps.iter().any(|w| w.at == *c && s.world.maps.iter().any(|n| n.id == w.map))).map(|(c, _)| *c).collect();
+            // room-low-blocks (a): one block to a run of step cells, in the room's wall picture (the stairs' piece is a scene of its own, with no
+            // material of its own to take), never the plain WOOD colour.
+            if let (Some((look, _)), false) = (rooms.look(m), up.is_empty()) {
+                let mut q = Quads { rows: look.wall_rows, ..Default::default() };
+                for r in firered_native_prototype::rooms::step_runs(&up) {
+                    q.block(r, STEP_RISE, look.wall.1);
+                }
+                q.spawn(&mut c, &mut meshes, look.wall.0.clone());
             }
         }
         None => spawn_markers(&mut c, &a, &mut meshes, m),
