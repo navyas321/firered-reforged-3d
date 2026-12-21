@@ -6312,33 +6312,40 @@ def one_level_per_body(out, manifest, maps_, log=print):
 
 
 def over_neighbour_pass(out, manifest, maps_, mids, log=print):
-    """route22-slabs: every outdoor map's ground and rock pieces past its edge over a cell its neighbour lets one walk on, more than 0.6 above the neighbour's ground
-    there, are cut away over that cell (over_neighbour.levels, wet_rules.cut_ground): Route 23's cliff slabs hung over Route 22's paths. A map the run did not make,
-    a released map (its files stay what they were) and a map with no height file are left."""
-    heights = {}
-    for m in manifest:
-        if m in maps_ and os.path.exists(os.path.join(out, m + '_height.json')):
-            try:
-                heights[m] = json.load(open(os.path.join(out, m + '_height.json'), encoding='utf-8'))
-            except ValueError:      # (a made-up file of a test)
-                pass
+    """route22-slabs: EACH MAP DRAWS ITS OWN CELLS (over_neighbour.py). Past its edge, over a cell its neighbour draws itself (walked, or blocked and covered by the
+    neighbour's own height file) and more than 0.6 above the neighbour's ground, a map's ground and rock pieces are cut away; the trees, hedges and boulders that stood on
+    them go; the border gets its face where the cut leaves a step. A map the run did not make, a released map and a map with no height file are left; only the maps in
+    question and their neighbours have their height files read."""
+    heights = over_neighbour.Heights(out)
     for m in sorted(manifest):
-        if (mids is not None and m not in mids) or m not in heights or (MAPS.get(m) or {}).get('released'):
+        if (mids is not None and m not in mids) or m not in maps_ or (MAPS.get(m) or {}).get('released'):
             continue
-        level_of = over_neighbour.levels(maps_[m], maps_, heights)
+        if not any(c['map'] in maps_ for c in maps_[m].get('connections') or ()) or heights.get(m) is None:
+            continue
+        owners = {}
+        level_of = over_neighbour.levels(maps_[m], maps_, heights, owners=owners)
         if not level_of:
             continue
-        cut = 0
+        files = [os.path.join(out, os.path.basename(e['path'])) for e in manifest[m]['scenes']
+                 if os.path.exists(os.path.join(out, os.path.basename(e['path']))) and not e.get('building') and over_neighbour.is_glb(os.path.join(out, os.path.basename(e['path'])))]
+        cut, trees, against = 0, 0, set()
+        for nb in sorted(set(owners.values())):
+            sub = {c: lv for c, lv in level_of.items() if owners[c] == nb}
+            n = sum(wet_rules.cut_ground(f, sub, which=seam_cut_material) for f in files)
+            if n:
+                against.add(nb)
+                cut += n
+                ground = wet_rules.GroundAt(files).at
+                for f in files:
+                    gone, _ = wet_rules.take_trees(f, sub, ground, kinds=('tree', 'hedge', 'boulder'))
+                    trees += len(gone)
         for e in manifest[m]['scenes']:
-            path = os.path.join(out, os.path.basename(e['path']))
-            if os.path.exists(path) and os.path.getsize(path) > 20 and not e.get('building'):      # (a made-up file of a test is no glb)
-                try:
-                    cut += wet_rules.cut_ground(path, level_of, which=seam_cut_material)
-                except (ValueError, struct.error):      # a file that is no glb (a test's made-up one): the water pass says so if it is a real fault
-                    continue
-                e['sha256'] = hashlib.sha256(open(path, 'rb').read()).hexdigest()
+            f = os.path.join(out, os.path.basename(e['path']))
+            if f in files:
+                e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
         if cut:
-            log(f'{m}: {cut} ground or rock piece(s) over a cell a neighbour walks on, more than {over_neighbour.RISE} above its ground, cut away (route22-slabs)')
+            log(f'{m}: {cut} ground or rock piece(s) over a cell a neighbour draws, more than {over_neighbour.RISE} above its ground, cut away; {trees} standing piece(s) with them (route22-slabs)')
+            over_neighbour.border_face_file(out, m, maps_[m], manifest[m], maps_, heights, sorted(against), log=log)
 
 
 def water_then_walls(out, mids, log=print, step=lambda name: None):
