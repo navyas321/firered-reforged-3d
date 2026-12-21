@@ -27,6 +27,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Sevii banks meet the island's grass.** Two Island's canal and One Island's bank have their banks, and on 13 Sevii maps the rock at a sea edge stands down to the sea bed.
 - **Route 6's north end:** pieces of Saffron City's connection road (lawn, paving, terrace) that lay over the way are cut away, and the same cut now applies to every map drawn beside another that FireRed does not join to it, on eleven maps.
 - **Fences, on 35 maps including Routes 8 and 9,** are cut where their row ends, and a fence over a step in the ground is split at the step with each part on its own ground.
+- **A fence at a map's last cell** is cut at that map's own edge instead of reaching a quarter tile over the next map's cell, on 24 maps, among them Saffron City's connection road beside Route 7.
 - **Bank walls** take Let's Go's side picture at its own scale, on 16 maps, where they took the top-down picture.
 - **Route 22 and five more maps:** long thin pieces of ground and rock that reached over the next map's lower cells are cut cell by cell.
 - **Route 1's ledge ends** have an end wall that begins at the ledge's first rise.
