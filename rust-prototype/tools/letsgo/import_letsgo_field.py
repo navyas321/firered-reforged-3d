@@ -96,7 +96,8 @@ _R17_STRIP_ROWS.update({z: (10, 11, 12) for z in (72, 73, 78, 79, 84, 85, 90, 91
 _R17_X17_ROWS = (72, 73, 78, 79, 84, 85, 90, 91)
 _R17_GROUND_X17 = "the model's road has no ground under all of the cell's height samples (rows 72-91 in pairs, x 17: listed by the v0.19.4 report, no cause measured beyond that)"
 _R17_NO_GROUND = {
-    **{(x, z): _R17_GROUND_END for z in range(4) for x in range(2, 15)},
+    **{(x, z): _R17_GROUND_END for z in range(2) for x in range(2, 15)},      # rows 2 and 3: Let's Go's own paving covers them (#1428) but for the five below
+    **{(x, 2): _R17_GROUND_END for x in range(10, 15)},
     **{(x, 158): _R17_GROUND_END for x in (8, 9, 10, 11, 13, 14, 15, 16)},
     **{(x, 159): _R17_GROUND_END for x in range(8, 17)},
     **{(x, z): _R17_GROUND_STRIP for z, xs in _R17_STRIP_ROWS.items() for x in xs},
@@ -3109,11 +3110,12 @@ def lane_census(mid, fm, table, rail_fenced, holes, res, log=print, filled=(), d
         report.append(f"{len(no_fence)} rail cell(s) with no fence {[list(c) for c in no_fence]}")
     if no_ground:
         report.append(f"{len(no_ground)} lane cell(s) with no Let's Go ground {[list(c) for c in no_ground]}")
-    if stale:
+    misses = len(report)
+    if stale:      # a name too many takes nothing away from the map: said, never a stop (12-21: it stopped a whole import after #1428 closed 21 of the holes)
         report.append(f"{len(stale)} cell(s) let off in MAPS that do not miss (take them out) {[list(c) for c in stale]}")
     for line in report:
         log(f"{mid}: lane census REPORT: {line}")
-    if report:
+    if misses:
         raise RuntimeError(f"{mid}: the lane census failed: " + '; '.join(report))
     return report
 
@@ -6450,6 +6452,15 @@ def wet_unit(unit):
     return profile_parts.run_named('wet-' + unit[1], lambda: wet_unit_made(unit))
 
 
+def wet_map(mid, fm):
+    """CAVE-FALLS-STAIRS part W: the map the wet rules read. A model cave (a row of the table, terraced) has its currents and falls as water ('W') for them, as
+    its letters are. A cave the Sevii rules make (sevii_maps, rowless_caves) draws every water cell of area_rules.cave_water as the game's own pond
+    (make_sevii: stand_in.cave_ponds), so the wet rules read it as it is: one sheet a cell, never two."""
+    if fm.get('map_type') == 'MAP_TYPE_UNDERGROUND' and MAPS.get(mid, {}).get('terraced') and mid in plan():
+        return area_rules.cave_wet(fm)
+    return fm
+
+
 def wet_unit_made(unit):
     """One map's wet rules (wet_rules.apply, then record_tops) in a worker process: (map, the log lines, its scenery entry as left, seconds). The map's entry
     goes into a manifest file of its own (`scenery-wet-<map>.json`, removed after), so no two maps write one file; the lines come back to be logged in the
@@ -6464,9 +6475,7 @@ def wet_unit_made(unit):
         json.dump({mid: entry}, fh, indent=1)
     wet_rules.MANIFEST = private
     try:
-        fm_ = maps_[mid]
-        if fm_.get('map_type') == 'MAP_TYPE_UNDERGROUND' and MAPS.get(mid, {}).get('terraced'):
-            fm_ = area_rules.cave_wet(fm_)      # CAVE-FALLS-STAIRS part W: a model cave's currents and falls are water to the wet rules, as 'W' is
+        fm_ = wet_map(mid, maps_[mid])
         sea_ = border_sea_cells(fm_, maps_, open_edge=True) if 'connections' in fm_ else None      # a map of the real world always has them
         ponds_ = frozenset(c for g in area_rules.pond_groups(fm_, sea_) for c in g) if sea_ is not None else frozenset()      # BANK-RING: the waters inside the map (rule P's own gate)
         wet_rules.apply(out, mid, fm_, log=lines.append, maps=maps_, ponds=ponds_)
