@@ -526,6 +526,13 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
                     if read.contains(&(cur.clone(), at, state)) {
                         continue;
                     }
+                    // The Mansion's statue is a switch that turns over at every YES (PokemonMansion_EventScript_SecretSwitch: ResetSwitch when the flag is set).
+                    // Once it is on and the way is still shut, a second read would turn it OFF again, and the error would then be the off state's.
+                    // He leaves it on, so the error names what is still shut with the switch on.
+                    if has(app, "FLAG_POKEMON_MANSION_SWITCH_STATE") && m.signs.iter().any(|s| s.at == at && s.script.ends_with("_EventScript_Statue")) {
+                        diag += &format!(" [{at:?}: the switch is on and stays on]");
+                        continue;
+                    }
                     for n in beside_cells(app, at) {
                         let r = walk_to(app, n);
                         diag += &format!(" [{at:?} from {n:?}: {:?}]", r.as_ref().map_err(|e| e.clone()));
