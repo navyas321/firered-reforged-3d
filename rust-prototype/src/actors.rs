@@ -914,6 +914,10 @@ impl Actors {
     pub fn remove(&mut self, id: u16, state: &mut State) {
         if let Some(a) = self.object(id) {
             a.present = false;
+            // The object is gone and its movement with it (RemoveObjectEventByLocalIdAndMap frees it): a walk under way holds nothing after
+            // this, so the script's end (`busy`) is not held by a person nobody can see.
+            a.task = None;
+            a.walk = Default::default();
             removed(&a.object, state);
         }
     }
