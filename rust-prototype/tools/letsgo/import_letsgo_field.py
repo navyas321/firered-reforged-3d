@@ -6003,6 +6003,28 @@ def add_roof_heights(out, mid):
     os.replace(path + '.part', path)
 
 
+def released_body_cover(out, fms, log=print):
+    """pallet-cube-cells (D-1273, the coordinator's pick): a blocked stone cell of FireRed's building body (door_rule.drawn_body_cells) that the height file of a
+    released map leaves under half covered (cover under 0.5: Let's Go's building is narrower than FireRed's, Pallet's lab 5 cells against 7) is that
+    building's cell: cover 1.0, so the game stands no cube on it. The cell stays blocked; nothing is drawn there."""
+    for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
+        fm = fms[mid]
+        path = os.path.join(out, mid + '_height.json')
+        heights = json.load(open(path, encoding='utf-8'))
+        w = len(fm['tiles'][0])
+        stone = set(fm.get('stone_metatiles') or [])
+        cells = sorted(c for c in door_rule.drawn_body_cells(fm, fms)
+                       if (fm['cells'][c[1] * w + c[0]] & 0x3ff) in stone and heights['cover'][c[1]][c[0]] < 0.5)
+        if not cells:
+            continue
+        for x, z in cells:
+            heights['cover'][z][x] = 1.0
+        with open(path + '.part', 'w') as fh:
+            json.dump(heights, fh)
+        os.replace(path + '.part', path)
+        log(f'{mid}: {len(cells)} blocked stone cell(s) of a building body FireRed has more of than Let\'s Go draws get no cube: {cells}')
+
+
 DOOR_TABLE_ENV = 'FR3D_LETSGO_DOOR_TABLE'
 
 
@@ -6197,6 +6219,7 @@ def main(romfs, out, work, only=None, log=print):
                 # the released importer wrote.
                 for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
                     add_roof_heights(out, mid)
+                released_body_cover(out, world(), log=lambda *a: print(*a, flush=True))      # pallet-cube-cells
                 # find-building-doors-black-holes: the released maps' doors (their files stay byte for byte; the doors are one more scene of each)
                 released_door_panels(out, Models(romfs, work), world(), log=lambda *a: print(*a, flush=True))
                 # scenery.json names each file's sha256: the files written again get theirs (found by rule 19: Pallet Town's and Route 1's
