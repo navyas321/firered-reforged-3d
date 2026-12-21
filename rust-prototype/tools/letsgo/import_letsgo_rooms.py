@@ -3717,12 +3717,13 @@ def counter_bars(name, laid, entry, bare_kinds, dest, released):
     the next one's (0.19.0, the Cerulean Mart, owner 12-05: "FireRed clerk fully enclosed by counter"). A cornered counter the game draws
     with no bar to cut stops the import, naming the room and the piece: its corner would stay open. A counter the game leaves out
     (`left_out`, RC-19) lays no rows and so no corner (its cells show blocks like the rest of it): it needs no bar. `released`: the room
-    is released (frozen)."""
+    is released (frozen).
+    furn-fill-true-size: the bar is cut for every kind with cells to cover, so a run of fill cells is one bar and never one whole piece stretched or crushed to it."""
     cornered = {p["kind"] for p in laid if p.get("group") and not entry["pieces"].get(p["kind"], {}).get("whole")
                 and not left_out(entry["pieces"].get(p["kind"], {}), released)}
     for k in sorted(set(bare_kinds) | cornered):
         art = entry["pieces"].get(k, {})
-        if k == "counter" and art.get("path") and "joined_into" not in art and not art.get("scene"):
+        if art.get("path") and "joined_into" not in art and not art.get("scene") and (k == "counter" or k in bare_kinds):      # furn-fill-true-size: every kind with cells to cover has its bar, not only the counter
             src = os.path.join(dest, os.path.basename(art["path"]))
             run_file = os.path.basename(art["path"])[:-4] + "_run.glb"
             size = room_cover.straight_run(src, os.path.join(dest, run_file))
@@ -4608,6 +4609,19 @@ def make_rooms(run, rooms, log=print, announce=None):
                 item["counted"] = [round(min(1.0, runs_made[0]["want"][0] / runs_made[0]["size"][0]), 3), round(min(1.0, runs_made[0]["want"][1] / runs_made[0]["size"][2]), 3)]
                 item["worst"] = round(min(worst), 3)
                 log(f"rooms: {name}: {kind} fitted to its runs: " + ", ".join(f"{v['want']} -> {v['size']}" for v in runs_made))
+            elif (name, kind) in unbound and info["class"] == "piece" and not frozen(name) and not item.get("joins") and not item.get("whole") and not item.get("scene"):
+                # furn-never-left-out (B): a kind with several runs that no one piece fits within the bound: each run takes the piece scaled whole to ITS size (one file each, the
+                # manifest's `fitted` as the game reads it), never one piece for all of them; `unbound` stays listed as a fault, and the game draws every run.
+                run_sizes = list(dict.fromkeys([tuple(want[:2])] + [tuple(w) for w in wants_of.get(kind, [])]))
+                if len(run_sizes) > 1:
+                    src_file = os.path.join(dest, file)
+                    made_runs = room_cover.run_pieces(src_file, dest, file[:-4], run_sizes)
+                    os.remove(src_file)
+                    item["path"], item["size"] = made_runs[0]["path"], made_runs[0]["size"]
+                    item["fitted"] = made_runs
+                    for k in ("tops", "base_back"):
+                        item.pop(k, None)
+                    log(f"rooms: {name}: {kind} under the bound on its own: each run takes its own piece scaled whole: " + ", ".join(f"{v['want']} -> {v['size']}" for v in made_runs))
             entry["pieces"][kind] = item
             pin_size = pinned.get(name, {}).get("pieces", {}).get(kind, {}).get("size")
             if pin_size and (name, kind) not in thawed and any(abs(a - b) > 0.0015 for a, b in zip(pin_size, item["size"])):

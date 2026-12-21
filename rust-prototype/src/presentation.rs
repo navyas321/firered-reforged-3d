@@ -1436,6 +1436,15 @@ fn fill_run_side(w: f32, d: f32, fit: Vec3, bar: bool, toward: &dyn Fn(firered_n
     });
     sides[0]
 }
+/// furn-fill-true-size: the scale a fill copy is laid at. A whole piece is never crushed or stretched: each side's scale stays inside FILL_SCALE (0.5 to 1.25) and the piece
+/// stands in the middle of its cell or run at that size; a kind's straight bar (cut from the piece's middle to be laid along a run: room_cover.straight_run) may be as long as the
+/// run, its depth inside the bound. Height kept.
+pub(crate) const FILL_SCALE: (f32, f32) = (0.5, 1.25);
+pub(crate) fn fill_scale(ww: f32, dd: f32, size: Vec3, bar: bool) -> Vec3 {
+    let (sx, sz) = (ww / size.x.max(0.01), dd / size.z.max(0.01));
+    let fit = |v: f32| v.clamp(FILL_SCALE.0, FILL_SCALE.1);
+    Vec3::new(if bar { sx } else { fit(sx) }, 1., fit(sz))
+}
 /// 0.17.2: the pieces that cover the blocking cells their kind's piece leaves open (RoomLook::fill): see spawn_room.
 fn spawn_fill(c: &mut Commands, _a: &Art, walls: &mut Quads, m: &firered_native_prototype::Map, plan: &firered_native_prototype::rooms::Plan, look: &models::RoomLook) {
     use firered_native_prototype::rooms::{Class, Rect, Side};
@@ -1500,7 +1509,7 @@ fn spawn_fill(c: &mut Commands, _a: &Art, walls: &mut Quads, m: &firered_native_
             {
                 // The counter's run is one stretched bar; a single cell is one piece squeezed to it. Height kept.
                 let Some((scene, size)) = bar.clone().or_else(|| whole.clone()) else { continue };
-                let scale = Vec3::new(ww / size.x.max(0.01), 1., dd / size.z.max(0.01));
+                let scale = fill_scale(ww, dd, size, bar.is_some());
                 c.spawn((geo(), SceneRoot(scene), Transform::from_translation(Vec3::new(cx, 0., cz) + origin()).with_rotation(rotation).with_scale(scale)));
             }
         }
@@ -10519,5 +10528,27 @@ mod fill_bank_tests {
         slope.insert((1, 0), flat(0.5));
         let banks = fill_banks(&slope);
         assert_eq!(banks, vec![[[0.5, 0.5, -0.5], [0.5, 1.0, 0.5], [0.5, 0.5, 0.5], [0.5, 0.0, -0.5]]]);
+    }
+}
+
+#[cfg(test)]
+mod fill_true_size {
+    use super::*;
+
+    #[test]
+    fn no_fill_copy_is_laid_under_half_or_over_one_and_a_quarter() {
+        // a piece 0.92 by 0.92 on runs of every length and a piece of 5 by 1 on single cells: the telephone's 5.3 and the machine's 0.33
+        for (ww, dd, size) in [(1., 1., Vec3::new(0.3, 1., 0.19)), (1., 1., Vec3::new(3., 1., 3.)), (6., 1., Vec3::new(1., 1., 1.)), (1., 1., Vec3::new(4.93, 1., 1.92)), (0.4, 0.4, Vec3::new(1., 1., 1.))] {
+            let s = fill_scale(ww, dd, size, false);
+            assert!(s.x >= FILL_SCALE.0 && s.x <= FILL_SCALE.1 && s.z >= FILL_SCALE.0 && s.z <= FILL_SCALE.1, "{ww} {dd} {size:?} -> {s:?}");
+            assert_eq!(s.y, 1.);
+        }
+    }
+
+    #[test]
+    fn a_piece_that_fits_is_laid_as_it_is_and_a_bar_runs_the_length_of_its_run() {
+        assert_eq!(fill_scale(1., 1., Vec3::new(1., 1., 1.), false), Vec3::new(1., 1., 1.));
+        let s = fill_scale(7., 0.92, Vec3::new(1., 1., 1.), true);
+        assert!((s.x - 7.).abs() < 1e-5 && s.z >= FILL_SCALE.0 && s.z <= FILL_SCALE.1);
     }
 }
