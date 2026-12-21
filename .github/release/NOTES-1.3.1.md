@@ -48,6 +48,11 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Crossing between maps:** the next maps' scenes are given to the game a frame's budget at a time, nearest first, and stay hidden until they are ready.
 - **Trees no longer hang low leaves over paths.** A crown's low leaves over a cell you walk on are cut on 25 maps, and trees and fences over water you surf on are moved or cut on 8 maps.
 - **The floor under a pond or river is soil or rock, not a lime lawn,** on 13 maps.
+- **Houses Let's Go draws that FireRed has no door for stay where the model has them,** and a building is drawn whole or not at all, on every map.
+- **The floor under caves and the sea is a path, not a cliff's stripes.** Brown and green stripes no longer show through the ladder's shaft in Diglett's Cave and Mt. Ember's Ruby Path, the gaps in Mt. Moon's floor, or as a band at the horizon of the sea maps.
+- **Route 17's fence is a fence,** not a thin flat rail.
+- **Berry Forest's water is one sheet** instead of a dark square for each cell, and every pond wears the same water as the other maps.
+- **Vermilion City's quay has no lime line under your feet** at the end of the deck.
 
 **Rooms**
 
@@ -58,6 +63,11 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Counters, shelves, cupboards and tables along a wall are whole pieces at true size,** in 27 rooms.
 - **Vermilion City's Gym has no disc floating over its machines and no dark slabs on its walls;** the same machine in Five Island's Rocket Warehouse and Rocket Hideout B1F and B3F is mended.
 - **Professor Oak's Lab's round tables show no white folded slab.**
+- **A statue stands whole,** the figure on its pedestal, in six rooms; a gym with no statue of its own takes the League's.
+- **Counters are roofed from end to end,** as in Celadon Department Store 3F, and a shelf that stands free has a back.
+- **A shelf or kitchen unit is never cut through its middle:** Copycat's bookcase and five houses' kitchens are whole.
+- **Blocks and posts in harbour rooms are whole boxes,** not thin partitions with no top, and the water walls have no black strip round them.
+- **Furniture higher than RED's chest is cut away when it stands between the camera and him,** as a wall is: Celadon Mansion's cupboard no longer fills the picture with RED behind it.
 - **A window's glass is no longer a wall's picture.** Lorelei's house, the Safari Zone's entrance, office and rest houses and the 2F of five route gates no longer show a grey glass reflection on their walls, floors or skirting bands, in 14 rooms.
 
 **Setup: what your Update remakes**
