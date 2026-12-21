@@ -2502,30 +2502,36 @@ def beyond_door(part, door, slack=0.05):
     return {'down': z0 >= dz1 - slack, 'up': z1 <= dz0 + slack, 'right': x0 >= dx1 - slack, 'left': x1 <= dx0 + slack}.get(door['opening'], False)
 
 
+BODY_SLIDE_MAX = 0.5      # low-pieces-left: a building slides back for RED's body box by at most this (the table: 0.04 to 0.24 deep)
 SLIDE_STEP, SLIDE_MAX = 0.25, 2.0      # OB-4 (ii): a building slides back along its door's axis in quarter cells, at most two cells (SF-14's FIT_SHIFTS)
 
 
-def slide_back(parts, keep, src, dst, k, ground, fm, free, door, walked_only=True, exits=()):
+def slide_back(parts, keep, src, dst, k, ground, fm, free, door, walked_only=True, exits=(), body=False, kx=1.0, kz=1.0, slide_max=None):
     """OB-4 (ii) (OWN-BUILDINGS-1221): a building whose only cells left on a cell one walks on are covered by parts that lie wholly in front of its door
     (`beyond_door`: Bill's Sea Cottage's deck, 1.5 to 1.8 cells before the door) slides back along the door's axis, away from the entry, by the least
     quarter cells (at most SLIDE_MAX) that leave none, none of the way out's cells (`exits`) under it and, OB-5, no water cell. Returns (dst', dy, cells
-    moved by) or None. `parts`: the kept parts (as placed_cells reads them); the door stays as the model has it, so the door stands that far behind its warp."""
+    moved by) or None. `parts`: the kept parts (as placed_cells reads them); the door stays as the model has it, so the door stands that far behind its warp.
+    `body` (low-pieces-left): the cells to clear are those whose body box the building reaches into (area_rules.placed_box_cells: eaves, a gate's wall 0.04 to 0.24 over
+    a cell's edge), whatever part of it does; the slide is the same."""
     kept = [p for p in parts if p['key'] in keep]
     low = min((v[1] for p in kept for _, tri in p['tris'] for v in tri), default=0.0)      # (every judgement on the whole building's lowest point, as porch_off's)
-    cells, _ = area_rules.placed_cells(kept, src, dst, k, ground, fm, free, low=low, walked_only=walked_only)
+    cells_of = (lambda d_: area_rules.placed_box_cells(kept, src, d_, k, ground, fm, free, low=low, kx=kx, kz=kz, walked_only=walked_only)) if body else \
+        (lambda d_: area_rules.placed_cells(kept, src, d_, k, ground, fm, free, low=low, walked_only=walked_only))
+    cells, _ = cells_of(dst)
     if not cells:
         return None
-    front = [p for p in kept if beyond_door(p, door)]
-    covered = set(area_rules.placed_cells(front, src, dst, k, ground, fm, free, low=low, walked_only=walked_only)[0]) if front else set()
-    if not set(cells) <= covered:
-        return None      # something else than the parts in front of the door is on a cell one walks on: no slide mends it
+    if not body:
+        front = [p for p in kept if beyond_door(p, door)]
+        covered = set(area_rules.placed_cells(front, src, dst, k, ground, fm, free, low=low, walked_only=walked_only)[0]) if front else set()
+        if not set(cells) <= covered:
+            return None      # something else than the parts in front of the door is on a cell one walks on: no slide mends it
     ox, oz = OUTWARD[door['opening']]
-    steps = int(round(SLIDE_MAX / SLIDE_STEP))
+    steps = int(round((SLIDE_MAX if slide_max is None else slide_max) / SLIDE_STEP))
     for n in range(1, steps + 1):
         s_ = n * SLIDE_STEP
         dst_s = (dst[0] - ox * s_, dst[1] - oz * s_)
-        cells_s, dy_s = area_rules.placed_cells(kept, src, dst_s, k, ground, fm, free, low=low, walked_only=walked_only)
-        if not cells_s and not set(exits) & set(area_rules.covered_cells(kept, src, dst_s, k, ground, fm=fm)) and not on_water(kept, src, dst_s, k, ground, fm):
+        cells_s, dy_s = cells_of(dst_s)
+        if not cells_s and not set(exits) & set(area_rules.covered_cells(kept, src, dst_s, k, ground, kx=kx, kz=kz, fm=fm)) and not on_water(kept, src, dst_s, k, ground, fm, kx, kz):
             return dst_s, dy_s, s_
     return None
 
@@ -2666,6 +2672,21 @@ def bound_building(models, cands, entry, fm, ground, log=print, pinned=False):
 
 
 def place_building(models, cands, entry, fm, ground, log=print, pinned=False, taken=(), base=False, r15=False, force=None):
+    """`_place_building`'s placement, slid back where the building reaches into the space RED's body takes over a cell he walks on (low-pieces-left, 1.3.1)."""
+    pl = _place_building(models, cands, entry, fm, ground, log, pinned=pinned, taken=taken, base=base, r15=r15, force=force)
+    if pl is None or base or not fm or not pl.get('keep') or 'rec' not in pl or 'door' not in pl or pl['door'].get('opening') not in OUTWARD or pl.get('cells'):
+        return pl      # (a building that keeps cells under its walls is placed at the entry as it is)
+    parts = [p for p in building_parts(models, pl['rec'], pl['door']) if p['key'] in pl['keep']]
+    kx, kz = pl.get('axis', (1.0, 1.0))
+    slid = slide_back(parts, pl['keep'], pl['src'], pl['dst'], pl['scale'], ground, fm, entry['cells'], pl['door'], walked_only=not r15,
+                      exits=set(exit_cells(fm, entry)), body=True, kx=kx, kz=kz, slide_max=min(SLIDE_MAX, BODY_SLIDE_MAX))
+    if slid is None:
+        return pl
+    log(f'entry {entry["at"]} ({entry["kind"]}): building of {pl["rec"]["name"]} {pl["door"]["node"]} reached into the space RED\'s body takes: slid back {slid[2]} cell(s) along its door (low-pieces-left)')
+    return dict(pl, dst=slid[0], dy=slid[1])
+
+
+def _place_building(models, cands, entry, fm, ground, log=print, pinned=False, taken=(), base=False, r15=False, force=None):
     """SF-4a, SF-4b: the first candidate that, its door on the entry and one scale within a quarter, keeps its walls
     off every cell one walks on; if none can, None: the stand-in (never scaled down below a quarter). A landmark
     (`landmark`) that has its own building keeps it, at the scale that fits. Fence parts on a cell one walks on are
@@ -4257,6 +4278,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     drawn_wet = lambda a, b, c: (water_on_tiles([a, b, c], wet)
                                  or area_rules.cell_of((a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3) in under_bridge)
     harbour_drop = harbour_rules.drop_far_land(fm, bridge_cells) if mid in HARBOUR_MAPS and not firered else None
+    harbour_walk = harbour_rules.walk_cells(fm) if mid in HARBOUR_MAPS and not firered else None     # vermilion-pier-end: a block face between two walked cells is not drawn
     pond_cells = set()
     if dry and not cave and not firered:
         pond_cells = set(dry)
@@ -5252,7 +5274,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 return True                                                  # FireRed's ground (D-184)
             if harbour_drop is not None and harbour_drop(name, cell):
                 return True                                                  # R3: land ends where walking ends
-            if len(c) > 3 and harbour_rules.skirt_over_water(name, [(k[0] * s + tx, k[1] * s + tz) for k in c[3]], fm['tiles']):
+            if len(c) > 3 and harbour_rules.skirt_over_water(name, [(k[0] * s + tx, k[1] * s + tz) for k in c[3]], fm['tiles'], harbour_walk, lambda q: terrain.sample(res, grid, q[0], q[1])):
                 return True                                                  # BUG-1aadb31e: the harbour block's side over FireRed water (a lime bar)
             if cave and kind == 'rock' and cell in exit_cut and (round(c[0], 3), round(c[1], 3), round(c[2], 3)) not in floor_keys:
                 return True                                                  # stills10: a wall over a way out FireRed draws open is cut
@@ -6318,7 +6340,7 @@ def make_exterior(mid, models, out):
                                    if dry_cell(*cell))
             return False
         mx, mz = area_rules.cell_of(c[0] * s + root[0], c[1] * s + root[1])
-        if harbour_rules.skirt_over_water(name, [(k[0] * s + root[0], k[1] * s + root[1]) for k in c[3]], tiles):
+        if harbour_rules.skirt_over_water(name, [(k[0] * s + root[0], k[1] * s + root[1]) for k in c[3]], tiles, walking, lambda q: terrain.sample(res, grid, q[0], q[1])):
             return True                                                      # BUG-1aadb31e: the block's side over FireRed water
         if harbour_rules.stands_on_walk(name, (mx, mz), walking):
             census['off_walk'] += 1

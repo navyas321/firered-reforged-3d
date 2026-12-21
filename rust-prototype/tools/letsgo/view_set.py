@@ -52,9 +52,36 @@ def in_view(maps, start):
     return drawn, around
 
 
+_VIEWS = {}
+
+
+def _views(maps):
+    """{outdoor map id: the maps its in_view draws, [(id, offset in its frame)]}, once for a world (the importer asks for every map in turn)."""
+    held = _VIEWS.get(id(maps))
+    if held is None or held[0] is not maps or held[1] != len(maps):
+        held = (maps, len(maps), {s: in_view(maps, s)[0] for s, m in maps.items() if not m.get('indoor')})
+        _VIEWS.clear()
+        _VIEWS[id(maps)] = held
+    return held[2]
+
+
 def drawn_not_connected(maps, mid):
-    """[(map id, (x, z))]: the outdoor maps the game draws beside `mid` (in_view of `mid`, placed in `mid`'s frame) that FireRed does not connect to it."""
+    """[(map id, (x, z))]: the outdoor maps the game draws together with `mid` that FireRed does not connect to it, placed in `mid`'s frame. route7-under-route6: a
+    pair is drawn together when ANY map a player stands on (`mid` and the other included) draws both, and the other is placed relative to `mid` as in that view; two
+    views that place the pair differently give both. (The game's view is not the same both ways: a player on Route 7 gets Route 6 drawn at (36, 30) because it touches
+    the Saffron Connection; a player on Route 6 does not get Route 7. `mid`'s own view alone cut Route 7 over Route 6 and never Route 6 over Route 7.)"""
     if maps[mid].get('indoor'):
         return []
     joined = {c['map'] for c in maps[mid].get('connections') or ()}
-    return [(k, o) for k, o in in_view(maps, mid)[0] if k != mid and k not in joined and not maps[k].get('indoor')]
+    out = []
+    for view in _views(maps).values():
+        here = next((o for k, o in view if k == mid), None)
+        if here is None:
+            continue
+        for k, o in view:
+            if k == mid or k in joined or maps[k].get('indoor'):
+                continue
+            item = (k, (o[0] - here[0], o[1] - here[1]))
+            if item not in out:
+                out.append(item)
+    return out
