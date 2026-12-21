@@ -2809,8 +2809,12 @@ def fence_trim_of(md, aparts, fm, ground_final, mid, lift=None):
     others = [p for t in area_rules.things(aparts) if t['kind'] in ('building', 'tree', 'prop', 'sign') for p in t['parts'] if p['kind'] in ('building', 'tree', 'prop', 'sign')]
     # rule 0 (OVER-WALKED-CELLS-1221): the fence a gate's or a house's part holds (fence MATERIAL in a part of another kind) is cut as any fence is
     parts += area_rules.fence_material_parts(others, md['cave'])
+    cut = list(area_rules.fence_cut(parts, fm, ground_final, free, lift, others))
+    if md.get('water'):      # pieces-over-water: the fence that stands over water one surfs on is cut as over a cell one walks on, the water's surface the ground
+        view, level = md['water']
+        cut += area_rules.fence_cut([p for p in parts if p['kind'] == 'fence' and p['key'] not in md['shift']], view, lambda x, z: level)
     return {area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE)
-            for tri in area_rules.fence_cut(parts, fm, ground_final, free, lift, others)}
+            for tri in cut}
 
 
 def fence_leftover_trim(md, kept, fm, mid, already=()):
@@ -2843,6 +2847,7 @@ def scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprint
         aparts = tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, md['trim'])
     aparts = prop_fits(md, aparts, placed, fm, ground_final, log, mid, thing_dy, entry_cells, lift)
     aparts = fence_run_fits(md, aparts, fm, ground_final, log, mid, entry_cells, lift)
+    aparts = water_fits(md, aparts, fm, log, mid)
     md['fence_trim'] = fence_trim_of(md, aparts, fm, ground_final, mid, lift)
     if md['fence_trim']:
         log(f"{mid}: {len(md['fence_trim'])} fence triangle(s) over cells one walks on cut away (BUG-2601b098)")
@@ -2869,6 +2874,36 @@ def fence_run_fits(md, aparts, fm, ground_final, log, mid, entry_cells, lift=Non
     for key, f in r['moved'].items():
         md['shift'][key] = (f['dx'] / SCALE, f['dz'] / SCALE, f['kx'], f['kz'], (f['cx'] - tx0) / SCALE, (f['cz'] - tz0) / SCALE)
     return [area_rules.moved_part(p, r['moved'][p['key']]) if p['key'] in r['moved'] else p for p in aparts]
+
+
+def water_fits(md, aparts, fm, log, mid):
+    """pieces-over-water: trees and fences of the model that stand over water one surfs on (area_rules.surfed_cells: a region of FireRed's water with a shore) are treated as over a cell one
+    walks on, with the water's surface (area_rules.water_level) as the ground: a tree is moved, cut by pieces or taken (over_walked_props, the rule of the walked cells; md['shift'],
+    md['prop_trim'], md['over_gone']), a fence is cut in `fence_trim_of` (md['water']); a bank plant that only leans over the shore (under half of a cell's samples) stays, as it does for
+    a walked cell. Boats, piers and buildings on the water are not touched. Not on a cave map, a map in FENCE_CUT_SKIP or one with no water the models draw."""
+    md['water'] = None
+    if md['cave'] or mid in FENCE_CUT_SKIP or not aparts:
+        return aparts
+    view, level = area_rules.water_view(fm), area_rules.water_level(aparts)
+    if view is None or level is None:
+        return aparts
+    md['water'] = (view, level)
+    plants = [p for t in area_rules.things(aparts) if t['kind'] in ('tree', 'fence') for p in t['parts'] if p['kind'] in ('tree', 'fence')]
+    r = area_rules.over_walked_props(plants, view, lambda x, z: level, (), None, None, keep=set(md['shift']), middle_cull=False, movable=('tree',))
+    for line in r['notes']:
+        log(f'{mid}: {line.replace("prop at", "tree over water at")}')
+    tx0, tz0 = md['root'][0], md['root'][1]
+    for key, f in r['moved'].items():
+        md['shift'][key] = (f['dx'] / SCALE, f['dz'] / SCALE, f['kx'], f['kz'], (f['cx'] - tx0) / SCALE, (f['cz'] - tz0) / SCALE)
+    cut = set(r['cut'])
+    md['prop_trim'] = set(md.get('prop_trim') or ()) | {area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE) for tri in cut}
+    md['over_gone'] = set(md.get('over_gone') or ()) | set(r['gone'])
+    out = []
+    for p in aparts:
+        if p['key'] in r['gone']:
+            continue
+        out.append(area_rules.moved_part(p, r['moved'][p['key']]) if p['key'] in r['moved'] else p)
+    return out
 
 
 def prop_fits(md, aparts, placed, fm, ground_final, log, mid, thing_dy, entry_cells, lift=None):
@@ -5492,6 +5527,16 @@ def sevii_wall_cell(fm, x, z, built=()):
     return fm['tiles'][z][x] == 'X' and (x, z) not in built and area_rules.fill_kind(fm, x, z) == 'rock'
 
 
+def sea_beyond_edge(fm):
+    """one-island-bank: `outside(x, z)` for cliff_mesh.mesh_faces: whether a cell outside the map is sea: the map's edge it lies past is half water or more (the sea goes on past the
+    border: the ground past a sea border is sea). A rock cell on that edge then has a side to the sea, which stands down to the bed like any side beside water."""
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    half = lambda cells: 2 * sum(1 for c in cells if c == 'W') >= len(cells)      # the edge is sea when half of its cells or more are water (a canyon's one pool is not a sea)
+    edges = {'west': half([fm['tiles'][z][0] for z in range(h)]), 'east': half([fm['tiles'][z][w - 1] for z in range(h)]),
+             'north': half(fm['tiles'][0]), 'south': half(fm['tiles'][h - 1])}
+    return lambda x, z: edges['west'] if x < 0 else edges['east'] if x >= w else edges['north'] if z < 0 else edges['south'] if z >= h else False
+
+
 def made_rock_cells(fm, built=()):
     """BUG-2561de2a: [[x, z]] of the cells sevii_ground draws as a cliff wall, written to the height file as `made_rock`: the game's camera boom stops at them (`clear_boom`),
     as the cover the same cells carry would let it pass them as a thing that fades."""
@@ -5542,7 +5587,7 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print):
         plain_ = {(x, z, (dx, dz)) for z in range(h) for x in range(w) if rock(x, z) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)) if (x + dx, z + dz) in ways_}
         made_, meshes_, grid_ = cliff_mesh.mesh_faces(fm, ground, looks, rock, templates, made_faces=stand_in.made_faces, wall_runs=stand_in.wall_runs,
                                                       grass=lambda x_, z_: stand_in.cell_class(fm, x_, z_) == 'grass', plain=plain_,
-                                                      water=lambda x_, z_: fm['tiles'][z_][x_] == 'W', bed=SEA_LEVEL - SEA_BED_UNDER)      # BUG-6660a320: a side beside water stands down to the bed      # BUG-a30905d0: only a lowest band on grass wears the green piece
+                                                      water=lambda x_, z_: fm['tiles'][z_][x_] == 'W', bed=SEA_LEVEL - SEA_BED_UNDER, outside=sea_beyond_edge(fm))      # BUG-6660a320: a side beside water stands down to the bed      # BUG-a30905d0: only a lowest band on grass wears the green piece
         log(f"{mid}: the walls are the donor's cliff pieces on one band grid: {grid_['n']} bands of {grid_['bh']:.3f} to the wall height, {grid_['steps']} sides between walls of two heights, {sum(len(v) for v in meshes_.values())} triangles")
     else:
         made_ = stand_in.terraced_faces(fm, ground, looks, rock)      # the donor has no cliff pieces: the hillside in terraces (made_faces' one face when it has one cliff picture)

@@ -1,0 +1,21 @@
+{
+  "id": "a-rock-at-a-sea-edge-stands-down-to-the-bed",
+  "areas": [
+    "cape_brink",
+    "five_island",
+    "five_isle_meadow",
+    "kindle_road",
+    "one_island",
+    "sevault_canyon",
+    "seven_island",
+    "seven_island_trainer_tower",
+    "six_island",
+    "tanoby_ruins",
+    "three_isle_port",
+    "treasure_beach",
+    "two_island"
+  ],
+  "changes": "The rock cells on a Sevii map's last row or column, where the sea goes on past the border, had no side facing the sea, so the island's rock stood as a lid with its foot hanging half a tile over the water. That side is now made and stands down to the sea bed like every other side beside water.",
+  "gains": "no sky under the cliff foot at the edge of the island maps",
+  "at": "1.3.1"
+}
