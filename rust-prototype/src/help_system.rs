@@ -70,6 +70,25 @@ pub fn context_for_map(source: &str, indoor: bool, surfing: bool, tanoby: bool) 
     }
 }
 
+/// What the game is doing when L / R (here F) is pressed, as far as FireRed's HelpSystem_Disable / HelpSystem_Enable pairs tell: the help is off from the start of a battle's
+/// transition (battle_setup.c Task_BattleStart), through an egg's hatching (daycare.c) and an evolution (evolution_scene.c, back on at the move it learns), through the
+/// SEAGALLOP's crossing (seagallop.c) and on the title screen (title_screen.c); the link's pairs (cable_club.inc, trade_scene.c, union_room_chat.c) have no counterpart here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Moment {
+    pub title: bool,
+    /// From the battle transition's first frame until the battle is over and the field is back.
+    pub battle_or_transition: bool,
+    /// The egg hatching or the evolution scene is up.
+    pub hatching_or_evolving: bool,
+    /// A script is running (the ferry's crossing among them). FireRed turns the help off only for the ferry; here every script holds the field, which is the stricter rule.
+    pub scripted: bool,
+}
+
+/// gHelpSystemEnabled for this moment.
+pub fn enabled_at(m: Moment) -> bool {
+    !(m.title || m.battle_or_transition || m.hatching_or_evolving || m.scripted)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,5 +222,17 @@ mod tests {
         assert!(ruins && names.len() == 7 && names[0].contains("Monean"), "{names:?}");
         assert_eq!(context_for_map(names[0], false, false, false), OVERWORLD);
         assert_eq!(context_for_map(names[0], false, false, true), DUNGEON);
+    }
+    #[test]
+    fn the_help_is_off_exactly_where_firered_turns_it_off() {
+        assert!(enabled_at(Moment::default()), "walking in the field: on");
+        for (name, m) in [
+            ("the title screen", Moment { title: true, ..Moment::default() }),
+            ("the battle's transition and the battle", Moment { battle_or_transition: true, ..Moment::default() }),
+            ("an egg hatching or an evolution", Moment { hatching_or_evolving: true, ..Moment::default() }),
+            ("a script, the ferry's crossing among them", Moment { scripted: true, ..Moment::default() }),
+        ] {
+            assert!(!enabled_at(m), "{name}: off");
+        }
     }
 }

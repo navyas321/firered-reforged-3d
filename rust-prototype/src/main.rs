@@ -1875,7 +1875,10 @@ fn input(
         p.reset_pending = false;
     }
     // F (RT on a controller; FireRed's R button) opens the HELP SYSTEM in the field, in the context of the map (help_screen::open_from_menu reads the request).
-    if keys.just_pressed(team_screen::NICKNAME_KEY) && !p.menu && !director.opening() && !battle.active && field_free(&p, &s, &session, &field) {
+    // The help is off where FireRed turns it off (help_system::enabled_at): the title, a battle and its transition, a hatching or evolution, a script. The other screens
+    // never reach here (they hold the field above).
+    let moment = help_system::Moment { title: p.title, battle_or_transition: battle.active || director.opening(), hatching_or_evolving: evo.blocks_field(), scripted: !field_free(&p, &s, &session, &field) };
+    if keys.just_pressed(team_screen::NICKNAME_KEY) && !p.menu && help_system::enabled_at(moment) {
         menu.help_request = true;
     }
     // F1 (View on a controller) hides or shows the text box while exploring. It has no effect
