@@ -732,6 +732,8 @@ def straighten_risers(fm, grid, level, res, cap=CENTRE_STEP, log=print, skip=(),
         if not cells:
             break
         for (x, z) in cells:
+            centre = terrain.sample(res, grid, x, z)
+            written = []
             for j in range(z * res, (z + 1) * res):
                 for i in range(x * res, (x + 1) * res):
                     if keep is not None and keep(i, j):
@@ -739,6 +741,13 @@ def straighten_risers(fm, grid, level, res, cap=CENTRE_STEP, log=print, skip=(),
                     v = height((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5)
                     if v is not None:
                         grid[j][i] = round(v, 3)
+                        written.append((i, j))
+            if made is not None and any(seam(i, j) for j in range(z * res, (z + 1) * res) for i in range(x * res, (x + 1) * res)):
+                # border-step-r22: a cell on a border whose neighbour is made keeps its centre exactly (the mean of its four middle samples moved by a sixteenth
+                # of the line's slope, which put a step settle_borders had left at 0.249 back to 0.256): what the line moved is given back to the cell's samples.
+                back = centre - terrain.sample(res, grid, x, z)
+                for i, j in written:
+                    grid[j][i] = round(grid[j][i] + back, 3)
         done |= cells
     if done:
         log(f"{fm['id']}: {len(done)} walked cell(s) the levelling moved held a step of over {cap} inside; their ground is the straight line between the cell centres")
