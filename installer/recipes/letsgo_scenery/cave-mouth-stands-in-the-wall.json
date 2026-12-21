@@ -1,0 +1,10 @@
+{
+  "id": "cave-mouth-stands-in-the-wall",
+  "areas": [
+    "digletts_cave_north_entrance",
+    "digletts_cave_south_entrance"
+  ],
+  "changes": "In the two small rooms at the ends of Diglett's Cave the cave gate stood on the floor: its legs and walls covered cells one walks on, so the hero walked through them. The gate now stands in the wall at its door, as deep as the wall, and covers no cell one walks on.",
+  "gains": "the hero no longer walks through the cave gate in Diglett's Cave's entrance rooms",
+  "at": "1.3.0"
+}

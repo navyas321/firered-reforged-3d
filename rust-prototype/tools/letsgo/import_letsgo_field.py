@@ -46,7 +46,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, mips, standing_glb  # noqa: E402
+import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, mips, standing_glb  # noqa: E402
 import stand_in  # noqa: E402
 import drop_ground  # noqa: E402
 import walk_ground  # noqa: E402
@@ -3050,6 +3050,8 @@ def door_panel_entry(mid, jobs, models, out, log, fm):
             rep['paired'] += 1
             lo, hi = [[round(p + sc * dm['unit'] * b, 3) for p, sc, b in zip(point[:3], point[3], bound)] for bound in dm['bounds']]
             panel_of[panel] = dict(cells=[list(c) for c in animated], facing=facing, sliding=sliding, box=dict(lo=lo, hi=hi))
+            if dm.get('leaves'):      # the door model has a motion file: the panel's leaves move as it moves them (door_panels.motion); else one piece, as before
+                panel_of[panel].update(leaves=json.loads(json.dumps(dm['leaves'])), length=dm['length'])
             records.setdefault(dm['file'], []).append(panel_of[panel])
     path = os.path.join(out, '%s_doors.glb' % mid)
     log(f"{mid}: door panels: {rep['paired']} set, {len(rep['frames_without'])} doorway frame(s) with no door instance, "
@@ -6206,12 +6208,28 @@ def water_pass(out, log=print, mids=None):
             log(line)
         end_step_line(f'field: wet rules {unit[1]} took {result[3]:.1f} s')
 
-    for mid, _, entry, _ in par.run_ordered(wet_unit, units, started=started, finished=finished, memory=True, initializer=pool_world, initargs=(maps_,)):
+    for mid, _, entry, _ in par.run_ordered(wet_unit, units, started=started, finished=finished, memory=True, initializer=pool_world, initargs=(maps_,), longest_first=lambda unit: water_pass_size(out, unit[2])):
         manifest[mid] = entry
     path = os.path.join(out, 'scenery.json')
     with open(path + '.part', 'w', encoding='utf-8') as fh:
         json.dump(manifest, fh, indent=1)
     os.replace(path + '.part', path)
+
+
+def water_pass_size(out, entry):
+    """How much a map's wet rules have to read, for the order the maps are handed to the pool (par.run_ordered `longest_first`): the bytes of the files its
+    scenery entry names that the rules read (its ground, its water and the rest of its scenes), not the ones the rules write themselves (bed, bank, foam,
+    skirt). Nothing measured in the run; a file that is not there counts nothing."""
+    total = 0
+    for scene in entry.get('scenes', []):
+        name = os.path.basename(scene['path'])
+        if name.endswith(('_bed.glb', '_bank.glb', '_foam.glb', '_skirt.glb')):
+            continue
+        try:
+            total += os.path.getsize(os.path.join(out, name))
+        except OSError:
+            pass
+    return total
 
 
 POOL_WORLD = None      # the world table a pool worker was started with (pool_world): handed over once per worker, not read again for each map
@@ -6250,6 +6268,7 @@ def wet_unit_made(unit):
         wet_rules.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)
         wet_rules.record_tops(out, mid, maps_[mid], log=lines.append)
         riser_skirt.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # BUG-566bf2ad: the skirt under an open rim, the map's own files only
+        cave_mouth.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # BUG-3d511dda: a cave mouth over the floor of an underground room is set into the wall
         entry = json.load(open(path, encoding='utf-8'))[mid]
     finally:
         wet_rules.MANIFEST = 'scenery.json'
