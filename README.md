@@ -40,7 +40,7 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 - **FireRed's sounds.** FireRed's own sound effects, fanfares and Pokémon cries, made from your own copy of the game, in the menus, the story's scenes and battles.
 - **A start screen and three save files.** NEW GAME starts the story; CONTINUE plays on from your newest save, and LOAD GAME shows your three saves and the autosave.
 - **FireRed's menu in a modern look.** The start menu shows your team with their pictures and opens each Pokémon's summary, the Bag, the Pokédex, your Trainer Card and OPTION, in FireRed's own words.
-- **Made for a controller, sharp on any screen.** Xbox and PlayStation controllers work without any setup and every prompt shows the button in your hands. Borderless fullscreen draws the world at your screen's own resolution, up to 4K.
+- **Made for a controller, sharp on any screen.** Xbox and PlayStation controllers work without any setup and every prompt shows the button in your hands. The game starts in borderless fullscreen, which draws the world at your screen's own resolution, up to 4K.
 - **An automatic play test.** A play test walks the whole story from the start, photographs the maps it reaches and writes down the bugs it hits, so faults are found by playing and not only by people reporting them. If the game ever closes by itself, the next start says so and offers to report it.
 - **One file to install.** Download one file and open it: setup takes your own copies of the games and does the rest.
 
@@ -48,7 +48,7 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 
 <table>
 <tr><td width="50%"><img src="docs/screenshots/readme-1.jpg" width="100%" alt="Route 1: wild Pokémon in the tall grass, seen from beside RED"><br><sub>Wild Pokémon out in Route 1's grass</sub></td><td width="50%"><img src="docs/screenshots/readme-2.jpg" width="100%" alt="Viridian Forest: light through the trunks and canopy"><br><sub>Light through Viridian Forest's trees</sub></td></tr>
-<tr><td width="50%"><img src="docs/screenshots/readme-3.jpg" width="100%" alt="A battle on Route 24's Nugget Bridge, the trainers watching"><br><sub>A battle on the spot, people watching</sub></td><td width="50%"><img src="docs/screenshots/readme-4.jpg" width="100%" alt="RED surfing on LAPRAS across the open sea"><br><sub>Surfing LAPRAS across the open sea</sub></td></tr>
+<tr><td width="50%"><img src="docs/screenshots/readme-3.jpg" width="100%" alt="A battle in the open, the trainers watching"><br><sub>A battle on the spot, people watching</sub></td><td width="50%"><img src="docs/screenshots/readme-4.jpg" width="100%" alt="RED surfing on LAPRAS across the open sea"><br><sub>Surfing LAPRAS across the open sea</sub></td></tr>
 <tr><td width="50%"><img src="docs/screenshots/readme-5.jpg" width="100%" alt="RED riding ARCANINE along Route 4"><br><sub>Riding ARCANINE along Route 4</sub></td><td width="50%"><img src="docs/screenshots/readme-6.jpg" width="100%" alt="Route 4 at night"><br><sub>Night falls on Route 4</sub></td></tr>
 <tr><td width="50%"><img src="docs/screenshots/readme-7.jpg" width="100%" alt="Inside Viridian City's Pokémon Center: the nurse, the machine, the counter"><br><sub>Inside Viridian City's Pokémon Center</sub></td><td width="50%"><img src="docs/screenshots/readme-8.jpg" width="100%" alt="The S.S. ANNE at Vermilion's pier"><br><sub>The S.S. ANNE at Vermilion's pier</sub></td></tr>
 </table>
@@ -135,7 +135,7 @@ Without any of them you can still play: the towns and routes show with simpler 3
 | Delete a save (LOAD GAME) | Delete | X |
 | Report a problem | F8 | Hold both sticks in for a second |
 | Game speed 1x / 2x / 4x | Z | Hold L3 (press the left stick in) |
-| Fullscreen on or off | F12 (or F11, or Alt+Enter) | Hold View |
+| Fullscreen on or off | F11 (or F12, or Alt+Enter) | Hold View |
 | Hide or show the text box | F1 | LT |
 | Use a registered item (up to four; the D-pad picks), such as the BICYCLE | N | Tap View |
 | Yes / No | 1 / 2 | A / B |
@@ -167,7 +167,7 @@ With the Modern rules **AUTOSAVE** is on: the game also keeps a copy of its own 
 Your Let's Go files were added by an older version. Open **FireRed Reforged 3D Setup** from the Start menu and click **Add or change game files**: it says *Added by an older version* and names what choosing your files again adds. Choose your Let's Go files and keys again and click **Add files**.
 
 **How do I go fullscreen?**
-Press F12 (or hold View on a controller). If Steam takes F12 for screenshots, use F11 instead. The game remembers your choice. You can also tick *Play in fullscreen* at the end of setup.
+The game starts fullscreen. Press F11 (or F12, or Alt+Enter, or hold View on a controller) to switch, and the bar at the bottom of the world shows the key. If Steam takes F12 for screenshots, use F11. The Fullscreen row under Display in the options follows, and the game remembers your choice. The *Play in fullscreen* box at the end of setup is ticked.
 
 **The game closed with an error right after I started it.**
 This is a fault we know of and have not fixed yet: when the graphics card is busy with other programs, the graphics driver can drop the game in its first second. Start it again. Nothing is lost: it happens before the game has loaded your save. If it keeps happening, open OPTION, DISPLAY and turn **GPU PREPROCESSING** to OFF; the change takes effect the next time you start the game.
