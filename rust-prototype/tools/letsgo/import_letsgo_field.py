@@ -1801,6 +1801,24 @@ def join_heights(models, res, w, h, rows=3):
     return grid
 
 
+def seam_band(md, joined, res, rows=3):
+    """route18-model-seam: how far a point of a model's ground piece within `rows` tiles of the model's seam (either side of it: a transition card reaches half a
+    tile past) lies from the walked height there, as a function (x, z) of tile coordinates; None for a model with no seam. `joined` is `join_heights`' grid.
+    join_heights blends only the WALKED height over the seam (and keeps two sea models' step, SF-9h), so the model's own ground stood 0.17 over and under what one
+    walks on at Route 18's x 34.5 and a card of one model hung 0.36 over the other. The ground pieces in the band take the walked height, as the map border's
+    band does (D-1016 b)."""
+    seam = md.get('seam')
+    if not seam:
+        return None
+
+    def delta(x, z):
+        d = seam_distance(seam, x, z)
+        if d is None or not -rows < d < rows:
+            return 0.0
+        return terrain.sample_lerp(res, joined, x, z) - (terrain.sample_lerp(res, md['grid'], x, z) + md.get('offset', 0.0))
+    return delta
+
+
 def ledge_trenches(fm, grid, res):
     """#755: the ledge cells where the ground dips and rises again before the jump edge. Along every line of samples toward the drop, from the
     upper cell's centre to the cell's jump edge, a low sample below the ground one stands on (the upper cell's centre, where FireRed stands
@@ -5463,7 +5481,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             cuts += [((x0 - fx) / fs, (x1 - fx) / fs, (z0 - fz) / fs, (z1 - fz) / fs) for x0, x1, z0, z1 in edge_squares]
         cut_ground = ((lambda n, ny, cave=md['cave']: terrain.is_ground(n, cave) or (cave and scenery_kinds.kind(n) == 'rock' and scenery_kinds.is_floor_face(n, ny, cave)))
                       if md['cave'] else (lambda n, ny, marked=bool(mark_squares_model): seam_cut_material(n) and not (marked and scenery_kinds.standing_piece(n) == 'boulder'))) if cuts else None
-        band = (lambda x, z, tx=tx, tz=tz: blend_at(fm, band_residuals, x * s + tx, z * s + tz) / s) if band_residuals else None
+        seam_delta = seam_band(md, own_grid, res) if len(md_list) > 1 else None
+        band = ((lambda x, z, tx=tx, tz=tz: (blend_at(fm, band_residuals, x * s + tx, z * s + tz) if band_residuals else 0.0) / s + (seam_delta(x * s + tx, z * s + tz) / s if seam_delta else 0.0))
+                if (band_residuals or seam_delta) else None)
         gf2glb.SEATED[0] = 0
         info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, tree_clip=tree_clip, lift=lift, water_lift=own_water_lift(md.get('own_sea'), (bridge_o if firered else md['offset'] + map_offset), bool(border_sea_cells(fm, maps, open_edge=True) & set(W_cells))),
                               water_to=sea_water_to(bool(md.get('own_sea')) and not stand and 'sea_root' not in md and bool(border_sea_cells(fm, maps, open_edge=True) & set(W_cells))), shift=md['shift'], skip_parts=skip,
@@ -7254,7 +7274,7 @@ def border_unit(unit):
         return [], {}
     files = [os.path.join(out, os.path.basename(e['path'])) for e in scenes
              if os.path.exists(os.path.join(out, os.path.basename(e['path']))) and not e['building'] and over_neighbour.is_glb(os.path.join(out, os.path.basename(e['path'])))]
-    cut, trees = 0, 0
+    cut, trees, paved_cut = 0, 0, 0
     with glb_stage.staging():
         ground = None      # the ground the files draw, read again only after a cut changed it (a tree taken never does)
         for nb in sorted(set(owners.values())):
@@ -7274,6 +7294,14 @@ def border_unit(unit):
                 for f in files:
                     gone, _ = wet_rules.take_trees(f, sub, ground, kinds=('tree', 'hedge', 'boulder'))
                     trees += len(gone)
+        # indigo-floating-steps: a stair, paving or stone piece of this map over a cell a neighbour draws itself (a cell of `level_of`) goes whatever its height (no RISE test)
+        # and whatever that cell wears: the neighbour's own ground is the floor there and a tread standing over it floats (Indigo Plateau's south treads over Route 23;
+        # Saffron Connection's step group over Route 5's lawn)
+        psub = over_neighbour.drawn_levels(level_of)
+        if psub:
+            n = sum(wet_rules.cut_ground(f, psub, which=lambda own: scenery_kinds.kind(own) in ('paving', 'rock')) for f in files)
+            paved_cut = n
+            cut += n
     shas = {e['path']: hashlib.sha256(open(os.path.join(out, os.path.basename(e['path'])), 'rb').read()).hexdigest()
             for e in scenes if os.path.join(out, os.path.basename(e['path'])) in files}
     lines = [f'{m}: {cut} ground or rock piece(s) over a cell a neighbour draws, more than {over_neighbour.RISE} above its ground, cut away; {trees} standing piece(s) with them (route22-slabs)'] if cut else []

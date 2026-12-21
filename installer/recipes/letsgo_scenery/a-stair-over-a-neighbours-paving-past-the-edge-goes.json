@@ -1,0 +1,30 @@
+{
+  "id": "a-stair-over-a-neighbours-paving-past-the-edge-goes",
+  "areas": [
+    "cerulean",
+    "cinnabar_island",
+    "indigo_plateau",
+    "lavender",
+    "pewter",
+    "route11",
+    "route12",
+    "route13",
+    "route15",
+    "route21_north",
+    "route21_south",
+    "route22",
+    "route23",
+    "route24",
+    "route3",
+    "route4",
+    "route6",
+    "route7",
+    "route9",
+    "saffron_connection",
+    "vermilion",
+    "viridian"
+  ],
+  "changes": "Where a map's own stairs, paving or stone run past its edge over cells the next map draws itself, the treads stood over that floor as thin slabs in the air (Indigo Plateau's south steps over Route 23, Saffron Connection's steps over Route 5's lawn). The pieces of stone and paving past the edge over a cell the next map draws now go, at whatever height and whatever the cell wears.",
+  "gains": "The way up to the Pokemon League no longer has treads floating over the paving before it",
+  "at": "1.3.2"
+}
