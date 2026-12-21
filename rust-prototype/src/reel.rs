@@ -17,7 +17,7 @@ use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use firered_native_prototype::core::{OtId, Pokemon};
 use firered_native_prototype::route::{route, At};
-use firered_native_prototype::{Cell, World, EAST, NORTH, SOUTH};
+use firered_native_prototype::{Cell, World, EAST, NORTH, SOUTH, WEST};
 use std::path::PathBuf;
 
 /// A place a shot walks to: a map and a cell on it.
@@ -48,6 +48,17 @@ pub(super) enum Event {
     Card,
 }
 
+/// How a battle take ends (REEL-2-PLAN section 6): the marks it writes to frames.txt are `hit-N` (the lead's Nth hit), `foe-hit-N`, `faint-N` and `battle-won`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum End {
+    /// The lead's first hit (the first reel's take).
+    Hit,
+    /// The first Pokemon to faint.
+    Faint,
+    /// The battle is won (the foe has no Pokemon left).
+    Won,
+}
+
 /// One shot of the reel. The shot is filmed as a whole take (it ends when it has walked its last waypoint, turned and filmed `tail` more
 /// frames) and cut by `frames.txt`; `cut_seconds` is the length the cut keeps (the sum with the cards and BILL's is checked against 60 to 90 s).
 pub(super) struct Shot {
@@ -69,8 +80,13 @@ pub(super) struct Shot {
     pub event: Event,
     /// A Pokemon put in the team after the follower (the trade's ABRA).
     pub party_extra: Option<&'static str>,
-    /// The lead's only move (a water move for the gym shot); None leaves the moves of its level.
-    pub lead_move: Option<&'static str>,
+    /// The lead's moves, in the order a battle plays them (one a turn, then round again; the lead is given exactly these, key Digit1 to Digit4); empty
+    /// leaves the moves of its level and plays the first.
+    pub moves: &'static [&'static str],
+    /// A Pokemon (species, level) made by the game's own wild-Pokemon maker and put FIRST in the team: the one that fights. None: the follower leads.
+    pub lead: Option<(&'static str, u8)>,
+    /// How a battle take ends: at the lead's first hit, at the first faint, or when the battle is won.
+    pub end: End,
     /// Frames the event may take (the chase, the battle's opening, the trade's scene): counted in the take's bound.
     pub event_frames: u32,
     /// A battle's shot (a wild one, a gym's): the reel's Gym Leader theme starts on the cut into the first of them.
@@ -100,7 +116,9 @@ pub(super) const SHOTS: [Shot; 9] = [
         sound: Sound::Effects,
         event: Event::None,
         party_extra: None,
-        lead_move: None,
+        moves: &[],
+        lead: None,
+        end: End::Hit,
         event_frames: 0,
         battle: false,
         hold: 0,
@@ -119,7 +137,9 @@ pub(super) const SHOTS: [Shot; 9] = [
         sound: Sound::Effects,
         event: Event::None,
         party_extra: None,
-        lead_move: None,
+        moves: &[],
+        lead: None,
+        end: End::Hit,
         event_frames: 0,
         battle: false,
         hold: 0,
@@ -140,7 +160,9 @@ pub(super) const SHOTS: [Shot; 9] = [
         sound: Sound::Effects,
         event: Event::None,
         party_extra: None,
-        lead_move: None,
+        moves: &[],
+        lead: None,
+        end: End::Hit,
         event_frames: 0,
         battle: false,
         hold: 0,
@@ -162,7 +184,9 @@ pub(super) const SHOTS: [Shot; 9] = [
         sound: Sound::Effects,
         event: Event::None,
         party_extra: None,
-        lead_move: None,
+        moves: &[],
+        lead: None,
+        end: End::Hit,
         event_frames: 0,
         battle: false,
         hold: 0,
@@ -183,7 +207,9 @@ pub(super) const SHOTS: [Shot; 9] = [
         sound: Sound::Effects,
         event: Event::Talk { stand: Cell(7, 3), face: NORTH },
         party_extra: Some("ABRA"),
-        lead_move: None,
+        moves: &[],
+        lead: None,
+        end: End::Hit,
         event_frames: 2400,
         battle: false,
         hold: 0,
@@ -204,7 +230,9 @@ pub(super) const SHOTS: [Shot; 9] = [
         sound: Sound::Effects,
         event: Event::Chase { species: "Pidgey", level: 3, at: Cell(15, 10) },
         party_extra: None,
-        lead_move: None,
+        moves: &[],
+        lead: None,
+        end: End::Hit,
         event_frames: 1800,
         battle: true,
         hold: 0,
@@ -225,7 +253,9 @@ pub(super) const SHOTS: [Shot; 9] = [
         sound: Sound::Effects,
         event: Event::Talk { stand: Cell(9, 12), face: EAST },
         party_extra: None,
-        lead_move: Some("MOVE_WATER_GUN"),
+        moves: &["MOVE_WATER_GUN"],
+        lead: None,
+        end: End::Hit,
         event_frames: 2400,
         battle: true,
         hold: 0,
@@ -249,7 +279,9 @@ pub(super) const SHOTS: [Shot; 9] = [
         sound: Sound::Effects,
         event: Event::None,
         party_extra: None,
-        lead_move: None,
+        moves: &[],
+        lead: None,
+        end: End::Hit,
         event_frames: 0,
         battle: false,
         hold: 0,
@@ -271,7 +303,9 @@ pub(super) const SHOTS: [Shot; 9] = [
         sound: Sound::Music,
         event: Event::None,
         party_extra: None,
-        lead_move: None,
+        moves: &[],
+        lead: None,
+        end: End::Hit,
         event_frames: 0,
         battle: false,
         hold: 0,
@@ -388,7 +422,7 @@ pub(super) fn join_frames(frames: u32, fps: u32, bar: f64) -> u32 {
 /// The release tour's two scripted takes (promo/next/tour-takes.md): not reel shots (no cut, no card), filmed by name with `--reel` like them.
 /// door-open-anim: from two cells south of the Viridian Center's door (26,26) in, to the cell inside two rows above its exit warps (6..8,8), and back out
 /// to the cell south of the door. battle-wild-freeze: Route 1's battle (as route1-battle) with the battle screen held up 240 frames before the first move.
-pub(super) const TAKES: [Shot; 6] = [
+pub(super) const TAKES: [Shot; 12] = [
     Shot {
         name: "door-open-anim",
         start: ("viridian", Cell(26, 28)),
@@ -402,7 +436,9 @@ pub(super) const TAKES: [Shot; 6] = [
         sound: Sound::Effects,
         event: Event::None,
         party_extra: None,
-        lead_move: None,
+        moves: &[],
+        lead: None,
+        end: End::Hit,
         event_frames: 0,
         battle: false,
         hold: 0,
@@ -421,7 +457,9 @@ pub(super) const TAKES: [Shot; 6] = [
         sound: Sound::Effects,
         event: Event::Chase { species: "Pidgey", level: 3, at: Cell(15, 10) },
         party_extra: None,
-        lead_move: None,
+        moves: &[],
+        lead: None,
+        end: End::Hit,
         event_frames: 1800,
         battle: true,
         hold: 240,
@@ -442,7 +480,9 @@ pub(super) const TAKES: [Shot; 6] = [
         sound: Sound::Effects,
         event: Event::Card,
         party_extra: None,
-        lead_move: None,
+        moves: &[],
+        lead: None,
+        end: End::Hit,
         event_frames: 0,
         battle: false,
         hold: 0,
@@ -464,7 +504,9 @@ pub(super) const TAKES: [Shot; 6] = [
         sound: Sound::Effects,
         event: Event::None,
         party_extra: None,
-        lead_move: None,
+        moves: &[],
+        lead: None,
+        end: End::Hit,
         event_frames: 0,
         battle: false,
         hold: 0,
@@ -486,7 +528,9 @@ pub(super) const TAKES: [Shot; 6] = [
         sound: Sound::Effects,
         event: Event::Talk { stand: Cell(12, 20), face: NORTH },
         party_extra: None,
-        lead_move: None,
+        moves: &[],
+        lead: None,
+        end: End::Hit,
         event_frames: 2400,
         battle: true,
         hold: 0,
@@ -508,11 +552,148 @@ pub(super) const TAKES: [Shot; 6] = [
         sound: Sound::Effects,
         event: Event::Talk { stand: Cell(12, 18), face: SOUTH },
         party_extra: None,
-        lead_move: Some("MOVE_THUNDERBOLT"),
+        moves: &["MOVE_THUNDERBOLT"],
+        lead: None,
+        end: End::Hit,
         event_frames: 2400,
         battle: true,
         hold: 0,
         max_frames: 5000,
+    },
+    // REEL 2 (design/REEL-2-PLAN.md section 2): the takes of the second reel. Battle takes lead the moves of section 5, one a turn.
+    // The gym: MISTY (8, 6) faces south and the swimmer LUIS (10, 12) faces west with sight 1, the picnicker DIANA (4, 7) faces east with sight 4 (cells 5 to 8 of
+    // row 7): the stand is BESIDE MISTY at (9, 6), facing west, row 6 is in nobody's sight; the way there goes round the pool where nobody looks
+    // (`gym_misty_way_is_out_of_every_other_trainers_sight`): row 13 west, up column 4 to row 10, east along row 10, up column 12, west along row 7 to (9, 7).
+    Shot {
+        name: "gym-misty",
+        start: ("cerulean_gym", Cell(8, 17)),
+        waypoints: &[("cerulean_gym", Cell(4, 13)), ("cerulean_gym", Cell(4, 10)), ("cerulean_gym", Cell(12, 10)), ("cerulean_gym", Cell(12, 7)), ("cerulean_gym", Cell(9, 7))],
+        hour: 12.,
+        follower: Some("SPECIES_PIKACHU"),
+        roaming: false,
+        turn: None,
+        tail: 60,
+        cut_seconds: 30,
+        sound: Sound::Effects,
+        event: Event::Talk { stand: Cell(9, 6), face: WEST },
+        party_extra: None,
+        moves: &["MOVE_THUNDERBOLT", "MOVE_IRON_TAIL", "MOVE_THUNDER"],
+        lead: None,
+        end: End::Won,
+        event_frames: 9000,
+        battle: true,
+        hold: 0,
+        max_frames: 16000,
+    },
+    // Route 1 at dusk: CHARIZARD's FLAMETHROWER on a wild RATTATA in the grass, the foe faints (REEL-2-PLAN B5).
+    Shot {
+        name: "route1-flame",
+        start: ("route1", Cell(15, 14)),
+        waypoints: &[],
+        hour: 18.5,
+        follower: None,
+        roaming: true,
+        turn: None,
+        tail: 60,
+        cut_seconds: 8,
+        sound: Sound::Effects,
+        event: Event::Chase { species: "Rattata", level: 12, at: Cell(15, 10) },
+        party_extra: None,
+        moves: &["MOVE_FLAMETHROWER"],
+        lead: Some(("CHARIZARD", 40)),
+        end: End::Faint,
+        event_frames: 1800,
+        battle: true,
+        hold: 0,
+        max_frames: 6000,
+    },
+    // The same cells at night: DRAGONITE's HYPER BEAM (B6).
+    Shot {
+        name: "route1-beam",
+        start: ("route1", Cell(15, 14)),
+        waypoints: &[],
+        hour: 21.,
+        follower: None,
+        roaming: true,
+        turn: None,
+        tail: 60,
+        cut_seconds: 8,
+        sound: Sound::Effects,
+        event: Event::Chase { species: "Rattata", level: 12, at: Cell(15, 10) },
+        party_extra: None,
+        moves: &["MOVE_HYPER_BEAM"],
+        lead: Some(("DRAGONITE", 55)),
+        end: End::Faint,
+        event_frames: 1800,
+        battle: true,
+        hold: 0,
+        max_frames: 6000,
+    },
+    // Nugget Bridge, as nugget-bridge: BLASTOISE's HYDRO PUMP on ETHAN's Pokemon, the river beside (B7); ends 60 frames after the hit.
+    Shot {
+        name: "nugget-pump",
+        start: ("route24", Cell(12, 21)),
+        waypoints: &[],
+        hour: 12.,
+        follower: None,
+        roaming: false,
+        turn: None,
+        tail: 60,
+        cut_seconds: 8,
+        sound: Sound::Effects,
+        event: Event::Talk { stand: Cell(12, 20), face: NORTH },
+        party_extra: None,
+        moves: &["MOVE_HYDRO_PUMP"],
+        lead: Some(("BLASTOISE", 40)),
+        end: End::Hit,
+        event_frames: 2400,
+        battle: true,
+        hold: 0,
+        max_frames: 5000,
+    },
+    // Cerulean's street at night (W8): the cerulean-walk way, PIKACHU following.
+    Shot {
+        name: "cerulean-night",
+        start: ("cerulean", Cell(13, 22)),
+        waypoints: &[("cerulean", Cell(37, 22))],
+        hour: 21.,
+        follower: Some("SPECIES_PIKACHU"),
+        roaming: false,
+        turn: None,
+        tail: 30,
+        cut_seconds: 4,
+        sound: Sound::Effects,
+        event: Event::None,
+        party_extra: None,
+        moves: &[],
+        lead: None,
+        end: End::Hit,
+        event_frames: 0,
+        battle: false,
+        hold: 0,
+        max_frames: 4000,
+    },
+    // Four Island at dusk (W9): the sevii way and the camera's turn.
+    Shot {
+        name: "sevii-dusk",
+        start: ("four_island", Cell(10, 12)),
+        waypoints: &[("four_island", Cell(17, 10))],
+        hour: 18.5,
+        follower: Some("SPECIES_PIKACHU"),
+        roaming: false,
+        turn: Some((KeyCode::KeyE, 59)),
+        tail: 60,
+        cut_seconds: 6,
+        sound: Sound::Effects,
+        event: Event::None,
+        party_extra: None,
+        moves: &[],
+        lead: None,
+        end: End::Hit,
+        event_frames: 0,
+        battle: false,
+        hold: 0,
+        max_frames: 4000,
     },
 ];
 
@@ -743,7 +924,17 @@ pub(super) struct ReelState {
     battle_from: Option<u32>,
     /// What the door log has seen of the game's sound requests and door sequences (`DoorWatch`).
     door: DoorWatch,
-    moved: bool,
+    /// A move was asked for in this choosing (cleared when the menu is not up), the turns played, and the marks' counters.
+    picked: bool,
+    asked_song: Option<(u16, u32)>,
+    song_checked: bool,
+    turns: u32,
+    hits: u32,
+    foe_hits: u32,
+    faints: u32,
+    last_hit: u32,
+    fainted: [bool; 2],
+    won: bool,
     talked: bool,
     scene: bool,
 }
@@ -799,7 +990,7 @@ pub(super) fn drive(
             eprintln!("[reel] {line}");
         }
     }
-    for k in ARROWS.into_iter().chain([KeyCode::Space, KeyCode::Digit1]) {
+    for k in ARROWS.into_iter().chain([KeyCode::Space, KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4]) {
         keys.release(k);
     }
     let was = rs.held.take();
@@ -858,9 +1049,17 @@ pub(super) fn drive(
                     let mon = firered_native_prototype::encounter::create_land_mon(data, state, name, 8)?;
                     state.party.push(mon);
                 }
-                if let Some(mv) = shot.lead_move {
-                    let id = *data.ids.get(mv).ok_or_else(|| format!("no {mv} in the data"))?;
-                    state.party.first_mut().ok_or("no lead")?.set_moves(data, [id, 0, 0, 0]);
+                // The Pokemon that fights (REEL-2-PLAN): made as a wild one of its level is, put first; then the moves it plays, in order.
+                if let Some((species, level)) = shot.lead {
+                    let mon = firered_native_prototype::encounter::create_land_mon(data, state, species, level)?;
+                    state.party.insert(0, mon);
+                }
+                if !shot.moves.is_empty() {
+                    let mut ids = [0; 4];
+                    for (slot, mv) in shot.moves.iter().take(4).enumerate() {
+                        ids[slot] = *data.ids.get(*mv).ok_or_else(|| format!("no {mv} in the data"))?;
+                    }
+                    state.party.first_mut().ok_or("no lead")?.set_moves(data, ids);
                 }
                 Ok(())
             });
@@ -1153,6 +1352,30 @@ pub(super) fn roamer_cell(pos: [f32; 2]) -> Cell {
     Cell(pos[0].round() as i32, pos[1].round() as i32)
 }
 
+/// Whether the sound engine plays the song the music take asked for, and plays it as asked (a command, not the map's own).
+pub(super) fn plays_the_asked_song(playing: (u16, bool), asked: u16) -> bool {
+    playing == (asked, true)
+}
+
+/// The key that chooses the lead's move on `turn`: the moves in order, one a turn, round again (Digit1 to Digit4); no list plays the first.
+pub(super) fn move_key(moves: usize, turn: u32) -> KeyCode {
+    [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4][(turn as usize) % moves.clamp(1, 4)]
+}
+
+/// The mark of a hit: `hit-N` for the lead's (side 0), `foe-hit-N` for the foe's.
+pub(super) fn hit_mark(side: usize, n: u32) -> String {
+    if side == 0 { format!("hit-{n}") } else { format!("foe-hit-{n}") }
+}
+
+/// Whether the battle's take is over: at the lead's first hit, the first faint, or the win (REEL-2-PLAN section 6).
+pub(super) fn battle_over(end: End, hits: u32, faints: u32, won: bool) -> bool {
+    match end {
+        End::Hit => hits > 0,
+        End::Faint => faints > 0,
+        End::Won => won,
+    }
+}
+
 /// The shot's event: the chase of a roamer, a talk (a trainer's battle or REYLEY's trade), the battle's first move by key, the trade's scene.
 /// It runs after `drive` and only on the frames `drive` counted.
 #[allow(clippy::too_many_arguments)]
@@ -1175,6 +1398,14 @@ pub(super) fn act(
     if rs.counted {
         if let Some(song) = rs.song.take() {
             music.command(song_command(song), s.world.map(&s.game.map).music);
+            rs.asked_song = Some((song, rs.t));
+        }
+        // M1 (REEL-2-PLAN): the take fails when the song the sound engine plays is not the one asked for (a map's own song once passed for the Title theme).
+        if let Some((song, at)) = rs.asked_song.filter(|&(_, at)| !rs.song_checked && rs.t >= at + 30) {
+            let playing = music.field_song(s.world.map(&s.game.map).music);
+            rs.song_checked = true;
+            let _ = at;
+            rs.check("the engine plays the song the take asked for", plays_the_asked_song(playing, song), format!("asked {song}, the engine plays {playing:?}"));
         }
     }
     if !rs.counted || !matches!(rs.stage, Stage::Chase | Stage::Talk | Stage::Battle) {
@@ -1284,13 +1515,44 @@ pub(super) fn act(
             if director.waiting_for_button() && rs.t % 8 == 0 {
                 keys.press(KeyCode::Space);
             }
-            if !rs.moved && battle.active && director.player.choosing() {
-                rs.moved = true;
-                keys.press(KeyCode::Digit1);
-                rs.marks.push(("move-chosen".into(), rs.asked));
+            let choosing = battle.active && director.player.choosing();
+            if choosing && !rs.picked {
+                rs.picked = true;
+                keys.press(move_key(shot.moves.len(), rs.turns));
+                rs.turns += 1;
+                rs.marks.push((if rs.turns == 1 { "move-chosen".into() } else { format!("move-chosen-{}", rs.turns) }, rs.asked));
+            } else if !choosing {
+                rs.picked = false;
             }
-            if rs.moved && director.player.look.as_ref().is_some_and(look_hit) {
-                rs.marks.push(("hit".into(), rs.asked));
+            // The marks of REEL-2-PLAN: each Pokemon's hit (a look reaches its target once), each faint, the win.
+            if let Some(look) = director.player.look.as_ref().filter(|l| look_hit(l)) {
+                if look.serial != rs.last_hit {
+                    rs.last_hit = look.serial;
+                    if look.side == 0 {
+                        rs.hits += 1;
+                        if rs.hits == 1 {
+                            rs.marks.push(("hit".into(), rs.asked));
+                        }
+                    } else {
+                        rs.foe_hits += 1;
+                    }
+                    let n = if look.side == 0 { rs.hits } else { rs.foe_hits };
+                    rs.marks.push((hit_mark(look.side, n), rs.asked));
+                }
+            }
+            for side in 0..2 {
+                let down = battle.battle.mons.get(side).is_some_and(|m| m.hp == 0);
+                if down && !rs.fainted[side] {
+                    rs.faints += 1;
+                    rs.marks.push((format!("faint-{}", rs.faints), rs.asked));
+                }
+                rs.fainted[side] = down;
+            }
+            if battle.battle.winner == Some(0) && !rs.won {
+                rs.won = true;
+                rs.marks.push(("battle-won".into(), rs.asked));
+            }
+            if battle_over(shot.end, rs.hits, rs.faints, rs.won) {
                 rs.tail_left = shot.tail;
                 rs.stage = Stage::Tail;
             }
@@ -1466,7 +1728,7 @@ mod tests {
         let trade = SHOTS.iter().find(|s| s.name == "trade").unwrap();
         assert_eq!(trade.party_extra, Some("ABRA"));
         assert!(people.maps["route2_house"].objects.iter().any(|o| o.at == Cell(7, 2) && o.script == "Route2_House_EventScript_Reyley"));
-        assert_eq!(SHOTS.iter().find(|s| s.name == "gym-move").unwrap().lead_move, Some("MOVE_WATER_GUN"));
+        assert_eq!(SHOTS.iter().find(|s| s.name == "gym-move").unwrap().moves, ["MOVE_WATER_GUN"]);
         assert!(SHOTS.iter().filter(|s| matches!(s.event, Event::Chase { .. })).count() == 1 && SHOTS.iter().any(|s| s.roaming && matches!(s.event, Event::Chase { .. })), "the chase runs where roaming is on");
     }
 
@@ -2016,7 +2278,7 @@ mod tests {
     #[test]
     fn the_tour_takes_are_found_by_name_and_their_rows_hold() {
         let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        for name in ["door-open-anim", "battle-wild-freeze", "nugget-bridge", "nugget-bridge-bolt"] {
+        for name in ["door-open-anim", "battle-wild-freeze", "nugget-bridge", "nugget-bridge-bolt", "gym-misty", "route1-flame", "route1-beam", "nugget-pump", "cerulean-night", "sevii-dusk"] {
             assert!(SHOTS.iter().all(|s| s.name != name) && TAKES.iter().any(|s| s.name == name), "{name}");
             let take = shot_named(name).unwrap();
             assert_eq!(shot_problems(&world, take), Vec::<String>::new(), "{name}");
@@ -2024,6 +2286,96 @@ mod tests {
         let door = shot_named("door-open-anim").unwrap();
         assert_eq!((door.start, door.waypoints[0].0), (("viridian", Cell(26, 28)), "viridian_center"));
     }
+    /// REEL-2-PLAN section 5: no reel battle take leads a move of the smallest size or a status move; each move has a row; a take with a lead has no follower.
+    #[test]
+    fn no_reel_battle_take_leads_a_small_move_or_a_status_move() {
+        let looks = firered_native_prototype::move_looks::looks();
+        let status = ["aura", "heal", "protect", "screen", "stat_up", "stat_down", "charge", "weather"];
+        let mut seen = 0;
+        for shot in SHOTS.iter().chain(TAKES.iter()).filter(|s| s.battle && s.name != "battle-wild-freeze" && s.name != "route1-battle" && s.name != "gym-move" && s.name != "nugget-bridge") {
+            assert!(!shot.moves.is_empty(), "{}: a battle take of the second reel names its moves", shot.name);
+            for mv in shot.moves {
+                let row = looks.row(mv).unwrap_or_else(|| panic!("{}: no row for {mv}", shot.name));
+                assert!(row.size != "small" && !status.contains(&row.recipe.as_str()), "{}: {mv} is {} {} (a small move or a status move)", shot.name, row.size, row.recipe);
+                seen += 1;
+            }
+            assert!(shot.lead.is_none() || shot.follower.is_none(), "{}: the lead is put first and no follower walks behind it", shot.name);
+        }
+        assert!(seen >= 7, "{seen} moves read");
+    }
+
+    /// REEL-2-PLAN section 2: each new take's hour.
+    #[test]
+    fn the_second_reels_takes_have_the_plans_hours() {
+        for (name, hour) in [("gym-misty", 12.), ("route1-flame", 18.5), ("route1-beam", 21.), ("nugget-pump", 12.), ("cerulean-night", 21.), ("sevii-dusk", 18.5), ("nugget-bridge-bolt", 12.)] {
+            let take = TAKES.iter().find(|s| s.name == name).unwrap_or_else(|| panic!("no take {name}"));
+            assert_eq!(take.hour, hour, "{name}");
+            assert!(shot_named(name).is_some());
+        }
+    }
+
+    /// The cells of the way a shot walks, leg by leg by the game's own way-finding (the start excluded, the stand of a talk and the cell of a chase included).
+    fn walk_cells(world: &World, shot: &Shot) -> Vec<Cell> {
+        let (mut map, mut cell) = shot.start;
+        let mut legs: Vec<Spot> = shot.waypoints.to_vec();
+        if let Event::Talk { stand, .. } = shot.event {
+            legs.push((shot.start.0, stand));
+        }
+        let mut cells = vec![];
+        for (to_map, to_cell) in legs {
+            let at = At { map: map.to_string(), cell, elevation: world.map(map).elevation(cell) };
+            for step in route(world, &at, to_map, Some(to_cell)).expect("a way") {
+                cell = Cell(cell.0 + step.0, cell.1 + step.1);
+                cells.push(cell);
+            }
+            (map, cell) = (to_map, to_cell);
+        }
+        cells
+    }
+
+    /// The gym take: RED stands beside MISTY and goes round the pool; no other trainer of the gym sees the start, a cell of the way or the stand.
+    #[test]
+    fn gym_misty_way_is_out_of_every_other_trainers_sight() {
+        let people = firered_native_prototype::actors::Data::source();
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let take = shot_named("gym-misty").unwrap();
+        let Event::Talk { stand, face } = take.event else { panic!("a talk") };
+        let map = people.maps.get(take.start.0).expect("the gym's people");
+        let misty = Cell(stand.0 + face.0, stand.1 + face.1);
+        assert!(map.objects.iter().any(|o| o.at == misty && o.script == "CeruleanCity_Gym_EventScript_Misty"), "the stand faces MISTY");
+        let mut way = walk_cells(&world, take);
+        way.push(take.start.1);
+        let mut watchers = 0;
+        for o in map.objects.iter().filter(|o| o.trainer_type != 0) {
+            let dir = match o.movement {
+                7 => Cell(0, -1),
+                8 => Cell(0, 1),
+                9 => Cell(-1, 0),
+                10 => Cell(1, 0),
+                other => panic!("{}: movement {other} is not a fixed facing", o.script),
+            };
+            watchers += 1;
+            let seen: Vec<Cell> = (1..=i32::from(o.trainer_sight)).map(|k| Cell(o.at.0 + dir.0 * k, o.at.1 + dir.1 * k)).collect();
+            for cell in &way {
+                assert!(!seen.contains(cell), "{} at {:?} sees {cell:?} on the way", o.script, o.at);
+            }
+        }
+        assert!(watchers >= 2, "the gym's trainers were read: {watchers}");
+    }
+
+    /// The marks, the keys and the ends of a battle take.
+    #[test]
+    fn a_battle_takes_keys_marks_and_ends_follow_its_moves() {
+        assert_eq!([move_key(3, 0), move_key(3, 1), move_key(3, 2), move_key(3, 3)], [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit1]);
+        assert_eq!((move_key(0, 5), move_key(1, 7)), (KeyCode::Digit1, KeyCode::Digit1), "no list, or one move: the first");
+        assert_eq!((hit_mark(0, 2), hit_mark(1, 1)), ("hit-2".to_string(), "foe-hit-1".to_string()));
+        assert!(!battle_over(End::Hit, 0, 0, false) && battle_over(End::Hit, 1, 0, false));
+        assert!(!battle_over(End::Faint, 3, 0, false) && battle_over(End::Faint, 0, 1, false));
+        assert!(!battle_over(End::Won, 3, 2, false) && battle_over(End::Won, 0, 0, true));
+        assert!(plays_the_asked_song((278, true), 278) && !plays_the_asked_song((296, true), 278), "another tune");
+        assert!(!plays_the_asked_song((278, false), 278), "the map's own song, not asked for");
+    }
+
     /// The Nugget Bridge take: RED is set down and walks to his stand without any trainer but ETHAN being able to see him (a trainer sees
     /// `trainer_sight` cells straight ahead of the way he faces, FireRed's sight rule), so nobody stops him before the talk.
     #[test]
@@ -2037,7 +2389,7 @@ mod tests {
     fn the_bolt_take_leads_thunderbolt_on_the_bridges_column_and_holds_the_move() {
         let take = shot_named("nugget-bridge-bolt").unwrap();
         let plain = shot_named("nugget-bridge").unwrap();
-        assert_eq!(take.lead_move, Some("MOVE_THUNDERBOLT"));
+        assert_eq!(take.moves, ["MOVE_THUNDERBOLT"]);
         let Event::Talk { stand, .. } = take.event else { panic!("a talk") };
         assert!(stand.0 == 12 && (16..=24).contains(&stand.1) && take.start.0 == "route24" && take.start.1 .0 == 12 && (16..=24).contains(&take.start.1 .1));
         assert!(take.battle && take.tail >= 45 && take.event_frames >= plain.event_frames && take.party_extra == plain.party_extra);
