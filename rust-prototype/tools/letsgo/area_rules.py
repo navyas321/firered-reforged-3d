@@ -2162,6 +2162,32 @@ def _thing_box(t):
     return (min(p['bbox'][0] for p in t['parts']), max(p['bbox'][1] for p in t['parts']), min(p['bbox'][2] for p in t['parts']), max(p['bbox'][3] for p in t['parts']))
 
 
+BODY_HALF = 0.25       # props-left (1.3.1): RED's body takes the middle half of a cell (0.25 to 0.75 each way) ...
+BODY_LOW, BODY_HIGH = 0.25, 1.6      # ... from 0.25 to 1.6 above the ground (this list only: HEAD stays 1.5 everywhere else)
+
+
+def body_box_cells(tris, ground, dy=0.0, fm=None, free=()):
+    """props-left: the cells one walks on where a triangle of `tris` (tiles) has a point in the space RED's body takes: |x - cell middle| and |z - cell middle| at
+    most BODY_HALF, BODY_LOW to BODY_HIGH above the ground (`ground(x, z)` less `dy`). A prop that reaches into it is in a player's way whatever its sample count."""
+    out = set()
+    step = 0.1
+    for tri in tris:
+        (ax, ay, az), (bx, by, bz), (cx, cy, cz) = tri
+        if max(ay, by, cy) - (ground((ax + bx + cx) / 3, (az + bz + cz) / 3) - dy) <= BODY_LOW:
+            continue
+        longest = max(math.dist((ax, ay, az), (bx, by, bz)), math.dist((bx, by, bz), (cx, cy, cz)), math.dist((cx, cy, cz), (ax, ay, az)))
+        k = int(max(1, min(48, math.ceil(longest / step))))
+        for i in range(k + 1):
+            for j in range(k + 1 - i):
+                x, y, z = (ax + (bx - ax) * i / k + (cx - ax) * j / k, ay + (by - ay) * i / k + (cy - ay) * j / k, az + (bz - az) * i / k + (cz - az) * j / k)
+                c = cell_of(x, z)
+                if c in out or abs(x - c[0]) >= BODY_HALF or abs(z - c[1]) >= BODY_HALF:
+                    continue
+                if BODY_LOW < y - (ground(x, z) - dy) < BODY_HIGH and (fm is None or walkable(fm, *c)) and c not in free:
+                    out.add(c)
+    return out
+
+
 def over_walked_props(parts, fm, ground, free=(), lift=None, thing_dy=None, keep=(), middle_cull=True, movable=('prop', 'sign')):
     """Rule P (OVER-WALKED-CELLS-1221): each prop or sign (`things`) that holds a cell one walks on named by the census where the cell reaches 8 samples only with it
     (`over_walked`'s measure, over every thing that stays) is
@@ -2215,9 +2241,10 @@ def over_walked_props(parts, fm, ground, free=(), lift=None, thing_dy=None, keep
         return out
 
     for i, t in enumerate(ts):
-        if t['kind'] not in movable or any(p['key'] in keep for p in t['parts']) or not sets[i]:
+        if t['kind'] not in movable or any(p['key'] in keep for p in t['parts']):
             continue
-        need = named_through(sets[i], i, need_more=True)
+        boxed = body_box_cells([tri for p in t['parts'] for _, tri in p['tris']], ground, _dy_of(t, lift, thing_dy)(t['parts'][0]), fm, free)
+        need = named_through(sets[i], i, need_more=True) | boxed
         if not need:
             continue
         shared = lambda ss: sum(1 for s in ss if held.get(s, 0) - (s in sets[i]) > 0)
@@ -2234,7 +2261,7 @@ def over_walked_props(parts, fm, ground, free=(), lift=None, thing_dy=None, keep
             if t['kind'] == 'prop' and prop_off_ground(q, ground, lift):
                 continue
             ss = standing_samples_of(q, ground, lift, thing_dy)
-            if named_through(ss, i) or shared(ss) - old_shared > PROP_OVERLAP:
+            if named_through(ss, i) or shared(ss) - old_shared > PROP_OVERLAP or body_box_cells([tri for p in q['parts'] for _, tri in p['tris']], ground, _dy_of(q, lift, thing_dy)(q['parts'][0]), fm, free):
                 continue
             res['moved'].update({k: fit for k in keys})
             swap(sets[i], ss)
@@ -2251,7 +2278,8 @@ def over_walked_props(parts, fm, ground, free=(), lift=None, thing_dy=None, keep
             hit = {group[k] for k in range(len(flat)) if any(cell_of_sample(s) in need for s in low[k])}
             cut = [k for k in range(len(flat)) if group[k] in hit]
             rest_ss = set().union(*[low[k] for k in range(len(flat)) if group[k] not in hit]) if len(cut) < len(flat) else set()
-            if cut and foot not in hit and len(cut) * 2 <= len(flat) and not named_through(rest_ss, i):
+            rest_box = body_box_cells([flat[k][2] for k in range(len(flat)) if group[k] not in hit], ground, dy_of(t['parts'][0]), fm, free)
+            if cut and foot not in hit and len(cut) * 2 <= len(flat) and not named_through(rest_ss, i) and not rest_box:
                 res['cut'] += [flat[k][2] for k in cut]
                 swap(sets[i], rest_ss)
                 sets[i] = rest_ss
