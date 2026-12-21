@@ -296,7 +296,27 @@ def hole_soil_rows(holes, grids, res, inside):
                         break
             out.append(ch)
         rows.append(''.join(out))
-    return rows if any_weight else None
+    return fill_hole_soil(holes, rows) if any_weight else None
+
+
+def fill_hole_soil(holes, rows):
+    """lime-squares: a hole sample no model had ground at, inside a hole (samples touching by an edge or a corner) where other samples have a weight, wears the weight
+    of the nearest marked sample of its own hole (a flood outward from the marked ones, rows then columns on a tie), not FireRed's cell: a square of the game's lawn
+    must not lie in the middle of a dirt the model's ground shows round it. A hole no sample of which has a weight is left to the cell, as before."""
+    grid = [list(r) for r in rows]
+    H = len(grid)
+    front = [(j, i) for j in range(H) for i in range(len(grid[j])) if grid[j][i] != '.']
+    while front:
+        nxt = []
+        for j, i in front:
+            for dj in (-1, 0, 1):
+                for di in (-1, 0, 1):
+                    y, x = j + dj, i + di
+                    if 0 <= y < H and 0 <= x < len(grid[y]) and holes[y][x] and grid[y][x] == '.':
+                        grid[y][x] = grid[j][i]
+                        nxt.append((y, x))
+        front = sorted(nxt)
+    return [''.join(r) for r in grid]
 
 
 NEAR = 0.125      # ground-holes-uncut: half of the riser easing's CENTRE_STEP: a ramp laid through steps no higher than that stays this near them
