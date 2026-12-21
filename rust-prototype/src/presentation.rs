@@ -3881,16 +3881,26 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     let in_world = |r: Rect| Rect { lo: [r.lo[0] + origin().x, r.lo[1] + origin().z], hi: [r.hi[0] + origin().x, r.hi[1] + origin().z] };
     // D-861: the full-height walls are cut away while they stand between the camera and RED (`CutWall`), a whole run at a time
     // (rooms::cut_runs): each run is one piece over its own boxes, drawn as they always were.
-    for (run, boxes) in firered_native_prototype::rooms::cut_runs(&drawn) {
+    // bedroom-desk-slab: the foot ledge at the foot of a run (and its cap) is part of that run: it is cut away with it, never left standing over RED's legs.
+    let cut = firered_native_prototype::rooms::cut_runs(&drawn);
+    let foot = firered_native_prototype::rooms::run_ledges(&drawn, &cut);
+    for ((run, boxes), ledges) in cut.into_iter().zip(&foot) {
         let mut own = Quads { rows: look.wall_rows, ..Default::default() };
         for &i in &boxes {
             own.block(drawn[i].rect, drawn[i].height, look.wall.1);
+        }
+        for &i in ledges {
+            own.block(drawn[i].rect, drawn[i].height, look.wall.1);
+        }
+        for cap in firered_native_prototype::rooms::ledge_caps(&ledges.iter().map(|&i| drawn[i].clone()).collect::<Vec<_>>()) {
+            own.block(cap.rect, cap.height, look.wall.1);
         }
         if let Some(e) = own.spawn(c, meshes, look.wall.0.clone()) {
             c.entity(e).insert(CutWall { rect: in_world(run) });
         }
     }
-    for b in drawn.iter().filter(|b| b.height != WALL_HIGH) {
+    let with_wall: std::collections::HashSet<usize> = foot.iter().flatten().copied().collect();
+    for (_, b) in drawn.iter().enumerate().filter(|(i, b)| b.height != WALL_HIGH && !with_wall.contains(i)) {
         walls.block(b.rect, b.height, look.wall.1);
     }
     // 0.17.2: a cell that blocks the player is never drawn as open floor. A blocking cell its piece leaves open (a counter shorter than
@@ -3919,7 +3929,8 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     }
     // RC-11g: the wall's foot is capped (room-low-blocks (a): in the wall's own picture, never the plain WOOD colour).
     let mut caps = Quads { rows: look.wall_rows, ..Default::default() };
-    for b in firered_native_prototype::rooms::ledge_caps(&drawn) {
+    let loose: Vec<_> = drawn.iter().enumerate().filter(|(i, _)| !with_wall.contains(i)).map(|(_, b)| b.clone()).collect();
+    for b in firered_native_prototype::rooms::ledge_caps(&loose) {
         caps.block(b.rect, b.height, look.wall.1);
     }
     caps.spawn(c, meshes, look.wall.0.clone());
