@@ -61,3 +61,53 @@ def test_pool_floor_is_under_its_sheet():
 def test_caves_with_w_only_keep_their_water():
     fm = cave(['W.', '.W'])
     assert area_rules.cave_wet(fm) == fm
+
+
+def fall_cave(top_pool=False):
+    rows = ['XXXXX', 'X...X', 'X...X', 'X...X', 'X...X', 'X...X', 'XWWWX']
+    beh = {(x, z): 0x13 for x in (1, 2, 3) for z in (1, 2, 3, 4, 5)}
+    if top_pool:
+        rows = ['XWWWX'] + rows[1:]
+    return cave(rows, beh)
+
+
+def test_fall_out_of_a_wall():
+    import glb_merge
+    import os
+    import tempfile
+    import wet_rules
+    fm = fall_cave()
+    fm['tiles'] = ['XXXXX', 'X...X', 'X...X', 'X...X', 'X...X', 'X...X', 'XWWWX']
+    pools = area_rules.cave_pools(fm, {(1, 6): -0.5, (2, 6): -0.5, (3, 6): -0.5}, lambda x, z: 0.0)
+    plans = area_rules.cave_fall_plan(fm, pools, {(1, 0): 2.5, (2, 0): 2.5, (3, 0): 2.5}, lambda x, z: 0.0)
+    assert len(plans) == 1 and plans[0]['head'] == 2.5 and plans[0]['foot'] == -0.5 and plans[0]['north'] == 0.5 and plans[0]['south'] == 5.5
+    res = 4
+    grid = [[9.0] * (5 * res) for _ in range(7 * res)]
+    out = area_rules.fall_grid(grid, res, plans)
+    ys = [out[j][6] for j in range(7 * res) if 0.5 <= (j + 0.5) / res - 0.5 < 5.5]
+    assert all(a > b for a, b in zip(ys, ys[1:])) and abs(ys[0] - (2.5 - 3.0 * (0.125 / 5.0))) < 1e-6, ys[:2]
+    assert out[0][0] == 9.0, 'samples off the fall do not change'
+    o = glb_merge.Out()
+    o.j['materials'].append({'name': 'sea_com|x'})
+    src = os.path.join(tempfile.mkdtemp(), 'src.glb')
+    o.save(src)
+    path = os.path.join(os.path.dirname(src), 'f.glb')
+    wet_rules.write_fall(path, plans, {'sea_com|x': ((1.0, 0.0, 0.0, 1.0), src)}, 'sea_com|x')
+    tris = [t for _, _, t in wet_rules.world_fit.glb_triangles(path, materials=True)]
+    assert len(tris) == 6, 'three strips of two triangles'
+    assert abs(max(v[1] for t in tris for v in t) - 2.55) < 1e-6 and abs(min(v[1] for t in tris for v in t) - (-0.45)) < 1e-6
+    uv = wet_rules.harbour_rules.triangles_uv(path)
+    vs = sorted({(round(p[2], 3), round(uvv[1], 3)) for _, tri, uvs in uv for p, uvv in zip(tri, uvs)})
+    assert vs[0][0] < vs[-1][0] and vs[0][1] < vs[-1][1], 'the picture runs down the fall'
+
+
+def test_fall_between_two_pools():
+    fm = fall_cave(top_pool=True)
+    fm['tiles'] = ['XWWWX', 'X...X', 'X...X', 'X...X', 'X...X', 'X...X', 'XWWWX']
+    low_top = {(x, 0): -2.0 for x in (1, 2, 3)}
+    import pytest
+    pools = area_rules.cave_pools(fm, low_top | {(x, 6): -0.5 for x in (1, 2, 3)}, lambda x, z: 0.0)
+    with pytest.raises(ValueError, match='cave'):
+        area_rules.cave_fall_plan(fm, pools, {}, lambda x, z: 0.0)
+    high = area_rules.cave_pools(fm, {(x, 0): 1.5 for x in (1, 2, 3)} | {(x, 6): -0.5 for x in (1, 2, 3)}, lambda x, z: 0.0)
+    assert area_rules.cave_fall_plan(fm, high, {}, lambda x, z: 0.0)[0]['head'] == 1.5

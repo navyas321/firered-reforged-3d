@@ -2704,3 +2704,46 @@ def pool_floor(grid, res, pools):
                 if v > bed and cell_of((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5) in pool['set']:
                     row[i] = bed
     return out
+
+
+FALL_RISE = 1.0      # a row of fall is one cave level (FireRed draws one row of fall a level): the head is held between foot + 1 and foot + this x rows
+FALL_SHEET_OVER = 0.05      # the fall sheet lies this far over the fall's line
+
+
+def cave_fall_plan(fm, pools, tops, ground):
+    """CAVE-FALLS-STAIRS part F: for each fall (cave_falls) the foot pool (the pool that touches its south row: the fall's foot level), the head (the pool
+    that touches its north row: its level; else the drawn top of the blocked cells north of it, `tops` {cell: top}, held between foot + 1.0 and foot +
+    FALL_RISE x rows). [{cells, north, south, head, foot, rows}]; a head under the foot raises ValueError naming the map."""
+    out = []
+    for group in sorted(cave_falls(fm), key=min):
+        zs = [z for _, z in group]
+        z0, z1 = min(zs), max(zs)
+        xs = sorted({x for x, _ in group})
+        rows = z1 - z0 + 1
+        level_at = lambda cells: next((p['level'] for p in pools if any(c in p['set'] for c in cells)), None)
+        foot = level_at([(x, z1 + 1) for x in xs])
+        if foot is None:
+            foot = round(min(ground(x, z1 + 1.0) for x in xs), 3)
+        head = level_at([(x, z0 - 1) for x in xs])
+        if head is None:
+            seen = [tops[(x, z0 - 1)] for x in xs if (x, z0 - 1) in tops]
+            head = max(seen) if seen else foot + FALL_RISE
+            head = round(min(max(head, foot + FALL_RISE), foot + FALL_RISE * rows), 3)
+        elif head < foot:
+            raise ValueError(f"{fm.get('id')}: the fall at x {xs[0]}..{xs[-1]}, z {z0}..{z1} has its head pool ({head}) under its foot pool ({foot}): the cave's water levels disagree")
+        out.append(dict(cells=group, north=z0 - 0.5, south=z1 + 0.5, head=head, foot=foot, rows=rows))
+    return out
+
+
+def fall_grid(grid, res, plans):
+    """The grid with the samples over a fall's cells on the straight line from its head (north edge) to its foot (south edge) (a copy)."""
+    out = [row[:] for row in grid]
+    for p in plans:
+        for j, row in enumerate(out):
+            z = (j + 0.5) / res - 0.5
+            if not p['north'] <= z < p['south']:
+                continue
+            for i in range(len(row)):
+                if cell_of((i + 0.5) / res - 0.5, z) in p['cells']:
+                    row[i] = round(p['head'] + (p['foot'] - p['head']) * (z - p['north']) / (p['south'] - p['north']), 3)
+    return out
