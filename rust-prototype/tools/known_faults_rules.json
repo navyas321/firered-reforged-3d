@@ -2,8 +2,7 @@
   "about": "Internal map for tools/known_faults_sync.py (not public wording). Every play-test queue record and every open board row is either an entry of docs/known-faults.json or not a fault a player can meet (tooling, process, pictures owed). First matching rule wins.",
   "approved": {
     "kinds-out-of-reach-original": "owner D-1153: approved as known for 1.0.0",
-    "generic-move-looks": "owner D-1153: approved as known for 1.0.0 (the seven balls with no model)",
-    "safari-fence-base-cell": "owner D-1153: approved as known for 1.0.0 (the Safari Zone's cell (40,6), D-1124)"
+    "generic-move-looks": "owner D-1153: approved as known for 1.0.0 (the seven balls with no model)"
   },
   "queue_signature": [
     {"match": "^beat-timeout\\|icefall_cave_entrance\\|OwnScene_RepelAgain_Max$", "not_a_fault": "the play-test walker surfing at (17,20)-(17,21) in the Icefall Cave entrance met the repel prompt over and over (test record, not a game fault)"},
@@ -31,7 +30,7 @@
     {"match": "^look\\|any\\|slots-smiley-face-icon-missing$", "not_a_fault": "fixed by #1182 (BUG-ab167c6f): the smiley shows over RED before a slot machine plays"},
     {"match": "^look\\|route3\\|trainer-bike-harbour-follower-verify$", "not_a_fault": "gone: verified on the line"},
     {"match": "^look\\|any\\|setup-copy-errors-all-say-drive-disconnected$", "not_a_fault": "fixed by #1184: Setup names the file that failed to copy"},
-    {"match": "^check\\|C(06|13|15)\\|game-died$", "entry": "game-stops-in-test-runs"},
+    {"match": "^check\\|C(06|13|15)\\|game-died$", "not_a_fault": "fixed by #1107 (the controller check through the team screen and the boxes) and #1126 (the check of every move's look): both passed on 12-18"},
     {"match": "^check\\|C18\\|", "not_a_fault": "gone: verified on the line"},
     {"match": "^seed\\|state-maker\\|post-game-starts-party-and-flags$", "not_a_fault": "tooling: the state-maker's starts for the after-credits legs, not something a player meets"},
     {"match": "^fault\\|boss-battles-play-the-trainer-song$", "not_a_fault": "fixed in 1.2.0: Gym Leaders, the Elite Four and the Champion fight to their own songs"},
@@ -60,8 +59,6 @@
     {"match": "^setup-second-run-wipes-brilliant-diamond", "not_a_fault": "fixed on the line: Setup keeps the Brilliant Diamond models when Let's Go's are made again; the row waits for its close"},
     {"match": "^(viridian-city|pewter-city|routes-south|battle-start|pallet-town|rock-tunnel|lamp-model|tour-read|c18-|stills|gate-door|rc-recheck|vermilion-canal|floating-scenery|float-census|tree-crown|tree-cards|route2-leafy|card-groves|look-|cave-floors-shipped|cave-ground)", "not_a_fault": "1.3.0 notes struck the catch-all entry: filed as rows"}
   ],
-  "stops": {
-    "game-stops-in-test-runs": "stop: two long play-test checks did not finish in time (every move's look; the controller check through the boxes)"
-  },
+  "stops": {},
   "lost_save": "none known: no entry of docs/known-faults.json and no queue record or open row names a lost or damaged save"
 }
