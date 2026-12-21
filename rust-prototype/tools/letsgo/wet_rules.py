@@ -830,6 +830,16 @@ def bed_wears(own):
     return scenery_kinds.kind(own) not in BED_REFUSED and not own.startswith('tenjo') and scenery_kinds.standing_piece(own) in (None, 'boulder')
 
 
+def bed_picture_first(names):
+    """one-pond-one-floor (vermilion-slivers, water-dark-patch): under a water sheet no face wears a lawn. A material's name is `own|picture`; a bed whose pick has
+    a picture of the same material that is no grass (`grass01_com_soil01_com|soil01_com_soil`, `cliff01_com_grass01_com|cliff01_com`) wears that one, its own sand,
+    soil or rock, so no lime floor shows through the water (Fuchsia's and Route 24's beds, 13 maps in all). The names in their order, the pictures that are
+    no grass first; a material with only grass pictures keeps them."""
+    def grass(n):
+        return (n or '').split('|')[-1].startswith('grass')
+    return [n for n in names if not grass(n)] + [n for n in names if grass(n)]
+
+
 NEAR_RING = 1.5     # BANK-RING K3: a pond's own bank material is the commonest steep one within this many cells of its water
 
 
@@ -889,7 +899,15 @@ def bank_material(files, top_level, bed=False, island=False, near=None, no_props
         return None
     own = seen.most_common(1)[0][0]
     j = harbour_rules._read(src[own])[0]
-    name = next((m.get('name') for m in j['materials'] if (m.get('name') or '').split('|')[0] == own), None)
+    names = [m.get('name') for m in j['materials'] if (m.get('name') or '').split('|')[0] == own]
+    if bed:
+        # the same material's other pictures of the map's other files too (the bank file holds only the one it wears)
+        for f in files:
+            names += [n for n in (m.get('name') for m in harbour_rules._read(f)[0]['materials']) if (n or '').split('|')[0] == own and n not in names]
+        names = bed_picture_first(names)
+        if names and names[0] not in [m.get('name') for m in j['materials']]:
+            src[own] = next(f for f in files if names[0] in [m.get('name') for m in harbour_rules._read(f)[0]['materials']])
+    name = names[0] if names else None
     return (src[own], name) if name else None
 
 
@@ -1459,6 +1477,103 @@ def cut_submerged(path, deep):
                         dropped += 1
                     else:
                         keep += ks
+                if len(keep) != len(idx):
+                    a = j['accessors'][p['indices']]
+                    v = j['bufferViews'][a['bufferView']]
+                    fmt = {5125: 'I', 5123: 'H', 5121: 'B'}[a['componentType']]
+                    off = start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
+                    data = struct.pack('<%d%s' % (len(keep), fmt), *keep)
+                    b[off:off + len(data)] = data
+                    a['count'] = len(keep)
+                    if 'min' in a:
+                        a['min'], a['max'] = [min(keep) if keep else 0], [max(keep) if keep else 0]
+        for c in nd.get('children', []):
+            stack.append((c, m))
+    if dropped:
+        js = json.dumps(j, separators=(',', ':')).encode()
+        js += b' ' * ((4 - len(js) % 4) % 4)
+        binary = bytes(b[start:])
+        head = struct.pack('<II', len(js), 0x4E4F534A) + js
+        total = 12 + len(head) + 8 + len(binary)
+        open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+    return dropped
+
+
+STRAY_LAND_HIGH = 0.6      # a stray piece of land stands no more than this over the water (a bar at the quay's foot; a real islet stands higher and stays)
+
+
+def is_land_block(own):
+    """The model's land pieces: a grass or soil block (`block01_area09_grass01_com`). A rock or a cliff is not land material."""
+    return own.startswith('block') and ('grass' in own or 'soil' in own)
+
+
+def pier_cells(files):
+    """The cells the bridge pieces (a pier's deck, kind 'bridge') of these files cover, by their corners and middles."""
+    out = set()
+    for f in files:
+        for _, mat, t in world_fit.glb_triangles(f, materials=True):
+            if scenery_kinds.kind((mat or '').split('|')[0]) == 'bridge':
+                out |= {area_rules.cell_of(v[0], v[2]) for v in list(t) + [tuple(sum(v[k] for v in t) / 3 for k in range(3))]}
+    return out
+
+
+def cut_stray_land(path, wet, level, pier=frozenset()):
+    """vermilion-slivers (BUG-1aadb31e): a piece of the model's LAND (`is_land_block`) standing where FireRed has only water or a pier is not land there and goes: a face
+    every cell of which (its corners and middles, 0.1 tile each way) is one of `wet` (FireRed's water cells, and any cell past the map's edge, which the caller adds) or
+    of `pier` (the cells a bridge's deck covers), that stands no more than STRAY_LAND_HIGH over the water and does not reach down into it (a pillar on the sea bed stays). A face on the line between a land cell and the water touches
+    the land cell and stays (a quay's edge); so does anything higher. `level`: {cell: the water's level}. Vermilion's harbour kept the grass block's edge under the pier's end,
+    a lime bar just over the sea. Returns the number of triangles dropped; the index list is shortened in place."""
+    j, b, start = harbour_rules._read(path)
+    b = bytearray(b)
+    children = {c for nd in j['nodes'] for c in nd.get('children', [])}
+    roots = j['scenes'][j.get('scene', 0)]['nodes'] if 'scenes' in j else [i for i in range(len(j['nodes'])) if i not in children]
+    stack = [(r, [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) for r in roots]
+    uses = {}
+    for nd in j['nodes']:
+        if 'mesh' in nd:
+            uses[nd['mesh']] = uses.get(nd['mesh'], 0) + 1
+    dropped = 0
+    sea = max(level.values()) if level else 0.0
+    while stack:
+        i, parent = stack.pop()
+        nd = j['nodes'][i]
+        m = world_fit.mat_mul(parent, world_fit.node_matrix(nd))
+        if 'mesh' in nd and uses.get(nd['mesh'], 0) <= 1:
+            for p in j['meshes'][nd['mesh']]['primitives']:
+                name = j['materials'][p['material']].get('name', '') if 'material' in p else ''
+                if not is_land_block(name.split('|')[0]) or 'indices' not in p:
+                    continue
+                pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])]
+                idx = [k[0] for k in harbour_rules._accessor(j, bytes(b), start, p['indices'])]
+                # per triangle: does it stand in the water or under a pier, over the water and not in it (the flag); a piece (triangles joined by a shared corner) goes
+                # only when every one of its triangles has the flag: a block whose lip band qualifies but whose pillar stands in the water is a real block
+                flags = []
+                for t in range(0, len(idx) - 2, 3):
+                    ks = idx[t:t + 3]
+                    pts = [pos[k] for k in ks] + [tuple(sum(pos[k][c] for k in ks) / 3 for c in range(3))]
+                    cells = {area_rules.cell_of(v[0] + a, v[2] + c) for v in pts for a in (-0.1, 0.0, 0.1) for c in (-0.1, 0.0, 0.1)}
+                    low = min([level.get(c, sea) for c in cells if c in wet] or [sea])
+                    flags.append(all(c in wet or c in pier for c in cells) and min(v[1] for v in pts) >= low - 0.05 and max(v[1] for v in pts) <= low + STRAY_LAND_HIGH)
+                parent = {}
+
+                def find(a):
+                    while parent.setdefault(a, a) != a:
+                        parent[a] = parent[parent[a]]
+                        a = parent[a]
+                    return a
+                for n, t in enumerate(range(0, len(idx) - 2, 3)):
+                    for k in idx[t:t + 3]:
+                        parent[find(('t', n))] = find(('v', tuple(round(c, 3) for c in pos[k])))
+                whole = {}
+                for n, ok in enumerate(flags):
+                    r = find(('t', n))
+                    whole[r] = whole.get(r, True) and ok
+                keep = []
+                for n, t in enumerate(range(0, len(idx) - 2, 3)):
+                    if whole[find(('t', n))]:
+                        dropped += 1
+                    else:
+                        keep += idx[t:t + 3]
                 if len(keep) != len(idx):
                     a = j['accessors'][p['indices']]
                     v = j['bufferViews'][a['bufferView']]
@@ -2492,6 +2607,13 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     counts = [cut_ground(f, level, edges=edges, deep=bed, above={c: y for c, y in bed.items() if inmap(c)}, core={c: y for c, y in bed.items() if inmap(c) and fm['tiles'][c[1]][c[0]] == 'W'}) if water or bed else 0 for f in files]
     cut = sum(counts)
     walls = [cut_submerged(f, bed) if bed else 0 for f in files]
+    # vermilion-slivers: a grass or soil block of the model standing where FireRed has only water or a pier (or past the map's edge, which is sea) is not land there
+    stray_wet = {c for c in level if c in level} | {(x, z) for x in range(-12, len(fm['tiles'][0]) + 12) for z in range(-12, len(fm['tiles']) + 12) if not inmap((x, z))}
+    stray_pier = pier_cells(files)
+    stray = [cut_stray_land(f, stray_wet, level, stray_pier) if level else 0 for f in files]
+    if sum(stray):
+        log('%s: wet rules: %d face(s) of a grass or soil block standing in the water or under a pier are not land there and are cut (vermilion-slivers)' % (mid, sum(stray)))
+    walls = [a + b for a, b in zip(walls, stray)]
     if bed:
         log('%s: wet rules W7: %d bed ground triangle(s) and %d bank-wall face(s) with water on both sides cut under the pond' % (mid, cut, sum(walls)))
     counts = [n + k for n, k in zip(counts, walls)]
