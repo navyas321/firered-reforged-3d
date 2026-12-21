@@ -17,7 +17,7 @@ use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use firered_native_prototype::core::{OtId, Pokemon};
 use firered_native_prototype::route::{route, At};
-use firered_native_prototype::{Cell, World, EAST, NORTH};
+use firered_native_prototype::{Cell, World, EAST, NORTH, SOUTH};
 use std::path::PathBuf;
 
 /// A place a shot walks to: a map and a cell on it.
@@ -388,7 +388,7 @@ pub(super) fn join_frames(frames: u32, fps: u32, bar: f64) -> u32 {
 /// The release tour's two scripted takes (promo/next/tour-takes.md): not reel shots (no cut, no card), filmed by name with `--reel` like them.
 /// door-open-anim: from two cells south of the Viridian Center's door (26,26) in, to the cell inside two rows above its exit warps (6..8,8), and back out
 /// to the cell south of the door. battle-wild-freeze: Route 1's battle (as route1-battle) with the battle screen held up 240 frames before the first move.
-pub(super) const TAKES: [Shot; 5] = [
+pub(super) const TAKES: [Shot; 6] = [
     Shot {
         name: "door-open-anim",
         start: ("viridian", Cell(26, 28)),
@@ -487,6 +487,28 @@ pub(super) const TAKES: [Shot; 5] = [
         event: Event::Talk { stand: Cell(12, 20), face: NORTH },
         party_extra: None,
         lead_move: None,
+        event_frames: 2400,
+        battle: true,
+        hold: 0,
+        max_frames: 5000,
+    },
+    // README slot 3 (pictures agent): the same bridge with THUNDERBOLT led. RED stands NORTH of ETHAN (12, 19) at (12, 18), facing south, so the battle camera looks
+    // down the bridge and the banks fall out of the picture; set down one cell north of the stand, (12, 17). Shane (5, 21) looks north along x = 5; the lass RELI (10, 22) and the rest
+    // look east or west two cells from x = 10 or 12 on rows 22 to 31: nobody sees (12, 17) or (12, 18) (`nugget_bridge_start_and_stand_are_out_of_every_other_trainers_sight`).
+    Shot {
+        name: "nugget-bridge-bolt",
+        start: ("route24", Cell(12, 17)),
+        waypoints: &[],
+        hour: 12.,
+        follower: Some("SPECIES_PIKACHU"),
+        roaming: false,
+        turn: None,
+        tail: 90,
+        cut_seconds: 5,
+        sound: Sound::Effects,
+        event: Event::Talk { stand: Cell(12, 18), face: SOUTH },
+        party_extra: None,
+        lead_move: Some("MOVE_THUNDERBOLT"),
         event_frames: 2400,
         battle: true,
         hold: 0,
@@ -1994,7 +2016,7 @@ mod tests {
     #[test]
     fn the_tour_takes_are_found_by_name_and_their_rows_hold() {
         let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        for name in ["door-open-anim", "battle-wild-freeze", "nugget-bridge"] {
+        for name in ["door-open-anim", "battle-wild-freeze", "nugget-bridge", "nugget-bridge-bolt"] {
             assert!(SHOTS.iter().all(|s| s.name != name) && TAKES.iter().any(|s| s.name == name), "{name}");
             let take = shot_named(name).unwrap();
             assert_eq!(shot_problems(&world, take), Vec::<String>::new(), "{name}");
@@ -2006,8 +2028,23 @@ mod tests {
     /// `trainer_sight` cells straight ahead of the way he faces, FireRed's sight rule), so nobody stops him before the talk.
     #[test]
     fn nugget_bridge_start_and_stand_are_out_of_every_other_trainers_sight() {
+        for name in ["nugget-bridge", "nugget-bridge-bolt"] {
+            nugget_take_is_out_of_sight(name);
+        }
+    }
+    /// README slot 3 (pictures agent): the same bridge, THUNDERBOLT led, RED north of ETHAN (the column x = 12, z 16 to 24) so the banks fall out of the battle camera.
+    #[test]
+    fn the_bolt_take_leads_thunderbolt_on_the_bridges_column_and_holds_the_move() {
+        let take = shot_named("nugget-bridge-bolt").unwrap();
+        let plain = shot_named("nugget-bridge").unwrap();
+        assert_eq!(take.lead_move, Some("MOVE_THUNDERBOLT"));
+        let Event::Talk { stand, .. } = take.event else { panic!("a talk") };
+        assert!(stand.0 == 12 && (16..=24).contains(&stand.1) && take.start.0 == "route24" && take.start.1 .0 == 12 && (16..=24).contains(&take.start.1 .1));
+        assert!(take.battle && take.tail >= 45 && take.event_frames >= plain.event_frames && take.party_extra == plain.party_extra);
+    }
+    fn nugget_take_is_out_of_sight(name: &str) {
         let people = firered_native_prototype::actors::Data::source();
-        let take = shot_named("nugget-bridge").unwrap();
+        let take = shot_named(name).unwrap();
         let Event::Talk { stand, face } = take.event else { panic!("a talk") };
         let map = people.maps.get(take.start.0).expect("Route 24's people");
         let ethan = Cell(stand.0 + face.0, stand.1 + face.1);
