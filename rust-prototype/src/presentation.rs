@@ -8948,3 +8948,32 @@ mod ahead_reach_tests {
         eprintln!("the most maps held at 4 frames a tile: {} ({})", worst.0, worst.1);
     }
 }
+
+#[cfg(test)]
+mod view_set_golden_tests {
+    use super::in_view;
+    use std::collections::BTreeMap;
+
+    /// route6-under-saffron: the maps `in_view` draws around every outdoor map, with their offsets, placed by the graph walk, as the importer's cut reads them
+    /// (`tools/letsgo/view_set.py`, held against this by `test_view_set.py` through the same file). `FR_WRITE_VIEW_GOLDEN=1` writes the file.
+    #[test]
+    fn view_set_golden() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut now: BTreeMap<String, Vec<(String, i32, i32)>> = BTreeMap::new();
+        for id in world.maps.iter().map(|m| m.id.clone()) {
+            if world.map(&id).indoor {
+                continue;
+            }
+            let drawn = in_view(&world, &id).0.into_iter().map(|(k, o)| (k, o.x.round() as i32, o.z.round() as i32)).collect();
+            now.insert(id, drawn);
+        }
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/letsgo/view_set_golden.json");
+        let text = serde_json::to_string_pretty(&now).unwrap();
+        if std::env::var("FR_WRITE_VIEW_GOLDEN").is_ok() {
+            std::fs::write(&path, text).unwrap();
+            return;
+        }
+        let had: BTreeMap<String, Vec<(String, i32, i32)>> = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(had, now, "the maps drawn around a map changed: run with FR_WRITE_VIEW_GOLDEN=1 and keep view_set.py the same");
+    }
+}

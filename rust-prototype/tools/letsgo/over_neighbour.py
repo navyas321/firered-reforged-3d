@@ -12,6 +12,7 @@ import os
 
 import area_rules
 import terrain
+import view_set
 
 RISE = 0.6          # a piece this far above the neighbour's ground is no ground of that map (a step is 0.5)
 COVERED = 0.5       # a blocked cell the neighbour's height file covers at least this much is drawn by the neighbour itself
@@ -46,6 +47,32 @@ def levels(fm, maps, heights, rise=RISE, owners=None):
                     out[cell] = top + rise
                     if owners is not None:
                         owners[cell] = c['map']
+    return out
+
+
+def unconnected_levels(fm, maps, mid, owners=None):
+    """route6-under-saffron: {cell (x, z) in `fm`'s frame, outside `fm`'s own cells: float('-inf')} for every cell of a map the game DRAWS beside this one although FireRed
+    does not connect the two (view_set.drawn_not_connected: the set presentation::in_view draws, placed by the same graph walk; Saffron Connection lands on Route 6's north
+    edge, their gates between). The two maps' heights have no common level across a gate: EVERYTHING of this map's past its edge that stands over such a cell goes (no
+    RISE test), except over its water cells (its sea is drawn there and what this map shows of the far shore stays). `owners`, when given, is filled with {cell: the other map's id}."""
+    if fm.get('indoor') or fm.get('map_type') == 'MAP_TYPE_UNDERGROUND':
+        return {}
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    out = {}
+    for nid, (ox, oz) in view_set.drawn_not_connected(maps, mid):
+        nb = maps[nid]
+        if nb.get('map_type') == 'MAP_TYPE_UNDERGROUND':
+            continue
+        for zb in range(len(nb['tiles'])):
+            for xb in range(len(nb['tiles'][0])):
+                if nb['tiles'][zb][xb] == 'W':
+                    continue        # a water cell: that map draws its own sea there and the far shore of this map's view stays (nothing is opened)
+                cell = (xb + ox, zb + oz)
+                if 0 <= cell[0] < w and 0 <= cell[1] < h or cell in out:
+                    continue
+                out[cell] = float('-inf')
+                if owners is not None:
+                    owners[cell] = nid
     return out
 
 
