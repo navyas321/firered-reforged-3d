@@ -2865,14 +2865,13 @@ def _reads_kept(fn):
 @_reads_kept
 def shore_tail(out, mid, fm, files, entry, heights, res, got, log, maps, ponds, mpath, manifest):
     """C2 (the Sevii map, M2): what a map that drew no water, raised no cell and cut nothing still gets at its shore, ONE function on both of `apply`'s short
-    ways (nothing to do at all; nothing drawn above the level): the sheet's fade, then W8's bank where a land edge stands beside FireRed water, then the bed
-    near the shore (W7f). The manifest is written when any of them added a file. True when something changed. (The long way ends in the same three
-    steps, in the same order, inline.)"""
-    faded = fade_step(mid, fm, files, entry, maps)
+    ways (nothing to do at all; nothing drawn above the level): W8's bank where a land edge stands beside FireRed water, then the bed near the shore
+    (W7f), then the sheet's fade: the plain short way's own order, kept exactly (its made output must not change). The manifest is written when any of them added a file. True when something changed. (The long way ends in the same three steps inline, fade first.)"""
     # water-edge: Let's Go's sheet covers every water cell, yet a land edge at the shore still has no face down to the water: W8 lays it.
     added = BANK_ON and any('W' in row for row in fm['tiles']) and bank_step(out, mid, fm, files, entry, heights, res, [], log, skip_present=True, ponds=ponds)
     # water-bedless: no ground under a sheet near the shore: the bed the pond rule lays (W7f) also here.
     added = bool(BANK_ON and bed_step(out, mid, fm, files, entry, heights, res, got, {**bedless_near(fm, files), **got['deep']}, log)) or bool(added)
+    faded = fade_step(mid, fm, files, entry, maps)
     if added or faded:
         with open(mpath + '.part', 'w', encoding='utf-8') as fh:
             json.dump(manifest, fh, indent=1)
