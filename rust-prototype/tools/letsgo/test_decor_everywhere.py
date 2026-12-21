@@ -8,6 +8,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import area_rules  # noqa: E402
+import world_fit  # noqa: E402
 
 
 def map_of(rows):
@@ -99,3 +100,43 @@ def test_one_long_triangle_across_a_walked_cell_between_the_columns_refuses_the_
     stay, follow = area_rules.decor_houses(parts, fm, {p['key'] for p in parts}, set(), [], [], set(), set(), why=why)
     assert stay == set() and not follow
     assert why and 'FireRed walks' in why[0][0] and '(5, 5)' in why[0][0], why
+
+
+def _reference_standing_cells(cl, box):
+    """OB-6 as it was before the batch: every triangle's samples one by one (world_fit.low_samples)."""
+    ys = [v[1] for p in cl for _, tri in (p.get('tris') or ()) for v in tri]
+    if not ys:
+        return area_rules.footprint_cells(box)
+    low = min(ys)
+    seen = set()
+    for p in cl:
+        for _, tri in (p.get('tris') or ()):
+            seen |= world_fit.low_samples(tri, low)
+    count = {}
+    for sx, sz in seen:
+        c = (sx // world_fit.SUB, sz // world_fit.SUB)
+        count[c] = count.get(c, 0) + 1
+    return sorted(c for c, n in count.items() if n >= world_fit.SUB ** 2 / 2)
+
+
+def test_standing_cells_in_one_batch_gives_the_cells_the_triangle_by_triangle_reading_gave(monkeypatch):
+    """import-clock-131: the same cells on a made-up long cluster (columns, a low wall, a triangle many cells long, a crown over head height, a floor sliver, a thin slanted
+    one), read in one batch; low_samples one by one is no longer called."""
+    import random
+    rnd = random.Random(7)
+    tris = []
+    for k in range(12):                                  # columns
+        x = 1.0 + k * 0.9
+        tris += [((x, 0.0, 2.0), (x + 0.3, 0.0, 2.0), (x + 0.3, 1.2, 2.3)), ((x, 0.0, 2.0), (x + 0.3, 1.2, 2.3), (x, 1.2, 2.3))]
+    tris.append(((0.0, 0.0, 5.0), (11.0, 0.9, 5.2), (11.0, 0.3, 6.5)))             # many cells long
+    tris.append(((2.0, 3.0, 2.0), (4.0, 3.2, 2.0), (3.0, 3.4, 3.0)))               # a crown over head
+    tris.append(((2.0, 0.0, 8.0), (4.0, 0.0, 8.0), (3.0, 0.1, 9.0)))               # on the floor: under HIGH
+    for _ in range(30):
+        x, z = rnd.uniform(0, 10), rnd.uniform(0, 10)
+        tris.append(((x, rnd.uniform(0, 1.4), z), (x + rnd.uniform(-1, 1), rnd.uniform(0, 1.4), z + rnd.uniform(-1, 1)), (x + rnd.uniform(-1, 1), rnd.uniform(0, 1.4), z + rnd.uniform(-1, 1))))
+    cl = [dict(tris=[('m', t) for t in tris[:20]]), dict(tris=[('m', t) for t in tris[20:]])]
+    box = (0.0, 12.0, 0.0, 12.0)
+    want = _reference_standing_cells(cl, box)
+    assert want, 'the made-up cluster stands on some cells'
+    monkeypatch.setattr(world_fit, 'low_samples', lambda *a, **k: (_ for _ in ()).throw(AssertionError('one triangle at a time')))
+    assert area_rules.standing_cells(cl, box) == want

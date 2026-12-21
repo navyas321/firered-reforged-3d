@@ -68,6 +68,7 @@ impl Art {
             self.kit_grass.clone(),
             self.kit_path.clone(),
             self.kit_path_soft.clone(),
+            self.kit_grass_soft.clone(),
             self.kit_lip.clone(),
             self.kit_cliff.clone(),
             self.kit_stone.clone(),
@@ -95,6 +96,8 @@ pub(super) struct Art {
     kit_path: Handle<StandardMaterial>,
     /// Soil laid over the grass with its alpha from the mesh's colours: soft path edges (owner).
     kit_path_soft: Handle<StandardMaterial>,
+    /// ground-edges: the lawn laid over a gentle face of the game's hole ground, its alpha from the mesh's colours (as `kit_path_soft` is for the soil).
+    kit_grass_soft: Handle<StandardMaterial>,
     kit_tree: Handle<Scene>,
     /// More of Pallet's tree kinds, mixed by cell with kit_tree (LS-14), when the import has them.
     kit_trees_more: Vec<Handle<Scene>>,
@@ -564,6 +567,14 @@ pub(super) fn setup(
         kit_path,
         kit_path_soft: materials.add(StandardMaterial {
             base_color_texture: Some(server.load_with_settings("letsgo/kit/soil01_com.png".to_owned(), repeat)),
+            alpha_mode: AlphaMode::Blend,
+            perceptual_roughness: 1.,
+            reflectance: 0.,
+            depth_bias: 1.,
+            ..default()
+        }),
+        kit_grass_soft: materials.add(StandardMaterial {
+            base_color_texture: Some(server.load_with_settings("letsgo/kit/grass01_com.png".to_owned(), repeat)),
             alpha_mode: AlphaMode::Blend,
             perceptual_roughness: 1.,
             reflectance: 0.,
@@ -1596,6 +1607,26 @@ pub(crate) fn cell_is_face(tile: u8, mut rises: impl Iterator<Item = f32>, steep
         _ => false,
     }
 }
+/// ground-edges: where a hole-ground face on a blocked cell is gentle, the lawn is laid over it (a weight per lattice CORNER, so nothing flips from quad to quad): from this
+/// slope (rise per tile) the cliff picture begins to show over the lawn, and from `LAWN_TO` (today's own steep: `FACE_SLOPE`) it is whole.
+pub(crate) const LAWN_FROM: f32 = 0.5;
+pub(crate) const LAWN_TO: f32 = FACE_SLOPE;
+/// The lawn's weight at a corner of a face: gone as the ground steepens from `LAWN_FROM` to `LAWN_TO`, and gone where Let's Go had dirt (`soil`, the corner's soil weight).
+pub(crate) fn lawn_cover(slope: f32, soil: f32) -> f32 {
+    let t = ((slope - LAWN_FROM) / (LAWN_TO - LAWN_FROM)).clamp(0., 1.);
+    (1. - t * t * (3. - 2. * t)) * (1. - soil.clamp(0., 1.))
+}
+/// The height grid's own slope (rise per tile) at the corner (`x`, `z`): the length of the gradient, central differences one `step` either side.
+pub(crate) fn corner_slope(height: &dyn Fn(f32, f32) -> f32, x: f32, z: f32, step: f32) -> f32 {
+    let dx = (height(x + step, z) - height(x - step, z)) / (2. * step);
+    let dz = (height(x, z + step) - height(x, z - step)) / (2. * step);
+    (dx * dx + dz * dz).sqrt()
+}
+/// Whether the face a quad is wears the lawn over it: only the game's own hole ground (`hole_ground`), outdoors, on a blocked cell (tile X) that is a face, and
+/// neither a ledge's quad nor one of a ledge's or a cell edge's faces.
+pub(crate) fn wears_face_lawn(tile: u8, face: bool, hole_ground: bool, cave: bool, ledge_quad: bool, edge_quad: bool) -> bool {
+    tile == b'X' && face && hole_ground && !cave && !ledge_quad && !edge_quad
+}
 /// A ground quad on an EDGE of FireRed's cells (`world_fill::edge_quad`) rises more than this share of its own width to be a face (0.2 at 4 samples a tile, 0.1 at 8: today's `STEEP`).
 pub(crate) const FACE_SLOPE: f32 = 0.8;
 /// Whether a quad of side `step` that rises `rise` across its corners is a face because it stands on an edge of FireRed's cells (a ledge run's end, a walked cell's last quad against a
@@ -1720,6 +1751,8 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
     // a path's edge (its own colours: alpha by the soil's weight at each corner)
     let mut parts: [(Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>); 3] = Default::default();
     let mut soil: (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>) = Default::default();
+    // ground-edges: the lawn over a gentle face of the hole ground (same layout as the soil's)
+    let mut lawn: (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>) = Default::default();
     let mut next_row = nz;
     let ladder_cells = if only.is_none() && rock_or_cave(rock, m) { super::world_fill::kit_ladder_cells(m) } else { Vec::new() };
     let mut cell_face: std::collections::HashMap<(i32, i32), bool> = std::collections::HashMap::new();
@@ -1784,9 +1817,9 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             // D-1007: FireRed's cell decides, one answer per cell. A cell one walks on is ground at any slope (`walked`); the quads either side of a ledge's jump edge are its
             // face (`ledge_quad`); a blocked or water cell is one face or none over all its quads (`cell_is_face`), so the picture never flips inside a cell. A file that does not say
             // `walked_ground` keeps the quad's own rise.
-            let face = if edge_face(super::world_fill::edge_quad_with(m, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res(), g.walked_ground), rise, 1. / g.res())
-                || ledge_end_wall(super::world_fill::ledge_end_side(m, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res()), rise)
-            {
+            let edge_quad = edge_face(super::world_fill::edge_quad_with(m, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res(), g.walked_ground), rise, 1. / g.res())
+                || ledge_end_wall(super::world_fill::ledge_end_side(m, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res()), rise);
+            let face = if edge_quad {
                 true
             } else if let Some(ledge_face) = ledge_quad {
                 ledge_face
@@ -1824,6 +1857,23 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             part.3.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
             // Soil over the grass where a path is near, fading out over its edge (owner: softer path edges).
             let weights = hole_soil_weights(corners.map(|p| path_weight(m, p.x, p.z)), &g.hole_soil, nx, nz, i, j);
+            // ground-edges: the game's hole ground on a blocked cell that is a face only because of its cell (D-1007) wears the lawn over it where the ground itself is gentle,
+            // with a weight per corner (the slope of the height grid there, and none where Let's Go had dirt), so the lawn runs up a hill's foot and the cliff picture shows on its risers.
+            let tile = if m.in_bounds(Cell(mx, mz)) { m.tiles[mz as usize].as_bytes()[mx as usize] } else { b'.' };
+            if wears_face_lawn(tile, face, only.is_some(), cave, ledge_quad.is_some(), edge_quad) {
+                let cover: [f32; 4] = std::array::from_fn(|n| lawn_cover(corner_slope(&height, corners[n].x, corners[n].z, step), weights[n]));
+                if cover.iter().any(|w| *w > 0.) {
+                    let first = lawn.0.len() as u32;
+                    for (p, w) in corners.iter().zip(cover) {
+                        let t = tint(p.x, p.z);
+                        lawn.0.push([p.x, p.y + 0.004, p.z]);
+                        lawn.1.push(normal.to_array());
+                        lawn.2.push([p.x, p.z]);
+                        lawn.4.push([t[0], t[1], t[2], w]);
+                    }
+                    lawn.3.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+                }
+            }
             if k == 0 && weights.iter().any(|w| *w > 0.) {
                 let first = soil.0.len() as u32;
                 for (p, w) in corners.iter().zip(weights) {
@@ -1848,6 +1898,15 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, soil.4)
             .with_inserted_indices(Indices::U32(soil.3));
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_path_soft.clone()), Transform::from_translation(origin())));
+    }
+    if !lawn.3.is_empty() {
+        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, lawn.0)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, lawn.1)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, lawn.2)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, lawn.4)
+            .with_inserted_indices(Indices::U32(lawn.3));
+        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass_soft.clone()), Transform::from_translation(origin())));
     }
     for (k, (pos, nrm, uv, idx, colour)) in parts.into_iter().enumerate() {
         if idx.is_empty() {
@@ -2038,6 +2097,7 @@ fn pond_water_donor(map: &str) -> &str {
     match map {
         "cerulean_cave_b1f" => "cerulean_cave_1f",
         "seafoam_islands_b4f" | "icefall_cave_entrance" | "icefall_cave_back" | "navel_rock_base" => "seafoam_islands_b3f",
+        "route19" => "route20",      // sea-past-the-edge: Route 19 has a sea past its edge and the install makes no water sheet for it (route19_bed.glb only)
         "berry_forest" | "safari_zone_center" | "safari_zone_east" | "safari_zone_north" | "safari_zone_west" => "route22",
         other => other,
     }
@@ -2150,7 +2210,7 @@ fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &
     let OuterGround { pos, uv, idx, sea_pos, sea_idx } = outer_ground(m, &edge, beyond, sea, wet);
     if !sea_idx.is_empty() {
         let local: Vec<[f32; 2]> = sea_pos.iter().map(|p| [p[0], p[2]]).collect();
-        spawn_made_water(c, a, meshes, &m.id, made_water_meshes(sea_pos, &local, sea_idx), Transform::from_translation(origin()), None);
+        spawn_made_water(c, a, meshes, pond_water_donor(&m.id), made_water_meshes(sea_pos, &local, sea_idx), Transform::from_translation(origin()), None);
     }
     if idx.is_empty() {
         return;
@@ -6773,10 +6833,12 @@ mod tests {
             ("berry_forest", "route22"), ("safari_zone_center", "route22"), ("safari_zone_east", "route22"), ("safari_zone_north", "route22"), ("safari_zone_west", "route22"),
             ("seafoam_islands_b4f", "seafoam_islands_b3f"), ("cerulean_cave_b1f", "cerulean_cave_1f"), ("icefall_cave_entrance", "seafoam_islands_b3f"),
             ("icefall_cave_back", "seafoam_islands_b3f"), ("navel_rock_base", "seafoam_islands_b3f"),
+            ("route19", "route20"),      // sea-past-the-edge: Route 19 has a sea past its edge and no made water sheet of its own (the 1.3.0 install: route19_bed.glb only)
         ] {
             assert_eq!(pond_water_donor(map), donor, "{map}");
         }
         assert_eq!(pond_water_donor("route17"), "route17", "a map with made water of its own wears it");
+        assert!(include_str!("presentation.rs").contains("pond_water_donor(&m.id), made_water_meshes(sea_pos"), "the sea past a map's edge wears the same donor as its ponds");
     }
 
     /// berry-pond-flat-2: a pond wears its donor's made water, and the donor's files are scenes of a map that is not in view (Berry Forest is nowhere near Route 22):
@@ -6955,6 +7017,64 @@ mod tests {
         assert!(!cell_is_face(b'X', column[..1].iter().cloned(), 0.2));
         assert_eq!(ground_kind(cell_is_face(b'L', column.iter().cloned(), 0.2), false), 2);
         assert_eq!(ground_kind(cell_is_face(b'.', column.iter().cloned(), 0.2), false), 0);
+    }
+    #[test]
+    fn lawn_cover_ends() {
+        assert_eq!(lawn_cover(0., 0.), 1.);
+        assert_eq!(lawn_cover(0.5, 0.), 1.);
+        assert_eq!(lawn_cover(0.8, 0.), 0.);
+        assert_eq!(lawn_cover(2.0, 0.), 0.);
+    }
+    #[test]
+    fn lawn_cover_never_rises() {
+        assert_eq!(lawn_cover(0., 0.), 1., "it starts whole");
+        let mut last = f32::MAX;
+        for k in 0..=30 {
+            let w = lawn_cover(k as f32 * 0.05, 0.);
+            assert!(w <= last + 1e-6, "slope {} raised the lawn", k as f32 * 0.05);
+            last = w;
+        }
+        assert!(last < 1., "the lawn must fall somewhere");
+    }
+    #[test]
+    fn lawn_gives_way_to_dirt() {
+        assert_eq!(lawn_cover(0.2, 1.0), 0.);
+        assert_eq!(lawn_cover(0.2, 0.5), 0.5);
+    }
+    #[test]
+    fn corner_slope_reads_the_grid() {
+        assert_eq!(corner_slope(&|_, _| 3.0, 1.0, 1.0, 0.25), 0.);
+        let plane = |x: f32, z: f32| 0.4 * x + 0. * z;
+        for (x, z) in [(1.0, 1.0), (1.25, 2.0), (2.5, 0.75)] {
+            assert!((corner_slope(&plane, x, z, 0.25) - 0.4).abs() < 1e-5, "at ({x}, {z})");
+        }
+        // one corner asked from the quads that share it is one number: it depends on the corner alone
+        assert_eq!(corner_slope(&plane, 1.0, 1.0, 0.25), corner_slope(&plane, 1.0, 1.0, 0.25));
+    }
+    #[test]
+    fn face_lawn_only_on_a_blocked_hole_face() {
+        assert!(wears_face_lawn(b'X', true, true, false, false, false));
+        assert!(!wears_face_lawn(b'.', true, true, false, false, false), "a walked cell");
+        assert!(!wears_face_lawn(b'L', true, true, false, false, false), "a ledge cell");
+        assert!(!wears_face_lawn(b'W', true, true, false, false, false), "a water cell");
+        assert!(!wears_face_lawn(b'X', true, true, true, false, false), "a cave");
+        assert!(!wears_face_lawn(b'X', true, false, false, false, false), "FireRed's own ground");
+        assert!(!wears_face_lawn(b'X', true, true, false, true, false), "a ledge quad");
+        assert!(!wears_face_lawn(b'X', true, true, false, false, true), "an edge quad");
+        assert!(!wears_face_lawn(b'X', false, true, false, false, false), "a cell that is no face");
+    }
+    #[test]
+    fn a_gentle_foot_is_lawn_and_a_riser_is_cliff() {
+        // a strip of three cells along x: walked (x under 0.5), blocked and gentle with a riser at its end (0.5 to 1.5), blocked and steep (over 1.5)
+        let h = |x: f32, _z: f32| {
+            if x <= 0.5 { 0. } else if x <= 1.25 { 0.3 * (x - 0.5) } else if x <= 1.5 { 0.225 + 2.0 * (x - 1.25) } else { 0.725 + 1.5 * (x - 1.5) }
+        };
+        let weight = |x: f32| lawn_cover(corner_slope(&h, x, 0., 0.25), 0.);
+        assert_eq!(weight(0.75), 1., "the gentle foot");
+        assert_eq!(weight(1.0), 1., "the gentle foot");
+        assert_eq!(weight(1.25), 0., "the riser");
+        assert_eq!(weight(1.5), 0., "the riser");
+        assert_eq!(weight(2.0), 0., "the steep cell keeps the cliff picture");
     }
     #[test]
     fn the_end_wall_of_a_ledge_run_is_a_face_from_its_first_rise_not_in_steps() {
