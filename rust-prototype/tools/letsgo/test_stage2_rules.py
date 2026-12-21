@@ -551,3 +551,47 @@ def test_c2364d7b_a_decor_house_whose_cells_are_mostly_a_placed_buildings_cover_
     why = []
     stay, follow = area_rules.decor_houses(parts, fm, {(2, 0)}, {(1, 0)}, [], [], set(), cover, why)
     assert stay == set() and follow == {} and why, (stay, follow, why)
+
+
+def _ledge_ground_where(res, high_to, low_from, map_type=None):
+    """A 3x3 map with a ledge cell (1, 1) jumped south on ground at 0 down to `high_to` (in z), -0.5 from `low_from` on, a straight fall between."""
+    kw = {'map_type': map_type} if map_type else {}
+    fm = rows_map('m', ['...', '.L.', '...'], **kw)
+    fm['behaviors'][4] = 0x3b
+    def at(z):
+        if z <= high_to:
+            return 0.0
+        return -0.5 if z >= low_from else -0.5 * (z - high_to) / (low_from - high_to)
+    return fm, [[at((j + 0.5) / res - 0.5)] * (3 * res) for j in range(3 * res)]
+
+
+def test_bug_247379e8_a_ledge_the_ground_fell_at_before_its_jump_edge_gets_firered_s_drop_at_the_edge():
+    """The model's own step lies half a cell early (Route 9 (36,4): the fall is between the cell's middle and a quarter beyond it, and the ground
+    is level over the two quarters either side of the jump edge where the game draws the cliff). `ledge_stepped` (middle to middle) passes it; the
+    face then stood on level ground, a flat slab. The rule is the same one: the ground falls across the jump edge, or the ledge gets FireRed's
+    drop."""
+    res = 8
+    d = imp.LEDGE_DROPS[0x3b]
+    fm, grid = _ledge_ground_where(res, 0.6, 1.1)
+    assert imp.ledge_stepped(res, grid, 1, 1, d), "the middle-to-middle test is passed"
+    assert not imp.ledge_edge_falls(res, grid, 1, 1, d), "and the ground is level where the face is drawn"
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 1
+    assert imp.ledge_edge_falls(res, grid, 1, 1, d)
+    drop = terrain.sample(res, grid, 1, 1 + 0.3) - terrain.sample(res, grid, 1, 1 + 0.7)
+    assert abs(drop - imp.LEDGE_STEP) < 1e-6, drop
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 0, "a second pass changes nothing"
+
+
+def test_bug_247379e8_a_ground_that_falls_across_the_jump_edge_is_kept_and_a_town_keeps_its_own_rule():
+    res = 8
+    d = imp.LEDGE_DROPS[0x3b]
+    # The fall runs across the jump edge (a quarter either side of it): the model's own step, as before.
+    fm, grid = _ledge_ground_where(res, 1.0, 2.0)
+    assert imp.ledge_edge_falls(res, grid, 1, 1, d)
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 0
+    # A ground that rises across the edge falls nowhere there.
+    assert not imp.ledge_edge_falls(res, [[0.0] * (3 * res) if (j + 0.5) / res - 0.5 < 1.5 else [0.25] * (3 * res) for j in range(3 * res)], 1, 1, d)
+    # A town's ledge is the kit's raised ledge, built only where the model has no step of its own (#755): the early step stays as it was.
+    fm, grid = _ledge_ground_where(res, 0.6, 1.1, map_type='MAP_TYPE_TOWN')
+    before = [row[:] for row in grid]
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 0 and grid == before

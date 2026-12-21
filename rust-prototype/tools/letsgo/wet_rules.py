@@ -1693,6 +1693,71 @@ def write_foam(path, strips, rates):
     return dict(meshes=1, materials=len(out.j['materials']), images=len(out.j.get('images', [])), skipped=[])
 
 
+SEA_REACH = 600.0      # tiles: how far past the donor's sheet the sea goes on an open side (far enough that no edge is seen)
+SEA_APRON_FILE = '%s_seafar.glb'
+
+
+def sea_rectangle(sea_path):
+    """BUG-bb4a0f42: (x0, x1, z0, z1, y, name, source) of the flat sea sheet of a harbour's sea file: the box of the triangles of its commonest water
+    material that lie flat (the sea's own surface, not its waves), at the sea's level `y`; None for a file with no such sheet."""
+    flat = {}
+    sea = {m.get('name', '') for m in harbour_rules._read(sea_path)[0].get('materials', []) if ((m.get('extras') or {}).get('lg') or {}).get('kind') == gf2glb.KIND_WATER}
+    for name, tri, _ in harbour_rules.triangles_uv(sea_path):
+        if name in sea and max(v[1] for v in tri) - min(v[1] for v in tri) < 1e-4:
+            flat.setdefault(name, []).append(tri)
+    if not flat:
+        return None
+    name = max(flat, key=lambda n: len(flat[n]))
+    vs = [v for t in flat[name] for v in t]
+    return (min(v[0] for v in vs), max(v[0] for v in vs), min(v[2] for v in vs), max(v[2] for v in vs), vs[0][1], name)
+
+
+def write_sea_apron(path, sea_path, sides, reach=SEA_REACH):
+    """BUG-bb4a0f42: `<map>_seafar.glb`: the harbour's sea carried on past the edge of the donor's sheet (a rectangle, which ended in a straight edge with
+    the sky beyond it), on the map's open `sides` ('up', 'down', 'left', 'right': FireRed's names, up = -z). One flat quad per open side, level with the
+    sheet and in the sheet's own material (copied whole, as write_foam does), its picture running on at the sheet's own rate; the quads at the
+    corners belong to both sides they touch. Returns the glb's manifest info, or None when there is no sheet or no open side."""
+    rect = sea_rectangle(sea_path)
+    if rect is None or not sides:
+        return None
+    x0, x1, z0, z1, y, name = rect
+    j, b = glb_merge.read(sea_path)
+    mi = next(k for k, m in enumerate(j['materials']) if m.get('name') == name)
+    rate = next((r for n, t, uv in harbour_rules.triangles_uv(sea_path) if n == name and uv for r in [harbour_rules._uv_rate(t, uv)] if r), (1.0, 0.0, 0.0, 1.0))
+    out = glb_merge.Out()
+    material = _copy_material(out, j, b, mi)
+    west, east = ('left' in sides), ('right' in sides)
+    north, south = ('up' in sides), ('down' in sides)
+    # the rectangles of open water: each side's strip along the sheet's edge, and the corner blocks where two sides meet
+    xa, xb = x0 - (reach if west else 0.0), x1 + (reach if east else 0.0)
+    za, zb = z0 - (reach if north else 0.0), z1 + (reach if south else 0.0)
+    boxes = []
+    if north:
+        boxes.append((xa, xb, za, z0))
+    if south:
+        boxes.append((xa, xb, z1, zb))
+    if west:
+        boxes.append((xa, x0, z0, z1))
+    if east:
+        boxes.append((x1, xb, z0, z1))
+    pos, uvs, nrm, idx = [], [], [], []
+    for bx0, bx1, bz0, bz1 in boxes:
+        base = len(pos)
+        for x, z in ((bx0, bz0), (bx1, bz0), (bx1, bz1), (bx0, bz1)):
+            pos.append((x, y, z))
+            nrm.append((0.0, 1.0, 0.0))
+            uvs.append((rate[0] * x + rate[1] * z, rate[2] * x + rate[3] * z))
+        idx += [base, base + 2, base + 1, base, base + 3, base + 2]      # faces up (the walk quads' winding)
+    prim = dict(attributes=dict(POSITION=_acc(out, pos, 'VEC3', 5126, 34962, True), NORMAL=_acc(out, nrm, 'VEC3', 5126, 34962),
+                                TEXCOORD_0=_acc(out, uvs, 'VEC2', 5126, 34962)),
+                indices=_acc(out, [(k,) for k in idx], 'SCALAR', 5125, 34963), material=material, mode=4)
+    out.j['meshes'].append(dict(name='sea_far', primitives=[prim]))
+    out.j['nodes'].append(dict(name='sea_far', mesh=0))
+    out.j['scenes'][0]['nodes'].append(0)
+    out.save(path)
+    return dict(meshes=1, materials=len(out.j['materials']), images=len(out.j.get('images', [])), skipped=[])
+
+
 class GroundAt:
     """The heights of the ground the files draw at a place (`at(x, z)`): every triangle of a ground material (scenery_kinds.is_ground) that is
     no tree, hedge or boulder (scenery_kinds.standing_piece), found by cell."""

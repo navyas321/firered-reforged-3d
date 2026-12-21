@@ -1,0 +1,12 @@
+{
+  "id": "ledge-ground-falls-across-the-jump-edge",
+  "areas": [
+    "route3",
+    "route4",
+    "route9",
+    "route22"
+  ],
+  "changes": "A jump ledge cell whose model ground made its own step half a cell before the cell's jump edge was left alone, and the game's cliff face then stood on level ground there as a flat tan slab. A ledge cell the ground does not fall across at its jump edge (a quarter before to a quarter after it) now takes FireRed's drop there, as one the ground never stepped at always did",
+  "gains": "the jump ledges of Route 3, 4, 9 and 22 are a drop at the edge, not a flat tan slab on level ground",
+  "at": "1.2.2"
+}
