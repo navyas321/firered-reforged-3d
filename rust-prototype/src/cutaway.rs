@@ -43,6 +43,13 @@ pub fn flat_spared(flat: bool, piece_y: f32, head_y: f32) -> bool {
     flat && piece_y <= head_y - 0.6
 }
 
+/// Whether a piece the importer marks `building` takes the house's strip and its 0.6 cap. Only under an open sky: in a map closed over (`fade_most` 1, a cave) the
+/// marked pieces are a cave's gate, the arch of rock at its mouth (`cavegate01_*`, Diglett's Cave's two ends), and it thins like the rock round it, not as a house
+/// that is seen through and never opened; it hid RED whole at (6, 3) (`scenery_most` is `letsgo_material::fade_most`'s answer).
+pub fn house_strip(building: bool, scenery_most: f32) -> bool {
+    building && scenery_most < 1.
+}
+
 fn smoothstep(lo: f32, hi: f32, x: f32) -> f32 {
     let t = ((x - lo) / (hi - lo)).clamp(0., 1.);
     t * t * (3. - 2. * t)
@@ -184,6 +191,25 @@ mod tests {
         assert_eq!(amount_with(EYE, HEAD, near_eye, 1., false, true, true), amount(EYE, HEAD, near_eye, 1., false, true), "leaves are unchanged by the flag");
         // Indoors the fade is off.
         assert_eq!(amount(EYE, HEAD, on_line(0.5, 0., 2.6), 0., true, false), 0.);
+    }
+
+    /// Diglett's Cave north entrance (6, 3), read from the made files: RED stands in the pit (floor -0.12, head 1.03) and the cave gate (`cavegate01_*`, marked
+    /// `building`) stands south of him, x 1.8 to 6.2, z 3.6 to 7.5, up to 2.64: on the line from a camera behind him. In a cave the sky is closed, so the rock round it
+    /// thins whole; the gate took a house's narrow strip and its 0.6 cap and lay over him.
+    #[test]
+    fn a_cave_gate_thins_like_the_rock_round_it_and_a_house_under_the_sky_does_not() {
+        let (head, eye) = ([6., 1.03, 3.], [6., 3.2, 7.]);
+        // A gate piece half way along the line and 0.8 beside it (the gate's east end is 0.2 past RED's column): outside a house's strip (0.77), inside the rock's (1.7).
+        let on = [head[0] + 0.5 * (eye[0] - head[0]) + 0.8, head[1] + 0.5 * (eye[1] - head[1]), head[2] + 0.5 * (eye[2] - head[2])];
+        let piece = |most: f32| amount(eye, head, on, 1., house_strip(true, most), false);
+        assert!(house_strip(true, 0.85), "a house under the open sky keeps its strip and its 0.6");
+        assert!(!house_strip(true, 1.), "a map closed over has no house: its marked pieces are a cave's gate");
+        assert!(!house_strip(false, 0.85));
+        assert!(piece(1.) > 0.5, "the gate 0.8 beside the line thins in a cave: {}", piece(1.));
+        assert_eq!(piece(0.85), 0., "under the sky the same piece 0.8 beside the line is a house beside him: whole");
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let line = shader.lines().find(|l| l.contains("let house = ")).expect("the shader names the house rule");
+        assert!(line.contains("building && fade_data.f.x < 1.0"), "the shader keeps a house's strip and cap only under an open sky: {line}");
     }
 
     /// D-862 (#828): leaves (a hedge row, a plant: the importer's `foliage` mark) in front of the lens are cleared whole at any height, a

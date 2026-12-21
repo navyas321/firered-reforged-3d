@@ -113,3 +113,21 @@ def test_a_part_of_another_kind_under_a_buildings_node_goes_with_the_building(mo
     rec2 = dict(name='m2', doors=[door])
     monkeypatch.setattr(imp, '_OWN_MAP', ['fuchsia'])
     assert imp.building_of(Models(), rec2, door) == {(1, 0), (2, 0)}, 'CHANGED (OB-7 on every map): the ivy goes with its building on every map, not on the first change\'s maps only'
+
+
+def test_a_part_of_another_kind_under_a_shared_node_goes_only_with_the_building_it_touches(monkeypatch):
+    """Saffron: every house of the town hangs under one node (`area07_minka`); a prop beside house A is not house B's, or B is refused as 'on a building already placed'."""
+    a = dict(key=(1, 0), kind='building', bbox=(4.0, 8.0, 0.0, 4.0), path='town011_00_obj/area07_minka/a')
+    b = dict(key=(2, 0), kind='building', bbox=(30.0, 34.0, 0.0, 4.0), path='town011_00_obj/area07_minka/b')
+    prop_a = dict(key=(3, 0), kind='prop', bbox=(8.1, 8.5, 1.0, 1.5), path='town011_00_obj/area07_minka/pot')
+    ivy_a = dict(key=(4, 0), kind='ground', bbox=(8.4, 9.0, 1.2, 1.8), path='town011_00_obj/area07_minka/kusa')      # touches the prop, not the wall
+    door_a = dict(bbox=(5.5, 6.5, 3.9, 4.0), centre=(6.0, 3.95), opening='down', node='door', parts=[(1, 0)], kind='house')
+    door_b = dict(bbox=(31.5, 32.5, 3.9, 4.0), centre=(32.0, 3.95), opening='down', node='door', parts=[(2, 0)], kind='house')
+
+    class Models:
+        def boxes(self, rec):
+            return [a, b, prop_a, ivy_a]
+    rec = dict(name='m3', doors=[door_a, door_b])
+    monkeypatch.setattr(imp, '_OWN_MAP', ['saffron'])
+    assert imp.building_of(Models(), rec, door_a) == {(1, 0), (3, 0), (4, 0)}, 'the prop beside it and the ivy that touches the prop'
+    assert imp.building_of(Models(), rec, door_b) == {(2, 0)}, 'nothing of house A'
