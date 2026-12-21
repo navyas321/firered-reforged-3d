@@ -3308,12 +3308,18 @@ def stone(ps):
     return dict(ps[0], tris=tris, bbox=bbox, centre=((bbox[0] + bbox[1]) / 2, (bbox[2] + bbox[3]) / 2), low=min(p['low'] for p in ps), stone=list(ps))
 
 
+def is_ceiling(p):
+    """seafoam-b3f-plates: a part drawn wholly in a cave's ceiling picture (`tenjo*`, the model's roof over the cave) is no rock: Seafoam's 1F, B1F, B2F
+    and B3F fills were every one a ceiling piece (322, 292, 258, 371), a slab or a cube of the roof stood on a blocked cell of the floor."""
+    return bool(p['tris']) and all((name or '').lower().startswith('tenjo') for name, _ in p['tris'])
+
+
 def boulders(parts, cave=False):
     """Rock parts small enough to stand as a thing of their own (SF-6's rock for a rock cell). MC-11: a cave model's rock is the whole stone
     (`stones`, its parts in `stone`), judged whole: a stone's face alone is no rock (stood on a blocked cell it was a thin dark slab tilted in
     Victory Road's floor, BUG-cc0edacb). A cave model's rocks are read only by its own map's fills (MC-8: a cave's things are never a fill
     for another map), so the rule reaches no other map."""
-    rocky = [p for p in parts if p['kind'] in ('rock', 'wall')]
+    rocky = [p for p in parts if p['kind'] in ('rock', 'wall') and not is_ceiling(p)]
     if cave:
         rocky = [stone(ps) if len(ps) > 1 else ps[0] for ps in stones(rocky)]
     return [p for p in rocky if p['bbox'][1] - p['bbox'][0] <= BOULDER and p['bbox'][3] - p['bbox'][2] <= BOULDER
