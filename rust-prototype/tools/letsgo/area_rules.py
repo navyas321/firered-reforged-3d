@@ -2071,7 +2071,7 @@ def fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0, 
         _STRICT_FILL = False
 
 
-def _pool(kind, things_by_model, rocks_by_model, min_rock):
+def _pool(kind, things_by_model, rocks_by_model, min_rock, posts_too=False):
     """The things of a kind a fill can take from these models, in their order: [(model name, thing)]."""
     if kind == 'rock':
         # MC-11: a cave's stone (boulders(cave=True)) is one thing of all its parts, judged and placed by the whole stone
@@ -2082,7 +2082,13 @@ def _pool(kind, things_by_model, rocks_by_model, min_rock):
                      and has_a_body(s[1]) and not is_cliff_face(s[1])]
             rocks = whole or rocks
         return [(n, dict(kind='rock', parts=p.get('stone') or [p], centre=p['centre'])) for n, p in rocks]
-    return [s for s in sources(things_by_model, kind) if (kind != 'tree' or is_tree_sized(s[1])) and (kind != 'sign' or is_sign_sized(s[1]))]
+    pool = [s for s in sources(things_by_model, kind) if (kind != 'tree' or is_tree_sized(s[1])) and (kind != 'sign' or is_sign_sized(s[1]))]
+    if kind == 'fence':
+        # vp-small-pieces G9: a fence a fill draws is a piece a cell wide, never a lone post. Where the models have none, a wider rail (scaled to
+        # fit its cell), and only where they have no rail at all the posts: no fence cell is left open.
+        # `posts_too`: the last resort of a cell no model of any tier has a rail for (_fill asks again with it).
+        pool = [s for s in pool if is_fence_sized(s[1])] or [s for s in pool if is_fence_sized(s[1], FILL_WIDEST_FENCE)] or (pool if posts_too else [])
+    return pool
 
 
 def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0, more=None, mound=()):
@@ -2223,6 +2229,14 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
             if chosen is None and more is not None:
                 far = ranked(late_pool(kind), x, z)
                 chosen = first(far, FILL_SCALES, x, z)
+            if kind == 'fence' and not near and not far:
+                # G9: no model of any tier has a rail: the posts (a fence cell is never left open)
+                near = ranked(_pool(kind, things_by_model, rocks_by_model, min_rock, True), x, z)
+                if more is not None:
+                    if 'models' not in late:
+                        late['models'] = more()
+                    far = ranked(_pool(kind, late['models'][0], late['models'][1], min_rock, True), x, z)
+                chosen = first(near, FILL_SCALES, x, z) or first(far, FILL_SCALES, x, z)
             if not near and not far:
                 out.append(dict(cell=[x, z], kind=kind, source=None))
                 continue
@@ -2268,6 +2282,18 @@ def is_sign_sized(t):
     (0.6 to 0.8 high, no post): taken as the fill it stood in the cell of the kit's signpost, a post through a white block (G10 of the census)."""
     ys = [y for p in t['parts'] for _, tri in p['tris'] for _, y, _ in tri]
     return not ys or max(ys) - min(ys) >= SIGN_MIN
+
+
+FENCE_MIN = 1.0      # vp-small-pieces G9: a fence fill is at least this wide (cells): a rail. A post is 0.1 to 0.3 wide, a flat card 0.2
+FILL_WIDEST_FENCE = 99.0
+
+
+def is_fence_sized(t, widest=FILL_WIDEST + 0.05):
+    """vp-small-pieces G9: a fence FireRed blocks a cell with is drawn by a piece a cell wide, a rail (1.0 to FILL_WIDEST across: it is never scaled
+    down). The fence fill took ONE part, the nearest, and on Route 2 (40 cells), Pewter and Route 3 that part was a lone post (16 triangles, a quarter of a
+    cell across, no rail): a row of bare sticks. `widest` None-like large: any rail, wider ones scaled to fit their cell by cell_fit."""
+    side = max(max(p['bbox'][1] - p['bbox'][0], p['bbox'][3] - p['bbox'][2]) for p in t['parts'])
+    return FENCE_MIN <= side <= widest
 
 
 def is_tree_sized(t):
