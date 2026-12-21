@@ -13,6 +13,9 @@ else calls it. By default the finished stages run (bdsp_stages.py): per kind and
 (per kind and look: every material written or left out with how, the submeshes Unity does not draw, the roles with no clip; the failures).
 --plain keeps the 0.18.0 flat pmNNNN.glb output, with the same per-kind report.
 
+--read-in-place (with --nsp, --update-nsp, --keys, --work): Setup's first step; the reader (bdsp_nsp.py) opens the files in place and writes only what the
+kinds read into <work>/romfs (under 0.8 GB), no copy and no unpack; the stages then run on that folder. Ends 1 with `bdsp: <sentence>` if it cannot.
+
 A game table that cannot be read ends the run with its error before anything is written. A kind that fails to read is listed under `failed`
 in the report and the run goes on with the rest (BD-10); the run then exits 1.
 """
@@ -111,7 +114,7 @@ def make_variant(unit):
             own = bm.own_height(probe)
         e = st.manifest_entry(v, kept, clips, unit['number'], unit['hit'], speed, female_hits=unit['female_hit'] if v['female'] else None,
                               own_m=round(own, 4), drawn_m=lp.drawn_height(own),
-                              measures=st.measured_fields(kept['normal'][0], v['key'], recorded=[round(speed[r], 4) for r in ('Idle', 'Walk', 'Run')]))   # foot-slide-rate: stride_speed, plant_start_s, clip_warp, clip_rate
+                              measures=dict(st.measured_fields(kept['normal'][0], v['key'], recorded=[round(speed[r], 4) for r in ('Idle', 'Walk', 'Run')]), **st.field_idle_fields(kept['normal'][0])))   # foot-slide-rate: stride_speed, plant_start_s, clip_warp, clip_rate
         # The kind's folder is replaced whole, only when every file is written (st.put_folder).
         st.put_folder(os.path.join(models, v['key']), {v['key'] + dict(st.LOOKS)[look] + '.glb': data for look, (data, _) in kept.items()})
         e['missing_roles'] = missing
@@ -123,7 +126,7 @@ def make_variant(unit):
 
 
 # The fields stride_speed.measure_glb writes into an entry (a refresh drops the old ones before it writes the new).
-STRIDE_KEYS = ('stride_speed', 'plant_start_s', 'hop_over', 'clip_rate', 'clip_warp')
+STRIDE_KEYS = ('stride_speed', 'plant_start_s', 'hop_over', 'clip_rate', 'clip_warp', 'field_idle')
 
 
 def numbers_of(unit):
@@ -134,7 +137,7 @@ def numbers_of(unit):
     import import_letsgo_pokemon as lp
     path, recorded = unit
     own = round(bm.own_height(path), 4)
-    return dict(own=own, drawn=lp.drawn_height(own), measures=st.measured_fields(open(path, 'rb').read(), os.path.basename(path), recorded=recorded))
+    return dict(own=own, drawn=lp.drawn_height(own), measures=dict(st.measured_fields(open(path, 'rb').read(), os.path.basename(path), recorded=recorded), **st.field_idle_fields(open(path, 'rb').read())))
 
 
 def refresh_numbers(assets):
@@ -225,6 +228,52 @@ def finish(romfs, out, kinds, catalog, bu, bb, report=True, balls=True):
     return 1 if failed else 0
 
 
+class InPlaceError(Exception):
+    """Reading the game files in place did not work: one plain sentence for the log (never a key, never a path of the keys file)."""
+
+
+_ASSISTANT = 'Data/StreamingAssets/AssetAssistant/'
+
+
+def needed_paths(game):
+    """The RomFS files the stages open: the Pokemon Database and Dpr bundles (with their shared shaders), the Battle table and the seven
+    ball sequences, the seven balls. Nothing else of the game's 18,022 files. Raises InPlaceError when a table is absent."""
+    import bdsp_balls as bb
+    want = set(game.list(_ASSISTANT + 'Pokemon Database/')) | set(game.list(_ASSISTANT + 'Dpr/'))
+    tables = [_ASSISTANT + 'Dpr/masterdatas', _ASSISTANT + 'Battle/battle_masterdatas']
+    for t in tables:
+        if t not in game.files:
+            raise InPlaceError('the game holds no file ' + t.rsplit('/', 1)[1])
+    want.update(tables)
+    want.update(p for s in bb.SEQUENCES for p in game.list(_ASSISTANT + 'Battle/btlv/waza/sequence/' + s) if p.endswith(s))
+    for n, _ in bb.BALLS:
+        want.update(game.list(_ASSISTANT + 'Characters/objects/ob02%02d_00' % n))
+    return sorted(want)
+
+
+def read_in_place(nsp_path, keys_path, work, update_path=None, opener=None, error=None):
+    """Opens the player's game file (and update) in place with bdsp_nsp and writes just the files the stages read into <work>/romfs; returns that
+    folder. Nothing is copied or unpacked; the keys stay in memory. Raises InPlaceError."""
+    if opener is None or error is None:
+        import bdsp_nsp
+        opener, error = opener or bdsp_nsp.open_game, error or bdsp_nsp.NspError
+    dest = os.path.join(work, 'romfs')
+    try:
+        game = opener(nsp_path, keys_path, update_nsp_path=update_path)
+        paths = needed_paths(game)
+        written = game.materialize(paths, dest)
+    except InPlaceError:
+        raise
+    except error as e:
+        raise InPlaceError(str(e))
+    except OSError as e:
+        raise InPlaceError('a file could not be read or written (%s)' % type(e).__name__)
+    except Exception as e:
+        raise InPlaceError('an unexpected %s' % type(e).__name__)
+    print('bdsp: game files read in place (%d files, %.0f MB written)' % (len(paths), written / 1e6), flush=True)
+    return dest
+
+
 def main(argv):
     args = [a for a in argv if not a.startswith('--')]
     flags = [a for a in argv if a.startswith('--')]
@@ -236,6 +285,16 @@ def main(argv):
         return 0
     kinds_text = next((f.split('=', 1)[1] for f in flags if f.startswith('--kinds=')), '%d-%d' % (br.FIRST_KIND, br.LAST_KIND))
     opt = lambda name: next((f.split('=', 1)[1] for f in flags if f.startswith(name + '=')), None)
+    if '--read-in-place' in flags:      # the first step of Setup's stage: only the files the kinds read, into <work>/romfs; the stages run after, on that folder
+        if not opt('--nsp') or not opt('--keys') or not opt('--work'):
+            print(__doc__)
+            return 2
+        try:
+            read_in_place(opt('--nsp'), opt('--keys'), opt('--work'), opt('--update-nsp'))
+        except InPlaceError as e:
+            print('bdsp: ' + str(e))
+            return 1
+        return 0
     if opt('--nsp'):
         # your own game files: hactool opens them into <work>/romfs first (bdsp_romfs.py); then the stages run on that folder
         import bdsp_romfs as rf

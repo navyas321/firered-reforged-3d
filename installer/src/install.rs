@@ -381,6 +381,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         .collect();
     let lg_pokemon = lg_groups.iter().any(|g| g.group == "letsgo_pokemon");
     let mut bd_remade = false;
+    let mut bd_row_refreshed = false;
     let bd_groups = plan.bdsp.as_ref().map(|_| crate::notes::to_make(&plan.dir, "Brilliant Diamond", &bd_sources, plan.again.bdsp)).unwrap_or_default();
     let names = |groups: &[crate::notes::Recipe]| groups.iter().map(|g| g.group.as_str()).collect::<Vec<_>>().join(", ");
     let needs_tools = !rom_groups.is_empty() || !lg_groups.is_empty() || !bd_groups.is_empty();
@@ -434,10 +435,12 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
     if let Some(bd) = &plan.bdsp {
         cx.part(index, State::Running, "");
         // Rows the install lacks that change nothing it holds (areas "none") are only noted: the group is made for no kind at all.
-        let kinds: Option<Vec<String>> = bd_groups.first().and_then(|g| g.areas.clone());
-        let nothing = bd_groups.is_empty() || kinds.as_ref().is_some_and(|k| k.is_empty());
+        let step = bd_step(bd_groups.first().and_then(|g| g.areas.clone()), bd_groups.is_empty());
+        let (kinds, nothing, row_refresh) = (step.kinds, !step.import, step.refresh);
         cx.mark(&if bd_groups.is_empty() {
             "Brilliant Diamond: already made from these files by this version; nothing to make".to_string()
+        } else if nothing && row_refresh {
+            format!("Brilliant Diamond: {} is written on the models already made; no game file opened, no model made again", names(&bd_groups))
         } else if nothing {
             format!("Brilliant Diamond: {} changes nothing already made; noted, no model made again", names(&bd_groups))
         } else if let Some(k) = &kinds {
@@ -447,6 +450,9 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         });
         bd_remade = !nothing;
         let result = if nothing { Ok(()) } else { tools.clone().and_then(|_| import_bdsp(bd, &plan.dir, &work, &mut cx, kinds.as_deref())) };
+        // A row written on the models already made (their numbers measured again): no game file is opened, no model is made again.
+        let result = result.and_then(|_| if row_refresh { tools.clone().and_then(|_| refresh_bdsp_numbers(&plan.dir, &work, &mut cx)) } else { Ok(()) });
+        bd_row_refreshed = row_refresh && result.is_ok();
         if result.is_ok() {
             let made: Vec<_> = bd_groups.iter().map(|g| crate::notes::note(&g.group, bd_sources.clone(), "")).collect();
             if let Err(e) = crate::notes::write(&plan.dir, &made) {
@@ -463,7 +469,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         finish_part(&mut cx, index, result, if nothing { ALREADY_ADDED } else { "The Pokémon beyond the first 151 are ready." });
         index += 1;
     }
-    if bd_numbers_need_refresh(lg_pokemon, bd_remade, &plan.dir) {
+    if !bd_row_refreshed && bd_numbers_need_refresh(lg_pokemon, bd_remade, &plan.dir) {
         // Not a failure of the install when it cannot: the models keep the numbers they have.
         cx.mark("Brilliant Diamond: sizes and strides written again from the models already made");
         if let Err(e) = tools.clone().and_then(|_| refresh_bdsp_numbers(&plan.dir, &work, &mut cx)) {
@@ -567,6 +573,21 @@ fn bd_numbers_need_refresh(lg_pokemon_made: bool, bd_made: bool, dir: &Path) -> 
             .is_some_and(|list| list.iter().any(|e| e["source"] == "bdsp" && e["bd_key"].is_string()))
 }
 
+/// What Setup does for Brilliant Diamond given the areas `to_make` found: the kinds to make again (None: the whole group), whether the importer runs at
+/// all, and whether the models already made are measured again (a row that names `numbers`: no game file opened).
+pub struct BdStep {
+    pub kinds: Option<Vec<String>>,
+    pub import: bool,
+    pub refresh: bool,
+}
+
+fn bd_step(areas: Option<Vec<String>>, no_group: bool) -> BdStep {
+    let refresh = areas.as_ref().is_some_and(|a| a.iter().any(|x| x == crate::notes::REFRESH_AREAS));
+    let kinds = areas.map(|a| a.into_iter().filter(|x| x != crate::notes::REFRESH_AREAS).collect::<Vec<_>>());
+    let import = !no_group && !kinds.as_ref().is_some_and(|k| k.is_empty());
+    BdStep { kinds, import, refresh }
+}
+
 /// `bdsp_import.py --refresh-numbers`: the drawn size and the stride of each Brilliant Diamond model measured again on its own file, with Let's Go's
 /// rule as it is now. Opens no game file; needs only the tools Let's Go's import has prepared.
 fn refresh_bdsp_numbers(dir: &Path, work: &Path, cx: &mut Ctx) -> Result<(), String> {
@@ -575,48 +596,109 @@ fn refresh_bdsp_numbers(dir: &Path, work: &Path, cx: &mut Ctx) -> Result<(), Str
     run_tool_with(&mut cmd, cx, false, |_, _| {}).map(|_| ())
 }
 
+/// Room the first way needs: what the kinds read of the game (under 0.8 GB, written once) and the models they make (about 0.4 GB), with room to spare.
+const BDSP_READ_IN_PLACE: u64 = 2 << 30;
+
+/// The disk-space refusals: the small one of the first way, and the stage's own message (as it always was) on the way back.
+fn bdsp_space_message(unpack: bool, need: u64) -> String {
+    let gb = need.div_ceil(1 << 30);
+    if unpack {
+        format!("There isn't enough free disk space. Unpacking Brilliant Diamond needs about {gb} GB while it unpacks; free up some space and try again.")
+    } else {
+        format!("There isn't enough free disk space. Brilliant Diamond needs about {gb} GB while its Pokémon are made; free up some space and try again.")
+    }
+}
+
+/// What runs a helper command of the Brilliant Diamond stage: the real one is `run_tool_with`; a test hands in its own.
+type BdRunner<'a> = dyn FnMut(&mut Ctx, &mut std::process::Command) -> Result<Vec<String>, String> + 'a;
+
 /// `kinds`: the national numbers to make again (a row that names kinds); the other models and the balls are left as the game has them.
 fn import_bdsp(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Option<&[String]>) -> Result<(), String> {
-    let need = bdsp_space(bd);
-    if system::free_space(work).is_some_and(|free| free < need) {
-        return Err(format!(
-            "There isn't enough free disk space. Unpacking Brilliant Diamond needs about {} GB while it unpacks; free up some space and try again.",
-            need.div_ceil(1 << 30)
-        ));
-    }
+    let free = system::free_space(work);
+    let mut run = |cx: &mut Ctx, cmd: &mut std::process::Command| {
+        run_tool_with(cmd, cx, true, |cx, seen: &str| {
+            if seen.contains("bdsp: PokemonInfo row fields") {
+                cx.fraction(0.5);
+            }
+        })
+    };
+    import_bdsp_with(bd, dir, work, cx, kinds, free, &mut run)
+}
+
+/// The stage. First way: the importer's `--read-in-place` step opens the two game files where they are and writes only the files the kinds read
+/// (under 0.8 GB) into the work folder, then the importer runs on that folder: no copy of the program files, no unpack. Way back: when that step
+/// fails for any reason, one plain line goes to the log and the stage goes on as it always did (the importer copies and unpacks the game with
+/// hactool); only then is the large share of free disk asked for. The keys are given by path to the importer, never logged or written.
+fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Option<&[String]>, free: Option<u64>, run: &mut BdRunner) -> Result<(), String> {
     let bdwork = work.join("bdsp");
-    std::fs::create_dir_all(&bdwork).map_err(|e| e.to_string())?;
-    cx.activity("Unpacking Brilliant Diamond and building its Pokémon (a quarter of an hour or more)", Some(0.0));
-    let mut cmd = python_cmd(work, "tools/letsgo/bdsp_import.py");
-    let mut arg = |name: &str, path: &Path| {
+    let path_arg = |cmd: &mut std::process::Command, name: &str, path: &Path| {
         let mut a = std::ffi::OsString::from(format!("--{name}="));
         a.push(path);
         cmd.arg(a);
     };
-    arg("nsp", &bd.game.path);
-    if let Some(u) = &bd.update {
-        arg("update-nsp", &u.path);
-    }
-    arg("keys", &bd.keys.path);
-    arg("work", &bdwork);
-    arg("hactool", &work.join("importer/hactool/hactool.exe"));
-    if let Some(kinds) = kinds {
-        cmd.arg(format!("--kinds={}", kinds.join(",")));
-        cmd.arg("--no-balls");
-    }
-    cmd.arg(dir.join("assets"));
-    // "bdsp: <n> of <m> models written ..." ends the run; each kind's look prints nothing on its own, so the bar follows the lines printed.
-    let result = run_tool_with(&mut cmd, cx, true, |cx, seen: &str| {
-        if seen.contains("bdsp: PokemonInfo row fields") {
-            cx.fraction(0.5);
+    let sources = |cmd: &mut std::process::Command| {
+        path_arg(cmd, "nsp", &bd.game.path);
+        if let Some(u) = &bd.update {
+            path_arg(cmd, "update-nsp", &u.path);
         }
-    });
+        path_arg(cmd, "keys", &bd.keys.path);
+        path_arg(cmd, "work", &bdwork);
+    };
+    let kinds_args = |cmd: &mut std::process::Command| {
+        if let Some(kinds) = kinds {
+            cmd.arg(format!("--kinds={}", kinds.join(",")));
+            cmd.arg("--no-balls");
+        }
+    };
+    if free.is_some_and(|free| free < BDSP_READ_IN_PLACE) {
+        return Err(bdsp_space_message(false, BDSP_READ_IN_PLACE));
+    }
+    std::fs::create_dir_all(&bdwork).map_err(|e| e.to_string())?;
+    // The first way.
+    cx.activity("Reading Brilliant Diamond's game files", Some(0.0));
+    let mut read = python_cmd(work, "tools/letsgo/bdsp_import.py");
+    read.arg("--read-in-place");
+    sources(&mut read);
+    let first = run(cx, &mut read);
+    let result = match first {
+        Ok(_) => {
+            cx.activity("Building Brilliant Diamond's Pokémon", Some(0.25));
+            let mut cmd = python_cmd(work, "tools/letsgo/bdsp_import.py");
+            kinds_args(&mut cmd);
+            cmd.arg(bdwork.join("romfs")).arg(dir.join("assets"));
+            run(cx, &mut cmd)
+        }
+        Err(e) if e == CANCELLED => Err(CANCELLED.into()),
+        Err(_) => {
+            let reason = cx.stop.as_ref().and_then(|s| s.cause.clone()).map(|c| c.trim_start_matches("bdsp: ").to_string()).unwrap_or_else(|| "no reason was given".into());
+            cx.log(&format!("Brilliant Diamond: reading the game files directly did not work ({reason}); unpacking instead"));
+            let _ = std::fs::remove_dir_all(&bdwork);
+            let need = bdsp_space(bd);
+            if free.is_some_and(|free| free < need) {
+                return Err(bdsp_space_message(true, need));
+            }
+            std::fs::create_dir_all(&bdwork).map_err(|e| e.to_string())?;
+            cx.activity("Unpacking Brilliant Diamond and building its Pokémon (a quarter of an hour or more)", Some(0.0));
+            let mut cmd = python_cmd(work, "tools/letsgo/bdsp_import.py");
+            sources(&mut cmd);
+            arg_hactool(&mut cmd, work);
+            kinds_args(&mut cmd);
+            cmd.arg(dir.join("assets"));
+            run(cx, &mut cmd)
+        }
+    };
     let _ = std::fs::remove_dir_all(&bdwork);
     match result {
         Err(e) if e == CANCELLED => Err(CANCELLED.into()),
         Err(e) => Err(format!("Setup couldn't add the Pokémon from Brilliant Diamond: {e}")),
         Ok(_) => Ok(()),
     }
+}
+
+fn arg_hactool(cmd: &mut std::process::Command, work: &Path) {
+    let mut a = std::ffi::OsString::from("--hactool=");
+    a.push(work.join("importer/hactool/hactool.exe"));
+    cmd.arg(a);
 }
 
 pub fn letsgo_space(lg: &LetsGo) -> u64 {
@@ -1852,6 +1934,133 @@ mod tests {
         assert!(bdsp_space(&alone) >= 4_610_588_672 + 5_060_000_000, "no update: still the unpacked game");
     }
 
+    fn bd_for_test(keys: &Path) -> Bdsp {
+        let nsp = |name: &str, size: u64, update: bool| crate::files::Nsp {
+            path: name.into(),
+            game: crate::files::Game::BrilliantDiamond,
+            update,
+            rights_id: [0; 16],
+            title_key: [0; 16],
+            program: crate::files::Entry { name: "p.nca".into(), offset: 0, size },
+            version: None,
+        };
+        Bdsp { game: nsp("bd.nsp", 4_610_588_672, false), update: Some(nsp("bd-update.nsp", 2_740_371_456, true)), keys: crate::files::Keys { path: keys.into(), count: 2 } }
+    }
+
+    /// Runs the stage with a fake runner that records each helper command line and answers by `answer(index, line)`; returns the commands, the
+    /// result and the setup log's text.
+    fn run_bd_stage(
+        tag: &str,
+        free: Option<u64>,
+        kinds: Option<Vec<String>>,
+        mut answer: impl FnMut(usize, &str, &mut Ctx) -> Result<Vec<String>, String>,
+    ) -> (Vec<String>, Result<(), String>, String) {
+        let st: Shared = Default::default();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let repaint = || {};
+        let dir = std::env::temp_dir().join(format!("fr3d-bd-stage-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let log_path = dir.join("setup-log.txt");
+        let keys = dir.join("prod.keys");
+        std::fs::write(&keys, "header_key = 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff\n").unwrap();
+        let bd = bd_for_test(&keys);
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&log_path).unwrap()), began: std::time::Instant::now(), stop: None };
+        let mut commands: Vec<String> = Vec::new();
+        let mut run = |cx: &mut Ctx, cmd: &mut std::process::Command| {
+            let line = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ");
+            let line = line.split_once("bdsp_import.py ").map_or(line.clone(), |(_, rest)| rest.to_string());
+            commands.push(line.clone());
+            answer(commands.len() - 1, &line, cx)
+        };
+        let result = import_bdsp_with(&bd, &dir.join("game"), &dir.join("work"), &mut cx, kinds.as_deref(), free, &mut run);
+        drop(cx);
+        let log = std::fs::read_to_string(&log_path).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        (commands, result, log)
+    }
+
+    /// The reader works: the stage asks for the small share, runs the read-in-place step and then the importer on the folder it wrote; no copy, no
+    /// hactool, no unpack is asked of anything.
+    #[test]
+    fn a_working_reader_means_no_copy_and_no_unpack() {
+        let (commands, result, log) = run_bd_stage("works", Some(3 << 30), None, |_, _, _| Ok(vec![]));
+        assert_eq!(result, Ok(()));
+        assert_eq!(commands.len(), 2, "{commands:?}");
+        assert!(commands[0].contains("--read-in-place") && commands[0].contains("--nsp=bd.nsp") && commands[0].contains("--update-nsp=bd-update.nsp"), "{}", commands[0]);
+        assert!(commands[1].contains("romfs") && !commands[1].contains("--nsp") && commands[1].ends_with("assets"), "the importer runs on the folder: {}", commands[1]);
+        assert!(commands.iter().all(|c| !c.contains("hactool")), "no unpack tool: {commands:?}");
+        assert!(!log.contains("unpacking instead"));
+    }
+
+    /// A reader that raises: one plain line in the log, then exactly today's single command, the unpack, with the kinds as before.
+    #[test]
+    fn a_reader_that_raises_leaves_one_plain_line_and_the_unpack_as_today() {
+        let kinds = Some(vec!["152".to_string(), "153".to_string()]);
+        let (commands, result, log) = run_bd_stage("raises", Some(40 << 30), kinds, |i, _, cx| {
+            if i == 0 {
+                cx.stop = Some(Stop { cause: Some("bdsp: the keys file does not fit this game".into()), script: None, stages: String::new() });
+                Err("helper exit code 1".into())
+            } else {
+                Ok(vec![])
+            }
+        });
+        assert_eq!(result, Ok(()));
+        assert_eq!(commands.len(), 2, "{commands:?}");
+        assert!(commands[0].contains("--read-in-place"));
+        assert!(
+            commands[1].starts_with("--nsp=bd.nsp --update-nsp=bd-update.nsp --keys=") && commands[1].contains(" --work=") && commands[1].contains("--hactool=")
+                && commands[1].contains("--kinds=152,153 --no-balls") && commands[1].ends_with("assets") && !commands[1].contains("--read-in-place"),
+            "today's command: {}",
+            commands[1]
+        );
+        let lines: Vec<&str> = log.lines().filter(|l| l.contains("unpacking instead")).collect();
+        assert_eq!(lines, ["Brilliant Diamond: reading the game files directly did not work (the keys file does not fit this game); unpacking instead"]);
+    }
+
+    /// The way back that cannot get its room shows the stage's existing message; the first way's ask is the small one.
+    #[test]
+    fn the_disk_check_asks_the_small_share_first_and_the_large_one_only_on_the_way_back() {
+        // 3 GB free: the first way runs (it needs 2 GB); when it fails the unpacked share (about 13 GB) is not there.
+        let (commands, result, _) = run_bd_stage("disk-back", Some(3 << 30), None, |i, _, _| if i == 0 { Err("helper exit code 1".into()) } else { Ok(vec![]) });
+        assert_eq!(commands.len(), 1, "no unpack is started without room: {commands:?}");
+        let message = result.unwrap_err();
+        assert!(message.starts_with("There isn't enough free disk space. Unpacking Brilliant Diamond needs about 13 GB while it unpacks;"), "{message}");
+        // 1 GB free: not even the first way.
+        let (commands, result, _) = run_bd_stage("disk-first", Some(1 << 30), None, |_, _, _| Ok(vec![]));
+        assert!(commands.is_empty());
+        assert!(result.unwrap_err().contains("needs about 2 GB"));
+        // Free space unknown: runs, as before.
+        let (commands, result, _) = run_bd_stage("disk-unknown", None, None, |_, _, _| Ok(vec![]));
+        assert_eq!((commands.len(), result), (2, Ok(())));
+    }
+
+    /// A cancel while reading ends the stage as cancelled and does not start the unpack.
+    #[test]
+    fn a_cancel_while_reading_does_not_start_the_unpack() {
+        let (commands, result, log) = run_bd_stage("cancel", None, None, |_, _, _| Err(CANCELLED.into()));
+        assert_eq!(result, Err(CANCELLED.into()));
+        assert_eq!(commands.len(), 1);
+        assert!(!log.contains("unpacking instead"));
+    }
+
+    /// The keys file's text is in no line the stage writes to the log, on either way.
+    #[test]
+    fn the_keys_text_is_in_no_line_of_the_stages_log() {
+        let key = "00112233445566778899aabbccddeeff";
+        for (tag, first_fails) in [("keys-a", false), ("keys-b", true)] {
+            let (_, _, log) = run_bd_stage(tag, None, None, |i, _, cx| {
+                if i == 0 && first_fails {
+                    cx.stop = Some(Stop { cause: Some("bdsp: the keys file does not fit this game".into()), script: None, stages: String::new() });
+                    Err("helper exit code 1".into())
+                } else {
+                    Ok(vec![])
+                }
+            });
+            assert!(!log.contains(key) && !log.contains("header_key"), "{log}");
+        }
+    }
+
     fn put(path: &Path, text: &str) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
@@ -2205,6 +2414,22 @@ mod tests {
 
     /// Proposal 8 (the coordinator's C): Brilliant Diamond is not made again because Let's Go's Pokémon were; its sizes and strides are written again
     /// from the models it already has, only when Let's Go's were made and its own were not and the game holds some.
+    #[test]
+    fn a_row_that_names_numbers_makes_setup_refresh_the_made_models_and_run_no_import() {
+        let w = |l: &[&str]| Some(l.iter().map(|x| x.to_string()).collect::<Vec<_>>());
+        let s = super::bd_step(w(&["numbers"]), false);
+        assert!(s.refresh && !s.import && s.kinds == Some(vec![]), "the refresh alone: no kind made again, the importer never runs");
+        let s = super::bd_step(w(&["282", "351", "numbers"]), false);
+        assert!(s.refresh && s.import && s.kinds == w(&["282", "351"]), "kinds beside it are made, then the refresh");
+        let s = super::bd_step(w(&["282"]), false);
+        assert!(!s.refresh && s.import);
+        let s = super::bd_step(Some(vec![]), false);
+        assert!(!s.refresh && !s.import, "the none row: nothing at all");
+        let s = super::bd_step(None, false);
+        assert!(!s.refresh && s.import && s.kinds.is_none(), "the whole group");
+        assert!(!super::bd_step(None, true).import, "no group: nothing");
+    }
+
     #[test]
     fn brilliant_diamonds_numbers_are_refreshed_only_when_lets_gos_pokemon_were_made_and_its_own_were_not() {
         let dir = std::env::temp_dir().join(format!("fr3d-bd-refresh-{}", std::process::id()));

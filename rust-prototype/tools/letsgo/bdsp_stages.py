@@ -227,6 +227,22 @@ def measured_fields(glb_bytes, key='', recorded=None):
         return stride_speed.import_fields(p, key, recorded=recorded)
 
 
+def field_idle_fields(glb_bytes):
+    """{field_idle: bool} for a made model that has a FieldIdle clip (Let's Go's rule, bdsp_field_idle), {} for one that has none; a model whose
+    clips cannot be read has none either, and never fails the run (the game plays its battle idle)."""
+    import tempfile
+    import bdsp_field_idle
+    with tempfile.TemporaryDirectory() as scratch:
+        p = os.path.join(scratch, 'field.glb')
+        with open(p, 'wb') as f:
+            f.write(glb_bytes)
+        try:
+            choice = bdsp_field_idle.field_idle_of(p)
+        except Exception:
+            return {}
+    return {} if choice is None else dict(field_idle=choice)
+
+
 def manifest_entry(variant, kept, clips, numbers=None, hits=None, speed=None, female_hits=None, dex_height_m=None, own_m=None, drawn_m=None, measures=None):
     """The entry of one variant in the manifest, in the shape of Let's Go's (key, file, sha256, shiny_file, shiny_sha256, source, clips, clip_speed,
     ...) so the game reads it the same way. kept: keep_looks' answer; clips: write_model's report ({role: dict(code, frames, rate, seconds, ...)});

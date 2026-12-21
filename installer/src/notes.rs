@@ -529,6 +529,9 @@ fn to_make_of(table: Vec<Recipe>, dir: &Path, from: &str, sources: &[Source], ag
 const AREA_GROUPS: [(&str, &str); 3] = [("letsgo_scenery", "letsgo/scenery.json"), ("letsgo_rooms", "letsgo/rooms/rooms.json"), ("bdsp_pokemon", "models/slice-models.json")];
 /// What a row's `areas` says when the rows the install lacks change nothing in the files it already holds (only what a new install makes).
 pub const NO_AREAS: &str = "none";
+/// What a Brilliant Diamond row names when its change is written on the models already made (their numbers measured again, no game file opened):
+/// Setup runs the refresh for it and makes no kind again. Kept in the areas `to_make` returns, after the kinds.
+pub const REFRESH_AREAS: &str = "numbers";
 /// What a row's `areas` may name besides maps: the scenery's other stages, which this version makes whole.
 const STAGE_AREAS: [&str; 3] = ["kit", "battle", "spawns"];
 
@@ -557,6 +560,10 @@ fn areas_to_make(r: &Recipe, notes: &[Note], dir: &Path, given: &[(u64, String)]
     let mut areas: Vec<String> = Vec::new();
     for row in &missing {
         if row.areas.len() == 1 && row.areas[0] == NO_AREAS {
+            continue;
+        }
+        if r.group == "bdsp_pokemon" && row.areas.len() == 1 && row.areas[0] == REFRESH_AREAS {
+            areas.push(REFRESH_AREAS.to_string());
             continue;
         }
         // Brilliant Diamond's areas are kinds: whole numbers; anything else makes the whole group.
@@ -1046,6 +1053,9 @@ mod tests {
         // No kind at all: the group is "made" for none (Setup skips the importer and only notes the row), and says no gain to choose files again for.
         assert_eq!(areas(current.clone(), false), Some(Some(vec![])), "installed Brilliant Diamond models are not made again for it");
         assert_eq!(stale_line(&status_of(current.clone(), &dir), "Brilliant Diamond"), None);
+        // A row that names "numbers": written on the models already made; kept in the areas beside the kinds, never a reason to make a kind.
+        assert_eq!(areas(table(&[row("fix-numbers", serde_json::json!("numbers"))]), false), Some(Some(vec!["numbers".to_string()])));
+        assert_eq!(areas(table(&[row("fix-numbers", serde_json::json!(["numbers"])), row("fix-kind", serde_json::json!(["282"]))]), false), Some(Some(vec!["282".to_string(), "numbers".to_string()])));
         // A row naming kinds: those kinds only, sorted, once; with the none row beside it the same.
         assert_eq!(areas(table(&[row("fix-two", serde_json::json!(["351", "282"])), row("fix-three", serde_json::json!(["282"]))]), false), Some(Some(vec!["282".to_string(), "351".to_string()])));
         // A row for all, a word that is no kind, or no areas: the whole group. The player asked for it again: the whole group.
@@ -1230,7 +1240,7 @@ mod tests {
                     Some(n) => assert_eq!(id, format!("{group}-{n}")),
                     None => assert!(!id.starts_with(&format!("{group}-")) || id[group.len() + 1..].parse::<u64>().is_err(), "{id}: a new row's id is its board piece's, never a number"),
                 }
-                assert!(row["areas"] == "all" || row["areas"] == NO_AREAS || row["areas"].as_array().is_some_and(|a| !a.is_empty() && a.iter().all(|x| x.is_string())), "{id}: areas is \"all\", \"none\" or a list of names");
+                assert!(row["areas"] == "all" || row["areas"] == NO_AREAS || row["areas"] == REFRESH_AREAS || row["areas"].as_array().is_some_and(|a| !a.is_empty() && a.iter().all(|x| x.is_string())), "{id}: areas is \"all\", \"none\", \"numbers\" or a list of names");
             }
         }
     }
