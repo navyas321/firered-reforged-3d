@@ -1,0 +1,13 @@
+{
+  "id": "land-the-model-digs-for-a-pond-stands-at-the-land-beside-it",
+  "areas": [
+    "cerulean_cave_1f",
+    "fuchsia",
+    "pallet",
+    "route14",
+    "seafoam_islands_b3f"
+  ],
+  "changes": "Where Let's Go draws a pond over ground FireRed lets one walk on (the Kangaskhan pen at Fuchsia, walled in logs), the cells took the level of the lowest cell beside them, the model's own pit under the log walls included, so the pen was dug a tile deep with no water over it. The cells now take the level of the cells FireRed lets one walk on beside them.",
+  "gains": "no dry pit where FireRed has land",
+  "at": "1.3.1"
+}

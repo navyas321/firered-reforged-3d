@@ -140,9 +140,13 @@ def plan(fm, files, grid, res, lakes=()):
                 # water-flood: a neighbour that is FireRed water is a bed, not land: its level is not the land's. With land beside the cell the level is the land's lowest;
                 # with none, the water's own level over the cell (the highest sample of the sheet there), else the old lowest.
                 land = [c for c in near if fm['tiles'][c[1]][c[0]] != 'W']
+                # fuchsia-pen: no dig where FireRed has land. A cell FireRed blocks beside the cell keeps the model's own pit (the pen's log walls stand on a pond's bed, -1.26),
+                # so the level comes from the cells FireRed lets one walk; only a cell with no walked land beside it falls back to what is there (and waits a ring while a walked
+                # cell of the ring ahead of it has land: `landed` below).
+                walked = [c for c in land if fm['tiles'][c[1]][c[0]] != 'X']
                 tops = [yy for j, i in _cell_samples(x, z, res) for yy, cls, nm in layers.get((j, i), []) if cls == 'water' and nm in body_names]
-                lv = min(level[c] for c in land) if land else (max(tops) if tops else min(level[c] for c in near))
-                ring.append(((x, z), lv, material[sorted(near, key=lambda c: (math.hypot(c[0] - x, c[1] - z), c))[0]], bool(land)))
+                lv = min(level[c] for c in (walked or land)) if land else (max(tops) if tops else min(level[c] for c in near))
+                ring.append(((x, z), lv, material[sorted(near, key=lambda c: (math.hypot(c[0] - x, c[1] - z), c))[0]], bool(walked)))
         if not ring:
             raise ValueError("%s: the walkable cells %s are under water and no cell with a ground of its own of Let's Go's is next to them: nothing to take their level and ground from" % (fm.get('id', '?'), sorted(todo)[:4]))
         # shore-ground: a walked cell takes the land beside it, never the water's top while a walked cell beside it is still to take the land's level (Pallet's
