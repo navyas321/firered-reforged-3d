@@ -11,8 +11,10 @@ import json
 import os
 
 import area_rules
+import scenery_kinds
 import terrain
 import view_set
+import world_fit
 
 RISE = 0.6          # a piece this far above the neighbour's ground is no ground of that map (a step is 0.5)
 COVERED = 0.5       # a blocked cell the neighbour's height file covers at least this much is drawn by the neighbour itself
@@ -47,6 +49,54 @@ def levels(fm, maps, heights, rise=RISE, owners=None):
                     out[cell] = top + rise
                     if owners is not None:
                         owners[cell] = c['map']
+    return out
+
+
+def paved_cells(files, up=0.5):
+    """indigo-floating-steps: the cells (x, z) a map draws PAVING on: an up-facing triangle (normal y over `up`) of a paving material (scenery_kinds kind 'paving')
+    of its made files lies on them (a triangle counts for every cell its box reaches, as wet_rules.GroundAt)."""
+    import math
+    out = set()
+    for f in files:
+        for _, mat, t in world_fit.glb_triangles(f, materials=True):
+            own = (mat or '').split('|')[0]
+            if scenery_kinds.kind(own) != 'paving':
+                continue
+            a, b, c = t
+            ny = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2])
+            area2 = math.sqrt(sum(q * q for q in ((b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]),
+                                                  (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]),
+                                                  (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))))
+            if area2 == 0 or abs(ny) / area2 <= up:
+                continue
+            for cx in range(int(math.floor(min(v[0] for v in t) + 0.5 + 1e-6)), int(math.ceil(max(v[0] for v in t) + 0.5 - 1e-6))):
+                for cz in range(int(math.floor(min(v[2] for v in t) + 0.5 + 1e-6)), int(math.ceil(max(v[2] for v in t) + 0.5 - 1e-6))):
+                    out.add((cx, cz))
+    return out
+
+
+def paved_levels(fm, maps, paved, owners=None):
+    """indigo-floating-steps: {cell (x, z) in `fm`'s frame, past its edge: float('-inf')} for every cell a CONNECTED neighbour draws paving on (`paved`: {map id: the
+    set of cells paved_cells gives, in that map's frame}) and walks on or draws itself (`_drawn_by_neighbour` is the levels() test, kept by the caller: only cells
+    of `levels` are given). A stair or paving piece of this map over such a cell goes whatever its height (no RISE test): the neighbour's paving is the floor there,
+    and a tread of this map's own stairs standing over it floats. `owners`, when given, is filled with {cell: the neighbour's id}."""
+    if fm.get('indoor') or fm.get('map_type') == 'MAP_TYPE_UNDERGROUND':
+        return {}
+    wa, ha = len(fm['tiles'][0]), len(fm['tiles'])
+    out = {}
+    for c in fm.get('connections') or []:
+        nb = maps.get(c['map'])
+        cells = paved.get(c['map'])
+        if nb is None or not cells:
+            continue
+        wb, hb, off = len(nb['tiles'][0]), len(nb['tiles']), c['offset']
+        for xb, zb in cells:
+            if not (0 <= xb < wb and 0 <= zb < hb):
+                continue
+            cell = {'down': (xb + off, ha + zb), 'up': (xb + off, zb - hb), 'left': (xb - wb, zb + off), 'right': (wa + xb, zb + off)}[c['direction']]
+            out[cell] = float('-inf')
+            if owners is not None:
+                owners[cell] = c['map']
     return out
 
 

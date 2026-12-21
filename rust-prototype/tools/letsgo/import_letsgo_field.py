@@ -7172,7 +7172,7 @@ def border_unit(unit):
         return [], {}
     files = [os.path.join(out, os.path.basename(e['path'])) for e in scenes
              if os.path.exists(os.path.join(out, os.path.basename(e['path']))) and not e['building'] and over_neighbour.is_glb(os.path.join(out, os.path.basename(e['path'])))]
-    cut, trees = 0, 0
+    cut, trees, paved_cut = 0, 0, 0
     with glb_stage.staging():
         ground = None      # the ground the files draw, read again only after a cut changed it (a tree taken never does)
         for nb in sorted(set(owners.values())):
@@ -7192,6 +7192,15 @@ def border_unit(unit):
                 for f in files:
                     gone, _ = wet_rules.take_trees(f, sub, ground, kinds=('tree', 'hedge', 'boulder'))
                     trees += len(gone)
+        # indigo-floating-steps: a stair or paving piece of this map over a cell a connected neighbour draws PAVING on goes whatever its height (no RISE test): the
+        # neighbour's paving is the floor there and a tread standing over it floats (Indigo Plateau's south treads over Route 23's paved cells)
+        paved = {nb: over_neighbour.paved_cells(sorted(glob.glob(os.path.join(out, nb + '_[0-9]*.glb'))))
+                 for nb in sorted({c['map'] for c in maps_[m].get('connections') or ()} & set(maps_))}
+        psub = {c: lv for c, lv in over_neighbour.paved_levels(maps_[m], maps_, paved).items() if c in level_of}
+        if psub:
+            n = sum(wet_rules.cut_ground(f, psub, which=lambda own: scenery_kinds.kind(own) in ('paving', 'rock')) for f in files)
+            paved_cut = n
+            cut += n
     shas = {e['path']: hashlib.sha256(open(os.path.join(out, os.path.basename(e['path'])), 'rb').read()).hexdigest()
             for e in scenes if os.path.join(out, os.path.basename(e['path'])) in files}
     lines = [f'{m}: {cut} ground or rock piece(s) over a cell a neighbour draws, more than {over_neighbour.RISE} above its ground, cut away; {trees} standing piece(s) with them (route22-slabs)'] if cut else []
