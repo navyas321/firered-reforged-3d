@@ -2829,6 +2829,7 @@ def bank_step(out, mid, fm, files, entry, heights, res, water, log, skip_present
     decked = lambda x, z: bool(decks.at(x, z)) and not drawn.at(x, z)
     faces = bank_faces(fm['tiles'], levels, top_at, lambda ends, d: own_side_foot(own, ends, d), ponds=ponds,
                        closes=lambda ends, d, lv: own_side_closes(own, ends, d, lv), decked=decked) if (material or pond_materials) else []
+    asked = len(faces)
     if faces and skip_present:
         walls = []
         for f in files:
@@ -2861,6 +2862,11 @@ def bank_step(out, mid, fm, files, entry, heights, res, water, log, skip_present
                                     sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
         log('%s: wet rules W8: %d bank face(s) under the land edges at FireRed\'s shore' % (mid, len(faces)))
         return True
+    # one-island-bank (BUG-0493bfb0): a map with FireRed water and no bank says why: how many water cells the files draw a sheet over, whether Let's Go's files gave a bank
+    # picture, how many shore edges had no face before the present-face filter (`asked`) and how many after. So an import names the step that laid nothing.
+    if any('W' in row for row in fm['tiles']):
+        log('%s: wet rules W8: no bank face laid: %d water cell(s) under a sheet of the files, bank picture %s, %d shore edge(s) wanted a face and %d were left after the faces the files already have'
+            % (mid, len(levels), 'found' if (material or pond_materials) else 'none', asked, len(faces)))
     return False
 
 def raise_to_feet(flat, levels, files):
