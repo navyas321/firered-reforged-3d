@@ -2301,14 +2301,34 @@ def stairs_on_cells(own, name, kind, laid, words, places, model, side, group):
 
 
 SEE_THROUGH_SKIPPED = True   # lorelei-glass-walls: the rule can be read off (the count of the rooms it changes asks both ways)
+GREY = 12   # the widest spread between a picture's red, green and blue (0..255) that still reads as grey
 
 
-def see_through(mat):
-    """lorelei-glass-walls: a material drawn blended (Let's Go's BlendMode other than 0: a window's glass, a counter's glass, a hologram: a picture of
-    reflection bands, not a surface) or by the window shader is no picture of a wall, a floor or a skirting. By how the material is drawn, never by its name."""
+def is_grey(path):
+    """Whether the picture at `path` is grey (a reflection map: no colour), judged on a 32 by 32 sample. A missing picture is not."""
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            px = list(im.convert("RGB").resize((32, 32)).getdata())
+    except (OSError, ImportError):
+        return False
+    return max(max(c) - min(c) for c in px) <= GREY
+
+
+def see_through(mat, model=None, texdir=None):
+    """lorelei-glass-walls: a window's glass is no picture of a wall, a floor or a skirting: a material drawn by the window shader (FieldWindowShader), or
+    drawn blended (BlendMode other than 0) with a grey picture (a reflection map: the grey bands of Lorelei's house, the black quilting of the gates'
+    upper floors). A blended picture with colour (a Center's bubble panel, the Hall of Fame's floor) is a surface and stays. By how the material is drawn
+    and what its picture is, never by its name."""
     if not SEE_THROUGH_SKIPPED:
         return False
-    return (mat.get("shader") or "") == "FieldWindowShader" or (mat.get("values") or {}).get("BlendMode", 0) != 0
+    if (mat.get("shader") or "") == "FieldWindowShader":
+        return True
+    if (mat.get("values") or {}).get("BlendMode", 0) == 0 or model is None or texdir is None:
+        return False
+    sh, _ = gf2glb.choose(mat["shader"] or "", mat, model.m, 1.0, 0.0)
+    t = gf2glb.tex_name(model.m, mat, sh) if sh else None
+    return bool(t) and is_grey(os.path.join(texdir, t + ".png"))
 
 
 def base_texture(model, texdir, bone, level=False, sampler=None):
@@ -2319,7 +2339,7 @@ def base_texture(model, texdir, bone, level=False, sampler=None):
     span = {}
     for mi, f, cols, nr in model.triangles([bone]):
         mat = model.m["materials"][mi]
-        if sampler is None and see_through(mat):
+        if sampler is None and see_through(mat, model, texdir):
             continue
         s = sampler or gf2glb.choose(mat["shader"] or "", mat, model.m, 1.0, 0.0)[0]
         t = gf2glb.tex_name(model.m, mat, s) if s else None
@@ -2413,7 +2433,7 @@ def wall_measure(model, texdir):
         if top < 0.8 * tallest:
             continue
         mat = model.m["materials"][mi]
-        if see_through(mat):
+        if see_through(mat, model, texdir):
             continue
         sh, _ = gf2glb.choose(mat["shader"] or "", mat, model.m, 1.0, 0.0)
         t = gf2glb.tex_name(model.m, mat, sh) if sh else None
@@ -2865,7 +2885,7 @@ def floor_texture(model, texdir):
     area, span = {}, {}
     for mi, f, cols, a in faces:
         mat = model.m["materials"][mi]
-        if see_through(mat):
+        if see_through(mat, model, texdir):
             continue
         sh, _ = gf2glb.choose(mat["shader"] or "", mat, model.m, 1.0, 0.0)
         t = gf2glb.tex_name(model.m, mat, sh) if sh else None
