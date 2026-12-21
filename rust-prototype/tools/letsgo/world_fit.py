@@ -1225,6 +1225,45 @@ def body_boxes(mats_by_scene):
     return building_boxes([t for s, ts in mats_by_scene if not s.get('mouth') for t in ts])
 
 
+def tri_sample_lows(tri):
+    """The fine-grid samples a triangle covers seen from above, each with the triangle's height at the sample's middle: {(sx, sz): y}. A wall seen edge on covers no sample from above: its
+    footprint's samples (along the line it stands on) get the wall's lowest corner, its foot."""
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = tri
+    out = {}
+    d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+    if abs(d) < 1e-9:
+        n = max(1, int(math.ceil(math.hypot(max(ax, bx, cx) - min(ax, bx, cx), max(az, bz, cz) - min(az, bz, cz)) * SUB * 2)))
+        foot = min(ay, by, cy)
+        pts = [(ax, az), (bx, bz), (cx, cz)]
+        far = max(((p, q) for p in pts for q in pts), key=lambda pq: (pq[0][0] - pq[1][0]) ** 2 + (pq[0][1] - pq[1][1]) ** 2)
+        for k in range(n + 1):
+            t = k / n
+            x, z = far[0][0] + (far[1][0] - far[0][0]) * t, far[0][1] + (far[1][1] - far[0][1]) * t
+            out[(math.floor((x + 0.5) * SUB), math.floor((z + 0.5) * SUB))] = foot
+        return out
+    for sx in range(math.floor((min(ax, bx, cx) + 0.5) * SUB), math.ceil((max(ax, bx, cx) + 0.5) * SUB) + 1):
+        for sz in range(math.floor((min(az, bz, cz) + 0.5) * SUB), math.ceil((max(az, bz, cz) + 0.5) * SUB) + 1):
+            px, pz = (sx + 0.5) / SUB - 0.5, (sz + 0.5) / SUB - 0.5
+            l1 = ((bz - cz) * (px - cx) + (cx - bx) * (pz - cz)) / d
+            l2 = ((cz - az) * (px - cx) + (ax - cx) * (pz - cz)) / d
+            if l1 >= 0 and l2 >= 0 and l1 + l2 <= 1:
+                out[(sx, sz)] = l1 * ay + l2 * by + (1 - l1 - l2) * cy
+    return out
+
+
+def building_plan(mat_tris):
+    """The plan of the buildings drawn by an area's scenes on the fine grid: {(sx, sz): the lowest height the building has over that sample}, every sample (SUB to a cell, `tri_sample_lows`)
+    that a triangle of building material covers seen from above (a roof, an eave, a floor) or stands on (a wall's foot). Inside the walls the lowest is the floor or the wall's foot; under an
+    eave it is the eave's underside. Where `building_boxes` gives a rectangle, this gives the building's own shape (an L stays an L). `mat_tris`: as `building_boxes`."""
+    out = {}
+    for _, mat, tri in mat_tris:
+        if mat and scenery_kinds.kind(mat) == 'building':
+            for k, y in tri_sample_lows(tri).items():
+                if k not in out or y < out[k]:
+                    out[k] = y
+    return out
+
+
 def building_cells(fm, boxes):
     """The cells the buildings show: each whose centre a box holds, and each cell of FireRed's house and lab props that
     a box reaches into (the building stands on its own cells, WR-3). `boxes`: building_boxes' (x0, x1, z0, z1, top)."""
