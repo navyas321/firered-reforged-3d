@@ -5343,9 +5343,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             log(f'{mid} {md["row"]["model"]}: C39b: {gf2glb.SEATED[0]} part(s) set down on the ground the levelling reshaped')
     rock_cells = []      # BUG-2561de2a: the made cliff's cells, for the camera boom (heights `made_rock`)
     if stand:
-        built = world_fit.building_cells(fm, world_fit.building_boxes([t for e in entries_out if e.get('building') for t in world_fit.glb_triangles(
-            os.path.join(out, os.path.basename(e['path'])), materials=True)]))
-        entries_out.append(sevii_ground(mid, fm, models, stand[0]['rec'], lambda x, z: terrain.sample(res, grid, x, z), out, built, log, maps))
+        building_tris = [t for e in entries_out if e.get('building') for t in world_fit.glb_triangles(os.path.join(out, os.path.basename(e['path'])), materials=True)]
+        built = world_fit.building_cells(fm, world_fit.building_boxes(building_tris))
+        entries_out.append(sevii_ground(mid, fm, models, stand[0]['rec'], lambda x, z: terrain.sample(res, grid, x, z), out, built, log, maps, world_fit.building_plan(building_tris)))
         rock_cells = made_rock_cells(fm, built)
     sea_levels = []      # R1b: the flat plane of each water file written for this map
     water_written = []   # the level each area water file was given, and whether the plateau rule (or a river's bank) lifted it: `record_water_levels`
@@ -5962,7 +5962,7 @@ def made_rock_cells(fm, built=()):
     return [[x, z] for z in range(len(fm['tiles'])) for x in range(len(fm['tiles'][0])) if sevii_wall_cell(fm, x, z, built)]
 
 
-def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=None):
+def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=None, plan=()):
     """SV-3, SV-4 outdoors: the ground of a Sevii island map, one glb. Every cell one walks on stands on FireRed's ground (`ground`)
     in the donor's picture of the cell's class (stand_in.cell_class, stand_in.class_pictures) at the donor's own rate for it, a mesh
     per class; a blocked cell that is no rock (a tree's, a sign's, a fence's) is ground of the class most of its open neighbours have
@@ -6038,6 +6038,10 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=No
     dst = os.path.join(out, '%s_ground.glb' % mid)
     mesh_pictures = {m_: stand_in.named_picture(measured, m_, os.path.join(work, '%s_%s_mesh%d.png' % (rec['area'], rec['name'], n_))) for n_, m_ in enumerate(sorted(meshes_))}
     stand_in.write_faces(dst, faces_out, pictures, rates, meshes_, mesh_pictures)
+    if plan:      # the made rock's faces under a building's own plan (the fine grid, world_fit.SUB to a cell) lie inside the building: cut away, so a roof's corner over a rock cell shows no rock through it (Cape Brink (11, 14)); an L's open corner keeps its rock
+        cut = fence_run.cut_samples(dst, plan, lambda own: own.startswith('sevii_') and not own.startswith('sevii_floor'))
+        if cut:
+            log(f'{mid}: made rock: {cut} triangle(s) under a building cut away')
     log(f"{mid}: ground by class (SV-3): " + ', '.join(f'{c} {len(quads[c])} cells in {pic}' for c, (pic, _) in sorted(pics.items()))
         + (f"; rock walls (SV-4) in {looks['wall']} {looks['wall_height']:.2f} high, {len(walls)} faces" if walls else ''))
     return dict(path='letsgo/%s' % os.path.basename(dst), source='made by rule (SV-3) from bin/archive/field/%s/%s.gfpak' % (rec['area'], rec['name']),
