@@ -5213,11 +5213,16 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         if cut_mark is not None:
             tile_squares = ground_cut.Squares(ground_cut.mark_squares(cut_mark, res))
             walls_gone = terrain.wall_keys_that_go(md['rec']['m'], md['root'], False, lambda tri, sq=tile_squares: ground_cut.fully_cut(tri, sq))
+        # route21-shards: the donor's islets stand in FireRed water; a piece of their block or cliff whose foot rings water goes whole (the bank skirt closes the edge)
+        def near_water(x, z, fm=fm):
+            return any(0 <= cz < len(fm['tiles']) and 0 <= cx < len(fm['tiles'][cz]) and fm['tiles'][cz][cx] == 'W'
+                       for cx, cz in {area_rules.cell_of(x + dx, z + dz) for dx in (-0.55, 0.55) for dz in (-0.55, 0.55)})
+        islet_gone = terrain.islet_keys_that_go(md['rec']['m'], md['root'], False, near_water) if not md['cave'] and not firered else set()
         clip_line = md.get('trim_clip') or {}
         def tree_clip(name, c, clip_line=clip_line):
             # viridian-canopy: a trunk triangle over the crown's line that starts under it is cut there (gf2glb.clip_below), not dropped
             return clip_line.get(area_rules.tri_key(c[0], c[1], c[2])) if clip_line and scenery_kinds.kind(name, md['cave']) == 'tree' else None
-        def drop(name, c, seam=md['seam'], tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes, trim=trim, fence_trim=fence_trim, prop_trim=prop_trim):
+        def drop(name, c, islet_gone=islet_gone, seam=md['seam'], tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes, trim=trim, fence_trim=fence_trim, prop_trim=prop_trim):
             x, z = c[0] * s + tx, c[1] * s + tz
             # C39 (Q1, 12-08): a tree, hedge or boulder is judged at a seam by its foot (gf2glb.tri_info's last): the model on the foot's side
             # draws it whole, the other none; anything else by the triangle's middle.
@@ -5252,6 +5257,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 return True                                                  # FireRed's ground (D-184)
             if harbour_drop is not None and harbour_drop(name, cell):
                 return True                                                  # R3: land ends where walking ends
+            if area_rules.tri_key(c[0], c[1], c[2]) in islet_gone:
+                return True                                                  # route21-shards: an islet's side or slope in the sea goes whole
             if len(c) > 3 and harbour_rules.skirt_over_water(name, [(k[0] * s + tx, k[1] * s + tz) for k in c[3]], fm['tiles']):
                 return True                                                  # BUG-1aadb31e: the harbour block's side over FireRed water (a lime bar)
             if cave and kind == 'rock' and cell in exit_cut and (round(c[0], 3), round(c[1], 3), round(c[2], 3)) not in floor_keys:
