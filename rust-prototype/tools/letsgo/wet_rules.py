@@ -1534,19 +1534,47 @@ def runs_across(tiles, tri):
     return out > 2.0 * max(along, 1e-6) and out > 0.5
 
 
+_PER_FILE = {}      # water-speed-3: what one file gives the foam test, kept by the file's state (path, size, mtime_ns) for the length of one map's step
+
+
+def _state_of(path):
+    st = os.stat(path)
+    return (os.path.abspath(path), st.st_size, st.st_mtime_ns)
+
+
+def _per_file(kind, path, extra, make):
+    """`make()` once per (kind, file state, extra) inside a map's step: a file that has changed (the step rewrites the foam files one after the
+    other) has a new state and is read again, so a result is always the one the file's present bytes give."""
+    key = (kind,) + _state_of(path) + (extra,)
+    got = _PER_FILE.get(key)
+    if got is None:
+        for k in [k for k in _PER_FILE if k[0] == kind and k[1] == key[1] and k[4] == extra]:
+            del _PER_FILE[k]
+        got = _PER_FILE[key] = make()
+    return got
+
+
+def _sheet_cells(f):
+    """{(gx, gz): [triangle]}: the water-kind triangles of one file by the whole cells their corners span."""
+    index = {}
+    kinds = {m.get('name', '').split('|')[0]: ((m.get('extras') or {}).get('lg') or {}).get('kind') for m in harbour_rules._read(f)[0].get('materials', [])}
+    for _, mat, t in world_fit.glb_triangles(f, materials=True):
+        if kinds.get((mat or '').split('|')[0]) != gf2glb.KIND_WATER:
+            continue
+        for gx in range(math.floor(min(v[0] for v in t)), math.floor(max(v[0] for v in t)) + 1):
+            for gz in range(math.floor(min(v[2] for v in t)), math.floor(max(v[2] for v in t)) + 1):
+                index.setdefault((gx, gz), []).append(t)
+    return index
+
+
 def _water_sheets(files):
     """A function (x, z) -> True when a water sheet (the water kind, KIND_WATER) of `files` lies under the point seen from above."""
     index = {}
     for f in files:
         if not os.path.exists(f):
             continue
-        kinds = {m.get('name', '').split('|')[0]: ((m.get('extras') or {}).get('lg') or {}).get('kind') for m in harbour_rules._read(f)[0].get('materials', [])}
-        for _, mat, t in world_fit.glb_triangles(f, materials=True):
-            if kinds.get((mat or '').split('|')[0]) != gf2glb.KIND_WATER:
-                continue
-            for gx in range(math.floor(min(v[0] for v in t)), math.floor(max(v[0] for v in t)) + 1):
-                for gz in range(math.floor(min(v[2] for v in t)), math.floor(max(v[2] for v in t)) + 1):
-                    index.setdefault((gx, gz), []).append(t)
+        for cell, ts in _per_file('sheets', f, None, lambda f=f: _sheet_cells(f)).items():
+            index.setdefault(cell, []).extend(ts)
     return lambda x, z: any(_height_on(t, x, z) is not None for t in index.get((math.floor(x), math.floor(z)), ()))
 
 
@@ -1562,7 +1590,10 @@ def foam_beside_things(path, scene_files, level):
     wave = {m.get('name', '').split('|')[0] for m in harbour_rules._read(path)[0].get('materials', []) if ((m.get('extras') or {}).get('lg') or {}).get('kind') == gf2glb.KIND_WAVE}
     tris = [t for _, mat, t in world_fit.glb_triangles(path, materials=True) if (mat or '').split('|')[0] in wave]
     others = [f for f in scene_files if f != path and os.path.exists(f)]
-    drawn = harbour_rules.beside_index(harbour_rules.in_the_water_corners(others, level, sea_names))
+    corners = []
+    for f in others:
+        corners.extend(_per_file('corners', f, (level, frozenset(sea_names)), lambda f=f: harbour_rules.in_the_water_corners([f], level, sea_names)))
+    drawn = harbour_rules.beside_index(corners)
     sheets = _water_sheets(scene_files)
     # a piece at the sea's level (harbour_rules.FLAT) is foam like any other and goes; one with no water sheet under it is the surface there, and stays.
     # BUG-2bb4ca64: a foam triangle stays whole only when every corner of it is beside a drawn thing (beside_all): one corner at a pier made the whole
@@ -2303,7 +2334,10 @@ def _reads_kept(fn):
     @functools.wraps(fn)
     def run(*a, **k):
         with world_fit.kept_parses():
-            return fn(*a, **k)
+            try:
+                return fn(*a, **k)
+            finally:
+                _PER_FILE.clear()
     return run
 
 
