@@ -2002,6 +2002,48 @@ def moved_part(p, f):
     return q
 
 
+def surfed_cells(fm):
+    """pieces-over-water: the water cells one can surf on: a region of FireRed's water (four-neighbour) that has a cell one walks on beside it (a shore one enters it from); a pond
+    closed in on all sides by blocked cells is no place anyone is."""
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    seen, out = set(), set()
+    for z in range(h):
+        for x in range(w):
+            if fm['tiles'][z][x] != 'W' or (x, z) in seen:
+                continue
+            comp, todo = {(x, z)}, [(x, z)]
+            while todo:
+                a, b = todo.pop()
+                for c in ((a + 1, b), (a - 1, b), (a, b + 1), (a, b - 1)):
+                    if 0 <= c[0] < w and 0 <= c[1] < h and fm['tiles'][c[1]][c[0]] == 'W' and c not in comp:
+                        comp.add(c)
+                        todo.append(c)
+            seen |= comp
+            if any(walkable(fm, a + i, b + j) for a, b in comp for i, j in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+                out |= comp
+    return out
+
+
+def water_view(fm):
+    """pieces-over-water: the map as the surfer sees it, for the one measure and the moves and cuts of the walked cells: the cells one surfs on (`surfed_cells`) are the cells one walks
+    on and every other cell is blocked, so `over_walked`, `fence_cut` and `over_walked_props` run unchanged with the water's surface as the ground. None when no cell is surfed."""
+    cells = surfed_cells(fm)
+    if not cells:
+        return None
+    return dict(fm, tiles=[''.join('.' if (x, z) in cells else 'X' for x in range(len(row))) for z, row in enumerate(fm['tiles'])], behaviors=[], warps=[], connections=[])
+
+
+def water_level(parts):
+    """pieces-over-water: the surface a surfer rides at: the height most of the map's water triangles lie at (parts of kind `water`); None when it draws none."""
+    count = {}
+    for p in parts:
+        if p['kind'] == 'water':
+            for _, tri in p['tris']:
+                y = round(sum(v[1] for v in tri) / 3, 2)
+                count[y] = count.get(y, 0) + 1
+    return max(count, key=count.get) if count else None
+
+
 def fence_material_parts(parts, cave=False):
     """Rule 0 (OVER-WALKED-CELLS-1221): the fence a part holds that is not a fence part: a part of another kind (a gate's or a house's) that has triangles of a fence
     MATERIAL is split by material, and its fence triangles are returned as a part of kind fence (the same key and middle) for `fence_cut`. Fence parts are not
@@ -2041,7 +2083,7 @@ def _thing_box(t):
     return (min(p['bbox'][0] for p in t['parts']), max(p['bbox'][1] for p in t['parts']), min(p['bbox'][2] for p in t['parts']), max(p['bbox'][3] for p in t['parts']))
 
 
-def over_walked_props(parts, fm, ground, free=(), lift=None, thing_dy=None, keep=(), middle_cull=True):
+def over_walked_props(parts, fm, ground, free=(), lift=None, thing_dy=None, keep=(), middle_cull=True, movable=('prop', 'sign')):
     """Rule P (OVER-WALKED-CELLS-1221): each prop or sign (`things`) that holds a cell one walks on named by the census where the cell reaches 8 samples only with it
     (`over_walked`'s measure, over every thing that stays) is
     1. MOVED: the first of PROP_SHIFTS (every shift of up to two cells in steps of a sample, smallest |dx|+|dz| first, x ahead of z) that names no cell through it, keeps
@@ -2094,7 +2136,7 @@ def over_walked_props(parts, fm, ground, free=(), lift=None, thing_dy=None, keep
         return out
 
     for i, t in enumerate(ts):
-        if t['kind'] not in ('prop', 'sign') or any(p['key'] in keep for p in t['parts']) or not sets[i]:
+        if t['kind'] not in movable or any(p['key'] in keep for p in t['parts']) or not sets[i]:
             continue
         need = named_through(sets[i], i, need_more=True)
         if not need:
