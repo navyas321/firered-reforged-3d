@@ -256,6 +256,9 @@ CLASS_DONORS = {
     # BUG-305f1886: Cinnabar shows a rock picture (cliff02_area02) only on cliff sides and cliff tops that wear grass, never lying flat; a class's picture must be flat
     # on its donor, so rock takes the same beach route's rock picture (rock01_com, worn by its stones). A donor with no flat rock stops the import, naming the map.
     'rock': ('area02', 'road021_00'),
+    # Q3 (decided 12-21): FireRed's paths are yellow; Cinnabar's own soil (soil01_area02) is dark brown. Pallet Town (town001_00, the same area02 pack) shows the light soil01_com
+    # (the made files of its ground wear it: grass01_com_soil01_com|soil01_com), so the islands' paths take it at its rate.
+    'path': ('area02', 'town001_00'),
 }
 
 # SV-3: the metatiles FireRed draws its yellow ground with, the ground of its paths and its beaches: every metatile of the islands'

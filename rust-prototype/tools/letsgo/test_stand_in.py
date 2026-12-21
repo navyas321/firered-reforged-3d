@@ -619,3 +619,4 @@ def test_a_class_never_wears_a_picture_the_donor_shows_on_more_steep_area_than_f
     else:
         raise AssertionError('a class whose only picture is a cliff side must stop the import')
     assert 'rock' in stand_in.CLASS_DONORS
+    assert stand_in.CLASS_DONORS['path'] == ('area02', 'town001_00'), 'the islands\' paths wear a Kanto town\'s light soil'
