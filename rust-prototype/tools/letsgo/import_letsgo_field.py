@@ -1001,6 +1001,7 @@ def cave_treads(mid, fm, grid, res, out, entries_out, log=print):
             cut += n
     _, rates = harbour_rules.classes(files, w, h, res)
     tops = [(t['top'], tread(t['cell'])) for t in got['treads']]
+    tops += [((f['cell'][0] - 0.5, f['cell'][1] - 0.5, f['cell'][0] + 0.5, f['cell'][1] + 0.5, f['y']), tread(f['cell'])) for f in got['flats']]      # level with the flight's end
     risers = [(r['riser'], wall or tread(r['cell'])) for r in got['risers']]
     dst = os.path.join(out, '%s_stairs.glb' % mid)
     info = harbour_rules.write_stairs(dst, tops, risers, rates)

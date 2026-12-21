@@ -2766,12 +2766,12 @@ def cave_stairs(fm, grid, res, floor_tris):
     row or column with a walkable cell at both ends) gets TREADS_A_CELL treads a cell from its low end to its high end, the tops stepping evenly between
     the ground at 0.625 before the run and at 0.625 after it (stairs_slope's own ends). `floor_tris` are the model's floor triangles (tiles, ((x, y, z) x 3)).
     Where 60% (OWN_TREADS) or more of the floor's up-facing area over the run lies level the floor is left. Returns dict(treads=[dict(top=(x0, z0, x1, z1, y))],
-    risers=[dict(riser=(x0, z0, x1, z1, y0, y1))], cut=[the floor triangles over the cells of a run that is given treads], cells={those cells}); each tread
+    risers=[dict(riser=(x0, z0, x1, z1, y0, y1))], cut=[the floor triangles over the cells of a run that is given treads], cells={those cells and the cells at the flight's two ends}, flats=[dict(cell, y): those two cells, to be laid level at the flight's end height]); each tread
     and riser also names its run's `cell` at the low end (the floor material of that cell is the tread's)."""
     import terrain
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     stairs = {(i % w, i // w) for i, b in enumerate(fm.get('behaviors') or []) if b == STAIRS_BEHAVIOUR}
-    out = dict(treads=[], risers=[], cut=[], cells=set())
+    out = dict(treads=[], risers=[], cut=[], cells=set(), flats=[])
     for group in patches(stairs):
         for axis in (1, 0):
             other = 1 - axis
@@ -2819,5 +2819,9 @@ def cave_stairs(fm, grid, res, floor_tris):
                     out['risers'].append(dict(riser=edge + (round(y - abs(step), 3), y), cell=low_cell))
                 out['cut'].extend(mine)
                 out['cells'] |= cells
+                # the cell a flight begins at and the cell it ends at lie level with the flight's end (the bend is the flight's own)
+                for end, y in ((at(k, a - 1), A), (at(k, b + 1), B)):
+                    out['flats'].append(dict(cell=end, y=round(y, 3)))
+                    out['cells'].add(end)
             break
     return out

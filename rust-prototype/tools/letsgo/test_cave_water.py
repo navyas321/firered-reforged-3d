@@ -163,7 +163,7 @@ def test_stairs_file_has_tops_and_risers(tmp_path):
     fm = stairs_cave()
     ramp = [((0.5, 0.0, 0.5), (1.5, 0.0, 0.5), (1.5, 1.0, 1.5)), ((0.5, 0.0, 0.5), (1.5, 1.0, 1.5), (0.5, 1.0, 1.5))]
     out = area_rules.cave_stairs(fm, run_grid(), 4, ramp)
-    assert out['cells'] == {(1, 1)} and {t['cell'] for t in out['treads']} == {(1, 1)}
+    assert out['cells'] == {(1, 0), (1, 1), (1, 2)} and {t['cell'] for t in out['treads']} == {(1, 1)}
     path = str(tmp_path / 'm_stairs.glb')
     info = harbour_rules.write_stairs(path, [(t['top'], 'rockfloor') for t in out['treads']], [(r['riser'], 'rockwall') for r in out['risers']], {})
     assert info and info['meshes'] == 1
@@ -240,11 +240,25 @@ def test_cave_treads_are_laid_and_the_floor_under_them_is_cut(tmp_path):
     assert entries[0]['sha256'] != 'old', 'the cut file is hashed again'
     rest = [t for _, t, _ in harbour_rules.triangles_uv(floor)]
     over = [t for t in rest if area_rules.cell_of(sum(v[0] for v in t) / 3, sum(v[2] for v in t) / 3) == (1, 1)]
-    assert not over and abs(_area_up(rest) - 8.0) < 1e-6, 'the floor over the flight is gone, the eight cells beside it stay'
+    assert not over and abs(_area_up(rest) - 6.0) < 1e-6, 'the floor over the flight and over the cells it begins and ends at is gone, the six cells beside them stay'
     got = harbour_rules.triangles_uv(os.path.join(out, 'cave_stairs.glb'))
     tops = [t for m, t, _ in got if all(abs(v[1] - t[0][1]) < 1e-9 for v in t)]
-    assert abs(_area_up(tops) - 1.0) < 1e-6 and {round(v[1], 3) for t in tops for v in t} == {0.25, 0.5, 0.75, 1.0}
+    treads = [t for t in tops if area_rules.cell_of(sum(v[0] for v in t) / 3, sum(v[2] for v in t) / 3) == (1, 1)]
+    assert abs(_area_up(treads) - 1.0) < 1e-6 and {round(v[1], 3) for t in treads for v in t} == {0.25, 0.5, 0.75, 1.0}
     assert {m for m, _, _ in got} == {'grass01_com'}, 'treads and risers wear the floor of the cell at the low end (no wall material in this file)'
+    for cell, y in (((1, 0), 0.0), ((1, 2), 1.0)):      # the cell a flight begins or ends at lies level with the flight's end
+        flat = [t for t in tops if area_rules.cell_of(sum(v[0] for v in t) / 3, sum(v[2] for v in t) / 3) == cell]
+        assert abs(_area_up(flat) - 1.0) < 1e-6 and {round(v[1], 3) for t in flat for v in t} == {y}, (cell, flat)
+
+
+def test_the_cells_a_flight_begins_and_ends_at_are_flat():
+    fm = stairs_cave()
+    ramp = [((0.5, 0.0, 0.5), (1.5, 0.0, 0.5), (1.5, 1.0, 1.5)), ((0.5, 0.0, 0.5), (1.5, 1.0, 1.5), (0.5, 1.0, 1.5))]
+    out = area_rules.cave_stairs(fm, run_grid(), 4, ramp)
+    assert sorted((f['cell'], f['y']) for f in out['flats']) == [((1, 0), 0.0), ((1, 2), 1.0)]
+    assert out['cells'] == {(1, 0), (1, 1), (1, 2)}
+    steps = [((0.5, 0.0, 0.5), (1.5, 0.0, 0.5), (1.5, 0.0, 1.0)), ((0.5, 0.0, 1.0), (1.5, 0.0, 1.0), (1.5, 0.0, 1.5)), ((0.5, 0.0, 1.0), (1.5, 0.0, 1.5), (0.5, 0.0, 1.5))]
+    assert area_rules.cave_stairs(fm, run_grid(), 4, steps)['flats'] == [], 'a floor with its own treads is left whole'
 
 
 def test_cave_treads_leave_a_floor_that_has_its_own(tmp_path):
