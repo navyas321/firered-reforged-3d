@@ -74,3 +74,22 @@ def goes(op, floor, x, y, z):
     depth_v = z if op['axis'] == 2 else x
     going_in = max(0.0, (op['front'] - depth_v) * op['sign'])
     return y > floor + ABOVE_FLOOR + RISE * going_in
+
+
+def samples_of(op, res):
+    """The height-grid samples (i, j) whose middle lies in the opening: sample (i, j) is at ((i + 0.5)/res - 0.5, (j + 0.5)/res - 0.5) tile units."""
+    lat_i = 0 if op['axis'] == 2 else 1
+    out = []
+    x0, x1 = (op['lat'] if op['axis'] == 2 else op['depth'])
+    z0, z1 = (op['depth'] if op['axis'] == 2 else op['lat'])
+    for j in range(int((z0 + 0.5) * res) - 1, int((z1 + 0.5) * res) + 2):
+        for i in range(int((x0 + 0.5) * res) - 1, int((x1 + 0.5) * res) + 2):
+            if inside(op, (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5):
+                out.append((i, j))
+    return out
+
+
+def floorless(op, res, has_floor):
+    """The samples of the opening with no floor: `has_floor(x, z)` says whether a piece (the model's, a fill, the gate's own) stands within ABOVE_FLOOR of the door
+    cell's ground at the point. These are given the door cell's ground (the gate's floor carried in to the kept tile); a sample with a floor is left as it is."""
+    return [(i, j) for i, j in samples_of(op, res) if not has_floor((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5)]

@@ -106,3 +106,20 @@ def test_the_importer_drops_the_fill_with_a_triangle_in_the_opening_and_keeps_th
     got = field.fills_in_gate_openings([(mound[0], t) for t in mound[1]] + [(boulder[0], boulder[1][0])] + [(flat[0], flat[1][0])], [(op, floor)])
     assert got == {(5.0, 27.0)}
     assert field.fills_in_gate_openings([(mound[0], mound[1][0])], []) == set()
+
+
+def test_every_sample_between_the_posts_has_a_floor_once_the_floorless_ones_get_the_door_cells():
+    op = go.opening_of(gate_down(), (8.0, 19.0), 'down')
+    res = 4
+    mine = go.samples_of(op, res)
+    assert mine and all(go.inside(op, (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5) for i, j in mine)
+    has = lambda x, z: x < 8.0 and z > 18.5      # a floor under the front left quarter only
+    given = set(go.floorless(op, res, has))
+    assert given and not any(has((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5) for i, j in given)
+    covered = {s for s in mine if has((s[0] + 0.5) / res - 0.5, (s[1] + 0.5) / res - 0.5)} | given
+    assert covered == set(mine)      # every sample between the posts has a floor
+
+
+def test_a_gate_with_a_floor_of_its_own_gets_none_added():
+    op = go.opening_of(gate_down(), (8.0, 19.0), 'down')
+    assert go.floorless(op, 4, lambda x, z: True) == []
