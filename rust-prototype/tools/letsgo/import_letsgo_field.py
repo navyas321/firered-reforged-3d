@@ -83,6 +83,8 @@ def without_meshes(path, info):
 SCALE = 0.01
 PAIR_REACH = 8.0  # SF-4b
 OWN_WHOLE_ON = {'lavender', 'cinnabar_island', 'route25', 'route5', 'route6', 'route7', 'route8'}      # OB-7: the maps a building goes whole on (the first change's row)
+OWN_KINDS = ('ground', 'prop', 'walk')      # OB-1: the kinds of part besides building and door that a building's own node holds
+_OWN_MAP = [None]      # the map being imported (set at its pass 1): building_of reads it for OB-1
 OWN_BUILDINGS = True      # OB-2 (OWN-BUILDINGS-1221): an entry no door pairs takes the nearest building no door holds (world_fit.own_building_pairs)
 
 # The maps the game draws Let's Go scenery on today (the README's "Let's Go scenery" column, read by
@@ -1912,6 +1914,10 @@ def building_of(models, rec, door):
                 c = ((b[0] + b[1]) / 2, (b[2] + b[3]) / 2)
                 return min(range(len(centres)), key=lambda i: math.hypot(c[0] - centres[i][0], c[1] - centres[i][1]))
             keep = {k for k in keep if k in owned or (k not in others and nearest(k) == 0)}
+    if _OWN_MAP[0] in OWN_WHOLE_ON:
+        # OB-1: the parts of any other kind under the building's own node (the Mansion's ivy, steps) belong to the building: they move, scale and go with it.
+        nodes = {node_of(p) for p in parts if p['key'] in keep} - {None}
+        keep = keep | {p['key'] for p in models.boxes(rec) if p['kind'] in OWN_KINDS and node_of(p) in nodes}
     _BUILDINGS[key] = (rec, keep)       # (the record is kept so its id stays its own)
     return keep
 
@@ -4218,6 +4224,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     strip_boxes = []
     rail_fenced = set()     # R17: the rail cells of a lane map a kept fence piece stands on (the lane census below)
     clock.mark('entries')
+    _OWN_MAP[0] = mid
     # Pass 1, every model: doors paired with entries (WR-10), and what has no FireRed place (SF-4).
     for md in md_list:
         rec = md['rec']

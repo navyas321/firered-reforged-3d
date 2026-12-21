@@ -94,3 +94,22 @@ def test_a_building_taken_by_ob2_is_marked_so_place_building_asks_more_of_it():
     _, rep = tw.fit(tw.MANSION(), [tw.entry((8, 3))])
     shift, rep = tw.fit(tw.MANSION(), [tw.entry((8, 3))])
     assert rep['own_buildings'] and [d for d, _ in rep['paired'] if d.get('ob2')], 'the door the entry took carries ob2 (OB-5)'
+
+
+def test_a_part_of_another_kind_under_a_buildings_node_goes_with_the_building(monkeypatch):
+    """OB-1: the Mansion's ivy (kind ground, under the building's own node) is the building's: building_of takes it with the wall, on the maps of the row only."""
+    wall = dict(key=(1, 0), kind='building', bbox=(4.0, 12.0, 0.0, 6.0), path='town009_00_obj/p_yashiki/base')
+    ivy = dict(key=(2, 0), kind='ground', bbox=(5.0, 6.0, 5.5, 6.0), path='town009_00_obj/p_yashiki/kusa01')
+    other = dict(key=(3, 0), kind='ground', bbox=(5.0, 6.0, 5.5, 6.0), path='town009_00_obj/town_floor/floor01')
+    door = dict(bbox=(7.5, 8.5, 5.9, 6.0), centre=(8.0, 5.95), opening='down', node='door', parts=[(1, 0)], kind='house')
+
+    class Models:
+        def boxes(self, rec):
+            return [wall, ivy, other]
+    rec = dict(name='m', doors=[door])
+    monkeypatch.setattr(imp, '_OWN_MAP', ['cinnabar_island'])
+    got = imp.building_of(Models(), rec, door)
+    assert got == {(1, 0), (2, 0)}, 'the wall and the ivy under its node; the floor of another node stays out'
+    rec2 = dict(name='m2', doors=[door])
+    monkeypatch.setattr(imp, '_OWN_MAP', ['fuchsia'])
+    assert imp.building_of(Models(), rec2, door) == {(1, 0)}, 'a map outside the row keeps its building as it was'
