@@ -2610,7 +2610,7 @@ fn lip_taper(shown: &[bool], step: f32) -> Vec<f32> {
 /// dressed with the kit alone); `inset`: how far short of a run's ends the lip stops (where a ridge slopes down);
 /// `min_drop`: the lip is drawn only where the ground really falls at least this far across the ledge (a ledge
 /// FireRed has and the drawn ground has no face under stays without a lip).
-fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, top: &dyn Fn(f32, f32) -> f32, tint: &dyn Fn(f32, f32) -> [f32; 3], front: f32, inset: f32, min_drop: f32) {
+fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, top: &dyn Fn(f32, f32) -> f32, tint: &dyn Fn(f32, f32) -> [f32; 3], front: f32, inset: f32, min_drop: f32, covered: &std::collections::HashSet<(i32, i32)>) {
     const R: f32 = 0.09;
     const RING: usize = 7;
     const STEP: f32 = 0.125;
@@ -2638,7 +2638,9 @@ fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
             let u = u0 + (u1 - u0) * k as f32 / n as f32;
             let back = at(u, edge - 0.2);
             let low = at(u, edge + 0.3);
-            shown.push(min_drop <= 0. || top(back.x, back.z) - top(low.x, low.z) >= min_drop);
+            // ONE bank per ledge row: where Let's Go's own bank is the drop (`covered`), the game's lip is left out; a point ends it at the cell's edge.
+            let lip_cell = super::world_fill::run_cell_at(&run, u);
+            shown.push(!covered.contains(&lip_cell) && (min_drop <= 0. || top(back.x, back.z) - top(low.x, low.z) >= min_drop));
         }
         // vp-ledge-end: the lip is a half tube with open ends; it ends in a point where its drawn stretch ends.
         let taper = lip_taper(&shown, (u1 - u0) / n as f32);
@@ -4758,7 +4760,7 @@ fn spawn_scenery(
     if kit_on && !lg {
         use super::world_fill::{KIT_LEDGE_FRONT, KIT_LEDGE_TOP, KIT_RIDGE_END};
         timed!(sp.scenery, spawn_fillers(c, a, map, None, true, &bodies, &[]));
-        timed!(sp.terrain, spawn_ledge_lips(c, a, meshes, map, &|_, _| KIT_LEDGE_TOP, &|_, _| [1., 1., 1.], KIT_LEDGE_FRONT, KIT_RIDGE_END, 0.));
+        timed!(sp.terrain, spawn_ledge_lips(c, a, meshes, map, &|_, _| KIT_LEDGE_TOP, &|_, _| [1., 1., 1.], KIT_LEDGE_FRONT, KIT_RIDGE_END, 0., &Default::default()));
     }
     // The kit's door table, on every map dressed with kit pieces (BL-3104).
     if kit_on && (!lg || overlay) {
@@ -4798,7 +4800,7 @@ fn spawn_scenery(
         }
         // (a map made before the new importer keeps its old rule: lips only on its own ground)
         if let Some(g) = ground.filter(|g| own || g.walked_ground) {
-            timed!(sp.terrain, spawn_ledge_lips(c, a, meshes, map, &|x, z| g.at(x, z), &tint, 0.5, 0., LIP_MIN_DROP));
+            timed!(sp.terrain, spawn_ledge_lips(c, a, meshes, map, &|x, z| g.at(x, z), &tint, 0.5, 0., LIP_MIN_DROP, &g.ledge_covered));
         }
     }
     // The Vermilion Gym's beams, from the map's own tiles (T-5, R4).
