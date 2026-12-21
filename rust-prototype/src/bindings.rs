@@ -34,7 +34,7 @@ pub(super) struct Bind {
 pub(super) const WALK: [K; 8] = [K::ArrowUp, K::ArrowDown, K::ArrowLeft, K::ArrowRight, K::KeyW, K::KeyS, K::KeyA, K::KeyD];
 const OK: [K; 2] = [K::Space, K::Enter];
 const BACK: [K; 2] = [K::Escape, K::ShiftLeft];
-const FULLSCREEN: [K; 4] = [K::F11, K::F12, K::AltLeft, K::Enter];
+pub(super) const FULLSCREEN: [K; 4] = [K::F11, K::F12, K::AltLeft, K::Enter];
 
 const fn bind(role: Role, row: (&'static str, &'static str), keys: &'static [K], pad: Pad) -> Bind {
     Bind { role, row: Some(row), keys, pad }
