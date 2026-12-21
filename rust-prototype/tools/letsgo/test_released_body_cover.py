@@ -72,3 +72,73 @@ def test_the_row_names_pallet():
     root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery')
     row = json.load(open(os.path.join(root, 'a-building-body-firered-has-more-of-gets-no-cube.json'), encoding='utf-8'))
     assert row['at'] == '1.2.2' and row['areas'] == ['pallet']
+
+
+# ---- cobble-all-maps (D-703; the coordinator's pick B for the 59 building-body cells, 12-21) ----
+FOREST_NORTH = {(2, 5), (9, 6), (9, 7), (10, 6), (10, 7), (10, 8), (10, 9)}
+FOREST_SOUTH = {(26, 67), (26, 68), (27, 68), (28, 68), (29, 68), (30, 68), (31, 68), (32, 67), (32, 68)}
+
+
+def _bare(fm, value=0.0):
+    return [[value] * len(fm['tiles'][0]) for _ in fm['tiles']]
+
+
+def test_a_building_body_cell_on_a_map_outside_the_released_two_gets_cover_and_nothing_is_drawn():
+    ms = world_or_none()
+    if ms is None:
+        return
+    fm = ms['viridian_forest']
+    cover = _bare(fm)
+    got = f.cover_bare_bodies(fm, ms, cover, log=lambda *_: None)
+    assert (FOREST_NORTH | FOREST_SOUTH) <= set(got), 'the two gate houses of Viridian Forest'
+    assert all(cover[z][x] == 1.0 for x, z in got)
+    assert not (set(got) - set(door_rule.drawn_body_cells(fm, ms))), 'only cells of a building body'
+
+
+def test_a_cell_a_model_wall_covers_is_left_alone_and_so_is_a_cell_already_over_half():
+    ms = world_or_none()
+    if ms is None:
+        return
+    fm = ms['viridian_forest']
+    cover = _bare(fm)
+    for x, z in FOREST_NORTH:
+        cover[z][x] = 0.5
+    got = set(door_rule.bare_body_cells(fm, ms, cover))
+    assert not (got & FOREST_NORTH) and FOREST_SOUTH <= got
+
+
+def test_a_door_cell_and_a_rock_tile_outside_a_body_keep_what_they_have():
+    ms = world_or_none()
+    if ms is None:
+        return
+    for mid in ('viridian_forest', 'safari_zone_center', 'vermilion', 'kindle_road', 'route2'):
+        fm = ms[mid]
+        got = set(door_rule.bare_body_cells(fm, ms, _bare(fm)))
+        assert not ({tuple(w['at']) for w in fm['warps']} & got), mid + ': a warp (door) cell is walked, no cover is given to it'
+        assert all(fm['tiles'][z][x] == 'X' for x, z in got), mid
+    kindle = ms['kindle_road']
+    assert not ({(11, 5), (12, 5)} & set(door_rule.bare_body_cells(kindle, ms, _bare(kindle)))), 'Kindle Road: rock stairs (MB_ROCK_STAIRS), no building: its block stays'
+
+
+def test_rooms_and_caves_are_not_touched():
+    ms = world_or_none()
+    if ms is None:
+        return
+    indoor = next(m for m in ms.values() if m.get('indoor') and m['warps'])
+    assert door_rule.bare_body_cells(indoor, ms, _bare(indoor)) == []
+
+
+def test_the_row_names_exactly_the_maps_the_rule_changes_on_the_1_2_1_world():
+    """The maps the rule changes = the maps whose building bodies hold a blocked stone cell that 1.2.1's files left a cube on (the census of the shipped
+    height files, fixer notes cobble-count: viridian_forest 16, route2 44 (the gate house #1355 draws may cover most), safari_zone_center 40, vermilion 3;
+    celadon's 21 are covered by a model's wall and Pallet is the other row). Every one of them has body cells to cover on the world data; maps with none
+    may not be in the row."""
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery')
+    row = json.load(open(os.path.join(root, 'a-building-body-firered-has-more-of-gets-no-cube-on-any-map.json'), encoding='utf-8'))
+    assert row['at'] == '1.2.2' and row['areas'] == ['route2', 'safari_zone_center', 'vermilion', 'viridian_forest']
+    ms = world_or_none()
+    if ms is None:
+        return
+    for mid in row['areas']:
+        fm = ms[mid]
+        assert door_rule.bare_body_cells(fm, ms, _bare(fm)), mid + ' has no building-body stone cell the rule could cover'

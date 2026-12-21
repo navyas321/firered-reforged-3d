@@ -4916,6 +4916,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         heights['cover'][z][x] = 1.0
     if model_wall:
         log(f'{mid}: {len(model_wall)} stone cell(s) FireRed blocks that the models own wall lies on are covered by it: the game stands no cube there')
+    cover_bare_bodies(fm, maps, heights['cover'], log=lambda *a: log(*a))      # cobble-all-maps: the rest of a building's body FireRed has more of (after the model's wall)
     if holes is not None and lane:
         # R17: the census counts the fence the fills WROTE (drawn: a Let's Go thing in <map>_fills.glb), so it is read here, after place_fills.
         lane_census(mid, fm, lane['table'], rail_fenced, heights['holes'], res, log,
@@ -6077,6 +6078,18 @@ def add_roof_heights(out, mid):
     os.replace(path + '.part', path)
 
 
+def cover_bare_bodies(fm, fms, cover, log=print):
+    """cobble-all-maps (D-703, D-1277 extended from the released maps to every map): the blocked stone cells of a FireRed building body that Let's Go's piece
+    leaves under half covered (door_rule.bare_body_cells) get cover 1.0: the game stands no cube on them, nothing is drawn, they stay blocked.
+    Returns the cells (sorted)."""
+    cells = door_rule.bare_body_cells(fm, fms, cover)
+    for x, z in cells:
+        cover[z][x] = 1.0
+    if cells:
+        log(f"{fm['id']}: {len(cells)} blocked stone cell(s) of a building body FireRed has more of than Let's Go draws get no cube: {cells}")
+    return cells
+
+
 def released_body_cover(out, fms, log=print):
     """pallet-cube-cells (D-1273, the coordinator's pick): a blocked stone cell of FireRed's building body (door_rule.drawn_body_cells) that the height file of a
     released map leaves under half covered (cover under 0.5: Let's Go's building is narrower than FireRed's, Pallet's lab 5 cells against 7) is that
@@ -6085,10 +6098,7 @@ def released_body_cover(out, fms, log=print):
         fm = fms[mid]
         path = os.path.join(out, mid + '_height.json')
         heights = json.load(open(path, encoding='utf-8'))
-        w = len(fm['tiles'][0])
-        stone = set(fm.get('stone_metatiles') or [])
-        cells = sorted(c for c in door_rule.drawn_body_cells(fm, fms)
-                       if (fm['cells'][c[1] * w + c[0]] & 0x3ff) in stone and heights['cover'][c[1]][c[0]] < 0.5)
+        cells = cover_bare_bodies(fm, fms, heights['cover'], lambda *a: None)
         if not cells:
             continue
         for x, z in cells:
