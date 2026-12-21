@@ -1,0 +1,18 @@
+{
+  "id": "the-ground-beside-a-seam-between-two-models-takes-the-walked-height",
+  "areas": [
+    "route10",
+    "route12",
+    "route15",
+    "route16",
+    "route18",
+    "route2",
+    "route20",
+    "route23",
+    "route24",
+    "route4"
+  ],
+  "changes": "A map drawn by two Let's Go models has a seam where their grounds meet. Setup blended only the height one walks on over the seam, so the models' own ground, and a transition card of one model reaching past the seam, stood up to 0.36 over or under the walked ground (Route 18's teeth at x 34.5, RED's feet in the ground). The model's ground pieces within three tiles of a seam now take the walked height, as the ground beside a map's border does. The maps are those drawn by more than one model in the files of 1.3.0.",
+  "gains": "no step or hanging card at the seam between a map's two models",
+  "at": "1.3.2"
+}
