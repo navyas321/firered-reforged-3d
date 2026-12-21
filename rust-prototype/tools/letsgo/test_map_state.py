@@ -78,6 +78,7 @@ KNOWN = {
     ('world_fit.py', '_mean_cache'): 'cache of a model file read by its path',
     ('scenery_kinds.py', '_cache'): 'cache of a table file read',
     ('scenery_kinds.py', '_table'): 'a table file read once',
+    ('scenery_kinds.py', '_node_memo'): 'the answers of is_door_node/is_sign_node for a node path: a pure function of the path and the table file, so no map reads another map\'s state in it; dropped when the table\'s name list is another list',
     ('gf2glb.py', '_OWNERS'): 'cache of tree_crowns.owners of a mesh object, kept with the mesh itself so its id cannot be reused: a pure function of the mesh; emptied after every map (gf2glb.clear_caches)',
     ('gf2glb.py', '_PICTURES'): 'cache of the KTX2 bytes mips.picture made of a picture file, keyed by its path as read_file is: a pure function of those bytes; emptied after every map (gf2glb.clear_caches)',
     ('gf2glb.py', '_PENDING'): 'the crown searches a map gave its helpers (prefetch_owners), one per mesh of a model read, keyed by id(mesh), only the future (the mesh is not held): dropped after every map (gf2glb.clear_caches -> stop_prefetch)',
