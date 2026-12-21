@@ -57,6 +57,7 @@ import ground_pictures  # noqa: E402
 import cliff_mesh  # noqa: E402
 import glb_stage  # noqa: E402 (below the path line: Setup's Python is isolated)
 import late_bare  # noqa: E402
+import stopped  # noqa: E402
 import over_neighbour
 import fence_run
 import building_backs
@@ -6898,10 +6899,13 @@ def write_walls(out, mids=None, log=print):
         end_step_line(f'field: walls {unit[1]} ({i + 1} of {len(todo)})')
 
     def finished(i, unit, lines):
+        if isinstance(lines, stopped.Stopped):
+            return
         for line in lines:
             log(line)
 
-    par.run_ordered(walls_unit, units, started=started, finished=finished, memory=True, initializer=pool_world, initargs=(world(),))
+    for got in par.run_ordered(stopped.Guard('walls', walls_unit, whole=('walls.json', 'blocks.json')), units, started=started, finished=finished, memory=True, initializer=pool_world, initargs=(world(),)):
+        stopped.note(got)
 
 
 def walls_unit(unit):
@@ -7280,8 +7284,10 @@ def over_neighbour_pass(out, manifest, maps_, mids, log=print):
     def started(i, unit):
         end_step_line(f'field: borders {unit[1]} ({i + 1} of {len(todo)})')
 
-    for unit, result in zip(units, par.run_ordered(border_unit, units, started=started, memory=True, initializer=pool_world, initargs=(maps_,),
+    for unit, result in zip(units, par.run_ordered(stopped.Guard('borders', border_unit, whole=False), units, started=started, memory=True, initializer=pool_world, initargs=(maps_,),
                                                    longest_first=lambda unit: border_pass_size(out, unit[2]))):
+        if stopped.note(result):
+            continue      # stop-named-not-fatal: this map's own rule raised: it keeps its files, the others go on, the end names it
         for line in result[0]:
             log(line)
         for e in manifest[unit[1]]['scenes']:
@@ -7347,6 +7353,12 @@ def border_unit(unit):
     return lines, shas
 
 
+def finish_stopped(log=print):
+    """stop-named-not-fatal: the maps whose own rule raised in the last passes, one line each and all at once; the run ends with exit code 3 (`stopped.EXIT_STOPPED`)."""
+    if stopped.report(log):
+        raise SystemExit(stopped.exit_code())
+
+
 def water_then_walls(out, mids, log=print, step=lambda name: None):
     """BUG-18d92d0a part 6: the wet rules (water_pass) edit the scenes (a bed, a bank, cut sheets, raised land), and <map>_walls.json is read from the scenes as
     written, so the walls are written AFTER the water pass over the same maps, in every path of the import."""
@@ -7355,6 +7367,7 @@ def water_then_walls(out, mids, log=print, step=lambda name: None):
     late_bare.run(out, mids, world(), log=log)      # route12-bridge-end: the LAST pass that changes a map's files (late_bare.py); the walls read the scenes, not the holes
     step('walls')
     write_walls(out, mids, log=log)
+    finish_stopped(log)
 
 
 def water_pass(out, log=print, mids=None):
@@ -7378,11 +7391,16 @@ def water_pass(out, log=print, mids=None):
         end_step_line(f'field: wet rules {unit[1]} ({i + 1} of {len(todo)})')
 
     def finished(i, unit, result):
+        if isinstance(result, stopped.Stopped):
+            return
         for line in result[1]:
             log(line)
         end_step_line(f'field: wet rules {unit[1]} took {result[3]:.1f} s')
 
-    for mid, _, entry, _ in par.run_ordered(wet_unit, units, started=started, finished=finished, memory=True, initializer=pool_world, initargs=(maps_,), longest_first=lambda unit: water_pass_size(out, unit[2])):
+    for got in par.run_ordered(stopped.Guard('wet rules', wet_unit, others=tuple(maps_)), units, started=started, finished=finished, memory=True, initializer=pool_world, initargs=(maps_,), longest_first=lambda unit: water_pass_size(out, unit[2])):
+        if stopped.note(got):
+            continue      # stop-named-not-fatal: its files are put back, its scenery entry is as it was
+        mid, _, entry, _ = got
         manifest[mid] = entry
     path = os.path.join(out, 'scenery.json')
     with open(path + '.part', 'w', encoding='utf-8') as fh:
