@@ -70,5 +70,22 @@ class SeviiBank(unittest.TestCase):
         self.assertEqual(row['areas'], ['birth_island_exterior', 'bond_bridge', 'cape_brink', 'five_island', 'memorial_pillar', 'navel_rock_exterior', 'sevault_canyon_entrance', 'two_island'])
 
 
+class BedFloor(unittest.TestCase):
+    """BUG-b2b70abb: a river's bed wore the cliff's picture (vertical stripes laid flat, a brown striped slab under the water); Let's Go's own floor under the water is flat ground."""
+
+    def files(self, floor_y):
+        folder = tempfile.mkdtemp()
+        return [glb(folder, 'r_0.glb', {'cliff07_com_grass01_com': wall(5.0, 0.0, 5.0, 1.0, 0.0, 2.0) * 3, 'grass01_com_soil01_com': quad(0.0, 0.0, 3.0, 3.0, floor_y),
+                                       'grass01_com_plane02': quad(6.0, 0.0, 9.0, 3.0, 2.0)})]
+
+    def test_a_bed_wears_the_flat_ground_lets_go_draws_under_the_water_before_the_cliff(self):
+        got = wet_rules.bank_material(self.files(-0.2), 0.0, bed=True)
+        self.assertEqual(got and got[1], 'grass01_com_soil01_com')
+
+    def test_the_bank_still_wears_the_cliff_and_a_bed_with_no_floor_under_the_water_wears_it_too(self):
+        self.assertEqual(wet_rules.bank_material(self.files(-0.2), 0.0)[1], 'cliff07_com_grass01_com')
+        self.assertEqual(wet_rules.bank_material(self.files(1.5), 0.0, bed=True)[1], 'cliff07_com_grass01_com', 'the flat ground is above the water: not a floor')
+
+
 if __name__ == '__main__':
     unittest.main()
