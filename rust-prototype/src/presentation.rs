@@ -2919,6 +2919,11 @@ fn fill_kind(cell: &super::world_fill::FillCell, sea_edges: &[String], (w, h): (
         _ => FillKind::Grass,
     }
 }
+/// sea-edge-overlap: a sea cell of the fill that lies under the owner's own sea sheet (`Scenery::sea_covers`) is left to the sheet: a second sheet over it at the same level
+/// made layers with straight seams. A grass cell, or a sea cell the sheet does not reach, is drawn as before.
+fn left_to_the_owners_sheet(kind: FillKind, covered: bool) -> bool {
+    covered && matches!(kind, FillKind::Sea(_))
+}
 impl FillMesh {
     /// The sea quads (and empties them), one sheet and bed for each owner map: the owner's own water is drawn on them (`outer_water_look`).
     fn sea_meshes(&mut self) -> Vec<(String, (Mesh, Mesh))> {
@@ -2997,6 +3002,7 @@ fn fill_rows(
         let level = *levels.entry(cell.owner).or_insert_with(|| scenery.sea_level(preferences.letsgo_scenery, id));
         match fill_kind(cell, scenery.sea_edges.get(id).map_or(&[][..], |v| v.as_slice()), (w, h), level) {
             FillKind::Skip => continue,      // V-1: the sea lies past this edge
+            kind if left_to_the_owners_sheet(kind, scenery.sea_covers(id, (lx, lz), (w, h))) => continue,      // sea-edge-overlap: the owner's own sheet is drawn here, a second one over it made layers with straight seams
             FillKind::Sea(at) => {
                 // BUG-5d7e1a40: FireRed's border here is the sea: the map's own sea, at its level, not grass.
                 let first = fill.sea_pos.len() as u32;
@@ -6760,6 +6766,13 @@ mod fill_sea_look_tests {
 
     /// Where the import draws a side's sea (no strip there), the field past the corner is sea too (it was sky); a land border has none, and a corner tile
     /// leaves out where another map's ground begins.
+    #[test]
+    fn a_sea_cell_under_the_owners_own_sheet_is_left_to_it_and_nothing_else_is() {
+        assert!(left_to_the_owners_sheet(FillKind::Sea(-0.5), true));
+        assert!(!left_to_the_owners_sheet(FillKind::Sea(-0.5), false), "a sea cell the sheet does not reach is drawn");
+        assert!(!left_to_the_owners_sheet(FillKind::Grass, true), "grass is never left out for the sheet");
+        assert!(!left_to_the_owners_sheet(FillKind::Skip, true));
+    }
     #[test]
     fn the_corner_fields_between_two_sea_edges_are_sea_too() {
         let world = world();
