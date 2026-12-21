@@ -181,6 +181,8 @@ mod tests {
     fn expected(table: &serde_json::Value, group: &str, have: u64) -> Option<String> {
         let r = table["recipes"].as_array().unwrap().iter().find(|r| r["group"] == group).unwrap();
         let gains: Vec<String> = r["rows"].as_array().unwrap().iter().filter(|row| row["was"].as_u64().is_none_or(|n| n > have)).filter_map(|row| row["gains"].as_str().map(String::from)).collect();
+        // A gain two rows share (Lavender's road, fixed in 1.2.1 and again in 1.2.2) is one phrase for the player: once each, in the table's order.
+        let gains: Vec<String> = gains.iter().enumerate().filter(|(i, g)| !gains[..*i].contains(g)).map(|(_, g)| g.clone()).collect();
         let joined = match gains.as_slice() {
             [] => return None,
             [one] => one.clone(),
