@@ -420,14 +420,30 @@ LEFT_OUT_BELOW = 0.5
 KIT = "buildmodel"   # the field kit's own models (bin/archive/field/buildmodel.gfpak): a Strength boulder, a cut tree
 
 
+_KIT_PACKS = {}      # romfs -> (the kit pack's entries, {first bone: the entry of the first model that has it}), read once in this process
+
+
+def kit_pack(romfs):
+    """The kit pack (buildmodel.gfpak, 11 MB) read ONCE per process, and each model's first bone found once (a model is parsed here and let
+    go; a room's model is parsed again from its own entry, as it edits what it parses)."""
+    if romfs not in _KIT_PACKS:
+        entries = list(gfpak.read(os.path.join(romfs, "bin", "archive", "field", KIT + ".gfpak")))
+        first = {}
+        for i, (_, d) in enumerate(entries):
+            if d[:4] == b"\x20\x00\x00\x00":
+                m = gfbmdl.load(d)
+                if m["bones"]:
+                    first.setdefault(m["bones"][0]["name"], i)
+        _KIT_PACKS[romfs] = (entries, first)
+    return _KIT_PACKS[romfs]
+
+
 def kit_model(romfs, name):
     """The kit model whose first bone is `name` (import_letsgo_kit reads it the same way), loaded like a room's."""
-    for _, d in gfpak.read(os.path.join(romfs, "bin", "archive", "field", KIT + ".gfpak")):
-        if d[:4] == b"\x20\x00\x00\x00":
-            m = gfbmdl.load(d)
-            if m["bones"] and m["bones"][0]["name"] == name:
-                return m
-    raise KeyError("no kit model " + name)
+    entries, first = kit_pack(romfs)
+    if name not in first:
+        raise KeyError("no kit model " + name)
+    return gfbmdl.load(entries[first[name]][1])
 
 
 def write_piece(mdl, texdir, tris, out, centre):
@@ -440,7 +456,7 @@ def write_piece(mdl, texdir, tris, out, centre):
 
 def kit_model_names(romfs):
     """The first bone of every model of the kit pack: the names of the models whose files sit in model/anm."""
-    return {gfbmdl.load(d)["bones"][0]["name"] for _, d in gfpak.read(os.path.join(romfs, "bin", "archive", "field", KIT + ".gfpak")) if d[:4] == b"\x20\x00\x00\x00"}
+    return set(kit_pack(romfs)[1])
 
 
 def model_anim_file(romfs, mdl):
@@ -1352,6 +1368,19 @@ def adrift(boxes, vol):
     return [b for c, s in zip(clusters, spans) if s[2] <= BIT or vol(s) >= main / 4 for b in c]
 
 
+def under_flags(boxes):
+    """For each box, whether another box lies under it (tidy's test): the same comparisons as one `any` over every other box, made for all of
+    them at once (a middle-sized room's one by one answer was 72 million steps)."""
+    import numpy as np
+    a = np.array([b[:6] for b in boxes], dtype=np.float64).reshape(-1, 6)
+    flags = []
+    for i, b in enumerate(boxes):
+        hit = (a[:, 0] < b[1]) & (b[0] < a[:, 1]) & (a[:, 4] < b[5]) & (b[4] < a[:, 5]) & (a[:, 2] <= b[2] + 2) & (a[:, 3] >= b[2] - 15)
+        hit[i] = False
+        flags.append(bool(hit.any()))
+    return flags
+
+
 def tidy(tris):
     """RC-22, RC-20: a piece is its body. Of its connected parts (triangles joined by shared vertices) the small ones
     that float (nothing of the piece under them: the blue book piles Let's Go stands on a PC that is another piece) or are
@@ -1383,13 +1412,14 @@ def tidy(tris):
     body = max(boxes, key=vol)
     stays = {id(b) for b in adrift(boxes, vol)}
     out = []
-    for b in boxes:
+    below = under_flags(boxes)
+    for k, b in enumerate(boxes):
         if id(b) not in stays:
             continue                                   # BL-3290: even the largest part, where it hangs adrift
         if b is body or vol(b) >= vol(body) / 4:
             out += b[6]
             continue
-        under = any(o is not b and o[0] < b[1] and b[0] < o[1] and o[4] < b[5] and b[4] < o[5] and o[2] <= b[2] + 2 and o[3] >= b[2] - 15 for o in boxes)
+        under = below[k]
         floating = b[2] > BIT and not under
         chip = b[3] < CHIP and max(b[1] - b[0], b[5] - b[4]) < 2 * CHIP and body[3] >= 40
         if not (floating or chip):
