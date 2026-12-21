@@ -1158,6 +1158,9 @@ pub(super) fn fade_made_rock(
             }
         };
         c.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle), LgSeen));
+    }
+}
+
 /// FILL-SEA-LOOK-1221: the water each map's own made files draw, by map: the field material of its sea sheet (`<map>_water.glb`: waves and tint) and the plain
 /// material of its sea bed (`<map>_bed.glb`: the sand the water is seen over). The sea laid past a map's edge (`presentation::OuterWater`) wears these, so it is the
 /// map's own water, not a plain colour; a map whose made water is not drawn (scenery off, or no such file) has none here and keeps the colour.
@@ -3606,6 +3609,10 @@ mod made_rock_tests {
         assert!(shader.contains(&format!("const F_PLAIN: u32 = {}u;", F_PLAIN)));
         assert!(shader.contains("(lg.flags & (F_SCENT_KEEP | F_PLAIN)) == 0u"), "no SWEET SCENT red on it");
         assert!(shader.contains("select(fade_data.shade.x, fade_data.shade.y, lg.kind == KIND_CHAR) * select(1.0, 0.0, (lg.flags & F_PLAIN) != 0u)"), "no weather shade on it");
+    }
+}
+
+#[cfg(test)]
 mod made_water_tests {
     use super::*;
 
