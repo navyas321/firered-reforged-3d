@@ -716,6 +716,25 @@ fn the_mansion_gives_the_secret_key_and_cinnabars_gym_leads_to_blaine() {
     let (mut app, dir) = story("cinnabar_island", spawn_of("cinnabar_island"), &BADGES[..6]);
     let mut said = vec![];
     let opens = |l: &str| l.ends_with("_EventScript_Statue") || l.contains("_Quiz");
+    // FireRed's Mansion (data/scripts/pokemon_mansion.inc, found by a search over the four floors with one shared switch flag): the 1F stairs (25,27) lie in a
+    // part of 1F that the 1F statue does not open from the entrance. The way: 1F stairs (10,13) up, the 2F statue (2,16) read ON (it opens the 2F barrier at
+    // (24-26,14-15)), the 2F stairs (27,17) to 3F (arriving at (23,18)), the 3F hole (20,18) down to 1F (20,22) inside that part, then the stairs (25,27).
+    let none = |_: &str| false;
+    go(&mut app, "pokemon_mansion_1f", Cell(8, 31), &none, false, &mut said).unwrap_or_else(|e| panic!("into the Mansion: {e}"));
+    let step = |app: &mut App, map: &str, to: Cell, said: &mut Vec<String>| {
+        let r = walk_to(app, to);
+        assert!(r.is_ok(), "the Mansion: {map} to {to:?}: {r:?}");
+        settle_all(app, said);
+        assert_eq!(here(app).0, map, "the Mansion: after {to:?} he is at {:?}", here(app));
+    };
+    step(&mut app, "pokemon_mansion_2f", Cell(10, 13), &mut said);
+    let r = walk_to(&mut app, Cell(2, 17));
+    assert!(r.is_ok() && here(&app).1 == Cell(2, 17), "to the 2F statue: {r:?} {:?}", here(&app));
+    talk(&mut app, Cell(2, 16), false, &mut said);
+    assert!(has(&app, "FLAG_POKEMON_MANSION_SWITCH_STATE"), "the 2F statue turns the switch on: {said:?}");
+    step(&mut app, "pokemon_mansion_3f", Cell(27, 17), &mut said);
+    step(&mut app, "pokemon_mansion_1f", Cell(20, 18), &mut said);
+    step(&mut app, "pokemon_mansion_b1f", Cell(25, 27), &mut said);
     go_beside(&mut app, "pokemon_mansion_b1f", Cell(5, 7), &opens, false, &mut said).unwrap_or_else(|e| panic!("to the key: {e}"));
     talk(&mut app, Cell(5, 7), false, &mut said);
     assert!(holds(&app, "ITEM_SECRET_KEY"), "the SECRET KEY: {said:?}");
