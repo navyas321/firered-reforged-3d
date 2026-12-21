@@ -2707,6 +2707,15 @@ def land_top_at(drawn_at, grid_at, island):
     return at
 
 
+def shore_bank_mode(water, bed, tiles):
+    """W8: how the bank step runs on a map after the other steps. 'full' when the step drew water or a bed; 'edge' (a face only where a land edge at the shore has none,
+    `skip_present`) on any other map with FireRed water cells: the short way of `apply` (nothing raised, drawn, past the edge or bedded) always did that, but a map that
+    raised cells or had water past its edge and drew no water or bed skipped the step (Water Labyrinth had no bank at all). None: no water cell."""
+    if water or bed:
+        return 'full'
+    return 'edge' if any('W' in row for row in tiles) else None
+
+
 def bank_step(out, mid, fm, files, entry, heights, res, water, log, skip_present=False, ponds=None):
     """W8 (v3, count 4): a face under every land edge at FireRed's shore, down to under the water: the map's own bank material, a file of its own. Run on
     every map with water cells the files draw a sheet over (`skip_present`: not on an edge that already has a steep face, the way the EDGE count reads one), also when the step has no water to draw and no bed to keep (water-edge). True when a file was added."""
@@ -3023,8 +3032,9 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     # water-dress: on every map, whether or not this step added water or a bed (a map where it added nothing kept Let's Go's fade out over the sea).
     fade_step(mid, fm, files, entry, maps)
     # W8 (v3, count 4): a face under every land edge at FireRed's shore, down to under the water: the map's own bank material, a file of its own.
-    if (water or bed) and BANK_ON:
-        bank_step(out, mid, fm, files, entry, heights, res, water, log, ponds=ponds)
+    mode = shore_bank_mode(water, bed, fm['tiles']) if BANK_ON else None
+    if mode:
+        bank_step(out, mid, fm, files, entry, heights, res, water, log, skip_present=(mode == 'edge'), ponds=ponds)
     # W7e (BUG-c3924eae, the pit on Pallet): Let's Go's water is drawn as a cut-out (alpha-tested), so what lies under it shows through its holes. The
     # bed it was made over is cut (W7); under every cell of the pond a flat bed in the shore's ground, BED_DEPTH under the water, takes its place: one
     # tone under all of the pond, never the void.

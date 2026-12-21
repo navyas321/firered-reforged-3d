@@ -1,0 +1,12 @@
+{
+ "id": "a-shore-the-step-drew-no-water-at-still-gets-its-bank",
+ "areas": [
+  "one_island",
+  "sevault_canyon",
+  "treasure_beach",
+  "water_labyrinth"
+ ],
+ "changes": "The bank under every land edge at FireRed's shore was laid only on a map where the water step drew water or a bed, or did nothing else at all. A made Sevii island whose water the model already covers but that had cells raised or water past its edge got no bank: Water Labyrinth stood as a thin sheet over the sea, and One Island, Treasure Beach and Sevault Canyon had no bank face where their rock stopped. Such a map now gets a bank face at each shore edge that has none.",
+ "gains": "a bank under the shore of Water Labyrinth and the edges that lacked one on three more Sevii islands",
+ "at": "1.3.1"
+}

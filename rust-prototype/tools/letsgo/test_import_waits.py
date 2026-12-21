@@ -28,18 +28,21 @@ def run_limited(body):
 
 
 def test_a_part_that_ended_leaves_no_wait_on_a_helper_that_holds_its_pipe():
-    # the part prints, starts a helper that keeps the part's output open for 40 s, and ends at once: run_part must end with the part (it waited the 40 s)
+    # the part prints, starts a helper that keeps the part's output open until a release file exists, and ends at once: run_part must end with the part. The
+    # property is an event, not a clock: the helper is never released before run_part returns, so a run_part that waited for the helper never returns and the
+    # child hits LIMIT (a hang); a busy PC only makes it slower, never wrong. (It was a 40 s sleep against a 30 s limit: 33 s on a busy PC, 12-21.)
     code, out = run_limited('''
-        import os, subprocess, sys, time
+        import os, subprocess, sys, tempfile
         os.environ['FR3D_FIELD_COLLECT'] = '1'
         import field_parts
-        part = "import subprocess, sys; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(40)'], stdout=sys.stdout); print('part says hi', flush=True)"
-        t = time.time()
+        release = os.path.join(tempfile.mkdtemp(prefix='release-'), 'release')
+        helper = "import os, sys, time; t = time.time()\\nwhile not os.path.exists(%r) and time.time() - t < 120: time.sleep(0.05)" % release
+        part = "import subprocess, sys; subprocess.Popen([sys.executable, '-c', %r], stdout=sys.stdout); print('part says hi', flush=True)" % helper
         field_parts.run_part([sys.executable, '-c', part], dict(os.environ))
-        print('ENDED', round(time.time() - t))
+        print('ENDED helper_released=%s' % os.path.exists(release))
+        open(release, 'w').close()      # the helper (if the part's end left it) can end now
     ''')
-    assert code == 0 and 'ENDED' in out and 'part says hi' in out, (code, out)
-    assert int(out.split('ENDED')[1].split()[0]) < 30, out
+    assert code == 0 and 'ENDED helper_released=False' in out and 'part says hi' in out, (code, out)
 
 
 def test_a_worker_that_dies_ends_the_run_with_workerdied_and_a_stage_that_fails_ends_its_waiters():
