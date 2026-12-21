@@ -46,9 +46,14 @@ def test_an_own_building_whose_best_fit_keeps_two_cells_is_placed_at_the_entry_n
     area_rules.STRICT_PLACED = False
     imp.reset_map_state()
     lines = []
+    # This test is about the fall-back where NO slide mends the building (a gate whose walls stand on the way out now slides back first, GATE-SLIDE-1221):
+    # the slide is switched off here so the path under test is the one reached; the slide itself is tested in test_gate_slide.py.
+    slide = imp.SLIDE_MAX
+    imp.SLIDE_MAX = 0.0
     try:
         got = imp.place_building(Models(), [(rec, door, 'own')], entry, fm, lambda x, z: 0.0, log=lines.append)
     finally:
+        imp.SLIDE_MAX = slide
         area_rules.STRICT_PLACED = strict
         imp.reset_map_state()
     assert any('keeps 2 cell(s) one walks on under its walls' in ln for ln in lines), lines

@@ -77,6 +77,10 @@ def say(*words):
         print(*words, flush=True)
 
 
+EXIT_STOPPED = 3      # stopped.EXIT_STOPPED: a stage that ends with some maps not whole
+STOPPED_STAGES = []   # the stages that ended so; the run ends with the same code after the last stage (main)
+
+
 def run(script, *args, started=None, env=None):
     """One stage. Setup reads the "== <script>" lines: the first says the stage began (its progress), the second how
     long it took (its log). `started` (a list) is given the process, so a failed run can end the others."""
@@ -87,7 +91,9 @@ def run(script, *args, started=None, env=None):
     if started is not None:
         started.append(proc)
     code = proc.wait()
-    if code:
+    if code == EXIT_STOPPED:      # stop-named-not-fatal: the stage went on to its end and named the maps that stopped ("STOPPED MAP <map>: step <step>: <error>")
+        STOPPED_STAGES.append(script)
+    elif code:
         raise subprocess.CalledProcessError(code, [script, *args])
     say('==', script, 'took', round(time.time() - began), 's')
 
@@ -239,6 +245,9 @@ def main(romfs, only=None):
     else:
         run_together([s for s, _ in stages], arguments)
     print('done: copy', out, ',', MODELS, 'and', effects, 'into the assets folder next to the game exe')
+    if STOPPED_STAGES:
+        print('done with maps stopped (see the STOPPED MAP lines of', ', '.join(STOPPED_STAGES) + ')')
+        sys.exit(EXIT_STOPPED)
 
 
 def run_together(scripts, arguments, runner=None, mark=RELEASED_MARK):

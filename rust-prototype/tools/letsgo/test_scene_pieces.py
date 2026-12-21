@@ -44,6 +44,16 @@ class TakePieces(unittest.TestCase):
         self.assertEqual([(t["cells"], t["part"]) for t in taken], [([[8, 7]], "table02"), ([[12, 7]], "table_big")], "each table cell takes the table part nearest its own size")
         self.assertEqual(listed, [])
 
+    def test_a_part_inside_the_scale_bound_comes_before_a_nearer_one_outside_it(self):
+        """furn-fill-true-size (C iv): a piece 0.92 wide takes the part it is laid on at 0.5 to 1.25, not a nearer one that would be stretched or crushed."""
+        path = scene_with_parts([("table_small", (30, 4), (0.7, 0.7)), ("table_long", (40, 4), (1.8, 1.8))])
+        taken, _ = P.take([{"kind": "table", "cells": [[8, 7]], "size": [0.92, 0.92]}], KINDS, P.node_boxes(path))
+        self.assertEqual(taken[0]["part"], "table_long")
+        # with none inside the bound, the nearest in size as before
+        path = scene_with_parts([("table_a", (30, 4), (0.5, 0.5)), ("table_b", (40, 4), (6.0, 6.0))])
+        taken, _ = P.take([{"kind": "table", "cells": [[8, 7]], "size": [0.92, 0.92]}], KINDS, P.node_boxes(path))
+        self.assertEqual(taken[0]["part"], "table_a")
+
     def test_a_piece_with_no_part_of_its_kind_in_the_scene_is_listed_not_guessed(self):
         path = scene_with_parts([("table02", (30, 4), (1.0, 1.0))])
         plan = [{"kind": "barrel", "cells": [[14, 5]], "size": [0.92, 0.92]}, {"kind": "porthole", "cells": [[18, 12]], "size": [1, 1]},
