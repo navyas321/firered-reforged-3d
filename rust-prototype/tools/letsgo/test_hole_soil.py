@@ -81,3 +81,71 @@ def test_an_unmarked_sample_of_a_marked_hole_wears_its_nearest_weight_and_a_hole
     grid = [[9, None, None, 2, None, None]]
     rows = ground_cut.hole_soil_rows(holes, [grid], 1, [lambda x, z: True])
     assert rows == ['9922..'], rows      # the two between wear their nearer marked neighbour; the gap is no hole and the lone sample has no weight in its own hole
+
+
+def test_a_hole_rim_meets_the_models_edge_and_eases_down_to_the_walked_height():
+    import ground_cut
+    holes = [[False] + [True] * 6 + [False]]      # one row: a hole of six samples between two that are no hole
+    over = [[None, 0.32, 0.30, 0.30, 0.30, 0.30, 0.32, None]]
+    rows = ground_cut.hole_rim_rows(holes, over)
+    # the two rim samples stand 0.32 over, each next one 0.125 lower, the middle two 0.07 over
+    assert rows == ['.' + chr(48 + 32) + chr(48 + 20) + chr(48 + 7) + chr(48 + 7) + chr(48 + 20) + chr(48 + 32) + '.'], rows
+
+
+def test_a_rim_within_near_or_over_most_or_with_no_model_ground_is_drawn_at_the_walked_height():
+    import ground_cut
+    holes = [[False, True, True, False]]
+    assert ground_cut.hole_rim_rows(holes, [[None, 0.1, 0.1, None]]) is None       # within 0.125: freed whole by near_holes, not a pit
+    assert ground_cut.hole_rim_rows(holes, [[None, 0.9, 0.9, None]]) is None       # a wall of the model's, not a pit
+    assert ground_cut.hole_rim_rows(holes, [[None, None, None, None]]) is None
+
+
+def _v(rows):
+    return [None if c == '.' else (ord(c) - 48) * 0.01 for c in rows[0]]
+
+
+def test_a_ring_sample_carries_the_models_height():
+    import ground_cut
+    rows = ground_cut.hole_rim_rows([[False, True, True, False]], [[0.06, None, None, 0.06]])
+    assert rows == ['6..6'], rows
+
+
+def test_a_ring_sample_under_the_walk_is_zero_and_far_off_is_none():
+    import ground_cut
+    holes = [[False, True, True, False]]
+    assert ground_cut.hole_rim_rows(holes, [[-0.04, None, None, -0.04]]) == ['0..0']
+    for o in (-0.2, 0.6, None):
+        assert ground_cut.hole_rim_rows(holes, [[o, None, None, o]]) is None, o
+
+
+def test_a_cells_middle_never_rises_over_near_and_an_outer_sample_over_a_quarter():
+    import ground_cut
+    holes = [[False, False, False, True, True, True, True, True]]      # cell 0 is blocked (samples 0-3), cell 1 is walked (4-7); res 4
+    over = [[None, None, None, 0.5, None, None, None, None]]
+    rows = ground_cut.hole_rim_rows(holes, over, (), 4, lambda c: c == (1, 0))
+    v = [x or 0.0 for x in _v(rows)]
+    assert [round(x, 2) for x in v[3:7]] == [0.5, 0.25, 0.12, 0.0], v      # a bank on the blocked cell stays whole; on the walked one 0.25, 0.125, 0, 0
+
+
+def test_one_blocked_side_does_not_shut_the_hole():
+    import ground_cut
+    holes = [[False] + [True] * 6 + [False]]
+    over = [[0.3, 0.3, None, None, None, None, 0.3, 0.3]]
+    rows = ground_cut.hole_rim_rows(holes, over, {(7, 0)})      # paving beside the last ring sample: it and the sample beside it get nothing
+    assert rows[0][1] != '.' and rows[0][0] != '.', rows
+    assert rows[0][6] == '.' and rows[0][7] == '.', rows
+
+
+def test_a_ledge_a_stairs_cell_and_water_get_no_ring():
+    import ground_cut
+    holes = [[False, True, True, False]]
+    assert ground_cut.hole_rim_rows(holes, [[0.05, None, None, 0.05]], {(0, 0), (3, 0)}) is None
+
+
+def test_the_walked_height_is_not_written():
+    import ground_cut
+    holes = [[False, True, True, False]]
+    over = [[0.06, 0.3, 0.3, 0.06]]
+    before = [list(r) for r in over], [list(r) for r in holes]
+    ground_cut.hole_rim_rows(holes, over)
+    assert ([list(r) for r in over], [list(r) for r in holes]) == before

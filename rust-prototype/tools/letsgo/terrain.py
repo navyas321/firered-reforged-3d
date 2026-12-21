@@ -186,6 +186,27 @@ def soil_weights(m, root, width, height, res, cave=False, channel=0):
     return out
 
 
+def rim_blockers(m, root, width, height, res, cave=False):
+    """pits: the samples (i, j) a hole rim must not be drawn over: where the model has paving, or a bridge's deck, at the sample (the faces `stood_on` does not take as the ground
+    one walks on, and the paving ground_cut.lay_holes lays itself). A set of (i, j)."""
+    tx, tz, s = root
+    W, H = width * res, height * res
+    out = set()
+    for grp in m['groups']:
+        mesh = m['meshes'][grp['mesh']]
+        n, cols = decode_vertices(mesh)
+        pts = np.array([(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]], dtype=np.float32)
+        for poly in mesh['polys']:
+            name = m['materials'][poly['material']]['name'] or ''
+            if not (scenery_kinds.kind(name, cave) == 'paving' or scenery_kinds.is_bridge_deck(name)):
+                continue
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                for j, i, _ in cover(pts[f[t]], pts[f[t + 1]], pts[f[t + 2]], res, W, H):
+                    out.add((i, j))
+    return out
+
+
 def stand_off(m, root, width, height, res, grid, offset=0.0, cave=False):
     """ground-holes-uncut: per sample (a grid of rows) `(off, over)` or None. `off`: how far the walked height `grid` stands from the nearest up-facing
     ground face of the model (the faces `stood_on` reads: ground, paving, rock outside a cave; a prop's fill, a statue, a wall and a roof are none) at

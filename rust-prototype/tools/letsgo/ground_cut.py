@@ -277,6 +277,91 @@ def close_ledge_runs(mark, res, runs, walked):
     return out
 
 
+RIM_UNIT = 0.01     # tiles in one step of a hole_rim character: '0' is 0.00, chr(48 + n) is n * RIM_UNIT
+RIM_STEP = 0.125    # the most the drawn ground may fall from one sample to the next across a hole's rim: half of the riser easing's CENTRE_STEP, as NEAR
+RIM_MOST = 0.5      # the model's ground stands over the walked height by this much at most for a rim to meet it: paving is laid from that far off (lay_paving_holes)
+
+
+def rim_cap(i, j, res, walked):
+    """GROUND-STEPS: the most the drawn ground may stand over the walked height at sample (i, j): where one walks (`walked((cx, cz))` true for the cell) the four middle samples of a
+    cell rise at most NEAR and each sample outward from the cell's middle lines RIM_STEP more (feet, tufts and things must not sink: D-318); None (no cap) on a cell one does not walk."""
+    cell = (i // res, j // res)
+    if walked is None or not walked(cell):
+        return None
+    mid = (res - 1) / 2
+    k = max(int(abs(i % res - mid)), int(abs(j % res - mid)))
+    return 0.125 + RIM_STEP * k
+
+
+def ring_heights(holes, over, never=(), low=-0.125, most=RIM_MOST):
+    """GROUND-STEPS: the ring of kept samples round the holes: a sample that is no hole and touches one, listed with its own height over the walked height (0 when under it)
+    when `low` <= over <= `most` and no sample of `never` lies within one sample of it. -> {(i, j): height}."""
+    H = len(holes)
+    W = len(holes[0]) if H else 0
+    out = {}
+    for j in range(H):
+        for i in range(W):
+            if holes[j][i] or over[j][i] is None or not low <= over[j][i] <= most:
+                continue
+            if not any(0 <= j + dj < H and 0 <= i + di < W and holes[j + dj][i + di] for dj in (-1, 0, 1) for di in (-1, 0, 1)):
+                continue
+            if any((i + di, j + dj) in never for dj in (-1, 0, 1) for di in (-1, 0, 1)):
+                continue
+            out[(i, j)] = max(0.0, over[j][i])
+    return out
+
+
+def hole_rim_rows(holes, over, never=(), res=None, walked=None, near=0.125, step=RIM_STEP, most=RIM_MOST):
+    """pits (Viridian's west exit, Pallet): where the game draws a hole of its own ground, the walked height can lie under the model's own ground round the cut
+    (`over[j][i]`: how far the model's highest ground stands over the walked height at the sample, terrain.stand_off, None where none), and the drawn ground starts a step
+    below where the model's ends. A hole sample on the rim (touching a sample that is no hole) with `near` < over <= `most` is drawn at that height over the walked one
+    (at most `rim_cap` where one walks); the drawn height then falls from sample to sample inward by `step` (an eased bank, never a wall), to the walked height. The ring
+    samples (`ring_heights`) carry their own height too. A sample of `never` (a set of (i, j): walk holes, water, ledge and stairs cells, paving, a bridge's deck) gives
+    nothing within one sample of it, and the rest of the hole is served. Nothing else changes: the walk, the cells and the collision read the walked height. Rows of
+    characters, '.' where the sample is drawn at the walked height or is not listed, else chr(48 + n) for n * RIM_UNIT tiles over it; None when none is."""
+    H = len(holes)
+    W = len(holes[0]) if H else 0
+    cap = lambda i, j: None if res is None else rim_cap(i, j, res, walked)
+    off = [[0.0] * W for _ in range(H)]
+    for j in range(H):
+        for i in range(W):
+            if not holes[j][i] or over[j][i] is None or not near < over[j][i] <= most:
+                continue
+            if not any(0 <= j + dj < H and 0 <= i + di < W and not holes[j + dj][i + di] for dj in (-1, 0, 1) for di in (-1, 0, 1)):
+                continue
+            if any((i + di, j + dj) in never for dj in (-1, 0, 1) for di in (-1, 0, 1)):
+                continue
+            c = cap(i, j)
+            off[j][i] = over[j][i] if c is None else min(over[j][i], c)
+    changed = True
+    while changed:
+        changed = False
+        for j in range(H):
+            for i in range(W):
+                if not holes[j][i]:
+                    continue
+                best = max((off[j + dj][i + di] - step for dj in (-1, 0, 1) for di in (-1, 0, 1) if 0 <= j + dj < H and 0 <= i + di < W and holes[j + dj][i + di]), default=0.0)
+                c = cap(i, j)
+                if c is not None:
+                    best = min(best, c)
+                if best > off[j][i] + 1e-9:
+                    off[j][i] = best
+                    changed = True
+    ring = ring_heights(holes, over, never, -near, most)
+    rows = []
+    for j in range(H):
+        row = []
+        for i in range(W):
+            if (i, j) in ring:
+                row.append(chr(48 + int(round(min(ring[(i, j)], 1.0) / RIM_UNIT))))
+            elif off[j][i] >= RIM_UNIT / 2:
+                row.append(chr(48 + int(round(off[j][i] / RIM_UNIT))))
+            else:
+                row.append('.')
+        rows.append(''.join(row))
+    return rows if any(c != '.' for r in rows for c in r) else None
+
+
 def hole_soil_rows(holes, grids, res, inside):
     """hole-picture: the picture of each hole sample, from what the model's own ground showed there. `holes` (rows of booleans, the samples the game draws),
     `grids` (terrain.soil_weights of each model: 0 to 9 or None, in the order the models are read), `inside[k](x, z)` (the model k's ground counts at this
