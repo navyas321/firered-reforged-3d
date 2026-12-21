@@ -7194,7 +7194,7 @@ def border_unit(unit):
                     trees += len(gone)
         # indigo-floating-steps: a stair or paving piece of this map over a cell a connected neighbour draws PAVING on goes whatever its height (no RISE test): the
         # neighbour's paving is the floor there and a tread standing over it floats (Indigo Plateau's south treads over Route 23's paved cells)
-        paved = {nb: over_neighbour.paved_cells(sorted(glob.glob(os.path.join(out, nb + '_[0-9]*.glb'))))
+        paved = {nb: over_neighbour.paved_cells([g for g in sorted(glob.glob(os.path.join(out, nb + '_[0-9]*.glb'))) if over_neighbour.is_glb(g)])
                  for nb in sorted({c['map'] for c in maps_[m].get('connections') or ()} & set(maps_))}
         psub = {c: lv for c, lv in over_neighbour.paved_levels(maps_[m], maps_, paved).items() if c in level_of}
         if psub:
