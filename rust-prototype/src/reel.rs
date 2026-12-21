@@ -43,6 +43,9 @@ pub(super) enum Event {
     /// RED walks to `stand`, turns to `face` and talks (A): a trainer's battle (then as above) or a script: REYLEY's trade, whose scene is
     /// marked `scene-start` and `scene-end` in frames.txt.
     Talk { stand: Cell, face: Cell },
+    /// The closing-card take (`card`): the game's own closing card (closing_card.rs) is put on screen from the first frame, with the release's one line
+    /// and its link under the name; RED stands, nothing is walked.
+    Card,
 }
 
 /// One shot of the reel. The shot is filmed as a whole take (it ends when it has walked its last waypoint, turned and filmed `tail` more
@@ -289,6 +292,8 @@ pub(super) struct Film {
     /// A music take's song (its number in the game's song table, from `--song MUS_...`) and its length in frames (`--seconds`).
     pub song: Option<u16>,
     pub tail_frames: Option<u32>,
+    /// The closing-card take's link line (from `--card-link` or `--card-link-file`).
+    pub card_link: Option<String>,
 }
 
 /// The music take's `--song <MUS_...>` and `--seconds <n>`: both come with the music shot and with no other, the song is one of FireRed's own
@@ -304,6 +309,44 @@ pub(super) fn music_args(args: &[String], shot: &Shot, fps: f64) -> Result<(Opti
     let seconds = seconds.ok_or("--reel music: no --seconds <n> (how long the take is)")?.ok_or("--seconds: no number after it")?;
     let seconds: u32 = seconds.parse().ok().filter(|n| (1..=150).contains(n)).ok_or_else(|| format!("--seconds {seconds}: not a whole number of seconds from 1 to 150"))?;
     Ok((Some(number), Some((f64::from(seconds) * fps).round() as u32)))
+}
+
+/// The words of the closing-card take under the game's own name art, the two sentences of FB\promo\next\TEXTS.md section 4 ("One line"), one
+/// to a row; the link is read at run time (`card_args`), so no rebuild is needed when the owner gives it.
+pub(super) const CARD_LINES: [&str; 2] = ["FireRed, remade from scratch in 3D for Windows.", "Free, made on your own computer from your own game."];
+
+/// The closing-card take's link line: `--card-link <text>` or `--card-link-file <path>` (its first line), one of the two, for the closing-card take
+/// and for no other. The placeholder `<link>` is a text like any other: the take is a few seconds, filmed again when the link is known.
+pub(super) fn card_args(args: &[String], shot: &Shot) -> Result<Option<String>, String> {
+    let value = |flag: &str| args.iter().position(|a| a == flag).map(|i| args.get(i + 1).filter(|v| !v.starts_with("--")).cloned());
+    let (text, file) = (value("--card-link"), value("--card-link-file"));
+    if shot.event != Event::Card {
+        return if text.is_some() || file.is_some() { Err(format!("--card-link and --card-link-file are the closing-card take's (--reel closing-card), not {}'s", shot.name)) } else { Ok(None) };
+    }
+    let link = match (text, file) {
+        (Some(_), Some(_)) => return Err("--card-link and --card-link-file together: give one".into()),
+        (None, None) => return Err("no --card-link <text> or --card-link-file <path>: the link line of the card".into()),
+        (Some(text), None) => text.ok_or("--card-link: no text after it")?,
+        (None, Some(path)) => {
+            let path = path.ok_or("--card-link-file: no path after it")?;
+            std::fs::read_to_string(&path).map_err(|e| format!("--card-link-file {path}: {e}"))?
+        }
+    };
+    let link = link.trim_start_matches('\u{feff}').trim();
+    if link.is_empty() || link.contains('\n') {
+        return Err(format!("the link line must be one line of text, not {link:?}"));
+    }
+    Ok(Some(link.to_string()))
+}
+
+/// Seconds on the card's own clock for the frame asked: the card begins black with the first frame.
+pub(super) fn card_seconds(asked: u32) -> f32 {
+    asked as f32 / REEL_FPS as f32
+}
+
+/// How much of the take's own lines shows: they come in as the black of the game's card lifts, never over it.
+pub(super) fn card_alpha(seconds: f32) -> f32 {
+    1. - super::closing_card::black(seconds)
 }
 
 /// What the music take asks of the game's sound engine: the song played at once (a script's `playbgm`, not saved: the save's own song stays
@@ -343,7 +386,7 @@ pub(super) fn join_frames(frames: u32, fps: u32, bar: f64) -> u32 {
 /// The release tour's two scripted takes (promo/next/tour-takes.md): not reel shots (no cut, no card), filmed by name with `--reel` like them.
 /// door-open-anim: from two cells south of the Viridian Center's door (26,26) in, to the cell inside two rows above its exit warps (6..8,8), and back out
 /// to the cell south of the door. battle-wild-freeze: Route 1's battle (as route1-battle) with the battle screen held up 240 frames before the first move.
-pub(super) const TAKES: [Shot; 2] = [
+pub(super) const TAKES: [Shot; 3] = [
     Shot {
         name: "door-open-anim",
         start: ("viridian", Cell(26, 28)),
@@ -382,6 +425,27 @@ pub(super) const TAKES: [Shot; 2] = [
         hold: 240,
         max_frames: 6000,
     },
+    // The reel's closing card (promo/next/tour-takes.md): the card lifts out of black over 1.2 s and is held 4 s, 160 frames in all; the cut is the
+    // held 4 s (the pictures agent crossfades the last Sevii frames into the lifted card).
+    Shot {
+        name: "closing-card",
+        start: ("pallet", Cell(12, 18)),
+        waypoints: &[],
+        hour: 12.,
+        follower: None,
+        roaming: false,
+        turn: None,
+        tail: 160,
+        cut_seconds: 4,
+        sound: Sound::Effects,
+        event: Event::Card,
+        party_extra: None,
+        lead_move: None,
+        event_frames: 0,
+        battle: false,
+        hold: 0,
+        max_frames: 1500,
+    },
 ];
 
 /// The shot or take called `name`.
@@ -398,7 +462,8 @@ pub(super) fn film(args: &[String]) -> Result<Option<Film>, String> {
     let dir = film_dir(args, &[]).map_err(|e| format!("--reel {name}: {e}"))?.ok_or_else(|| format!("--reel {name}: no --promo <folder> to put the frames in"))?;
     let fps = args.iter().position(|a| a == "--fps").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<f64>().ok()).unwrap_or(30.);
     let (song, tail_frames) = music_args(args, shot, fps)?;
-    Ok(Some(Film { shot, dir, song, tail_frames }))
+    let card_link = card_args(args, shot).map_err(|e| format!("--reel {name}: {e}"))?;
+    Ok(Some(Film { shot, dir, song, tail_frames, card_link }))
 }
 
 /// The frame's file: five digits from 1.
@@ -600,6 +665,8 @@ pub(super) struct ReelState {
     /// The music take's song, asked of the sound engine once, and its length in frames.
     song: Option<u16>,
     tail_frames: Option<u32>,
+    /// The closing-card take's link line.
+    card_link: Option<String>,
     counted: bool,
     /// The frame number (`t`) the frames began at: the start map was drawn (Drawn -> Walk).
     started: Option<u32>,
@@ -615,7 +682,7 @@ pub(super) struct ReelState {
 
 impl ReelState {
     pub fn new(film: Option<&Film>, result: PathBuf) -> Self {
-        Self { film: film.map(|f| (f.shot, f.dir.clone())), result: film.map(|_| result), song: film.and_then(|f| f.song), tail_frames: film.and_then(|f| f.tail_frames), ..default() }
+        Self { film: film.map(|f| (f.shot, f.dir.clone())), result: film.map(|_| result), song: film.and_then(|f| f.song), tail_frames: film.and_then(|f| f.tail_frames), card_link: film.and_then(|f| f.card_link.clone()), ..default() }
     }
     fn check(&mut self, name: &str, ok: bool, detail: String) {
         if !ok {
@@ -755,12 +822,7 @@ pub(super) fn drive(
         Stage::Walk => {
             let Some(&(map, cell)) = shot.waypoints.get(rs.at_waypoint) else {
                 (rs.turn_left, rs.tail_left) = (shot.turn.map_or(0, |t| t.1), rs.tail_frames.unwrap_or(shot.tail));
-                rs.stage = match shot.event {
-                    Event::Chase { .. } => Stage::Chase,
-                    Event::Talk { .. } => Stage::Talk,
-                    Event::None if rs.turn_left > 0 => Stage::Turn,
-                    Event::None => Stage::Tail,
-                };
+                rs.stage = stage_after_walk(&shot.event, rs.turn_left);
                 return;
             };
             match leg_state(&s.game.map, s.game.position, s.game.busy(), map, cell) {
@@ -805,6 +867,16 @@ pub(super) fn drive(
             }
         }
         Stage::Done => {}
+    }
+}
+
+/// The stage after the last waypoint: the event's own, the camera's turn when the shot has one, else the tail.
+pub(super) fn stage_after_walk(event: &Event, turn_left: u32) -> Stage {
+    match event {
+        Event::Chase { .. } => Stage::Chase,
+        Event::Talk { .. } => Stage::Talk,
+        Event::None if turn_left > 0 => Stage::Turn,
+        Event::None | Event::Card => Stage::Tail,
     }
 }
 
@@ -905,7 +977,7 @@ pub(super) fn walk_steps(world: &World, shot: &Shot) -> (Option<usize>, (&'stati
     let mut steps = 0usize;
     let mut legs: Vec<Spot> = shot.waypoints.to_vec();
     match shot.event {
-        Event::None => {}
+        Event::None | Event::Card => {}
         Event::Chase { at, .. } => legs.push((shot.start.0, at)),
         Event::Talk { stand, .. } => legs.push((shot.start.0, stand)),
     }
@@ -999,7 +1071,7 @@ pub(super) fn drawn_waits(settled: bool, dirty: bool, taken_in: &str, start: &st
 
 /// A battle running in a shot that has none: a roaming Pokemon touched RED on his walk, and the walk cannot go on under it.
 pub(super) fn stray_battle(stage: Stage, event: &Event, battle_active: bool) -> bool {
-    battle_active && matches!(event, Event::None) && matches!(stage, Stage::Walk | Stage::Turn | Stage::Tail)
+    battle_active && matches!(event, Event::None | Event::Card) && matches!(stage, Stage::Walk | Stage::Turn | Stage::Tail)
 }
 
 /// The move's look has reached its hit (the frame the cut of a battle shot is made on): its own clock is running (the attacker's clip has let
@@ -1161,6 +1233,43 @@ pub(super) fn act(
 
 /// VAR_MAP_SCENE_PALLET_TOWN_OAK (include/constants/vars.h 0x4050): OAK's trigger on Pallet's north edge fires while it is 0.
 const OAK_SCENE_VAR: u16 = 0x4050;
+
+/// A line of the closing-card take's own words (card), with the colour it shows at full strength.
+#[derive(Component)]
+pub(super) struct CardText(Color);
+
+/// The closing-card take (harness only: it reads the take's state and draws over the game's own card; nothing a player's game does changes). From the
+/// frames' start the game's closing card (closing_card.rs) is on screen at the second of the frames asked, and the take's lines, the two sentences and
+/// the link, come in under the name as its black lifts.
+pub(super) fn card(
+    rs: Res<ReelState>,
+    mut field: ResMut<field_screen::Field>,
+    fonts: Option<Res<super::ui_tokens::Fonts>>,
+    mut c: Commands,
+    lines: Query<Entity, With<CardText>>,
+    mut colors: Query<(&CardText, &mut TextColor)>,
+) {
+    use super::ui_tokens::{self as t, Type};
+    let Some((shot, _)) = rs.film.as_ref() else { return };
+    if rs.result.is_none() || shot.event != Event::Card || !matches!(rs.stage, Stage::Drawn | Stage::Walk | Stage::Tail) {
+        return;
+    }
+    let seconds = card_seconds(rs.asked);
+    field.show_card(seconds);
+    for (CardText(full), mut color) in &mut colors {
+        color.0 = full.with_alpha(card_alpha(seconds));
+    }
+    let (Some(fonts), true) = (fonts, lines.is_empty()) else { return };
+    let words = Type { bold: false, size: 30. };
+    let link = Type { bold: true, size: 38. };
+    let column = Node { position_type: PositionType::Absolute, top: percent(70.), width: percent(100.), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(10.), ..default() };
+    c.spawn((column, GlobalZIndex(t::MENU_Z + 51))).with_children(|p| {
+        for line in CARD_LINES {
+            p.spawn((Text::new(line), fonts.font(words), TextColor(t::PAPER.with_alpha(0.)), CardText(t::PAPER)));
+        }
+        p.spawn((Node { margin: UiRect::top(px(14.)), ..default() }, Text::new(rs.card_link.clone().unwrap_or_default()), fonts.font(link), TextColor(t::FLAME_2.with_alpha(0.)), CardText(t::FLAME_2)));
+    });
+}
 
 fn finish(rs: &mut ReelState, path: &std::path::Path, session: &persistence::Session, exit: &mut MessageWriter<AppExit>) {
     let passed = rs.checks.iter().all(|c| c["passed"] == true) && !rs.checks.is_empty();
@@ -1764,6 +1873,63 @@ mod tests {
     }
 
     /// tour-takes-harness: the two takes are in the table, are NOT reel shots, and each row holds against the world's data.
+    #[test]
+    fn the_closing_card_take_is_a_take_of_the_games_own_card_held_four_seconds() {
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        assert!(SHOTS.iter().all(|s| s.name != "closing-card"), "not one of the reel's shots: the pictures agent joins it");
+        let take = shot_named("closing-card").expect("the take is found by name");
+        assert_eq!((take.event, take.waypoints.len(), take.follower, take.battle), (Event::Card, 0, None, false));
+        assert_eq!(shot_problems(&world, take), Vec::<String>::new());
+        // The card lifts out of black, then is held for the cut: the take films both.
+        assert!(f64::from(take.tail) / f64::from(REEL_FPS) >= f64::from(super::super::closing_card::LIFT) + f64::from(take.cut_seconds), "{} frames", take.tail);
+        assert_eq!(take.cut_seconds, 4, "the plan holds it 4 s");
+        assert_eq!(stage_after_walk(&take.event, 0), Stage::Tail, "no walk: the frames are the tail");
+        assert_eq!((stage_after_walk(&Event::None, 5), stage_after_walk(&Event::None, 0)), (Stage::Turn, Stage::Tail));
+        assert_eq!(stage_after_walk(&Event::Talk { stand: Cell(1, 1), face: NORTH }, 0), Stage::Talk);
+        assert!(stray_battle(Stage::Tail, &Event::Card, true), "a battle under the card is a stray like any in a shot with none");
+    }
+
+    /// The link is read at run time from an argument or a file (no rebuild when the owner gives it), is one line, and belongs to this take alone.
+    #[test]
+    fn the_cards_link_comes_from_an_argument_or_a_file_for_the_card_take_alone() {
+        let card = shot_named("closing-card").unwrap();
+        let ok = |a: &[&str]| card_args(&args(a), card);
+        assert_eq!(ok(&["--card-link", "<link>"]), Ok(Some("<link>".into())));
+        assert_eq!(ok(&["--card-link", "  https://example.test/x  "]), Ok(Some("https://example.test/x".into())));
+        let file = std::env::temp_dir().join(format!("reel-card-link-{}.txt", std::process::id()));
+        std::fs::write(&file, "\u{feff}https://example.test/y\r\n").unwrap();
+        assert_eq!(ok(&["--card-link-file", file.to_str().unwrap()]), Ok(Some("https://example.test/y".into())));
+        std::fs::write(&file, "a\nb\n").unwrap();
+        assert!(ok(&["--card-link-file", file.to_str().unwrap()]).is_err(), "two lines are not a link line");
+        std::fs::remove_file(&file).unwrap();
+        assert!(ok(&["--card-link-file", file.to_str().unwrap()]).is_err(), "a missing file is named");
+        for bad in [&[][..], &["--card-link"], &["--card-link", "--fps"], &["--card-link", " "], &["--card-link", "a", "--card-link-file", "b"], &["--card-link-file"]] {
+            assert!(ok(bad).is_err(), "{bad:?}");
+        }
+        let walk = shot_named("cerulean-walk").unwrap();
+        assert_eq!(card_args(&args(&[]), walk), Ok(None));
+        assert!(card_args(&args(&["--card-link", "x"]), walk).is_err() && card_args(&args(&["--card-link-file", "x"]), walk).is_err());
+        let dir = std::env::temp_dir();
+        let film_args = |extra: &[&str]| args(&[&["--reel", "closing-card", "--promo", dir.to_str().unwrap(), "--fps", "30"][..], extra].concat());
+        assert!(film(&film_args(&[])).is_err(), "the card take asks for its link");
+        assert_eq!(film(&film_args(&["--card-link", "<link>"])).unwrap().unwrap().card_link.as_deref(), Some("<link>"));
+    }
+
+    /// The card's own words are the release texts' (TEXTS.md section 4), and come in with the card, never over its black.
+    #[test]
+    fn the_cards_lines_are_the_texts_words_and_come_in_as_its_black_lifts() {
+        assert_eq!(CARD_LINES.join(" "), "FireRed, remade from scratch in 3D for Windows. Free, made on your own computer from your own game.");
+        assert_eq!((card_seconds(0), card_seconds(30), card_seconds(45)), (0., 1., 1.5));
+        assert_eq!(card_alpha(0.), 0.);
+        assert_eq!(card_alpha(super::super::closing_card::LIFT), 1.);
+        assert_eq!(card_alpha(card_seconds(150)), 1.);
+        assert!(card_alpha(0.3) > 0. && card_alpha(0.3) < card_alpha(0.9));
+        let mut field = field_screen::Field::new(0);
+        assert_eq!(field.card(), None);
+        field.show_card(1.5);
+        assert_eq!(field.card(), Some(1.5));
+    }
+
     #[test]
     fn the_tour_takes_are_found_by_name_and_their_rows_hold() {
         let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
