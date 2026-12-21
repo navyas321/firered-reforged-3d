@@ -1,0 +1,10 @@
+{
+  "id": "cave-floor-patch-is-not-drawn",
+  "areas": [
+    "rock_tunnel_1f",
+    "rock_tunnel_b1f"
+  ],
+  "changes": "Let's Go lays patches of rock picture on the floor of Rock Tunnel, a hair above the sand, and gives each a soft edge with a mask the game does not read. They were drawn as hard-edged grey plates lying on the sand and floating beside the path. A cave no longer draws them; the floor under them shows.",
+  "gains": "Rock Tunnel's floor is sand and rock without grey plates lying on it",
+  "at": "1.3.0"
+}
