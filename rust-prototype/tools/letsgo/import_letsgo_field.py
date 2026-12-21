@@ -2715,7 +2715,25 @@ def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None):
             moved[p['key']] = area_rules.moved_part(p, f)
             md['shift'][p['key']] = (f['dx'] / SCALE, f['dz'] / SCALE, f['kx'], f['kz'], (f['cx'] - tx0) / SCALE, (f['cz'] - tz0) / SCALE)
         log(f'{mid}: {where} centred on its cell and scaled to {f["kx"]:.2f}: cells one walks on under its crown {f["before"]} -> 0 (SF-15)')
-    return [moved.get(p['key'], p) for p in aparts]
+    final = [moved.get(p['key'], p) for p in aparts]
+    if trim is not None:
+        # BUG-f7011e49, BUG-c7f94c15 (1.3.1): the fit counts a cell from a share of its samples, the cut takes a triangle with one sample over a cell one walks on.
+        # Every tree's crown is cut by the rule on the parts as the fit leaves them (a fitted tree is measured where it is drawn), each triangle named by the
+        # model's own place (`drop` looks the file's triangles up by it; a fit moves x and z only and keeps the order of a part's triangles).
+        tx0, tz0 = md['root'][0], md['root'][1]
+        for t in area_rules.things(aparts):
+            if t['kind'] != 'tree':
+                continue
+            dy = thing_dy(t)
+            for p in t['parts']:
+                if p['kind'] != 'tree':
+                    continue
+                q = moved.get(p['key'], p)
+                gone = {id(tri) for tri in area_rules.low_crown_cut([q], fm, lambda x, z, dy=dy: ground_final(x, z) - dy)}
+                for (_, own), (_, there) in zip(p['tris'], q['tris']):
+                    if id(there) in gone:
+                        trim.add(area_rules.tri_key(sum(v[0] - tx0 for v in own) / 3 / SCALE, sum(v[2] - tz0 for v in own) / 3 / SCALE, max(v[1] for v in own) / SCALE))
+    return final
 
 
 def cave_rock_maps(maps, rows_by_map):

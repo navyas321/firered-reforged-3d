@@ -183,3 +183,27 @@ def test_low_crown_cut_keeps_a_big_crown_at_triangle_level():
     part = dict(key=(0, 0), kind='tree', tris=tris, bbox=(1.0, 3.2, 1.9, 2.2), centre=(2.0, 2.1))
     cut = area_rules.low_crown_cut([part], fm, ground)
     assert 0 < len(cut) < len(tris), 'the cut stays triangle by triangle on a large joined crown'
+
+
+def test_every_trees_low_crown_over_walked_cells_is_cut_whatever_the_fit_measured():
+    """BUG-f7011e49, BUG-c7f94c15 (1.3.1): the tree fit counts a cell as covered only from a share of its samples, the crown cut takes a triangle that has ONE
+    sample over a walked cell. A tree on a blocked cell whose crown spills a hand's breadth over a walked cell (the fit finds nothing to fit) or whose fitted
+    scale 'cleared' it by that count kept those triangles in the made files (Saffron, Routes 1 to 18, Viridian Forest: 122 cells). tree_fits now cuts
+    every tree's crown by the rule on the parts as the fit leaves them, naming each triangle by the model's own (unmoved) place."""
+    import import_letsgo_field as imp
+    import math
+    fm = dict(tiles=['.....', '.....', '..X..', '.....', '.....'])
+    ground = lambda x, z: 0.0
+    tris = [('miki', ((1.9, 0.0, 1.9), (2.1, 0.0, 1.9), (2.1, 1.0, 2.1)))]
+    for i in range(12):
+        a, b = 2 * math.pi * i / 12, 2 * math.pi * (i + 1) / 12
+        r = 0.8
+        tris.append(('happa', ((2.0, 1.0, 2.0), (2.0 + r * math.cos(a), 1.0, 2.0 + r * math.sin(a)), (2.0 + r * math.cos(b), 1.0, 2.0 + r * math.sin(b)))))
+    part = dict(key=(0, 0), kind='tree', tris=tris, bbox=(1.2, 2.8, 1.2, 2.8), centre=(2.0, 2.0))
+    assert area_rules.tree_fit([part], fm, ground) is None, 'the fit sees nothing to fit: the spill is under its share of samples'
+    assert area_rules.low_crown_cut([part], fm, ground), 'but the rule takes triangles over the walked cell beside'
+    trim = set()
+    md = dict(root=(0.0, 0.0), shift={})
+    imp.tree_fits(md, [part], fm, ground, lambda *a, **k: None, 'made_up', lambda t: 0.0, trim)
+    want = {area_rules.tri_key(sum(v[0] for v in t) / 3 / imp.SCALE, sum(v[2] for v in t) / 3 / imp.SCALE, max(v[1] for v in t) / imp.SCALE) for t in area_rules.low_crown_cut([part], fm, ground)}
+    assert want and want <= trim, (len(want), len(trim))
