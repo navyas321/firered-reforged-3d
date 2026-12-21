@@ -1645,6 +1645,93 @@ def placed_way(tris, e, quarter):
     return "up" if near < far else "down" if near > far else None
 
 
+BACKING_DARK = 0.62      # vermilion-gym-machines: a wall picture's backing panel is darker than this share of its median brightness,
+BACKING_AREA = (0.04, 0.45)      # takes this share of the picture, in a block with its edge on the picture's edge (a rivet is no panel)
+
+
+def plain_wall(source, target):
+    """vermilion-gym-machines (census R6, the dark slabs): a wall picture of Let's Go's that holds a dark backing panel (t006gym01's pillar01: a rectangle in a
+    corner for a machine to stand in front of) is copied with the panel filled from the plain wall beside it, vertically; any other picture is copied as it is.
+    The room's wall is that picture repeated all along, so the panel showed on every wall as a dark slab where no machine stands."""
+    from PIL import Image
+    im = Image.open(source)
+    rgb = im.convert('RGB')
+    w, h = rgb.size
+    k = max(1, min(w, h) // 64)
+    small = rgb.reduce(k).convert('L')
+    sw, sh = small.size
+    lum = list(small.getdata())
+    med = sorted(lum)[len(lum) // 2]
+    dark = [(i % sw, i // sw) for i, v in enumerate(lum) if v < BACKING_DARK * med]
+    if dark:
+        x0, x1 = min(p[0] for p in dark), max(p[0] for p in dark) + 1
+        y0, y1 = min(p[1] for p in dark), max(p[1] for p in dark) + 1
+        box = (x1 - x0) * (y1 - y0)
+        share = box / (sw * sh)
+        edge = x0 == 0 or y0 == 0 or x1 == sw or y1 == sh
+        part = (x1 - x0) <= 0.75 * sw and (y1 - y0) <= 0.75 * sh      # a skirting along the whole picture is the wall's own, not a panel
+        if edge and part and BACKING_AREA[0] <= share <= BACKING_AREA[1] and len(dark) >= 0.85 * box:
+            marked = set(dark)
+            cols = [x for x in range(x0, x1) if sum((x, y) in marked for y in range(y0, y1)) >= 0.8 * (y1 - y0)]      # the panel itself: its soft shadow
+            rows = [y for y in range(y0, y1) if sum((x, y) in marked for x in range(x0, x1)) >= 0.8 * (x1 - x0)]      # round it is not part of it
+            rx0, rx1 = min(cols) * k, min(w, (max(cols) + 1) * k)
+            ry0, ry1 = max(0, (min(rows) - 1) * k), min(h, (max(rows) + 1) * k)      # one step more above it
+            band = ry1 - ry0
+            out = im.copy()
+            if ry0 - band >= 0:
+                out.paste(im.crop((rx0, ry0 - band, rx1, ry0)), (rx0, ry0))
+            elif ry1 + band <= h:
+                out.paste(im.crop((rx0, ry1, rx1, ry1 + band)), (rx0, ry0))
+            else:
+                shutil.copy2(source, target)
+                return
+            out.save(target)
+            return
+    shutil.copy2(source, target)
+
+
+HUNG_FROM = 1.5 * UNIT      # vermilion-gym-machines: a unit of a borrowed piece whose lowest point is this high over the piece's floor ...
+HUNG_GAP = 0.5 * UNIT       # ... with no unit of the piece within this far under it hangs from its own scene's ceiling
+HANGING_KINDS = ("machine",)      # the pieces it is cut from: a machine stands on the floor (a vent or a flight of stairs has parts high over nothing by design)
+
+
+def without_hanging(tris, floor):
+    """vermilion-gym-machines (census R6): the units of a piece taken from another building's model (a piece of one room is cut from a whole scene) that hang
+    from that scene's ceiling are left out. A unit is a set of triangles that share vertex positions; it hangs when its lowest point is HUNG_FROM or more over
+    `floor` and no other unit under its footprint ends within HUNG_GAP under it (a unit stacked on another, or a poster at a wall's height, stays).
+    Returns (the triangles kept, [the lowest y of each unit left out])."""
+    pos = lambda t, k: t[2][0][t[1][k]]
+    key = lambda p: (round(p[0], 2), round(p[1], 2), round(p[2], 2))
+    parent = {}
+
+    def find(a):
+        while parent.setdefault(a, a) != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    for t in tris:
+        ks = [key(pos(t, k)) for k in range(3)]
+        for k in ks[1:]:
+            parent[find(k)] = find(ks[0])
+    units = {}
+    for t in tris:
+        units.setdefault(find(key(pos(t, 0))), []).append(t)
+    boxes = {}
+    for u, ts in units.items():
+        ps = [pos(t, k) for t in ts for k in range(3)]
+        boxes[u] = (min(p[0] for p in ps), max(p[0] for p in ps), min(p[1] for p in ps), max(p[1] for p in ps), min(p[2] for p in ps), max(p[2] for p in ps))
+    hung = set()
+    for u, b in boxes.items():
+        if b[2] - floor < HUNG_FROM:
+            continue
+        under = [o[3] for v, o in boxes.items() if v != u and o[0] < b[1] and o[1] > b[0] and o[4] < b[5] and o[5] > b[4] and o[3] <= b[2] + 1e-6]
+        if b[2] - max(under, default=floor) >= HUNG_GAP:
+            hung.add(u)
+    if not hung:
+        return tris, []
+    return [t for u, ts in units.items() if u not in hung for t in ts], [boxes[u][2] for u in sorted(hung)]
+
+
 def turned(tris, quarter, centre):
     """Triangles with positions and normals turned about y by `quarter` quarter turns (+x -> +z for 1) about the
     centre, with fresh columns per source mesh."""
@@ -3306,7 +3393,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         before = base_texture(own, texdir, named)[0] if named is not None else None
         if t:
             file = f"{own.folder}_{t}.png"
-            copies.append((os.path.join(texdir, t + ".png"), os.path.join(dest, file)))
+            copies.append((os.path.join(texdir, t + ".png"), os.path.join(dest, file), "wall"))      # vermilion-gym-machines: copied by plain_wall
             entry["wall"] = {"texture": "letsgo/rooms/" + file, "cells": cells, "source": f"{room['letsgo']}: upright faces at its bounds, {share:.0%} {t}"}
             if tint_of(own, t):
                 entry["wall"]["tint"] = tint_of(own, t)
@@ -3805,6 +3892,10 @@ def make_rooms(run, rooms, log=print, announce=None):
             bones = [bone] + ([ch["under"]] if ch["under"] is not None else [])
             TIDY[0] = info["class"] == "piece" and not stairs
             tris, e, q, drop = made(mdl, bones, stairs)
+            if place == "anywhere" and kind in HANGING_KINDS:
+                tris, hung = without_hanging(tris, ch["floor"])      # vermilion-gym-machines: what hangs from the other building's ceiling is not the piece
+                if hung:
+                    log(f"rooms: {name}: {kind}: left out {len(hung)} unit(s) that hang from its source scene's ceiling, from {min(hung) - ch['floor']:.0f} over its floor (R6)")
             if drop:
                 log(f"rooms: {name}: {kind}: left out its home room's wall {[mdl.name(d) for d in drop]} (RC-16)")
             centre = ((e[0][0] + e[0][1]) / 2, (e[2][0] + e[2][1]) / 2)
@@ -4145,8 +4236,11 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         left += made["left"]
         unbound.update(made["unbound"])
         copies += made["copies"]
-    for source, target in copies:
-        shutil.copy2(source, target)
+    for source, target, *how in copies:
+        if how == ["wall"]:
+            plain_wall(source, target)
+        else:
+            shutil.copy2(source, target)
     for stale in glob.glob(os.path.join(work, "rooms-*")):
         shutil.rmtree(stale, ignore_errors=True)
     if old is not None:
