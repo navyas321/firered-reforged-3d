@@ -1330,8 +1330,9 @@ mod tests {
     #[test]
     fn exit_asks_title_quit_or_cancel() {
         let e = entries(true);
-        assert_eq!(press(&e, 5, Press::Choose), (5, Action::Open(Entry::Exit)), "EXIT asks instead of closing");
-        assert_eq!(press(&e, 5, Press::Back), (5, Action::Close), "B still just closes the menu");
+        // (changed on purpose with the HELP row: it sits before EXIT, so EXIT is the row after it)
+        assert_eq!(press(&e, 6, Press::Choose), (6, Action::Open(Entry::Exit)), "EXIT asks instead of closing");
+        assert_eq!(press(&e, 6, Press::Back), (6, Action::Close), "B still just closes the menu");
         assert_eq!(leave_press(0, Press::Choose), (0, Some(Leave::Title)));
         assert_eq!(leave_press(0, Press::Down), (1, None));
         assert_eq!(leave_press(1, Press::Choose), (1, Some(Leave::Quit)));
