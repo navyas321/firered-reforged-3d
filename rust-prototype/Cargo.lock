@@ -2061,6 +2061,7 @@ dependencies = [
  "bevy_hanabi",
  "fr3d-app-base",
  "fr3d-core",
+ "fr3d-import-lines",
  "naga",
  "serde",
  "serde_json",
@@ -2176,7 +2177,15 @@ dependencies = [
 name = "fr3d-core"
 version = "1.2.1"
 dependencies = [
+ "fr3d-import-lines",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "fr3d-import-lines"
+version = "1.2.1"
+dependencies = [
  "serde_json",
 ]
 
