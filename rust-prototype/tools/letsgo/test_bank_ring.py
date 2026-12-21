@@ -275,3 +275,37 @@ def test_10_a_land_block_in_the_water_or_under_a_pier_goes_and_a_quays_edge_stay
     assert wet_rules.cut_stray_land(both, water, level, pier) == 0, 'a block with a pillar in the water stays with its lip band'
     assert wet_rules.pier_cells([bar]) == set(), 'a land block is no pier'
     assert wet_rules.is_land_block('block01_area09_grass01_com') and not wet_rules.is_land_block('rock01_com_grass01_com') and not wet_rules.is_land_block('cliff01_com_grass01_com')
+
+
+# bank-wall-smear: a block's or cliff's steep faces carry their picture top-down in TEXCOORD_0 (v the same all the way up) and the real side picture in TEXCOORD_1.
+def _fake_block(monkeypatch, marked=True):
+    """Two upright faces of `block04_area02`: set 0 top-down (v = -z / 3), set 1 the side picture (1.0 u per tile along x, v 0.4 per tile up, rising with y)."""
+    wall = [(0.0, -0.8, 16.5), (1.0, -0.8, 16.5), (1.0, 0.0, 16.5)], [(0.0, -0.8, 16.5), (1.0, 0.0, 16.5), (0.0, 0.0, 16.5)]
+    def tris(path, uvset=0):
+        out = []
+        for t in wall:
+            uv = [(x / 3, -z / 3) if uvset == 0 else (1.0 * x, 0.4 * y) for x, y, z in t]
+            out.append(('block04_area02|block04_area02', t, uv))
+        return out
+    monkeypatch.setattr(hr, 'triangles_uv', tris)
+    monkeypatch.setattr(wet_rules, '_side_uv_marked', lambda src, short: marked)
+
+
+def test_bank_wall_smear_a_side_uv_material_takes_its_rate_from_the_side_set(monkeypatch):
+    _fake_block(monkeypatch)
+    ru, rv = wet_rules.side_rate('x.glb', 'block04_area02|block04_area02')
+    assert abs(ru - 1.0) < 1e-6 and abs(rv + 0.4) < 1e-6, 'u 1.0 per tile along; v 0.4 per tile up, turned upright (falls as the wall rises, like the skirt)'
+
+
+def test_bank_wall_smear_an_unmarked_material_keeps_the_first_set(monkeypatch):
+    _fake_block(monkeypatch, marked=False)
+    assert wet_rules.side_rate('x.glb', 'block04_area02|block04_area02') is None, 'top-down set 0 has no height in it: as before'
+
+
+def test_bank_wall_smear_the_wall_changes_picture_from_foot_to_top():
+    folder = tempfile.mkdtemp()
+    src = soil(folder)
+    wall = os.path.join(folder, 'wall.glb')
+    wet_rules.write_bank(wall, [((6.5, 16.5), (6.5, 17.5), 0.1, 0.1, -0.8, (1, 0))], src, 'soil05_com', rate=(1.0, -0.4))
+    vs = {round(y, 3): round(v, 3) for _, tri, uv in hr.triangles_uv(wall) for (x, y, z), (u, v) in zip(tri, uv)}
+    assert vs[0.1] != vs[-0.8] and abs(vs[-0.8] - vs[0.1] - 0.36) < 1e-6, vs

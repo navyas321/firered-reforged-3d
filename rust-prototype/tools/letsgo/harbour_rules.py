@@ -356,8 +356,9 @@ def _accessor_np(j, b, start, i):
     return np.ndarray((a['count'], comp), dtype=fmt, buffer=b, offset=off, strides=(stride, size))
 
 
-def triangles_uv(path):
+def triangles_uv(path, uvset=0):
     """[(full material name, [(x, y, z) * 3], [(u, v) * 3] or None)] in the file's world, the order world_fit.glb_triangles has.
+    `uvset` 1 reads TEXCOORD_1 (the donor's side picture set) in place of TEXCOORD_0.
     water-speed-3: the accessors are read as arrays and the node matrix is applied in float64 in the order the per-vertex sum always had
     (((m0 x + m1 y) + m2 z) + m3), so every coordinate and picture value is the same float as triangles_uv_reference gives."""
     j, b, start = _read(path)
@@ -375,7 +376,7 @@ def triangles_uv(path):
                 x, y, z = v[:, 0], v[:, 1], v[:, 2]
                 cols = [m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)]
                 pos = list(zip(cols[0].tolist(), cols[1].tolist(), cols[2].tolist()))
-                uv = list(zip(*[c.tolist() for c in _accessor_np(j, b, start, p['attributes']['TEXCOORD_0']).astype(np.float64).T])) if 'TEXCOORD_0' in p['attributes'] else None
+                uv = list(zip(*[c.tolist() for c in _accessor_np(j, b, start, p['attributes']['TEXCOORD_%d' % uvset]).astype(np.float64).T])) if 'TEXCOORD_%d' % uvset in p['attributes'] else None
                 idx = _accessor_np(j, b, start, p['indices'])[:, 0].tolist() if 'indices' in p else list(range(len(pos)))
                 name = j['materials'][p['material']].get('name', '') if 'material' in p else ''
                 for t in range(0, len(idx) - 2, 3):
