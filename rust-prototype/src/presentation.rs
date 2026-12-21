@@ -1573,6 +1573,12 @@ pub(crate) const FACE_SLOPE: f32 = 0.8;
 pub(crate) fn edge_face(on_edge: bool, rise: f32, step: f32) -> bool {
     on_edge && rise > FACE_SLOPE * step
 }
+/// ledge-ends-torn: the quads of a ledge cell's last column at a run's end (`world_fill::ledge_end_side`) are the run's end wall, a face wherever they rise at all above this (tiles):
+/// 0.8 of a quad's width cut the wall in steps along its sloping top, and left squares of grass in it.
+pub(crate) const LEDGE_END_MIN_RISE: f32 = 0.004;
+pub(crate) fn ledge_end_wall(end_side: bool, rise: f32) -> bool {
+    end_side && rise > LEDGE_END_MIN_RISE
+}
 /// The cliff picture is tiled by height (v = -y * 2) and has a band of green moss at its top and foot, so a FLAT floor at the wrong
 /// height wore it as a green sheet (Diglett's Cave's south entrance): only a face wears it, and underground nothing is grass.
 pub(crate) fn ground_kind(face: bool, cave: bool) -> usize {
@@ -1657,7 +1663,9 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             // D-1007: FireRed's cell decides, one answer per cell. A cell one walks on is ground at any slope (`walked`); the quads either side of a ledge's jump edge are its
             // face (`ledge_quad`); a blocked or water cell is one face or none over all its quads (`cell_is_face`), so the picture never flips inside a cell. A file that does not say
             // `walked_ground` keeps the quad's own rise.
-            let face = if edge_face(super::world_fill::edge_quad(m, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res()), rise, 1. / g.res()) {
+            let face = if edge_face(super::world_fill::edge_quad(m, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res()), rise, 1. / g.res())
+                || ledge_end_wall(super::world_fill::ledge_end_side(m, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res()), rise)
+            {
                 true
             } else if let Some(ledge_face) = ledge_quad {
                 ledge_face
@@ -6153,6 +6161,14 @@ mod tests {
         assert!(!cell_is_face(b'X', column[..1].iter().cloned(), 0.2));
         assert_eq!(ground_kind(cell_is_face(b'L', column.iter().cloned(), 0.2), false), 2);
         assert_eq!(ground_kind(cell_is_face(b'.', column.iter().cloned(), 0.2), false), 0);
+    }
+    #[test]
+    fn the_end_wall_of_a_ledge_run_is_a_face_from_its_first_rise_not_in_steps() {
+        for rise in [0.03_f32, 0.06, 0.09, 0.16, 0.47] {
+            assert!(ledge_end_wall(true, rise), "rise {rise} in the end column is wall");
+        }
+        assert!(!ledge_end_wall(true, 0.0), "the level top is ground");
+        assert!(!ledge_end_wall(false, 0.47), "only the end column");
     }
     /// Route 1's ledge end, Viridian's wedge and the west exit's wall (design GRID-EDGES-1221): a quad on an edge is a face from 0.8 of its width.
     #[test]
