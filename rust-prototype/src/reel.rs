@@ -121,8 +121,9 @@ pub(super) const SHOTS: [Shot; 9] = [
     // The headline of 1.1, the sea: down Vermilion's quay with the harbour on his right (the water-vermilion-harbour camera's cell is (8, 21)).
     Shot {
         name: "vermilion-pier",
-        start: ("vermilion", Cell(9, 18)),
-        waypoints: &[("vermilion", Cell(9, 22)), ("vermilion", Cell(9, 27))],
+        // The quay north of the dock gate (a sailor turns back a walker without the ticket; row 24 is blocked): the way never goes past row 23.
+        start: ("vermilion", Cell(9, 15)),
+        waypoints: &[("vermilion", Cell(9, 19)), ("vermilion", Cell(9, 23))],
         hour: 12.,
         follower: Some("SPECIES_PIKACHU"),
         roaming: false,
@@ -686,10 +687,15 @@ pub(super) fn drive(
                 };
                 return;
             };
-            if s.game.map == map && s.game.position == cell && !s.game.busy() {
-                rs.at_waypoint += 1;
-                rs.marks.push((format!("waypoint-{} {map}-{}-{}", rs.at_waypoint, cell.0, cell.1), rs.asked));
-                return;
+            match leg_state(&s.game.map, s.game.position, s.game.busy(), map, cell) {
+                Leg::Arrived => {
+                    rs.at_waypoint += 1;
+                    rs.marks.push((format!("waypoint-{} {map}-{}-{}", rs.at_waypoint, cell.0, cell.1), rs.asked));
+                    return;
+                }
+                // His cell is the waypoint's but the step into it is still being walked: no key this frame, and no way asked of a place he is at.
+                Leg::Settling => return,
+                Leg::Walking => {}
             }
             match walk(&s, &prefs, map, Some(cell)) {
                 Ok(k) => hold(&mut keys, was, &mut rs.held, k),
@@ -723,6 +729,27 @@ pub(super) fn drive(
             }
         }
         Stage::Done => {}
+    }
+}
+
+/// Where the player is on the leg to a waypoint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Leg {
+    /// On the waypoint's cell and still: the leg is done.
+    Arrived,
+    /// On the waypoint's cell (the game's position is the step's end from its first frame) while the step is still being walked: the leg is
+    /// done as soon as he stands. The way is not asked: from where he is to where he is there is no step (BUG reel-ways, pallet-pond and cerulean-walk).
+    Settling,
+    /// Not on it yet: the way is asked and its first step held.
+    Walking,
+}
+
+/// The state of the leg to the waypoint (`map`, `cell`) for a player on (`at_map`, `at_cell`), `busy` while a step, turn or script holds him.
+pub(super) fn leg_state(at_map: &str, at_cell: Cell, busy: bool, map: &str, cell: Cell) -> Leg {
+    match (at_map == map && at_cell == cell, busy) {
+        (true, false) => Leg::Arrived,
+        (true, true) => Leg::Settling,
+        (false, _) => Leg::Walking,
     }
 }
 
@@ -771,6 +798,12 @@ pub(super) fn shot_problems(world: &World, shot: &Shot) -> Vec<String> {
         let m = world.map(map);
         if !m.in_bounds(*cell) || !m.walkable(*cell) {
             bad.push(format!("{map} {cell:?} is not a cell the player can stand on"));
+        }
+    }
+    // A leg whose start is its target has no step: refused here, where the table is read, not when the shot is filmed.
+    for (i, pair) in cells.windows(2).enumerate() {
+        if pair[0] == pair[1] {
+            bad.push(format!("leg {} starts on its own target {} {:?} (a leg with no step)", i + 1, pair[1].0, pair[1].1));
         }
     }
     match walk_steps(world, shot).0 {
@@ -1481,5 +1514,51 @@ mod tests {
             all.extend(bad.into_iter().map(|b| format!("{}: {b}", shot.name)));
         }
         assert!(all.is_empty(), "{all:?}");
+    }
+
+    /// reel-ways (pallet-pond, cerulean-walk): the game's position is the end of a step from the step's first frame, so a player on a waypoint's
+    /// cell can still be walking into it. The leg is then settling (no way is asked: from a cell to itself there is no step), done when he stands.
+    #[test]
+    fn a_player_walking_into_the_waypoint_is_settling_not_asked_a_way() {
+        let (map, cell) = ("pallet", Cell(8, 15));
+        assert_eq!(leg_state("pallet", Cell(8, 15), true, map, cell), Leg::Settling);
+        assert_eq!(leg_state("pallet", Cell(8, 15), false, map, cell), Leg::Arrived);
+        assert_eq!(leg_state("pallet", Cell(9, 15), true, map, cell), Leg::Walking);
+        assert_eq!(leg_state("pallet", Cell(9, 15), false, map, cell), Leg::Walking);
+        assert_eq!(leg_state("route1", Cell(8, 15), false, map, cell), Leg::Walking, "the same cell of another map is not the waypoint");
+    }
+
+    /// reel-ways: a table row whose waypoint is the cell the leg starts from (a zero-length leg) is refused when the table is read.
+    #[test]
+    fn a_leg_that_starts_on_its_target_is_refused_when_the_table_is_read() {
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let bad = Shot { name: "zero", waypoints: &[("pallet", Cell(12, 18)), ("pallet", Cell(8, 15))], ..SHOTS[0] };
+        let problems = shot_problems(&world, &bad);
+        assert!(problems.iter().any(|p| p.contains("starts on its own target")), "{problems:?}");
+        let twice = Shot { name: "twice", waypoints: &[("pallet", Cell(8, 15)), ("pallet", Cell(8, 15))], ..SHOTS[0] };
+        assert!(shot_problems(&world, &twice).iter().any(|p| p.contains("starts on its own target")));
+    }
+
+    /// reel-ways (vermilion-pier): the cells (9,22) and (9,27) lie either side of a blocked row (z 24, x 8 to 13), and the only way between them is
+    /// east round the dock's gate (19,24): the sailor there turns a walker without the ticket back, so the take stopped with "no way". The shot
+    /// keeps to the quay north of the gate: no step of its way is on or past row 24.
+    #[test]
+    fn the_pier_shot_keeps_to_the_quay_north_of_the_dock_gate() {
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let shot = SHOTS.iter().find(|s| s.name == "vermilion-pier").unwrap();
+        let (mut map, mut cell) = shot.start;
+        let mut legs: Vec<Spot> = shot.waypoints.to_vec();
+        legs.reverse();
+        let mut seen = 0;
+        while let Some((to_map, to_cell)) = legs.pop() {
+            let at = At { map: map.to_string(), cell, elevation: world.map(map).elevation(cell) };
+            for d in route(&world, &at, to_map, Some(to_cell)).expect("a way") {
+                cell = cell.offset(d);
+                seen += 1;
+                assert!(cell.1 < 24, "the way steps on {cell:?}, on or past the dock gate's row");
+            }
+            (map, cell) = (to_map, to_cell);
+        }
+        assert!(seen >= 6, "{seen} steps");
     }
 }
