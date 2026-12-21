@@ -53,6 +53,7 @@ import walk_ground  # noqa: E402
 import ground_cut  # noqa: E402
 import decal_ground  # noqa: E402
 import cliff_mesh  # noqa: E402
+import building_backs
 import scene_ground  # noqa: E402
 import gate_join  # noqa: E402
 import tile_clip  # noqa: E402
@@ -4059,6 +4060,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     shared_panel_jobs = []      # find-building-doors-black-holes: an entry whose own door is on a building drawn for another entry
     meet_jobs = []      # R2/R3: every building placed, for the ground to meet and the census of its sunk parts
     glb_of = {}      # BUG-2071c0c1: {an entry's tile: the glb of the building placed for it}
+    pl_of = {}      # BUILDING-BACKS-1221: {an entry's tile: (its placement as converted, model record, door)}: a back is made from the host's own parts
     mirror_jobs = []      # (the same for the half of a one-door mirror join drawn mirrored: (pl, rec, e, d, (axis, plane)); it has no door panel of its own)
     cut_jobs = []      # D-1152: [(its entries_out record, the glb, the cells to cut over)]: a building cut by pieces, once the ground has met it
     footprints = dict(buildings=[], clusters=[], hidden=[])
@@ -4380,6 +4382,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), building=True, **info,
                                 **({'mouth': True} if e['kind'] == 'cave' else {})))
         glb_of[tuple(e['at'])] = dst
+        pl_of[tuple(e['at'])] = (dict(pl, dy=jp['mid']) if jp else pl, rec, d)
         if pl.get('cut'):
             cut_jobs.append((entries_out[-1], dst, pl['cut'], e, rec['name']))
         moved = round(math.hypot(pl['dst'][0] - pl['src'][0], pl['dst'][1] - pl['src'][1]), 2) if rec['name'] in {m2['row']['model'] for m2 in md_list} else None
@@ -4489,6 +4492,52 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # that SF-4c leaves to another door's building, or that no stand-in fits, has no doorway of its own. It gets an opening flush on the host's wall
     # at the cell the arrow points to: the wall cut over that cell, the kit's doorway frame (the door of a house model, as a stand-in uses), and a
     # dark inside; no building behind it.
+    def make_back_of(e_o, o_, host_o, host_glb):
+        """BUILDING-BACKS-1221 B1 to B3, B6: the back of a short way in, from the host's own placement; the glb of the piece whose wall stands on the face, or None (the way in
+        is not short, no placement to read, the kit door stays, or more than 2 walked cells lie under the back)."""
+        got = pl_of.get(tuple(host_o['at']))
+        if got is None:
+            return None
+        pl_h, rec_h, d_h = got
+        gap_, rear_, depth_ = building_backs.host_extent(host_glb, o_['face'], o_['side'])
+        if not building_backs.is_short(gap_):
+            return None
+        sx_b, sz_b = _OPENING_VECTOR[o_['side']]
+        keep_b = set(pl_h['keep']) - {tuple(k_) for k_ in d_h.get('parts') or ()} - set(standin_signs(building_parts(models, rec_h, d_h), pl_h['keep']))
+        if not keep_b:
+            return None
+        parts_b = [p_ for p_ in building_parts(models, rec_h, d_h) if p_['key'] in keep_b]
+        kx_b, kz_b = pl_h.get('axis') or (1.0, 1.0)
+        walked_b = set()
+        for m_ in building_backs.moves(gap_, depth_):
+            dst_m = (pl_h['dst'][0] - sx_b * m_, pl_h['dst'][1] - sz_b * m_)
+            for c_ in area_rules.covered_cells(parts_b, pl_h['src'], dst_m, pl_h['scale'], ground_final, kx=kx_b, kz=kz_b, tall=True, fm=fm):
+                if area_rules.walkable(fm, c_[0], c_[1]) and c_ != tuple(o_['cell']):
+                    walked_b.add(tuple(c_))
+        if len(walked_b) > 2:
+            log(f'{mid}: entry {e_o["at"]}: back not made: {len(walked_b)} walked cells under it (BUILDING-BACKS-1221)')
+            return None
+        infos = []
+
+        def make_piece(m_):
+            dst_p = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out) + len(infos)))
+            info_p = convert_pl(dict(pl_h, dst=(pl_h['dst'][0] - sx_b * m_, pl_h['dst'][1] - sz_b * m_), keep=keep_b), rec_h, dst_p)
+            infos.append((dst_p, info_p))
+            return dst_p
+        gap_, pieces_ = building_backs.make_back(host_glb, o_['face'], o_['side'], make_piece)
+        if not pieces_:
+            return None
+        blocked_b = {(x_, z_) for z_ in range(h) for x_ in range(w) if not area_rules.walkable(fm, x_, z_)}
+        for (dst_p, info_p), (m_, _) in zip(infos, pieces_):
+            if walked_b:
+                scene_ground.cut_over_cells(dst_p, sorted(walked_b), blocked_b, lambda x, z: terrain.sample(res, grid, x, z), world_fit.HIGH, world_fit.CLEARANCE)
+            entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst_p), source='bin/archive/field/%s/%s.gfpak' % (rec_h['area'], rec_h['name']),
+                                    sha256=hashlib.sha256(open(dst_p, 'rb').read()).hexdigest(), building=True, **info_p))
+        report['no_building'] = [t_ for t_ in report.get('no_building', []) if tuple(t_) != tuple(e_o['at'])]
+        report.setdefault('backs', []).append(dict(tile=list(e_o['at']), host=list(host_o['at']), pieces=len(pieces_), gap=round(gap_, 3)))
+        log(f'{mid}: entry {e_o["at"]}: a back of {len(pieces_)} piece(s), gap {gap_:.2f}, from {rec_h["name"]} (BUILDING-BACKS-1221)')
+        return pieces_[0][1]
+
     back_cells = []
     for e_o in all_entries:
         o_ = back_opening(fm, e_o) if e_o['kind'] != 'cave' else None
@@ -4527,6 +4576,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         sx_, sz_ = {'down': (0, 1), 'up': (0, -1), 'left': (-1, 0), 'right': (1, 0)}[o_['side']]
         wall_c = (o_['cell'][0] + sx_, o_['cell'][1] + sz_)
         host_glb = glb_of[tuple(host_o['at'])]
+        # BUILDING-BACKS-1221 B1-B3: a host that stops short of the face the arrow walks into is carried back to it (its own parts, unscaled, cut where they meet it);
+        # the opening is then cut in the piece whose wall stands on the face, in place of a frame and a dark inside standing alone in front of nothing
+        back_o = make_back_of(e_o, o_, host_o, host_glb)
+        if back_o is not None:
+            host_glb = back_o
         blocked_o = {(x_, z_) for z_ in range(h) for x_ in range(w) if not area_rules.walkable(fm, x_, z_)}
         gone_o, closed_o = scene_ground.cut_over_cells(host_glb, [wall_c], blocked_o, lambda x, z: terrain.sample(res, grid, x, z), world_fit.HIGH, world_fit.CLEARANCE)
         scene_ground.dark_pocket(host_glb, o_['face'], (sx_, sz_), 0.9, ground_final(*o_['face']), world_fit.CLEARANCE)
