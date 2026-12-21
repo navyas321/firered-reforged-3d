@@ -4911,7 +4911,9 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
         // cell) or a tree of FireRed's, which is drawn as Let's Go's own tree on every outdoor map and takes the same fade;
         // not nearer the eye than the fade starts (the last tenth of the way). Anything else (a kit stand-in, the game's
         // filler) pulls the camera in as it always did, up to its own height (`low`).
-        let faded = letsgo && !m.indoor && t < 4.6 * 0.9
+        // BUG-2561de2a: a Sevii island's made cliff is cover but takes no fade: the boom stops at it (the importer's `made_rock`).
+        let made_rock = scenery.heights.get(m.id.as_str()).is_some_and(|g| g.made_rock.contains(&(cell.0, cell.1)));
+        let faded = letsgo && !m.indoor && t < 4.6 * 0.9 && !made_rock
             && (tree || scenery.heights.get(m.id.as_str()).is_some_and(|g| scenery.scenes.contains_key(m.id.as_str()) && g.covered(cell.0, cell.1) >= 0.5));
         // S11: the ship lying at her berth is solid at her real height (the camera on the gangway's last cells stands south of the player,
         // where the hull is): the boom ends before it and the view lifts over the player.
@@ -6290,6 +6292,37 @@ mod tests {
     /// SOLID for the boom up to its roof: with the camera turned north at the player just out of the door (26, 27) the boom ends before the
     /// footprint, clear_view lifts the camera until the eye is over the roof (or out of the footprint) with RED whole; a building lower than
     /// the player's head stops nothing; and with the camera behind him (south) the building changes nothing.
+    #[test]
+    fn the_boom_stops_at_a_sevii_islands_made_rock_though_its_cover_says_a_thing_that_fades() {
+        // BUG-2561de2a: the import's cover is 1 on the made cliff, which the boom reads as "a thing that fades" and passes; the cells the importer lists
+        // as `made_rock` stop it as any solid blocked cell does, and a map that lists none behaves as before.
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("viridian");
+        let (w, h) = (m.width() as usize, m.height() as usize);
+        let scenery_with = |rock: bool| {
+            let mut scenery = models::Scenery::default();
+            scenery.scenes.insert("viridian".into(), vec!["viridian.glb".into()]);
+            let mut heights = models::Heights::new(1, w, h, vec![0.; w * h]);
+            heights.cover = vec![1.; w * h];
+            if rock {
+                heights.made_rock = (0..w as i32).flat_map(|x| (0..h as i32).map(move |z| (x, z))).collect();
+            }
+            scenery.heights.insert("viridian".into(), heights);
+            scenery
+        };
+        let target = Vec3::new(26., 1.15, 27.);
+        let north = std::f32::consts::PI;
+        let d = boom_direction(north, 0.42);
+        let (listed, unlisted) = (scenery_with(true), scenery_with(false));
+        let old = clear_boom(&world, "viridian", &unlisted, true, target, d);
+        let new = clear_boom(&world, "viridian", &listed, true, target, d);
+        assert!(new < old, "the boom stops at a listed cell: {new} against {old}");
+        // a cell the list does not hold is as before
+        let mut some = scenery_with(false);
+        some.heights.get_mut("viridian").unwrap().made_rock.insert((0, 0));
+        assert_eq!(clear_boom(&world, "viridian", &some, true, target, d), old);
+    }
+
     #[test]
     fn a_lets_go_building_is_solid_for_the_boom_and_the_eye_lifts_over_its_roof() {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();

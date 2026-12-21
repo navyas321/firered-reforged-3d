@@ -737,19 +737,7 @@ class Model:
         for g in groups.values():
             pts = [t[2][0][v] for t in g for v in t[1]]
             boxes.append([min(p[0] for p in pts), max(p[0] for p in pts), min(p[2] for p in pts), max(p[2] for p in pts), g])
-        merged = True
-        while merged:
-            merged = False
-            for i in range(len(boxes)):
-                for j in range(i + 1, len(boxes)):
-                    a, b = boxes[i], boxes[j]
-                    if a[0] <= b[1] + 2 and b[0] <= a[1] + 2 and a[2] <= b[3] + 2 and b[2] <= a[3] + 2:
-                        boxes[i] = [min(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), max(a[3], b[3]), a[4] + b[4]]
-                        del boxes[j]
-                        merged = True
-                        break
-                if merged:
-                    break
+        boxes = merge_touching(boxes)
         area = lambda b: max(b[1] - b[0], 1.0) * max(b[3] - b[2], 1.0)
         if len(boxes) < 2:
             return []
@@ -780,19 +768,7 @@ class Model:
         if key in self.splits:
             return self.splits[key]
         boxes = [[l[0][0], l[0][1], l[0][2], l[0][3], list(l[1])] for l in self.lumps(bone)]
-        merged = True
-        while merged:
-            merged = False
-            for i in range(len(boxes)):
-                for j in range(i + 1, len(boxes)):
-                    a, b = boxes[i], boxes[j]
-                    if a[0] <= b[1] + 2 and b[0] <= a[1] + 2 and a[2] <= b[3] + 2 and b[2] <= a[3] + 2:
-                        boxes[i] = [min(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), max(a[3], b[3]), a[4] + b[4]]
-                        del boxes[j]
-                        merged = True
-                        break
-                if merged:
-                    break
+        boxes = merge_touching(boxes)
         ids = []
         for k, b in enumerate(sorted(boxes, key=lambda b: (b[0] + b[1]) / 2)):
             i = len(self.m["bones"]) + len(self.objects)
@@ -1346,22 +1322,63 @@ BIT = 8.0        # a part whose lowest point is this far above the floor, with n
 ADRIFT = 40.0    # parts farther than this from all the rest of their piece (units: 0.4 m) hang in the air beside it
 
 
+def merge_touching(boxes):
+    """`split`'s and `outlines`' joining: the first pair of boxes (the lowest i, then the lowest j after it) whose outlines touch within 2 units
+    is one box (i's place, the two's triangles in that order), again until none touch. The same pairs in the same order as testing every pair
+    after each join, but a row is one numpy comparison of a box with all after it, and after a join only what the grown box can newly touch is
+    looked at: the boxes before it touched nothing, so they are compared with it alone."""
+    import numpy as np
+    start, recheck = 0, None
+    while len(boxes) > 1:
+        a = np.array([b[:4] for b in boxes], dtype=np.float64)
+        found = None
+        if recheck:
+            g = a[recheck]
+            before = (a[:recheck, 0] <= g[1] + 2) & (g[0] <= a[:recheck, 1] + 2) & (a[:recheck, 2] <= g[3] + 2) & (g[2] <= a[:recheck, 3] + 2)
+            if before.any():
+                found = (int(before.argmax()), recheck)
+        if found is None:
+            for i in range(start, len(boxes) - 1):
+                r = slice(i + 1, None)
+                hit = (a[i, 0] <= a[r, 1] + 2) & (a[r, 0] <= a[i, 1] + 2) & (a[i, 2] <= a[r, 3] + 2) & (a[r, 2] <= a[i, 3] + 2)
+                if hit.any():
+                    found = (i, i + 1 + int(hit.argmax()))
+                    break
+        if found is None:
+            break
+        i, j = found
+        x, y = boxes[i], boxes[j]
+        boxes[i] = [min(x[0], y[0]), max(x[1], y[1]), min(x[2], y[2]), max(x[3], y[3]), x[4] + y[4]]
+        del boxes[j]
+        start, recheck = i, i
+    return boxes
+
+
 def adrift(boxes, vol):
     """BL-3290: parts are judged together with what is near them, not one by one: a pile of books hanging over a desk is
     several parts that each seem to hold the next one up, and one of them may be the largest single part of a desk made of
     many small ones. Boxes closer than ADRIFT to one another are one cluster; a cluster off the floor and under a quarter of
     the largest cluster's box is left off whole. Returns the boxes that stay."""
-    def near(a, b):
-        return all(a[i] <= b[i + 1] + ADRIFT and b[i] <= a[i + 1] + ADRIFT for i in (0, 2, 4))
-    clusters = []
-    for b in boxes:
-        mine, rest = [b], []
-        for c in clusters:
-            if any(near(b, o) for o in c):
-                mine += c
+    import numpy as np
+    n = len(boxes)
+    a = np.array([b[:6] for b in boxes], dtype=np.float64).reshape(-1, 6)
+    owner = np.full(n, -1, dtype=np.int64)      # the cluster each box seen so far is in
+    held, made = [], 0      # the clusters in the order the one by one version keeps them: (id, the boxes' places)
+    for k in range(n):
+        hit = np.ones(k, dtype=bool)
+        for i in (0, 2, 4):
+            hit &= (a[k, i] <= a[:k, i + 1] + ADRIFT) & (a[:k, i] <= a[k, i + 1] + ADRIFT)
+        hit_ids = set(owner[:k][hit].tolist())
+        mine, rest = [k], []
+        for cid, members in held:
+            if cid in hit_ids:
+                mine += members
             else:
-                rest.append(c)
-        clusters = rest + [mine]
+                rest.append((cid, members))
+        owner[mine] = made
+        held = rest + [(made, mine)]
+        made += 1
+    clusters = [[boxes[i] for i in members] for _, members in held]
     spans = [[(max if i % 2 else min)(b[i] for b in c) for i in range(6)] for c in clusters]
     main = max(vol(s) for s in spans)
     return [b for c, s in zip(clusters, spans) if s[2] <= BIT or vol(s) >= main / 4 for b in c]

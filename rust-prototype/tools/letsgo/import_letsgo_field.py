@@ -45,7 +45,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, mips, standing_glb  # noqa: E402
+import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, mips, standing_glb  # noqa: E402
 import stand_in  # noqa: E402
 import drop_ground  # noqa: E402
 import walk_ground  # noqa: E402
@@ -1046,6 +1046,7 @@ def water_cut(tx, tz, cells, extent):
     return cut
 
 
+SEA_BED_UNDER = 0.3      # tiles: a laid sea's bed lies this far under its plane (the Sevii islands' made cliffs stand down to it)
 SEA_LEVEL = -0.5      # Let's Go's sea, in every area's sea file: the datum
 PLATEAU = 0.5      # a map whose model went up more than this takes its water up with it (the plateau rule); anything less leaves the water where Let's Go put it
 
@@ -2555,6 +2556,19 @@ def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None):
         parts = [p for p in t['parts'] if p['kind'] == 'tree']
         if not parts:
             continue
+        if trim is not None:
+            # viridian-canopy (BUG-36ea3b24): a trunk that stands over its own crown (Let's Go's camera never shows the top) ends in the crown
+            tx0, tz0 = md['root'][0], md['root'][1]
+            dy_t = thing_dy(t)
+            line, tall = area_rules.tall_trunk_plan(t['parts'], lambda x, z, dy=dy_t: ground_final(x, z) - dy)
+            for tri in tall:
+                key = area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE)
+                if min(v[1] for v in tri) >= line:
+                    trim.add(key)
+                else:
+                    md.setdefault('trim_clip', {})[key] = line / SCALE      # it runs from under the line to over it: cut at the line, never dropped
+            if tall:
+                log(f'{mid}: a tree\'s trunk stands over its crown: {len(tall)} trunk triangle(s) above the crown cut away (viridian-canopy)')
         tx, tz = (sum(p['centre'][i] for p in parts) / len(parts) for i in (0, 1))
         if area_rules.walkable(fm, round(tx), round(tz)):
             # SF-5 takes a tree whose middle stands on a cell one walks on; its crown is still cut where it hangs below head height over a
@@ -2639,6 +2653,7 @@ def scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprint
         aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints, entry_cells)
     if wants_tree_fits(cave, north):
         md['trim'] = set()
+        md['trim_clip'] = {}
         aparts = tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, md['trim'])
     md['fence_trim'] = fence_trim_of(md, aparts, fm, ground_final, mid)
     if md['fence_trim']:
@@ -4404,6 +4419,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         if cut_mark is not None:
             tile_squares = ground_cut.Squares(ground_cut.mark_squares(cut_mark, res))
             walls_gone = terrain.wall_keys_that_go(md['rec']['m'], md['root'], False, lambda tri, sq=tile_squares: ground_cut.fully_cut(tri, sq))
+        clip_line = md.get('trim_clip') or {}
+        def tree_clip(name, c, clip_line=clip_line):
+            # viridian-canopy: a trunk triangle over the crown's line that starts under it is cut there (gf2glb.clip_below), not dropped
+            return clip_line.get(area_rules.tri_key(c[0], c[1], c[2])) if clip_line and scenery_kinds.kind(name, md['cave']) == 'tree' else None
         def drop(name, c, seam=md['seam'], tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes, trim=trim, fence_trim=fence_trim):
             x, z = c[0] * s + tx, c[1] * s + tz
             # C39 (Q1, 12-08): a tree, hedge or boulder is judged at a seam by its foot (gf2glb.tri_info's last): the model on the foot's side
@@ -4471,7 +4490,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                       if md['cave'] else (lambda n, ny, marked=bool(mark_squares_model): seam_cut_material(n) and not (marked and scenery_kinds.standing_piece(n) == 'boulder'))) if cuts else None
         band = (lambda x, z, tx=tx, tz=tz: blend_at(fm, band_residuals, x * s + tx, z * s + tz) / s) if band_residuals else None
         gf2glb.SEATED[0] = 0
-        info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, water_lift=own_water_lift(md.get('own_sea'), (bridge_o if firered else md['offset'] + map_offset), bool(border_sea_cells(fm, maps, open_edge=True) & set(W_cells))),
+        info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, tree_clip=tree_clip, lift=lift, water_lift=own_water_lift(md.get('own_sea'), (bridge_o if firered else md['offset'] + map_offset), bool(border_sea_cells(fm, maps, open_edge=True) & set(W_cells))),
                               water_to=sea_water_to(bool(md.get('own_sea')) and not stand and 'sea_root' not in md and bool(border_sea_cells(fm, maps, open_edge=True) & set(W_cells))), shift=md['shift'], skip_parts=skip,
                               water_level=lake_level_at(lake_levels(bool(md.get('own_sea')) and not (stand or 'sea_root' in md), fm, grid, res, sea=border_sea_cells(fm, maps, open_edge=True) & set(W_cells)), tx, tz),
                               open_cut=cuts, cut_ground=cut_ground,
@@ -4490,10 +4509,12 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         del gf2glb.FOLD_LINES[:]
         if gf2glb.SEATED[0]:
             log(f'{mid} {md["row"]["model"]}: C39b: {gf2glb.SEATED[0]} part(s) set down on the ground the levelling reshaped')
+    rock_cells = []      # BUG-2561de2a: the made cliff's cells, for the camera boom (heights `made_rock`)
     if stand:
         built = world_fit.building_cells(fm, world_fit.building_boxes([t for e in entries_out if e.get('building') for t in world_fit.glb_triangles(
             os.path.join(out, os.path.basename(e['path'])), materials=True)]))
         entries_out.append(sevii_ground(mid, fm, models, stand[0]['rec'], lambda x, z: terrain.sample(res, grid, x, z), out, built, log))
+        rock_cells = made_rock_cells(fm, built)
     sea_levels = []      # R1b: the flat plane of each water file written for this map
     water_written = []   # the level each area water file was given, and whether the plateau rule (or a river's bank) lifted it: `record_water_levels`
     # SF-9: water cells the models leave dry take the water files of the models' areas.
@@ -4526,7 +4547,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 # the sea kept by triangle lies only on FireRed's water cells (and under its bridges) inside the map, on every map
                 cut = water_cut(tx, tz, sea_cells(set(W_cells) | set(under_bridge) | wet_land_cells(fm), model_wet, down), (w, h))
                 to_datum = sea_water_to(joined and not laid and river_up is None)      # BUG-18d92d0a: the sea's sheet stands ON the datum, wherever its file was authored
-                info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root_, drop=drop, cut=cut, lift=(lambda x, z, d=down / SCALE: d) if (down or to_datum is not None) else None,
+                info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root_, drop=drop, tree_clip=tree_clip, cut=cut, lift=(lambda x, z, d=down / SCALE: d) if (down or to_datum is not None) else None,
                                      water_to=to_datum, band=sea_band, band_ground=(lambda n: scenery_kinds.kind(n) == 'water') if sea_band else None)
                 if without_meshes(dst, info):
                     log(mid, 'water from', area_, name, 'no water cell of this map is in it: no scene listed', info)
@@ -4683,6 +4704,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         log(f'{mid}: {len(bare)} dry sample(s) nothing of the map draws, drawn by the game (BUG-7fe14cbb)'
             + (f': cells {sorted({(i // res, j // res) for j, i in bare})[:12]}' if bare else ''))
     heights = dict(res=res, width=w, height=h, grid=grid, trees=kept_trees if firered else [])
+    if rock_cells:
+        heights['made_rock'] = rock_cells
     heights['ponds'] = [dict(level=p['level'], cells=[list(c) for c in sorted(p['set'])]) for p in ponds]
     if on_sea:
         heights['water'] = min(sea_levels)      # SV-8: a swimmer's water line is the sea's surface (models.rs Scenery::surface), not the bed
@@ -5068,6 +5091,12 @@ def sevii_wall_cell(fm, x, z, built=()):
     return fm['tiles'][z][x] == 'X' and (x, z) not in built and area_rules.fill_kind(fm, x, z) == 'rock'
 
 
+def made_rock_cells(fm, built=()):
+    """BUG-2561de2a: [[x, z]] of the cells sevii_ground draws as a cliff wall, written to the height file as `made_rock`: the game's camera boom stops at them (`clear_boom`),
+    as the cover the same cells carry would let it pass them as a thing that fades."""
+    return [[x, z] for z in range(len(fm['tiles'])) for x in range(len(fm['tiles'][0])) if sevii_wall_cell(fm, x, z, built)]
+
+
 def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print):
     """SV-3, SV-4 outdoors: the ground of a Sevii island map, one glb. Every cell one walks on stands on FireRed's ground (`ground`)
     in the donor's picture of the cell's class (stand_in.cell_class, stand_in.class_pictures) at the donor's own rate for it, a mesh
@@ -5111,7 +5140,8 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print):
         ways_ = area_rules.ways_in(fm)      # a door or a warp in a wall keeps its flat face: the sides facing a way in stand plain (no lean, no bend, no lip's overhang)
         plain_ = {(x, z, (dx, dz)) for z in range(h) for x in range(w) if rock(x, z) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)) if (x + dx, z + dz) in ways_}
         made_, meshes_, grid_ = cliff_mesh.mesh_faces(fm, ground, looks, rock, templates, made_faces=stand_in.made_faces, wall_runs=stand_in.wall_runs,
-                                                      grass=lambda x_, z_: stand_in.cell_class(fm, x_, z_) == 'grass', plain=plain_)      # BUG-a30905d0: only a lowest band on grass wears the green piece
+                                                      grass=lambda x_, z_: stand_in.cell_class(fm, x_, z_) == 'grass', plain=plain_,
+                                                      water=lambda x_, z_: fm['tiles'][z_][x_] == 'W', bed=SEA_LEVEL - SEA_BED_UNDER)      # BUG-6660a320: a side beside water stands down to the bed      # BUG-a30905d0: only a lowest band on grass wears the green piece
         log(f"{mid}: the walls are the donor's cliff pieces on one band grid: {grid_['n']} bands of {grid_['bh']:.3f} to the wall height, {grid_['steps']} sides between walls of two heights, {sum(len(v) for v in meshes_.values())} triangles")
     else:
         made_ = stand_in.terraced_faces(fm, ground, looks, rock)      # the donor has no cliff pieces: the hillside in terraces (made_faces' one face when it has one cliff picture)
@@ -6151,6 +6181,7 @@ def wet_unit(unit):
     try:
         wet_rules.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)
         wet_rules.record_tops(out, mid, maps_[mid], log=lines.append)
+        riser_skirt.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # BUG-566bf2ad: the skirt under an open rim, the map's own files only
         entry = json.load(open(path, encoding='utf-8'))[mid]
     finally:
         wet_rules.MANIFEST = 'scenery.json'

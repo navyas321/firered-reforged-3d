@@ -1238,6 +1238,22 @@ def cut_outside_squares(xz, squares):
     return [[tuple(float(w) for w in ws) for ws in poly] for poly in pieces], True
 
 
+def clip_below(ys, line):
+    """viridian-canopy: the part of a triangle (corner heights `ys`) at or under the height `line`, as one polygon of barycentric weights of its
+    corners (the corner itself where it lies under, a new point on the edge where the edge crosses the line), [] when it lies wholly over."""
+    out = []
+    for i in range(3):
+        j = (i + 1) % 3
+        wi = tuple(1.0 if q == i else 0.0 for q in range(3))
+        wj = tuple(1.0 if q == j else 0.0 for q in range(3))
+        if ys[i] <= line:
+            out.append(wi)
+        if (ys[i] <= line) != (ys[j] <= line):
+            k = (line - ys[i]) / (ys[j] - ys[i])
+            out.append(tuple((1.0 - k) * wi[q] + k * wj[q] for q in range(3)))
+    return [out] if len(out) >= 3 else []
+
+
 def cut_face_triangles(pieces, corner_ids, mix):
     """The triangles that replace a face cut into `pieces` (polygons of barycentric weights of its corners `corner_ids`): each polygon's vertices are made
     by `mix(corner_ids, weights)` and fanned from its first. None for a face the importer did not cut (`pieces` None): it is left as it is."""
@@ -1299,7 +1315,7 @@ def two_sided(mat, mask):
 
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, water_lift=None, shift=None,
             skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, stand=None, authored=None, cut=None, band=None, band_ground=None, crowns=True,
-            under=None, bridge_band=None, seat_moves_only=False, rock_all=False, water_to=None, water_level=None):
+            under=None, bridge_band=None, seat_moves_only=False, rock_all=False, water_to=None, water_level=None, tree_clip=None):
     """cut(material, ((x, z) of the three corners in model units)) -> None (the face is drawn whole) or the polygons of it to draw, each a list of
     barycentric weights of the corners ([] draws none): the face is replaced by those pieces, their vertices made between the corners' own
     (position, normal, pictures, colour). The face is asked only when `drop` has kept it (vermilion-canal-over-land-row14: tile_clip.clip_to_cells).
@@ -1709,6 +1725,24 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     if pieces is None:
                         continue
                     face_cuts[(pi, t)] = cut_face_triangles(pieces, (a, b2, c), _mix_cut)
+        if tree_clip is not None:
+            # viridian-canopy: a trunk triangle that runs from under the crown to above it is cut at the line `tree_clip(material, tri_info)` names
+            # (model units; None: whole): the part under the line is drawn, its new corners made between the old ones (picture and colour carried).
+            for pi, poly in enumerate(mesh['polys']):
+                name = m['materials'][poly['material']]['name'] or ''
+                f = poly['faces']
+                for t in range(0, len(f) - 2, 3):
+                    a, b2, c = f[t], f[t + 1], f[t + 2]
+                    if a in gone or (pi, t) in face_cuts or (pi, t) in flagged or (pi, t) in cuts or (pi, t) in opened:
+                        continue
+                    info = tri_info(cols, (a, b2, c), whole_at.get((pi, t)))
+                    if drop is not None and drop(name, info):
+                        continue
+                    line = tree_clip(name, info)
+                    if line is None:
+                        continue
+                    pieces = clip_below([cols[0][a][1], cols[0][b2][1], cols[0][c][1]], line)
+                    face_cuts[(pi, t)] = cut_face_triangles(pieces, (a, b2, c), lambda ids, w: mix_vertex(ids, w, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old))
         pa = g.acc(pos, 'VEC3', minmax=True)
         na = g.acc(nrm, 'VEC3')
         mask = light_mask(m, mesh, cols, texdir)
