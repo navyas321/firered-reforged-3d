@@ -1425,6 +1425,12 @@ def cut_ground(path, level_of, which=GROUND, edges=None, deep=None, above=None, 
                     wet = near & wetset
                     land = None if not wet or uses.get(nd['mesh'], 0) > 1 else tile_clip.clip_to_cells(corners, near - wet)
                     over = None if land is None else tile_clip.clip_to_cells(corners, wet)
+                    if over is None and wet and near <= wet and uses.get(nd['mesh'], 0) <= 1 and all(c in lvl for c in near) and len({lvl[c] for c in near}) > 1:
+                        # route22-slabs 2 (route22-strip-left): a sliver wholly over cells of DIFFERENT levels was judged by its middle cell alone: Route 23's cliff
+                        # slivers, 11 tiles long, stayed a metre over Route 22's low cells because their middle lay over its high terrace. Each part goes by its own cell.
+                        land = []
+                        over = [poly for c in sorted(near) for poly in (tile_clip.clip_to_cells(corners, {c}) or [])]
+
                     if over is None:
                         # on no water cell, on water cells alone, or one mesh several nodes draw: by its middle, as it always was (a FireRed water cell of a pond the game covers, `core`, is one: `whole`)
                         cx = sum(pos[k][0] for k in ks) / 3
