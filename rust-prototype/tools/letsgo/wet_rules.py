@@ -89,6 +89,56 @@ def lake_quad_level(cell, y, sea, tiles, lakes):
     return top if 0 < top - y < LAKE_QUAD_NEAR else y
 
 
+DUG_MIN = 0.12      # fuchsia-strip: the least a walked cell's ground may lie under the lowest way out of it to be a dug cell
+DUG_MAX = 0.5       # ... the most (a deeper hollow is a sunken place FireRed built, not a pit the model dug under walkable land)
+DUG_CELLS = 12      # ... the most cells one such hollow may have
+
+
+def dug_cells(fm, level, walk, wet=()):
+    """fuchsia-strip: the walkable cells Let's Go's own ground sinks under the land round them with no water over them (Fuchsia's wood-walled basin at (8..10,37), the
+    land round it at 0.24, its floor at -0.26): FireRed has flat land there, so the pen rule's no-dig applies without the pond. A DEPRESSION in the sense of a
+    priority flood: `level` is {cell: ground}, the flood starts at the walkable cells beside the map's edge or a cell that is not walked land (a blocked, water or
+    ledge cell, or `wet`), rising to the lowest way out; a cell with that way out DUG_MIN..DUG_MAX over its own ground is dug. A slope drains downhill and is never
+    dug; a hollow with more than DUG_CELLS cells is a valley and stays; a cave (MAP_TYPE_UNDERGROUND, whose floors dip by design) has none. -> {cell}"""
+    if fm.get('map_type') == 'MAP_TYPE_UNDERGROUND':
+        return set()
+    import heapq
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    cells = {c for c in walk if c in level and c not in wet}
+    out, heap, spill = set(), [], {}
+    for c in sorted(cells):
+        for n in ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1)):
+            if n not in cells:
+                if not (0 <= n[0] < w and 0 <= n[1] < h) or fm['tiles'][n[1]][n[0]] in 'WL' or n in wet:
+                    spill[c] = level[c]
+                    heapq.heappush(heap, (level[c], c))
+                    break
+    while heap:
+        k, c = heapq.heappop(heap)
+        if spill.get(c) != k:
+            continue
+        for n in ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1)):
+            if n in cells and n not in spill:
+                spill[n] = max(level[n], k)
+                heapq.heappush(heap, (spill[n], n))
+    deep = {c for c in cells if c in spill and DUG_MIN <= spill[c] - level[c] <= DUG_MAX}
+    seen = set()
+    for start in sorted(deep):
+        if start in seen:
+            continue
+        group, todo = set(), [start]
+        while todo:
+            c = todo.pop()
+            if c in group or c not in deep:
+                continue
+            group.add(c)
+            todo += [(c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1)]
+        seen |= group
+        if len(group) <= DUG_CELLS:
+            out |= group
+    return out
+
+
 def plan(fm, files, grid, res, lakes=()):
     """-> dict(raised=[((x, z), level, material)], dry={(x, z)}, water=[((x, z), level, material)], rates, layers): see the module text. A walkable cell under
     water with no dry walkable cell to take its level from stops with its name."""
@@ -113,6 +163,10 @@ def plan(fm, files, grid, res, lakes=()):
 
     walkable = {(x, z) for z in range(h) for x in range(w) if area_rules.walkable(fm, x, z) and fm['tiles'][z][x] != 'L'}
     wet = {c for c in walkable if any_sunk(*c)}
+    # fuchsia-strip: a walkable cell the model digs a dry basin on (no water over it) is land to FireRed, like the pen: it takes the walked land's level the same way.
+    ground_of = {c: sum(grid[j][i] for j, i in _cell_samples(c[0], c[1], res)) / (res * res) for c in walkable}
+    dug = dug_cells(fm, ground_of, walkable, wet)
+    wet |= dug
     # W1: outward from the dry walkable cells: a wet cell takes the lowest level of the cells with ground round it and the ground material of the first of them.
     level, material = {}, {}
     for (x, z) in sorted({(x, z) for z in range(h) for x in range(w)} - wet):
@@ -269,7 +323,7 @@ def plan(fm, files, grid, res, lakes=()):
     for c, lv in sorted(shore_levels(level, tops, walk_dry, shallow).items()):
         if c in material:
             raised.append((c, lv, material[c]))
-    return dict(raised=raised, lowland=lowland, dry=dry, water=water, rates=rates, layers=layers, sea=sea, deep=deep, land=dict(material))
+    return dict(raised=raised, dug=sorted(dug), lowland=lowland, dry=dry, water=water, rates=rates, layers=layers, sea=sea, deep=deep, land=dict(material))
 
 
 def past_water(fm, maps):
