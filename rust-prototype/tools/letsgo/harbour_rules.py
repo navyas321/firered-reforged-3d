@@ -486,6 +486,21 @@ def corner_height(res, grid, tiles, cx, cz, dx, dz):
     return terrain.sample(res, grid, x, z)
 
 
+QUAD_OVER = 0.05      # how far a walk quad may stand over the grid at a sample inside its own cell
+
+
+def quad_over_samples(res, grid, cx, cz, h):
+    """True when the walk quad of cell (cx, cz) with corner heights `h` (corners in the order write_walk lays them, two triangles split on the corner
+    0 to corner 2 line) stands more than QUAD_OVER over the grid at a sample inside the cell: the player stands on the grid, so he would be under it."""
+    for k in range(res):
+        for m in range(res):
+            u, v = (k + 0.5) / res, (m + 0.5) / res
+            y = h[0] + (h[1] - h[0]) * (u - v) + (h[2] - h[0]) * v if v <= u else h[0] + (h[3] - h[0]) * (v - u) + (h[2] - h[0]) * u
+            if y - terrain.sample(res, grid, cx - 0.5 + u, cz - 0.5 + v) > QUAD_OVER:
+                return True
+    return False
+
+
 def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tiles=None):
     """`<map>_walk.glb`: one quad per cell at the walking height of its corners, in the material (picture) of the walk surface it was taken from.
     `flat` ({cell: y}): a cell in it is drawn flat at that height (a pond's bed), not at the grid's.
@@ -515,13 +530,24 @@ def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tile
         rate = r[0] if r else (1.0, 0.0, 0.0, 1.0)
         pos, uvs, nrm, idx = [], [], [], []
         for cx, cz in cells:
-            base = len(pos)
-            for dx, dz in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)):
-                x, z = cx + dx, cz + dz
-                pos.append((x, (flat[(cx, cz)] if flat and (cx, cz) in flat else corner_height(res, grid, tiles, cx, cz, dx, dz) + lift), z))
-                uvs.append((rate[0] * x + rate[1] * z, rate[2] * x + rate[3] * z))
-                nrm.append((0.0, 1.0, 0.0))
-            idx += [base, base + 2, base + 1, base, base + 3, base + 2]
+            corners = [(cx + dx, (flat[(cx, cz)] if flat and (cx, cz) in flat else corner_height(res, grid, tiles, cx, cz, dx, dz) + lift), cz + dz)
+                       for dx, dz in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5))]
+            if not (flat and (cx, cz) in flat) and quad_over_samples(res, grid, cx, cz, [c[1] for c in corners]):
+                # The quad stands over the ground the player is stood on inside this cell (a shore: the corners read the land beside it, the cell's own
+                # samples are lower): laid on the grid's own sample lattice, each vertex at the grid's height, so no sample of it is over the player.
+                xs = [cx - 0.5] + [cx - 0.5 + (k + 0.5) / res for k in range(res)] + [cx + 0.5]
+                zs = [cz - 0.5] + [cz - 0.5 + (k + 0.5) / res for k in range(res)] + [cz + 0.5]
+                quads_at = [[(xs[a], terrain.sample(res, grid, xs[a], zs[b]) + lift, zs[b]) for a, b in ((a0, b0), (a0 + 1, b0), (a0 + 1, b0 + 1), (a0, b0 + 1))]
+                            for b0 in range(len(zs) - 1) for a0 in range(len(xs) - 1)]
+            else:
+                quads_at = [corners]
+            for four in quads_at:
+                base = len(pos)
+                for x, y, z in four:
+                    pos.append((x, y, z))
+                    uvs.append((rate[0] * x + rate[1] * z, rate[2] * x + rate[3] * z))
+                    nrm.append((0.0, 1.0, 0.0))
+                idx += [base, base + 2, base + 1, base, base + 3, base + 2]
         mesh_prims.append(dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc(nrm, 'VEC3'), TEXCOORD_0=g.acc(uvs, 'VEC2')),
                                indices=g.acc(idx, 'SCALAR', comp=5125, target=34963),
                                material=mi, mode=4))

@@ -84,6 +84,53 @@ def edge_level(fm, grid, res, maps, made, log=print, later=(), water=None, fixed
     return offset, [(c, cells) for c, cells in left if any(abs(r) > 0.005 for _, r in cells)]
 
 
+def walk_residuals(fm, maps, residuals, res):
+    """BUG-3ef82d8b: the seam blend is for the walk. `residuals` as edge_level returns them ([(connection, [(k, r)])], k the edge sample's place
+    along the edge in tiles) with r = 0.0 on every sample whose edge cell pair is not open (world_fit.shared_edge's `both` false), except
+    (1) a run of not-open cells of at most 2 between two open cells keeps its residual, interpolated between the two (no one-tile notch between
+    two walk rows) and (2) the kept run is widened by one sample at each end (the side slope starts outside the walk cell). A blocked row is
+    then not reshaped: the map keeps its own level there and the step stands at the seam, which the hole ground's skirt draws."""
+    out = []
+    for c, cells in residuals:
+        nb = maps.get(c['map'])
+        if nb is None or not cells:
+            out.append((c, list(cells)))
+            continue
+        horizontal = c['direction'] in ('up', 'down')
+        is_open = {(a[0] if horizontal else a[1]): both for a, _, both in world_fit.shared_edge(fm, nb, c)}
+        ordered = sorted(cells)
+        cell_of = [int(round(k)) for k, _ in ordered]
+        kept = [is_open.get(n, False) for n in cell_of]
+        # A blocked run of 1 or 2 cells with an open cell on each side is bridged.
+        n = len(ordered)
+        i = 0
+        while i < n:
+            if kept[i]:
+                i += 1
+                continue
+            j = i
+            while j < n and not kept[j]:
+                j += 1
+            run_cells = {cell_of[q] for q in range(i, j)}
+            consecutive = len(run_cells) == cell_of[j - 1] - cell_of[i] + 1
+            if 0 < i and j < n and len(run_cells) <= 2 and consecutive and cell_of[i] - cell_of[i - 1] == 1 and cell_of[j] - cell_of[j - 1] == 1:
+                (k0, r0), (k1, r1) = ordered[i - 1], ordered[j]
+                bridged = [(ordered[q][0], r0 + (r1 - r0) * (ordered[q][0] - k0) / (k1 - k0)) for q in range(i, j)]
+                for q, (_, r) in zip(range(i, j), bridged):
+                    ordered[q] = (ordered[q][0], r)
+                    kept[q] = True
+            i = j
+        result = [(k, r if kept[q] else 0.0) for q, (k, r) in enumerate(ordered)]
+        # Widened by one sample at each end of a kept run, with the end sample's residual.
+        for q in range(n):
+            if kept[q]:
+                for nq in (q - 1, q + 1):
+                    if 0 <= nq < n and not kept[nq]:
+                        result[nq] = (ordered[nq][0], ordered[q][1])
+        out.append((c, result))
+    return out
+
+
 # The height map's first sample row stands half a sample step inside a map's edge (blend_edges: (j + 0.5) / res - 0.5, res 4 here): the fall-off starts there, so that row, the
 # nearest ground to the neighbour, takes the whole residual. Starting it at the edge itself left 0.125 / rows of the residual as a step at every seam
 # whose residual is large (Lavender to Route 12: 0.22).

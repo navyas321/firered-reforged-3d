@@ -250,7 +250,7 @@ pub struct Data {
     /// MP-1: FireRed's base PP of each move whose PP Modern's numbers changed, to go back to.
     #[serde(skip)]
     firered_pp: HashMap<u16, u8>,
-    /// MA-W (MM-13): Let's Go's level-up lists for the kinds numbered 1 to 151 (added_moves::add_to), read under MODERN
+    /// MA-W (MM-13): the newest games' level-up lists for the kinds numbered 1 to 386 (D-1277) (added_moves::add_to), read under MODERN
     /// BATTLES only (`level_up_moves`).
     #[serde(skip)]
     pub modern_learnsets: HashMap<u16, Vec<[u16; 2]>>,
@@ -375,8 +375,8 @@ impl Data {
         data
     }
     /// MA-W (MM-13): a kind's level-up list under the rules this data follows (`modern_numbers`, the save's MODERN
-    /// BATTLES row, Session::follow_rules): under MODERN BATTLES a kind numbered 1 to 151 learns by Let's Go's list;
-    /// otherwise, and for every other kind, FireRed's own list, unchanged. In the list's order, by level.
+    /// BATTLES row, Session::follow_rules): under MODERN BATTLES a kind numbered 1 to 386 learns by the newest games' list it has
+    /// (D-457, D-1277); otherwise FireRed's own list, unchanged. In the list's order, by level.
     pub fn level_up_moves(&self, species: u16) -> &[[u16; 2]] {
         if self.modern_numbers {
             if let Some(list) = self.modern_learnsets.get(&species) {

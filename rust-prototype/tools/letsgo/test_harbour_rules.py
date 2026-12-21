@@ -450,3 +450,37 @@ def test_the_setup_row_for_the_quay_corners_names_the_two_harbour_maps_measured(
     row = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
                                       'harbour-quay-corners-stand-at-the-land.json'), encoding='utf-8'))
     assert sorted(row['areas']) == ['ssanne_exterior', 'vermilion'] and row['at'] == '1.2.2'
+
+
+class WalkQuadUnderPlayer(unittest.TestCase):
+    """The walk quad of a cell never stands above the ground the player is stood on inside that cell (Pallet's shore (7, 16): the quad was -0.26..-0.05
+    over a player at -0.5, 24 samples of every way under the drawn ground, 0.41 at worst): a cell whose four corners read the grid higher than its own
+    samples is laid on the grid's sample lattice instead."""
+
+    RES = 2
+
+    def read(self, grid, cells, w=3, h=3):
+        import world_fit
+        path = os.path.join(tempfile.mkdtemp(), 'walk.glb')
+        hr.write_walk(path, [(c, 'rock01_com') for c in cells], {}, [], grid, self.RES)
+        over = {}
+        for _, _, tri in world_fit.glb_triangles(path, materials=True):
+            for j, i, y in terrain.cover(tri[0], tri[1], tri[2], self.RES, w * self.RES, h * self.RES):
+                over[(j, i)] = max(over.get((j, i), -9.0), y - grid[j][i])
+        return over
+
+    def test_a_cell_whose_centre_is_lower_than_its_corners_is_not_drawn_over_the_player(self):
+        grid = [[0.0] * 6 for _ in range(6)]
+        for j in (2, 3):
+            for i in (2, 3):
+                grid[j][i] = -0.5                              # the shore's pit in the middle cell
+        over = self.read(grid, [(1, 1)])
+        self.assertEqual(sorted(over), [(j, i) for j in (2, 3) for i in (2, 3)])
+        self.assertLessEqual(max(over.values()), 0.05, over)
+
+    def test_a_cell_that_already_follows_its_grid_is_written_as_before(self):
+        import world_fit
+        grid = [[0.0] * 6 for _ in range(6)]
+        path = os.path.join(tempfile.mkdtemp(), 'walk.glb')
+        hr.write_walk(path, [((1, 1), 'rock01_com')], {}, [], grid, self.RES)
+        self.assertEqual(len(world_fit.glb_triangles(path, materials=True)), 2, 'one quad, two triangles')
