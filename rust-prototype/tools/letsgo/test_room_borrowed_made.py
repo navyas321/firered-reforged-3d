@@ -71,3 +71,26 @@ def test_the_table_makes_the_pieces_the_models_have_no_part_for_and_only_those()
     for r in t["made_by_rule"]:
         counts[r["kind"]] = counts.get(r["kind"], 0) + 1
     assert counts["drinks fridge"] == 9 and counts["poster"] == 9 and counts["pillar"] == 8 and counts["vent"] == 5 and counts["picture"] == 3
+
+
+def test_an_escalator_is_a_belt_of_treads_that_reaches_what_it_leads_to(tmp_path):
+    assert rooms.made_how_for("escalator up") == "escalator_up" and rooms.made_how_for("escalator down") == "escalator_down"
+    assert "escalator_up" in rooms.COLOURED and "escalator_down" in rooms.COLOURED
+    for w, d in ((1.0, 2.0), (1.0, 3.0)):
+        up, down = str(tmp_path / f"up{d}.glb"), str(tmp_path / f"down{d}.glb")
+        rooms.escalator_up_piece(up, w, d)
+        rooms.escalator_down_piece(down, w, d)
+        lo, hi = _box(up)
+        assert abs(lo[1]) < 1e-6 and hi[1] >= 0.9 * 2.8, "a way up reaches the height it leads to (room_cover REACH)"
+        assert hi[0] - lo[0] <= w + 1e-6 and hi[2] - lo[2] <= d + 1e-6
+        lo, hi = _box(down)
+        assert lo[1] <= -0.9 * 2.8 and 0.5 < hi[1] < 1.2, "a way down sinks from the floor, its rails standing over it"
+
+
+def test_the_table_makes_every_centers_escalators_and_none_is_borrowed():
+    t = table()
+    ups = [r for r in t["made_by_rule"] if r["kind"] == "escalator up"]
+    downs = [r for r in t["made_by_rule"] if r["kind"] == "escalator down"]
+    assert len(ups) == 15 and len(downs) == 19 and all(r["how"] == "escalator_up" for r in ups) and all(r["how"] == "escalator_down" for r in downs)
+    assert rooms.made_how(t, "ViridianCity_PokemonCenter_2F", "escalator down") == "escalator_down"
+    assert rooms.made_how(t, "VermilionCity_PokemonCenter_1F", "escalator up") == "escalator_up"
