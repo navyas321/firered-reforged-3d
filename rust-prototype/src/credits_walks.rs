@@ -348,8 +348,19 @@ fn the_viridian_gym_leads_from_its_door_to_giovanni() {
     eprintln!("giovanni: {maps:?}");
 }
 
-/// The maps whose masters stand on or beyond the sea: reached surfing, which is not walked on foot here.
-const SURF_ROUTES: [&str; 4] = ["route19", "route20", "route21_north", "route21_south"];
+/// The maps whose masters stand where this walk, on foot and with no item, cannot go, and what stops it. Each is walked by its own story walk (story_ways_tests.rs)
+/// or is a move away from it; the walk here is only the ground and the warps.
+const GATED: [(&str, &str); 9] = [
+    ("route19", "the sea: crossed surfing"),
+    ("route20", "the sea: crossed surfing"),
+    ("route21_north", "the sea: crossed surfing"),
+    ("route21_south", "the sea: crossed surfing"),
+    ("celadon", "a cut tree on the way to the south of the city"),
+    ("rocket_hideout_b2f", "the Hideout's doors, opened by the LIFT KEY and the floors' switches"),
+    ("route12", "SNORLAX, who sleeps on the way until the POKe FLUTE wakes him"),
+    ("route17", "the Cycling Road: ridden, the gate refuses a walker"),
+    ("route18", "the Cycling Road's far end: ridden"),
+];
 
 /// The Master Trainers (master-trainers.json, own-scenes.json MASTER_*, SHOWME_*): on the map each stands on, the cell in front of each is reached on foot from the map's
 /// own start by the game's step, so no title is out of reach by the ground (the eight of Route 23 and Victory Road had no cell at all).
@@ -398,12 +409,11 @@ fn every_master_trainer_can_be_walked_up_to() {
             let front = (a[0] + f.0, a[1] + f.1);
             if !dist.contains_key(&front) {
                 // Not on this map's own ground: the way may go through other maps (a house, a cave, a gate) and come back: the flood over every map's step from the start.
-                let flood = flooded.get_or_insert_with(|| explore(&world, at(&world, &map, spawn), 150_000));
+                let flood = flooded.get_or_insert_with(|| explore(&world, at(&world, &map, spawn), 400_000));
                 if flood.contains(&(map.clone(), front.0, front.1)) {
                     continue;
                 }
-                // The sea routes: FireRed's water is crossed on SURF, which this walk on foot has not (the sea cell of the Seafoam test sets its surfer).
-                if SURF_ROUTES.contains(&map.as_str()) {
+                if GATED.iter().any(|(m, _)| *m == map) {
                     continue;
                 }
                 stuck.push(format!("{map} kind {kind} at {a:?}: the cell in front is not reached from the start {spawn:?}"));
