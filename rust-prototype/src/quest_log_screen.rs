@@ -12,6 +12,11 @@ use super::{ui_tokens as t, Simulation};
 
 /// The share of the screen height each bar takes (percent).
 pub const BAR_PERCENT: f32 = 12.;
+/// The layers, by the field's own rule (ui_tokens: the HUD's chip and bar `FIELD_HUD_Z`, the text box `TEXT_BOX_Z`, the lists and menus above):
+/// the veil and the bars lie over the world and under every part of the field's own UI, the banner over them and still under the box.
+pub const VEIL_Z: i32 = t::FIELD_HUD_Z - 3;
+pub const BAR_Z: i32 = t::FIELD_HUD_Z - 2;
+pub const BANNER_Z: i32 = t::FIELD_HUD_Z - 1;
 /// The veil over the picture when it is all grey (alpha of a mid grey).
 pub const VEIL_ALPHA: f32 = 0.55;
 
@@ -151,7 +156,7 @@ pub(super) fn draw(
         return;
     }
     let full = Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() };
-    c.spawn((Veil, full, BackgroundColor(Color::srgba(0.5, 0.5, 0.5, VEIL_ALPHA * f.grey)), GlobalZIndex(1)));
+    c.spawn((Veil, full, BackgroundColor(Color::srgba(0.5, 0.5, 0.5, VEIL_ALPHA * f.grey)), GlobalZIndex(VEIL_Z)));
     for top in [true, false] {
         let mut n = Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(BAR_PERCENT), ..default() };
         if top {
@@ -159,7 +164,7 @@ pub(super) fn draw(
         } else {
             n.bottom = px(0.);
         }
-        c.spawn((Bar, n, BackgroundColor(Color::BLACK), GlobalZIndex(2)));
+        c.spawn((Bar, n, BackgroundColor(Color::BLACK), GlobalZIndex(BAR_Z)));
     }
     c.spawn((
         Banner,
@@ -168,6 +173,18 @@ pub(super) fn draw(
         TextColor(t::PAPER),
         Node { position_type: PositionType::Absolute, top: percent(2.), width: percent(100.), justify_content: JustifyContent::Center, ..default() },
         TextLayout::new_with_justify(Justify::Center),
-        GlobalZIndex(3),
+        GlobalZIndex(BANNER_Z),
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Over the world's backdrop, veil under bars under banner, all under the field's chip and bar (90), the text box (100) and the lists and menus.
+    #[test]
+    fn the_veil_and_bars_lie_under_the_text_box_and_the_field_hud() {
+        assert!(VEIL_Z > -100 && VEIL_Z < BAR_Z && BAR_Z < BANNER_Z);
+        assert!(BANNER_Z < t::FIELD_HUD_Z && t::FIELD_HUD_Z < t::TEXT_BOX_Z && t::TEXT_BOX_Z < t::CHOICE_Z && t::CHOICE_Z < t::MENU_Z);
+    }
 }

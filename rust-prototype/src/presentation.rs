@@ -736,7 +736,7 @@ pub(super) fn setup(
     });
     c.spawn((
         super::TextPanel,
-        GlobalZIndex(100),
+        GlobalZIndex(super::ui_tokens::TEXT_BOX_Z),
         Node {
             position_type: PositionType::Absolute,
             bottom: px(super::ui_tokens::TEXT_BOX_BOTTOM),

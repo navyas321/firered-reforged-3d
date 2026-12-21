@@ -425,6 +425,8 @@ pub const CHIP_TOP: f32 = 28.;
 pub const COLUMN_TOP: f32 = 84.;
 /// The menus draw above the HUD and the battle screen.
 pub const MENU_Z: i32 = 300;
+/// The field's text box (presentation.rs): over the field's chip and bar, under the lists a script asks (`CHOICE_Z`).
+pub const TEXT_BOX_Z: i32 = 100;
 /// The field's chip, prompt bar and hint (D-102): under the text box and the menus.
 pub const FIELD_HUD_Z: i32 = 90;
 /// The field's place chip: as high as the start menu's chips.
