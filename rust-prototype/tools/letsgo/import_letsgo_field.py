@@ -35,7 +35,6 @@ The rules (design SCENERY-fitted-ten-areas, WORLD-reads-as-it-plays):
 """
 import gc
 import glob
-import glb_stage
 import hashlib
 import struct
 import json
@@ -56,7 +55,8 @@ import ground_cut  # noqa: E402
 import decal_ground  # noqa: E402
 import ground_pictures  # noqa: E402
 import cliff_mesh  # noqa: E402
-import late_bare
+import glb_stage  # noqa: E402 (below the path line: Setup's Python is isolated)
+import late_bare  # noqa: E402
 import over_neighbour
 import fence_run
 import building_backs
