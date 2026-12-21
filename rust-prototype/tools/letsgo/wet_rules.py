@@ -2090,6 +2090,9 @@ def write_sea_apron(path, sea_path, sides, reach=SEA_REACH, fill=()):
     return dict(meshes=1, materials=len(out.j['materials']), images=len(out.j.get('images', [])), skipped=[])
 
 
+STAND_IN_GROUND = ('sevii_floor', 'sevii_top')     # the made Sevii islands' land (stand_in.py): not a Let's Go material name, so scenery_kinds does not know it as ground
+
+
 class GroundAt:
     """The heights of the ground the files draw at a place (`at(x, z)`): every triangle of a ground material (scenery_kinds.is_ground) that is
     no tree, hedge or boulder (scenery_kinds.standing_piece), found by cell."""
@@ -2099,7 +2102,7 @@ class GroundAt:
         for f in files:
             for _, mat, t in world_fit.glb_triangles(f, materials=True):
                 own = (mat or '').split('|')[0]
-                if not scenery_kinds.is_ground(own) or scenery_kinds.standing_piece(own) is not None:
+                if not (scenery_kinds.is_ground(own) or own.startswith(STAND_IN_GROUND)) or scenery_kinds.standing_piece(own) is not None:
                     continue
                 for cx in range(int(math.floor(min(v[0] for v in t))), int(math.floor(max(v[0] for v in t))) + 1):
                     for cz in range(int(math.floor(min(v[2] for v in t))), int(math.floor(max(v[2] for v in t))) + 1):
