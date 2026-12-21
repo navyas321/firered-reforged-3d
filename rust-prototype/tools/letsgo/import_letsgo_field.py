@@ -36,6 +36,7 @@ The rules (design SCENERY-fitted-ten-areas, WORLD-reads-as-it-plays):
 import gc
 import glob
 import hashlib
+import struct
 import json
 import math
 from fractions import Fraction
@@ -53,6 +54,7 @@ import walk_ground  # noqa: E402
 import ground_cut  # noqa: E402
 import decal_ground  # noqa: E402
 import cliff_mesh  # noqa: E402
+import over_neighbour
 import scene_ground  # noqa: E402
 import gate_join  # noqa: E402
 import tile_clip  # noqa: E402
@@ -96,7 +98,8 @@ _R17_STRIP_ROWS.update({z: (10, 11, 12) for z in (72, 73, 78, 79, 84, 85, 90, 91
 _R17_X17_ROWS = (72, 73, 78, 79, 84, 85, 90, 91)
 _R17_GROUND_X17 = "the model's road has no ground under all of the cell's height samples (rows 72-91 in pairs, x 17: listed by the v0.19.4 report, no cause measured beyond that)"
 _R17_NO_GROUND = {
-    **{(x, z): _R17_GROUND_END for z in range(4) for x in range(2, 15)},
+    **{(x, z): _R17_GROUND_END for z in range(2) for x in range(2, 15)},      # rows 2 and 3: Let's Go's own paving covers them (#1428) but for the five below
+    **{(x, 2): _R17_GROUND_END for x in range(10, 15)},
     **{(x, 158): _R17_GROUND_END for x in (8, 9, 10, 11, 13, 14, 15, 16)},
     **{(x, 159): _R17_GROUND_END for x in range(8, 17)},
     **{(x, z): _R17_GROUND_STRIP for z, xs in _R17_STRIP_ROWS.items() for x in xs},
@@ -729,6 +732,8 @@ def straighten_risers(fm, grid, level, res, cap=CENTRE_STEP, log=print, skip=(),
         if not cells:
             break
         for (x, z) in cells:
+            centre = terrain.sample(res, grid, x, z)
+            written = []
             for j in range(z * res, (z + 1) * res):
                 for i in range(x * res, (x + 1) * res):
                     if keep is not None and keep(i, j):
@@ -736,6 +741,13 @@ def straighten_risers(fm, grid, level, res, cap=CENTRE_STEP, log=print, skip=(),
                     v = height((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5)
                     if v is not None:
                         grid[j][i] = round(v, 3)
+                        written.append((i, j))
+            if made is not None and any(seam(i, j) for j in range(z * res, (z + 1) * res) for i in range(x * res, (x + 1) * res)):
+                # border-step-r22: a cell on a border whose neighbour is made keeps its centre exactly (the mean of its four middle samples moved by a sixteenth
+                # of the line's slope, which put a step settle_borders had left at 0.249 back to 0.256): what the line moved is given back to the cell's samples.
+                back = centre - terrain.sample(res, grid, x, z)
+                for i, j in written:
+                    grid[j][i] = round(grid[j][i] + back, 3)
         done |= cells
     if done:
         log(f"{fm['id']}: {len(done)} walked cell(s) the levelling moved held a step of over {cap} inside; their ground is the straight line between the cell centres")
@@ -3056,11 +3068,12 @@ def lane_census(mid, fm, table, rail_fenced, holes, res, log=print, filled=(), d
         report.append(f"{len(no_fence)} rail cell(s) with no fence {[list(c) for c in no_fence]}")
     if no_ground:
         report.append(f"{len(no_ground)} lane cell(s) with no Let's Go ground {[list(c) for c in no_ground]}")
-    if stale:
+    misses = len(report)
+    if stale:      # a name too many takes nothing away from the map: said, never a stop (12-21: it stopped a whole import after #1428 closed 21 of the holes)
         report.append(f"{len(stale)} cell(s) let off in MAPS that do not miss (take them out) {[list(c) for c in stale]}")
     for line in report:
         log(f"{mid}: lane census REPORT: {line}")
-    if report:
+    if misses:
         raise RuntimeError(f"{mid}: the lane census failed: " + '; '.join(report))
     return report
 
@@ -6307,6 +6320,43 @@ def one_level_per_body(out, manifest, maps_, log=print):
         os.replace(os.path.join(out, m + '_height.json') + '.part', os.path.join(out, m + '_height.json'))
 
 
+def over_neighbour_pass(out, manifest, maps_, mids, log=print):
+    """route22-slabs: EACH MAP DRAWS ITS OWN CELLS (over_neighbour.py). Past its edge, over a cell its neighbour draws itself (walked, or blocked and covered by the
+    neighbour's own height file) and more than 0.6 above the neighbour's ground, a map's ground and rock pieces are cut away; the trees, hedges and boulders that stood on
+    them go; the border gets its face where the cut leaves a step. A map the run did not make, a released map and a map with no height file are left; only the maps in
+    question and their neighbours have their height files read."""
+    heights = over_neighbour.Heights(out)
+    for m in sorted(manifest):
+        if (mids is not None and m not in mids) or m not in maps_ or (MAPS.get(m) or {}).get('released'):
+            continue
+        if not any(c['map'] in maps_ for c in maps_[m].get('connections') or ()) or heights.get(m) is None:
+            continue
+        owners = {}
+        level_of = over_neighbour.levels(maps_[m], maps_, heights, owners=owners)
+        if not level_of:
+            continue
+        files = [os.path.join(out, os.path.basename(e['path'])) for e in manifest[m]['scenes']
+                 if os.path.exists(os.path.join(out, os.path.basename(e['path']))) and not e.get('building') and over_neighbour.is_glb(os.path.join(out, os.path.basename(e['path'])))]
+        cut, trees, against = 0, 0, set()
+        for nb in sorted(set(owners.values())):
+            sub = {c: lv for c, lv in level_of.items() if owners[c] == nb}
+            n = sum(wet_rules.cut_ground(f, sub, which=seam_cut_material) for f in files)
+            if n:
+                against.add(nb)
+                cut += n
+                ground = wet_rules.GroundAt(files).at
+                for f in files:
+                    gone, _ = wet_rules.take_trees(f, sub, ground, kinds=('tree', 'hedge', 'boulder'))
+                    trees += len(gone)
+        for e in manifest[m]['scenes']:
+            f = os.path.join(out, os.path.basename(e['path']))
+            if f in files:
+                e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
+        if cut:
+            log(f'{m}: {cut} ground or rock piece(s) over a cell a neighbour draws, more than {over_neighbour.RISE} above its ground, cut away; {trees} standing piece(s) with them (route22-slabs)')
+            over_neighbour.border_face_file(out, m, maps_[m], manifest[m], maps_, heights, sorted(against), log=log)
+
+
 def water_then_walls(out, mids, log=print, step=lambda name: None):
     """BUG-18d92d0a part 6: the wet rules (water_pass) edit the scenes (a bed, a bank, cut sheets, raised land), and <map>_walls.json is read from the scenes as
     written, so the walls are written AFTER the water pass over the same maps, in every path of the import."""
@@ -6323,6 +6373,7 @@ def water_pass(out, log=print, mids=None):
     manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
     maps_ = world()
     todo = [m for m in manifest if (mids is None or m in mids) and m in maps_ and os.path.exists(os.path.join(out, m + '_height.json'))]
+    over_neighbour_pass(out, manifest, maps_, mids, log=log)      # route22-slabs: first, on the files as the parts wrote them; the entries are saved with the pass's own below
     one_level_per_body(out, manifest, maps_, log=log)
     # water-pass-parallel: a map's wet rules read its own files and world.json's tiles (`maps_`), never another map's file, and write its own files
     # and its own entry of scenery.json. So the maps go through the importer's ordered pool (memory gate and worker rule as every other step: par.run_ordered),

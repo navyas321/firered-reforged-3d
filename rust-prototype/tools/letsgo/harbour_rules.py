@@ -14,6 +14,8 @@ import os
 import struct
 import tempfile
 
+import numpy as np
+
 import area_rules
 import gf2glb
 import scenery_kinds
@@ -323,8 +325,55 @@ def _accessor(j, b, start, i):
     return [struct.unpack_from('<%d%s' % (comp, fmt), b, off + k * stride) for k in range(a['count'])]
 
 
+_NP_FORMAT = {5126: '<f4', 5125: '<u4', 5123: '<u2', 5121: 'u1'}
+
+
+def _accessor_np(j, b, start, i):
+    """An accessor as an array (count, components), read straight from the file's bytes (the strides are the file's)."""
+    a = j['accessors'][i]
+    v = j['bufferViews'][a['bufferView']]
+    comp = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3}[a['type']]
+    fmt = _NP_FORMAT[a['componentType']]
+    size = np.dtype(fmt).itemsize
+    stride = v.get('byteStride', size * comp)
+    off = start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
+    if a['count'] and off + (a['count'] - 1) * stride + comp * size > len(b):
+        raise struct.error('unpack_from requires a buffer of at least %d bytes' % (off + (a['count'] - 1) * stride + comp * size))
+    return np.ndarray((a['count'], comp), dtype=fmt, buffer=b, offset=off, strides=(stride, size))
+
+
 def triangles_uv(path):
-    """[(full material name, [(x, y, z) * 3], [(u, v) * 3] or None)] in the file's world, the order world_fit.glb_triangles has."""
+    """[(full material name, [(x, y, z) * 3], [(u, v) * 3] or None)] in the file's world, the order world_fit.glb_triangles has.
+    water-speed-3: the accessors are read as arrays and the node matrix is applied in float64 in the order the per-vertex sum always had
+    (((m0 x + m1 y) + m2 z) + m3), so every coordinate and picture value is the same float as triangles_uv_reference gives."""
+    j, b, start = _read(path)
+    out = []
+    children = {c for nd in j['nodes'] for c in nd.get('children', [])}
+    roots = j['scenes'][j.get('scene', 0)]['nodes'] if 'scenes' in j else [i for i in range(len(j['nodes'])) if i not in children]
+    stack = [(r, [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) for r in roots]
+    while stack:
+        i, parent = stack.pop()
+        nd = j['nodes'][i]
+        m = world_fit.mat_mul(parent, world_fit.node_matrix(nd))
+        if 'mesh' in nd:
+            for p in j['meshes'][nd['mesh']]['primitives']:
+                v = _accessor_np(j, b, start, p['attributes']['POSITION']).astype(np.float64)
+                x, y, z = v[:, 0], v[:, 1], v[:, 2]
+                cols = [m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)]
+                pos = list(zip(cols[0].tolist(), cols[1].tolist(), cols[2].tolist()))
+                uv = list(zip(*[c.tolist() for c in _accessor_np(j, b, start, p['attributes']['TEXCOORD_0']).astype(np.float64).T])) if 'TEXCOORD_0' in p['attributes'] else None
+                idx = _accessor_np(j, b, start, p['indices'])[:, 0].tolist() if 'indices' in p else list(range(len(pos)))
+                name = j['materials'][p['material']].get('name', '') if 'material' in p else ''
+                for t in range(0, len(idx) - 2, 3):
+                    ks = idx[t:t + 3]
+                    out.append((name, [pos[k] for k in ks], [uv[k] for k in ks] if uv else None))
+        for c in nd.get('children', []):
+            stack.append((c, m))
+    return out
+
+
+def triangles_uv_reference(path):
+    """The per-element reading triangles_uv replaced (water-speed-3); the tests hold the two equal. [(full material name, [(x, y, z) * 3], [(u, v) * 3] or None)] in the file's world, the order world_fit.glb_triangles has."""
     j, b, start = _read(path)
     out = []
     children = {c for nd in j['nodes'] for c in nd.get('children', [])}
