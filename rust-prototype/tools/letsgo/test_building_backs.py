@@ -100,3 +100,41 @@ def test_the_setup_row_lists_every_outdoor_map_with_an_arrow_way_into_a_room():
         if any(e['kind'] != 'cave' and imp.back_opening(fm, e) for e in entries):
             can.add(mid)
     assert can and can <= set(row['areas']), sorted(can - set(row['areas']))
+
+
+def _two_arrow_map():
+    """A 8 x 6 map: a south arrow warp (0x65) on (3, 3) and (4, 3); the entry's cells are those two."""
+    w, h = 8, 6
+    behaviours = [0] * (w * h)
+    behaviours[3 * w + 3] = behaviours[3 * w + 4] = 0x65
+    return dict(tiles=['.' * w] * h, behaviors=behaviours), dict(at=(3.5, 3.0), kind='house', cells=[(3, 3), (4, 3)], map='room')
+
+
+def test_an_opening_two_arrows_wide_is_centred_between_them():
+    import import_letsgo_field as imp
+    fm, e = _two_arrow_map()
+    o = imp.back_opening(fm, e)
+    assert o['side'] == 'down' and o['cells'] == [(3, 3), (4, 3)]
+    assert o['face'] == (3.5, 3.5)      # the middle of the two arrows' faces: one frame, both cells walk into it
+    one = dict(e, cells=[(3, 3)])
+    assert imp.back_opening(fm, one)['face'] == (3.0, 3.5) and imp.back_opening(fm, one)['cells'] == [(3, 3)]
+
+
+def test_the_back_and_its_host_are_one_box():
+    import world_fit
+    host = host_tris()
+    _, (gap, pieces) = back_of(host)
+    mats = [((), 'house01_com', t) for t in host] + [((), 'house01_com', t) for _, p in pieces for t in read_tris(p)]
+    mats = [(a, b, tuple(tri)) for a, b, tri in mats]
+    boxes = world_fit.building_boxes(mats)
+    assert len(boxes) == 1 and boxes[0][2] <= 3.55 and boxes[0][3] >= 10.99 and boxes[0][4] == 4.0      # one box z 3.5..11.0 with the host's top
+
+
+def test_a_way_in_with_no_host_takes_the_building_of_the_rooms_other_way_in():
+    """Structure only (the importer needs the game's files to run): the donor is looked for among the other maps' own entries that lead to the same room, taken whole at
+    scale 1 with its rear wall on the face, its door and sign left out, nothing made when there is none."""
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
+    assert "def make_donor_of(e_o, o_):" in src
+    assert "e2['map'] != e_o['map']" in src and "door_d['opening'] != side_o" in src
+    assert "scale=1.0, dy=dy_d, src=src_d, dst=o_['face'], axis=None" in src
+    assert "donor_glb = make_donor_of(e_o, o_)" in src
