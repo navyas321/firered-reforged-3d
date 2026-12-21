@@ -213,6 +213,7 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
         part = parts[j]
         part_out = os.path.join(work, 'part%d' % j, 'out')
         part_work = os.path.join(work, 'part%d' % j, 'work')
+        shutil.rmtree(os.path.join(work, 'part%d' % j), ignore_errors=True)      # what a run that died left (an edge marker of the old part) never stands for this one
         os.makedirs(part_out, exist_ok=True)
         os.makedirs(part_work, exist_ok=True)
         seeded = {}
