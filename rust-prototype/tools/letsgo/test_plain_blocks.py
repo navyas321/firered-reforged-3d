@@ -136,11 +136,35 @@ def long_hedge(key=(0, 5)):
     return dict(rock_slab((5, 5), 3.1, 0.7, 1.1, key=key), kind='tree')      # Vermilion's hedge: 3.1 x 0.7 x 1.1, a bush of the map's own
 
 
-def test_a_thing_that_would_be_shrunk_to_a_toy_to_fit_the_cell_is_no_low_thing():
-    # vermilion-quay-wedge (BUG-ff9383fb): the gangway's foot took a 3-cell hedge shrunk to a third, three loose green cubes 0.23 high
+def fills_of(cells):
+    return [dict(cell=[x, z], kind='rock', source=None) for x, z in cells]
+
+
+def test_a_run_of_three_blocked_cells_takes_the_hedge_once_at_its_own_size():
+    # vermilion-quay-wedge (R15, D-1313): the gangway's foot took one hedge shrunk to a third PER CELL, three loose green cubes; the run takes it once, whole
+    fm = stone_map(['XXX'], [105, 105, 105])
+    fills = fills_of([(0, 0), (1, 0), (2, 0)])
+    lows = area_rules.LowFills(fm, [('own', [thing_of(long_hedge())])], [], FLAT)
+    took = F.give_low_things(fills, lows, lambda f: True)
+    assert took == {(0, 0), (1, 0), (2, 0)}
+    by = {tuple(f['cell']): f for f in fills}
+    assert by[(1, 0)]['scale'] == 1.0 and by[(1, 0)]['low'] and by[(1, 0)]['source']['parts'] == [[0, 5]], 'the hedge at its own size on the run\'s middle cell'
+    assert by[(0, 0)]['source'] is None and by[(2, 0)]['source'] is None, 'the other cells of the run draw nothing of their own: the hedge covers them'
+
+
+def test_a_single_blocked_cell_still_takes_the_hedge_shrunk_to_fit_it():
     fm = stone_map(['X.'], [105, 0])
-    assert area_rules._inside_cell(thing_of(long_hedge())) < area_rules.LOW_MIN_SCALE
-    assert area_rules.LowFills(fm, [('own', [thing_of(long_hedge())])], [], FLAT).pick(0, 0, 'rock') is None, 'a hedge a third of its size is a toy, not a bush: the cell is left as it was'
-    small = dict(rock_slab((9, 5), 0.9, 0.4, 0.9, key=(0, 6)), kind='tree')
-    got = area_rules.LowFills(fm, [('own', [thing_of(small), thing_of(long_hedge())])], [], FLAT).pick(0, 0, 'rock')
-    assert got is not None and got['source']['parts'] == [[0, 6]], 'a bush that fits at its own size is still taken'
+    got = area_rules.LowFills(fm, [('own', [thing_of(long_hedge())])], [], FLAT).pick(0, 0, 'rock')
+    assert got is not None and got['scale'] < 0.5, 'a cell no run covers is never left bare (R15)'
+
+
+def test_a_run_of_two_is_two_cells_and_a_thing_that_does_not_fit_the_run_goes_cell_by_cell():
+    fm = stone_map(['XX'], [105, 105])
+    fills = fills_of([(0, 0), (1, 0)])
+    assert F.give_low_things(fills, area_rules.LowFills(fm, [('own', [thing_of(long_hedge())])], [], FLAT), lambda f: True) == {(0, 0), (1, 0)}
+    assert all(f['source'] is not None and f['scale'] < 0.5 for f in fills), 'two cells: one shrunk copy each, as before'
+    fm = stone_map(['XXX'], [105, 105, 105])
+    fills = fills_of([(0, 0), (1, 0), (2, 0)])
+    wide = dict(rock_slab((5, 5), 5.0, 0.7, 1.0, key=(0, 8)), kind='tree')
+    F.give_low_things(fills, area_rules.LowFills(fm, [('own', [thing_of(wide)])], [], FLAT), lambda f: True)
+    assert all(f['source'] is not None and f['scale'] < 1.0 for f in fills), 'a hedge longer than the run is not laid across it'

@@ -3542,7 +3542,9 @@ def has_a_body(p):
 
 
 LOW_HIGH = 0.5      # plain-blocks: a low thing is at most this high (tiles) at the scale it stands at
-LOW_MIN_SCALE = 0.5      # a low thing is shrunk to fit its cell no further than half (a hedge three cells long shrunk to a third was a green cube, Vermilion quay)
+RUN_HIGH = 1.0      # a thing taken once across a run of blocked cells keeps its own size: a hedge may be this high
+RUN_SLACK = 0.25      # a thing may stand this much (cells) longer than its run, over the run's end cells' edges
+RUN_MIN = 3      # the shortest run (an odd number of cells in a line) a whole thing is taken across
 LOW_CHOICES = 4      # plain-blocks: the nearest low things that fit; the cell's place in its 2 x 2 block names one (as the mounds do)
 
 
@@ -3602,7 +3604,7 @@ class LowFills:
             for n, t in ranked:
                 k = _inside_cell(t)
                 high = _thing_high(t, k)
-                if k < LOW_MIN_SCALE or high <= 0 or high > LOW_HIGH + 1e-9:
+                if high <= 0 or high > LOW_HIGH + 1e-9:
                     continue
                 if blocks_walk(fm, t, x, z, k, self.ground, {}, self.ways, 1.0, 1):
                     continue
@@ -3623,6 +3625,44 @@ class LowFills:
                 model=n, group=p['key'][0], first=p['key'][1], at=[round(t['centre'][0], 2), round(t['centre'][1], 2)],
                 parts=[list(q['key']) for q in t['parts']],
                 low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3), **({'slice': True} if t.get('slice') else {})))
+        return None
+
+    def pick_run(self, cells, kind):
+        """vermilion-quay-wedge (R15, D-1313): a run of neighbouring blocked cells in a line (`cells`, ordered along it, `axis` the same x or the same z) takes a thing of the
+        map's own ONCE across the whole run at its own size (never one shrunk copy a cell). The longest odd window of the run (at least RUN_MIN cells) that holds a
+        thing at scale 1, at most RUN_HIGH high, whose length lies along the run and whose width fits one cell, standing on no cell one walks on: the fill record of the
+        window's middle cell, and the window's cells. None when none fits."""
+        fm = self.fm
+        n = len(cells)
+        if n < RUN_MIN:
+            return None
+        along = 0 if cells[0][1] == cells[-1][1] else 1
+        for length in range(n if n % 2 else n - 1, RUN_MIN - 1, -2):
+            for start in range(0, n - length + 1):
+                window = cells[start:start + length]
+                x, z = window[length // 2]
+                for pool in self._tiers():
+                    order = {}
+                    for nm, _ in pool:
+                        order.setdefault(nm, len(order))
+                    first = 'fence' if kind == 'fence' else 'rock'
+                    ranked = sorted(pool, key=lambda s: (s[1]['kind'] != first, order[s[0]], math.hypot(s[1]['centre'][0] - x, s[1]['centre'][1] - z)))
+                    for nm, t in ranked:
+                        xs = [v for q in t['parts'] for v in (q['bbox'][0], q['bbox'][1])]
+                        zs = [v for q in t['parts'] for v in (q['bbox'][2], q['bbox'][3])]
+                        wx, wz = max(xs) - min(xs), max(zs) - min(zs)
+                        long_side, short_side = (wx, wz) if along == 0 else (wz, wx)
+                        high = _thing_high(t, 1.0)
+                        if long_side <= 1.0 + 1e-9 or long_side > length + RUN_SLACK or short_side > 1.0 + RUN_SLACK or high <= 0 or high > RUN_HIGH + 1e-9:
+                            continue
+                        if blocks_walk(fm, t, x, z, 1.0, self.ground, {}, self.ways, 1.0, 1):
+                            continue
+                        p = t['parts'][0]
+                        self.keyed[(x, z)] = p['key']
+                        return window, dict(cell=[x, z], kind=kind, scale=1.0, shrunk=False, intrudes=0, low=True, source=dict(
+                            model=nm, group=p['key'][0], first=p['key'][1], at=[round(t['centre'][0], 2), round(t['centre'][1], 2)],
+                            parts=[list(q['key']) for q in t['parts']],
+                            low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3), **({'slice': True} if t.get('slice') else {})))
         return None
 
 
