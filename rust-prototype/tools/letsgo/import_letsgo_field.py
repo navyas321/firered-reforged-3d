@@ -7274,7 +7274,7 @@ def border_unit(unit):
         return [], {}
     files = [os.path.join(out, os.path.basename(e['path'])) for e in scenes
              if os.path.exists(os.path.join(out, os.path.basename(e['path']))) and not e['building'] and over_neighbour.is_glb(os.path.join(out, os.path.basename(e['path'])))]
-    cut, trees = 0, 0
+    cut, trees, paved_cut = 0, 0, 0
     with glb_stage.staging():
         ground = None      # the ground the files draw, read again only after a cut changed it (a tree taken never does)
         for nb in sorted(set(owners.values())):
@@ -7294,6 +7294,14 @@ def border_unit(unit):
                 for f in files:
                     gone, _ = wet_rules.take_trees(f, sub, ground, kinds=('tree', 'hedge', 'boulder'))
                     trees += len(gone)
+        # indigo-floating-steps: a stair, paving or stone piece of this map over a cell a neighbour draws itself (a cell of `level_of`) goes whatever its height (no RISE test)
+        # and whatever that cell wears: the neighbour's own ground is the floor there and a tread standing over it floats (Indigo Plateau's south treads over Route 23;
+        # Saffron Connection's step group over Route 5's lawn)
+        psub = over_neighbour.drawn_levels(level_of)
+        if psub:
+            n = sum(wet_rules.cut_ground(f, psub, which=lambda own: scenery_kinds.kind(own) in ('paving', 'rock')) for f in files)
+            paved_cut = n
+            cut += n
     shas = {e['path']: hashlib.sha256(open(os.path.join(out, os.path.basename(e['path'])), 'rb').read()).hexdigest()
             for e in scenes if os.path.join(out, os.path.basename(e['path'])) in files}
     lines = [f'{m}: {cut} ground or rock piece(s) over a cell a neighbour draws, more than {over_neighbour.RISE} above its ground, cut away; {trees} standing piece(s) with them (route22-slabs)'] if cut else []

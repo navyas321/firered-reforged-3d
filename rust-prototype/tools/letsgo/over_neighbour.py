@@ -11,8 +11,10 @@ import json
 import os
 
 import area_rules
+import scenery_kinds
 import terrain
 import view_set
+import world_fit
 
 RISE = 0.6          # a piece this far above the neighbour's ground is no ground of that map (a step is 0.5)
 COVERED = 0.5       # a blocked cell the neighbour's height file covers at least this much is drawn by the neighbour itself
@@ -48,6 +50,14 @@ def levels(fm, maps, heights, rise=RISE, owners=None):
                     if owners is not None:
                         owners[cell] = c['map']
     return out
+
+
+def drawn_levels(level_of):
+    """indigo-floating-steps: {cell: float('-inf')} for every cell of `level_of` (the cells a neighbour draws itself, `levels`): a stair, paving or stone piece of this
+    map over such a cell goes whatever its height (no RISE test) and whatever the cell wears: the neighbour's own ground is the floor there, and a tread of this map's
+    own stairs standing over it floats. (What stays is a piece the neighbour's files lack and FireRed has there: a bridge deck over water, a building: neither stands over a
+    cell the neighbour draws.)"""
+    return {c: float('-inf') for c in level_of}
 
 
 def unconnected_levels(fm, maps, mid, owners=None):
