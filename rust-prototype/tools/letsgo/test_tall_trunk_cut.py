@@ -75,3 +75,39 @@ def test_tree_fits_puts_the_cut_trunk_triangles_into_the_trim_a_map_is_written_w
     want = {area_rules.tri_key(sum(v[0] for v in t) / 3 / f.SCALE, sum(v[2] for v in t) / 3 / f.SCALE, max(v[1] for v in t) / f.SCALE) for t in area_rules.tall_trunk_cut(parts)}
     assert want and want <= trim, (len(want), len(trim))
     assert any('viridian-canopy' in l for l in lines)
+
+
+RECIPE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery', 'viridian-canopy-trunks.json')
+
+
+def test_the_setup_row_is_at_1_2_2_and_names_only_maps_of_the_table():
+    import json
+    import import_letsgo_field as f
+    row = json.load(open(RECIPE, encoding='utf-8'))
+    assert row['at'] == '1.2.2' and row['areas'] == sorted(set(row['areas'])) and 'viridian_forest' in row['areas']
+    assert set(row['areas']) <= set(f.plan()), 'every map of the row is one the field importer makes'
+
+
+def trunks_cut(mid, romfs, work):
+    import import_letsgo_field as f
+    models = f.Models(romfs, work)
+    n = 0
+    for r in f.plan()[mid]:
+        root = tuple(r['root']) if len(r['root']) == 3 else tuple(r['root']) + (f.SCALE,)
+        for t in area_rules.things(models.aparts(models.get(r['area'], r['model'], root))):
+            n += 1 if t['kind'] == 'tree' and area_rules.tall_trunk_cut(t['parts']) else 0
+    return n
+
+
+def test_on_the_real_models_the_row_maps_have_such_trunks_and_the_released_maps_have_none(tmp_path):
+    """Needs your own Let's Go files (FIRERED_LETSGO_ROMFS): Viridian Forest 100 or more trees cut; Pallet and Route 1 (made by the released importer, which this rule
+    does not touch) have none."""
+    import json
+    romfs = os.environ.get('FIRERED_LETSGO_ROMFS')
+    if not romfs or not os.path.isdir(romfs):
+        import pytest
+        pytest.skip("needs your own Let's Go files (FIRERED_LETSGO_ROMFS)")
+    for mid in json.load(open(RECIPE, encoding='utf-8'))['areas']:
+        assert trunks_cut(mid, romfs, str(tmp_path)) >= 100, mid
+    for mid in ('pallet', 'route1'):
+        assert trunks_cut(mid, romfs, str(tmp_path)) == 0, mid

@@ -1551,7 +1551,7 @@ CROWNLESS_TOP = 5.5    # tiles over the foot: where a tall trunk with no crown o
 
 
 def _is_trunk(p):
-    return any(m in (n or '').lower() for n, _ in p['tris'] for m in ('miki', 'wood'))
+    return any(m in (n or '').lower() for n, _ in p['tris'] for m in ('miki', 'wood', 'shadowtable02'))
 
 
 def tall_trunk_cut(parts):
