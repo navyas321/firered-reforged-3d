@@ -1,0 +1,16 @@
+{
+  "id": "a-river-bed-in-a-cliffs-picture-wears-the-ground-under-the-water",
+  "areas": [
+    "cerulean",
+    "fuchsia",
+    "route10",
+    "route14",
+    "route16",
+    "route22",
+    "route24",
+    "route4"
+  ],
+  "changes": "The bed under a river or pond that wore a cliff's picture (its vertical stripes laid flat, a brown striped slab under the water on Route 24) now wears the flat ground Let's Go itself draws under that water",
+  "gains": "no striped brown slab under the water of these maps' rivers and ponds",
+  "at": "1.2.2"
+}

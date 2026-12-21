@@ -797,25 +797,43 @@ def bed_wears(own):
     return scenery_kinds.kind(own) not in BED_REFUSED and not own.startswith('tenjo') and scenery_kinds.standing_piece(own) in (None, 'boulder')
 
 
-def bank_material(files, top_level, bed=False):
+def bank_material(files, top_level, bed=False, island=False):
     """(file, material name) of the face Let's Go itself draws a bank with on this map: the commonest steep (|normal y| < 0.3) triangle's material that is no
-    water, wave or sea rock and reaches down to the water's level; None when the map has none."""
+    water, wave or sea rock and reaches down to the water's level; None when the map has none. `island` (BUG-0493bfb0, a made Sevii island): its cliffs are
+    made to stand from the ground, half a tile over the sea, so none reaches the water: when none does, the commonest steep material of the files is the pick.
+    `bed` (BUG-b2b70abb): a bed whose picture would be a cliff's wears the commonest flat ground Let's Go draws under the water when the files have some (Route 24: grass-and-soil), else the bank's; never plain grass (Pallet's pond: the owner saw a grass floor under the water)."""
     import collections
     seen = collections.Counter()
     src = {}
+    near = collections.Counter()
+    near_src = {}
+    floor = collections.Counter()
+    floor_src = {}
     for f in files:
         for _, mat, t in world_fit.glb_triangles(f, materials=True):
             own = (mat or '').split('|')[0]
-            if scenery_kinds.kind(own) == 'water' or scenery_kinds.standing_piece(own) is not None or min(v[1] for v in t) > top_level + 0.1:
+            if scenery_kinds.kind(own) == 'water' or scenery_kinds.standing_piece(own) is not None:
                 continue
             if bed and not bed_wears(own):
                 continue
+            reaches = min(v[1] for v in t) <= top_level + 0.1
             n = [(t[1][k] - t[0][k]) for k in range(3)], [(t[2][k] - t[0][k]) for k in range(3)]
             nx, ny, nz = (n[0][1] * n[1][2] - n[0][2] * n[1][1], n[0][2] * n[1][0] - n[0][0] * n[1][2], n[0][0] * n[1][1] - n[0][1] * n[1][0])
             ln = math.sqrt(nx * nx + ny * ny + nz * nz)
+            if bed and ln > 1e-9 and abs(ny) / ln > 0.9 and max(v[1] for v in t) <= top_level + 0.05 and not (own.startswith('grass') and not any(k in own for k in ('soil', 'sand', 'cliff', 'rock'))):
+                floor[own] += 1                     # BUG-b2b70abb: Let's Go's own flat ground under the water
+                floor_src.setdefault(own, f)
             if ln > 1e-9 and abs(ny) / ln < 0.3:
-                seen[own] += 1
-                src.setdefault(own, f)
+                if reaches:
+                    seen[own] += 1
+                    src.setdefault(own, f)
+                elif island:
+                    near[own] += 1
+                    near_src.setdefault(own, f)
+    if not seen and island:
+        seen, src = near, near_src
+    if floor and seen and seen.most_common(1)[0][0].startswith('cliff'):
+        seen, src = floor, floor_src                # a bed in a CLIFF picture (its stripes laid flat) wears the floor Let's Go draws under the water instead
     if not seen:
         return None
     own = seen.most_common(1)[0][0]
@@ -1266,13 +1284,14 @@ def cut_submerged(path, deep):
                 keep = []
                 for t in range(0, len(idx) - 2, 3):
                     ks = idx[t:t + 3]
-                    cells = {area_rules.cell_of(pos[k][0] + a, pos[k][2] + c) for k in ks for a in (-0.1, 0.0, 0.1) for c in (-0.1, 0.0, 0.1)}
                     (ax, ay, az), (bx, by, bz), (cx_, cy_, cz_) = (pos[k] for k in ks)
                     ux, uy, uz, vx, vy, vz = bx - ax, by - ay, bz - az, cx_ - ax, cy_ - ay, cz_ - az
                     nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
                     norm = math.sqrt(nx * nx + ny * ny + nz * nz)
                     steep = norm > 0 and abs(ny) / norm < 0.5      # a wall's face; a flat shelf or bed is cut_ground's
-                    if steep and cells <= set(deep) and all(pos[k][1] <= min(deep[c] for c in cells) + RIM for k in ks):
+                    # import-hot-spots: the 27 cells are read only for a steep face (a flat one is kept whatever its cells), and `deep` is the dict itself (a key test)
+                    cells = {area_rules.cell_of(pos[k][0] + a, pos[k][2] + c) for k in ks for a in (-0.1, 0.0, 0.1) for c in (-0.1, 0.0, 0.1)} if steep else None
+                    if steep and all(c in deep for c in cells) and all(pos[k][1] <= min(deep[c] for c in cells) + RIM for k in ks):
                         dropped += 1
                     else:
                         keep += ks
@@ -1900,7 +1919,7 @@ def bed_step(out, mid, fm, files, entry, heights, res, got, cells, log):
     # Only under FireRed's water cells (never under the land beside the pond), in the pond's own bed material: the bank material Let's Go draws the
     # pond's walls and floor with (never the grass of the shore).
     wet = lambda c: fm['tiles'][c[1]][c[0]] == 'W'
-    own_bed = bank_material(files, max(bed_levels.values()), bed=True) if bed_levels else None
+    own_bed = bank_material(files, max(bed_levels.values()), bed=True, island=bool(entry.get('sevii'))) if bed_levels else None
     rates_bed = dict(got['rates'])
     if own_bed:
         rates_bed[own_bed[1]] = ((1.0, 0.0, 0.0, 1.0), own_bed[0])
@@ -1935,7 +1954,7 @@ def bank_step(out, mid, fm, files, entry, heights, res, water, log, skip_present
                     levels[c] = min(levels.get(c, v[1]), v[1])
     for c, l, _ in water:
         levels.setdefault(c, l)
-    material = bank_material(files, max(levels.values())) if levels else None
+    material = bank_material(files, max(levels.values()), island=bool(entry.get('sevii'))) if levels else None
     drawn = GroundAt(files)
     # Where the files draw no ground at the land edge (a piece a later step of the import adds), the grid's height there is the edge's top.
     top_at = lambda x, z: drawn.at(x, z) or [terrain.sample(res, heights['grid'], x, z)]
@@ -1991,13 +2010,31 @@ def raise_to_feet(flat, levels, files):
                         flat[c] = round(foot, 3)
 
 
+# The manifest `apply` and `record_tops` read and write. A pass that runs several maps at once gives each its own file holding that map's entry
+# (water-pass-parallel: the maps rewrote the one scenery.json whole, the only thing they shared); the default is the manifest itself.
+MANIFEST = 'scenery.json'
+
+
+def _reads_kept(fn):
+    """import-hot-spots: the step of one map reads each of its files about nine times; inside this call a file that has not changed is parsed once
+    (world_fit.kept_parses), and what was kept is dropped when the call ends: no state passes to the next map."""
+    import functools
+
+    @functools.wraps(fn)
+    def run(*a, **k):
+        with world_fit.kept_parses():
+            return fn(*a, **k)
+    return run
+
+
+@_reads_kept
 def apply(out, mid, fm, log=print, maps=None):
     """The step on one map of `out`: the raised cells' samples set in its height file and their ground written as `<map>_wet.glb`; the water cells
     drawn as `<map>_water.glb` in the map's own water material, with the pond sheet and the ground above the water level taken off them; both
     files named in scenery.json (their hashes, and the hashes of the files whose ground was cut, set). With `maps` (world.json's maps by id),
     W3 past the map's edge. A map whose entry already names `<map>_wet.glb` or `<map>_water.glb` is left (the step ran). True when it changed
     anything."""
-    mpath = os.path.join(out, 'scenery.json')
+    mpath = os.path.join(out, MANIFEST)
     manifest = json.load(open(mpath, encoding='utf-8'))
     entry = manifest[mid]
     names = ('%s_wet.glb' % mid, '%s_water.glb' % mid)
@@ -2335,7 +2372,7 @@ def record_tops(out, mid, fm, log=print):
     rules drew theirs) written in its height file as `water_top`: [[x, z, level]] by cell; none for a map whose files draw no water on its water
     cells. Run on every map of the folder (import_letsgo_field.water_pass), frozen or not. True when the height file changed."""
     hpath = os.path.join(out, mid + '_height.json')
-    entry = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8')).get(mid)
+    entry = json.load(open(os.path.join(out, MANIFEST), encoding='utf-8')).get(mid)
     if not isinstance(entry, dict) or not os.path.exists(hpath):
         return False
     heights = json.load(open(hpath, encoding='utf-8'))

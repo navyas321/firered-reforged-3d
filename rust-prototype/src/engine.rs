@@ -11292,12 +11292,7 @@ pub(crate) mod tests {
     }
 
 
-    /// The added moves (modern.json added_moves, 202) the engine does not claim yet: their scripts reach a command not built. The list may only
-    /// shrink (a claimed move is removed here); a move outside it that stops being claimed fails the test. Each is the engine's work to build,
-    /// from Showdown's rule (showdown-src), and until then plays as "But it failed!" (run_move_or_fail) where the game reaches it.
-    // D-1280: every Gen 9 level-up move is built now (design/GEN9-EIGHT-MOVES.md); the list is empty and may not grow.
-    const ADDED_NOT_ON_ENGINE: &[&str] = &[
-    ];
+    // The added moves the engine does not claim yet are `added_moves::NOT_ON_ENGINE`, the one list (the battle screen reads it too).
 
 
     /// added-moves-swaps-splits: a one-on-one battle under Modern's rules for a status move with a part of its own.
@@ -14540,13 +14535,13 @@ pub(crate) mod tests {
         }
         eprintln!("not on the engine, by the command that is not built:
 {why:#?}");
-        let known: std::collections::BTreeSet<&str> = ADDED_NOT_ON_ENGINE.iter().copied().collect();
+        let known: std::collections::BTreeSet<&str> = crate::added_moves::NOT_ON_ENGINE.iter().copied().collect();
         let now: std::collections::BTreeSet<&str> = unclaimed.iter().map(String::as_str).collect();
         let grew: Vec<&&str> = now.difference(&known).collect();
         let shrank: Vec<&&str> = known.difference(&now).collect();
         assert!(grew.is_empty(), "added moves the engine stopped claiming (or new ones): {grew:?}");
-        assert!(shrank.is_empty(), "added moves the engine now claims: remove them from ADDED_NOT_ON_ENGINE: {shrank:?}");
-        assert_eq!(names.len(), 202);
+        assert!(shrank.is_empty(), "added moves the engine now claims: remove them from added_moves::NOT_ON_ENGINE: {shrank:?}");
+        assert_eq!(names.len(), crate::added_moves::DESCRIPTIONS.len(), "every added move has its one description line, and no more");
         assert!(missing.is_empty(), "{} with no animation: {missing:#?}", missing.len());
         assert_eq!(played, (names.len() - unclaimed.len()) * 2, "every claimed added move is played by both sides");
     }

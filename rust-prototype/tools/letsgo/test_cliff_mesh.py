@@ -437,3 +437,31 @@ def test_with_the_kits_real_donor_the_walls_close_at_every_seam_corner_and_step_
             if a > 1e-9:
                 ratios.append(abs((uv[1][0] - uv[0][0]) * (uv[2][1] - uv[0][1]) - (uv[2][0] - uv[0][0]) * (uv[1][1] - uv[0][1])) / 2 / a)
     assert min(ratios) >= 0.05, min(ratios)
+
+
+def _lowest_y(meshes, near):
+    """The lowest vertex of the wall pieces whose middle lies in `near(x, z)`."""
+    ys = [v[1] for tris in meshes.values() for tri, _ in tris if near(*(sum(v[i] for v in tri) / 3 for i in (0, 2))) for v in tri]
+    return min(ys)
+
+
+def test_a_wall_side_beside_water_goes_down_to_the_bed_and_a_side_beside_land_is_unchanged():
+    """BUG-6660a320: the made cliff stood from the land datum 0.0 with the sea 0.5 under it and sky between; beside water its side starts under the bed."""
+    fm, is_wall, cells = island()
+    fm['tiles'] = [''.join('W' if x == 1 else '.' for x in range(7)) for z in range(7)]      # column x = 1 is water: the wall's west side faces it
+    t = cliff_mesh.band_templates(donor())
+    run = lambda **kw: cliff_mesh.mesh_faces(fm, lambda x, z: 0.0, LOOKS, is_wall, t, made_faces=stand_in.made_faces, wall_runs=stand_in.wall_runs, **kw)
+    base_made, base, grid = run()
+    made, meshes, grid2 = run(water=lambda x, z: fm['tiles'][z][x] == 'W', bed=-0.8)
+    west = lambda x, z: x < 2.0
+    other = lambda x, z: x > 3.2      # east of the corner posts, where the west side's longer range makes the posts plain (the neighbours' ends move)
+    assert _lowest_y(base, west) >= -1e-6
+    assert _lowest_y(meshes, west) <= -0.8
+    assert _lowest_y(meshes, west) > -0.8 - 2 * grid2['bh']
+    # beside land: the same triangles
+    assert _lowest_y(meshes, other) == _lowest_y(base, other)
+    assert sorted(map(str, [tri for tris in base.values() for tri, _ in tris if other(*(sum(v[i] for v in tri) / 3 for i in (0, 2)))])) == \
+        sorted(map(str, [tri for tris in meshes.values() for tri, _ in tris if other(*(sum(v[i] for v in tri) / 3 for i in (0, 2)))]))
+    # the lids and every height the grid gives are as before
+    levels = lambda m_: {round(v[1], 6) for q in m_['top'] for v in q}
+    assert levels(made) == levels(base_made) and grid2['n'] == grid['n']

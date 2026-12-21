@@ -36,6 +36,8 @@ DOOR_TABLE_CACHE_VERSION = 1
 RELEASED_CACHE_VERSION = 2      # 2: released_tree_cut cut nothing (c7f94c15); a result cached before is made again
 # (b) The door table: import_letsgo_field.door_table and plan, and what they call.
 DOOR_TABLE_FUNCTIONS = (
+    # pictures written whole and renamed (door pictures once per run, 12-21)
+    ('bntx', 'put_whole'),
     # area_rules
     ('area_rules', 'model_parts'),
     ('area_rules', 'object_of'),
@@ -150,6 +152,11 @@ DOOR_TABLE_FUNCTIONS = (
 
 # The released step: the pinned released importer (every file of tools/letsgo_released, hashed whole), then its rewrites in import_letsgo_field and mips.
 RELEASED_FUNCTIONS = (
+    # pictures written whole and renamed; the parent's door folder; the numpy reader (speed-ups of 12-21)
+    ('bntx', 'put_whole'),
+    ('gf2glb', 'save_picture'),
+    ('import_letsgo_field', 'door_pictures_dir'),
+    ('world_fit', '_read_triangles'),
     # the released maps' tree cut (c7f94c15)
     ('area_rules', 'cell_of'),
     ('area_rules', 'low_crown_cut'),
