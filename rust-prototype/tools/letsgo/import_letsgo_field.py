@@ -5300,6 +5300,13 @@ def make_exterior(mid, models, out):
             if e['path'].endswith('/%s_sea.glb' % mid):
                 e['sha256'] = hashlib.sha256(open(sea_dst, 'rb').read()).hexdigest()
     print(f'{mid}: foam rings of the sea round nothing the dock draws, left out: {len(lone)}', flush=True)
+    # BUG-bb4a0f42: the donor's sea is a rectangle: it ends in a straight edge with the sky beyond. The sea goes on past it on the dock's open sides.
+    far_dst = os.path.join(out, wet_rules.SEA_APRON_FILE % mid)
+    far = wet_rules.write_sea_apron(far_dst, sea_dst, ['down', 'left', 'right', 'up'])
+    if far:
+        extra.append(dict(path='letsgo/%s' % os.path.basename(far_dst), source="the harbour sea carried on past the donor's rectangle on the dock's four open sides (BUG-bb4a0f42)",
+                          sha256=hashlib.sha256(open(far_dst, 'rb').read()).hexdigest(), **far))
+    print(f'{mid}: the sea carried on past the donor rectangle: {bool(far)}', flush=True)
     # R2: the walkway from the pier's own pieces: every walkable cell with no ground or with water over it takes the nearest walk surface's picture.
     # E4 (BUG-f1e51c63): every dry cell of the dock is pier (FireRed draws its edges and the gangway's top rows as pier, never grass): it takes the
     # walk surface too, and land under the sea's level is the sea's bed, not ground (the game drew its own grass on those cells, squares on the sea).
