@@ -98,6 +98,24 @@ def grove(got, places, name, m):
     return ('tree', f'{name} [card grove, {sum(p["card"] for p in got)} cards]', places[foot], m)
 
 
+def own_pieces(got, place, slack=0.05):
+    """The pieces of a mesh node that stand on their own foot: a piece whose every vertex lies inside the horizontal span of another piece that stands
+    lower, and no higher than that piece's top, is a branch the model drew on that trunk (it shares no vertex or place with it, so standing_pieces
+    gives it a foot of its own, up the trunk): it is that tree's, not a tree in the air."""
+    box = []
+    for p in got:
+        vs = [place(v) for v in p['verts']]
+        box.append((min(v[0] for v in vs) - slack, max(v[0] for v in vs) + slack, min(v[2] for v in vs) - slack, max(v[2] for v in vs) + slack,
+                    min(v[1] for v in vs), max(v[1] for v in vs)))
+    out = []
+    for i, p in enumerate(got):
+        x0, x1, z0, z1, y0, y1 = box[i]
+        held = any(j != i and b[0] <= x0 and x1 <= b[1] and b[2] <= z0 and z1 <= b[3] and b[4] < y0 <= b[5] for j, b in enumerate(box))
+        if not held:
+            out.append(p)
+    return out
+
+
 def read_scene(path):
     """([(kind, node, foot, world matrix)] of the scene's standing pieces that stand on a foot (a crown hangs from its trunk; a card of a card
     grove is not one), [ground triangles], [the card groves, one piece per node (`grove`)]) in the file's world (tiles)."""
@@ -107,7 +125,7 @@ def read_scene(path):
     for nodes, names, m in g.mesh_nodes():
         got, places, _ = g.pieces(nodes[-1], m)
         name = names.rsplit('/', 1)[-1] + '#' + str(nodes[-1])
-        pieces += [(p['kind'], name, places[p['foot']], m) for p in got if p['foot'] is not None and not p['card']]
+        pieces += [(p['kind'], name, places[p['foot']], m) for p in own_pieces([q for q in got if q['foot'] is not None and not q['card']], places.__getitem__)]
         one = grove(got, places, name, m)
         if one is not None:
             groves.append(one)
