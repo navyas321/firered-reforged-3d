@@ -3517,13 +3517,37 @@ def table_piece(out, w, d, colour=None):
     return _made_parts(out, [("top", tone(colour, (0.66, 0.48, 0.30, 1.0)), top), ("legs", tone(colour, (0.48, 0.34, 0.20, 1.0), 0.7), legs)])
 
 
+def counter_piece(out, w, d, colour=None):
+    """borrowed-furn (12-21): a counter made by rule where the room's own model has none that fits its rows (a Center's upper floor, a gate, the Pokemon Tower): ONE straight cell of it,
+    which a kind that repeats lays side by side along each run (RC-19 i), 0.7 high: a body the cell's depth less a hand's width (the cell's whole width, so the pieces meet), a top
+    slab a little proud of it. Floor at y = 0."""
+    hz = max(min(d, 1.0) - 0.1, 0.3) / 2
+    hx = 0.5
+    body = [((-hx, 0.0, -hz), (hx, 0.66, hz))]
+    top = [((-hx, 0.66, -hz * 1.06), (hx, 0.70, hz * 1.06))]
+    return _made_parts(out, [("body", tone(colour, (0.66, 0.50, 0.32, 1.0), 0.85), body), ("top", tone(colour, (0.78, 0.62, 0.40, 1.0), 1.1), top)])
+
+
+def monitor_piece(out, w, d, colour=None):
+    """borrowed-furn (12-21): a wall monitor made by rule where the room's own model has none (the harbors, the Trainer Tower): a dark frame on its cell facing south, 0.85 of the cell
+    wide, 0.55 high and 1.0 up, with a lit screen set into its south face. Floor at y = 0."""
+    hx, hz = max(min(w, 1.0) * 0.85, 0.3) / 2, 0.05
+    y0, y1 = 1.0, 1.55
+    frame = [((-hx, y0, -hz), (hx, y1, hz))]
+    screen = [((-hx * 0.88, y0 + 0.05, hz), (hx * 0.88, y1 - 0.05, hz + 0.01))]
+    return _made_parts(out, [("frame", tone(colour, (0.20, 0.21, 0.24, 1.0), 0.7), frame), ("screen", (0.30, 0.62, 0.72, 1.0), screen)])
+
+
+MAKERS = {"beam": None, "door": None, "porthole": None}   # filled below, once every maker is defined
+
+
 def made_when_unbound(info, kind, stairs, released):
     """furn-made-by-rule slice 2: whether a kind whose nearest piece fits no run within the bound (RC-19, which the game drops: its cells show blocks) is made by rule instead: a
     furniture kind of class piece, in a room that is not released (a released room keeps what it shipped with), never a way up and never the counter (its own straight bar draws it)."""
     return info["class"] == "piece" and not stairs and not released and kind != "counter"
 
 
-COLOURED = ("machine", "statue", "firstaid", "barrel", "crate", "block", "elevator", "pc", "table")      # the makers that take FireRed's tile colour (the S1 door and porthole, and the beam, keep their own)
+COLOURED = ("machine", "statue", "firstaid", "barrel", "crate", "block", "elevator", "pc", "table", "counter", "monitor")      # the makers that take FireRed's tile colour (the S1 door and porthole, and the beam, keep their own)
 
 
 def made_how_for(kind):
@@ -3543,8 +3567,14 @@ def made_how_for(kind):
         return "statue"
     if k == "pc" or k.endswith(" pc"):
         return "pc"
-    if k == "table":
+    if k == "table" or k == "desk":
         return "table"
+    if k == "counter":
+        return "counter"
+    if k == "monitor":
+        return "monitor"
+    if k == "computer":
+        return "pc"
     return "block"
 
 
@@ -3959,7 +3989,8 @@ def search_places(room, own_folder, folders, kit, models_of, named=()):
     - field kit: the kit's own piece of the kind (a Strength boulder), before any other building's;
     - same kind of building: every model of the other folders of the room's kind of building (building_of);
     - anywhere: every model of the other folders;
-    - own building (RC-3b, BUG-cf3f1557, BUG-66a5e4aa): the other models of the room's own Let's Go folder (the other floors of Silph Co.).
+    - own building (RC-3b, BUG-cf3f1557, BUG-66a5e4aa): the other models of the room's own Let's Go folder (the other floors of Silph Co.); borrowed-furn (12-21): before
+      "anywhere", so another kind of building's piece is taken only when the room's own building has none that fits (never the other way round).
       The places before it leave the room's whole folder out, so those floors were searched nowhere: Silph Co.'s floors left their
       telephone out while 9F's phone on its table fits their cells, and the Rocket Warehouse (dressed by Silph Co. 1F) had no shutter while
       the other floors' fit its one cell. make_rooms searches this place only where the room would draw no piece of the kind (none found,
@@ -3967,8 +3998,8 @@ def search_places(room, own_folder, folders, kit, models_of, named=()):
     places = [("own room", [room["letsgo"]]),
             ("field kit", list(kit)),
             ("same kind of building", [k for f in folders if building_of(f) == room["building"] and f != own_folder for k in models_of(f)]),
-            ("anywhere", [k for f in folders if building_of(f) != room["building"] and f != own_folder for k in models_of(f)]),
-            ("own building", [k for k in models_of(own_folder) if k != room["letsgo"]])]
+            ("own building", [k for k in models_of(own_folder) if k != room["letsgo"]]),
+            ("anywhere", [k for f in folders if building_of(f) != room["building"] and f != own_folder for k in models_of(f)])]
     if named:      # ROOM-PIECES K7: the one piece a kind is named for, after the room's own and the kit's
         places.insert(2, ("named piece", list(named)))
     return places
@@ -4309,7 +4340,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             else:
                 # RC-3: the room's own model, the same kind of building, then every room; RC-3b: then the room's own building.
                 named_places = search_places(room, own.folder, folders, info.get("kit", []), models_of, info.get("named", []))
-                places = [keys for _, keys in named_places]
+                places = [keys for p_, keys in named_places if p_ != "own building"]   # the group block below walks the places before it, as ever
                 # RC-11c: in that order, the first place with a candidate that fits its cells within a quarter wins
                 # (the nearest in size there); RC-11i: when none fits anywhere, RC-3's order decides again (the first
                 # place with any candidate, the nearest in size there), scaled down as far as it must be and counted.
@@ -4384,11 +4415,12 @@ def make_rooms(run, rooms, log=print, announce=None):
                     and RC-19 would leave the nearest out (scaled below the bound). Never a way up, nor a hand row's piece."""
                     return (not stairs and fallback is None
                             and (nearest is None or (info["class"] == "piece" and nearest[0][6] < LEFT_OUT_BELOW)))
+                runs = list(dict.fromkeys([tuple(want[:2])] + [tuple(w) for w in wants_of.get(kind, [])]))
                 for place, keys in named_places:
                     if found:
                         break
                     if place == "own building" and not left_out_next():
-                        break
+                        continue
                     best = None
                     for key in keys:
                         key, kit_part = kit_piece(key) if place == "field kit" else (key, None)   # D-1285: the kit's part that is the thing itself
@@ -4543,6 +4575,14 @@ def make_rooms(run, rooms, log=print, announce=None):
                     if best:
                         found = best[1:] + (place,)
                         break
+                    if (place == "own building" and own_base is not None and not frozen(name)
+                            and all(fitted_run_fits(own_base[1], own_base[2], r) for r in runs)):
+                        # borrowed-furn (12-21): the room's own building holds the kind's part on a base and no piece of the room, the field kit or the same kind of building fits:
+                        # that part is fitted to each of its runs (RC-3b's rule) BEFORE another kind of building's piece is looked at.
+                        fitted[kind] = runs
+                        found = own_base[0][1:] + ("own building, fitted to each of its runs (" + ", ".join(f"{r[0]:.2f} x {r[1]:.2f}" for r in runs) + "): its base cut to the run, "
+                                                   "turned a quarter along a run into the room, the part kept whole (fitted_piece)",)
+                        break
                 if not found and fallback is not None:
                     found = fallback[1:] + (("anywhere: no machine closed at the back fits, and the room stands one with no wall behind it; the nearest in size (loose-room-pieces)" if closed_wanted
                                              else "anywhere: no way up of its kind reaches the height a way up leads to and stands whole on its cells; the nearest in size"),)
@@ -4646,7 +4686,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             bw, bd = want_of.get(kind, want[:2])
             file = f"{stem}_{re.sub(r'[^a-z0-9]+', '_', kind.lower())}.glb"
             how = made_how(rooms_data, name, kind) or made_by_how.get(kind) or scoped(table["kinds"][kind], name)["made"]
-            maker = {"beam": beam_piece, "door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece, "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece}[how]
+            maker = MAKERS[how]
             tint = cell_tone(proto, world.get(name), next((p["cells"] for p in plans[name] if p["kind"] == kind), None))
             size, ys = maker(os.path.join(dest, file), bw, bd, **({"colour": tint} if how in COLOURED else {}))
             entry["pieces"][kind] = {"path": "letsgo/rooms/" + file, "source": "made:" + how,
@@ -4655,6 +4695,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                                                "made by rule (D-1288, owner 16:15): Let's Go has no first-aid box, and the Center's cell is not left bare" if how == "firstaid" else
                                                f"made by rule (furn-made-by-rule): no part of any room names a {kind}, so none is taken and none is left out" if how in ("barrel", "crate", "block", "elevator") else
                                                f"made by rule (rooms-wrong-furniture): the Day Care's own model has no {how} part, and none is cut from another house" if how in ("pc", "table") else
+                                               f"made by rule (borrowed-furn): the room's own building has no {kind} that fits, and none is taken from another kind of building" if how in ("counter", "monitor") else
                                                "made by rule (S1): the S.S. ANNE's rooms have no " + how + " part of their own"),
                                      "size": size, "y": ys, "side": sides.get(kind, "south"),
                                      "want": [round(bw, 3), round(bd, 3)], "counted": [1.0, 1.0], "worst": 1.0}
@@ -5135,6 +5176,10 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             f.write(json.dumps(data, indent=1) + chr(10))
         log(f"rooms: pinned {wanted} in room-plans-released.json")
     return manifest
+
+
+MAKERS.update({"beam": beam_piece, "door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
+               "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece})
 
 
 def made_how(rooms_data, name, kind):
