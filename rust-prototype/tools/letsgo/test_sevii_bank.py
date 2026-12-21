@@ -131,4 +131,4 @@ def test_the_sea_goes_on_past_an_edge_that_holds_water_only():
     out = F.sea_beyond_edge(fm)
     assert out(1, -1) and not out(-1, 1) and not out(3, 1) and not out(1, 3), 'the north edge is water, the other three are not (one pool does not make a sea)'
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
-    assert 'outside=sea_beyond_edge(fm)' in src
+    assert 'outside=sea_beyond_edge(fm, maps)' in src

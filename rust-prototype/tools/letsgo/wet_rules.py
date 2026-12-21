@@ -2467,7 +2467,11 @@ def bed_step(out, mid, fm, files, entry, heights, res, got, cells, log):
         flat[c] = round(bed_levels[c] - BED_DEPTH, 3)
     raise_to_feet(flat, bed_levels, files)
     dst = os.path.join(out, BED_FILE % mid)
-    info = harbour_rules.write_walk(dst, quads, rates_bed, files, heights['grid'], res, flat=flat)
+    # one-island-slits: on a Sevii island the bed's cells stand at different heights (the shallows raised to the rock's feet beside the deep bed) with no face between them, and each map's
+    # bed ends on its border where the map beside has its own: the sea showed through those edges as thin slits. Each step gets its face, each border cell a skirt down to the deepest bed.
+    sevii = bool(entry.get('sevii'))
+    deep = round(min(bed_levels.values()) - BED_DEPTH, 3) if bed_levels else None
+    info = harbour_rules.write_walk(dst, quads, rates_bed, files, heights['grid'], res, flat=flat, risers=sevii, size=(len(fm['tiles'][0]), len(fm['tiles'])) if sevii else None, deep=deep if sevii else None)
     if info:
         entry['scenes'].append(dict(path='letsgo/%s' % (BED_FILE % mid),
                                     source="the wet rules (W7e): a flat bed under every cell of a pond, in the shore's ground, so the cut-out water shows one tone",
