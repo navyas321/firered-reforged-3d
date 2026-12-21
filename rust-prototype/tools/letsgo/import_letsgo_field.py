@@ -2830,18 +2830,28 @@ def area_things(models, row):
     return _AREA_THINGS[key]
 
 
-def lane_census(mid, fm, table, rail_fenced, holes, res, log=print, filled=()):
+def ground_cut_holes(md_list, mark_holes, walk_holes):
+    """The samples (i, j) that are a hole only by a rule of the ground (rule D's marked samples, rule W's walk holes) and where no model has a hole
+    of its own: the game draws the ground there, Let's Go's is there (the lane census asks for ground the MODEL lacks, `lane_census` `drawn`)."""
+    cut = {(i, j) for j, row in enumerate(mark_holes) for i, on in enumerate(row) if on} | set(walk_holes)
+    return {(i, j) for i, j in cut if not any(md['holes'][j][i] for md in md_list)}
+
+
+def lane_census(mid, fm, table, rail_fenced, holes, res, log=print, filled=(), drawn=frozenset()):
     """R17, the lane map's census (design/LOOK-route17-sparse.md section 8 step 3), exact, cell by cell: every rail cell FireRed gives the
     lane (lane_fit.rail_cells: a cell FireRed blocks by its collision beside one ridden on, not water, a tree or a sign) has a fence drawn on it (a kept fence piece of the model, or the fence fill the design gives a rail cell the model leaves bare, LOOK-route17-sparse 4.3: `filled`, the cells a fence fill is written on), and every lane cell
     (one rides on it, `lane_fit.rides`, between its row's two rails, `lane_fit.rail_table`) has the model's own ground under each of its height samples (no hole).
     The only cells let off are the ones the map's MAPS row names with its measured reason (a data reason, not a decomp one): `lane_no_fence` and `lane_no_ground`, each
     {(x, z): why}. Any other cell that misses stops the import with a RuntimeError that lists the cells (each one is said in the log first,
-    under the prefix `lane census REPORT`)."""
+    under the prefix `lane census REPORT`).
+    `drawn` (line-import-route17): the samples (i, j) that are a hole only because a rule of the ground cut it (rule W's walk holes, rule D's cut mark),
+    where the model has ground of its own: the game draws its own ground there, Let's Go's is not missing, so they are no miss. A sample the model
+    has no ground under at all is a miss whatever those rules did."""
     row = MAPS.get(mid, {})
     let_fence, let_ground = dict(row.get('lane_no_fence', {})), dict(row.get('lane_no_ground', {}))
     rails = fm['rails']
     lane_cells = {(x, z) for z in range(len(fm['tiles'])) for x in range(table[z][0] + 1, table[z][1]) if lane_fit.rides(fm, x, z)}
-    bare = {(x, z) for x, z in lane_cells if any(holes[z * res + j][x * res + i] == '1' for j in range(res) for i in range(res))}
+    bare = {(x, z) for x, z in lane_cells if any(holes[z * res + j][x * res + i] == '1' and (x * res + i, z * res + j) not in drawn for j in range(res) for i in range(res))}
     fenced = set(rail_fenced) | set(filled)
     no_fence = sorted(set(rails) - fenced - set(let_fence))
     no_ground = sorted(bare - set(let_ground))
@@ -4850,7 +4860,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     if holes is not None and lane:
         # R17: the census counts the fence the fills WROTE (drawn: a Let's Go thing in <map>_fills.glb), so it is read here, after place_fills.
         lane_census(mid, fm, lane['table'], rail_fenced, heights['holes'], res, log,
-                    filled={tuple(f['cell']) for f in heights['fill'] if f['kind'] == 'fence' and f.get('drawn')})
+                    filled={tuple(f['cell']) for f in heights['fill'] if f['kind'] == 'fence' and f.get('drawn')},
+                    drawn=ground_cut_holes(md_list, mark_holes, walk_holes))
     # D-260: a cell lowered above that no thing could be drawn on keeps its cover; the game's filler stands there from <map>_walls.json (write_walls).
     for (x, z), v in lowered.items():
         if heights['cover'][z][x] < 0.5:
