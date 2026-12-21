@@ -30,6 +30,7 @@ import os
 import struct
 
 import area_rules
+import glb_stage
 import gf2glb
 import glb_merge
 import harbour_rules
@@ -584,7 +585,7 @@ def drop_duplicate_sheets(files, level=None, lakes=()):
             binary = bytes(b[start:])
             head = struct.pack('<II', len(js), 0x4E4F534A) + js
             total = 12 + len(head) + 8 + len(binary)
-            open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+            glb_stage.write(path, struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
     return dropped
 
 

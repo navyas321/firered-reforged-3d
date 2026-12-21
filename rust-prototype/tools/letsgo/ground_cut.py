@@ -126,6 +126,58 @@ def walls_that_go(tris, covered, flat=0.65):
     return gone
 
 
+SEA_CLIFF = ('sand01', 'block0')      # the donor's islet pieces: its sand cliff and its block (a grass or rock cliff on a coast is no islet's)
+
+
+def islet_groups_that_go(tris, names, in_water, near=0.1, top=0.9, share=0.7):
+    """route21-shards (12-21): the pieces of a made map's ground that stand in the sea go whole or stay whole. `tris`: each three (x, y, z) points, tile units;
+    `names`: the material name of each; `in_water(x, z)`: whether the cell under a point is FireRed water. The triangles are grouped by the vertices they share
+    (the cliff's steep faces, its sloped sand and the block's sides are one piece; a flat top, a normal over `top`, is the island's ground and joins no group), and a group whose BASE (its vertices within `near` of its lowest
+    height) has at least `share` of its foot beside water and is a closed ring goes, every triangle of it: nothing of a block's side or a cliff's slope is left above the sea as a wedge or a striped band. A
+    group of any other material (grass, rock) stays, and a
+    group with any foot on land, or whose foot is an open strip, stays. Returns the set of indices into `tris`."""
+    n = len(tris)
+    parent = list(range(n))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    owner = {}
+    side = [i for i, t in enumerate(tris) if _normal_y(t) < top]
+    groups = {}
+    for i in side:
+        for p in tris[i]:
+            k = _key(p)
+            if k in owner:
+                parent[find(i)] = find(owner[k])
+            else:
+                owner[k] = i
+    for i in side:
+        groups.setdefault(find(i), []).append(i)
+    gone = set()
+    for members in groups.values():
+        if not all(any(w in names[i] for w in SEA_CLIFF) for i in members):
+            continue
+        low = min(p[1] for i in members for p in tris[i])
+        foot = [p for i in members for p in tris[i] if p[1] <= low + near]
+        if sum(1 for p in foot if in_water(p[0], p[2])) < share * len(foot):
+            continue
+        # an islet's piece is a ring: its foot edges (both ends at the foot) meet two by two all round; a strip of cliff along a coast has ends
+        degree = {}
+        for i in members:
+            t = tris[i]
+            for a in range(3):
+                p, q = t[a], t[(a + 1) % 3]
+                if p[1] <= low + near and q[1] <= low + near and _key(p) != _key(q):
+                    for v, o in ((_key(p), _key(q)), (_key(q), _key(p))):
+                        degree.setdefault(v, set()).add(o)
+        if degree and all(len(v) == 2 for v in degree.values()):
+            gone.update(members)
+    return gone
+
+
 class Squares:
     """Squares (x0, x1, z0, z1) held by the tile cells (of `cell` units) they touch, so a triangle asks for the few it can meet."""
 
