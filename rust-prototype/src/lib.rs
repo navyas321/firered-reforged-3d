@@ -1731,6 +1731,17 @@ impl Game {
             }
         }
     }
+    /// TryDoorWarp (field_control_avatar.c 987-1004): north into an animated warp door that has a record and a warp opens the door first (Task_DoorWarp
+    /// begins, its case 0 in this frame); false where the cell ahead is no such door. The grid's step and the free body's both ask it.
+    pub(crate) fn try_door_warp(&mut self, world: &World) -> bool {
+        let ahead = self.position.offset(NORTH);
+        let m = world.map(&self.map);
+        let record = self.door_cells.get(&self.map).and_then(|cells| cells.iter().find(|(c, _)| *c == ahead));
+        let Some((_, sound)) = record.filter(|_| door_anim::animates(m.behavior(ahead)) && m.warp_taken_at(ahead).is_some()) else { return false };
+        self.door_warp = Some(DoorWarp { cell: ahead, entering: door_anim::Entering::new(*sound), walked: false });
+        self.door_frame(world);
+        true
+    }
     /// One frame of Task_DoorWarp: its events, then the movement of the frame.
     fn door_frame(&mut self, world: &World) {
         let Some(mut dw) = self.door_warp.take() else { return };
@@ -1882,17 +1893,8 @@ impl Game {
         // TryDoorWarp (field_control_avatar.c 987-1004): north into an animated warp door that has a warp opens the door first; the step
         // is the sequence's own, once it has opened. The warp is one the step would take (D-1106, `Map::warp_taken_at`: 996's
         // IsWarpMetatileBehavior, which MB_WARP_DOOR is).
-        if d == NORTH && self.last_collision == Collision::None {
-            let ahead = self.position.offset(NORTH);
-            let m = world.map(&self.map);
-            let record = self.door_cells.get(&self.map).and_then(|cells| cells.iter().find(|(c, _)| *c == ahead));
-            if let Some((_, sound)) = record.filter(|_| door_anim::animates(m.behavior(ahead)) && m.warp_taken_at(ahead).is_some()) {
-                // DoDoorWarp makes Task_DoorWarp in CB1 (the key's frame) and OverworldBasic's RunTasks runs it in that same frame
-                // (overworld.c 1460-1463): case 0, the sound and the door opening, is the key's frame.
-                self.door_warp = Some(DoorWarp { cell: ahead, entering: door_anim::Entering::new(*sound), walked: false });
-                self.door_frame(world);
-                return;
-            }
+        if d == NORTH && self.last_collision == Collision::None && self.try_door_warp(world) {
+            return;
         }
         let distance = if self.last_collision == Collision::Ledge {
             2
@@ -1981,7 +1983,7 @@ impl Game {
     }
     /// A warp taken: `by_door` is a step of the grid that ended on the warp (or a door's sequence that ended): arriving on a door that has a
     /// record keeps him on the door's cell for Task_ExitDoor; the free body and every other caller put him on the cell south of it as before.
-    fn arrive_at(&mut self, world: &World, by_door: bool) {
+    pub(crate) fn arrive_at(&mut self, world: &World, by_door: bool) {
         // FL-14: doors, stairs and warps are tiles; the air has none.
         if self.sky.is_some() {
             self.continuous = false;
