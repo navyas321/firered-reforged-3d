@@ -247,7 +247,10 @@ def test_s4_a_building_is_never_drawn_under_three_quarters_a_landmark_keeps_its_
     area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, walked_only=True: ([(0, 0), (1, 0)] if k >= 0.7 else [], 0.0)
     try:
         gate = dict(kind='gate', at=(1, 1), cells=[(1, 1)], map='gate')
-        assert imp.place_building(Models(), [(rec, door, 'own')], gate, {}, lambda x, z: 0.0, log=lambda *x: None) is None
+        # vp-cobble-blocks (D-1278): was `is None` (a gate whose own building keeps two cells at every scale was not drawn: Route 2's south gate house went to
+        # no_building and stood as FireRed's kit body on cobble cubes). The own building is drawn at its best fit, its cells listed, as D-617 has it for every map.
+        got = imp.place_building(Models(), [(rec, door, 'own')], gate, {}, lambda x, z: 0.0, log=lambda *x: None)
+        assert got is not None and got['cells'] == [(0, 0), (1, 0)] and got['scale'] >= 0.75
         # S-23: the building paired with the way in by its door that edges ONE cell is kept over the kind's stand-in
         area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, walked_only=True: ([(0, 0)] if k >= 0.7 else [], 0.0)
         got = imp.place_building(Models(), [(rec, door, 'own')], gate, {}, lambda x, z: 0.0, log=lambda *x: None)
@@ -577,6 +580,44 @@ def test_bug_247379e8_a_ledge_the_ground_fell_at_before_its_jump_edge_gets_firer
     drop = terrain.sample(res, grid, 1, 1 + 0.3) - terrain.sample(res, grid, 1, 1 + 0.7)
     assert abs(drop - imp.LEDGE_STEP) < 1e-6, drop
     assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 0, "a second pass changes nothing"
+
+
+def _ledge_ground_late_step(res, map_type=None, total=0.5, slope=0.05):
+    """A 3x3 map with a ledge cell (1, 1) jumped south: a gentle fall of `slope` over z 1.0..1.7 (the two ground quads either side of the jump edge,
+    z 1.25 and 1.75, lie on it), then a step of the rest of `total` between z 1.7 and 1.9: the step stands outside the face quads."""
+    kw = {'map_type': map_type} if map_type else {}
+    fm = rows_map('m', ['...', '.L.', '...'], **kw)
+    fm['behaviors'][4] = 0x3b
+    def at(z):
+        if z <= 1.0:
+            return 0.0
+        if z <= 1.7:
+            return -slope * (z - 1.0) / 0.7
+        return -total if z >= 1.9 else -slope - (total - slope) * (z - 1.7) / 0.2
+    return fm, [[at((j + 0.5) / res - 0.5)] * (3 * res) for j in range(3 * res)]
+
+
+def test_ledge_slabs_part_2_a_step_of_a_full_lip_outside_the_face_quads_gets_firered_s_drop_a_gentle_slope_stays():
+    """The 78 route cells of part 2 (a): the ground falls a step (LIP_MIN_DROP, the least fall the game reads as a ledge) from the ledge cell's middle to
+    the landing's, but less than a step across the two face quads, so the game's face stands on a near-level strip with no lip. FireRed's drop is
+    built there. The same fall in all that is no step (the 0.125 test: a gentle slope, R24) is left as it is, and a town keeps its own rule (#755)."""
+    res = 8
+    d = imp.LEDGE_DROPS[0x3b]
+    fm, grid = _ledge_ground_late_step(res)
+    assert imp.ledge_stepped(res, grid, 1, 1, d) and imp.ledge_edge_falls(res, grid, 1, 1, d), "the part 1 rule passes it: the ground falls across the edge, a little"
+    quad = terrain.sample(res, grid, 1, 1.25) - terrain.sample(res, grid, 1, 1.75)
+    assert 0 < quad < imp.LIP_MIN_DROP and terrain.sample(res, grid, 1, 1) - terrain.sample(res, grid, 1, 2) >= imp.LIP_MIN_DROP
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 1
+    assert terrain.sample(res, grid, 1, 1.25) - terrain.sample(res, grid, 1, 1.75) >= imp.LIP_MIN_DROP - 1e-6, "a lip's worth of drop at the face now"
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 0, "a second pass changes nothing"
+    # a gentle slope all the way (0.15 in all, under a step) stays
+    fm, grid = _ledge_ground_late_step(res, total=0.15, slope=0.1)
+    before = [row[:] for row in grid]
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 0 and grid == before
+    # a town keeps its own rule
+    fm, grid = _ledge_ground_late_step(res, map_type='MAP_TYPE_TOWN')
+    before = [row[:] for row in grid]
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 0 and grid == before
 
 
 def test_bug_247379e8_a_ground_that_falls_across_the_jump_edge_is_kept_and_a_town_keeps_its_own_rule():
