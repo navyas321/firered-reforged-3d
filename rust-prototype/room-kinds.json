@@ -268,7 +268,14 @@
    "letsgo": [
     "tv",
     "monitor"
-   ]
+   ],
+   "in": {
+    "PokemonCenter": {
+     "kit": [
+      "buildmodel/pc_machine:com_pc_display"
+     ]
+    }
+   }
   },
   "porthole": {
    "class": "wall",
@@ -415,7 +422,12 @@
     "machine",
     "pc"
    ],
-   "near": true
+   "near": true,
+   "in": {
+    "PokemonCenter": {
+     "piece": "r025r01/r025r0101_00:pc01_1+bm_desk02_1"
+    }
+   }
   },
   "display case": {
    "class": "piece",
@@ -449,7 +461,12 @@
    "class": "piece",
    "letsgo": [
     "box"
-   ]
+   ],
+   "in": {
+    "PokemonCenter": {
+     "none": true
+    }
+   }
   },
   "healing machine": {
    "class": "piece",
@@ -466,7 +483,12 @@
     "machine",
     "pc"
    ],
-   "near": true
+   "near": true,
+   "in": {
+    "PokemonCenter": {
+     "piece": "r025r01/r025r0101_00:pc01_1+bm_desk02_1"
+    }
+   }
   },
   "drinks fridge": {
    "class": "piece",
