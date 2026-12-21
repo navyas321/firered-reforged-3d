@@ -87,7 +87,7 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 **Faults we know of:**
 
 - Maps: Grass lies in flat squares and sheets with straight or stepped edges on dirt and sand, with small pits in places, in Viridian City, Pallet Town and on Routes 3, 4, 14 and 22. Some slopes end in torn, jagged edges, as at Viridian City's west exit.
-- Maps: Some of Kanto's landmarks are not drawn as themselves: a plain house stands at the door of Lavender Town's Pokémon Tower, Cinnabar Island's Pokémon Lab and Bill's cottage, most of Cinnabar's Pokémon Mansion is missing, and some of Saffron City's houses are not there.
+- Maps: Some of Kanto's landmarks are not drawn as themselves: most of Cinnabar's Pokémon Mansion is missing, and some of Saffron City's houses and gate houses are not there or stand as plain houses.
 - Maps: The end of a ledge is a torn brown wedge instead of a clean end, on Route 1 and in Pewter City.
 - Pallet Town: The bank wall beside the pond shows its stone smeared into stripes.
 - Maps: Past the edge of some maps the sea goes on as one flat blue sheet with straight edges and no waves, as seen from Routes 12, 14, 19 and 20.
