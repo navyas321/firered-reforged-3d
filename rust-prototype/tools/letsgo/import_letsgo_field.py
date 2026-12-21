@@ -47,7 +47,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gate_opening, hole_lay, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach  # noqa: E402
+import gate_opening, hole_lay, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound  # noqa: E402
 import stand_in  # noqa: E402
 import drop_ground  # noqa: E402
 import walk_ground  # noqa: E402
@@ -5923,6 +5923,14 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     heights['fill'] = area_rules.fill(dict(fm, forced_tree_cells=forced_tree_cells) if forced_tree_cells else fm, heights['cover'], things_by_model, rocks_by_model,
                                       ground=lambda x, z: terrain.sample(res, grid, x, z), min_rock=area_rules.ROCK_WHOLE if north else 0.0, strict=map_generation(mid) >= 4,
                                       more=rest_of_the_area, mound=mound_cells)
+    # hill-foot-lime: a group of blocked cells with a top corner is one grass mound made by rule (hill_mound), in place of the rock lumps over it
+    hill, _ = hill_mound.plan(hill_mound.grass_hill_cells(fm, {tuple(f['cell']) for f in heights['fill'] if isinstance(f, dict) and f.get('kind') == 'rock' and f.get('drawn')})) if not cave and not fm.get('indoor') else (set(), set())
+    if hill:
+        heights['fill'] = [f for f in heights['fill'] if tuple(f['cell']) not in hill]
+        heights['hill'] = [list(c) for c in sorted(hill)]
+        for x, z in hill:
+            heights['cover'][z][x] = 1.0
+        log(f"{mid}: hill mound: {len(hill)} blocked hill cell(s) take a grass mound instead of rocks")
     if mound_cells:
         mf = [f for f in heights['fill'] if f.get('mound')]
         log(f"{mid}: stone cells: {len(mound_cells)} mound candidates, {len(mf)} mounds, {sum(1 for f in heights['fill'] if f.get('mound_fallback'))} fall back to today's fill")
@@ -6909,7 +6917,7 @@ def walls_without_no_cube(out, mid, cells, hj):
     cell that has its stone must not be in the file (and a cell the models own fence is, `model_fence` of the height file: the game's pickets would be a second fence): a cell the rule gave no cube (`no_cube` of the height file: a building body FireRed has more of than Let's Go draws)
     and a cell a Let's Go rock is drawn on (a `fill` of kind rock that is `drawn`: a mound or a whole rock; its cover is 1.0 and the file put the cube back under it).
     Rewrites the file without them and returns the cells left."""
-    skip = {tuple(c) for c in hj.get('no_cube', [])} | {tuple(c) for c in hj.get('model_fence', [])} | {tuple(c) for c in hj.get('rock_boxes', [])} | drawn_rock_cells(hj)
+    skip = {tuple(c) for c in hj.get('no_cube', [])} | {tuple(c) for c in hj.get('model_fence', [])} | {tuple(c) for c in hj.get('rock_boxes', [])} | drawn_rock_cells(hj) | {tuple(c) for c in hj.get('hill', [])}
     if not skip or not ({tuple(c) for c in cells} & skip):
         return cells
     left = [c for c in cells if tuple(c) not in skip]
@@ -7511,6 +7519,8 @@ def wet_unit_made(unit):
         riser_skirt.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # BUG-566bf2ad: the skirt under an open rim, the map's own files only
         cave_mouth.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # BUG-3d511dda: a cave mouth over the floor of an underground room is set into the wall
         entrance_slab.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # gate-entrance-slab: a building's doorway box is a thin slab in the doorway
+        entry = json.load(open(path, encoding='utf-8'))[mid]
+        hill_mound.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # hill-foot-lime: a grass mound over a hill's blocked cells
         entry = json.load(open(path, encoding='utf-8'))[mid]
         sea_reach.apply(out, entry, maps_[mid], log=lines.append, mid=mid)      # sea-edge-overlap: the cells past an edge the map's own sea sheet covers (the fill leaves them)
     finally:
