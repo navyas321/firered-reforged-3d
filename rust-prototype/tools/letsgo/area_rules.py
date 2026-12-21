@@ -38,6 +38,39 @@ def walkable(fm, x, z):
     return 0 <= x < w and 0 <= z < h and fm['tiles'][z][x] not in 'XW'
 
 
+SEA_NEAR = 4      # cells: on a map that has sea water, a group of water this near the sea (Chebyshev) is sea: Route 12's groups under its pier stand 3 from it, Route 6's pond 12
+
+
+def pond_groups(fm, sea=()):
+    """Rule P (vp-pond-level): the groups (four-neighbour) of FireRed's water cells of `fm` that are a lake or a pond, the shore they stand under being a walked
+    dry cell (neither blocked, water nor ledge) beside them. `sea`: the water cells that are the one sea (import_letsgo_field.border_sea_cells). On a map with
+    no sea water every group is a pond. On a map that has sea water the gate is per group: a group that holds a sea cell, touches the map's edge or lies within
+    SEA_NEAR cells of the sea is sea (Route 12's groups are one water with the sea, split by the pier's walked cells, which no tile or behaviour tells from
+    land: the importer has no other mark of them), any other closed group is a pond (Route 6's). From FireRed's tiles alone."""
+    tiles = fm['tiles']
+    h, w = len(tiles), len(tiles[0])
+    sea = set(sea)
+    rest = set(cells_of(fm, 'W'))
+    out = []
+    while rest:
+        group = {rest.pop()}
+        todo = list(group)
+        while todo:
+            x, z = todo.pop()
+            for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                if n in rest:
+                    rest.discard(n)
+                    group.add(n)
+                    todo.append(n)
+        if sea and (group & sea or any(x in (0, w - 1) or z in (0, h - 1) for x, z in group)
+                    or any(max(abs(x - a), abs(z - b)) <= SEA_NEAR for x, z in group for a, b in sea)):
+            continue
+        if any(0 <= x + dx < w and 0 <= z + dz < h and walkable(fm, x + dx, z + dz) and tiles[z + dz][x + dx] not in 'WL'
+               for x, z in group for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+            out.append(group)
+    return out
+
+
 def reached(fm, maps=None):
     """VP-GROUND-DESIGN rule F, question 3 (owner D-1287): the cells a walk can reach, the cells of a stretch of cells that are not blocked (water and ledge
     cells are open: one swims, one jumps) that holds a warp, or a border cell where the map `fm` meets another map whose cell across the border is not blocked
