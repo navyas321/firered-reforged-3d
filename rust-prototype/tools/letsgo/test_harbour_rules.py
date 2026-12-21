@@ -204,6 +204,19 @@ class Skirt(unittest.TestCase):
         # a face deep in the water (water both sides) goes too
         self.assertTrue(hr.skirt_over_water(self.NAME, [(0.2, 3.0), (2.8, 3.0), (0.2, 3.0)], self.TILES))
 
+    def test_a_face_between_two_walked_cells_on_one_level_goes_and_a_step_stays(self):
+        # vermilion-pier-end: the quay's end face (z = 0.0 here: the cells either side both walked) is the block's inside, not a bank
+        face = [(0.2, 0.0), (2.8, 0.0), (0.2, 0.0)]
+        walk = {(x, z) for z in range(-2, 2) for x in range(4)}
+        flat = lambda c: 0.0
+        self.assertFalse(hr.skirt_over_water(self.NAME, face, self.TILES), "no walk given: land both sides stays, as before")
+        self.assertFalse(hr.skirt_over_water(self.NAME, face, self.TILES, walk), "no levels given: it stays")
+        self.assertTrue(hr.skirt_over_water(self.NAME, face, self.TILES, walk, flat), "both sides walked, one level: no face")
+        self.assertTrue(hr.skirt_over_water(self.NAME, face, self.TILES, walk, lambda c: 0.09 * (c[1] > 0)), "0.09 apart is one level")
+        self.assertFalse(hr.skirt_over_water(self.NAME, face, self.TILES, walk, lambda c: 0.3 * (c[1] > 0)), "0.3 apart is a step: the face stays")
+        self.assertFalse(hr.skirt_over_water(self.NAME, face, self.TILES, walk - {(x, z) for x in range(4) for z in (1, 2)}, flat), "a land cell one does not walk keeps it")
+        self.assertTrue(hr.skirt_over_water(self.NAME, [(0.2, 1.5), (2.8, 1.5), (0.2, 1.5)], self.TILES, walk, lambda c: 5.0 * c[1]), "water past it: still goes, whatever the levels")
+
     def test_only_the_block_material_and_only_a_vertical_face_is_judged(self):
         over = [(0.2, 1.5), (2.8, 1.5), (0.2, 1.5)]
         self.assertFalse(hr.skirt_over_water('grass01_com_soil01_com', over, self.TILES), "another material stays")
