@@ -22,15 +22,15 @@ class StubModels:
 
 class DoorTable(unittest.TestCase):
     def setUp(self):
-        self.real = (F.Models, F.door_keys)
+        self.real = (F.Models, F.table_model_keys)
         F.Models = StubModels
-        F.door_keys = lambda: [('area01', 'town001_00', (1.0, 2.0, 3.0)), ('area01', 'road00a', (0.0, 5.0, 3.0)), ('area02', 'town002_00', (9.0, 9.0, 3.0))]
+        F.table_model_keys = lambda: [('area01', 'town001_00', (1.0, 2.0, 3.0)), ('area01', 'road00a', (0.0, 5.0, 3.0)), ('area02', 'town002_00', (9.0, 9.0, 3.0))]
 
     def tearDown(self):
-        F.Models, F.door_keys = self.real
+        F.Models, F.table_model_keys = self.real
 
     def test_the_table_of_the_workers_is_the_serial_one_in_the_same_order(self):
-        serial = {k: StubModels('r', tempfile.mkdtemp()).doors_of(*k) for k in F.door_keys()}
+        serial = {k: StubModels('r', tempfile.mkdtemp()).doors_of(*k) for k in F.table_model_keys()}
         work = tempfile.mkdtemp()
         got = F.door_table_in_workers('romfs', work, n=1)
         self.assertEqual(got, serial)
