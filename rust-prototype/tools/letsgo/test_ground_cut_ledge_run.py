@@ -99,3 +99,23 @@ def test_an_unwalked_sample_is_not_marked():
     stretch(m, 32.25, 33.75, BAND)
     got = ground_cut.close_ledge_runs(m, RES, run_row(), lambda x, z: x != 31)
     assert not any(got[64][i] for i in range(int((30.5 + 0.5) * RES), int((31.5 + 0.5) * RES)))
+
+
+def test_after_keep_covered_the_closure_makes_a_run_one_piece_and_the_order_matters():
+    """holes-paving (keep_covered) takes the samples the model covers at walking height out of the mark; the closure runs after it, so a run whose
+    middle the model covers, marked at both ends, is one marked piece. Turned round (closure first) the covered samples stay out."""
+    m = blank()
+    stretch(m, 29.25, 30.25, BAND)
+    stretch(m, 32.25, 33.75, BAND)
+    stretch(m, 30.25, 32.25, BAND)                       # the middle, marked as the cut found it
+    covered = [[False] * (W * RES) for _ in range(H * RES)]
+    for j in BAND:
+        for i in range(int((30.5 + 0.5) * RES), int((31.5 + 0.5) * RES)):
+            covered[j][i] = True
+    runs = run_row()
+    right = ground_cut.close_ledge_runs(ground_cut.keep_covered(m, covered), RES, runs, walked_all)
+    wrong = ground_cut.keep_covered(ground_cut.close_ledge_runs(m, RES, runs, walked_all), covered)
+    for j in BAND:
+        cols = [i for i, on in enumerate(right[j]) if on]
+        assert cols == list(range(min(cols), max(cols) + 1)), 'one piece after both steps, in this order'
+        assert not all(wrong[j][i] for i in range(int((30.5 + 0.5) * RES), int((31.5 + 0.5) * RES))), 'turned round, the covered samples stay out'

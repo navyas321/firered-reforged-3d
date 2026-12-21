@@ -69,7 +69,7 @@ def test_a_fence_is_measured_where_it_is_drawn_on_ground_the_importer_lifts():
 
 def test_the_importer_hands_the_part_lift_to_the_fence_cut():
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
-    assert "area_rules.fence_cut(parts, fm, ground_final, free, lift)" in src
+    assert "area_rules.fence_cut(parts, fm, ground_final, free, lift, others)" in src
     assert "thing_dy, north, lift=up)" in src
 
 
@@ -82,3 +82,25 @@ def test_the_setup_row_names_the_maps_whose_fences_the_lift_reaches():
                                       'fences-on-lifted-ground-are-measured-where-drawn.json'), encoding='utf-8'))
     assert row['at'] == '1.2.2' and sorted(row['areas']) == ['route10', 'route15', 'route16', 'route18', 'route8']
     assert 'route17' not in row['areas']
+
+
+def test_a_fence_sliver_in_a_cell_a_wall_also_stands_in_is_cut_as_the_census_counts_it():
+    """BUG-2601b098, the 16 cells beside gates and houses (Route 2 (7, 13): the gate's wall 7 samples, the fence 1; Route 16 (23, 13): 12 and 4): the cell is
+    one the census names (half of its 16 samples over all the low pieces), the fence's own samples never reach half. The fence counts with what else stands there."""
+    fm = dict(tiles=['.....', '.X...', '.....'])
+    sliver = rail(0.6, 1.62, 1.0)
+    assert area_rules.fence_cut([sliver], fm, GROUND) == []      # alone: a sliver, stays (as above)
+    wall = rail(1.75, 2.45, 1.0)      # 6 samples of the cell beside the sliver's 2
+    wall['kind'] = 'building'
+    cut = area_rules.fence_cut([sliver], fm, GROUND, others=[wall])
+    assert cut and all(t in [t for _, t in sliver['tris']] for t in cut), 'the fence triangles in the cell go'
+    assert not any(t in cut for _, t in wall['tris']), 'the wall is not this rule\'s'
+    assert area_rules.fence_cut([sliver], fm, GROUND, free={(2, 1)}, others=[wall]) == [], 'a door cell is never cut'
+    far = rail(3.6, 3.9, 1.0)     # a wall that is no half of its cell does not make one
+    far['kind'] = 'building'
+    assert area_rules.fence_cut([sliver], fm, GROUND, others=[far]) == []
+
+
+def test_the_importer_hands_the_other_low_pieces_to_the_fence_cut():
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
+    assert "area_rules.fence_cut(parts, fm, ground_final, free, lift, others)" in src

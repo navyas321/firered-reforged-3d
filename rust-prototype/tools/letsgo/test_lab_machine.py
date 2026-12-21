@@ -41,6 +41,15 @@ def test_oaks_lab_is_made_with_its_own_machine(tmp_path):
     piece = made['rooms'][LAB]['pieces']['lab machine']
     assert piece['source'] == 't001r03/t001r0301_00:anm_machine', piece['source']
     assert piece.get('worst', 1.0) >= 0.5, piece
+    # G18: the machine's glass is written see-through (the room's own piece, as made, not a made-up material)
+    import glob
+    import struct
+    files = glob.glob(str(tmp_path / 'out' / '**' / '*lab_machine.glb'), recursive=True)
+    assert files, 'the Lab machine piece file'
+    raw = open(files[0], 'rb').read()
+    mats = json.loads(raw[20:20 + struct.unpack_from('<I', raw, 12)[0]])['materials']
+    glass = [m for m in mats if m['name'].startswith('glass')]
+    assert glass and all(m.get('alphaMode') == 'BLEND' for m in glass), [(m['name'], m.get('alphaMode')) for m in mats]
 
 
 if __name__ == '__main__':
