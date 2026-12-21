@@ -83,7 +83,7 @@ def test_the_setup_row_lists_every_outdoor_map_with_an_arrow_way_into_a_room():
     import register_areas
     import world_fit
     import import_letsgo_field as imp
-    row = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
+    row = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
                                       'a-way-in-behind-a-building-that-stops-short-has-the-buildings-back.json'), encoding='utf-8'))
     try:
         maps = register_areas.world()
@@ -138,3 +138,59 @@ def test_a_way_in_with_no_host_takes_the_building_of_the_rooms_other_way_in():
     assert "e2['map'] != e_o['map']" in src and "door_d['opening'] != side_o" in src
     assert "scale=1.0, dy=dy_d, src=src_d, dst=o_['face'], axis=None" in src
     assert "donor_glb = make_donor_of(e_o, o_)" in src
+
+
+def _donor_body():
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
+    i = src.index('    def make_donor_of(e_o, o_):')
+    return src[i:src.index('    def make_back_of(', i)]
+
+
+def test_the_donor_is_never_read_from_a_manifest_another_map_wrote():
+    """The donor's building comes from the world table, the plan and Let's Go's files (paired_doors), not from the entry another map's import wrote to scenery.json:
+    that file does not hold Fuchsia's entry on a first install, or when the maps are made side by side, and holds the old one on an update."""
+    body = _donor_body()
+    assert 'scenery.json' not in body.split('"""', 2)[2] and "held[" not in body and "held =" not in body
+    assert 'paired_doors(models, maps, mid2)' in body
+
+
+def test_the_donors_building_is_the_same_whatever_scenery_json_holds(tmp_path, monkeypatch):
+    """No scenery.json, one that lacks Fuchsia, one whose Fuchsia entry is out of date: the pairing is the same each time, and no manifest is opened."""
+    import builtins
+    import json
+    import world_fit
+    import import_letsgo_field as imp
+    row = dict(map='fuchsia', area='area02', model='town008_00', cave=False, band=[0, 8, 0, 6], root=[0.0, 0.0])
+    fm = dict(tiles=['.' * 8] * 6, connections=[])
+    maps = {'fuchsia': fm}
+    entry = dict(at=(3.0, 2.0), kind='house', cells=[(3, 2)], map='room')
+
+    class Rec(dict):
+        pass
+
+    class Models:
+        cache = {}
+
+        def get(self, area, name, root, lane=None, log=print):
+            return Rec(wparts=['parts'], doors=[], name=name, root=root)
+
+        def lighten(self, rec):
+            pass
+
+    monkeypatch.setattr(imp, 'plan', lambda: {'fuchsia': [row]})
+    monkeypatch.setattr(imp, 'instance_doors', lambda *a, **k: [])
+    monkeypatch.setattr(world_fit, 'entries', lambda fm_, maps_: [entry])
+    monkeypatch.setattr(world_fit, 'fit_moves', lambda parts, fm_, maps_, mid, log, entry_list=None, **k: (None, dict(paired=[(dict(node='safari_door'), entry['at'])] if entry_list else [])))
+    real_open = builtins.open
+
+    def guarded(path, *a, **k):
+        assert 'scenery.json' not in str(path), 'a manifest was opened: %s' % path
+        return real_open(path, *a, **k)
+    monkeypatch.setattr(builtins, 'open', guarded)
+    got = []
+    for held in (None, {'other': {}}, {'fuchsia': {'fit': {'buildings': [dict(tile=[3.0, 2.0], own=True, model='old_model', door='old_door')]}}}):
+        if held is not None:
+            real_open(str(tmp_path / 'scenery.json'), 'w').write(json.dumps(held))
+        got.append(imp.paired_doors(Models(), maps, 'fuchsia'))
+    assert got[0] == {(3.0, 2.0): (row, 'safari_door')}
+    assert got[0] == got[1] == got[2]

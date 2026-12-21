@@ -3701,6 +3701,50 @@ def move_ladders_with_their_openings(mid, md, lads, moves, cave_warps, sruns, w,
     area_rules.check_left_openings(mid, lefts, listed)
 
 
+def map_seams(mid, fm, rows):
+    """The seams of each row's model of a map (area_rules.band_seams), as import_map has them. R17: no model draws across the end of a lane map (Route 16's road ran
+    22 rows over Route 17's): its things and ground stop at the edge. And a lane map's own model stops at its ends: lane_fit lays its road end to end on the map's
+    rows, and past them the neighbours' models draw."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    seams = area_rules.band_seams([r['band'] for r in rows], w, h)
+    for c in fm['connections']:
+        if bool(MAPS.get(c['map'], {}).get('lane')) != bool(MAPS.get(mid, {}).get('lane')):
+            edge = dict(up=(-0.5, max), down=(h - 0.5, min), left=(-0.5, max), right=(w - 0.5, min))[c['direction']]
+            for sm in seams:
+                sm[c['direction']] = edge[1](sm[c['direction']], edge[0]) if c['direction'] in sm else edge[0]
+    return seams
+
+
+def paired_doors(models, maps, mid):
+    """The own building of each entry of an outdoor map, from the world table, the plan and Let's Go's files alone: {entry tile: (the plan row, the node of the door
+    Let's Go draws for it)}, by the fit import_map makes for that map (world_fit.fit_moves over each row's model, the entries of that row's band). No other
+    map's result is read, so the answer is the same on a first install, in any order the maps are made, and whatever scenery.json holds (BUILDING-BACKS-1221 B4).
+    A map with no row, or a cave, has none."""
+    rows = plan().get(mid)
+    fm = maps.get(mid)
+    if not rows or fm is None or any(r['cave'] for r in rows):
+        return {}
+    quiet = lambda *a, **k: None      # noqa: E731
+    seams = map_seams(mid, fm, rows)
+    entries = [e for e in world_fit.entries(fm, maps) if e['map'] not in HARBOURS]
+    first = {id(e): next((k for k, sm in enumerate(seams) if not area_rules.beyond(sm, *e['at'])), None) for e in entries}
+    found = {}
+    for k, r in enumerate(rows):
+        mine = [e for e in entries if first[id(e)] == k]
+        if not mine:
+            continue
+        root = (r['root'][0], r['root'][1], SCALE)
+        lane_map = dict(fm, ends=lane_fit.ends(fm, maps)) if MAPS.get(mid, {}).get('lane') else None
+        fresh = (r['area'], r['model'], root, lane_map['id'] if lane_map else None) not in models.cache
+        rec = models.get(r['area'], r['model'], root, lane=lane_map, log=quiet)
+        _, fit = world_fit.fit_moves(rec['wparts'], fm, maps, mid, quiet, entry_list=mine, limit=PAIR_REACH, cave=False, spare=instance_doors(models, mid, rec, quiet))
+        for d_, tile in fit['paired']:
+            found[tuple(tile)] = (r, d_['node'])
+        if fresh:
+            models.lighten(rec)      # (a model read here only for its pairing: its vertices are let go, as for a stand-in's candidate)
+    return found
+
+
 def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=None):
     """Import one map. SF-6 fills a blocking cell in RC-3's order from what the map's own models keep standing, then from what
     its neighbours' files say they kept (`fill_sources`, `read_kept`), then from the other models of its own Let's Go area
@@ -3714,14 +3758,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     fm = maps[mid]
     north = bool(MAPS.get(mid, {}).get('north'))
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
-    seams = area_rules.band_seams([r['band'] for r in rows], w, h)
-    # R17: no model draws across the end of a lane map (Route 16's road ran 22 rows over Route 17's): its things and ground stop at the edge.
-    # And a lane map's own model stops at its ends: lane_fit lays its road end to end on the map's rows, and past them the neighbours' models draw.
-    for c in fm['connections']:
-        if bool(MAPS.get(c['map'], {}).get('lane')) != bool(MAPS.get(mid, {}).get('lane')):
-            edge = dict(up=(-0.5, max), down=(h - 0.5, min), left=(-0.5, max), right=(w - 0.5, min))[c['direction']]
-            for sm in seams:
-                sm[c['direction']] = edge[1](sm[c['direction']], edge[0]) if c['direction'] in sm else edge[0]
+    seams = map_seams(mid, fm, rows)
     md_list = []
     for r, seam in zip(rows, seams):
         root = (r['root'][0], r['root'][1], SCALE)
@@ -4498,25 +4535,24 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     def make_donor_of(e_o, o_):
         """BUILDING-BACKS-1221 B4: a way in with no building of its own on its map (the Safari Zone's way out) takes the building Let's Go draws at the OTHER outdoor way into
         the same room (Fuchsia's Safari building): whole, unscaled, its rear wall on the face, its middle on the middle of the arrows; the door and the sign left out. The donor's
-        model and door are read from its map's entry of scenery.json (that map is made before this one, or nothing is made and the entry stays as today, D-1128).
+        model and door are the pairing of that map's own fit (paired_doors: the world table, the plan and Let's Go's files alone, never another map's result or scenery.json, so a made file is
+        the same on a first install and in any order the maps are made); a way in with no such building stays as today (D-1128).
         Returns the glb of the donor's placement, or None."""
-        sc_path = os.path.join(out, 'scenery.json')
-        if not os.path.exists(sc_path):
-            return None
-        held = json.load(open(sc_path, encoding='utf-8'))
         side_o = o_['side']
         for mid2, fm2 in maps.items():
-            if mid2 == mid or fm2.get('indoor') or mid2 not in held:
+            if mid2 == mid or fm2.get('indoor'):
                 continue
+            pairs_2 = None
             for e2 in world_fit.entries(fm2, maps):
                 if e2['map'] != e_o['map'] or e2['kind'] == 'cave' or back_opening(fm2, e2) is not None:
                     continue
-                rec_b = next((b_ for b_ in held[mid2].get('fit', {}).get('buildings', []) if tuple(b_['tile']) == tuple(e2['at']) and b_.get('own')), None)
-                row_b = next((r_ for rows_ in plan().values() for r_ in rows_ if rec_b and r_['model'] == rec_b['model']), None)
-                if rec_b is None or row_b is None:
+                if pairs_2 is None:
+                    pairs_2 = paired_doors(models, maps, mid2)
+                row_b, node_b = pairs_2.get(tuple(e2['at']), (None, None))
+                if row_b is None:
                     continue
                 rec_d = models.stand_in(row_b['area'], row_b['model'], (row_b['root'][0], row_b['root'][1], SCALE))
-                door_d = next((d_ for d_ in rec_d['doors'] if d_['node'] == rec_b['door']), None)
+                door_d = next((d_ for d_ in rec_d['doors'] if d_['node'] == node_b), None)
                 if door_d is None or door_d['opening'] != side_o:
                     continue      # (a quarter turn of the donor is not made: the entry stays as today)
                 parts_d = building_parts(models, rec_d, door_d)
@@ -4536,7 +4572,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 report.setdefault('backs', []).append(dict(tile=list(e_o['at']), donor=list(e2['at']), donor_map=mid2, pieces=1, gap=None))
                 log(f'{mid}: entry {e_o["at"]}: a back from the building of {mid2} {list(e2["at"])} ({rec_d["name"]}), whole, its rear wall on the face (BUILDING-BACKS-1221 B4)')
                 return dst_d
-        log(f'{mid}: entry {e_o["at"]}: no donor building for the way in (the other outdoor way into room {e_o["map"]} has no building recorded in scenery.json yet): the kit door stays (BUILDING-BACKS-1221 B4)')
+        log(f'{mid}: entry {e_o["at"]}: no donor building for the way in (the other outdoor way into room {e_o["map"]} has no model door paired with it): the kit door stays (BUILDING-BACKS-1221 B4)')
         return None
 
     def make_back_of(e_o, o_, host_o, host_glb):
