@@ -5,8 +5,8 @@
 //! that names an effect or a fanfare always has its file.
 //!
 //! FireRed's own choices, read from its code and not guessed: every menu sound is `SE_SELECT` (the cursor, A and B alike:
-//! `PlaySE(SE_SELECT)` in 32 places of the menu code, 67 in the battle's), a refusal is `SE_FAILURE`, and a text box makes
-//! no sound of its own when it advances.
+//! `PlaySE(SE_SELECT)` in 32 places of the menu code, 67 in the battle's), a refusal is `SE_FAILURE`, and a text box
+//! advancing on A or B plays `SE_SELECT` too (text.c 560-563, 578-581; the earlier ruling that it plays none was a wrong reading).
 use crate::sound::{Sounds, song_number};
 
 /// What a hook plays.
@@ -90,6 +90,8 @@ pub const HOOKS: &[(&str, Sound)] = &[
     ("pc.off", Sound::Effect("SE_PC_OFF")),
     ("shop", Sound::Effect("SE_SHOP")),
     ("door", Sound::Effect("SE_DOOR")),
+    // DoWarp (field_fadetransition.c 541) and Task_StairWarp (818): a mat, a cave's mouth, a ladder and a stairs.
+    ("exit", Sound::Effect("SE_EXIT")),
     ("bump", Sound::Effect("SE_WALL_HIT")),
     ("ledge", Sound::Effect("SE_LEDGE")),
     // fldeff_poison.c FldEffPoison_Start: PlaySE(SE_FIELD_POISON) each time a step's poison acts.

@@ -493,6 +493,57 @@ mod tests {
         assert_eq!(g.position, start.offset(Cell(0, 2)));
         assert_eq!(c.height, 0.);
     }
+    /// AUDIO-CENSUS must-fix 6 in free movement: the jump over a ledge asks for SE_LEDGE as it begins, once.
+    #[test]
+    fn a_free_ledge_jump_asks_for_its_sound_once() {
+        let w = world();
+        let m = w.map("route1");
+        let start = (0..m.height() as i32 - 2)
+            .flat_map(|y| (0..m.width() as i32).map(move |x| Cell(x, y)))
+            .find(|p| m.walkable(*p) && collision(&w, "route1", *p, 3, SOUTH) == Collision::Ledge && m.walkable(p.offset(Cell(0, 2))))
+            .unwrap();
+        let mut g = Game::new(&w, "route1");
+        g.position = start;
+        g.elevation = m.elevation(start);
+        let mut c = Controller::new(&g);
+        c.warp_ready = true;
+        let mut all = Vec::new();
+        for _ in 0..80 {
+            c.tick(&mut g, &w, [0., 1.], false, false);
+            all.extend(std::mem::take(&mut g.step_sounds));
+        }
+        assert_eq!(g.position, start.offset(Cell(0, 2)));
+        assert_eq!(all, ["ledge"]);
+    }
+
+    /// AUDIO-CENSUS must-fix 7 in free movement: pushing straight at a wall is heard, once in 16 ticks, and walking free along it is not.
+    #[test]
+    fn a_free_push_at_a_wall_is_heard_and_a_slide_along_it_is_not() {
+        let w = world();
+        let m = w.map("route1");
+        let (start, d) = (0..m.height() as i32)
+            .flat_map(|y| (0..m.width() as i32).map(move |x| Cell(x, y)))
+            .find_map(|p| {
+                if !m.walkable(p) || m.behavior(p) != 0x00 {
+                    return None;
+                }
+                [NORTH, SOUTH, EAST, WEST].into_iter().find(|d| collision(&w, "route1", p, m.elevation(p), *d) == Collision::Impassable && w.destination("route1", p.offset(*d)).is_some_and(|(id, q)| crate::bump_is_heard(m.behavior(p), Some(w.map(&id).behavior(q)), *d))).map(|d| (p, d))
+            })
+            .expect("a wall beside a plain cell of Route 1");
+        let mut g = Game::new(&w, "route1");
+        g.position = start;
+        g.elevation = m.elevation(start);
+        let mut c = Controller::new(&g);
+        c.warp_ready = true;
+        let mut heard = 0;
+        for _ in 0..60 {
+            c.tick(&mut g, &w, [d.0 as f32, d.1 as f32], false, false);
+            heard += std::mem::take(&mut g.step_sounds).iter().filter(|h| **h == "bump").count();
+        }
+        assert!((3..=4).contains(&heard), "60 ticks of a push at a wall: {heard}");
+        assert_eq!(g.position, start);
+    }
+
     /// A frame on a Cycling Road slope whose keys are spent on a blocked way (`Game::slope_step` true, no step begun) is a frame like any other: the grid
     /// counts it in `game.ticks` (`Game::tick`), and free movement left it out until now.
     #[test]
@@ -921,6 +972,8 @@ impl Controller {
             (None, None) => if running { 8. } else { 16. },
         };
         let steps = (stride / 0.035_f32).ceil() as usize;
+        // The way he pushes was blocked in a sub-step: if he got nowhere at all this tick it is a wall he walked into (SE_WALL_HIT, `Game::bump`).
+        let mut blocked = false;
         for _ in 0..steps {
             let before = self.position;
             for axis in 0..2 {
@@ -1009,6 +1062,8 @@ impl Controller {
                         {
                             if world.map(&id).walkable(to) {
                                 self.jump_from = self.position;
+                                // PlayerJumpLedge: SE_LEDGE as the jump begins.
+                                game.step_sounds.push("ledge");
                                 game.motion = Some(Motion {
                                     from: game.position,
                                     to,
@@ -1044,10 +1099,12 @@ impl Controller {
                 if next_cell != old_cell {
                     let c = collision(world, &game.map, old_cell, game.collision_elevation(world), d);
                     if c != Collision::None && !(skim && c == Collision::Elevation) {
+                        blocked |= facing(vector) == d;
                         continue;
                     }
                 }
                 if !clear(world, &game.map, self.position, next, if skim { 0 } else { game.collision_elevation(world) }) {
+                    blocked |= facing(vector) == d;
                     continue;
                 }
                 if let Some((id, q)) = world.destination(&game.map, next_cell) {
@@ -1089,6 +1146,9 @@ impl Controller {
             } else if doors.into_iter().all(|at| distance(self.position, [at.0 as f32, at.1 as f32]) > WARP_REARM) {
                 self.warp_ready = true;
             }
+        }
+        if blocked && !self.moving {
+            game.bump(world, game.facing);
         }
         // His intended ground speed (the stick's tilt times his step), not what this tick got past a wall.
         if self.moving {
