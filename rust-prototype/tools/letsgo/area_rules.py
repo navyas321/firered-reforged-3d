@@ -925,6 +925,48 @@ def prop_off_ground(t, ground, lift=None):
     return d if abs(d) > PROP_ON_GROUND else None
 
 
+RAMP_MOVE = 0.5     # saffron-stairs-ramp: tiles; the seams moved the ground under a piece's foot at least this far (the grid less `without_seams`) ...
+RAMP_OFF = 0.5      # ... and its foot then stands at least this far over or under the ground the game draws there
+RAMP_LOW = 1.0      # tiles; a wall piece this high or lower is a low wall; a higher one closes the view behind it and stays
+RAMP_PIECES = (('stair', 'stairs'), ('flowerbed', 'flowerbed'), ('wall', 'wall'))   # (piece, the beginning of the material names of all its triangles)
+
+
+def ramp_piece(p):
+    """saffron-stairs-ramp: 'stair', 'flowerbed' or 'wall' for a part whose every triangle wears a material of that piece (the Let's Go material's own
+    name: stairs01_..., flowerbed01_..., wall01_...: a house's wall is `house_...`, `bldg_..._wall`, `sevii_wall`, and is none), else None. A wall
+    is one only when it is low (RAMP_LOW): a high one closes the view behind it. Never a flower or a grass card, a fence, a building or a cliff."""
+    names = {(n or '').lower() for n, _ in p['tris']}
+    if not names:
+        return None
+    for piece, start in RAMP_PIECES:
+        if all(n.startswith(start) for n in names):
+            if piece == 'wall' and max(v[1] for _, tri in p['tris'] for v in tri) - p['low'] > RAMP_LOW:
+                return None
+            return piece
+    return None
+
+
+def ramp_pieces(parts, ground, lift, seam):
+    """saffron-stairs-ramp (decided 12-21): where the border blend raises or lowers the ground under the model's own stairs, flower beds and low walls, the
+    game's ramp stays and the pieces it runs through go. Returns the keys of the parts (each a whole piece) that are taken away: a `ramp_piece` whose
+    foot (its lowest vertex, then the least x, z: scenery_kinds.foot) stands on ground the seams moved by more than RAMP_MOVE (`seam(x, z)`: the height
+    map less `without_seams`', None when the map has no blend: then nothing is taken) and then stands more than RAMP_OFF over or under the ground
+    the game draws there (`ground(x, z)`; `lift(x, z)` is how far the importer moves a part whose middle is at (x, z), as in prop_off_ground)."""
+    if seam is None:
+        return set()
+    out = set()
+    for p in parts:
+        if ramp_piece(p) is None:
+            continue
+        fx, fy, fz = scenery_kinds.foot([v for _, tri in p['tris'] for v in tri])
+        if abs(seam(fx, fz)) <= RAMP_MOVE:
+            continue
+        cx, cz = p['centre']
+        if abs(fy + (lift(cx, cz) if lift else 0.0) - ground(fx, fz)) > RAMP_OFF:
+            out.add(p['key'])
+    return out
+
+
 def is_lamp(t):
     """Whether a prop thing is a street lamp: every part wears a material named for a lamp (lamp01_town006_area9, streetlamp01_01_area05)."""
     return t['kind'] == 'prop' and bool(t['parts']) and all(
