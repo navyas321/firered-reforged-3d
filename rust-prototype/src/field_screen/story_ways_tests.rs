@@ -998,3 +998,96 @@ fn the_ss_anne_leads_to_the_captain_and_hm01_cut() {
     assert!(holds(&app, "ITEM_HM01"), "HM01 (CUT) in the bag: {said:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Rock Tunnel in the dark (no FLASH is used): from Route 10's north door through the 1F and the B1F, down one ladder and up the other, out of the south door onto
+/// Route 10's south end. The way must go through the tunnel's B1F (the ladders), not round it.
+#[test]
+fn rock_tunnel_leads_in_the_dark_through_both_ladders_to_route_10s_south_end() {
+    let (mut app, dir) = story("rock_tunnel_1f", spawn_of("rock_tunnel_1f"), &[]);
+    winning();
+    let mut said = vec![];
+    let none = |_: &str| false;
+    let way = go(&mut app, "route10", Cell(8, 56), &none, false, &mut said).unwrap_or_else(|e| panic!("through the tunnel: {e}"));
+    eprintln!("rock tunnel: {:?}", way.maps);
+    assert!(way.maps.contains(&"rock_tunnel_b1f".to_string()), "down the ladder to the B1F and up again: {:?}", way.maps);
+    assert_eq!(here(&app).0, "route10", "out of the south door");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The Power Plant: from its door over the floor to a cell beside ZAPDOS at (5,11): talked to, the wild battle begins.
+#[test]
+fn the_power_plant_leads_from_its_door_to_zapdos() {
+    let (mut app, dir) = story("power_plant", spawn_of("power_plant"), &[]);
+    winning();
+    let mut said = vec![];
+    let none = |_: &str| false;
+    go_beside(&mut app, "power_plant", Cell(5, 12), &none, true, &mut said).unwrap_or_else(|e| panic!("to ZAPDOS: {e}"));
+    if !battle_on(&app) {
+        talk(&mut app, Cell(5, 12), true, &mut said);
+    }
+    assert!(battle_on(&app), "ZAPDOS battles: {said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The Cinnabar lab's fossil with the HELIX FOSSIL: shown to the scientist in the experiment room (the first of the list), it is left to be revived (state 1); out of the
+/// lab's entrance and in again the state is 2, and the scientist gives OMANYTE (FLAG_REVIVED_HELIX).
+#[test]
+fn the_cinnabar_labs_scientist_revives_the_helix_fossil_when_he_comes_back() {
+    let (mut app, dir) = story("cinnabar_lab_entrance", spawn_of("cinnabar_lab_entrance"), &["FLAG_GOT_HELIX_FOSSIL"]);
+    let mut said = vec![];
+    let none = |_: &str| false;
+    go_beside(&mut app, "cinnabar_lab_experiment_room", Cell(12, 4), &none, false, &mut said).unwrap_or_else(|e| panic!("to the scientist: {e}"));
+    talk(&mut app, Cell(12, 4), false, &mut said);
+    assert_eq!(var_of(&app, "VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_REVIVE_STATE"), 1, "the fossil is left to be revived: {said:?}");
+    go(&mut app, "cinnabar_lab_entrance", spawn_of("cinnabar_lab_entrance"), &none, false, &mut said).unwrap_or_else(|e| panic!("out to the entrance: {e}"));
+    assert_eq!(var_of(&app, "VAR_MAP_SCENE_CINNABAR_ISLAND_POKEMON_LAB_EXPERIMENT_ROOM_REVIVE_STATE"), 2, "the entrance makes it ready: {said:?}");
+    go_beside(&mut app, "cinnabar_lab_experiment_room", Cell(12, 4), &none, false, &mut said).unwrap_or_else(|e| panic!("back to the scientist: {e}"));
+    talk(&mut app, Cell(12, 4), false, &mut said);
+    assert!(has(&app, "FLAG_REVIVED_HELIX"), "OMANYTE is given: {said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Mt. Ember with the HMs' badges: from the Exterior up the summit's paths (the boulders on the way pushed as the summit's own test does) to a cell beside MOLTRES at
+/// (9,6): talked to, the wild battle begins.
+#[test]
+fn mt_ember_leads_up_to_moltres() {
+    let (mut app, dir) = story("mt_ember_exterior", spawn_of("mt_ember_exterior"), &BADGES[..6]);
+    winning();
+    let mut said = vec![];
+    let opens = |l: &str| l.contains("RockSmash") || l.contains("StrengthBoulder");
+    go_beside(&mut app, "mt_ember_summit", Cell(9, 7), &opens, true, &mut said).unwrap_or_else(|e| panic!("to MOLTRES: {e}"));
+    if !battle_on(&app) {
+        talk(&mut app, Cell(9, 7), true, &mut said);
+    }
+    assert!(battle_on(&app), "MOLTRES battles: {said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Mt. Ember's Ruby Path: from the Exterior down the cave's floors (the braille's way, the boulders and rocks as on the way to MOLTRES) to the 5F, where the RUBY at (7,7)
+/// is taken: FLAG_GOT_RUBY and the item.
+#[test]
+fn the_ruby_path_leads_down_to_the_ruby() {
+    let (mut app, dir) = story("mt_ember_exterior", spawn_of("mt_ember_exterior"), &BADGES[..6]);
+    winning();
+    let mut said = vec![];
+    let opens = |l: &str| l.contains("RockSmash") || l.contains("StrengthBoulder") || l.contains("Braille");
+    go_beside(&mut app, "mt_ember_ruby_path_b5f", Cell(7, 8), &opens, false, &mut said).unwrap_or_else(|e| panic!("to the RUBY: {e}"));
+    talk(&mut app, Cell(7, 8), false, &mut said);
+    assert!(has(&app, "FLAG_GOT_RUBY") && holds(&app, "ITEM_RUBY"), "the RUBY: {said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The Cycling Road with the BICYCLE: from the gate on Route 16 the road puts him on the bike (OnWarp scene), the slope of Route 17 takes him south, and Route 18's gate is
+/// the end of the ride.
+#[test]
+fn the_cycling_road_is_ridden_from_route_16_to_route_18s_gate() {
+    let (mut app, dir) = story("route16_gate_1f", Cell(7, 14), &["FLAG_GOT_BICYCLE"]);
+    winning();
+    let mut said = vec![];
+    let none = |_: &str| false;
+    let way = go(&mut app, "route18_gate_1f", spawn_of("route18_gate_1f"), &none, false, &mut said).unwrap_or_else(|e| panic!("down the Cycling Road: {e}"));
+    eprintln!("cycling road: {:?}", way.maps);
+    assert!(way.maps.contains(&"route17".to_string()), "down Route 17: {:?}", way.maps);
+    assert_eq!(here(&app).0, "route18_gate_1f");
+    let _ = std::fs::remove_dir_all(dir);
+}
