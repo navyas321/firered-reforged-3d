@@ -318,20 +318,20 @@ enum Step {
 }
 
 /// The points of a trainer's sighting (field_screen's Sighting, trainer_see.c's approach): his "!" shows, he walks up, his talk is in the box.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Sight {
     Exclaim,
     Walking,
     Talk,
 }
 
-/// Whether the picture of a sighting's point is taken now, `frames` after its step began. His talk waits for a camera that stands still (the same place two
-/// frames running). While his "!" shows and while he walks up the camera turns to him and follows him, so it never stands still: those two are
-/// taken a few frames in, when it has turned to him.
-fn sight_picture_due(point: Sight, frames: u32, still: bool) -> bool {
+/// Whether the picture of a sighting's point is taken now. His "!" and his walk-up are pictured as soon as their phase is on (`phase_on`: the mark shows;
+/// he is walking), whatever the camera does: it turns to him and follows him, so it never stands still, and a count of rendered frames is not game time
+/// (60 game frames of "!" and 16 a cell are over in fewer rendered frames at the smoke's frame rate). His talk waits for a camera that stands still
+/// (the same place two frames running).
+fn sight_picture_due(point: Sight, phase_on: bool, still: bool) -> bool {
     match point {
-        Sight::Exclaim => still || frames >= 20,
-        Sight::Walking => still || frames >= 4,
+        Sight::Exclaim | Sight::Walking => phase_on,
         Sight::Talk => still,
     }
 }
@@ -1707,7 +1707,14 @@ pub(super) fn drive(
                 Sight::Talk => (over && s.game.dialogue.is_some(), battle.active),
             };
             let said = format!("{name}: pictured while the sighting was at {point:?}");
-            if here && sight_picture_due(point, sm.t, still) && pipes.0 {
+            let phase_on = focus.is_some_and(|(id, walking)| if walking { field.actors.moving(id) } else { field.actors.emote_of(id) > 0 });
+            if here && sight_picture_due(point, phase_on, still) && pipes.0 {
+                if point == Sight::Talk {
+                    // C17 on 1.3.1: his talk picture had no trainer in it. Where is he, and is he there to be drawn?
+                    let who = trainer_local();
+                    let line = field.actors.actors.iter().find(|a| a.object.local_id == who).map(|a| (a.at, a.present, a.visible));
+                    eprintln!("[ride-smoke] {name}: trainer {who} (cell, present, visible) {line:?}, displayed {:?}, player cell {:?} displayed {:?}", field.actors.displayed(who), s.game.position, s.displayed);
+                }
                 shot(sm, &mut c, name);
                 sm.check(&said, true, format!("camera at {now:?}, sighting {focus:?}"));
                 sm.next();
