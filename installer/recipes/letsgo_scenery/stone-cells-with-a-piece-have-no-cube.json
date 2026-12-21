@@ -1,0 +1,9 @@
+{
+  "id": "stone-cells-with-a-piece-have-no-cube",
+  "areas": [
+    "vermilion"
+  ],
+  "changes": "Two plain tan cubes stood in the stone cells at each side of the row of rounded stones under the ship, because no stone fit those two cells and a piece was drawn there instead. The cells now show that piece and no cube.",
+  "gains": "Vermilion's harbour shows no plain cubes beside the rounded stones",
+  "at": "1.3.1"
+}
