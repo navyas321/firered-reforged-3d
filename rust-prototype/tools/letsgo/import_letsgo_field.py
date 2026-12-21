@@ -2647,6 +2647,8 @@ def slide_back(parts, keep, src, dst, k, ground, fm, free, door, walked_only=Tru
         covered = set(area_rules.placed_cells(front, src, dst, k, ground, fm, free, low=low, walked_only=walked_only)[0]) if front else set()
         if front_only and not set(cells) <= covered:
             return None      # something else than the parts in front of the door is on a cell one walks on: no slide mends it
+    if door.get('opening') not in OUTWARD:
+        return None      # a door with no way out to slide along (a record without an opening) is not slid
     ox, oz = OUTWARD[door['opening']]
     steps = int(round((SLIDE_MAX if slide_max is None else slide_max) / SLIDE_STEP))
     for n in range(1, steps + 1):
