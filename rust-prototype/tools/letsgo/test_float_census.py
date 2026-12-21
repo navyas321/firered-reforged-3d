@@ -221,3 +221,19 @@ def test_the_ground_a_fill_stands_on_is_the_drawn_ground_that_faces_up_nearest_t
     wet = lambda cx, cz: (cx, cz) == (2, 2)
     assert terrain.DrawnGround(up, 1, grid, holes, wet).at(1.6, 2.0) == lawn_y, 'never on a FireRed water cell'
     assert terrain.DrawnGround(up, 1, grid).at(6.0, 6.0) == 9.37, 'nothing drawn: the grid'
+
+
+def test_a_branch_drawn_on_a_trunk_is_not_a_piece_off_the_ground():
+    # Viridian's tree07 (viridian_5.glb, mesh node 119, cell (20, 36)): the model draws a tree as a trunk piece standing on the ground plus small
+    # branch pieces (5 vertices) that share no vertex and no place with it, so standing_pieces gives each its own foot, 1.2 tiles up the trunk.
+    # They are the trunk's own branches, not trees in the air: the census reads a piece that lies inside another piece's span as that piece's.
+    trunk = {'foot': 'a', 'verts': {'a', 'b', 'c'}}
+    branch = {'foot': 'd', 'verts': {'d', 'e'}}
+    far = {'foot': 'g', 'verts': {'g', 'h'}}                   # a piece beside the trunk, not touching it: a tree of its own
+    place = {'a': (0.0, 0.0, 0.0), 'b': (1.0, 0.0, 0.0), 'c': (0.5, 3.0, 0.5), 'd': (0.2, 1.5, 0.1), 'e': (0.8, 2.0, 0.4),
+             'g': (5.0, 1.5, 0.0), 'h': (5.5, 2.0, 0.0)}
+    assert float_census.own_pieces([trunk, branch, far], place.__getitem__) == [trunk, far]
+    # a piece that stands lower than the trunk's foot, or beside it at the same height, is not a branch of it
+    low = {'foot': 'x', 'verts': {'x', 'y'}}
+    place.update(x=(0.3, -1.0, 0.1), y=(0.6, -0.5, 0.2))
+    assert float_census.own_pieces([trunk, low], place.__getitem__) == [trunk, low]
