@@ -202,3 +202,16 @@ def test_a_cell_with_a_drawn_stone_is_left_out_of_the_walls_file_so_the_game_sta
     left = f.walls_without_no_cube(out, 'route22', cells, hj)
     assert left == [(7, 19), (8, 19), (9, 19)]
     assert json.load(open(os.path.join(out, 'route22_walls.json'))) == {'cells': [[7, 19], [8, 19], [9, 19]]}
+
+
+def test_a_stone_cell_whose_stone_fell_back_to_a_piece_has_no_cube_under_it_either():
+    """vermilion-cubes: a stone cell no rock fits (a rim cell beside the walked dock) keeps today's piece, marked `mound_fallback`, whatever its kind: the piece is
+    drawn on the cell, so the game stands no cube under it (two plain tan cubes beside Vermilion's row of stones). A drawn fence that is no stone cell stays."""
+    import tempfile
+    out = tempfile.mkdtemp()
+    cells = [(22, 36), (23, 36), (24, 36), (25, 36)]
+    json.dump({'cells': [list(c) for c in cells]}, open(os.path.join(out, 'vermilion_walls.json'), 'w'))
+    hj = {'fill': [dict(cell=[22, 36], kind='fence', drawn=True, mound_fallback=True), dict(cell=[23, 36], kind='rock', drawn=True, mound=True),
+                   dict(cell=[24, 36], kind='fence', drawn=True, mound_fallback=True), dict(cell=[25, 36], kind='fence', drawn=True)]}
+    left = f.walls_without_no_cube(out, 'vermilion', cells, hj)
+    assert left == [(25, 36)]

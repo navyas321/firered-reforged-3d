@@ -5929,8 +5929,9 @@ def walls_without_no_cube(out, mid, cells, hj):
 
 
 def drawn_rock_cells(hj):
-    """The cells a Let's Go rock is drawn on (the height file's `fill` entries of kind rock with `drawn`): a cell with a drawn stone has no cube under it."""
-    return {tuple(f['cell']) for f in hj.get('fill', []) if isinstance(f, dict) and f.get('kind') == 'rock' and f.get('drawn')}
+    """The cells a Let's Go rock is drawn on (the height file's `fill` entries of kind rock with `drawn`): a cell with a drawn stone has no cube under it. A stone cell no rock
+    fits keeps today's piece, marked `mound_fallback` (of any kind, 'fence' too): drawn on the cell, it takes the cube away as well (vermilion-cubes)."""
+    return {tuple(f['cell']) for f in hj.get('fill', []) if isinstance(f, dict) and f.get('drawn') and (f.get('kind') == 'rock' or f.get('mound_fallback'))}
 
 
 def write_walls(out, mids=None, log=print):
