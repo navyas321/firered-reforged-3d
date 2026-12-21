@@ -696,6 +696,15 @@ def test_a_kindless_blocked_cell_beside_a_walked_cell_is_a_mound_cell():
     assert got == {(2, 0), (2, 1), (0, 2), (1, 2)}, got
 
 
+def test_no_mound_stands_in_line_with_a_door_two_cells_or_less():
+    # Pewter's museum door (25,4): the walked cell in front (25,5) and the kindless cell beyond (25,6) stay clear; the kindless cells beside it keep their mounds.
+    rows = ['.....', '..d..', '.....', 'XXXXX']
+    fm = kindless_map(rows, [1] * 15 + [824] * 5)
+    fm['warps'] = [dict(at=[2, 1], map='m', to=[0, 0])]
+    assert area_rules.kindless_beside_walk(dict(fm, warps=[])) == {(0, 3), (1, 3), (2, 3), (3, 3), (4, 3)}
+    assert area_rules.kindless_beside_walk(fm) == {(0, 3), (1, 3), (3, 3), (4, 3)}
+
+
 def test_a_cave_or_an_indoor_map_has_no_kindless_mound_cells():
     fm = kindless_map(['..X', '.XX', 'XXX'], [1, 1, 824, 1, 105, 232, 1, 643, 1])
     assert area_rules.kindless_beside_walk(dict(fm, map_type='MAP_TYPE_UNDERGROUND')) == set()
