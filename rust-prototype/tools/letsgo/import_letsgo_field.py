@@ -3824,6 +3824,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     reshaped = None     # the samples where the ground the game stands on differs from the model's own, bar one level
     band_residuals = None      # D-1016 (b): the blend of the model's own ground, which its ground pieces in the band take too
     seam_walk = seam_low = None      # CE-3c, SF-9f: what the seams did to the walk and to the ground (seam_fields), a model-ground map's only
+    seam_grid = None      # saffron-stairs-ramp: the same change, sample by sample (the height map less `without_seams`'), None where the map has no seam
     map_offset = 0.0
     deck_y, deck_drawn, deck_rows, deck_skip = {}, {}, {}, set()      # PIER-DECK-1221: the deck's samples, as the model has them and as drawn; the blend's depth at a deck border; the cells never eased
     walk_changed, walk_holes = set(), set()      # rule W: the samples (i, j) whose height it changed, and the walk holes
@@ -3936,7 +3937,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             # CE-3c, SF-9f (BUG-4952e9cf): what the seams did to the ground (WR-7's blend toward a lower or higher neighbour and the easing that
             # follows it), for the bridges and the area's sea, which are drawn from the model and move with the map as a whole (CE-3, SF-9e)
             still = without_seams(fm, level, res, drop=drop_step, skip=lost)
-            seam_walk, seam_low = seam_fields(fm, [[a - b for a, b in zip(ra, rb)] for ra, rb in zip(grid, still)], res)
+            seam_grid = [[a - b for a, b in zip(ra, rb)] for ra, rb in zip(grid, still)]
+            seam_walk, seam_low = seam_fields(fm, seam_grid, res)
+            if seam_walk is None:
+                seam_grid = None      # (seam_fields: the seams did nothing)
             deck_drawn = {(j, i): round(y + map_offset + (seam_walk((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5) if seam_walk else 0.0), 3) for (j, i), y in deck_y.items()}
         diff = [[abs(a - b) > 0.004 or (i, j) in walk_changed for i, (a, b) in enumerate(zip(ra, rb))] for j, (ra, rb) in enumerate(zip(grid, level))]      # rule W's change is a reshaping too
         if any(any(r) for r in diff) and cave and MAPS.get(mid, {}).get('terraced'):
@@ -4714,6 +4718,15 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         culled, kept, n_culled = area_rules.cull(aparts, fm, ground_final, keep=set(placed) | ladder_keep, log=log, lift=up, by_cell=north, thing_dy=thing_dy)
         culled = culled | md.get('over_gone', set())      # rule P: the props that have no place near (prop_fits)
         culled_total += n_culled
+        # saffron-stairs-ramp (decided 12-21): where the border blend raised or lowered the ground under the model's own stairs, flower beds and low walls, the
+        # game's ramp stays and the pieces it runs through go (area_rules.ramp_pieces: the seam delta over the foot's cell and the foot off the drawn ground)
+        ramped = area_rules.ramp_pieces([p_ for p_ in aparts if p_['key'] not in culled and p_['key'] not in placed], ground_final, (lambda x, z, o=md['offset'] + map_offset: o),      # (a piece moves by its model's offset, as convert moves it: not by the ramp)
+                                        (lambda x, z, g=seam_grid: terrain.sample(res, g, x, z)) if seam_grid is not None and not md['cave'] and not firered else None,
+                                        blocked=lambda x, z: 0 <= area_rules.cell_of(x, z)[1] < h and 0 <= area_rules.cell_of(x, z)[0] < w and fm['tiles'][area_rules.cell_of(x, z)[1]][area_rules.cell_of(x, z)[0]] == 'X')
+        if ramped:
+            culled = culled | ramped
+            kept = [t for t in kept if not any(p_['key'] in ramped for p_ in t['parts'])]
+            log(f'{mid} {md["row"]["model"]}: {len(ramped)} stair, flower bed or low wall piece(s) the border blend left standing through the game\'s ramp taken away (saffron-stairs-ramp)')
         strip_boxes += [p_['bbox'] for p_ in aparts if p_.get('raised') and p_['key'] in culled]      # BUG-65bc14c9: where a raised strip stood (tiles)
         # SF-5b: a thing taken away that lay over the ground (a flower bed) leaves the ground Let's Go painted under it for it: where that is of a
         # kind no ground round it is, convert paints it as the ground round it (gf2glb.repaint_under), in model units.
