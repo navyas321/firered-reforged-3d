@@ -1760,8 +1760,9 @@ def without_foreign_paper(tris, name_of):
 
 
 def with_glass(mdl, bones):
-    """G18: the triangles of the glass beside a piece's parts (`glass_beside`), none when there is none."""
+    """G18: the triangles of the glass beside a piece's parts (`glass_beside`) and, of a showcase, what stands in it (`contents_beside`), none when there is none."""
     glass = glass_beside(mdl, bones, mdl.extent(list(bones)) or ((0, 0), (0, 0), (0, 0)))
+    glass = list(glass) + [i for i in contents_beside(mdl, bones, mdl.extent(list(bones)) or ((0, 0), (0, 0), (0, 0))) if i not in glass]
     return mdl.triangles(glass) if glass else []
 
 
@@ -1796,6 +1797,58 @@ def glass_beside(mdl, bones, e):
             continue
         if all(e[a][0] - GLASS_SLACK <= f[a][0] and f[a][1] <= e[a][1] + GLASS_SLACK for a in range(3)):
             out.append(i)
+    return out
+
+
+TOUCH = 2.0      # model units: a thing stands ON a stand when its lowest point is this close to the stand's top
+
+
+def is_showcase(mdl, bones):
+    """A piece whose frame is a showcase: one of the materials of its own parts is named showcase... (the Pewter Museum's showcase03_t003r01, the Marts' and
+    the Warden's house's display cases)."""
+    return any(material_name(mdl, t[0]).lower().startswith("showcase") for t in mdl.triangles(list(bones)))
+
+
+def contents_beside(mdl, bones, e):
+    """museum-cases: what stands in a showcase, which the frame's cut leaves out (the Pewter Museum's t003r0101 draws a fossil, a stone set, a pokemon on a stand as
+    parts of their own, none under the frame). By the rule, never by a model's name: for a piece whose frame is a showcase (`is_showcase`), the topmost parts of the
+    model not under the piece and not above it, no frame or glass of a showcase themselves, that lie INSIDE the piece's box `e` (to GLASS_SLACK), or STAND ON it (their
+    ground plan inside its plan, their lowest point within TOUCH of its top: a pokemon on its stand), go with the piece, whatever their material. Returns their bones."""
+    if not is_showcase(mdl, bones):
+        return []
+    bs = mdl.m["bones"]
+    own = {j for b in bones for j in mdl.under(b)}
+    out = []
+
+    def inside(f):
+        return all(e[a][0] - GLASS_SLACK <= f[a][0] and f[a][1] <= e[a][1] + GLASS_SLACK for a in range(3))
+
+    def on_top(f):
+        return (all(e[a][0] - GLASS_SLACK <= f[a][0] and f[a][1] <= e[a][1] + GLASS_SLACK for a in (0, 2))
+                and abs(f[1][0] - e[1][1]) <= TOUCH and f[1][1] > e[1][1])
+
+    def walk(i):
+        if i in own:
+            return
+        above = any(i in mdl.under(b) or b in mdl.under(i) for b in bones)      # a part above the piece is never taken whole, its other children are looked at
+        tris = [] if above else mdl.triangles([i])
+        if tris:
+            if hit_tokens(mdl.name(i), mdl.folder) & getattr(mdl, "claimed_words", frozenset()):
+                return      # a piece of its own in this room (the Museum 2F's shuttle): it is made once, by its own kind
+            names = [material_name(mdl, t[0]).lower() for t in tris]
+            if any(n.startswith("showcase") for n in names) or all(scenery_kinds.is_glass(n) for n in names):
+                return      # another case's frame or glass: its own piece's
+            f = mdl.extent([i])
+            if f and (inside(f) or on_top(f)):
+                out.append(i)
+                return
+        for j, b in enumerate(bs):
+            if b["parent"] == i:
+                walk(j)
+
+    for i, b in enumerate(bs):
+        if b["parent"] < 0:
+            walk(i)
     return out
 
 
@@ -3859,6 +3912,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                         entry.setdefault("panels", {})[pkind] = "letsgo/rooms/" + file
                         break
         stem = re.sub(r"[^a-z0-9]+", "_", name.lower())
+        # museum-cases: the words of the room's other kinds (not the showcase's own): a part they name is a piece of its own, never what a case holds.
+        own.claimed_words = frozenset(w for k in kinds if "showcase" not in table["kinds"][k].get("letsgo", ()) for w in table["kinds"][k].get("letsgo", ()))
         chosen = {}
         cuts = {}   # D-1104: kind -> the record of its own flight cut to the plan's cells (cut_to_cells), written with its piece
         fitted = {}   # BUG-cf3f1557: kind -> the runs (width, depth) its own building's part on a base is fitted to (fitted_piece), one file each
