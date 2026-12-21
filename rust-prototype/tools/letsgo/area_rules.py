@@ -34,9 +34,44 @@ ROCK_WHOLE = 0.9   # R24: Routes 24 and 25 stand a rock fill only from rock piec
 
 
 def walkable(fm, x, z):
-    """A cell one can walk on (WR-4): inside the map, neither blocking nor water."""
+    """A cell one can walk on (WR-4): inside the map, neither blocking nor water. A cell beyond the map's border counts when `fm['beyond']` (beyond_walked)
+    names it: a neighbour's walked cell, in this map's frame (a map's trees and fences are measured against it; nothing else sets 'beyond')."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
-    return 0 <= x < w and 0 <= z < h and fm['tiles'][z][x] not in 'XW'
+    if 0 <= x < w and 0 <= z < h:
+        return fm['tiles'][z][x] not in 'XW'
+    return (x, z) in fm.get('beyond', ())
+
+
+BEYOND_DEPTH = 8    # cells: how far past a map's border a neighbour's walked cells are kept (a crown reaches a few cells)
+
+
+def beyond_walked(fm, maps, depth=BEYOND_DEPTH):
+    """neighbour-crowns: the cells a map's FireRed neighbours let one walk on (neither blocking nor water) that lie outside this map, up to `depth` cells past
+    its border, put in this map's frame by each connection's offset (a neighbour's cell (xb, zb): down (xb + offset, h + zb), up (xb + offset, zb - hb), left
+    (xb - wb, zb + offset), right (w + xb, zb + offset)). From FireRed's tiles alone (world.json): no made file of the neighbour is read, whether it is made
+    before this map or after it (R1). A frozenset of (x, z)."""
+    wa, ha = len(fm['tiles'][0]), len(fm['tiles'])
+    out = set()
+    for c in fm.get('connections', ()):
+        nb = maps.get(c['map'])
+        if not nb:
+            continue
+        tiles = nb['tiles']
+        wb, hb, off = len(tiles[0]), len(tiles), c['offset']
+        for zb in range(hb):
+            for xb in range(wb):
+                if tiles[zb][xb] in 'XW':
+                    continue
+                x, z = {'down': (xb + off, ha + zb), 'up': (xb + off, zb - hb), 'left': (xb - wb, zb + off), 'right': (wa + xb, zb + off)}[c['direction']]
+                if (0 <= x < wa and 0 <= z < ha) or not (-depth <= x < wa + depth and -depth <= z < ha + depth):
+                    continue
+                out.add((x, z))
+    return frozenset(out)
+
+
+def with_beyond(fm, maps):
+    """`fm` with the neighbours' walked cells past its border (beyond_walked): what a map's trees and fences are measured against."""
+    return dict(fm, beyond=beyond_walked(fm, maps))
 
 
 SEA_NEAR = 4      # cells: on a map that has sea water, a group of water this near the sea (Chebyshev) is sea: Route 12's groups under its pier stand 3 from it, Route 6's pond 12
@@ -1595,7 +1630,8 @@ def _cover(cluster, fm, ground, free, cx=None, cz=None, strict=False, low=False)
         cx, cz = (min(xs0) + max(xs0)) / 2, (min(zs0) + max(zs0)) / 2
     free = set(free)
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
-    ok = np.array([[0 <= x < w and 0 <= z < h and fm['tiles'][z][x] not in 'XW' and (x, z) not in free for x in range(-2, w + 2)]
+    beyond = fm.get('beyond', ())
+    ok = np.array([[(0 <= x < w and 0 <= z < h and fm['tiles'][z][x] not in 'XW' or (x, z) in beyond) and (x, z) not in free for x in range(-2, w + 2)]
                    for z in range(-2, h + 2)], dtype=bool)
 
     def cells_at(dx, dz, kx, kz):
