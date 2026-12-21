@@ -1093,6 +1093,79 @@ pub(super) fn swap(
     }
 }
 
+/// FILL-SEA-LOOK-1221: the water each map's own made files draw, by map: the field material of its sea sheet (`<map>_water.glb`: waves and tint) and the plain
+/// material of its sea bed (`<map>_bed.glb`: the sand the water is seen over). The sea laid past a map's edge (`presentation::OuterWater`) wears these, so it is the
+/// map's own water, not a plain colour; a map whose made water is not drawn (scenery off, or no such file) has none here and keeps the colour.
+#[derive(Resource, Default)]
+pub(super) struct MadeWater {
+    sea: HashMap<String, Handle<FieldMaterial>>,
+    bed: HashMap<String, Handle<StandardMaterial>>,
+}
+impl MadeWater {
+    pub(super) fn sea_of(&self, map: &str) -> Option<&Handle<FieldMaterial>> {
+        self.sea.get(map)
+    }
+    pub(super) fn bed_of(&self, map: &str) -> Option<&Handle<StandardMaterial>> {
+        self.bed.get(map)
+    }
+}
+/// The map and the kind of a made water file: `letsgo/route20_water.glb` is the sea sheet of `route20` (false), `..._bed.glb` its bed (true).
+pub(super) fn water_file(path: &str) -> Option<(&str, bool)> {
+    let name = path.rsplit(['/', '\\']).next()?.strip_suffix(".glb")?;
+    name.strip_suffix("_water").map(|m| (m, false)).or_else(|| name.strip_suffix("_bed").map(|m| (m, true)))
+}
+/// Notes the material of each made sea sheet and bed as `swap` gives it (first one of a map's file wins).
+pub(super) fn record_made_water(
+    new: Query<(Entity, Option<&MeshMaterial3d<FieldMaterial>>, Option<&MeshMaterial3d<StandardMaterial>>), Added<LgSeen>>,
+    parents: Query<&ChildOf>,
+    roots: Query<&SceneRoot>,
+    mut made: ResMut<MadeWater>,
+) {
+    for (entity, field, standard) in &new {
+        let mut at = entity;
+        let mut path = None;
+        for _ in 0..64 {
+            if let Ok(root) = roots.get(at) {
+                path = root.0.path().map(|p| p.without_label().to_string());
+                break;
+            }
+            match parents.get(at) {
+                Ok(parent) => at = parent.parent(),
+                Err(_) => break,
+            }
+        }
+        let Some(path) = path else { continue };
+        match (water_file(&path), field, standard) {
+            (Some((map, false)), Some(h), _) => {
+                made.sea.entry(map.to_string()).or_insert_with(|| h.0.clone());
+            }
+            (Some((map, true)), _, Some(h)) => {
+                made.bed.entry(map.to_string()).or_insert_with(|| h.0.clone());
+            }
+            _ => {}
+        }
+    }
+}
+/// Gives the water laid past a map's edge its map's own made water once that is drawn: the sheet the sea's field material (as the map's own sea), the bed the map's
+/// sand and shown. Until then (and for good where the map has none) the plain colour stays.
+pub(super) fn outer_water_look(
+    mut c: Commands,
+    laid: Query<(Entity, &super::presentation::OuterWater), Without<LgSeen>>,
+    made: Res<MadeWater>,
+) {
+    for (entity, water) in &laid {
+        if water.bed {
+            if let Some(h) = made.bed_of(&water.map) {
+                c.entity(entity).insert((MeshMaterial3d(h.clone()), Visibility::Inherited, LgSeen));
+            }
+        } else if let Some(h) = made.sea_of(&water.map) {
+            c.entity(entity)
+                .remove::<MeshMaterial3d<StandardMaterial>>()
+                .insert((MeshMaterial3d(h.clone()), LgSeen, bevy::light::NotShadowReceiver));
+        }
+    }
+}
+
 /// A room's pool (Misty's gym, presentation.rs RC-27) takes the sea's water look: its ripples, body and soft highlight, in a lighter pool tone, see-through to the
 /// pool's floor and sides. The surface is built by the game over the room's water cells (not a mesh of the room model), so no glTF extras mark it for `swap`;
 /// this gives each such surface one shared field material of the water kind, without textures (the shader's own bands and ripples).
@@ -3414,5 +3487,35 @@ mod flame_mask_tests {
     fn the_shader_holds_f_t4_with_rusts_value() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         assert!(shader.contains(&format!("const F_T4: u32 = {}u;", F_T4)));
+    }
+}
+
+#[cfg(test)]
+mod made_water_tests {
+    use super::*;
+
+    /// FILL-SEA-LOOK-1221: which file is a map's made sea sheet or bed.
+    #[test]
+    fn a_made_water_file_names_its_map_and_kind() {
+        assert_eq!(water_file("letsgo/route20_water.glb"), Some(("route20", false)));
+        assert_eq!(water_file("letsgo\\route21_north_bed.glb"), Some(("route21_north", true)));
+        assert_eq!(water_file("letsgo/route20_0.glb"), None);
+        assert_eq!(water_file("letsgo/route20_foam.glb"), None);
+        assert_eq!(water_file("route20_water.png"), None);
+    }
+
+    /// The material choice: the map's own made water when it is drawn, nothing (the plain colour stays) for a map without it, and never another map's.
+    #[test]
+    fn the_sea_past_an_edge_takes_its_own_maps_water_or_keeps_the_colour() {
+        let mut made = MadeWater::default();
+        assert!(made.sea_of("route12").is_none() && made.bed_of("route12").is_none(), "scenery off or no made water: the colour stays");
+        let assets = Assets::<FieldMaterial>::default();
+        let (a, b) = (assets.reserve_handle(), assets.reserve_handle());
+        made.sea.insert("route12".into(), a.clone());
+        made.sea.insert("route13".into(), b.clone());
+        assert_eq!(made.sea_of("route12"), Some(&a));
+        assert_eq!(made.sea_of("route13"), Some(&b));
+        assert!(made.sea_of("route14").is_none());
+        assert!(made.bed_of("route12").is_none(), "a sheet is not a bed");
     }
 }
