@@ -83,6 +83,21 @@ def tokens(name):
     return {t for t in re.split(r"[_\d]+", name.lower()) if t}
 
 
+PACK_CODE = re.compile(r"^[a-z]\d{3}[a-z]+\d*$")
+DEVICE_SCREENS = {"screen", "display"}
+DEVICE_TOP = 0.7      # ROOM-PIECES K2: a device's top stands this many cells up (the lowest right one today stands 1.19, the wrong ones 0.40 and 0.43)
+
+
+def hit_tokens(name, folder):
+    """ROOM-PIECES K1: a part's name as the words that count toward a kind: a pack's code (`t002pc01`, `r011g0102`, `t010champ`: an `_`-word of a letter, three digits
+    and letters) is no word of the part, nor is the building code that follows a leading `com_` (`com_pc_obj`: the letters of the folder's name, `pc`, `fs`, `gym`)."""
+    parts = [w for w in name.lower().split("_") if not PACK_CODE.match(w)]
+    code = {w for w in re.findall(r"[a-z]+", folder.lower()) if len(w) > 1}
+    if len(parts) > 1 and parts[0] == "com" and parts[1] in code:
+        parts = parts[:1] + parts[2:]
+    return tokens("_".join(parts))
+
+
 def building_of(folder):
     """The kind of building a Let's Go room folder is, from Let's Go's own naming: Pokemon Centers (pc), Marts (fs),
     gyms, gates (g), houses and other rooms (r)."""
@@ -588,6 +603,7 @@ class Model:
         self.lump_cache = {}   # read-only once made: lumps(), lump_tops() and the centres are shared, never changed
         self.near_cache = {}
         self.cand_cache = {}
+        self.turned_down = []   # ROOM-PIECES K6: (part, the rule that turned it down), for the log of a kind with no piece
         self.narrow_pairs = set()
         self.narrow_cache = {}
         self.box = None
@@ -1240,13 +1256,9 @@ class Model:
             if inside and not name.startswith("bm_"):
                 continue
             tk = tokens(name)
-            hit = [w for w in words if w in tk]
+            # ROOM-PIECES K1 (RC-30 is this rule): a pack's code and a building's code are no word of the part. (A room released with such a part keeps it: scene=True.)
+            hit = [w for w in words if w in (tk if scene else hit_tokens(name, self.folder))]
             if not hit:
-                continue
-            # RC-30: a word that is only the building's own code (the `pc` of a Pokemon Center's folder) matching the room's
-            # whole scene set (com_pc_obj: its counter, shelf, map sign and machines together) names no piece of that kind.
-            # (A room released with such a part keeps it: scene=True.)
-            if not scene and tk & SURFACE and set(hit) <= set(re.findall(r"[a-z]+", self.folder.lower())):
                 continue
             if not stairs and tk & SURFACE - {"base"} and not (tk & set(words)):
                 continue
@@ -1285,6 +1297,18 @@ class Model:
                     o, e = i, self.extent([i])
                 rebuilt.append((rank, o, e))
             out = rebuilt
+        if device and not scene:
+            # ROOM-PIECES K2: a device holds a screen (a material whose first word is a word of the kind, or screen, display) and its top stands DEVICE_TOP up
+            mats = self.m["materials"]
+            first = lambda mi: next(iter(re.split(r"[_\d]+", re.sub(r"^bm_", "", (mats[mi]["name"] or "").lower()))), "")
+            keep = []
+            for c in out:
+                is_dev = any(first(t[0]) in set(words) | DEVICE_SCREENS for t in self.triangles([c[1]])) and c[2][1][1] >= DEVICE_TOP * UNIT
+                if is_dev:
+                    keep.append(c)
+                else:
+                    self.turned_down.append((self.name(c[1]), "K2: a device holds a screen and stands 0.7 high"))
+            out = keep
         if device and len(out) > 1:
             # RC-12, RC-13: a device's parts that stand on one support and are unlike are one piece (a console with its
             # Joy-Con on their table).
@@ -3267,7 +3291,7 @@ def is_structure_part(mdl, bone):
     return structure_materials(mats[t[0]]["name"] for t in mdl.triangles([bone]))
 
 
-def search_places(room, own_folder, folders, kit, models_of):
+def search_places(room, own_folder, folders, kit, models_of, named=()):
     """RC-3's places for a piece of a room, in the order they are searched: [(place, model keys)].
     - own room: the room's own model;
     - field kit: the kit's own piece of the kind (a Strength boulder), before any other building's;
@@ -3278,11 +3302,14 @@ def search_places(room, own_folder, folders, kit, models_of):
       telephone out while 9F's phone on its table fits their cells, and the Rocket Warehouse (dressed by Silph Co. 1F) had no shutter while
       the other floors' fit its one cell. make_rooms searches this place only where the room would draw no piece of the kind (none found,
       or a piece RC-19 leaves out), and takes only one that fits there: nothing the rules draw today changes."""
-    return [("own room", [room["letsgo"]]),
+    places = [("own room", [room["letsgo"]]),
             ("field kit", list(kit)),
             ("same kind of building", [k for f in folders if building_of(f) == room["building"] and f != own_folder for k in models_of(f)]),
             ("anywhere", [k for f in folders if building_of(f) != room["building"] and f != own_folder for k in models_of(f)]),
             ("own building", [k for k in models_of(own_folder) if k != room["letsgo"]])]
+    if named:      # ROOM-PIECES K7: the one piece a kind is named for, after the room's own and the kit's
+        places.insert(2, ("named piece", list(named)))
+    return places
 
 
 def fitted_run_fits(e, quarter, run):
@@ -3593,7 +3620,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 found = (mdl, bone, e, under, None, sc, "by hand: " + hand[0]["why"])
             else:
                 # RC-3: the room's own model, the same kind of building, then every room; RC-3b: then the room's own building.
-                named_places = search_places(room, own.folder, folders, info.get("kit", []), models_of)
+                named_places = search_places(room, own.folder, folders, info.get("kit", []), models_of, info.get("named", []))
                 places = [keys for _, keys in named_places]
                 # RC-11c: in that order, the first place with a candidate that fits its cells within a quarter wins
                 # (the nearest in size there); RC-11i: when none fits anywhere, RC-3's order decides again (the first
@@ -3625,9 +3652,9 @@ def make_rooms(run, rooms, log=print, announce=None):
                 own_d = max(c[1] for c in group) - min(c[1] for c in group) + 1 if group else 0
                 if info["class"] == "piece" and not stairs and group and len(group) < own_w * own_d:
                     near = [(x, z) for x in range(min(gx) - 1, max(gx) + 2) for z in range(min(gz) - 1, max(gz) + 2) if (x, z) in room_kinds.walkable]
-                    for place, keys in zip(("own room", "field kit", "same kind of building", "anywhere"), places):
+                    for place, keys in zip(("own room", "field kit", "named piece", "same kind of building", "anywhere"), places):
                         for key in keys:
-                            key = kit_piece(key)[0] if place == "field kit" else key
+                            key = kit_piece(key)[0] if place in ("field kit", "named piece") else key
                             try:
                                 mdl = model(key)
                             except Exception as ex:
@@ -3676,6 +3703,9 @@ def make_rooms(run, rooms, log=print, announce=None):
                     best = None
                     for key in keys:
                         key, kit_part = kit_piece(key) if place == "field kit" else (key, None)   # D-1285: the kit's part that is the thing itself
+                        pick = None
+                        if place == "named piece":
+                            key, pick = kit_piece(key)      # K7: the named part is the only candidate; it counts as any other piece (it must fit)
                         try:
                             mdl = model(key)
                         except Exception as ex:  # a model this reader cannot open is skipped, said once
@@ -3684,9 +3714,11 @@ def make_rooms(run, rooms, log=print, announce=None):
                             log(f"rooms: {key} skipped ({ex})")
                             continue
                         box = room_box(mdl)
-                        cands = mdl.candidates(words, stairs, list(names) + ([kit_part] if kit_part else []), info.get("device", False))
+                        cands = mdl.candidates(words, stairs, list(names) + ([kit_part] if kit_part else []) + ([pick] if pick else []), info.get("device", False))
                         if kit_part:
                             cands = [c for c in cands if mdl.name(c[1]) == kit_part]
+                        if pick:
+                            cands = [c for c in cands if mdl.name(c[1]) == pick]
                         # The Pewter rock ruling: in the room's own model, a part that is a heap of many lumps gives
                         # its cells one lump or a small group of lumps (any heap, any kind, nothing named).
                         # RC-19: and at the size of each of the kind's runs, not only the largest: a run of one cell takes a group
@@ -3824,7 +3856,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                 log(f"rooms: {name}: {kind}: no piece, its cells the room's floor: {floor_rule['why']}")
                 continue
             if not found:
-                log(f"rooms: {name}: no Let's Go piece of kind {kind}; FA-9 wants a corrections row")
+                turned = sorted({f"{n} ({why})" for _, mm in [(0, own)] for n, why in mm.turned_down})[:3]
+                log(f"rooms: {name}: {kind}: none" + (f": the nearest candidates were turned down: {', '.join(turned)}" if turned else "") + f"; no piece, its cells show blocks (ROOM-PIECES K6); FA-9 wants a corrections row")
                 continue
             mdl, bone, e, under, joins_kind, scale, place = found
             own_e = mdl.extent([bone])
