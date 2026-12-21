@@ -1,0 +1,27 @@
+{
+  "id": "a-cliffs-lip-has-a-wall-behind-it",
+  "areas": [
+    "cerulean",
+    "lavender",
+    "route10",
+    "route11",
+    "route12",
+    "route15",
+    "route17",
+    "route22",
+    "route23",
+    "route25",
+    "route3",
+    "route4",
+    "route6",
+    "route9",
+    "safari_zone_center",
+    "safari_zone_east",
+    "safari_zone_north",
+    "ssanne_exterior",
+    "vermilion"
+  ],
+  "changes": "Where a cliff's rim has a wall laid down to the ground, the small leaning pieces along the top of the cliff stand over it with hairline cracks between them, and from a low camera a thin line of sky showed through those cracks (Route 4, right of the cave door). The importer now stands a wall behind such a band of pieces, from the rim up to the band's top, inside the hill, in the cliff's own picture.",
+  "gains": "no thin lines of sky through the lip of a cliff",
+  "at": "1.3.0"
+}

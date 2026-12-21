@@ -39,10 +39,10 @@ def tiles(walkable_under=False, patch=None):
     return [''.join(r) for r in rows]
 
 
-def map_of(plates, solid, rows=None, ground=0.0, buildings=(), holes=(), grid=None):
+def map_of(plates, solid, rows=None, ground=0.0, buildings=(), holes=(), grid=None, lips=()):
     fm = dict(id='t', tiles=rows or tiles(), map_type='MAP_TYPE_CITY')
     g = grid or [[ground] * N for _ in range(N)]
-    return rs.Map(fm, plates, solid + plates, g, 1, holes, buildings)
+    return rs.Map(fm, plates, solid + plates + list(lips), g, 1, holes, buildings, lips)
 
 
 def hill(y=2.0, x0=7.5, z0=7.5, x1=11.5, z1=11.5):
@@ -57,7 +57,75 @@ def sides(faces):
     return out
 
 
-class Skirt(unittest.TestCase):
+def lean(x0, x1, z0, z1, y0, y1, gap=0.0):
+    """A leaning band from (z0, y0) at its foot up to (z1, y1) at its top over x0..x1, in two pieces with `gap` between them (the cracks of a cliff's lip)."""
+    mid = (x0 + x1) / 2
+    out = []
+    for xa, xb in ((x0, mid - gap / 2), (mid + gap / 2, x1)):
+        out += [[(xa, y0, z0), (xb, y0, z0), (xb, y1, z1)], [(xa, y0, z0), (xb, y1, z1), (xa, y1, z1)]]
+    return out
+
+
+class LipSheet(unittest.TestCase):
+    """Route 4's crack: a lower plate with an open rim (it gets a skirt), a higher plate behind it whose edge is a leaning band of pieces with cracks between them."""
+
+    def stack(self, gap=0.03, upper_to=10.5, lip_z=(10.5, 11.0), lip_y=(3.0, 2.0)):
+        low = quad(7.5, 7.5, 15.5, 13.5, 2.0)
+        up = quad(7.5, 7.5, 15.5, upper_to, 3.0)
+        lip = lean(7.5, 15.5, lip_z[1], lip_z[0], lip_y[1], lip_y[0], gap)
+        return low + up, lip
+
+    def rows(self):
+        return tiles(patch={(x, z): 'X' for x in range(8, 16) for z in range(8, 14)})
+
+    def sheets(self, faces, plates=None, lip=None):
+        """The faces the lips added: the plan with the lip's pieces as leaning pieces minus the plan with them as plain solids."""
+        base = rs.plan(map_of(plates, lip, rows=self.rows())) if plates is not None else []
+        key = lambda f: f[:8]
+        have = {key(f) for f in base}
+        return [f for f in faces if key(f) not in have and f[4] == 2.0]
+
+    def test_a_lip_band_over_a_skirted_rim_gets_a_sheet_behind_it_from_the_rim_up_to_the_lips_top(self):
+        plates, lip = self.stack()
+        faces = rs.plan(map_of(plates, [], rows=self.rows(), lips=lip))
+        south = [f for f in faces if f[5] == (0.0, 1.0) or tuple(round(c, 6) for c in f[5]) == (0.0, 1.0)]
+        self.assertTrue([f for f in south if f[4] == 0.0], 'the rim over the ground still has its skirt')
+        sh = self.sheets(south, plates, lip)
+        self.assertTrue(sh, 'a sheet stands behind the lip')
+        for a, b, ta, tb, bottom, n, s0, s1, tri in sh:
+            self.assertEqual((ta, tb), (3.0, 3.0))
+            self.assertAlmostEqual(a[1], 10.5 - 0.03, 2, 'behind the highest piece of the lip, looking out')
+            self.assertGreater(a[1], 9.0)
+
+    def test_the_sheet_covers_every_crack_of_the_band_along_its_length(self):
+        plates, lip = self.stack(gap=0.05)
+        sh = self.sheets(rs.plan(map_of(plates, [], rows=self.rows(), lips=lip)), plates, lip)
+        crack = 11.5
+        self.assertTrue(any(min(f[0][0], f[1][0]) <= crack <= max(f[0][0], f[1][0]) for f in sh), 'a ray through the crack at x %g meets a sheet' % crack)
+        xs = sorted(x for f in sh for x in (f[0][0], f[1][0]))
+        self.assertLessEqual(xs[0], 8.5)
+        self.assertGreaterEqual(xs[-1], 14.5)
+
+    def test_no_lip_no_sheet_and_a_wall_is_no_lip(self):
+        plates, _ = self.stack()
+        self.assertEqual(self.sheets(rs.plan(map_of(plates, [], rows=self.rows())), plates, []), [])
+        wall_up = wall(7.5, 10.5, 15.5, 10.5, 2.0, 3.0)
+        self.assertEqual(self.sheets(rs.plan(map_of(plates, wall_up, rows=self.rows(), lips=wall_up)), plates, wall_up), [], 'a wall is no band of leaning pieces')
+
+    def test_the_sheet_stays_inside_the_hill_never_over_the_ground_it_stands_under(self):
+        plates, lip = self.stack(upper_to=9.0, lip_z=(10.5, 11.0))   # the upper plate ends before the lip's top: no plate over the sheet's place
+        self.assertEqual(self.sheets(rs.plan(map_of(plates, [], rows=self.rows(), lips=lip)), plates, lip), [])
+        low = quad(7.5, 7.5, 15.5, 13.5, 2.0)
+        up = quad(7.5, 7.5, 15.5, 10.5, 2.5)
+        lip = lean(7.5, 15.5, 11.0, 10.5, 2.0, 3.0, 0.03)             # a lip that rises over the plate behind it
+        top = {f[2] for f in self.sheets(rs.plan(map_of(low + up, [], rows=self.rows(), lips=lip)), low + up, lip)}
+        self.assertTrue(top and max(top) <= 2.5 + 1e-9, 'cut off at the plate it stands under: %s' % top)
+
+    def test_a_lip_far_from_any_skirt_gets_none(self):
+        plates, lip = self.stack(lip_z=(7.9, 8.4))                    # the band stands 5 tiles inside the skirted rim
+        plates = quad(7.5, 7.5, 15.5, 13.5, 2.0) + quad(7.5, 7.5, 15.5, 7.9, 3.0)
+        self.assertEqual(self.sheets(rs.plan(map_of(plates, [], rows=self.rows(), lips=lip)), plates, lip), [])
+
     def test_1_a_plate_over_a_lower_one_with_no_face_between_gets_a_skirt_from_rim_to_foot_looking_outward(self):
         m = map_of(hill(), [])
         faces = rs.plan(m)
@@ -293,6 +361,16 @@ class SkirtRow(unittest.TestCase):
         self.assertEqual(row['areas'], ['cerulean', 'cinnabar_island', 'fuchsia', 'lavender', 'pallet', 'route10', 'route15', 'route16', 'route17', 'route22', 'route23', 'route24',
                                         'route25', 'route3', 'route4', 'route9', 'safari_zone_center', 'safari_zone_east', 'safari_zone_north', 'saffron', 'saffron_connection',
                                         'ssanne_exterior', 'vermilion'])
+
+
+class LipRow(unittest.TestCase):
+    def test_the_setup_row_names_the_maps_the_lip_sheet_is_made_on_in_the_line_files(self):
+        # measured with riser_skirt.read_map + plan over the made files of every outdoor map (read only); the release's one import confirms it
+        row = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
+                                          'a-cliffs-lip-has-a-wall-behind-it.json'), encoding='utf-8'))
+        self.assertEqual(row['at'], '1.3.0')
+        self.assertEqual(len(row['areas']), 19)
+        self.assertIn('route4', row['areas'])
 
 
 if __name__ == '__main__':

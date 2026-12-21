@@ -18,6 +18,8 @@
   {"kind": "paving", "patterns": ["^tile", "^flagstones", "^stone", "^asphalt", "^roadstone", "^common_land_komono_roadstone", "roadtile", "^stairs"]},
   {"kind": "ground", "patterns": ["^grass", "^soil", "^greenblend", "^block", "^grd"]}
  ],
+ "_floor_patches_comment": "BUG-3d511dda: patches of ground laid on a cave's floor a few hundredths of a tile above it (Rock Tunnel 1F and B1F, grd005_r010d01: 1492 and 1552 triangles, every one over the floor's own ground); the soft edge Let's Go gives them comes from a mask the game does not read, so they draw as hard-edged grey plates on the sand. A cave does not draw them; the floor under them shows.",
+ "floor_patches": ["^grd005_r010d01"],
  "sign_nodes": ["signboard"],
  "building_signs": ["^signboard01_03_area04$"],
  "fountains": ["^fountain"],
