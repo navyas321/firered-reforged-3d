@@ -1726,7 +1726,15 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             let height = |x: f32, z: f32| drawn_height(m, g, beyond, x, z);
             // BUG-247379e8: the quads of a covered ledge are set back behind Let's Go's cliff piece, which lies on the same step.
             let set_back = super::world_fill::ledge_quad_set_back(m, &g.ledge_covered, g.walked_ground, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res());
-            let corners = [(x0, z0), (x0, z1), (x1, z1), (x1, z0)].map(|(x, z)| Vec3::new(x, height(x, z) - down - set_back, z));
+            // battle-lawn-slab: on a map with no `walked_ground` a ledge row's face ends square at the run's last cell: its corners on the gap side take the height of the face's own
+            // side (one quad inward), not of the ramp that eases down in the gap beside it.
+            let end_dir = if g.walked_ground { None } else { super::world_fill::ledge_end_dir(m, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res()) };
+            let (ex, ez) = (((x0 + x1) / 2.).round(), ((z0 + z1) / 2.).round());
+            let corner_height = |x: f32, z: f32| match super::world_fill::on_end_edge(end_dir, ex, ez, x, z) {
+                Some(d) => height(x - d.0 as f32 / g.res(), z - d.1 as f32 / g.res()),
+                None => height(x, z),
+            };
+            let corners = [(x0, z0), (x0, z1), (x1, z1), (x1, z0)].map(|(x, z)| Vec3::new(x, corner_height(x, z) - down - set_back, z));
             let ys = corners.map(|p| p.y);
             let rise = ys.iter().cloned().fold(f32::MIN, f32::max) - ys.iter().cloned().fold(f32::MAX, f32::min);
             // S-16: only a face wears the cliff picture: a quad over a cell one walks on (a ledge cell is a face) is ground,
@@ -1740,7 +1748,7 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             // D-1007: FireRed's cell decides, one answer per cell. A cell one walks on is ground at any slope (`walked`); the quads either side of a ledge's jump edge are its
             // face (`ledge_quad`); a blocked or water cell is one face or none over all its quads (`cell_is_face`), so the picture never flips inside a cell. A file that does not say
             // `walked_ground` keeps the quad's own rise.
-            let face = if edge_face(super::world_fill::edge_quad(m, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res()), rise, 1. / g.res())
+            let face = if edge_face(super::world_fill::edge_quad_with(m, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res(), g.walked_ground), rise, 1. / g.res())
                 || ledge_end_wall(super::world_fill::ledge_end_side(m, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res()), rise)
             {
                 true
