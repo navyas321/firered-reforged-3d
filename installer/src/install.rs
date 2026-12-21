@@ -1672,9 +1672,16 @@ fn swap_in(new: &Path, to: &Path, old: &Path) -> Result<(), String> {
 /// renamed to `<to>.new` (it works only on one drive, and when no program holds the folder) and swapped in as a copy would be. Returns None when the rename is not possible
 /// (another drive, a folder in use, `from` missing): nothing was changed, and the caller copies as before.
 fn move_into_place(from: &Path, to: &Path, rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>) -> Option<Result<(), String>> {
-    // STUB: nothing is renamed yet.
-    let _ = (from, to, rename);
-    None
+    if !from.is_dir() {
+        return None;
+    }
+    let (new, old) = (beside(to, ".new"), beside(to, ".old"));
+    if let Err(e) = clear_earlier(to, &new, &old) {
+        return Some(Err(e));
+    }
+    // A folder that cannot be renamed (another drive, in use) is left exactly where it was: the copy takes over.
+    rename(from, &new).ok()?;
+    Some(swap_in(&new, to, &old))
 }
 
 fn replace_dir_using(from: &Path, to: &Path, free: Option<u64>, rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>, copy_file: &dyn Fn(&Path, &Path) -> std::io::Result<u64>) -> Result<(), String> {
