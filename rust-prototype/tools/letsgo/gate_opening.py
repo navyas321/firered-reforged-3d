@@ -118,3 +118,15 @@ def dark_sheet(op, floor, top, material_names):
     plane = op['depth'][0] if op['sign'] > 0 else op['depth'][1]
     ends = [(op['lat'][k], plane) if op['axis'] == 2 else (plane, op['lat'][k]) for k in (0, 1)]
     return dict(a=ends[0], b=ends[1], y0=floor, y1=top)
+
+
+UNDER_ROOF = 0.15      # with no lintel underside in the file the sheet stops this far under the gate's top
+
+
+def roof_underside(tris, op, floor, top):
+    """Where the dark sheet ends: the underside of the lintel (the lowest point of a triangle of the gate that spans over the opening between the posts and
+    well above the floor) where the file has one, else `UNDER_ROOF` under `top`, so the sheet's edge never shows on or above the roof slab."""
+    lat_i = 0 if op['axis'] == 2 else 2
+    lo, hi = op['lat']
+    over = [min(v[1] for v in t) for t in tris if max(v[lat_i] for v in t) > lo + 1e-6 and min(v[lat_i] for v in t) < hi - 1e-6 and min(v[1] for v in t) > floor + 0.5]
+    return min(over) if over else top - UNDER_ROOF

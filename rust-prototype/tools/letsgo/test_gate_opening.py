@@ -164,3 +164,13 @@ def test_the_dark_sheet_is_written_into_the_gates_file_as_one_dark_material():
     pos = j2['accessors'][j2['meshes'][0]['primitives'][0]['attributes']['POSITION']]
     assert pos['count'] == 4 and abs(pos['min'][0] - 7.1) < 1e-5 and abs(pos['max'][0] - 8.9) < 1e-5 and pos['min'][1] == 5.0 and pos['max'][1] == 7.5
     assert go.dark_sheet(go.opening_of(gate_down(), (8.0, 19.0), 'down'), 5.0, 7.5, [m['name'] for m in j2['materials']]) is None
+
+
+def test_the_dark_sheet_ends_under_the_lintels_underside_or_a_little_under_the_top():
+    op = go.opening_of(gate_down(), (8.0, 19.0), 'down')
+    tris = gate_down()
+    top = max(v[1] for t in tris for v in t)
+    under = go.roof_underside(tris, op, BASE, top)
+    assert under < top and abs(under - LINTEL) < 1e-6, 'the lintel quad over the opening starts at LINTEL: its underside'
+    assert under <= top - 0.15 + 1e-9
+    assert go.roof_underside([], op, 5.0, 7.5) == 7.5 - go.UNDER_ROOF

@@ -5039,7 +5039,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             if glb_g and os.path.exists(glb_g):
                 # a gate reads as a way in with a black mouth between its posts: one without a dark piece gets a sheet (gate_opening.dark_sheet)
                 names_g = [m_.get('name') for m_ in scene_ground._read(glb_g)[0].get('materials', [])]
-                sheet_g = gate_opening.dark_sheet(op_o, floor_o, max(v[1] for t_ in tris_o for v in t_), names_g)
+                sheet_g = gate_opening.dark_sheet(op_o, floor_o, gate_opening.roof_underside(tris_o, op_o, floor_o, max(v[1] for t_ in tris_o for v in t_)), names_g)
                 if sheet_g is not None:
                     scene_ground.dark_sheet(glb_g, sheet_g['a'], sheet_g['b'], sheet_g['y0'], sheet_g['y1'])
                     for r_ in entries_out:
