@@ -901,6 +901,9 @@ def bed_picture_first(names):
 NEAR_RING = 1.5     # BANK-RING K3: a pond's own bank material is the commonest steep one within this many cells of its water
 
 
+ISLAND_FLOORS = ('sevii_floor_sand', 'sevii_floor_rock', 'sevii_floor_path', 'sevii_floor_grass')     # island-flat-bank: the order a cliffless made island's bank and bed take their picture
+
+
 def bank_material(files, top_level, bed=False, island=False, near=None, no_props=False):
     """(file, material name) of the face Let's Go itself draws a bank with on this map: the commonest steep (|normal y| < 0.3) triangle's material that is no
     water, wave or sea rock and reaches down to the water's level; None when the map has none. `island` (BUG-0493bfb0, a made Sevii island): its cliffs are
@@ -916,6 +919,7 @@ def bank_material(files, top_level, bed=False, island=False, near=None, no_props
     floor = collections.Counter()
     floor_src = {}
     own_floor = {}                                  # a made island's own flat ground pictures (sand first, then rock), wherever they lie
+    own_flat = {}                                   # island-flat-bank: every one of a made island's flat floors (sand, rock, path, grass), for an island with no steep piece
     for f in files:
         for _, mat, t in world_fit.glb_triangles(f, materials=True):
             own = (mat or '').split('|')[0]
@@ -935,6 +939,8 @@ def bank_material(files, top_level, bed=False, island=False, near=None, no_props
             ln = math.sqrt(nx * nx + ny * ny + nz * nz)
             if bed and island and own in ('sevii_floor_sand', 'sevii_floor_rock'):
                 own_floor.setdefault(own, f)
+            if island and own in ISLAND_FLOORS:
+                own_flat.setdefault(own, f)
             if bed and ln > 1e-9 and abs(ny) / ln > 0.9 and max(v[1] for v in t) <= top_level + 0.05 and not (own.startswith('grass') and not any(k in own for k in ('soil', 'sand', 'cliff', 'rock'))):
                 floor[own] += 1                     # BUG-b2b70abb: Let's Go's own flat ground under the water
                 floor_src.setdefault(own, f)
@@ -947,6 +953,10 @@ def bank_material(files, top_level, bed=False, island=False, near=None, no_props
                     island_src.setdefault(own, f)
     if not seen and island:
         seen, src = island_seen, island_src
+    if not seen and island and own_flat:
+        # island-flat-bank (Water Labyrinth): a made island with no cliff piece has no steep triangle at all: its own flat floor is the picture, sand, else rock, else path, else grass
+        pick = next(m for m in ISLAND_FLOORS if m in own_flat)
+        seen, src = collections.Counter({pick: 1}), own_flat
     cliffy = bool(seen) and seen.most_common(1)[0][0].startswith(('cliff', 'sevii_cliff'))
     if floor and cliffy:
         seen, src = floor, floor_src                # a bed in a CLIFF picture (its stripes laid flat) wears the floor Let's Go draws under the water instead
