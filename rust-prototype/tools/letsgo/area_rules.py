@@ -2444,6 +2444,16 @@ def _blocked_group(fm, cell):
     return group
 
 
+def block_cover(mds, cover):
+    """A piece fitted onto its block (rule F) stands on every cell of that block, so no filler stands in it: the fountain's oval basin leaves the block's corner cells under
+    half covered and a stone stood in each. Sets each fitted block's cells (`md['block_cells']`) to covered whole in `cover` ([row][column])."""
+    for md in mds:
+        for x, z in md.get('block_cells', ()):
+            if 0 <= z < len(cover) and 0 <= x < len(cover[z]):
+                cover[z][x] = 1.0
+    return cover
+
+
 def block_fit(cluster, fm, ground, free=(), lift=None):
     """Rule F (OVER-WALKED-CELLS-1221), a fountain or any standing piece no entry places: its BLOCK is the 4-joined group of blocked cells (no water) that holds the cell
     under the middle of its low samples (none there, or a group of more than twice the piece's box: no block). The piece's low box is centred on the block's box and
@@ -2471,7 +2481,7 @@ def block_fit(cluster, fm, ground, free=(), lift=None):
     if kx < BLOCK_FIT_MIN or kz < BLOCK_FIT_MIN:
         return None
     cx, cz = (min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2
-    fit = dict(cx=cx, cz=cz, kx=kx, kz=kz, dx=(bx0 + bx1) / 2 - cx, dz=(bz0 + bz1) / 2 - cz)
+    fit = dict(cx=cx, cz=cz, kx=kx, kz=kz, dx=(bx0 + bx1) / 2 - cx, dz=(bz0 + bz1) / 2 - cz, group=sorted(group))
     if over_walked([moved_part(p, fit) for p in parts], fm, ground, free, lift):
         return None
     return fit
