@@ -8,7 +8,7 @@ Walk. Forward root travel is removed so the slice moves the character itself.
 import sys, os, math, struct, json, re
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, gfbmdl, gfbanm, bntx, eye_steps
+import gfpak, gfbmdl, gfbanm, bntx, eye_steps, flame_mask
 from gf2glb import GLB, quat_xyz, decode_vertices, tex_name
 
 KIND_CHAR, KIND_FIRE, KIND_GAS = 8, 9, 10
@@ -35,6 +35,66 @@ def gas_extras(g, m, mat, texdir, tex_of):
                 shadow=col('BaseColor1', (0.2, 0.1, 0.25)), rim_color=col('LayerColor1', (0.3, 0.2, 0.35)),
                 scroll=[v.get('Blend0UVScaleU', 2.0), v.get('Blend0UVScaleV', 1.0), v.get('Blend1UVScaleU', 4.0), v.get('Blend1UVScaleV', 2.0), 0, 0, 0, 0])
 
+def flame_extras(g, m, mat, texdir, tex_of):
+    """The flame of a masked flame model (flame_mask.is_masked_flame), made from its FireMask material: kind 9 with the core's two pictures in slots 0
+    and 1 (and its shape picture in 2, unused here), the two mask pictures as grey cut pictures in slots 4 and 5, the core's colours, the core's
+    picture scales in scroll[0:4] and the masks' slide a second in scroll[4:8] (U, V of mask 0, U, V of mask 1; V's sign follows the flip)."""
+    core = flame_mask.linked_core(m, mat)
+    if core is None:
+        raise ValueError('%s: the flame mask %s has no fire core material to fill it' % (CURRENT_PACK, mat['name']))
+    def cut(sampler, required):
+        name = tex_name(m, mat, sampler)
+        if not name and not required:
+            return -1
+        path = flame_mask.cut_picture(texdir, name, CURRENT_PACK, mat['name'])
+        return g.wrapped(g.image(path), mat.get('wraps', {}).get(sampler))
+    c, v = core['colors'], core['values']
+    u0, v0, u1, v1 = CURRENT_SLIDE.get(mat['name'], [0.0, 0.0, 0.0, 0.0])
+    sign = -1.0 if CURRENT_FLIP_V else 1.0
+    return dict(kind=KIND_FIRE, shader=mat['shader'], tex=[tex_of(core, 'Blend0Tex'), tex_of(core, 'Blend1Tex'), tex_of(core, 'LerpTex'), -1, cut('Mask0Texture', True), cut('Mask1Texture', False)],
+                cloud=-1, discard=0.0, blend5=False, side_uv=0, rim=[0, 0, 0], shadow=[1, 1, 1], rim_color=[0, 0, 0],
+                base_color=list(c.get('BaseColor0', (1, 0.1, 0))), deep_color=list(c.get('LayerColor0', (1, 0.6, 0))),
+                scroll=[v.get('Blend0UVScaleU', 1.0), v.get('Blend0UVScaleV', 1.0), v.get('Blend1UVScaleU', 1.0), v.get('Blend1UVScaleV', 1.0),
+                        u0, sign * v0, u1, sign * v1])
+
+
+def flame_shell(m, core, flip_v):
+    """The core shell a mask's UV is carried from: the rest-pose positions, UVs (as the glTF writes them) and faces of every group that draws `core`."""
+    pos, uv, faces = [], [], []
+    for grp in m['groups']:
+        mesh = m['meshes'][grp['mesh']]
+        polys = [q for q in mesh['polys'] if m['materials'][q['material']] is core]
+        if not polys:
+            continue
+        n, cols = decode_vertices(mesh)
+        base = len(pos)
+        pos += [tuple(x[:3]) for x in cols[0]]
+        uv += [(u[0], 1.0 - u[1] if flip_v else u[1]) for u in cols.get(3, [(0, 0)] * n)]
+        for q in polys:
+            faces += [base + i for i in q['faces']]
+    return pos, uv, faces
+
+
+def write_flame_mask(g, mat, m, texdir, ex, poly, pos, nrm, uv, joints, weights, flip_v):
+    """The mask primitive of a masked flame: un-indexed (one vertex per corner), with the core's UV carried onto each corner as TEXCOORD_1. Returns the
+    primitive's attributes."""
+    core = flame_mask.linked_core(m, mat)
+    spos, suv, sfaces = flame_shell(m, core, flip_v)
+    wraps = core.get('wraps', {}).get('Blend0Tex') or (0, 0)
+    uv1 = flame_mask.carry_core_uv(pos, poly['faces'], spos, suv, sfaces, wraps[0] == 0, wraps[1] == 0)
+    idx = list(poly['faces'])
+    attrs = dict(POSITION=g.acc([pos[i] for i in idx], 'VEC3', minmax=True), NORMAL=g.acc([nrm[i] for i in idx], 'VEC3'),
+                 TEXCOORD_0=g.acc([uv[i] for i in idx], 'VEC2'), TEXCOORD_1=g.acc(uv1, 'VEC2'))
+    if joints is not None:
+        jb = struct.pack('<%dH' % (4 * len(idx)), *[x for i in idx for x in joints[i]])
+        g.j['accessors'].append(dict(bufferView=g.view(jb, 34962), componentType=5123, count=len(idx), type='VEC4'))
+        attrs['JOINTS_0'] = len(g.j['accessors']) - 1
+        wb = struct.pack('<%df' % (4 * len(idx)), *[x for i in idx for x in weights[i]])
+        g.j['accessors'].append(dict(bufferView=g.view(wb, 34962), componentType=5126, count=len(idx), type='VEC4'))
+        attrs['WEIGHTS_0'] = len(g.j['accessors']) - 1
+    return attrs
+
+
 def is_floor_pool(mat):
     """Mega Gengar's pack holds a ground shadow pool beside its body: a material named Yuka (floor) on the default shader,
     in no other of the 209 Pokemon packs. It is a part of the stage, never drawn with the Pokemon or measured with it."""
@@ -55,10 +115,12 @@ def char_extras(g, m, mat, texdir, base_tex):
     gas_model = any((x['shader'] or '').startswith('PokeSmokeMask') for x in m['materials'])
     if shader.startswith('PokeSmokeMask'):
         return gas_extras(g, m, mat, texdir, tex_of)
+    masked_flame = flame_mask.is_masked_flame(m)
     if shader.startswith('PokeFireMask'):
-        return None   # a flame's stencil-only pass
-    if shader.startswith('PokeFireCore') and gas_model:
-        # The gas's fill pass: drawn through the mask mesh instead (gas_extras).
+        # A flame's mask pass: the flame's shape. It is drawn as the flame itself (flame_extras), the core shell left out (BUG-3e9810ab).
+        return flame_extras(g, m, mat, texdir, tex_of) if masked_flame else None
+    if shader.startswith('PokeFireCore') and (gas_model or masked_flame):
+        # The gas's fill pass: drawn through the mask mesh instead (gas_extras); the masked flame's likewise (flame_extras).
         return None
     c = mat['colors']
     if shader.startswith('PokeFireCore'):
@@ -305,6 +367,9 @@ def _wrap(c, mode):
 CURRENT_PACK = None
 # The pack's closed-eye steps by eye material name (eye_steps.py): written into each eye material's extras for the sleeping look.
 CURRENT_EYE_STEPS = {}
+# The pack's masked flames' slide by mask material name (flame_mask.slide_rates), and whether the pictures' V is flipped (the translate's sign follows).
+CURRENT_SLIDE = {}
+CURRENT_FLIP_V = True
 
 
 def eye_rest_translate(mat, raw_uv):
@@ -996,11 +1061,13 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     walk_floor_pct: optional percentile for the walk's lowest point instead of the single lowest vertex,
     for a kind on the override list (D-38: Grimer hides its slime drips under the floor while walking).
     max_raise_m: the most a kind that usually stands below the floor is raised onto it (10 cm; a kind on the importer's list more)."""
-    global CURRENT_PACK, CURRENT_EYE_STEPS
+    global CURRENT_PACK, CURRENT_EYE_STEPS, CURRENT_SLIDE, CURRENT_FLIP_V
     CURRENT_PACK = os.path.basename(pack)[:-6]
     # files: the pack's files when the caller has read them already (a kind's three conversions read its pack once); read here otherwise
     files = gfpak.read(pack) if files is None else files
     CURRENT_EYE_STEPS = eye_steps.closed_steps(files, gfpak.name_hashes(pack)) if os.path.basename(pack).startswith('pm') else {}
+    CURRENT_SLIDE = flame_mask.slide_rates(files, gfpak.name_hashes(pack)) if os.path.basename(pack).startswith('pm') else {}
+    CURRENT_FLIP_V = flip_v
     texdir = texdir or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'work', 'tex', os.path.basename(pack)[:-6])
     bntx.export_once([d for _, d in files], texdir)
     # Pokemon packs hold the normal and the shiny (_rare) model: take the normal one (shiny=True: the shiny one).
@@ -1077,6 +1144,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             nrm.append((v[0] / l, v[1] / l, v[2] / l))
         uv = [(u[0], 1.0 - u[1] if flip_v else u[1]) for u in cols.get(3, [(0, 0)] * n)]   # trainer V runs bottom-up
         attrs = dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc(nrm, 'VEC3'), TEXCOORD_0=g.acc(uv, 'VEC2'))
+        joints = weights = None
         if 11 in cols and 12 in cols:
             joints, weights = [], []
             for ids, ws in zip(cols[11], cols[12]):
@@ -1110,6 +1178,14 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 # See-through, both faces, no colour map of its own (the shader samples the mask and smoke).
                 mid = g.material(mat['name'], None, False, True, None, ex)
                 g.j['materials'][mid]['alphaMode'] = 'BLEND'
+            elif ex['kind'] == KIND_FIRE and ex['tex'][4] >= 0:
+                # A masked flame (BUG-3e9810ab): the mask mesh IS the flame, cut by its two mask pictures in the game, coloured from the core's pictures.
+                mid = g.material(mat['name'], None, True, True, None, ex)
+                fm = g.j['materials'][mid]
+                fm['emissiveFactor'] = [1.0, 0.85, 0.6]
+                fa = write_flame_mask(g, mat, m, texdir, ex, poly, pos, nrm, uv, joints, weights, flip_v)
+                prims.append(dict(attributes=fa, material=mid))
+                continue
             elif ex['kind'] == KIND_FIRE:
                 flame = flame_texture(m, mat, texdir)
                 if flame is None:
