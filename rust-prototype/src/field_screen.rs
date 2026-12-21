@@ -702,6 +702,25 @@ impl Field {
     pub(super) fn vm_label(&self) -> String {
         self.vm.as_ref().and_then(|v| v.pc).and_then(|pc| self.data.labels.iter().filter(|(_, a)| **a <= pc).max_by_key(|(_, a)| **a).map(|(l, _)| l.clone())).unwrap_or_else(|| "none".to_string())
     }
+    /// Where a script that will not let go stands, in words, for a check's failure line (BUG-62b49e98): the script's label and next byte, the
+    /// command it stands at, what the field waits on and for how long, whether a person is still walking, and the screen's fade, entry and warp.
+    pub fn stall_report(&self) -> String {
+        let at = self.vm.as_ref().and_then(|v| v.pc);
+        let command = at.and_then(|pc| self.data.bytes.get(pc as usize)).and_then(|o| self.data.handlers.get(*o as usize)).map_or("none", |h| h.strip_prefix("ScrCmd_").unwrap_or(h));
+        format!(
+            "script {} at {:?} command {}, waiting {:?} ({:.2} s left), a person still walking {}, fade active {} held {}, entry steps left {}, warp effect {}",
+            self.vm_label(),
+            at,
+            command,
+            self.waiting,
+            self.remaining,
+            self.actors.busy(),
+            self.fade.active(),
+            self.fade.is_held(),
+            self.entry.len(),
+            self.warp_fx.is_some()
+        )
+    }
     /// What the field is waiting for, in words (the story smoke's stop line).
     pub fn waiting_on(&self) -> String {
         format!("{:?}", self.waiting)
@@ -13098,6 +13117,19 @@ mod twins_battle_tests {
             assert_eq!((screen.trainer_graphics.as_deref(), screen.trainer_graphics2.as_deref()), (None, None), "{map}: no person talked to");
             assert!(!screen.second_person());
         }
+    }
+
+    /// BUG-62b49e98: a script that never lets go is named by the check's own failure line: its label, the command it stands at, and what the
+    /// field waits on (Four Island's rival scene starts at its `lockall`; with no script the line says so).
+    #[test]
+    fn a_stalled_field_names_its_script_and_the_command_it_stands_at() {
+        let mut field = Field::new(0);
+        let none = field.stall_report();
+        assert!(none.contains("script none at None command none"), "{none}");
+        field.vm = Some(Vm::start(&field.data, "FourIsland_EventScript_RivalScene").unwrap());
+        let at = field.stall_report();
+        assert!(at.contains("script FourIsland_EventScript_RivalScene at Some(") && at.contains("command lockall"), "{at}");
+        assert!(at.contains("waiting None") && at.contains("a person still walking false") && at.contains("fade active false held false"), "{at}");
     }
 
     /// The owner's find (0.17.3 on): a trainer's "sent out" line with a blank where its name goes. The rules' lines for a trainer's own acts
