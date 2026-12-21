@@ -2736,6 +2736,39 @@ struct FillMesh {
     /// FILL-SEA-LOOK-1221: each sea vertex in its owner map's own frame (the made sheet's picture coordinates), and the owner of each sea quad.
     sea_local: Vec<[f32; 2]>,
     sea_owner: Vec<String>,
+    /// far-land-cut: the four corner heights of every cell the fill draws, grass or sea, in the order the quad's corners are pushed ((-,-), (-,+), (+,+), (+,-) in x, z),
+    /// by the cell's place. `mesh` closes the drop between two neighbours' edges with a bank (`fill_banks`).
+    corners: std::collections::HashMap<(i32, i32), [f32; 4]>,
+}
+/// far-land-cut: the land laid past a map's edge is a ground of its own cells, each corner at the height of the owner's ground (or the owner's sea level for a sea
+/// cell). Where two neighbouring cells' shared edge is at two heights (the border pattern of two owner maps meeting, a modelled owner's land eight hundredths
+/// lower than a plain one's, grass beside a sea cell) the edge is a step, and the ray over it saw the sky through the drop. Each such edge gets a bank: a vertical
+/// quad from the higher side's heights down to the lower side's, at both ends of the edge. Returns the banks' four corners ((x, y, z), the top two first).
+/// Only the edge between two fill cells has one: the fill's outline and reach, and its edge against a drawn map, are not touched.
+fn fill_banks(corners: &std::collections::HashMap<(i32, i32), [f32; 4]>) -> Vec<[[f32; 3]; 4]> {
+    let mut cells: Vec<_> = corners.iter().collect();
+    cells.sort_by_key(|(at, _)| **at);
+    let mut banks = Vec::new();
+    for (&(x, z), a) in cells {
+        // The cell to the east: A's (+,-) and (+,+) corners against its (-,-) and (-,+); the cell to the south (z + 1): A's (-,+) and (+,+) against (-,-) and (+,-).
+        for (other, (a0, a1), (b0, b1), line) in [
+            ((x + 1, z), (3, 2), (0, 1), [(x as f32 + 0.5, z as f32 - 0.5), (x as f32 + 0.5, z as f32 + 0.5)]),
+            ((x, z + 1), (1, 2), (0, 3), [(x as f32 - 0.5, z as f32 + 0.5), (x as f32 + 0.5, z as f32 + 0.5)]),
+        ] {
+            let Some(b) = corners.get(&other) else { continue };
+            let (h0, h1) = ((a[a0], b[b0]), (a[a1], b[b1]));
+            if (h0.0 - h0.1).abs() < 1e-4 && (h1.0 - h1.1).abs() < 1e-4 {
+                continue;
+            }
+            banks.push([
+                [line[0].0, h0.0.max(h0.1), line[0].1],
+                [line[1].0, h1.0.max(h1.1), line[1].1],
+                [line[1].0, h1.0.min(h1.1), line[1].1],
+                [line[0].0, h0.0.min(h0.1), line[0].1],
+            ]);
+        }
+    }
+    banks
 }
 /// What one cell of the border fill is made of (BUG-5d7e1a40).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -2779,9 +2812,19 @@ impl FillMesh {
         debug_assert_eq!(idx.len(), owners.len() * 6);
         made.into_iter().map(|(owner, p, l, i)| (owner, made_water_meshes(p, &l, i))).collect()
     }
-    fn mesh(self) -> Option<Mesh> {
+    fn mesh(mut self) -> Option<Mesh> {
         if self.idx.is_empty() {
             return None;
+        }
+        for bank in fill_banks(&self.corners) {
+            let first = self.pos.len() as u32;
+            for p in bank {
+                self.pos.push(p);
+                self.nrm.push([0., 1., 0.]);
+                self.uv.push([p[0], p[2]]);
+            }
+            // Both faces: the ray sees a bank from the high side or the low one.
+            self.idx.extend([first, first + 1, first + 2, first, first + 2, first + 3, first, first + 2, first + 1, first, first + 3, first + 2]);
         }
         Some(
             Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
@@ -2833,6 +2876,7 @@ fn fill_rows(
                     fill.sea_local.push([lx as f32 + cx, lz as f32 + cz]);
                 }
                 fill.sea_owner.push(id.to_string());
+                fill.corners.insert((x, z), [at; 4]);
                 fill.sea_idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
                 continue;
             }
@@ -2851,6 +2895,7 @@ fn fill_rows(
             fill.nrm.push([0., 1., 0.]);
             fill.uv.push([x as f32 + cx, z as f32 + cz]);
         }
+        fill.corners.insert((x, z), std::array::from_fn(|i| fill.pos[first as usize + i][1]));
         fill.idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
         if let Some((seed, kind)) = cell.tree {
             let (tx, tz) = (x as f32 + 0.5, z as f32 + 0.5);
@@ -9887,5 +9932,45 @@ mod view_set_golden_tests {
         }
         let had: BTreeMap<String, Vec<(String, i32, i32)>> = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(had, now, "the maps drawn around a map changed: run with FR_WRITE_VIEW_GOLDEN=1 and keep view_set.py the same");
+    }
+}
+
+#[cfg(test)]
+mod fill_bank_tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn flat(h: f32) -> [f32; 4] {
+        [h; 4]
+    }
+
+    /// far-land-cut: two steps (a grass cell one high beside one at nothing, and a grass cell beside a sea cell below it) each get a bank from the higher edge down to the lower.
+    #[test]
+    fn a_step_between_two_fill_cells_has_a_bank_down_to_the_lower_one() {
+        let mut cells = HashMap::new();
+        cells.insert((0, 0), flat(1.0));
+        cells.insert((1, 0), flat(0.0));
+        cells.insert((0, 1), flat(1.0));
+        cells.insert((0, 2), flat(-0.4));
+        let banks = fill_banks(&cells);
+        assert_eq!(banks.len(), 2, "{banks:?}");
+        assert!(banks.contains(&[[0.5, 1.0, -0.5], [0.5, 1.0, 0.5], [0.5, 0.0, 0.5], [0.5, 0.0, -0.5]]), "the east step of (0,0): {banks:?}");
+        assert!(banks.contains(&[[-0.5, 1.0, 1.5], [0.5, 1.0, 1.5], [0.5, -0.4, 1.5], [-0.5, -0.4, 1.5]]), "the south step of (0,1): {banks:?}");
+    }
+
+    /// Cells at one height, and a cell beside none, need no bank; the bank's top and bottom meet the cells' own edge heights, so no gap is left between the two steps.
+    #[test]
+    fn level_cells_have_no_bank_and_a_slope_is_followed_edge_for_edge() {
+        let mut level = HashMap::new();
+        level.insert((3, 3), flat(0.5));
+        level.insert((4, 3), flat(0.5));
+        level.insert((9, 9), flat(7.0));
+        assert!(fill_banks(&level).is_empty());
+        // (0,0) slopes from 0 at z - 0.5 to 1 at z + 0.5 on its east edge; (1,0) is level at 0.5: the edge crosses, the bank runs from the higher to the lower at each end.
+        let mut slope = HashMap::new();
+        slope.insert((0, 0), [0.0, 0.0, 1.0, 0.0f32].map(|h| h)); // (-,-) (-,+) (+,+) (+,-): east edge (+,-) = 0.0, (+,+) = 1.0
+        slope.insert((1, 0), flat(0.5));
+        let banks = fill_banks(&slope);
+        assert_eq!(banks, vec![[[0.5, 0.5, -0.5], [0.5, 1.0, 0.5], [0.5, 0.5, 0.5], [0.5, 0.0, -0.5]]]);
     }
 }
