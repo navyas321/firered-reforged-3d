@@ -250,12 +250,27 @@ pub(super) fn release_pieces(mut c: Commands, s: Res<Simulation>, trees: Res<Bor
         return;
     }
     let budget = if trees.all_at_once { usize::MAX } else { PIECE_NODES_PER_FRAME };
-    let mut list: Vec<(f32, Entity, Handle<Scene>)> = waiting.iter().map(|(e, d, t)| (t.translation.distance_squared(s.displayed), e, d.0.clone())).collect();
+    let list: Vec<(f32, Entity, Handle<Scene>)> = waiting.iter().map(|(e, d, t)| (t.translation.distance_squared(s.displayed), e, d.0.clone())).collect();
+    give_scenes(&mut c, list, &scenes, budget);
+}
+/// Gives the nearest of the waiting `(distance, entity, scene)` their scene roots, up to `budget` nodes (the first always).
+fn give_scenes(c: &mut Commands, mut list: Vec<(f32, Entity, Handle<Scene>)>, scenes: &Assets<Scene>, budget: usize) {
     list.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let count = pieces_within_budget(list.iter().map(|(_, _, h)| scene_nodes(&scenes, h)), budget);
+    let count = pieces_within_budget(list.iter().map(|(_, _, h)| scene_nodes(scenes, h)), budget);
     for (_, e, scene) in list.into_iter().take(count) {
         c.entity(e).remove::<Deferred>().insert(SceneRoot(scene));
     }
+}
+/// PAUSE-LEFT-1221 cut 2: whether a Let's Go scene file of `map` waits for its scene root (`Deferred`, given by `release_pieces` a frame budget at a time,
+/// nearest first) instead of getting it in the frame the map comes into view. Only a border's crossing (`crossing`) defers, and never the player's own
+/// map: a door, a Fly, a setting or a new game makes every scene at once, and the map he stands on is whole in the frame it is first seen.
+pub(super) fn defers_scene(crossing: bool, map: &str, player_map: &str) -> bool {
+    crossing && map != player_map
+}
+/// A Let's Go scene root that waits (`defers_scene`): what the kept-scenes loop of `rebuild` and the scenery checks read (the scene's map and index, its
+/// place and a visibility) without the scene itself; `release_pieces` adds the `SceneRoot`.
+fn deferred_scene_root(scene: Handle<Scene>, at: Transform, map: &str, index: usize) -> impl Bundle {
+    (Deferred(scene), at, Visibility::default(), LetsGoScene(map.to_string(), index))
 }
 fn origin() -> Vec3 {
     ORIGIN.with(|o| o.get())
@@ -5599,7 +5614,11 @@ pub(super) fn rebuild(
                 }
                 if !kept.iter().any(|(k, j)| k == id && *j == i) {
                     made_scenes += 1;
-                    c.spawn((SceneRoot(h.clone()), scenery.scene_transform(id, *o), LetsGoScene(id.clone(), i))).observe(settle_scene);
+                    if defers_scene(crossing, id, &m.id) {
+                        c.spawn(deferred_scene_root(h.clone(), scenery.scene_transform(id, *o), id, i)).observe(settle_scene);
+                    } else {
+                        c.spawn((SceneRoot(h.clone()), scenery.scene_transform(id, *o), LetsGoScene(id.clone(), i))).observe(settle_scene);
+                    }
                 }
             }
         }
@@ -8874,6 +8893,89 @@ mod piece_budget_tests {
         assert_eq!(pieces_within_budget([1usize; 50], 2000), 50);
         assert_eq!(pieces_within_budget(Vec::<usize>::new(), 2000), 0);
         assert_eq!(pieces_within_budget([usize::MAX, 5], usize::MAX), 2);
+    }
+}
+
+#[cfg(test)]
+mod deferred_scene_tests {
+    use super::*;
+
+    /// PAUSE-LEFT-1221 cut 2: a border's crossing defers the scenes of the maps it brings into view, further out than the player's own.
+    #[test]
+    fn a_crossing_defers_the_scenes_of_the_maps_it_brings_into_view() {
+        assert!(defers_scene(true, "route3", "route2"));
+        assert!(defers_scene(true, "pewter", "route2"));
+    }
+
+    /// The player's own map is whole in the frame it is first seen: never deferred; and a door, a Fly, a setting or a new game (no crossing) defers nothing.
+    #[test]
+    fn the_players_own_map_and_every_non_crossing_rebuild_are_whole_at_once() {
+        assert!(!defers_scene(true, "route2", "route2"), "his own map");
+        assert!(!defers_scene(false, "route3", "route2"), "a door or a Fly");
+        assert!(!defers_scene(false, "route2", "route2"));
+    }
+
+    /// A deferred scene root is found by the kept-scenes loop of `rebuild` (it asks for the scene, a transform and a visibility) and by the scenery check
+    /// (it counts as waiting): else the next rebuild would spawn the scene again.
+    #[test]
+    fn a_deferred_scene_root_is_found_by_the_kept_loop_and_reads_as_waiting() {
+        let mut world = bevy::prelude::World::new();
+        let e = world.spawn(deferred_scene_root(Handle::default(), Transform::from_xyz(1., 2., 3.), "route3", 4)).id();
+        let mut kept = world.query::<(Entity, &LetsGoScene, &mut Transform, &mut Visibility)>();
+        let found: Vec<_> = kept.iter_mut(&mut world).map(|(en, sc, t, _)| (en, sc.0.clone(), sc.1, t.translation)).collect();
+        assert_eq!(found, vec![(e, "route3".to_string(), 4, Vec3::new(1., 2., 3.))]);
+        let mut waiting = world.query_filtered::<(), (With<Deferred>, Without<AheadPiece>)>();
+        assert_eq!(waiting.iter(&world).count(), 1, "the scenery check counts it as a piece waiting for its scene");
+        assert!(world.entity(e).get::<SceneRoot>().is_none(), "no scene instance yet: nothing is copied");
+    }
+
+    fn scene_of(nodes: usize) -> Scene {
+        let mut w = bevy::prelude::World::new();
+        for _ in 0..nodes {
+            w.spawn_empty();
+        }
+        Scene::new(w)
+    }
+
+    /// The release: nearest first, up to the node budget a frame, the first always; each scene gets its root once and a later frame adds nothing.
+    #[test]
+    fn a_deferred_scene_is_given_its_root_once_nearest_first_within_the_budget() {
+        let mut scenes = Assets::<Scene>::default();
+        let (big_a, big_b, small) = (scenes.add(scene_of(1500)), scenes.add(scene_of(1500)), scenes.add(scene_of(100)));
+        let mut world = bevy::prelude::World::new();
+        let near = world.spawn(Deferred(big_a.clone())).id();
+        let far = world.spawn(Deferred(big_b.clone())).id();
+        let last = world.spawn(Deferred(small.clone())).id();
+        let list = |world: &bevy::prelude::World| -> Vec<(f32, Entity, Handle<Scene>)> {
+            [(1., near), (4., far), (9., last)].into_iter().filter_map(|(d, e)| world.get::<Deferred>(e).map(|x| (d, e, x.0.clone()))).collect()
+        };
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        give_scenes(&mut Commands::new(&mut queue, &world), list(&world), &scenes, PIECE_NODES_PER_FRAME);
+        queue.apply(&mut world);
+        assert!(world.get::<SceneRoot>(near).is_some() && world.get::<Deferred>(near).is_none(), "the nearest goes first");
+        assert!(world.get::<SceneRoot>(far).is_none(), "1500 + 1500 nodes are over a frame's 2000");
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        give_scenes(&mut Commands::new(&mut queue, &world), list(&world), &scenes, PIECE_NODES_PER_FRAME);
+        queue.apply(&mut world);
+        assert!(world.get::<SceneRoot>(far).is_some() && world.get::<SceneRoot>(last).is_some(), "the next frame: 1500 + 100 fit together");
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        give_scenes(&mut Commands::new(&mut queue, &world), list(&world), &scenes, PIECE_NODES_PER_FRAME);
+        queue.apply(&mut world);
+        assert_eq!(world.query::<&SceneRoot>().iter(&world).count(), 3, "nothing is given twice");
+    }
+
+    /// A door or a new game gives every waiting scene at once (`BorderTrees::all_at_once`: the budget is `usize::MAX`).
+    #[test]
+    fn with_no_budget_every_waiting_scene_goes_at_once() {
+        let mut scenes = Assets::<Scene>::default();
+        let handles: Vec<_> = (0..3).map(|_| scenes.add(scene_of(3000))).collect();
+        let mut world = bevy::prelude::World::new();
+        let es: Vec<Entity> = handles.iter().map(|h| world.spawn(Deferred(h.clone())).id()).collect();
+        let list: Vec<_> = es.iter().zip(&handles).enumerate().map(|(i, (e, h))| (i as f32, *e, h.clone())).collect();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        give_scenes(&mut Commands::new(&mut queue, &world), list, &scenes, usize::MAX);
+        queue.apply(&mut world);
+        assert!(es.iter().all(|e| world.get::<SceneRoot>(*e).is_some() && world.get::<Deferred>(*e).is_none()));
     }
 }
 
