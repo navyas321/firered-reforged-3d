@@ -1826,7 +1826,7 @@ class Models:
         """A door model as a file of this map's own in the work folder (a map is made in a process of its own: no file is shared): the glb and
         where the model's middle stands from its origin."""
         if (mid, name) not in self._door_models:
-            texdir = os.path.join(self.work, 'tex', 'doors')
+            texdir = door_pictures_dir(self.work)
             self._door_models[(mid, name)] = door_panels.export_models(self.romfs, texdir, self.work, [name], prefix=mid + '_')[name]
         return self._door_models[(mid, name)]
 
@@ -3144,10 +3144,35 @@ def door_step(who, step, fn, log=print):
         return None, why
 
 
-def export_door_pictures(romfs, work, log=print):
-    """find-building-doors-black-holes: the door models' pictures, exported once in each process (the maps are made in processes of their own).
+DOOR_PICTURES_ENV = 'FR3D_LETSGO_DOOR_PICTURES'
+
+
+def door_pictures_dir(work):
+    """Where the door pictures are READ from: the folder the run's parent exported them to (DOOR_PICTURES_ENV) when this is a part of that
+    run (FR3D_LETSGO_FIELD_BASE) and the folder is there; else this process's own work\\tex\\doors. A part's work folder is its own, so
+    the parent's folder is never the part's `work`; nothing is written into it from a part."""
+    handed = os.environ.get(DOOR_PICTURES_ENV)
+    if os.environ.get('FR3D_LETSGO_FIELD_BASE') is not None and handed and os.path.isdir(handed):
+        return handed
+    return os.path.join(work, 'tex', 'doors')
+
+
+def export_door_pictures(romfs, work, log=print, parent=False):
+    """find-building-doors-black-holes: the door models' pictures, exported once per RUN (door-pictures-once: the 12-21 import ran this step
+    157 times, 442 s, once for the run and again in each of the 156 map processes). The run's `parent` clears what an outer run may have left
+    in DOOR_PICTURES_ENV, exports, and names its folder there only when the step went through; a part process of that run
+    (FR3D_LETSGO_FIELD_BASE) that finds the folder named reads it (door_pictures_dir) and exports nothing. A part whose parent's step failed,
+    and a developer's single-map call, export into their own work folder as ever.
     A failure is one line; the run goes on and each map then says it has no door panels (door_panels.export_models names the failure)."""
-    door_step('every map', 'exporting the door pictures', lambda: door_panels.export_textures(romfs, os.path.join(work, 'tex', 'doors')), log)
+    if parent:
+        os.environ.pop(DOOR_PICTURES_ENV, None)
+    elif door_pictures_dir(work) != os.path.join(work, 'tex', 'doors'):
+        return
+    texdir = os.path.join(work, 'tex', 'doors')
+    _, why = door_step('every map', 'exporting the door pictures', lambda: door_panels.export_textures(romfs, texdir), log)
+    if why is None and parent:
+        os.environ[DOOR_PICTURES_ENV] = texdir
+
 
 
 def map_door_panels(mid, placed, models, out, log, fm):
@@ -6363,7 +6388,7 @@ def main(romfs, out, work, only=None, log=print):
     timeline = step_clock.Timeline(lambda line: print(line, flush=True))      # `field clock:` lines: when each phase of the run began and ended
     # find-building-doors-black-holes: the door models' pictures, exported once here (the maps are made in processes of their own)
     timeline.to('door pictures')
-    export_door_pictures(romfs, work, log)
+    export_door_pictures(romfs, work, log, parent=only is None)
     timeline.to('update plan')
     if only is None:
         # What a player's Setup runs: the maps already released (MAPS with released=True) are made by the importer that
