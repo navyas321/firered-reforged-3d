@@ -751,15 +751,39 @@ def _route2_fence_row():
     return fm, [[0.0] * w for _ in range(28)], tris
 
 
+def _route2_fence_rails():
+    # route2-fence-posts: the rails between those posts (0.75 long, a thin sheet on the border of rows 26 and 27): a piece with its rail is whole.
+    return [((x0, 26.5), (x1, 26.5), (x1, 26.52)) for x0, x1 in ((15.6, 16.13), (16.33, 16.86), (19.6, 20.13), (20.33, 20.86))]
+
+
 def test_a_model_fence_on_the_border_of_a_fence_row_covers_the_cells_it_borders():
     fm, cover, tris = _route2_fence_row()
-    got = area_rules.fence_cells_a_model_fence_stands_on(fm, cover, tris)
+    got = area_rules.fence_cells_a_model_fence_stands_on(fm, cover, tris + _route2_fence_rails())
     assert got == [(16, 26), (17, 26), (19, 26), (20, 26), (21, 26)], got
+
+
+def test_posts_alone_are_not_the_cells_fence():
+    """route2-fence-posts: Route 2 (16..21,26) in 1.3.0 had only the six posts left (the cull took the rails, whose middle z 26.5 is on row 27): the posts
+    counted as the cells' fence and the fill stood none, so six thin sticks stood in the grass. A post, or its side, is not a fence piece."""
+    fm, cover, tris = _route2_fence_row()
+    assert area_rules.fence_cells_a_model_fence_stands_on(fm, cover, tris) == []
+    cells, loose = area_rules.whole_fence_cells(fm, tris)
+    assert cells == set() and sorted(loose) == [0, 1, 2, 3, 4, 5], 'every post is a leftover to be taken away'
+
+
+def test_a_post_beside_a_whole_piece_stays_and_a_sliver_alone_goes():
+    fm, cover, tris = _route2_fence_row()
+    rails = _route2_fence_rails()[:2]       # rails 15.6..16.86 only: cells 16 and 17 whole; the posts of 19, 20, 21 are alone
+    cells, loose = area_rules.whole_fence_cells(fm, tris + rails)
+    assert cells == {(16, 26), (17, 26)}, cells
+    assert sorted(loose) == [3, 4, 5], loose        # posts 0..2 are joined to the rails (one piece), 3..5 stand alone
+    sliver = [((16.0, 26.4), (16.02, 26.4), (16.02, 26.6))]
+    assert area_rules.whole_fence_cells(fm, sliver) == (set(), [0])
 
 
 def test_a_model_fence_exactly_on_a_cell_border_covers_that_cell_too():
     fm, cover, _ = _route2_fence_row()
-    on_border = [((16.0, 26.5), (16.3, 26.5), (16.3, 26.9))]      # the posts' rail: its edge lies on the border of rows 26 and 27
+    on_border = [((16.0, 26.5), (16.44, 26.5), (16.44, 26.9))]      # a rail: its edge lies on the border of rows 26 and 27
     assert area_rules.fence_cells_a_model_fence_stands_on(fm, cover, on_border) == [(16, 26)]
 
 
@@ -767,7 +791,7 @@ def test_a_model_fence_far_from_a_fence_cell_or_over_a_covered_one_changes_nothi
     fm, cover, tris = _route2_fence_row()
     assert area_rules.fence_cells_a_model_fence_stands_on(fm, cover, [((16.0, 28.6), (16.3, 28.6), (16.3, 28.9))]) == []
     cover[26][16] = 1.0
-    got = area_rules.fence_cells_a_model_fence_stands_on(fm, cover, tris)
+    got = area_rules.fence_cells_a_model_fence_stands_on(fm, cover, tris + _route2_fence_rails())
     assert (16, 26) not in got and (17, 26) in got, 'a cell that is already covered is not named'
 
 

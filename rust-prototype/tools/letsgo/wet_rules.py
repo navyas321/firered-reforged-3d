@@ -142,10 +142,17 @@ def plan(fm, files, grid, res, lakes=()):
                 land = [c for c in near if fm['tiles'][c[1]][c[0]] != 'W']
                 tops = [yy for j, i in _cell_samples(x, z, res) for yy, cls, nm in layers.get((j, i), []) if cls == 'water' and nm in body_names]
                 lv = min(level[c] for c in land) if land else (max(tops) if tops else min(level[c] for c in near))
-                ring.append(((x, z), lv, material[sorted(near, key=lambda c: (math.hypot(c[0] - x, c[1] - z), c))[0]]))
+                ring.append(((x, z), lv, material[sorted(near, key=lambda c: (math.hypot(c[0] - x, c[1] - z), c))[0]], bool(land)))
         if not ring:
             raise ValueError("%s: the walkable cells %s are under water and no cell with a ground of its own of Let's Go's is next to them: nothing to take their level and ground from" % (fm.get('id', '?'), sorted(todo)[:4]))
-        for c, lv, mat in ring:
+        # shore-ground: a walked cell takes the land beside it, never the water's top while a walked cell beside it is still to take the land's level (Pallet's
+        # (7,16) and (8,16): beside the pond's own cells, one ring before the row behind them, they took -0.5, a pit half a tile under the ground round them). A cell
+        # with only water beside it waits one ring when a walked cell of the ring ahead of it has land; with none in the ring (a pool of walkable cells with no land
+        # beside any of them: Seafoam B3F), it takes the water's level as before.
+        if any(landed for _, _, _, landed in ring):
+            waiting = [c for c, _, _, landed in ring if not landed and any((c[0] + a, c[1] + b) in todo for a in (-1, 0, 1) for b in (-1, 0, 1) if a or b)]
+            ring = [r for r in ring if r[0] not in waiting]
+        for c, lv, mat, _ in ring:
             level[c], material[c] = lv, mat
             raised.append((c, round(lv, 3), mat))
             todo.discard(c)
@@ -2218,7 +2225,15 @@ def apply(out, mid, fm, log=print, maps=None):
     for e, f, ch in zip(entry['scenes'], files, changed):
         if ch:
             e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
-    for name, make in ((names[0], lambda dst: harbour_rules.write_walk(dst, [(c, m) for c, _, m in got['raised']], got['rates'], files, heights['grid'], res)),
+    def filled(dst):
+        info = harbour_rules.write_walk(dst, [(c, m) for c, _, m in got['raised']], got['rates'], files, heights['grid'], res)
+        if info:
+            # shore-ground: the filled quads wear the ground beside them, close to its edge, and are not written over ground that is there
+            import shore_ground
+            shore_ground.dress(dst, [f for f in files if os.path.abspath(f) != os.path.abspath(dst)], log=lambda line: log('%s: %s' % (mid, line)))
+            info = shore_ground.info(dst) if os.path.exists(dst) else None
+        return info
+    for name, make in ((names[0], filled),
                        (names[1], lambda dst: write_water(dst, water, got['rates']) if water else None)):
         dst = os.path.join(out, name)
         info = make(dst)
@@ -2246,7 +2261,7 @@ def apply(out, mid, fm, log=print, maps=None):
         if own_ground:
             water_cell = lambda cx, cz: 0 <= cz < len(fm['tiles']) and 0 <= cx < len(fm['tiles'][0]) and fm['tiles'][cz][cx] == 'W'
             old = terrain.DrawnGround(drawn_before, res, before, heights.get('holes'), water_cell).at
-            new = terrain.DrawnGround(terrain.up_ground(floor + [os.path.join(out, names[0])]), res, heights['grid'], heights.get('holes'), water_cell).at
+            new = terrain.DrawnGround(terrain.up_ground(floor + [p for p in [os.path.join(out, names[0])] if os.path.exists(p)]), res, heights['grid'], heights.get('holes'), water_cell).at
         else:
             old, new = (lambda x, z: terrain.sample(res, before, x, z)), (lambda x, z: terrain.sample(res, heights['grid'], x, z))
         for k in fills_at:

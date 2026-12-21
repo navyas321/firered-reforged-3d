@@ -173,8 +173,8 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
     part is made, as before.
     `first`: maps in a fixed order of preference. While no unit has been measured (par.MemoryGate: no figure of this run or a kept one) and nothing runs, the
     part of the first of them that reads no earlier map starts instead of the part that is first in the table, so the unit that runs alone is a quick one
-    and the memory is measured in seconds; a map reads only maps before it (R1), so the files are the same whichever part goes first. Not used when `keep`
-    asks (an update names its maps and holds the readers' files)."""
+    and the memory is measured in seconds; a map reads only maps before it (R1), so the files are the same whichever part goes first. When `keep` asks (an update names its maps and holds the readers' files) the part
+    that goes first is chosen among the parts to be made that read no earlier part that is made (quickest_to_make): the one `first` names, else the one with the fewest maps."""
     deps = dependencies(parts, neighbours)
     # EDGE-EARLY: a part waits for the earlier parts it reads of only until each has said its edge data is final (`<map>_edge.done` in its folder), not until it
     # ends; off with FR3D_FIELD_EDGE_EARLY=0. An update's `keep` (Cascade) is asked at that same moment: what it compares of a map still running is its
@@ -326,6 +326,47 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
             return 'dependencies'
         return 'capacity' if len(running) >= capacity else 'memory'
 
+    def ask(j):
+        """`keep` is asked once for part `j`, when every part it reads of is done (a part it does not wait for is later and never read): what decides
+        is in files that no longer change. A part kept is done at once (True), so a later part that waits only for it is asked in the same pass."""
+        asked.add(j)
+        snaps = {m: running[d][2] for d in deps[j] if d in running for m in parts[d]}      # EDGE-EARLY: parts still running, their edge final
+        why = keep(parts[j], set(made_maps) | set(snaps), snaps) if snaps else keep(parts[j], set(made_maps))
+        if why is None:
+            return False
+        pending.remove(j)
+        done.add(j)
+        with lock:
+            begun[0] += len(parts[j])
+            say(kept_line(parts[j], why, begun[0], total))
+        return True
+
+    def quickest_to_make():
+        """UPDATE-FIRST-PART: in an update (`keep` asks) with nothing measured, nothing running and nothing kept from an earlier run, the part that goes
+        first and runs alone: of the parts to be made that read no earlier part that is made (every part they read of is kept, so done), the one that
+        `first` names, else the one with the fewest maps (a quick one: the memory is measured when its first map ends). `keep` is asked in the table's order
+        for the parts that are ready, as the loop does, and what it says does not depend on the order (nothing is made yet); None when no part is ready to make."""
+        ready = []
+        for j in list(pending):
+            if all(d in done for d in deps[j]):
+                if j in asked or not ask(j):
+                    ready.append(j)
+        # (a part kept by the pass above may make a later one ready: asked in turn, in the table's order, until none changes)
+        again = True
+        while again:
+            again = False
+            for j in list(pending):
+                if j not in ready and j not in asked and all(d in done for d in deps[j]):
+                    if not ask(j):
+                        ready.append(j)
+                    again = True
+        if not ready:
+            return None
+        for m in first:
+            if m in where and where[m] in ready:
+                return where[m]
+        return min(ready, key=lambda j: (len(parts[j]), j))
+
     first_part = next((where[m] for m in first if m in where and not deps[where[m]]), None) if keep is None else None
     try:
         while pending or running:
@@ -333,22 +374,16 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
             if first_part in pending and not running and not gate.measured and not gate.kept:
                 pending.remove(first_part)
                 start(first_part)
+            elif keep is not None and pending and not running and not gate.measured and not gate.kept:
+                chosen = quickest_to_make()
+                if chosen is not None:
+                    pending.remove(chosen)
+                    start(chosen)
             for j in list(pending):
                 if not ready_to_start(j):
                     continue
-                if keep is not None and j not in asked:
-                    # Asked once, when every part it reads of is done (a part it does not wait for is later and never read): what decides
-                    # is in files that no longer change. A part kept is done at once, so a later part that waits only for it is asked in this pass.
-                    asked.add(j)
-                    snaps = {m: running[d][2] for d in deps[j] if d in running for m in parts[d]}      # EDGE-EARLY: parts still running, their edge final
-                    why = keep(parts[j], set(made_maps) | set(snaps), snaps) if snaps else keep(parts[j], set(made_maps))
-                    if why is not None:
-                        pending.remove(j)
-                        done.add(j)
-                        with lock:
-                            begun[0] += len(parts[j])
-                            say(kept_line(parts[j], why, begun[0], total))
-                        continue
+                if keep is not None and j not in asked and ask(j):
+                    continue
                 if len(running) >= capacity:
                     break
                 with lock:

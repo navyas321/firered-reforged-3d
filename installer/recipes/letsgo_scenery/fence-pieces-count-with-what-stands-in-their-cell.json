@@ -1,0 +1,7 @@
+{
+  "id": "fence-pieces-count-with-what-stands-in-their-cell",
+  "areas": ["cerulean", "route15", "route16", "route2", "route5", "route9", "safari_zone_west", "saffron", "viridian"],
+  "changes": "A piece of fence beside a gate's or a house's wall, or a tree, stood over a cell FireRed lets one walk on, and was kept because the fence alone covered under half of the cell. The importer now counts the cell as the census does, with everything low that stands in it, so the fence's triangles there are cut away like the rest of a fence over a walked cell",
+  "gains": "No stray piece of fence beside a gate or a house on a cell one walks on, on these maps",
+  "at": "1.2.2"
+}
