@@ -1634,6 +1634,34 @@ pub(crate) fn drawn_height(m: &firered_native_prototype::Map, g: &models::Height
     let outside = x < -0.5 || z < -0.5 || x > wf || z > hf;
     (if outside { beyond(x, z) } else { None }).unwrap_or_else(|| g.at(x, z))
 }
+/// hole-picture: the soil weight (0 to 1) at a lattice corner (ci, cj) of the samples round it that carry the model's own weight, None when none does.
+fn hole_soil_corner(soil: &[u8], nx: usize, nz: usize, ci: i32, cj: i32) -> Option<f32> {
+    let (mut sum, mut n) = (0., 0.);
+    for j in cj - 1..=cj {
+        for i in ci - 1..=ci {
+            if i < 0 || j < 0 || i as usize >= nx || j as usize >= nz {
+                continue;
+            }
+            if let Some(&d) = soil.get(j as usize * nx + i as usize) {
+                if d <= 9 {
+                    sum += d as f32 / 9.;
+                    n += 1.;
+                }
+            }
+        }
+    }
+    (n > 0.).then(|| sum / n)
+}
+/// hole-picture: the soil weights of the four corners of the ground quad at sample (i, j) in the order (i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j). A hole sample the
+/// model's own ground covered (the import's `hole_soil`) wears that ground's weight through the soil layer's cut (`soil_edge`, the cloud at its middle), so the hole is
+/// lawn where the model's ground was lawn and dirt where it was dirt, with the weight blended across the samples; any other sample keeps `path` (FireRed's cell).
+fn hole_soil_weights(path: [f32; 4], soil: &[u8], nx: usize, nz: usize, i: usize, j: usize) -> [f32; 4] {
+    if soil.get(j * nx + i).is_none_or(|d| *d > 9) {
+        return path;
+    }
+    let at = [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)];
+    std::array::from_fn(|k| hole_soil_corner(soil, nx, nz, at[k].0 as i32, at[k].1 as i32).map_or(path[k], |w| super::letsgo_material::soil_edge(w, 0.5)))
+}
 /// The rows of a map's ground lattice (`spawn_ground`'s).
 fn ground_row_count(m: &firered_native_prototype::Map, g: &models::Heights) -> usize {
     (m.height() as f32 * g.res()).round() as usize
@@ -1734,7 +1762,7 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             }
             part.3.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
             // Soil over the grass where a path is near, fading out over its edge (owner: softer path edges).
-            let weights = corners.map(|p| path_weight(m, p.x, p.z));
+            let weights = hole_soil_weights(corners.map(|p| path_weight(m, p.x, p.z)), &g.hole_soil, nx, nz, i, j);
             if k == 0 && weights.iter().any(|w| *w > 0.) {
                 let first = soil.0.len() as u32;
                 for (p, w) in corners.iter().zip(weights) {
@@ -9851,5 +9879,29 @@ mod view_set_golden_tests {
         }
         let had: BTreeMap<String, Vec<(String, i32, i32)>> = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(had, now, "the maps drawn around a map changed: run with FR_WRITE_VIEW_GOLDEN=1 and keep view_set.py the same");
+    }
+}
+
+#[cfg(test)]
+mod hole_soil_tests {
+    use super::*;
+
+    /// hole-picture: a hole sample the model's ground covered wears that ground's weight; a lawn sample no dirt, a dirt sample whole dirt, the weight blended between;
+    /// any sample without one keeps FireRed's cell (path_weight).
+    #[test]
+    fn a_marked_hole_sample_wears_the_models_weight_and_an_unmarked_one_the_cell() {
+        let path = [0.5, 0.5, 0.5, 0.5];
+        // 3 x 1 samples: lawn (2 of 9), dirt (9), no weight (255)
+        let soil = [2u8, 9, 255];
+        assert_eq!(hole_soil_weights(path, &soil, 3, 1, 2, 0), path, "an unmarked sample keeps the cell's weight");
+        assert_eq!(hole_soil_weights(path, &[255u8; 3], 3, 1, 0, 0), path);
+        assert_eq!(hole_soil_weights(path, &[], 3, 1, 0, 0), path, "an import with no key keeps the cell's weight");
+        let lawn = hole_soil_weights(path, &[2, 2, 2], 3, 1, 1, 0);
+        assert_eq!(lawn, [0.; 4], "a lawn sample is clean (no wash)");
+        let dirt = hole_soil_weights(path, &[9, 9, 9], 3, 1, 1, 0);
+        assert_eq!(dirt, [1.; 4], "a dirt sample is whole dirt");
+        let edge = hole_soil_weights(path, &soil, 3, 1, 0, 0);
+        assert!(edge[3] > edge[0], "the weight rises toward the dirt sample beside it: {edge:?}");
+        assert_eq!(edge[0], 0.);
     }
 }
