@@ -4515,7 +4515,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # saffron-stairs-ramp (decided 12-21): where the border blend raised or lowered the ground under the model's own stairs, flower beds and low walls, the
         # game's ramp stays and the pieces it runs through go (area_rules.ramp_pieces: the seam delta over the foot's cell and the foot off the drawn ground)
         ramped = area_rules.ramp_pieces([p_ for p_ in aparts if p_['key'] not in culled and p_['key'] not in placed], ground_final, (lambda x, z, o=md['offset'] + map_offset: o),      # (a piece moves by its model's offset, as convert moves it: not by the ramp)
-                                        (lambda x, z, g=seam_grid: terrain.sample(res, g, x, z)) if seam_grid is not None and not md['cave'] and not firered else None)
+                                        (lambda x, z, g=seam_grid: terrain.sample(res, g, x, z)) if seam_grid is not None and not md['cave'] and not firered else None,
+                                        blocked=lambda x, z: 0 <= area_rules.cell_of(x, z)[1] < h and 0 <= area_rules.cell_of(x, z)[0] < w and fm['tiles'][area_rules.cell_of(x, z)[1]][area_rules.cell_of(x, z)[0]] == 'X')
         if ramped:
             culled = culled | ramped
             kept = [t for t in kept if not any(p_['key'] in ramped for p_ in t['parts'])]

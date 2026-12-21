@@ -946,25 +946,59 @@ def ramp_piece(p):
     return None
 
 
-def ramp_pieces(parts, ground, lift, seam):
+RAMP_ROW = 3        # a row: this many pieces of one material in one line (their feet within RAMP_LINE across) is a fence line, kept or taken whole
+RAMP_LINE = 0.35    # tiles
+
+
+def _ramp_rows(feet):
+    """[[index, ...]]: the rows of `feet` ({index: (material, x, z)}): pieces of one material whose feet lie in one line along x or along z (across
+    spread within RAMP_LINE), RAMP_ROW or more of them."""
+    rows = []
+    for axis in (0, 1):      # 0: a line along z (one x), 1: a line along x (one z)
+        by = {}
+        for k, f in feet.items():
+            by.setdefault(f[0], []).append(k)
+        for ks in by.values():
+            ks.sort(key=lambda k: feet[k][1 + axis])
+            run = []
+            for k in ks:
+                if run and feet[k][1 + axis] - feet[run[0]][1 + axis] > RAMP_LINE:
+                    if len(run) >= RAMP_ROW:
+                        rows.append(run)
+                    run = []
+                run.append(k)
+            if len(run) >= RAMP_ROW:
+                rows.append(run)
+    return rows
+
+
+def ramp_pieces(parts, ground, lift, seam, blocked=None):
     """saffron-stairs-ramp (decided 12-21): where the border blend raises or lowers the ground under the model's own stairs, flower beds and low walls, the
     game's ramp stays and the pieces it runs through go. Returns the keys of the parts (each a whole piece) that are taken away: a `ramp_piece` whose
     foot (its lowest vertex, then the least x, z: scenery_kinds.foot) stands on ground the seams moved by more than RAMP_MOVE (`seam(x, z)`: the height
     map less `without_seams`', None when the map has no blend: then nothing is taken) and then stands more than RAMP_OFF over or under the ground
-    the game draws there (`ground(x, z)`; `lift(x, z)` is how far the importer moves a part whose middle is at (x, z), as in prop_off_ground)."""
+    the game draws there (`ground(x, z)`; `lift(x, z)` is how far the importer moves a part whose middle is at (x, z), as in prop_off_ground).
+    A ROW (RAMP_ROW or more pieces of one material in one line) is a fence line and is kept or taken whole: it stays when at least half of its feet stand on or
+    beside a cell FireRed blocks (`blocked(x, z)`: Lavender's wall posts along its north cliff), else it goes when more than half of its pieces meet the two tests."""
     if seam is None:
         return set()
-    out = set()
-    for p in parts:
-        if ramp_piece(p) is None:
-            continue
+    cand = [p for p in parts if ramp_piece(p) is not None]
+    feet, hit = {}, {}
+    for k, p in enumerate(cand):
         fx, fy, fz = scenery_kinds.foot([v for _, tri in p['tris'] for v in tri])
-        if abs(seam(fx, fz)) <= RAMP_MOVE:
-            continue
+        feet[k] = (tuple(sorted({(n or '').lower() for n, _ in p['tris']})), fx, fz)
         cx, cz = p['centre']
-        if abs(fy + (lift(cx, cz) if lift else 0.0) - ground(fx, fz)) > RAMP_OFF:
-            out.add(p['key'])
-    return out
+        hit[k] = abs(seam(fx, fz)) > RAMP_MOVE and abs(fy + (lift(cx, cz) if lift else 0.0) - ground(fx, fz)) > RAMP_OFF
+    keep, whole = set(), {}
+    for row in _ramp_rows(feet):
+        beside = sum(1 for k in row if blocked is not None and any(blocked(feet[k][1] + dx, feet[k][2] + dz) for dx, dz in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))))
+        if beside * 2 >= len(row):
+            keep.update(row)
+        else:
+            go = sum(1 for k in row if hit[k]) * 2 > len(row)
+            for k in row:
+                whole[k] = whole.get(k, False) or go
+    return {p['key'] for k, p in enumerate(cand) if k not in keep and (whole[k] if k in whole else hit[k])}
 
 
 def is_lamp(t):

@@ -64,3 +64,33 @@ def test_the_foot_decides_not_the_top_and_a_part_of_two_materials_is_no_piece():
     bed = box((9, 9), 'flowerbed01_01_area07_2', 3.0, 4.0, 2.0, 3.0, 2.7, 0.2)
     bed['tris'][3] = ('flower01_com', bed['tris'][3][1])
     assert gone(bed) == set(), 'one triangle of a card makes it no bed'
+
+
+def posts(n, name='wall01_02_area04', z=6.0, y=2.7):
+    return [box((10, k), name, 16.0 + 2 * k, 16.6 + 2 * k, z, z + 0.1, y, 0.9) for k in range(n)]
+
+
+def go(parts, blocked=None):
+    return area_rules.ramp_pieces(parts, GAME, None, RAISED, blocked=blocked)
+
+
+def test_a_row_of_posts_along_cells_FireRed_blocks_stays_whole():
+    row = posts(8)      # Lavender's north: 28 wall posts in rows at z 6, over a cliff FireRed blocks
+    assert go(row, blocked=lambda x, z: True) == set(), 'a fence line along blocked cells is not a leftover'
+    assert go(row, blocked=lambda x, z: z < 5.5) == set(), 'a blocked cell beside it (the cliff behind the posts) is enough when half its feet stand beside one'
+
+
+def test_a_row_with_nothing_blocked_near_goes_whole_or_stays_whole():
+    row = posts(5)
+    assert go(row, blocked=lambda x, z: False) == {p['key'] for p in row}, 'the row goes whole'
+    row[0] = box(row[0]['key'], 'wall01_02_area04', 16.0, 16.6, 6.0, 6.1, 5.5, 0.9)      # its foot stands on the ramp: it meets the ground
+    row[1] = box(row[1]['key'], 'wall01_02_area04', 18.0, 18.6, 6.0, 6.1, 5.5, 0.9)
+    row[2] = box(row[2]['key'], 'wall01_02_area04', 20.0, 20.6, 6.0, 6.1, 5.5, 0.9)
+    assert go(row, blocked=lambda x, z: False) == set(), 'three of five meet the ground: the row stays whole, not post by post'
+
+
+def test_two_posts_are_no_row_and_a_row_is_of_one_material():
+    two = posts(2)
+    assert go(two, blocked=lambda x, z: True) == {p['key'] for p in two}, 'two posts judge themselves'
+    mixed = posts(3) + [box((10, 3), 'flowerbed01_01_area07_2', 22.0, 22.6, 6.0, 6.1, 2.7, 0.9)]
+    assert go(mixed, blocked=lambda x, z: True) == {(10, 3)}, 'the three wall posts are a row and stay; the bed in their line is no part of it and goes'
