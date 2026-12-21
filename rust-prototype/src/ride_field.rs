@@ -295,7 +295,7 @@ pub(super) fn handle(
     mut session: ResMut<persistence::Session>,
     catalog: Res<models::Catalog>,
     mut menu: ResMut<start_menu::StartMenu>,
-    (keys, prefs, battle, field, director): (Res<ButtonInput<KeyCode>>, Res<Preferences>, Res<battle_screen::Screen>, ResMut<field_screen::Field>, Res<battle_director::Director>),
+    (keys, prefs, battle, mut field, director): (Res<ButtonInput<KeyCode>>, Res<Preferences>, Res<battle_screen::Screen>, ResMut<field_screen::Field>, Res<battle_director::Director>),
     (team, bag, boxes, mut fishing, roamers, mut itemfinder, mut seeker, mut fame): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<boxes_screen::BoxesScreen>, ResMut<fishing_scene::FishingScene>, Res<roaming::Roamers>, ResMut<itemfinder_scene::ItemfinderScene>, ResMut<vs_seeker_scene::VsSeekerScene>, ResMut<super::fame_screen::FameScreen>),
     (mut picker, mut state): (ResMut<SelectPicker>, Local<(riding::Button, Option<riding::Press>)>),
     pad: Res<super::gamepad::Pad>,
