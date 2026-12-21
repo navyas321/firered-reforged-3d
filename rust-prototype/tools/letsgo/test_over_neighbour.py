@@ -139,3 +139,19 @@ def test_only_a_glb_is_read_by_the_pass():
     bad = os.path.join(tempfile.mkdtemp(), 'x.glb')
     open(bad, 'wb').write(b'not a glb at all, a made-up file')
     assert not O.is_glb(bad)
+
+
+def test_one_long_slab_over_cells_of_different_ground_is_judged_cell_by_cell():
+    """route22-strip-left: Route 23's cliff sliver, 11 tiles long, lay over Route 22's cells that stand at 4.25 and at 5.5; its middle cell was the high one,
+    so the whole sliver stayed and hung a metre over the low cells. Each part is judged by the level of the cell it lies over."""
+    mine, maps, heights = maps_and_heights()
+    heights['west']['grid'] = [[4.0, 4.0, 4.0, 9.0] for _ in range(4)]
+    level_of = O.levels(mine, maps, heights)
+    assert level_of[(-3, 1)] < 5.0 < level_of[(-2, 1)], level_of
+    long_one = [((-3.4, 6.0, 1.0), (-0.6, 6.0, 0.6), (-0.6, 6.0, 1.4))]
+    path = glb('cliff04_com_soil09_com', long_one)
+    wet_rules.cut_ground(path, level_of, which=imp.seam_cut_material)
+    left = [tri for tri in read_tris(path) if tri[0] != tri[1] and any(v[0] < -2.55 for v in tri)]
+    assert left == [], 'the part over the low cell (x -3) goes: %s' % left
+    kept = [tri for tri in read_tris(path) if tri[0] != tri[1]]
+    assert kept and all(v[0] >= -2.55 - 1e-6 for tri in kept for v in tri), 'the part over the high cells stays'
