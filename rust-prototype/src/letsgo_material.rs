@@ -1159,6 +1159,12 @@ fn uses_ramp(shader: &str) -> bool {
     matches!(shader, "FieldTreeShader04" | "FieldTreeShader05")
 }
 
+/// Whether a Let's Go tree material names its leaf picture's places counted from the picture's bottom: a broadleaf crown (FieldTreeShader04, 05)
+/// and a hedge (FieldTreeShader01). A hedge has no ramp, so `uses_ramp` stays false for it.
+fn reads_leaf_picture_from_bottom(shader: &str) -> bool {
+    uses_ramp(shader) || is_hedge(shader)
+}
+
 /// A material's flag bits with the ramp bit (bit 1) cleared when the material is a tree that does not use a ramp: a conifer's
 /// second picture is another colour picture (S-6), read as a ramp it drew the conifers grey-white.
 fn tree_bits(kind: u32, shader: &str, flags: u32) -> u32 {
@@ -1205,10 +1211,10 @@ pub(super) fn plain_broadleaf_trees(
     }
 }
 
-/// The picture transform a material is drawn with: a Let's Go broadleaf tree (FieldTreeShader04 or 05) reads its leaf picture from the
-/// bottom (v -> 1 - v), after any transform the file gave; every other material keeps the one it has.
+/// The picture transform a material is drawn with: a Let's Go broadleaf tree (FieldTreeShader04 or 05) and a hedge (FieldTreeShader01) read their
+/// leaf picture from the bottom (v -> 1 - v), after any transform the file gave; every other material keeps the one it has.
 fn leaf_uv_transform(shader: &str, current: Affine2) -> Affine2 {
-    if !uses_ramp(shader) {
+    if !reads_leaf_picture_from_bottom(shader) {
         return current;
     }
     // (u, v) -> (u, 1 - v), applied after the transform the file carries.
@@ -3028,11 +3034,30 @@ mod leaf_from_bottom_tests {
         }
     }
 
-    /// Conifers, hedges, plants and trunks keep the transform they have; a transform the file gave is kept, the flip comes after it.
+    /// holes-hedge (hedge-heaps): a hedge (FieldTreeShader01) counts its leaf picture from the bottom as a crown does, whatever transform the file gave.
     #[test]
-    fn nothing_but_a_broadleaf_crown_is_flipped_and_a_files_own_transform_is_kept() {
+    fn a_hedge_reads_its_leaf_picture_from_the_bottom() {
+        let t = leaf_uv_transform("FieldTreeShader01", Affine2::IDENTITY);
+        let p = t.transform_point2(Vec2::new(0.25, 0.1));
+        assert!((p - Vec2::new(0.25, 0.9)).length() < 1e-6, "{p:?}");
         let own = Affine2::from_scale_angle_translation(Vec2::new(2.0, 3.0), 0.0, Vec2::new(0.5, 0.0));
-        for shader in ["FieldTreeShader02", "FieldTreeShader01", "FieldObjectShader", "FieldGrassShader04", ""] {
+        let q = own.transform_point2(Vec2::new(0.25, 0.1));
+        assert!((leaf_uv_transform("FieldTreeShader01", own).transform_point2(Vec2::new(0.25, 0.1)) - Vec2::new(q.x, 1.0 - q.y)).length() < 1e-6);
+    }
+
+    /// A hedge has no ramp: the ramp bit stays cleared for it (`tree_bits`), though it reads its picture from the bottom.
+    #[test]
+    fn a_hedge_has_no_ramp() {
+        assert!(!uses_ramp("FieldTreeShader01"));
+        assert!(reads_leaf_picture_from_bottom("FieldTreeShader01"));
+        assert_eq!(tree_bits(KIND_TREE, "FieldTreeShader01", 0b10), 0);
+    }
+
+    /// Conifers, plants and trunks keep the transform they have; a transform the file gave is kept, the flip comes after it.
+    #[test]
+    fn nothing_but_a_crown_or_a_hedge_is_flipped_and_a_files_own_transform_is_kept() {
+        let own = Affine2::from_scale_angle_translation(Vec2::new(2.0, 3.0), 0.0, Vec2::new(0.5, 0.0));
+        for shader in ["FieldTreeShader02", "FieldObjectShader", "FieldGrassShader04", ""] {
             assert_eq!(leaf_uv_transform(shader, own), own, "{shader:?} is left as it is");
         }
         let flipped = leaf_uv_transform("FieldTreeShader05", own);

@@ -7,7 +7,7 @@ encounter grass, flowers, the cut-able tree, Route 1's signpost and the ground t
 """
 import os, sys, json, math, shutil, struct
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, bntx, gfbmdl, gf2glb
+import gfpak, bntx, gfbmdl, gf2glb, scenery_kinds
 from gf2glb import GLB, decode_vertices, tex_name, choose, tree_texture, lg_extras
 
 S = 0.01
@@ -59,7 +59,8 @@ def _primitives(g, m, texdir, tris, center, v_from_bottom):
         mask = mat['switches'].get('DiscardEnable', False) or mat['switches'].get('TextureAlphaTestEnable', False)
         ex = lg_extras(g, m, mat, mat['shader'] or '', texdir, tn)
         cutoff = min(ex['discard'], 0.6) if mask and ex['discard'] > 0 else 0.5
-        mid = g.material(mat['name'], os.path.join(texdir, tn + '.png') if tn else None, mask, True, None, ex, cutoff)
+        see_through = scenery_kinds.is_see_through_glass(mat)      # G18: a machine's glass is blended, not drawn solid
+        mid = g.material(mat['name'], os.path.join(texdir, tn + '.png') if tn else None, mask and not see_through, True, None, ex, cutoff, see_through)
         primitives.append(dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc(nr, 'VEC3'),
                                                TEXCOORD_0=g.acc(uv, 'VEC2'), TEXCOORD_1=g.acc(uv1, 'VEC2'), COLOR_0=g.acc(vc, 'VEC4')),
                                indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mid))

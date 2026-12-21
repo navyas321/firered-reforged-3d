@@ -1490,6 +1490,46 @@ def without_tray_sheets(tris, name_of):
     return [t for t in tris if t[0] not in gone]
 
 
+def with_glass(mdl, bones):
+    """G18: the triangles of the glass beside a piece's parts (`glass_beside`), none when there is none."""
+    glass = glass_beside(mdl, bones, mdl.extent(list(bones)) or ((0, 0), (0, 0), (0, 0)))
+    return mdl.triangles(glass) if glass else []
+
+
+GLASS_SLACK = 1.0      # model units: how far a glass part may stand outside the piece's box and still be the piece's own glass
+
+
+def glass_beside(mdl, bones, e):
+    """G18 (museum-case-glass): the glass parts of a piece's own model that its part leaves out. A model draws a glass case as a frame part and a separate
+    tree of glass parts (the Pewter Museum's t003r0101: `t003r0101_showcase_01` is the frame; `showcase_glass` and its children, the glass01 material, stand
+    beside it, not under it), so a cut by the frame alone is a bare frame. By the rule, never by a model's name: the topmost parts of the model not under the
+    piece and not above it, every triangle of whose tree is a glass material (scenery_kinds.is_glass), whose box lies inside the piece's box `e` (to
+    GLASS_SLACK), go with the piece. Returns their bones (empty when the model has none)."""
+    held = mdl.__dict__.setdefault("glass_trees", None)
+    if held is None:
+        held = []
+        bs = mdl.m["bones"]
+        glassy = {}
+        for i in range(len(bs)):
+            tris = mdl.triangles([i])
+            glassy[i] = bool(tris) and all(scenery_kinds.is_glass(material_name(mdl, t[0])) for t in tris)
+        for i, b in enumerate(bs):
+            if not glassy[i] or (b["parent"] >= 0 and glassy.get(b["parent"])):
+                continue
+            f = mdl.extent([i])
+            if f:
+                held.append((i, f))
+        mdl.glass_trees = held
+    own = {j for b in bones for j in mdl.under(b)}
+    out = []
+    for i, f in held:
+        if i in own or any(i in mdl.under(b) or b in mdl.under(i) for b in bones):
+            continue
+        if all(e[a][0] - GLASS_SLACK <= f[a][0] and f[a][1] <= e[a][1] + GLASS_SLACK for a in range(3)):
+            out.append(i)
+    return out
+
+
 def made(mdl, bones, stairs, tris_wanted=True, leave=()):
     """RC-11n, the one place the importer decides how a part is made: its triangles (stairs without their home
     room's wall, RC-16b), their extent, and the quarter turns that make its front (stairs: its entry) look south.
@@ -1501,6 +1541,7 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
         drop = tuple(wall_parts(mdl, bones[0])) if stairs else ()
         tris = mdl.triangles(bones, drop + tuple(leave))
         if not stairs:
+            tris += with_glass(mdl, bones)     # G18: the glass beside the frame
             tris = without_tray_sheets(tris, lambda m: material_name(mdl, m))
         if TIDY[0]:
             tris = tidy(tris)
@@ -1523,6 +1564,7 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
     gone = drop + tuple(leave)
     tris = mdl.triangles(bones, gone)
     if not stairs:
+        tris += with_glass(mdl, bones)     # G18: the glass beside the frame
         tris = without_tray_sheets(tris, lambda m: material_name(mdl, m))
     return (tidy(tris) if TIDY[0] else tris), e, q, drop
 
@@ -2832,7 +2874,7 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
     folder, name = room["letsgo"].split("/")
     texdir = textures_for(romfs, folder, work)
     dst = os.path.join(dest, room["map"] + "_scene.glb")
-    gf2glb.convert(os.path.join(romfs, "bin", "field", "model", folder, name + ".gfbmdl"), texdir, dst, root=(0.0, 0.0, 1.0 / UNIT))
+    gf2glb.convert(os.path.join(romfs, "bin", "field", "model", folder, name + ".gfbmdl"), texdir, dst, root=(0.0, 0.0, 1.0 / UNIT), soft=scenery_kinds.is_glass)   # G18: glass is blended
     anim = material_anim.write_sidecar(os.path.join(romfs, "bin", "field", "model", folder, name + ".gfbanm"), dst, log)
     whole = os.path.join(work, room["map"] + "_whole.glb")      # the scene as converted: the pieces are cut from it, after the fit below has the turn
     shutil.copyfile(dst, whole)

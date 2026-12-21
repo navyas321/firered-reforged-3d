@@ -633,3 +633,19 @@ def test_bug_247379e8_a_ground_that_falls_across_the_jump_edge_is_kept_and_a_tow
     fm, grid = _ledge_ground_where(res, 0.6, 1.1, map_type='MAP_TYPE_TOWN')
     before = [row[:] for row in grid]
     assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 0 and grid == before
+
+
+def test_fuchsia_wedge_a_town_s_ledge_on_ground_that_barely_falls_is_built_whole():
+    # Fuchsia's four ledge cells (5..8, 35) stand on ground that falls 0.002 to 0.004 across their jump (the model draws no ledge there): "no number" read
+    # that as the model's own step for three of them and built only the fourth, one lone mound with a slanted end. A fall under TOWN_NO_STEP is no step
+    # of the model's own: every cell of the run is built, side by side, ends sloping only at the run's two ends.
+    rows = ['......', '.LLLL.', '......', '......']
+    fm = rows_map('m', rows, map_type='MAP_TYPE_TOWN')
+    for x in (1, 2, 3, 4):
+        fm['behaviors'][6 + x] = 0x3b
+    res = 4
+    grid = [[1.0 - 0.003 * ((j + 0.5) / res - 0.5) for _ in range(6 * res)] for j in range(4 * res)]
+    assert all(imp.ledge_stepped(res, grid, x, 1, (0, 1)) for x in (1, 2, 3, 4)), 'the old reading: any fall is a step'
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 4
+    at = lambda x, z: grid[round((z + 0.5) * res - 0.5)][round((x + 0.5) * res - 0.5)]
+    assert at(2.0625, 1.4375) == at(3.0625, 1.4375) == at(2.5625, 1.4375) and at(2.0625, 1.4375) > 1.4, 'one level over the run\'s middle cells'

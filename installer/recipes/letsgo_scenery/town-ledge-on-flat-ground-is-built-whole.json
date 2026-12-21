@@ -1,0 +1,11 @@
+{
+  "id": "town-ledge-on-flat-ground-is-built-whole",
+  "areas": [
+    "cerulean",
+    "fuchsia",
+    "pewter"
+  ],
+  "changes": "A short one-way ledge in a town on ground that falls by next to nothing across its jump (a few thousandths of a tile) was read as a ledge the model already draws, so only one cell of a row of four was raised and the rest stayed flat: Fuchsia City's row in front of the pond showed one slanted wedge of earth half in the ground. Such a ledge is now raised as the whole row of cells, like every other town ledge.",
+  "gains": "Fuchsia City's ledge by the pond is one clean raised ledge across its four cells instead of a lone slanted wedge; the same row on Cerulean City and Pewter City where the ground did not fall",
+  "at": "1.3.0"
+}
