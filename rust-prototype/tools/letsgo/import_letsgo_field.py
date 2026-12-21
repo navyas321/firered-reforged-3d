@@ -6227,6 +6227,12 @@ def pool_maps():
 
 
 def wet_unit(unit):
+    """One map's wet rules in a worker process (wet_unit_made), under FR3D_PROFILE_PARTS=<dir> in one cProfile file `wet-<map>-<pid>.prof`."""
+    import profile_parts      # as the rooms importer: unset, the call is made as ever
+    return profile_parts.run_named('wet-' + unit[1], lambda: wet_unit_made(unit))
+
+
+def wet_unit_made(unit):
     """One map's wet rules (wet_rules.apply, then record_tops) in a worker process: (map, the log lines, its scenery entry as left, seconds). The map's entry
     goes into a manifest file of its own (`scenery-wet-<map>.json`, removed after), so no two maps write one file; the lines come back to be logged in the
     order the maps finish."""
