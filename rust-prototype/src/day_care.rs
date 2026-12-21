@@ -231,3 +231,81 @@ pub fn special(name: &str, data: &Data, state: &mut State, strings: &mut [String
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::OtId;
+
+    fn species(data: &Data, kind: &str) -> u16 {
+        data.ids[&format!("SPECIES_{kind}")]
+    }
+
+    fn state_with(data: &Data, kinds: &[(&str, u8)]) -> State {
+        let mut state = State::new(data, 42, 1234);
+        for (kind, level) in kinds {
+            let m = Pokemon::create(data, &mut state.rng, species(data, kind), *level, 31, Some(0), OtId::Player, state.trainer_id).unwrap();
+            state.party.push(m);
+        }
+        state
+    }
+
+    /// The save keeps the Pokemon at the Day Care, its steps and what it will become: written to a file and read back (State::save, State::load),
+    /// taking it out gives exactly what taking it out of the state that was never saved gives.
+    #[test]
+    fn a_pokemon_left_at_the_day_care_is_kept_by_the_save_and_comes_back_the_same() {
+        let data = Data::source();
+        let mut state = state_with(&data, &[("CHARMANDER", 5), ("PIDGEY", 5)]);
+        state.party[0].nickname = Some("EMBER".into());
+        put(&data, &mut state, 0).unwrap();
+        for _ in 0..400 {
+            walk_step(&mut state);
+        }
+        let dir = crate::TestPath::new(format!("fr3d-day-care-save-{}", crate::test_run_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("save.json");
+        state.save(&path).unwrap();
+        let mut loaded = State::load(&data, &path).unwrap();
+        let kept = loaded.route5_day_care.as_ref().expect("the Day Care still has it after the save is read");
+        assert_eq!((kept.steps, kept.mon.species, kept.mon.nickname.as_deref(), loaded.party.len()), (400, species(&data, "CHARMANDER"), Some("EMBER"), 1));
+        assert_eq!(levels_gained(&data, kept).unwrap(), levels_gained(&data, state.route5_day_care.as_ref().unwrap()).unwrap());
+        take(&data, &mut state, &|_| true).unwrap();
+        take(&data, &mut loaded, &|_| true).unwrap();
+        assert!(loaded.route5_day_care.is_none());
+        assert_eq!(serde_json::to_value(&loaded.party).unwrap(), serde_json::to_value(&state.party).unwrap(), "the same Pokemon with the same growth");
+        assert!(loaded.party[1].level > 5 && loaded.party[1].nickname.as_deref() == Some("EMBER"));
+    }
+
+    /// TakeSelectedPokemonFromDaycare (daycare.c 508): a full team is refused before anything is taken out (the Pokemon stays, with its steps);
+    /// a Pokemon already at level 100 gains no experience from the steps; the experience of one that reaches level 100 stops at that level's.
+    #[test]
+    fn take_refuses_a_full_team_whole_and_stops_growth_at_level_100() {
+        let data = Data::source();
+        let mut state = state_with(&data, &[("CHARMANDER", 5), ("PIDGEY", 5)]);
+        put(&data, &mut state, 0).unwrap();
+        state.route5_day_care.as_mut().unwrap().steps = 77;
+        let filler = state.party[0].clone();
+        while state.party.len() < PARTY_SIZE {
+            state.party.push(filler.clone());
+        }
+        assert!(take(&data, &mut state, &|_| true).is_err());
+        let kept = state.route5_day_care.as_ref().expect("still with the man");
+        assert_eq!((kept.steps, state.party.len()), (77, PARTY_SIZE));
+        // Level 100: no experience added.
+        state.party.pop();
+        let top = Pokemon::create(&data, &mut state.rng, species(&data, "CHARMANDER"), 100, 31, Some(0), OtId::Player, state.trainer_id).unwrap();
+        let at_100 = top.experience;
+        state.route5_day_care = Some(DayCareMon { mon: BoxPokemon::from(top), steps: 5000, mail: None });
+        take(&data, &mut state, &|_| true).unwrap();
+        let back = state.party.last().unwrap();
+        assert_eq!((back.level, back.experience), (100, at_100));
+        // Reaching level 100: the experience stops at level 100's number.
+        state.party.pop();
+        let near = Pokemon::create(&data, &mut state.rng, species(&data, "CHARMANDER"), 99, 31, Some(0), OtId::Player, state.trainer_id).unwrap();
+        state.route5_day_care = Some(DayCareMon { mon: BoxPokemon::from(near), steps: 100_000_000, mail: None });
+        take(&data, &mut state, &|_| true).unwrap();
+        let back = state.party.last().unwrap();
+        let growth = data.kind_row(back.species, back.form).unwrap().growth;
+        assert_eq!((back.level, back.experience), (100, data.experience[growth][100]));
+    }
+}
