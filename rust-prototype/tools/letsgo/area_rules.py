@@ -623,6 +623,19 @@ def beyond(seam, x, z):
 def standing_samples(p, ground, dy=0.0):
     """The 4 x 4-per-cell samples where a part stands (SF-5a): its geometry between HIGH and head height (HEAD) above
     the ground; a crown above head height stands on nothing."""
+    many = getattr(ground, 'many', None)
+    if many is not None and len(p['tris']) > 1:
+        # import clock 1.3.1: on a ground that answers many places at once every triangle's ground is read in one go and the triangles that stand in the band are sampled together
+        # (world_fit.low_samples_many: the same points as low_samples gives each one); the samples are a set, so the order does not matter
+        import numpy as np
+        T = np.array([tri for _, tri in p['tris']], dtype=float).reshape(-1, 3, 3)
+        g = many((T[:, 0, 0] + T[:, 1, 0] + T[:, 2, 0]) / 3, (T[:, 0, 2] + T[:, 1, 2] + T[:, 2, 2]) / 3) - dy
+        ys = T[:, :, 1] - g[:, None]
+        band = np.nonzero(~((ys.max(axis=1) <= world_fit.HIGH) | (ys.min(axis=1) >= world_fit.HEAD)))[0]
+        if not len(band):
+            return set()
+        sx, sz = world_fit.low_samples_many(T[band], g[band])
+        return set(zip(sx.tolist(), sz.tolist()))
     out = set()
     for _, tri in p['tris']:
         cx, cz = sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3
