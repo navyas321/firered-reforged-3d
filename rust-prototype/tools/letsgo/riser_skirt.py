@@ -322,7 +322,7 @@ class Map:
             r = (p[0] + n[0] * d, p[1] + n[1] * d)
             for t in self.sheet.at(*r):
                 h = _height_at(t, *r)
-                if h is not None and h > y + CONT_TOL:
+                if h is not None and h > y + CENTRE_STEP:      # pallet-bank-end: a lip only 0.12 to 0.25 over the rim is a step, not a hill the rim is inside of
                     return 'inside the hill', foot
             d += 0.3
         if not self.sees_ground(p, n):

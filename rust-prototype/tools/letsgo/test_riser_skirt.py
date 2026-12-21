@@ -241,6 +241,17 @@ class LipSheet(unittest.TestCase):
         self.assertEqual(j['areas'], ['cerulean_cave_1f', 'cerulean_cave_2f', 'mt_moon_b2f', 'rock_tunnel_b1f', 'seafoam_islands_1f', 'seafoam_islands_b1f',
                                       'seafoam_islands_b2f', 'seafoam_islands_b3f', 'victory_road_1f', 'victory_road_2f', 'victory_road_3f'])
 
+    def test_5f_a_rim_facing_a_lip_a_step_higher_gets_the_skirt_and_one_facing_a_hill_does_not(self):
+        """pallet-bank-end: a bank's end piece (top 0.35) beside the lip (0.5): the lip is 0.15 over the rim, over CONT_TOL, so the rim was read as inside a hill and got
+        no skirt, and the end showed torn. A lip over CENTRE_STEP (a real hill) still stops it."""
+        low = quad(7.5, 7.5, 9.5, 11.5, 0.35)
+        faces = rs.plan(map_of(low + quad(9.5, 7.5, 11.5, 11.5, 0.5), []))
+        along = [f for f in faces if 9.3 <= f[0][0] <= 9.7 and abs(f[0][0] - f[1][0]) < 1e-6 and f[5] == (1, 0)]
+        self.assertTrue(along, "a skirt on the low piece's rim that faces the lip")
+        self.assertTrue(all(abs(f[2] - 0.35) < 1e-6 and f[4] <= 0.0 for f in along), 'from the rim down to the ground')
+        hill = map_of(low + quad(9.5, 7.5, 11.5, 11.5, 0.7), [])
+        self.assertFalse([f for f in rs.plan(hill) if 9.3 <= f[0][0] <= 9.7 and abs(f[0][0] - f[1][0]) < 1e-6 and f[5] == (1, 0)], 'a lip 0.35 over it is a hill: no skirt')
+
     def test_6_water_a_walked_cell_or_warp_under_a_door_box_and_a_ledge_stop_it(self):
         west = lambda faces: [f for f in faces if f[5] == (-1, 0)]
         self.assertEqual(west(rs.plan(map_of(hill(), [], rows=tiles(patch={(7, z): 'W' for z in range(7, 13)})))), [], 'water')
