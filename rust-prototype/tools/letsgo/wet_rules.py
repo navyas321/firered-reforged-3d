@@ -67,7 +67,29 @@ def shore_levels(level, top, walk, shallow, bank=0.12):
     return out
 
 
-def plan(fm, files, grid, res):
+LAKE_QUAD_NEAR = 0.1     # tiles: a lake's added quad stands at the level of the lake's own sheets when its nearest sample is this near under it
+
+
+def lake_quad_level(cell, y, sea, tiles, lakes):
+    """lake-quad-level (Route 24): the level of a quad added over a FireRed water cell of a LAKE (`lakes`, the height file's `lake_levels`: not the sea). The nearest
+    sample of the water (`sea`: {cell: [(y, name)]}) may be a sheet Let's Go's lake leaves at its own level, a hair under the level the lake's other sheets stand at
+    (Route 24: 8.325 beside 8.384), and the quad took it: a step of 0.06 across the river. One body, one level: the quad takes the highest level the sheets
+    of its own body (its four-neighbour FireRed water cells) stand at when that is within LAKE_QUAD_NEAR over `y`. `y` itself for the sea, for no lake, for none."""
+    if not lakes:
+        return y
+    h, w = len(tiles), len(tiles[0])
+    body, todo = {cell}, [cell]
+    while todo:
+        x, z = todo.pop()
+        for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+            if n not in body and 0 <= n[0] < w and 0 <= n[1] < h and tiles[n[1]][n[0]] == 'W':
+                body.add(n)
+                todo.append(n)
+    top = max((yy for c in body for yy, _ in sea.get(c, ())), default=y)
+    return top if 0 < top - y < LAKE_QUAD_NEAR else y
+
+
+def plan(fm, files, grid, res, lakes=()):
     """-> dict(raised=[((x, z), level, material)], dry={(x, z)}, water=[((x, z), level, material)], rates, layers): see the module text. A walkable cell under
     water with no dry walkable cell to take its level from stops with its name."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
@@ -172,7 +194,7 @@ def plan(fm, files, grid, res):
         for (x, z) in sorted(dry):
             near = min(sorted(sea), key=lambda c: (math.hypot(c[0] - x, c[1] - z), c))
             y, name = min(sorted(sea[near]), key=lambda t: t[1])
-            water.append(((x, z), y, name))
+            water.append(((x, z), lake_quad_level((x, z), y, sea, fm['tiles'], lakes), name))
     # W7 (BUG-c3924eae): the level of the water over each FireRed water cell, for the bed cut (`cut_ground`'s `deep`): the lowest water surface of
     # Let's Go's own water (a water BODY: never a rock named for the sea, whose foot is not the water's level) in the cell's samples, else the level of the water this step draws there.
     deep = {}
@@ -2051,7 +2073,7 @@ def apply(out, mid, fm, log=print, maps=None):
     heights = json.load(open(hpath, encoding='utf-8'))
     files = [os.path.join(out, os.path.basename(e['path'])) for e in entry['scenes']]
     res = heights['res']
-    got = plan(dict(fm, id=mid), files, heights['grid'], res)
+    got = plan(dict(fm, id=mid), files, heights['grid'], res, heights.get('lake_levels') or ())
     for c, lo, inland, wl in got['lowland']:
         log('%s: wet rules water-flood: land cell %s lies at %s under the water %s beside it and the land inland of it at %s is under it too: left as it is (the water\'s level is in question)' % (mid, c, lo, wl, inland))
     # A harbour's height file names the sea level (`water`): its water is the harbour rules' (R1b, R3), the game draws that sea itself.
@@ -2156,7 +2178,7 @@ def apply(out, mid, fm, log=print, maps=None):
         for c in bare_cells(files, fm, skip={c for c, _, _ in water}):
             near = min(sorted(got['sea']), key=lambda k: (math.hypot(k[0] - c[0], k[1] - c[1]), k))
             y, name = min(sorted(got['sea'][near]), key=lambda t: t[1])
-            water.append((c, y, name))
+            water.append((c, lake_quad_level(c, y, got['sea'], fm['tiles'], lakes), name))
             log('%s: wet rules water-cover: water cell %s had no sheet, one is laid at %s' % (mid, c, y))
     # water-join: one sheet per FireRed water cell. A cell Let's Go's water does not cover whole (its triangles under 1 - COVER_WHOLE of the cell) is an added cell
     # like any other: one quad over all of it, and Let's Go's sheet is cut off every added cell at the cell's edges (the quad's and the cut's edge are the same line).
@@ -2166,7 +2188,7 @@ def apply(out, mid, fm, log=print, maps=None):
             if c not in have and area < 1 - COVER_WHOLE:
                 near = min(sorted(got['sea']), key=lambda k: (math.hypot(k[0] - c[0], k[1] - c[1]), k))
                 y, name = min(sorted(got['sea'][near]), key=lambda t: t[1])
-                water.append((c, y, name))
+                water.append((c, lake_quad_level(c, y, got['sea'], fm['tiles'], lakes), name))
                 log('%s: wet rules water-join: water cell %s is covered %.4f by Let\'s Go\'s water, one whole quad is laid at %s' % (mid, c, area, y))
     if water:
         whole_counts = [cut_ground(f, {c: float('-inf') for c, _, _ in water}, WATER_SHEET, edges=edges, kinds={gf2glb.KIND_WATER}) for f in files]
