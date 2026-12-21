@@ -3992,6 +3992,21 @@ def released_tree_cut(out, models, fms, log=print):
             log(line)
 
 
+def released_bank_end(out, log=print):
+    """pallet-bank-end (row pallet-bank-end-is-square-to-the-lip, 1.3.2): Pallet Town's bank ends in a piece cut a step under the lip beside it, its toe slanted, which showed
+    as a torn corner. The end piece (found by place: bank_end.PALLET_END) is matched to the lip and its toe squared, on copies of its vertices, in pallet_0.glb; every other byte of the
+    released files stays."""
+    import bank_end
+    path = os.path.join(out, 'pallet_0.glb')
+    if not os.path.exists(path):
+        return
+    old = open(path, 'rb').read()
+    new = bank_end.square_glb(old, **bank_end.PALLET_END)
+    if new != old:
+        open(path, 'wb').write(new)
+        log('pallet_0.glb: the bank end piece matched to the lip and its toe squared')
+
+
 def released_tree_cut_in_workers(out, romfs, work, fms, log=print):
     """released_tree_cut with each released map cut by a worker process (par.run_ordered; each its own files, over a work folder of its own, taken away
     again), the lines said here in the maps' order: the same files as one after another. Not a root of the released cache's key: the key is the cut's code
@@ -7843,6 +7858,7 @@ def main(romfs, out, work, only=None, log=print):
                         json.dump(keep_entries(held, json.load(open(path_, encoding='utf-8'))), open(path_, 'w', encoding='utf-8'), indent=1)
                 released_cut_cards(out, Models(romfs, work), log=lambda *a: print(*a, flush=True))
                 released_tree_cut_in_workers(out, romfs, work, world(), log=lambda *a: print(*a, flush=True))
+                released_bank_end(out, log=lambda *a: print(*a, flush=True))      # pallet-bank-end
                 # The released importer writes its pictures as PNG with no chain: they are written again with their chains and ramps clamped, as
                 # every other picture of the game (mips.py, row scenery-textures-decoded); nothing else of the released files changes.
                 for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
