@@ -467,8 +467,24 @@ pub(super) struct GlbTextures {
     /// by label, one whole read of the file for each (4,816 of the 5,976 label reads of the play test's runs of 12-14, up to 12 a model;
     /// `letsgo_swap`'s 4,502 ms frame, BUG-72b2df22, asked for six of Geodude's).
     waiting: HashSet<String>,
+    /// glb-read-twice: each wanted file's `Gltf`, from the frame the file is first wanted until none of its scenes is held. While it lives the file's
+    /// materials, and through them its pictures, live, so the frame its facts are known `take_texture` finds every picture of the FIRST read; without it
+    /// nothing held them once the scenes' materials were swapped, `hold_textures` found none and read the whole file a second time (`again`).
+    roots: HashMap<String, Handle<bevy::gltf::Gltf>>,
 }
 impl GlbTextures {
+    /// Keeps the `Gltf` of every file of `wanted` (asked once; a file already kept is left), and lets go of the ones not in `live` when it is given.
+    fn keep_roots(&mut self, server: &AssetServer, wanted: &HashSet<String>, live: Option<&HashSet<String>>) {
+        for f in wanted {
+            if !self.roots.contains_key(f) {
+                self.roots.insert(f.clone(), crate::models::load_glb(server, f.clone().into()));
+            }
+        }
+        if let Some(live) = live {
+            self.roots.retain(|f, _| live.contains(f) || wanted.contains(f));
+        }
+    }
+
     /// Holds each file of `wanted` and each one still waiting whose facts are known (the file under `root`); a file whose facts are being
     /// read waits for them, and one whose read failed is not held (its materials ask by label, as before). The number of files held now.
     fn hold_new(&mut self, wanted: HashSet<String>, root: &std::path::Path) -> usize {
@@ -679,6 +695,7 @@ pub(super) fn hold_textures(
 ) {
     let _slow = Timed::new("hold_textures");
     let wanted: HashSet<String> = held_files(&residency, new_roots.iter().map(|r| &r.0));
+    held.keep_roots(&server, &wanted, None);
     let t_count = std::time::Instant::now();
     // Each held the frame its JSON facts are known (read off the main thread: `GlbInfos`); a new scene's file waits for them.
     let counted = held.hold_new(wanted, &super::models::asset_root());
@@ -690,6 +707,7 @@ pub(super) fn hold_textures(
         let live: HashSet<String> = held_files(&residency, all_roots.iter().map(|r| &r.0));
         held.files.retain(|f, _| live.contains(f));
         held.waiting.retain(|f| live.contains(f));
+        held.keep_roots(&server, &HashSet::new(), Some(&live));
         held.infos.forget_failed(&live);
     }
     for (f, file) in held.files.iter_mut() {
@@ -2138,6 +2156,26 @@ mod texture_count_tests {
     }
     /// crossing-ahead: a file held ahead of a border counts as held, in the frame it lands and at the 120-tick sweep, so its pictures are taken
     /// and kept and the crossing does not read the file a second time; one not held anywhere does not count.
+    #[test]
+    fn a_files_gltf_is_kept_from_the_first_ask_and_let_go_with_its_scenes() {
+        // glb-read-twice: the first holding of a place read its files a second time because nothing kept their pictures once the scenes' materials were
+        // swapped; the file's Gltf is kept from the frame it is first wanted (its materials keep the pictures) and let go when no scene holds it.
+        use bevy::asset::AssetServer;
+        let mut app = bevy::app::App::new();
+        app.add_plugins((bevy::app::TaskPoolPlugin::default(), bevy::asset::AssetPlugin::default()));
+        app.init_asset::<bevy::gltf::Gltf>();
+        let server = app.world().resource::<AssetServer>().clone();
+        let mut held = super::GlbTextures::default();
+        let wanted: HashSet<String> = ["letsgo/a_0.glb".to_string(), "letsgo/b_0.glb".to_string()].into();
+        held.keep_roots(&server, &wanted, None);
+        assert_eq!(held.roots.len(), 2, "both files' Gltf are kept the frame they are first wanted");
+        let first = held.roots["letsgo/a_0.glb"].id();
+        held.keep_roots(&server, &wanted, None);
+        assert_eq!(held.roots["letsgo/a_0.glb"].id(), first, "a file already kept is not asked again");
+        let live: HashSet<String> = ["letsgo/a_0.glb".to_string()].into();
+        held.keep_roots(&server, &HashSet::new(), Some(&live));
+        assert!(held.roots.contains_key("letsgo/a_0.glb") && !held.roots.contains_key("letsgo/b_0.glb"), "the one no scene holds is let go");
+    }
     #[test]
     fn a_file_held_ahead_of_a_border_is_a_held_file() {
         use bevy::asset::{AssetApp, AssetServer, Handle};
