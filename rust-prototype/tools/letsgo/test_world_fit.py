@@ -115,3 +115,18 @@ def test_a_building_is_drawn_whole_or_not_at_all():
     assert keys == {(1, 0), (2, 0), (3, 0)}, 'every part of the building and the ivy under its node'
     assert (3, 0) not in {tuple(k) for k in rep['gone_parts']}, 'the importer reads gone_buildings; gone_parts stays as the fit has always listed it'
     assert rep['gone_buildings'][0]['box'][2] == -9.0 and rep['gone_buildings'][0]['box'][3] == 3.0, 'one box, so one middle for the map to judge'
+
+
+def test_a_sevii_islands_port_is_an_entry_of_a_building_only_when_asked():
+    # BUG-2cf6cddb (Q4): the arrow warp at the end of an island's pier (into the ferry harbour) has FireRed's port behind it; with `ports` it is a house's entry facing
+    # the arrow's side, as the islands' houses are; without, no building stands on it (the Route 25 house on Birth Island's pier).
+    tiles = ['.....', '.....', '.....']
+    behaviours = [0] * 15
+    behaviours[1 * 5 + 2] = 0x65      # a south arrow warp on (2, 1)
+    fm = dict(id='island', tiles=tiles, behaviors=behaviours, connections=[], warps=[dict(at=[2, 1], map='island_harbor')])
+    maps = dict(island=fm, island_harbor=dict(id='island_harbor', indoor=False, tilesets=['primary/general', 'secondary/island_harbor'], connections=[]))
+    assert world_fit.entries(fm, maps) == []
+    got = world_fit.entries(fm, maps, ports=True)
+    assert [(e['cells'], e['kind'], e['arrow']) for e in got] == [([(2, 1)], 'house', 'down')]
+    behaviours[1 * 5 + 2] = 0x60      # not an arrow warp: still no entry
+    assert world_fit.entries(fm, maps, ports=True) == []
