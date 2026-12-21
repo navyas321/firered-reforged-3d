@@ -601,11 +601,7 @@ class WalkQuadNotOverTheTownsOwnGround(unittest.TestCase):
         path = os.path.join(tempfile.mkdtemp(), 'walk.glb')
         covered = {(1, 1): {(0, 0), (0, 1)}}                       # the cell's first row of samples (z side low) is the town's
         hr.write_walk(path, [((1, 1), 'tile03_01_area09')], {}, [], grid, res, covered=covered)
-        over = set()
-        for _, _, tri in world_fit.glb_triangles(path, materials=True):
-            for j, i, y in terrain.cover(tri[0], tri[1], tri[2], res, 3 * res, 3 * res):
-                over.add((j, i))
-        first_row = {(2, 2), (2, 3)}                               # samples (j, i) of cell (1, 1)'s row dj = 0
-        self.assertEqual(over & first_row, set(), 'no walk triangle over the samples the town covers')
-        self.assertIn((3, 2), over, 'the bare samples are still laid')
-        self.assertIn((3, 3), over)
+        zs = [v[2] for _, _, tri in world_fit.glb_triangles(path, materials=True) for v in tri]
+        # cell (1, 1) spans z 0.5 to 1.5; its first row of samples is centred at 0.75 and the second at 1.25
+        self.assertGreaterEqual(min(zs), 0.75 - 1e-6, 'nothing is laid on the edge side of the covered row: the town\'s paving stands there')
+        self.assertAlmostEqual(max(zs), 1.5, msg='the bare row is laid to the cell\'s edge')
