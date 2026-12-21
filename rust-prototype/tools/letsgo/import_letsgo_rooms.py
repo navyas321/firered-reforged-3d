@@ -3201,12 +3201,14 @@ def search_places(room, own_folder, folders, kit, models_of, named=()):
       telephone out while 9F's phone on its table fits their cells, and the Rocket Warehouse (dressed by Silph Co. 1F) had no shutter while
       the other floors' fit its one cell. make_rooms searches this place only where the room would draw no piece of the kind (none found,
       or a piece RC-19 leaves out), and takes only one that fits there: nothing the rules draw today changes."""
-    return [("own room", [room["letsgo"]]),
+    places = [("own room", [room["letsgo"]]),
             ("field kit", list(kit)),
-            ("named piece", list(named)),      # ROOM-PIECES K7: the one piece a kind is named for, after the room's own and the kit's
             ("same kind of building", [k for f in folders if building_of(f) == room["building"] and f != own_folder for k in models_of(f)]),
             ("anywhere", [k for f in folders if building_of(f) != room["building"] and f != own_folder for k in models_of(f)]),
             ("own building", [k for k in models_of(own_folder) if k != room["letsgo"]])]
+    if named:      # ROOM-PIECES K7: the one piece a kind is named for, after the room's own and the kit's
+        places.insert(2, ("named piece", list(named)))
+    return places
 
 
 def fitted_run_fits(e, quarter, run):
