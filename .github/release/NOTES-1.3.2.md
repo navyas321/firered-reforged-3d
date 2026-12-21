@@ -19,6 +19,8 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **A cave's gate fades like the rock round it.** The arch of rock at the mouth of Diglett's Cave no longer lies over you at its north gate.
 - **A fountain's basin is empty of stone.** Celadon City's fountain has no stone standing in it.
 - **A cave's stones have no grass on them.** Grass-topped rocks no longer stand in Seafoam Islands' ice, Mt. Moon and Diglett's Cave, on 14 cave maps.
+- **Cinnabar Island's Pokémon Mansion stands whole at its door,** all six groups of its parts, and Route 23's two colonnades along the path stay.
+- **Pier edges:** the walking surface of a pier ends on the deck's own edge, and no bank face shows under a deck's front, on Route 12, the S.S. Anne's dock and Vermilion City.
 - **Crossing between maps:** the ground of a map that comes into view beyond the new one is made a slice a frame, not all in the frame of the crossing, so the crossing's pause is meant to be shorter (not measured yet).
 - **A loading cover no longer lets a whole load reach the graphics card in one frame.** It is meant against the rare loss of the graphics device seen twice in picture runs; you should see nothing.
 
@@ -30,7 +32,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 
 Your saves and settings are kept. Click **Update** in the new setup; these changes are in the made files, so Setup remakes what they touch from your own game files:
 
-- Maps: grass cards beside cut lawns, steps and paving past a map's edge, the ground beside a seam between two models, cave floors and the steps between their pieces, ledge ends, the lawn squares in dirt, the edges of holes, Celadon's fountain and the stones of caves.
+- Maps: grass cards beside cut lawns, steps and paving past a map's edge, the ground beside a seam between two models, cave floors and the steps between their pieces, ledge ends, the lawn squares in dirt, the edges of holes, Celadon's fountain, the stones of caves, Cinnabar's Mansion, Route 23's colonnades and the piers' edges.
 - Rooms: the Day Cares and the Fan Clubs' tables.
 
 ### What you get
