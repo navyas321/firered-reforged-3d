@@ -206,6 +206,13 @@ def plan(fm, files, grid, res, lakes=()):
                 tops = [yy for j, i in _cell_samples(x, z, res) for yy, cls, nm in layers.get((j, i), []) if cls == 'water' and nm in body_names]
                 lv = min(level[c] for c in (walked or land)) if land else (max(tops) if tops else min(level[c] for c in near))
                 ring.append(((x, z), lv, material[sorted(near, key=lambda c: (math.hypot(c[0] - x, c[1] - z), c))[0]], bool(walked)))
+        if not ring and todo <= dug:
+            # dry hollows with no ground of Let's Go's round them (a Sevii map's made slopes: Ruin Valley): nothing to take a level and a ground from, and no water over
+            # them: they stay as they are. Under water it is a fault, and stops.
+            level.update({c: ground_of[c] for c in todo})
+            wet -= todo
+            dug -= todo
+            break
         if not ring:
             raise ValueError("%s: the walkable cells %s are under water and no cell with a ground of its own of Let's Go's is next to them: nothing to take their level and ground from" % (fm.get('id', '?'), sorted(todo)[:4]))
         # shore-ground: a walked cell takes the land beside it, never the water's top while a walked cell beside it is still to take the land's level (Pallet's
