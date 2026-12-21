@@ -1,0 +1,10 @@
+{
+  "id": "ground-meets-within-a-step-at-the-border",
+  "areas": [
+    "indigo_plateau",
+    "saffron_connection"
+  ],
+  "changes": "Where a map meets another, the ground at the border cells now ends within one walking step of the neighbour's (the easing stopped short of the limit), reaching three cells in and never moving a ledge, stairs or water cell",
+  "gains": "no step in the ground where you walk from Route 7 or Route 5 into the Saffron connection and from Route 23 to the Indigo Plateau (steps of 0.55, 0.39 and 0.31 stood there against a limit of 0.25)",
+  "at": "1.2.2"
+}
