@@ -6310,12 +6310,10 @@ def one_level_per_body(out, manifest, maps_, log=print):
         os.replace(os.path.join(out, m + '_height.json') + '.part', os.path.join(out, m + '_height.json'))
 
 
-def over_neighbour_pass(out, mids, log=print):
+def over_neighbour_pass(out, manifest, maps_, mids, log=print):
     """route22-slabs: every outdoor map's ground and rock pieces past its edge over a cell its neighbour lets one walk on, more than 0.6 above the neighbour's ground
     there, are cut away over that cell (over_neighbour.levels, wet_rules.cut_ground): Route 23's cliff slabs hung over Route 22's paths. A map the run did not make,
     a released map (its files stay what they were) and a map with no height file are left."""
-    manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
-    maps_ = world()
     heights = {m: json.load(open(os.path.join(out, m + '_height.json'), encoding='utf-8')) for m in manifest if m in maps_ and os.path.exists(os.path.join(out, m + '_height.json'))}
     for m in sorted(manifest):
         if (mids is not None and m not in mids) or m not in heights or (MAPS.get(m) or {}).get('released'):
@@ -6331,17 +6329,11 @@ def over_neighbour_pass(out, mids, log=print):
                 e['sha256'] = hashlib.sha256(open(path, 'rb').read()).hexdigest()
         if cut:
             log(f'{m}: {cut} ground or rock piece(s) over a cell a neighbour walks on, more than {over_neighbour.RISE} above its ground, cut away (route22-slabs)')
-    path = os.path.join(out, 'scenery.json')
-    with open(path + '.part', 'w', encoding='utf-8') as fh:
-        json.dump(manifest, fh, indent=1)
-    os.replace(path + '.part', path)
 
 
 def water_then_walls(out, mids, log=print, step=lambda name: None):
     """BUG-18d92d0a part 6: the wet rules (water_pass) edit the scenes (a bed, a bank, cut sheets, raised land), and <map>_walls.json is read from the scenes as
     written, so the walls are written AFTER the water pass over the same maps, in every path of the import."""
-    step('over neighbour')
-    over_neighbour_pass(out, mids, log=log)
     step('water pass')
     water_pass(out, log=print, mids=mids)
     step('walls')
@@ -6355,6 +6347,7 @@ def water_pass(out, log=print, mids=None):
     manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
     maps_ = world()
     todo = [m for m in manifest if (mids is None or m in mids) and m in maps_ and os.path.exists(os.path.join(out, m + '_height.json'))]
+    over_neighbour_pass(out, manifest, maps_, mids, log=log)      # route22-slabs: first, on the files as the parts wrote them; the entries are saved with the pass's own below
     one_level_per_body(out, manifest, maps_, log=log)
     # water-pass-parallel: a map's wet rules read its own files and world.json's tiles (`maps_`), never another map's file, and write its own files
     # and its own entry of scenery.json. So the maps go through the importer's ordered pool (memory gate and worker rule as every other step: par.run_ordered),
