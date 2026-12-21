@@ -1266,3 +1266,39 @@ fn the_rocket_warehouse_leads_to_gideon_and_the_sapphire() {
     assert!(has(&app, "FLAG_RECOVERED_SAPPHIRE") && holds(&app, "ITEM_SAPPHIRE"), "the SAPPHIRE: {said:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The Lost Cave: from the entrance through the maze of rooms (the warps of each room by FireRed's own table, the way the walker finds over the rooms' graph) to Room 10, where the
+/// scene of LADY SELPHY runs on arrival (she wanders, comes up, the battle is won, she asks to be taken home) and she is sent to the Resort: Room 10's scene is 1, her place in the
+/// cave is hidden, and he stands in Resort Gorgeous.
+#[test]
+fn the_lost_cave_leads_through_its_rooms_to_selphy_who_is_taken_home() {
+    let (mut app, dir) = story("lost_cave_entrance", spawn_of("lost_cave_entrance"), &BADGES[..7]);
+    winning();
+    let mut said = vec![];
+    let none = |_: &str| false;
+    unbeat(&mut app, "FiveIsland_LostCave_Room10_EventScript_FindSelphyScene");
+    go(&mut app, "lost_cave_room10", ANY, &none, false, &mut said).unwrap_or_else(|e| panic!("to Room 10: {e}"));
+    settle_all(&mut app, &mut said);
+    assert_eq!(var_of(&app, "VAR_MAP_SCENE_FIVE_ISLAND_LOST_CAVE_ROOM10"), 1, "Selphy is found: {said:?}");
+    assert!(has(&app, "FLAG_HIDE_LOST_CAVE_SELPHY"), "she has left the cave");
+    assert_eq!(here(&app).0, "resort_gorgeous", "he is at the Resort with her: {said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The Dotted Hole from Ruin Valley's door: down the hole on 1F and through the braille's exits (B1F's top, B2F's left, B3F's right, B4F's bottom: every other exit leads back to 1F)
+/// to the Sapphire Room; the SAPPHIRE at (7,7) taken, the thief drops in, takes it and goes (the password's hint: FLAG_LEARNED_YES_NAH_CHANSEY).
+#[test]
+fn the_dotted_hole_leads_down_the_brailles_exits_to_the_sapphire_and_the_thief() {
+    let (mut app, dir) = story("dotted_hole_1f", spawn_of("dotted_hole_1f"), &BADGES[..7]);
+    winning();
+    let mut said = vec![];
+    let none = |_: &str| false;
+    let way = go_beside(&mut app, "dotted_hole_sapphire_room", Cell(7, 8), &none, false, &mut said).unwrap_or_else(|e| panic!("to the SAPPHIRE: {e}"));
+    eprintln!("dotted hole: {:?}", way.maps);
+    for m in ["dotted_hole_b1f", "dotted_hole_b2f", "dotted_hole_b3f", "dotted_hole_b4f", "dotted_hole_sapphire_room"] {
+        assert!(way.maps.contains(&m.to_string()), "{m}: {:?}", way.maps);
+    }
+    talk(&mut app, Cell(7, 7), false, &mut said);
+    assert!(has(&app, "FLAG_LEARNED_YES_NAH_CHANSEY"), "the thief's word is heard: {said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
