@@ -1750,6 +1750,33 @@ def _vertex_groups(tris):
     return [find(ks[0]) for ks in keys]
 
 
+OVER_MIN = world_fit.SUB ** 2 / 2      # the census: a cell is named at 8 of its 16 samples
+
+
+def _over_cells(sample_sets, fm, free=()):
+    """The cell census over sets of samples (one set per piece): {cell: {index of the piece: its samples there}} for each cell one walks on (not a
+    door's, `free`) where the pieces together hold OVER_MIN samples between world_fit.HIGH and head height."""
+    free = set(free)
+    by_cell = {}
+    for i, ss in enumerate(sample_sets):
+        for sx, sz in ss:
+            by_cell.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), {}).setdefault(i, set()).add((sx, sz))
+    return {c: {i: len(s) for i, s in by.items()} for c, by in by_cell.items()
+            if walkable(fm, *c) and c not in free and len(set().union(*by.values())) >= OVER_MIN}
+
+
+def over_walked(parts, fm, ground, free=(), lift=None):
+    """BUG-2601b098 (OVER-WALKED-CELLS-1221), the one measure: {cell: {part key: its samples there}} for each cell one walks on (not a door's, `free`) under at
+    least half of its 16 samples of the `parts` together between 0.25 (world_fit.HIGH) and head height over `ground(x, z)` (where the part is drawn;
+    `lift(x, z)`: how far the importer moves a part up whose middle is there, none: not moved), as the census counts. Parts of one key are one piece."""
+    by_key = {}
+    for p in parts:
+        by_key.setdefault(p['key'], set()).update(standing_samples(p, ground, lift(*p['centre']) if lift else 0.0))
+    keys = list(by_key)
+    named = _over_cells([by_key[k] for k in keys], fm, free)
+    return {c: {keys[i]: n for i, n in by.items()} for c, by in named.items()}
+
+
 def fence_cut(parts, fm, ground, free=(), lift=None, others=()):
     """BUG-2601b098 (the owner's word: fences only): the triangles of fence pieces that stand over a cell FireRed walks, where the census would count it: a
     cell one walks on (not a door's) under at least half of its 16 samples of fence between FireRed's 0.25 and head height, over all the fence `parts` of
@@ -1758,26 +1785,21 @@ def fence_cut(parts, fm, ground, free=(), lift=None, others=()):
     `standing_samples_of` reads it), so a part is measured where it is drawn; none: not moved. `others`: the parts of every other low piece (a gate's or house's wall, a tree, a prop): their samples
     count toward a cell's half as the census counts them (a fence of 1 to 6 samples beside a gate's wall of 7 stands in a cell the census names, and the
     fence's own samples alone never reach half), and none of their triangles is returned. Returns the triangles."""
-    samples, owner = {}, []
-    held = {}
-    for p in others:
-        dy = lift(*p['centre']) if lift else 0.0
-        for n, tri in p['tris']:
-            g = ground(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
-            for sx, sz in world_fit.low_samples(tri, g - dy):
-                held.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), set()).add((sx, sz))
+    parts, others = list(parts), list(others)
+    dys = lambda p: lift(*p['centre']) if lift else 0.0
+    # the cells the census names, over the fence and every other low piece together (over_walked, the one copy of the measure); a cell counts for a
+    # fence when the fence stands in it above the census line (the fence's own samples alone never reach half, a gate's wall beside them does)
+    named = _over_cells([standing_samples(p, ground, dys(p)) for p in parts + others], fm, free)
+    cells = {c for c, by in named.items() if any(i < len(parts) for i in by)}
+    owner = []
     for p in parts:
-        dy = lift(*p['centre']) if lift else 0.0
+        dy = dys(p)
         for n, tri in p['tris']:
             g = ground(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
             own = world_fit.low_samples(tri, g - dy)
             # a triangle is taken away by any sample it has over a cut cell, at any height up to head: a rail or a post's foot under the census line (0.25) is
             # part of the same fence (tour-05 Route 8: the lower rail lay on the grass). The cells themselves are still named by the samples above the line.
             owner.append((tri, own | world_fit.low_samples(tri, g - dy, high=-1e9)))
-            for sx, sz in own:
-                samples.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), set()).add((sx, sz))
-    free = set(free)
-    cells = {c for c, ss in samples.items() if walkable(fm, *c) and c not in free and len(ss | held.get(c, set())) >= world_fit.SUB ** 2 / 2}
     return [tri for tri, own in owner if any((sx // world_fit.SUB, sz // world_fit.SUB) in cells for sx, sz in own)]
 
 
@@ -1794,6 +1816,148 @@ def moved_part(p, f):
     # R1: the fits a part was moved by, in order, so that a file naming the part by its key can say where it stands (write_kept).
     q['moved'] = list(p.get('moved', ())) + [[cx, cz, kx, kz, dx, dz]]
     return q
+
+
+def fence_material_parts(parts, cave=False):
+    """Rule 0 (OVER-WALKED-CELLS-1221): the fence a part holds that is not a fence part: a part of another kind (a gate's or a house's) that has triangles of a fence
+    MATERIAL is split by material, and its fence triangles are returned as a part of kind fence (the same key and middle) for `fence_cut`. Fence parts are not
+    returned: they are cut as they were."""
+    out = []
+    for p in parts:
+        if p['kind'] == 'fence':
+            continue
+        tris = [(n, t) for n, t in p['tris'] if scenery_kinds.kind(n, cave) == 'fence']
+        if tris:
+            xs = [v[0] for _, t in tris for v in t]
+            zs = [v[2] for _, t in tris for v in t]
+            out.append(dict(p, kind='fence', tris=tris, bbox=(min(xs), max(xs), min(zs), max(zs)), low=min(v[1] for _, t in tris for v in t)))
+    return out
+
+
+PROP_STEP = 0.25       # one sample
+PROP_REACH = 2.0       # tiles: FIT_SHIFTS' two cells
+PROP_OVERLAP = 4       # samples: one row; a planter may lean on a wall, a bench may not stand in a house
+PROP_SHIFTS = sorted(((i * PROP_STEP, j * PROP_STEP) for i in range(-8, 9) for j in range(-8, 9) if i or j),
+                     key=lambda s: (abs(s[0]) + abs(s[1]), -abs(s[0]), s[0] < 0, s[1] < 0))     # smallest move first, x ahead of z on a tie
+
+
+def overlap_rise(new, old, others):
+    """How many more samples a piece shares with the other kept pieces (`others`) at `new` than it shared at `old`."""
+    return len(new & others) - len(old & others)
+
+
+def _dy_of(t, lift, thing_dy):
+    """standing_samples_of's move of each part of `t`: whole by thing_dy for a thing with a standing seat, else by `lift` at the part's middle."""
+    whole = thing_dy(t) if thing_dy is not None and t['kind'] in ('tree', 'rock', 'prop') and any(
+        scenery_kinds.standing_piece(n) for p in t['parts'] for n, _ in p['tris']) else None
+    return lambda p: whole if whole is not None else (lift(*p['centre']) if lift else 0.0)
+
+
+def _thing_box(t):
+    return (min(p['bbox'][0] for p in t['parts']), max(p['bbox'][1] for p in t['parts']), min(p['bbox'][2] for p in t['parts']), max(p['bbox'][3] for p in t['parts']))
+
+
+def over_walked_props(parts, fm, ground, free=(), lift=None, thing_dy=None, keep=(), middle_cull=True):
+    """Rule P (OVER-WALKED-CELLS-1221): each prop or sign (`things`) that holds a cell one walks on named by the census where the cell reaches 8 samples only with it
+    (`over_walked`'s measure, over every thing that stays) is
+    1. MOVED: the first of PROP_SHIFTS (every shift of up to two cells in steps of a sample, smallest |dx|+|dz| first, x ahead of z) that names no cell through it, keeps
+       its base on the ground (prop_off_ground), shares at most PROP_OVERLAP more samples with the other things than it did and stays inside the map; else
+    2. CUT BY PIECES: the vertex-joined groups of its triangles (`_vertex_groups`) that have a sample in the named cells, when they are at most half its triangles and none
+       holds its lowest vertex, and the rest then names no cell; else
+    3. TAKEN WHOLE.
+    `keep`: part keys of the things that are never touched (buildings placed on their entries). A thing whose middle stands on a cell one walks on is the cull's
+    (SF-5) and neither moves nor counts, unless `middle_cull` is False (the harbour's pier file, which no cull passes). Returns dict(moved={part key: fit for moved_part}, cut=[triangles taken], gone={part keys}, notes=[one line each])."""
+    parts = [p for p in parts if p['kind'] in ('tree', 'prop', 'sign', 'fence', 'building', 'door')]
+    keep = set(keep)
+    ts = [t for t in things(parts) if t['kind'] in ('tree', 'prop', 'sign', 'fence', 'building', 'door')]
+    ts = [t for t in ts if not middle_cull or any(p['key'] in keep for p in t['parts'])
+          or not (t['kind'] in ('tree', 'prop', 'building', 'door') and walkable(fm, *cell_of(*t['centre'])))]
+    ts.sort(key=lambda t: (t['centre'], min(p['key'] for p in t['parts'])))
+    free = set(free)
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    sets = [standing_samples_of(t, ground, lift, thing_dy) for t in ts]
+    res = dict(moved={}, cut=[], gone=set(), notes=[])
+    cell_of_sample = lambda s: (s[0] // world_fit.SUB, s[1] // world_fit.SUB)
+    held = {}           # sample -> how many things hold it
+    in_cell = {}        # cell -> the samples of all things there
+    for ss in sets:
+        for s in ss:
+            held[s] = held.get(s, 0) + 1
+            in_cell.setdefault(cell_of_sample(s), set()).add(s)
+
+    def swap(old, new):
+        for s in old:
+            held[s] -= 1
+            if not held[s]:
+                del held[s]
+                in_cell[cell_of_sample(s)].discard(s)
+        for s in new:
+            held[s] = held.get(s, 0) + 1
+            in_cell.setdefault(cell_of_sample(s), set()).add(s)
+
+    def named_through(ss, i, need_more=False):
+        """The cells one walks on that reach 8 samples with `ss` (the samples of thing i) and where `ss` stands; `need_more`: only those that would not reach 8 without it."""
+        mine = {}
+        for s in ss:
+            mine.setdefault(cell_of_sample(s), set()).add(s)
+        out = set()
+        for c, m in mine.items():
+            if not walkable(fm, *c) or c in free:
+                continue
+            others = {s for s in in_cell.get(c, ()) if held[s] - (s in sets[i]) > 0}
+            if len(m | others) >= OVER_MIN and (not need_more or len(others) < OVER_MIN):
+                out.add(c)
+        return out
+
+    for i, t in enumerate(ts):
+        if t['kind'] not in ('prop', 'sign') or any(p['key'] in keep for p in t['parts']) or not sets[i]:
+            continue
+        need = named_through(sets[i], i, need_more=True)
+        if not need:
+            continue
+        shared = lambda ss: sum(1 for s in ss if held.get(s, 0) - (s in sets[i]) > 0)
+        keys = sorted(p['key'] for p in t['parts'])
+        old_shared = shared(sets[i])
+        x0, x1, z0, z1 = _thing_box(t)
+        # 1. MOVE
+        for dx, dz in PROP_SHIFTS:
+            if x0 + dx < -0.5 or x1 + dx > w - 0.5 or z0 + dz < -0.5 or z1 + dz > h - 0.5:
+                continue
+            fit = dict(cx=t['centre'][0], cz=t['centre'][1], kx=1.0, kz=1.0, dx=dx, dz=dz)
+            q = dict(t, parts=[moved_part(p, fit) for p in t['parts']])
+            q['centre'] = (t['centre'][0] + dx, t['centre'][1] + dz)
+            if t['kind'] == 'prop' and prop_off_ground(q, ground, lift):
+                continue
+            ss = standing_samples_of(q, ground, lift, thing_dy)
+            if named_through(ss, i) or shared(ss) - old_shared > PROP_OVERLAP:
+                continue
+            res['moved'].update({k: fit for k in keys})
+            swap(sets[i], ss)
+            sets[i] = ss
+            res['notes'].append(f"prop at x {x0:.1f}..{x1:.1f} z {z0:.1f}..{z1:.1f} stands on {len(need)} cell(s) one walks on: moved ({dx:+.2f}, {dz:+.2f}) (OVER-WALKED rule P)")
+            break
+        else:
+            # 2. PIECES
+            dy_of = _dy_of(t, lift, thing_dy)
+            flat = [(p, n, tri) for p in t['parts'] for n, tri in p['tris']]
+            group = _vertex_groups([tri for _, _, tri in flat])
+            foot = min(((v[1], v[0], v[2]), group[k]) for k, (_, _, tri) in enumerate(flat) for v in tri)[1]
+            low = [world_fit.low_samples(tri, ground(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3) - dy_of(p)) for p, n, tri in flat]
+            hit = {group[k] for k in range(len(flat)) if any(cell_of_sample(s) in need for s in low[k])}
+            cut = [k for k in range(len(flat)) if group[k] in hit]
+            rest_ss = set().union(*[low[k] for k in range(len(flat)) if group[k] not in hit]) if len(cut) < len(flat) else set()
+            if cut and foot not in hit and len(cut) * 2 <= len(flat) and not named_through(rest_ss, i):
+                res['cut'] += [flat[k][2] for k in cut]
+                swap(sets[i], rest_ss)
+                sets[i] = rest_ss
+                res['notes'].append(f"prop at x {x0:.1f}..{x1:.1f} z {z0:.1f}..{z1:.1f} stands on {len(need)} cell(s) one walks on: {len(hit)} piece(s) of {len(set(group))} cut away (OVER-WALKED rule P)")
+            else:
+                # 3. OUT
+                res['gone'] |= set(keys)
+                swap(sets[i], set())
+                sets[i] = set()
+                res['notes'].append(f"prop at x {x0:.1f}..{x1:.1f} z {z0:.1f}..{z1:.1f} stands on {len(need)} cell(s) one walks on and has no place near: taken away (OVER-WALKED rule P)")
+    return res
 
 
 def orphan_on_walkable(t, fm):
