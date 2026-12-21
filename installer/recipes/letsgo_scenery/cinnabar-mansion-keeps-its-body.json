@@ -1,0 +1,9 @@
+{
+  "id": "cinnabar-mansion-keeps-its-body",
+  "areas": [
+    "cinnabar_island"
+  ],
+  "changes": "Cinnabar Island's Pokemon Mansion was drawn as its brick wall and base only: its windows, walls and roof were left out because its front door was set at the courtyard wall in front of them; a door made for a building now owns all the parts of that building",
+  "gains": "The Pokemon Mansion on Cinnabar Island is drawn whole, with its windows, walls and roof",
+  "at": "1.3.2"
+}

@@ -115,3 +115,13 @@ def test_a_building_is_drawn_whole_or_not_at_all():
     assert keys == {(1, 0), (2, 0), (3, 0)}, 'every part of the building and the ivy under its node'
     assert (3, 0) not in {tuple(k) for k in rep['gone_parts']}, 'the importer reads gone_buildings; gone_parts stays as the fit has always listed it'
     assert rep['gone_buildings'][0]['box'][2] == -9.0 and rep['gone_buildings'][0]['box'][3] == 3.0, 'one box, so one middle for the map to judge'
+
+
+def test_a_made_door_owns_the_groups_its_node_names_a_courtyard_wall_in_front_of_the_body():
+    """Cinnabar's Mansion: the made front door stands at the front of the UNION box (the courtyard's brick wall, z 7.5), more than 0.6 from the body's own groups
+    (z 5.0): the body's groups had no owner and went whole, and only the wall was drawn."""
+    parts = [part(1, 'town009_00_obj/p_yashiki/base', (4.0, 12.0, 0.0, 5.0)), part(2, 'town009_00_obj/p_yashiki/roof', (4.5, 11.5, 0.0, 4.8)),
+             part(3, 'town009_00_obj/p_yashiki/brick_wall', (3.0, 13.0, 5.0, 7.5))]
+    _, rep = fit(parts, [entry((8, 3))])
+    assert [(o['tile'], o['groups']) for o in rep['own_buildings']] == [([8, 3], [1, 2, 3])], rep['own_buildings']
+    assert not rep['buildings_without_door'] and not rep['gone_parts'], (rep['buildings_without_door'], rep['gone_parts'])

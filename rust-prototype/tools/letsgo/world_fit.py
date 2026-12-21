@@ -534,6 +534,14 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=
                   if x0 - 0.6 <= found[i]['centre'][0] <= x1 + 0.6 and z0 - 0.6 <= found[i]['centre'][1] <= z1 + 0.6]
         if len(inside) == 1:
             owner[gi] = inside[0]
+    # A made door (own_building_pairs: the middle of the front of a building's UNION box) owns the groups its node names: a courtyard wall standing in front of the
+    # body puts the door more than 0.6 from the body's own groups (Cinnabar's Mansion: windows, walls and roof were left out, only the brick wall stayed).
+    for k, (i, _, _) in enumerate(moves):
+        node = found[i].get('node') or ''
+        if node.startswith(MADE_FRONT):
+            for g in node[len(MADE_FRONT):].split(','):
+                if g.isdigit() and int(g) in groups:
+                    owner[int(g)] = k
     rects = {}
     for gi, k in owner.items():
         x0, x1, z0, z1 = _bbox(groups[gi])
