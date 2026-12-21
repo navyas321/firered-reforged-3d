@@ -832,7 +832,7 @@ def buildings_left_out(whole, gone, parts, why, reach):
     return out
 
 
-def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occupied, why=None, deep=False):
+def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occupied, why=None, deep=False, gate_cells=()):
     """BUG-c2364d7b (design DECOR-HOUSE-CARRY-REVIEW, pick D): the decorative houses Let's Go draws beside the buildings of a town. A decor house is a
     CLUSTER (building_clusters: boxes within a quarter tile) of the building parts SF-4 left out (`gone`) that no placed building took (`placed`), with
     no part of a door, no door of the model (`door_boxes`) within DECOR_DOOR_REACH of its box and no entry cell (`entry_cells`) in its box: judged
@@ -863,9 +863,13 @@ def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occ
         # left out only on cells one walks on or as a duplicate: a placed building's cover on MOST of its cells (a 0.7-cell overlap at one edge is not).
         wbox = _walls_box(cl, box)
         inplace_why = ''
-        wcells = standing_cells(cl, wbox) if max(box[1] - box[0], box[3] - box[2]) > DECOR_LONG else footprint_cells(wbox)      # OB-6: a long cluster by what it stands on
+        # A GATE's house (`gate_cells`: the cells of gate entries, which take no building: Saffron's four gates) has the gate's passage in its box: the passage is walked
+        # and the house's walls stand either side of it, so it is judged by what its walls stand on as a long cluster is, and the gate's own cell is no entry's house.
+        gate_here = any(box[0] <= x <= box[1] and box[2] <= z <= box[3] for x, z in gate_cells)
+        wcells = standing_cells(cl, wbox) if (max(box[1] - box[0], box[3] - box[2]) > DECOR_LONG or gate_here) else footprint_cells(wbox)      # OB-6: a long cluster by what it stands on
         if wcells:
-            unfit = [(x, z) for x, z in wcells if not (0 <= x < w and 0 <= z < h and fm['tiles'][z][x] == 'X' and (x, z) not in entry_cells)]
+            # (a gate's house keeps the passage's cells it stands on: SF-5 cuts what stands over a cell one walks on, which is the gate's way through)
+            unfit = [(x, z) for x, z in wcells if not (0 <= x < w and 0 <= z < h and (gate_here or fm['tiles'][z][x] == 'X') and (x, z) not in entry_cells)]
             if unfit:
                 inplace_why = f'stands on cells FireRed walks or leaves open, e.g. {unfit[:3]}; '      # OB-8: the reason is named
             if not unfit and 2 * sum(1 for c_ in wcells if c_ in occupied) <= len(wcells):

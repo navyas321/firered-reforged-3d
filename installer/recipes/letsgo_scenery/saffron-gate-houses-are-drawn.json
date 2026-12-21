@@ -1,0 +1,9 @@
+{
+  "id": "saffron-gate-houses-are-drawn",
+  "areas": [
+    "saffron"
+  ],
+  "changes": "Saffron City's north, east and west gate houses were left out whole because the gate's own door tile lies inside them; they now stand where Let's Go has them, the way through the gate left open",
+  "gains": "Saffron City's three gate houses are drawn",
+  "at": "1.3.2"
+}
