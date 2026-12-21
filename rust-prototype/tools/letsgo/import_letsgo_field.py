@@ -2776,7 +2776,7 @@ def scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprint
     """The two fits of a map's scene, in the order they always ran: buildings to their footprints, then trees (md['trim'] carries the cut)."""
     cave = md['cave']
     if wants_footprint_fits(cave, north):
-        aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints, entry_cells)
+        aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints, entry_cells, ground_final, lift)
     if wants_tree_fits(cave, north):
         md['trim'] = set()
         md['trim_clip'] = {}
@@ -2821,7 +2821,45 @@ def prop_fits(md, aparts, placed, fm, ground_final, log, mid, thing_dy, entry_ce
     return out
 
 
-def footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints=None, entry_cells=()):
+def door_stays(pl, d, e, slide):
+    """Rule B's door check: after `slide` (tiles) the placed door's middle stands within DOOR_OFF of its warp cell along the wall, as place_building leaves it. The door's leaf, frame
+    and the rest of the building are parts moved by the same dst, so they move together; the warp stays on the entry cell, so this is the one thing a slide can break."""
+    axis = 0 if d['opening'] in ('down', 'up') else 1
+    return abs(pl['dst'][axis] + slide[axis] + (d['centre'][axis] - pl['src'][axis]) * pl['scale'] - e['at'][axis]) <= DOOR_OFF + 1e-9
+
+
+def over_walked_building(pl, rec, d, e, fm, ground_final, jp, models, mid, log):
+    """Rule B of OVER-WALKED-CELLS-1221 (area_rules.building_over_walked), on a placed building before it is made: its kept parts as they stand (the placement's own
+    transform) that stand over a cell FireRed walks (the census's measure, on the final ground; a door's cells, its entry's and the cells cut by pieces are free). A
+    porch or steps beyond the door's wall that stand over such a cell go, with the rest of their material; else the whole building slides into its block along
+    the door's axis (up to half a cell), then across it (a quarter); the door goes with it. Never cut or hidden: a building that is still over cells is
+    left and one REPORT line names them. A joined pair (`jp`) is not slid (its seam is set by the join's plane). Returns the placement."""
+    if d['opening'] not in OUTWARD:
+        return pl
+    orig = {p['key']: p for p in building_parts(models, rec, d) if p['key'] in pl['keep']}
+    kx, kz = pl.get('axis') or (1.0, 1.0)
+    placed = []
+    for key, p in orig.items():
+        tris = [(n, tuple(area_rules._world(v, pl['src'], pl['dst'], pl['scale'], pl['dy'], kx, kz) for v in tri)) for n, tri in p['tris']]
+        xs, zs = [v[0] for _, t in tris for v in t], [v[2] for _, t in tris for v in t]
+        placed.append(dict(p, tris=tris, bbox=(min(xs), max(xs), min(zs), max(zs)), centre=((min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2)))
+    behaviours = fm.get('behaviors') or []
+    w = len(fm['tiles'][0])
+    free = {(i % w, i // w) for i, b in enumerate(behaviours) if b in area_rules.DOOR_BEHAVIOURS} | {tuple(c) for c in e['cells']} | {tuple(c) for c in (pl.get('cut') or ())}
+    res = area_rules.building_over_walked(placed, fm, ground_final, free, OUTWARD[d['opening']], lambda p: beyond_door(orig[p['key']], d), allow=lambda sl: door_stays(pl, d, e, sl))
+    if res['off']:
+        pl = dict(pl, keep=set(pl['keep']) - res['off'])
+        log(f'{mid}: entry {e["at"]} ({e["kind"]}): {len(res["off"])} porch or step part(s) of {rec["name"]} {d["node"]} over cells FireRed walks are not drawn (OVER-WALKED rule B)')
+    if res['slide'] is not None and jp is None:
+        pl = dict(pl, dst=(pl['dst'][0] + res['slide'][0], pl['dst'][1] + res['slide'][1]))
+        log(f'{mid}: entry {e["at"]} ({e["kind"]}): {rec["name"]} {d["node"]} slid ({res["slide"][0]:+.2f}, {res["slide"][1]:+.2f}) into its block, its door with it (OVER-WALKED rule B)')
+    elif res['slide'] is not None or res['left']:
+        left = res['left'] or 'a slide that the join does not allow'
+        log(f'{mid}: REPORT: {mid} building at entry {tuple(e["at"])} keeps {len(res["left"])} walked cell(s) {left} (OVER-WALKED rule B)')
+    return pl
+
+
+def footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints=None, entry_cells=(), ground_final=None, lift=None):
     """SF-14: a building no door places (the model's own gate, lab or house left where it is) whose walls stand on cells FireRed
     walks is fitted to its footprint (area_rules.footprint_fit): shifted up to two cells and scaled along one axis by up to 15%,
     each move printed. A fit that leaves a cell is not made: the building stays as it is and is logged, for a stand-in decision
@@ -2842,6 +2880,21 @@ def footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints=None, en
         # the cells the cluster's box spans (a cell is [c - 0.5, c + 0.5), area_rules.cell_of): an entry cell among them is the cluster standing at that entry
         (cx0, cz0), (cx1, cz1) = area_rules.cell_of(box[0], box[2]), area_rules.cell_of(box[1], box[3])
         at_entry = any(cx0 <= x <= cx1 and cz0 <= z <= cz1 for x, z in entry_cells)
+        if f['after'] > 0 and not at_entry and ground_final is not None:
+            # rule F (OVER-WALKED-CELLS-1221): a piece no entry places (Celadon's fountain) takes the block of cells FireRed blocks under it: centred on it and scaled along each
+            # axis alone onto it, by no less than 0.55; the fit is measured on the final ground, and a piece it does not clear is left to rule P
+            bf = area_rules.block_fit(cluster, fm, ground_final, free, lift)
+            if bf is not None:
+                tx, tz = md['root'][0], md['root'][1]
+                for p in cluster:
+                    if p['kind'] not in ('ground', 'walk'):
+                        moved[p['key']] = area_rules.moved_part(p, bf)
+                        md['shift'][p['key']] = (bf['dx'] / SCALE, bf['dz'] / SCALE, bf['kx'], bf['kz'], (bf['cx'] - tx) / SCALE, (bf['cz'] - tz) / SCALE)
+                log(f'{mid}: piece at x {box[0]:.1f}..{box[1]:.1f} z {box[2]:.1f}..{box[3]:.1f} stands at none of the entries of FireRed: fitted onto its block of blocked cells, '
+                    f'moved ({bf["dx"]:+.2f}, {bf["dz"]:+.2f}) scale x {bf["kx"]:.2f} z {bf["kz"]:.2f} (OVER-WALKED rule F)')
+                if footprints is not None:
+                    footprints['clusters'].append(cluster_footprint([moved.get(p['key'], p) for p in cluster], ground, strict))
+                continue
         if f['after'] > 0 and not at_entry:
             # D-898: a cluster that stands at none of FireRed's entries is not a building (Celadon's plaza piece): it is never hidden, only listed
             if footprints is not None:
@@ -4210,6 +4263,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 pl = dict(pl, keep=set(pl['keep']) - left)
                 log(f'{mid}: entry {e["at"]} ({e["kind"]}): the stand-in {rec["name"]} {d["node"]} is drawn without its building\'s sign '
                     f'({len(left)} part(s): {sorted({building_node(p) or p["path"] for p in building_parts(models, rec, d) if p["key"] in left})}) (BUG-dd23d64c)')
+        pl = over_walked_building(pl, rec, d, e, fm, ground_final, jp, models, mid, log)      # rule B (OVER-WALKED-CELLS-1221)
         sk = SCALE * k
         dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
         info = convert_pl(dict(pl, dy=jp['mid']) if jp else pl, rec, dst)

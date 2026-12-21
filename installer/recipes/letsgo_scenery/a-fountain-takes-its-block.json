@@ -1,0 +1,9 @@
+{
+  "id": "a-fountain-takes-its-block",
+  "areas": [
+    "celadon"
+  ],
+  "changes": "Celadon's fountain rim was round and wider than the cells FireRed blocks for it, so the rim stood over walked cells and the stone fill sat inside it. The rim now takes the block of cells FireRed blocks, an oval basin the size of that block.",
+  "gains": "a fountain that fills the cells FireRed blocks for it and leaves the cells round it free",
+  "at": "1.3.1"
+}
