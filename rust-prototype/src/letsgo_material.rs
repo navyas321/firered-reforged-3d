@@ -67,6 +67,9 @@ const F_HEDGE: u32 = 268435456;
 /// The material is drawn with its picture read from the bottom (`picture_turn`, v -> 1 - v): Rust only, the shader never reads it; the scene
 /// animation (scene_anim.rs) reads it so a moving picture keeps its turn.
 const F_V_TURNED: u32 = 536870912;
+/// The importer's made rock worn as the plain glTF material wore it (`fade_made_rock`): the camera-line fade reaches it and nothing else of the field look does,
+/// not F_ON's gain and rim, not SWEET SCENT's red, not the weather's shade, and `toggle` leaves it alone.
+const F_PLAIN: u32 = 1 << 30;
 /// Whether a Let's Go shader is the hedge's (FieldTreeShader01). A broadleaf tree (04, 05), a conifer (02) and the grass cards are not.
 fn is_hedge(shader: &str) -> bool {
     shader == "FieldTreeShader01"
@@ -1093,6 +1096,65 @@ pub(super) fn swap(
     }
 }
 
+/// The importer's own made rock (stand_in.py: the Sevii islands' and the caves' wall, its flat top, a ledge, a cliff side): glTF materials with NO
+/// extras.lg, so `swap` never sees them and the camera-line fade never reached them. A cave wall's flat top lay whole between the camera and RED
+/// (BUG cave-wall-top-hides-you: Altering Cave (5,3), Diglett's Cave (6,3) (6,4)). The floors (`sevii_floor*`) are never between them and stay plain.
+pub(super) fn is_made_rock(material: &str) -> bool {
+    matches!(material, "sevii_wall" | "sevii_wall2" | "sevii_top" | "sevii_ledge") || material.strip_prefix("sevii_cliff_").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The made rock takes a field material of kind 0 with the flag F_PLAIN and nothing else, over its own StandardMaterial unchanged (colour, roughness, normal, UV
+/// transform, sidedness, alpha mode): lit by the same `apply_pbr_lighting`, with no rim, gain, scent or weather shade, so it draws as it did, and the fade (S-12) thins it like any wall.
+pub(super) fn fade_made_rock(
+    mut c: Commands,
+    meshes: Query<(Entity, &MeshMaterial3d<StandardMaterial>, &bevy::gltf::GltfMaterialName), (Without<GltfMaterialExtras>, Without<LgSeen>, Without<LgUnswappable>)>,
+    standard: Res<Assets<StandardMaterial>>,
+    mut field: ResMut<Assets<FieldMaterial>>,
+    fade_buffer: Res<FadeBuffer>,
+    mut cache: Local<HashMap<AssetId<StandardMaterial>, Handle<FieldMaterial>>>,
+) {
+    for (entity, material, name) in &meshes {
+        if !is_made_rock(&name.0) {
+            continue;
+        }
+        let handle = match cache.get(&material.0.id()) {
+            Some(h) => h.clone(),
+            None => {
+                let Some(base) = standard.get(&material.0) else { continue };
+                let handle = field.add(FieldMaterial {
+                    base: base.clone(),
+                    extension: LgExt {
+                        p: LgParams {
+                            kind: 0,
+                            flags: F_PLAIN,
+                            discard: 0.,
+                            light_ref: LIGHT_REF,
+                            shadow: Vec4::ONE,
+                            rim_color: Vec4::ONE,
+                            rim: Vec4::ZERO,
+                            base: Vec4::ONE,
+                            deep: Vec4::new(0., 0., 0., 1.),
+                            scroll_a: Vec4::ZERO,
+                            scroll_b: Vec4::ZERO,
+                            tune: TUNE,
+                            white: Vec4::ZERO,
+                            stripe: Vec4::ZERO,
+                            stripe_field: Vec4::ZERO,
+                            stripe_edge: Vec4::ZERO,
+                            stripe_middle: Vec4::ZERO,
+                        },
+                        fade: fade_buffer.0.clone(),
+                        ..default()
+                    },
+                });
+                cache.insert(material.0.id(), handle.clone());
+                handle
+            }
+        };
+        c.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle), LgSeen));
+    }
+}
+
 /// A room's pool (Misty's gym, presentation.rs RC-27) takes the sea's water look: its ripples, body and soft highlight, in a lighter pool tone, see-through to the
 /// pool's floor and sides. The surface is built by the game over the room's water cells (not a mesh of the room model), so no glTF extras mark it for `swap`;
 /// this gives each such surface one shared field material of the water kind, without textures (the shader's own bands and ripples).
@@ -1445,6 +1507,9 @@ pub(super) fn toggle(p: Res<Preferences>, mut field: ResMut<Assets<FieldMaterial
         return;
     }
     for (_, m) in field.iter_mut() {
+        if m.extension.p.flags & F_PLAIN != 0 {
+            continue;
+        }
         if p.letsgo_shading { m.extension.p.flags |= F_ON; } else { m.extension.p.flags &= !F_ON; }
     }
 }
@@ -3414,5 +3479,56 @@ mod flame_mask_tests {
     fn the_shader_holds_f_t4_with_rusts_value() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         assert!(shader.contains(&format!("const F_T4: u32 = {}u;", F_T4)));
+    }
+}
+
+#[cfg(test)]
+mod made_rock_tests {
+    use super::*;
+
+    /// BUG cave-wall-top-hides-you: the importer's made rock (a wall, its flat top, a ledge, a cliff side) has no extras.lg, so `swap` never took it and
+    /// the camera-line fade never reached it. `fade_made_rock` gives it a field material of kind 0 with its own picture; floors stay as they are.
+    #[test]
+    fn the_made_rock_is_taken_by_the_fade_and_the_floor_is_not() {
+        use bevy::gltf::GltfMaterialName;
+        for rock in ["sevii_wall", "sevii_wall2", "sevii_top", "sevii_ledge", "sevii_cliff_0", "sevii_cliff_12"] {
+            assert!(super::is_made_rock(rock), "{rock}");
+        }
+        for other in ["sevii_floor", "sevii_floor_sand", "sevii_cliff_", "sevii_cliffs", "rock01_com", "sevii_cliff_x", ""] {
+            assert!(!super::is_made_rock(other), "{other:?}");
+        }
+        let mut app = App::new();
+        app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FieldMaterial>>().insert_resource(FadeBuffer(Handle::default()));
+        let picture: Handle<Image> = Handle::default();
+        let top = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial { base_color_texture: Some(picture.clone()), ..default() });
+        let floor = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
+        let a = app.world_mut().spawn((MeshMaterial3d(top.clone()), GltfMaterialName("sevii_top".into()))).id();
+        let b = app.world_mut().spawn((MeshMaterial3d(top.clone()), GltfMaterialName("sevii_top".into()))).id();
+        let f = app.world_mut().spawn((MeshMaterial3d(floor), GltfMaterialName("sevii_floor".into()))).id();
+        app.add_systems(Update, super::fade_made_rock);
+        app.update();
+        let w = app.world();
+        let (fa, fb) = (w.get::<MeshMaterial3d<FieldMaterial>>(a).expect("the top takes a field material"), w.get::<MeshMaterial3d<FieldMaterial>>(b).unwrap());
+        assert_eq!(fa.0, fb.0, "one material for one source material");
+        assert!(w.get::<MeshMaterial3d<StandardMaterial>>(a).is_none() && w.get::<LgSeen>(a).is_some());
+        let made = w.resource::<Assets<FieldMaterial>>().get(&fa.0).unwrap();
+        assert_eq!((made.extension.p.kind, made.extension.p.flags), (0, F_PLAIN), "kind 0 and the plain flag, no F_ON gain or rim");
+        let base = app.world().resource::<Assets<StandardMaterial>>().get(&top).unwrap();
+        assert_eq!((made.base.base_color_texture.clone(), made.base.perceptual_roughness, made.base.double_sided, made.base.uv_transform), (base.base_color_texture.clone(), base.perceptual_roughness, base.double_sided, base.uv_transform), "the plain material's own values");
+        assert!(w.get::<MeshMaterial3d<StandardMaterial>>(f).is_some() && w.get::<MeshMaterial3d<FieldMaterial>>(f).is_none(), "the floor stays plain");
+    }
+
+    /// The Options row for Let's Go shading turns F_ON on every field material; the made rock is not drawn the Let's Go way, so it keeps its plain look.
+    #[test]
+    fn the_shading_row_leaves_the_made_rock_plain_and_the_shader_holds_the_flag() {
+        let mut ext = LgExt::default();
+        ext.p.flags = F_PLAIN;
+        let src = include_str!("letsgo_material.rs");
+        assert!(src.contains("if m.extension.p.flags & F_PLAIN != 0 {"), "toggle skips the plain flag");
+        assert_eq!(ext.p.flags & F_ON, 0);
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains(&format!("const F_PLAIN: u32 = {}u;", F_PLAIN)));
+        assert!(shader.contains("(lg.flags & (F_SCENT_KEEP | F_PLAIN)) == 0u"), "no SWEET SCENT red on it");
+        assert!(shader.contains("select(fade_data.shade.x, fade_data.shade.y, lg.kind == KIND_CHAR) * select(1.0, 0.0, (lg.flags & F_PLAIN) != 0u)"), "no weather shade on it");
     }
 }
