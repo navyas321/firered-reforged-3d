@@ -13,6 +13,7 @@ import hashlib
 import json
 import math
 import os
+import struct
 
 import area_rules
 import glb_merge
@@ -352,7 +353,8 @@ def plan(m, log=lambda s: None):
             tri = min(under)[2] if under else None
             run.append(((pa[0] - n[0] * INSET, pa[1] - n[1] * INSET), (pb[0] - n[0] * INSET, pb[1] - n[1] * INSET), ta, tb, foot, n, s0, s1, tri))
         close()
-    log('riser skirt: %d face(s); stopped pieces %s' % (len(faces), dict(stopped)))
+    if faces:
+        log('%d face(s); stopped pieces %s' % (len(faces), dict(stopped)))
     return faces
 
 
@@ -462,7 +464,10 @@ def read_map(out, mid, entry, fm):
         base = os.path.basename(f)
         if not os.path.exists(f) or e.get('fills') or e.get('doors') or any(base.endswith(k + '.glb') for k in ('_doors', '_water', '_foam', '_bed', '_fills', '_skirt')):
             continue
-        faces = stand_in.glb_faces(f, detail=True)
+        try:
+            faces = stand_in.glb_faces(f, detail=True)
+        except (struct.error, ValueError, KeyError):
+            continue                    # not a glb we can read (a made-up stub of a test): nothing to judge
         is_area = not e.get('building') and not any(base.endswith(k + '.glb') for k in ('_bank', '_wet'))
         for full, t, uv, node in faces:
             own = full.split('|')[0]
