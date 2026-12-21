@@ -4500,6 +4500,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # (not dropped by its middle), a wall goes with the top it holds up, and a blocked cell keeps its ground (the mark stops at the walked cell's
         # edge). `cut_mark` is that mark; its squares go to the cut below, and its samples are the holes (`md['cut_mark']`, read at the holes).
         cut_mark = ground_cut.walk_only(reshaped, res, lambda cx, cz: area_rules.walkable(fm, cx, cz)) if reshaped is not None and not md['cave'] else None
+        if cut_mark is not None:
+            # vp-ledge-run-one-drawer: along one ledge run the game's sheet is one piece: the mark is closed between its first and last marked sample
+            cut_mark = ground_cut.close_ledge_runs(cut_mark, res, ground_cut.ledge_runs(fm), lambda cx, cz: area_rules.walkable(fm, cx, cz))
         md['cut_mark'] = cut_mark
         mark_squares_model = ground_cut.mark_squares(cut_mark, res, (tx, tz, s)) if cut_mark is not None else []
         walls_gone = set()
