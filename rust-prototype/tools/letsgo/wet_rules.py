@@ -144,6 +144,49 @@ def dug_cells(fm, level, walk, wet=()):
     return out
 
 
+def pocket_cells(fm, level, walk):
+    """kp-fuchsia-pen: a few walkable cells FireRed walls in with blocked cells on every side (Fuchsia's Kangaskhan pen at (13..17,8..9): log walls standing on a pond's
+    bed, -1.26) whose ground lies more than DUG_MAX under the walked land beyond the wall (a shallower dip is a made step or slope of Indigo Plateau's ledges, kept): the pen is land to FireRed, and the model's pit is no part of it.
+    `level` is {cell: ground}. A group of walkable cells (4-neighbours) of at most DUG_CELLS, every cell round it a blocked cell inside the map, no behaviour of its own
+    in it (stairs, a slope, a puddle: FireRed built that), and a walked cell with ground straight across a wall cell, the lowest of them higher than the group's mean by
+    more than DUG_MAX: -> {cell: (the lowest level straight across a wall, that walked cell)}. A cave has none."""
+    if fm.get('map_type') == 'MAP_TYPE_UNDERGROUND':
+        return {}
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    beh = fm.get('behaviors') or []
+
+    def near(c):
+        return ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1))
+    out, seen = {}, set()
+    for start in sorted(walk):
+        if start in seen:
+            continue
+        group, todo = set(), [start]
+        while todo:
+            c = todo.pop()
+            if c in group:
+                continue
+            group.add(c)
+            todo += [n for n in near(c) if n in walk]
+        seen |= group
+        if len(group) > DUG_CELLS or any(c not in level for c in group):
+            continue
+        ring = {n for c in group for n in near(c)} - group
+        if not all(0 <= n[0] < w and 0 <= n[1] < h and fm['tiles'][n[1]][n[0]] == 'X' for n in ring):
+            continue
+        if len(beh) == w * h and any(beh[c[1] * w + c[0]] not in PLAIN_BEHAVIOURS for c in group):
+            continue
+        beyond = {(2 * n[0] - c[0], 2 * n[1] - c[1]) for c in group for n in near(c) if n in ring}
+        beyond = {m for m in beyond if m in walk and m not in group and m in level}
+        if not beyond:
+            continue
+        low = min(beyond, key=lambda m: (level[m], m))
+        mean = sum(level[c] for c in group) / len(group)
+        if level[low] - mean > DUG_MAX:
+            out.update({c: (level[low], low) for c in group})
+    return out
+
+
 def plan(fm, files, grid, res, lakes=()):
     """-> dict(raised=[((x, z), level, material)], dry={(x, z)}, water=[((x, z), level, material)], rates, layers): see the module text. A walkable cell under
     water with no dry walkable cell to take its level from stops with its name."""
@@ -172,6 +215,8 @@ def plan(fm, files, grid, res, lakes=()):
     ground_of = {c: sum(grid[j][i] for j, i in _cell_samples(c[0], c[1], res)) / (res * res) for c in walkable}
     dug = dug_cells(fm, ground_of, walkable, wet)
     wet |= dug
+    pocket = pocket_cells(fm, ground_of, walkable - wet)
+    wet |= set(pocket)
     # W1: outward from the dry walkable cells: a wet cell takes the lowest level of the cells with ground round it and the ground material of the first of them.
     level, material = {}, {}
     for (x, z) in sorted({(x, z) for z in range(h) for x in range(w)} - wet):
@@ -194,6 +239,9 @@ def plan(fm, files, grid, res, lakes=()):
     while todo:
         ring = []
         for (x, z) in sorted(todo):
+            if (x, z) in pocket and pocket[(x, z)][1] in material:
+                ring.append(((x, z), pocket[(x, z)][0], material[pocket[(x, z)][1]], True))
+                continue
             near = [(x + a, z + b) for a in (-1, 0, 1) for b in (-1, 0, 1) if (a or b) and (x + a, z + b) in level and (x + a, z + b) in material]
             if near:
                 # water-flood: a neighbour that is FireRed water is a bed, not land: its level is not the land's. With land beside the cell the level is the land's lowest;
