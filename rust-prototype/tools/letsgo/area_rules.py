@@ -763,17 +763,25 @@ def standing_cells(cl, box):
     `world_fit.SUB` per cell where it lies between HIGH and head height over the cluster's lowest point (`world_fit.low_samples`, the lattice is cut by the triangle's
     size, so a triangle many cells long reaches every cell it crosses), and a cell with half of its samples or more is stood on. A colonnade's box holds the path between its
     columns; its samples do not. The cluster's box cells (`footprint_cells`) when its parts carry no triangles."""
-    ys = [v[1] for p in cl for _, tri in (p.get('tris') or ()) for v in tri]
+    tris = [tri for p in cl for _, tri in (p.get('tris') or ())]
+    ys = [v[1] for tri in tris for v in tri]
     if not ys:
         return footprint_cells(box)
     low = min(ys)
-    seen = set()
-    for p in cl:
-        for _, tri in (p.get('tris') or ()):
-            seen |= world_fit.low_samples(tri, low)
+    # every triangle's points in arrays at once (world_fit.low_samples_many: the same points as low_samples one by one; the triangles low_samples passes over are dropped here)
+    import numpy as np
+    arr = np.array([[tuple(float(x) for x in v) for v in tri] for tri in tris], dtype=float)
+    keep = (arr[:, :, 1].max(axis=1) - low > world_fit.HIGH) & (arr[:, :, 1].min(axis=1) - low < world_fit.HEAD)
+    if not keep.any():
+        return []
+    sx, sz = world_fit.low_samples_many(arr[keep], np.full(int(keep.sum()), float(low)))
+    if not len(sx):
+        return []
+    lo_x, lo_z = int(sx.min()), int(sz.min())
+    width = int(sz.max()) - lo_z + 1
     count = {}
-    for sx, sz in seen:
-        c = (sx // world_fit.SUB, sz // world_fit.SUB)
+    for code in np.unique((sx - lo_x) * width + (sz - lo_z)).tolist():      # one entry per distinct sample, as the set was
+        c = ((lo_x + code // width) // world_fit.SUB, (lo_z + code % width) // world_fit.SUB)
         count[c] = count.get(c, 0) + 1
     return sorted(c for c, n in count.items() if n >= world_fit.SUB ** 2 / 2)
 
