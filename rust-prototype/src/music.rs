@@ -595,6 +595,21 @@ mod tests {
         assert_eq!(song_file(339), "song-339");
     }
 
+    /// Audio census must-fix 14: `playbgm MUS_ENCOUNTER_BOY` (Three Island's bikers, Two Island's scene) asks for song 285; the script's music holds it and the
+    /// lookup by number finds its rendered file.
+    #[test]
+    fn a_script_that_plays_the_boys_encounter_song_asks_for_it_and_gets_its_file() {
+        use super::super::script_music::{Cmd, ScriptMusic};
+        let number = firered_native_prototype::sound_names::SONG_NAMES.iter().position(|n| *n == "MUS_ENCOUNTER_BOY").unwrap() as u16;
+        assert_eq!(number, 285, "the name the script carries is song 285");
+        let mut script = ScriptMusic::new();
+        script.command(Cmd::Play { song: number, save: false }, 300);
+        let (song, from_script) = script.field_song(300);
+        assert_eq!((song, from_script), (285, true), "the script's song is the one asked for, not the map's");
+        assert_eq!(script_song_file(song, &|f: &str| f == "song-285"), Some("song-285"), "and its rendered file is found");
+        assert_eq!(script_song_file(song, &|_: &str| false), None, "with no file installed it is silence, never another map's song");
+    }
+
     /// Audio census must-fix 2: DEOXYS's battle has its own song; MEWTWO's too; the others MUS_VS_LEGEND.
     #[test]
     fn a_legendary_battle_has_the_song_of_its_kind() {
