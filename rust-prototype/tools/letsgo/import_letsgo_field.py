@@ -5693,20 +5693,37 @@ def write_walls(out, mids=None, log=print):
     show nothing on a side one meets them from. The game stands its own filler on each (models.rs reads the file, world_fill.rs
     fillers). A file of its own, so the files of a released map stay byte for byte what they were. `mids` None is every map; an
     empty list is none (a run that made only a harbour once wrote every map's walls again because its list of table maps was empty)."""
-    maps = world()
     manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
     todo = [m for m in (list(manifest) if mids is None else mids) if m in manifest and os.path.exists(os.path.join(out, m + '_height.json'))]
-    for k, mid in enumerate(todo, 1):
-        end_step_line(f'field: walls {mid} ({k} of {len(todo)})')
-        hj = json.load(open(os.path.join(out, mid + '_height.json'), encoding='utf-8'))
-        fm = maps[mid]
-        if manifest[mid].get('cave'):
-            fm = area_rules.with_closed_ledges_as_wall(fm)[0]      # MC-2: the importer makes a cave's closed ledge cells wall
-        cells = wall_faces.write_walls(out, mid, manifest[mid], fm, lambda x, z, hj=hj: terrain.sample(hj['res'], hj['grid'], x, z), bridge_cover)
-        cells = walls_without_no_cube(out, mid, cells, hj)
-        log(f'{mid}: blocked cells with a side nothing shows, left to the game own filler (D-260): {len(cells)}')
-        # D-1020: a solid prop (a fountain) over cells FireRed lets walk: the game refuses a step onto them (<map>_blocks.json, models.rs).
-        prop_blocks.write_blocks(out, mid, manifest[mid], fm, log)
+    # water-pass-parallel: a map's walls read its own scenes and height file and write its own two files (<map>_walls.json, <map>_blocks.json): the maps
+    # go through the importer's ordered pool, the lines come back in the order the maps finish.
+    units = [(out, mid, manifest[mid]) for mid in todo]
+
+    def started(i, unit):
+        end_step_line(f'field: walls {unit[1]} ({i + 1} of {len(todo)})')
+
+    def finished(i, unit, lines):
+        for line in lines:
+            log(line)
+
+    par.run_ordered(walls_unit, units, started=started, finished=finished, memory=True)
+
+
+def walls_unit(unit):
+    """One map's walls and solid-prop blocks (write_walls' body) in a worker process: the log lines it said."""
+    out, mid, entry = unit
+    lines = []
+    log = lines.append
+    hj = json.load(open(os.path.join(out, mid + '_height.json'), encoding='utf-8'))
+    fm = world()[mid]
+    if entry.get('cave'):
+        fm = area_rules.with_closed_ledges_as_wall(fm)[0]      # MC-2: the importer makes a cave's closed ledge cells wall
+    cells = wall_faces.write_walls(out, mid, entry, fm, lambda x, z, hj=hj: terrain.sample(hj['res'], hj['grid'], x, z), bridge_cover)
+    cells = walls_without_no_cube(out, mid, cells, hj)
+    log(f'{mid}: blocked cells with a side nothing shows, left to the game own filler (D-260): {len(cells)}')
+    # D-1020: a solid prop (a fountain) over cells FireRed lets walk: the game refuses a step onto them (<map>_blocks.json, models.rs).
+    prop_blocks.write_blocks(out, mid, entry, fm, log)
+    return lines
 
 
 def field_order(wanted=None):
@@ -6056,12 +6073,52 @@ def water_pass(out, log=print, mids=None):
     maps_ = world()
     todo = [m for m in manifest if (mids is None or m in mids) and m in maps_ and os.path.exists(os.path.join(out, m + '_height.json'))]
     one_level_per_body(out, manifest, maps_, log=log)
-    for k, mid in enumerate(todo, 1):
-        end_step_line(f'field: wet rules {mid} ({k} of {len(todo)})')
-        t0 = time.time()
-        wet_rules.apply(out, mid, maps_[mid], log=log, maps=maps_)
-        wet_rules.record_tops(out, mid, maps_[mid], log=log)
-        end_step_line(f'field: wet rules {mid} took {time.time() - t0:.1f} s')
+    # water-pass-parallel: a map's wet rules read its own files and world.json's tiles (`maps_`), never another map's file, and write its own files
+    # and its own entry of scenery.json. So the maps go through the importer's ordered pool (memory gate and worker rule as every other step: par.run_ordered),
+    # each with a manifest file of its own holding its entry; the entries are put into scenery.json once, here, after the last map. A map's failure
+    # stops the pass, as before (run_ordered raises it here and scenery.json is left as it was).
+    units = [(out, m, manifest[m]) for m in todo]
+    began = {}
+
+    def started(i, unit):
+        began[i] = time.time()
+        end_step_line(f'field: wet rules {unit[1]} ({i + 1} of {len(todo)})')
+
+    def finished(i, unit, result):
+        for line in result[1]:
+            log(line)
+        end_step_line(f'field: wet rules {unit[1]} took {result[3]:.1f} s')
+
+    for mid, _, entry, _ in par.run_ordered(wet_unit, units, started=started, finished=finished, memory=True):
+        manifest[mid] = entry
+    path = os.path.join(out, 'scenery.json')
+    with open(path + '.part', 'w', encoding='utf-8') as fh:
+        json.dump(manifest, fh, indent=1)
+    os.replace(path + '.part', path)
+
+
+def wet_unit(unit):
+    """One map's wet rules (wet_rules.apply, then record_tops) in a worker process: (map, the log lines, its scenery entry as left, seconds). The map's entry
+    goes into a manifest file of its own (`scenery-wet-<map>.json`, removed after), so no two maps write one file; the lines come back to be logged in the
+    order the maps finish."""
+    out, mid, entry = unit
+    t0 = time.time()
+    maps_ = world()
+    lines = []
+    private = f'scenery-wet-{mid}.json'
+    path = os.path.join(out, private)
+    with open(path, 'w', encoding='utf-8') as fh:
+        json.dump({mid: entry}, fh, indent=1)
+    wet_rules.MANIFEST = private
+    try:
+        wet_rules.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)
+        wet_rules.record_tops(out, mid, maps_[mid], log=lines.append)
+        entry = json.load(open(path, encoding='utf-8'))[mid]
+    finally:
+        wet_rules.MANIFEST = 'scenery.json'
+        if os.path.exists(path):
+            os.remove(path)
+    return mid, lines, entry, time.time() - t0
 
 
 def in_whole_order(out, order):
