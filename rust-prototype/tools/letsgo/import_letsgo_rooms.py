@@ -1003,12 +1003,34 @@ class Model:
             out.append(([min(p[0] for p in pts), max(p[0] for p in pts), min(p[2] for p in pts), max(p[2] for p in pts)], g))
         return out
 
-    def lump_groups(self, bone, want, most=12, contain=True, close=True):
+    def figure_copies(self, bone):
+        """A part that is two or more identical whole figures side by side (the Champion room's `statue_set`: two statues, each a body of
+        loose lumps standing on its pedestal) as the figures, one object each: the floor outlines of its lumps joined where they touch
+        (`outlines`), every one with the same number of triangles and the same width, height and depth. Else [] (a heap of rocks differs:
+        its objects are not copies of one). Only a part of MANY_LUMPS lumps or more is asked."""
+        key = ("figures", bone)
+        if key not in self.splits:
+            self.splits[key] = []
+            ids = self.outlines(bone)
+            if len(ids) >= 2:
+                sizes = []
+                for i in ids:
+                    e = self.extent([i])
+                    sizes.append((len(self.objects[i][1]),) + tuple(round((hi - lo) / 2) for lo, hi in e))
+                if len(set(sizes)) == 1:
+                    self.splits[key] = list(ids)
+        return self.splits[key]
+
+    def groups_cut_the_figures(self, groups, copies):
+        """Whether no lump group of `groups` holds a whole figure of `copies` (as many triangles as one copy): every group is a cut one."""
+        return not any(len(self.objects[g][1]) >= len(self.objects[copies[0]][1]) for g in groups)
+
+    def lump_groups(self, bone, want, most=12, contain=True, close=True, figures=True):
         """The Pewter rock ruling, as a rule for any cluster part: a piece of `want` cells takes one lump, or a small
         group of lumps side by side, of the part: its floor outline within the cells' size (a quarter more at most)
         and covering at least half of them. Returns up to `most` such groups as new objects (in self.objects), the
         fullest first (outline times height)."""
-        key = (bone, tuple(want), contain, close)
+        key = (bone, tuple(want), contain, close, figures)
         if key in self.splits:
             return self.splits[key]
         lumps = self.lumps(bone)
@@ -1120,6 +1142,13 @@ class Model:
             ids.append(i)
             if len(ids) >= most:
                 break
+        copies = self.figure_copies(bone) if (contain and close and figures) else []
+        if copies and self.groups_cut_the_figures(ids, copies):
+            # statues-body: a part of identical whole figures (the Champion room's two statues: each 52 loose lumps of one body on its
+            # pedestal) is no heap of rocks when no group of its lumps holds a whole figure: the groups cut a body to the cell's outline and
+            # kept its feet, arms and horns. Each figure whole instead. (A group that is a whole figure, a plant of a pair, stays as it was.)
+            self.splits[key] = copies
+            return copies
         self.splits[key] = ids
         return ids
 
@@ -1343,7 +1372,7 @@ def hand_part(mdl, part_name, cells, contain=True):
         return by_name[part_name]
     lump = re.fullmatch(r"(.+)#lumps(\d+)", part_name)
     if lump and lump.group(1) in by_name:
-        groups = mdl.lump_groups(by_name[lump.group(1)], cells, contain=contain)
+        groups = mdl.lump_groups(by_name[lump.group(1)], cells, contain=contain, figures=False)   # a row names the groups the heap rule makes, as it did
     else:
         obj = re.fullmatch(r"(.+)#(\d+)", part_name)
         groups = mdl.split(by_name[obj.group(1)]) if obj and obj.group(1) in by_name else []
@@ -3656,7 +3685,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                         how = pin.get("grouping")
                         for o in list(pool):
                             part = mdl.objects[o][0] if o in mdl.objects else o
-                            pool += mdl.lump_groups(part, pin.get("piece_cells", want[:2]), contain=bool(how), close=(how == "closed"))
+                            pool += mdl.lump_groups(part, pin.get("piece_cells", want[:2]), contain=bool(how), close=(how == "closed"), figures=False)
                     named = {mdl.name(o): o for o in pool}
                     by_bone = {b["name"]: i for i, b in enumerate(mdl.m["bones"])}
                     bone = named.get(part_names[0], by_bone.get(part_names[0]))
@@ -3861,6 +3890,13 @@ def make_rooms(run, rooms, log=print, announce=None):
                                 # counters with the gate's floor between, is no counter). Not in a shipped room (RC-24).
                                 if not fixed and o not in mdl.objects:
                                     cands += [(rank0, t, mdl.extent([t])) for t in mdl.twins(o)]
+                        # statues-body: a part of identical whole figures (a donor's `statue_set`) offers each figure as a candidate in every place, not only the
+                        # room's own: a named piece or another building's statue is the figure on its pedestal, never the whole row of them.
+                        if place != "own room" and info["class"] == "piece":
+                            for rank0, o, _ in list(cands):
+                                part = mdl.objects[o][0] if o in mdl.objects else o
+                                if o not in mdl.objects and len(mdl.lumps(part)) >= MANY_LUMPS:
+                                    cands += [(rank0, g, mdl.extent([g])) for g in mdl.figure_copies(part)]
                         for rank, bone, e in cands:
                             if info["class"] in ("piece", "cushion") and e[1][0] > 150:
                                 continue  # on the wall, not standing
