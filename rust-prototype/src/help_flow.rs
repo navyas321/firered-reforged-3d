@@ -80,6 +80,27 @@ pub fn sub_rows(context: u8, topic: usize, k: &dyn Know) -> Vec<Row> {
     out
 }
 
+/// The pages of an answer: FireRed's text is cut at `\p` into pages, `\n` and `\l` are line breaks, and a `{NAME}` is the button or sign it names (strings of the help text).
+pub fn pages(text: &str) -> Vec<String> {
+    let plain = |page: &str| {
+        let mut out = String::new();
+        let mut rest = page;
+        while let Some(i) = rest.find('{') {
+            out.push_str(&rest[..i]);
+            let Some(j) = rest[i..].find('}') else { break };
+            out.push_str(match &rest[i + 1..i + j] {
+                "PLUS" => "+", "CIRCLE_1" => "1)", "CIRCLE_2" => "2)", "CIRCLE_3" => "3)", "CIRCLE_4" => "4)", "CIRCLE_5" => "5)", "CIRCLE_6" => "6)",
+                "A_BUTTON" => "A", "B_BUTTON" => "B", "L_BUTTON" => "L", "R_BUTTON" => "R", "START_BUTTON" => "START", "SELECT_BUTTON" => "SELECT",
+                "DPAD_UPDOWN" => "up/down", "DPAD_LEFTRIGHT" => "left/right", "DPAD_NONE" => "the + Control Pad", _ => "",
+            });
+            rest = &rest[i + j + 1..];
+        }
+        out.push_str(rest);
+        out.replace("\\n", "\n").replace("\\l", "\n")
+    };
+    text.split("\\p").map(plain).collect()
+}
+
 /// The answer's text for a row of a topic (the page the A button opens).
 pub fn answer_of(topic: usize, id: u8) -> &'static str {
     let table: &[Option<&'static str>] = match topic {
@@ -101,6 +122,7 @@ pub struct Flow {
     pub main_cursor: usize,
     pub sub_cursor: usize,
     pub answer: Option<(usize, u8)>,
+    pub page: usize,
     main: Vec<(usize, &'static str)>,
     sub: Vec<Row>,
 }
@@ -108,7 +130,7 @@ pub struct Flow {
 impl Flow {
     pub fn open(context: u8, first: bool) -> Flow {
         let main = main_rows(context);
-        Flow { context, level: if first { Level::Welcome } else { Level::Main }, topic: 0, main_cursor: 0, sub_cursor: 0, answer: None, main, sub: Vec::new() }
+        Flow { context, level: if first { Level::Welcome } else { Level::Main }, topic: 0, main_cursor: 0, sub_cursor: 0, answer: None, page: 0, main, sub: Vec::new() }
     }
 
     pub fn main(&self) -> &[(usize, &'static str)] { &self.main }
@@ -139,11 +161,18 @@ impl Flow {
                 Key::B => self.level = Level::Main,
                 Key::A => match self.sub[self.sub_cursor].id {
                     None => self.level = Level::Main,
-                    Some(id) => { self.answer = Some((self.topic, id)); self.level = Level::Answer; }
+                    Some(id) => { self.answer = Some((self.topic, id)); self.page = 0; self.level = Level::Answer; }
                 },
             },
             Level::Answer => {
-                if matches!(key, Key::A | Key::B) { self.answer = None; self.level = Level::Submenu; }
+                // A turns the page; on the last page A, and B at any time, go back to the submenu.
+                let more = self.answer.is_some_and(|(t, id)| self.page + 1 < pages(answer_of(t, id)).len());
+                if key == Key::A && more {
+                    self.page += 1;
+                } else if matches!(key, Key::A | Key::B) {
+                    self.answer = None;
+                    self.level = Level::Submenu;
+                }
             }
         }
         Step::Stay
@@ -216,5 +245,30 @@ mod tests {
         g.press(Key::Up, &NEW);                        // wraps to CANCEL
         g.press(Key::A, &NEW);
         assert_eq!(g.level, Level::Main);
+    }
+
+    #[test]
+    fn an_answer_is_cut_at_p_and_its_line_breaks_and_signs_are_made_plain() {
+        assert_eq!(pages("One\\nTwo\\lThree\\pFour {A_BUTTON}{PLUS}"), vec!["One\nTwo\nThree".to_string(), "Four A+".to_string()]);
+        // every answer of every context has at least one page of words
+        for ctx in 0..crate::help_system::COUNT {
+            for topic in 0..5 {
+                for r in sub_rows(ctx, topic, &NEW).iter().filter_map(|r| r.id) {
+                    assert!(!pages(answer_of(topic, r)).is_empty());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_is_the_next_page_and_the_last_pages_a_goes_back() {
+        let mut f = Flow::open(crate::help_system::OVERWORLD, false);
+        f.press(Key::A, &NEW);
+        f.press(Key::A, &NEW);
+        let (t, id) = f.answer.unwrap();
+        let n = pages(answer_of(t, id)).len();
+        for _ in 1..n { f.press(Key::A, &NEW); assert_eq!(f.level, Level::Answer); }
+        f.press(Key::A, &NEW);
+        assert_eq!(f.level, Level::Submenu);
     }
 }

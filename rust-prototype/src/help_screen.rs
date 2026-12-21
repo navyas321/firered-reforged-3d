@@ -1,0 +1,193 @@
+//! The HELP SYSTEM's screen (help_system.c), step H4: FireRed's blue help window over the game. It draws what `help_flow::Flow` says (the welcome, the main topics, a
+//! topic's questions, the answer's pages) and feeds it the keys (the controller's buttons arrive as the same keys, gamepad.rs). L or R in the field, and the START menu's
+//! HELP row, open it (`open`); B in the main list closes it. The words are FireRed's (help_texts.rs).
+use super::help_flow::{self as flow, Flow, Key, Know, Level, Step};
+use super::persistence;
+use super::ui_tokens::{Fonts, Type, MENU_Z};
+use bevy::prelude::*;
+
+const BLUE: Color = Color::srgb(0.16, 0.30, 0.62);
+const BAR: Color = Color::srgb(0.08, 0.16, 0.40);
+const INK: Color = Color::srgb(0.95, 0.97, 1.0);
+const CURSOR: Color = Color::srgb(1.0, 0.85, 0.30);
+/// How many rows the submenu shows at once (FireRed's list shows seven).
+const SHOWN: usize = 7;
+
+/// FireRed's welcome words (the first time).
+pub(super) const WELCOME: &str = "Welcome to the HELP SYSTEM.\nPress the A Button to see the topics.\nPress the B Button to close this window.";
+
+/// What the save tells the help system: flags and items by their C names.
+pub(super) struct SaveKnows<'a>(pub &'a persistence::Session);
+impl Know for SaveKnows<'_> {
+    fn flag(&self, name: &str) -> bool {
+        self.0.data.ids.get(name).is_some_and(|&id| self.0.state.events.flag_get(id))
+    }
+    fn item(&self, name: &str) -> bool {
+        super::story_smoke::has_item(self.0, name)
+    }
+    fn any_hm(&self) -> bool {
+        (1..=8).any(|n| super::story_smoke::has_item(self.0, &format!("ITEM_HM0{n}")))
+    }
+}
+
+/// The screen: the flow while it is open, what was drawn, and whether the player has seen the welcome.
+#[derive(Resource, Default)]
+pub(super) struct HelpScreen {
+    pub flow: Option<Flow>,
+    pub seen_welcome: bool,
+    root: Option<Entity>,
+    drawn: Option<String>,
+}
+
+impl HelpScreen {
+    /// Opens the help in `context` (help_system.rs), on the welcome the first time.
+    pub(super) fn open(&mut self, context: u8) {
+        self.flow = Some(Flow::open(context, !self.seen_welcome));
+        self.seen_welcome = true;
+    }
+    pub(super) fn is_open(&self) -> bool {
+        self.flow.is_some()
+    }
+}
+
+/// What is shown: a title, the rows (the cursor's marked), and the body text of the welcome or the answer.
+#[derive(Debug, PartialEq)]
+pub(super) struct Shown {
+    pub title: String,
+    pub rows: Vec<(String, bool)>,
+    pub body: String,
+    pub footer: &'static str,
+}
+
+/// The window of `SHOWN` rows round the cursor.
+pub(super) fn window(total: usize, cursor: usize) -> std::ops::Range<usize> {
+    let start = cursor.saturating_sub(SHOWN - 1).min(total.saturating_sub(SHOWN));
+    start..(start + SHOWN).min(total)
+}
+
+pub(super) fn shown(f: &Flow) -> Shown {
+    match f.level {
+        Level::Welcome => Shown { title: "HELP SYSTEM".into(), rows: vec![], body: WELCOME.into(), footer: "A: OK  B: END" },
+        Level::Main => {
+            let rows = f.main().iter().enumerate().map(|(i, (_, label))| (label.to_string(), i == f.main_cursor)).collect();
+            Shown { title: "HELP SYSTEM".into(), rows, body: String::new(), footer: "A: OK  B: END" }
+        }
+        Level::Submenu => {
+            let all = f.sub();
+            let rows = window(all.len(), f.sub_cursor).map(|i| (all[i].label.to_string(), i == f.sub_cursor)).collect();
+            Shown { title: f.main().iter().find(|(t, _)| *t == f.topic).map_or(String::new(), |(_, l)| l.to_string()), rows, body: String::new(), footer: "A: OK  B: CANCEL" }
+        }
+        Level::Answer => {
+            let (t, id) = f.answer.unwrap_or((0, 0));
+            let pages = flow::pages(flow::answer_of(t, id));
+            Shown { title: String::new(), rows: vec![], body: pages.get(f.page).cloned().unwrap_or_default(), footer: "A: NEXT  B: BACK" }
+        }
+    }
+}
+
+/// The keys of the screen: up, down, A (Enter, Space, Z), B (Escape, Backspace, X).
+fn key_of(k: KeyCode) -> Option<Key> {
+    match k {
+        KeyCode::ArrowUp => Some(Key::Up),
+        KeyCode::ArrowDown => Some(Key::Down),
+        KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space | KeyCode::KeyZ => Some(Key::A),
+        KeyCode::Escape | KeyCode::Backspace | KeyCode::KeyX => Some(Key::B),
+        _ => None,
+    }
+}
+
+/// Feeds the open help the keys pressed this frame.
+pub(super) fn input(mut screen: ResMut<HelpScreen>, keys: Res<ButtonInput<KeyCode>>, session: Res<persistence::Session>) {
+    let Some(f) = screen.flow.as_mut() else { return };
+    let know = SaveKnows(&session);
+    let mut closed = false;
+    for k in keys.get_just_pressed().filter_map(|k| key_of(*k)) {
+        if f.press(k, &know) == Step::Closed {
+            closed = true;
+            break;
+        }
+    }
+    if closed {
+        screen.flow = None;
+    }
+}
+
+/// Draws the help while it is open, takes it down when it closes.
+pub(super) fn draw(mut c: Commands, mut screen: ResMut<HelpScreen>, fonts: Option<Res<Fonts>>) {
+    let Some(f) = screen.flow.as_ref() else {
+        if let Some(root) = screen.root.take() {
+            c.entity(root).despawn();
+        }
+        screen.drawn = None;
+        return;
+    };
+    let Some(fonts) = fonts else { return };
+    let view = shown(f);
+    let signature = format!("{view:?}");
+    if screen.drawn.as_deref() == Some(signature.as_str()) {
+        return;
+    }
+    if let Some(root) = screen.root.take() {
+        c.entity(root).despawn();
+    }
+    let text = |size: f32| fonts.font(Type { bold: false, size });
+    let root = c
+        .spawn((
+            Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), flex_direction: FlexDirection::Column, ..default() },
+            BackgroundColor(BLUE),
+            GlobalZIndex(MENU_Z + 5),
+        ))
+        .with_children(|root| {
+            root.spawn((Node { width: percent(100.), padding: UiRect::all(px(12.)), ..default() }, BackgroundColor(BAR))).with_children(|bar| {
+                bar.spawn((Text::new(view.title.clone()), text(26.), TextColor(INK)));
+            });
+            root.spawn(Node { flex_direction: FlexDirection::Column, padding: UiRect::all(px(24.)), row_gap: px(10.), flex_grow: 1., ..default() }).with_children(|body| {
+                for (label, on) in &view.rows {
+                    body.spawn((Text::new(format!("{} {}", if *on { ">" } else { " " }, label)), text(24.), TextColor(if *on { CURSOR } else { INK })));
+                }
+                if !view.body.is_empty() {
+                    body.spawn((Text::new(view.body.clone()), text(24.), TextColor(INK)));
+                }
+            });
+            root.spawn((Node { width: percent(100.), padding: UiRect::all(px(10.)), justify_content: JustifyContent::FlexEnd, ..default() }, BackgroundColor(BAR))).with_children(|foot| {
+                foot.spawn((Text::new(view.footer), text(20.), TextColor(INK)));
+            });
+        })
+        .id();
+    screen.root = Some(root);
+    screen.drawn = Some(signature);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::help_system as ctx;
+
+    #[test]
+    fn the_window_keeps_the_cursor_in_seven_rows() {
+        assert_eq!(window(3, 2), 0..3);
+        assert_eq!(window(20, 0), 0..7);
+        assert_eq!(window(20, 9), 3..10);
+        assert_eq!(window(20, 19), 13..20);
+    }
+
+    #[test]
+    fn the_first_open_shows_the_welcome_then_the_main_topics_with_the_cursor_on_the_first() {
+        let mut s = HelpScreen::default();
+        s.open(ctx::OVERWORLD);
+        assert_eq!(shown(s.flow.as_ref().unwrap()).body, WELCOME);
+        s.flow = None;
+        s.open(ctx::OVERWORLD);          // the second time: no welcome
+        let v = shown(s.flow.as_ref().unwrap());
+        assert_eq!(v.rows.first().map(|r| r.1), Some(true));
+        assert_eq!(v.rows.last().map(|r| r.0.as_str()), Some("EXIT"));
+    }
+
+    #[test]
+    fn keys_mean_up_down_a_and_b() {
+        assert_eq!(key_of(KeyCode::ArrowUp), Some(Key::Up));
+        assert_eq!(key_of(KeyCode::Enter), Some(Key::A));
+        assert_eq!(key_of(KeyCode::Escape), Some(Key::B));
+        assert_eq!(key_of(KeyCode::KeyQ), None);
+    }
+}
