@@ -443,6 +443,9 @@
    "class": "piece",
    "letsgo": [
     "statue"
+   ],
+   "named": [
+    "t010champ/t010champ01_00:statue_set"
    ]
   },
   "computer": {

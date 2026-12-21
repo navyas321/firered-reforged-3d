@@ -161,6 +161,9 @@ RELEASED_FUNCTIONS = (
     ('gf2glb', 'save_picture'),
     ('import_letsgo_field', 'door_pictures_dir'),
     ('world_fit', '_read_triangles'),
+    ('glb_stage', 'key'),
+    ('glb_stage', 'read'),
+    ('glb_stage', 'staged'),
     # the released maps' tree cut (c7f94c15)
     ('area_rules', 'cell_of'),
     ('area_rules', 'low_crown_cut'),

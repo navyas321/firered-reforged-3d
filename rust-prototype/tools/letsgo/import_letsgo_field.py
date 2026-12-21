@@ -35,6 +35,7 @@ The rules (design SCENERY-fitted-ten-areas, WORLD-reads-as-it-plays):
 """
 import gc
 import glob
+import glb_stage
 import hashlib
 import struct
 import json
@@ -4278,6 +4279,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     drawn_wet = lambda a, b, c: (water_on_tiles([a, b, c], wet)
                                  or area_rules.cell_of((a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3) in under_bridge)
     harbour_drop = harbour_rules.drop_far_land(fm, bridge_cells) if mid in HARBOUR_MAPS and not firered else None
+    harbour_walk = harbour_rules.walk_cells(fm) if mid in HARBOUR_MAPS and not firered else None     # vermilion-pier-end: a block face between two walked cells is not drawn
     pond_cells = set()
     if dry and not cave and not firered:
         pond_cells = set(dry)
@@ -5234,6 +5236,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         if cut_mark is not None:
             tile_squares = ground_cut.Squares(ground_cut.mark_squares(cut_mark, res))
             walls_gone = terrain.wall_keys_that_go(md['rec']['m'], md['root'], False, lambda tri, sq=tile_squares: ground_cut.fully_cut(tri, sq))
+        # route21-shards: the donor's islets stand in FireRed water; a piece of their block or cliff whose foot rings water goes whole (the bank skirt closes the edge)
+        def near_water(x, z, fm=fm):
+            return any(0 <= cz < len(fm['tiles']) and 0 <= cx < len(fm['tiles'][cz]) and fm['tiles'][cz][cx] == 'W'
+                       for cx, cz in {area_rules.cell_of(x + dx, z + dz) for dx in (-0.55, 0.55) for dz in (-0.55, 0.55)})
+        islet_gone = terrain.islet_keys_that_go(md['rec']['m'], md['root'], False, near_water) if not md['cave'] and not firered else set()
         clip_line = md.get('trim_clip') or {}
         def tree_clip(name, c, clip_line=clip_line):
             # viridian-canopy: a trunk triangle over the crown's line that starts under it is cut there (gf2glb.clip_below), not dropped
@@ -5273,7 +5280,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 return True                                                  # FireRed's ground (D-184)
             if harbour_drop is not None and harbour_drop(name, cell):
                 return True                                                  # R3: land ends where walking ends
-            if len(c) > 3 and harbour_rules.skirt_over_water(name, [(k[0] * s + tx, k[1] * s + tz) for k in c[3]], fm['tiles']):
+            if area_rules.tri_key(c[0], c[1], c[2]) in islet_gone:
+                return True                                                  # route21-shards: an islet's side or slope in the sea goes whole
+            if len(c) > 3 and harbour_rules.skirt_over_water(name, [(k[0] * s + tx, k[1] * s + tz) for k in c[3]], fm['tiles'], harbour_walk, lambda q: terrain.sample(res, grid, q[0], q[1])):
                 return True                                                  # BUG-1aadb31e: the harbour block's side over FireRed water (a lime bar)
             if cave and kind == 'rock' and cell in exit_cut and (round(c[0], 3), round(c[1], 3), round(c[2], 3)) not in floor_keys:
                 return True                                                  # stills10: a wall over a way out FireRed draws open is cut
@@ -6339,7 +6348,7 @@ def make_exterior(mid, models, out):
                                    if dry_cell(*cell))
             return False
         mx, mz = area_rules.cell_of(c[0] * s + root[0], c[1] * s + root[1])
-        if harbour_rules.skirt_over_water(name, [(k[0] * s + root[0], k[1] * s + root[1]) for k in c[3]], tiles):
+        if harbour_rules.skirt_over_water(name, [(k[0] * s + root[0], k[1] * s + root[1]) for k in c[3]], tiles, walking, lambda q: terrain.sample(res, grid, q[0], q[1])):
             return True                                                      # BUG-1aadb31e: the block's side over FireRed water
         if harbour_rules.stands_on_walk(name, (mx, mz), walking):
             census['off_walk'] += 1
@@ -7010,30 +7019,67 @@ def over_neighbour_pass(out, manifest, maps_, mids, log=print):
     """route22-slabs: EACH MAP DRAWS ITS OWN CELLS (over_neighbour.py). Past its edge, over a cell its neighbour draws itself (walked, or blocked and covered by the
     neighbour's own height file) and more than 0.6 above the neighbour's ground, a map's ground and rock pieces are cut away; the trees, hedges and boulders that stood on
     them go (the border's face is riser_skirt.apply's, once). A map the run did not make, a released map and a map with no height file are left; only the maps in
-    question and their neighbours have their height files read."""
-    heights = over_neighbour.Heights(out)
-    for m in sorted(manifest):
-        if (mids is not None and m not in mids) or m not in maps_ or (MAPS.get(m) or {}).get('released'):
-            continue
-        if heights.get(m) is None:
-            continue
-        owners = {}
-        level_of = over_neighbour.levels(maps_[m], maps_, heights, owners=owners) if any(c['map'] in maps_ for c in maps_[m].get('connections') or ()) else {}
-        # route6-under-saffron: a map the game draws beside this one but FireRed does not connect (view_set): all of this map's pieces over its cells go
-        far = {}
-        for c, lv in over_neighbour.unconnected_levels(maps_[m], maps_, m, owners=far).items():
-            if c not in level_of:
-                level_of[c], owners[c] = lv, far[c]
-        if not level_of:
-            continue
-        files = [os.path.join(out, os.path.basename(e['path'])) for e in manifest[m]['scenes']
-                 if os.path.exists(os.path.join(out, os.path.basename(e['path']))) and not e.get('building') and over_neighbour.is_glb(os.path.join(out, os.path.basename(e['path'])))]
-        cut, trees = 0, 0
+    question and their neighbours have their height files read.
+
+    border-pass-silent: the maps go through the importer's ordered pool, the largest files first, a counted line per map ("field: borders <map> (n of N)"). A map
+    writes only its own scene files and reads its neighbours' height files, which this pass never writes; the log lines and the scene entries' hashes are
+    taken in the maps' own order, so the made files and the log are the same as from one core."""
+    todo = [m for m in sorted(manifest) if not ((mids is not None and m not in mids) or m not in maps_ or (MAPS.get(m) or {}).get('released'))
+            and os.path.exists(os.path.join(out, m + '_height.json'))]
+    units, owner_of = [], {}
+    for m in todo:
+        scenes = [{'path': e['path'], 'building': bool(e.get('building'))} for e in manifest[m]['scenes']]
+        for e in scenes:
+            f = os.path.basename(e['path'])
+            if owner_of.setdefault(f, m) != m:
+                raise SystemExit(f'{m}: the scene file {f} is also {owner_of[f]}\'s: the border pass would have two maps write one file')
+        units.append((out, m, scenes))
+
+    def started(i, unit):
+        end_step_line(f'field: borders {unit[1]} ({i + 1} of {len(todo)})')
+
+    for unit, result in zip(units, par.run_ordered(border_unit, units, started=started, memory=True, initializer=pool_world, initargs=(maps_,),
+                                                   longest_first=lambda unit: border_pass_size(out, unit[2]))):
+        for line in result[0]:
+            log(line)
+        for e in manifest[unit[1]]['scenes']:
+            if e['path'] in result[1]:
+                e['sha256'] = result[1][e['path']]
+
+
+def border_pass_size(out, scenes):
+    """The bytes of a map's scene files: what the border pass reads and cuts (the order the maps are handed to the pool, largest first)."""
+    return sum(os.path.getsize(f) for f in (os.path.join(out, os.path.basename(e['path'])) for e in scenes) if os.path.exists(f))
+
+
+def border_unit(unit):
+    """One map of the border pass in a worker process: ([log lines], {scene path: sha256 of the file as left} (empty when the map has nothing to cut)).
+    The files of the map are held in memory for all its neighbours' cuts and written once at the end (glb_stage), with the bytes the separate writes left."""
+    out, m, scenes = unit
+    maps_ = pool_maps()
+    heights = over_neighbour.Heights(out)      # the map's own, read as it is now: neighbours' height files are never written by this pass
+    if heights.get(m) is None:
+        return [], {}
+    owners = {}
+    level_of = over_neighbour.levels(maps_[m], maps_, heights, owners=owners) if any(c['map'] in maps_ for c in maps_[m].get('connections') or ()) else {}
+    # route6-under-saffron: a map the game draws beside this one but FireRed does not connect (view_set): all of this map's pieces over its cells go
+    far = {}
+    for c, lv in over_neighbour.unconnected_levels(maps_[m], maps_, m, owners=far).items():
+        if c not in level_of:
+            level_of[c], owners[c] = lv, far[c]
+    if not level_of:
+        return [], {}
+    files = [os.path.join(out, os.path.basename(e['path'])) for e in scenes
+             if os.path.exists(os.path.join(out, os.path.basename(e['path']))) and not e['building'] and over_neighbour.is_glb(os.path.join(out, os.path.basename(e['path'])))]
+    cut, trees = 0, 0
+    with glb_stage.staging():
+        ground = None      # the ground the files draw, read again only after a cut changed it (a tree taken never does)
         for nb in sorted(set(owners.values())):
             sub = {c: lv for c, lv in level_of.items() if owners[c] == nb}
             far_nb = nb not in {c['map'] for c in maps_[m].get('connections') or ()}
             if far_nb:
-                ground = wet_rules.GroundAt(files).at
+                if ground is None:
+                    ground = wet_rules.GroundAt(files).at
                 for f in files:
                     gone, _ = wet_rules.take_trees(f, sub, ground, kinds=('tree', 'hedge', 'boulder'))
                     trees += len(gone)
@@ -7044,12 +7090,10 @@ def over_neighbour_pass(out, manifest, maps_, mids, log=print):
                 for f in files:
                     gone, _ = wet_rules.take_trees(f, sub, ground, kinds=('tree', 'hedge', 'boulder'))
                     trees += len(gone)
-        for e in manifest[m]['scenes']:
-            f = os.path.join(out, os.path.basename(e['path']))
-            if f in files:
-                e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
-        if cut:
-            log(f'{m}: {cut} ground or rock piece(s) over a cell a neighbour draws, more than {over_neighbour.RISE} above its ground, cut away; {trees} standing piece(s) with them (route22-slabs)')
+    shas = {e['path']: hashlib.sha256(open(os.path.join(out, os.path.basename(e['path'])), 'rb').read()).hexdigest()
+            for e in scenes if os.path.join(out, os.path.basename(e['path'])) in files}
+    lines = [f'{m}: {cut} ground or rock piece(s) over a cell a neighbour draws, more than {over_neighbour.RISE} above its ground, cut away; {trees} standing piece(s) with them (route22-slabs)'] if cut else []
+    return lines, shas
 
 
 def water_then_walls(out, mids, log=print, step=lambda name: None):

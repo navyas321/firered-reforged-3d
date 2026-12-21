@@ -1402,6 +1402,24 @@ fn fill_art(look: &models::RoomLook, kind: &str) -> Option<FillArt> {
         _ => look.left_out_bars.get(kind).map(|bar| (None, Some(bar.clone()))),
     }
 }
+/// store-counters (1F): the side a run of fill cells turns its counter to. A straight bar is made lying along its own x with both ends open (a slab cut from the counter's middle:
+/// room_cover.straight_run); stretched along a run it must lie LENGTHWISE, its x along the run, or its open ends are the run's long sides and the run shows its top and its two
+/// end caps and no front (Celadon's Department Store 1F: a bar near a square, 0.8 by 0.8, so the fit cost was the same for a turn either way and the room's side decided). A bar
+/// is therefore turned by the run's own axis (south or north for a run along x, east or west for one along z); a whole piece keeps the fit by cost. `toward`: how far a side
+/// faces the room's middle (the one that does is chosen on a tie).
+fn fill_run_side(w: f32, d: f32, fit: Vec3, bar: bool, toward: &dyn Fn(firered_native_prototype::rooms::Side) -> f32) -> firered_native_prototype::rooms::Side {
+    use firered_native_prototype::rooms::Side;
+    let cost = |s: Side| {
+        let (ww, dd) = if matches!(s, Side::South | Side::North) { (w, d) } else { (d, w) };
+        (ww / fit.x.max(0.01)).ln().abs() + (dd / fit.z.max(0.01)).ln().abs()
+    };
+    let mut sides = [Side::South, Side::East, Side::North, Side::West];
+    sides.sort_by(|p, q| {
+        let lengthwise = |s: Side| !bar || (matches!(s, Side::South | Side::North) == (w >= d));
+        lengthwise(*q).cmp(&lengthwise(*p)).then((cost(*p) - 0.01 * toward(*p).signum()).total_cmp(&(cost(*q) - 0.01 * toward(*q).signum())))
+    });
+    sides[0]
+}
 /// 0.17.2: the pieces that cover the blocking cells their kind's piece leaves open (RoomLook::fill): see spawn_room.
 fn spawn_fill(c: &mut Commands, _a: &Art, walls: &mut Quads, m: &firered_native_prototype::Map, plan: &firered_native_prototype::rooms::Plan, look: &models::RoomLook) {
     use firered_native_prototype::rooms::{Class, Rect, Side};
@@ -1456,16 +1474,8 @@ fn spawn_fill(c: &mut Commands, _a: &Art, walls: &mut Quads, m: &firered_native_
             let [cx, cz] = rect.centre();
             let side = if run.len() > 1 {
                 // A run turns its counter to run along it: the side whose turn fits the run's width and length best, its front to the room.
-                let cost = |s: Side| {
-                    let (ww, dd) = if matches!(s, Side::South | Side::North) { (w, d) } else { (d, w) };
-                    (ww / fit.x.max(0.01)).ln().abs() + (dd / fit.z.max(0.01)).ln().abs()
-                };
-                let mut sides = [Side::South, Side::East, Side::North, Side::West];
-                sides.sort_by(|p, q| {
-                    let toward = |s: Side| { let st = s.step(); (floor_mid.0 - cx) * st.0 as f32 + (floor_mid.1 - cz) * st.1 as f32 };
-                    (cost(*p) - 0.01 * toward(*p).signum()).total_cmp(&(cost(*q) - 0.01 * toward(*q).signum()))
-                });
-                sides[0]
+                let toward = |s: Side| { let st = s.step(); (floor_mid.0 - cx) * st.0 as f32 + (floor_mid.1 - cz) * st.1 as f32 };
+                fill_run_side(w, d, fit, bar.is_some(), &toward)
             } else {
                 nearest(start)
             };
@@ -3639,6 +3649,21 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
                 edges.quad([lo, hi, hi + up, lo + up], n, [[0., 0.], [1., 0.], [1., 0.9], [0., 0.9]]);
             }
         }
+        // harbor-rooms (2): where the water meets a wall (a side that is neither floor nor water) the wall goes down to the bed, in its own picture.
+        let mut skirt = Quads { rows: look.wall_rows, ..Default::default() };
+        for (cell, d) in firered_native_prototype::rooms::water_walls(plan) {
+            let r = Rect::of_cell(cell);
+            let (x, z) = (r.lo[0] + (r.hi[0] - r.lo[0]) * (d.0 as f32 + 1.) / 2., r.lo[1] + (r.hi[1] - r.lo[1]) * (d.1 as f32 + 1.) / 2.);
+            let along = if d.0 != 0 { Vec3::new(0., 0., 0.5) } else { Vec3::new(0.5, 0., 0.) };
+            let (lo, hi) = (Vec3::new(x, -BED, z) - along, Vec3::new(x, -BED, z) + along);
+            let up = Vec3::new(0., BED, 0.);
+            let n = Vec3::new(-d.0 as f32, 0., -d.1 as f32);
+            let per = look.wall.1;
+            let rise = if look.wall_rows > 0. { look.wall_rows } else { per };
+            let (a0, a1) = if d.0 != 0 { (lo.z, hi.z) } else { (lo.x, hi.x) };
+            skirt.quad([lo, hi, hi + up, lo + up], n, [[a0 / per, BED / rise], [a1 / per, BED / rise], [a1 / per, 0.], [a0 / per, 0.]]);
+        }
+        skirt.spawn(c, meshes, look.wall.0.clone());
         // stills10-cerulean-gym-no-pool: the room's own water (Let's Go's pool); a room made before the import gave it one (Setup not run again)
         // has no `water` in its rooms.json and keeps the field's water colour.
         if let Some(e) = surface.spawn(c, meshes, look.water.as_ref().map_or_else(|| a.colors[WATER].clone(), |w| w.body.clone())) {
@@ -6434,6 +6459,26 @@ mod fill_sea_look_tests {
 
 #[cfg(test)]
 mod tests {
+
+    /// store-counters (1F): a straight bar stretched along a run lies lengthwise whichever way the room faces, for a bar that is near a square too (0.8 by 0.8):
+    /// south or north for a run along x, east or west for a run along z. A whole piece keeps its fit by cost.
+    #[test]
+    fn a_bar_is_turned_along_its_run() {
+        use firered_native_prototype::rooms::Side;
+        let fit = Vec3::new(0.8, 0.67, 0.8);
+        for toward_sign in [1., -1.] {
+            for (st, expect_axis_x) in [((6.92, 0.92), true), ((0.92, 2.92), false), ((4.92, 0.92), true)] {
+                for bar in [true] {
+                    let side = fill_run_side(st.0, st.1, fit, bar, &|s: Side| { let t = s.step(); toward_sign * (t.0 + t.1) as f32 });
+                    assert_eq!(matches!(side, Side::South | Side::North), expect_axis_x, "run {st:?} toward {toward_sign}: {side:?}");
+                }
+            }
+        }
+        // a whole counter piece (no bar) is fitted by cost: a 5.6 by 3.6 piece on a run 0.92 by 2.92 lies along z too, as before
+        let side = fill_run_side(0.92, 2.92, Vec3::new(5.6, 0.67, 3.6), false, &|_| 0.);
+        assert!(matches!(side, Side::South | Side::North | Side::East | Side::West));
+    }
+
 
     /// BUG-5d7e1a40 (lime-over-sea): Route 20's border is the sea (block 473, all water). The border fill draws it as sea for its 8 tiles; past
     /// them the ground that goes on to the horizon was grass (a flat lime plane over the sea). Where the border is water that ground is sea too.
