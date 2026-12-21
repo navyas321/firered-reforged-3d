@@ -36,6 +36,13 @@ pub fn fades_piece(kind: u32, flat: bool) -> bool {
     fades(kind) && !flat
 }
 
+/// Whether a flat ground or paving piece at height `piece_y` is spared by the fade: only while it lies at or under RED's head. A road or a lawn he walks on is
+/// below his head, so the fade never smears it (Saffron Connection); the grass top of a ledge or a cliff's lip lies ABOVE his head when the camera is
+/// high and he stands in a recess under it (Mt. Ember's outside, a Sevii cave mouth), and spared it hid him whole.
+pub fn flat_spared(flat: bool, piece_y: f32, head_y: f32) -> bool {
+    flat && piece_y <= head_y - 0.6
+}
+
 fn smoothstep(lo: f32, hi: f32, x: f32) -> f32 {
     let t = ((x - lo) / (hi - lo)).clamp(0., 1.);
     t * t * (3. - 2. * t)
@@ -119,6 +126,21 @@ mod tests {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         let line = shader.lines().skip_while(|l| !l.contains("// S-12: scenery on the line")).find(|l| l.trim_start().starts_with("if (fade_data.a.w > 0.0")).expect("the S-12 test");
         assert!(line.contains("(lg.flags & F_FLAT) == 0u"), "the shader leaves a flat ground or paving piece unfaded: {line}");
+    }
+
+    /// Mt. Ember's outside (39, 21): the camera 4.5 above RED and nearly over him looks down through the grass top of a ledge whose edge lies over his head.
+    /// A flat piece above his head is no road he walks on: it is faded like any other; a flat piece under his head is spared as before.
+    #[test]
+    fn a_flat_ledge_top_above_his_head_fades_and_a_road_under_it_is_spared() {
+        let (eye, head) = ([39., 8.68, 21.78], [39., 4.15, 21.]);
+        let lip = [39., 4.0, 21.4];
+        assert!(flat_spared(true, 3.0, head[1]) && flat_spared(true, head[1] - 0.6, head[1]), "ground under his waist stays spared");
+        assert!(!flat_spared(true, lip[1], head[1]), "a flat sheet at his chest is not spared");
+        assert!(amount(eye, head, lip, 1., false, false) > 0.5, "and the rule by place takes it: {}", amount(eye, head, lip, 1., false, false));
+        assert!(!flat_spared(false, 0.3, head[1]), "a piece that is not flat was never spared");
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let line = shader.lines().skip_while(|l| !l.contains("// S-12: scenery on the line")).find(|l| l.trim_start().starts_with("if (fade_data.a.w > 0.0")).expect("the S-12 test");
+        assert!(line.contains("(lg.flags & F_FLAT) == 0u || in.world_position.y > fade_data.b.y - 0.6"), "the shader spares flat ground only under his waist: {line}");
     }
 
     /// A point of a house roof/wall a given way along and off the line.

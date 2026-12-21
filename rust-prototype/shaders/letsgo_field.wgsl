@@ -171,7 +171,7 @@ const F_LEAVES: u32 = 8388608u;
 const F_POOL: u32 = 33554432u;
 // A Let's Go grass card (letsgo_material.rs is_grass_card): lit by its own normal on both faces.
 const F_CARD: u32 = 67108864u;
-// A flat ground or paving piece (letsgo_material.rs F_FLAT): the camera-line fade below never thins it.
+// A flat ground or paving piece (letsgo_material.rs F_FLAT): the camera-line fade below never thins it, unless it lies within 0.6 of his head or above (a ledge's grass top between a high camera and him, cutaway::flat_spared).
 const F_FLAT: u32 = 134217728u;
 // A Let's Go hedge (letsgo_material.rs F_HEDGE, FieldTreeShader01): its cards take the material's rim colour (foliage_shading).
 const F_HEDGE: u32 = 268435456u;
@@ -608,7 +608,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // S-12: scenery on the line from the camera to the player (above his waist) is thinned to about 15 percent by a dither.
     // BUG-3d7a0fff (cutaway::fades): never water or its waves: RED surfs on it, his carrier standing on the ground under it, so the water
     // lay in the band above his waist and the dither cut a square hole round him in it, about three tiles wide, down to the dark bed.
-    if (fade_data.a.w > 0.0 && lg.kind != KIND_CHAR && lg.kind != KIND_SKY && lg.kind != KIND_WATER && lg.kind != KIND_WAVE && lg.kind != KIND_FIRE && (lg.flags & F_FLAT) == 0u) {
+    if (fade_data.a.w > 0.0 && lg.kind != KIND_CHAR && lg.kind != KIND_SKY && lg.kind != KIND_WATER && lg.kind != KIND_WAVE && lg.kind != KIND_FIRE && ((lg.flags & F_FLAT) == 0u || in.world_position.y > fade_data.b.y - 0.6)) {
         let eye = fade_data.a.xyz;
         let head = fade_data.b.xyz;
         let line = head - eye;
