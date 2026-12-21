@@ -550,7 +550,7 @@ def write_skirt(path, groups):
             quad = [(a[0], bot, a[1]), (c[0], bot, c[1]), (c[0], tc, c[1]), (a[0], ta, a[1])]
             e1 = [quad[1][k] - quad[0][k] for k in range(3)]
             e2 = [quad[2][k] - quad[0][k] for k in range(3)]
-            nrm = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2])
+            nrm = (e1[1] * e2[2] - e1[2] * e2[1], e1[0] * e2[1] - e1[1] * e2[0])      # the cross product x and z (cerulean-cave-1f: its y was read)
             flip = (nrm[0] * n[0] + nrm[1] * n[1]) < 0
             for (x, y, z), s in zip(quad, (s0, s1, s1, s0)):
                 pos.append((x, y, z))
