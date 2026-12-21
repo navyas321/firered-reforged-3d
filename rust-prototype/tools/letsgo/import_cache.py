@@ -37,6 +37,7 @@ RELEASED_CACHE_VERSION = 2      # 2: released_tree_cut cut nothing (c7f94c15); a
 # (b) The door table: import_letsgo_field.door_table and plan, and what they call.
 DOOR_TABLE_FUNCTIONS = (
     # pictures written whole and renamed (door pictures once per run, 12-21)
+    ('import_letsgo_field', 'door_keys'),
     ('bntx', 'put_whole'),
     # area_rules
     ('area_rules', 'model_parts'),
@@ -108,6 +109,7 @@ DOOR_TABLE_FUNCTIONS = (
     ('scenery_kinds', 'door_node'),
     ('scenery_kinds', 'is_building_sign'),
     ('scenery_kinds', 'is_door_node'),
+    ('scenery_kinds', '_node_says'),
     ('scenery_kinds', 'is_foot_part'),
     ('scenery_kinds', 'is_sign_node'),
     ('scenery_kinds', 'is_statue_stone'),
@@ -318,6 +320,7 @@ RELEASED_FUNCTIONS = (
     ('scenery_kinds', 'door_node'),
     ('scenery_kinds', 'is_building_sign'),
     ('scenery_kinds', 'is_door_node'),
+    ('scenery_kinds', '_node_says'),
     ('scenery_kinds', 'is_foot_part'),
     ('scenery_kinds', 'is_sign_node'),
     ('scenery_kinds', 'is_statue_stone'),

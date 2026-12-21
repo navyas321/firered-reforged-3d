@@ -51,3 +51,34 @@ def test_the_importer_cuts_fences_on_every_map_that_is_not_a_cave_and_leaves_rou
     assert "FENCE_CUT_SKIP = ('route17',)" in src      # the Cycling Road's fence line is the owner's call
     assert "area_rules.fence_cut(" in src
     assert "kind == 'fence' and area_rules.tri_key(c[0], c[1], c[2]) in fence_trim" in src
+
+
+def test_a_fence_is_measured_where_it_is_drawn_on_ground_the_importer_lifts():
+    """BUG-2601b098 (Routes 8, 10, 18 kept fences over open cells): the importer moves a part up by `lift` at its middle to meet FireRed's ground, so the
+    fence stands over the cell where it is DRAWN; measured at the model's own height (no lift) a fence on lifted ground was read as lying far under
+    its ground and nothing of it was cut."""
+    fm = dict(tiles=['......', '.XX...', '......'])
+    far = rail(3.6, 5.4, 1.0)                      # on the open cells 4 and 5, 8 tiles under the ground it is drawn on
+    final = lambda x, z: 8.0
+    assert area_rules.fence_cut([far], fm, final) == []            # no lift given: the old reading, left as it was for a map with no lift
+    cut = area_rules.fence_cut([far], fm, final, lift=lambda x, z: 8.0)
+    assert sorted(cut) == sorted(t for _, t in far['tris'])
+    near = rail(0.6, 2.4, 1.0)
+    assert area_rules.fence_cut([near], fm, final, lift=lambda x, z: 8.0) == [], 'a fence on the blocked cells stays, lifted or not'
+
+
+def test_the_importer_hands_the_part_lift_to_the_fence_cut():
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
+    assert "area_rules.fence_cut(parts, fm, ground_final, free, lift)" in src
+    assert "thing_dy, north, lift=up)" in src
+
+
+def test_the_setup_row_names_the_maps_whose_fences_the_lift_reaches():
+    """The row's maps are the ones whose made files (the line's, 12-21) still hold fence pieces over cells FireRed walks and whose fences stand on lifted
+    ground; Route 17 is never on it (FENCE_CUT_SKIP)."""
+    import json
+    here = os.path.dirname(os.path.abspath(__file__))
+    row = json.load(open(os.path.join(here, '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
+                                      'fences-on-lifted-ground-are-measured-where-drawn.json'), encoding='utf-8'))
+    assert row['at'] == '1.2.2' and sorted(row['areas']) == ['route10', 'route15', 'route16', 'route18', 'route8']
+    assert 'route17' not in row['areas']

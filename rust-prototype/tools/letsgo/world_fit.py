@@ -54,23 +54,33 @@ def bone_path(m, i):
 
 
 def _components(n, polys):
+    """The connected components of the n vertices joined by the triangles of `polys` (flat index lists, a trailing partial triple ignored): each a list of
+    its vertices in order, the lists in order of their lowest vertex. A union-find with its `find` written out in the loop (a call for each of a triangle's
+    three corners was most of the time: 83 million of them in one import) and a triangle whose corners already share a root passed over."""
     parent = list(range(n))
-
-    def find(v):
-        while parent[v] != v:
-            parent[v] = parent[parent[v]]
-            v = parent[v]
-        return v
     for f in polys:
-        for t in range(0, len(f) - 2, 3):
-            a = find(f[t])
-            for v in (f[t + 1], f[t + 2]):
-                r = find(v)
-                if r != a:
-                    parent[r] = a
+        m = len(f) // 3 * 3
+        for x, y, z in zip(f[0:m:3], f[1:m:3], f[2:m:3]):
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            while parent[y] != y:
+                parent[y] = parent[parent[y]]
+                y = parent[y]
+            if y != x:
+                parent[y] = x
+            while parent[z] != z:
+                parent[z] = parent[parent[z]]
+                z = parent[z]
+            if z != x:
+                parent[z] = x
     out = {}
     for v in range(n):
-        out.setdefault(find(v), []).append(v)
+        r = v
+        while parent[r] != r:
+            parent[r] = parent[parent[r]]
+            r = parent[r]
+        out.setdefault(r, []).append(v)
     return sorted(out.values(), key=min)
 
 

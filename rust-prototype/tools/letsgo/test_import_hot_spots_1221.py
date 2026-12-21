@@ -15,6 +15,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import numpy as np  # noqa: E402
 import import_letsgo_field as f  # noqa: E402
+import gf2glb  # noqa: E402
 import ground_cut  # noqa: E402
 import standing_glb  # noqa: E402
 import world_fit  # noqa: E402
@@ -296,6 +297,154 @@ def test_walls_that_go_does_not_ask_each_face_of_every_edge():
     t0 = time.perf_counter()
     ground_cut.walls_that_go(tris * 1, lambda t: True)
     assert time.perf_counter() - t0 < 0.5          # 0.02 s now, 2.3 s before
+
+
+# ---- gf2glb.squares_near ----
+
+def test_squares_near_gives_the_old_list_in_the_old_order():
+    from fractions import Fraction as F
+    rng = random.Random(11)
+    kinds = [lambda: F(rng.randint(-40, 40), rng.choice([1, 2, 3, 4, 7, 8, 10])), lambda: F(rng.uniform(-10, 10))]
+    for _ in range(300):
+        squares = []
+        for _ in range(rng.randint(0, 60)):
+            a, b, c, d = (rng.choice(kinds)() for _ in range(4))
+            squares.append((min(a, b), max(a, b), min(c, d), max(c, d)))
+        xz = [(rng.choice([float(rng.choice(kinds)()), rng.uniform(-10, 10)]), rng.choice([float(rng.choice(kinds)()), rng.uniform(-10, 10)])) for _ in range(3)]
+        want = [sq for sq in squares if sq[0] < max(c[0] for c in xz) and sq[1] > min(c[0] for c in xz)
+                and sq[2] < max(c[1] for c in xz) and sq[3] > min(c[1] for c in xz)]
+        got = gf2glb.squares_near(squares, gf2glb.square_bounds(squares), xz)
+        assert got == want and all(a is b for a, b in zip(got, want))
+    assert gf2glb.squares_near([], gf2glb.square_bounds([]), [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)]) == []
+
+
+def test_squares_near_asks_few_squares_exactly():
+    from fractions import Fraction as F
+    squares = [(F(i, 3), F(i + 1, 3), F(0), F(1, 3)) for i in range(300)]
+
+    class Counting(F):
+        asked = 0
+
+        def __lt__(self, o):
+            Counting.asked += 1
+            return F.__lt__(self, o)
+
+        def __gt__(self, o):
+            Counting.asked += 1
+            return F.__gt__(self, o)
+    squares = [tuple(Counting(v) for v in sq) for sq in squares]
+    Counting.asked = 0
+    got = gf2glb.squares_near(squares, gf2glb.square_bounds(squares), [(10.0, 0.1), (10.2, 0.1), (10.1, 0.2)])
+    assert len(got) == 1 and Counting.asked < 20
+
+
+f32 = standing_glb.f32
+
+
+# ---- standing_glb._set_down ----
+# the old function and the old write, as they were
+
+def old_write_positions(self, i, pos):
+    off, stride, comp, fmt, count = self._at(i)
+    assert (comp, fmt, count) == (3, 'f', len(pos))
+    for k, p in enumerate(pos):
+        struct.pack_into('<3f', self.bin, off + k * stride, *p)
+    a = self.j['accessors'][i]
+    if 'min' in a:
+        a['min'] = [min(standing_glb.f32(p[c]) for p in pos) for c in range(3)]
+        a['max'] = [max(standing_glb.f32(p[c]) for p in pos) for c in range(3)]
+
+
+
+def old_set_down(g, pieces, every, moves):
+    """Moves pieces of one mesh node in place: `moves` {piece index: (d, foot)}, d the change of the piece's file height and `foot` the file
+    height its foot is given exactly (with every vertex of the piece at the foot's own height), or None (a card, moved by d alone). The parts
+    (triangles joined by a vertex) a piece's vertices are in move with it, as gf2glb.standing_seats moves them, and so do the crowns that hang
+    from it (`follows`); a part two pieces hold moves with the first."""
+    parent = {}
+
+    def find(a):
+        while parent.setdefault(a, a) != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    for t in every:
+        parent[find(t[1])] = find(t[0])
+        parent[find(t[2])] = find(t[0])
+    files = {}
+    dy, exact = {}, {}
+    for i, p in enumerate(pieces):
+        own = i if p['foot'] is not None else p['follows']
+        if own not in moves:
+            continue
+        d, foot = moves[own]
+        fk = pieces[own]['foot']
+        pos = files.setdefault(fk[0], g.read(fk[0]))
+        for v in p['verts']:
+            dy.setdefault(find(v), d)
+        if p['foot'] is not None and foot is not None:
+            for v in p['verts']:
+                if v[0] == fk[0] and files[v[0]][v[1]][1] == pos[fk[1]][1]:
+                    exact[v] = foot
+    for ai in {t[0][0] for t in every}:
+        pos = files.setdefault(ai, g.read(ai))
+        new = []
+        for vi, (px, py, pz) in enumerate(pos):
+            key = (ai, vi)
+            if key in exact:
+                py = exact[key]
+            elif find(key) in dy:
+                py = f32(py + dy[find(key)])
+            new.append((px, py, pz))
+        old_write_positions(g, ai, new)
+
+
+def _soup(rng):
+    """A Glb with a 40-vertex position accessor (with min and max), the vertex keys of some triangles, pieces and moves."""
+    import copy
+    tmp = tempfile.mkdtemp()
+    path = os.path.join(tmp, 's.glb')
+    _glb(path, rng)
+    g = standing_glb.Glb(path)
+    g.j['accessors'][0]['min'], g.j['accessors'][0]['max'] = [0, 0, 0], [0, 0, 0]
+    every = [tuple((0, rng.randrange(40)) for _ in range(3)) for _ in range(30)]
+    pieces = []
+    for _ in range(rng.randint(1, 6)):
+        verts = [(0, rng.randrange(40)) for _ in range(rng.randint(1, 8))]
+        pieces.append(dict(foot=verts[0], follows=0, card=rng.random() < 0.3, verts=verts))
+    for i, p in enumerate(pieces):
+        if rng.random() < 0.3:
+            p['foot'] = None
+            p['follows'] = rng.randrange(len(pieces)) if pieces[0]['foot'] is not None else 0
+    pieces[0]['foot'] = pieces[0]['foot'] or pieces[0]['verts'][0]
+    moves = {i: ((rng.choice([-0.3, 0.17, 1e-9, 2.5]), rng.choice([None, 0.5, standing_glb.f32(1.7)]))) for i, p in enumerate(pieces) if p['foot'] is not None and rng.random() < 0.8}
+    return g, copy.deepcopy(g), every, pieces, moves
+
+
+def test_set_down_writes_the_old_bytes():
+    rng = random.Random(21)
+    moved = 0
+    for _ in range(80):
+        g, h, every, pieces, moves = _soup(rng)
+        before = bytes(g.bin)
+        old_set_down(h, pieces, every, moves)
+        standing_glb._set_down(g, pieces, every, moves)
+        assert bytes(g.bin) == bytes(h.bin)
+        assert g.j['accessors'] == h.j['accessors']
+        moved += bytes(g.bin) != before
+    assert moved > 40
+
+
+def test_set_down_does_not_pack_every_vertex_one_by_one():
+    rng = random.Random(22)
+    g, h, every, pieces, moves = _soup(rng)
+    real, calls = struct.pack_into, []
+    standing_glb.struct.pack_into = lambda *a: calls.append(1) or real(*a)
+    try:
+        standing_glb._set_down(g, pieces, every, moves)
+    finally:
+        standing_glb.struct.pack_into = real
+    assert not calls
 
 
 if __name__ == '__main__':
