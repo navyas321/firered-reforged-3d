@@ -1077,16 +1077,18 @@ pub struct Today {
     /// FireRed's form of PLUS and MINUS (pokemon.c 2484-2487): the attacker holds one and any battler on the field holds the other,
     /// so a special move's SP. ATK is half again (today's form is the chain's, with an ally only).
     pub plus_minus: bool,
+    /// Snow's ICE-type DEFENSE (conditions.ts snowscape onModifyDef): 1.5 times the DEFENSE read against this hit, after its stage.
+    pub snow_def: bool,
 }
 impl Default for Today {
     fn default() -> Self {
-        Today { on: false, atk_chain: 4096, plus_minus: false }
+        Today { on: false, atk_chain: 4096, plus_minus: false, snow_def: false }
     }
 }
 impl Today {
     /// The chain after one more handler's factor (chainModify: previous times next, rounded, over 4096).
     pub fn chained(self, factor: u32) -> Self {
-        Today { on: true, atk_chain: (self.atk_chain * factor + 2048) >> 12, plus_minus: self.plus_minus }
+        Today { on: true, atk_chain: (self.atk_chain * factor + 2048) >> 12, plus_minus: self.plus_minus, snow_def: self.snow_def }
     }
     /// The attacking stat through the chain.
     pub fn apply(self, atk: u32) -> u32 {
@@ -1281,10 +1283,11 @@ pub fn base_damage_modern_today(attacker: &Mon, defender: &Mon, power: u16, move
         stage(defense, defender.stages[defense_stage])
     };
     let def = if marvel && today.on { modern_modify(def, 6144, 4096) } else { def };
+    let def = if today.snow_def { modern_modify(def, 6144, 4096) } else { def };
     let def = if defense_x2 { def * 2 } else { def };
     let rain = weather & 1 != 0;
     let sun = weather & (0b11 << 5) != 0;
-    let power = if solar_beam && weather & (0b111 | 0b11 << 3 | 1 << 7) != 0 && !sun { modern_modify(u32::from(power), 1, 2) } else { u32::from(power) };
+    let power = if solar_beam && weather & (0b111 | 0b11 << 3 | 1 << 7 | 1 << 8) != 0 && !sun { modern_modify(u32::from(power), 1, 2) } else { u32::from(power) };
     let mut damage = (2 * u32::from(attacker.level) / 5 + 2) * power * atk / def.max(1) / 50;
     // FireRed's burn: halves the physical branch inside the formula; with MB-6's switch modern_final does it.
     if !modern_burn && physical && attacker.status & (1 << 4) != 0 && attacker.ability != 62 {
@@ -1663,7 +1666,7 @@ fn accuracy_roll_with(
             if attacker.ability == 14 {
                 chained(5325);
             }
-            if (defender.ability == 8 && weather & (0b11 << 3) != 0) || (defender.ability == 81 && weather & (1 << 7) != 0) {
+            if (defender.ability == 8 && weather & (0b11 << 3) != 0) || (defender.ability == 81 && weather & ((1 << 7) | (1 << 8)) != 0) {
                 chained(3277);
             }
             // HUSTLE (data/abilities.ts hustle, onSourceModifyAccuracy: 3277/4096 for a physical move of its holder).
@@ -1703,7 +1706,7 @@ fn accuracy_roll_with(
             }
             // SNOW CLOAK (an added ability, D-376 step 3; the simulator's onModifyAccuracy, data/abilities.ts snowcloak): a
             // move at it in hail has its accuracy 3277/4096.
-            if defender.ability == 81 && weather & (1 << 7) != 0 {
+            if defender.ability == 81 && weather & ((1 << 7) | (1 << 8)) != 0 {
                 accuracy = modern_modify(accuracy, 3277, 4096);
             }
         }
@@ -4708,6 +4711,16 @@ impl Battle {
         if foe_aims {
             self.mons[opposite(side)].status3 = (self.mons[opposite(side)].status3 & !(0b11 << 3)) | (2 << 3);
             self.sure_hit_by[opposite(side)] = Some(side);
+        }
+    }
+    /// SHED TAIL's way in (sim/pokemon.ts copyVolatileFrom for the one volatile `substitute`): the newcomer has the SUBSTITUTE with the HP it had and nothing else
+    /// of the one that left; everything else is a plain coming in (`enter`).
+    pub fn enter_keeping_substitute(&mut self, side: usize, mon: Mon) {
+        let kept = (self.mons[side].status2 & (1 << 24) != 0).then_some(self.substitute_hp[side]);
+        self.enter(side, mon);
+        if let Some(hp) = kept {
+            self.mons[side].status2 |= 1 << 24;
+            self.substitute_hp[side] = hp;
         }
     }
     /// The player's trainer number and name, given by the field as a battle starts (gSaveBlock2Ptr's, which IsOtherTrainer reads).

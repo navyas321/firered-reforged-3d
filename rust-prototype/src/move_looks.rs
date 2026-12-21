@@ -1011,7 +1011,7 @@ mod tests {
             "DEFOG", "DIVE", "DOOM_DESIRE", "DOUBLE_EDGE", "DOUBLE_HIT", "DRACO_METEOR", "DRAGON_ASCENT", "DRAGON_RUSH", "DREAM_EATER",
             "DYNAMIC_PUNCH", "EARTHQUAKE", "EGG_BOMB", "ENCORE", "ERUPTION", "EXPLOSION", "EXTRASENSORY", "EXTREME_SPEED", "FAINT_ATTACK", "FAKE_OUT",
             "FEATHER_DANCE", "FIRE_BLAST", "FIRE_PUNCH", "FIRE_SPIN", "FISSURE", "FLAIL", "FLARE_BLITZ", "FLASH", "FOCUS_BLAST", "FOCUS_PUNCH",
-            "FOLLOW_ME", "FRENZY_PLANT", "FUTURE_SIGHT", "GIGA_IMPACT", "GROWTH", "GUILLOTINE", "GUNK_SHOT", "HAIL", "HAMMER_ARM", "HARDEN", "HAZE",
+            "FOLLOW_ME", "FRENZY_PLANT", "FUTURE_SIGHT", "GIGA_IMPACT", "GROWTH", "GUILLOTINE", "GUNK_SHOT", "HAMMER_ARM", "HARDEN", "HAZE",
             "HEADLONG_RUSH", "HEAD_SMASH", "HEAL_BELL", "HI_JUMP_KICK", "HORN_DRILL", "HURRICANE", "HYDRO_CANNON", "HYDRO_PUMP", "HYPER_BEAM",
             "HYPER_DRILL", "ICE_BEAM", "INFERNO", "INGRAIN", "IRON_DEFENSE", "IRON_TAIL", "JUMP_KICK", "KINESIS", "LAST_RESORT", "LEAF_STORM",
             "LOVELY_KISS", "LUSTER_PURGE", "MAGNITUDE", "MEDITATE", "MEGAHORN", "MEGA_KICK", "MEMENTO", "METEOR_MASH", "METRONOME", "MIND_READER",
@@ -1019,12 +1019,13 @@ mod tests {
             "PRECIPICE_BLADES", "PRESENT", "PSYCHIC", "PSYCHO_BOOST", "PSYCH_UP", "PSYSHOCK", "PSYSTRIKE", "PURSUIT", "QUICK_ATTACK", "RAIN_DANCE",
             "RAPID_SPIN", "REFRESH", "RETURN", "REVERSAL", "ROCK_SMASH", "SACRED_FIRE", "SEISMIC_TOSS", "SELF_DESTRUCT", "SHEER_COLD", "SILVER_WIND",
             "SKULL_BASH", "SKY_ATTACK", "SMELLING_SALT", "SNATCH", "SOLAR_BEAM", "SPIT_UP", "SPLASH", "STONE_EDGE", "STRENGTH", "SUBMISSION",
-            "SUBSTITUTE", "SUPERPOWER", "SWAGGER", "SWALLOW", "SWEET_KISS", "TAUNT", "THRASH", "THUNDER", "TRANSFORM", "TWISTER", "UPROAR",
+            "SUPERPOWER", "SWAGGER", "SWALLOW", "SWEET_KISS", "TAUNT", "THRASH", "THUNDER", "TRANSFORM", "TWISTER", "UPROAR",
             "VITAL_THROW", "VOLT_TACKLE", "WATER_PULSE", "WATER_SPOUT", "WAVE_CRASH", "WEATHER_BALL", "WILL_O_WISP", "WITHDRAW", "WOOD_HAMMER",
             "WRAP", "ZAP_CANNON",
         ];
         assert_eq!(generic, generic_today, "the moves that fall to the generic hit");
+        // D-1280 (Q4): SHED TAIL is paired with SUBSTITUTE by hand, so the two share one look: SUBSTITUTE is a family move now.
         assert_eq!(own, own_today, "the moves with a look of their own");
-        assert_eq!((own.len(), family.len(), generic.len()), (152, 400, 4));
+        assert_eq!((own.len(), family.len(), generic.len()), (150, 402, 4));
     }
 }

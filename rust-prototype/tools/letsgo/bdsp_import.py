@@ -1,6 +1,7 @@
 """Brilliant Diamond importer, the part 0.18.0 builds: models and the nine clips of kinds 152 to 386, one .glb each.
 
-usage: python -I tools/letsgo/bdsp_import.py <Brilliant Diamond RomFS root> <output folder> [--kinds 152-386 | 152,163,248] [--dry-run] [--plain]
+usage: python -I tools/letsgo/bdsp_import.py <Brilliant Diamond RomFS root> <output folder> [--kinds 152-386 | 152,163,248] [--dry-run] [--plain] [--report] [--no-balls]
+       or: python -I tools/letsgo/bdsp_import.py --refresh-numbers <the game's assets folder>      (sizes and strides again from the made models; opens no game file)
        or: python -I tools/letsgo/bdsp_import.py <output folder> --nsp=<game.nsp> [--update-nsp=<update.nsp>] --keys=<prod.keys> --work=<scratch folder> [--hactool=<hactool.exe>]
 
 The RomFS root is the folder holding Data/StreamingAssets/AssetAssistant, unpacked from your own copy of Pokemon Brilliant
@@ -11,6 +12,9 @@ else calls it. By default the finished stages run (bdsp_stages.py): per kind and
 <output>/models/<key>/, the manifest <output>/models/slice-models.json merged beside any Let's Go entries, and <output>/bdsp-report.json
 (per kind and look: every material written or left out with how, the submeshes Unity does not draw, the roles with no clip; the failures).
 --plain keeps the 0.18.0 flat pmNNNN.glb output, with the same per-kind report.
+
+--read-in-place (with --nsp, --update-nsp, --keys, --work): Setup's first step; the reader (bdsp_nsp.py) opens the files in place and writes only what the
+kinds read into <work>/romfs (under 0.8 GB), no copy and no unpack; the stages then run on that folder. Ends 1 with `bdsp: <sentence>` if it cannot.
 
 A game table that cannot be read ends the run with its error before anything is written. A kind that fails to read is listed under `failed`
 in the report and the run goes on with the rest (BD-10); the run then exits 1.
@@ -46,6 +50,11 @@ def parse_kinds(text):
     return sorted(out)
 
 
+# What nothing in the game uses is not made (review of D-1291, one recipe row): the female looks (no rule picks a female model; the table's female HIT row is
+# still read, so its frames stay in the entry) and the Land clip (models.rs plays no landing; Let's Go's models carry none). A test may switch them back on.
+FEMALE_LOOKS = False
+UNUSED_ROLES = ('Land',)
+
 _STAND_IN = {}      # the reader a run in this process uses when it is not bdsp_unity itself (a test's stand-in; it cannot be handed to a worker)
 
 
@@ -66,10 +75,14 @@ def make_variant(unit):
         if st.shiny_problems(v):
             raise ValueError('; '.join(st.shiny_problems(v)))
         for look, row, _ in st.files_of(v):
+            if look.startswith('female') and not FEMALE_LOOKS:
+                continue
             try:
                 sk, meshes, materials, chosen, rep = bu.read_kind(romfs, row)
                 looks[look] = dict(bundle=row['AssetBundleName'], materials=rep['materials'], undrawn_submeshes=rep['undrawn_submeshes'],
                                    missing_roles=rep['missing_roles'])
+                chosen = {r: c for r, c in chosen.items() if r not in UNUSED_ROLES}
+                rep = dict(rep, missing_roles=[r for r in rep['missing_roles'] if r not in UNUSED_ROLES])
                 lacking = [r for r in bc.REQUIRED if r not in chosen]
                 if lacking or not meshes:
                     raise ValueError(('no clip for ' + ', '.join(lacking)) if lacking else 'no mesh could be read')
@@ -101,7 +114,7 @@ def make_variant(unit):
             own = bm.own_height(probe)
         e = st.manifest_entry(v, kept, clips, unit['number'], unit['hit'], speed, female_hits=unit['female_hit'] if v['female'] else None,
                               own_m=round(own, 4), drawn_m=lp.drawn_height(own),
-                              measures=st.measured_fields(kept['normal'][0], v['key'], recorded=[round(speed[r], 4) for r in ('Idle', 'Walk', 'Run')]))   # foot-slide-rate: stride_speed, plant_start_s, clip_warp, clip_rate
+                              measures=dict(st.measured_fields(kept['normal'][0], v['key'], recorded=[round(speed[r], 4) for r in ('Idle', 'Walk', 'Run')]), **st.field_idle_fields(kept['normal'][0])))   # foot-slide-rate: stride_speed, plant_start_s, clip_warp, clip_rate
         # The kind's folder is replaced whole, only when every file is written (st.put_folder).
         st.put_folder(os.path.join(models, v['key']), {v['key'] + dict(st.LOOKS)[look] + '.glb': data for look, (data, _) in kept.items()})
         e['missing_roles'] = missing
@@ -112,7 +125,47 @@ def make_variant(unit):
     return dict(key=v['key'], entry=entry, error=error, looks=looks, blends=blends)
 
 
-def finish(romfs, out, kinds, catalog, bu, bb):
+# The fields stride_speed.measure_glb writes into an entry (a refresh drops the old ones before it writes the new).
+STRIDE_KEYS = ('stride_speed', 'plant_start_s', 'hop_over', 'clip_rate', 'clip_warp', 'field_idle')
+
+
+def numbers_of(unit):
+    """(path, recorded clip_speed) -> what the entry's size and stride come from, measured on the made model as make_variant measures it (the same bytes,
+    the same functions): its own height (rounded as the entry's own_m), the height it is drawn at (Let's Go's rule, drawn_height) and the stride fields.
+    A unit of work for par.run_ordered: no game file is opened."""
+    import bdsp_measure as bm
+    import import_letsgo_pokemon as lp
+    path, recorded = unit
+    own = round(bm.own_height(path), 4)
+    return dict(own=own, drawn=lp.drawn_height(own), measures=dict(st.measured_fields(open(path, 'rb').read(), os.path.basename(path), recorded=recorded), **st.field_idle_fields(open(path, 'rb').read())))
+
+
+def refresh_numbers(assets):
+    """Brilliant Diamond's drawn sizes and strides written again from its made models (Let's Go's Pokemon were made again, and the size rule and the
+    stride measure are theirs): every entry of <assets>/models/slice-models.json that Brilliant Diamond made gets `height`, `scale` and the stride
+    fields measured anew on its own file; nothing else of it changes and no game file and no model is made. Returns how many entries were refreshed."""
+    path = os.path.join(assets, 'models', 'slice-models.json')
+    if not os.path.exists(path):
+        return 0
+    manifest = json.load(open(path, encoding='utf-8'))
+    todo = [e for e in manifest if e.get('source') == 'bdsp' and e.get('bd_key') and e.get('file') and e.get('clip_speed')]
+    units = [(os.path.join(assets, *e['file'].split('/')), list(e['clip_speed'])) for e in todo]
+    for e, made in zip(todo, par.run_ordered(numbers_of, units, memory=True)):
+        if not (made['own'] > 0 and made['drawn'] and made['drawn'] > 0):
+            raise ValueError('%s: a height of %r drawn at %r is no size' % (e['bd_key'], made['own'], made['drawn']))
+        e['height'] = made['drawn']
+        e['scale'] = round(made['drawn'] / made['own'], 5)
+        for k in STRIDE_KEYS:
+            e.pop(k, None)
+        e.update(made['measures'])
+    with open(path + '.tmp', 'w', encoding='utf-8') as f:
+        f.write(st.dumps(manifest))
+    os.replace(path + '.tmp', path)
+    print('bdsp: %d sizes and strides written again from the models already made' % len(todo), flush=True)
+    return len(todo)
+
+
+def finish(romfs, out, kinds, catalog, bu, bb, report=True, balls=True):
     """The finished importer (0.20.0 stages, bdsp_stages.py): per kind and form the normal, shiny and female looks, the model's folder
     models/<key>/ and the manifest slice-models.json beside it, with the game's per-kind numbers and hit frames where the tables read; and the seven
     balls by `bb` (bdsp_balls; the tests give a stand-in, as `bu` stands in for bdsp_unity)."""
@@ -147,7 +200,7 @@ def finish(romfs, out, kinds, catalog, bu, bb):
     def progress(i, unit, made):
         """One line as each variant comes back (the order they finish in is no matter), so a log shows the loop moving and its pace."""
         done[0] += 1
-        print('bdsp: variant %d/%d %s: %s (%.0f s)' % (done[0], len(units), made['key'], 'failed' if made['error'] else 'made', time.time() - t0), flush=True)
+        print('bdsp: variant %d/%d %s: %s (%.0f s)' % (done[0], len(units), made['key'], ('failed: ' + made['error']) if made['error'] else 'made', time.time() - t0), flush=True)
 
     print('bdsp: %d variants to make' % len(units), flush=True)
     for made in par.run_ordered(make_variant, units, n=None if reader else 1, memory=True, finished=progress):
@@ -159,7 +212,7 @@ def finish(romfs, out, kinds, catalog, bu, bb):
             failed[made['key']] = made['error']
     # The seven balls Let's Go has no model of (bdsp_balls.py): one that cannot be read is listed with the failed kinds, never fatal.
     print('bdsp: balls (%.0f s)' % (time.time() - t0), flush=True)
-    ball_entries, ball_failed, ball_reports = bb.write_balls(romfs, models)
+    ball_entries, ball_failed, ball_reports = bb.write_balls(romfs, models) if balls else ([], {}, {})      # a run for some kinds only (--no-balls) leaves the balls it has
     entries += ball_entries
     failed.update(ball_failed)
     os.makedirs(models, exist_ok=True)
@@ -168,17 +221,80 @@ def finish(romfs, out, kinds, catalog, bu, bb):
     os.replace(path + '.tmp', path)
     summary = dict(asked=len(variants), written=len(entries), failed=failed, seconds=round(time.time() - t0, 1),
                    blends=blends, kinds=per_kind, balls=ball_reports)
-    with open(os.path.join(out, 'bdsp-report.json'), 'w', encoding='utf-8') as f:
-        json.dump(summary, f, indent=1)
+    if report:      # a 2 MB file nothing reads: written only when asked for (--report); the failures are in the log lines above and in the last line
+        with open(os.path.join(out, 'bdsp-report.json'), 'w', encoding='utf-8') as f:
+            json.dump(summary, f, indent=1)
     print('bdsp: %d of %d models written (%d balls), %d failed, %.0f s' % (len(entries), len(variants) + len(bb.BALLS), len(ball_entries), len(failed), summary['seconds']))
     return 1 if failed else 0
+
+
+class InPlaceError(Exception):
+    """Reading the game files in place did not work: one plain sentence for the log (never a key, never a path of the keys file)."""
+
+
+_ASSISTANT = 'Data/StreamingAssets/AssetAssistant/'
+
+
+def needed_paths(game):
+    """The RomFS files the stages open: the Pokemon Database and Dpr bundles (with their shared shaders), the Battle table and the seven
+    ball sequences, the seven balls. Nothing else of the game's 18,022 files. Raises InPlaceError when a table is absent."""
+    import bdsp_balls as bb
+    want = set(game.list(_ASSISTANT + 'Pokemon Database/')) | set(game.list(_ASSISTANT + 'Dpr/'))
+    tables = [_ASSISTANT + 'Dpr/masterdatas', _ASSISTANT + 'Battle/battle_masterdatas']
+    for t in tables:
+        if t not in game.files:
+            raise InPlaceError('the game holds no file ' + t.rsplit('/', 1)[1])
+    want.update(tables)
+    want.update(p for s in bb.SEQUENCES for p in game.list(_ASSISTANT + 'Battle/btlv/waza/sequence/' + s) if p.endswith(s))
+    for n, _ in bb.BALLS:
+        want.update(game.list(_ASSISTANT + 'Characters/objects/ob02%02d_00' % n))
+    return sorted(want)
+
+
+def read_in_place(nsp_path, keys_path, work, update_path=None, opener=None, error=None):
+    """Opens the player's game file (and update) in place with bdsp_nsp and writes just the files the stages read into <work>/romfs; returns that
+    folder. Nothing is copied or unpacked; the keys stay in memory. Raises InPlaceError."""
+    if opener is None or error is None:
+        import bdsp_nsp
+        opener, error = opener or bdsp_nsp.open_game, error or bdsp_nsp.NspError
+    dest = os.path.join(work, 'romfs')
+    try:
+        game = opener(nsp_path, keys_path, update_nsp_path=update_path)
+        paths = needed_paths(game)
+        written = game.materialize(paths, dest)
+    except InPlaceError:
+        raise
+    except error as e:
+        raise InPlaceError(str(e))
+    except OSError as e:
+        raise InPlaceError('a file could not be read or written (%s)' % type(e).__name__)
+    except Exception as e:
+        raise InPlaceError('an unexpected %s' % type(e).__name__)
+    print('bdsp: game files read in place (%d files, %.0f MB written)' % (len(paths), written / 1e6), flush=True)
+    return dest
 
 
 def main(argv):
     args = [a for a in argv if not a.startswith('--')]
     flags = [a for a in argv if a.startswith('--')]
+    if '--refresh-numbers' in flags:      # python bdsp_import.py --refresh-numbers <the game's assets folder>: no game file, no model made
+        if len(args) != 1:
+            print(__doc__)
+            return 2
+        refresh_numbers(args[0])
+        return 0
     kinds_text = next((f.split('=', 1)[1] for f in flags if f.startswith('--kinds=')), '%d-%d' % (br.FIRST_KIND, br.LAST_KIND))
     opt = lambda name: next((f.split('=', 1)[1] for f in flags if f.startswith(name + '=')), None)
+    if '--read-in-place' in flags:      # the first step of Setup's stage: only the files the kinds read, into <work>/romfs; the stages run after, on that folder
+        if not opt('--nsp') or not opt('--keys') or not opt('--work'):
+            print(__doc__)
+            return 2
+        try:
+            read_in_place(opt('--nsp'), opt('--keys'), opt('--work'), opt('--update-nsp'))
+        except InPlaceError as e:
+            print('bdsp: ' + str(e))
+            return 1
+        return 0
     if opt('--nsp'):
         # your own game files: hactool opens them into <work>/romfs first (bdsp_romfs.py); then the stages run on that folder
         import bdsp_romfs as rf
@@ -209,7 +325,7 @@ def main(argv):
         return 0
     if '--plain' not in flags:
         import bdsp_balls
-        return finish(romfs, out, kinds, catalog, bu, bdsp_balls)
+        return finish(romfs, out, kinds, catalog, bu, bdsp_balls, report='--report' in flags, balls='--no-balls' not in flags)
     os.makedirs(out, exist_ok=True)
     reports, failed, t0 = {}, {}, time.time()
     for k in sorted(rows):

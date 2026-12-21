@@ -173,6 +173,12 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
     done, running, pending = set(), {}, list(range(len(parts)))
     made_maps, asked = set(), set()     # the maps of the parts made and done; the parts `keep` was asked about
     lock = threading.Lock()
+    # KEEP-GOING (dev line imports only: FR3D_FIELD_KEEP_GOING=1; Setup never sets it, and without it nothing below differs from a run that stops at the first
+    # failed part): a failed part does not end the run. Its maps are said "field: FAILED <maps> rc <code>" and collected, a part that waits for it goes on as
+    # if it were done (it reads that part's files as they lie in `out`: the dev run starts from a copy of the last release's assets), every other part is made,
+    # and at the end the run raises once, naming every failed map, after writing <work>/field-failed.json.
+    keep_going = os.environ.get('FR3D_FIELD_KEEP_GOING') == '1'
+    failed = []                     # (maps, return code) of the parts that failed under keep-going
     begun = [0]
     map_times = []                  # (map, seconds, peak bytes, models) from each map's "field time:" line, for the table of the slowest
     # Where the run's time goes (row setup-takes-68-min-areas-stage-46: measured first, nothing cut by a guess): per part when it began and how long it
@@ -333,6 +339,16 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
                 code = running[j][0].poll()
                 if code is None:
                     continue
+                if code != 0 and keep_going:
+                    kill_part(running[j][0])
+                    running[j][1].join(10)
+                    running.pop(j)[5].close()
+                    shutil.rmtree(os.path.join(work, 'part%d' % j), ignore_errors=True)
+                    failed.append((list(parts[j]), code))
+                    done.add(j)                 # the parts that wait for it go on, reading its files as they lie
+                    with lock:
+                        say('field: FAILED %s rc %d' % (' '.join(parts[j]), code))
+                    continue
                 if code != 0:
                     kill_part(running[j][0])      # its pool workers may hold the pipe open: they go too, the reader ends, the run fails at once
                     running[j][1].join(10)
@@ -365,3 +381,8 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
                 manifest[m] = entries[m]
     with open(manifest_path, 'w') as f:
         json.dump(manifest, f, indent=1)
+    if failed:
+        maps = [m for ms, _ in failed for m in ms]
+        with open(os.path.join(work, 'field-failed.json'), 'w', encoding='utf-8') as f:
+            json.dump(maps, f, indent=1)
+        raise subprocess.CalledProcessError(failed[0][1], 'the scenery part of %s' % ', '.join(maps))

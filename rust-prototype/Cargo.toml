@@ -1,7 +1,7 @@
 [workspace]
-members = ["app", "app-base"]
+members = ["app", "app-base", "import-lines"]
 # A bare cargo command at rust-prototype covers the lib package and the game app, as it did when they were one package.
-default-members = [".", "app", "app-base"]
+default-members = [".", "app", "app-base", "import-lines"]
 
 # The one version of the whole workspace: the line the release pull request bumps, CI checks against ../VERSION and Setup's test reads.
 [workspace.package]
@@ -24,6 +24,7 @@ name = "firered-core-check"
 path = "src/core_check.rs"
 
 [dependencies]
+fr3d-import-lines = { path = "import-lines" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

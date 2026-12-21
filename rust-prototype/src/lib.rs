@@ -30,7 +30,7 @@ pub const REPO_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
 /// reports and crash log carry it).
 pub const COMMIT: &str = env!("FR3D_COMMIT");
 /// Setup's recipe table (D-1039): the row files of installer/recipes, joined by build.rs into the build's own output folder; in no commit.
-pub const RECIPES: &str = include_str!(concat!(env!("OUT_DIR"), "/recipes.json"));
+pub use fr3d_import_lines::RECIPES;
 /// The stamp as the exe's own bytes carry it, between a fixed opening and a closing bracket (smoke_report.rs keeps it in the exe).
 pub const BUILD_STAMP: &str = concat!("FR3D-BUILD-STAMP[", env!("FR3D_COMMIT"), "]");
 /// The data file the RUNNING game reads (world.json, art.json, battle_all.json): from the one data set (`FR3D_GAME_DATA`, the folder

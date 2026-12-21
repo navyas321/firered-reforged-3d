@@ -177,11 +177,11 @@ pub mod castform {
             return (!is(&types, TYPE_NORMAL)).then_some(Look::Normal);
         }
         let mut change = None;
-        if weather & (crate::engine::WEATHER_RAIN | crate::engine::WEATHER_SUN | crate::engine::WEATHER_HAIL) == 0 && !is(&types, TYPE_NORMAL) {
+        if weather & (crate::engine::WEATHER_RAIN | crate::engine::WEATHER_SUN | crate::engine::WEATHER_HAIL | crate::engine::WEATHER_SNOW) == 0 && !is(&types, TYPE_NORMAL) {
             types = [TYPE_NORMAL; 2];
             change = Some(Look::Normal);
         }
-        for (bits, look) in [(crate::engine::WEATHER_SUN, Look::Sunny), (crate::engine::WEATHER_RAIN, Look::Rainy), (crate::engine::WEATHER_HAIL, Look::Snowy)] {
+        for (bits, look) in [(crate::engine::WEATHER_SUN, Look::Sunny), (crate::engine::WEATHER_RAIN, Look::Rainy), (crate::engine::WEATHER_HAIL, Look::Snowy), (crate::engine::WEATHER_SNOW, Look::Snowy)] {
             if weather & bits != 0 && !is(&types, look.type_id()) {
                 types = [look.type_id(); 2];
                 change = Some(look);
