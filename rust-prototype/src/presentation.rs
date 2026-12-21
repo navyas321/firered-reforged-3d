@@ -7520,6 +7520,50 @@ mod tests {
         assert_eq!(got, vec![true, false, false, false], "the cupboard under the eye, not a low desk, not one off the line, not one behind him");
     }
 
+    /// celadon-rooms-2: how many built rooms have a piece higher than RED's chest on the camera's side of a walked cell. Over the game's own plans
+    /// (`rooms::plan`) and the heights of the pieces Setup made (rooms.json: set FIRERED_ROOMS_JSON to its path; without it the count is not made).
+    /// RED on each walked cell, the eye 2.4 behind him on each of the four sides and 1.86 up, as in Celadon condo 3F.
+    #[test]
+    fn rooms_with_a_piece_higher_than_his_chest_on_the_cameras_side_of_a_walked_cell() {
+        use firered_native_prototype::rooms::{self, Class};
+        let Some(path) = std::env::var_os("FIRERED_ROOMS_JSON") else {
+            eprintln!("FIRERED_ROOMS_JSON is not set: the rooms' piece heights are made by Setup; nothing counted");
+            return;
+        };
+        let made: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut hit: Vec<String> = Vec::new();
+        let mut rooms_seen = 0;
+        for m in world.maps.iter().filter(|m| m.indoor && rooms::built(m)) {
+            let Some(room) = made["rooms"].get(m.source.as_str()) else { continue };
+            rooms_seen += 1;
+            let plan = rooms::plan(m);
+            let top_of = |kind: &str| room["pieces"][kind]["y"][1].as_f64().unwrap_or(0.) as f32;
+            let tall: Vec<(rooms::Rect, f32)> = plan.pieces.iter().filter(|p| p.class == Class::Piece).map(|p| (p.rect, top_of(&p.kind))).filter(|(_, t)| *t > CHEST).collect();
+            if tall.is_empty() {
+                continue;
+            }
+            let blocked: Vec<Cell> = plan.pieces.iter().filter(|p| p.class == Class::Piece).flat_map(|p| p.cells.clone()).collect();
+            let walked = plan.floor.iter().filter(|c| !blocked.contains(c));
+            let mut found = false;
+            'cells: for c in walked {
+                let head = Vec3::new(c.0 as f32, 1.15, c.1 as f32);
+                for (dx, dz) in [(0., 2.4), (0., -2.4), (2.4, 0.), (-2.4, 0.)] {
+                    let eye = Vec3::new(head.x + dx, 1.86, head.z + dz);
+                    if cut_pieces(&tall, eye, head).contains(&true) {
+                        found = true;
+                        break 'cells;
+                    }
+                }
+            }
+            if found {
+                hit.push(m.id.clone());
+            }
+        }
+        eprintln!("{} of {} built rooms have such a piece: {hit:?}", hit.len(), rooms_seen);
+        assert!(hit.iter().any(|id| id == "celadon_condo_3f"), "Celadon condo 3F, the room the rule is made for");
+    }
+
     /// What a built room hides while it stands between the eye and RED, as `spawn_room` marks it (`CutWall`): each full-height wall run
     /// (rooms::cut_runs) and the pane of each way out in a full-height wall, with how high each stands.
     fn cut_footprints(m: &firered_native_prototype::Map, plan: &firered_native_prototype::rooms::Plan) -> Vec<(firered_native_prototype::rooms::Rect, f32)> {
