@@ -33,7 +33,6 @@ def setup(tmp_path, monkeypatch, sizes):
     monkeypatch.setattr(imp, 'MAPS', {})
     monkeypatch.setattr(par, 'workers', lambda units=None, memory_each=0: 1)
     monkeypatch.setattr(over_neighbour, 'Heights', lambda out_: type('H', (), {'get': lambda self, m: {}})())
-    monkeypatch.setattr(imp, 'BORDER_HEIGHTS', {})
 
     def levels(fm, maps, heights, owners=None):
         # one cell per neighbour: (0, 0) is n1's, (1, 0) is n2's

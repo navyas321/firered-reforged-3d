@@ -7045,17 +7045,12 @@ def border_pass_size(out, scenes):
     return sum(os.path.getsize(f) for f in (os.path.join(out, os.path.basename(e['path'])) for e in scenes) if os.path.exists(f))
 
 
-BORDER_HEIGHTS = {}
-
-
 def border_unit(unit):
     """One map of the border pass in a worker process: ([log lines], {scene path: sha256 of the file as left} (empty when the map has nothing to cut)).
     The files of the map are held in memory for all its neighbours' cuts and written once at the end (glb_stage), with the bytes the separate writes left."""
     out, m, scenes = unit
     maps_ = pool_maps()
-    heights = BORDER_HEIGHTS.get(out)
-    if heights is None:
-        heights = BORDER_HEIGHTS[out] = over_neighbour.Heights(out)
+    heights = over_neighbour.Heights(out)      # the map's own, read as it is now: neighbours' height files are never written by this pass
     if heights.get(m) is None:
         return [], {}
     owners = {}
