@@ -831,6 +831,7 @@ def bank_material(files, top_level, bed=False, island=False):
     near_src = {}
     floor = collections.Counter()
     floor_src = {}
+    own_floor = {}                                  # a made island's own flat ground pictures (sand first, then rock), wherever they lie
     for f in files:
         for _, mat, t in world_fit.glb_triangles(f, materials=True):
             own = (mat or '').split('|')[0]
@@ -842,6 +843,8 @@ def bank_material(files, top_level, bed=False, island=False):
             n = [(t[1][k] - t[0][k]) for k in range(3)], [(t[2][k] - t[0][k]) for k in range(3)]
             nx, ny, nz = (n[0][1] * n[1][2] - n[0][2] * n[1][1], n[0][2] * n[1][0] - n[0][0] * n[1][2], n[0][0] * n[1][1] - n[0][1] * n[1][0])
             ln = math.sqrt(nx * nx + ny * ny + nz * nz)
+            if bed and island and own in ('sevii_floor_sand', 'sevii_floor_rock'):
+                own_floor.setdefault(own, f)
             if bed and ln > 1e-9 and abs(ny) / ln > 0.9 and max(v[1] for v in t) <= top_level + 0.05 and not (own.startswith('grass') and not any(k in own for k in ('soil', 'sand', 'cliff', 'rock'))):
                 floor[own] += 1                     # BUG-b2b70abb: Let's Go's own flat ground under the water
                 floor_src.setdefault(own, f)
@@ -854,8 +857,12 @@ def bank_material(files, top_level, bed=False, island=False):
                     near_src.setdefault(own, f)
     if not seen and island:
         seen, src = near, near_src
-    if floor and seen and seen.most_common(1)[0][0].startswith('cliff'):
+    cliffy = bool(seen) and seen.most_common(1)[0][0].startswith(('cliff', 'sevii_cliff'))
+    if floor and cliffy:
         seen, src = floor, floor_src                # a bed in a CLIFF picture (its stripes laid flat) wears the floor Let's Go draws under the water instead
+    elif cliffy and own_floor:                      # a made island has none under its water: its own sand, else its own rock floor (BUG-b2b70abb, Sevii)
+        pick = 'sevii_floor_sand' if 'sevii_floor_sand' in own_floor else 'sevii_floor_rock'
+        seen, src = collections.Counter({pick: 1}), own_floor
     if not seen:
         return None
     own = seen.most_common(1)[0][0]
