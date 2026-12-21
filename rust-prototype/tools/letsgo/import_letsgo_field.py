@@ -47,6 +47,8 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, mips, standing_glb  # noqa: E402
 import stand_in  # noqa: E402
+import walk_ground  # noqa: E402
+import ground_cut  # noqa: E402
 import decal_ground  # noqa: E402
 import cliff_mesh  # noqa: E402
 import scene_ground  # noqa: E402
@@ -3298,9 +3300,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # no ground under it, nor does the game fill any), so the seam is levelled to the deck and the player walks on it.
     for md in md_list:
         md['bridge_skip'] = lambda x, z: False      # CE-10: a bridge piece is never cut at a seam between two models of one frame
+        md['deck'] = set()      # rule W: a bridge's deck samples are the walk, as they are
         for (j, i), y in deck_surface(models.aparts(md['bridge_rec']), maps[mid], md['res'], md['bridge_skip']).items():
             md['grid'][j][i] = y
             md['holes'][j][i] = False
+            md['deck'].add((i, j))
     # SV-B: the donor, standing in for a model of the map's own: never drawn as one (md_list stays empty), asked where a model's
     # buildings, things and sea are.
     stand = []
@@ -3357,6 +3361,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     band_residuals = None      # D-1016 (b): the blend of the model's own ground, which its ground pieces in the band take too
     seam_walk = seam_low = None      # CE-3c, SF-9f: what the seams did to the walk and to the ground (seam_fields), a model-ground map's only
     map_offset = 0.0
+    walk_changed, walk_holes = set(), set()      # rule W: the samples (i, j) whose height it changed, and the walk holes
     bridge_o = 0.0      # CE-3: how far the bridge's geometry moves (tiles): the map's offset, never the ground's per-sample change (CE-3c: but what the seams did to the walk, on a model-ground map)
     if firered:
         res, new = terrain.firered_ground(fm['tiles'], 0.0, 8, south=({z for x, z, d in ledge_cells(fm) if d == (0, 1)} if north else None))  # 8 per tile: steep terrace faces
@@ -3380,6 +3385,21 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         if not cave:
             stairs_slope(fm, grid, res, log)
     else:
+        # Rule W (vp-ground-walk-level, D-1273): a walked cell reads Let's Go's walk ground only (up-facing, not under its water), a gap takes the nearest
+        # walk ground through walked cells and is a hole for the game. It runs after the choice of ground above (which reads the ledges as the model has them).
+        if not cave and not area_rules.harbour(fm) and mid not in HARBOURS:
+            wcells = walk_ground.walk_cells(fm)
+            for md in md_list:
+                wanted = [[walk_ground.sample_cell(i, j, res) in wcells for i in range(w * res)] for j in range(h * res)]
+                walk = walk_ground.walk_grid(walk_ground.walk_tris(md['rec']['m'], md['root'], w, h), res, w * res, h * res, wanted,
+                                             terrain.water_mask([md['rec']['m']], md['root'], w, h, res))
+                own = lambda i, j, md=md: not area_rules.beyond(md['seam'], (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5)
+                ch, ho = walk_ground.level(fm, md['grid'], res, walk, wcells, own=own, keep=lambda i, j, md=md: (i, j) in md.get('deck', ()))
+                walk_changed |= ch
+                walk_holes |= ho
+            if walk_changed or walk_holes:
+                own_grid = join_heights(md_list, res, w, h)
+                log(f'{mid}: rule W: {len(walk_changed)} walked sample(s) read the walk ground instead of what lies over or under it, {len(walk_holes)} walk hole(s) the game draws')
         # S-1: a model's own ground is levelled to its neighbours like FireRed's (the same edge_level, the same
         # blend); S-2: its ledges are given FireRed's drop. Where that reshapes the ground, the model's ground is
         # taken away and the game draws the height map there (the holes below), one level kept as an offset.
@@ -3416,7 +3436,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             # follows it), for the bridges and the area's sea, which are drawn from the model and move with the map as a whole (CE-3, SF-9e)
             still = without_seams(fm, level, res)
             seam_walk, seam_low = seam_fields(fm, [[a - b for a, b in zip(ra, rb)] for ra, rb in zip(grid, still)], res)
-        diff = [[abs(a - b) > 0.004 for a, b in zip(ra, rb)] for ra, rb in zip(grid, level)]
+        diff = [[abs(a - b) > 0.004 or (i, j) in walk_changed for i, (a, b) in enumerate(zip(ra, rb))] for j, (ra, rb) in enumerate(zip(grid, level))]      # rule W's change is a reshaping too
         if any(any(r) for r in diff) and cave and MAPS.get(mid, {}).get('terraced'):
             # MC-10: a cave's levelled floor is the model's own floor bent to it (convert's `bend`): its triangles and its walls' feet follow the
             # levelled ground vertex by vertex, so none is taken away and the game fills no hole.
@@ -4261,6 +4281,16 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         sky_ground_max = (max(max(row) for row in old) if old else 0.0) + md['offset'] + map_offset
         trim = md.get('trim') or set()
         fence_trim = md.get('fence_trim') or set()
+        # vp-ground-cut (rule D, VP-GROUND-DESIGN section 3): on an outdoor map the ground the game redraws is cut EXACTLY along the marked samples
+        # (not dropped by its middle), a wall goes with the top it holds up, and a blocked cell keeps its ground (the mark stops at the walked cell's
+        # edge). `cut_mark` is that mark; its squares go to the cut below, and its samples are the holes (`md['cut_mark']`, read at the holes).
+        cut_mark = ground_cut.walk_only(reshaped, res, lambda cx, cz: area_rules.walkable(fm, cx, cz)) if reshaped is not None and not md['cave'] else None
+        md['cut_mark'] = cut_mark
+        mark_squares_model = ground_cut.mark_squares(cut_mark, res, (tx, tz, s)) if cut_mark is not None else []
+        walls_gone = set()
+        if cut_mark is not None:
+            tile_squares = ground_cut.Squares(ground_cut.mark_squares(cut_mark, res))
+            walls_gone = terrain.wall_keys_that_go(md['rec']['m'], md['root'], False, lambda tri, sq=tile_squares: ground_cut.fully_cut(tri, sq))
         def drop(name, c, seam=md['seam'], tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes, trim=trim, fence_trim=fence_trim):
             x, z = c[0] * s + tx, c[1] * s + tz
             # C39 (Q1, 12-08): a tree, hedge or boulder is judged at a seam by its foot (gf2glb.tri_info's last): the model on the foot's side
@@ -4282,7 +4312,12 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 return False                                                 # CE-3: under a bridge; CE-5: a fountain's own water
             if kind == 'water' and (firered or not water_on(c, tx, tz, wet)):
                 return True                                                  # SF-9; on FireRed's own ground the game draws its water cells
+            if cut_mark is not None and c[4] is None and terrain.is_ground(name, cave) and ground_cut.layer_past_edge_goes(cut_mark, grid, res, w, h, sx, sz, c[2] * s + md['offset'] + map_offset):
+                return True                                                  # rule D 4: a layer past the edge goes with the ground it stood on
             if reshaped is not None and terrain.is_ground(name, cave) and in_reshaped(sx, sz):
+                if cut_mark is not None and c[4] is None:
+                    # rule D: ground is cut at the mark's outline below (nothing is dropped by its middle); a wall is judged with its top
+                    return area_rules.tri_key(c[0], c[1], c[2]) in walls_gone
                 return True                                                  # S-1, S-2: the height map draws it (Q1: a boulder of a ground
                                                                              # material, rock01_com_grass01_com, goes or stays whole by its foot)
             if firered and terrain.is_ground(name, cave):
@@ -4315,12 +4350,12 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         seat_keys = {(p['group'], p['first']) for p in rec['wparts'] if world_fit.is_sign(p, md['cave'])}
         # D-1016 (a): the ground pieces of this model are cut exactly at the map's edge over every cell its neighbour draws the ground of (tile
         # = model * SCALE + root: the cut is made in the model's own units, as a ladder's opening is). (b): its ground pieces in the band take the blend.
-        cuts = list(md.get('open_cut') or [])
+        cuts = list(md.get('open_cut') or []) + mark_squares_model
         if not md['cave']:
             fs, fx, fz = Fraction(SCALE), Fraction(tx), Fraction(tz)
             cuts += [((x0 - fx) / fs, (x1 - fx) / fs, (z0 - fz) / fs, (z1 - fz) / fs) for x0, x1, z0, z1 in edge_squares]
         cut_ground = ((lambda n, ny, cave=md['cave']: terrain.is_ground(n, cave) or (cave and scenery_kinds.kind(n) == 'rock' and scenery_kinds.is_floor_face(n, ny, cave)))
-                      if md['cave'] else (lambda n, ny: seam_cut_material(n))) if cuts else None
+                      if md['cave'] else (lambda n, ny, marked=bool(mark_squares_model): seam_cut_material(n) and not (marked and scenery_kinds.standing_piece(n) == 'boulder'))) if cuts else None
         band = (lambda x, z, tx=tx, tz=tz: blend_at(fm, band_residuals, x * s + tx, z * s + tz) / s) if band_residuals else None
         gf2glb.SEATED[0] = 0
         info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, water_lift=own_water_lift(md.get('own_sea'), (bridge_o if firered else md['offset'] + map_offset), bool(border_sea_cells(fm, maps, open_edge=True) & set(W_cells))),
@@ -4403,6 +4438,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     if not firered:
         holes = [[False] * (w * res) for _ in range(h * res)]
         water = [[False] * (w * res) for _ in range(h * res)]
+        mark_holes = [[False] * (w * res) for _ in range(h * res)]
         for md in md_list:
             mask = terrain.water_mask([md['rec']['m']], md['root'], w, h, res)
             for j in range(h * res):
@@ -4411,7 +4447,15 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     water[j][i] = water[j][i] or mask[j][i]
                     if not area_rules.beyond(md['seam'], x, z):
                         holes[j][i] = md['holes'][j][i]
-            if reshaped is not None:
+            if reshaped is not None and md.get('cut_mark') is not None:
+                # rule D (vp-ground-cut): the holes are the marked samples of walked cells and no other (the ground is cut exactly there); a hole
+                # the water rule below would take away from beside Let's Go's water stays one (13 walked cells of Route 22's pond drew nothing).
+                for j, row in enumerate(ground_cut.holes_of_mark(md['cut_mark'])):
+                    for i, on in enumerate(row):
+                        if on and j < h * res and i < w * res and not area_rules.beyond(md['seam'], (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5):
+                            holes[j][i] = True
+                            mark_holes[j][i] = True
+            elif reshaped is not None:
                 gone_fp = terrain.ground_footprint(md['rec']['m'], md['root'], w, h, res, lambda x, z: in_reshaped(x, z), md['cave'])
                 for j in range(h * res):
                     for i in range(w * res):
@@ -4420,7 +4464,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         wetr = [[any(water[jj][ii] for jj in range(max(0, j - 1), min(len(water), j + 2))
                      for ii in range(max(0, i - 1), min(len(water[0]), i + 2))) for i in range(len(water[0]))] for j in range(len(water))]
         # CE-3: the game fills no ground under a bridge (the river runs there, or the deck is the ground).
-        holes = [[holes[j][i] and not wetr[j][i] and (i // res, j // res) not in bridge_cells for i in range(len(holes[0]))] for j in range(len(holes))]
+        holes = [[holes[j][i] and (mark_holes[j][i] or not wetr[j][i]) and (i // res, j // res) not in bridge_cells for i in range(len(holes[0]))] for j in range(len(holes))]
+        for i, j in walk_holes:      # rule W: a walk hole is a hole for the game whatever Let's Go's water mask says
+            if (i // res, j // res) not in bridge_cells:
+                holes[j][i] = True
         if cave:
             # MC-3: Let's Go's opening round a ladder stays drawn: the game does not fill it (the walking height is the ground's).
             for j in range(h * res):
@@ -4773,6 +4820,14 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     for f in heights['fill']:
         if f.get('drawn'):
             heights['cover'][f['cell'][1]][f['cell'][0]] = 1.0
+    # vp-cobble-rest (D-1273, G3): a stone cell the model's own wall (rock or building pieces) lies on is covered by it: the game stands its kit cube only where nothing of
+    # the model's lies. Cover counts the area a piece fills, so a thin cliff piece along a cell left it under half and the cube stood in front of it too.
+    model_wall = area_rules.stone_cells_a_model_wall_touches(
+        fm, heights['cover'], [tuple((v[0], v[2]) for v in t) for p_, m_, t in mat_tris if scenery_kinds.kind(m_, cave) in ('rock', 'building') and not world_fit.walk_through(p_)])
+    for x, z in model_wall:
+        heights['cover'][z][x] = 1.0
+    if model_wall:
+        log(f'{mid}: {len(model_wall)} stone cell(s) FireRed blocks that the models own wall lies on are covered by it: the game stands no cube there')
     if holes is not None and lane:
         # R17: the census counts the fence the fills WROTE (drawn: a Let's Go thing in <map>_fills.glb), so it is read here, after place_fills.
         lane_census(mid, fm, lane['table'], rail_fenced, heights['holes'], res, log,

@@ -5,7 +5,9 @@ import json
 import os
 
 PROTO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-MACHINE = "t007r06/t007r0601_00:machine#1"      # the Cerulean Center's healing machine
+# D-1285 (the owner, 2026-12-20: the Centers' machinery is wrong): the healing machine is no longer the rack slice 0.17.2 copied into every Center
+# (t007r06 machine#1, the owner's 12-05 pick); it is Let's Go's own kit machine by the kind table's rule (test_center_machines.py), so no Center has a
+# hand row or a pin for it. The PC half of this test is unchanged.
 PC = "r025r01/r025r0101_00:pc01_1"              # the Cerulean Center's PC: the real computer with its desk
 
 
@@ -32,7 +34,11 @@ def test_every_center_draws_the_cerulean_machine_and_pc():
         for e in plans[room]:
             if e["kind"] not in checked:
                 continue
-            want = MACHINE if e["kind"] == "healing machine" else PC
+            want = PC
+            if e["kind"] == "healing machine":
+                assert hand_piece(rooms["corrections"], room, min(map(tuple, e["cells"]))) == [], f"{room}: a hand row for the healing machine"
+                checked["healing machine"] += 1
+                continue
             cell = min(map(tuple, e["cells"]))
             if room == "CeruleanCity_PokemonCenter_1F":
                 continue                       # the reference itself
@@ -40,10 +46,10 @@ def test_every_center_draws_the_cerulean_machine_and_pc():
             assert hand == [want], f"{room}: {e['kind']} at {cell}: hand piece {hand}, want {want}"
             checked[e["kind"]] += 1
     cer = pins["CeruleanCity_PokemonCenter_1F"]["pieces"]
-    assert cer["healing machine"]["source"] == MACHINE and cer["PC"]["source"].startswith(PC)
+    assert cer["PC"]["source"].startswith(PC)
     for room, d in pins.items():
         if room in centers() and "PokemonCenter" in room:
-            for kind in ("healing machine", "PC"):
+            for kind in ("PC",):
                 if kind in d["pieces"]:
                     assert d["pieces"][kind] == cer[kind], f"{room}: pinned {kind} differs from Cerulean's: {d['pieces'][kind]}"
     print("Centers checked:", checked)
