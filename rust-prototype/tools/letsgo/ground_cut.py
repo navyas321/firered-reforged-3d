@@ -1,0 +1,145 @@
+"""vp-ground-cut (rule D, FB\\design\\VP-GROUND-DESIGN.md section 3): ground the importer moved and the game redraws is cut EXACTLY along the outline of
+the marked samples, a wall goes or stays with its top, and a blocked cell keeps its ground. Pure helpers (no model, no map): the importer
+(import_letsgo_field.py) feeds them its mark (`reshaped`), its walked cells and a model's triangles.
+
+A sample (i, j) of a map's grid (`res` samples to a tile) is the square [i/res - 0.5, (i + 1)/res - 0.5] x [j/res - 0.5, (j + 1)/res - 0.5] in tile
+coordinates; its middle is ((i + 0.5)/res - 0.5, (j + 0.5)/res - 0.5) (terrain.cover)."""
+from fractions import Fraction
+
+
+def walk_only(mark, res, walked):
+    """The mark with every sample on a cell `walked(cell_x, cell_z)` says is not walked taken out (rule D 3): a change made for the walk stops at the
+    walked cell's edge and a blocked cell keeps its own ground. A sample (i, j) stands in cell (i // res, j // res)."""
+    return [[bool(on) and bool(walked(i // res, j // res)) for i, on in enumerate(row)] for j, row in enumerate(mark)]
+
+
+def mark_squares(mark, res, root=(0, 0, 1)):
+    """The marked samples as squares (x0, x1, z0, z1) in the model's units (tile = model * s + t, root = (tx, tz, s)), exact (Fractions), a run of
+    marked samples along a row being one square: the shape `gf2glb.cut_outside_squares` cuts a ground triangle by (nothing dropped by its middle)."""
+    tx, tz, s = (Fraction(v) for v in root)
+    out = []
+    for j, row in enumerate(mark):
+        i = 0
+        while i < len(row):
+            if not row[i]:
+                i += 1
+                continue
+            k = i
+            while k < len(row) and row[k]:
+                k += 1
+            x0, x1 = Fraction(i, res) - Fraction(1, 2), Fraction(k, res) - Fraction(1, 2)
+            z0, z1 = Fraction(j, res) - Fraction(1, 2), Fraction(j + 1, res) - Fraction(1, 2)
+            out.append(((x0 - tx) / s, (x1 - tx) / s, (z0 - tz) / s, (z1 - tz) / s))
+            i = k
+    return out
+
+
+def holes_of_mark(mark):
+    """The hole samples (where the game draws its own sheet) are the marked samples and no other (rule D 1: today every sample under a dropped
+    triangle). A copy, in the shape the importer keeps its holes."""
+    return [[bool(on) for on in row] for row in mark]
+
+
+def _key(p):
+    return (round(p[0], 3), round(p[1], 3), round(p[2], 3))
+
+
+def _normal_y(tri):
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = tri
+    ux, uy, uz = bx - ax, by - ay, bz - az
+    vx, vy, vz = cx - ax, cy - ay, cz - az
+    nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+    length = (nx * nx + ny * ny + nz * nz) ** 0.5
+    return abs(ny) / length if length else 0.0
+
+
+def walls_that_go(tris, covered, flat=0.65):
+    """Rule D 2: which of `tris` (each three (x, y, z) points, tile units) are walls that go. A wall (a triangle whose normal leans over: |ny| under
+    `flat`) is never judged alone: the walls that meet along an edge are one face, and a face has the flat triangles that meet its highest edge as its
+    tops. The face goes if it has a top and every top is `covered(tri)` (the mark covers it wholly: it is cut away), and stays otherwise, whatever
+    the mark under the wall itself: no top is left without its wall and no wall without its top. Returns the set of indices into `tris`."""
+    n = len(tris)
+    steep = [_normal_y(t) < flat for t in tris]
+    edges = {}
+    for i, t in enumerate(tris):
+        keys = [_key(p) for p in t]
+        for a in range(3):
+            e = tuple(sorted((keys[a], keys[(a + 1) % 3])))
+            edges.setdefault(e, []).append(i)
+    parent = list(range(n))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    for e, who in edges.items():
+        walls = [i for i in who if steep[i]]
+        for other in walls[1:]:
+            parent[find(other)] = find(walls[0])
+    faces = {}
+    for i in range(n):
+        if steep[i]:
+            faces.setdefault(find(i), []).append(i)
+    gone = set()
+    for members in faces.values():
+        shared = {}
+        for e, who in edges.items():
+            if any(i in members for i in who):
+                for j in who:
+                    if not steep[j]:
+                        shared.setdefault(j, []).append(max(e[0][1], e[1][1]))
+        if not shared:
+            continue
+        top_edge = max(max(v) for v in shared.values())
+        tops = [j for j, v in shared.items() if max(v) >= top_edge - 1e-6]
+        if tops and all(covered(tris[j]) for j in tops):
+            gone.update(members)
+    return gone
+
+
+class Squares:
+    """Squares (x0, x1, z0, z1) held by the tile cells (of `cell` units) they touch, so a triangle asks for the few it can meet."""
+
+    def __init__(self, squares, cell=2.0):
+        self.cell = cell
+        self.at = {}
+        for sq in squares:
+            for cx in range(int(sq[0] // cell), int(sq[1] // cell) + 1):
+                for cz in range(int(sq[2] // cell), int(sq[3] // cell) + 1):
+                    self.at.setdefault((cx, cz), []).append(sq)
+
+    def near(self, xz):
+        x0, x1 = min(p[0] for p in xz), max(p[0] for p in xz)
+        z0, z1 = min(p[1] for p in xz), max(p[1] for p in xz)
+        seen, out = set(), []
+        for cx in range(int(x0 // self.cell), int(x1 // self.cell) + 1):
+            for cz in range(int(z0 // self.cell), int(z1 // self.cell) + 1):
+                for sq in self.at.get((cx, cz), ()):
+                    if id(sq) not in seen and sq[0] < x1 and sq[1] > x0 and sq[2] < z1 and sq[3] > z0:
+                        seen.add(id(sq))
+                        out.append(sq)
+        return out
+
+
+def fully_cut(tri, squares):
+    """Whether the cut leaves nothing of `tri` (three (x, y, z) points): the squares (a `Squares`) cover it whole, so the top it is goes."""
+    import gf2glb
+    xz = [(p[0], p[2]) for p in tri]
+    near = squares.near(xz)
+    if not near:
+        return False
+    pieces, changed = gf2glb.cut_outside_squares(xz, near)
+    return bool(changed) and not pieces
+
+
+def layer_past_edge_goes(mark, grid, res, width, height, x, z, y, over=0.25):
+    """Rule D 4 (Route 22's north-east corner): a ground layer standing PAST the map's edge (its middle (x, z) tile units outside the map, `y` its height)
+    that stood on ground taken away inside the map goes with it: the map's edge sample it stands over (the nearest sample inside) is marked, and the
+    layer stands more than `over` above the height the game draws there (`grid`), so nothing carries it. A layer on the level of the ground it stands
+    on, or over an edge sample that is not marked, stays."""
+    if -0.5 <= x <= width - 0.5 and -0.5 <= z <= height - 0.5:
+        return False
+    i = min(max(int((x + 0.5) * res // 1), 0), width * res - 1)
+    j = min(max(int((z + 0.5) * res // 1), 0), height * res - 1)
+    return bool(mark[j][i]) and y > grid[j][i] + over

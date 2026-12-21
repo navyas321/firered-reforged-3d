@@ -491,7 +491,7 @@ mod tests {
                 leaving.push(id.as_str());
             }
         }
-        assert!(total >= 536, "{total}");
+        assert!(total >= 556, "{total}");
         for quiet in ["MOVE_TACKLE", "MOVE_SCRATCH", "MOVE_QUICK_ATTACK", "MOVE_THUNDERBOLT", "MOVE_SURF", "MOVE_EARTHQUAKE", "MOVE_ICE_BEAM", "MOVE_PSYCHIC", "MOVE_SLASH"] {
             assert!(!leaving.contains(&quiet), "{quiet} leaves a mark");
         }

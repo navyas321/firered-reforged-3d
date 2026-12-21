@@ -136,6 +136,28 @@ pub(super) struct Art {
 /// D-562: one piece of the light that fills a way out of a room (a floor slab and an upright pane); the hour sets its colour.
 #[derive(Component)]
 pub(super) struct ExitLight;
+/// vp-room-exit-pane (G21): the upright pane of a way out, which stands at the opening's outer edge. `at` is its centre in the world and `out` the
+/// step from the mat to the opening (the way out): the pane is daylight to be seen from inside the room, looking out.
+#[derive(Component)]
+pub(super) struct ExitPane {
+    out: (f32, f32),
+}
+/// Whether the eye sees the pane of a way out: only from its inside. An eye beyond the pane (outside the room: the camera behind RED as he
+/// stands in the doorway) has the pane between it and RED, a bright block over him, so the pane is not drawn then; the floor slab of the
+/// same light stays (D-562's daylight on the floor).
+pub(super) fn exit_pane_seen(eye: Vec3, at: Vec3, out: (f32, f32)) -> bool {
+    (eye.x - at.x) * out.0 + (eye.z - at.z) * out.1 <= 0.
+}
+/// vp-room-exit-pane: each frame the pane of every way out is hidden while the camera stands beyond it (`exit_pane_seen`).
+pub(super) fn exit_pane_view(camera: Query<&GlobalTransform, With<SceneCamera>>, mut panes: Query<(&ExitPane, &GlobalTransform, &mut Visibility)>) {
+    let Some(eye) = camera.iter().next().map(|t| t.translation()) else { return };
+    for (pane, at, mut v) in panes.iter_mut() {
+        let want = if exit_pane_seen(eye, at.translation(), pane.out) { Visibility::Inherited } else { Visibility::Hidden };
+        if *v != want {
+            *v = want;
+        }
+    }
+}
 /// The material of every exit light (D-562): unlit and ADDED over what lies behind it, never a solid.
 fn exit_material() -> StandardMaterial {
     StandardMaterial { base_color: Color::srgb(1., 0.93, 0.72), unlit: true, alpha_mode: AlphaMode::Add, ..default() }
@@ -2290,6 +2312,27 @@ fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map,
         block(c, a, at(0., HIGH + POST / 2., DEEP / 2.), size(wide + 2. * POST, POST, DEEP), BARK);
     }
 }
+/// vp-ledge-end (D-1273, G11): how far (in tiles) a ledge lip takes to grow from nothing to its full round at each end of a drawn stretch.
+const LIP_TAPER: f32 = 0.25;
+/// The size of the lip's round at each sample along a stretch (1.0 whole, 0.0 a point on the edge): `shown[k]` is whether the lip is drawn at sample k,
+/// samples `step` apart. A lip is a half tube with open ends; where it stops (the end of a ledge run, or where the ground no longer falls across the
+/// ledge) it was cut off square and its open round showed as a twisted flap beside the cliff's straight end (Route 1 (11,20)). Each end of a drawn
+/// stretch now ends in a point and grows to the whole round over `LIP_TAPER`.
+fn lip_taper(shown: &[bool], step: f32) -> Vec<f32> {
+    let n = shown.len();
+    (0..n)
+        .map(|k| {
+            if !shown[k] {
+                return 0.0;
+            }
+            // Samples from k to the end of its drawn stretch on each side: the array's end is itself an end (k = 0 is a point); an undrawn
+            // neighbour at j makes the sample next to it the end (the segment between them is not drawn).
+            let left = (0..k).rev().find(|&j| !shown[j]).map_or(k, |j| k - j - 1);
+            let right = (k + 1..n).find(|&j| !shown[j]).map_or(n - 1 - k, |j| j - k - 1);
+            ((left.min(right) as f32 * step) / LIP_TAPER).min(1.0)
+        })
+        .collect()
+}
 /// WR-5, WR-6, the cut's section 3 (BL-3121): a light rounded lip along every ledge's upper edge on its drop side,
 /// whichever way it drops (read from the cell's behaviour code), from the run's first cell to its last, on the high
 /// side just above the drop, so a ledge reads from above and from every side. `front`: how far toward the drop from
@@ -2324,15 +2367,22 @@ fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
         for k in 0..=n {
             let u = u0 + (u1 - u0) * k as f32 / n as f32;
             let back = at(u, edge - 0.2);
-            let y = top(back.x, back.z);
             let low = at(u, edge + 0.3);
-            shown.push(min_drop <= 0. || y - top(low.x, low.z) >= min_drop);
+            shown.push(min_drop <= 0. || top(back.x, back.z) - top(low.x, low.z) >= min_drop);
+        }
+        // vp-ledge-end: the lip is a half tube with open ends; it ends in a point where its drawn stretch ends.
+        let taper = lip_taper(&shown, (u1 - u0) / n as f32);
+        for k in 0..=n {
+            let u = u0 + (u1 - u0) * k as f32 / n as f32;
+            let back = at(u, edge - 0.2);
+            let y = top(back.x, back.z);
+            let rad = R * taper[k];
             // Half a ring from over the drop round the top to over the high ground.
             for r in 0..RING {
                 let t = std::f32::consts::PI * r as f32 / (RING - 1) as f32;
                 let (sv, sy) = (t.cos(), t.sin());
-                let q = at(u, vc + sv * R);
-                pos.push([q.x, y + sy * R * 0.8, q.z]);
+                let q = at(u, vc + sv * rad);
+                pos.push([q.x, y + sy * rad * 0.8, q.z]);
                 nrm.push((Vec3::Y * sy + d * sv).normalize().to_array());
                 uv.push([q.x, q.z]);
                 let t = tint(q.x, q.z);
@@ -3413,6 +3463,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         let mut light = |at: Vec3, size: Vec3| c.spawn((geo(), ExitLight, Mesh3d(a.cube.clone()), MeshMaterial3d(a.mat_exit.clone()), Transform::from_translation(at + origin()).with_scale(size), NotShadowCaster)).id();
         light(Vec3::new(o.0 as f32, 0.02, o.1 as f32), Vec3::new(1., 0.04, 1.));
         let e = light(at, pane);
+        c.entity(e).insert(ExitPane { out: ((at.x - o.0 as f32) * 2., (at.z - o.1 as f32) * 2.) });
         // The pane of a way out in a full-height wall goes with that wall when the camera stands behind it (BUG-ded6b030: left standing
         // in the cut, it was a glowing sheet over RED).
         if firered_native_prototype::rooms::in_full_height_wall(plan, o) {
@@ -8363,5 +8414,48 @@ mod exit_light_tests {
         let mut q = bevy_world.query::<&Transform>();
         let n = q.iter(&bevy_world).filter(|t| (t.scale - Vec3::new(0.45, 0.015, 0.08)).abs().max_element() < 1e-6).count();
         assert_eq!(n, 0, "no wave mark floats over the water of an overlay map");
+    }
+
+    /// vp-room-exit-pane (G21): the camera behind RED in the doorway stands beyond the pane (the pane is at the opening's outer edge): the pane
+    /// is between it and him, so it is not drawn; from inside the room, looking out, it is. The Lab's way out (6, 11), the mat inside at (6, 10).
+    #[test]
+    fn the_pane_of_a_way_out_is_not_drawn_with_the_camera_outside_it() {
+        let out = (0., 1.);                                        // from the mat (6, 10) to the opening (6, 11)
+        let at = Vec3::new(6., 0.65, 11.5);                       // the pane, across the outer edge
+        assert!(!exit_pane_seen(Vec3::new(6., 2.4, 14.), at, out), "the camera behind RED in the doorway: the pane is between them");
+        assert!(exit_pane_seen(Vec3::new(6., 2.4, 7.), at, out), "from inside the room, looking out at the daylight");
+        assert!(exit_pane_seen(Vec3::new(6., 2.4, 11.5), at, out), "on the pane's own plane it is edge on, kept");
+        let west = (-1., 0.);                                      // a way out to the west: the pane at x = 4.5 over an opening at x = 5
+        assert!(!exit_pane_seen(Vec3::new(2., 2., 6.), Vec3::new(4.5, 0.65, 6.), west));
+        assert!(exit_pane_seen(Vec3::new(9., 2., 6.), Vec3::new(4.5, 0.65, 6.), west));
+    }
+
+    /// vp-ledge-end (D-1273, G11): a ledge lip tapers to a point at each end of its drawn stretch, whole in the middle.
+    #[test]
+    fn a_ledge_lip_ends_in_a_point_at_each_end_of_its_drawn_stretch() {
+        let t = lip_taper(&[true; 9], 0.125);
+        assert_eq!(t.len(), 9);
+        assert_eq!((t[0], t[8]), (0.0, 0.0), "a point at both ends of a run");
+        assert!((t[1] - 0.5).abs() < 1e-6 && (t[7] - 0.5).abs() < 1e-6, "half the round a step in: {t:?}");
+        assert!(t[2..=6].iter().all(|v| (*v - 1.0).abs() < 1e-6), "the whole round from LIP_TAPER on: {t:?}");
+    }
+
+    /// Where the ground stops falling across the ledge the lip stops too, and its end is a point there as well (not only at the run's ends).
+    #[test]
+    fn a_ledge_lip_ends_in_a_point_where_the_ground_stops_falling_across_the_ledge() {
+        let t = lip_taper(&[true, true, true, true, true, false, false, true, true, true, true, true], 0.125);
+        assert_eq!(t[4], 0.0, "the last drawn sample before the gap is a point");
+        assert_eq!(t[7], 0.0, "the first drawn sample after the gap is a point");
+        assert!(t[3] > 0.0 && t[3] < 1.0 && t[8] > 0.0 && t[8] < 1.0);
+        assert_eq!(t[0], 0.0);
+        assert_eq!(t[11], 0.0);
+        assert_eq!(t[5], 0.0, "an undrawn sample carries no round");
+    }
+
+    /// A run too short to grow a whole round never reaches one (its middle is the highest point of the taper).
+    #[test]
+    fn a_short_ledge_lip_never_exceeds_its_taper() {
+        let t = lip_taper(&[true; 3], 0.125);
+        assert_eq!(t, vec![0.0, 0.5, 0.0]);
     }
 }

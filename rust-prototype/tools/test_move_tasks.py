@@ -185,7 +185,7 @@ class TheFile(unittest.TestCase):
         self.assertEqual(self.moves['MOVE_DOUBLE_KICK']['turns'][0]['hit'], {'frame': 6, 'exact': True, 'by': 'AnimTask_ShakeMon'})
 
     def test_every_move_is_here_and_the_added_ones_take_the_sounds_pairing(self):
-        self.assertEqual(len(self.moves), 536)
+        self.assertEqual(len(self.moves), 556)
         sounds = json.loads((ROOT / 'data/move-sounds.json').read_text(encoding='utf-8'))['moves']
         self.assertEqual(sorted(self.moves), sorted(sounds))
         for m, e in self.moves.items():
@@ -219,10 +219,10 @@ class TheFile(unittest.TestCase):
             self.assertNotIn(name, mt.BODY_TASKS)
             self.assertGreaterEqual(e['scripts'], 1)
 
-    def test_both_files_say_the_same_hit_for_all_536_moves(self):
+    def test_both_files_say_the_same_hit_for_all_556_moves(self):
         # ML-12, one rule: the sounds and the screen tasks share the hit; a status move (GLARE, SCARY FACE) has none; FLY and DIG have one
         sounds = json.loads((ROOT / 'data/move-sounds.json').read_text(encoding='utf-8'))['moves']
-        self.assertEqual(len(sounds), 536)
+        self.assertEqual(len(sounds), 556)
         for m, e in self.moves.items():
             for a, b in zip(e['turns'], sounds[m]['turns']):
                 self.assertEqual(a['hit'], b['hit'], m)

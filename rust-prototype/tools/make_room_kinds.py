@@ -90,7 +90,9 @@ PLAIN = {"table": ["house"]}
 REPEAT = {"bookshelf", "counter", "cupboard", "display case", "shelf", "table", "gravestone", "rock"}
 # rooms-kanto-rest: a kind's piece in the field kit's own models (bin/archive/field/buildmodel.gfpak), offered right after the
 # room's own model: the rock is the Strength boulder.
-KIT = {"rock": ["buildmodel/kairiki_rock"]}
+# D-1285: a kit entry "model:part" names the thing itself: a Pokemon Center's healing machine is the kit's `pc_machine` (its `machine` part), which
+# Let's Go keeps out of the Center's room model; no other building's part named "machine" stands in for it.
+KIT = {"rock": ["buildmodel/kairiki_rock"], "healing machine": ["buildmodel/pc_machine:machine"]}
 # RC-15: rugs and the chairs at a table are pieces like any other, though FireRed lets one walk on them (plain cells,
 # so the names file, which lists fixture cells only, has none). Named by the rooms helper from FireRed's own room pictures
 # (research/furniture-work/rooms/PalletTown_PlayersHouse_1F.png and _2F.png), for the planning session to confirm.

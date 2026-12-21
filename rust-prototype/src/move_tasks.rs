@@ -1098,10 +1098,10 @@ mod tests {
         Ctx { attacker: 0, target: 1, heights: [1.; SIDES], toward: [[0., 0., -1.], [0., 0., 1.], [0., 0., -1.], [0., 0., 1.]], ground_px: 0.03, view_px: 0.02 }
     }
 
-    /// Every one of the 536 moves has tasks rows, and every engine turn number picks an entry that exists.
+    /// Every one of the 556 moves has tasks rows, and every engine turn number picks an entry that exists.
     #[test]
     fn every_move_has_rows_and_every_turn_number_picks_one() {
-        assert_eq!(table().keys().filter(|k| k.starts_with("MOVE_")).count(), 536);
+        assert_eq!(table().keys().filter(|k| k.starts_with("MOVE_")).count(), 556);
         assert!(table().keys().filter(|k| k.starts_with("B_ANIM_STATUS_")).count() >= 8, "the status conditions' rows");
         for id in crate::move_sounds::move_ids() {
             assert!(turn_count(id) >= 1, "{id}");
