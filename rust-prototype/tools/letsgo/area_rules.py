@@ -3040,7 +3040,8 @@ CAVE_BED_UNDER = 0.3      # a pool's floor lies this far under its level (wet_ru
 
 def cave_water(fm):
     """The cells of a cave FireRed draws water on: its water tiles ('W'), every wet behaviour (WET_BEHAVIOURS: currents, falls, deep and shallow water)
-    on a cell that is no wall, and its hot springs (MB_HOT_SPRINGS). A cell of a warp is never water. A fall's cells in a wall stay wall."""
+    on a cell that is no wall, and its hot springs (MB_HOT_SPRINGS). A cell of a warp is no water but for a drowned warp (`drowned_warps`). A fall's cells
+    in a wall stay wall."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     behaviours = fm.get('behaviors') or []
     if len(behaviours) != w * h:
@@ -3054,7 +3055,28 @@ def cave_water(fm):
                 continue
             if ch == 'W' or b == MB_HOT_SPRINGS or b in MB_CURRENTS or (ch != 'X' and b in WET_BEHAVIOURS):
                 out.add((x, z))
-    return out
+    return out | drowned_warps(fm, out)
+
+
+def drowned_warps(fm, water):
+    """A warp on a wet behaviour (WET_BEHAVIOURS) whose other four neighbours are all water (`water`: the cave's water without warps), wall (or off the
+    map) or another such warp: one surfs onto it, so it is the pool's water (Seafoam B3F (23,9), (24,9) and B4F (8,17), (9,17), warps on a current among
+    water). A warp with a floor cell beside it stays a warp on the floor: the largest set of wet warps that hold this together."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    behaviours = fm['behaviors']
+    tiles = fm['tiles']
+    drowned = {tuple(wp['at']) for wp in fm.get('warps', []) if behaviours[wp['at'][1] * w + wp['at'][0]] in WET_BEHAVIOURS}
+    while True:
+        out = set()
+        for x, z in drowned:
+            for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                n = (x + dx, z + dz)
+                if 0 <= n[0] < w and 0 <= n[1] < h and n not in water and n not in drowned and tiles[n[1]][n[0]] != 'X':
+                    out.add((x, z))
+                    break
+        if not out:
+            return drowned
+        drowned -= out
 
 
 def cave_falls(fm):
