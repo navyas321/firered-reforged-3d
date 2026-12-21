@@ -137280,13 +137280,13 @@
    "recipe": "weather",
    "type": "ICE",
    "size": "small",
-   "start": "user.feet",
+   "start": "user.front",
    "end": "target.feet",
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 30,
-   "length": 82,
+   "hit": 40,
+   "length": 90,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -137295,17 +137295,67 @@
    "parts": [
     {
      "kind": "emitter",
+     "from": "over",
+     "to": "end",
+     "t0": 0.3,
+     "t1": 0.444,
+     "count": 3,
+     "life": 0.5,
+     "speed": 1.08,
+     "spread": 14,
+     "size": [
+      0.08,
+      0.06
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "down",
+     "gravity": 2.0,
+     "picture": "spark",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       140,
+       230,
+       245
+      ],
+      [
+       49,
+       80,
+       86
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.291,
-     "t1": 0.781,
-     "count": 9,
-     "life": 0.6,
-     "speed": 0.36,
-     "spread": 60,
+     "t0": 0.388,
+     "t1": 0.97,
+     "count": 4,
+     "life": 0.45,
+     "speed": 1.8,
+     "spread": 180,
      "size": [
-      0.12,
-      0.3
+      0.1,
+      0.05
      ],
      "alpha": [
       1,
@@ -137313,13 +137363,13 @@
      ],
      "ref": "target",
      "aim": "out",
-     "gravity": -0.5,
-     "picture": "puff",
-     "frames": 4,
+     "gravity": 2.2,
+     "picture": "spark",
+     "frames": 1,
      "trail": false,
      "white": 0.0,
      "rises": false,
-     "dense": true,
+     "dense": false,
      "inward": false,
      "area": 0.4,
      "ramp": [
@@ -137339,17 +137389,17 @@
        86
       ]
      ],
-     "dense_kind": "smoke",
-     "blend": "alpha",
+     "dense_kind": "sparks",
+     "blend": "add",
      "min_screen": 0.02
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.303,
-     "t1": 0.527,
-     "count": 20,
+     "t0": 0.382,
+     "t1": 0.644,
+     "count": 16,
      "life": 0.5,
      "speed": 1.56,
      "spread": 170,
@@ -137364,7 +137414,7 @@
      "ref": "target",
      "aim": "down",
      "gravity": 1.2,
-     "picture": "shard",
+     "picture": "spark",
      "frames": 1,
      "trail": false,
      "white": 0.2,
@@ -137398,8 +137448,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.336,
-     "t1": 0.805,
+     "t0": 0.414,
+     "t1": 0.994,
      "r": 0.4,
      "ref": "target",
      "grow": [
@@ -137408,67 +137458,14 @@
      ],
      "alpha": [
       0.7,
-      0.225
+      0
      ],
      "white": 0.2,
      "plane": "ground",
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.015,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
-    },
-    {
-     "kind": "emitter",
-     "from": "start",
-     "to": "end",
-     "t0": 0.04,
-     "t1": 0.366,
-     "count": 12,
-     "life": 0.3,
-     "speed": 0.36,
-     "spread": 30,
-     "size": [
-      0.08,
-      0.02
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "ref": "user",
-     "aim": "path",
-     "gravity": 0.5,
-     "picture": "shard",
-     "frames": 1,
-     "trail": true,
-     "white": 0.0,
-     "rises": false,
-     "dense": false,
-     "inward": false,
-     "area": 0.0,
-     "ramp": [
-      [
-       255,
-       255,
-       255
-      ],
-      [
-       140,
-       230,
-       245
-      ],
-      [
-       49,
-       80,
-       86
-      ]
-     ],
-     "dense_kind": "sparks",
-     "blend": "add",
-     "min_screen": 0.02
+     "min_screen": 0.015
     }
    ],
    "view": "both",
@@ -137477,11 +137474,11 @@
    "marks": "none",
    "answer": "small",
    "reaction": "stiff",
-   "like": "MOVE_MIST",
+   "like": "MOVE_HAIL",
    "num": 881,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "0c3b673224fa"
+   "signature": "92a6d9c95e2a"
   },
   "MOVE_COMEUPPANCE": {
    "recipe": "strike",
@@ -140931,13 +140928,13 @@
    "recipe": "weather",
    "type": "ICE",
    "size": "small",
-   "start": "user.feet",
+   "start": "user.front",
    "end": "target.feet",
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 30,
-   "length": 82,
+   "hit": 40,
+   "length": 90,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -140946,17 +140943,67 @@
    "parts": [
     {
      "kind": "emitter",
+     "from": "over",
+     "to": "end",
+     "t0": 0.3,
+     "t1": 0.444,
+     "count": 4,
+     "life": 0.5,
+     "speed": 1.08,
+     "spread": 14,
+     "size": [
+      0.08,
+      0.06
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "down",
+     "gravity": 2.0,
+     "picture": "shard",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       255,
+       255
+      ],
+      [
+       140,
+       230,
+       245
+      ],
+      [
+       49,
+       80,
+       86
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.291,
-     "t1": 0.781,
-     "count": 7,
-     "life": 0.6,
-     "speed": 0.36,
-     "spread": 60,
+     "t0": 0.388,
+     "t1": 0.97,
+     "count": 5,
+     "life": 0.45,
+     "speed": 1.8,
+     "spread": 180,
      "size": [
-      0.12,
-      0.3
+      0.1,
+      0.05
      ],
      "alpha": [
       1,
@@ -140964,13 +141011,13 @@
      ],
      "ref": "target",
      "aim": "out",
-     "gravity": -0.5,
-     "picture": "soft",
+     "gravity": 2.2,
+     "picture": "shard",
      "frames": 1,
      "trail": false,
      "white": 0.0,
      "rises": false,
-     "dense": true,
+     "dense": false,
      "inward": false,
      "area": 0.4,
      "ramp": [
@@ -140990,17 +141037,17 @@
        86
       ]
      ],
-     "dense_kind": "smoke",
-     "blend": "alpha",
+     "dense_kind": "sparks",
+     "blend": "add",
      "min_screen": 0.02
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.303,
-     "t1": 0.527,
-     "count": 16,
+     "t0": 0.382,
+     "t1": 0.644,
+     "count": 20,
      "life": 0.5,
      "speed": 1.56,
      "spread": 170,
@@ -141015,7 +141062,7 @@
      "ref": "target",
      "aim": "down",
      "gravity": 1.2,
-     "picture": "spark",
+     "picture": "shard",
      "frames": 1,
      "trail": false,
      "white": 0.2,
@@ -141049,8 +141096,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.336,
-     "t1": 0.805,
+     "t0": 0.414,
+     "t1": 0.994,
      "r": 0.4,
      "ref": "target",
      "grow": [
@@ -141059,64 +141106,17 @@
      ],
      "alpha": [
       0.7,
-      0.225
+      0
      ],
      "white": 0.2,
      "plane": "ground",
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.015
-    },
-    {
-     "kind": "emitter",
-     "from": "start",
-     "to": "end",
-     "t0": 0.04,
-     "t1": 0.366,
-     "count": 10,
-     "life": 0.3,
-     "speed": 0.36,
-     "spread": 30,
-     "size": [
-      0.08,
-      0.02
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "ref": "user",
-     "aim": "path",
-     "gravity": 0.5,
-     "picture": "spark",
-     "frames": 1,
-     "trail": true,
-     "white": 0.0,
-     "rises": false,
-     "dense": false,
-     "inward": false,
-     "area": 0.0,
-     "ramp": [
-      [
-       255,
-       255,
-       255
-      ],
-      [
-       140,
-       230,
-       245
-      ],
-      [
-       49,
-       80,
-       86
-      ]
-     ],
-     "dense_kind": "sparks",
-     "blend": "add",
-     "min_screen": 0.02
+     "min_screen": 0.015,
+     "count": 2,
+     "lag": 0.05,
+     "spread": 0.0
     }
    ],
    "view": "both",
@@ -141125,11 +141125,11 @@
    "marks": "none",
    "answer": "small",
    "reaction": "stiff",
-   "like": "MOVE_MIST",
+   "like": "MOVE_HAIL",
    "num": 883,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "9625e9fb1855"
+   "signature": "4add66732001"
   },
   "MOVE_STORM_THROW": {
    "recipe": "kick",
