@@ -52,3 +52,22 @@ def test_a_part_another_kind_of_the_room_names_is_its_own_piece_not_a_content():
     assert rooms.contents_beside(m, [1], m.extent([1])) == [4, 5]
     m.claimed_words = frozenset({'spaceshuttle', 'shuttle'})
     assert rooms.contents_beside(m, [1], m.extent([1])) == [5], 'the shuttle is made once, by its kind'
+
+
+def test_the_rooms_the_rule_can_reach_are_the_rooms_with_a_display_case():
+    """The rule acts only on a piece whose frame is a showcase, the kind `display case` (room-kinds.json: letsgo word `showcase`). The rooms that have that kind on
+    their map are the ones the Setup row may name; the Pewter Museum's two floors and the Celadon department store's 3F are the ones whose cases hold something."""
+    import json
+    proto = os.path.join(HERE, '..', '..')
+    world_file = os.path.join(proto, 'data', 'world.json')
+    if not os.path.exists(world_file):
+        import pytest
+        pytest.skip('no data/world.json')
+    table = json.load(open(os.path.join(proto, 'room-kinds.json'), encoding='utf-8'))
+    rows = json.load(open(os.path.join(proto, 'rooms.json'), encoding='utf-8'))
+    world = {m['source']: m for m in json.load(open(world_file, encoding='utf-8'))['maps']}
+    show = [k for k, v in table['kinds'].items() if 'showcase' in v.get('letsgo', ())]
+    assert show == ['display case']
+    have = sorted(r['map'] for r in rows['rooms'] if r['map'] in world and set(show) & set(rooms.room_kinds(world[r['map']], table, rows['corrections'])[0]))
+    for room in ('PewterCity_Museum_1F', 'PewterCity_Museum_2F', 'CeladonCity_DepartmentStore_3F'):
+        assert room in have
