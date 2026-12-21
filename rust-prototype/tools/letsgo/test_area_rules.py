@@ -175,8 +175,8 @@ def test_a_sevii_map_draws_a_fence_metatile_cell_as_ground_not_as_a_cliff_wall()
     # SV-3 (sevii_ground): a blocked cell is a cliff wall only when fill_kind calls it rock. A map's own fence metatile (a log post, a rail) is ground
     # with a fence fill, as on every Kanto map; a bare rock cell is still a wall; a building's cell is still no wall.
     import import_letsgo_field
-    fm = made_map(['XXX'])
-    fm['cells'] = [244, 9, 9]
+    fm = made_map(['XXXX'])
+    fm['cells'] = [244, 9, 9, 9]
     fm['fence_metatiles'] = [244]
     assert not import_letsgo_field.sevii_wall_cell(fm, 0, 0)
     assert import_letsgo_field.sevii_wall_cell(fm, 1, 0)
@@ -1033,10 +1033,10 @@ def test_a_fence_rail_in_a_cell_never_stands_on_a_cell_one_walks_on():
 def test_the_made_rock_cells_of_a_sevii_map_are_listed_for_the_camera_boom_and_only_those():
     # BUG-2561de2a: heights `made_rock` = the cells sevii_ground draws as a cliff wall (the boom stops at them as at any solid thing; a map with none writes no key).
     import import_letsgo_field
-    fm = made_map(['XXX', '...'])
-    fm['cells'] = [244, 9, 9, 1, 1, 1]
+    fm = made_map(['XXXXX', '.....'])
+    fm['cells'] = [244, 9, 9, 9, 9, 1, 1, 1, 1, 1]
     fm['fence_metatiles'] = [244]
-    assert import_letsgo_field.made_rock_cells(fm, built={(2, 0)}) == [[1, 0]]
+    assert import_letsgo_field.made_rock_cells(fm, built={(4, 0)}) == [[1, 0], [2, 0], [3, 0]]
     assert import_letsgo_field.made_rock_cells(made_map(['...']), built=()) == []
 
 
@@ -1140,3 +1140,22 @@ def test_a_rail_along_the_fence_column_still_covers_its_cells():
     across = [((19.0, 3.4), (20.0, 3.4), (20.0, 3.45))]
     cells, loose = area_rules.whole_fence_cells(fm, across)
     assert (20, 3) in cells and loose == []
+
+
+def test_rock_is_what_firered_draws_as_rock_a_stone_and_a_port_are_no_cliff():
+    # BUG-2cf6cddb (C3): a group of one or two blocked cells is a stone; the small block an arrow warp opens into is a building's; any other group is a cliff.
+    import import_letsgo_field as f
+    import stand_in
+    rows = ['....X....', '.........', '..XXXXX..', '..XXXXX..', '..XXXXX..', '.........', '.XXXX....', '.XXXX....', '.XXXX....', '.........']
+    n = len(rows[0]) * len(rows)
+    beh = [0] * n
+    beh[1 * 9 + 5] = 0x65      # a south arrow warp on (5, 1): it opens into (5, 2), the top of the 5 x 3 block
+    fm = made_map(rows, behaviors=beh, warps=[dict(at=[5, 1], map='x')])
+    walls = {(x, z) for z in range(len(rows)) for x in range(9) if f.sevii_wall_cell(fm, x, z)}
+    assert walls == {(x, z) for z in (6, 7, 8) for x in (1, 2, 3, 4)}, 'the 4 x 3 block is the only cliff'
+    assert (4, 0) not in walls, 'the lone stone is no cliff'
+    assert not walls & {(x, z) for z in (2, 3, 4) for x in range(2, 7)}, 'the port block is no wall'
+    assert f.made_rock_cells(fm) == [[x, z] for z in (6, 7, 8) for x in (1, 2, 3, 4)]
+    big = made_map(['X' * 20] * 3 + ['.' * 20], behaviors=[0] * 80)
+    big['behaviors'][0] = 0
+    assert f.sevii_wall_cell(big, 3, 1), 'a cliff far over the port size is a wall though a warp opens into it'

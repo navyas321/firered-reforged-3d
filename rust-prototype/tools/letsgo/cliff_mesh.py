@@ -370,7 +370,7 @@ def _cross_y(a, b, c):
 LAND = 'land'      # what `outside` answers for a cell past the border that the map beside lets one walk on (mesh_faces)
 
 
-def mesh_faces(fm, ground, looks, is_wall, templates, holes=(), beds=(), made_faces=None, wall_runs=None, grass=None, plain=(), water=None, bed=None, outside=None):
+def mesh_faces(fm, ground, looks, is_wall, templates, holes=(), beds=(), shafts=(), made_faces=None, wall_runs=None, grass=None, plain=(), water=None, bed=None, outside=None):
     """(made, meshes, grid): `made` = made_faces' floors with the walls' lids (`top`, or `wall` when the donor has no cliff top) and the lips on them; `meshes` =
     {material: [(three world vertices, three uvs)]}: every wall side as the templates tiled on the map's one band grid (band g stands between g * bh and
     (g + 1) * bh over the whole map, up to its lip); `grid` = dict(n, bh, steps): bands to the wall height, their height, how many sides are a step between two walls.
@@ -383,7 +383,7 @@ def mesh_faces(fm, ground, looks, is_wall, templates, holes=(), beds=(), made_fa
     water when it says so (the sea goes on past the border): it is made too, and stands down to `bed`; without it such a side is not made. `outside` may also answer 'land'
     (one-island-slits): a walked cell of the map beside lies past the border, so the side is made, from the lid down to the ground, and not down to the bed (the rock of this map
     over the land of that one, no gap between them for the sky to show through); True is the sea, as before."""
-    made = made_faces(fm, ground, looks, is_wall, holes, beds)
+    made = made_faces(fm, ground, looks, is_wall, holes, beds, shafts)
     made['wall'] = []
     lidkind = 'top' if 'top' in looks else 'wall'
     if lidkind == 'top':
