@@ -776,7 +776,7 @@ def _route4_fence_row():
 
 
 def test_a_model_fence_that_runs_along_a_fence_row_within_a_cell_is_that_rows_fence():
-    """Route 4 (97..107, 5) (owner 12-21): Let's Go's rails 0.75 off FireRed's fence row, beside all of it: one fence there, Let's Go's own, so the fence fill and
+    """Route 4 (97..107, 5) (decided 12-21): Let's Go's rails 0.75 off FireRed's fence row, beside all of it: one fence there, Let's Go's own, so the fence fill and
     the game's own pickets (walls file) lay none."""
     fm, cover, rails, posts = _route4_fence_row()
     got = area_rules.fence_cells_a_model_fence_stands_on(fm, cover, rails + posts)

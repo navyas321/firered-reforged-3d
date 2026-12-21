@@ -205,7 +205,7 @@ def test_a_cell_with_a_drawn_stone_is_left_out_of_the_walls_file_so_the_game_sta
 
 
 def test_a_cell_the_models_own_fence_is_is_left_out_of_the_walls_file_so_the_game_stands_no_pickets_there():
-    """route4-slanted-rails (owner 12-21): the cells of FireRed's fence row that Let's Go's fence runs along (`model_fence` of the height file) are that fence's:
+    """route4-slanted-rails (decided 12-21: one fence there, Let's Go's own): the cells of FireRed's fence row that Let's Go's fence runs along (`model_fence` of the height file) are that fence's:
     the game's own filler (white pickets, stood from the walls file) is a second fence on them (Route 4 (97..107, 5); Route 2 (16..21, 26))."""
     import tempfile
     out = tempfile.mkdtemp()

@@ -2050,7 +2050,7 @@ FENCE_ROW_OVER = 0.25   # a cell is the piece's when it lies over at least this 
 
 
 def fence_row_beside(want, box, reach=FENCE_ROW_REACH, share=FENCE_ROW_SHARE):
-    """route4-slanted-rails (owner's decision 12-21: ONE fence there, Let's Go's own): the cells of `want` (FireRed's fence cells) that a whole fence piece
+    """route4-slanted-rails (decided 12-21: one fence there, Let's Go's own): the cells of `want` (FireRed's fence cells) that a whole fence piece
     with the box `box` (x0, x1, z0, z1) runs along: Let's Go's fence is not laid on FireRed's grid (Route 4's rails stand at z 5.72 to 5.78, FireRed's row
     is 5, 0.75 off, over the water row below it), so the importer's fence fill and the game's own pickets stood a second fence beside it. The piece runs
     along the row or column whose middle line is within `reach` of its own and which holds the most of its length beside `want` cells (the nearest on a
