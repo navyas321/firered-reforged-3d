@@ -104,3 +104,25 @@ def test_a_fence_sliver_in_a_cell_a_wall_also_stands_in_is_cut_as_the_census_cou
 def test_the_importer_hands_the_other_low_pieces_to_the_fence_cut():
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
     assert "area_rules.fence_cut(parts, fm, ground_final, free, lift, others)" in src
+
+
+def low_rail(x0, x1, z, y0=0.10, y1=0.22):
+    """A rail box low to the ground (Route 8's lower rail runs 0.10 to 0.22 over the grass, under the census line of 0.25), as one fence part."""
+    tris = []
+    for zz in (z - 0.03, z + 0.03):
+        tris += [('roadfence01_com', ((x0, y0, zz), (x1, y0, zz), (x1, y1, zz))), ('roadfence01_com', ((x0, y0, zz), (x1, y1, zz), (x0, y1, zz)))]
+    return dict(key=(0, 1), kind='fence', tris=tris, bbox=(x0, x1, z - 0.03, z + 0.03), centre=((x0 + x1) / 2, z))
+
+
+def test_a_rail_and_post_feet_under_the_census_line_go_with_the_fence_over_cells_one_walks_on():
+    """tour-05 Route 8 (36..47, 9): the cut took what stands above 0.25, and the lower rail (0.10 to 0.22) lay on the grass with the posts' feet. A triangle of a
+    fence part with a sample on a cell the cut names goes, whatever its height; a rail that runs on into blocked cells goes whole (no rail without its posts)."""
+    fm = dict(tiles=['......', '.XX...', '......'])
+    tall = rail(3.6, 5.4, 1.0)                  # the fence over the open cells 4 and 5: cut (as before)
+    low = low_rail(3.6, 5.4, 1.0)               # its lower rail, under 0.25: the census does not see it, the cut must take it too
+    runs_on = low_rail(0.6, 5.4, 1.0)           # a low rail from the blocked cells 1, 2 on over the open ones
+    near_low = low_rail(0.6, 2.4, 1.0)          # a low rail on the blocked cells only: stays
+    cut = area_rules.fence_cut([tall, low, runs_on, near_low], fm, GROUND)
+    assert all(t in cut for _, t in low['tris']), 'the low rail over the open cells goes'
+    assert all(t in cut for _, t in runs_on['tris']), 'a low rail that runs on over open cells goes whole'
+    assert not any(t in cut for _, t in near_low['tris']), 'a low rail on blocked cells only stays'
