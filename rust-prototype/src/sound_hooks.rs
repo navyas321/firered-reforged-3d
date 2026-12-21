@@ -180,6 +180,53 @@ mod tests {
         assert!(lookup("menu.cursor").is_some() && lookup("hit.super").is_some() && lookup("no.such").is_none());
     }
 
+    /// The hooks that are reached by FireRed's own name and not by the hook's: a script's or a battle line's `playse`/`fanfare`
+    /// (`fanfare_hook` finds the fanfare's hook from its name; a line's `{PLAY_SE SE_FLEE}` names the effect). Each says how.
+    const REACHED_BY_NAME: &[(&str, &str)] = &[
+        ("flee", "a battle line's {PLAY_SE SE_FLEE} (battle_director.rs)"),
+        ("item.received", "`fanfare_hook` from a script's fanfare MUS_OBTAIN_ITEM"),
+        ("item.key", "`fanfare_hook` from a script's fanfare MUS_OBTAIN_KEY_ITEM"),
+        ("item.tm", "`fanfare_hook` from a script's fanfare MUS_OBTAIN_TMHM"),
+        ("move.forgotten", "`fanfare_hook` from a script's fanfare MUS_MOVE_DELETED"),
+        ("pc.login", "the PC scripts' own playse SE_PC_LOGIN"),
+        ("pc.on", "the PC scripts' own playse SE_PC_ON"),
+        ("pc.off", "the PC scripts' own playse SE_PC_OFF"),
+    ];
+
+    /// Every .rs file of the crate but this one, as text.
+    fn other_sources() -> Vec<(String, String)> {
+        fn walk(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") && p.file_name().is_some_and(|n| n != "sound_hooks.rs") {
+                    out.push((p.display().to_string(), std::fs::read_to_string(&p).unwrap_or_default()));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut out);
+        out
+    }
+
+    /// AUDIO-CENSUS rule 3: a hook that nothing asks for is a sound FireRed plays at a moment the game never makes it (`ledge` and
+    /// `bump` sat in this table with no caller, so jumping a ledge and walking into a wall were silent). Every hook is asked for by
+    /// its name somewhere in the game, or is on the list of those reached by FireRed's own name, and that list holds no hook that is
+    /// also asked for by name (it would go stale).
+    #[test]
+    fn a_hook_nothing_asks_for_fails() {
+        let sources = other_sources();
+        assert!(sources.len() > 50, "the test read the game's sources");
+        let asked = |hook: &str| sources.iter().any(|(_, t)| t.contains(&format!("\"{hook}\"")));
+        let unasked: Vec<&str> = HOOKS.iter().map(|(h, _)| *h).filter(|h| !asked(h) && !REACHED_BY_NAME.iter().any(|(r, _)| r == h)).collect();
+        assert!(unasked.is_empty(), "hooks nothing asks for: {unasked:?}");
+        for (hook, how) in REACHED_BY_NAME {
+            assert!(lookup(hook).is_some(), "{hook} ({how}) is not in the table");
+            assert!(!asked(hook), "{hook} is asked for by name now: take it off the list ({how})");
+        }
+    }
+
     #[test]
     fn a_hook_asks_for_firered_s_sound_by_number() {
         use crate::sound::Request;
