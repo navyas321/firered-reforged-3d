@@ -363,6 +363,48 @@ pub(super) fn fire_mix(a: f32, b: f32, shape: f32, outer: [f32; 3], core: [f32; 
     [mix(outer[0], core[0]), mix(outer[1], core[1]), mix(outer[2], core[2]), shape.clamp(0., 1.)]
 }
 
+/// The soil layer's edge (route14-entrance-torn, cause A). Let's Go lays its dirt as a second, see-through layer (`<material>|<picture>_soil`, kind 1, blended)
+/// over the whole ground, its alpha the vertex's soil weight. Drawn as it is, a weight that steps from 1 to 0.18 over one cell is a straight, soft, one-cell
+/// ramp, and the 0.17 to 0.18 weight of the lawn is a faint brown wash over all of it. Here the weight is moved by the grey cloud picture (slot 4) read at the
+/// pixel's place in the world, then cut between `SOIL_LO` (no soil) and `SOIL_HI` (all soil): the lawn's 0.18 is clean at the cloud's most, a weight of 1 whole at its
+/// least (`SOIL_AMP` is the cloud's whole span), and a border is a ragged line the cloud moves by about a quarter of a cell. It is our rule, in Let's Go's manner, not Let's Go's own formula (which lives in its shader program). The shader's `soil_edge` is this
+/// function. Only a layer that has a lawn in it (`soil_layer_has_lawn`) takes it: the floor of a cave, a pier or paving, whose weights are all above `SOIL_LAWN_BELOW`, is
+/// ground all over and stays as the importer wrote it.
+const F_SOIL: u32 = 1 << 31;
+pub(super) const SOIL_LO: f32 = 0.4;
+pub(super) const SOIL_HI: f32 = 0.8;
+pub(super) const SOIL_AMP: f32 = 0.4;
+/// A soil layer with a vertex weighing under this has a lawn in it (the lawn's own weights are 0.06 to 0.18; the lowest of any cave floor, pier or paving is 0.32).
+pub(super) const SOIL_LAWN_BELOW: f32 = 0.3;
+/// Repeats of the cloud picture per world unit (one cell): one picture over four cells.
+pub(super) const SOIL_CLOUD_SCALE: f32 = 0.25;
+pub(super) fn soil_edge(a: f32, n: f32) -> f32 {
+    let x = a + (n - 0.5) * SOIL_AMP;
+    let t = ((x - SOIL_LO) / (SOIL_HI - SOIL_LO)).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+/// What a soil pixel's alpha becomes: the weight `a` and the cloud picture's red `n`, which is 0.5 (no move) for a material without the slot-4 picture.
+pub(super) fn soil_alpha(flags: u32, a: f32, n: f32) -> f32 {
+    soil_edge(a, if flags & F_T4 != 0 { n } else { 0.5 })
+}
+/// Whether a mesh is the importer's soil layer: ground (kind 1) named `<material>|<picture>_soil` (gf2glb writes only that layer both of this kind and blended).
+pub(super) fn is_soil_layer(kind: u32, material_name: &str) -> bool {
+    kind == 1 && material_name.ends_with("_soil")
+}
+/// Whether a soil layer has a lawn in it: some vertex weighs under `SOIL_LO`. A layer without one is ground all over (a cave's floor, a pier, paving).
+pub(super) fn soil_layer_has_lawn(weights: impl IntoIterator<Item = f32>) -> bool {
+    weights.into_iter().any(|w| w < SOIL_LAWN_BELOW)
+}
+/// The same material with the soil edge on, or None when it is not a blended kind-1 ground material (or has it already).
+pub(super) fn with_soil_edge(m: &FieldMaterial) -> Option<FieldMaterial> {
+    let p = &m.extension.p;
+    (p.kind == 1 && matches!(m.base.alpha_mode, AlphaMode::Blend) && p.flags & F_SOIL == 0).then(|| {
+        let mut edged = m.clone();
+        edged.extension.p.flags |= F_SOIL;
+        edged
+    })
+}
+
 /// BUG-3e9810ab, design/FIRE-MASK-1221.md: a flame made from Let's Go's FireMask meshes. The importer writes the mask mesh as the flame (kind 9) with its two mask
 /// pictures in slots 4 and 5; the shader discards the pixels where the two together fall under a half and fills the rest with the core's colour. A flame with no
 /// slot-4 picture is the earlier import's whole shell, drawn as before.
@@ -1408,6 +1450,88 @@ pub(super) fn plain_broadleaf_trees(
             }
         }
         c.entity(entity).insert(PlainSeen);
+    }
+}
+
+/// Marks a mesh entity `soil_lawns` has seen; `SoilLawn` marks one whose soil layer has a lawn in it; `SoilEdged` one `soil_edge_material` has dealt with.
+#[derive(Component)]
+pub(super) struct SoilSeen;
+#[derive(Component)]
+pub(super) struct SoilLawn;
+#[derive(Component)]
+pub(super) struct SoilEdged;
+
+/// The soil weights of a mesh (the alpha of its vertex colours), None when it has none in a form read here.
+fn soil_weights(m: &Mesh) -> Option<Vec<f32>> {
+    match m.attribute(Mesh::ATTRIBUTE_COLOR) {
+        Some(bevy::mesh::VertexAttributeValues::Float32x4(c)) => Some(c.iter().map(|v| v[3]).collect()),
+        _ => None,
+    }
+}
+
+/// Finds the soil layers that have a lawn in them, from each one's own vertex colours (the made file is not changed). Like `plain_broadleaf_trees` it reads the
+/// mesh once, as soon as it is loaded, before `cpu_copies` lets its bytes go; a mesh whose bytes are gone is left as it is (no soil edge).
+pub(super) fn soil_lawns(
+    mut c: Commands,
+    drawn: Query<(Entity, &Mesh3d, &GltfMaterialExtras, Option<&bevy::gltf::GltfMaterialName>), Without<SoilSeen>>,
+    meshes: Res<Assets<Mesh>>,
+    bounds: Res<super::cpu_copies::MeshBounds>,
+) {
+    for (entity, mesh, extras, name) in &drawn {
+        let Some(name) = name.map(|n| n.0.as_str()).filter(|n| n.ends_with("_soil")) else {
+            c.entity(entity).insert(SoilSeen);
+            continue;
+        };
+        let kind = serde_json::from_str::<serde_json::Value>(&extras.value).ok().and_then(|j| j["lg"]["kind"].as_u64()).unwrap_or(0) as u32;
+        if !is_soil_layer(kind, name) {
+            c.entity(entity).insert(SoilSeen);
+            continue;
+        }
+        let Some(m) = meshes.get(&mesh.0) else {
+            if bounds.released(mesh.0.id()) {
+                c.entity(entity).insert(SoilSeen);
+            }
+            continue;
+        };
+        if soil_weights(m).is_some_and(soil_layer_has_lawn) {
+            c.entity(entity).insert(SoilLawn);
+        }
+        c.entity(entity).insert(SoilSeen);
+    }
+}
+
+/// Gives each soil layer with a lawn the material with the soil edge on (`with_soil_edge`): one such material for each field material, shared by every
+/// layer that wears it (a lawn's neighbour layer of the same file that is ground all over keeps the plain one).
+pub(super) fn soil_edge_material(
+    mut c: Commands,
+    lawns: Query<(Entity, &MeshMaterial3d<FieldMaterial>), (With<SoilLawn>, Without<SoilEdged>)>,
+    mut field: ResMut<Assets<FieldMaterial>>,
+    mut owners: ResMut<LgOwners>,
+    mut twins: Local<HashMap<AssetId<FieldMaterial>, Handle<FieldMaterial>>>,
+    mut tick: Local<u32>,
+) {
+    *tick = tick.wrapping_add(1);
+    if *tick % 120 == 0 {
+        twins.retain(|id, _| field.get(*id).is_some());
+    }
+    for (entity, material) in &lawns {
+        let from = material.0.id();
+        let handle = match twins.get(&from) {
+            Some(h) => h.clone(),
+            None => {
+                let Some(edged) = field.get(&material.0).and_then(with_soil_edge) else {
+                    c.entity(entity).insert(SoilEdged);
+                    continue;
+                };
+                let handle = field.add(edged);
+                if let Some(owner) = owners.0.get(&from).cloned() {
+                    owners.0.insert(handle.id(), owner);
+                }
+                twins.insert(from, handle.clone());
+                handle
+            }
+        };
+        c.entity(entity).insert((MeshMaterial3d(handle), SoilEdged));
     }
 }
 
@@ -3700,5 +3824,139 @@ mod made_water_tests {
         assert_eq!(made.sea_of("route13"), Some(&b));
         assert!(made.sea_of("route14").is_none());
         assert!(made.bed_of("route12").is_none(), "a sheet is not a bed");
+    }
+}
+
+#[cfg(test)]
+mod soil_edge_tests {
+    use super::*;
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{Indices, PrimitiveTopology};
+
+    fn ground(kind: u32, blend: bool) -> FieldMaterial {
+        let mut m = FieldMaterial { base: StandardMaterial::default(), extension: LgExt::default() };
+        m.extension.p.kind = kind;
+        if blend {
+            m.base.alpha_mode = AlphaMode::Blend;
+        }
+        m
+    }
+
+    /// 1. Only a blended ground material (kind 1) takes the soil edge: an opaque ground, blended grass cards (kind 4) and kind 2 do not; a second go changes nothing.
+    #[test]
+    fn soil_flag_only_on_blended_ground() {
+        let m = with_soil_edge(&ground(1, true)).expect("blended ground takes it");
+        assert_eq!(m.extension.p.flags & F_SOIL, F_SOIL);
+        assert!(with_soil_edge(&m).is_none(), "already on");
+        assert!(with_soil_edge(&ground(1, false)).is_none(), "opaque ground");
+        assert!(with_soil_edge(&ground(4, true)).is_none(), "kind 4");
+        assert!(with_soil_edge(&ground(2, true)).is_none(), "kind 2");
+        assert!(is_soil_layer(1, "grass01_com_soil01_com|soil01_com_soil"));
+        assert!(!is_soil_layer(1, "grass01_com_soil01_com|grass01_com"));
+        assert!(!is_soil_layer(4, "grass01_com|grass01_com_soil"));
+    }
+
+    /// 2. The lawn's weight is no soil and a whole weight is all soil, wherever the cloud is.
+    #[test]
+    fn soil_edge_ends() {
+        for n in [0.0, 0.5, 1.0] {
+            assert_eq!(soil_edge(0.18, n), 0.0, "lawn at cloud {n}");
+            assert_eq!(soil_edge(0.0, n), 0.0);
+            assert_eq!(soil_edge(1.0, n), 1.0, "soil at cloud {n}");
+        }
+    }
+
+    /// 3. A heavier weight never gives less soil.
+    #[test]
+    fn soil_edge_rises() {
+        for n in [0.0, 0.3, 0.5, 0.9] {
+            let mut last = 0.0;
+            for i in 0..=20 {
+                let v = soil_edge(i as f32 * 0.05, n);
+                assert!(v >= last, "a {} at cloud {n}: {v} < {last}", i as f32 * 0.05);
+                last = v;
+            }
+        }
+    }
+
+    /// 4. At a border weight the cloud moves the line: a darker cloud gives less soil, a lighter one more.
+    #[test]
+    fn soil_edge_cloud_moves_the_line() {
+        let (lo, mid, hi) = (soil_edge(0.6, 0.0), soil_edge(0.6, 0.5), soil_edge(0.6, 1.0));
+        assert!(lo < mid && mid < hi, "{lo} {mid} {hi}");
+    }
+
+    /// 5. A material without the slot-4 picture reads the cloud as 0.5, whatever the sample was.
+    #[test]
+    fn soil_edge_without_cloud() {
+        for n in [0.0, 1.0] {
+            assert_eq!(soil_alpha(0, 0.6, n), soil_edge(0.6, 0.5));
+            assert_eq!(soil_alpha(F_T4, 0.6, n), soil_edge(0.6, n));
+        }
+    }
+
+    /// 6. The shader holds the same numbers as this file.
+    #[test]
+    fn shader_holds_the_same_numbers() {
+        let wgsl = include_str!("../shaders/letsgo_field.wgsl");
+        for line in [
+            format!("const F_SOIL: u32 = {}u;", F_SOIL),
+            format!("const SOIL_LO: f32 = {:?};", SOIL_LO),
+            format!("const SOIL_HI: f32 = {:?};", SOIL_HI),
+            format!("const SOIL_AMP: f32 = {:?};", SOIL_AMP),
+            format!("const SOIL_CLOUD_SCALE: f32 = {:?};", SOIL_CLOUD_SCALE),
+        ] {
+            assert!(wgsl.contains(&line), "the shader lacks `{line}`");
+        }
+        assert!(wgsl.contains("smoothstep(SOIL_LO, SOIL_HI, a + (n - 0.5) * SOIL_AMP)"), "the shader's rule is soil_edge");
+    }
+
+    /// 7. A layer with a vertex under SOIL_LAWN_BELOW has a lawn; a cave's, a pier's or a paving's (lowest weight 0.32 to 1) has none, and none is no lawn.
+    #[test]
+    fn only_a_layer_with_a_lawn_in_it_has_one() {
+        assert!(soil_layer_has_lawn([1.0, 0.18, 1.0]));
+        assert!(soil_layer_has_lawn([0.06]));
+        assert!(!soil_layer_has_lawn([0.32, 1.0, 0.5]));
+        assert!(!soil_layer_has_lawn([1.0, 1.0]));
+        assert!(!soil_layer_has_lawn(Vec::<f32>::new()));
+    }
+
+    fn layer(alphas: [f32; 3]) -> Mesh {
+        let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+        m.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0., 0., 0.], [1., 0., 0.], [0., 0., 1.]]);
+        m.insert_attribute(Mesh::ATTRIBUTE_COLOR, alphas.iter().map(|a| [1., 1., 1., *a]).collect::<Vec<[f32; 4]>>());
+        m.insert_indices(Indices::U32(vec![0, 1, 2]));
+        m
+    }
+
+    /// 8. In a map file with one soil material over a lawn layer and a cave-floor layer, only the lawn layer gets the edge; the shared material is not changed.
+    #[test]
+    fn the_systems_give_the_edge_to_the_lawn_layer_only() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Mesh>().init_asset::<FieldMaterial>()
+            .init_resource::<super::cpu_copies::MeshBounds>().init_resource::<LgOwners>()
+            .add_systems(Update, (soil_lawns, soil_edge_material).chain());
+        let (lawn, floor) = {
+            let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
+            (meshes.add(layer([0.18, 1.0, 0.18])), meshes.add(layer([0.5, 1.0, 1.0])))
+        };
+        let shared = app.world_mut().resource_mut::<Assets<FieldMaterial>>().add(ground(1, true));
+        let name = || bevy::gltf::GltfMaterialName("grass01_com_soil01_com|soil01_com_soil".to_string());
+        let extras = || GltfMaterialExtras { value: serde_json::json!({"lg": {"kind": 1}}).to_string() };
+        let spawn = |app: &mut App, mesh: &Handle<Mesh>| app.world_mut().spawn((Mesh3d(mesh.clone()), MeshMaterial3d(shared.clone()), extras(), name())).id();
+        let (a, b, c) = (spawn(&mut app, &lawn), spawn(&mut app, &floor), spawn(&mut app, &lawn));
+        app.update();
+        app.update();
+        let flags_of = |app: &App, e: Entity| {
+            let h = app.world().entity(e).get::<MeshMaterial3d<FieldMaterial>>().unwrap().0.clone();
+            app.world().resource::<Assets<FieldMaterial>>().get(&h).unwrap().extension.p.flags
+        };
+        assert_eq!(flags_of(&app, a) & F_SOIL, F_SOIL, "the lawn layer has the edge");
+        assert_eq!(flags_of(&app, c) & F_SOIL, F_SOIL, "so has the second lawn layer");
+        assert_eq!(flags_of(&app, b) & F_SOIL, 0, "the cave floor stays as it was");
+        assert_eq!(app.world().resource::<Assets<FieldMaterial>>().get(&shared).unwrap().extension.p.flags & F_SOIL, 0, "the shared material is not changed");
+        let ha = app.world().entity(a).get::<MeshMaterial3d<FieldMaterial>>().unwrap().0.id();
+        let hc = app.world().entity(c).get::<MeshMaterial3d<FieldMaterial>>().unwrap().0.id();
+        assert_eq!(ha, hc, "one edged material for both lawn layers");
     }
 }
