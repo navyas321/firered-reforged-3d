@@ -12,7 +12,11 @@ Positions are FireRed tiles unless named model units (100 per tile). An area mod
 """
 import json
 import math
+import os
 import struct
+import time
+
+import numpy as np
 
 import scenery_kinds
 
@@ -578,8 +582,42 @@ def node_matrix(n):
             [r[2][0] * sx, r[2][1] * sy, r[2][2] * sz, tz], [0, 0, 0, 1]]
 
 
+PARSES = 0                # how many files were really read (a test counts them)
+_CACHE = {}               # (path, size, mtime_ns, materials, pictures) -> triangles of a file that has not changed for CACHE_AGE seconds
+CACHE_AGE = 3.0           # a file written this recently is never kept: two writes can share one file time (the clock ticks in milliseconds), a file older than this cannot
+CACHE_MAX = 3000000       # triangles kept at most; the oldest entries go first
+
+
 def glb_triangles(path, materials=False, pictures=False):
-    """[(node name path, [(x, y, z) * 3])] for every triangle, in the file's world (no map origin)."""
+    """[(node name path, [(x, y, z) * 3])] for every triangle, in the file's world (no map origin).
+
+    import-hot-spots: the water pass read one file about nine times. A file that has not changed for CACHE_AGE seconds is parsed once per process and state
+    (key: path, size, mtime_ns, the two flags); a changed size or file time parses it again, a file written moments ago is never kept. The list is a copy of the kept one."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return _read_triangles(path, materials, pictures)
+    key = (os.path.abspath(path), st.st_size, st.st_mtime_ns, bool(materials), bool(pictures))
+    got = _CACHE.get(key)
+    if got is not None:
+        return list(got)
+    out = _read_triangles(path, materials, pictures)
+    if time.time_ns() - st.st_mtime_ns > CACHE_AGE * 1e9:
+        for k in [k for k in _CACHE if k[0] == key[0]]:
+            del _CACHE[k]                     # an older state of the same file
+        while _CACHE and sum(len(v) for v in _CACHE.values()) + len(out) > CACHE_MAX:
+            del _CACHE[next(iter(_CACHE))]
+        _CACHE[key] = out
+        return list(out)
+    return out
+
+
+def _read_triangles(path, materials=False, pictures=False):
+    """The parse itself (see glb_triangles)."""
+    global PARSES
+    PARSES += 1
+    # numpy (the water pass spent 37% of a map here): the accessors come out as arrays and the node matrix is applied in float64 in the order the
+    # per-vertex sum always had (((m0 x + m1 y) + m2 z) + m3), so every coordinate is the same float as before.
     b = open(path, 'rb').read()
     n = struct.unpack_from('<I', b, 12)[0]
     j = json.loads(b[20:20 + n])
@@ -588,10 +626,12 @@ def glb_triangles(path, materials=False, pictures=False):
         a = j['accessors'][i]; v = j['bufferViews'][a['bufferView']]
         off = bin_start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
         comp = {'SCALAR': 1, 'VEC3': 3}[a['type']]
-        fmt = {5126: 'f', 5125: 'I', 5123: 'H', 5121: 'B'}[a['componentType']]
-        size = struct.calcsize(fmt)
+        fmt = {5126: '<f4', 5125: '<u4', 5123: '<u2', 5121: 'u1'}[a['componentType']]
+        size = np.dtype(fmt).itemsize
         stride = v.get('byteStride', size * comp)
-        return [struct.unpack_from('<%d%s' % (comp, fmt), b, off + k * stride) for k in range(a['count'])]
+        if a['count'] and off + (a['count'] - 1) * stride + comp * size > len(b):
+            raise struct.error('unpack_from requires a buffer of at least %d bytes' % (off + (a['count'] - 1) * stride + comp * size))
+        return np.ndarray((a['count'], comp), dtype=fmt, buffer=b, offset=off, strides=(stride, size))
     out = []
     children = {c for nd in j['nodes'] for c in nd.get('children', [])}
     roots = j['scenes'][j.get('scene', 0)]['nodes'] if 'scenes' in j else [i for i in range(len(j['nodes'])) if i not in children]
@@ -603,13 +643,18 @@ def glb_triangles(path, materials=False, pictures=False):
         names = names + '/' + nd.get('name', '')
         if 'mesh' in nd:
             for p in j['meshes'][nd['mesh']]['primitives']:
-                pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in acc(p['attributes']['POSITION'])]
-                idx = [k[0] for k in acc(p['indices'])] if 'indices' in p else list(range(len(pos)))
+                v = acc(p['attributes']['POSITION']).astype(np.float64)
+                x, y, z = v[:, 0], v[:, 1], v[:, 2]
+                cols = [m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)]
+                pos = list(zip(cols[0].tolist(), cols[1].tolist(), cols[2].tolist()))
+                idx = acc(p['indices'])[:, 0].tolist() if 'indices' in p else list(range(len(pos)))
+                if materials:
+                    mat = j['materials'][p['material']].get('name', '') if 'material' in p else ''
+                    label = mat if pictures else mat.split('|')[0]
                 for t in range(0, len(idx) - 2, 3):
                     tri = [pos[idx[t]], pos[idx[t + 1]], pos[idx[t + 2]]]
                     if materials:
-                        mat = j['materials'][p['material']].get('name', '') if 'material' in p else ''
-                        out.append((names, mat if pictures else mat.split('|')[0], tri))
+                        out.append((names, label, tri))
                     else:
                         out.append((names, tri))
         for c in nd.get('children', []):

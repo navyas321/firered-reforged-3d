@@ -1266,13 +1266,14 @@ def cut_submerged(path, deep):
                 keep = []
                 for t in range(0, len(idx) - 2, 3):
                     ks = idx[t:t + 3]
-                    cells = {area_rules.cell_of(pos[k][0] + a, pos[k][2] + c) for k in ks for a in (-0.1, 0.0, 0.1) for c in (-0.1, 0.0, 0.1)}
                     (ax, ay, az), (bx, by, bz), (cx_, cy_, cz_) = (pos[k] for k in ks)
                     ux, uy, uz, vx, vy, vz = bx - ax, by - ay, bz - az, cx_ - ax, cy_ - ay, cz_ - az
                     nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
                     norm = math.sqrt(nx * nx + ny * ny + nz * nz)
                     steep = norm > 0 and abs(ny) / norm < 0.5      # a wall's face; a flat shelf or bed is cut_ground's
-                    if steep and cells <= set(deep) and all(pos[k][1] <= min(deep[c] for c in cells) + RIM for k in ks):
+                    # import-hot-spots: the 27 cells are read only for a steep face (a flat one is kept whatever its cells), and `deep` is the dict itself (a key test)
+                    cells = {area_rules.cell_of(pos[k][0] + a, pos[k][2] + c) for k in ks for a in (-0.1, 0.0, 0.1) for c in (-0.1, 0.0, 0.1)} if steep else None
+                    if steep and all(c in deep for c in cells) and all(pos[k][1] <= min(deep[c] for c in cells) + RIM for k in ks):
                         dropped += 1
                     else:
                         keep += ks
