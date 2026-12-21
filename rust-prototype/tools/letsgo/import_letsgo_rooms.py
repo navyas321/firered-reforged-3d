@@ -3481,6 +3481,12 @@ def block_piece(out, w, d, colour=None):
     return _made_parts(out, [("case", tone(colour, (0.66, 0.60, 0.50, 1.0)), body), ("top", tone(colour, (0.48, 0.43, 0.36, 1.0), 0.75), top)])
 
 
+def made_when_unbound(info, kind, stairs, released):
+    """furn-made-by-rule slice 2: whether a kind whose nearest piece fits no run within the bound (RC-19, which the game drops: its cells show blocks) is made by rule instead: a
+    furniture kind of class piece, in a room that is not released (a released room keeps what it shipped with), never a way up and never the counter (its own straight bar draws it)."""
+    return info["class"] == "piece" and not stairs and not released and kind != "counter"
+
+
 COLOURED = ("machine", "statue", "firstaid", "barrel", "crate", "block", "elevator")      # the makers that take FireRed's tile colour (the S1 door and porthole, and the beam, keep their own)
 
 
@@ -4517,6 +4523,12 @@ def make_rooms(run, rooms, log=print, announce=None):
                             # 1F stairs would stand 1.25 high where the wall is 2.8), so it keeps its full height and is fitted
                             # along its run; the squeeze (not below 0.45) is the listed fault and the room stays buildable.
                             found = item[1:] + (place + f", none fits: fitted along its run, full height kept, squeezed to {whole_s:.2f} (a listed fault, bound {STAIRS_BOUND})",)
+                        elif made_when_unbound(info, kind, stairs, frozen(name)):
+                            # furn-made-by-rule slice 2 (owner 12-21 16:15: nothing is left to show a block): the piece no run of the kind can take within the bound is not drawn at a
+                            # squeeze the game drops (RC-19 `unbound`): the kind is made by rule on FireRed's cells, below.
+                            found = None
+                            scaled.pop()
+                            log(f"rooms: {name}: {kind}: the nearest piece would be scaled whole to {whole_s:.2f} and left out by the game: made by rule instead (furn-made-by-rule)")
                         else:
                             unbound[(name, kind)] = whole_s
                     else:

@@ -67,3 +67,20 @@ def test_the_centers_first_aid_box_is_made_by_rule_not_left_undrawn(tmp_path):
 def test_the_trainer_tower_lobbys_first_aid_box_is_made_too():
     kinds = json.load(open(os.path.join(PROTO, "room-kinds.json"), encoding="utf-8"))["kinds"]
     assert rooms.scoped(kinds["first-aid box"], "TrainerTower_Lobby").get("made") == "firstaid"
+
+
+def test_a_furniture_kind_that_stays_unbound_is_made_by_rule_except_where_the_rule_keeps_it():
+    """furn-made-by-rule slice 2: the piece the game drops (RC-19 unbound) is not left to show a block."""
+    piece = {"class": "piece"}
+    assert rooms.made_when_unbound(piece, "machine", False, False)
+    assert not rooms.made_when_unbound(piece, "machine", False, True), "a released room keeps what it shipped with"
+    assert not rooms.made_when_unbound(piece, "counter", False, False), "the counter's own straight bar draws it"
+    assert not rooms.made_when_unbound(piece, "stairs up", True, False), "a way up is never made"
+    assert not rooms.made_when_unbound({"class": "wall"}, "poster", False, False)
+
+
+def test_the_unbound_branch_asks_the_rule_before_it_marks_the_kind_unbound():
+    src = open(os.path.join(HERE, "import_letsgo_rooms.py"), encoding="utf-8").read()
+    ask = src.index("elif made_when_unbound(info, kind, stairs, frozen(name)):")
+    mark = src.index("unbound[(name, kind)] = whole_s")
+    assert ask < mark
