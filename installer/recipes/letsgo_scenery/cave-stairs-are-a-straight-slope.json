@@ -1,0 +1,18 @@
+{
+  "id": "cave-stairs-are-a-straight-slope",
+  "areas": [
+    "cerulean_cave_1f",
+    "cerulean_cave_b1f",
+    "mt_moon_b2f",
+    "seafoam_islands_1f",
+    "seafoam_islands_b1f",
+    "seafoam_islands_b2f",
+    "seafoam_islands_b3f",
+    "seafoam_islands_b4f",
+    "victory_road_2f",
+    "victory_road_3f"
+  ],
+  "changes": "The rock stairs of a cave were left as the smooth bend the cave's terraces make over their cells. The ground over a flight of stairs is now the straight slope between the cells at its two ends.",
+  "gains": "a cave's stairs rise in one straight line between its two floors",
+  "at": "1.3.1"
+}

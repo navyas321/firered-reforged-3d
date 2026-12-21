@@ -956,6 +956,12 @@ def _stair_runs(group, axis):
     return out
 
 
+def cave_stairs_slope(fm, grid, res, log=print):
+    """CAVE-FALLS-STAIRS part S: a terraced cave's stairs are a straight slope between the cells either end too (stairs_slope), after terrace_ground made every
+    drop a ramp over the cell. Returns the cells given a slope."""
+    return stairs_slope(fm, grid, res, log)
+
+
 def stairs_slope(fm, grid, res, log=print):
     """CE-4: rock stairs (FireRed's behavior 0x2A) join two levels over their cells: the ground there is a straight slope from the
     cell before the stairs to the cell after them (measured at the near edge of each, a quarter cell in). Where the model's
@@ -3723,6 +3729,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             drops = sorted({max(abs(node[a] - node[b]) for a, b in [(c, n)]) for c in node for n in ((c[0] + 1, c[1]), (c[0], c[1] + 1)) if n in node
                             and frozenset((c, n)) not in no_step_pairs(fm) and not ({c, n} & ledge_touch(fm['tiles'], stairs_cells(fm)))})
             log(f"{mid}: the biggest drop between two neighbouring cells one walks on, off the stairs and the one-way walls: {drops[-1] if drops else 0:.2f}")
+            cave_stairs_slope(fm, grid, res, log)      # CAVE-FALLS-STAIRS part S: the stairs are the straight slope between the cells either end
         else:
             if drop_step is not None:
                 dropped = drop_step(grid)      # rule F: a drop inside one FireRed level falls on FireRed's own wall, water or ledge

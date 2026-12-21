@@ -111,3 +111,43 @@ def test_fall_between_two_pools():
         area_rules.cave_fall_plan(fm, pools, {}, lambda x, z: 0.0)
     high = area_rules.cave_pools(fm, {(x, 0): 1.5 for x in (1, 2, 3)} | {(x, 6): -0.5 for x in (1, 2, 3)}, lambda x, z: 0.0)
     assert area_rules.cave_fall_plan(fm, high, {}, lambda x, z: 0.0)[0]['head'] == 1.5
+
+
+def stairs_cave():
+    rows = ['.....', '..X..', '.....']
+    return cave(['...', '...', '...'], {(1, 1): 0x2A})
+
+
+def run_grid(res=4):
+    """A cave floor whose stairs cell (1,1) is the terrace's smooth ramp from 0.0 (z 0.5 side) to 1.0 (z 1.5 side) over the cell."""
+    h = []
+    for j in range(3 * res):
+        z = (j + 0.5) / res - 0.5
+        y = 0.0 if z < 0.5 else 1.0 if z > 1.5 else z - 0.5
+        h.append([y] * (3 * res))
+    return h
+
+
+def test_stairs_slope_runs_in_a_cave():
+    fm = stairs_cave()
+    grid = run_grid()
+    for j in range(4, 8):      # a bend in the terrace ramp: the grid over the cell is not the straight line between the cells either end
+        for i in range(4, 8):
+            grid[j][i] = 0.9
+    given = imp.cave_stairs_slope(fm, grid, 4, log=lambda *a: None)
+    assert given == 1
+    col = [grid[j][5] for j in range(3, 9)]
+    assert all(a < b for a, b in zip(col, col[1:])), col
+
+
+def test_cave_stairs_get_treads():
+    fm = stairs_cave()
+    res = 4
+    grid = run_grid()
+    ramp = [((0.5, 0.0, 0.5), (1.5, 0.0, 0.5), (1.5, 1.0, 1.5)), ((0.5, 0.0, 0.5), (1.5, 1.0, 1.5), (0.5, 1.0, 1.5))]
+    out = area_rules.cave_stairs(fm, grid, res, ramp)
+    tops = sorted(round(t['top'][4], 3) for t in out['treads'])
+    assert tops == [0.25, 0.5, 0.75, 1.0] and len(out['risers']) == 4 and out['cut'] == ramp
+    steps = [((0.5, 0.0, 0.5), (1.5, 0.0, 0.5), (1.5, 0.0, 1.0)), ((0.5, 0.0, 1.0), (1.5, 0.0, 1.0), (1.5, 0.0, 1.5)), ((0.5, 0.0, 1.0), (1.5, 0.0, 1.5), (0.5, 0.0, 1.5))]
+    own = area_rules.cave_stairs(fm, grid, res, steps)
+    assert own['treads'] == [] and own['cut'] == [], 'a floor that already has treads (60% of its up-facing area level) is left'
