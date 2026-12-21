@@ -102,6 +102,31 @@ def test_one_long_triangle_across_a_walked_cell_between_the_columns_refuses_the_
     assert why and 'FireRed walks' in why[0][0] and '(5, 5)' in why[0][0], why
 
 
+def canopy(x0=0.0, x1=12.0, z0=4.0, z1=7.0):
+    """A long canopy: a rail on the ground (lower than the band the measure samples) and a roof above head height; no triangle stands in the band between,
+    so by the placement's measure it stands on no cell (Route 23's two long clusters: 0 cells by half, 20 and 26 blocked cells touched)."""
+    key = (0, 0)
+    tris = [('rail', ((x0, 0.0, z0), (x1, 0.0, z0), (x1, 0.1, z0))), ('roof', ((x0, 2.0, z0), (x1, 2.0, z0), (x1, 2.0, z1)))]
+    return [dict(key=key, kind='building', bbox=(x0, x1, z0, z1), path='n/canopy', tris=tris, centre=((x0 + x1) / 2, (z0 + z1) / 2))]
+
+
+def test_a_long_cluster_that_stands_on_no_cell_by_the_measure_stays_where_it_is():
+    """Route 23's colonnades were left out whole ('0 building(s) touched') because an empty set of cells was read as nowhere to stay; it is nothing in the way
+    (the importer's SF-5 cuts what stands over a cell one walks on)."""
+    parts = canopy()
+    assert area_rules.standing_cells(parts, (0.0, 12.0, 4.0, 7.0)) == []
+    fm = map_of(['.' * 14] * 10)      # every cell under it is walked
+    why = []
+    stay, follow = area_rules.decor_houses(parts, fm, {(0, 0)}, set(), [], [], set(), set(), why=why)
+    assert stay == {(0, 0)} and not follow and not why, (stay, why)
+
+
+def test_a_long_cluster_that_stands_on_no_cell_and_lies_outside_the_map_does_not_stay():
+    parts = canopy(x0=20.0, x1=32.0)
+    stay, follow = area_rules.decor_houses(parts, map_of(['.' * 14] * 10), {(0, 0)}, set(), [], [], set(), set())
+    assert stay == set()
+
+
 def _reference_standing_cells(cl, box):
     """OB-6 as it was before the batch: every triangle's samples one by one (world_fit.low_samples)."""
     ys = [v[1] for p in cl for _, tri in (p.get('tris') or ()) for v in tri]

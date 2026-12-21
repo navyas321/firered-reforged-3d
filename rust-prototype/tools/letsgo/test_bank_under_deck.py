@@ -42,3 +42,28 @@ def test_4_a_deck_over_part_of_the_edge_keeps_the_face_where_ground_is_drawn():
     deck = lambda x, z: z >= 1.5
     faces = faces_of(tiles, ground, deck)
     assert sorted(round((f[0][1] + f[1][1]) / 2, 1) for f in faces) == [0.0, 1.0]
+
+
+# bank-loose-parts: a face under the deck on both sides is not drawn, with ground or without (the pier's own white tiles are ground)
+def test_5_a_face_with_the_deck_over_both_its_sides_is_not_drawn_though_ground_is_drawn():
+    # water at x 0 and 1, land at x 2 and 3; the deck covers x 0.6 to 2.6, so the line at x 1.5 is under it on both sides
+    tiles = ['WW..']
+    levels = {(0, 0): LEVEL, (1, 0): LEVEL}
+    ground = lambda x, z: [0.05]
+    over = lambda x, z: 0.6 < x < 2.6
+    assert wet_rules.bank_faces(tiles, levels, ground, None, decked=lambda x, z: False, deck_over=over) == []
+
+
+def test_6_a_deck_over_the_land_side_only_keeps_the_face_where_ground_is_drawn():
+    # the deck ends on the line itself: the water side is open, the face is the shore of the ground drawn under the deck
+    tiles = ['W...']
+    ground = lambda x, z: [0.05]
+    over = lambda x, z: x > 0.5
+    faces = wet_rules.bank_faces(tiles, {(0, 0): LEVEL}, ground, None, decked=lambda x, z: False, deck_over=over)
+    assert [f[5] for f in faces] == [(1, 0)]
+
+
+def test_7_no_deck_over_it_keeps_the_face():
+    tiles = ['WW..']
+    faces = wet_rules.bank_faces(tiles, {(0, 0): LEVEL, (1, 0): LEVEL}, lambda x, z: [0.05], None, decked=lambda x, z: False, deck_over=lambda x, z: False)
+    assert [f[5] for f in faces] == [(1, 0)]
