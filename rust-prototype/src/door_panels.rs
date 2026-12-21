@@ -124,7 +124,7 @@ pub(super) fn animate(
                 let kids = children.get(node).ok();
                 for leaf in &record.leaves {
                     let found = kids.and_then(|k| k.iter().find(|e| names.get(*e).is_ok_and(|n| n.as_str() == leaf.node)));
-                    let Some(&leaf_node) = found else {
+                    let Some(leaf_node) = found else {
                         skip(scene, record.root, format!("its leaf {:?} is not under the panel (its door at {:?})", leaf.node, record.cells));
                         continue;
                     };
