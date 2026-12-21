@@ -1,10 +1,10 @@
-## FireRed Reforged 3D <version> for Windows
+## FireRed Reforged 3D 1.3.0 for Windows
 
 Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole story: Pallet Town to the Hall of Fame, then the Sevii Islands and MEWTWO. Rooms and scenery are still being fitted, so some places draw plain blocks where Let's Go's scenery is not in yet.
 
 **Install:** download **FireRed-Reforged-3D-Setup.exe** below and open it. Setup walks you through it: choose a folder, point it at your own files if you have them, and click **Install**, then **Play now**. If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in <version>
+### What's new in 1.3.0
 
 **New**
 
@@ -42,6 +42,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Rock Tunnel's floor has no grey plates** lying on the sand.
 - **The Pewter Museum's display cases have their glass,** and so do the glass cases of machines in other rooms.
 - **Route 8's fence leaves no low rail or post feet lying on the grass** where you can walk.
+- **Walked grass keeps no hump and dip of an old bank.** The west way out of Viridian City and its border with Route 22, and 25 more maps, no longer have a ridge or a sink in the ground you walk on.
 - **Stones stand on the ground.** A stone has no plain block under it any more, on 37 maps.
 - **Diglett's Cave's gate stands in the rock wall,** so you no longer walk through it, and the floor in front of the way out is as wide as it should be.
 - **Route 2's south gate house is Let's Go's gate house,** and no block of plain stone stands where a building's wall is, on Route 2 and across Kanto; the ground is drawn there instead.
