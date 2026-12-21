@@ -236,7 +236,8 @@ mod tests {
     fn scenery_meshes_are_let_go_after_their_box_and_later_entities_get_the_box() {
         let mut app = App::new();
         app.add_plugins(AssetPlugin::default()).init_asset::<Mesh>().init_resource::<MeshBounds>();
-        app.add_systems(Update, (bevy::camera::visibility::calculate_bounds, release, restore).chain());
+        // (where the game runs them: PostUpdate after the asset events are sent, so `release` reads this frame's events as the extract will)
+        app.add_systems(PostUpdate, (bevy::camera::visibility::calculate_bounds, release, restore).chain().after(bevy::asset::AssetEventSystems));
         let scenery = app.world_mut().resource_mut::<Assets<Mesh>>().add(quad());
         let person = app.world_mut().resource_mut::<Assets<Mesh>>().add(quad());
         let root = app.world_mut().spawn(presentation::LetsGoScene("pallet".into(), 0)).id();
