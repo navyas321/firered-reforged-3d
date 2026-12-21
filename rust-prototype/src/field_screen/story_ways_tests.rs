@@ -154,10 +154,16 @@ pub(super) fn settle(app: &mut App, said: &mut Vec<String>) {
                 None
             }
         };
+        // A is pressed for a script that is running, a message or a wait: once the script has ended, A beside the person it was about would talk to him again
+        // and the game would never go quiet (the fossil scientist, the move tutor, the Safari attendant).
+        let a_wanted = {
+            let field = app.world().resource::<Field>();
+            field.active() || field.waiting.is_some() || field.sighting() || field.entering() || app.world().resource::<Simulation>().game.dialogue.is_some()
+        };
         if want.is_some() && n % 4 != 0 {
             key(app, None);
         } else {
-            key(app, want.or(if n % 4 == 0 { Some(KeyCode::Space) } else { None }));
+            key(app, want.or(if n % 4 == 0 && a_wanted { Some(KeyCode::Space) } else { None }));
         }
         if let Some((_, pages, at)) = &app.world().resource::<Simulation>().game.dialogue {
             if let Some(line) = pages.get(*at) {
