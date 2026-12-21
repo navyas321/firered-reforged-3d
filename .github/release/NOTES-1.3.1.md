@@ -47,6 +47,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Holes in Let's Go's ground wear what its own ground showed there,** dirt or lawn, also where FireRed's cell is grass, on 46 maps.
 - **A hole the model's ground nearly reaches is not cut:** the torn strip in the paving before Fuchsia City's Pokémon Center and small lawn patches on Route 4 are no longer cut out of the ground.
 - **The soft edge of a soil card has plain soil inside** and only its rim keeps the soft mask, so the flat pale sheets with straight sides below Route 10's cave are gone.
+- **A gentle hill beside a cleared floor stays lawn:** where the game draws its own ground outdoors (beside the stone gates of Route 10 and Route 23), the grass now runs up a gentle slope and fades out only on a steep one, instead of turning to cliff brown up to the cell line.
 - **A ledge row has one bank,** not Let's Go's soil bank beside a striped face and a green lip.
 - **Cave gates are open between their posts:** the hill's slope no longer stands in the way in at Route 10's north entrance to Rock Tunnel and Route 23's door of Victory Road, and the opening has a floor.
 - **Foam strips run along the water's edge and across it,** so the white teeth along ponds, cave water and quays are gone (the ponds of Viridian City, Route 6 and Route 22, Route 14's shore, Cerulean Cave and Vermilion City's quay).
