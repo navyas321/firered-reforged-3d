@@ -99,7 +99,6 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - Fuchsia City: A dug pen has a black floor and no water, a strip of raised grass lies on the paving beside a wood-walled pit.
 - Cerulean Cave: On 1F a black void lies behind the water, and the grey floor is flat sheets with straight edges.
 - Game: The game can still pause for a moment as you cross from one map into the next: it is meant to be shorter now, but that has not been measured on this version, and a short one can still show.
-- Story: The Icefall Cave's ice puzzle has not been walked through by a test run.
 - Story: Some of what comes after the credits has not been played through yet: the second League run, the Trainer Tower, ARTICUNO, Navel Rock and Birth Island, the Master Trainers and MELTAN.
 - Maps: Seafoam Islands B3F: the fall to the floor below is drawn as a smooth steep slope, the floor is plates with ragged edges, a flat blue slab floats over the stairs, and by the water a rock slab hangs over the way at head height, with planks and bushes in the ice.
 - Maps: Celadon City: the condo's back door and the Safari Zone's entrance are drawn as plain blocks, and two plain cubes fill a fountain's basin.

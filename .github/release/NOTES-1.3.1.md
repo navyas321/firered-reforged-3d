@@ -17,8 +17,10 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **A step between two maps over ground you cannot walk gets a wall on the border line,** on 24 maps.
 - **Each place has one ground.** Dashes and black squares on Saffron City's connection road are gone: the model's ground and the game's are no longer both drawn, and a shadow is no longer planted as a tree.
 - **Dirt paths show dirt.** A lawn lies over the ground only where the game draws grass too, so flat lime sheets no longer lie on the paths of Route 3 and Route 4.
+- **Lawns lose their faint brown wash, and a dirt path's edge is an uneven natural line** instead of a straight one, in the game's own ground drawing.
 - **Town ledges end cleanly.** A ledge whose ground falls before its face is built like a ledge on flat ground: Cerulean City's bank by the Pokémon Center, and parts of Fuchsia City and Viridian City.
 - **One fence along a fence row.** Let's Go's own fence is the only fence there, on Route 4 and 26 more maps: no second line and no slanted dark rails across the white pickets.
+- **A loose fence end is no longer drawn across a gap in the fence line,** on Route 5, Fuchsia City and Saffron City's connection road: a short rail lying across the line takes no cell's place, and the cell keeps the fence of the line.
 - **You can no longer step into a fence base.** A fence that reached a little into a cell you walk on moves a quarter tile off it, on 31 maps.
 - **Benches, railings, flower beds and fences stand off the cells you walk on.** A prop over a walked cell is moved, cut or taken; a fountain takes the block FireRed blocks; a gate house or house loses a porch that stood over a walked cell or slides into its block.
 - **A building that reaches into RED's space slides back,** by the least quarter of a cell, on nine maps: the gates of Routes 2, 15 and 16, a Five Island house, Six Island's shop, Pallet's houses, and eaves on Routes 8, Six and Seven Island and Celadon.
@@ -132,7 +134,6 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - Fuchsia City: A dug pen has a black floor and no water, a strip of raised grass lies on the paving beside a wood-walled pit.
 - Cerulean Cave: On 1F a black void lies behind the water, and the grey floor is flat sheets with straight edges.
 - Game: The game can still pause for a moment as you cross from one map into the next: it is meant to be shorter now, but that has not been measured on this version, and a short one can still show.
-- Story: The Icefall Cave's ice puzzle has not been walked through by a test run.
 - Story: Some of what comes after the credits has not been played through yet: the second League run, the Trainer Tower, ARTICUNO, Navel Rock and Birth Island, the Master Trainers and MELTAN.
 - Maps: Seafoam Islands B3F: the fall to the floor below is drawn as a smooth steep slope, the floor is plates with ragged edges, a flat blue slab floats over the stairs, and by the water a rock slab hangs over the way at head height, with planks and bushes in the ice.
 - Maps: Celadon City: the condo's back door and the Safari Zone's entrance are drawn as plain blocks, and two plain cubes fill a fountain's basin.
