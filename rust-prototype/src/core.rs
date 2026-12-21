@@ -1732,6 +1732,9 @@ pub struct State {
     /// 50). Absent in a save made before 0.21.0 (the game could not be cleared): empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hall_of_fame: Vec<HofRecord>,
+    /// The quest log (quest_log.rs): the last four scenes of play as the walk itself. Absent in an older save: none, and a playback shows nothing.
+    #[serde(default, skip_serializing_if = "crate::quest_log::QuestLog::is_empty")]
+    pub quest_log: crate::quest_log::QuestLog,
     /// The field's weather a script has put in force on this map (`setweather` then `doweather`, scrcmd.c 685-703), until the player leaves it:
     /// weather.rs reads it. Saved, as FireRed saves it (gSaveBlock1Ptr->weather, which ResumePausedWeather puts back in force when the save is
     /// loaded, field_weather_util.c 47-52). Absent in an older save: none.
@@ -2843,6 +2846,7 @@ impl State {
             met_here: Default::default(),
             stood_on: Default::default(),
             hall_of_fame: Vec::new(),
+            quest_log: Default::default(),
             weather: None,
             weather_next: None,
             weather_map: String::new(),

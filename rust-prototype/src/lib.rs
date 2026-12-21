@@ -235,6 +235,8 @@ pub mod safari;
 #[cfg(test)]
 mod water_rule;
 pub mod starter;
+pub mod quest_log;
+pub mod quest_log_text;
 pub mod metatile_scripts;
 pub const TICK_HZ: f64 = 16_777_216.0 / 280_896.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
