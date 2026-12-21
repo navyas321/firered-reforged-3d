@@ -1518,6 +1518,16 @@ def water_on_tiles(tri, wet):
     return _wet_in_triangle(ax, az, bx, bz, cx, cz, d, wet)
 
 
+def fence_fills_to_run(path, fm):
+    """route8-fence-bits: a whole fence the fill stands on a blocked cell is up to a cell and a half across (area_rules.FILL_WIDEST), centred on its cell: the
+    quarter tile each side lay over the walked cell beside it (Route 8's (19,4): a rail and posts at ground height in the open). A fence piece of the fills'
+    file is cut at the cell edges and what lies over a cell one walks on goes (wet_rules.cut_ground with a level of -inf there, fence materials only). Returns
+    the number of triangles cut or dropped."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    walked = {(x, z): float('-inf') for z in range(h) for x in range(w) if area_rules.walkable(fm, x, z)}
+    return wet_rules.cut_ground(path, walked, which=lambda own: scenery_kinds.kind(own) == 'fence') if walked else 0
+
+
 def fills_on_ways(fm, ground, ways, other_tris, fill_tris):
     """S-3, measured as drawn: the fills to drop so that none stands on a cell one walks on or covers a way in. A cell
     is covered when half or more of its samples hold geometry between HIGH and head height (any height above HIGH on a
@@ -5610,6 +5620,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             log(mid, 'fills dropped because they stood on a cell one walks on or over a way in:', len(dropped))
         if sources:
             glb_merge.merge(sources, fills_path)
+            cut_run = fence_fills_to_run(fills_path, fm)      # route8-fence-bits: a fence fill stays on its own cell run
+            if cut_run:
+                log(mid, 'fence fill triangles cut or dropped where they lay over a cell one walks on:', cut_run)
             lifted = decal_ground.conform(fills_path, fill_ground)    # BUG-37debd39: a shadow decal lies on the drawn ground, 2 cm over it
             if lifted:
                 log(mid, 'shadow decals laid on the ground:', lifted, 'vertices')

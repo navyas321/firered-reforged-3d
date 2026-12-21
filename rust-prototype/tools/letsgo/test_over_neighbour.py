@@ -139,3 +139,13 @@ def test_only_a_glb_is_read_by_the_pass():
     bad = os.path.join(tempfile.mkdtemp(), 'x.glb')
     open(bad, 'wb').write(b'not a glb at all, a made-up file')
     assert not O.is_glb(bad)
+
+
+# route8-fence-bits: a whole fence fill centred on a fence cell is up to 1.5 across; the part over a walked cell beside it is cut away.
+def test_a_fence_fill_stays_on_its_cell_run():
+    fm = dict(tiles=['.XX.'] * 3, behaviors=[0] * 12, cells=[0] * 12, indoor=False)
+    rail = [((0.75, 0.3, 1.0), (3.25, 0.3, 1.0), (3.25, 0.5, 1.0)), ((0.75, 0.3, 1.0), (3.25, 0.5, 1.0), (0.75, 0.5, 1.0))]      # x 0.75..3.25, a 2.5 long rail on the run x 1..2 (cells 1, 2: 0.5..2.5)
+    path = glb('roadfence01_com_01', rail)
+    imp.fence_fills_to_run(path, fm)
+    tris = [t for t in read_tris(path) if t[0] != t[1]]
+    assert tris and all(0.5 - 1e-6 <= v[0] <= 2.5 + 1e-6 for t in tris for v in t), tris
