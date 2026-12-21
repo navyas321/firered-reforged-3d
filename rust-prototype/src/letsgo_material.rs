@@ -476,7 +476,11 @@ impl GlbTextures {
     /// Keeps the `Gltf` of every file of `wanted` (asked once; a file already kept is left), and lets go of the ones not in `live` when it is given.
     fn keep_roots(&mut self, server: &AssetServer, wanted: &HashSet<String>, live: Option<&HashSet<String>>) {
         for f in wanted {
-            if !self.roots.contains_key(f) {
+            // mesh-never-uploaded (SEA-LOST-1221 change 5): the plain file is asked once the server knows its path, that is once the scene's read registered it
+            // (Bevy registers it after the read's first await): an earlier ask found no entry and started a second whole read with other settings, whose
+            // main-world-only copies of the meshes landed over the first read's. Until then it waits a frame. A file whose scene is loaded and whose plain path
+            // stays unknown is never asked here: the old second-read path (`again`) holds it as it did before.
+            if !self.roots.contains_key(f) && crate::models::plain_path_known(server, f) {
                 self.roots.insert(f.clone(), crate::models::load_glb(server, f.clone().into()));
             }
         }
@@ -2167,6 +2171,8 @@ mod texture_count_tests {
         let server = app.world().resource::<AssetServer>().clone();
         let mut held = super::GlbTextures::default();
         let wanted: std::collections::HashSet<String> = ["letsgo/a_0.glb".to_string(), "letsgo/b_0.glb".to_string()].into();
+        // (mesh-never-uploaded: a file's Gltf is asked once the server knows its plain path, which the scene's read registers: here it is known)
+        let _known: Vec<_> = wanted.iter().map(|f| server.load::<bevy::gltf::Gltf>(f.clone())).collect();
         held.keep_roots(&server, &wanted, None);
         assert_eq!(held.roots.len(), 2, "both files' Gltf are kept the frame they are first wanted");
         let first = held.roots["letsgo/a_0.glb"].id();
@@ -2175,6 +2181,27 @@ mod texture_count_tests {
         let live: std::collections::HashSet<String> = ["letsgo/a_0.glb".to_string()].into();
         held.keep_roots(&server, &std::collections::HashSet::new(), Some(&live));
         assert!(held.roots.contains_key("letsgo/a_0.glb") && !held.roots.contains_key("letsgo/b_0.glb"), "the one no scene holds is let go");
+    }
+    /// mesh-never-uploaded (SEA-LOST-1221 change 5): a file's Gltf is asked only when the server already knows its plain path (the scene's read registered it, so the
+    /// ask reads nothing); before that the plain ask started a second read of the whole file with other settings, the main-world-only copies of its meshes landing over
+    /// the first. A file whose plain path stays unknown is left to the old second-read path (`again`), never asked here; once the path is known it is kept.
+    #[test]
+    fn a_root_is_asked_only_when_the_server_knows_the_plain_path() {
+        use bevy::asset::{AssetApp, AssetServer};
+        let mut app = bevy::app::App::new();
+        app.add_plugins((bevy::app::TaskPoolPlugin::default(), bevy::asset::AssetPlugin::default()));
+        app.init_asset::<bevy::gltf::Gltf>();
+        let server = app.world().resource::<AssetServer>().clone();
+        let mut held = super::GlbTextures::default();
+        let wanted: std::collections::HashSet<String> = ["letsgo/a_0.glb".to_string()].into();
+        for _ in 0..3 {
+            held.keep_roots(&server, &wanted, None);
+        }
+        assert!(held.roots.is_empty(), "the plain path is unknown: no ask, no second read");
+        assert!(server.get_path_id("letsgo/a_0.glb").is_none(), "and the ask did not register it either");
+        let _scene_read = server.load::<bevy::gltf::Gltf>("letsgo/a_0.glb");
+        held.keep_roots(&server, &wanted, None);
+        assert!(held.roots.contains_key("letsgo/a_0.glb"), "the path is known: the file's Gltf is kept (each file still read once)");
     }
     #[test]
     fn a_file_held_ahead_of_a_border_is_a_held_file() {
