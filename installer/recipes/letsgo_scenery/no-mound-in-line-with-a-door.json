@@ -52,5 +52,5 @@
   ],
   "changes": "A blocked cell of no kind (a low border, a hedge row) within two cells in a straight line in front of a door no longer takes a rock mound, so no rock stands between the camera and the hero at a door",
   "gains": "Doors with a row of rocks in front of them",
-  "at": "1.3.1"
+  "at": "1.3.2"
 }
