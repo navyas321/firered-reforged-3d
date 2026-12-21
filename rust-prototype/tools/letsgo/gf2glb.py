@@ -1289,6 +1289,71 @@ def cut_outside_squares(xz, squares):
     return [[tuple(float(w) for w in ws) for ws in poly] for poly in pieces], True
 
 
+def split_by_squares(xz, squares):
+    """paving-holes-laid: the triangle with corners `xz` ((x, z) each) cut along `squares` ((x0, x1, z0, z1) each, disjoint): (inside, outside), two lists of
+    convex pieces as in `cut_outside_squares` (barycentric weight triples over the corners), `inside` the parts that lie in a square, `outside` the
+    rest. Every piece has an area; the arithmetic is exact. A triangle no square covers any area of is one outside piece."""
+    from fractions import Fraction as F
+    fxz = [(float(x), float(z)) for x, z in xz]
+    squares = [sq for sq in squares if not square_misses(fxz, sq)]
+    outside, changed = cut_outside_squares(xz, squares) if squares else ([[(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]], False)
+    if not changed:
+        return [], outside
+    exz = [(F(x), F(z)) for x, z in xz]
+    one, zero = F(1), F(0)
+    inside = []
+    for x0, x1, z0, z1 in squares:
+        x0, x1, z0, z1 = F(x0), F(x1), F(z0), F(z1)
+        poly = [(one, zero, zero), (zero, one, zero), (zero, zero, one)]
+        for f in (lambda x, z: x - x0, lambda x, z: x1 - x, lambda x, z: z - z0, lambda x, z: z1 - z):
+            poly = _keep_side(poly, exz, f)
+            if len(poly) < 3:
+                break
+        if len(poly) >= 3 and _poly_area(poly, exz) > 0:
+            inside.append([tuple(float(w) for w in ws) for ws in poly])
+    return inside, outside
+
+
+def lay_ground_faces(polys, names, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old, lay, skip):
+    """paving-holes-laid: a paving or stone face (material `lay['ground'](name)`, normal y of at least `lay['up']`, not `skip(poly index, first index, corners)`)
+    that lies over laid ground (`lay['squares']`, model units) is cut at every laid sample's lines, all its pieces kept; a vertex strictly inside the laid ground
+    (`lay['y'](x, z)` a height, not None) takes that height, a vertex on the outline keeps its own (no slit against the ground beside it). Returns {(poly, first
+    index): [triangles of vertex ids]}; `pos` gets the new vertices (and the moved heights)."""
+    bounds = square_bounds(lay['squares'])
+    ground_v, other_v = set(), set()
+    for poly, name in zip(polys, names):
+        (ground_v if lay['ground'](name) else other_v).update(poly['faces'])
+    touched, opened = set(), {}
+    for pi, (poly, name) in enumerate(zip(polys, names)):
+        if not lay['ground'](name):
+            continue
+        f = poly['faces']
+        for t in range(0, len(f) - 2, 3):
+            tri = (f[t], f[t + 1], f[t + 2])
+            if skip(pi, t, tri) or sum(nrm[v][1] for v in tri) / 3 < lay['up']:
+                continue
+            xz = [(pos[v][0], pos[v][2]) for v in tri]
+            near = squares_near(lay['squares'], bounds, xz)
+            if not near:
+                continue
+            inside_p, outside_p = split_by_squares(xz, near)
+            if not inside_p:
+                continue
+            out_tris = []
+            for piece in inside_p + outside_p:
+                ids = [mix_vertex(tri, ws, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old) for ws in piece]
+                touched.update(ids)
+                out_tris.extend((ids[0], ids[k], ids[k + 1]) for k in range(1, len(ids) - 1))
+            opened[(pi, t)] = out_tris
+    for v in touched:
+        if v < n_old and (v not in ground_v or v in other_v):
+            continue
+        y = lay['y'](pos[v][0], pos[v][2])
+        if y is not None:
+            pos[v] = (pos[v][0], y, pos[v][2])
+    return opened
+
+
 def clip_below(ys, line):
     """viridian-canopy: the part of a triangle (corner heights `ys`) at or under the height `line`, as one polygon of barycentric weights of its
     corners (the corner itself where it lies under, a new point on the edge where the edge crosses the line), [] when it lies wholly over."""
@@ -1365,7 +1430,7 @@ def two_sided(mat, mask):
 
 
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, water_lift=None, shift=None,
-            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, stand=None, authored=None, cut=None, band=None, band_ground=None, crowns=True,
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, stand=None, authored=None, cut=None, band=None, band_ground=None, lay=None, crowns=True,
             under=None, bridge_band=None, seat_moves_only=False, rock_all=False, water_to=None, water_level=None, tree_clip=None):
     """cut(material, ((x, z) of the three corners in model units)) -> None (the face is drawn whole) or the polygons of it to draw, each a list of
     barycentric weights of the corners ([] draws none): the face is replaced by those pieces, their vertices made between the corners' own
@@ -1794,6 +1859,10 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                         continue
                     pieces = clip_below([cols[0][a][1], cols[0][b2][1], cols[0][c][1]], line)
                     face_cuts[(pi, t)] = cut_face_triangles(pieces, (a, b2, c), lambda ids, w: mix_vertex(ids, w, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old))
+        if lay is not None and lay['squares']:
+            # paving-holes-laid (lay_ground_faces): the paving over laid ground is cut at every laid sample's lines and laid on the walked height
+            opened.update(lay_ground_faces(mesh['polys'], [mt['name'] or '' for mt in m['materials']], pos, nrm, colr, uv_ext, col_ext, src_cols, n_old, lay,
+                                           lambda pi, t, tri: tri[0] in gone or (pi, t) in flagged or (pi, t) in cuts or (pi, t) in opened))
         pa = g.acc(pos, 'VEC3', minmax=True)
         na = g.acc(nrm, 'VEC3')
         mask = light_mask(m, mesh, cols, texdir)

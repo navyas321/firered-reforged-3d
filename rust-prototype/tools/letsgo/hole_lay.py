@@ -1,0 +1,126 @@
+"""paving-holes-laid (design GROUND-HOLES-1221 section 2, second step): where a hole stays after ground-holes-uncut and the model has ONE layer of paving or
+stone under every sample of it, within REACH of the walked height, the importer lays that paving on the walked height instead of dropping it for the game's
+sheet. Pure functions: which samples are laid (`lay_holes`), the squares the paving is cut at (`lay_squares`, one per sample so a piece is cut at every sample
+line), and where a vertex lies strictly inside the laid ground (`inside`) and so takes the walked height. A vertex on the outline of the laid ground keeps its
+own height, so no slit opens against the ground beside it or against another laid hole."""
+from fractions import Fraction
+
+import scenery_kinds
+import terrain
+
+REACH = 0.5        # one FireRed level: the paving may stand this far off the walked height
+ONE_LAYER = 0.05   # two faces this near are one layer (a tile and its edge strip)
+
+
+def paving_kind(name, cave=False):
+    """A ground material that is paving or stone (never lawn or a path's soil)."""
+    return scenery_kinds.is_ground(name, cave) and scenery_kinds.kind(name, cave) in ('paving', 'rock')
+
+
+def layers(m, root, width, height, res, offset=0.0, cave=False):
+    """Per sample (a grid of rows) None, or (lowest, highest, paving only): the heights (+ `offset`) of the up-facing ground faces of the model over the
+    sample (the faces `terrain.stood_on` reads) and whether every one of them is paving or stone."""
+    tx, tz, s = root
+    W, H = width * res, height * res
+    lo = [[None] * W for _ in range(H)]
+    hi = [[None] * W for _ in range(H)]
+    pav = [[True] * W for _ in range(H)]
+    fills = terrain.prop_fill_vertices(m, root, cave)
+    for gi, grp in enumerate(m['groups']):
+        mesh = m['meshes'][grp['mesh']]
+        n, cols = terrain.decode_vertices(mesh)
+        pts = [(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]]
+        fill = fills.get(gi, ())
+        for poly in mesh['polys']:
+            name = m['materials'][poly['material']]['name'] or ''
+            if not terrain.is_ground(name, cave) or terrain._statue(m, grp, name):
+                continue
+            kind_ok = paving_kind(name, cave)
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                if f[t] in fill:
+                    continue
+                a, b, c = pts[f[t]], pts[f[t + 1]], pts[f[t + 2]]
+                if terrain.signed_normal_y((a, b, c)) < terrain.STAND_NORMAL:
+                    continue
+                for j, i, y in terrain.cover(a, b, c, res, W, H):
+                    y += offset
+                    lo[j][i] = y if lo[j][i] is None or y < lo[j][i] else lo[j][i]
+                    hi[j][i] = y if hi[j][i] is None or y > hi[j][i] else hi[j][i]
+                    if not kind_ok:
+                        pav[j][i] = False
+    return [[None if lo[j][i] is None else (lo[j][i], hi[j][i], pav[j][i]) for i in range(W)] for j in range(H)]
+
+
+def _holes(mark):
+    h = len(mark)
+    w = len(mark[0]) if h else 0
+    seen = [[False] * w for _ in range(h)]
+    for j0 in range(h):
+        for i0 in range(w):
+            if not mark[j0][i0] or seen[j0][i0]:
+                continue
+            seen[j0][i0] = True
+            stack, hole = [(i0, j0)], []
+            while stack:
+                i, j = stack.pop()
+                hole.append((i, j))
+                for dj in (-1, 0, 1):
+                    for di in (-1, 0, 1):
+                        a, b = i + di, j + dj
+                        if 0 <= b < h and 0 <= a < w and mark[b][a] and not seen[b][a]:
+                            seen[b][a] = True
+                            stack.append((a, b))
+            yield hole
+
+
+def lay_holes(mark, info, grid, never, reach=REACH, one=ONE_LAYER):
+    """The samples of every hole of `mark` laid: a boolean grid. A hole (marked samples touching by an edge or a corner) is laid whole or not at all, when
+    under each sample `info` (`layers`) has paving or stone only, one layer (highest - lowest <= `one`), within `reach` of the walked height `grid`, and no
+    sample is in `never` (a set of (i, j): walk holes, water, ledge and stairs cells). `mark` is not changed."""
+    h = len(mark)
+    w = len(mark[0]) if h else 0
+    out = [[False] * w for _ in range(h)]
+    eps = 1e-9
+    for hole in _holes(mark):
+        ok = True
+        for i, j in hole:
+            v = info[j][i] if j < len(info) and i < len(info[j]) else None
+            if (i, j) in never or v is None or not v[2] or v[1] - v[0] > one + eps or abs(v[0] - grid[j][i]) > reach + eps or abs(v[1] - grid[j][i]) > reach + eps:
+                ok = False
+                break
+        if ok:
+            for i, j in hole:
+                out[j][i] = True
+    return out
+
+
+def lay_squares(laid, res, root=(0, 0, 1)):
+    """One square (x0, x1, z0, z1) in the model's units (tile = model * s + t, exact Fractions, as ground_cut.mark_squares) for each laid sample."""
+    tx, tz, s = (Fraction(v) for v in root)
+    out = []
+    for j, row in enumerate(laid):
+        for i, on in enumerate(row):
+            if on:
+                x0, x1 = Fraction(i, res) - Fraction(1, 2), Fraction(i + 1, res) - Fraction(1, 2)
+                z0, z1 = Fraction(j, res) - Fraction(1, 2), Fraction(j + 1, res) - Fraction(1, 2)
+                out.append(((x0 - tx) / s, (x1 - tx) / s, (z0 - tz) / s, (z1 - tz) / s))
+    return out
+
+
+def inside(laid, res, x, z):
+    """True when the point (x, z) (tiles) lies strictly inside the laid ground: every sample whose closed square holds the point is laid (a point on the
+    outline, or on the edge of a sample that is not laid, is not)."""
+    H = len(laid)
+    W = len(laid[0]) if H else 0
+    gx, gz = (x + 0.5) * res, (z + 0.5) * res
+    eps = 1e-6
+    i0, i1 = int((gx - eps) // 1), int((gx + eps) // 1)
+    j0, j1 = int((gz - eps) // 1), int((gz + eps) // 1)
+    seen = False
+    for j in range(min(j0, j1), max(j0, j1) + 1):
+        for i in range(min(i0, i1), max(i0, i1) + 1):
+            if not (0 <= i < W and 0 <= j < H) or not laid[j][i]:
+                return False
+            seen = True
+    return seen
