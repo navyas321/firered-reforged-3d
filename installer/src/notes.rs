@@ -137,6 +137,9 @@ pub struct Note {
     pub date: String,
     pub sources: Vec<Source>,
     pub counts: String,
+    /// The areas (maps, or rooms) the import could not finish: each one's own rule stopped (stop-named-not-fatal). The note does not say them up to date: the next
+    /// update makes them again, alone, and the group is `Damaged` until then.
+    pub stopped: Vec<String>,
 }
 
 /// SHA-1 of the size and the first and last MiB: tells "the same file" from "a different file"
@@ -171,7 +174,7 @@ impl Note {
     /// A note that says a recipe number alone, as the versions before the rows wrote it (and as an install without
     /// notes is read from its files).
     pub fn numbered(group: &str, recipe: u32) -> Note {
-        Note { group: group.into(), recipe, rows: Vec::new(), version: String::new(), date: String::new(), sources: Vec::new(), counts: String::new() }
+        Note { group: group.into(), recipe, rows: Vec::new(), version: String::new(), date: String::new(), sources: Vec::new(), counts: String::new(), stopped: Vec::new() }
     }
 
     /// This note as a version before the rows wrote it at `recipe`: the number alone, the rest kept.
@@ -185,7 +188,7 @@ impl Note {
 
 fn note_json(n: &Note) -> serde_json::Value {
     serde_json::json!({
-        "group": n.group, "recipe": n.recipe, "rows": n.rows, "version": n.version, "date": n.date, "counts": n.counts,
+        "group": n.group, "recipe": n.recipe, "rows": n.rows, "version": n.version, "date": n.date, "counts": n.counts, "stopped": n.stopped,
         "sources": n.sources.iter().map(|s| serde_json::json!({"name": s.name, "size": s.size, "fingerprint": s.fingerprint})).collect::<Vec<_>>(),
     })
 }
@@ -200,6 +203,7 @@ fn note_from(v: &serde_json::Value) -> Option<Note> {
         version: v["version"].as_str().unwrap_or_default().into(),
         date: v["date"].as_str().unwrap_or_default().into(),
         counts: v["counts"].as_str().unwrap_or_default().into(),
+        stopped: v["stopped"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect(),
         sources: v["sources"]
             .as_array()
             .into_iter()
@@ -275,7 +279,22 @@ pub fn note(group: &str, sources: Vec<Source>, counts: &str) -> Note {
         date: today(),
         sources,
         counts: counts.into(),
+        stopped: Vec::new(),
     }
+}
+
+/// `n` with the areas that stopped in this import (`now`) and those an earlier note left stopped that this import did not make again (`areas`: the areas
+/// it was made for; None: the whole group, so an earlier note's are all made again). The next update makes the areas of the note's `stopped` again.
+pub fn with_stopped(mut n: Note, old: &[Note], areas: Option<&[String]>, now: Vec<String>) -> Note {
+    let mut stopped: Vec<String> = match (old.iter().find(|o| o.group == n.group), areas) {
+        (Some(o), Some(made)) => o.stopped.iter().filter(|a| !made.contains(a)).cloned().collect(),
+        _ => Vec::new(),
+    };
+    stopped.extend(now);
+    stopped.sort();
+    stopped.dedup();
+    n.stopped = stopped;
+    n
 }
 
 /// Today's date as YYYY-MM-DD (UTC), from the system clock.
@@ -461,7 +480,7 @@ fn status_of(table: Vec<Recipe>, dir: &Path) -> Vec<(Recipe, State, u32)> {
                 None => State::NotAdded,
                 Some(n) if r.lacks_a_row_of(n) => State::MadeByNewer,
                 Some(n) => match r.missing(n) {
-                    rows if rows.is_empty() && files_missing(dir, &r) => State::Damaged,
+                    rows if rows.is_empty() && (files_missing(dir, &r) || !n.stopped.is_empty()) => State::Damaged,      // areas that stopped are not up to date
                     rows if rows.is_empty() => State::UpToDate,
                     rows => State::CanBeImproved(rows),
                 },
@@ -494,7 +513,7 @@ fn to_make_of(table: Vec<Recipe>, dir: &Path, from: &str, sources: &[Source], ag
     let all: Vec<Recipe> = table.into_iter().filter(|r| r.from == from).collect();
     let mut make: Vec<bool> = all
         .iter()
-        .map(|r| again || files_missing(dir, r) || !notes.iter().any(|n| n.group == r.group && r.missing(n).is_empty() && !n.sources.is_empty() && key(&n.sources) == given))
+        .map(|r| again || files_missing(dir, r) || notes.iter().any(|n| n.group == r.group && !n.stopped.is_empty() && !n.sources.is_empty() && key(&n.sources) == given) || !notes.iter().any(|n| n.group == r.group && r.missing(n).is_empty() && !n.sources.is_empty() && key(&n.sources) == given))
         .collect();
     // A group that reads what another makes is made with it (`needs`), however long the chain.
     loop {
@@ -554,10 +573,11 @@ fn areas_to_make(r: &Recipe, notes: &[Note], dir: &Path, given: &[(u64, String)]
         return None;
     }
     let missing = r.missing(note);
-    if missing.is_empty() {
+    if missing.is_empty() && note.stopped.is_empty() {
         return None;
     }
-    let mut areas: Vec<String> = Vec::new();
+    // The areas a past run could not finish are made again with the rows' (alone, when no row is lacking).
+    let mut areas: Vec<String> = note.stopped.clone();
     for row in &missing {
         if row.areas.len() == 1 && row.areas[0] == NO_AREAS {
             continue;
@@ -1243,6 +1263,32 @@ mod tests {
                 assert!(row["areas"] == "all" || row["areas"] == NO_AREAS || row["areas"] == REFRESH_AREAS || row["areas"].as_array().is_some_and(|a| !a.is_empty() && a.iter().all(|x| x.is_string())), "{id}: areas is \"all\", \"none\", \"numbers\" or a list of names");
             }
         }
+    }
+
+    /// stop-named-not-fatal: a note that names stopped areas is not up to date: its group is made again, for those areas alone, until they are made whole.
+    #[test]
+    fn areas_that_stopped_are_made_again_alone_and_the_note_is_not_up_to_date() {
+        let dir = std::env::temp_dir().join(format!("fr3d-stopped-note-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let src = vec![Source { name: "a".into(), size: 1, fingerprint: "f".into() }];
+        let whole = note("letsgo_scenery", src.clone(), "");
+        let stopped = with_stopped(whole.clone(), &[], None, vec!["route12".into(), "pewter".into(), "route12".into()]);
+        assert_eq!(stopped.stopped, vec!["pewter".to_string(), "route12".to_string()]);
+        write(&dir, &[stopped.clone()]).unwrap();
+        assert_eq!(read(&dir).into_iter().find(|n| n.group == "letsgo_scenery").unwrap().stopped, stopped.stopped, "the note keeps them");
+        let table = recipes();
+        let r = table.iter().find(|r| r.group == "letsgo_scenery").unwrap();
+        assert!(r.missing(&stopped).is_empty(), "no row is lacking: only the stopped areas make the group again");
+        let again = to_make_of(table.clone(), &dir, "Let's Go", &src, false);
+        let g = again.iter().find(|g| g.group == "letsgo_scenery").expect("a group with stopped areas is made again");
+        assert_eq!(status_of(table.clone(), &dir).into_iter().find(|(r, _, _)| r.group == "letsgo_scenery").unwrap().1, State::Damaged);
+        // whole when it cannot be made by area (its manifest is not there): the areas are only a narrowing of what is made
+        assert!(g.areas.is_none() || g.areas == Some(vec!["pewter".to_string(), "route12".to_string()]));
+        // a later run that made pewter again leaves route12 stopped; a whole run starts the list over
+        let next = with_stopped(whole.clone(), &[stopped.clone()], Some(&["pewter".to_string()]), vec![]);
+        assert_eq!(next.stopped, vec!["route12".to_string()]);
+        assert!(with_stopped(whole, &[stopped], None, vec![]).stopped.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The note an older version wrote for `group`: the number before the last, and no rows.
