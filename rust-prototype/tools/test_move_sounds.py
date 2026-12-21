@@ -189,6 +189,15 @@ class Pairing(unittest.TestCase):
         recipes = {'A': 'heal', 'B': 'cloud', 'C': 'heal'}
         self.assertEqual(min([same_all, other_recipe], key=lambda o: ms.distance(a, o, recipes)), other_recipe)
 
+    def test_a_move_that_sets_the_weather_is_a_weather_effect_apart_from_the_other_field_effects(self):
+        # D-1280 (Q3): SNOWSCAPE and CHILLY RECEPTION pair with HAIL, not with MIST.
+        for e in ('EFFECT_HAIL', 'EFFECT_RAIN_DANCE', 'EFFECT_SUNNY_DAY', 'EFFECT_SANDSTORM'):
+            self.assertEqual(ms.effect_class_firered(e, 0), 'weather', e)
+        self.assertEqual(ms.effect_class_firered('EFFECT_MIST', 0), 'field')
+        self.assertEqual(ms.effect_class_showdown({'keys': {'weather', 'selfSwitch'}, 'target': 'all'}, 0), 'weather')
+        self.assertEqual(ms.effect_class_showdown({'keys': {'terrain'}, 'target': 'all'}, 0), 'field')
+        self.assertEqual(ms.effect_class_showdown({'keys': {'sideCondition'}, 'target': 'allySide'}, 0), 'field')
+
     def test_equal_candidates_take_the_lower_move_number(self):
         base = dict(category='Status', contact=False, target='self', effect='stat_up', type='NORMAL', power=0, num=300)
         a, b = dict(base, num=14), dict(base, num=15)
@@ -252,6 +261,10 @@ class TheFile(unittest.TestCase):
         for m, e in paired.items():
             self.assertIn(self.moves[e['like']]['source'], ('script', 'task', 'override'), m)
             self.assertTrue(e['reason'], m)
+
+    def test_the_two_snow_moves_are_paired_with_hail(self):
+        for m in ('MOVE_SNOWSCAPE', 'MOVE_CHILLY_RECEPTION'):
+            self.assertEqual(self.moves[m]['like'], 'MOVE_HAIL', m)
 
     def test_it_is_what_the_tool_makes_now(self):
         base = pathlib.Path(os.environ.get('FR3D_MS_BASE', ROOT))      # a folder holding reference/ and data/ (CI: the tree)

@@ -360,6 +360,26 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
         "SPIKY SHIELD punishing a contact move (Modern's added moves, added-moves-shields-guards)",
     ),
     (
+        "STRINGID_MODERN_SNOW_STARTED",
+        "It started to snow!",
+        "SNOWSCAPE and CHILLY RECEPTION starting snow (Modern's added moves, D-1280)",
+    ),
+    (
+        "STRINGID_MODERN_SNOW_CONTINUES",
+        "Snow continues to fall.",
+        "snow at a turn's end (Modern's added moves, D-1280)",
+    ),
+    (
+        "STRINGID_MODERN_SNOW_STOPPED",
+        "The snow stopped.",
+        "snow ending (Modern's added moves, D-1280)",
+    ),
+    (
+        "STRINGID_MODERN_CHILLY_JOKE",
+        "{B_ATK_NAME_WITH_PREFIX} is preparing to tell\\na chillingly bad joke!",
+        "CHILLY RECEPTION's joke, said as it is chosen (Modern's added moves, D-1280)",
+    ),
+    (
         "STRINGID_MODERN_QUICK_GUARD",
         "QUICK GUARD protected\\n{B_ATK_NAME_WITH_PREFIX}'s team!",
         "QUICK GUARD going up (Modern's added moves, added-moves-shields-guards)",
@@ -1085,6 +1105,48 @@ impl BattleData {
             t.truncate(8);
             t.push("STRINGID_MODERN_PHANTOM_FORCE_CHARGE".into());
         }
+        // SNOWSCAPE (D-1280, D-1287: snow beside hail): BattleScript_EffectHail with `setsnow`; the weather's start line is the seventh entry of gMoveWeatherChangeStringIds
+        // (index 6, "It started to snow!"), and the turn's end says its own lines like the sun's (BattleScript_SunlightContinues, SunlightFaded) without an animation.
+        if let Some(t) = out.string_tables.get_mut("gMoveWeatherChangeStringIds") {
+            t.truncate(6);
+            t.push("STRINGID_MODERN_SNOW_STARTED".into());
+        }
+        script(&mut out, "BattleScript_ModernSnowscape", &[
+            ("attackcanceler", &[]),
+            ("attackstring", &[]),
+            ("ppreduce", &[]),
+            ("setsnow", &[]),
+            ("goto", &["BattleScript_MoveWeatherChange"]),
+        ]);
+        out.effects.push(Effect { name: "EFFECT_MODERN_SNOWSCAPE".to_string(), script: "BattleScript_ModernSnowscape".to_string() });
+        script(&mut out, "BattleScript_ModernSnowContinues", &[
+            ("printstring", &["STRINGID_MODERN_SNOW_CONTINUES"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("end2", &[]),
+        ]);
+        script(&mut out, "BattleScript_ModernSnowStopped", &[
+            ("printstring", &["STRINGID_MODERN_SNOW_STOPPED"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("end2", &[]),
+        ]);
+        // CHILLY RECEPTION (moves.ts chillyreception): the joke first (before every check that can stop the move), then SNOWSCAPE's; snow already up is no failure
+        // (`setsnow` with a label jumps there and leaves the result clean): the move then fails only when nobody can come in. The user's leaving is row_after's
+        // (the row's `self_switch`), as U-TURN's.
+        script(&mut out, "BattleScript_ModernChillyReception", &[
+            ("modernjoke", &[]),
+            ("attackcanceler", &[]),
+            ("attackstring", &[]),
+            ("ppreduce", &[]),
+            ("setsnow", &["BattleScript_ModernChillySnowWasUp"]),
+            ("goto", &["BattleScript_MoveWeatherChange"]),
+        ]);
+        script(&mut out, "BattleScript_ModernChillySnowWasUp", &[
+            ("jumpifcantswitch", &["SWITCH_IGNORE_ESCAPE_PREVENTION | BS_ATTACKER", "BattleScript_ButItFailed"]),
+            ("attackanimation", &[]),
+            ("waitanimation", &[]),
+            ("goto", &["BattleScript_MoveEnd"]),
+        ]);
+        out.effects.push(Effect { name: "EFFECT_MODERN_CHILLY_RECEPTION".to_string(), script: "BattleScript_ModernChillyReception".to_string() });
         script(&mut out, "BattleScript_ModernPhantomForce", &[
             ("jumpifstatus2", &["BS_ATTACKER", "STATUS2_MULTIPLETURNS", "BattleScript_SecondTurnSemiInvulnerable"]),
             ("jumpifword", &["CMP_COMMON_BITS", "gHitMarker", "HITMARKER_NO_ATTACKSTRING", "BattleScript_SecondTurnSemiInvulnerable"]),
@@ -1149,6 +1211,10 @@ impl BattleData {
             // move keeps FireRed's (MB-8).
             let power = if power == 0 && mv.power != 0 { mv.power } else { u32::from(power) };
             (mv.power, mv.accuracy, mv.pp, mv.priority) = (power, accuracy.into(), pp.into(), priority);
+            // D-1287 (Q2): BLIZZARD never misses in snow, and in hail under Modern (the pinned source's `['hail', 'snowscape']`): its row names the rule (engine: accuracy).
+            if id == "MOVE_BLIZZARD" {
+                mv.formula = Some("blizzard".into());
+            }
             // D-374: FireRed's own sound moves go through a SUBSTITUTE under Modern (the newest games' bypasssub).
             mv.bypass_substitute |= crate::battle::modern_table()["moves"][id.as_str()]["bypass_substitute"].as_bool().unwrap_or(false);
             // The simulator's pulse flag (WATER PULSE), which MEGA LAUNCHER reads under Modern.
