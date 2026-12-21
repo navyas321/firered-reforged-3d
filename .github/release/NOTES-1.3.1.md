@@ -55,6 +55,8 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **A made island's bank reaches its pad:** no strip of wall or gap under the sand and lawn edge of the Sevii islands, on 24 maps.
 - **No bank face under a pier's deck** that has no ground of its own, as at Vermilion City's harbour.
 - **Nugget Bridge's two halves meet at one level,** with no dark hairline across the deck.
+- **The far land past a map's edge has a skirt down to the sea,** so no flat edge stands in the sky over the sea at Water Path, Bond Bridge and Route 18.
+- **A ledge row's face ends square at its last cell,** and the gap beside it is ground, as on Route 1's ledge.
 - **The sea past a map's edge** wears the map's own water.
 - **One Island:** the Sevii bed has its steps, and the rock has its side over the next map's land.
 - **Cerulean Cave 1F:** bank faces look toward the water, and the pool's rim keeps its sheet and has a bed.
@@ -83,6 +85,8 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 
 **Rooms**
 
+- **A wall's foot ledge is hidden with its wall:** in your bedroom the orange slab no longer stays over the bottom of the screen and cuts RED's legs when the camera hides the wall.
+- **Lavender's volunteer house has no box beside the desk:** a piece standing on a small island of blocked cells draws no closed block beside it.
 - **The plain board along a back wall and the slabs at the foot of stairs are gone from nearly every room.** Vermilion's and Cerulean's Pokémon Centers have the same railed stairs as the others.
 - **The Route 5 Day Care has framed windows, pot plants, a computer with its top and a table.**
 - **A computer is a computer** in eight rooms, among them the Trainer Tower's lobby and Two Island's Game Corner.
