@@ -61,11 +61,6 @@ pub(super) enum TextWait {
 }
 
 /// Whether a script stopped at `waiting` is waiting for the player's button.
-/// The sound of the press that turns a page of a script's message (FireRed's text printer, text.c 560-563 and 578-581: SE_SELECT); the press that
-/// closes the last page has none (WaitForAorBPress, scrcmd.c 1313).
-fn page_turn_hook() -> &'static str {
-    "menu.confirm"
-}
 fn button_wait(waiting: Option<&Host>) -> bool {
     matches!(waiting, None | Some(Host::WaitMessage | Host::WaitButton | Host::Choice(_)))
 }
@@ -4452,9 +4447,6 @@ pub(super) fn update(
                     if let Some((_, pages, index)) = &mut simulation.game.dialogue {
                         if *index + 1 < pages.len() {
                             *index += 1;
-                            // TextPrinterWaitWithDownArrow: the press that turns the page plays SE_SELECT (text.c 560-563). The last
-                            // page's press (waitbuttonpress) plays none.
-                            sound.sounds.hook(page_turn_hook());
                             return Ok(());
                         }
                         field.last_page = pages[*index].clone();
@@ -9356,13 +9348,6 @@ mod button_wait_tests {
         assert!(button_wait(None) && button_wait(Some(&Host::WaitMessage)) && button_wait(Some(&Host::WaitButton)));
         assert!(!button_wait(Some(&Host::WaitFieldEffect(FLDEFF_POKECENTER_HEAL))));
         assert!(!button_wait(Some(&Host::WaitCry)));
-    }
-
-    /// AUDIO-CENSUS must-fix 3 in the field: the press that turns a page of a message is FireRed's SE_SELECT.
-    #[test]
-    fn the_press_that_turns_a_page_is_firered_s_select_sound() {
-        use firered_native_prototype::sound_hooks::{Sound, lookup};
-        assert_eq!(lookup(page_turn_hook()), Some(Sound::Effect("SE_SELECT")));
     }
 }
 
