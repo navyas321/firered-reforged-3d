@@ -38,6 +38,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **The Mt. Moon gate on Route 4:** two faces of one rim end at the same point at a bend.
 - **Fuchsia City and Route 17, Kindle Road, Ruin Valley and Route 15:** a dry basin the model digs on land you walk on takes the land beside it.
 - **Cave walls:** a cave wall's flat top fades with the camera, as the rest of the wall does.
+- **Cave ladders stand in an open shaft,** against the far edge of the hole as in Let's Go's own caves, in the caves Setup makes by rule (Lost Cave, Navel Rock, Mt. Ember, Icefall Cave and the other made caves). Where two rock walls of different height stand side by side, as on Icefall Cave 1F's terraces, the step between them has a face.
 - **Diglett's Cave:** the ground round a ladder is floor, and only the ladder's own cell stays open.
 - **The sea past a map's edge** wears the map's own water.
 - **One Island:** the Sevii bed has its steps, and the rock has its side over the next map's land.
@@ -85,7 +86,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 Your saves and settings are kept. Click **Update** in the new setup; these changes are in the made files, so Setup remakes what they touch from your own game files:
 
 - **Adding Brilliant Diamond now works as 1.3.0 said.** Setup reads the game file directly, as it does Let's Go's, and no longer unpacks the whole game first. In 1.3.0 this did not work and Setup took the slow way.
-- Maps: cave floors, Sevii rock under houses, blocked cells, Water Labyrinth's bank, seam steps and border walls, ground drawn once, dirt paths, ledges, fences, trees and props over paths, back doors, caves' water, falls and stairs, Sevii banks, the S.S. Anne's dock, Route 12's pier, the floor under ponds.
+- Maps: cave floors, Sevii rock under houses, blocked cells, Water Labyrinth's bank, seam steps and border walls, ground drawn once, dirt paths, ledges, fences, trees and props over paths, back doors, caves' water, falls, stairs and ladders, Sevii banks, the S.S. Anne's dock, Route 12's pier, the floor under ponds.
 - Rooms: statues, free-standing machines, the Pokémon Centers' stairs and most rooms' back walls, stairs and roofs, the Route 5 Day Care, computers, wall things and windows, counters and shelves, Vermilion's Gym, Professor Oak's Lab.
 
 ### What you get
