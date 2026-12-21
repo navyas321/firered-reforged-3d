@@ -1396,3 +1396,18 @@ fn six_islands_water_path_leads_over_the_green_path_to_the_pattern_bush() {
     assert!(way.maps.contains(&"green_path".to_string()), "through the Green Path: {:?}", way.maps);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Outcast Island (Six Island's south: its one connection is the Green Path, down): with SURF, from the Green Path's foot over the water and the island's sand to the cave's door at
+/// (7, 21), and in: the Altering Cave.
+#[test]
+fn outcast_island_leads_from_the_green_path_to_the_altering_cave() {
+    let (mut app, dir) = story("green_path", spawn_of("green_path"), &BADGES[..6]);
+    winning();
+    let mut said = vec![];
+    let none = |_: &str| false;
+    let way = go(&mut app, "altering_cave", ANY, &none, false, &mut said).unwrap_or_else(|e| panic!("to the Altering Cave: {e}"));
+    eprintln!("outcast island: {:?}", way.maps);
+    assert!(way.maps.contains(&"outcast_island".to_string()), "over Outcast Island: {:?}", way.maps);
+    assert_eq!(here(&app).0, "altering_cave");
+    let _ = std::fs::remove_dir_all(dir);
+}
