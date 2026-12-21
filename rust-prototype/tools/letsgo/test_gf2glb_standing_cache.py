@@ -195,3 +195,34 @@ def test_no_helpers_without_the_folder_or_the_count(monkeypatch):
     assert gf2glb._prefetch_pool() is None
     gf2glb.stop_prefetch()
     assert not gf2glb._POOL
+
+
+def asks_for_helpers(_):
+    """A pool worker's unit: a model read there asks for the crown helpers (gf2glb.load -> prefetch_owners); whether it got any."""
+    pool = gf2glb._prefetch_pool()
+    if pool is not None:
+        pool.submit(os.getpid).result()
+    return pool is not None
+
+
+def test_a_pool_worker_starts_no_helpers_and_the_pool_ends(tmp_path):
+    """A process of an importer's pool (the door table, the released maps' tree cut) that started crown helpers never ended: a worker process
+    waits at its end for the processes it started, and those wait for work. The field importer then stood still for ever, no processor used
+    (12-21, the third follow-up of the line import, `door table began` its last line). So a pool's worker has no helpers. Real processes, in
+    a run of their own with a time limit: the fault is a wait without end."""
+    import subprocess
+    env = dict(os.environ, FR3D_CROWN_OWNERS=str(tmp_path / 'kept'), FR3D_CROWN_WORKERS='2', PYTHONPATH=HERE)
+    code = 'import par, test_gf2glb_standing_cache as t\nif __name__ == "__main__":\n    print(par.run_ordered(t.asks_for_helpers, [1, 2, 3], n=2))\n'
+    script = tmp_path / 'run.py'
+    script.write_text(code, encoding='utf-8')
+    p = subprocess.Popen([sys.executable, str(script)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        out = p.communicate(timeout=60)[0]
+    except subprocess.TimeoutExpired:
+        if sys.platform == 'win32':
+            subprocess.run(['taskkill', '/T', '/F', '/PID', str(p.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            p.kill()
+        raise AssertionError('the pool did not end in 60 s: its workers wait for the helpers they started')
+    assert p.returncode == 0, out
+    assert out.strip().endswith('[False, False, False]'), out

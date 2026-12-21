@@ -176,6 +176,7 @@ def _keep(path, owner):
 # search and then reads the file as `kept_owners` reads any kept mesh. The search was one process's work, one mesh after another (Viridian City:
 # 414 s of a cold map, 123 meshes), while Setup runs only two or three maps at once (each needs gigabytes) on a PC with many more cores.
 # FR3D_CROWN_WORKERS: how many helpers each map's process has (import_letsgo_field.main sets it); 0 or unset: none, the search is done here.
+# A worker of a pool has none either (_prefetch_pool).
 _PENDING = {}      # id(mesh) -> the future of the search a helper was given for that mesh. The mesh itself is NOT held (a record the import lightens
                    # lets go of its model): a later mesh given the same id only waits for a search that ends, then reads its own name or searches.
 _POOL = []         # [the helpers' pool, or None when it could not be made], made on first use, stopped after each map (clear_caches)
@@ -204,10 +205,12 @@ def _prefetch_pool():
             n = int(os.environ.get('FR3D_CROWN_WORKERS') or 0)
         except ValueError:
             n = 0
+        import concurrent.futures, multiprocessing
         made = None
-        if n > 0 and os.environ.get('FR3D_CROWN_OWNERS'):
+        # Never in a process that is itself a pool's worker (par.run_ordered: the door table, the released maps' tree cut): a worker process waits
+        # at its end for every process it started, and helpers wait for work until they are told to stop, so the import stood still for ever (12-21).
+        if n > 0 and os.environ.get('FR3D_CROWN_OWNERS') and multiprocessing.parent_process() is None:
             try:
-                import concurrent.futures, multiprocessing
                 made = concurrent.futures.ProcessPoolExecutor(max_workers=n, mp_context=multiprocessing.get_context('spawn'))
             except Exception:
                 made = None
@@ -1221,6 +1224,24 @@ def cut_piece_triangles(tri3, pos, squares, mix):
     return got
 
 
+def square_misses(fxz, sq):
+    """True only when the square `sq` (x0, x1, z0, z1) and the triangle with corners `fxz` (floats) surely have no area in common: one side of the triangle has
+    the whole square beyond it by more than the float error of the test (a thousand-millionth of the numbers it is made of). False when it cannot tell
+    (touching, near, a triangle of no area): the exact arithmetic of `cut_outside_squares` then decides."""
+    (ax, az), (bx, bz), (cx, cz) = fxz
+    x0, x1, z0, z1 = (float(v) for v in sq)
+    for (px, pz), (qx, qz), (rx, rz) in (((ax, az), (bx, bz), (cx, cz)), ((bx, bz), (cx, cz), (ax, az)), ((cx, cz), (ax, az), (bx, bz))):
+        dx, dz = qx - px, qz - pz
+        inner = dx * (rz - pz) - dz * (rx - px)
+        if abs(inner) <= 1e-9 * (abs(dx) + abs(dz)) * (1.0 + abs(px) + abs(pz) + abs(rx) + abs(rz)):
+            return False      # (a triangle of almost no area: its side's float orientation is no sure thing)
+        sign = 1.0 if inner > 0 else -1.0
+        slack = 1e-9 * (abs(dx) + abs(dz)) * (1.0 + abs(px) + abs(pz) + abs(x0) + abs(x1) + abs(z0) + abs(z1))
+        if all(sign * (dx * (sz - pz) - dz * (sx - px)) < -slack for sx, sz in ((x0, z0), (x1, z0), (x0, z1), (x1, z1))):
+            return True
+    return False
+
+
 def cut_outside_squares(xz, squares):
     """Open cut (cave-ladder-openings-move-with-the-ladder): the triangle with corners `xz` ((x, z) each) minus the shape that is the union of
     `squares` ((x0, x1, z0, z1) each), exactly: the arithmetic is rational (every float is the exact fraction it stands for), so a square
@@ -1229,6 +1250,12 @@ def cut_outside_squares(xz, squares):
     normals and pictures are interpolated by them). Returns (pieces, changed): `changed` is False, and the one piece the whole triangle, when no
     square covers any area of it. Pieces of no area are dropped."""
     from fractions import Fraction as F
+    # A square that surely shares no area with the triangle leaves every piece as it is (the exact test below finds it of no area and keeps the piece), so it is
+    # dropped here by a test in floats that decides only the plain cases; a square that touches or may touch goes on to the exact one.
+    fxz = [(float(x), float(z)) for x, z in xz]
+    squares = [sq for sq in squares if not square_misses(fxz, sq)]
+    if not squares:
+        return [[(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]], False
     xz = [(F(x), F(z)) for x, z in xz]
     squares = [tuple(F(v) for v in sq) for sq in squares]
     one, zero = F(1), F(0)

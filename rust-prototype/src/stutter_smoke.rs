@@ -18,6 +18,7 @@ use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use firered_native_prototype::Cell;
 use firered_native_prototype::core::Play;
+use firered_native_prototype::riding::Mount;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -43,6 +44,10 @@ enum Step {
     /// Hold this arrow until the player is on `to` (a crossing), then on for `then_ms` more.
     Cross { label: &'static str, key: KeyCode, to: &'static str, then_ms: u32 },
     Shot(&'static str),
+    /// RED on the bicycle (`true`, as the BICYCLE puts him on it: `Mount::bicycle()`) or on foot (`false`), where he stands.
+    Bicycle(bool),
+    /// A check that he is on the bicycle (the field drops a ride whose model is missing: that run must say so, not walk on foot).
+    OnBicycle(&'static str),
 }
 
 struct Frame {
@@ -311,41 +316,61 @@ pub(super) struct StutterSmoke {
     done: bool,
 }
 
+/// The walk the smoke takes, in order. The crossings labelled " bicycle #n" come last: the base build players have walks its own
+/// older script, which has none of them, so they are told for the build under test alone (tools/stutter_paired.py).
+fn walk_script() -> Vec<Step> {
+    let mut s = vec![Step::Wait(4000), Step::Setup];
+    // Pallet Town <-> Route 1, three times: the first crossing makes Route 1's pieces, the next ones should make nothing.
+    s.push(Step::Place("pallet", 12, 6, Cell(0, -1)));
+    for n in 1..=3 {
+        s.push(Step::Cross { label: ["pallet->route1 #1", "pallet->route1 #2", "pallet->route1 #3"][n - 1], key: KeyCode::ArrowUp, to: "route1", then_ms: 1500 });
+        s.push(Step::Cross { label: ["route1->pallet #1", "route1->pallet #2", "route1->pallet #3"][n - 1], key: KeyCode::ArrowDown, to: "pallet", then_ms: 1500 });
+    }
+    // Route 1 <-> Viridian City, twice (back on Route 1 he stops above its ledge, which only a step down can pass).
+    s.push(Step::Place("route1", 12, 4, Cell(0, -1)));
+    s.push(Step::Cross { label: "route1->viridian #1", key: KeyCode::ArrowUp, to: "viridian", then_ms: 1500 });
+    s.push(Step::Shot("stutter-01-viridian"));
+    s.push(Step::Cross { label: "viridian->route1 #1", key: KeyCode::ArrowDown, to: "route1", then_ms: 300 });
+    s.push(Step::Cross { label: "route1->viridian #2", key: KeyCode::ArrowUp, to: "viridian", then_ms: 1500 });
+    s.push(Step::Cross { label: "viridian->route1 #2", key: KeyCode::ArrowDown, to: "route1", then_ms: 300 });
+    // Viridian City <-> Route 2, twice.
+    s.push(Step::Place("viridian", 21, 4, Cell(0, -1)));
+    s.push(Step::Cross { label: "viridian->route2 #1", key: KeyCode::ArrowUp, to: "route2", then_ms: 1500 });
+    s.push(Step::Shot("stutter-02-route2"));
+    s.push(Step::Cross { label: "route2->viridian #1", key: KeyCode::ArrowDown, to: "viridian", then_ms: 1500 });
+    s.push(Step::Cross { label: "viridian->route2 #2", key: KeyCode::ArrowUp, to: "route2", then_ms: 1500 });
+    s.push(Step::Cross { label: "route2->viridian #2", key: KeyCode::ArrowDown, to: "viridian", then_ms: 1500 });
+    // A door in and out: the Viridian Center.
+    s.push(Step::Place("viridian", 26, 29, Cell(0, -1)));
+    s.push(Step::Cross { label: "door in: viridian->center", key: KeyCode::ArrowUp, to: "viridian_center", then_ms: 0 });
+    s.push(Step::Wait(2500));
+    s.push(Step::Shot("stutter-03-center"));
+    s.push(Step::Cross { label: "door out: center->viridian", key: KeyCode::ArrowDown, to: "viridian", then_ms: 1500 });
+    // A door in and out: Route 2 into the gate of the Viridian Forest.
+    s.push(Step::Place("route2", 6, 54, Cell(0, -1)));
+    s.push(Step::Cross { label: "door in: route2->forest gate", key: KeyCode::ArrowUp, to: "route2_gate_south", then_ms: 0 });
+    s.push(Step::Wait(2500));
+    s.push(Step::Cross { label: "door out: forest gate->route2", key: KeyCode::ArrowDown, to: "route2", then_ms: 1500 });
+    s.push(Step::Wait(500));
+    // C13's gap (12-21): the crossings of a rider. Route 17 into Route 18 down the Cycling Road (the crossing the node budget and
+    // the reach of the pause mend), and Route 1 into Viridian City on the bicycle.
+    // (12,150): the lane's last ten cells (the middle of the road has cells a rider cannot pass; the game's own rules decide, see the test below).
+    // He mounts first and the Place after it settles three seconds, so a ride the field drops (no bicycle model) shows in the check.
+    s.push(Step::Bicycle(true));
+    s.push(Step::Place("route17", 12, 150, Cell(0, 1)));
+    s.push(Step::OnBicycle("route17->route18 bicycle #1"));
+    s.push(Step::Cross { label: "route17->route18 bicycle #1", key: KeyCode::ArrowDown, to: "route18", then_ms: 1500 });
+    s.push(Step::Place("route1", 12, 4, Cell(0, -1)));
+    s.push(Step::OnBicycle("route1->viridian bicycle #1"));
+    s.push(Step::Cross { label: "route1->viridian bicycle #1", key: KeyCode::ArrowUp, to: "viridian", then_ms: 1500 });
+    s.push(Step::Bicycle(false));
+    s.push(Step::Wait(500));
+    s
+}
+
 impl StutterSmoke {
     pub fn new(enabled: bool, result: PathBuf) -> Self {
-        let mut s = vec![Step::Wait(4000), Step::Setup];
-        // Pallet Town <-> Route 1, three times: the first crossing makes Route 1's pieces, the next ones should make nothing.
-        s.push(Step::Place("pallet", 12, 6, Cell(0, -1)));
-        for n in 1..=3 {
-            s.push(Step::Cross { label: ["pallet->route1 #1", "pallet->route1 #2", "pallet->route1 #3"][n - 1], key: KeyCode::ArrowUp, to: "route1", then_ms: 1500 });
-            s.push(Step::Cross { label: ["route1->pallet #1", "route1->pallet #2", "route1->pallet #3"][n - 1], key: KeyCode::ArrowDown, to: "pallet", then_ms: 1500 });
-        }
-        // Route 1 <-> Viridian City, twice (back on Route 1 he stops above its ledge, which only a step down can pass).
-        s.push(Step::Place("route1", 12, 4, Cell(0, -1)));
-        s.push(Step::Cross { label: "route1->viridian #1", key: KeyCode::ArrowUp, to: "viridian", then_ms: 1500 });
-        s.push(Step::Shot("stutter-01-viridian"));
-        s.push(Step::Cross { label: "viridian->route1 #1", key: KeyCode::ArrowDown, to: "route1", then_ms: 300 });
-        s.push(Step::Cross { label: "route1->viridian #2", key: KeyCode::ArrowUp, to: "viridian", then_ms: 1500 });
-        s.push(Step::Cross { label: "viridian->route1 #2", key: KeyCode::ArrowDown, to: "route1", then_ms: 300 });
-        // Viridian City <-> Route 2, twice.
-        s.push(Step::Place("viridian", 21, 4, Cell(0, -1)));
-        s.push(Step::Cross { label: "viridian->route2 #1", key: KeyCode::ArrowUp, to: "route2", then_ms: 1500 });
-        s.push(Step::Shot("stutter-02-route2"));
-        s.push(Step::Cross { label: "route2->viridian #1", key: KeyCode::ArrowDown, to: "viridian", then_ms: 1500 });
-        s.push(Step::Cross { label: "viridian->route2 #2", key: KeyCode::ArrowUp, to: "route2", then_ms: 1500 });
-        s.push(Step::Cross { label: "route2->viridian #2", key: KeyCode::ArrowDown, to: "viridian", then_ms: 1500 });
-        // A door in and out: the Viridian Center.
-        s.push(Step::Place("viridian", 26, 29, Cell(0, -1)));
-        s.push(Step::Cross { label: "door in: viridian->center", key: KeyCode::ArrowUp, to: "viridian_center", then_ms: 0 });
-        s.push(Step::Wait(2500));
-        s.push(Step::Shot("stutter-03-center"));
-        s.push(Step::Cross { label: "door out: center->viridian", key: KeyCode::ArrowDown, to: "viridian", then_ms: 1500 });
-        // A door in and out: Route 2 into the gate of the Viridian Forest.
-        s.push(Step::Place("route2", 6, 54, Cell(0, -1)));
-        s.push(Step::Cross { label: "door in: route2->forest gate", key: KeyCode::ArrowUp, to: "route2_gate_south", then_ms: 0 });
-        s.push(Step::Wait(2500));
-        s.push(Step::Cross { label: "door out: forest gate->route2", key: KeyCode::ArrowDown, to: "route2", then_ms: 1500 });
-        s.push(Step::Wait(500));
+        let s = walk_script();
         if enabled {
             start_stall_probe();
         }
@@ -582,6 +607,15 @@ pub(super) fn drive(
                 keys.press(key);
             }
         }
+        Step::Bicycle(on) => {
+            s.game.mount = on.then(Mount::bicycle);
+            sm.next();
+        }
+        Step::OnBicycle(label) => {
+            let on = s.game.mount.is_some_and(|m| m.species == Mount::BICYCLE);
+            sm.check(&format!("{label}: on the bicycle"), on, format!("mount {:?} on {}", s.game.mount, s.game.map));
+            sm.next();
+        }
         Step::Shot(name) => {
             if sm.step_from.is_none() {
                 crate::flat_check::shoot(&mut c, path.with_file_name(format!("{name}.png")));
@@ -713,6 +747,45 @@ mod tests {
     /// Story game had no party while quick start was on. The smoke's own Setup step, run by `drive` on the game's real data
     /// and with the smoke's own preferences, now leaves the player with the partner the quick start gives
     /// (EventScript_ChoseStarter: BULBASAUR at level 5), so `needs_starter` no longer holds and the hud has no prompt to draw.
+    #[test]
+    fn the_walk_holds_the_bicycle_crossings_after_the_foot_ones() {
+        let script = walk_script();
+        let label = |s: &Step| if let Step::Cross { label, .. } = s { Some(*label) } else { None };
+        let labels: Vec<&str> = script.iter().filter_map(label).collect();
+        let first_bike = labels.iter().position(|l| l.ends_with(" bicycle #1")).expect("a bicycle crossing in the walk");
+        assert!(labels[first_bike..].iter().all(|l| l.contains(" bicycle #")), "the bicycle crossings come last, so the base build's foot walk is a prefix of the same order: {labels:?}");
+        assert_eq!(&labels[first_bike..], ["route17->route18 bicycle #1", "route1->viridian bicycle #1"]);
+        for (want, to) in [("route17->route18 bicycle #1", "route18"), ("route1->viridian bicycle #1", "viridian")] {
+            let at = script.iter().position(|s| label(s) == Some(want)).unwrap();
+            assert!(matches!(script[at], Step::Cross { to: t, .. } if t == to), "{want} ends on {to}");
+            assert!(matches!(script[at - 1], Step::OnBicycle(l) if l == want), "{want}: checked on the bicycle just before it");
+            let mounted = script[..at].iter().rposition(|s| matches!(s, Step::Bicycle(_))).map(|i| matches!(script[i], Step::Bicycle(true)));
+            assert_eq!(mounted, Some(true), "{want}: he is on the bicycle when it starts");
+        }
+        assert!(matches!(script[script.len() - 2], Step::Bicycle(false)), "he gets off at the end");
+        let expected = script.iter().filter(|s| matches!(s, Step::Cross { .. })).count();
+        assert_eq!(expected, 20, "18 crossings and doors of the base build's walk + 2 bicycle ones");
+    }
+
+    /// The two bicycle walks reach their borders by the game's own rules: from where the script puts him, holding the arrow the script holds,
+    /// the bicycle (Route 17's Cycling Road slope pulls it down) ends on the map the crossing names.
+    #[test]
+    fn the_bicycle_walks_cross_their_borders() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        for (map, x, y, facing, held, to) in [("route17", 12, 150, Cell(0, 1), Cell(0, 1), "route18"), ("route1", 12, 4, Cell(0, -1), Cell(0, -1), "viridian")] {
+            let mut game = firered_native_prototype::Game::new(&world, map);
+            game.position = Cell(x, y);
+            game.facing = facing;
+            game.mount = Some(Mount::bicycle());
+            let mut ticks = 0;
+            while game.map == map && ticks < 4000 {
+                game.tick(&world, firered_native_prototype::Input { direction: Some(held), run: false, interact: false });
+                ticks += 1;
+            }
+            assert_eq!(game.map, to, "{map} from ({x},{y}) holding {held:?}: on {} at {:?} after {ticks} ticks", game.map, game.position);
+        }
+    }
+
     #[test]
     fn the_walks_player_has_a_partner_so_the_quick_starts_prompt_is_not_up() {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();

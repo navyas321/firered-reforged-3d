@@ -861,6 +861,15 @@ impl Actors {
             a.task = None;
         }
     }
+    /// Who still holds a movement task, for a failure line: the player and each person by local id, with `-` after one taken off the map.
+    pub fn task_holders(&self) -> String {
+        let mut who: Vec<String> = Vec::new();
+        if self.player.is_some() {
+            who.push("player".into());
+        }
+        who.extend(self.actors.iter().filter(|a| a.task.is_some()).map(|a| format!("{}{}", a.object.local_id, if a.present { "" } else { "-" })));
+        who.join(",")
+    }
     pub fn busy(&self) -> bool {
         self.player.is_some() || self.actors.iter().any(|a| a.task.is_some())
     }
@@ -905,6 +914,10 @@ impl Actors {
     pub fn remove(&mut self, id: u16, state: &mut State) {
         if let Some(a) = self.object(id) {
             a.present = false;
+            // The object is gone and its movement with it (RemoveObjectEventByLocalIdAndMap frees it): a walk under way holds nothing after
+            // this, so the script's end (`busy`) is not held by a person nobody can see.
+            a.task = None;
+            a.walk = Default::default();
             removed(&a.object, state);
         }
     }

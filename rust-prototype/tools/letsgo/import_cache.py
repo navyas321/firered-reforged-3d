@@ -37,10 +37,12 @@ RELEASED_CACHE_VERSION = 2      # 2: released_tree_cut cut nothing (c7f94c15); a
 # (b) The door table: import_letsgo_field.door_table and plan, and what they call.
 DOOR_TABLE_FUNCTIONS = (
     # pictures written whole and renamed (door pictures once per run, 12-21)
-    ('import_letsgo_field', 'door_keys'),
+    ('import_letsgo_field', 'table_model_keys'),
     ('bntx', 'put_whole'),
     # area_rules
     ('area_rules', 'model_parts'),
+    ('area_rules', '_tri_arrays'),
+    ('area_rules', '_tri_centres'),
     ('area_rules', 'object_of'),
     ('area_rules', 'part_kind'),
     ('area_rules', 'prop_fills'),
@@ -168,12 +170,15 @@ RELEASED_FUNCTIONS = (
     ('area_rules', 'walkable'),
     ('import_letsgo_field', 'released_root'),
     ('import_letsgo_field', 'released_tree_cut'),
+    ('import_letsgo_field', 'tree_cut_one'),
     ('import_letsgo_field', 'released_tree_doomed'),
     ('released_trees', 'cut_triangles'),
     ('released_trees', 'released_ids'),
     ('world_fit', 'low_samples'),
     # area_rules
     ('area_rules', 'model_parts'),
+    ('area_rules', '_tri_arrays'),
+    ('area_rules', '_tri_centres'),
     ('area_rules', 'object_of'),
     ('area_rules', 'part_kind'),
     ('area_rules', 'prop_fills'),

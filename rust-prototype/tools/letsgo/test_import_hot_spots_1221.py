@@ -447,6 +447,337 @@ def test_set_down_does_not_pack_every_vertex_one_by_one():
     assert not calls
 
 
+
+# ---- round 3: the placement in arrays, the kinds of a part by its materials, the raised strips by centres, the open cut's float prefilter ----
+import area_rules  # noqa: E402
+import terrain  # noqa: E402
+import scenery_kinds  # noqa: E402
+
+NAMES = ['grass01', 'grass_s1', 'bldg_a', 'tile1', 'bridge1', 'streetlamp', 'sea1', 'tree01', 'fence01', 'road01', 'wall01']
+
+
+def _grid(rng, w=14, h=11, res=4):
+    return [[round(rng.uniform(-0.3, 2.5), 3) for _ in range(w * res)] for _ in range(h * res)]
+
+
+def _parts(rng, n_parts=4):
+    parts = []
+    for i in range(n_parts):
+        tris = []
+        for _ in range(rng.choice([0, 1, 5, 40, 200])):
+            x, z = rng.uniform(0, 12), rng.uniform(0, 9)
+            size = rng.choice([0.05, 0.4, 1.5, 4.0])
+            y = rng.uniform(-0.5, 3.5)
+            tris.append((rng.choice(NAMES), tuple((x + rng.uniform(0, size), y + rng.uniform(-1, 1) * rng.choice([0.1, 1.0, 3.0]), z + rng.uniform(0, size)) for _ in range(3))))
+        parts.append(dict(key=(0, i), tris=tris, kind=rng.choice(['building', 'door', 'prop'])))
+    return parts
+
+
+def _bits(a):
+    return np.ascontiguousarray(np.asarray(a, dtype=float)).view(np.int64)
+
+
+def test_grid_ground_many_gives_the_float_sample_gives():
+    rng = random.Random(31)
+    for res in (2, 4):
+        grid = _grid(rng, 9, 7, res)
+        ground = terrain.GridGround(res, grid)
+        fro = ground.frozen()
+        xs = np.array([rng.uniform(-3, 12) for _ in range(3000)] + [0.0, -0.5, 8.499999, 8.5, 20.0, -9.0, 0.125, 6.875])
+        zs = np.array([rng.uniform(-3, 10) for _ in range(3000)] + [0.0, -0.5, 6.499999, 6.5, -4.0, 30.0, 0.125, 5.875])
+        got = fro.many(xs, zs)
+        want = [terrain.sample(res, grid, x, z) for x, z in zip(xs.tolist(), zs.tolist())]
+        assert (_bits(got) == _bits(want)).all()
+        assert [ground(x, z) for x, z in zip(xs.tolist()[:50], zs.tolist()[:50])] == want[:50]
+
+
+def _measures():
+    for tall, both in ((False, False), (True, False), (False, True)):
+        for strict in (False, True):
+            yield tall, both, strict
+
+
+def test_placed_samples_in_arrays_give_the_old_sets_and_dy():
+    rng = random.Random(32)
+    was = area_rules.STRICT_PLACED
+    try:
+        for case in range(24):
+            grid = _grid(rng)
+            plain = terrain.GridGround(4, grid)
+            fro = plain.frozen()
+            parts = _parts(rng)
+            if not any(p['tris'] for p in parts):
+                continue
+            src, dst = (rng.uniform(0, 12), rng.uniform(0, 9)), (rng.uniform(0, 12), rng.uniform(0, 9))
+            k, kx, kz = rng.choice([1.0, 0.85, 0.9]), rng.choice([1.0, 0.95, 0.85]), rng.choice([1.0, 0.9])
+            low = rng.choice([None, 0.1])
+            walk = rng.choice([None, lambda x, z: (int(x) + int(z)) % 3 != 0])
+            for tall, both, strict in _measures():
+                area_rules.STRICT_PLACED = strict
+                old = area_rules._placed_samples_py(parts, src, dst, k, plain, low, kx, kz, tall, both, walk)
+                new = area_rules._placed_samples(parts, src, dst, k, fro, low, kx, kz, tall, both, walk)
+                assert new == old
+                for a, b in zip(new, old):          # (the sets too: the same inserts, so the same order of the cells and the samples)
+                    if isinstance(a, dict):
+                        assert list(a) == list(b) and all(list(a[c]) == list(b[c]) for c in a)
+    finally:
+        area_rules.STRICT_PLACED = was
+
+
+def test_placed_samples_in_arrays_ask_the_ground_in_arrays_and_sample_only_what_counts():
+    rng = random.Random(33)
+    grid = _grid(rng)
+    plain = terrain.GridGround(4, grid)
+    fro = plain.frozen()
+    parts = _parts(rng, 6)
+    for p in parts:
+        p['tris'] = p['tris'] * 3
+    calls = {'scalar': 0, 'low_old': 0, 'low_new': 0}
+
+    class Counted(terrain.GridGround):
+        def __call__(self, x, z):
+            calls['scalar'] += 1
+            return super().__call__(x, z)
+    real = world_fit.low_samples
+    try:
+        world_fit.low_samples = lambda *a, **k: calls.__setitem__('low_old', calls['low_old'] + 1) or real(*a, **k)
+        area_rules._placed_samples_py(parts, (3.0, 3.0), (5.0, 4.0), 1.0, Counted(4, grid), None, 1.0, 1.0)
+        scalar_old = calls['scalar']
+        calls['scalar'] = 0
+        world_fit.low_samples = lambda *a, **k: calls.__setitem__('low_new', calls['low_new'] + 1) or real(*a, **k)
+        area_rules._placed_samples(parts, (3.0, 3.0), (5.0, 4.0), 1.0, fro, None, 1.0, 1.0)
+    finally:
+        world_fit.low_samples = real
+    assert scalar_old > 100 and calls['low_old'] > 100
+    assert calls['scalar'] == 0                      # a frozen ground is asked by `many`, never place by place
+    assert calls['low_new'] < calls['low_old'] / 2   # only the triangles that stand between HIGH and HEAD are sampled
+
+
+def test_sill_dy_in_arrays_gives_the_old_lift():
+    rng = random.Random(34)
+    for case in range(40):
+        grid = _grid(rng)
+        plain = terrain.GridGround(4, grid)
+        parts = _parts(rng)
+        allv = [v[1] for p in parts for _, tri in p['tris'] for v in tri]
+        if not allv:
+            continue
+        low = min(allv) if rng.random() < 0.7 else min(allv) - 0.2
+        src, dst = (rng.uniform(0, 12), rng.uniform(0, 9)), (rng.uniform(0, 12), rng.uniform(0, 9))
+        k = rng.choice([1.0, 0.9, 0.85])
+        walk = rng.choice([None, lambda x, z: (int(x * 2) + int(z)) % 2 == 0, lambda x, z: True, lambda x, z: False])
+        got = area_rules.sill_dy(parts, src, dst, k, plain.frozen(), low, walk)
+        assert got == area_rules.sill_dy(parts, src, dst, k, plain, low, walk)
+
+
+def test_the_arrays_of_a_part_are_bounded_and_follow_a_changed_list():
+    rng = random.Random(35)
+    parts = _parts(rng, 8)
+    for p in parts:
+        p['tris'] = p['tris'] or [('grass01', ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)))]
+    cap, held = area_rules._TRI_CAP, area_rules._TRI_HELD
+    try:
+        area_rules._TRI_ARRAYS.clear()
+        area_rules._TRI_HELD = 0
+        area_rules._TRI_CAP = 120
+        for p in parts * 3:
+            area_rules._tri_arrays(p['tris'])
+            assert area_rules._TRI_HELD <= max(120, len(p['tris']))      # (a part bigger than the cap is held alone)
+        tris = parts[0]['tris']
+        a = area_rules._tri_arrays(tris)
+        assert area_rules._tri_arrays(tris) is a
+        tris.append(('grass01', ((0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (0.0, 0.0, 2.0))))      # the list grew: its arrays are made again
+        assert len(area_rules._tri_arrays(tris)[2]) == len(tris)
+    finally:
+        area_rules._TRI_CAP, area_rules._TRI_HELD = cap, held
+        area_rules._TRI_ARRAYS.clear()
+
+
+def test_a_part_with_numpy_floats_is_measured_by_the_plain_code():
+    tri = ('grass01', tuple((np.float32(1.5), np.float32(0.5), np.float32(2.5)) for _ in range(3)))
+    assert area_rules._tri_arrays([tri]) is None
+
+
+def old_part_kind(p, cave):
+    if scenery_kinds.is_door_node(p['path']):
+        return 'door'
+    if p['tris'] and all(scenery_kinds.is_statue_stone(p['path'], n) for n, _ in p['tris']):
+        return 'prop'
+    if cave and scenery_kinds.is_sign_node(p['path']) and not all(scenery_kinds.is_building_sign(n) for n, _ in p['tris']):
+        return 'sign'
+    count = {}
+    for name, _ in p['tris']:
+        k = scenery_kinds.kind(name, cave)
+        if k == 'rock' and cave:
+            k = 'wall'
+        count[k] = count.get(k, 0) + 1
+    if count.get('bridge') and count['bridge'] * 2 >= len(p['tris']):
+        return 'bridge'
+    standing = {k: n for k, n in count.items() if k in scenery_kinds.STANDING or k == 'wall'}
+    if standing:
+        return max(standing, key=standing.get)
+    if count.get('ladder'):
+        return 'ladder'
+    if f.re.search(r'_gate\d+_group', p.get('path') or ''):
+        return 'building'
+    for k in ('water', 'walk'):
+        if k in count:
+            return k
+    return 'rock' if count.get('rock', 0) > count.get('ground', 0) + count.get('paving', 0) else 'ground'
+
+
+def test_part_kind_by_materials_gives_the_old_kind():
+    rng = random.Random(36)
+    names = NAMES + ['stone_statue1', 'stone01', 'bldg_sign', None, '', 'cliff01', 'ladder01', 'rock01', 'sea2', 'grass_s2']
+    paths = ['a/b', 'town_obj/doorway_01', 'x/signboard_1/y', 'road023_00_statue_group/stone', 'zone_gate01_group/roof', 'a/ladder_b', 'plain']
+    seen = set()
+    for _ in range(4000):
+        tris = [(rng.choice(names), ((0.0, 0.0, 0.0),) * 3) for _ in range(rng.choice([0, 1, 2, 3, 7, 30]))]
+        p = dict(path=rng.choice(paths), tris=tris)
+        for cave in (False, True):
+            got = area_rules.part_kind(p, cave)
+            assert got == old_part_kind(p, cave)
+            seen.add(got)
+    assert len(seen) >= 8
+
+
+def old_raised_strips(parts):
+    out = set()
+    others = [p for p in parts if p['kind'] in ('ground', 'paving')]
+    for p in parts:
+        if p['kind'] != 'ground':
+            continue
+        ys = [v[1] for _, tri in p['tris'] for v in tri]
+        x0, x1, z0, z1 = p['bbox']
+        if min(x1 - x0, z1 - z0) < area_rules.RAISED_WIDTH:
+            continue
+        if any((n or '').startswith(area_rules.RAISED_LAWN) for n, _ in p['tris']):
+            continue
+        if max(ys) - min(ys) > area_rules.SHEET_FLAT or (x1 - x0) * (z1 - z0) > area_rules.RAISED_PLAN:
+            continue
+        near = []
+        for q in others:
+            if q is p:
+                continue
+            qx0, qx1, qz0, qz1 = q['bbox']
+            if qx1 < x0 - area_rules.RAISED_RING or qx0 > x1 + area_rules.RAISED_RING or qz1 < z0 - area_rules.RAISED_RING or qz0 > z1 + area_rules.RAISED_RING:
+                continue
+            for _, tri in q['tris']:
+                cx, cz = sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3
+                if x0 - area_rules.RAISED_RING <= cx <= x1 + area_rules.RAISED_RING and z0 - area_rules.RAISED_RING <= cz <= z1 + area_rules.RAISED_RING:
+                    near.append(sum(v[1] for v in tri) / 3)
+        if not near:
+            continue
+        near.sort()
+        if area_rules.RAISED_MIN <= min(ys) - near[len(near) // 2] <= area_rules.RAISED_MAX:
+            out.add(p['key'])
+    return out
+
+
+def _strip_world(rng):
+    parts = []
+    for i in range(14):
+        x, z = rng.uniform(0, 10), rng.uniform(0, 10)
+        w, d = rng.choice([0.3, 0.8, 1.4]), rng.choice([0.3, 0.8, 1.4])
+        y = rng.choice([0.0, 0.3, 0.45, 0.8])
+        flat = rng.random() < 0.8
+        tris = []
+        for _ in range(rng.choice([1, 2, 6])):
+            tris.append((rng.choice(['grass_x', 'tile_x', 'grass01_com_a'] if rng.random() < 0.1 else ['soil1', 'tile_x', 'stone1']),
+                         tuple((x + rng.uniform(0, w), y + (0 if flat else rng.uniform(0, 0.6)), z + rng.uniform(0, d)) for _ in range(3))))
+        xs = [v[0] for _, t in tris for v in t]
+        zs = [v[2] for _, t in tris for v in t]
+        parts.append(dict(key=(0, i), kind=rng.choice(['ground', 'ground', 'paving', 'prop']), tris=tris, bbox=(min(xs), max(xs), min(zs), max(zs))))
+    return parts
+
+
+def test_raised_strips_by_centres_give_the_old_keys():
+    rng = random.Random(37)
+    found = 0
+    for _ in range(300):
+        parts = _strip_world(rng)
+        got = area_rules.raised_strips(parts)
+        assert got == old_raised_strips(parts)
+        found += bool(got)
+    assert found > 10
+
+
+def old_cut_outside_squares(xz, squares):
+    from fractions import Fraction as F
+    xz = [(F(x), F(z)) for x, z in xz]
+    squares = [tuple(F(v) for v in sq) for sq in squares]
+    one, zero = F(1), F(0)
+    pieces = [[(one, zero, zero), (zero, one, zero), (zero, zero, one)]]
+    changed = False
+    keep, area = gf2glb._keep_side, gf2glb._poly_area
+    for x0, x1, z0, z1 in squares:
+        nxt = []
+        for poly in pieces:
+            inside = keep(keep(keep(keep(poly, xz, lambda x, z: x - x0), xz, lambda x, z: x1 - x), xz, lambda x, z: z - z0), xz, lambda x, z: z1 - z)
+            if len(inside) < 3 or area(inside, xz) == 0:
+                nxt.append(poly)
+                continue
+            changed = True
+            rest = poly
+            for out_f, in_f in ((lambda x, z: x0 - x, lambda x, z: x - x0), (lambda x, z: x - x1, lambda x, z: x1 - x),
+                                (lambda x, z: z0 - z, lambda x, z: z - z0), (lambda x, z: z - z1, lambda x, z: z1 - z)):
+                part = keep(rest, xz, out_f)
+                if len(part) >= 3 and area(part, xz) > 0:
+                    nxt.append(part)
+                rest = keep(rest, xz, in_f)
+                if len(rest) < 3:
+                    break
+        pieces = nxt
+    if not changed:
+        return [[(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]], False
+    return [[tuple(float(w) for w in ws) for ws in poly] for poly in pieces], True
+
+
+def _cut_cases(rng):
+    for _ in range(600):
+        kind = rng.choice(['loose', 'touch', 'lattice', 'inside', 'tiny'])
+        if kind == 'lattice':
+            tri = [(float(rng.randint(0, 6) * 50), float(rng.randint(0, 6) * 50)) for _ in range(3)]
+            sqs = [(float(a * 50), float((a + rng.randint(1, 2)) * 50), float(b * 50), float((b + rng.randint(1, 2)) * 50)) for a, b in ((rng.randint(0, 6), rng.randint(0, 6)) for _ in range(rng.randint(1, 4)))]
+        else:
+            x, z = rng.uniform(0, 300), rng.uniform(0, 300)
+            sz = {'loose': 80, 'touch': 60, 'inside': 40, 'tiny': 0.01}[kind]
+            tri = [(x + rng.uniform(0, sz), z + rng.uniform(0, sz)) for _ in range(3)]
+            sqs = []
+            for _ in range(rng.randint(1, 5)):
+                a, b = x + rng.uniform(-sz, sz * 1.5), z + rng.uniform(-sz, sz * 1.5)
+                if kind == 'touch' and rng.random() < 0.7:        # a square that only touches a corner or an edge of the triangle
+                    corner = rng.choice(tri)
+                    a, b = rng.choice([(corner[0], corner[1]), (corner[0] - 7.0, corner[1] - 3.0)])
+                    sqs.append(rng.choice([(a, a + 5.0, b, b + 5.0), (a - 5.0, a, b - 5.0, b), (corner[0], corner[0] + 9.0, corner[1] - 9.0, corner[1])]))
+                else:
+                    sqs.append((a, a + rng.uniform(0.001, 50), b, b + rng.uniform(0.001, 50)))
+        yield tri, sqs
+
+
+def test_open_cut_with_a_float_prefilter_gives_the_old_pieces_exactly():
+    rng = random.Random(38)
+    cut = 0
+    for tri, sqs in _cut_cases(rng):
+        got = gf2glb.cut_outside_squares(tri, sqs)
+        assert got == old_cut_outside_squares(tri, sqs)
+        cut += got[1]
+    assert cut > 100
+
+
+def test_open_cut_asks_the_exact_arithmetic_only_of_squares_that_may_touch():
+    rng = random.Random(39)
+    counts = {'old': 0, 'new': 0}
+    real = gf2glb._keep_side
+    try:
+        for tag, fn in (('old', old_cut_outside_squares), ('new', gf2glb.cut_outside_squares)):
+            gf2glb._keep_side = lambda *a, _t=tag: counts.__setitem__(_t, counts[_t] + 1) or real(*a)
+            for tri, sqs in _cut_cases(random.Random(40)):
+                fn(tri, sqs)
+    finally:
+        gf2glb._keep_side = real
+    assert counts['old'] > 1000 and counts['new'] < counts['old'] * 0.75
+
 if __name__ == '__main__':
     for n, fn in sorted(globals().items()):
         if n.startswith('test_'):

@@ -708,13 +708,14 @@ impl Field {
         let at = self.vm.as_ref().and_then(|v| v.pc);
         let command = at.and_then(|pc| self.data.bytes.get(pc as usize)).and_then(|o| self.data.handlers.get(*o as usize)).map_or("none", |h| h.strip_prefix("ScrCmd_").unwrap_or(h));
         format!(
-            "script {} at {:?} command {}, waiting {:?} ({:.2} s left), a person still walking {}, fade active {} held {}, entry steps left {}, warp effect {}",
+            "script {} at {:?} command {}, waiting {:?} ({:.2} s left), a person still walking {} (tasks held by [{}]), fade active {} held {}, entry steps left {}, warp effect {}",
             self.vm_label(),
             at,
             command,
             self.waiting,
             self.remaining,
             self.actors.busy(),
+            self.actors.task_holders(),
             self.fade.active(),
             self.fade.is_held(),
             self.entry.len(),
@@ -10581,6 +10582,193 @@ mod scripted_walk_tests {
     }
 }
 
+/// BUG-62b49e98: Four Island's arrival scene at the game's own clock (a window's frames, not the replay's), each of the scene's last four commands.
+#[cfg(test)]
+mod four_island_scene_tests {
+    use super::*;
+    use firered_native_prototype::Cell;
+    use std::time::Duration;
+
+    /// The rig of the guide's walk, but with the field's clock as a window gives it (`Replay` not a scene, `Time` advancing by a frame of
+    /// `frame_ms` milliseconds each update), the player on Four Island at the cell the check places him.
+    fn rig(frame_ms: u64) -> App {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "four_island");
+        game.map = "four_island".into();
+        game.position = Cell(12, 13);
+        game.facing = Cell(0, -1);
+        let session = Session::new_game(Default::default(), &mut game, &world);
+        let mut prefs = Preferences::load(Default::default());
+        prefs.field_scripts = true;
+        prefs.actor_scenes = true;
+        prefs.music = false;
+        prefs.letsgo_scenery = true;
+        prefs.quick_start = false;
+        let mut app = App::new();
+        app.insert_resource(Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(session)
+        .insert_resource(prefs)
+        .insert_resource(super::super::models::Scenery::default())
+        .insert_resource(Field::new(0))
+        .insert_resource(Replay::new(false, Default::default(), false))
+        .insert_resource(super::super::battle_screen::Screen::new(false))
+        .insert_resource(super::super::roaming::Roamers::new(1))
+        .insert_resource(super::super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
+        .init_resource::<super::super::team_screen::Team>()
+        .init_resource::<super::super::script_music::ScriptMusic>()
+        .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+        .init_resource::<super::super::boxes_screen::BoxesScreen>()
+        .init_resource::<super::super::evolution_screen::Evolution>()
+        .init_resource::<super::super::screens_up::ScreensUp>()
+        .init_resource::<super::super::field_hud::BoxPrinter>()
+        .insert_resource(ButtonInput::<KeyCode>::default())
+        .insert_resource(Time::<()>::default())
+        .add_systems(Update, update);
+        app.world_mut().resource_mut::<Time>().advance_by(Duration::from_millis(frame_ms));
+        app
+    }
+
+    /// The Mash step as the check plays it: Space every 20th frame while anything holds the player; done when 60 frames pass free.
+    fn mash(app: &mut App, frame_ms: u64, limit: u32) -> Result<u32, String> {
+        let mut free_for = 0;
+        for t in 0..limit {
+            let busy = {
+                let w = app.world();
+                let (s, f) = (w.resource::<Simulation>(), w.resource::<Field>());
+                s.game.dialogue.is_some() || s.game.script_locked || s.game.pending_script.is_some() || f.active()
+            };
+            if busy {
+                free_for = 0;
+                if t % 20 == 10 {
+                    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Space);
+                }
+            } else {
+                free_for += 1;
+            }
+            if free_for > 60 && t > 40 {
+                return Ok(t);
+            }
+            app.update();
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(KeyCode::Space);
+            keys.clear();
+            app.world_mut().resource_mut::<Time>().advance_by(Duration::from_millis(frame_ms));
+        }
+        let w = app.world();
+        let (s, f) = (w.resource::<Simulation>(), w.resource::<Field>());
+        Err(format!("still busy: locked {} dialogue {} entering {} waiting {} {}", s.game.script_locked, s.game.dialogue.is_some(), f.entering(), f.waiting_on(), f.stall_report()))
+    }
+
+    /// Four Island's people as the scene has them: the field's actors for the map, the game on it, and the rival's (local id 10) own movement.
+    fn island() -> (Field, firered_native_prototype::Game, Session, firered_native_prototype::World) {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "four_island");
+        game.map = "four_island".into();
+        game.position = Cell(12, 13);
+        let session = Session::new_game(Default::default(), &mut game, &world);
+        let mut field = Field::new(0);
+        field.actors.load(&field.actor_data, "four_island", &session.state, &[]).unwrap();
+        (field, game, session, world)
+    }
+    fn tick(field: &mut Field, game: &mut firered_native_prototype::Game, world: &firered_native_prototype::World, frames: u32) {
+        let around = firered_native_prototype::actors::Around { world, frozen: true, selected: 0 };
+        for _ in 0..frames {
+            field.actors.tick(&field.data, game, &around).unwrap();
+        }
+    }
+
+    /// FireRed: a removed object's movement ends with it (RemoveObjectAndFreeTempObjEventId frees the object; its movement script is
+    /// no more). A person taken off the map while his walk is still under way holds no movement task, so the script's end is not held by him.
+    #[test]
+    fn a_person_taken_off_the_map_mid_walk_holds_no_movement_task() {
+        let (mut field, mut game, mut session, world) = island();
+        let exit = field.data.label("FourIsland_Movement_RivalExit").unwrap();
+        field.actors.apply(10, exit, &game);
+        tick(&mut field, &mut game, &world, 5);
+        assert!(field.actors.busy(), "the walk is under way");
+        field.actors.command(&mut session.state, "removeobject", 10, &[]).unwrap();
+        assert!(!field.actors.busy(), "tasks held by [{}]", field.actors.task_holders());
+    }
+
+    /// A scripted walk is not stopped by who stands in its way (the walk of a script goes through the cell: `step` asks for no collision), so a
+    /// person whose way is blocked by RED's cell still ends his task.
+    #[test]
+    fn a_scripted_walk_blocked_by_red_s_cell_still_ends() {
+        let (mut field, mut game, _session, world) = island();
+        let at = field.actors.actors.iter().find(|a| a.object.local_id == 10).unwrap().at;
+        game.position = Cell(at.0, at.1 + 1);
+        let exit = field.data.label("FourIsland_Movement_RivalExit").unwrap();
+        field.actors.apply(10, exit, &game);
+        tick(&mut field, &mut game, &world, 600);
+        assert!(!field.actors.busy(), "tasks held by [{}]", field.actors.task_holders());
+    }
+
+    /// RED's own task (applymovement 255) ends by itself, at the cell the free movement had him on or not.
+    #[test]
+    fn red_s_own_scripted_walk_ends() {
+        let (mut field, mut game, _session, world) = island();
+        let watch = field.data.label("FourIsland_Movement_PlayerWatchRivalExit").unwrap();
+        field.actors.apply(255, watch, &game);
+        assert!(field.actors.busy());
+        tick(&mut field, &mut game, &world, 600);
+        assert!(!field.actors.busy(), "tasks held by [{}]", field.actors.task_holders());
+    }
+
+    /// The check's Place onto Four Island from the Day Care's room (a map the field had taken in before): the scene plays and the hold ends.
+    #[test]
+    fn a_place_onto_four_island_from_another_map_plays_the_scene_out() {
+        let mut app = rig(8);
+        {
+            let mut sim = app.world_mut().resource_mut::<Simulation>();
+            sim.game.map = "four_island_day_care".into();
+            sim.game.position = Cell(6, 6);
+        }
+        for _ in 0..120 {
+            app.update();
+            app.world_mut().resource_mut::<Time>().advance_by(Duration::from_millis(8));
+        }
+        app.world_mut().resource_mut::<Simulation>().place("four_island", Cell(12, 13), Some(Cell(0, -1)));
+        for _ in 0..120 {
+            app.update();
+            app.world_mut().resource_mut::<Time>().advance_by(Duration::from_millis(8));
+        }
+        let r = mash(&mut app, 8, 12000);
+        assert!(r.is_ok(), "{r:?}");
+        assert_eq!(app.world().resource::<Session>().state.events.var_get(0x4086).unwrap(), 1, "the scene was played to its end");
+    }
+
+    #[test]
+    fn the_arrival_scene_ends_at_a_windows_frame_rate() {
+        for frame_ms in [4_u64, 8, 16, 33] {
+            let mut app = rig(frame_ms);
+            // The check's Wait(120): the map is taken in and the scene begins.
+            for _ in 0..120 {
+                app.update();
+                app.world_mut().resource_mut::<Time>().advance_by(Duration::from_millis(frame_ms));
+            }
+            let r = mash(&mut app, frame_ms, 12000);
+            assert!(r.is_ok(), "frame {frame_ms} ms: {r:?}");
+            let scene = app.world().resource::<Session>().state.events.var_get(0x4086).unwrap();
+            assert_eq!(scene, 1, "frame {frame_ms} ms: the scene was played to its end (VAR_MAP_SCENE_FOUR_ISLAND)");
+        }
+    }
+}
+
 /// 0.13.0 T-4: the S.S. ANNE leaves as the player sees the script play.
 #[cfg(test)]
 mod ss_anne_tests {
@@ -13129,7 +13317,7 @@ mod twins_battle_tests {
         field.vm = Some(Vm::start(&field.data, "FourIsland_EventScript_RivalScene").unwrap());
         let at = field.stall_report();
         assert!(at.contains("script FourIsland_EventScript_RivalScene at Some(") && at.contains("command lockall"), "{at}");
-        assert!(at.contains("waiting None") && at.contains("a person still walking false") && at.contains("fade active false held false"), "{at}");
+        assert!(at.contains("waiting None") && at.contains("a person still walking false (tasks held by [])") && at.contains("fade active false held false"), "{at}");
     }
 
     /// The owner's find (0.17.3 on): a trainer's "sent out" line with a blank where its name goes. The rules' lines for a trainer's own acts
