@@ -343,8 +343,12 @@ impl Screen {
     pub(super) fn sendable(&self, slot: usize, session: &super::persistence::Session) -> bool {
         session.state.party.get(slot).is_some_and(|m| m.hp > 0 && !self.is_out(slot) && firered_native_prototype::battle::Mon::from_pokemon(&self.data, &session.data, m).is_ok())
     }
-    /// The pictures the foe's trainer is drawn from, in order: the person the battle is with, then the trainer's own picture.
+    /// The pictures the foe's trainer is drawn from, in order: the person the battle is with, then the trainer's own picture (the other way round for a class with a model of its own).
     pub fn foe_specs(&self) -> Vec<&str> {
+        // A class with a model of its own (people-models.json `own`: a BIRD KEEPER, not the ROCKER it walks as) is drawn by it, the person's picture second.
+        if self.trainer_pic.as_deref().is_some_and(|p| firered_native_prototype::people_models::table().is_own_class(p)) {
+            return [self.trainer_pic.as_deref(), self.trainer_graphics.as_deref()].into_iter().flatten().collect();
+        }
         [self.trainer_graphics.as_deref(), self.trainer_pic.as_deref()].into_iter().flatten().collect()
     }
     /// The picture of a double battle's second foe person (R-2 D-9), the one list of pictures `foe_trainer_key` reads.
