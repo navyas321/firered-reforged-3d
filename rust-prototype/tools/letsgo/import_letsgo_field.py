@@ -6649,17 +6649,18 @@ def make_sevii(mid, fm, models, out, log=print):
         holes = {c for c, (look, _) in warps.items() if look == 'hole'}
         is_wall = lambda x, z, lfm=lfm, open_=open_: lfm['tiles'][z][x] == 'X' and (x, z) not in open_ and (x, z) not in water
         dst = os.path.join(out, '%s_%d.glb' % (mid, 2 * k - 1 if k else 0))
-        stand_in.write_faces(dst, stand_in.made_faces(lfm, ground, looks, is_wall, holes, water), pictures, rates)
+        ladders = sorted(c for c, (look, _) in warps.items() if look == 'ladder')
+        stand_in.write_faces(dst, stand_in.made_faces(lfm, ground, looks, is_wall, holes, water, shafts=set(ladders)), pictures, rates)       # sevii-cave-slabs: a ladder's cell is an open shaft
         mine = [dict(path='letsgo/%s' % os.path.basename(dst), source='made by rule (SV-3, SV-4) from bin/archive/field/%s/%s.gfpak' % (area, name),
                      sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())]
-        ladders = sorted(c for c, (look, _) in warps.items() if look == 'ladder')
         if ladders and ladder is None:
             raise stand_in.SeviiError(f'{mid}: ladder warps {[list(c) for c in ladders]} and no ladder in the donor {area}/{name}')
         if open_ and card is None:
             raise stand_in.SeviiError(f'{mid}: ways out {[list(c) for c in sorted(open_)]} and no light card in the donor {area}/{name}')
         placed = {}
         for x, z in ladders:
-            placed.setdefault(piece(ladder, stand_in.yaw_across(ladder, (0, 1)), 'ladder'), []).append((float(x), round(ground(x, z), 3), float(z)))
+            dx, dz = stand_in.ladder_stand()       # sevii-cave-slabs: where Let's Go stands it against its hole, its foot in the shaft (stand_in.LADDER_AT)
+            placed.setdefault(piece(ladder, stand_in.yaw_across(ladder, (0, 1)), 'ladder'), []).append((x + dx, round(ground(x, z) - stand_in.LADDER_FOOT, 3), z + dz))
         for (x, z), (sx, sz) in sorted(open_.items()):
             placed.setdefault(piece(card, stand_in.yaw_across(card, (sx, sz)), 'light'), []).append((float(x), round(ground(x, z), 3), float(z)))
         if placed:
