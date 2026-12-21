@@ -49,6 +49,11 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **The soft edge of a soil card has plain soil inside** and only its rim keeps the soft mask, so the flat pale sheets with straight sides below Route 10's cave are gone.
 - **A ledge row has one bank,** not Let's Go's soil bank beside a striped face and a green lip.
 - **Cave gates are open between their posts:** the hill's slope no longer stands in the way in at Route 10's north entrance to Rock Tunnel and Route 23's door of Victory Road, and the opening has a floor.
+- **Foam strips run along the water's edge and across it,** so the white teeth along ponds, cave water and quays are gone (the ponds of Viridian City, Route 6 and Route 22, Route 14's shore, Cerulean Cave and Vermilion City's quay).
+- **A walked cell never has no ground:** where a late step of the import left a gap in the ground over a cell you walk on, the game draws its own ground there, as under Route 12's pier gate, on 12 maps.
+- **Route 19's sea bed wears no flower cards,** so its north shore loses its flower-dotted plates.
+- **A made island's bank reaches its pad:** no strip of wall or gap under the sand and lawn edge of the Sevii islands, on 24 maps.
+- **No bank face under a pier's deck** that has no ground of its own, as at Vermilion City's harbour.
 - **Nugget Bridge's two halves meet at one level,** with no dark hairline across the deck.
 - **The sea past a map's edge** wears the map's own water.
 - **One Island:** the Sevii bed has its steps, and the rock has its side over the next map's land.
@@ -99,7 +104,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 Your saves and settings are kept. Click **Update** in the new setup; these changes are in the made files, so Setup remakes what they touch from your own game files:
 
 - **Adding Brilliant Diamond now works as 1.3.0 said.** Setup reads the game file directly, as it does Let's Go's, and no longer unpacks the whole game first. In 1.3.0 this did not work and Setup took the slow way.
-- Maps: cave floors, Sevii rock under houses, blocked cells, Water Labyrinth's bank, seam steps and border walls, ground drawn once, dirt paths, ledges, fences, trees and props over paths, back doors, caves' water, falls, stairs and ladders, Sevii banks, the S.S. Anne's dock, Route 12's pier, the floor under ponds, holes in the ground, sea sheets, ledge rows, cave gates, soil edges, Nugget Bridge.
+- Maps: cave floors, Sevii rock under houses, blocked cells, Water Labyrinth's bank, seam steps and border walls, ground drawn once, dirt paths, ledges, fences, trees and props over paths, back doors, caves' water, falls, stairs and ladders, Sevii banks, the S.S. Anne's dock, Route 12's pier, the floor under ponds, holes in the ground, gaps in the ground, sea beds and banks, foam, sea sheets, ledge rows, cave gates, soil edges, Nugget Bridge.
 - Rooms: statues, free-standing machines, the Pokémon Centers' stairs and most rooms' back walls, stairs and roofs, the Route 5 Day Care, computers, wall things and windows, counters and shelves, Vermilion's Gym, Professor Oak's Lab, five houses' kitchens.
 
 ### What you get
@@ -132,7 +137,6 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 **Faults we know of:**
 
 - Maps: Grass lies in flat squares and sheets with straight or stepped edges on dirt and sand, with small pits in places, in Viridian City, Pallet Town and on Routes 3, 4, 14 and 22. Some slopes end in torn, jagged edges, as at Viridian City's west exit.
-- Maps: White teeth stand along the edge of some pond, cave and quay water: the ponds of Viridian City, Route 6 and Route 22, Route 14's shore, Cerulean Cave and Vermilion City's quay.
 - Maps: Some of Kanto's landmarks are not drawn as themselves: a plain house stands at the door of Lavender Town's Pokémon Tower, Cinnabar Island's Pokémon Lab and Bill's cottage, most of Cinnabar's Pokémon Mansion is missing, and some of Saffron City's houses are not there.
 - Maps: The end of a ledge is a torn brown wedge instead of a clean end, on Route 1 and in Pewter City.
 - Pallet Town: The bank wall beside the pond shows its stone smeared into stripes.

@@ -11,7 +11,7 @@
     {"match": "^move-looks-generic-fallback-kinds-152-386$", "not_a_fault": "fixed by #1220: DEFOG, DOUBLE HIT and PURSUIT have looks"},
     {"match": "^look\\|invisible_walls\\|", "not_a_fault": "struck in 1.3.0 notes: the cells are FireRed's own sand"},
     {"match": "^modern-added-moves-not-on-engine$", "not_a_fault": "fixed by #1218 and #1219: the three added moves are on the engine"},
-    {"match": "^water-left-after-wet-cut$", "entry": "water-edge-teeth"},
+    {"match": "^water-left-after-wet-cut$", "not_a_fault": "fixed by the foam strips (foam-teeth, #1484)"},
     {"match": "^look\\|P[0-9]+\\|sheet-to-read$|^look\\|K[0-9]+\\|sheet-to-read$", "not_a_fault": "a look sheet waiting to be read, not a fault; the faults it shows are filed as rows"},
     {"match": "^look\\|tour\\|tour-001\\|game-failed$", "not_a_fault": "a tour batch whose own check failed on an old build (play-test tooling)"},
     {"match": "^look\\|tour\\|pewter_museum\\|stuck$|^look\\|tour\\|fuchsia\\|(no-sheet|failed)$", "not_a_fault": "a tour leg that made no sheet (play-test tooling)"},
