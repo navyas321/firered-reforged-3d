@@ -286,6 +286,11 @@ pub struct Preferences {
 fn volume_line(ini: &str, key: &str) -> u8 {
     ini.lines().find_map(|l| l.strip_prefix(key)).and_then(|v| v.trim().parse::<u8>().ok()).map_or(10, |v| v.min(10))
 }
+/// Whether the game starts in borderless fullscreen: the saved `fullscreen=` line when config.ini has one (0 is the player's own
+/// choice of a window), else on (a fresh copy's first start, D-1271). Setup's box starts ticked by the same rule.
+pub fn fullscreen_from_ini(ini: &str) -> bool {
+    ini.lines().find_map(|l| l.trim().strip_prefix("fullscreen=")).map_or(true, |v| v.trim() != "0")
+}
 impl Preferences {
     pub fn load(path: PathBuf) -> Self {
         let ini = std::fs::read_to_string(&path).unwrap_or_default();
@@ -332,9 +337,9 @@ impl Preferences {
             menu: false,
             reset_pending: false,
             title: false,
-            fullscreen: ini.contains("fullscreen=1"),
+            fullscreen: fullscreen_from_ini(&ini),
             hud_hidden: false,
-            saved_fullscreen: ini.contains("fullscreen=1"),
+            saved_fullscreen: fullscreen_from_ini(&ini),
             gpu_preprocessing: !ini.contains("gpu_preprocessing=0"),
             gpu_preprocessing_at_start: !ini.contains("gpu_preprocessing=0"),
             dense_particles: dense_setting::from_ini(&ini),
@@ -426,6 +431,15 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         Preferences::load(dir.to_path_buf()).save();
         assert!(count() > before, "the failed save wrote no line to the log");
+    }
+    /// D-1271: no `fullscreen` line starts the game in fullscreen; a saved 0 is the player's window and stays.
+    #[test]
+    fn a_missing_fullscreen_line_is_fullscreen_and_a_saved_zero_stays() {
+        assert!(fullscreen_from_ini(""));
+        assert!(fullscreen_from_ini("[Prototype]\nmusic=1\n"));
+        assert!(fullscreen_from_ini("[Prototype]\nfullscreen=1\n"));
+        assert!(!fullscreen_from_ini("[Prototype]\nmusic=1\nfullscreen=0\nautosave=1\n"));
+        assert!(!fullscreen_from_ini("fullscreen=0\r\n"));
     }
     /// The DENSE PARTICLES row: the saved line decides, else the default.
     #[test]
