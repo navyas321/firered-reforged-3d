@@ -1,0 +1,615 @@
+//! Story ways: the stretches of the story past the README's table, each walked from its start with the flags the story has there to the event that opens the next
+//! stretch, through the program's own step: keys held on the grid (`Game::tick`: collision, elevation, warps), the field's scripts, the guards' trigger cells, the doors
+//! read from beside them, a wild battle run from. Every trainer of the world is already beaten (their flags set), as `tower_tests::rig` does for one map: the trainers'
+//! sights are not the question here; a trainer who bars the only way is walked to by the stretch's own test.
+use super::tower_tests::{battle_on, end_battle, frame, idle, quiet, rig_unentered};
+use super::*;
+use firered_native_prototype::{Cell, Input};
+use std::collections::{HashMap, HashSet, VecDeque};
+
+/// A flag, variable or item by its name in FireRed's own headers (include/constants/flags.h, vars.h) or the game's item table.
+pub(super) fn named(app: &App, name: &str) -> u16 {
+    if let Some(id) = app.world().resource::<Session>().data.ids.get(name) {
+        return *id;
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = [root.join("reference/pokefirered/include/constants"), root.join("../reference/pokefirered/include/constants")].into_iter().find(|d| d.exists()).expect("the pinned decomp");
+    for file in ["flags.h", "vars.h"] {
+        let text = std::fs::read_to_string(dir.join(file)).unwrap_or_default();
+        for line in text.lines() {
+            let mut it = line.split_whitespace();
+            if it.next() != Some("#define") || it.next() != Some(name) {
+                continue;
+            }
+            let rest: String = it.take_while(|t| !t.starts_with("//")).collect::<Vec<_>>().join(" ");
+            let rest = rest.trim_matches(|c| c == '(' || c == ')').to_string();
+            let num = |t: &str| -> u16 {
+                match t.trim() {
+                    "SYS_FLAGS" => 0x800,
+                    "VARS_START" | "TEMP_VARS_START" => 0x4000,
+                    t if t.starts_with("0x") => u16::from_str_radix(&t[2..], 16).unwrap(),
+                    t => t.parse().unwrap_or_else(|_| panic!("{name}: cannot read {t}")),
+                }
+            };
+            return rest.split('+').map(num).sum();
+        }
+    }
+    panic!("no flag, variable or item {name}")
+}
+
+pub(super) fn set(app: &mut App, name: &str) {
+    let id = named(app, name);
+    app.world_mut().resource_mut::<Session>().state.events.flag_set(id);
+}
+
+pub(super) fn set_var(app: &mut App, name: &str, value: u16) {
+    let id = named(app, name);
+    app.world_mut().resource_mut::<Session>().state.events.var_set(id, value).unwrap();
+}
+
+pub(super) fn has(app: &App, name: &str) -> bool {
+    let id = named(app, name);
+    app.world().resource::<Session>().state.events.flag_get(id)
+}
+
+pub(super) fn here(app: &App) -> (String, Cell) {
+    let g = &app.world().resource::<Simulation>().game;
+    (g.map.clone(), g.position)
+}
+
+/// The game on `map` at `at`, entry over; every trainer of every map is beaten, and `flags` (by name) are set before the map is entered.
+pub(super) fn story(map: &str, at: Cell, flags: &[&str]) -> (App, firered_native_prototype::TestPath) {
+    let (mut app, dir) = rig_unentered(map, at, false, &[]);
+    let probe = Field::new(0);
+    let world = app.world().resource::<Simulation>().world.clone();
+    for m in &world.maps {
+        for npc in &m.npcs {
+            if let Some(id) = Vm::start(&probe.data, &npc.script).ok().and_then(|vm| vm.peek_trainer(&probe.data)) {
+                app.world_mut().resource_mut::<Session>().state.events.flag_set(0x500 + id);
+            }
+        }
+    }
+    for f in flags {
+        match f.split_once('=') {
+            Some((var, value)) => set_var(&mut app, var, value.parse().unwrap()),
+            None => set(&mut app, f),
+        }
+    }
+    app.init_resource::<super::super::menu_repeat::MenuRepeat>()
+        .init_resource::<super::super::choice_screen::ChoiceDraw>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .add_message::<bevy::window::CursorMoved>()
+        .add_systems(Update, super::super::choice_screen::controls.before(update));
+    let window = app.world_mut().query_filtered::<Entity, With<bevy::window::PrimaryWindow>>().single(app.world()).unwrap();
+    app.world_mut().entity_mut(window).insert(bevy::window::CursorOptions::default());
+    for _ in 0..6000u32 {
+        let on_message = matches!(app.world().resource::<Field>().waiting, Some(Host::WaitMessage | Host::WaitButton));
+        frame(&mut app, on_message);
+        if quiet(&app) {
+            return (app, dir);
+        }
+    }
+    panic!("{map}: the entry never ended, waiting on {}", app.world().resource::<Field>().waiting_on());
+}
+
+fn key(app: &mut App, k: Option<KeyCode>) {
+    app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_micros(16_667));
+    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+    keys.reset_all();
+    if let Some(k) = k {
+        keys.press(k);
+    }
+    drop(keys);
+    app.world_mut().resource_mut::<super::super::sound_device::SoundPlayer>().sounds.advance(1. / 60.);
+    app.update();
+}
+
+/// Runs frames as a player plays them: A on every fourth for the messages, YES on every question, until the field has been quiet for a good while or a battle has begun.
+pub(super) fn settle(app: &mut App, said: &mut Vec<String>) {
+    let mut quiet = 0u32;
+    for n in 0..9000u32 {
+        let want = {
+            let field = app.world().resource::<Field>();
+            if field.wants_choice() {
+                let list = field.choice().unwrap();
+                let row = list.rows.iter().position(|r| r.left.eq_ignore_ascii_case("yes")).unwrap_or(0);
+                Some(if list.cursor() < row { KeyCode::ArrowDown } else if list.cursor() > row { KeyCode::ArrowUp } else { KeyCode::Space })
+            } else {
+                None
+            }
+        };
+        if want.is_some() && n % 4 != 0 {
+            key(app, None);
+        } else {
+            key(app, want.or(if n % 4 == 0 { Some(KeyCode::Space) } else { None }));
+        }
+        if let Some((_, pages, at)) = &app.world().resource::<Simulation>().game.dialogue {
+            if let Some(line) = pages.get(*at) {
+                if said.last() != Some(line) {
+                    said.push(line.clone());
+                }
+            }
+        }
+        quiet = if n > 4 && idle(app) { quiet + 1 } else { 0 };
+        if battle_on(app) || quiet > 60 {
+            return;
+        }
+    }
+    panic!("the game never settled: {said:?} waiting on {}", app.world().resource::<Field>().waiting_on());
+}
+
+/// The cells he walks through to `target` on this map by the game's own step (collision, elevation, ledges), found over copies of the game: breadth first, a press that
+/// moves him is an edge. A step onto `target` that takes him to another map (a warp) reaches it.
+fn plan(app: &App, target: Cell) -> Result<Vec<Cell>, String> {
+    let sim = app.world().resource::<Simulation>();
+    let (world, start) = (&sim.world, sim.game.clone());
+    let map = start.map.clone();
+    let settle_step = |g: &firered_native_prototype::Game, d: Cell| {
+        let mut g = g.clone();
+        let mut moved = false;
+        for n in 0..4000 {
+            let before = g.position;
+            g.tick(world, Input { direction: Some(d), run: false, interact: false });
+            moved |= g.position != before || g.map != start.map;
+            if (moved || n > 12) && !g.busy() && !g.spinning() {
+                break;
+            }
+        }
+        g
+    };
+    let mut came: HashMap<(i32, i32, u8), ((i32, i32, u8), Cell)> = HashMap::new();
+    let key = |g: &firered_native_prototype::Game| (g.position.0, g.position.1, g.elevation);
+    let mut queue = VecDeque::from([start.clone()]);
+    let mut seen: HashSet<(i32, i32, u8)> = HashSet::from([key(&start)]);
+    while let Some(g) = queue.pop_front() {
+        for d in [Cell(0, -1), Cell(0, 1), Cell(1, 0), Cell(-1, 0)] {
+            let at = Cell(g.position.0 + d.0, g.position.1 + d.1);
+            let next = settle_step(&g, d);
+            let warped = next.map != map;
+            if warped && at == target || (!warped && next.position == target && next.position == at) {
+                let mut path = vec![];
+                let mut k = key(&g);
+                while let Some((prev, _)) = came.get(&k) {
+                    path.push(Cell(k.0, k.1));
+                    k = *prev;
+                }
+                path.reverse();
+                path.push(at);
+                return Ok(path);
+            }
+            if warped || next.position == g.position {
+                continue;
+            }
+            let k = key(&next);
+            if seen.insert(k) {
+                came.insert(k, (key(&g), d));
+                queue.push_back(next);
+            }
+        }
+    }
+    Err(format!("{map}: no way over walkable cells from {:?} to {target:?}", start.position))
+}
+
+/// He walks to `target`: the path of `plan`, a key held toward each next cell until he stands on it; it stops, `Ok(true)`, the moment a script or battle takes over, and
+/// `Ok(false)` when he stands on the target or a warp has taken him to another map.
+pub(super) fn walk_to(app: &mut App, target: Cell) -> Result<bool, String> {
+    let start_map = here(app).0;
+    let taken = |app: &App| {
+        let field = app.world().resource::<Field>();
+        let game = &app.world().resource::<Simulation>().game;
+        field.active() || field.sighting() || battle_on(app) || game.pending_script.is_some()
+    };
+    if here(app).1 == target {
+        return Ok(false);
+    }
+    let path = plan(app, target)?;
+    for step in path {
+        let mut ticks = 0;
+        loop {
+            if here(app).0 != start_map {
+                return Ok(false);
+            }
+            if taken(app) {
+                return Ok(true);
+            }
+            let (from, moving) = {
+                let g = &app.world().resource::<Simulation>().game;
+                (g.position, g.motion.is_some())
+            };
+            if from == step && !moving {
+                break;
+            }
+            ticks += 1;
+            if ticks > 600 {
+                return Err(format!("{start_map}: he does not reach {step:?} from {from:?}"));
+            }
+            {
+                let mut sim = app.world_mut().resource_mut::<Simulation>();
+                let sim = &mut *sim;
+                let d = Cell((step.0 - from.0).signum(), (step.1 - from.1).signum());
+                sim.game.tick(&sim.world, Input { direction: Some(d), ..Default::default() });
+            }
+            key(app, None);
+        }
+    }
+    Ok(false)
+}
+
+thread_local! {
+    static WINNING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// From here on, every battle the way meets is won (the League's rooms, where each trainer has to be beaten); until then a battle is run from.
+pub(super) fn winning() {
+    WINNING.with(|w| w.set(true));
+}
+
+/// What the game does at the end of a walk that a script or a battle cut short: the script runs to its end (A on the messages), a battle is run from, or won when
+/// `winning` was called.
+fn settle_all(app: &mut App, said: &mut Vec<String>) {
+    for _ in 0..40 {
+        if battle_on(app) {
+            end_battle(app, if WINNING.with(|w| w.get()) { 0 } else { 2 });
+            for _ in 0..30 {
+                frame(app, false);
+            }
+        }
+        settle(app, said);
+        if !battle_on(app) && idle(app) {
+            return;
+        }
+    }
+    panic!("the game never came to rest: {said:?}");
+}
+
+/// The cells beside `c` that he can stand on.
+fn beside_cells(app: &App, c: Cell) -> Vec<Cell> {
+    let sim = app.world().resource::<Simulation>();
+    let m = sim.world.map(&sim.game.map);
+    [Cell(0, 1), Cell(-1, 0), Cell(1, 0), Cell(0, -1)].iter().map(|d| Cell(c.0 + d.0, c.1 + d.1)).filter(|n| m.in_bounds(*n) && m.terrain_walkable(*n)).collect()
+}
+
+/// A key held toward `target` for one tick (it turns him, or moves him), then A: the way a player reads what is in front of him. With `fight`, a battle that
+/// begins is left on the screen; otherwise the script runs to its end.
+fn read_facing(app: &mut App, target: Cell, fight: bool, said: &mut Vec<String>) {
+    {
+        let mut sim = app.world_mut().resource_mut::<Simulation>();
+        let sim = &mut *sim;
+        let d = Cell((target.0 - sim.game.position.0).signum(), (target.1 - sim.game.position.1).signum());
+        sim.game.tick(&sim.world, firered_native_prototype::Input { direction: Some(d), ..Default::default() });
+    }
+    for _ in 0..8 {
+        frame(app, false);
+    }
+    {
+        // A on what he faces, as the field's own tests press it (`Input::interact`): the game starts the person's or the sign's script.
+        let mut sim = app.world_mut().resource_mut::<Simulation>();
+        let sim = &mut *sim;
+        sim.game.tick(&sim.world, Input { interact: true, ..Default::default() });
+    }
+    settle(app, said);
+    if !(fight && battle_on(app)) {
+        settle_all(app, said);
+    }
+}
+
+fn cells_hash(cells: &[u16]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    cells.hash(&mut h);
+    h.finish()
+}
+
+/// The way over the maps: the maps from `from` to `to`, the shortest in warps, over the world's own warp events.
+fn map_path(world: &firered_native_prototype::World, from: &str, to: &str) -> Option<Vec<String>> {
+    let mut came: HashMap<String, String> = HashMap::new();
+    let mut queue = VecDeque::from([from.to_string()]);
+    came.insert(from.to_string(), String::new());
+    while let Some(m) = queue.pop_front() {
+        if m == to {
+            let mut path = vec![m.clone()];
+            let mut at = m;
+            while let Some(p) = came.get(&at).filter(|p| !p.is_empty()) {
+                path.push(p.clone());
+                at = p.clone();
+            }
+            path.reverse();
+            return Some(path);
+        }
+        for w in &world.map(&m).warps {
+            if world.maps.iter().any(|x| x.id == w.map) && !came.contains_key(&w.map) {
+                came.insert(w.map.clone(), m.clone());
+                queue.push_back(w.map.clone());
+            }
+        }
+    }
+    None
+}
+
+/// What a way over the maps came to: the maps he was on, in order.
+pub(super) struct Way {
+    pub maps: Vec<String>,
+}
+
+/// He walks from where he stands to `cell` on `map`: over the walkable cells to the warp that leads on, through each map by the warps, with the signs whose script
+/// `opens` names read from beside them when nothing else leaves a way (a card key door, a switch, a quiz), and every script the way starts run to its end. With
+/// `fight`, the way ends where a battle begins. `Err` names where the way stops.
+pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> bool, fight: bool, said: &mut Vec<String>) -> Result<Way, String> {
+    let mut maps = vec![here(app).0];
+    let mut read: HashSet<(String, Cell, u64)> = HashSet::new();
+    for _ in 0..600 {
+        let (cur, pos) = here(app);
+        if maps.last() != Some(&cur) {
+            maps.push(cur.clone());
+        }
+        if (cur == map && (cell == ANY || pos == cell)) || (fight && battle_on(app)) {
+            return Ok(Way { maps });
+        }
+        let world = app.world().resource::<Simulation>().world.clone();
+        let target = if cur == map {
+            cell
+        } else {
+            let path = map_path(&world, &cur, map).ok_or_else(|| format!("no warp leads from {cur} to {map}"))?;
+            let next = &path[1];
+            world.map(&cur).warps.iter().find(|w| &w.map == next).map(|w| w.at).ok_or_else(|| format!("{cur}: no warp to {next}"))?
+        };
+        match walk_to(app, target) {
+            Ok(true) => {
+                if fight {
+                    settle(app, said);
+                    if battle_on(app) {
+                        continue;
+                    }
+                }
+                settle_all(app, said)
+            }
+            Ok(false) => {
+                if here(app).0 == cur {
+                    return Ok(Way { maps });
+                }
+                settle_all(app, said);
+            }
+            Err(e) if e.contains("no way over walkable cells") => {
+                let state = cells_hash(&app.world().resource::<Simulation>().world.map(&cur).cells);
+                let m = world.map(&cur);
+                let live: Vec<Cell> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && opens(&a.object.script)).map(|a| a.at).collect();
+                let signs: Vec<Cell> = m.signs.iter().filter(|s| opens(&s.script)).map(|s| s.at).chain(live).collect();
+                let mut did = false;
+                'signs: for at in signs {
+                    if read.contains(&(cur.clone(), at, state)) {
+                        continue;
+                    }
+                    for n in beside_cells(app, at) {
+                        if walk_to(app, n).is_ok() && here(app) == (cur.clone(), n) {
+                            read.insert((cur.clone(), at, state));
+                            read_facing(app, at, fight, said);
+                            did = true;
+                            break 'signs;
+                        }
+                    }
+                }
+                if !did {
+                    return Err(format!("{cur}: no way from {pos:?} to {target:?}, and no door left to read; said {said:?}"));
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(format!("the way to {map} {cell:?} never ends; he is at {:?}", here(app)))
+}
+
+/// To a cell beside `target` on `map`, the first of them he reaches.
+pub(super) fn go_beside(app: &mut App, map: &str, target: Cell, opens: &dyn Fn(&str) -> bool, fight: bool, said: &mut Vec<String>) -> Result<Way, String> {
+    let world = app.world().resource::<Simulation>().world.clone();
+    let m = world.map(map);
+    let mut last = format!("{map}: no cell beside {target:?} he can stand on");
+    for d in [Cell(0, 1), Cell(-1, 0), Cell(1, 0), Cell(0, -1)] {
+        let n = Cell(target.0 + d.0, target.1 + d.1);
+        if m.in_bounds(n) && m.terrain_walkable(n) {
+            match go(app, map, n, opens, fight, said) {
+                Ok(w) => return Ok(w),
+                Err(e) => last = e,
+            }
+        }
+    }
+    Err(last)
+}
+
+/// He reads the person or thing at `target` from where he stands (the cell beside it).
+pub(super) fn talk(app: &mut App, target: Cell, fight: bool, said: &mut Vec<String>) {
+    read_facing(app, target, fight, said);
+}
+
+pub(super) fn win(app: &mut App, said: &mut Vec<String>) {
+    assert!(battle_on(app), "no battle to win");
+    end_battle(app, 0);
+    settle_all(app, said);
+}
+
+/// Any cell of the map: the way ends where he arrives on it.
+pub(super) const ANY: Cell = Cell(-1, -1);
+
+pub(super) fn any_door(label: &str) -> bool {
+    label.contains("_Door")
+}
+
+pub(super) fn give(app: &mut App, item: &str) {
+    let mut session = app.world_mut().resource_mut::<Session>();
+    let Session { data, state, .. } = &mut *session;
+    let id = data.ids[item];
+    let firered_native_prototype::core::State { bag, events, .. } = &mut *state;
+    assert!(bag.add(data, events, id, 1), "{item} goes in the bag");
+}
+
+pub(super) fn holds(app: &App, item: &str) -> bool {
+    let session = app.world().resource::<Session>();
+    session.state.bag.has(&session.data, session.data.ids[item], 1)
+}
+
+fn spawn_of(map: &str) -> Cell {
+    firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap().map(map).spawn
+}
+
+/// Saffron's four gates, with the TEA in the bag: from inside each, over the guard's trigger cells to the city, and from the city to Silph Co.'s door (the 1F).
+#[test]
+fn saffrons_gates_open_with_the_tea_and_a_way_leads_on_to_silph_cos_door() {
+    for gate in ["route5_gate_south", "route6_gate_north", "route7_gate_east", "route8_gate_west"] {
+        let (mut app, dir) = story(gate, spawn_of(gate), &["FLAG_GOT_TEA"]);
+        let mut said = vec![];
+        let way = go(&mut app, "silph_co_1f", Cell(7, 20), &any_door, false, &mut said).unwrap_or_else(|e| panic!("{gate}: {e}"));
+        eprintln!("{gate}: {:?}", way.maps);
+        assert!(way.maps.contains(&"saffron".to_string()), "{gate}: through the city: {:?}", way.maps);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// Silph Co. from the 1F door with the CARD KEY: up through the floors and their doors to the 11F, where the trigger cell beside the president's room starts
+/// GIOVANNI's battle; won, the president gives the MASTER BALL.
+#[test]
+fn silph_co_leads_from_its_door_to_giovanni_and_the_president() {
+    let (mut app, dir) = story("silph_co_1f", spawn_of("silph_co_1f"), &["FLAG_HIDE_SILPH_CO_5F_CARD_KEY"]);
+    give(&mut app, "ITEM_CARD_KEY");
+    let mut said = vec![];
+    let way = go(&mut app, "silph_co_11f", Cell(5, 15), &any_door, true, &mut said).unwrap_or_else(|e| panic!("{e}"));
+    eprintln!("silph: {:?}", way.maps);
+    assert!(battle_on(&app), "GIOVANNI's trigger starts the battle: said {said:?}");
+    assert!(app.world().resource::<Field>().script_label.contains("GiovanniTrigger"), "{}", app.world().resource::<Field>().script_label);
+    win(&mut app, &mut said);
+    assert!(has(&app, "FLAG_HIDE_SILPH_ROCKETS"), "the Rockets leave when he is beaten");
+    go_beside(&mut app, "silph_co_11f", Cell(9, 9), &any_door, false, &mut said).unwrap_or_else(|e| panic!("to the president: {e}"));
+    talk(&mut app, Cell(9, 9), false, &mut said);
+    assert!(has(&app, "FLAG_GOT_MASTER_BALL_FROM_SILPH"), "the president's MASTER BALL: {said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Fuchsia's Gym, from its door, to a cell beside KOGA: talked to, the battle begins; the way is the layout's (the gym's walls are invisible).
+#[test]
+fn fuchsias_gym_leads_from_its_door_to_koga() {
+    let (mut app, dir) = story("fuchsia_gym", spawn_of("fuchsia_gym"), &[]);
+    // KOGA is not beaten yet.
+    let koga = "FuchsiaCity_Gym_EventScript_Koga";
+    let _ = Vm::start(&Field::new(0).data, koga).ok().and_then(|vm| vm.peek_trainer(&Field::new(0).data)).map(|t| app.world_mut().resource_mut::<Session>().state.events.flag_clear(0x500 + t));
+    let mut said = vec![];
+    go_beside(&mut app, "fuchsia_gym", Cell(7, 13), &any_door, true, &mut said).unwrap_or_else(|e| panic!("{e}"));
+    if !battle_on(&app) {
+        talk(&mut app, Cell(7, 13), true, &mut said);
+    }
+    assert!(battle_on(&app), "KOGA battles: {said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+const BADGES: [&str; 8] = ["FLAG_BADGE01_GET", "FLAG_BADGE02_GET", "FLAG_BADGE03_GET", "FLAG_BADGE04_GET", "FLAG_BADGE05_GET", "FLAG_BADGE06_GET", "FLAG_BADGE07_GET", "FLAG_BADGE08_GET"];
+
+/// The Safari Zone from Fuchsia: the gate's counter takes the fee and lets him in; through the areas to the west, GOLD TEETH from the ball and HM03 (SURF) from the Secret
+/// House's attendant; out again, and the Warden of Fuchsia, given the teeth, gives HM04 (STRENGTH).
+#[test]
+fn the_safari_zone_gives_the_gold_teeth_and_surf_and_the_warden_gives_strength() {
+    let (mut app, dir) = story("fuchsia", spawn_of("fuchsia"), &[]);
+    let mut said = vec![];
+    let none = |_: &str| false;
+    go(&mut app, "safari_zone_center", Cell(26, 30), &none, false, &mut said).unwrap_or_else(|e| panic!("the gate: {e}"));
+    let paid = 3000 - app.world().resource::<Session>().state.money;
+    assert_eq!(paid, 500, "the counter takes the fee: said {said:?}");
+    go_beside(&mut app, "safari_zone_west", Cell(28, 14), &none, false, &mut said).unwrap_or_else(|e| panic!("to the teeth: {e}"));
+    talk(&mut app, Cell(28, 14), false, &mut said);
+    assert!(holds(&app, "ITEM_GOLD_TEETH"), "the GOLD TEETH: {said:?}");
+    go_beside(&mut app, "safari_secret_house", Cell(6, 5), &none, false, &mut said).unwrap_or_else(|e| panic!("to the Secret House: {e}"));
+    talk(&mut app, Cell(6, 5), false, &mut said);
+    assert!(holds(&app, "ITEM_HM03") && has(&app, "FLAG_GOT_HM03"), "HM03: {said:?}");
+    go_beside(&mut app, "safari_wardens_house", Cell(3, 5), &none, false, &mut said).unwrap_or_else(|e| panic!("to the Warden: {e}"));
+    talk(&mut app, Cell(3, 5), false, &mut said);
+    assert!(holds(&app, "ITEM_HM04") && has(&app, "FLAG_GOT_HM04"), "HM04: {said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The Mansion from Cinnabar's door: up and down its floors, the statues' switch pressed where a door shuts the way, to the SECRET KEY on B1F; out, and the Gym's door
+/// (opened by the key), the quiz doors, to a cell beside BLAINE, who battles.
+#[test]
+fn the_mansion_gives_the_secret_key_and_cinnabars_gym_leads_to_blaine() {
+    let (mut app, dir) = story("cinnabar_island", spawn_of("cinnabar_island"), &BADGES[..6]);
+    let mut said = vec![];
+    let opens = |l: &str| l.ends_with("_EventScript_Statue") || l.contains("_Quiz");
+    go_beside(&mut app, "pokemon_mansion_b1f", Cell(5, 7), &opens, false, &mut said).unwrap_or_else(|e| panic!("to the key: {e}"));
+    talk(&mut app, Cell(5, 7), false, &mut said);
+    assert!(holds(&app, "ITEM_SECRET_KEY"), "the SECRET KEY: {said:?}");
+    let blaine = "CinnabarIsland_Gym_EventScript_Blaine";
+    let _ = Vm::start(&Field::new(0).data, blaine).ok().and_then(|vm| vm.peek_trainer(&Field::new(0).data)).map(|t| app.world_mut().resource_mut::<Session>().state.events.flag_clear(0x500 + t));
+    go_beside(&mut app, "cinnabar_gym", Cell(5, 4), &opens, true, &mut said).unwrap_or_else(|e| panic!("to BLAINE: {e}"));
+    if !battle_on(&app) {
+        talk(&mut app, Cell(5, 4), true, &mut said);
+    }
+    assert!(battle_on(&app), "BLAINE battles: {said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The Viridian Gym with seven badges: the city's door opens (VAR_MAP_SCENE_VIRIDIAN_CITY_GYM_DOOR is set as the city is entered), the spinner floor leads on, and
+/// GIOVANNI battles.
+#[test]
+fn the_viridian_gym_opens_with_seven_badges_and_leads_to_giovanni() {
+    let (mut app, dir) = story("viridian", spawn_of("viridian"), &[BADGES[0], BADGES[1], BADGES[2], BADGES[3], BADGES[4], BADGES[5], BADGES[6], "VAR_MAP_SCENE_VIRIDIAN_CITY_OLD_MAN=2"]);
+    let boss = "ViridianCity_Gym_EventScript_Giovanni";
+    let _ = Vm::start(&Field::new(0).data, boss).ok().and_then(|vm| vm.peek_trainer(&Field::new(0).data)).map(|t| app.world_mut().resource_mut::<Session>().state.events.flag_clear(0x500 + t));
+    let mut said = vec![];
+    let none = |_: &str| false;
+    go_beside(&mut app, "viridian_gym", Cell(2, 2), &none, true, &mut said).unwrap_or_else(|e| panic!("to GIOVANNI: {e}"));
+    if !battle_on(&app) {
+        talk(&mut app, Cell(2, 2), true, &mut said);
+    }
+    assert!(battle_on(&app), "GIOVANNI battles: {said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The League's first run: from the Pokemon Center's door guard, through the five rooms (each trainer beaten where he stands: the room's door opens by his script), and
+/// the Champion's, to the Hall of Fame, where the scene ends the game (the credits' flag).
+#[test]
+fn the_league_leads_from_its_center_through_five_rooms_to_the_hall_of_fame() {
+    let (mut app, dir) = story("indigo_center", spawn_of("indigo_center"), &BADGES);
+    winning();
+    let mut said = vec![];
+    let opens = |l: &str| l.starts_with("PokemonLeague_") || l.contains("Champion");
+    let way = go(&mut app, "hall_of_fame", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("{e}"));
+    eprintln!("league: {:?}", way.maps);
+    for room in ["league_lorelei", "league_bruno", "league_agatha", "league_lance", "league_champion"] {
+        assert!(way.maps.contains(&room.to_string()), "{room}: {:?}", way.maps);
+    }
+    // The Hall of Fame's scene runs to its end.
+    settle_all(&mut app, &mut said);
+    assert!(has(&app, "FLAG_SYS_GAME_CLEAR"), "the credits' flag is set at the end: {said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Route 23 from the gate on Route 22 with all eight badges: each guard's trigger recognises its badge, and the way goes on over Victory Road's floors to the Plateau.
+#[test]
+fn route_23_and_victory_road_lead_from_the_gate_to_the_plateau() {
+    let (mut app, dir) = story("route22_gate_north", spawn_of("route22_gate_north"), &BADGES);
+    give(&mut app, "ITEM_HM04");
+    set(&mut app, "FLAG_SYS_USE_STRENGTH");
+    let mut said = vec![];
+    let opens = |l: &str| l.contains("BadgeGuard") || l.contains("Switch");
+    let way = go(&mut app, "indigo_plateau", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("{e}"));
+    eprintln!("victory road: {:?}", way.maps);
+    for m in ["route23", "victory_road_1f", "victory_road_2f", "victory_road_3f"] {
+        assert!(way.maps.contains(&m.to_string()), "{m}: {:?}", way.maps);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// One Island's Pokemon Center (the end of the RUBY and the SAPPHIRE errands): the RUBY from Mt. Ember given to CELIO, with the TRI-PASS, is exchanged for the RAINBOW PASS;
+/// later the SAPPHIRE of the Dotted Hole is handed over and goes from the bag. Each by the walk from the door to a cell beside him.
+#[test]
+fn celio_takes_the_ruby_and_the_sapphire_on_one_island() {
+    let (mut app, dir) = story("one_island_center", spawn_of("one_island_center"), &["FLAG_GOT_RUBY", "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F=4"]);
+    give(&mut app, "ITEM_RUBY");
+    give(&mut app, "ITEM_TRI_PASS");
+    let mut said = vec![];
+    let none = |_: &str| false;
+    go_beside(&mut app, "one_island_center", Cell(15, 6), &none, false, &mut said).unwrap_or_else(|e| panic!("to CELIO: {e}"));
+    talk(&mut app, Cell(15, 6), false, &mut said);
+    assert!(!holds(&app, "ITEM_RUBY") && holds(&app, "ITEM_RAINBOW_PASS"), "the RUBY for the RAINBOW PASS: {said:?}");
+    set(&mut app, "FLAG_RECOVERED_SAPPHIRE");
+    give(&mut app, "ITEM_SAPPHIRE");
+    go_beside(&mut app, "one_island_center", Cell(15, 6), &none, false, &mut said).unwrap_or_else(|e| panic!("back to CELIO: {e}"));
+    talk(&mut app, Cell(15, 6), false, &mut said);
+    assert!(!holds(&app, "ITEM_SAPPHIRE"), "the SAPPHIRE is handed over: {said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
