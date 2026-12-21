@@ -45,7 +45,9 @@ def setup(tmp_path, monkeypatch, sizes):
 
     def cut_ground(path, sub, which=None, **k):
         data = glb_stage.read(path)
-        glb_stage.write(path, data + repr(sorted(sub)).encode())      # the stand-in cut changes the file, by the cells it was asked for
+        # sea-past-edge: the border pass now makes a second cut per neighbour, of the water sheet (wet_rules.cut_water_over); the stand-in marks it with a letter, so the
+        # ground cut's cells are still counted once per neighbour
+        glb_stage.write(path, data + (b'w' if which is wet_rules.WATER_SHEET else repr(sorted(sub)).encode()))      # the stand-in cut changes the file, by the cells it was asked for
         return 1
 
     monkeypatch.setattr(wet_rules, 'cut_ground', cut_ground)

@@ -7144,6 +7144,7 @@ def border_unit(unit):
                     gone, _ = wet_rules.take_trees(f, sub, ground, kinds=('tree', 'hedge', 'boulder'))
                     trees += len(gone)
             n = sum(wet_rules.cut_ground(f, sub, which=(lambda own: True) if far_nb else seam_cut_material) for f in files)
+            n += wet_rules.cut_water_over(files, sub)      # sea-past-edge: this map's sea past its edge over what the neighbour draws itself, whatever the heights
             if n:
                 cut += n
                 ground = wet_rules.GroundAt(files).at

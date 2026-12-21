@@ -184,3 +184,51 @@ def test_a_not_connected_maps_water_cells_are_not_cut():
     c = dict(tiles=['WW..'] * 4, connections=[dict(map='b', direction='left', offset=0)], indoor=False)
     lv = O.unconnected_levels(a, dict(a=a, b=b, c=c), 'a')
     assert (8, 1) not in lv and (9, 1) not in lv and (10, 1) in lv and (11, 1) in lv, sorted(lv)
+
+
+# sea-past-edge: Route 19's own sea sheet (a Let's Go water sheet that runs 17 tiles past the map's north edge) lay over Fuchsia's plaza: a see-through blue sheet over the
+# path. The border pass cut only ground and rock of a CONNECTED neighbour, by a height test that compares two maps' own frames; a water sheet is cut over every cell the
+# neighbour draws itself, whatever the height.
+def sea_glb(tris, kind=gf2glb.KIND_WATER, name='sea_com'):
+    path = glb(name, tris)
+    g = open(path, 'rb').read()
+    import json
+    import struct
+    n = struct.unpack('<I', g[12:16])[0]
+    j = json.loads(g[20:20 + n])
+    j['materials'][0]['extras'] = dict(lg=dict(kind=kind))
+    body = json.dumps(j).encode()
+    body += b' ' * (-len(body) % 4)
+    rest = g[20 + n:]
+    out = b'glTF' + struct.pack('<II', 2, 12 + 8 + len(body) + len(rest)) + struct.pack('<II', len(body), 0x4E4F534A) + body + rest
+    open(path, 'wb').write(out)
+    return path
+
+
+def live(path):
+    return [t for t in read_tris(path) if t[0] != t[1]]
+
+
+def test_a_water_sheet_past_the_edge_over_a_walked_neighbour_cell_goes_whatever_its_height():
+    mine, maps, heights = maps_and_heights()
+    lv = O.levels(mine, maps, heights)
+    low = sea_glb(square((-1, 1), -0.5))         # far under the neighbour's ground (4.0): the height test of a ground piece would keep it
+    assert wet_rules.cut_water_over([low], lv) >= 1
+    assert live(low) == []
+
+
+def test_a_water_sheet_over_a_blocked_cell_the_neighbour_does_not_draw_stays_and_so_does_a_sheet_on_the_maps_own_cells():
+    mine, maps, heights = maps_and_heights(block=[(3, 1)])
+    lv = O.levels(mine, maps, heights)
+    over_blocked = sea_glb(square((-1, 1), -0.5))
+    own = sea_glb(square((1, 1), -0.5))
+    wet_rules.cut_water_over([over_blocked, own], lv)
+    assert len(live(over_blocked)) == 2 and len(live(own)) == 2
+
+
+def test_a_rock_named_for_the_sea_and_the_ground_are_not_taken_by_the_water_cut():
+    mine, maps, heights = maps_and_heights()
+    lv = O.levels(mine, maps, heights)
+    rock = sea_glb(square((-1, 1), -0.5), kind=gf2glb.KIND_GROUND, name='rock01_com_grass01_com')
+    wet_rules.cut_water_over([rock], lv)
+    assert len(live(rock)) == 2
