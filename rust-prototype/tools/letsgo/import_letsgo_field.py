@@ -7359,12 +7359,17 @@ def over_neighbour_pass(out, manifest, maps_, mids, log=print):
         end_step_line(f'field: borders {unit[1]} ({i + 1} of {len(todo)})')
 
     for unit, result in zip(units, par.run_ordered(border_unit, units, started=started, memory=True, gate='borders', initializer=pool_world, initargs=(maps_,),
-                                                   longest_first=lambda unit: border_pass_size(out, unit[2]))):
+                                                   longest_first=lambda unit: border_pass_size(out, unit[2]), unit_key=border_key, fresh=True)):      # speed review rec 9: each map's own peak, in a process of its own
         for line in result[0]:
             log(line)
         for e in manifest[unit[1]]['scenes']:
             if e['path'] in result[1]:
                 e['sha256'] = result[1][e['path']]
+
+
+def border_key(unit):
+    """The name a map of the borders pass keeps its own memory peak under (par.MemoryGate's kept figures); the wet rules' are 'wet:<map>'."""
+    return 'borders:' + unit[1]
 
 
 def border_pass_size(out, scenes):
