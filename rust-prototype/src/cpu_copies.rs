@@ -55,13 +55,15 @@ fn gpu_missing(
     meshes: Res<bevy::render::render_asset::RenderAssets<bevy::render::mesh::RenderMesh>>,
     out: Res<GpuMissing>,
 ) {
-    let now: std::collections::HashSet<AssetId<Mesh>> = meshes.iter().map(|(id, _)| id).filter(|id| allocator.mesh_vertex_slice(id).is_none()).collect();
+    // (a mesh with no vertices never gets a slice: Bevy's allocator skips a vertex buffer of size 0, so it is not a lost piece)
+    let now: std::collections::HashSet<AssetId<Mesh>> = meshes.iter().filter(|(_, m)| m.vertex_count > 0).map(|(id, _)| id).filter(|id| allocator.mesh_vertex_slice(id).is_none()).collect();
     if let Ok(mut shared) = out.0.lock() {
         *shared = now;
     }
 }
 
-/// Puts the watcher in the render world and its shared set in both worlds (no render sub app, as in a test: nothing is watched).
+/// Puts the watcher in the render world and its shared set in both worlds (no render sub app, as in a test: nothing is watched). Only for the runs that
+/// ask the answer (the picture tool, the story bot, the smokes: `qa`); a player's game walks no render mesh and clones no set.
 fn watch_gpu(app: &mut App) {
     use bevy::render::{Render, RenderApp, RenderSystems};
     let shared = GpuMissing::default();
@@ -71,12 +73,16 @@ fn watch_gpu(app: &mut App) {
     }
 }
 
-/// The plugin that does `watch_gpu`: added after the render plugins, so the render sub app is there.
-pub(super) struct GpuWatch;
+/// The plugin that does `watch_gpu`, when `on` (a tool or test run): added after the render plugins, so the render sub app is there.
+pub(super) struct GpuWatch {
+    pub on: bool,
+}
 impl Plugin for GpuWatch {
     fn build(&self, _app: &mut App) {}
     fn finish(&self, app: &mut App) {
-        watch_gpu(app);
+        if self.on {
+            watch_gpu(app);
+        }
     }
 }
 
@@ -427,5 +433,18 @@ mod tests {
         app.world_mut().write_message(AssetEvent::<Mesh>::Modified { id: cliff.id() });
         app.update();
         assert!(app.world().resource::<MeshBounds>().gone_said.contains(&cliff.id()), "the change for a mesh with no bytes is met");
+    }
+
+    /// A player's game (no tool mode) never writes the shared set: nothing is inserted in either world and no render system is added; a tool run has both.
+    #[test]
+    fn the_gpu_watch_is_only_there_in_a_tool_run() {
+        use bevy::render::RenderApp;
+        let mut off = with_render_world();
+        GpuWatch { on: false }.finish(&mut off);
+        assert!(off.world().get_resource::<GpuMissing>().is_none() && off.sub_app(RenderApp).world().get_resource::<GpuMissing>().is_none(), "no tool mode: nothing is watched");
+        let mut on = with_render_world();
+        GpuWatch { on: true }.finish(&mut on);
+        let (main, render) = (on.world().get_resource::<GpuMissing>().expect("main"), on.sub_app(RenderApp).world().get_resource::<GpuMissing>().expect("render"));
+        assert!(std::sync::Arc::ptr_eq(&main.0, &render.0), "one set, both worlds");
     }
 }
