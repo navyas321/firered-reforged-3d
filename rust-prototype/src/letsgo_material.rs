@@ -1210,8 +1210,13 @@ pub(super) fn water_file(path: &str) -> Option<(&str, bool)> {
     let name = path.rsplit(['/', '\\']).next()?.strip_suffix(".glb")?;
     name.strip_suffix("_water").map(|m| (m, false)).or_else(|| name.strip_suffix("_bed").map(|m| (m, true)))
 }
+/// Whether a scene file is a made water's bed (`<map>_bed.glb`): the ground seen through the water, which takes no shadow.
+pub(super) fn bed_takes_no_shadow(path: &str) -> bool {
+    matches!(water_file(path), Some((_, true)))
+}
 /// Notes the material of each made sea sheet and bed as `swap` gives it (first one of a map's file wins).
 pub(super) fn record_made_water(
+    mut c: Commands,
     new: Query<(Entity, Option<&MeshMaterial3d<FieldMaterial>>, Option<&MeshMaterial3d<StandardMaterial>>), Added<LgSeen>>,
     parents: Query<&ChildOf>,
     roots: Query<&SceneRoot>,
@@ -1231,6 +1236,11 @@ pub(super) fn record_made_water(
             }
         }
         let Some(path) = path else { continue };
+        // fuchsia-pond-patch: the sand a made water is seen over takes no shadow, as the water takes none (`receives_shadows`): a building's hard shadow on the bed showed
+        // through the see-through sheet as a dark patch with straight edges.
+        if bed_takes_no_shadow(&path) {
+            c.entity(entity).insert(bevy::light::NotShadowReceiver);
+        }
         match (water_file(&path), field, standard) {
             (Some((map, false)), Some(h), _) => {
                 made.sea.entry(map.to_string()).or_insert_with(|| h.0.clone());
@@ -1252,7 +1262,7 @@ pub(super) fn outer_water_look(
     for (entity, water) in &laid {
         if water.bed {
             if let Some(h) = made.bed_of(&water.map) {
-                c.entity(entity).insert((MeshMaterial3d(h.clone()), Visibility::Inherited, LgSeen));
+                c.entity(entity).insert((MeshMaterial3d(h.clone()), Visibility::Inherited, LgSeen, bevy::light::NotShadowReceiver));
             }
         } else if let Some(h) = made.sea_of(&water.map) {
             c.entity(entity)
@@ -3659,6 +3669,15 @@ mod made_water_tests {
     use super::*;
 
     /// FILL-SEA-LOOK-1221: which file is a map's made sea sheet or bed.
+    #[test]
+    fn the_bed_under_a_made_water_takes_no_shadow_and_nothing_else_does() {
+        assert!(bed_takes_no_shadow("letsgo/fuchsia_bed.glb"));
+        assert!(bed_takes_no_shadow("letsgo\\route21_north_bed.glb"));
+        assert!(!bed_takes_no_shadow("letsgo/fuchsia_water.glb"), "the sheet takes none by its kind");
+        assert!(!bed_takes_no_shadow("letsgo/fuchsia_0.glb"), "the ground keeps its shadows");
+        assert!(!bed_takes_no_shadow("letsgo/fuchsia_bank.glb"));
+    }
+
     #[test]
     fn a_made_water_file_names_its_map_and_kind() {
         assert_eq!(water_file("letsgo/route20_water.glb"), Some(("route20", false)));

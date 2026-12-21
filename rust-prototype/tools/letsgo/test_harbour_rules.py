@@ -532,3 +532,41 @@ class WalkQuadUnderPlayer(unittest.TestCase):
         path = os.path.join(tempfile.mkdtemp(), 'walk.glb')
         hr.write_walk(path, [((1, 1), 'rock01_com')], {}, [], grid, self.RES)
         self.assertEqual(len(world_fit.glb_triangles(path, materials=True)), 2, 'one quad, two triangles')
+
+
+class WalkFloorKeepsToItsOwnCell(unittest.TestCase):
+    """A walked cell's floor lies at that cell's own height and joins only the neighbours one can walk to from it. A cell beside a blocked cell (a cave's
+    rock, whose samples stand high) read that rock's height across the shared line into its corners and into the edge of its lattice, so the floor
+    climbed the rock and folded into steep sheets (Victory Road 1F). A corner shared with a blocked cell is read inside its own cell."""
+
+    RES = 2
+
+    def heights(self, grid, tiles, cells, closed):
+        import world_fit
+        path = os.path.join(tempfile.mkdtemp(), 'walk.glb')
+        hr.write_walk(path, [(c, 'rock01_com') for c in cells], {}, [], grid, self.RES, tiles=tiles, closed=closed)
+        return [round(v[1], 3) for _, _, t in world_fit.glb_triangles(path, materials=True) for v in t]
+
+    def rock_beside(self):
+        grid = [[0.0] * 6 for _ in range(6)]
+        for j in range(6):
+            for i in (4, 5):
+                grid[j][i] = 2.0                                  # the blocked column at x = 2: rock
+        return grid, ['..X', '..X', '..X']
+
+    def test_a_corner_beside_a_blocked_cell_stays_at_the_cells_own_height(self):
+        grid, tiles = self.rock_beside()
+        ys = self.heights(grid, tiles, [(1, 1)], 'WX')
+        self.assertLessEqual(max(ys) - min(ys), 0.01, ys)
+
+    def test_a_corner_beside_a_walked_cell_still_joins_it(self):
+        grid, tiles = self.rock_beside()
+        tiles = ['...', '...', '...']                             # the same ground, all of it walked: the corner reads across
+        ys = self.heights(grid, tiles, [(1, 1)], 'WX')
+        self.assertGreater(max(ys) - min(ys), 0.5, ys)
+
+    def test_the_lattice_of_a_cell_beside_a_blocked_cell_stays_at_its_height_too(self):
+        grid, tiles = self.rock_beside()
+        grid[2][2] = grid[3][2] = grid[2][3] = grid[3][3] = -0.5
+        ys = self.heights(grid, tiles, [(1, 1)], 'WX')
+        self.assertLessEqual(max(ys) - min(ys), 0.5, ys)

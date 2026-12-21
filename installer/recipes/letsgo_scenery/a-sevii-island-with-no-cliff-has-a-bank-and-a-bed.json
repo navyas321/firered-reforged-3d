@@ -1,0 +1,9 @@
+{
+  "id": "a-sevii-island-with-no-cliff-has-a-bank-and-a-bed",
+  "areas": [
+    "water_labyrinth"
+  ],
+  "changes": "Water Labyrinth is a made Sevii island with grass and path floors and no cliff piece, so the importer found no picture for a bank or a bed: neither was made and the land stood as a thin sheet over the sea. An island with no cliff now takes its own floor (sand, else rock, else path) for the bank face and the bed.",
+  "gains": "Water Labyrinth's land has a bank face down to the sea bed instead of floating over the sea",
+  "at": "1.3.1"
+}
