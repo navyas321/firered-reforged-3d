@@ -7326,6 +7326,7 @@ def border_unit(unit):
                 for f in files:
                     gone, _ = wet_rules.take_trees(f, sub, ground, kinds=('tree', 'hedge', 'boulder'))
                     trees += len(gone)
+    wet_rules.forget_tree_pieces()
     shas = {e['path']: hashlib.sha256(open(os.path.join(out, os.path.basename(e['path'])), 'rb').read()).hexdigest()
             for e in scenes if os.path.join(out, os.path.basename(e['path'])) in files}
     lines = [f'{m}: {cut} ground or rock piece(s) over a cell a neighbour draws, more than {over_neighbour.RISE} above its ground, cut away; {trees} standing piece(s) with them (route22-slabs)'] if cut else []

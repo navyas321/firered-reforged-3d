@@ -2374,6 +2374,13 @@ class GroundAt:
         return out
 
 
+_TREE_PIECES = {}      # {a file's path: (the digest of its bytes, the kinds asked, its mesh nodes' pieces)}: the border pass's, emptied when a map's pass ends (forget_tree_pieces)
+
+
+def forget_tree_pieces():
+    _TREE_PIECES.clear()
+
+
 def take_trees(path, level_of, ground, kinds=('tree',)):
     """Where FireRed has water the cut takes the ground (cut_ground), and a tree that stood on that ground goes with it (BUG-85342e11: on
     0.20.5's files 1,428 Let's Go trees, most of them fills, stood over W2 sea cells with nothing under them but the sea sheet, half a tile and
@@ -2386,14 +2393,25 @@ def take_trees(path, level_of, ground, kinds=('tree',)):
     standing pieces taken (scenery_kinds.standing_piece's), W2 trees alone; W3, past the edge, every one."""
     g = standing_glb.Glb(path)
     gone, feet, kept, nodes_of = {}, [], [], {}
-    for path_, _names, m in g.mesh_nodes():
-        node = path_[-1]
-        mesh = g.j['nodes'][node]['mesh']
+    # import clock 1.3.1 (the border pass, Celadon alone for over three minutes): a file's pieces are made from the file alone, so they are made once while its bytes stay what they
+    # were (every neighbour's cut asks again) and again after a cut or a taken tree changed the file
+    held = _TREE_PIECES.get(path)
+    if held is None or held[0] != g.digest or held[1] != tuple(kinds):
+        nodes = []
+        for path_, _names, m in g.mesh_nodes():
+            node = path_[-1]
+            mesh = g.j['nodes'][node]['mesh']
+            if not any(scenery_kinds.standing_piece(g.j['materials'][p['material']].get('name', '').split('|')[0]) in kinds
+                       for p in g.j['meshes'][mesh]['primitives'] if 'material' in p):
+                nodes.append((mesh, None, None))
+                continue
+            got, places, _ = g.pieces(node, m)
+            nodes.append((mesh, got, places))
+        held = _TREE_PIECES[path] = (g.digest, tuple(kinds), nodes)
+    for mesh, got, places in held[2]:
         nodes_of[mesh] = nodes_of.get(mesh, 0) + 1
-        if not any(scenery_kinds.standing_piece(g.j['materials'][p['material']].get('name', '').split('|')[0]) in kinds
-                   for p in g.j['meshes'][mesh]['primitives'] if 'material' in p):
+        if got is None:
             continue
-        got, places, _ = g.pieces(node, m)
         taken = set()
         for i, p in enumerate(got):
             if p['kind'] not in kinds or p['foot'] is None:
