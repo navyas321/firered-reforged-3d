@@ -5752,7 +5752,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 rim_never = set()
                 for md_n in md_list:
                     rim_never |= hole_never(md_n, fm, w, h, res, holes, walk_holes) | terrain.rim_blockers(md_n['rec']['m'], md_n['root'], w, h, res)
-                rim_rows = ground_cut.hole_rim_rows(holes, over_first, rim_never)
+                rim_rows = ground_cut.hole_rim_rows(holes, over_first, rim_never, res, lambda c: area_rules.walkable(fm, c[0], c[1]))
                 if rim_rows is not None:
                     heights['hole_rim'] = rim_rows
                     log(mid, 'hole samples drawn at the model\'s edge height, easing down:', sum(1 for r in rim_rows for ch in r if ch != '.'))
