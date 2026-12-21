@@ -972,13 +972,30 @@ SIDE_UV = 3.0       # W8: the land's own sides take their picture top-down, u = 
 SIDE_RATE_MIN = 0.2    # v per tile up a face: under it the picture hardly changes with height (Pallet's 0.07, a little on 12 maps: 0.03..0.16) and is laid top-down as today; 0.5 to 1.04 on the rest
 
 
+def _side_uv_marked(src, short):
+    """True when a material of `src` named `short` (before the `|`) is marked `side_uv` 1 by the importer (Let's Go's Tex01_UV 1: its steep faces carry the side picture in TEXCOORD_1)."""
+    j = harbour_rules._read(src)[0]
+    return any((m.get('name') or '').split('|')[0] == short and ((m.get('extras') or {}).get('lg') or {}).get('side_uv') == 1 for m in j.get('materials', ()))
+
+
 def side_rate(src, name):
     """BANK-RING K1: the picture rates of Let's Go's own steep faces (|normal y| < 0.3) of material `name` in the file `src`: (ru, rv) = the median of |du/ds| (u per
     tile along the face) and of dv/dy (v per tile up it), over the faces whose picture changes with height. None when it has no steep face of that material, or none
-    whose picture changes with height by SIDE_RATE_MIN per tile or more (Pallet's 0.07, Route 17's...: the land's sides are mapped top-down there, `SIDE_UV` stays)."""
+    whose picture changes with height by SIDE_RATE_MIN per tile or more.
+    bank-wall-smear: a material marked `side_uv` 1 (a block's or cliff's side) is laid top-down in TEXCOORD_0 (v the same all the way up a wall: the smear) and keeps its
+    real side picture in TEXCOORD_1, about 1.0 of the picture per tile along and 0.35 up. That set is read first; its v runs the way Let's Go's own side reads it, upright
+    (the game turns it over: v = 1 - v1), so rv comes back negative: v falls as the wall rises, as the skirt's does."""
     short = (name or '').split('|')[0]
+    if _side_uv_marked(src, short):
+        got = _side_rate_of(src, short, 1)
+        if got:
+            return (got[0], -got[1])
+    return _side_rate_of(src, short, 0)
+
+
+def _side_rate_of(src, short, uvset):
     us, vs = [], []
-    for mat, tri, uv in harbour_rules.triangles_uv(src):
+    for mat, tri, uv in harbour_rules.triangles_uv(src, uvset):
         if uv is None or (mat or '').split('|')[0] != short:
             continue
         a, b, c = tri
