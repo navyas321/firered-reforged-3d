@@ -1290,6 +1290,12 @@ pub(super) struct CardText(Color);
 /// The closing-card take (harness only: it reads the take's state and draws over the game's own card; nothing a player's game does changes). From the
 /// frames' start the game's closing card (closing_card.rs) is on screen at the second of the frames asked, and the take's lines, the two sentences and
 /// the link, come in under the name as its black lifts.
+/// The closing-card take's card is on screen only once the frames have begun (Walk, Tail): while the start map is waited for (Drawn) the card's black covers the
+/// world, the scenery is never counted as drawn and the take stops in Drawn with no frame (seen 12-21, closing-card: 1501 frames in Drawn).
+pub(super) fn card_on(stage: Stage) -> bool {
+    matches!(stage, Stage::Walk | Stage::Tail)
+}
+
 pub(super) fn card(
     rs: Res<ReelState>,
     mut field: ResMut<field_screen::Field>,
@@ -1300,7 +1306,7 @@ pub(super) fn card(
 ) {
     use super::ui_tokens::{self as t, Type};
     let Some((shot, _)) = rs.film.as_ref() else { return };
-    if rs.result.is_none() || shot.event != Event::Card || !matches!(rs.stage, Stage::Drawn | Stage::Walk | Stage::Tail) {
+    if rs.result.is_none() || shot.event != Event::Card || !card_on(rs.stage) {
         return;
     }
     let seconds = card_seconds(rs.asked);
@@ -1977,6 +1983,12 @@ mod tests {
         assert_eq!(field.card(), None);
         field.show_card(1.5);
         assert_eq!(field.card(), Some(1.5));
+    }
+
+    #[test]
+    fn the_card_stays_off_while_the_start_map_is_waited_for() {
+        assert!(!card_on(Stage::Drawn));
+        assert!(card_on(Stage::Walk) && card_on(Stage::Tail));
     }
 
     #[test]
