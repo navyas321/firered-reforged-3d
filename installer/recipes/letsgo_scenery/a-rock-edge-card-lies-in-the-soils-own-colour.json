@@ -1,0 +1,27 @@
+{
+  "id": "a-rock-edge-card-lies-in-the-soils-own-colour",
+  "areas": [
+    "celadon",
+    "cinnabar_island",
+    "fuchsia",
+    "pewter",
+    "route10",
+    "route11",
+    "route14",
+    "route15",
+    "route16",
+    "route18",
+    "route22",
+    "route24",
+    "route25",
+    "route3",
+    "route4",
+    "route6",
+    "route9",
+    "viridian",
+    "viridian_forest"
+  ],
+  "changes": "A soft-edged soil card laid on the ground (a rock's edge: the game's own blended grass card with a mask picture) took its colour from one point of the soil picture, because the picture was stretched under the mask's coordinates. The inside of the card is now plain soil laid like the ground round it, and only its rim keeps the mask, in the soil's mean colour",
+  "gains": "soil cards on the ground in the soil's own colour, no longer flat pale sheets with straight sides",
+  "at": "1.3.1"
+}
