@@ -33,12 +33,12 @@ def ledge_stepped(res, grid, x, z, d, least=0.0):
     return sample(res, grid, x, z) > sample(res, grid, x + d[0], z + d[1]) + least
 
 
-def ledge_edge_falls(res, grid, x, z, d):
+def ledge_edge_falls(res, grid, x, z, d, least=0.0):
     """BUG-247379e8: the ground falls across the jump EDGE of ledge cell (x, z): from the quarter before the edge to the quarter after it, the two
     ground quads either side of it where the game draws the cliff face (world_fill.rs ledge_face_quad, a quad's middle a quarter from the edge).
     No number, as `ledge_stepped`: a model whose own step lies half a cell early passes the middle-to-middle test and leaves the face on level
-    ground (a flat slab); it falls nowhere across the edge, so the ledge gets FireRed's drop."""
-    return sample(res, grid, x + d[0] * 0.25, z + d[1] * 0.25) > sample(res, grid, x + d[0] * 0.75, z + d[1] * 0.75)
+    ground (a flat slab); it falls nowhere across the edge, so the ledge gets FireRed's drop. `least`: the fall under which it is flat ground (a town's TOWN_NO_STEP; 0 elsewhere)."""
+    return sample(res, grid, x + d[0] * 0.25, z + d[1] * 0.25) > sample(res, grid, x + d[0] * 0.75, z + d[1] * 0.75) + least
 
 
 def ledge_step_off_the_face(res, grid, x, z, d, step):

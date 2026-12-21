@@ -631,10 +631,16 @@ def test_bug_247379e8_a_ground_that_falls_across_the_jump_edge_is_kept_and_a_tow
     assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 0
     # A ground that rises across the edge falls nowhere there.
     assert not imp.ledge_edge_falls(res, [[0.0] * (3 * res) if (j + 0.5) / res - 0.5 < 1.5 else [0.25] * (3 * res) for j in range(3 * res)], 1, 1, d)
-    # A town's ledge is the kit's raised ledge, built only where the model has no step of its own (#755): the early step stays as it was.
-    fm, grid = _ledge_ground_where(res, 0.6, 1.1, map_type='MAP_TYPE_TOWN')
+    # A town's ledge is the kit's raised ledge, built only where the model has no step of its own (#755): the step across the face stays as it was.
+    fm, grid = _ledge_ground_where(res, 1.0, 1.6, map_type='MAP_TYPE_TOWN')
     before = [row[:] for row in grid]
+    assert imp.ledge_edge_falls(res, grid, 1, 1, d, imp.TOWN_NO_STEP)
     assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 0 and grid == before
+    # ledge-face-seen: the early step (before the face quads) is no step of the model's own in a town either: the face would stand on level ground (a
+    # flat slab, the riser bare), so the cell is built like a flat-ground ledge (it was left as the model's own, #755's first reading).
+    fm, grid = _ledge_ground_where(res, 0.6, 1.1, map_type='MAP_TYPE_TOWN')
+    assert not imp.ledge_edge_falls(res, grid, 1, 1, d, imp.TOWN_NO_STEP)
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 1
 
 
 def test_fuchsia_wedge_a_town_s_ledge_on_ground_that_barely_falls_is_built_whole():
@@ -673,3 +679,33 @@ def test_cerulean_edges_a_town_ledge_cell_is_the_model_s_own_step_only_where_the
     assert [grid[j][i] for i, j in east] == [before[j][i] for i, j in east], 'the cell whose ground falls across its face is untouched'
     west = [(i, j) for j in range(5 * res) for i in range(5 * res) if 0.5 <= pos(i) < 1.5]
     assert [grid[j][i] for i, j in west] != [before[j][i] for i, j in west], 'the cell with no fall across its face is built'
+
+
+def test_ledge_face_seen_a_town_ledge_whose_ground_falls_off_the_face_is_built_unless_a_cliff_piece_covers_it():
+    # ledge-face-seen (Fuchsia (4,30..34) and (28,30..34): the ground falls between the cell's middle and a quarter beyond it, level over the two quarters
+    # either side of the jump edge where the game draws its face; the middle-to-middle test passes it): in a town the cell is built like a flat-ground ledge,
+    # so the face stands where the ground falls. A cell a Let's Go cliff piece covers (Viridian (7..40,30)) has no game face: its ground is left as it is.
+    res = 8
+    d = imp.LEDGE_DROPS[0x3b]
+    fm, grid = _ledge_ground_where(res, 0.6, 1.1, map_type='MAP_TYPE_TOWN')
+    assert imp.ledge_stepped(res, grid, 1, 1, d, imp.TOWN_NO_STEP) and not imp.ledge_edge_falls(res, grid, 1, 1, d, imp.TOWN_NO_STEP)
+    before = [row[:] for row in grid]
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None, covered={(1, 1)}) == 0 and grid == before
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None, covered=set()) == 1 and grid != before
+    # the same ground under a fall under TOWN_NO_STEP across the edge is flat: also built (the Fuchsia wedge), and a map that is no town keeps its own rule
+    fm, grid = _ledge_ground_where(res, 0.6, 1.1)
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 1
+
+
+def test_ledge_face_seen_covered_ledges_reads_the_cliff_pieces_of_the_models_before_the_ground_is_shaped(monkeypatch):
+    # A cliff piece whose triangles lie over the ledge cell's jump zone and reach from the upper ground (0) to the lower (-0.5) covers it; a town only.
+    res = 8
+    fm, grid = _ledge_ground_where(res, 0.6, 1.1, map_type='MAP_TYPE_TOWN')
+    piece = [[(0.8, 0.0, 1.2), (1.2, 0.0, 1.3), (1.0, -0.5, 1.6)]]
+    monkeypatch.setattr(imp.terrain, 'cliff_triangles', lambda m, root, prefix: piece)
+    md = [{'rec': {'m': None}, 'root': (0, 0, 1.0)}]
+    assert imp.covered_ledges(fm, md, grid, res) == {(1, 1)}
+    fm2, grid2 = _ledge_ground_where(res, 0.6, 1.1)
+    assert imp.covered_ledges(fm2, md, grid2, res) == set()
+    monkeypatch.setattr(imp.terrain, 'cliff_triangles', lambda m, root, prefix: [])
+    assert imp.covered_ledges(fm, md, grid, res) == set()
