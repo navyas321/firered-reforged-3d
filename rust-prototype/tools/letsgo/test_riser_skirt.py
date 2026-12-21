@@ -363,5 +363,15 @@ class SkirtRow(unittest.TestCase):
                                         'ssanne_exterior', 'vermilion'])
 
 
+class LipRow(unittest.TestCase):
+    def test_the_setup_row_names_the_maps_the_lip_sheet_is_made_on_in_the_line_files(self):
+        # measured with riser_skirt.read_map + plan over the made files of every outdoor map (read only); the release's one import confirms it
+        row = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
+                                          'a-cliffs-lip-has-a-wall-behind-it.json'), encoding='utf-8'))
+        self.assertEqual(row['at'], '1.3.0')
+        self.assertEqual(len(row['areas']), 19)
+        self.assertIn('route4', row['areas'])
+
+
 if __name__ == '__main__':
     unittest.main()
