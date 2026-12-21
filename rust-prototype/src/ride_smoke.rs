@@ -2889,14 +2889,17 @@ pub(super) fn drive(
 mod tests {
     use super::*;
 
-    /// C17 on 1.2.0 and 1.3.0: the camera follows the trainer while he walks up, so a picture that waits for it to stand still is never taken.
+    /// C17 on 1.3.1: the pictures of a sighting are taken on the game's state, not on a count of rendered frames (the smoke runs at a low frame rate, with
+    /// several game frames to a rendered one: the "!" (60 game frames) and a cell of the walk (16) were over before 20 and 4 rendered frames): the "!" and
+    /// the walk-up are pictured as soon as their phase is on, the talk waits for the camera to stand still.
     #[test]
-    fn a_walk_up_is_pictured_with_the_camera_on_the_move_and_the_talk_with_it_still() {
-        assert!(!sight_picture_due(Sight::Exclaim, 0, false), "not on the first frame: the camera still turns away from RED");
-        assert!((0..60).any(|t| sight_picture_due(Sight::Exclaim, t, false)), "the \"!\" shows for 60 frames");
-        assert!((0..16).any(|t| sight_picture_due(Sight::Walking, t, false)), "one cell of his walk is 16 frames");
-        assert!(!(0..600).any(|t| sight_picture_due(Sight::Talk, t, false)), "his talk waits for the camera");
-        assert!(sight_picture_due(Sight::Talk, 0, true));
+    fn a_walk_up_is_pictured_when_its_phase_is_on_and_the_talk_with_the_camera_still() {
+        assert!(sight_picture_due(Sight::Exclaim, true, false), "the \"!\" is on: pictured at once, the camera on the move");
+        assert!(!sight_picture_due(Sight::Exclaim, false, false), "no \"!\" on, nothing to picture");
+        assert!(sight_picture_due(Sight::Walking, true, false), "his walk is in progress: pictured with the camera on the move");
+        assert!(!sight_picture_due(Sight::Walking, false, false));
+        assert!(!sight_picture_due(Sight::Talk, true, false), "his talk waits for the camera");
+        assert!(sight_picture_due(Sight::Talk, false, true));
     }
 
     /// #750 third read: a picture asked for holds the script (and its end) until its file is written, not only until it is taken. Through the
