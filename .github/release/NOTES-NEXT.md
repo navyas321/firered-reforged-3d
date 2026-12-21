@@ -15,9 +15,10 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Every Pokémon Center has its real healing machine** on the counter, and its wall monitor, first-aid box and upstairs machines are Let's Go's own.
 - **Trainers look like their own class.** Bird keepers, jugglers, cue balls, super nerds, burglars, gamers, tamers, psychics, painters and engineers each wear their own Let's Go model, on the map and in battle, instead of a shared walking picture.
 - **Setup no longer looks stuck.** It counts every map as it is made and its bar never goes back; the Brilliant Diamond step counts its Pokémon the same way.
+- **Setup says when it has gone quiet.** If nothing has happened for five minutes, its window tells you so, instead of leaving you to wonder.
 - **The pause between maps is meant to be shorter.** When you cross into the next map its scenery now comes a few frames at a time, not all at once, and on a bicycle or down the Cycling Road the next map's ground starts being made sooner.
 - **Installing and updating is faster.** An update makes the maps it names side by side, a map that reads its neighbour starts as soon as the neighbour's edge is ready, the maps' water step runs on several maps at once, the work inside each map makes fewer passes over the same data, and files, doors and signs are read or answered once instead of again for each map or person.
-- **Brilliant Diamond's Pokémon are made straight from your game files.** Setup no longer unpacks them first, so the step skips about ten minutes and about 12 GB of free disk. Setup asks for exactly the room the step needs, and its log lists the Pokémon it did not add again. Brilliant Diamond's flying Pokémon roam on their own when idle.
+- **Brilliant Diamond's Pokémon are made straight from your game files.** Setup no longer unpacks them first, so the step skips about ten minutes and about 12 GB of free disk. Setup reads their files while it makes Let's Go's maps, not after. Setup asks for exactly the room the step needs, and its log lists the Pokémon it did not add again. Brilliant Diamond's flying Pokémon roam on their own when idle.
 
 **Maps**
 
