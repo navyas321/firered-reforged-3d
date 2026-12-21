@@ -26,7 +26,9 @@ pub const HOOKS: &[(&str, Sound)] = &[
     ("menu.back", Sound::Effect("SE_SELECT")),
     ("menu.refuse", Sound::Effect("SE_FAILURE")),
     ("menu.open", Sound::Effect("SE_WIN_OPEN")),
-    ("bag.open", Sound::Effect("SE_WIN_OPEN")),
+    // The BAG's own cursor and pocket (item_menu.c 681, 1134, 1141): not the common SE_SELECT.
+    ("bag.cursor", Sound::Effect("SE_BAG_CURSOR")),
+    ("bag.pocket", Sound::Effect("SE_BAG_POCKET")),
     ("item.use", Sound::Effect("SE_USE_ITEM")),
     // The battle's turn (Cmd_effectivenesssound: battle_script_commands.c 1894 to 1921).
     ("hit.normal", Sound::Effect("SE_EFFECTIVE")),

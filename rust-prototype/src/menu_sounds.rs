@@ -93,10 +93,18 @@ pub(super) fn update(
     mut seen: Local<Seen>,
     mut sound: ResMut<SoundPlayer>,
     gate: Option<Res<super::title_gate::TitleGate>>,
+    mut battle: Option<ResMut<super::battle_screen::Screen>>,
+    mut battle_seen: Local<(String, String, usize)>,
 ) {
     // Under the loading screen nothing is heard (ST-3): a press then makes no sound.
     if !super::title_gate::allows(gate.as_deref()) {
         return;
+    }
+    // The battle's own menus (battle_controller_player.c: SE_SELECT on every cursor move and choice; the BAG's cursor and pocket sounds).
+    if let Some(screen) = battle.as_deref_mut() {
+        for hook in screen.heard(&mut battle_seen) {
+            sound.sounds.hook(hook);
+        }
     }
     // The windows that open on the field (the launcher is the title: FireRed's makes no opening sound).
     let windows = menu.open || bag.open || team.open || card.open || dex.open || boxes.open || shop.shop.open || fame.open || p.menu;
