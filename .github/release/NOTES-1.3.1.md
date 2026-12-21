@@ -84,6 +84,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 
 Your saves and settings are kept. Click **Update** in the new setup; these changes are in the made files, so Setup remakes what they touch from your own game files:
 
+- **Adding Brilliant Diamond now works as 1.3.0 said.** Setup reads the game file directly, as it does Let's Go's, and no longer unpacks the whole game first. In 1.3.0 this did not work and Setup took the slow way.
 - Maps: cave floors, Sevii rock under houses, blocked cells, Water Labyrinth's bank, seam steps and border walls, ground drawn once, dirt paths, ledges, fences, trees and props over paths, back doors, caves' water, falls and stairs, Sevii banks, the S.S. Anne's dock, Route 12's pier, the floor under ponds.
 - Rooms: statues, free-standing machines, the Pokémon Centers' stairs and most rooms' back walls, stairs and roofs, the Route 5 Day Care, computers, wall things and windows, counters and shelves, Vermilion's Gym, Professor Oak's Lab.
 
