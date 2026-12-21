@@ -2468,7 +2468,10 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False, ta
         return None      # D-595: every candidate was tried, fitted or logged as a stand-in for its building
     if own and best is not None:
         log(f'entry {entry["at"]} ({entry["kind"]}): its own building keeps {len(best["cells"])} cell(s) one walks on under its walls at its best scale {best["scale"]}: {best["cells"][:6]}')
-    if landmark(entry) and best is not None:
+    if own and best is not None:
+        # vp-cobble-blocks (D-1278): D-617 for every map, not the pinned rule alone: the entry's own building at its best fit, the cells it still keeps listed,
+        # is drawn at FireRed's entry wherever its door stood in Let's Go's (Route 2's south gate house, the door 4.9 tiles off the entry, keeps two cells
+        # beside its way out and was left to FireRed's kit body and a ring of cobble cubes); `best` keeps none of the way out's cells (`way_out`).
         return best
     return None
 
@@ -4587,6 +4590,14 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         heights['cover'][z][x] = 0.0
     if bare_fence:
         log(f'{mid}: {len(bare_fence)} fence cell(s) FireRed blocks that nothing drawn touches were held covered by a box: uncovered so the fence fill is planned')
+    # vp-fence-doubled (D-1273, G9): a fence the model draws on or beside a cell FireRed gives a fence IS that cell's fence, whichever FireRed metatile it is
+    # (world_fit.line_pieces fits only FireRed's five): the fill stood a second line half a tile off Route 2's (16..21,26).
+    model_fence = area_rules.fence_cells_a_model_fence_stands_on(
+        fm, heights['cover'], [tuple((v[0], v[2]) for v in t) for p, t in node_tris if 'fence' in p.lower()])
+    for x, z in model_fence:
+        heights['cover'][z][x] = 1.0
+    if model_fence:
+        log(f'{mid}: {len(model_fence)} fence cell(s) FireRed blocks that the models own fence stands on are covered by it: the fence fill plans nothing there')
     # D-260: a blocked cell whose side one meets it from shows nothing there is under half covered, whatever the rest of the cell holds:
     # it gets a thing of the area's own below, like a cell the models leave bare. Cells that are fully covered by what they are (fence,
     # sign, building, bridge rail: cover 1.0 above) count whole.
