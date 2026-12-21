@@ -137,3 +137,30 @@ def test_lay_floor_marks_the_floorless_samples_as_holes_at_the_door_cells_level_
     keep = set(go.samples_of(op, res)) - laid
     assert keep and all(not mark[j][i] and grid[j][i] == 9.0 for i, j in keep)      # a sample with a floor is left alone
     assert sum(map(sum, mark)) == len(laid)
+
+
+def test_a_gate_without_a_dark_piece_gets_a_sheet_post_to_post_and_floor_to_lintel_and_one_with_it_gets_none():
+    op = go.opening_of(gate_down(), (8.0, 19.0), 'down')
+    top = 7.5
+    sheet = go.dark_sheet(op, 5.0, top, [])
+    assert sheet is not None
+    xs = sorted(p[0] for p in (sheet['a'], sheet['b']))
+    assert xs == [op['lat'][0], op['lat'][1]]      # post to post
+    assert sheet['a'][1] == sheet['b'][1] == op['depth'][0]      # the front of the kept back tile (a door facing down: the back is the low z)
+    assert (sheet['y0'], sheet['y1']) == (5.0, top)      # floor to lintel
+    assert go.dark_sheet(op, 5.0, top, ['cavegate01_01_com|x', 'dark_inside']) is None
+
+
+def test_the_dark_sheet_is_written_into_the_gates_file_as_one_dark_material():
+    import tempfile
+    import scene_ground
+    path = os.path.join(tempfile.mkdtemp(), 'gate.glb')
+    j = dict(asset=dict(version='2.0'), scene=0, scenes=[dict(nodes=[0])], nodes=[dict(name='letsgo_root', translation=[0, 0, 0], scale=[1.0])],
+             meshes=[], materials=[], accessors=[], bufferViews=[], buffers=[dict(byteLength=0)])
+    scene_ground._write(path, j, bytearray())
+    scene_ground.dark_sheet(path, (7.1, 16.8), (8.9, 16.8), 5.0, 7.5)
+    j2, blob = scene_ground._read(path)
+    assert [m['name'] for m in j2['materials']] == ['dark_inside'] and j2['materials'][0]['pbrMetallicRoughness']['baseColorFactor'][:3] == [0.02, 0.02, 0.02]
+    pos = j2['accessors'][j2['meshes'][0]['primitives'][0]['attributes']['POSITION']]
+    assert pos['count'] == 4 and abs(pos['min'][0] - 7.1) < 1e-5 and abs(pos['max'][0] - 8.9) < 1e-5 and pos['min'][1] == 5.0 and pos['max'][1] == 7.5
+    assert go.dark_sheet(go.opening_of(gate_down(), (8.0, 19.0), 'down'), 5.0, 7.5, [m['name'] for m in j2['materials']]) is None

@@ -104,3 +104,17 @@ def lay_floor(mark, grid, op, floor, res, has_floor):
             mark[j][i] = True
             grid[j][i] = floor
     return {(i, j) for i, j in laid if 0 <= j < len(mark) and 0 <= i < len(mark[j])}
+
+
+DARK = 'dark_inside'      # the material of the dark inside (scene_ground.dark_pocket): the black of Route 10's south mouth
+
+
+def dark_sheet(op, floor, top, material_names):
+    """A cave gate reads as a way in only with a black mouth between its posts. An opening whose gate has no dark piece (`material_names`: the materials of the
+    gate's file) gets a flat black sheet from post to post and from `floor` up to `top` (the lintel), standing at the front of the kept back tile
+    (the plane the opening stops at, `BACK_KEPT` short of the gate's back): {'a', 'b': its two ends (x, z) in tile units, 'y0', 'y1'}. None when the gate has one."""
+    if any(DARK in (n or '') for n in material_names):
+        return None
+    plane = op['depth'][0] if op['sign'] > 0 else op['depth'][1]
+    ends = [(op['lat'][k], plane) if op['axis'] == 2 else (plane, op['lat'][k]) for k in (0, 1)]
+    return dict(a=ends[0], b=ends[1], y0=floor, y1=top)
