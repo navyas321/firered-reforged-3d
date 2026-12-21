@@ -434,6 +434,15 @@ fn push_the_way(app: &mut App, target: Cell) -> Result<bool, String> {
 
 /// `push_the_way`, or (no target) one boulder let fall through a hole (`Want::Fall`); the boulders on the cells of `keep` stand as walls and are not pushed.
 fn push_with(app: &mut App, target: Option<Cell>, keep: &[Cell]) -> Result<bool, String> {
+    push_goal(app, target, keep, None)
+}
+
+/// `push_with` for one floor switch: a boulder pushed onto `switch` (MB_STRENGTH_BUTTON), the boulders on `keep` standing as walls.
+fn push_onto(app: &mut App, switch: Cell, keep: &[Cell]) -> Result<bool, String> {
+    push_goal(app, None, keep, Some(switch))
+}
+
+fn push_goal(app: &mut App, target: Option<Cell>, keep: &[Cell], switch: Option<Cell>) -> Result<bool, String> {
     use super::story_boulders::{replay, solve, Floor, Want};
     const BOUND: usize = 300_000;
     let (map, pos) = here(app);
@@ -457,7 +466,11 @@ fn push_with(app: &mut App, target: Option<Cell>, keep: &[Cell]) -> Result<bool,
     {
         let open = open_to(target);
         let floor = Floor { open: &open, hole: &hole, door: &door };
-        if let Some(t) = target {
+        if let Some(sw) = switch {
+            if let Some(keys) = solve(&floor, pos, &boulders, Want::Press(sw), BOUND) {
+                plans.push((keys, sw));
+            }
+        } else if let Some(t) = target {
             if let Some(keys) = solve(&floor, pos, &boulders, Want::Stand(t), BOUND) {
                 plans.push((keys, t));
             } else {
@@ -1412,6 +1425,16 @@ fn outcast_island_leads_from_the_green_path_to_the_altering_cave() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A Pokemon of `species` (a species number, or the name of one) at `friendship`, put in the party at `slot`.
+fn party_mon(app: &mut App, species: Result<u16, &str>, level: u8, friendship: u8, slot: usize) {
+    let mut session = app.world_mut().resource_mut::<Session>();
+    let Session { data, state, .. } = &mut *session;
+    let id = species.unwrap_or_else(|name| data.ids[name]);
+    let mut mon = firered_native_prototype::core::Pokemon::create(data, &mut state.rng, id, level, 31, Some(0), firered_native_prototype::core::OtId::Player, state.trainer_id).unwrap();
+    mon.friendship = friendship;
+    state.party.insert(slot, mon);
+}
+
 /// Where the person or thing whose script ends in `suffix` stands on `map`.
 fn npc_at(app: &App, map: &str, suffix: &str) -> Cell {
     let sim = app.world().resource::<Simulation>();
@@ -1449,7 +1472,22 @@ fn resort_gorgeous_leads_to_selphys_house_and_her_wish() {
     go_beside(&mut app, "resort_gorgeous_house", selphy, &none, false, &mut said).unwrap_or_else(|e| panic!("to Selphy: {e}"));
     talk(&mut app, selphy, false, &mut said);
     settle_all(&mut app, &mut said);
-    assert!(said.iter().any(|l| l.contains("SELPHY")), "Selphy speaks: {said:?}");
+    // FireRed's script (ResortGorgeous_House scripts.inc): with no wish yet she says "please hear my wish" and SampleResortGorgeousMonAndReward sets the kind she wishes to see
+    // (VAR_RESORT_GORGEOUS_REQUESTED_MON) and the reward (VAR_RESORT_GORGEOUS_REWARD).
+    assert!(said.iter().any(|l| l.contains("hear my wish")), "her wish is spoken: {said:?}");
+    let wished = var_of(&app, "VAR_RESORT_GORGEOUS_REQUESTED_MON");
+    let reward = var_of(&app, "VAR_RESORT_GORGEOUS_REWARD");
+    assert!(wished != 0 && wished != 0xFFFF && reward != 0, "a wish ({wished}) and its reward ({reward}) are set");
+    // The kind she wished for, caught: shown to her, the butler gives the reward, the wish is spent (VAR set to SPECIES_NONE).
+    party_mon(&mut app, Ok(wished), 20, 70, 0);
+    talk(&mut app, selphy, false, &mut said);
+    settle_all(&mut app, &mut said);
+    assert!(said.iter().any(|l| l.contains("token of appreciation")), "the butler is called: {said:?}");
+    assert_eq!(var_of(&app, "VAR_RESORT_GORGEOUS_REQUESTED_MON"), 0, "the wish is spent");
+    {
+        let session = app.world().resource::<Session>();
+        assert!(session.state.bag.has(&session.data, reward, 1), "the reward (item {reward}) is in the bag: {said:?}");
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -1463,19 +1501,21 @@ fn sevault_canyon_leads_to_the_tanoby_key_whose_boulders_open_the_ruins() {
     let opens = |l: &str| l.contains("CutTree");
     let way = go(&mut app, "tanoby_key", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("to the Tanoby Key: {e}"));
     assert!(way.maps.contains(&"sevault_canyon".to_string()), "through the canyon: {:?}", way.maps);
-    let onto_switch = |app: &App| -> Vec<Cell> {
+    // FireRed counts each switch once (VAR_TEMP_1..7 = 100 on its first press; NUM_SWITCHES_PRESSED = 7 solves it), in any order and whether or not the boulder stays: so one
+    // switch at a time, each a reachable target for the search, the nearest first.
+    let switches: Vec<Cell> = {
         let sim = app.world().resource::<Simulation>();
         let m = sim.world.map("tanoby_key");
-        boulder_cells(app).into_iter().filter(|c| m.behavior(*c) == firered_native_prototype::MB_STRENGTH_BUTTON).collect()
+        (0..m.height() as i32).flat_map(|y| (0..m.width() as i32).map(move |x| Cell(x, y))).filter(|c| m.behavior(*c) == firered_native_prototype::MB_STRENGTH_BUTTON).collect()
     };
-    for round in 0..8 {
-        if has(&app, "FLAG_SYS_UNLOCKED_TANOBY_RUINS") {
-            break;
-        }
-        let keep = onto_switch(&app);
-        let more = push_with(&mut app, Some(Cell(0, 0)), &keep).unwrap_or_else(|e| panic!("round {round}: {e}"));
+    assert_eq!(switches.len(), 7, "the Key has seven floor switches: {switches:?}");
+    let mut pressed: Vec<Cell> = vec![];
+    for round in 0..7 {
+        let Some(&next) = switches.iter().filter(|c| !pressed.contains(c)).find(|c| push_onto(&mut app, **c, &pressed).unwrap_or_else(|e| panic!("round {round}: {e}"))) else {
+            panic!("round {round}: no remaining switch can be pressed with the boulders on {pressed:?} kept: {said:?}");
+        };
         settle_all(&mut app, &mut said);
-        assert!(more || has(&app, "FLAG_SYS_UNLOCKED_TANOBY_RUINS"), "round {round}: no push within the bound helps, boulders on switches {keep:?}");
+        pressed.push(next);
     }
     assert!(has(&app, "FLAG_SYS_UNLOCKED_TANOBY_RUINS"), "the seven switches are pressed: {said:?}");
     let _ = std::fs::remove_dir_all(dir);
@@ -1486,6 +1526,9 @@ fn sevault_canyon_leads_to_the_tanoby_key_whose_boulders_open_the_ruins() {
 fn two_islands_way_leads_to_cape_brinks_house_and_its_tutor() {
     let (mut app, dir) = story("two_island", spawn_of("two_island"), &BADGES[..7]);
     winning();
+    // FireRed's tutor teaches the lead VENUSAUR, CHARIZARD or BLASTOISE at friendship 255 its last move (move_tutors.inc): a VENUSAUR leads, FRENZY PLANT is the lesson.
+    app.world_mut().resource_mut::<Session>().state.rules = Some(firered_native_prototype::core::Rules::firered());
+    party_mon(&mut app, Err("SPECIES_VENUSAUR"), 50, 255, 0);
     let mut said = vec![];
     let none = |_: &str| false;
     let way = go(&mut app, "cape_brink_house", ANY, &none, false, &mut said).unwrap_or_else(|e| panic!("to Cape Brink's house: {e}"));
@@ -1495,6 +1538,11 @@ fn two_islands_way_leads_to_cape_brinks_house_and_its_tutor() {
     go_beside(&mut app, "cape_brink_house", tutor, &none, false, &mut said).unwrap_or_else(|e| panic!("to the tutor: {e}"));
     talk(&mut app, tutor, false, &mut said);
     settle_all(&mut app, &mut said);
-    assert!(!said.is_empty(), "the tutor speaks");
+    assert!(said.iter().any(|l| l.contains("VENUSAUR")), "he names the lead: {said:?}");
+    assert!(has(&app, "FLAG_TUTOR_FRENZY_PLANT"), "the lesson is given (FLAG_TUTOR_FRENZY_PLANT): {said:?}");
+    {
+        let session = app.world().resource::<Session>();
+        assert!(session.state.party[0].moves.contains(&session.data.ids["MOVE_FRENZY_PLANT"]), "FRENZY PLANT is among the lead's moves");
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
