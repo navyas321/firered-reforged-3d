@@ -49,7 +49,8 @@ def test_a_rock_under_a_roof_corner_is_cut_where_the_roof_lies_and_stays_elsewhe
 
 def test_an_l_shaped_building_over_a_rock_slab_keeps_the_slab_in_its_open_corner():
     # an L: its plan is x 0..4, z 0..1 and x 0..1, z 0..4; its open corner is x 1..4, z 1..4. A rock slab 4 x 4 lies under it all.
-    roof = quad(0.0, 4.0, 0.0, 1.0, 2.0) + quad(0.0, 1.0, 1.0, 4.0, 2.0)
+    # (the building's floor is part of its plan since the cut is limited by height: inside the walls the lowest is the floor, so all the rock above it goes)
+    roof = quad(0.0, 4.0, 0.0, 1.0, 2.0) + quad(0.0, 1.0, 1.0, 4.0, 2.0) + quad(0.0, 4.0, 0.0, 1.0, 0.0) + quad(0.0, 1.0, 1.0, 4.0, 0.0)
     marked = plan_of(roof)
     path = glb(ROCK, quad(0.0, 4.0, 0.0, 4.0, 0.5))
     fence_run.cut_samples(path, marked, IS_ROCK)
@@ -67,3 +68,36 @@ def test_a_rock_that_no_building_lies_over_stays_whole():
     before = tris(path)
     assert fence_run.cut_samples(path, plan_of(roof), IS_ROCK) == 0
     assert tris(path) == before
+
+
+def test_rock_under_an_eave_stays_up_to_the_eaves_underside_and_is_cut_above_it():
+    # Cape Brink: a roof's eave (underside 1.57, top 2.0) over rock that reaches 2.45; the wall stands further in (z from 14.5). Over the eave the rock keeps standing under the roof.
+    eave = quad(10.5, 11.5, 13.5, 14.5, 1.57) + quad(10.5, 11.5, 13.5, 14.5, 2.0)
+    marked = plan_of(eave)
+    assert all(abs(y - 1.57) < 1e-9 for y in marked.values()), 'the plan holds the eave\'s underside as the lowest point'
+    top = quad(10.5, 11.5, 13.5, 14.5, 2.45)
+    face = [((10.6, 0.0, 14.0), (11.4, 0.0, 14.0), (11.4, 2.45, 14.0)), ((10.6, 0.0, 14.0), (11.4, 2.45, 14.0), (10.6, 2.45, 14.0))]      # a cliff's face: one tall quad
+    path = glb(ROCK, top + face)
+    assert fence_run.cut_samples(path, marked, IS_ROCK) > 0
+    got = tris(path)
+    ys = [v[1] for t in got for v in t]
+    assert ys and max(ys) <= 1.57 + 1e-6, 'nothing of the rock stands above the eave\'s underside'
+    assert any(abs(v[1] - 1.57) < 1e-6 for t in got for v in t), 'the face is clipped at that height, not dropped whole'
+    assert any(v[1] == 0.0 for t in got for v in t)
+
+
+def test_rock_inside_the_walls_is_cut_whole_down_to_the_floor():
+    # a floor at 0.0, walls, a roof at 2.0: the lowest over every sample inside is the floor, so all the rock above it goes
+    roof = quad(0.0, 3.0, 0.0, 3.0, 2.0) + quad(0.0, 3.0, 0.0, 3.0, 0.0)
+    marked = plan_of(roof)
+    path = glb(ROCK, quad(0.5, 2.5, 0.5, 2.5, 1.0) + [((1.0, 0.0, 1.0), (2.0, 0.0, 1.0), (2.0, 1.5, 1.0))])
+    fence_run.cut_samples(path, marked, IS_ROCK)
+    assert not tris(path), 'nothing of the rock is left inside the building'
+
+
+def test_a_wall_adds_its_foot_to_the_plan():
+    import scenery_kinds
+    mat = next(m for m in ('wall01_01_area04', 'bldg_roof', 'roof01_area04') if scenery_kinds.kind(m) == 'building')
+    wall = ((1.0, 0.2, 1.0), (2.0, 0.2, 1.0), (2.0, 2.5, 1.0))
+    plan = world_fit.building_plan([('n', mat, wall)])
+    assert plan and set(plan.values()) == {0.2}

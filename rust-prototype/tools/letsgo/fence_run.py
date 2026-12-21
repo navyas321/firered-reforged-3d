@@ -171,7 +171,7 @@ def to_run(path, forbidden, ground, which, step=STEP, pieces=None):
 
 def outside_samples(marked):
     """A `pieces` for `to_run` that cuts a triangle at the importer's fine grid (world_fit.SUB samples a cell, a sample's square: ((sx) / SUB - 0.5 .. (sx + 1) / SUB - 0.5), a
-    vertical face too, and gives each piece the key (1, 0) when its sample is in `marked` ({(sx, sz)}), (0, 0) otherwise. A triangle that touches no marked sample is not cut:
+    vertical face too, and gives each piece the key (1, 0) when its sample is in `marked` ({(sx, sz)} or {(sx, sz): the building's lowest height there}: then only the part of a piece over that height gets (1, 0), the part under it (0, 0)), (0, 0) otherwise. A triangle that touches no marked sample is not cut:
     it stays whole."""
     sub = world_fit.SUB
 
@@ -195,9 +195,34 @@ def outside_samples(marked):
                 mx, mz = sum(p[0] for p in pts) / len(pts), sum(p[2] for p in pts) / len(pts)
                 if (math.floor((mx + 0.5) * sub), math.floor((mz + 0.5) * sub)) != (sx, sz):
                     continue      # a piece lying on a line between two samples belongs to the one its middle is in
-                out.append(((1, 0) if (sx, sz) in marked else (0, 0), ws))
+                if (sx, sz) not in marked:
+                    out.append(((0, 0), ws))
+                    continue
+                low = marked[(sx, sz)] if isinstance(marked, dict) else None
+                if low is None:
+                    out.append(((1, 0), ws))
+                    continue
+                # the building's lowest point over this sample: the rock is cut only above it (under an eave the rock stays up to the eave's underside)
+                for key, part in ((((0, 0)), _clip_height(ws, [c[1] for c in corners], low, below=True)), ((1, 0), _clip_height(ws, [c[1] for c in corners], low, below=False))):
+                    if len(part) >= 3 and sum(_area3(tuple(tuple(sum(w[q] * corners[q][a] for q in range(3)) for a in range(3)) for w in (part[0], part[k], part[k + 1]))) for k in range(1, len(part) - 1)) > EPS:
+                        out.append((key, part))
         return out
     return pieces
+
+
+def _clip_height(ws, ys, low, below):
+    """The polygon `ws` (barycentric weights over a triangle whose corner heights are `ys`) cut to the part at or under `low` (below) or over it."""
+    f = [sum(w[q] * ys[q] for q in range(3)) - low for w in ws]
+    out = []
+    for k in range(len(ws)):
+        a, b, fa, fb = ws[k], ws[(k + 1) % len(ws)], f[k], f[(k + 1) % len(ws)]
+        ina, inb = (fa <= 0) if below else (fa > 0), (fb <= 0) if below else (fb > 0)
+        if ina:
+            out.append(a)
+        if ina != inb:
+            t = fa / (fa - fb)
+            out.append(tuple(a[q] + (b[q] - a[q]) * t for q in range(3)))
+    return out
 
 
 def cut_samples(path, marked, which):
