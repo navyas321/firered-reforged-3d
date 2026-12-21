@@ -7,6 +7,7 @@ vertex's world place is the matrix times its file position, as world_fit.glb_tri
 height grid's at the foot's world place) when its world height is `on_ground(m, g)`: the height the file can hold nearest to it, the matrix's
 y scale times the 32-bit file height (g - the matrix's y offset) / that scale, plus the offset. Standard library only.
 """
+import hashlib
 import json
 import os
 import struct
@@ -42,6 +43,7 @@ class Glb:
 
     def __init__(self, path):
         b = glb_stage.read(path)
+        self.digest = hashlib.blake2b(b, digest_size=16).digest()      # of the bytes read: what a result made from this file alone is kept by
         n = struct.unpack_from('<I', b, 12)[0]
         self.j = json.loads(b[20:20 + n])
         start = 20 + n + 8

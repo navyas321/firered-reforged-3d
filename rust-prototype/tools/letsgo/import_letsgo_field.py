@@ -7295,6 +7295,19 @@ def border_pass_size(out, scenes):
     return sum(os.path.getsize(f) for f in (os.path.join(out, os.path.basename(e['path'])) for e in scenes) if os.path.exists(f))
 
 
+def file_extent(path):
+    """The cells a scene file's triangles reach, one more each way: (min x, max x, min z, max z), or None when the file cannot be read as a scene (every cell then counts)."""
+    try:
+        import numpy as np
+        tris = world_fit.glb_triangles(path)
+        if not tris:
+            return None
+        P = np.array([t for _, t in tris], dtype=float).reshape(-1, 3)
+        return (int(np.floor(P[:, 0].min() + 0.5)) - 1, int(np.floor(P[:, 0].max() + 0.5)) + 1, int(np.floor(P[:, 2].min() + 0.5)) - 1, int(np.floor(P[:, 2].max() + 0.5)) + 1)
+    except Exception:
+        return None
+
+
 def border_unit(unit):
     """One map of the border pass in a worker process: ([log lines], {scene path: sha256 of the file as left} (empty when the map has nothing to cut)).
     The files of the map are held in memory for all its neighbours' cuts and written once at the end (glb_stage), with the bytes the separate writes left."""
@@ -7315,25 +7328,35 @@ def border_unit(unit):
     files = [os.path.join(out, os.path.basename(e['path'])) for e in scenes
              if os.path.exists(os.path.join(out, os.path.basename(e['path']))) and not e['building'] and over_neighbour.is_glb(os.path.join(out, os.path.basename(e['path'])))]
     cut, trees = 0, 0
-    with glb_stage.staging():
+    with glb_stage.staging(), wet_rules.holding_ground():
         ground = None      # the ground the files draw, read again only after a cut changed it (a tree taken never does)
+        extent = {f: file_extent(f) for f in files}      # a neighbour's cells outside a file's own extent cannot change a byte of it: the file is not asked about them
         for nb in sorted(set(owners.values())):
             sub = {c: lv for c, lv in level_of.items() if owners[c] == nb}
+            live = []
+            for f in files:
+                ex = extent[f]
+                sub_f = sub if ex is None else {c: lv for c, lv in sub.items() if ex[0] <= c[0] <= ex[1] and ex[2] <= c[1] <= ex[3]}
+                if sub_f:
+                    live.append((f, sub_f))
+            if not live:
+                continue
             far_nb = nb not in {c['map'] for c in maps_[m].get('connections') or ()}
             if far_nb:
                 if ground is None:
                     ground = wet_rules.GroundAt(files).at
-                for f in files:
-                    gone, _ = wet_rules.take_trees(f, sub, ground, kinds=('tree', 'hedge', 'boulder'))
+                for f, sub_f in live:
+                    gone, _ = wet_rules.take_trees(f, sub_f, ground, kinds=('tree', 'hedge', 'boulder'))
                     trees += len(gone)
-            n = sum(wet_rules.cut_ground(f, sub, which=far_cut_material if far_nb else seam_cut_material) for f in files)
-            n += wet_rules.cut_water_over(files, sub)      # sea-past-edge: this map's sea past its edge over what the neighbour draws itself, whatever the heights
+            n = sum(wet_rules.cut_ground(f, sub_f, which=far_cut_material if far_nb else seam_cut_material) for f, sub_f in live)
+            n += sum(wet_rules.cut_water_over([f], sub_f) for f, sub_f in live)      # sea-past-edge: this map's sea past its edge over what the neighbour draws itself, whatever the heights
             if n:
                 cut += n
                 ground = wet_rules.GroundAt(files).at
-                for f in files:
-                    gone, _ = wet_rules.take_trees(f, sub, ground, kinds=('tree', 'hedge', 'boulder'))
+                for f, sub_f in live:
+                    gone, _ = wet_rules.take_trees(f, sub_f, ground, kinds=('tree', 'hedge', 'boulder'))
                     trees += len(gone)
+    wet_rules.forget_tree_pieces()
     shas = {e['path']: hashlib.sha256(open(os.path.join(out, os.path.basename(e['path'])), 'rb').read()).hexdigest()
             for e in scenes if os.path.join(out, os.path.basename(e['path'])) in files}
     lines = [f'{m}: {cut} ground or rock piece(s) over a cell a neighbour draws, more than {over_neighbour.RISE} above its ground, cut away; {trees} standing piece(s) with them (route22-slabs)'] if cut else []
