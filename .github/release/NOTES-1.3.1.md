@@ -74,6 +74,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Pictures made from your Brilliant Diamond files take less memory.**
 - **Vermilion City and ponds:** a block of the model's land standing in the water or under a pier is dropped, and a bed under water shows soil or rock, not lawn.
 - **Lavender Town:** the Pokémon Tower's own doorway pairs with FireRed's door.
+- **Lavender's Tower, Cinnabar's Pokémon Lab, Bill's cottage and the huts of Routes 5 to 8 stand as their own buildings** instead of a plain house at the door, on Lavender Town, Cinnabar Island and Routes 5, 6, 7, 8 and 25. Cinnabar's Pokémon Mansion does not yet.
 - **Cinnabar Island's Pokémon Mansion** is taken by the middle of its front wall: Let's Go's model has no doorway there, so no door panel hangs in a doorway that is not there, and the map's other doors keep theirs.
 - **Silph Co. 9F:** a wall two or more cells thick has floor between its two partitions.
 - **Crossing between maps:** the next maps' scenes are given to the game a frame's budget at a time, nearest first, and stay hidden until they are ready.
@@ -113,7 +114,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 Your saves and settings are kept. Click **Update** in the new setup; these changes are in the made files, so Setup remakes what they touch from your own game files:
 
 - **Adding Brilliant Diamond now works as 1.3.0 said.** Setup reads the game file directly, as it does Let's Go's, and no longer unpacks the whole game first. In 1.3.0 this did not work and Setup took the slow way.
-- Maps: cave floors, Sevii rock under houses, blocked cells, Water Labyrinth's bank, seam steps and border walls, ground drawn once, dirt paths, ledges, fences, trees and props over paths, back doors, caves' water, falls, stairs and ladders, Sevii banks, the S.S. Anne's dock, Route 12's pier, the floor under ponds, holes in the ground, gaps in the ground, sea beds and banks, foam, sea sheets, ledge rows, cave gates, soil edges, Nugget Bridge.
+- Maps: cave floors, Sevii rock under houses, blocked cells, Water Labyrinth's bank, seam steps and border walls, ground drawn once, dirt paths, ledges, fences, trees and props over paths, back doors, the Tower, the Lab, Bill's cottage and the huts of Routes 5 to 8, caves' water, falls, stairs and ladders, Sevii banks, the S.S. Anne's dock, Route 12's pier, the floor under ponds, holes in the ground, gaps in the ground, sea beds and banks, foam, sea sheets, ledge rows, cave gates, soil edges, Nugget Bridge.
 - Rooms: statues, free-standing machines, the Pokémon Centers' stairs and most rooms' back walls, stairs and roofs, the Route 5 Day Care, computers, wall things and windows, counters and shelves, Vermilion's Gym, Professor Oak's Lab, five houses' kitchens.
 
 ### What you get
@@ -146,7 +147,7 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 **Faults we know of:**
 
 - Maps: Grass lies in flat squares and sheets with straight or stepped edges on dirt and sand, with small pits in places, in Viridian City, Pallet Town and on Routes 3, 4, 14 and 22. Some slopes end in torn, jagged edges, as at Viridian City's west exit.
-- Maps: Some of Kanto's landmarks are not drawn as themselves: a plain house stands at the door of Lavender Town's Pokémon Tower, Cinnabar Island's Pokémon Lab and Bill's cottage, most of Cinnabar's Pokémon Mansion is missing, and some of Saffron City's houses are not there.
+- Maps: Some of Kanto's landmarks are not drawn as themselves: most of Cinnabar's Pokémon Mansion is missing, and some of Saffron City's houses and gate houses are not there or stand as plain houses.
 - Maps: The end of a ledge is a torn brown wedge instead of a clean end, on Route 1 and in Pewter City.
 - Pallet Town: The bank wall beside the pond shows its stone smeared into stripes.
 - Maps: Past the edge of some maps the sea goes on as one flat blue sheet with straight edges and no waves, as seen from Routes 12, 14, 19 and 20.
