@@ -2,7 +2,7 @@
  "commit": "51d66c4096cbc62343fd76d075810e5bf269a8d1",
  "counts": {
   "added_abilities": 19,
-  "added_moves": 182,
+  "added_moves": 202,
   "added_species": 2,
   "added_species_level_up_left_out": [
    [
@@ -10,11 +10,11 @@
     "doubleironbash"
    ]
   ],
-  "added_with_code": 79,
+  "added_with_code": 87,
   "alolan_forms": 18,
   "alolan_level_up_left_out": [],
-  "class_a_left": 0,
-  "class_a_rows": 182,
+  "class_a_left": 7,
+  "class_a_rows": 195,
   "letsgo_level_up_kinds": 151,
   "mega_forms": 15,
   "moves": 354,
@@ -407,160 +407,7 @@
    "SPECIES_ZUBAT": "Sword/Shield"
   },
   "newest_level_up_kinds": 386,
-  "newest_level_up_left_out": [
-   [
-    "SPECIES_SQUIRTLE",
-    "wavecrash"
-   ],
-   [
-    "SPECIES_WARTORTLE",
-    "wavecrash"
-   ],
-   [
-    "SPECIES_BLASTOISE",
-    "wavecrash"
-   ],
-   [
-    "SPECIES_PRIMEAPE",
-    "ragefist"
-   ],
-   [
-    "SPECIES_GROWLITHE",
-    "retaliate"
-   ],
-   [
-    "SPECIES_ARCANINE",
-    "retaliate"
-   ],
-   [
-    "SPECIES_TENTACOOL",
-    "sludgewave"
-   ],
-   [
-    "SPECIES_TENTACRUEL",
-    "sludgewave"
-   ],
-   [
-    "SPECIES_RAPIDASH",
-    "smartstrike"
-   ],
-   [
-    "SPECIES_SEEL",
-    "snowscape"
-   ],
-   [
-    "SPECIES_DEWGONG",
-    "snowscape"
-   ],
-   [
-    "SPECIES_GRIMER",
-    "sludgewave"
-   ],
-   [
-    "SPECIES_MUK",
-    "sludgewave"
-   ],
-   [
-    "SPECIES_CUBONE",
-    "retaliate"
-   ],
-   [
-    "SPECIES_MAROWAK",
-    "retaliate"
-   ],
-   [
-    "SPECIES_HITMONLEE",
-    "axekick"
-   ],
-   [
-    "SPECIES_PINSIR",
-    "stormthrow"
-   ],
-   [
-    "SPECIES_TAUROS",
-    "ragingbull"
-   ],
-   [
-    "SPECIES_ARTICUNO",
-    "snowscape"
-   ],
-   [
-    "SPECIES_MEWTWO",
-    "aurasphere"
-   ],
-   [
-    "SPECIES_MEWTWO",
-    "psystrike"
-   ],
-   [
-    "SPECIES_MEW",
-    "aurasphere"
-   ],
-   [
-    "SPECIES_SLOWKING",
-    "chillyreception"
-   ],
-   [
-    "SPECIES_GIRAFARIG",
-    "twinbeam"
-   ],
-   [
-    "SPECIES_DUNSPARCE",
-    "hyperdrill"
-   ],
-   [
-    "SPECIES_HOUNDOUR",
-    "comeuppance"
-   ],
-   [
-    "SPECIES_HOUNDOOM",
-    "comeuppance"
-   ],
-   [
-    "SPECIES_KINGDRA",
-    "wavecrash"
-   ],
-   [
-    "SPECIES_SCEPTILE",
-    "shedtail"
-   ],
-   [
-    "SPECIES_HARIYAMA",
-    "headlongrush"
-   ],
-   [
-    "SPECIES_CACNEA",
-    "powertrip"
-   ],
-   [
-    "SPECIES_CACTURNE",
-    "powertrip"
-   ],
-   [
-    "SPECIES_SNORUNT",
-    "snowscape"
-   ],
-   [
-    "SPECIES_GLALIE",
-    "snowscape"
-   ],
-   [
-    "SPECIES_MEDICHAM",
-    "axekick"
-   ],
-   [
-    "SPECIES_ZANGOOSE",
-    "powertrip"
-   ],
-   [
-    "SPECIES_GARDEVOIR",
-    "mysticalfire"
-   ],
-   [
-    "SPECIES_SALAMENCE",
-    "dualwingbeat"
-   ]
-  ],
+  "newest_level_up_left_out": [],
   "species": 386,
   "type_chart_rows": 120
  },

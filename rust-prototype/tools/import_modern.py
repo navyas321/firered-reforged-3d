@@ -156,6 +156,23 @@ def added_moves(src, dex, species):
                 if not own or mid not in base or int(field(base[mid], 'num')) <= FIRERED_LAST:
                     continue
                 learned.setdefault(mid, []).append({'kind': by_sid[base_kid], 'partner': forme == 'Starter', 'game': game, 'ways': own})
+    # D-1280 (the owner: "Add"): a move the newest level-up list gives a kind numbered 1 to 386 (`newest_level_up`'s lists: no forms) is added too,
+    # numbered above FireRed's, though neither Let's Go nor Brilliant Diamond has it (a Gen 9 move: Scarlet/Violet's list gave it to 268 kinds).
+    tables = {'main': learnsets((src / 'data/learnsets.ts').read_text(encoding='utf-8')),
+              'bdsp': learnsets((src / 'data/mods/gen8bdsp/learnsets.ts').read_text(encoding='utf-8'))}
+    already = set(learned)      # (a move Let's Go's or Brilliant Diamond's lists already give is added by them, with their learn rows)
+    for kid, row in dex.items():
+        num = int(field(row, 'num') or 0)
+        if not 1 <= num <= 386 or field(row, 'forme') or kid not in by_sid:
+            continue
+        for name, table, gen in NEWEST_SOURCES:
+            own_ways = {mid: [w for w in ways if re.fullmatch(gen + r'L\d+', w)] for mid, ways in tables[table].get(kid, {}).items()}
+            own_ways = {mid: ways for mid, ways in own_ways.items() if ways}
+            if own_ways:
+                break
+        for mid, ways in own_ways.items():
+            if mid in base and int(field(base[mid], 'num')) > FIRERED_LAST and mid not in already:
+                learned.setdefault(mid, []).append({'kind': by_sid[kid], 'partner': False, 'game': 'newest', 'ways': ways})
     out = {}
     for mid, who in learned.items():
         # D-355 (the owner: "You don't need let's go exclusive moves for partner pikachu / eevee"): a move only Let's

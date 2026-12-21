@@ -208,6 +208,28 @@ pub const DESCRIPTIONS: &[(&str, &str)] = &[
     ("MOVE_WORK_UP", "The user is roused and its ATTACK and SP. ATK rise."),
     ("MOVE_WORRY_SEED", "A seed that causes worry makes the foe's ability INSOMNIA."),
     ("MOVE_ZEN_HEADBUTT", "The user focuses its willpower and rams the foe. It may make it flinch."),
+    // D-1280: the Gen 9 moves the newest level-up lists give (the plain ones first; the eight that need engine code have their line here and are owed
+    // at their levels until the engine builds them, engine.rs ADDED_NOT_ON_ENGINE).
+    ("MOVE_AURA_SPHERE", "The user fires a blast of aura. It is sure to hit."),
+    ("MOVE_SMART_STRIKE", "The user stabs with a sharp horn. It is sure to hit."),
+    ("MOVE_HYPER_DRILL", "A spinning horn pierces the foe, even through PROTECT."),
+    ("MOVE_SLUDGE_WAVE", "A wave of filth washes over the foe. It may poison the foe."),
+    ("MOVE_MYSTICAL_FIRE", "The user breathes a mystical fire. It lowers the foe's SP. ATK."),
+    ("MOVE_DUAL_WINGBEAT", "The user slams the foe with its wings, twice in a row."),
+    ("MOVE_TWIN_BEAM", "The user shoots mystical beams from both eyes. It hits twice."),
+    ("MOVE_WAVE_CRASH", "The user wraps in water and charges. The user is hurt by recoil."),
+    ("MOVE_HEADLONG_RUSH", "A full-body tackle. It lowers the user's DEFENSE and SP. DEF."),
+    ("MOVE_STORM_THROW", "The user strikes the foe with a fierce blow. It is always a critical hit."),
+    ("MOVE_PSYSTRIKE", "A wave of psychic power hits the foe's DEFENSE, not its SP. DEF."),
+    ("MOVE_POWER_TRIP", "The user boasts its strength. It hits harder with each stat raised."),
+    ("MOVE_AXE_KICK", "A heel drop that may confuse the foe. If it misses, the user is hurt."),
+    ("MOVE_RETALIATE", "Hits twice as hard if a POKéMON on the user's side fainted last turn."),
+    ("MOVE_RAGE_FIST", "A punch that grows stronger each time the user has been hit."),
+    ("MOVE_COMEUPPANCE", "The user pays back, 1.5 times over, the last hit a foe dealt it this turn."),
+    ("MOVE_RAGING_BULL", "A furious charge that also breaks REFLECT, LIGHT SCREEN and AURORA VEIL."),
+    ("MOVE_SNOWSCAPE", "Snow falls for five turns. It raises the DEFENSE of ICE-type POKéMON."),
+    ("MOVE_CHILLY_RECEPTION", "A bad joke makes it snow for five turns. The user then switches out."),
+    ("MOVE_SHED_TAIL", "The user spends half its HP on a SUBSTITUTE for the POKéMON it switches to."),
 ];
 
 /// Whether a move is one of the moves Modern adds (a row of the shipped table's `added_moves`).
