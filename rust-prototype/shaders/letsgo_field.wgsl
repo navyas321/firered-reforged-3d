@@ -173,6 +173,13 @@ const F_POOL: u32 = 33554432u;
 const F_CARD: u32 = 67108864u;
 // A flat ground or paving piece (letsgo_material.rs F_FLAT): the camera-line fade below never thins it, unless it lies within 0.6 of his head or above (a ledge's grass top between a high camera and him, cutaway::flat_spared).
 const F_FLAT: u32 = 134217728u;
+// The soil layer's edge (letsgo_material.rs F_SOIL and soil_edge, which this is): a ground's second, see-through layer takes its alpha (the soil weight) moved by the
+// grey cloud picture (slot 4, 0.5 when absent) read at the pixel's place in the world, then cut between SOIL_LO and SOIL_HI.
+const F_SOIL: u32 = 2147483648u;
+const SOIL_LO: f32 = 0.4;
+const SOIL_HI: f32 = 0.8;
+const SOIL_AMP: f32 = 0.4;
+const SOIL_CLOUD_SCALE: f32 = 0.25;
 // A Let's Go hedge (letsgo_material.rs F_HEDGE, FieldTreeShader01): its cards take the material's rim colour (foliage_shading).
 const F_HEDGE: u32 = 268435456u;
 // The same bit marks exactly the Pokemon materials (letsgo_material::keeps_painted_darks: kind CHAR, a shader starting "Poke"):
@@ -582,6 +589,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if ((lg.flags & F_CARD) != 0u) {
         pbr_input.N = normalize(in.world_normal);
         pbr_input.world_normal = normalize(in.world_normal);
+    }
+    if ((lg.flags & F_SOIL) != 0u) {
+        var n = 0.5;
+        if ((lg.flags & F_T4) != 0u) {
+            n = textureSample(t4_tex, t4_smp, in.world_position.xz * SOIL_CLOUD_SCALE).r;
+        }
+        let a = pbr_input.material.base_color.a;
+        pbr_input.material.base_color.a = smoothstep(SOIL_LO, SOIL_HI, a + (n - 0.5) * SOIL_AMP);
     }
     // The importer's threshold is tested on the original alpha: alpha_discard below makes masked
     // survivors opaque. swap() also sets the material's own Mask cutoff to it, so the shadow and
