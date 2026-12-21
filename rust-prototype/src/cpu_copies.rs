@@ -698,6 +698,8 @@ mod tests {
         let mut copy = quad();
         copy.asset_usage = RenderAssetUsages::MAIN_WORLD;
         app.world_mut().resource_mut::<Assets<Mesh>>().insert(&cliff, copy).expect("insert");
+        // (a slot with no value takes the copy as `Added`; the loss is the `Modified` that follows a second put over it, which Bevy answers by freeing the card's copy)
+        app.world_mut().write_message(AssetEvent::<Mesh>::Modified { id: cliff.id() });
         app.update();
         assert!(app.world().resource::<MeshBounds>().gone_said.contains(&cliff.id()), "a main-world-only copy over a mesh that was let go is met");
     }
