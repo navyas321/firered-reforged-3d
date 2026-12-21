@@ -350,15 +350,12 @@ class LetsGoNumbers(unittest.TestCase):
         nums = {str(LOOKS[m]['num']) for m in ALL}
         self.assertEqual(len(nums), 556)
         effects = json.loads((HERE / 'letsgo' / 'effects-moves.json').read_text(encoding='utf-8'))['moves']
-        # D-1280: the 20 Gen 9 level-up moves (the newest lists' moves that neither Let's Go nor Brilliant Diamond has) are not in Let's Go's files; every other row's
-        # number is one of Let's Go's (this was `nums == set(effects)` while no such move was added).
-        gen9 = {'396', '480', '482', '514', '540', '595', '681', '684', '814', '834', '838', '853', '873', '880', '881', '883', '887', '888', '889', '894'}
-        self.assertTrue(gen9 <= nums and not gen9 & set(effects))
-        self.assertEqual(nums - gen9, set(effects))
+        # The file lists every move the game ships, by number (tools/make_effects_moves.py), the 20 Gen 9 level-up moves of D-1280 too: Let's Go has no timeline for
+        # them, so the effects import makes nothing for them, but they are shipped moves and the table is made from the game's own rows.
+        self.assertEqual(nums, set(effects))
         self.assertEqual(LOOKS['MOVE_EMBER']['num'], 52)
         for m in ALL:
-            if str(LOOKS[m]['num']) not in gen9:      # (the 20 have no Let's Go row to match)
-                self.assertEqual(effects[str(LOOKS[m]['num'])], LOOKS[m]['type'], m)
+            self.assertEqual(effects[str(LOOKS[m]['num'])], LOOKS[m]['type'], m)
 
 
 class Wiring(unittest.TestCase):

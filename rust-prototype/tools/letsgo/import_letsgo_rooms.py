@@ -2960,6 +2960,27 @@ def kit_replaces(info, source):
     return bool(named) and source.partition(":")[0] not in named
 
 
+# D-1285: the words of a material's name that make it a building's structure (the steps and railing of a platform, a wall, a floor).
+STRUCTURE_MATERIAL_WORDS = {"step", "stair", "stairs", "fence", "rail", "railing", "floor", "wall", "ceiling", "roof"}
+
+
+STRUCTURE_SHARE = 0.75   # a part is structure when at least this share of its triangles wear structure materials (a small sign on a railing does not make it a device)
+
+
+def structure_materials(names):
+    """Whether `names` (the material name of each triangle of a part) are mostly a structure's: at least STRUCTURE_SHARE of them have a stair, fence,
+    wall or floor word."""
+    names = list(names)
+    hit = sum(1 for n in names if set(re.findall("[a-z]+", n.lower())) & STRUCTURE_MATERIAL_WORDS)
+    return bool(names) and hit >= STRUCTURE_SHARE * len(names)
+
+
+def is_structure_part(mdl, bone):
+    """D-1285: whether the part (or object cut from one) is mostly made of structure materials (`structure_materials`)."""
+    mats = mdl.m["materials"]
+    return structure_materials(mats[t[0]]["name"] for t in mdl.triangles([bone]))
+
+
 def search_places(room, own_folder, folders, kit, models_of):
     """RC-3's places for a piece of a room, in the order they are searched: [(place, model keys)].
     - own room: the room's own model;
@@ -3222,6 +3243,11 @@ def make_rooms(run, rooms, log=print, announce=None):
                             found = None
                             pin = None
                             thawed.add((name, kind))
+            if pin and info.get("device") and found is not None and is_structure_part(found[0], found[1]):
+                log(f"rooms: {name}: {kind}: the pinned part {pin['source']} is mostly stair, fence, wall or floor materials, no device (D-1285): chosen again by today's rules")
+                found = None
+                pin = None
+                thawed.add((name, kind))
             floor_rule = None   # #1104: the rule's record when it finds no flight for the cells; the line's own pick (below) then decides
             if found is None and not hand and kind in STAIRS_CUT.get(name, ()):
                 # D-1023, D-1104: on its own cells, never scaled: the room's own flight of the kind's way (whole where it fits, else cut to
@@ -3392,6 +3418,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                                     continue
                                 if (way == "down") != kind.endswith("down"):
                                     continue  # a flight is a way down when it descends more than it rises, a way up when it rises more (D-956)
+                            if info.get("device") and info["class"] == "piece" and is_structure_part(mdl, bone):
+                                continue  # D-1285: a device is never the steps and railing of a platform (Oak's Lab `machine_base`)
                             under = support(mdl, bone, e) if info["class"] == "piece" else None
                             if under is not None and info.get("device"):
                                 mdl.narrow_pairs.add((bone, under))  # RC-13: the support gives way, the device does not
