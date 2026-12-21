@@ -77,3 +77,22 @@ def test_a_map_with_no_whole_fence_takes_the_next_tier_and_a_cell_is_never_left_
     assert out[0]['source']['model'] == 'kit', 'the kit\'s whole fence, not this map\'s lone rail'
     out = area_rules.fill(fence_cell(), [[0.0]], models(lone), [], more=lambda: ([], []))
     assert out[0]['source'] is not None and out[0]['source']['model'] == 'm', 'no whole fence anywhere: the rail alone, never an open cell'
+
+
+def test_a_panel_that_is_one_part_is_a_whole_fence_by_itself():
+    # Cerulean's picket panels: one part 2.8 long and 0.4 tall, standing on the ground; no separate post. A rail is 0.12 tall at most (the real parts).
+    panel = piece((0, 9), 0.0, 2.8, 0.0, 0.1, 6.5, 6.9)
+    got = area_rules.whole_fences(pool(panel, rail((0, 1), 10.0)))
+    assert [{q['key'] for q in t['parts']} for _, t in got] == [{(0, 9)}], 'the panel is a donor alone; the rail with no post is none'
+    out = area_rules.fill(fence_cell(), [[0.0]], models(rail((0, 1), -0.2), panel), [])
+    assert [tuple(k) for k in out[0]['source']['parts']] == [(0, 9)], 'the cell takes the panel, not the nearer lone rail'
+
+
+def test_the_upper_and_the_lower_rail_over_the_same_posts_are_one_piece():
+    upper, lower = rail((0, 1), 0.0, 6.9), rail((0, 2), 0.0, 6.7)      # Route 2: two rails, 0.2 apart in height, one line in plan
+    p1, p2 = post((0, 3), 0.0), post((0, 4), 1.1)
+    got = area_rules.whole_fences(pool(upper, lower, p1, p2))
+    assert len(got) == 1 and {q['key'] for q in got[0][1]['parts']} == {(0, 1), (0, 2), (0, 3), (0, 4)}, 'both rails and both posts: ONE donor'
+    nxt = rail((0, 5), 1.1, 6.9)      # the next run starts at the shared post: another piece, not the same span
+    got = area_rules.whole_fences(pool(upper, nxt, p1, p2))
+    assert len(got) == 2, 'two runs that only meet at a post are two pieces'
