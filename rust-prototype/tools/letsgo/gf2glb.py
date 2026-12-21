@@ -1273,6 +1273,16 @@ def square_misses(fxz, sq):
     return False
 
 
+def card_cut(xz, squares):
+    """card-with-its-ground: a grass card (a cut card, `is_cut_card`: a tuft laid on the lawn) is never cut along the outline of the squares. It goes whole with
+    the ground it stands on, judged by its middle as an encounter grass is by its cell, or stays whole: cut along the outline it left a strip of card a fifth of
+    a tile wide, a loose card beside Route 16's hedge. Same answer as `cut_outside_squares`: ([], True) when the card goes, (the whole triangle, False) else."""
+    mx, mz = sum(p[0] for p in xz) / 3, sum(p[1] for p in xz) / 3
+    if any(sq[0] < mx < sq[1] and sq[2] < mz < sq[3] for sq in squares):
+        return [], True
+    return [[(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]], False
+
+
 def cut_outside_squares(xz, squares):
     """Open cut (cave-ladder-openings-move-with-the-ladder): the triangle with corners `xz` ((x, z) each) minus the shape that is the union of
     `squares` ((x0, x1, z0, z1) each), exactly: the arithmetic is rational (every float is the exact fraction it stands for), so a square
@@ -1766,7 +1776,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     near = squares_near(open_cut, open_bounds, xz)
                     if not near:
                         continue
-                    pieces, changed = cut_outside_squares(xz, near)
+                    pieces, changed = (card_cut if is_cut_card(m['materials'][poly['material']]) else cut_outside_squares)(xz, near)
                     if not changed:
                         continue
                     if (pi, t) in flagged or (pi, t) in cuts:
