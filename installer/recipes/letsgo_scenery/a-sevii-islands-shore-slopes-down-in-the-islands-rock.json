@@ -1,0 +1,16 @@
+{
+  "id": "a-sevii-islands-shore-slopes-down-in-the-islands-rock",
+  "areas": [
+    "birth_island_exterior",
+    "bond_bridge",
+    "cape_brink",
+    "five_island",
+    "memorial_pillar",
+    "navel_rock_exterior",
+    "sevault_canyon_entrance",
+    "two_island"
+  ],
+  "changes": "An island whose rock stands from its own ground, half a tile over the sea, got no bank and no sea bed at all (Two Island's canal had bare brown sides, One Island's lone grass square stood on the water); its shore now slopes down to the sea bed in the island's own rock, as Kanto's shores do",
+  "gains": "no bare brown sides along the canals and shores of these Sevii islands",
+  "at": "1.2.2"
+}
