@@ -4,7 +4,7 @@
     "FourIsland_PokemonDayCare",
     "Route5_PokemonDayCare"
   ],
-  "changes": "The Day Care's computer and table are made for their cells in the colour of FireRed's own tiles, no longer cut from another house: the computer came with that house's desk, the table was a house's from elsewhere",
+  "changes": "The Day Care's computer, table and machine are made for their cells in the colour of FireRed's own tiles, no longer cut from another house: the computer came with that house's desk, the table was a house's from elsewhere",
   "gains": "a computer without a borrowed desk and a low table in the Day Care",
   "at": "1.3.2"
 }

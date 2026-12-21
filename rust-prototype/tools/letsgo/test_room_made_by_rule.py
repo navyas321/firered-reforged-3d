@@ -92,6 +92,7 @@ def test_the_day_cares_computer_and_table_are_made_by_rule_not_cut_from_another_
     for room in ("Route5_PokemonDayCare", "FourIsland_PokemonDayCare"):
         assert rooms.made_how(t, room, "PC") == "pc", room
     assert rooms.made_how(t, "Route5_PokemonDayCare", "table") == "table"
+    assert rooms.made_how(t, "FourIsland_PokemonDayCare", "machine") == "machine", "BUG-00b2c402: not Trainer Tower's machine"
     assert rooms.made_how(t, "PokemonCenter_1F", "PC") is None, "the Centers keep their own"
     assert rooms.made_how_for("PC") == "pc" and rooms.made_how_for("table") == "table"
 
