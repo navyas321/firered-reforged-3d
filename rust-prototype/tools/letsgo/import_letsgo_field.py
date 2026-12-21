@@ -4278,6 +4278,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     drawn_wet = lambda a, b, c: (water_on_tiles([a, b, c], wet)
                                  or area_rules.cell_of((a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3) in under_bridge)
     harbour_drop = harbour_rules.drop_far_land(fm, bridge_cells) if mid in HARBOUR_MAPS and not firered else None
+    harbour_walk = harbour_rules.walk_cells(fm) if mid in HARBOUR_MAPS and not firered else None     # vermilion-pier-end: a block face between two walked cells is not drawn
     pond_cells = set()
     if dry and not cave and not firered:
         pond_cells = set(dry)
@@ -5273,7 +5274,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 return True                                                  # FireRed's ground (D-184)
             if harbour_drop is not None and harbour_drop(name, cell):
                 return True                                                  # R3: land ends where walking ends
-            if len(c) > 3 and harbour_rules.skirt_over_water(name, [(k[0] * s + tx, k[1] * s + tz) for k in c[3]], fm['tiles']):
+            if len(c) > 3 and harbour_rules.skirt_over_water(name, [(k[0] * s + tx, k[1] * s + tz) for k in c[3]], fm['tiles'], harbour_walk, lambda q: terrain.sample(res, grid, q[0], q[1])):
                 return True                                                  # BUG-1aadb31e: the harbour block's side over FireRed water (a lime bar)
             if cave and kind == 'rock' and cell in exit_cut and (round(c[0], 3), round(c[1], 3), round(c[2], 3)) not in floor_keys:
                 return True                                                  # stills10: a wall over a way out FireRed draws open is cut
@@ -6339,7 +6340,7 @@ def make_exterior(mid, models, out):
                                    if dry_cell(*cell))
             return False
         mx, mz = area_rules.cell_of(c[0] * s + root[0], c[1] * s + root[1])
-        if harbour_rules.skirt_over_water(name, [(k[0] * s + root[0], k[1] * s + root[1]) for k in c[3]], tiles):
+        if harbour_rules.skirt_over_water(name, [(k[0] * s + root[0], k[1] * s + root[1]) for k in c[3]], tiles, walking, lambda q: terrain.sample(res, grid, q[0], q[1])):
             return True                                                      # BUG-1aadb31e: the block's side over FireRed water
         if harbour_rules.stands_on_walk(name, (mx, mz), walking):
             census['off_walk'] += 1
