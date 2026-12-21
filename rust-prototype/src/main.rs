@@ -54,6 +54,7 @@ mod trade_scene;
 mod hatch_screen;
 mod after_catch;
 mod closing_card;
+mod quest_log_screen;
 mod scripted_battle;
 mod heal_screen;
 mod pc_screen;
@@ -1408,6 +1409,7 @@ fn main() {
         .init_resource::<team_screen::Team>()
         .init_resource::<start_menu::StartMenu>()
         .init_resource::<screens_up::ScreensUp>()
+        .init_resource::<quest_log_screen::QuestLogScreen>()
         .init_resource::<field_hud::BoxPrinter>()
         .add_systems(PreUpdate, screens_up::sample.after(gamepad::translate))
         .add_systems(Update, screens_up::shut_for_battle.before(roaming::update).before(models::update))
@@ -1437,6 +1439,7 @@ fn main() {
         .init_resource::<evolution_screen::ClockHeld>()
         .add_systems(Update, after_catch::draw)
         .add_systems(Update, closing_card::draw)
+        .add_systems(Update, quest_log_screen::draw)
         .add_systems(Update, keep_region_section)
         .init_resource::<evolution_screen::Stage>()
         .init_resource::<trade_cable_screen::CableUi>()
@@ -1728,7 +1731,7 @@ fn main() {
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, (escape_scene::drive, itemfinder_scene::drive, vs_seeker_scene::drive, ride_field::handle).chain(), fishing_scene::drive, shop_screen::controls, (trainer_card::controls, fame_screen::demo, fame_screen::controls, town_map_screen::controls, hall_of_fame_screen::controls).chain(), pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
+                (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, (escape_scene::drive, itemfinder_scene::drive, vs_seeker_scene::drive, ride_field::handle).chain(), fishing_scene::drive, shop_screen::controls, (trainer_card::controls, fame_screen::demo, fame_screen::controls, town_map_screen::controls, hall_of_fame_screen::controls).chain(), pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, quest_log_screen::drive, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, scripted_battle::drive, after_catch::drive, after_catch::effects, battle_director::run).chain(),
                 (field_screen::note_device, choice_screen::controls.after(menu_repeat::repeat), slot_screen::controls.after(menu_repeat::repeat), advance, sound_device::advance).chain(),
@@ -1774,7 +1777,7 @@ fn input(
     pad: Res<gamepad::Pad>,
     director: Res<battle_director::Director>,
     (team, mut menu, bag, card, town_map, dex, evo, boxes, mut report_screen, hall_of_fame): (Res<team_screen::Team>, ResMut<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<town_map_screen::TownMapScreen>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>, ResMut<report::ReportScreen>, Res<hall_of_fame_screen::HallOfFameScreen>),
-    (mut title_screen, mut welcome, fame, picker, printer): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>, Res<fame_screen::FameScreen>, Res<ride_field::SelectPicker>, Res<field_hud::BoxPrinter>),
+    (mut title_screen, mut welcome, fame, picker, printer, mut quest): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>, Res<fame_screen::FameScreen>, Res<ride_field::SelectPicker>, Res<field_hud::BoxPrinter>, ResMut<quest_log_screen::QuestLogScreen>),
 ) {
     // The launcher's choice (BL-3014 T2): a save to play, a new game, or quit. Done here, where the world is.
     if let Some(launcher::Act::Title { save }) = title_screen.pending {
@@ -1838,6 +1841,8 @@ fn input(
             if let Some(pages) = session.converted_card() {
                 s.game.dialogue = Some((String::new(), pages, 0));
             }
+            // CONTINUE or LOAD of a save with a quest log: the log plays before the hands are given back (QUEST-LOG.md).
+            quest.begin(&session.state.quest_log, &s.game);
         }
         title_screen.open = false;
         title_screen.just_changed = true;
@@ -1850,6 +1855,12 @@ fn input(
         p.captured = false;
         window.1.visible = true;
         window.1.grab_mode = CursorGrabMode::None;
+        return;
+    }
+    // The quest log plays: the world stands still and no key moves anyone (its own system takes B and START).
+    if quest.blocks_field() {
+        s.controls = Input::default();
+        s.free_vector = [0., 0.];
         return;
     }
     // The POKéMON screen, the Bag or the start menu is open, or changed this frame: it had the keys, and

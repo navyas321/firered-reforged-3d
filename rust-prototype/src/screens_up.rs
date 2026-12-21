@@ -19,6 +19,7 @@ pub(super) fn sample(
     (dex, boxes, shop): (Res<pokedex_screen::PokedexScreen>, Res<boxes_screen::BoxesScreen>, Res<shop_screen::ShopScreen>),
     (fame, town_map, hall): (Res<fame_screen::FameScreen>, Res<town_map_screen::TownMapScreen>, Res<hall_of_fame_screen::HallOfFameScreen>),
     (evolution, report): (Res<evolution_screen::Evolution>, Res<report::ReportScreen>),
+    quest: Res<quest_log_screen::QuestLogScreen>,
     mut up: ResMut<ScreensUp>,
 ) {
     let now = p.menu
@@ -35,7 +36,8 @@ pub(super) fn sample(
         || town_map.blocks_field()
         || hall.blocks_field()
         || evolution.blocks_field()
-        || report.blocks_field();
+        || report.blocks_field()
+        || quest.blocks_field();
     if up.0 != now {
         up.0 = now;
     }

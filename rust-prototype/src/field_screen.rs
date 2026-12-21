@@ -3922,8 +3922,12 @@ pub(super) fn update(
     mut sound: ResMut<super::sound_device::SoundPlayer>,
     mut script_music: ResMut<super::script_music::ScriptMusic>,
     mut boxes: ResMut<super::boxes_screen::BoxesScreen>,
-    (scenery, up, mut start_menu, printer): (Option<Res<super::models::Scenery>>, Option<Res<super::screens_up::ScreensUp>>, Option<ResMut<super::start_menu::StartMenu>>, Res<super::field_hud::BoxPrinter>),
+    (scenery, up, mut start_menu, printer, quest): (Option<Res<super::models::Scenery>>, Option<Res<super::screens_up::ScreensUp>>, Option<ResMut<super::start_menu::StartMenu>>, Res<super::field_hud::BoxPrinter>, Option<Res<super::quest_log_screen::QuestLogScreen>>),
 ) {
+    // The quest log is on the screen: no scene, script or load of this map runs under it (quest_log_screen.rs).
+    if quest.as_deref().is_some_and(|q| q.blocks_field()) {
+        return;
+    }
     simulation.game.field_scripts = prefs.field_scripts;
     // The trainer's song ends where FireRed's does: the battle's own song takes over as it starts; a script that ended with no
     // battle (a trainer who could not battle) leaves none playing.

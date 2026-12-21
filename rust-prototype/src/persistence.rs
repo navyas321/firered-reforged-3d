@@ -1004,7 +1004,12 @@ pub(super) fn update(
     replay: Res<super::smoke::Replay>,
     printer: Res<super::field_hud::BoxPrinter>,
     mut clock: Local<f64>,
+    quest: Option<Res<super::quest_log_screen::QuestLogScreen>>,
 ) {
+    // The quest log moves the game about to show its scenes: nothing is autosaved from it, and the map it puts back is no change.
+    if quest.as_deref().is_some_and(|q| q.blocks_field()) {
+        return;
+    }
     let game_time = game_time_of(replay.enabled, time.delta_secs_f64(), f64::from(prefs.game_speed));
     count_notice_down(&mut session.notice, &mut clock, game_time, printer.printing());
     let game = &simulation.game;
@@ -1035,8 +1040,9 @@ pub(super) fn on_exit(
     battle: Res<super::battle_screen::Screen>,
     prefs: Res<Preferences>,
     (field, director): (Res<super::field_screen::Field>, Res<super::battle_director::Director>),
+    quest: Option<Res<super::quest_log_screen::QuestLogScreen>>,
 ) {
-    if exits.read().next().is_some() && !prefs.menu && !session.party_lent && super::field_screen::may_save(&field, &simulation.game, battle.active, director.returning()) {
+    if exits.read().next().is_some() && !quest.as_deref().is_some_and(|q| q.playing()) && !prefs.menu && !session.party_lent && super::field_screen::may_save(&field, &simulation.game, battle.active, director.returning()) {
         let _ = session.save_recovery(&simulation.game);
     }
 }
