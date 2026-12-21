@@ -1894,10 +1894,15 @@ fn plain_water_line(map: &str, cells: usize, path: &str) -> Option<String> {
 /// rim below the lowest ground beside the pond), drawn with the water colour the field's blocks use; the banks are the
 /// ground's faces (spawn_ground).
 fn spawn_ponds(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, g: &models::Heights, map: &str) {
-    if let Some(line) = plain_water_line(map, g.ponds.iter().map(|(_, cells)| cells.len()).sum(), "spawn_ponds") {
+    spawn_pond_sheets(c, a, meshes, &g.ponds, map, "spawn_ponds");
+}
+/// berry-pond-flat-2: one surface per body of water, the shore line and the ripples included: the ponds of a height file (`spawn_ponds`) and the water of a map no
+/// ground was made for (`own_water_bodies`).
+fn spawn_pond_sheets(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, ponds: &[(f32, Vec<(i32, i32)>)], map: &str, path: &str) {
+    if let Some(line) = plain_water_line(map, ponds.iter().map(|(_, cells)| cells.len()).sum(), path) {
         info!("{line}");
     }
-    for (level, cells) in &g.ponds {
+    for (level, cells) in ponds {
         let (mut pos, mut nrm, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
         let mut col = Vec::<[f32; 4]>::new();
         let wet: std::collections::HashSet<(i32, i32)> = cells.iter().copied().collect();
@@ -1934,6 +1939,37 @@ fn spawn_ponds(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, g: &models:
             .with_inserted_indices(Indices::U32(idx));
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.colors[WATER].clone()), Transform::from_translation(origin()), NotShadowCaster));
     }
+}
+/// berry-pond-flat-2: the water of an outdoor map the importer made no ground for (Berry Forest: no height file, so no pond and no sea of its own): its water cells in
+/// bodies (4-joined), each one sheet level with the kit's ground blocks' top. Drawn cell by cell as thin blocks they were a flat dark square with the grid of the
+/// cells in it and no ripples. A map with ground (`terrain`) or an indoor one has none: its water is drawn by the ponds of its height file, or is a floor.
+fn own_water_bodies(m: &firered_native_prototype::Map, terrain: bool) -> Vec<(f32, Vec<(i32, i32)>)> {
+    if terrain || m.indoor {
+        return Vec::new();
+    }
+    let wet = |x: i32, z: i32| m.in_bounds(Cell(x, z)) && m.tiles[z as usize].as_bytes().get(x as usize) == Some(&b'W');
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for z in 0..m.height() as i32 {
+        for x in 0..m.width() as i32 {
+            if !wet(x, z) || !seen.insert((x, z)) {
+                continue;
+            }
+            let mut body = vec![(x, z)];
+            let mut i = 0;
+            while i < body.len() {
+                let (bx, bz) = body[i];
+                for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    if wet(bx + dx, bz + dz) && seen.insert((bx + dx, bz + dz)) {
+                        body.push((bx + dx, bz + dz));
+                    }
+                }
+                i += 1;
+            }
+            out.push((0.0, body));
+        }
+    }
+    out
 }
 /// F2: the height of the own-ground floor sheet at a point: beside a lower neighbour it never lies above that neighbour's ground
 /// (the sheet reaches past the map's edge at the edge's height; a higher map's sheet lay on top of the lower one's ground).
@@ -3024,6 +3060,8 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
             ],
         );
     }
+    let own_water = own_water_bodies(m, terrain);
+    spawn_pond_sheets(c, a, meshes, &own_water, &m.id, "own_water_bodies");
     for (z, row) in m.tiles.iter().enumerate() {
         for (x, tile) in row.bytes().enumerate() {
             let p = Vec3::new(x as f32, 0., z as f32);
@@ -3045,6 +3083,8 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
             };
             if terrain {
                 // Let's Go terrain already covers the ground
+            } else if !own_water.is_empty() && tile == b'W' {
+                // the water is one sheet per body (own_water_bodies), not a block a cell
             } else if kit && !inside && tile != b'W' {
                 let mat = if tile == b'p' || cave { a.kit_path.clone() } else { a.kit_grass.clone() };
                 c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(mat),
@@ -6329,6 +6369,28 @@ mod fill_sea_look_tests {
 
 #[cfg(test)]
 mod tests {
+
+    /// berry-pond-flat-2: Berry Forest (no made ground, so no pond of its own) draws its water as sheets, one a body, not a block a cell; a map with ground or a room draws none here.
+    #[test]
+    fn a_map_without_made_ground_draws_its_water_as_sheets() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let berry = world.map("berry_forest");
+        let bodies = own_water_bodies(berry, false);
+        let wet = berry.tiles.iter().map(|r| r.bytes().filter(|b| *b == b'W').count()).sum::<usize>();
+        assert!(wet > 0 && !bodies.is_empty(), "Berry Forest has water: {wet} cells");
+        assert_eq!(bodies.iter().map(|(_, cells)| cells.len()).sum::<usize>(), wet, "every water cell is in a body");
+        let all: std::collections::HashSet<(i32, i32)> = bodies.iter().flat_map(|(_, cells)| cells.iter().copied()).collect();
+        for (_, cells) in &bodies {
+            for &(x, z) in cells {
+                for (dx, dz) in [(1, 0), (0, 1)] {
+                    let n = (x + dx, z + dz);
+                    assert!(!all.contains(&n) || cells.contains(&n), "a body takes every water cell beside it: {:?} and {:?}", (x, z), n);
+                }
+            }
+        }
+        assert!(own_water_bodies(berry, true).is_empty(), "a map the importer made ground for has its water from the height file");
+        assert!(own_water_bodies(world.map("cerulean_gym"), false).is_empty(), "a room has none");
+    }
 
     /// BUG-5d7e1a40 (lime-over-sea): Route 20's border is the sea (block 473, all water). The border fill draws it as sea for its 8 tiles; past
     /// them the ground that goes on to the horizon was grass (a flat lime plane over the sea). Where the border is water that ground is sea too.
