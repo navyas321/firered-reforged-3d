@@ -1991,13 +1991,18 @@ def raise_to_feet(flat, levels, files):
                         flat[c] = round(foot, 3)
 
 
+# The manifest `apply` and `record_tops` read and write. A pass that runs several maps at once gives each its own file holding that map's entry
+# (water-pass-parallel: the maps rewrote the one scenery.json whole, the only thing they shared); the default is the manifest itself.
+MANIFEST = 'scenery.json'
+
+
 def apply(out, mid, fm, log=print, maps=None):
     """The step on one map of `out`: the raised cells' samples set in its height file and their ground written as `<map>_wet.glb`; the water cells
     drawn as `<map>_water.glb` in the map's own water material, with the pond sheet and the ground above the water level taken off them; both
     files named in scenery.json (their hashes, and the hashes of the files whose ground was cut, set). With `maps` (world.json's maps by id),
     W3 past the map's edge. A map whose entry already names `<map>_wet.glb` or `<map>_water.glb` is left (the step ran). True when it changed
     anything."""
-    mpath = os.path.join(out, 'scenery.json')
+    mpath = os.path.join(out, MANIFEST)
     manifest = json.load(open(mpath, encoding='utf-8'))
     entry = manifest[mid]
     names = ('%s_wet.glb' % mid, '%s_water.glb' % mid)
@@ -2335,7 +2340,7 @@ def record_tops(out, mid, fm, log=print):
     rules drew theirs) written in its height file as `water_top`: [[x, z, level]] by cell; none for a map whose files draw no water on its water
     cells. Run on every map of the folder (import_letsgo_field.water_pass), frozen or not. True when the height file changed."""
     hpath = os.path.join(out, mid + '_height.json')
-    entry = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8')).get(mid)
+    entry = json.load(open(os.path.join(out, MANIFEST), encoding='utf-8')).get(mid)
     if not isinstance(entry, dict) or not os.path.exists(hpath):
         return False
     heights = json.load(open(hpath, encoding='utf-8'))

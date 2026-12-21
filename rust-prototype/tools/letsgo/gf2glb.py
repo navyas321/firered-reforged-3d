@@ -10,6 +10,7 @@ import hashlib
 import itertools
 import sys, os, json, struct, math, io
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bntx
 import gfbmdl
 import mips
 import scenery_kinds
@@ -554,6 +555,14 @@ def is_edge_card(mat):
     return is_cut_card(mat) or ((mat.get('shader') or '') == 'FieldGrassShader02' and mat.get('values', {}).get('BlendMode', 0) == 5)
 
 
+def save_picture(img, path):
+    """Writes a derived picture under a temp name of this process and renames it (os.replace): the parts of a run read one folder of
+    pictures, so a reader never sees half a file, and a second writer of the same bytes only replaces a whole file with an equal one."""
+    tmp = '%s.%d.part' % (path, os.getpid())
+    img.save(tmp, format='PNG')
+    bntx.put_whole(tmp, path)
+
+
 def tree_texture(m, mat, texdir):
     """Bake the ramp-lit tree shader into one texture: Texture01 leaf alpha/detail over the
     average of the Texture02 colour ramp (the shader samples that ramp by lighting)."""
@@ -570,7 +579,7 @@ def tree_texture(m, mat, texdir):
         detail = leaf.convert('RGB').point(lambda v: min(255, v * 3))
         rgb = ImageChops.add(base, detail)
         rgb.putalpha(leaf.getchannel('A'))
-        rgb.save(path)
+        save_picture(rgb, path)
     return name
 
 def _masked_blend_texture(m, mat, texdir):
@@ -597,7 +606,7 @@ def _masked_blend_texture(m, mat, texdir):
         mk = Image.open(os.path.join(texdir, masks[0] + '.png')).convert('RGBA')
         base = Image.open(os.path.join(texdir, base_n + '.png')).convert('RGB').resize(mk.size)
         base.putalpha(mk.getchannel('A'))
-        base.save(path)
+        save_picture(base, path)
     return name
 
 
@@ -625,7 +634,7 @@ def _cut_card_texture(m, mat, texdir):
         lum = green.point(lambda v: int(255 * (0.55 + 0.45 * min(1.0, v / top))))
         out = Image.merge('RGB', [lum.point(lambda v, c=c: v * c // 255) for c in mean])
         out.putalpha(shape.getchannel('A'))
-        out.transpose(Image.FLIP_TOP_BOTTOM).save(path)
+        save_picture(out.transpose(Image.FLIP_TOP_BOTTOM), path)
     return name
 
 
@@ -657,7 +666,7 @@ def decoration_texture(m, mat, texdir):
         mean = Image.open(os.path.join(texdir, tb + '.png')).convert('RGB').resize((1, 1), Image.BOX).getpixel((0, 0))
         out = Image.new('RGBA', sprite.size, mean + (255,))
         out.putalpha(sprite.getchannel('A'))
-        out.transpose(Image.FLIP_TOP_BOTTOM).save(path)
+        save_picture(out.transpose(Image.FLIP_TOP_BOTTOM), path)
     return name
 
 
@@ -677,7 +686,7 @@ def _tuft_atlas_texture(m, mat, texdir):
     name = tn + '__tufts'
     path = os.path.join(texdir, name + '.png')
     if not os.path.exists(path):
-        atlas.transpose(Image.FLIP_TOP_BOTTOM).save(path)
+        save_picture(atlas.transpose(Image.FLIP_TOP_BOTTOM), path)
     return name
 
 
