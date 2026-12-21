@@ -1,0 +1,32 @@
+{
+  "id": "a-fence-piece-stops-at-its-maps-edge",
+  "areas": [
+    "bond_bridge",
+    "cerulean",
+    "route11",
+    "route15",
+    "route16",
+    "route17",
+    "route18",
+    "route2",
+    "route21_north",
+    "route4",
+    "route5",
+    "route7",
+    "route8",
+    "route9",
+    "safari_zone_center",
+    "safari_zone_north",
+    "saffron",
+    "saffron_connection",
+    "six_island",
+    "three_island",
+    "three_isle_port",
+    "two_island",
+    "vermilion",
+    "water_path"
+  ],
+  "changes": "A fence the fills put on the last cell of a map is a whole piece of the donor's fence, centred on its cell, so a quarter tile of rail and post lay over the next map's cell. Saffron Connection's fence at its west edge stood 2.7 over Route 7's ground at (23, 7), in the air beside the way. A fence piece is now cut at its own map's edge.",
+  "gains": "no fence rail or post reaches past its map's edge, on 24 maps",
+  "at": "1.3.1"
+}
