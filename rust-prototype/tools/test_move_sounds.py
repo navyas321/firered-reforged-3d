@@ -229,7 +229,7 @@ class TheFile(unittest.TestCase):
         self.assertFalse(c[3]['exact'])
 
     def test_every_move_has_a_cue_and_a_made_sound(self):
-        self.assertEqual(len(self.moves), 536)
+        self.assertEqual(len(self.moves), 556)
         for move, e in self.moves.items():
             for t in e['turns']:
                 self.assertTrue(t['cues'], move)
@@ -248,7 +248,7 @@ class TheFile(unittest.TestCase):
 
     def test_added_moves_carry_the_pairing_and_its_reason(self):
         paired = {m: e for m, e in self.moves.items() if e['source'] == 'pairing'}
-        self.assertGreaterEqual(len(paired), 182)
+        self.assertGreaterEqual(len(paired), 202)
         for m, e in paired.items():
             self.assertIn(self.moves[e['like']]['source'], ('script', 'task', 'override'), m)
             self.assertTrue(e['reason'], m)

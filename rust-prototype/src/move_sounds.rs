@@ -1,5 +1,5 @@
 //! 0.11.0 "a look for every move", step L2 (ML-6), the game's half: each move's own sounds, FireRed's, at FireRed's frames.
-//! The cues are read by tools/move_sounds.py from FireRed's animation scripts (data/move-sounds.json: 536 moves, frames at 60 a
+//! The cues are read by tools/move_sounds.py from FireRed's animation scripts (data/move-sounds.json: 556 moves, frames at 60 a
 //! second from the start of the move's animation, raw pans -64 the attacker's side and 63 the target's). This module turns a
 //! move's cues into a timeline of sounds to ask for: each loop (`loopsewithpan`) unrolled, each slide (`panse`) as a first sound
 //! and the steps of its pan, each pan as FireRed's BattleAnimAdjustPanning makes it for who attacks whom (the player's side is the
@@ -268,7 +268,7 @@ mod tests {
     #[test]
     fn every_move_has_cues_and_none_is_the_battles_hit_sound() {
         let data = table();
-        assert_eq!(data.len(), 536);
+        assert_eq!(data.len(), 556);
         let hit: Vec<u16> = BATTLE_HIT_SOUNDS.iter().map(|n| song_number(n).unwrap()).collect();
         for (id, m) in data {
             for (i, t) in m.turns.iter().enumerate() {

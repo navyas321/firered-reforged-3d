@@ -653,6 +653,16 @@
    "face": false,
    "type": "ELECTRIC"
   },
+  "MOVE_AXE_KICK": {
+   "category": "big",
+   "style": "three",
+   "hold": 4,
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "mark": "crack",
+   "face": false,
+   "type": "FIGHTING"
+  },
   "MOVE_BELCH": {
    "category": "big",
    "style": "three",
@@ -783,6 +793,16 @@
    "face": false,
    "type": "FIGHTING"
   },
+  "MOVE_HEADLONG_RUSH": {
+   "category": "big",
+   "style": "three",
+   "hold": 4,
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "mark": "crack",
+   "face": false,
+   "type": "GROUND"
+  },
   "MOVE_HEAD_SMASH": {
    "category": "big",
    "style": "three",
@@ -802,6 +822,16 @@
    "mark": "dust",
    "face": false,
    "type": "FLYING"
+  },
+  "MOVE_HYPER_DRILL": {
+   "category": "big",
+   "style": "three",
+   "hold": 4,
+   "windup": 0.18,
+   "aftermath": 0.27,
+   "mark": "dust",
+   "face": false,
+   "type": "NORMAL"
   },
   "MOVE_INFERNO": {
    "category": "big",
@@ -863,6 +893,16 @@
    "face": false,
    "type": "GROUND"
   },
+  "MOVE_PSYSTRIKE": {
+   "category": "big",
+   "style": "three",
+   "hold": 4,
+   "windup": 0.18,
+   "aftermath": 0.27,
+   "mark": "ring",
+   "face": false,
+   "type": "PSYCHIC"
+  },
   "MOVE_STONE_EDGE": {
    "category": "big",
    "style": "three",
@@ -872,6 +912,16 @@
    "mark": "crack",
    "face": false,
    "type": "ROCK"
+  },
+  "MOVE_WAVE_CRASH": {
+   "category": "big",
+   "style": "three",
+   "hold": 4,
+   "windup": 0.24,
+   "aftermath": 0.36,
+   "mark": "puddle",
+   "face": false,
+   "type": "WATER"
   },
   "MOVE_WOOD_HAMMER": {
    "category": "big",
