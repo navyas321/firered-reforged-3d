@@ -104,6 +104,34 @@ def ground_footprint(m, root, width, height, res, where, cave=False):
     return out
 
 
+def wall_keys_that_go(m, root, cave, covered):
+    """Rule D 2 (vp-ground-cut): the keys (`area_rules.tri_key` of a triangle's middle x, z and top, model units: what `drop` is told) of the ground
+    model's walls that go because the top they hold up is cut away whole (`covered(tri)`: three (x, y, z) points, tile units). The triangles judged are
+    the ones `ground_footprint` reads (a prop's fill is no ground)."""
+    import area_rules
+    import ground_cut
+    tx, tz, s = root
+    fills = prop_fill_vertices(m, root, cave)
+    tris, keys = [], []
+    for gi, grp in enumerate(m['groups']):
+        mesh = m['meshes'][grp['mesh']]
+        n, cols = decode_vertices(mesh)
+        raw = cols[0]
+        fill = fills.get(gi, ())
+        for poly in mesh['polys']:
+            name = m['materials'][poly['material']]['name'] or ''
+            if not is_ground(name, cave) or _statue(m, grp, name):
+                continue
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                if f[t] in fill:
+                    continue
+                ids = f[t:t + 3]
+                tris.append([(raw[v][0] * s + tx, raw[v][1] * s, raw[v][2] * s + tz) for v in ids])
+                keys.append(area_rules.tri_key(sum(raw[v][0] for v in ids) / 3, sum(raw[v][2] for v in ids) / 3, max(raw[v][1] for v in ids)))
+    return {keys[i] for i in ground_cut.walls_that_go(tris, covered)}
+
+
 def heightmap(m, root, width, height, res=4, holes=False, cave=False, along_rows=False, walkable=None, floor=None):
     """Return (res, grid[h*res][w*res]) of ground heights in tiles; with holes=True also the samples the model has
     no ground at (rows of booleans), whose heights are copied from the nearest ground (BL-3103: the game draws ground
