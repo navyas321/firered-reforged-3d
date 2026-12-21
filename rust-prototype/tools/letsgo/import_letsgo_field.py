@@ -5875,6 +5875,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # Each placement's seat (standing_glb.seat_fill: the file to place and its height), worked out once: the second pass after fills are dropped
     # (fills_on_ways) seats the same thing on the same cell on the same ground, so it reads the first pass's answer (and its file) again.
     seated = {}
+    seat_held = {}      # import clock 1.3.1: {a thing's file: its Glb}, read once for the map (a thing stands on hundreds of cells: Viridian Forest's trees took 194 s of the map's fill meshes)
     # BUG-b38add71: on a map that keeps its own Let's Go ground, outdoors, a fill stands on the ground the game draws under its foot (the scenes'
     # ground that faces up, or the grid where the game draws its own: terrain.DrawnGround); on FireRed's ground and in a cave, on the grid.
     if firered or cave:
@@ -5918,7 +5919,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             at = (made_things[key], float(x), float(z), k, ky)
             if at not in seated:
                 seated[at] = standing_glb.seat_fill(made_things[key], (float(x), float(z), k, ky), fill_ground,
-                                                    os.path.join(models.work, 'fill_%s_%d_at_%d_%d.glb' % (mid, list(made_things).index(key), x, z)))
+                                                    os.path.join(models.work, 'fill_%s_%d_at_%d_%d.glb' % (mid, list(made_things).index(key), x, z)), held=seat_held)
             path, y = seated[at]
             kk = k if ky == 1.0 else (k, k * ky, k)
             if path == made_things[key]:
