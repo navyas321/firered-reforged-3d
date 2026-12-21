@@ -91,6 +91,7 @@ ROOMS = [['a/x', 'b/y'], ['b/y', 'c/z', 'a/x'], ['c/z'], ['a/x', 'a/x']]
 def run(romfs, order, share):
     rooms.SHARE_MODELS = share
     rooms._SHARED.clear()
+    rooms._ASKED.clear()
     rooms._SHARED_BYTES = 0
     with Loads() as loads:
         made = {i: make_room(romfs, ROOMS[i]) for i in order}
@@ -105,13 +106,15 @@ def test_the_same_rooms_made_shared_and_not_shared_give_the_same_answers_in_any_
         for order in ([0, 1, 2, 3], [3, 2, 1, 0], [2, 0, 3, 1]):
             new, new_reads = run(romfs, order, True)
             assert new == old, order
-            assert new_reads == 3, 'each of the three files is parsed once by the worker'
+            assert new_reads < old_reads, 'a model asked for again is held, not parsed again'
+            assert new_reads >= 3, 'the first ask of each file parses it'
         assert old_reads == 8, 'not shared: every room parses every model it asks for'
         shared, _ = run(romfs, [0, 0, 0], True)        # the same room again and again: what it split the first time is not there the second
         assert shared[0] == old[0]
     finally:
         rooms.SHARE_MODELS = was
         rooms._SHARED.clear()
+        rooms._ASKED.clear()
         rooms._SHARED_BYTES = 0
 
 
@@ -120,18 +123,24 @@ def test_a_room_that_splits_or_moves_a_model_leaves_the_next_room_the_models_as_
     was = rooms.SHARE_MODELS
     rooms.SHARE_MODELS = True
     rooms._SHARED.clear()
+    rooms._ASKED.clear()
     try:
         with Loads():
             first = rooms.Model(romfs, 'a/x')
             before = (repr(first.mesh(0)[1][0]), first.m['bones'][2]['rot'], list(first.meshes), dict(first.children))
             first.split(2)
             first.mesh(0, 2)
-            second = rooms.Model(romfs, 'a/x')
+            mid = rooms.Model(romfs, 'a/x')       # asked a second time: held from here
+            mid.split(2)
+            mid.mesh(0, 2)
+            second = rooms.Model(romfs, 'a/x')   # asked a third time: the held one
+            assert rooms._SHARED, 'the table holds it now'
             assert second is not first and second.objects == {} and second.splits == {} and second.extents == {} and second.cand_cache == {}
             assert (repr(second.mesh(0)[1][0]), second.m['bones'][2]['rot'], list(second.meshes), dict(second.children)) == before
     finally:
         rooms.SHARE_MODELS = was
         rooms._SHARED.clear()
+        rooms._ASKED.clear()
         rooms._SHARED_BYTES = 0
 
 
@@ -143,17 +152,23 @@ def test_the_table_of_shared_models_is_bounded_and_the_oldest_goes_first(tmp_pat
     rooms.SHARE_MODELS = True
     rooms.SHARE_CAP = 2 * one + 1
     rooms._SHARED.clear()
+    rooms._ASKED.clear()
     rooms._SHARED_BYTES = 0
     try:
         with Loads() as loads:
             for folder, name in names:
                 rooms.Model(romfs, '%s/%s' % (folder, name))
+            assert not rooms._SHARED, 'a model asked for once is not held'
+            for folder, name in names:
+                rooms.Model(romfs, '%s/%s' % (folder, name))
                 assert rooms._SHARED_BYTES <= rooms.SHARE_CAP
             assert [k[1] for k in rooms._SHARED] == ['b/y', 'c/z']
+            assert loads.count == 6
             rooms.Model(romfs, 'a/x')      # the first was let go: read again
-            assert loads.count == 4
+            assert loads.count == 7
             # a model bigger than the whole table is never held
             rooms._SHARED.clear()
+            rooms._ASKED.clear()
             rooms._SHARED_BYTES = 0
             rooms.SHARE_CAP = one - 1
             rooms.Model(romfs, 'b/y')
@@ -161,4 +176,5 @@ def test_the_table_of_shared_models_is_bounded_and_the_oldest_goes_first(tmp_pat
     finally:
         rooms.SHARE_CAP, rooms.SHARE_MODELS = cap, was
         rooms._SHARED.clear()
+        rooms._ASKED.clear()
         rooms._SHARED_BYTES = 0
