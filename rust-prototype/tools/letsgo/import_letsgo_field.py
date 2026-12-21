@@ -2782,10 +2782,33 @@ def scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprint
         md['trim_clip'] = {}
         aparts = tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, md['trim'])
     aparts = prop_fits(md, aparts, placed, fm, ground_final, log, mid, thing_dy, entry_cells, lift)
+    aparts = fence_run_fits(md, aparts, fm, ground_final, log, mid, entry_cells, lift)
     md['fence_trim'] = fence_trim_of(md, aparts, fm, ground_final, mid, lift)
     if md['fence_trim']:
         log(f"{mid}: {len(md['fence_trim'])} fence triangle(s) over cells one walks on cut away (BUG-2601b098)")
     return aparts
+
+
+FENCE_RUN_KEEP = {'safari_zone_center': {(40, 6)}}    # D-1124: Safari's lip at (40,6) stays as it was left
+
+
+def fence_run_fits(md, aparts, fm, ground_final, log, mid, entry_cells, lift=None):
+    """safari-cells part 2 (area_rules.fence_run_moves): a fence run that holds a sliver of a cell FireRed walks moves as one piece, across its line, by at most a quarter tile
+    (md['shift'], as a prop's fit is); one that cannot be cleared stays, with one line in the log. Not on a cave map, a lane map or a map in FENCE_CUT_SKIP. Returns the parts."""
+    if md['cave'] or mid in FENCE_CUT_SKIP or fm.get('rails') or not aparts:
+        return aparts
+    behaviours = fm.get('behaviors') or []
+    w = len(fm['tiles'][0])
+    free = {(i % w, i // w) for i, b in enumerate(behaviours) if b in area_rules.DOOR_BEHAVIOURS} | {tuple(c) for c in entry_cells}
+    fences = [p for t in area_rules.things(aparts) if t['kind'] == 'fence' for p in t['parts'] if p['kind'] == 'fence' and p['key'] not in md['shift']]
+    others = [p for t in area_rules.things(aparts) if t['kind'] in ('building', 'tree', 'prop', 'sign') for p in t['parts'] if p['kind'] in ('building', 'tree', 'prop', 'sign')]
+    r = area_rules.fence_run_moves(fences, fm, ground_final, free, lift, others, FENCE_RUN_KEEP.get(mid, ()))
+    for line in r['notes']:
+        log(f'{mid}: {line}')
+    tx0, tz0 = md['root'][0], md['root'][1]
+    for key, f in r['moved'].items():
+        md['shift'][key] = (f['dx'] / SCALE, f['dz'] / SCALE, f['kx'], f['kz'], (f['cx'] - tx0) / SCALE, (f['cz'] - tz0) / SCALE)
+    return [area_rules.moved_part(p, r['moved'][p['key']]) if p['key'] in r['moved'] else p for p in aparts]
 
 
 def prop_fits(md, aparts, placed, fm, ground_final, log, mid, thing_dy, entry_cells, lift=None):

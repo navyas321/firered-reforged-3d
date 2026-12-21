@@ -1803,6 +1803,114 @@ def fence_cut(parts, fm, ground, free=(), lift=None, others=()):
     return [tri for tri, own in owner if any((sx // world_fit.SUB, sz // world_fit.SUB) in cells for sx, sz in own)]
 
 
+RUN_GAP = 0.3            # safari-cells part 2: parts of one fence run lie within this of each other (tiles)
+RUN_WIDTH = 0.8          # a run is a line: its box is at most this across and twice as long as it is across
+RUN_SLIDES = [(i * 0.0625) * sgn for i in range(1, 5) for sgn in (1, -1)]      # at most a quarter tile, smallest first
+SLIVER_MAX = world_fit.SUB * world_fit.SUB // 2 - 1      # 7 of a cell's 16 samples
+
+
+def fence_runs(parts):
+    """safari-cells part 2: the fence parts joined into runs: parts whose boxes lie within RUN_GAP of each other are one run. [[parts]] in the parts' order."""
+    n = len(parts)
+    parent = list(range(n))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    for i in range(n):
+        a = parts[i]['bbox']
+        for j in range(i + 1, n):
+            b = parts[j]['bbox']
+            if a[0] - RUN_GAP <= b[1] and b[0] - RUN_GAP <= a[1] and a[2] - RUN_GAP <= b[3] and b[2] - RUN_GAP <= a[3]:
+                parent[find(i)] = find(j)
+    groups = {}
+    for i in range(n):
+        groups.setdefault(find(i), []).append(parts[i])
+    return list(groups.values())
+
+
+def fence_run_moves(parts, fm, ground, free=(), lift=None, others=(), keep_cells=()):
+    """safari-cells part 2 (decided 12-21): a fence RUN (`fence_runs`: all its posts and rails in one line) that holds a SLIVER, 1 to 7 of the 16 samples of a cell one walks on
+    (not a door's, `free`) that the census does not name, moves as one piece at right angles to its line by at most a quarter tile (RUN_SLIDES, smallest first) when that leaves
+    it no sample in any such cell, names no cell the census did not name before, keeps its base on the ground and stays inside the map. A run that cannot be cleared this way
+    stays as it is (one line in `notes`); no sliver is cut off and no single post is moved out of its line (a run needs a box at most RUN_WIDTH across and twice as long as
+    across). A run with a sample in `keep_cells` is left. `others`: the parts of every other low piece, whose samples count toward a cell's half as the census counts them.
+    Returns dict(moved={part key: fit for moved_part}, notes=[one line each])."""
+    res = dict(moved={}, notes=[])
+    free, keep_cells = set(free), set(keep_cells)
+    parts, others = list(parts), list(others)
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    dys = lambda p: lift(*p['centre']) if lift else 0.0
+    cell = lambda s: (s[0] // world_fit.SUB, s[1] // world_fit.SUB)
+    now = {id(p): p for p in parts}
+    memo = {}
+
+    def own(p):
+        if id(p) not in memo:
+            memo[id(p)] = standing_samples(p, ground, dys(p))
+        return memo[id(p)]
+    other_sets = []
+    for run in fence_runs(parts):
+        cur = [now[id(p)] for p in run]
+        sets = lambda ps: [own(p) for p in ps]
+        # only the cells round the run matter: its box and one cell more each way
+        bx0, bx1 = min(p['bbox'][0] for p in cur), max(p['bbox'][1] for p in cur)
+        bz0, bz1 = min(p['bbox'][2] for p in cur), max(p['bbox'][3] for p in cur)
+        near = lambda s: bx0 - 1.5 <= (s[0] + 0.5) / world_fit.SUB <= bx1 + 1.5 and bz0 - 1.5 <= (s[1] + 0.5) / world_fit.SUB <= bz1 + 1.5
+        ss_run = set().union(*sets(cur)) if cur else set()
+        if not any(walkable(fm, *cell(s)) and cell(s) not in free for s in ss_run):
+            continue
+        if others and not other_sets:
+            other_sets = [standing_samples(p, ground, dys(p)) for p in others]
+        curids = {id(p) for p in cur}
+        base = [{s for s in own(p) if near(s)} for p in now.values() if id(p) not in curids] + [{s for s in ss if near(s)} for ss in other_sets]
+        named_before = set(_over_cells(sets(cur) + base, fm, free))
+
+        def slivers(ps):
+            cells = {}
+            for s in set().union(*sets(ps)):
+                c = cell(s)
+                if walkable(fm, *c) and c not in free:
+                    cells.setdefault(c, set()).add(s)
+            return {c: v for c, v in cells.items() if 0 < len(v) <= SLIVER_MAX and c not in named_before}
+        found = slivers(cur)
+        if not found:
+            continue
+        if any(cell(s) in keep_cells for s in ss_run):
+            continue
+        x0, x1 = min(p['bbox'][0] for p in cur), max(p['bbox'][1] for p in cur)
+        z0, z1 = min(p['bbox'][2] for p in cur), max(p['bbox'][3] for p in cur)
+        where = f"x {x0:.1f}..{x1:.1f} z {z0:.1f}..{z1:.1f}"
+        across = min(x1 - x0, z1 - z0)
+        if len(cur) < 2 or across > RUN_WIDTH or max(x1 - x0, z1 - z0) < 2 * across:
+            res['notes'].append(f"fence at {where} holds a sliver of {len(found)} cell(s) one walks on and is not a run (one post or no line): stays (safari-cells)")
+            continue
+        along_x = (x1 - x0) >= (z1 - z0)
+        centre = ((x0 + x1) / 2, (z0 + z1) / 2)
+        for d in RUN_SLIDES:
+            dx, dz = (0.0, d) if along_x else (d, 0.0)
+            if x0 + dx < -0.5 or x1 + dx > w - 0.5 or z0 + dz < -0.5 or z1 + dz > h - 0.5:
+                continue
+            fit = dict(cx=centre[0], cz=centre[1], kx=1.0, kz=1.0, dx=dx, dz=dz)
+            moved = [moved_part(p, fit) for p in cur]
+            if any(abs((q['low'] + dys(q) - ground(*q['centre'])) - (p['low'] + dys(p) - ground(*p['centre']))) > PROP_ON_GROUND for p, q in zip(cur, moved)):
+                continue
+            if slivers(moved):
+                continue
+            if set(_over_cells(sets(moved) + base, fm, free)) - named_before:
+                continue
+            for p, q in zip(cur, moved):
+                res['moved'][p['key']] = fit
+                now[id(p)] = q
+            res['notes'].append(f"fence run at {where} held a sliver of {len(found)} cell(s) one walks on: moved as one piece ({dx:+.4f}, {dz:+.4f}) (safari-cells)")
+            break
+        else:
+            res['notes'].append(f"fence run at {where} holds a sliver of {len(found)} cell(s) one walks on that a slide of a quarter tile does not clear: stays (safari-cells)")
+    return res
+
+
 def moved_part(p, f):
     """A copy of part `p` with the fit `f` of footprint_fit applied to its triangles, box and middle (tiles); `moved` lists the fits
     applied to it (cx, cz, kx, kz, dx, dz), which give the same part again from the model's own."""
