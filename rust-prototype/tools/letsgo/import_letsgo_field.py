@@ -663,6 +663,68 @@ def level_walkable(fm, grid, res, cap=CENTRE_STEP, log=print, skip=()):
     return first
 
 
+def riser_cells(fm, grid, level, res, cap=CENTRE_STEP, tol=terrain.STAND_TOL, skip=(), keep=None):
+    """GRID-EDGES-1221 part 2: the walked cells the levelling moved (their centre stands more than `tol` from where the model's own ground `level` had it, so the game
+    draws its own ground there) that still hold a step of more than `cap` between two samples side by side, both of walked cells FireRed puts on one level (the same
+    cell, or a walked cell not `apart` from it): the cliff line of the model's old bank that the bilinear spread left in the cell. Not a cell on a border another map meets
+    (the seam's rows are `settle_borders'`), not the cells beside a ledge or stairs, not `skip` (cells no walk reaches); samples `keep(i, j)` names are not looked at."""
+    tiles = fm['tiles']
+    H, W = len(tiles), len(tiles[0])
+    touch = ledge_touch(tiles, stairs_cells(fm))
+    on = lambda x, z: 0 <= x < W and 0 <= z < H and tiles[z][x] not in 'XWL' and (x, z) not in touch and (x, z) not in skip
+    apart = no_step_pairs(fm)
+    sides = {c['direction'] for c in fm['connections']}
+    held = lambda c: ((c[1] == 0 and 'up' in sides) or (c[1] == H - 1 and 'down' in sides) or (c[0] == 0 and 'left' in sides) or (c[0] == W - 1 and 'right' in sides))
+    gh, gw = len(grid), len(grid[0])
+    found = set()
+    for z in range(H):
+        for x in range(W):
+            c = (x, z)
+            if not on(x, z) or held(c) or abs(terrain.sample(res, grid, x, z) - terrain.sample(res, level, x, z)) <= tol:
+                continue
+            hit = False
+            for j in range(z * res, (z + 1) * res):
+                for i in range(x * res, (x + 1) * res):
+                    if hit or (keep is not None and keep(i, j)):
+                        continue
+                    for i2, j2 in ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)):
+                        if not (0 <= i2 < gw and 0 <= j2 < gh) or (keep is not None and keep(i2, j2)):
+                            continue
+                        n = (i2 // res, j2 // res)
+                        if n != c and not (on(*n) and frozenset((c, n)) not in apart):
+                            continue
+                        if abs(grid[j][i] - grid[j2][i2]) > cap:
+                            hit = True
+                            break
+            if hit:
+                found.add(c)
+    return found
+
+
+def straighten_risers(fm, grid, level, res, cap=CENTRE_STEP, log=print, skip=(), keep=None):
+    """GRID-EDGES-1221 part 2: every sample of a `riser_cells` cell takes the straight line between the cell centres (MC-10's `terrace_ground`: a ramp between centres, toward a
+    blocked cell the cell's own level), so a cell the levelling moved holds no step inside: no hump and dip across a cell one walks on. The centres stay (the line passes through
+    them). A cell that the straightening leaves a step against is judged again (rounds, at most 8). Changes `grid` in place; returns the number of cells."""
+    height = terrace_ground(fm, grid, res)[0]
+    done = set()
+    for _ in range(8):
+        cells = riser_cells(fm, grid, level, res, cap=cap, skip=skip, keep=keep) - done
+        if not cells:
+            break
+        for (x, z) in cells:
+            for j in range(z * res, (z + 1) * res):
+                for i in range(x * res, (x + 1) * res):
+                    if keep is not None and keep(i, j):
+                        continue
+                    v = height((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5)
+                    if v is not None:
+                        grid[j][i] = round(v, 3)
+        done |= cells
+    if done:
+        log(f"{fm['id']}: {len(done)} walked cell(s) the levelling moved held a step of over {cap} inside; their ground is the straight line between the cell centres")
+    return len(done)
+
+
 def _level_once(fm, grid, res, cap, log, free=(), skip=()):
     """S-31: two walkable cells side by side that FireRed puts on one level (no ledge, wall or water between) never
     stand more than `cap` apart at their centres, in every area: no riser, whose vertical face would wear the cliff
@@ -3589,6 +3651,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # walk ground through walked cells and is a hole for the game. It runs after the choice of ground above (which reads the ledges as the model has them).
         # Rule F (vp-ground-drop, D-1287): ground the walk cannot reach (no warp or open border leads to it) stays Let's Go's for W, F and S-31.
         lost = ()
+        decks = set()
         drop_step = None
         if not cave and not area_rules.harbour(fm) and mid not in HARBOURS:
             lost = area_rules.unreached(fm, maps)
@@ -3643,6 +3706,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             if settle_borders(fm, grid, res, maps, made, log=log)[0]:
                 level_walkable(fm, grid, res, log=log, skip=lost)      # the inner rows follow the eased border
         if not cave:
+            # GRID-EDGES-1221 part 2: a walked cell the levelling moved holds no step of the model's old bank inside it (a ramp, not a hump)
+            straighten_risers(fm, grid, level, res, log=log, skip=lost, keep=(lambda i, j, decks=decks: (i, j) in decks) if decks else None)
             stairs_slope(fm, grid, res, log)
             # CE-3c, SF-9f (BUG-4952e9cf): what the seams did to the ground (WR-7's blend toward a lower or higher neighbour and the easing that
             # follows it), for the bridges and the area's sea, which are drawn from the model and move with the map as a whole (CE-3, SF-9e)
