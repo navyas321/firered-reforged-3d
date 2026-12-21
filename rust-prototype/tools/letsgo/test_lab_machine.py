@@ -24,9 +24,9 @@ def load(name):
         return json.load(f)
 
 
-def test_the_only_hand_row_that_takes_a_piece_over_a_pin_is_the_labs_own_machine():
+def test_the_only_hand_rows_that_take_a_piece_over_a_pin_are_the_labs_own_machine_and_window():
     rows = [(c['map'], c['piece']) for c in load('rooms.json')['corrections'] if c.get('over_pin')]
-    assert rows == [(LAB, 't001r03/t001r0301_00:anm_machine')], rows
+    assert rows == [(LAB, 't001r03/t001r0301_00:anm_machine'), (LAB, 't001r03/t001r0301_00:window#outline1')], rows   # D-1290: the window is the second
     assert load('room-plans-released.json')['rooms'][LAB]['pieces']['lab machine']['source'].startswith('t011r04/'), 'the pin it takes the piece from'
 
 

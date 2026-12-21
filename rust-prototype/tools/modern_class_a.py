@@ -368,7 +368,8 @@ def class_a(src, added, fire_moves):
         if effect:
             out[name] = row(m, effect, sid, source, kings_rock, fixed_chance)
             if special:
-                for k, v in (special[1] if isinstance(special[1][0], tuple) else (special[1],)):
+                # A special may name no field at all (RAGING BULL is BRICK BREAK as it stands).
+                for k, v in (special[1] if not special[1] or isinstance(special[1][0], tuple) else (special[1],)):
                     out[name][k] = v
         else:
             left[name] = why
@@ -457,6 +458,15 @@ SPECIALS = [
     (r"\[from\] move: Burn Up", 'EFFECT_HIT', (('test', 'fire_type'), ('after', 'burn_up'), ('thaws_user', True))),
     (r"target\.addVolatile\('throatchop'\)", 'EFFECT_HIT', ('after', 'throat_chop')),
     (r"const damage = pokemon\.hp;\s*pokemon\.faint\(\);", 'EFFECT_MODERN_FIXED', (('own', 'final_gambit'), ('power', 1))),
+    # D-1280 (design GEN9-EIGHT-MOVES sections 2 to 5). RAGING BULL: BRICK BREAK's own word (the screens go before the hit); the type follows the
+    # Paldean TAUROS forms, which this game does not have, so it stays NORMAL for every user.
+    (r"case 'Tauros-Paldea-Combat':", 'EFFECT_BRICK_BREAK', ()),
+    # RETALIATE: doubled when one of the user's side fainted in the turn just past (engine: Battle::fainted_last_turn).
+    (r"pokemon\.side\.faintedLastTurn", 'EFFECT_HIT', ('formula', 'retaliate')),
+    # RAGE FIST: 50 for every time the user was hit, at most 350, the count staying with the Pokemon (engine: Battle::times_hit).
+    (r"pokemon\.timesAttacked", 'EFFECT_HIT', ('formula', 'rage_fist')),
+    # AXE KICK: 30% confusion; when the move is used and reaches no target the user loses half its most HP (field `crash`, engine: row_after).
+    (r"this\.dex\.conditions\.get\('Axe Kick'\)", 'EFFECT_CONFUSE_HIT', ('crash', [1, 2])),
     (r"lastDamagedBy\.damage \* 1\.5", 'EFFECT_MODERN_FIXED', (('own', 'metal_burst'), ('test', 'metal_burst'), ('power', 1))),
     # FLING: the power is the thrown item's (data/fling-powers.json), the item lost, its effect on the target after the hit.
     (r"item\.fling\.basePower", 'EFFECT_HIT', (('test', 'fling'), ('formula', 'fling'), ('after', 'fling'), ('power', 1))),

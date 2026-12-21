@@ -93,6 +93,10 @@ pub struct Move {
     /// added-moves-formula-rest: the move thaws its frozen user as it is used (the simulator's `defrost` flag: BURN UP).
     #[serde(default)]
     pub thaws_user: bool,
+    /// D-1280 AXE KICK (moves.ts axekick onMoveFail): the move was used and reached no target, so the user loses this share [numerator, denominator] of its most HP
+    /// (row_after, BattleScript_ModernCrash). Absent on every FireRed row.
+    #[serde(default)]
+    pub crash: Option<[i64; 2]>,
 }
 
 fn flags<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
@@ -700,6 +704,18 @@ impl BattleData {
             ("waitmessage", &["B_WAIT_TIME_LONG"]),
             ("tryfaintmon", &["BS_ATTACKER"]),
             ("return", &[]),
+        ]);
+        // AXE KICK's crash (moves.ts axekick: `this.damage(source.baseMaxhp / 2, source, source, ...)`): BattleScript_MoveMissedDoDamage's order (battle_scripts_1.s
+        // 865-870: the line "kept going and crashed!", then the HP bar, the HP and the faint check) as passive damage, so it is no hit of the foe's (it is in neither
+        // hits_taken nor physical_dmg, and RAGE FIST does not count it). Run after the move by row_after, a run of its own, so the missed move's result flags are not its own.
+        script(&mut out, "BattleScript_ModernCrash", &[
+            ("printstring", &["STRINGID_PKMNCRASHED"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("orword", &["gHitMarker", "HITMARKER_IGNORE_SUBSTITUTE | HITMARKER_PASSIVE_DAMAGE"]),
+            ("healthbarupdate", &["BS_ATTACKER"]),
+            ("datahpupdate", &["BS_ATTACKER"]),
+            ("tryfaintmon", &["BS_ATTACKER"]),
+            ("end2", &[]),
         ]);
         script(&mut out, "BattleScript_ModernAquaRingHeal", &[
             ("printstring", &["STRINGID_MODERN_AQUA_RING_HEAL"]),

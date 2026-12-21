@@ -757,6 +757,35 @@ class Model:
         self.splits[bone] = ids
         return ids
 
+    def outlines(self, bone):
+        """D-1290 (Oak's Lab window): the separate things of a part by their floor outlines, west to east, whatever their sizes (`split` wants a
+        cluster of three or more like ones; a wall part is thin and holds a band of glass and a window, which are two). A hand row names one as
+        'part#outlineN'. The triangles joined by shared vertices, then outlines that touch (within 2) are one."""
+        key = ("outlines", bone)
+        if key in self.splits:
+            return self.splits[key]
+        boxes = [[l[0][0], l[0][1], l[0][2], l[0][3], list(l[1])] for l in self.lumps(bone)]
+        merged = True
+        while merged:
+            merged = False
+            for i in range(len(boxes)):
+                for j in range(i + 1, len(boxes)):
+                    a, b = boxes[i], boxes[j]
+                    if a[0] <= b[1] + 2 and b[0] <= a[1] + 2 and a[2] <= b[3] + 2 and b[2] <= a[3] + 2:
+                        boxes[i] = [min(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), max(a[3], b[3]), a[4] + b[4]]
+                        del boxes[j]
+                        merged = True
+                        break
+                if merged:
+                    break
+        ids = []
+        for k, b in enumerate(sorted(boxes, key=lambda b: (b[0] + b[1]) / 2)):
+            i = len(self.m["bones"]) + len(self.objects)
+            self.objects[i] = (bone, b[4], "outline%d" % k)
+            ids.append(i)
+        self.splits[key] = ids
+        return ids
+
     def pieces_of(self, bone):
         """The separate pieces of a part: [(triangles, centre x)], the triangles joined by shared vertices (per mesh)."""
         key = ("pieces", bone)
@@ -1256,6 +1285,9 @@ def hand_part(mdl, part_name, cells, contain=True):
     else:
         obj = re.fullmatch(r"(.+)#(\d+)", part_name)
         groups = mdl.split(by_name[obj.group(1)]) if obj and obj.group(1) in by_name else []
+        outline = re.fullmatch(r"(.+)#outline(\d+)", part_name)
+        if outline and outline.group(1) in by_name:
+            groups = mdl.outlines(by_name[outline.group(1)])
     for i in groups:
         if mdl.name(i) == part_name:
             # A window of lumps is never half a thing: what touches the window's lumps comes with it (a flight of stairs: its steps).
