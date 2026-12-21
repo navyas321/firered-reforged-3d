@@ -362,3 +362,48 @@ def test_no_cell_gets_two_sheets():
             assert wet is fm
     assert imp.wet_map('seafoam_islands_b3f', maps['seafoam_islands_b3f']) is not maps['seafoam_islands_b3f']
     assert imp.wet_map('seafoam_islands_b4f', maps['seafoam_islands_b4f']) is maps['seafoam_islands_b4f']
+
+
+def test_a_warp_on_a_current_among_water_is_water():
+    """A warp on a current whose other neighbours are water, wall or another such warp is water (one surfs onto it, as FireRed's Seafoam B3F (23,9),
+    (24,9) and B4F (8,17),(9,17)); a warp on dry ground, or on a current with a floor cell beside it, stays no water."""
+    rows = ['XXXXXX',
+            'XW..WX',
+            'X....X',
+            'XXXXXX']
+    beh = {(1, 1): 0x11, (4, 1): 0x11, (2, 1): 0x50, (3, 1): 0x50}
+    # a pair of warps (2,1),(3,1) on currents: west is water (1,1), east is water (4,1), north walls, south floor (2,2),(3,2) -> floor beside: NOT water
+    fm = cave(rows, beh, warps=[(2, 1), (3, 1)])
+    assert (2, 1) not in area_rules.cave_water(fm) and (3, 1) not in area_rules.cave_water(fm)
+    rows2 = ['XXXXXX',
+             'XW..WX',
+             'XXWWXX',
+             'XXXXXX']
+    beh2 = {(1, 1): 0x11, (4, 1): 0x11, (2, 1): 0x50, (3, 1): 0x50, (2, 2): 0x50, (3, 2): 0x50}
+    fm2 = cave(rows2, beh2, warps=[(2, 1), (3, 1)])
+    assert {(2, 1), (3, 1)} <= area_rules.cave_water(fm2)
+    # one of the pair has a floor cell beside it: the pair stays dry
+    rows3 = ['XXXXXX',
+             'XW..WX',
+             'XXW.XX',
+             'XXXXXX']
+    fm3 = cave(rows3, beh2 | {(3, 2): 0}, warps=[(2, 1), (3, 1)])
+    assert (2, 1) not in area_rules.cave_water(fm3) and (3, 1) not in area_rules.cave_water(fm3)
+    # a warp on dry ground (behaviour 0) among water is no water
+    fm4 = cave(rows2, beh2 | {(2, 1): 0, (3, 1): 0}, warps=[(2, 1), (3, 1)])
+    assert (2, 1) not in area_rules.cave_water(fm4)
+    assert stand_in.cave_water(fm2) == area_rules.cave_water(fm2)
+
+
+def test_the_four_cells_of_seafoam_are_water_and_wear_no_ladder_or_hole():
+    maps = _world()
+    for mid, cells in (('seafoam_islands_b3f', [(23, 9), (24, 9)]), ('seafoam_islands_b4f', [(8, 17), (9, 17)])):
+        water = area_rules.cave_water(maps[mid])
+        assert set(cells) <= water, (mid, sorted(set(cells) - water))
+    # no cave's warp cell that is water is drawn as a ladder, a hole, an arrow's way out or a cave door's opening (stand_in.warp_looks lays those on a cell)
+    for mid, fm in maps.items():
+        if fm.get('map_type') != 'MAP_TYPE_UNDERGROUND' or not fm.get('warps'):
+            continue
+        water = area_rules.cave_water(fm)
+        for c, (look, _) in stand_in.warp_looks(fm).items():
+            assert not (c in water and look in ('ladder', 'hole', 'arrow', 'opening')), (mid, c, look)
