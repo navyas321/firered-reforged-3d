@@ -47,7 +47,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gate_opening, hole_lay, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level  # noqa: E402
+import gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level  # noqa: E402
 import stand_in  # noqa: E402
 import drop_ground  # noqa: E402
 import walk_ground  # noqa: E402
@@ -6242,7 +6242,7 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=No
     picture_of = lambda m_: stand_in.pictures_in(m_, names)
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     rock = lambda x, z: sevii_wall_cell(fm, x, z, built)
-    quads = stand_in.class_quads(fm, ground)
+    quads = stand_in.class_quads(fm, ground, eased=hole_outline.eased_corners(fm['tiles'], {(x, z) for z in range(h) for x in range(w)}))      # sevii-lawn-holes: a water hole's eased corners
     for z in range(h):
         for x in range(w):
             if fm['tiles'][z][x] != 'X' or rock(x, z):
