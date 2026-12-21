@@ -860,16 +860,24 @@ class Rules(unittest.TestCase):
         self.assertNotIn("shelf", t["display case"]["letsgo"])
 
     def test_rc19_a_repeated_kind_is_whole_pieces_none_squeezed_below_half(self):
-        # RC-19 (i), numbers worked by hand. A bookcase 1.5 wide, 0.65 deep (a 150 x 65 footprint), on 2.92 x 0.92 cells:
-        # 2.92 / 1.5 = 1.95 -> 2 pieces across, 0.92 / 0.65 = 1.4 -> 1 row; across, 2 x 1.5 = 3.0 on 2.92 squeezes each to
-        # 2.92 / 3.0 = 0.973; deep, 0.65 fits (1.0).
+        # RC-19 (i), numbers worked by hand, as changed by ROOM-PIECES K5 (decided 12-21): the reason of this test stands (no piece is squeezed under half), and
+        # the new rule keeps more of it: along the run no piece is squeezed at all. N = floor(run / piece) whole pieces at true size, centred; what is left of the
+        # run is the plan's bare cells (the kind's bar or the wall picture's block). Only where not one whole piece fits along the run the old rule stays.
+        # A bookcase 1.5 wide, 0.65 deep (a 150 x 65 footprint), on 2.92 x 0.92 cells: 2.92 / 1.5 = 1.95 -> ONE piece at 1.0 (the old rule laid two
+        # squeezed to 0.973), 0.92 / 0.65 = 1.4 -> 1 row, which fits (1.0).
         R = self.R
         sx, sz, fits, nw, nd = R.repeat_squeeze(([0, 150], [0, 100], [0, 65]), 0, (2.92, 0.92))
-        self.assertEqual((round(sx, 3), sz, fits, nw, nd), (0.973, 1.0, True, 2, 1))
+        self.assertEqual((sx, sz, fits, nw, nd), (1.0, 1.0, True, 1, 1))
         # The same piece as Let's Go made it turned a quarter (65 along x, 150 along z): the quarter turn swaps its sides first.
         sx, sz, fits, nw, nd = R.repeat_squeeze(([0, 65], [0, 100], [0, 150]), 1, (2.92, 0.92))
-        self.assertEqual((round(sx, 3), sz, fits, nw, nd), (0.973, 1.0, True, 2, 1))
-        # A 3.8 wide case on one 0.92 cell: one piece, squeezed to 0.92 / 3.8 = 0.242: not a fit (it is passed over).
+        self.assertEqual((sx, sz, fits, nw, nd), (1.0, 1.0, True, 1, 1))
+        # A run of 6.92 x 0.92 on a 1.82 x 0.92 piece (K5's test 7): three pieces, none squeezed; the 1.46 left is bare cells.
+        sx, sz, fits, nw, nd = R.repeat_squeeze(([0, 182], [0, 100], [0, 92]), 0, (6.92, 0.92))
+        self.assertEqual((sx, sz, fits, nw, nd), (1.0, 1.0, True, 3, 1))
+        # Across the run RC-11j's squeeze stays: 1.16 deep on 0.92 is 0.793.
+        sx, sz, fits, nw, nd = R.repeat_squeeze(([0, 182], [0, 100], [0, 116]), 0, (6.92, 0.92))
+        self.assertEqual((sx, round(sz, 3), fits, nw, nd), (1.0, 0.793, True, 3, 1))
+        # A 3.8 wide case on one 0.92 cell: not one whole piece fits, so the old rule: one piece squeezed to 0.92 / 3.8 = 0.242: not a fit (it is passed over).
         sx, sz, fits, nw, nd = R.repeat_squeeze(([0, 380], [0, 100], [0, 90]), 0, (0.92, 0.92))
         self.assertEqual((round(sx, 3), fits, nw, nd), (0.242, False, 1, 1))
 

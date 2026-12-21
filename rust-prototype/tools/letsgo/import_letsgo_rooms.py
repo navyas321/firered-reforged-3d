@@ -321,9 +321,25 @@ def repeat_squeeze(e, quarter, want):
     w, d = (e[0][1] - e[0][0]) / UNIT, (e[2][1] - e[2][0]) / UNIT
     if (quarter or 0) % 2:
         w, d = d, w
-    nw, nd = max(1, round(want[0] / max(w, 0.01))), max(1, round(want[1] / max(d, 0.01)))
-    sx, sz = min(1.0, want[0] / (nw * max(w, 0.01))), min(1.0, want[1] / (nd * max(d, 0.01)))
+    w, d = max(w, 0.01), max(d, 0.01)
+    # ROOM-PIECES K5 (decided 12-21): along the run (the longer side of `want`, the width on a tie) N = floor(run / piece) whole pieces at true size, centred;
+    # what is left is no piece's (the plan's bare cells: the kind's straight bar or the wall picture's block). Across the run the rows are rounded and
+    # squeezed as before (RC-11j's 0.5). Only where not one whole piece fits along the run the older rule stands: one piece squeezed to the run.
+    # (rooms.rs `run_layout`, room_cover.placed: the same numbers.)
+    along_x = want[0] >= want[1]
+    la, lb, pa, pb = (want[0], want[1], w, d) if along_x else (want[1], want[0], d, w)
+    na = int((la + RUN_SLACK) // pa)
+    if na >= 1:
+        nb = max(1, round(lb / pb))
+        sb = min(1.0, lb / (nb * pb))
+        sx, sz, nw, nd = (1.0, sb, na, nb) if along_x else (sb, 1.0, nb, na)
+        return sx, sz, min(sx, sz) >= 0.5, nw, nd
+    nw, nd = max(1, round(want[0] / w)), max(1, round(want[1] / d))
+    sx, sz = min(1.0, want[0] / (nw * w)), min(1.0, want[1] / (nd * d))
     return sx, sz, min(sx, sz) >= 0.5, nw, nd
+
+
+RUN_SLACK = 0.02      # K5: how far short of a whole piece a run may be and still take it (cells); rooms.rs RUN_SLACK
 
 
 def raster_cover(tris, cx, cz, sx, sz, cells, n=10):
