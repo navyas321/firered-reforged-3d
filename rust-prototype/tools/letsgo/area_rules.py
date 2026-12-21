@@ -50,8 +50,13 @@ def beyond_walked(fm, maps, depth=BEYOND_DEPTH):
     its border, put in this map's frame by each connection's offset (a neighbour's cell (xb, zb): down (xb + offset, h + zb), up (xb + offset, zb - hb), left
     (xb - wb, zb + offset), right (w + xb, zb + offset)). From FireRed's tiles alone (world.json): no made file of the neighbour is read, whether it is made
     before this map or after it (R1). A frozenset of (x, z)."""
+    return frozenset(beyond_cells(fm, maps, depth))
+
+
+def beyond_cells(fm, maps, depth=BEYOND_DEPTH):
+    """The cells of beyond_walked with whose they are: {(x, z) in this map's frame: (the neighbour, its own x, its own z)}."""
     wa, ha = len(fm['tiles'][0]), len(fm['tiles'])
-    out = set()
+    out = {}
     for c in fm.get('connections', ()):
         nb = maps.get(c['map'])
         if not nb:
@@ -65,8 +70,8 @@ def beyond_walked(fm, maps, depth=BEYOND_DEPTH):
                 x, z = {'down': (xb + off, ha + zb), 'up': (xb + off, zb - hb), 'left': (xb - wb, zb + off), 'right': (wa + xb, zb + off)}[c['direction']]
                 if (0 <= x < wa and 0 <= z < ha) or not (-depth <= x < wa + depth and -depth <= z < ha + depth):
                     continue
-                out.add((x, z))
-    return frozenset(out)
+                out.setdefault((x, z), (nb, xb, zb))
+    return out
 
 
 def with_beyond(fm, maps):

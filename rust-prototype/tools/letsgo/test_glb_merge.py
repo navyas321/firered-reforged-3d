@@ -143,3 +143,31 @@ def test_merge_names_the_node_each_point_stands_in():
         assert [[j['nodes'][n]['translation'] for n in ns] for ns in nodes] == [[[1.0, 0.0, 2.0], [5.0, 0.0, 2.0]], [[9.0, 1.0, 3.0]]]
         assert all(j['nodes'][n]['name'] == 'fill' for ns in nodes for n in ns)
         assert j['scenes'][0]['nodes'] == [n for ns in nodes for n in ns], 'the scene lists them in the order they are named'
+
+
+def test_a_part_cut_down_to_no_triangle_is_left_out_of_the_merged_file():
+    """12-21: Route 17's fills held a part a cut had taken every triangle of: the merge read the least of no numbers and the map was not made."""
+    tmp = tempfile.mkdtemp()
+    whole, cut, bare = (os.path.join(tmp, n + '.glb') for n in ('whole', 'cut', 'bare'))
+    _source(whole)
+    j, b = glb_merge.read(whole)
+
+    def emptied(path, prims):
+        jj = json.loads(json.dumps(j))
+        for mi, pi in prims:
+            p = jj['meshes'][mi]['primitives'][pi]
+            jj['accessors'].append(dict(jj['accessors'][p['indices']], count=0))
+            p['indices'] = len(jj['accessors']) - 1
+        o = glb_merge.Out()
+        o.j.update(jj)
+        o.bin = bytearray(b)
+        o.save(path)
+    emptied(cut, [(0, 1), (1, 0)])      # one of mesh 0's two parts, and all mesh 1 has
+    emptied(bare, [(0, 0), (0, 1), (1, 0)])
+    out = os.path.join(tmp, 'out.glb')
+    at = glb_merge.merge([(cut, [(0, 0, 0)]), (bare, [(5, 0, 0)])], out)
+    jj, _ = glb_merge.read(out)
+    assert [len(m['primitives']) for m in jj['meshes']] == [1], 'only the part that still draws'
+    assert [n['mesh'] for n in jj['nodes'] if 'mesh' in n] == [0]
+    assert all(n.get('children') != [] for n in jj['nodes']), 'a node with no child has no empty list'
+    assert [jj['nodes'][k]['translation'][0] for (k,) in at] == [0, 5], 'each point still has its node'
