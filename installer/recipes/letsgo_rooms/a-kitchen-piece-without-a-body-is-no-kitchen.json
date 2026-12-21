@@ -1,0 +1,13 @@
+{
+  "id": "a-kitchen-piece-without-a-body-is-no-kitchen",
+  "areas": [
+    "CeladonCity_House1",
+    "Route16_House",
+    "SaffronCity_CopycatsHouse_1F",
+    "SaffronCity_House",
+    "SaffronCity_MrPsychicsHouse"
+  ],
+  "changes": "The kitchen unit of these five rooms was only two flat door fronts: Let's Go draws the counter run as one big lump and its doors as small lumps, so a group of the doors alone was taken for a kitchen and stood as two thin dark panels beside the fridge. A kitchen piece with no counter top over its outline is no longer a kitchen: the room's next source (another building's kitchen, or the kit's) gives its cells a whole one.",
+  "gains": "a whole kitchen where two black panels stood",
+  "at": "1.3.1"
+}
