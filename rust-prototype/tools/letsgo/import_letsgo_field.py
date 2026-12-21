@@ -1616,6 +1616,13 @@ def give_low_things(fills, lows, wanted):
     return took
 
 
+def fills_in_gate_openings(fill_tris, gate_openings):
+    """CAVE-GATE-OPEN-1221: the cells of the fills that have a triangle in a cave gate's opening above its floor. `fill_tris`: [(cell, triangle)] as fill_triangles
+    gives them; `gate_openings`: [(opening, floor)] (gate_opening.opening_of, the ground at the door cell)."""
+    return {tuple(cell) for cell, tri in fill_tris
+            if any(gate_opening.goes(op, fl, sum(v[0] for v in tri) / 3, sum(v[1] for v in tri) / 3, sum(v[2] for v in tri) / 3) for op, fl in gate_openings)}
+
+
 def fills_on_ways(fm, ground, ways, other_tris, fill_tris):
     """S-3, measured as drawn: the fills to drop so that none stands on a cell one walks on or covers a way in. A cell
     is covered when half or more of its samples hold geometry between HIGH and head height (any height above HIGH on a
@@ -5837,8 +5844,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         others = [t for p_, m_, t in mat_tris if scenery_kinds.is_standing(m_, cave) and not world_fit.walk_through(p_)]
         dropped = fills_on_ways(fm, ground_final, ways, others, fill_triangles(sources, cave)) if sources else set()
         if sources and gate_openings:      # CAVE-GATE-OPEN-1221: nor does a fill (a rock mound, stretched over its neighbours) stand in a cave gate's opening above its floor:
-            dropped |= {tuple(cell_) for cell_, tri_ in fill_triangles(sources, cave)      # the whole fill goes, as one that stands on a way in does
-                        if any(gate_opening.goes(op_, fl_, sum(v[0] for v in tri_) / 3, sum(v[1] for v in tri_) / 3, sum(v[2] for v in tri_) / 3) for op_, fl_ in gate_openings)}
+            dropped |= fills_in_gate_openings(fill_triangles(sources, cave), gate_openings)      # the whole fill goes, as one that stands on a way in does
         if dropped:
             for f in heights['fill']:
                 if tuple(f['cell']) in dropped and not f.get('low'):

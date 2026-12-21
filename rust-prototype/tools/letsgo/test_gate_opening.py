@@ -94,3 +94,15 @@ def test_route_23s_mounds_over_the_door_cells_neighbours_go():
     assert go.goes(op, floor, 4.3, 6.2, 27.0) and go.goes(op, floor, 5.7, 6.2, 27.0)      # a mound whose edge reaches in from the side
     assert not go.goes(op, floor, 5.0, 5.2, 27.0)      # the floor and its lip stay
     assert not go.goes(op, floor, 3.5, 6.2, 27.0)      # a mound under a post
+
+
+def test_the_importer_drops_the_fill_with_a_triangle_in_the_opening_and_keeps_the_boulder_beside_the_door():
+    import import_letsgo_field as field
+    op = go.opening_of(gate_down(at=(5.0, 28.0), back=24.62, front=28.5), (5.0, 28.0), 'down')
+    floor = 4.96
+    mound = ((5.0, 27.0), [((4.9, 6.2, 27.0), (5.1, 6.2, 27.0), (5.0, 6.4, 27.2)), ((2.5, 5.5, 27.0), (2.7, 5.5, 27.0), (2.6, 5.7, 27.0))])      # one triangle in the mouth
+    boulder = ((7.0, 28.0), [((7.5, 5.6, 28.0), (7.8, 5.6, 28.0), (7.6, 5.9, 28.1))])      # beside the door, past the post: does not reach in
+    flat = ((5.0, 26.0), [((4.8, 4.98, 26.0), (5.2, 4.98, 26.0), (5.0, 4.99, 26.3))])      # on the floor in the mouth: the floor stays
+    got = field.fills_in_gate_openings([(mound[0], t) for t in mound[1]] + [(boulder[0], boulder[1][0])] + [(flat[0], flat[1][0])], [(op, floor)])
+    assert got == {(5.0, 27.0)}
+    assert field.fills_in_gate_openings([(mound[0], mound[1][0])], []) == set()
