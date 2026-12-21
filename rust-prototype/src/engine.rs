@@ -3234,8 +3234,13 @@ fn row_after(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
     // D-374 (MM-5): after a move that worked, the user still standing leaves for the one chosen (U-TURN; the player's
     // choice is made with the move, Battle::baton_target; a trainer's next able one), passing nothing. A hit on a
     // SUBSTITUTE still sends it out (Showdown's selfSwitch asks only that the move worked), so out.hit is not asked.
-    if row.self_switch && worked && b.mons[r.actor].hp != 0 {
-        interpret(b, data, script_run(data, "BattleScript_ModernSelfSwitch", r.actor, 0)?, 0)?;
+    // SHED TAIL that failed (NOT_FAIL, moves.ts shedtail onTryHit) leaves nobody; its switch hands the move's id on, so the way in is its own.
+    if row.self_switch && worked && !r.not_fail && b.mons[r.actor].hp != 0 {
+        let mut s = script_run(data, "BattleScript_ModernSelfSwitch", r.actor, 0)?;
+        if row.own.as_deref() == Some("shed_tail") {
+            s.move_id = r.move_id.clone();
+        }
+        interpret(b, data, s, 0)?;
     }
     // D-374 (MM-5): after a hit that worked, a target still standing is forced out (DRAGON TAIL): in a wild battle the
     // battle ends, as ROAR ends it; a trainer's is replaced by a random able one (ROAR's own draw, "forcerandomswitch");
@@ -5297,7 +5302,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         r.hp_dealt = before - b.mons[side].hp;
                         // hurtThisTurn is set where spreadDamage takes the HP (sim/battle.ts 2155); the HP a Pokemon pays itself through directDamage
                         // (SUBSTITUTE, BELLY DRUM, a GHOST's CURSE: moves.ts) and PAIN SPLIT's sethp never set it.
-                        let direct = matches!(r.move_id.as_str(), "MOVE_SUBSTITUTE" | "MOVE_BELLY_DRUM" | "MOVE_CURSE" | "MOVE_PAIN_SPLIT");
+                        let direct = matches!(r.move_id.as_str(), "MOVE_SUBSTITUTE" | "MOVE_BELLY_DRUM" | "MOVE_CURSE" | "MOVE_PAIN_SPLIT" | "MOVE_SHED_TAIL");
                         b.hurt_this_turn[side] |= r.hp_dealt != 0 && !direct;
                         let passive = hit_marker_bit("HITMARKER_PASSIVE_DAMAGE").unwrap_or(0);
                         // physicalDmg / specialDmg (1824-1853): not for passive damage or PAIN SPLIT.
@@ -6100,6 +6105,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 // BATON PASS's switch keeps what SwitchInClearSetData keeps for it (Battle::enter_passing).
                 if r.mv.effect == "EFFECT_BATON_PASS" {
                     b.enter_passing(side, incoming);
+                } else if data.moves.get(&r.move_id).is_some_and(|m| m.own.as_deref() == Some("shed_tail")) {
+                    // SHED TAIL: the SUBSTITUTE passes and nothing else.
+                    b.enter_keeping_substitute(side, incoming);
                 } else {
                     b.enter(side, incoming);
                 }
@@ -7023,6 +7031,36 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // E-1b SUBSTITUTE. Cmd_setsubstitute (7442-7467): at a quarter of the most HP or less it fails; else that
             // quarter (at least 1) is its HP and the user's damage, a trap ends, and the user's own hit is not stopped
             // by it.
+            // SHED TAIL (moves.ts shedtail 16165-16200). onTryHit, in the simulator's order: nobody of the user's side to come in (the very test
+            // `jumpifcantswitch` makes), a SUBSTITUTE already, HP at or under half the most HP rounded up: each is NOT_FAIL (never a failed move, nothing
+            // paid) with FireRed's own line (chooser 0 "But it failed!", 1 "already has a SUBSTITUTE!", 2 "too weak"). Else the user pays half its most HP
+            // rounded up (its own payment: datahpupdate), a SUBSTITUTE of a quarter rounded down is made and a trap on the user ends, as `setsubstitute` does.
+            "modernshedtail" => {
+                let side = battle::side_of(actor);
+                let able = |b: &Battle, i: usize| i != b.party_active[actor] && b.party_order[side].get(i).is_some_and(|m| m.hp != 0);
+                let (max, hp) = (b.mons[actor].stats[0], b.mons[actor].hp);
+                let half = max.div_ceil(2);
+                let why = if !(0..b.party_order[side].len()).any(|i| able(b, i)) {
+                    Some(0)
+                } else if b.mons[actor].status2 & (1 << 24) != 0 {
+                    Some(1)
+                } else if hp <= half {
+                    Some(2)
+                } else {
+                    None
+                };
+                if let Some(why) = why {
+                    r.chooser = why;
+                    r.not_fail = true;
+                    jump(&mut r, arg(0))?;
+                } else {
+                    r.damage = i64::from(half);
+                    b.mons[actor].status2 |= 1 << 24;
+                    b.mons[actor].status2 &= !(0b111 << 13);
+                    b.substitute_hp[actor] = max / 4;
+                    r.hit_marker |= hit_marker_bit("HITMARKER_IGNORE_SUBSTITUTE").unwrap_or(0);
+                }
+            }
             "setsubstitute" => {
                 let quarter = (b.mons[actor].stats[0] / 4).max(1);
                 if b.mons[actor].hp <= quarter {
@@ -7887,7 +7925,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
 
 /// Every command the engine has built (a command built only in part also needs `args_built`).
 const BUILT: &[&str] = &[
-    "goto", "call", "return", "end", "end2", "end3", "modernown", "modernpsychoshift", "trycopycat", "modernfixed", "moderndefog", "moderndefogsubstitute", "modernflowershield", "modernonhit", "moveendall", "jumpifnotmove", "jumpifnostatus3", "orword", "orbyte", "setbyte",
+    "goto", "call", "return", "end", "end2", "end3", "modernown", "modernshedtail", "modernpsychoshift", "trycopycat", "modernfixed", "moderndefog", "moderndefogsubstitute", "modernflowershield", "modernonhit", "moveendall", "jumpifnotmove", "jumpifnostatus3", "orword", "orbyte", "setbyte",
     "attackcanceler", "accuracycheck", "attackstring", "ppreduce", "critcalc", "damagecalc", "typecalc", "adjustnormaldamage",
     "attackanimation", "waitanimation", "effectivenesssound", "hitanimation", "waitstate", "healthbarupdate", "waitmessage", "pause",
     "playanimation", "datahpupdate", "critmessage", "resultmessage", "seteffectwithchance", "tryfaintmon",
@@ -11257,9 +11295,8 @@ pub(crate) mod tests {
     /// The added moves (modern.json added_moves, 202) the engine does not claim yet: their scripts reach a command not built. The list may only
     /// shrink (a claimed move is removed here); a move outside it that stops being claimed fails the test. Each is the engine's work to build,
     /// from Showdown's rule (showdown-src), and until then plays as "But it failed!" (run_move_or_fail) where the game reaches it.
-    // D-1280: the three Gen 9 level-up moves whose effect needs engine code of its own (design/GEN9-EIGHT-MOVES.md); each leaves this list with its card.
+    // D-1280: every Gen 9 level-up move is built now (design/GEN9-EIGHT-MOVES.md); the list is empty and may not grow.
     const ADDED_NOT_ON_ENGINE: &[&str] = &[
-        "MOVE_SHED_TAIL",
     ];
 
 
@@ -19053,6 +19090,92 @@ pub(crate) mod tests {
         let lines: Vec<String> = replayed.show_events().iter().filter_map(|e| if let ShowEvent::Line { text, .. } = e { Some(text.clone()) } else { None }).collect();
         assert_eq!(lines, replayed.log);
     }
+    /// SHED TAIL (moves.ts shedtail 16165-16200, sim/pokemon.ts copyVolatileFrom; design GEN9-EIGHT-MOVES section 8): NORMAL, never misses, PP 10, the user. With
+    /// a bench and HP over half its most HP (rounded up), the user pays that half, makes a SUBSTITUTE of a quarter (rounded down) and leaves; the newcomer has
+    /// that SUBSTITUTE and nothing else of the user's. Too weak, already behind a SUBSTITUTE, or nobody to come in: it says so, pays nothing, the user stays,
+    /// and the move is not a failed one (NOT_FAIL). Not in FireRed's own data.
+    #[test]
+    fn shed_tail_passes_only_the_substitute() {
+        let (_, fire) = data();
+        assert!(!fire.moves.contains_key("MOVE_SHED_TAIL"));
+        assert!(!fire.effects.iter().any(|e| e.name == "EFFECT_MODERN_SHED_TAIL") && !fire.labels.contains_key("BattleScript_ModernShedTail"), "FireRed's own data has none of it");
+        let (_, all) = own_battle(&["MOVE_SHED_TAIL"], "Rattata");
+        let row = &all.moves["MOVE_SHED_TAIL"];
+        assert_eq!(
+            (row.effect.as_str(), row.kind.as_str(), row.accuracy, row.pp, row.self_switch, row.own.as_deref()),
+            ("EFFECT_MODERN_SHED_TAIL", "TYPE_NORMAL", 0, 10, true, Some("shed_tail"))
+        );
+        assert!(!row.flags.iter().any(|f| f == "FLAG_SNATCH_AFFECTED" || f == "FLAG_METRONOME"), "{:?}", row.flags);
+        assert!(runs_today(&all, "MOVE_SHED_TAIL"), "{:?}", missing(&all, "MOVE_SHED_TAIL", BUILT));
+        let logged = |b: &Battle, s: &str| b.log.iter().any(|l| l.contains(s));
+        let setup = |max: u16, hp: u16, bench: bool| {
+            let (mut b, all) = own_battle(&["MOVE_SHED_TAIL"], "Rattata");
+            (b.mons[0].stats[0], b.mons[0].hp) = (max, hp);
+            if bench {
+                let other = mon(&data().0, "Rattata", 30, &["MOVE_TACKLE"], &all);
+                b.party_order[0] = vec![b.mons[0].clone(), other];
+                b.baton_target[0] = Some(1);
+            }
+            (b, all)
+        };
+        // Most HP 100 at 100, a bench; +2 ATTACK, FOCUS ENERGY, LEECH SEED, a PERISH count: the user pays 50, the SUBSTITUTE is 25, the newcomer has it and none of the rest.
+        let (mut b, all) = setup(100, 100, true);
+        b.mons[0].stages[0] = 8;
+        b.mons[0].status2 |= 1 << 20; // FOCUS ENERGY: a volatile BATON PASS would carry (CONFUSION would make the user hit itself first)
+        b.mons[0].status3 |= (1 << 2) | (1 << 5);
+        b.perish_timer[0] = 2;
+        let out = run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.party_order[0][0].hp, 50, "the user paid half its most HP: {:?}", b.log);
+        assert_eq!((b.substitute_hp[0], b.forced_switch[0], b.mons[0].species.to_uppercase()), (25, Some(1), "RATTATA".to_string()), "{:?}", b.log);
+        assert!(logged(&b, "shed its tail") && out.result & FAILED == 0, "{:?}", b.log);
+        assert_eq!(b.mons[0].status2, 1 << 24, "only the SUBSTITUTE passes");
+        assert_eq!((b.mons[0].status3, b.mons[0].stages, b.perish_timer[0]), (0, [6; 7], 0), "no stat change, seed or perish count passes");
+        // The foe's next hit lands on the SUBSTITUTE.
+        let hp = b.mons[0].hp;
+        b.mons[1].moves[0] = "MOVE_TACKLE".to_string();
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert!(b.mons[0].hp == hp && b.substitute_hp[0] < 25, "{:?}", b.log);
+        // Most HP 101 pays 51: at HP 52 it works, at HP 51 it is too weak, pays nothing and the user stays.
+        let (mut b, all) = setup(101, 52, true);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.party_order[0][0].hp, b.substitute_hp[0]), (1, 25), "{:?}", b.log);
+        let (mut b, all) = setup(101, 51, true);
+        let out = run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.mons[0].hp == 51 && logged(&b, "too weak") && b.forced_switch[0].is_none() && b.substitute_hp[0] == 0, "{:?}", b.log);
+        assert!(out.result & FAILED == 0 && b.move_this_result[0].is_none(), "NOT_FAIL: not a failed move: {:?}", b.log);
+        // Already behind one: FireRed's own line, nothing paid, no switch.
+        let (mut b, all) = setup(100, 100, true);
+        (b.mons[0].status2, b.substitute_hp[0]) = (b.mons[0].status2 | (1 << 24), 10);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.mons[0].hp == 100 && logged(&b, "already has a SUBSTITUTE") && b.forced_switch[0].is_none() && b.substitute_hp[0] == 10, "{:?}", b.log);
+        assert!(b.move_this_result[0].is_none());
+        // Nobody to come in: "But it failed!", the PP is spent, nothing paid, no SUBSTITUTE, not a failed move.
+        let (mut b, all) = setup(100, 100, false);
+        let out = run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(out.result & FAILED == 0 && b.move_this_result[0].is_none() && b.mons[0].hp == 100 && b.substitute_hp[0] == 0, "{:?}", b.log);
+        assert!(logged(&b, "But it failed!") && b.mons[0].pp[0] == 9, "{:?}", b.log);
+        // A wild Pokemon has nobody to send in.
+        let (mut b, all) = own_battle(&["MOVE_SPLASH"], "Rattata");
+        b.mons[1].moves[0] = "MOVE_SHED_TAIL".to_string();
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert!(b.mons[1].hp == 999 && b.substitute_hp[1] == 0 && logged(&b, "But it failed!"), "{:?}", b.log);
+        // U-TURN passes nothing, not even a SUBSTITUTE; the game's other way in is untouched.
+        let (mut b, all) = own_battle(&["MOVE_U_TURN"], "Rattata");
+        let other = mon(&data().0, "Rattata", 30, &["MOVE_TACKLE"], &all);
+        b.party_order[0] = vec![b.mons[0].clone(), other];
+        b.baton_target[0] = Some(1);
+        (b.mons[0].status2, b.substitute_hp[0]) = (b.mons[0].status2 | (1 << 24), 30);
+        battle::tell(serde_json::Map::from_iter([
+            ("hit".to_string(), serde_json::json!(true)),
+            ("crit".to_string(), serde_json::json!(false)),
+            ("damage".to_string(), serde_json::json!("high")),
+            ("secondary".to_string(), serde_json::json!(false)),
+        ]));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        let _ = battle::untell();
+        assert!(b.forced_switch[0] == Some(1) && b.substitute_hp[0] == 0 && b.mons[0].status2 & (1 << 24) == 0, "{:?}", b.log);
+    }
+
     /// BATON PASS keeps what SwitchInClearSetData keeps for it: a SUBSTITUTE with its HP, the PERISH SONG count, and
     /// the foe the passer trapped stays trapped; with the newest moves AQUA RING, LASER FOCUS and MAGNET RISE too (copyVolatileFrom); a plain send-in clears them all.
     #[test]

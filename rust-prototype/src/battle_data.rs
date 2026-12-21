@@ -430,6 +430,11 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
         "TOXIC SPIKES going up (Modern's added moves, added-moves-shields-guards)",
     ),
     (
+        "STRINGID_MODERN_SHED_TAIL",
+        "{B_ATK_NAME_WITH_PREFIX} shed its tail\\nto create a decoy!",
+        "SHED TAIL (Modern's added moves, D-1280): the simulator's '-start ... Substitute' of the move, said in FireRed's style",
+    ),
+    (
         "STRINGID_MODERN_STICKY_WEB_HIT",
         "{B_SCR_ACTIVE_NAME_WITH_PREFIX} was caught\\nin a sticky web!",
         "STICKY WEB at a send-in (Modern's added moves, added-moves-shields-guards)",
@@ -1053,6 +1058,34 @@ impl BattleData {
             ("goto", &["BattleScript_MoveEnd"]),
         ]);
         out.effects.push(Effect { name: "EFFECT_MODERN_COPYCAT".to_string(), script: "BattleScript_ModernCopycat".to_string() });
+        // SHED TAIL (moves.ts shedtail 16165-16200), in the shape of BattleScript_EffectSubstitute: `modernshedtail` makes the three tests in the simulator's
+        // order and, when they pass, the payment and the SUBSTITUTE; a failure says FireRed's own line for it (the table, by the chooser) and is NOT_FAIL.
+        // The user then leaves for the one chosen (row_after, as U-TURN), and the newcomer keeps the SUBSTITUTE alone (switchindataupdate).
+        out.string_tables.insert("gModernShedTailFails".into(), vec![
+            "STRINGID_BUTITFAILED".into(),
+            "STRINGID_PKMNHASSUBSTITUTE".into(),
+            "STRINGID_TOOWEAKFORSUBSTITUTE".into(),
+        ]);
+        script(&mut out, "BattleScript_ModernShedTail", &[
+            ("attackcanceler", &[]),
+            ("attackstring", &[]),
+            ("ppreduce", &[]),
+            ("modernshedtail", &["BattleScript_ModernShedTailFailed"]),
+            ("attackanimation", &[]),
+            ("waitanimation", &[]),
+            ("healthbarupdate", &["BS_ATTACKER"]),
+            ("datahpupdate", &["BS_ATTACKER"]),
+            ("printstring", &["STRINGID_MODERN_SHED_TAIL"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("goto", &["BattleScript_MoveEnd"]),
+        ]);
+        script(&mut out, "BattleScript_ModernShedTailFailed", &[
+            ("pause", &["B_WAIT_TIME_SHORT"]),
+            ("printfromtable", &["gModernShedTailFails"]),
+            ("waitmessage", &["B_WAIT_TIME_LONG"]),
+            ("goto", &["BattleScript_MoveEnd"]),
+        ]);
+        out.effects.push(Effect { name: "EFFECT_MODERN_SHED_TAIL".to_string(), script: "BattleScript_ModernShedTail".to_string() });
         // added-moves-formula-rest: FINAL GAMBIT and METAL BURST, a fixed damage (SONIC BOOM's script with `modernfixed` for its `setword`).
         script(&mut out, "BattleScript_ModernFixed", &[
             ("attackcanceler", &[]),

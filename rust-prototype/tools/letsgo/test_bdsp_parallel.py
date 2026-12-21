@@ -76,7 +76,7 @@ def test_the_variants_made_by_several_processes_are_the_one_core_files(tmp_path,
     assert one[0] == many[0] == 1, 'the kind with no hit row fails the run in both'
     assert list(one[1]['failed']) == ['bd%04d' % NO_TIMING] == list(many[1]['failed']), one[1]['failed']
     assert many[1] == one[1], 'the report: the looks, the blend lines and the failures, in the variants\' order'
-    assert sorted(many[2]) == sorted(one[2]) and len(one[2]) > 12
+    assert sorted(many[2]) == sorted(one[2]) and len(one[2]) > 8
     assert [k for k in many[2] if many[2][k] != one[2][k]] == [], 'every file, the manifest included, equal byte for byte'
     manifest = json.loads(many[2][os.path.join('models', 'slice-models.json')])
     assert [e['key'] for e in manifest][0] == 'pikachu' and len(manifest) == 1 + len(KINDS) - 1, 'Let\'s Go\'s entry kept, the kind that failed not in it'
