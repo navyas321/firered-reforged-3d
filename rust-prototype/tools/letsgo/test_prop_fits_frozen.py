@@ -54,3 +54,36 @@ def test_the_props_are_judged_as_before_and_the_plain_ground_is_asked_far_less()
         ilf.area_rules.body_box_cells = saved
     assert md == want_md and out == want_out
     assert calls * 5 < want_calls, (calls, want_calls)
+
+
+def test_a_parts_standing_samples_are_the_same_in_arrays():
+    import random
+    import area_rules
+    rnd = random.Random(4)
+    tris = []
+    for _ in range(300):
+        ox, oz, oy = rnd.uniform(0, 8), rnd.uniform(0, 5), rnd.uniform(-0.3, 2.5)
+        size = rnd.choice((0.05, 0.3, 1.0, 2.5))
+        tris.append(('wall01', tuple((ox + rnd.uniform(0, size), oy + rnd.uniform(0, 1.8), oz + rnd.uniform(0, size)) for _ in range(3))))
+    part = dict(tris=tris)
+    plain = terrain.GridGround(1, GRID)
+    for dy in (0.0, 0.3, -0.2):
+        want = area_rules.standing_samples(part, plain, dy)
+        assert want and area_rules.standing_samples(part, plain.frozen(), dy) == want
+
+
+def test_the_triangles_are_sampled_together_not_one_call_each():
+    import area_rules
+    import world_fit
+    tris = [('wall01', ((i * 0.5, 0.0, 0.0), (i * 0.5 + 0.4, 0.9, 0.0), (i * 0.5, 0.9, 0.4))) for i in range(40)]
+    part = dict(tris=tris)
+    real, calls = world_fit.low_samples, []
+    world_fit.low_samples = lambda *a, **k: calls.append(1) or real(*a, **k)
+    try:
+        want = area_rules.standing_samples(part, terrain.GridGround(1, GRID), 0.0)
+        assert len(calls) == 40
+        calls.clear()
+        assert area_rules.standing_samples(part, terrain.GridGround(1, GRID).frozen(), 0.0) == want and want
+        assert not calls
+    finally:
+        world_fit.low_samples = real
