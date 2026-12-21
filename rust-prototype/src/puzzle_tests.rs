@@ -511,6 +511,13 @@ fn press_on_ice(world: &World, game: &Game, d: Cell) -> Game {
     let mut g = game.clone();
     g.facing = d;
     g.continuous = true;
+    // From land at the water's edge SURF jumps onto the water (UseSurfEffect), and a surfer at land's edge jumps onto it (stop_surfing): a step of the field
+    // screen, not of `tick`, so the walk asks for them as the player does.
+    if g.surf.is_none() {
+        g.start_surf(world, crate::surf::Surfer { species: 131, slot: 0, pid: 0 });
+    } else {
+        g.stop_surfing(world, d);
+    }
     g.tick(world, Input { direction: Some(d), run: false, interact: false });
     let mut ticks = 0;
     while g.motion.is_some() || g.slip {
@@ -590,7 +597,6 @@ fn the_icefall_caves_ice_can_be_walked_to_the_hm07_ball_and_back_out() {
     };
     // The way in from Four Island's beach is over water: SURF is taken as known (the cave asks for it in FireRed too), a LAPRAS of the party's first slot.
     let mut start = Game::new(&world, &entrance);
-    start.surf = Some(crate::surf::Surfer { species: 131, slot: 0, pid: 0 });
     let beside_ball = |g: &Game| g.map == f1 && (g.position.0 - ball.0).abs() + (g.position.1 - ball.1).abs() == 1;
     let (at_ball, mask, presses) = search(start, 0, &beside_ball, &mut step, &mut falls).unwrap_or_else(|| panic!("no way from the entrance to a cell beside the HM07 ball at {ball:?} on 1F: a fault of our game"));
     eprintln!("icefall: the HM07 ball at {ball:?} is reached in {presses} presses, standing at {:?} (thin ice cracked: {mask:#b}); falls met in the search: {}", at_ball.position, falls.len());
