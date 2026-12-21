@@ -1,0 +1,19 @@
+{
+  "id": "a-pond-stands-just-under-its-shore",
+  "areas": [
+    "celadon",
+    "fuchsia",
+    "route10",
+    "route22",
+    "route23",
+    "route25",
+    "safari_zone_center",
+    "safari_zone_east",
+    "safari_zone_north",
+    "safari_zone_west",
+    "viridian"
+  ],
+  "changes": "A pond Let's Go draws stood by its own sunk level: a whole tile under Viridian's street, a tile and a half under Celadon's, and Route 22's was brought down by a cap that read a wrongly read shore. Every pond that is not the sea now stands 0.12 under the lowest walked ground of its shore, up as well as down, as ponds do in FireRed: its water, waves, bed and bank faces move with it.",
+  "gains": "every pond just under its shore, not sunk in a pit",
+  "at": "1.2.2"
+}

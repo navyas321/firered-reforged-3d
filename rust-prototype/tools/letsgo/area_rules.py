@@ -38,6 +38,30 @@ def walkable(fm, x, z):
     return 0 <= x < w and 0 <= z < h and fm['tiles'][z][x] not in 'XW'
 
 
+def pond_groups(fm, sea=()):
+    """Rule P (vp-pond-level): the groups (four-neighbour) of FireRed's water cells of `fm` that are a lake or a pond: none of their cells is in `sea` (the
+    water cells that are the one sea, import_letsgo_field.border_sea_cells) and a walked dry cell (neither blocked, water nor ledge) lies beside them, the
+    shore the pond stands under. From FireRed's tiles alone."""
+    tiles = fm['tiles']
+    h, w = len(tiles), len(tiles[0])
+    rest = set(cells_of(fm, 'W')) - set(sea)
+    out = []
+    while rest:
+        group = {rest.pop()}
+        todo = list(group)
+        while todo:
+            x, z = todo.pop()
+            for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                if n in rest:
+                    rest.discard(n)
+                    group.add(n)
+                    todo.append(n)
+        if any(0 <= x + dx < w and 0 <= z + dz < h and walkable(fm, x + dx, z + dz) and tiles[z + dz][x + dx] not in 'WL'
+               for x, z in group for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+            out.append(group)
+    return out
+
+
 def reached(fm, maps=None):
     """VP-GROUND-DESIGN rule F, question 3 (owner D-1287): the cells a walk can reach, the cells of a stretch of cells that are not blocked (water and ledge
     cells are open: one swims, one jumps) that holds a warp, or a border cell where the map `fm` meets another map whose cell across the border is not blocked

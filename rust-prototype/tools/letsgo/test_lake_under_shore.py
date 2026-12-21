@@ -1,4 +1,4 @@
-"""BUG-18d92d0a step 5 (Route 22): a lake that is not the sea never stands above the lowest sample of a walkable cell beside it. Route 22's lake
+"""BUG-18d92d0a step 5 (Route 22), then rule P (vp-pond-level): a lake that is not the sea never stands above the lowest sample of a walkable cell beside it. Route 22's lake
 was lifted with its model to 2.97 over shore cells at 2.56 to 2.79; the land is not raised (that builds a dyke round low ground), the lake comes down."""
 import os
 import sys
@@ -40,12 +40,32 @@ def test_the_cap_reads_the_map_level_added_to_the_samples():
     assert abs(field.lake_cap(g, RES, 0.5, {(1, 1)}, {(0, 1)}) - (2.5 - field.LAKE_UNDER)) < 1e-9
 
 
-def test_the_body_comes_down_by_what_it_stands_over_the_cap_and_never_goes_up():
-    levels = [297.0, 298.0, 311.0]               # model units: Route 22's sheet at 2.97 and its waves above
-    assert gf2glb.capped_shift(levels, [0.0, 0.0], 268.0) == -29.0
-    assert gf2glb.capped_shift(levels, [0.0], 400.0) == 0.0, "a lake already under its shore does not move"
-    assert gf2glb.capped_shift(levels, [-10.0, 0.0], 268.0) == -29.0, "the highest part's move counts: the body is one"
-    assert gf2glb.capped_shift(levels, [5.0], None) == 0.0, "no walkable shore: no cap"
+# ---- rule P (vp-pond-level, owner D-1287 'every pond just under its shore'): a lake stands BANK (0.12) under its lowest walked shore sample, up and down
+
+def test_the_body_goes_to_its_level_both_ways():
+    levels = [250.0, 262.0]                      # model units: Viridian's sheet at 2.50 and its waves
+    assert gf2glb.levelled_shift(levels, [0.0, 0.0], 338.0) == 88.0, "Viridian's pond: shore 3.50, level 3.38, up by 0.88"
+    levels = [297.0, 298.0, 311.0]               # Route 22's sheet at 2.97 and its waves above
+    assert abs(gf2glb.levelled_shift(levels, [0.0, 0.0], 338.0) - 41.0) < 1e-9, "after rule W the shore is 3.50: the lake rises to 3.38, not down to 2.718"
+    assert gf2glb.levelled_shift([300.0, 410.0], [0.0], 200.0) == -100.0, 'a pond over its shore comes down'
+    assert gf2glb.levelled_shift(levels, [5.0, 0.0], 338.0) == 36.0, "the highest part's move counts: the body is one"
+    assert gf2glb.levelled_shift(levels, [5.0], None) == 0.0, 'no walked shore: nowhere in particular'
+
+
+def test_a_pond_already_bank_under_its_shore_does_not_move():
+    # the safari ponds: the wet rules already stand the shore BANK over the water; the grid is rounded to thousandths
+    assert gf2glb.levelled_shift([300.0, 310.0], [0.0], 300.1) == 0.0 and gf2glb.levelled_shift([300.0], [0.0], 299.9) == 0.0
+    g = grid_of({(0, 1): 3.12, (1, 1): 0.0, (2, 1): 3.12})
+    assert abs(field.lake_level(g, RES, 0.0, {(1, 1)}, {(0, 1), (2, 1)}) - 3.0) < 1e-9
+
+
+def test_the_level_is_bank_under_the_lowest_shore_sample_viridian_route_22_celadon():
+    walk = {(0, 1), (2, 1)}
+    g = grid_of({(0, 1): 3.50, (1, 1): 2.50, (2, 1): [3.8, 3.50, 3.8, 3.8]})
+    assert abs(field.lake_level(g, RES, 0.0, {(1, 1)}, walk) - 3.38) < 1e-9, "Viridian and Route 22 after rule W: street 3.50, level 3.38"
+    g = grid_of({(0, 1): 0.0, (1, 1): -1.5, (2, 1): 0.0})
+    assert abs(field.lake_level(g, RES, 0.0, {(1, 1)}, walk) + 0.12) < 1e-9, "Celadon: street 0.00 and a pond that stood at its bed, 1.5 under it"
+    assert field.lake_level(g, RES, 0.0, {(1, 1)}, set()) is None
 
 
 def two_ponds():
@@ -55,32 +75,57 @@ def two_ponds():
     return fm, g
 
 
-def test_each_group_of_water_cells_has_the_cap_of_its_own_shore():
+def test_each_group_of_water_cells_has_the_level_of_its_own_shore():
     fm, g = two_ponds()
-    caps = field.lake_caps(True, fm, g, RES)
-    assert abs(caps[(1, 0)] - (2.0 - field.LAKE_UNDER)) < 1e-9
-    assert abs(caps[(5, 0)] - (5.0 - field.LAKE_UNDER)) < 1e-9, "the other pond's shore is its own"
+    levels = field.lake_levels(True, fm, g, RES)
+    assert abs(levels[(1, 0)] - (2.0 - field.BANK)) < 1e-9
+    assert abs(levels[(5, 0)] - (5.0 - field.BANK)) < 1e-9, "the other pond's shore is its own"
+    assert field.BANK == 0.12
 
 
-def test_only_the_only_group_whose_shore_is_low_comes_down():
-    # one sheet of two parts, both tops at 3.0: the first pond's shore is at 2.0, the second's at 5.0 (above its top, so it keeps its level)
+def test_the_sea_a_river_and_a_plateau_water_are_not_picked():
     fm, g = two_ponds()
-    caps = field.lake_caps(True, fm, g, RES)
-    cap_at = field.lake_cap_at(caps, 0.0, 0.0)
-    levels = {0: [300.0, 300.0], 1: [300.0]}
+    assert field.lake_levels(False, fm, g, RES) == {}, 'the sea (a map whose model draws no lake, or whose water meets the sea) is never levelled'
+
+
+def test_a_pond_whose_shore_is_low_comes_down_and_one_whose_shore_is_high_goes_up():
+    fm, g = two_ponds()
+    level_at = field.lake_level_at(field.lake_levels(True, fm, g, RES), 0.0, 0.0)
+    sheets = {0: [300.0, 300.0], 1: [300.0]}
     centres = {0: (100.0, 0.0), 1: (500.0, 0.0)}
-    extra = gf2glb.lake_shifts(levels, {0: 0.0, 1: 0.0}, centres, cap_at)
-    assert abs(extra[0] - (198.0 - 300.0)) < 1e-6 and extra[1] == 0.0, extra
+    extra = gf2glb.lake_shifts(sheets, {0: 0.0, 1: 0.0}, centres, level_at)
+    assert abs(extra[0] - (188.0 - 300.0)) < 1e-6 and abs(extra[1] - (488.0 - 300.0)) < 1e-6, extra
 
 
-def test_only_a_lake_is_capped():
-    fm, g = two_ponds()
-    assert field.lake_caps(False, fm, g, RES) == {}, "the sea is never capped"
-
-
-def test_the_waves_of_a_pond_come_down_with_its_sheet_and_stay_above_it():
-    cap_at = lambda x, z: 198.0 if x < 300 else None
+def test_the_waves_of_a_pond_move_with_its_sheet_and_stay_above_it():
+    level_at = lambda x, z: 198.0 if x < 300 else None
     levels = {0: [300.0, 300.0], 1: [314.0, 322.0], 2: [300.0]}       # part 1: the waves over part 0's sheet; part 2: the other pond
     centres = {0: (100.0, 0.0), 1: (110.0, 0.0), 2: (500.0, 0.0)}
-    extra = gf2glb.lake_shifts(levels, {0: 0.0, 1: 0.0, 2: 0.0}, centres, cap_at)
+    extra = gf2glb.lake_shifts(levels, {0: 0.0, 1: 0.0, 2: 0.0}, centres, level_at)
     assert extra == {0: -102.0, 1: -102.0, 2: 0.0}, extra
+
+
+# ---- the Setup row: every map on Let's Go's ground with a pond the importer levels (a map none of whose water is the one sea: the gate lake_levels is called under)
+
+def _pond_maps():
+    import register_areas
+    import test_walk_ground as tw
+    maps = register_areas.world()
+    return sorted(m for m in tw.LETSGO_GROUND_MAPS
+                  if not (field.border_sea_cells(maps[m], maps, open_edge=True) & set(field.area_rules.cells_of(maps[m], 'W')))
+                  and field.area_rules.pond_groups(maps[m]))
+
+
+def test_the_pond_row_names_the_maps_with_a_pond_computed_from_firereds_tiles():
+    import json
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery')
+    row = json.load(open(os.path.join(root, 'a-pond-stands-just-under-its-shore.json'), encoding='utf-8'))
+    assert row['at'] == '1.2.2'
+    named = ['celadon', 'fuchsia', 'route10', 'route22', 'route23', 'route25', 'safari_zone_center', 'safari_zone_east', 'safari_zone_north', 'safari_zone_west', 'viridian']
+    assert sorted(row['areas']) == named
+    try:
+        got = _pond_maps()
+    except FileNotFoundError as e:
+        print('skipped:', e)
+        return
+    assert sorted(row['areas']) == got, 'the row is what the rule says, from FireRed\'s tiles'
