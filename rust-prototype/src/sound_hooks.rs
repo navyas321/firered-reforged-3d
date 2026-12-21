@@ -116,6 +116,16 @@ pub const HOOKS: &[(&str, Sound)] = &[
     // vs_seeker.c Task_VsSeeker_2: PlaySE(SE_CONTEST_MONS_TURN) twice during the use; GetVsSeekerResponseInArea: PlaySE(SE_PIN) when a trainer wants a rematch.
     ("seeker.beep", Sound::Effect("SE_CONTEST_MONS_TURN")),
     ("seeker.pin", Sound::Effect("SE_PIN")),
+    // battle_transition.c Mugshot_StartOpponentSlide: PlaySE(SE_MUGSHOT) as an Elite Four member's or the Champion's picture slides in.
+    ("mugshot", Sound::Effect("SE_MUGSHOT")),
+    // trainer_card.c: the card opens (541-543, 583, 642: SE_CARD_OPEN), a press turns it (564, 604: SE_CARD_FLIP) and the turn itself (1787: SE_CARD_FLIPPING).
+    ("card.open", Sound::Effect("SE_CARD_OPEN")),
+    ("card.flip", Sound::Effect("SE_CARD_FLIP")),
+    ("card.flipping", Sound::Effect("SE_CARD_FLIPPING")),
+    // battle_interface.c CreatePartyStatusSummarySprites 1247 (the tray starts), SpriteCB_PartySummaryBall_OnBattleStart 1430 (an empty ball arrives), 1432 (a ball arrives).
+    ("tray.enter", Sound::Effect("SE_BALL_TRAY_ENTER")),
+    ("tray.ball", Sound::Effect("SE_BALL_TRAY_BALL")),
+    ("tray.empty", Sound::Effect("SE_BALL_TRAY_EXIT")),
 ];
 
 /// The hook of a fanfare by FireRed's name (a battle script's `fanfare`), if the table has one.

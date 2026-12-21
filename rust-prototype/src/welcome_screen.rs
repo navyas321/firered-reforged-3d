@@ -23,6 +23,8 @@ use firered_native_prototype::intro::Intro;
 
 /// NIDORAN F, the Pokémon Oak shows (CreateNidoranFSprite), by its model key.
 const NIDORAN_F: &str = "nidoran_f";
+/// NIDORAN F's species number (SPECIES_NIDORAN_F, the intro's species).
+const NIDORAN_F_SPECIES: u16 = 29;
 /// PIKACHU, the Pokémon the adventure pages show in place of FireRed's sprite (oak_speech.c PikachuIntro), by its model key.
 const PIKACHU: &str = "pikachu";
 /// The longest the controls page holds A while the figures' pictures are drawn (s): a model that never draws does not
@@ -159,6 +161,7 @@ pub(super) fn controls(
     mut session: ResMut<Session>,
     time: Res<Time>,
     mut frames: Local<f32>,
+    mut sound: ResMut<super::sound_device::SoundPlayer>,
 ) {
     let typed: Vec<KeyboardInput> = typed.read().cloned().collect();
     let screen = &mut *screen;
@@ -194,6 +197,10 @@ pub(super) fn controls(
             // A text the import lacks: logged; the welcome goes on as FireRed's would without it.
             error!("welcome: {e}");
         }
+    }
+    if welcome.take_cry() {
+        // PlayCry_Normal(INTRO_SPECIES = SPECIES_NIDORAN_F, 0).
+        sound.sounds.cry(NIDORAN_F_SPECIES, firered_native_prototype::sound::CryMode::Normal, 0);
     }
     if welcome.done() {
         if !welcome.guide_only {

@@ -4247,6 +4247,10 @@ pub(super) fn update(
             firered_native_prototype::door_anim::DoorSound::Sliding => "SE_SLIDING_DOOR",
         });
     }
+    // EscalatorWarpEffect_2: PlaySE(SE_ESCALATOR) as the ride starts.
+    if std::mem::take(&mut simulation.game.escalator) {
+        sound.sounds.effect("SE_ESCALATOR");
+    }
     // PlaySpinSound: each step the spinner floor carries him.
     if std::mem::take(&mut simulation.game.spun) {
         sound.sounds.effect("SE_M_RAZOR_WIND2");

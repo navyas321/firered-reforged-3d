@@ -106,6 +106,8 @@ pub struct Welcome {
     /// Only the controls guide, opened again from OPTION: it ends after its last page, and names nobody.
     pub guide_only: bool,
     exit_left: u32,
+    /// NIDORAN F's cry is due (oak_speech.c Task_OakSpeech_IntroducePokemon: `PlayCry_Normal(INTRO_SPECIES, 0)` as "is inhabited far and wide" is printed): the screen takes it.
+    cry_due: bool,
 }
 
 impl Welcome {
@@ -125,6 +127,7 @@ impl Welcome {
             draw,
             guide_only: false,
             exit_left: 0,
+            cry_due: false,
         }
     }
     /// The controls guide alone (OPTION's HELP): its pages, A on the last or B on the first closes it.
@@ -250,6 +253,13 @@ impl Welcome {
     fn turn_page(&mut self) {
         let (said, line) = self.queue.pop_front().unwrap_or_default();
         (self.said, self.line) = (said, line);
+        if said == "gOakSpeech_Text_IsInhabitedFarAndWide" {
+            self.cry_due = true;
+        }
+    }
+    /// Whether NIDORAN F's cry is due now (once, as its page is printed).
+    pub fn take_cry(&mut self) -> bool {
+        std::mem::take(&mut self.cry_due)
     }
     fn go(&mut self, stage: Stage) -> Result<(), String> {
         self.stage = stage;
@@ -384,6 +394,25 @@ mod tests {
             w.press(Key::Name(Press::Type(c))).unwrap();
         }
         w.press(Key::Name(Press::Finish)).unwrap();
+    }
+
+    /// oak_speech.c Task_OakSpeech_IntroducePokemon: NIDORAN F cries as "is inhabited far and wide" is printed, once, and at no other line.
+    #[test]
+    fn nidoran_f_cries_as_its_page_is_printed_once() {
+        let mut w = welcome(false);
+        let mut cries = Vec::new();
+        for _ in 0..64 {
+            if w.asking().is_some() || w.entry.is_some() || w.done() {
+                break;
+            }
+            w.tick(EXIT_FRAMES).unwrap();
+            if w.take_cry() {
+                cries.push(w.said);
+            }
+            w.press(Key::A).unwrap();
+        }
+        assert_eq!(cries, ["gOakSpeech_Text_IsInhabitedFarAndWide"]);
+        assert!(!w.take_cry(), "taken once");
     }
 
     /// The whole welcome as FireRed runs it, one model (no BOY or GIRL): the controls page, three adventure pages
