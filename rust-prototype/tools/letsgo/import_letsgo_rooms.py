@@ -2230,6 +2230,40 @@ class CutColumns(Mapping):
 CUT_KINDS = (3, 4, 7)
 
 
+BODY_KINDS = ("kitchen",)    # kitchen-needs-body: the kinds whose piece is a body with fronts; a row of doors alone is no piece of them
+
+
+def has_top(tris, outline, share=0.25):
+    """kitchen-needs-body: whether the triangles (as `Model.triangles` gives them) hold upward-facing surface of at least `share` of the outline's floor area
+    (outline (x0, x1, z0, z1)): a unit with a counter top or a lid has its body, a row of doors has none."""
+    flat = 0.0
+    for _, f, cols, _nr in tris:
+        a, b, c = (cols[0][v] for v in f)
+        u, w = (b[0] - a[0], b[1] - a[1], b[2] - a[2]), (c[0] - a[0], c[1] - a[1], c[2] - a[2])
+        n = (u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0])
+        length = math.sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2])
+        if length > 0 and abs(n[1]) / length > 0.7:
+            flat += abs(n[1]) / 2
+    return flat >= share * (outline[1] - outline[0]) * (outline[3] - outline[2])
+
+
+def bodied_groups(mdl, groups, kind, fixed):
+    """kitchen-needs-body: of the lump groups a part offers a piece of `kind`, a kitchen's keep only those with a body (a top over their outline): a kitchen
+    piece without a body is no kitchen, and the room's next place (another building's, the kit's) gives its cells a whole one. A room the newest release
+    shipped (`fixed`) keeps its pieces as shipped."""
+    if kind not in BODY_KINDS or fixed:
+        return groups
+    return [g for g in groups if group_has_top(mdl, g)]
+
+
+def group_has_top(mdl, g):
+    """kitchen-needs-body: whether the lump group `g` (an object made by `lump_groups`) has a top over the outline of its lumps."""
+    bone, members = mdl.group_of[g]
+    boxes = [mdl.lumps(bone)[j][0] for j in members]
+    outline = (min(b[0] for b in boxes), max(b[1] for b in boxes), min(b[2] for b in boxes), max(b[3] for b in boxes))
+    return has_top(mdl.objects[g][1], outline)
+
+
 def clip_to_window(tris, window):
     """D-1104: triangles cut by four vertical planes to `window` ((x0, x1), (z0, z1), the model's units; height is never cut). A triangle wholly
     inside is kept as it is, its own vertices untouched; one wholly outside is dropped; one that crosses a plane is clipped (room_cover._clip_poly,
@@ -4203,7 +4237,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                             for rank0, o, _ in list(cands):
                                 part = mdl.objects[o][0] if o in mdl.objects else o
                                 for size in sizes:
-                                    cands += [(rank0, g, mdl.extent([g])) for g in mdl.lump_groups(part, size, contain=not fixed)]
+                                    groups = bodied_groups(mdl, mdl.lump_groups(part, size, contain=not fixed), kind, fixed)
+                                    cands += [(rank0, g, mdl.extent([g])) for g in groups]
                                 # RC-19, a part of mirror twins: each twin is a candidate of its own (one of the Saffron gates'
                                 # two long counters stands for each of FireRed's two counter runs; the whole part, both
                                 # counters with the gate's floor between, is no counter). Not in a shipped room (RC-24).
