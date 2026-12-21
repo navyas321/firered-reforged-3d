@@ -1586,6 +1586,36 @@ def fence_fills_to_run(path, fm, ground):
     return fence_run.to_run(path, lambda x, z: not (0 <= x < w and 0 <= z < h) or area_rules.walkable(fm, x, z), ground, lambda own: scenery_kinds.kind(own) == 'fence')
 
 
+def cached(fn):
+    """A function of no arguments that runs once and gives the same answer after (the area's rest-of-models read, asked by more than one step)."""
+    box = []
+
+    def run():
+        if not box:
+            box.append(fn())
+        return box[0]
+    return run
+
+
+def give_low_things(fills, lows, wanted):
+    """plain-blocks: of the fills of rock or fence cells that `wanted` names, each takes the LOW thing `lows` (area_rules.LowFills) picks for its cell: its source, scale and
+    size replaced, `low` set. A cell no low thing fits is left as it was. -> the set of cells that took one."""
+    took = set()
+    for f in fills:
+        if f['kind'] not in ('rock', 'fence') or f.get('low') or not wanted(f):
+            continue
+        pick = lows.pick(f['cell'][0], f['cell'][1], f['kind'])
+        if pick is None:
+            continue
+        was = 'nosource' if f['source'] is None else 'placed'
+        for k in ('stretch', 'mound', 'mound_fallback', 'shrunk', 'intrudes', 'dropped'):
+            f.pop(k, None)
+        f.update(pick)
+        f['was'] = was
+        took.add(tuple(f['cell']))
+    return took
+
+
 def fills_on_ways(fm, ground, ways, other_tris, fill_tris):
     """S-3, measured as drawn: the fills to drop so that none stands on a cell one walks on or covers a way in. A cell
     is covered when half or more of its samples hold geometry between HIGH and head height (any height above HIGH on a
@@ -5664,6 +5694,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         got = [(n, area_things(models, table_rows[n])) for n in names]
         log(f"{mid}: a cell no thing of the map or of its neighbours fills: the other models of its area are read ({len(names)}: {', '.join(names) or 'none'})")
         return [(n, v[0]) for n, v in got], [(n, v[1]) for n, v in got]
+    rest_of_the_area = cached(rest_of_the_area)      # plain-blocks: read once for the fills and the low things
     clock.mark('fill_pool')
     # BUG-b63569f9 (D-1174, M-1): an outdoor stone cell Let's Go leaves bare takes a mound (a whole rock stretched up to MOUND_HIGH); a cave's cells, and a
     # cell D-260 lowered (it already holds a Let's Go thing), keep today's fill.
@@ -5763,7 +5794,17 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # BL-3283: an entry with no Let's Go building has FireRed's building drawn behind its door by the game (kit pieces): no
     # fill (a Let's Go tree) stands through it.
     kit_body = door_rule.kit_body_cells(fm, maps, report.get('no_building', []))
-    sources = place_fills(kit_body)
+    # plain-blocks (1.3.1): on a map that keeps Let's Go's own ground, a blocked rock or fence cell the import would draw nothing on (no donor fits it, it lies in the plain body of
+    # a building the game draws no slab for, or, below, its fill is dropped because it lay over a cell one walks on) takes a LOW thing of the map's own, inside its own cell.
+    lows = None if firered else area_rules.LowFills(fm, things_by_model, rocks_by_model, lambda x, z: terrain.sample(res, grid, x, z), more=rest_of_the_area)
+    given = set()
+    if lows is not None:
+        plain = door_rule.plain_body_cells(fm, maps, report.get('no_building', []), [b_[:4] for b_ in heights['buildings']])
+        given = give_low_things(heights['fill'], lows, lambda f: f['source'] is None or tuple(f['cell']) in plain)
+        if given:
+            log(mid, 'blocked cells that take a low thing of the map: %d (no donor %d, plain building body %d)' % (
+                len(given), sum(1 for f in heights['fill'] if f.get('low') and tuple(f['cell']) in given and f.get('was') == 'nosource'), len(given & plain)))
+    sources = place_fills(kit_body - given)
     # pewter-ledge-corner (1.3.1): where two runs of the model's cliff stop short of each other, their cross-sections are carried to where they meet (ledge_corner)
     cliff_bridges, cliff_bridge_tris = ledge_corner.sources([os.path.join(out, os.path.basename(e['path'])) for e in entries_out if not e.get('fills') and e['path'].endswith('.glb')], models.work, mid)
     if cliff_bridges:
@@ -5776,10 +5817,15 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         dropped = fills_on_ways(fm, ground_final, ways, others, fill_triangles(sources, cave)) if sources else set()
         if dropped:
             for f in heights['fill']:
-                if tuple(f['cell']) in dropped:
+                if tuple(f['cell']) in dropped and not f.get('low'):
                     f['dropped'] = True
-            sources = place_fills(dropped | kit_body)
-            log(mid, 'fills dropped because they stood on a cell one walks on or over a way in:', len(dropped))
+            now = give_low_things(heights['fill'], lows, lambda f: tuple(f['cell']) in dropped and not f.get('low')) if lows is not None else set()
+            given |= now
+            for f in heights['fill']:
+                if tuple(f['cell']) in now:
+                    f.pop('dropped', None)
+            sources = place_fills((dropped - now) | (kit_body - given))
+            log(mid, 'fills dropped because they stood on a cell one walks on or over a way in:', len(dropped), '(%d of them take a low thing of the map)' % len(now))
         if sources or cliff_bridges:
             glb_merge.merge(sources + cliff_bridges, fills_path)
             cut_run = fence_fills_to_run(fills_path, fm, fill_ground)      # route8-fence-bits: a fence fill stays on its own cell run
