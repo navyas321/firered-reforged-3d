@@ -40,6 +40,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Cave walls:** a cave wall's flat top fades with the camera, as the rest of the wall does.
 - **Cave ladders stand in an open shaft,** against the far edge of the hole as in Let's Go's own caves, in the caves Setup makes by rule (Lost Cave, Navel Rock, Mt. Ember, Icefall Cave and the other made caves). Where two rock walls of different height stand side by side, as on Icefall Cave 1F's terraces, the step between them has a face.
 - **Diglett's Cave:** the ground round a ladder is floor, and only the ladder's own cell stays open.
+- **Land past a map's edge has a bank at each step** between two neighbouring pieces of it, so no sky shows through the drop, as at Vermilion City's harbour looking west.
 - **The sea past a map's edge** wears the map's own water.
 - **One Island:** the Sevii bed has its steps, and the rock has its side over the next map's land.
 - **Cerulean Cave 1F:** bank faces look toward the water, and the pool's rim keeps its sheet and has a bed.
