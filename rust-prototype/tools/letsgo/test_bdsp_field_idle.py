@@ -63,3 +63,32 @@ def test_the_entry_carries_the_choice_only_where_there_is_one(tmp_path):
     plain = tmp_path / 'p.glb'
     glb(str(plain), {'Idle': 0.0, 'Walk': 0.5})
     assert st.field_idle_fields(open(plain, 'rb').read()) == {}
+
+
+def test_the_refresh_writes_field_idle_on_made_files_for_a_flier_and_not_for_a_walker_and_twice_changes_nothing(tmp_path, monkeypatch):
+    """A row that names "numbers" (bd-fliers-field-idle): the made models are measured again, no game file is opened."""
+    import bdsp_import as bi
+    monkeypatch.setenv('FR3D_IMPORT_WORKERS', '1')
+    assets = tmp_path / 'assets'
+    entries = []
+    for key, lows in (('flier', {'Idle': 0.0, 'Walk': 0.5, 'FieldIdle': 0.5}), ('walker', {'Idle': 0.5, 'Walk': 0.5, 'FieldIdle': 0.0}), ('plain', {'Idle': 0.0, 'Walk': 0.5})):
+        d = assets / 'models' / key
+        d.mkdir(parents=True)
+        glb(str(d / (key + '.glb')), lows)
+        entries.append(dict(key=key, bd_key=key, file='models/%s/%s.glb' % (key, key), source='bdsp', clips=sorted(lows), clip_speed=[0.0, 1.0, 2.0], field_idle=(key == 'walker')))
+    entries.append(dict(key='lg', source='letsgo', file='models/lg/lg.glb'))
+    (assets / 'models' / 'slice-models.json').write_text(json.dumps(entries))
+    import bdsp_measure as bm
+    monkeypatch.setattr(bm, 'own_height', lambda path: 1.0)     # the size and stride are not what this tests: the models here are one triangle
+    monkeypatch.setattr(st, 'measured_fields', lambda *a, **k: {})
+    opened = []
+    monkeypatch.setattr(bi, 'read_kind', lambda *a: opened.append(a), raising=False)
+    assert bi.refresh_numbers(str(assets)) == 3
+    made = {e['key']: e for e in json.loads((assets / 'models' / 'slice-models.json').read_text())}
+    assert made['flier']['field_idle'] is True
+    assert made['walker']['field_idle'] is False, 'a stale flag is written again from the model'
+    assert 'field_idle' not in made['plain'], 'no field idle clip: no flag'
+    assert 'field_idle' not in made['lg'] and opened == []
+    before = (assets / 'models' / 'slice-models.json').read_text()
+    assert bi.refresh_numbers(str(assets)) == 3
+    assert (assets / 'models' / 'slice-models.json').read_text() == before, 'idempotent'

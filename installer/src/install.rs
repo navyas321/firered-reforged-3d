@@ -381,6 +381,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         .collect();
     let lg_pokemon = lg_groups.iter().any(|g| g.group == "letsgo_pokemon");
     let mut bd_remade = false;
+    let mut bd_row_refreshed = false;
     let bd_groups = plan.bdsp.as_ref().map(|_| crate::notes::to_make(&plan.dir, "Brilliant Diamond", &bd_sources, plan.again.bdsp)).unwrap_or_default();
     let names = |groups: &[crate::notes::Recipe]| groups.iter().map(|g| g.group.as_str()).collect::<Vec<_>>().join(", ");
     let needs_tools = !rom_groups.is_empty() || !lg_groups.is_empty() || !bd_groups.is_empty();
@@ -434,10 +435,12 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
     if let Some(bd) = &plan.bdsp {
         cx.part(index, State::Running, "");
         // Rows the install lacks that change nothing it holds (areas "none") are only noted: the group is made for no kind at all.
-        let kinds: Option<Vec<String>> = bd_groups.first().and_then(|g| g.areas.clone());
-        let nothing = bd_groups.is_empty() || kinds.as_ref().is_some_and(|k| k.is_empty());
+        let step = bd_step(bd_groups.first().and_then(|g| g.areas.clone()), bd_groups.is_empty());
+        let (kinds, nothing, row_refresh) = (step.kinds, !step.import, step.refresh);
         cx.mark(&if bd_groups.is_empty() {
             "Brilliant Diamond: already made from these files by this version; nothing to make".to_string()
+        } else if nothing && row_refresh {
+            format!("Brilliant Diamond: {} is written on the models already made; no game file opened, no model made again", names(&bd_groups))
         } else if nothing {
             format!("Brilliant Diamond: {} changes nothing already made; noted, no model made again", names(&bd_groups))
         } else if let Some(k) = &kinds {
@@ -447,6 +450,9 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         });
         bd_remade = !nothing;
         let result = if nothing { Ok(()) } else { tools.clone().and_then(|_| import_bdsp(bd, &plan.dir, &work, &mut cx, kinds.as_deref())) };
+        // A row written on the models already made (their numbers measured again): no game file is opened, no model is made again.
+        let result = result.and_then(|_| if row_refresh { tools.clone().and_then(|_| refresh_bdsp_numbers(&plan.dir, &work, &mut cx)) } else { Ok(()) });
+        bd_row_refreshed = row_refresh && result.is_ok();
         if result.is_ok() {
             let made: Vec<_> = bd_groups.iter().map(|g| crate::notes::note(&g.group, bd_sources.clone(), "")).collect();
             if let Err(e) = crate::notes::write(&plan.dir, &made) {
@@ -463,7 +469,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         finish_part(&mut cx, index, result, if nothing { ALREADY_ADDED } else { "The Pokémon beyond the first 151 are ready." });
         index += 1;
     }
-    if bd_numbers_need_refresh(lg_pokemon, bd_remade, &plan.dir) {
+    if !bd_row_refreshed && bd_numbers_need_refresh(lg_pokemon, bd_remade, &plan.dir) {
         // Not a failure of the install when it cannot: the models keep the numbers they have.
         cx.mark("Brilliant Diamond: sizes and strides written again from the models already made");
         if let Err(e) = tools.clone().and_then(|_| refresh_bdsp_numbers(&plan.dir, &work, &mut cx)) {
@@ -565,6 +571,21 @@ fn bd_numbers_need_refresh(lg_pokemon_made: bool, bd_made: bool, dir: &Path) -> 
             .ok()
             .and_then(|t| serde_json::from_str::<Vec<serde_json::Value>>(&t).ok())
             .is_some_and(|list| list.iter().any(|e| e["source"] == "bdsp" && e["bd_key"].is_string()))
+}
+
+/// What Setup does for Brilliant Diamond given the areas `to_make` found: the kinds to make again (None: the whole group), whether the importer runs at
+/// all, and whether the models already made are measured again (a row that names `numbers`: no game file opened).
+pub struct BdStep {
+    pub kinds: Option<Vec<String>>,
+    pub import: bool,
+    pub refresh: bool,
+}
+
+fn bd_step(areas: Option<Vec<String>>, no_group: bool) -> BdStep {
+    let refresh = areas.as_ref().is_some_and(|a| a.iter().any(|x| x == crate::notes::REFRESH_AREAS));
+    let kinds = areas.map(|a| a.into_iter().filter(|x| x != crate::notes::REFRESH_AREAS).collect::<Vec<_>>());
+    let import = !no_group && !kinds.as_ref().is_some_and(|k| k.is_empty());
+    BdStep { kinds, import, refresh }
 }
 
 /// `bdsp_import.py --refresh-numbers`: the drawn size and the stride of each Brilliant Diamond model measured again on its own file, with Let's Go's
@@ -2205,6 +2226,22 @@ mod tests {
 
     /// Proposal 8 (the coordinator's C): Brilliant Diamond is not made again because Let's Go's Pokémon were; its sizes and strides are written again
     /// from the models it already has, only when Let's Go's were made and its own were not and the game holds some.
+    #[test]
+    fn a_row_that_names_numbers_makes_setup_refresh_the_made_models_and_run_no_import() {
+        let w = |l: &[&str]| Some(l.iter().map(|x| x.to_string()).collect::<Vec<_>>());
+        let s = super::bd_step(w(&["numbers"]), false);
+        assert!(s.refresh && !s.import && s.kinds == Some(vec![]), "the refresh alone: no kind made again, the importer never runs");
+        let s = super::bd_step(w(&["282", "351", "numbers"]), false);
+        assert!(s.refresh && s.import && s.kinds == w(&["282", "351"]), "kinds beside it are made, then the refresh");
+        let s = super::bd_step(w(&["282"]), false);
+        assert!(!s.refresh && s.import);
+        let s = super::bd_step(Some(vec![]), false);
+        assert!(!s.refresh && !s.import, "the none row: nothing at all");
+        let s = super::bd_step(None, false);
+        assert!(!s.refresh && s.import && s.kinds.is_none(), "the whole group");
+        assert!(!super::bd_step(None, true).import, "no group: nothing");
+    }
+
     #[test]
     fn brilliant_diamonds_numbers_are_refreshed_only_when_lets_gos_pokemon_were_made_and_its_own_were_not() {
         let dir = std::env::temp_dir().join(format!("fr3d-bd-refresh-{}", std::process::id()));
