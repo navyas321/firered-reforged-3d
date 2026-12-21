@@ -1372,7 +1372,7 @@ def hand_part(mdl, part_name, cells, contain=True):
         return by_name[part_name]
     lump = re.fullmatch(r"(.+)#lumps(\d+)", part_name)
     if lump and lump.group(1) in by_name:
-        groups = mdl.lump_groups(by_name[lump.group(1)], cells, contain=contain)
+        groups = mdl.lump_groups(by_name[lump.group(1)], cells, contain=contain, figures=False)   # a row names the groups the heap rule makes, as it did
     else:
         obj = re.fullmatch(r"(.+)#(\d+)", part_name)
         groups = mdl.split(by_name[obj.group(1)]) if obj and obj.group(1) in by_name else []
