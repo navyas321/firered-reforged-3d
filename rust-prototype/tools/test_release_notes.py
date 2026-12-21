@@ -35,11 +35,13 @@ assert (root / '.github/ISSUE_TEMPLATE/problem.yml').exists() and len(list((root
 print('release notes and support: ok')
 
 # The next release's notes (.github/release/NOTES-NEXT.md): the version is the owner's, so the file holds the placeholder <version> and is renamed to
-# NOTES-<version>.md at the cut (tools/release.sh publishes a whole NOTES-<version>.md over NOTES.md). It keeps the form of the last notes.
-nxt = read('.github/release/NOTES-NEXT.md')
-assert nxt.startswith('## FireRed Reforged 3D <version> for Windows'), 'the next notes name <version> in their title'
-assert "### What's new in <version>" in nxt and '{MORE}' not in nxt, 'the next notes have their What\'s new section'
-for heading in ('### What you get', '### What you need', '### Known problems', '### Report a problem', '### What comes in 1.x'):
-    assert heading in nxt, 'the next notes lack %r' % heading
-assert kf.notes_section().rstrip('\n') in nxt, 'the next notes\' Known problems differs from docs/known-faults.json'
-assert not re.search(r'\b(BL|BUG|LG|D|MO)-\d|PR #|#\d{4}\b', nxt), 'the next notes name an internal id or a PR number'
+# NOTES-<version>.md at the cut (tools/release.sh cut does it, through tools/notes-next-to-version.sh, and publishes the whole NOTES-<version>.md over NOTES.md). It keeps
+# the form of the last notes. After the cut the file is gone and this part has nothing to read: the release's own notes are then NOTES.md, checked above.
+if (root / '.github/release/NOTES-NEXT.md').exists():
+    nxt = read('.github/release/NOTES-NEXT.md')
+    assert nxt.startswith('## FireRed Reforged 3D <version> for Windows'), 'the next notes name <version> in their title'
+    assert "### What's new in <version>" in nxt and '{MORE}' not in nxt, 'the next notes have their What\'s new section'
+    for heading in ('### What you get', '### What you need', '### Known problems', '### Report a problem', '### What comes in 1.x'):
+        assert heading in nxt, 'the next notes lack %r' % heading
+    assert kf.notes_section().rstrip('\n') in nxt, 'the next notes\' Known problems differs from docs/known-faults.json'
+    assert not re.search(r'\b(BL|BUG|LG|D|MO)-\d|PR #|#\d{4}\b', nxt), 'the next notes name an internal id or a PR number'
