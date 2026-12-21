@@ -1309,8 +1309,9 @@ def lowest_water(files, heights):
 
 
 def GROUND(own):
-    """W2's cut: the ground (`scenery_kinds.is_ground`), never a tree, hedge or boulder standing on it."""
-    return scenery_kinds.is_ground(own) and scenery_kinds.standing_piece(own) is None
+    """W2's cut: the ground (`scenery_kinds.is_ground`), never a tree, hedge or boulder standing on it. A sand face counts (route21-sand-wedges): Let's Go's
+    flat sand beside a slab of the sea stood half over FireRed's water, a wedge over the slab's top and out over the sea; it is cut at the cells' edges like any ground."""
+    return (scenery_kinds.is_ground(own) or own.startswith('sand')) and scenery_kinds.standing_piece(own) is None
 
 
 def PAST(own):
