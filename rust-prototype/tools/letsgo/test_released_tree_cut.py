@@ -256,10 +256,11 @@ def test_the_workers_cut_the_same_files_and_say_the_same_lines_in_the_same_order
 
     class Models:
         def __init__(self, romfs=None, work=None):
-            if work:
-                os.makedirs(work, exist_ok=True)
+            self.work = work
 
         def get(self, area, name, root):
+            if self.work:
+                open(os.path.join(self.work, name + '.gfbmdl'), 'wb').close()      # the real Models.get writes the model there and does not make the folder: the worker's start does
             return dict(name=name, root=root)
 
         def aparts(self, rec):
