@@ -3651,6 +3651,12 @@ fn cut_piece_of(centre: Vec3, side: firered_native_prototype::rooms::Side, lw: f
     let (w, d) = if matches!(side, Side::South | Side::North) { (lw, ld) } else { (ld, lw) };
     (top > CHEST).then(|| CutPiece { rect: footprint(centre, Vec3::new(w, 0., d)), top, hidden: false })
 }
+/// How far a thing hung on a wall may stand out of it before it counts as furniture for the camera's cut: a notice, a window, a poster is a few hundredths deep;
+/// an elevator door's car is two units, a shutter's box half a unit.
+pub(super) const WALL_PIECE_PROUD: f32 = 0.3;
+pub(super) fn stands_out_of_its_wall(depth: f32) -> bool {
+    depth > WALL_PIECE_PROUD
+}
 fn animate_piece(piece: &mut EntityCommands, art: &models::RoomPiece) {
     if let Some(d) = &art.anim {
         piece.insert(super::scene_anim::SceneAnimRoot { data: d.clone(), bound: None, clock_start: Some(0.) }).observe(super::scene_anim::ready);
@@ -3991,7 +3997,9 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         }
         let mut piece = c.spawn((geo(), SceneRoot(scene), Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale)));
         animate_piece(&mut piece, art);
-        if let Some(cut) = (p.class == Class::Piece && p.stairs.is_none()).then(|| cut_piece_of(at + origin(), side, art_size.x * scale.x, art_size.z * scale.z, art.bottom + art_size.y)).flatten() {
+        // elevator-door-cut: a thing hung on a wall that stands out of it (an elevator door's car, a shutter's box) is as much in the way as furniture.
+        let proud = p.class == Class::Wall && stands_out_of_its_wall(art_size.z * scale.z);
+        if let Some(cut) = ((p.class == Class::Piece || proud) && p.stairs.is_none()).then(|| cut_piece_of(at + origin(), side, art_size.x * scale.x, art_size.z * scale.z, if proud { at.y } else { 0. } + art.bottom + art_size.y)).flatten() {
             carriers.push(cut);
             piece.insert(cut);
         } else if p.class == Class::Piece && p.stairs.is_none() {
@@ -7791,6 +7799,18 @@ mod tests {
         }
         eprintln!("{} of {} built rooms have such a piece: {hit:?}", hit.len(), rooms_seen);
         assert!(hit.iter().any(|id| id == "celadon_condo_3f"), "Celadon condo 3F, the room the rule is made for");
+    }
+
+    /// elevator-door-cut: Rocket Hideout B2F, RED at (25, 16), the eye at (29.2, 3.03, 16): the elevator door's car (cells 27 to 29, 15 and 16, 2.31 high) stands
+    /// between the lens and him and is cut; a notice or a window hung on a wall (a few hundredths deep) is no piece for the cut, a shutter's box is.
+    #[test]
+    fn a_hung_thing_that_stands_out_of_its_wall_is_cut_like_a_piece() {
+        use firered_native_prototype::rooms::Rect;
+        let door = Rect { lo: [26.5, 14.5], hi: [29.5, 16.5] };
+        let (eye, head) = (Vec3::new(29.2, 3.03, 16.), Vec3::new(25., 1.15, 16.));
+        assert_eq!(cut_pieces(&[(door, 2.31)], &[false], eye, head), vec![true], "the door's car hides RED whole");
+        assert!(stands_out_of_its_wall(2.05) && stands_out_of_its_wall(0.5), "an elevator door's car and a shutter's box");
+        assert!(!stands_out_of_its_wall(0.2) && !stands_out_of_its_wall(0.03) && !stands_out_of_its_wall(0.0), "a window, a notice, a picture");
     }
 
     /// celadon-rooms-2: RED in an aisle between two tall shelves (their sides 0.5 from his middle), the eye 2.4 to 4.6 behind him, turned 0 to 3 degrees: neither
