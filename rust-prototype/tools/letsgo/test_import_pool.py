@@ -470,6 +470,48 @@ def test_a_part_that_fails_stops_the_run():
             raise AssertionError('a failed part must stop the run')
 
 
+def _three_parts(root, keep_going, monkeypatch):
+    """Three one-map parts x, y, z; y exits 3 after a moment, z is beside y (so z waits for y). Each part that ends well leaves `<map>_0.glb`."""
+    out, work = os.path.join(root, 'out'), os.path.join(root, 'work')
+    os.makedirs(out)
+    os.makedirs(work)
+    lines = []
+
+    def launch(index, part, part_out, part_work, base):
+        code = ('import sys, time; time.sleep(0.3); open(%r + "/" + %r + "_0.glb", "wb").write(b"g"); sys.exit(%d)'
+                % (part_out.replace('\\', '/'), part[0], 3 if part[0] == 'y' else 0))
+        return subprocess.Popen([sys.executable, '-I', '-c', code], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if keep_going:
+        monkeypatch.setenv('FR3D_FIELD_KEEP_GOING', '1')
+    else:
+        monkeypatch.delenv('FR3D_FIELD_KEEP_GOING', raising=False)
+    err = None
+    try:
+        field_parts.run_parts([['x'], ['y'], ['z']], {'y': {'z'}, 'z': {'y'}}, out, work, launch, say=lines.append, workers=3)
+    except subprocess.CalledProcessError as e:
+        err = e
+    return out, work, lines, err
+
+
+def test_keep_going_makes_the_other_parts_and_raises_once_at_the_end_naming_the_failed_map(monkeypatch):
+    # FR3D_FIELD_KEEP_GOING=1 (the dev line import sets it; Setup never does): a failed part does not end the run
+    with tempfile.TemporaryDirectory() as root:
+        out, work, lines, err = _three_parts(root, True, monkeypatch)
+        assert err is not None and err.returncode == 3 and 'y' in str(err.cmd)
+        assert sorted(f for f in os.listdir(out) if f.endswith('_0.glb')) == ['x_0.glb', 'z_0.glb'], 'the other two parts are made (z waited for y and went on)'
+        assert 'field: FAILED y rc 3' in lines
+        assert json.load(open(os.path.join(work, 'field-failed.json'))) == ['y']
+
+
+def test_without_keep_going_a_failed_part_stops_the_run_as_before(monkeypatch):
+    with tempfile.TemporaryDirectory() as root:
+        out, work, lines, err = _three_parts(root, False, monkeypatch)
+        assert err is not None and err.returncode == 3
+        assert not os.path.exists(os.path.join(work, 'field-failed.json'))
+        assert not any(l.startswith('field: FAILED') for l in lines)
+        assert 'z_0.glb' not in os.listdir(out), 'the part that waits for the failed one is never made'
+
+
 # ---- the stages ----
 def load(name):
     spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, name + '.py'))

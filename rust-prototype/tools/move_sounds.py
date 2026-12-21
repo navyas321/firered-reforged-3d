@@ -810,7 +810,10 @@ def effect_class_firered(effect, power):
     e = effect.replace('EFFECT_', '')
     if re.search(r'(RESTORE_HP|SOFTBOILED|MORNING_SUN|SYNTHESIS|MOONLIGHT|REST|HEAL|ABSORB|DREAM_EATER|LEECH_SEED|DRAIN)', e):
         return 'heal'
-    if re.search(r'(WEATHER|RAIN_DANCE|SUNNY_DAY|SANDSTORM|HAIL|SPIKES|REFLECT|LIGHT_SCREEN|MIST|SAFEGUARD|MUD_SPORT|WATER_SPORT|'
+    # D-1280 (Q3): a move that sets the weather pairs with one that sets the weather (SNOWSCAPE and CHILLY RECEPTION with HAIL), apart from the other field effects.
+    if re.search(r'(WEATHER|RAIN_DANCE|SUNNY_DAY|SANDSTORM|HAIL)', e):
+        return 'weather'
+    if re.search(r'(SPIKES|REFLECT|LIGHT_SCREEN|MIST|SAFEGUARD|MUD_SPORT|WATER_SPORT|'
                  r'GRAVITY|TRICK_ROOM)', e):
         return 'field'
     if power == 0:
@@ -829,7 +832,9 @@ def effect_class_showdown(row, power):
     keys = row['keys']
     if keys & {'heal', 'drain'}:
         return 'heal'
-    if keys & {'sideCondition', 'weather', 'terrain', 'pseudoWeather', 'slotCondition'}:
+    if 'weather' in keys:
+        return 'weather'
+    if keys & {'sideCondition', 'terrain', 'pseudoWeather', 'slotCondition'}:
         return 'field'
     if power == 0:
         if 'boosts' in keys:

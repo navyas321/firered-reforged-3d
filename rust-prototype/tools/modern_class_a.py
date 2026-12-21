@@ -22,13 +22,13 @@ import sys
 from pathlib import Path
 
 # Moves without code in the simulator that still need a SPECIALS row (a heal for the user's side; a poison with a stat change).
-NO_CODE_SPECIALS = {'lifedew', 'toxicthread'}
+NO_CODE_SPECIALS = {'lifedew', 'toxicthread', 'snowscape'}
 STAT = {'atk': 'ATTACK', 'def': 'DEFENSE', 'spe': 'SPEED', 'spa': 'SPECIAL_ATTACK', 'spd': 'SPECIAL_DEFENSE',
         'accuracy': 'ACCURACY', 'evasion': 'EVASION'}
 # Effects the engine authors itself (battle_data.rs: BattleScript_ModernOwn and the like), not FireRed's.
 # added-moves-shields-guards: a status move's one raise of three stages on its user (the simulator's boost of 3, "rose drastically!") is
 # EFFECT_<STAT>_UP_3, the engine's BattleScript_Modern<Stat>Up3 (FireRed's EFFECT_<STAT>_UP_2 script with 3 for its 2).
-MODERN_EFFECTS = {'EFFECT_MODERN_OWN', 'EFFECT_MODERN_COPYCAT', 'EFFECT_MODERN_FIXED', 'EFFECT_MODERN_PHANTOM', 'EFFECT_MODERN_DEFOG', 'EFFECT_MODERN_FLOWER_SHIELD', 'EFFECT_SPECIAL_ATTACK_DOWN_2', 'EFFECT_MODERN_ON_HIT', 'EFFECT_MODERN_TOXIC_THREAD', 'EFFECT_MODERN_SHED_TAIL'} | {f'EFFECT_{s}_UP_3' for s in STAT.values()}
+MODERN_EFFECTS = {'EFFECT_MODERN_OWN', 'EFFECT_MODERN_COPYCAT', 'EFFECT_MODERN_FIXED', 'EFFECT_MODERN_PHANTOM', 'EFFECT_MODERN_DEFOG', 'EFFECT_MODERN_FLOWER_SHIELD', 'EFFECT_SPECIAL_ATTACK_DOWN_2', 'EFFECT_MODERN_ON_HIT', 'EFFECT_MODERN_TOXIC_THREAD', 'EFFECT_MODERN_SNOWSCAPE', 'EFFECT_MODERN_CHILLY_RECEPTION', 'EFFECT_MODERN_SHED_TAIL'} | {f'EFFECT_{s}_UP_3' for s in STAT.values()}
 # FireRed's stat ids (include/constants/battle.h STAT_ATK ... STAT_EVASION), for MA-3 part 2's extra changes.
 STAT_ID = {'atk': 1, 'def': 2, 'spe': 3, 'spa': 4, 'spd': 5, 'accuracy': 6, 'evasion': 7}
 # Showdown's order of a move's boosts (its boost table's key order), which the lines follow.
@@ -467,6 +467,9 @@ SPECIALS = [
     (r"pokemon\.timesAttacked", 'EFFECT_HIT', ('formula', 'rage_fist')),
     # AXE KICK: 30% confusion; when the move is used and reaches no target the user loses half its most HP (field `crash`, engine: row_after).
     (r"this\.dex\.conditions\.get\('Axe Kick'\)", 'EFFECT_CONFUSE_HIT', ('crash', [1, 2])),
+    # D-1280, D-1287 (design GEN9-EIGHT-MOVES sections 6 and 7): snow beside hail; CHILLY RECEPTION is SNOWSCAPE then U-TURN's leaving.
+    (r'name: "Snowscape"', 'EFFECT_MODERN_SNOWSCAPE', ('own', 'snowscape')),
+    (r'name: "Chilly Reception"', 'EFFECT_MODERN_CHILLY_RECEPTION', (('own', 'chilly_reception'), ('self_switch', True))),
     (r"lastDamagedBy\.damage \* 1\.5", 'EFFECT_MODERN_FIXED', (('own', 'metal_burst'), ('test', 'metal_burst'), ('power', 1))),
     # FLING: the power is the thrown item's (data/fling-powers.json), the item lost, its effect on the target after the hit.
     (r"item\.fling\.basePower", 'EFFECT_HIT', (('test', 'fling'), ('formula', 'fling'), ('after', 'fling'), ('power', 1))),
