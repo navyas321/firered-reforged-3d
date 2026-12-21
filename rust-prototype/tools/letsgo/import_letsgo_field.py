@@ -6866,10 +6866,15 @@ def over_neighbour_pass(out, manifest, maps_, mids, log=print):
     for m in sorted(manifest):
         if (mids is not None and m not in mids) or m not in maps_ or (MAPS.get(m) or {}).get('released'):
             continue
-        if not any(c['map'] in maps_ for c in maps_[m].get('connections') or ()) or heights.get(m) is None:
+        if heights.get(m) is None:
             continue
         owners = {}
-        level_of = over_neighbour.levels(maps_[m], maps_, heights, owners=owners)
+        level_of = over_neighbour.levels(maps_[m], maps_, heights, owners=owners) if any(c['map'] in maps_ for c in maps_[m].get('connections') or ()) else {}
+        # route6-under-saffron: a map the game draws beside this one but FireRed does not connect (view_set): all of this map's pieces over its cells go
+        far = {}
+        for c, lv in over_neighbour.unconnected_levels(maps_[m], maps_, m, owners=far).items():
+            if c not in level_of:
+                level_of[c], owners[c] = lv, far[c]
         if not level_of:
             continue
         files = [os.path.join(out, os.path.basename(e['path'])) for e in manifest[m]['scenes']
@@ -6877,7 +6882,13 @@ def over_neighbour_pass(out, manifest, maps_, mids, log=print):
         cut, trees = 0, 0
         for nb in sorted(set(owners.values())):
             sub = {c: lv for c, lv in level_of.items() if owners[c] == nb}
-            n = sum(wet_rules.cut_ground(f, sub, which=seam_cut_material) for f in files)
+            far_nb = nb not in {c['map'] for c in maps_[m].get('connections') or ()}
+            if far_nb:
+                ground = wet_rules.GroundAt(files).at
+                for f in files:
+                    gone, _ = wet_rules.take_trees(f, sub, ground, kinds=('tree', 'hedge', 'boulder'))
+                    trees += len(gone)
+            n = sum(wet_rules.cut_ground(f, sub, which=(lambda own: True) if far_nb else seam_cut_material) for f in files)
             if n:
                 cut += n
                 ground = wet_rules.GroundAt(files).at
