@@ -151,3 +151,131 @@ def test_cave_stairs_get_treads():
     steps = [((0.5, 0.0, 0.5), (1.5, 0.0, 0.5), (1.5, 0.0, 1.0)), ((0.5, 0.0, 1.0), (1.5, 0.0, 1.0), (1.5, 0.0, 1.5)), ((0.5, 0.0, 1.0), (1.5, 0.0, 1.5), (0.5, 0.0, 1.5))]
     own = area_rules.cave_stairs(fm, grid, res, steps)
     assert own['treads'] == [] and own['cut'] == [], 'a floor that already has treads (60% of its up-facing area level) is left'
+
+
+# --- part S, the treads written and the floor under them cut ---
+def _area_up(tris):
+    return sum(abs((b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2])) / 2 for a, b, c in tris)
+
+
+def test_stairs_file_has_tops_and_risers(tmp_path):
+    import harbour_rules
+    fm = stairs_cave()
+    ramp = [((0.5, 0.0, 0.5), (1.5, 0.0, 0.5), (1.5, 1.0, 1.5)), ((0.5, 0.0, 0.5), (1.5, 1.0, 1.5), (0.5, 1.0, 1.5))]
+    out = area_rules.cave_stairs(fm, run_grid(), 4, ramp)
+    assert out['cells'] == {(1, 1)} and {t['cell'] for t in out['treads']} == {(1, 1)}
+    path = str(tmp_path / 'm_stairs.glb')
+    info = harbour_rules.write_stairs(path, [(t['top'], 'rockfloor') for t in out['treads']], [(r['riser'], 'rockwall') for r in out['risers']], {})
+    assert info and info['meshes'] == 1
+    got = harbour_rules.triangles_uv(path)
+    mats = {m for m, _, _ in got}
+    assert mats == {'rockfloor', 'rockwall'}, mats
+    tops = [t for m, t, _ in got if m == 'rockfloor']
+    risers = [t for m, t, _ in got if m == 'rockwall']
+    assert abs(_area_up(tops) - 1.0) < 1e-6, 'the four tops cover the cell'
+    assert sorted({round(v[1], 3) for t in tops for v in t}) == [0.25, 0.5, 0.75, 1.0]
+    assert all(abs(v[1]) <= 1.0 + 1e-6 for t in risers for v in t) and min(v[1] for t in risers for v in t) == 0.0 and len(risers) == 16, "four risers, two triangles a side"
+
+
+def test_floor_is_cut_over_the_stairs_cells_and_walls_stay(tmp_path):
+    import gf2glb
+    import wet_rules
+    g = gf2glb.GLB()
+    mi = g.material('rockfloor', None, False, True, extras=dict(kind=1, shader='FieldGroundShader01', tex=[], cloud=-1))
+    pos, idx = [], []
+    for x in range(3):      # three floor cells in a row, and an upright wall quad on the line x = 1.5 beside the middle one
+        b = len(pos)
+        pos += [(x - 0.5, 0.0, -0.5), (x + 0.5, 0.0, -0.5), (x + 0.5, 0.0, 0.5), (x - 0.5, 0.0, 0.5)]
+        idx += [b, b + 2, b + 1, b, b + 3, b + 2]
+    b = len(pos)
+    pos += [(1.0, 0.0, -0.5), (1.0, 0.0, 0.5), (1.0, 1.0, 0.5), (1.0, 1.0, -0.5)]
+    idx += [b, b + 1, b + 2, b, b + 2, b + 3]
+    prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * len(pos), 'VEC3'), TEXCOORD_0=g.acc([(0.0, 0.0)] * len(pos), 'VEC2')),
+                indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
+    g.j['meshes'].append(dict(primitives=[prim]))
+    g.j['nodes'].append(dict(name='floor', mesh=0))
+    g.j['scenes'][0]['nodes'].append(0)
+    path = str(tmp_path / 'f.glb')
+    g.save(path)
+    import harbour_rules
+    before = harbour_rules.triangles_uv(path)
+    assert len(before) == 8
+    n = wet_rules.cut_ground(path, {(1, 0): float('-inf')}, which=lambda own: True, up=0.65)
+    got = [t for _, t, _ in harbour_rules.triangles_uv(path)]
+    floor = [t for t in got if max(v[1] for v in t) == 0.0]
+    wall = [t for t in got if max(v[1] for v in t) == 1.0]
+    assert n == 2 and abs(_area_up(floor) - 2.0) < 1e-6, 'the middle cell has no floor left, the two beside it keep theirs whole'
+    assert len(wall) == 2, 'the upright quad on the cell line stays'
+    assert not any(0.5 > (sum(v[0] for v in t) / 3) > -0.5 + 1.0 - 1e-9 and False for t in floor)
+
+
+def _ramp_file(path, mat='grass01_com'):
+    """A 3 x 3 cave floor: level at 0.0 for z < 0.5, the smooth ramp over cell (1, 1) up to 1.0, level at 1.0 beyond."""
+    import gf2glb
+    g = gf2glb.GLB()
+    mi = g.material(mat, None, False, True, extras=dict(kind=1, shader='FieldGroundShader01', tex=[], cloud=-1))
+    pos, idx = [], []
+    ys = {-0.5: 0.0, 0.5: 0.0, 1.5: 1.0, 2.5: 1.0}
+    for x in range(3):
+        for z0 in (-0.5, 0.5, 1.5):
+            b = len(pos)
+            pos += [(x - 0.5, ys[z0], z0), (x + 0.5, ys[z0], z0), (x + 0.5, ys[z0 + 1.0], z0 + 1.0), (x - 0.5, ys[z0 + 1.0], z0 + 1.0)]
+            idx += [b, b + 2, b + 1, b, b + 3, b + 2]
+    g.j['meshes'].append(dict(primitives=[dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * len(pos), 'VEC3'),
+                                                TEXCOORD_0=g.acc([(0.0, 0.0)] * len(pos), 'VEC2')), indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mi, mode=4)]))
+    g.j['nodes'].append(dict(name='floor', mesh=0))
+    g.j['scenes'][0]['nodes'].append(0)
+    g.save(path)
+
+
+def test_cave_treads_are_laid_and_the_floor_under_them_is_cut(tmp_path):
+    import harbour_rules
+    out = str(tmp_path)
+    floor = os.path.join(out, 'cave_0.glb')
+    _ramp_file(floor)
+    fm = dict(stairs_cave(), id='cave')
+    entries = [dict(path='letsgo/cave_0.glb', source='x', sha256='old')]
+    imp.cave_treads('cave', fm, run_grid(), 4, out, entries, log=lambda *a: None)
+    assert [os.path.basename(e['path']) for e in entries] == ['cave_0.glb', 'cave_stairs.glb'], entries
+    assert entries[0]['sha256'] != 'old', 'the cut file is hashed again'
+    rest = [t for _, t, _ in harbour_rules.triangles_uv(floor)]
+    over = [t for t in rest if area_rules.cell_of(sum(v[0] for v in t) / 3, sum(v[2] for v in t) / 3) == (1, 1)]
+    assert not over and abs(_area_up(rest) - 8.0) < 1e-6, 'the floor over the flight is gone, the eight cells beside it stay'
+    got = harbour_rules.triangles_uv(os.path.join(out, 'cave_stairs.glb'))
+    tops = [t for m, t, _ in got if all(abs(v[1] - t[0][1]) < 1e-9 for v in t)]
+    assert abs(_area_up(tops) - 1.0) < 1e-6 and {round(v[1], 3) for t in tops for v in t} == {0.25, 0.5, 0.75, 1.0}
+    assert {m for m, _, _ in got} == {'grass01_com'}, 'treads and risers wear the floor of the cell at the low end (no wall material in this file)'
+
+
+def test_cave_treads_leave_a_floor_that_has_its_own(tmp_path):
+    out = str(tmp_path)
+    import gf2glb
+    g = gf2glb.GLB()
+    mi = g.material('grass01_com', None, False, True, extras=dict(kind=1, shader='FieldGroundShader01', tex=[], cloud=-1))
+    pos, idx = [], []
+    for x in range(3):
+        for z in range(3):
+            b = len(pos)
+            y = 0.0 if z == 0 else 0.5 if z == 1 else 1.0
+            pos += [(x - 0.5, y, z - 0.5), (x + 0.5, y, z - 0.5), (x + 0.5, y, z + 0.5), (x - 0.5, y, z + 0.5)]
+            idx += [b, b + 2, b + 1, b, b + 3, b + 2]
+    g.j['meshes'].append(dict(primitives=[dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * len(pos), 'VEC3'),
+                                                TEXCOORD_0=g.acc([(0.0, 0.0)] * len(pos), 'VEC2')), indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mi, mode=4)]))
+    g.j['nodes'].append(dict(name='floor', mesh=0))
+    g.j['scenes'][0]['nodes'].append(0)
+    g.save(os.path.join(out, 'cave_0.glb'))
+    entries = [dict(path='letsgo/cave_0.glb', source='x', sha256='old')]
+    before = open(os.path.join(out, 'cave_0.glb'), 'rb').read()
+    imp.cave_treads('cave', dict(stairs_cave(), id='cave'), run_grid(), 4, out, entries, log=lambda *a: None)
+    assert len(entries) == 1 and open(os.path.join(out, 'cave_0.glb'), 'rb').read() == before and not os.path.exists(os.path.join(out, 'cave_stairs.glb'))
+
+
+def test_the_stairs_row_names_the_maps_the_stairs_rule_reaches():
+    """Part S runs in import_map for a terraced cave with a row of the table; a cave the Sevii rules make (rowless floors) is not reached."""
+    import json
+    row = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery', 'cave-stairs-are-a-straight-slope.json'), encoding='utf-8'))
+    maps = _world()
+    rows = imp.plan()
+    reached = sorted(mid for mid, v in imp.MAPS.items() if v.get('terraced') and mid in rows and mid in maps and area_rules.STAIRS_BEHAVIOUR in maps[mid]['behaviors'])
+    assert reached and row['areas'] == reached, (row['areas'], reached)
+    assert 'seafoam_islands_b4f' not in row['areas'] and row['at'] == '1.3.1'

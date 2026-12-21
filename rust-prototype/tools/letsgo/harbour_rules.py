@@ -565,6 +565,61 @@ def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tile
     return dict(meshes=1, materials=len(g.j['materials']), images=len(g.j.get('images', [])), skipped=[])
 
 
+def write_stairs(path, tops, risers, rates):
+    """`<map>_stairs.glb` (CAVE-FALLS-STAIRS part S): a cave's treads. `tops`: [((x0, z0, x1, z1, y), material)] each a level quad; `risers`: [((x0, z0, x1, z1, y0, y1),
+    material)] each an upright quad on the line from (x0, z0) to (x1, z1), from y0 up to y1. A material's picture is taken from `rates[material]` = (rate, source file)
+    as write_walk does (none: a plain quad). Returns the glb's manifest info, or None when there is nothing to write."""
+    if not tops and not risers:
+        return None
+    g = gf2glb.GLB()
+    tmp = tempfile.mkdtemp()
+    by_mat = {}
+    for quad, mat in tops:
+        by_mat.setdefault(mat, ([], []))[0].append(quad)
+    for quad, mat in risers:
+        by_mat.setdefault(mat, ([], []))[1].append(quad)
+    prims = []
+    for n, (mat, (flat, upright)) in enumerate(sorted(by_mat.items())):
+        r = rates.get(mat)
+        src = r[1] if r else None
+        png = None
+        if src:
+            j, b, start = _read(src)
+            m = next((m for m in j['materials'] if m.get('name') == mat), None)
+            tex = m and m['pbrMetallicRoughness'].get('baseColorTexture')
+            if tex is not None:
+                image = j['images'][j['textures'][tex['index']]['source']]
+                view = j['bufferViews'][image['bufferView']]
+                png = os.path.join(tmp, 'stairs%d.png' % n)
+                open(png, 'wb').write(b[start + view.get('byteOffset', 0):start + view.get('byteOffset', 0) + view['byteLength']])
+        mi = g.material(mat, png, False, True)
+        rate = r[0] if r else (1.0, 0.0, 0.0, 1.0)
+        pos, uvs, nrm, idx = [], [], [], []
+        for x0, z0, x1, z1, y in flat:
+            base = len(pos)
+            for x, z in ((x0, z0), (x1, z0), (x1, z1), (x0, z1)):
+                pos.append((x, y, z))
+                uvs.append((rate[0] * x + rate[1] * z, rate[2] * x + rate[3] * z))
+                nrm.append((0.0, 1.0, 0.0))
+            idx += [base, base + 2, base + 1, base, base + 3, base + 2]
+        for x0, z0, x1, z1, y0, y1 in upright:
+            base = len(pos)
+            dx, dz = x1 - x0, z1 - z0
+            norm = (dz, 0.0, -dx) if (dx or dz) else (0.0, 0.0, 1.0)
+            for x, z, y in ((x0, z0, y0), (x1, z1, y0), (x1, z1, y1), (x0, z0, y1)):
+                pos.append((x, y, z))
+                uvs.append((rate[0] * x + rate[1] * z, rate[3] * y))
+                nrm.append(norm)
+            idx += [base, base + 1, base + 2, base, base + 2, base + 3, base, base + 2, base + 1, base, base + 3, base + 2]      # both faces: a riser is seen from either side
+        prims.append(dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc(nrm, 'VEC3'), TEXCOORD_0=g.acc(uvs, 'VEC2')),
+                          indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mi, mode=4))
+    g.j['meshes'].append(dict(primitives=prims))
+    g.j['nodes'].append(dict(name='cave_stairs', mesh=0))
+    g.j['scenes'][0]['nodes'].append(0)
+    g.save(path)
+    return dict(meshes=1, materials=len(g.j['materials']), images=len(g.j.get('images', [])), skipped=[])
+
+
 def one_water(has_sea, ponds, sea_levels):
     """R1b / the owner's "two types of water" (12-07): a cell never gets two water surfaces. Where Let's Go's area draws its own water (a water
     file, `has_sea`) the game's flat pond sheet is not written: the pond cells' ground goes down to a bed under the sea instead, and the sea

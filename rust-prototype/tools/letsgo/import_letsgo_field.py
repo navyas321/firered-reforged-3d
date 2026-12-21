@@ -962,6 +962,53 @@ def cave_stairs_slope(fm, grid, res, log=print):
     return stairs_slope(fm, grid, res, log)
 
 
+def cave_treads(mid, fm, grid, res, out, entries_out, log=print):
+    """CAVE-FALLS-STAIRS part S: the treads of a terraced cave's stairs (0x2A). Where the model's own floor over a flight has none (area_rules.cave_stairs: under
+    OWN_TREADS of its up-facing area is level) the floor over those cells is cut away on the cell lines from every file made so far, and `<map>_stairs.glb` lays the
+    treads (4 a cell) in the floor material of the cell at the flight's low end and their risers in the cave's rock wall material. The file is added to `entries_out`;
+    a file that was cut has its hash set again. Returns the cells given treads."""
+    if not any(b == area_rules.STAIRS_BEHAVIOUR for b in fm.get('behaviors') or []):
+        return set()
+    files = [os.path.join(out, os.path.basename(e['path'])) for e in entries_out]
+    floor, here, walls = [], {}, {}
+    for f in files:
+        for _, mat, tri in world_fit.glb_triangles(f, materials=True):
+            ny = terrain.tri_normal_y(tri)
+            if scenery_kinds.is_floor_face(mat, ny, True):
+                floor.append(tri)
+                c = area_rules.cell_of(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
+                here.setdefault(c, {})[mat] = here.setdefault(c, {}).get(mat, 0) + 1
+            elif scenery_kinds.kind(mat.split('|')[0], True) == 'rock':
+                walls[mat] = walls.get(mat, 0) + 1
+    got = area_rules.cave_stairs(fm, grid, res, floor)
+    if not got['treads']:
+        log(f'{mid}: cave stairs: every flight has the floor\'s own treads or none is walkable end to end (CAVE-FALLS-STAIRS S)')
+        return set()
+    common = lambda d: max(sorted(d), key=d.get) if d else None
+    overall = {}
+    for d in here.values():
+        for m, n in d.items():
+            overall[m] = overall.get(m, 0) + n
+    tread = lambda cell: common(here.get(cell, {})) or common(overall)
+    wall = common(walls)
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    cut = 0
+    for f, e in zip(files, entries_out):
+        n = wet_rules.cut_ground(f, {c: float('-inf') for c in got['cells']}, which=lambda own: scenery_kinds.is_floor_face(own, 1.0, True), up=scenery_kinds.FLOOR_NORMAL)
+        if n:
+            e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
+            cut += n
+    _, rates = harbour_rules.classes(files, w, h, res)
+    tops = [(t['top'], tread(t['cell'])) for t in got['treads']]
+    risers = [(r['riser'], wall or tread(r['cell'])) for r in got['risers']]
+    dst = os.path.join(out, '%s_stairs.glb' % mid)
+    info = harbour_rules.write_stairs(dst, tops, risers, rates)
+    entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source="the cave's stairs (CAVE-FALLS-STAIRS part S): treads laid where the model's floor over a flight has none",
+                            sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
+    log(f"{mid}: cave stairs: {len(got['treads'])} tread(s) on {len(got['cells'])} cell(s) {sorted(got['cells'])[:6]}, {cut} floor triangle(s) cut under them (CAVE-FALLS-STAIRS S)")
+    return got['cells']
+
+
 def stairs_slope(fm, grid, res, log=print):
     """CE-4: rock stairs (FireRed's behavior 0x2A) join two levels over their cells: the ground there is a straight slope from the
     cell before the stairs to the cell after them (measured at the near edge of each, a quarter cell in). Where the model's
@@ -4852,6 +4899,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                         break
     log(f'{mid}: walkable cells where the ground rises more than a ledge\'s drop over three cells without a FireRed ledge: {len(ramps)}'
         + (f' (first {ramps[:8]})' if ramps else ''))
+    if cave and MAPS.get(mid, {}).get('terraced'):
+        cave_treads(mid, fm, grid, res, out, entries_out, log)      # CAVE-FALLS-STAIRS part S: before the walking height is read off the drawn floor (MC-10)
     if bent:
         # MC-10: the walking height of a cell one walks on is the floor as it is drawn there (the highest floor face of the bent scenes at
         # each sample), so the player never stands in the floor or above it; what steps remain are the drawn floor's own.

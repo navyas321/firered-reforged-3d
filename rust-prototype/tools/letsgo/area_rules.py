@@ -2766,11 +2766,12 @@ def cave_stairs(fm, grid, res, floor_tris):
     row or column with a walkable cell at both ends) gets TREADS_A_CELL treads a cell from its low end to its high end, the tops stepping evenly between
     the ground at 0.625 before the run and at 0.625 after it (stairs_slope's own ends). `floor_tris` are the model's floor triangles (tiles, ((x, y, z) x 3)).
     Where 60% (OWN_TREADS) or more of the floor's up-facing area over the run lies level the floor is left. Returns dict(treads=[dict(top=(x0, z0, x1, z1, y))],
-    risers=[dict(riser=(x0, z0, x1, z1, y0, y1))], cut=[the floor triangles over the cells of a run that is given treads])."""
+    risers=[dict(riser=(x0, z0, x1, z1, y0, y1))], cut=[the floor triangles over the cells of a run that is given treads], cells={those cells}); each tread
+    and riser also names its run's `cell` at the low end (the floor material of that cell is the tread's)."""
     import terrain
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     stairs = {(i % w, i // w) for i, b in enumerate(fm.get('behaviors') or []) if b == STAIRS_BEHAVIOUR}
-    out = dict(treads=[], risers=[], cut=[])
+    out = dict(treads=[], risers=[], cut=[], cells=set())
     for group in patches(stairs):
         for axis in (1, 0):
             other = 1 - axis
@@ -2796,6 +2797,7 @@ def cave_stairs(fm, grid, res, floor_tris):
                 A = terrain.sample(res, grid, *at(k, a - 0.625))
                 B = terrain.sample(res, grid, *at(k, b + 0.625))
                 n = (b - a + 1) * TREADS_A_CELL
+                low_cell = at(k, a) if B >= A else at(k, b)
                 step = (B - A) / n
                 sign = 1 if B >= A else -1
                 for q in range(n):
@@ -2813,8 +2815,9 @@ def cave_stairs(fm, grid, res, floor_tris):
                     else:
                         x0, x1, z0, z1 = p0, p1, k - 0.5, k + 0.5
                         edge = (x0 if sign > 0 else x1, z0, x0 if sign > 0 else x1, z1)
-                    out['treads'].append(dict(top=(x0, z0, x1, z1, y)))
-                    out['risers'].append(dict(riser=edge + (round(y - abs(step), 3), y)))
+                    out['treads'].append(dict(top=(x0, z0, x1, z1, y), cell=low_cell))
+                    out['risers'].append(dict(riser=edge + (round(y - abs(step), 3), y), cell=low_cell))
                 out['cut'].extend(mine)
+                out['cells'] |= cells
             break
     return out
