@@ -516,7 +516,7 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=
     for j, t in enumerate(tiles):
         if j not in pairs.values():
             report['unmatched_tiles'].append(list(t))
-            log(f'{map_id}: entry tile {t} has no drawn door within 3 tiles: its building is left where the model has it')
+            log(f'{map_id}: entry tile {t} has no drawn door within {limit:g} tiles: its building is left where the model has it')
     # Each building group's box (all its parts), and the doors in it.
     groups = {}
     for p in all_parts:

@@ -683,7 +683,13 @@ def footprint_cells(bbox, margin=DECOR_MARGIN):
     return out
 
 
-DECOR_MAPS = ('celadon', 'cerulean', 'saffron_connection')     # BUG-c2364d7b: the maps the rule is proven on (census, 12-17); Vermilion, Lavender and Cinnabar are not, for after 1.0.0
+DECOR_LONG = 8.0      # OB-6: a cluster whose box is longer than this on a side (Route 23's colonnades, up to 10 x 27) is judged by the cells its standing triangles cover, not by its box: the box holds the path it lines
+
+
+def decor_on(cave):
+    """OB-6: the decor-house rule runs on every outdoor map (it was a list of the maps it was proven on: celadon, cerulean, saffron_connection). It already refuses every cell one walks on, an entry, water
+    and a door, so a map with no such house changes in nothing."""
+    return not cave
 
 
 def decor_buildings(parts, fm, gone, placed, door_nodes, node_of, entry_cells, why=None):
@@ -752,6 +758,54 @@ def _walls_box(cl, box):
     return (min(v[0] for v in pts), max(v[0] for v in pts), min(v[2] for v in pts), max(v[2] for v in pts))
 
 
+def standing_cells(cl, box):
+    """OB-6: the cells a long cluster of parts stands on, by its standing triangles: each triangle of the cluster that starts below head height over its lowest point is
+    sampled (its corners, its edges' middles and its middle), and a cell holding any sample is stood on. A colonnade's box holds the path between its columns; its samples
+    do not. The cluster's box cells (`footprint_cells`) when its parts carry no triangles."""
+    ys = [v[1] for p in cl for _, tri in (p.get('tris') or ()) for v in tri]
+    if not ys:
+        return footprint_cells(box)
+    limit = min(ys) + world_fit.HEAD
+    out = set()
+    for p in cl:
+        for _, tri in (p.get('tris') or ()):
+            if min(v[1] for v in tri) > limit:
+                continue
+            (ax, _, az), (bx, _, bz), (cx, _, cz) = tri
+            for u, v in ((1, 0), (0, 1), (0, 0), (.5, .5), (.5, 0), (0, .5), (1 / 3, 1 / 3), (.25, .25), (.75, .25), (.25, .75)):
+                w = 1 - u - v
+                out.add(cell_of(u * ax + v * bx + w * cx, u * az + v * bz + w * cz))
+    return sorted(out)
+
+
+def house_with_its_other_kinds(whole, present, decor, follow):
+    """OB-7: the parts of other kinds under a building's node (its ivy, its steps) belong to it. When a house of `whole` (world_fit's gone_buildings: {box, keys}) stays where
+    the model has it (`decor`, a set of keys) or follows a building (`follow`, key -> fit), the parts of it that are no house part of their own stay with it, or follow the
+    same way, and are never left out beside it. `present`: the keys of the model's parts. Changes `decor` and `follow` in place."""
+    for b in whole:
+        ks = {tuple(k) for k in b['keys']} & present
+        if ks & set(follow):
+            fit = follow[sorted(ks & set(follow))[0]]
+            follow.update({k: fit for k in ks - decor - set(follow)})
+        elif ks & decor:
+            decor |= ks
+
+
+def buildings_left_out(whole, gone, parts, why, reach):
+    """OB-8: the buildings of `whole` that go (every part of them is in `gone`, what is left after the stay and follow steps): [{box, parts, triangles, why}]. The reason is the
+    one the decor step named for a cluster in its box, else that no entry took it within `reach`."""
+    out = []
+    for b in whole:
+        ks = {tuple(k) for k in b['keys']} & set(gone)
+        if not ks:
+            continue
+        bx = b['box']
+        near = [w for w in why if w[2][0] <= bx[1] and bx[0] <= w[2][1] and w[2][2] <= bx[3] and bx[2] <= w[2][3]]
+        out.append(dict(box=[round(c, 2) for c in bx], parts=len(ks), triangles=sum(len(p.get('tris') or ()) for p in parts if p['key'] in ks),
+                        why=near[0][0] if near else f'no entry within {reach:g}'))
+    return out
+
+
 def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occupied, why=None, deep=False):
     """BUG-c2364d7b (design DECOR-HOUSE-CARRY-REVIEW, pick D): the decorative houses Let's Go draws beside the buildings of a town. A decor house is a
     CLUSTER (building_clusters: boxes within a quarter tile) of the building parts SF-4 left out (`gone`) that no placed building took (`placed`), with
@@ -782,16 +836,19 @@ def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occ
         # In place (Celadon, 12-17): by the cells the house's WALLS stand on (the triangles below head height: eaves over a walked row are no wall on it), and
         # left out only on cells one walks on or as a duplicate: a placed building's cover on MOST of its cells (a 0.7-cell overlap at one edge is not).
         wbox = _walls_box(cl, box)
-        wcells = footprint_cells(wbox)
+        inplace_why = ''
+        wcells = standing_cells(cl, wbox) if max(box[1] - box[0], box[3] - box[2]) > DECOR_LONG else footprint_cells(wbox)      # OB-6: a long cluster by what it stands on
         if wcells:
             unfit = [(x, z) for x, z in wcells if not (0 <= x < w and 0 <= z < h and fm['tiles'][z][x] == 'X' and (x, z) not in entry_cells)]
+            if unfit:
+                inplace_why = f'stands on cells FireRed walks or leaves open, e.g. {unfit[:3]}; '      # OB-8: the reason is named
             if not unfit and 2 * sum(1 for c_ in wcells if c_ in occupied) <= len(wcells):
                 stay |= {p['key'] for p in cl}
                 continue
         bad = lands(box, set())
         touching = [c for c in carriers if any(_box_gap(p['bbox'], b) <= FOLLOW_TOUCH for p in cl for b in c['boxes'])]
         if len(touching) != 1 or not touching[0]['own']:
-            named(f'{len(touching)} building(s) touched' + ('' if len(touching) != 1 else ', not its own'))
+            named(inplace_why + f'{len(touching)} building(s) touched' + ('' if len(touching) != 1 else ', not its own'))
             continue
         c = touching[0]
         hb = carried_box(box, c)
