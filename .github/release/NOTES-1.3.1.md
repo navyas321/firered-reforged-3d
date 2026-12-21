@@ -21,12 +21,15 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **One fence along a fence row.** Let's Go's own fence is the only fence there, on Route 4 and 26 more maps: no second line and no slanted dark rails across the white pickets.
 - **You can no longer step into a fence base.** A fence that reached a little into a cell you walk on moves a quarter tile off it, on 31 maps.
 - **Benches, railings, flower beds and fences stand off the cells you walk on.** A prop over a walked cell is moved, cut or taken; a fountain takes the block FireRed blocks; a gate house or house loses a porch that stood over a walked cell or slides into its block.
+- **A building that reaches into RED's space slides back,** by the least quarter of a cell, on nine maps: the gates of Routes 2, 15 and 16, a Five Island house, Six Island's shop, Pallet's houses, and eaves on Routes 8, Six and Seven Island and Celadon.
 - **Cells FireRed blocks beside a building's front show a rock mound** instead of bare ground, 40 cells on 17 maps.
 - **Back doors stand in the building's own back.** Where FireRed's back door walks you in, the building's wall, windows and roof reach the door, on Celadon's mansion, the gates on Route 12 and Route 16, and the Safari Zone's way out, which takes Fuchsia's Safari building.
 - **The S.S. Anne's dock has no holes in its sea and no stray planks at the jetty's end.**
+- **A wave at a harbour's edge runs out at the sea's level,** on 11 harbour maps: the S.S. Anne's gangway no longer shows a jagged, floating rim of foam.
 - **Vermilion City's harbour has no plain cubes beside the row of stones.**
 - **Sevii banks meet the island's grass.** Two Island's canal and One Island's bank have their banks, and on 13 Sevii maps the rock at a sea edge stands down to the sea bed.
 - **Route 6's north end:** pieces of Saffron City's connection road (lawn, paving, terrace) that lay over the way are cut away, and the same cut now applies to every map drawn beside another that FireRed does not join to it, on eleven maps.
+- **Routes 6 and 7 are open sky again at their Saffron end:** each of the two maps is cut over the other wherever the game draws them together, so Route 6's lawn no longer hangs over the path and hides you on Route 7.
 - **Fences, on 35 maps including Routes 8 and 9,** are cut where their row ends, and a fence over a step in the ground is split at the step with each part on its own ground.
 - **A fence at a map's last cell** is cut at that map's own edge instead of reaching a quarter tile over the next map's cell, on 24 maps, among them Saffron City's connection road beside Route 7.
 - **Bank walls** take Let's Go's side picture at its own scale, on 16 maps, where they took the top-down picture.
@@ -93,7 +96,6 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 
 **Faults we know of:**
 
-- Route 6: At the north end, from the gate to about 15 steps south, a piece of Saffron City's lawn hangs over the path and hides you. You can walk through as usual. The same happens for a few steps at Route 7's Saffron end.
 - Maps: Grass lies in flat squares and sheets with straight or stepped edges on dirt and sand, with small pits in places, in Viridian City, Pallet Town and on Routes 3, 4, 14 and 22. Some slopes end in torn, jagged edges, as at Viridian City's west exit.
 - Viridian Forest: Many tree trunks end flat against the sky, with no leaves on top.
 - Maps: White teeth stand along the edge of some pond, cave and quay water: the ponds of Viridian City, Route 6 and Route 22, Route 14's shore, Cerulean Cave and Vermilion City's quay.
@@ -115,7 +117,6 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - Maps: Where some maps meet there is still a small step in the ground, at most a quarter of a tile: Route 14 to Route 15, Route 12 to Route 13, and Routes 7 and 8 and Lavender beside the Saffron City connection.
 - Maps: In the Safari Zone you can step slightly into one fence base.
 - Maps: Seafoam Islands B3F: the fall to the floor below is drawn as a smooth steep slope, the floor is plates with ragged edges, a flat blue slab floats over the stairs, and by the water a rock slab hangs over the way at head height, with planks and bushes in the ice.
-- Maps: The S.S. Anne: the sea beside the gangway shows see-through sheets with a jagged edge, and ends in a straight line.
 - Maps: Celadon City: the condo's back door and the Safari Zone's entrance are drawn as plain blocks, and two plain cubes fill a fountain's basin.
 - Maps: Saffron City's connection road: a flat sheet of grass slants up over the hedges beside the road, thin black lines lie on the grass, and see-through sheets hang over the road.
 - Maps: Some benches, lamps, a curved roof and the rim of a fountain stand over cells you can walk on, so you walk through them, as in Celadon City and Fuchsia City.
