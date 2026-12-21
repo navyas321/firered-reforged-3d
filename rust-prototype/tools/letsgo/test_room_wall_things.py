@@ -122,28 +122,6 @@ def test_a_part_whose_top_covers_almost_none_of_its_plan_is_no_counter():
     assert not R.is_no_counter(good, 1) and not good.turned_down
 
 
-def test_a_bookcase_of_slabs_and_books_is_one_piece_when_it_fits_the_cells():
-    # a bookcase 200 wide (z) with 12 frame slabs and 48 books: the nearest-first group stops at half the cells and cuts it
-    tris = []
-    for lv in range(4):
-        tris += box_tris(0, 0.0, 40.0, 70.0 * lv, 70.0 * lv + 3.0, 0.0, 200.0)         # a board
-    tris += box_tris(0, 0.0, 40.0, 0.0, 213.0, 0.0, 3.0) + box_tris(0, 0.0, 40.0, 0.0, 213.0, 197.0, 200.0)       # the two side slabs
-    for k in range(48):
-        z = 6.0 + 4.0 * k
-        lv = k % 3
-        tris += box_tris(1, 5.0, 35.0, 70.0 * lv + 3.0, 70.0 * lv + 50.0, z, z + 3.0)    # a book on a board
-    shelf = model([("shelf01", 0, tris)], ["frame01", "books01"])
-    assert len(shelf.lumps(1)) >= R.MANY_LUMPS
-    wide = shelf.extent([1])[2]
-    width = wide[1] - wide[0]
-    cells = (0.6, width / R.UNIT / 1.25 + 0.02)
-    ids = shelf.lump_groups(1, cells, unit=True)
-    assert ids and len(shelf.objects[ids[0]][1]) == len(shelf.triangles([1])), 'the whole bookcase, every slab and every book'
-    assert all(len(shelf.objects[i][1]) <= len(shelf.triangles([1])) for i in ids)
-    unit = [g for g in shelf.unit_lumps(1)]
-    assert len(unit) == 1 and len(unit[0]) == len(shelf.lumps(1)), 'boards, side slabs and books are one unit'
-
-
 def test_a_lump_hanging_over_the_piece_in_another_material_is_left_off():
     body = box_tris(0, 0.0, 80.0, 0.0, 110.0, 0.0, 80.0)
     wedge = box_tris(1, 10.0, 60.0, 190.0, 215.0, 10.0, 60.0)          # 0.8 over the body, thin, another material

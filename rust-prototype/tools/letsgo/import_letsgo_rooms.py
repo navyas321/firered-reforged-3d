@@ -60,8 +60,6 @@ ONLY = {n for n in os.environ.get("FR3D_ONLY_ROOMS", "").split(",") if n}
 UNIT = 100.0          # Let's Go units to a cell
 # A part of this many separate lumps or more is a heap (the Pewter Gym's rocks: 166), whose cells take lumps of it.
 MANY_LUMPS = 50
-UNIT_TOUCH = 5.0     # room-part-picks: lumps whose outlines lie within this many units are on one another's plan
-UNIT_MAX = 400       # ... and a unit of more lumps than this is a heap, never one piece
 HASH = re.compile(r"^[0-9a-f]{16,32}$")
 SURFACE = {"floor", "wall", "carpet", "light", "comlight", "base", "mat", "rug", "shadow", "ceiling", "combg", "room", "grp", "com", "obj", "trans"}
 STAIR_WORDS = ["stairs", "stair", "kaidan", "steps", "escalator"]
@@ -1005,12 +1003,12 @@ class Model:
             out.append(([min(p[0] for p in pts), max(p[0] for p in pts), min(p[2] for p in pts), max(p[2] for p in pts)], g))
         return out
 
-    def lump_groups(self, bone, want, most=12, contain=True, close=True, unit=False):
+    def lump_groups(self, bone, want, most=12, contain=True, close=True):
         """The Pewter rock ruling, as a rule for any cluster part: a piece of `want` cells takes one lump, or a small
         group of lumps side by side, of the part: its floor outline within the cells' size (a quarter more at most)
         and covering at least half of them. Returns up to `most` such groups as new objects (in self.objects), the
         fullest first (outline times height)."""
-        key = (bone, tuple(want), contain, close, unit)
+        key = (bone, tuple(want), contain, close)
         if key in self.splits:
             return self.splits[key]
         lumps = self.lumps(bone)
@@ -1105,22 +1103,13 @@ class Model:
                 b = [min(x[0] for x in cb), max(x[1] for x in cb), min(x[2] for x in cb), max(x[3] for x in cb)]
                 if b[1] - b[0] <= wmax and b[3] - b[2] <= dmax and (b[1] - b[0]) * (b[3] - b[2]) >= need / 2:
                     found.append((frozenset(own), b, [tr for k in others for tr in self.lumps(k[0])[k[1]][1]]))
-        if contain and close and unit:
-            # room-part-picks (12-21): a bookcase drawn as cut slabs with half its books. The lumps of ONE part that stand on one another's plan
-            # and touch or overlap in height (its frame's boards and side slabs, the books on them) are ONE piece: the unit is a group of its own
-            # when it fits the cells, whichever lump the nearest-first groups above started from.
-            for members in self.unit_lumps(bone):
-                cb = [boxes[m] for m in members]
-                b = [min(x[0] for x in cb), max(x[1] for x in cb), min(x[2] for x in cb), max(x[3] for x in cb)]
-                if b[1] - b[0] <= wmax and b[3] - b[2] <= dmax and (b[1] - b[0]) * (b[3] - b[2]) >= need / 2:
-                    found.append((frozenset(members), b, []))
         if not found:
             found = spare   # no closed group fits (a Mart's whole counter set): the groups as they were before the closure
         # The fullest first: outline times height (a rock, not the flat rubble at its foot).
         tops = self.lump_tops(bone)
         top = lambda members: max(tops[j] for j in members)
         ids, seen = [], set()
-        for members, b, extra in sorted(found, key=lambda f: (-(f[1][1] - f[1][0]) * (f[1][3] - f[1][2]) * max(top(f[0]), 1.0), -len(f[0]) if unit else 0)):
+        for members, b, extra in sorted(found, key=lambda f: -(f[1][1] - f[1][0]) * (f[1][3] - f[1][2]) * max(top(f[0]), 1.0)):
             if members in seen:
                 continue
             seen.add(members)
@@ -1159,37 +1148,6 @@ class Model:
                 self.grouped[n] = self.grouped[i]
         self.splits[("whole", i)] = n
         return n
-
-    def unit_lumps(self, bone):
-        """The part's lumps in units: lumps joined where their floor outlines overlap (to UNIT_TOUCH) and their heights overlap or lie within
-        15 of each other. Only a unit of two or more lumps (the cut slabs of a bookcase and its books), never a heap's many units (more than
-        UNIT_MAX lumps: a heap is cut to a rock, not taken whole)."""
-        key = ("unit", bone)
-        if key not in self.near_cache:
-            boxes = [lump[0] for lump in self.lumps(bone)]
-            ys = self.lump_ys(bone)
-            parent = list(range(len(boxes)))
-
-            def find(i):
-                while parent[i] != i:
-                    parent[i] = parent[parent[i]]
-                    i = parent[i]
-                return i
-            order = sorted(range(len(boxes)), key=lambda j: boxes[j][0])
-            for oi, i in enumerate(order):
-                bi = boxes[i]
-                for j in order[oi + 1:]:
-                    bj = boxes[j]
-                    if bj[0] > bi[1] + UNIT_TOUCH:
-                        break
-                    if (bi[2] <= bj[3] + UNIT_TOUCH and bj[2] <= bi[3] + UNIT_TOUCH
-                            and ys[i][0] <= ys[j][1] + 15 and ys[j][0] <= ys[i][1] + 15):
-                        parent[find(j)] = find(i)
-            groups = {}
-            for i in range(len(boxes)):
-                groups.setdefault(find(i), []).append(i)
-            self.near_cache[key] = [g for g in groups.values() if 2 <= len(g) <= UNIT_MAX]
-        return self.near_cache[key]
 
     def lump_stack(self, bone):
         """For each of the part's lumps, the lumps that overlap it on the floor plan and touch it from above or below."""
@@ -4000,7 +3958,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                             for rank0, o, _ in list(cands):
                                 part = mdl.objects[o][0] if o in mdl.objects else o
                                 for size in sizes:
-                                    cands += [(rank0, g, mdl.extent([g])) for g in mdl.lump_groups(part, size, contain=not fixed, unit="shelf" in words and not fixed)]
+                                    cands += [(rank0, g, mdl.extent([g])) for g in mdl.lump_groups(part, size, contain=not fixed)]
                                 # RC-19, a part of mirror twins: each twin is a candidate of its own (one of the Saffron gates'
                                 # two long counters stands for each of FireRed's two counter runs; the whole part, both
                                 # counters with the gate's floor between, is no counter). Not in a shipped room (RC-24).
