@@ -86,6 +86,89 @@ pub(super) fn entry_line(map: &str, i: usize, file: &str, loaded: bool, made: Op
     )
 }
 
+/// The mesh nodes under the scene `(map, index)`: (shown, not shown), by inherited visibility.
+fn scene_mesh_nodes(meshes: &Query<(Entity, &Mesh3d, &InheritedVisibility)>, parents: &Query<&ChildOf>, owners: &Query<&presentation::LetsGoScene>, key: (&str, usize)) -> (usize, usize) {
+    let (mut shown, mut hidden) = (0, 0);
+    for (entity, _, visible) in meshes.iter() {
+        let mut at = entity;
+        let owner = loop {
+            if let Ok(o) = owners.get(at) {
+                break Some((o.0.as_str(), o.1));
+            }
+            match parents.get(at) {
+                Ok(p) => at = p.parent(),
+                Err(_) => break None,
+            }
+        };
+        if owner == Some(key) {
+            if visible.get() {
+                shown += 1;
+            } else {
+                hidden += 1;
+            }
+        }
+    }
+    (shown, hidden)
+}
+
+/// Whether a picture a material binds is missing: `Some(false)` still on its way, `Some(true)` failed to load, `None` there (or never asked for).
+fn picture_missing(images: &Assets<Image>, server: &AssetServer, handle: &Handle<Image>) -> Option<bool> {
+    if images.get(handle).is_some() {
+        return None;
+    }
+    match server.load_state(handle) {
+        LoadState::Loading => Some(false),
+        LoadState::Failed(_) => Some(true),
+        _ => None,
+    }
+}
+
+/// vp-scene-not-drawn: the mesh nodes of the scene `(map, index)` whose field material binds a picture that is (still on its way, failed): such a node is not drawn.
+fn scene_pictures(
+    meshes: &Query<(Entity, &Mesh3d, Option<&MeshMaterial3d<StandardMaterial>>, Option<&MeshMaterial3d<letsgo_material::FieldMaterial>>)>,
+    parents: &Query<&ChildOf>,
+    owners: &Query<&presentation::LetsGoScene>,
+    field_materials: Option<&Assets<letsgo_material::FieldMaterial>>,
+    images: &Assets<Image>,
+    server: &AssetServer,
+    key: (&str, usize),
+) -> (usize, usize) {
+    let (mut loading, mut lost) = (0, 0);
+    for (entity, _, _, lg) in meshes.iter() {
+        let Some(material) = lg.and_then(|m| field_materials.and_then(|a| a.get(&m.0))) else { continue };
+        let mut at = entity;
+        let owner = loop {
+            if let Ok(o) = owners.get(at) {
+                break Some((o.0.as_str(), o.1));
+            }
+            match parents.get(at) {
+                Ok(p) => at = p.parent(),
+                Err(_) => break None,
+            }
+        };
+        if owner != Some(key) {
+            continue;
+        }
+        let states: Vec<Option<bool>> = material.extension.pictures().map(|h| picture_missing(images, server, h)).collect();
+        if states.contains(&Some(true)) {
+            lost += 1;
+        } else if states.contains(&Some(false)) {
+            loading += 1;
+        }
+    }
+    (loading, lost)
+}
+
+/// The shot log's third line of a scenery entry: its field-material nodes bound to a picture still on its way, and to one that failed.
+pub(super) fn pictures_line(map: &str, i: usize, file: &str, loading: usize, failed: usize) -> String {
+    format!("scenery {map}[{i}] {file}: materials with a picture still loading {loading}, failed {failed}")
+}
+
+/// The shot log's second line of a scenery entry: its mesh nodes, shown and not shown.
+pub(super) fn mesh_nodes_line(map: &str, i: usize, file: &str, shown: usize, hidden: usize) -> String {
+    format!("scenery {map}[{i}] {file}: mesh nodes {shown} shown, {hidden} not shown")
+}
+
 /// The glTF meshes that carry Let's Go extras and have not been given their field material (no marker yet), with their material.
 type UnswappedMeshes<'w, 's> = Query<
     'w,
@@ -151,9 +234,10 @@ pub(super) fn track(
         UnswappedMeshes,
         Query<&ChildOf>,
         Query<&presentation::LetsGoScene>,
+        Query<(Entity, &Mesh3d, &InheritedVisibility)>,
     ),
     drawn_assets: (
-        Query<(&Mesh3d, Option<&MeshMaterial3d<StandardMaterial>>, Option<&MeshMaterial3d<letsgo_material::FieldMaterial>>)>,
+        Query<(Entity, &Mesh3d, Option<&MeshMaterial3d<StandardMaterial>>, Option<&MeshMaterial3d<letsgo_material::FieldMaterial>>)>,
         Res<Assets<Mesh>>,
         Res<Assets<StandardMaterial>>,
         Option<Res<Assets<letsgo_material::FieldMaterial>>>,
@@ -163,7 +247,7 @@ pub(super) fn track(
     let map = s.game.map.clone();
     let mut waiting: Vec<String> = Vec::new();
     let mut failed: Vec<String> = Vec::new();
-    let (shots, unswapped_q, parents, owners) = listing;
+    let (shots, unswapped_q, parents, owners, mesh_nodes) = listing;
     let mut entries: Vec<String> = Vec::new();
     let listing = shots.as_deref().is_some_and(|w| w.active());
     if s.dirty {
@@ -196,7 +280,7 @@ pub(super) fn track(
     }
     let (meshes, mesh_assets, standard, field_materials, images) = drawn_assets;
     let (mut no_mesh, mut no_material, mut no_picture) = (0usize, 0usize, 0usize);
-    for (mesh, plain, lg) in &meshes {
+    for (_, mesh, plain, lg) in &meshes {
         if in_flight(&mesh_assets, &server, &mesh.0) {
             no_mesh += 1;
         }
@@ -264,6 +348,12 @@ pub(super) fn track(
                     let shown = scenes.iter().find(|(sc, _, _)| sc.0 == *id && sc.1 == i).map(|(_, _, v)| *v != Visibility::Hidden);
                     let plain = shown.map(|_| owned.get(&(id.clone(), i)).map_or(0, |(p, d)| p.len() + d.len()));
                     entries.push(entry_line(id, i, file, handle.is_some_and(|h| server.is_loaded_with_dependencies(h)), shown, plain));
+                    // vp-scene-not-drawn: how many mesh nodes the scene instance holds and how many of them are not shown, so a run that lost nodes names the scene.
+                    let (drawn_nodes, hidden_nodes) = scene_mesh_nodes(&mesh_nodes, &parents, &owners, (id.as_str(), i));
+                    entries.push(mesh_nodes_line(id, i, file, drawn_nodes, hidden_nodes));
+                    // A field material draws nothing while a picture it binds is missing (Bevy tries again next update) and for good when that picture failed.
+                    let (loading, lost) = scene_pictures(&meshes, &parents, &owners, field_materials.as_deref(), &images, &server, (id.as_str(), i));
+                    entries.push(pictures_line(id, i, file, loading, lost));
                 }
                 match residency.handles.get(id.as_str()).and_then(|hs| hs.get(i)) {
                     None => waiting.push(format!("{file} (not asked for yet)")),
@@ -531,6 +621,15 @@ mod tests {
         assert!(app.world().resource::<SceneryLoaded>().is(route), "false once nothing is on its way: {:?}", app.world().resource::<SceneryLoaded>().waiting);
     }
 
+    #[test]
+    fn a_scenes_unloaded_pictures_are_named_in_the_shot_log() {
+        assert_eq!(pictures_line("viridian", 2, "viridian_1.glb", 4, 1), "scenery viridian[2] viridian_1.glb: materials with a picture still loading 4, failed 1");
+    }
+
+    #[test]
+    fn a_scenes_mesh_nodes_are_named_in_the_shot_log() {
+        assert_eq!(mesh_nodes_line("viridian", 2, "viridian_1.glb", 120, 3), "scenery viridian[2] viridian_1.glb: mesh nodes 120 shown, 3 not shown");
+    }
     /// The log of a shot names each entry's state, so the state that lied is read, not guessed.
     #[test]
     fn an_entry_line_names_each_state() {

@@ -1033,7 +1033,13 @@ pub(super) fn check(
             }
             let ok = |c| roamers.state.outside_ok(map, r, c); // grass, or plain ground within 2 steps of its patch (BL-3216)
             if !ok(r.cell) || !ok(r.from) {
-                sm.bad_ground.push(format!("{} at {:?}", r.species, r.cell));
+                // BUG-c7b2fd22 (C05): the ground rule reads the world's live map, where a person standing on a cell makes it not ground; name that cause
+                // (the Pokémon and the person on one cell) apart from a cell that really is bad ground.
+                let person = field.actors.actors.iter().find(|a| a.present && (a.covers(r.cell) || a.covers(r.from)));
+                sm.bad_ground.push(match person {
+                    Some(a) => format!("{} at {:?} (from {:?}): a person on the Pokémon's cell: the person {} at {:?}", r.species, r.cell, r.from, a.object.local_id, a.at),
+                    None => format!("{} at {:?}: bad ground", r.species, r.cell),
+                });
             }
             if r.moving() {
                 sm.moved = true;

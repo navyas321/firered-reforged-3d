@@ -1,8 +1,8 @@
 //! "How far you can go today" in the README (design README-what-it-must-say.md section 5, D-90), worked
 //! out from the game's own data and rules, never written from memory:
 //! - walk around: every map a player reaches on foot from the bedroom with the library's movement rules
-//!   (collision, ledges, doors, warps, map connections, people standing in the way; story scripts off, as
-//!   the game ships);
+//!   (collision, ledges, doors, warps, map connections, people standing in the way; story scripts off:
+//!   a measure of the map, not of how the game is played);
 //! - Let's Go scenery: the maps the Let's Go field importer fits (tools/letsgo/import_letsgo_field.py);
 //! - wild battles: the game's own readiness check for wild Pokémon (roam::roamable with battle_ready);
 //! - buildings: the area's indoor maps, and whether they can be walked into;

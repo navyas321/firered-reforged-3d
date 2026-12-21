@@ -1,0 +1,9 @@
+{
+  "id": "cut-card-trees-keep-their-seat",
+  "areas": [
+    "route2"
+  ],
+  "changes": "A small tree drawn as several cards that the low-crown cut leaves apart is seated on the ground as one tree, by its lowest card; before, Route 2's import stopped on such a tree",
+  "gains": "Route 2's small trees stand on the ground the game draws, whole, and the map can be made",
+  "at": "1.2.0"
+}

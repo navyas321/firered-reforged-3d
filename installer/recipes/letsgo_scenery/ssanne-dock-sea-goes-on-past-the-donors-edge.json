@@ -1,0 +1,9 @@
+{
+  "id": "ssanne-dock-sea-goes-on-past-the-donors-edge",
+  "areas": [
+    "ssanne_exterior"
+  ],
+  "changes": "The sea round the S.S. Anne's dock was Let's Go's own sheet, a rectangle, and it ended in a straight edge with the sky beyond it. The sea now goes on past that edge, level with the sheet and in its own water, on the dock's four open sides.",
+  "gains": "the sea round the S.S. Anne's dock runs out to the horizon, with no straight edge",
+  "at": "1.2.2"
+}

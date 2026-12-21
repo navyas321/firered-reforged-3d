@@ -2,8 +2,6 @@
 //! - a hurt team healed by the Viridian Pokemon Center nurse across her counter (her original script:
 //!   the yes/no, the heal), which also makes that Center the wake-up place;
 //! - healed again by Mom at home, which makes home the wake-up place (BL-2959);
-//! - Poke Balls topped up to 10 by the Viridian Mart clerk across the counter, then "plenty" at 10,
-//!   and the clerk reached across the counter in free movement too;
 //! - a loss (the whiteout itself) waking the player at the last Center used, where the nurse plays FireRed's
 //!   after-whiteout scene (BL-2959).
 //!
@@ -11,7 +9,7 @@
 //! ball; the run checks the lines in FireRed's order, the balls, their models, the glow and the nurse's turn and bow,
 //! that the team is healed only when the scene is over, and takes the strip heal-0.png to heal-8.png.
 //!
-//! Pictures service-nurse.png, service-mom.png, service-clerk.png, service-wake.png next to the exe;
+//! Pictures service-nurse.png, service-mom.png, service-wake.png next to the exe;
 //! the result to service-smoke-result.json; exit 1 on failure.
 use super::{Hud, Preferences, Simulation, field_screen, persistence};
 use bevy::prelude::*;
@@ -26,9 +24,6 @@ enum Stage {
     Nurse,
     Pc,
     Mom,
-    Clerk,
-    ClerkAgain,
-    ClerkFree,
     Wake,
     /// CUT (0.12.0): A on Vermilion's tree, YES, the scene, the tree gone, back with the map entered again.
     Cut,
@@ -115,15 +110,6 @@ impl ServiceSmoke {
 /// The frames of the heal effect (sixtieths from its start) the strip is taken at: each ball put down, the light's start,
 /// the pulses, the last flash and the end, for a team of three (the jingle starts at 82, the balls go at 232).
 const HEAL_SHOTS: [u64; 9] = [10, 30, 55, 90, 106, 138, 205, 225, 240];
-
-fn balls(session: &persistence::Session) -> u16 {
-    let ball = session.data.ids["ITEM_POKE_BALL"];
-    session
-        .data
-        .pocket(ball)
-        .and_then(|p| session.state.bag.pockets[p].iter().find(|s| s.item == ball))
-        .map_or(0, |s| s.quantity)
-}
 
 fn hurt(session: &mut persistence::Session) {
     for m in &mut session.state.party {
@@ -478,69 +464,7 @@ pub(super) fn drive(
             sm.check("Mom heals the team, scripts off", healed(&session) && !lines.is_empty(), format!("{lines:?}"));
             let map = s.world.respawn(session.state.respawn).map(|(m, _)| m).unwrap_or_else(|e| e);
             sm.check("Mom makes home the wake-up place", map == "home", format!("respawn {} -> {map}", session.state.respawn));
-            // Three balls left: the clerk tops them up to 10.
-            let ball = session.data.ids["ITEM_POKE_BALL"];
-            let have = balls(&session);
-            {
-                let persistence::Session { data, state, .. } = &mut *session;
-                if let Some(slot) = data.pocket(ball).and_then(|p| state.bag.pockets[p].iter_mut().find(|s| s.item == ball)) {
-                    slot.quantity = 3;
-                } else {
-                    let firered_native_prototype::core::State { bag, events, .. } = state;
-                    let _ = bag.add(data, events, ball, 3);
-                }
-            }
-            eprintln!("[service-smoke] balls before {have}, set to {}", balls(&session));
-            s.place("viridian_mart", Cell(4, 3), Some(Cell(-1, 0)));
-            sm.next(Stage::Clerk);
-        }
-        Stage::Clerk | Stage::ClerkAgain | Stage::ClerkFree => {
-            if sm.t < 60 {
-                return;
-            }
-            if !sm.talked {
-                keys.press(KeyCode::Space);
-                sm.talked = true;
-                sm.talk_at = sm.t;
-                return;
-            }
-            if s.game.dialogue.is_some() && sm.t > 80 && sm.stage == Stage::Clerk {
-                shot(sm, &mut c, "service-clerk");
-            }
-            if talking && sm.t < 3000 {
-                // Let the picture be taken before moving the text on.
-                if sm.t > 110 {
-                    converse(&mut *keys, &*field, sm.t);
-                }
-                return;
-            }
-            if sm.t < sm.talk_at + 40 {
-                return;
-            }
-            let lines = sm.lines.join(" | ");
-            let n = balls(&session);
-            match sm.stage {
-                Stage::Clerk => {
-                    sm.check("the clerk tops Poke Balls up to 10 across the counter", n == 10 && lines.contains("You have 10 now"), format!("{n} balls; {lines}"));
-                    s.place("viridian_mart", Cell(4, 3), Some(Cell(-1, 0)));
-                    sm.next(Stage::ClerkAgain);
-                }
-                Stage::ClerkAgain => {
-                    sm.check("at 10 the clerk says there are plenty", n == 10 && lines.contains("plenty"), format!("{n} balls; {lines}"));
-                    // Free movement (the player's default): face the clerk across the counter.
-                    p.third_person = true;
-                    p.free_move = true;
-                    s.place("viridian_mart", Cell(4, 3), Some(Cell(-1, 0)));
-                    s.free.yaw = -std::f32::consts::FRAC_PI_2;
-                    sm.next(Stage::ClerkFree);
-                }
-                _ => {
-                    sm.check("in free movement the clerk is reached across the counter", s.free_active && lines.contains("plenty"), format!("free {}; {lines}", s.free_active));
-                    p.third_person = false;
-                    p.free_move = false;
-                    sm.next(Stage::Wake);
-                }
-            }
+            sm.next(Stage::Wake);
         }
         // A loss: the whiteout wakes the player at the last Center used, and the nurse plays her scene.
         Stage::Wake => {

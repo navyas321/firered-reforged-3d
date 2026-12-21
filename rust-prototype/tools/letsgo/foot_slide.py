@@ -103,6 +103,12 @@ def summarise(rows, bound):
     )
 
 
+def hops_at(entry, pace):
+    """Whether the game hops this kind at `pace` instead of playing a clip (its `hop_over`, gait.rs hops): such a pace is not measured."""
+    over = entry.get('hop_over') or 0
+    return bool(over) and pace is not None and pace + 0.01 >= over
+
+
 def pace_for(entry, clip, S):
     """The ground speed a clip is measured at: a person's walk and run are FireRed's own step speeds; a wild Pokemon's walk is its
     manifest roam_speed (a Pokemon has no Run row)."""
@@ -129,6 +135,10 @@ def rows_for(models_dir, entry, step, S, bound=DEFAULT_BOUND_CM):
     for idx, clip in ((1, 'Walk'), (2, 'Run')):
         row = dict(key=entry['key'], clip=clip, recorded=round(recorded[idx], 3))
         pace = pace_for(entry, clip, S)
+        if hops_at(entry, pace):
+            row.update(pace=round(pace, 3), note='the game hops at this pace', verdict='hops')
+            out.append(row)
+            continue
         if clip not in measured or not measured[clip][3] or pace is None:
             row.update(note='no planted foot' if clip in measured else ('no clip' if clip not in rig.clips else 'not walked'), verdict='unmeasured')
             out.append(row)
@@ -137,7 +147,7 @@ def rows_for(models_dir, entry, step, S, bound=DEFAULT_BOUND_CM):
         # The clip and rate the game picks for this model at this pace, from both stride speeds (the recorded one where unmeasured).
         walk = (measured.get('Walk') or (0, 0, 0, 0))[3] or recorded[1]
         run = (measured.get('Run') or (0, 0, 0, 0))[3] or recorded[2]
-        game_idx, game_rate, listed = S.gait_for(walk, run, pace)
+        game_idx, game_rate, listed = S.gait_for(walk, run, pace, edges=entry.get('clip_rate'))
         row.update(pace=round(pace, 3), stride=round(stride, 3), game_clip='Walk' if game_idx == 1 else 'Run', game_rate=round(game_rate, 3), listed=listed)
         row['slide_game'] = round(S.slide_cm(paths, dur, pace, game_rate), 2) if game_idx == idx else None
         # The same clip played through its warp (stride_speed.choose_warp: only a clip that slides over the bound as it is has one).
@@ -176,7 +186,7 @@ def markdown(rows, summary):
              '|---|---|---|---|---|---|---|---|---|---|---|']
     order = {'over': 0, 'ok': 1, 'unused': 2, 'unmeasured': 3}
     for r in sorted(rows, key=lambda r: (order.get(r.get('verdict'), 4), -(r.get('slide_game') or 0), r['key'])):
-        if 'pace' not in r:
+        if 'stride' not in r:      # no pace (a clip not measured) or no stride (a kind the game hops at its pace): the short line
             lines.append('| %s | %s | | | | | | | | %s (%s) |' % (r['key'], r['clip'], r.get('verdict'), r.get('note', '')))
             continue
         lines.append('| %s | %s | %.2f | %s | %s | %s %.2f%s | %s | %s %s | %s %s | %s | %s %s %s |' % (

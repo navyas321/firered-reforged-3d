@@ -1,0 +1,15 @@
+{
+  "id": "walls-are-written-after-the-water-rules",
+  "areas": [
+    "celadon",
+    "cerulean_cave_1f",
+    "fuchsia",
+    "route12",
+    "route17",
+    "route20",
+    "seafoam_islands_b3f"
+  ],
+  "changes": "The list of blocked cells the game stands its own filler on was made before the water rules changed the ground beside the water, so a few cells beside ponds and banks had filler where there is now a side, or none where there is now a gap. It is now made after them",
+  "gains": "Fillers stand on the blocked cells that show nothing, and only on those, beside the water of these maps",
+  "at": "1.2.0"
+}

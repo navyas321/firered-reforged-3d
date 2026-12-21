@@ -28,7 +28,7 @@ def load(name):
 FACTS = load('move-facts.json')['moves']
 LOOKS = load('move-looks.json')['moves']
 O1 = load('move-o1.json')['moves']
-ALL = list(LOOKS)   # all 536 moves: FireRed's 354 and the 182 added
+ALL = list(LOOKS)   # all 556 moves: FireRed's 354 and the 202 added
 BIG = load('move-big.json')['moves']
 TASKS = load('data/move-screen-tasks.json')
 TASKS = TASKS.get('moves', TASKS)
@@ -158,7 +158,8 @@ class PlainHits(unittest.TestCase):
         # POUND (MIRROR MOVE runs POUND's script) and DOUBLE SLAP are splat scripts; PURSUIT, DEFOG and DOUBLE HIT have forms of their own since
         # D-1164 (tools/build_move_parts.py OWN_FORMS): the moves kinds 152-386 learn have no generic hit left but these three whose FireRed
         # scripts are only a splat
-        self.assertEqual(sorted(plain), ['MOVE_DOUBLE_SLAP', 'MOVE_MIRROR_MOVE', 'MOVE_POUND'])
+        # D-1280: and POWER TRIP, an added Gen 9 move paired with PURSUIT's splat-only script (the plain recipe for its type, as every added move)
+        self.assertEqual(sorted(plain), ['MOVE_DOUBLE_SLAP', 'MOVE_MIRROR_MOVE', 'MOVE_POUND', 'MOVE_POWER_TRIP'])
 
 
 class BareMoves(unittest.TestCase):
@@ -194,6 +195,40 @@ class BareMoves(unittest.TestCase):
             self.assertEqual(screen_tasks_of(mid), screen_tasks_of(pair), mid)
 
 
+class SevenMovesPlacement(unittest.TestCase):
+    """FireRed's animation scripts (data/battle_anim_scripts.s) say which battler each piece of the seven screen-task moves belongs on. CONFUSION and
+    PSYCHIC: the ATTACKER shakes and cycles to white, then the TARGET shakes and shrinks (a piece on each). FAKE OUT: the TARGET is shaken and stretched
+    up. FLASH (AnimTask_Flash) and HAZE (AnimTask_HazeScrollingFog, then ALL battlers blend to black) are whole-screen: no battler. GROWTH (GrowthEffect)
+    and HARDEN (MetallicShine) are the ATTACKER's. A form's path says where its piece is drawn: at_user the user, at_target (scatter, rise, orbit) the
+    target, mid halfway between the two (the middle of the frame)."""
+    USER, TARGET, SCREEN = {'at_user', 'inward'}, {'at_target', 'scatter', 'rise', 'orbit', 'fall'}, {'mid'}
+    WANT = {
+        'MOVE_CONFUSION': ('user', 'target'),
+        'MOVE_PSYCHIC': ('user', 'target'),
+        'MOVE_FAKE_OUT': ('target',),
+        'MOVE_FLASH': ('screen',),
+        'MOVE_GROWTH': ('user', 'target'),      # a move on the user: the row's end is the user too (see the second test)
+        'MOVE_HARDEN': ('user',),
+        'MOVE_HAZE': ('screen',),
+    }
+
+    def anchors(self, mid):
+        out = set()
+        for f in bp.OWN_FORMS[mid]:
+            path = bp.FORMS[f]['path']
+            out.add('user' if path in self.USER else 'target' if path in self.TARGET else 'screen' if path in self.SCREEN else path)
+        return out
+
+    def test_each_of_the_seven_draws_its_forms_where_fireRed_s_script_does(self):
+        for mid, want in self.WANT.items():
+            self.assertEqual(self.anchors(mid), set(want), mid)
+
+    def test_a_move_on_the_attacker_ends_on_the_attacker(self):
+        # GROWTH and HARDEN are the ATTACKER's alone in FireRed's script: the row's end is the user, so an `at_target` piece lands on the user as well.
+        for mid in ('MOVE_GROWTH', 'MOVE_HARDEN'):
+            self.assertTrue(LOOKS[mid]['end'].startswith('user.'), (mid, LOOKS[mid]['end']))
+
+
 class Recount(unittest.TestCase):
     def test_numbers_and_file(self):
         doc = load('move-recount.json')
@@ -206,8 +241,8 @@ class Recount(unittest.TestCase):
 
 class NoTwins(unittest.TestCase):
     def test_table_has_536_moves_and_no_two_look_alike(self):
-        self.assertEqual(len(O1), 536)
-        self.assertEqual(len({r['signature'] for r in O1.values()}), 536, 'two moves share a signature (MO-4)')
+        self.assertEqual(len(O1), 556)
+        self.assertEqual(len({r['signature'] for r in O1.values()}), 556, 'two moves share a signature (MO-4)')
         for mid, r in O1.items():
             self.assertGreater(r['settled_at'], 0, mid)
             self.assertIn(r['step'], (1, 2, 3, 4, 5), mid)
@@ -313,8 +348,10 @@ class LetsGoNumbers(unittest.TestCase):
 
     def test_every_row_has_its_number_and_they_are_the_importers(self):
         nums = {str(LOOKS[m]['num']) for m in ALL}
-        self.assertEqual(len(nums), 536)
+        self.assertEqual(len(nums), 556)
         effects = json.loads((HERE / 'letsgo' / 'effects-moves.json').read_text(encoding='utf-8'))['moves']
+        # The file lists every move the game ships, by number (tools/make_effects_moves.py), the 20 Gen 9 level-up moves of D-1280 too: Let's Go has no timeline for
+        # them, so the effects import makes nothing for them, but they are shipped moves and the table is made from the game's own rows.
         self.assertEqual(nums, set(effects))
         self.assertEqual(LOOKS['MOVE_EMBER']['num'], 52)
         for m in ALL:
@@ -363,7 +400,7 @@ class Wiring(unittest.TestCase):
         """MO-6: the 182 added moves start from the FireRed move nearest to them (the sounds' own pairing) and have a step of their own."""
         sounds = load('data/move-sounds.json')['moves']
         added = [m for m in LOOKS if m not in FACTS]
-        self.assertEqual(len(added), 182)
+        self.assertEqual(len(added), 202)
         for m in added:
             self.assertEqual(LOOKS[m]['like'], sounds[m]['like'], m)
             self.assertIn(LOOKS[m]['like'], FACTS, m)

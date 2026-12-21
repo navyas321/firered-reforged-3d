@@ -247,7 +247,10 @@ def test_s4_a_building_is_never_drawn_under_three_quarters_a_landmark_keeps_its_
     area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, walked_only=True: ([(0, 0), (1, 0)] if k >= 0.7 else [], 0.0)
     try:
         gate = dict(kind='gate', at=(1, 1), cells=[(1, 1)], map='gate')
-        assert imp.place_building(Models(), [(rec, door, 'own')], gate, {}, lambda x, z: 0.0, log=lambda *x: None) is None
+        # vp-cobble-blocks (D-1278): was `is None` (a gate whose own building keeps two cells at every scale was not drawn: Route 2's south gate house went to
+        # no_building and stood as FireRed's kit body on cobble cubes). The own building is drawn at its best fit, its cells listed, as D-617 has it for every map.
+        got = imp.place_building(Models(), [(rec, door, 'own')], gate, {}, lambda x, z: 0.0, log=lambda *x: None)
+        assert got is not None and got['cells'] == [(0, 0), (1, 0)] and got['scale'] >= 0.75
         # S-23: the building paired with the way in by its door that edges ONE cell is kept over the kind's stand-in
         area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, walked_only=True: ([(0, 0)] if k >= 0.7 else [], 0.0)
         got = imp.place_building(Models(), [(rec, door, 'own')], gate, {}, lambda x, z: 0.0, log=lambda *x: None)
@@ -495,8 +498,11 @@ def test_c2364d7b_a_house_is_never_a_follower_when_it_is_not_a_decor_house_or_no
 
 
 def test_c2364d7b_the_rule_runs_on_the_maps_it_is_proven_on_only():
-    assert area_rules.DECOR_MAPS == ('celadon', 'saffron_connection')
-    assert not {'vermilion', 'lavender', 'cinnabar_island', 'cerulean'} & set(area_rules.DECOR_MAPS)
+    # CHANGED (BUG-c2364d7b, option A decided 12-18): the old assertion kept Cerulean out of the list because its house beside the Mart was not yet measured
+    # ('Cerulean needs the same debug line'); the 1.1.0 files and the rule's own run on Cerulean's real parts (test_cerulean_decor.py) now say it follows the
+    # Mart squeezed by at most 10%, so Cerulean joins; Vermilion, Lavender and Cinnabar stay out until a census.
+    assert area_rules.DECOR_MAPS == ('celadon', 'cerulean', 'saffron_connection')
+    assert not {'vermilion', 'lavender', 'cinnabar_island'} & set(area_rules.DECOR_MAPS)
 
 
 # --- BUG-c2364d7b, Celadon (12-17): a decor house on cells FireRed blocks stays; it is left out only on cells one walks on or as a duplicate ---------
@@ -545,3 +551,85 @@ def test_c2364d7b_a_decor_house_whose_cells_are_mostly_a_placed_buildings_cover_
     why = []
     stay, follow = area_rules.decor_houses(parts, fm, {(2, 0)}, {(1, 0)}, [], [], set(), cover, why)
     assert stay == set() and follow == {} and why, (stay, follow, why)
+
+
+def _ledge_ground_where(res, high_to, low_from, map_type=None):
+    """A 3x3 map with a ledge cell (1, 1) jumped south on ground at 0 down to `high_to` (in z), -0.5 from `low_from` on, a straight fall between."""
+    kw = {'map_type': map_type} if map_type else {}
+    fm = rows_map('m', ['...', '.L.', '...'], **kw)
+    fm['behaviors'][4] = 0x3b
+    def at(z):
+        if z <= high_to:
+            return 0.0
+        return -0.5 if z >= low_from else -0.5 * (z - high_to) / (low_from - high_to)
+    return fm, [[at((j + 0.5) / res - 0.5)] * (3 * res) for j in range(3 * res)]
+
+
+def test_bug_247379e8_a_ledge_the_ground_fell_at_before_its_jump_edge_gets_firered_s_drop_at_the_edge():
+    """The model's own step lies half a cell early (Route 9 (36,4): the fall is between the cell's middle and a quarter beyond it, and the ground
+    is level over the two quarters either side of the jump edge where the game draws the cliff). `ledge_stepped` (middle to middle) passes it; the
+    face then stood on level ground, a flat slab. The rule is the same one: the ground falls across the jump edge, or the ledge gets FireRed's
+    drop."""
+    res = 8
+    d = imp.LEDGE_DROPS[0x3b]
+    fm, grid = _ledge_ground_where(res, 0.6, 1.1)
+    assert imp.ledge_stepped(res, grid, 1, 1, d), "the middle-to-middle test is passed"
+    assert not imp.ledge_edge_falls(res, grid, 1, 1, d), "and the ground is level where the face is drawn"
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 1
+    assert imp.ledge_edge_falls(res, grid, 1, 1, d)
+    drop = terrain.sample(res, grid, 1, 1 + 0.3) - terrain.sample(res, grid, 1, 1 + 0.7)
+    assert abs(drop - imp.LEDGE_STEP) < 1e-6, drop
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 0, "a second pass changes nothing"
+
+
+def _ledge_ground_late_step(res, map_type=None, total=0.5, slope=0.05):
+    """A 3x3 map with a ledge cell (1, 1) jumped south: a gentle fall of `slope` over z 1.0..1.7 (the two ground quads either side of the jump edge,
+    z 1.25 and 1.75, lie on it), then a step of the rest of `total` between z 1.7 and 1.9: the step stands outside the face quads."""
+    kw = {'map_type': map_type} if map_type else {}
+    fm = rows_map('m', ['...', '.L.', '...'], **kw)
+    fm['behaviors'][4] = 0x3b
+    def at(z):
+        if z <= 1.0:
+            return 0.0
+        if z <= 1.7:
+            return -slope * (z - 1.0) / 0.7
+        return -total if z >= 1.9 else -slope - (total - slope) * (z - 1.7) / 0.2
+    return fm, [[at((j + 0.5) / res - 0.5)] * (3 * res) for j in range(3 * res)]
+
+
+def test_ledge_slabs_part_2_a_step_of_a_full_lip_outside_the_face_quads_gets_firered_s_drop_a_gentle_slope_stays():
+    """The 78 route cells of part 2 (a): the ground falls a step (LIP_MIN_DROP, the least fall the game reads as a ledge) from the ledge cell's middle to
+    the landing's, but less than a step across the two face quads, so the game's face stands on a near-level strip with no lip. FireRed's drop is
+    built there. The same fall in all that is no step (the 0.125 test: a gentle slope, R24) is left as it is, and a town keeps its own rule (#755)."""
+    res = 8
+    d = imp.LEDGE_DROPS[0x3b]
+    fm, grid = _ledge_ground_late_step(res)
+    assert imp.ledge_stepped(res, grid, 1, 1, d) and imp.ledge_edge_falls(res, grid, 1, 1, d), "the part 1 rule passes it: the ground falls across the edge, a little"
+    quad = terrain.sample(res, grid, 1, 1.25) - terrain.sample(res, grid, 1, 1.75)
+    assert 0 < quad < imp.LIP_MIN_DROP and terrain.sample(res, grid, 1, 1) - terrain.sample(res, grid, 1, 2) >= imp.LIP_MIN_DROP
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 1
+    assert terrain.sample(res, grid, 1, 1.25) - terrain.sample(res, grid, 1, 1.75) >= imp.LIP_MIN_DROP - 1e-6, "a lip's worth of drop at the face now"
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 0, "a second pass changes nothing"
+    # a gentle slope all the way (0.15 in all, under a step) stays
+    fm, grid = _ledge_ground_late_step(res, total=0.15, slope=0.1)
+    before = [row[:] for row in grid]
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 0 and grid == before
+    # a town keeps its own rule
+    fm, grid = _ledge_ground_late_step(res, map_type='MAP_TYPE_TOWN')
+    before = [row[:] for row in grid]
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 0 and grid == before
+
+
+def test_bug_247379e8_a_ground_that_falls_across_the_jump_edge_is_kept_and_a_town_keeps_its_own_rule():
+    res = 8
+    d = imp.LEDGE_DROPS[0x3b]
+    # The fall runs across the jump edge (a quarter either side of it): the model's own step, as before.
+    fm, grid = _ledge_ground_where(res, 1.0, 2.0)
+    assert imp.ledge_edge_falls(res, grid, 1, 1, d)
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 0
+    # A ground that rises across the edge falls nowhere there.
+    assert not imp.ledge_edge_falls(res, [[0.0] * (3 * res) if (j + 0.5) / res - 0.5 < 1.5 else [0.25] * (3 * res) for j in range(3 * res)], 1, 1, d)
+    # A town's ledge is the kit's raised ledge, built only where the model has no step of its own (#755): the early step stays as it was.
+    fm, grid = _ledge_ground_where(res, 0.6, 1.1, map_type='MAP_TYPE_TOWN')
+    before = [row[:] for row in grid]
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 0 and grid == before

@@ -146,3 +146,40 @@ def test_q1_thing_move_is_the_move_gf2glb_draws_for_the_foot_part():
     area_rules.thing_move(thing, s, 0.0, 0.0, lambda x, z: seen.append((x, z)) or 0.0, None, None)
     vs = {(x, z) for _, tri in part['tris'] for x, _, z in tri}
     assert abs(seen[0][0] - sum(v[0] for v in vs) / len(vs) / s) < 1e-9
+
+
+def _leaf_card(x0, y0, z0, size=0.3):
+    """One leaf card of a bush's crown (tree06_01): four triangles of a folded quad that share the middle vertex and the corners."""
+    m = (x0 + size / 2, y0 + size / 2, z0)
+    a, b, c, d = (x0, y0, z0), (x0 + size, y0, z0), (x0 + size, y0 + size, z0), (x0, y0 + size, z0)
+    return [('happa', (a, b, m)), ('happa', (b, c, m)), ('happa', (c, d, m)), ('happa', (d, a, m))]
+
+
+def test_low_crown_cut_takes_a_whole_leaf_card_not_the_half_of_it():
+    # BUG-70e70b97 (Route 18's gate, south): a bush of leaf cards on the edge of a walkable cell lost the triangles over the walkable side and kept the
+    # rest, so half cards lay about beside the player. A card (a vertex-joined group of at most 8 triangles) goes whole when any triangle of it is cut.
+    fm = dict(tiles=['.....', '.....', '..X..', '.....', '.....'])           # the cell (2, 2) is blocked: x 1.5 .. 2.5; x < 1.5 is walkable
+    ground = lambda x, z: 0.0
+    straddling = _leaf_card(1.35, 0.3, 2.0)                                    # x 1.35 .. 1.65, 0.3 .. 0.6 high, over the edge
+    inside = _leaf_card(1.7, 0.3, 2.0)                                         # x 1.7 .. 2.0: wholly over the blocked cell
+    tris = straddling + inside
+    part = dict(key=(0, 0), kind='tree', tris=tris, bbox=(1.35, 2.0, 1.9, 2.1), centre=(1.7, 2.0))
+    cut = area_rules.low_crown_cut([part], fm, ground)
+    assert cut, 'the card over the walkable cell is cut'
+    card = [t for n, t in straddling]
+    assert all(t in cut for t in card), 'the whole card goes, not the half of it'
+    assert not any(t in cut for n, t in inside), 'a card wholly over the blocked cell stays'
+
+
+def test_low_crown_cut_keeps_a_big_crown_at_triangle_level():
+    # a crown surface (more than a card's triangles joined) is not taken whole by one cut triangle
+    fm = dict(tiles=['.....', '.....', '..X..', '.....', '.....'])
+    ground = lambda x, z: 0.0
+    tris = []
+    for i in range(12):                                                         # a strip of 12 joined triangles from x 1.0 to 2.4, 0.5 high
+        x = 1.0 + 0.12 * i
+        tris.append(('happa', ((x, 0.5, 2.0), (x + 0.12, 0.5, 2.0), (x + 0.06, 0.5, 2.2))))
+        tris.append(('happa', ((x + 0.12, 0.5, 2.0), (x + 0.18, 0.5, 2.2), (x + 0.06, 0.5, 2.2))))
+    part = dict(key=(0, 0), kind='tree', tris=tris, bbox=(1.0, 3.2, 1.9, 2.2), centre=(2.0, 2.1))
+    cut = area_rules.low_crown_cut([part], fm, ground)
+    assert 0 < len(cut) < len(tris), 'the cut stays triangle by triangle on a large joined crown'

@@ -19,6 +19,36 @@ fn contact_may_start(wait: f32, battle_active: bool, screens_up: bool) -> bool {
     wait <= 0. && !battle_active && !screens_up
 }
 
+/// Whether the roaming rules stand still this frame. A battle does not stop them (the Pokemon out go on living, `RoamCtx::battle`), and the
+/// script that waits on a battle is not a reason to stand either; a menu or screen that is up, a flight, and (with no battle running) a
+/// line, a script, a touch being answered or a battle's own end are.
+#[allow(clippy::too_many_arguments)]
+fn world_frozen(screens_up: bool, sky: bool, battle_active: bool, in_battle: bool, contact: bool, dialogue: bool, script_locked: bool, field_active: bool) -> bool {
+    screens_up || sky || (!battle_active && (in_battle || contact || dialogue || script_locked || field_active))
+}
+
+/// The game ticks of roaming time for this frame: the game's own while no battle runs. A battle stops the game's clock (`advance`), so the
+/// roaming keeps one of its own at the game's speed (`clock` holds the part of a tick not yet run; at most `MAX_BATTLE_TICKS` a frame).
+fn roaming_ticks(battle_active: bool, game_ticks: u64, clock: &mut f64, seconds: f64) -> u64 {
+    if !battle_active {
+        *clock = 0.;
+        return game_ticks;
+    }
+    *clock += seconds;
+    let whole = (*clock * TICK_HZ).floor().clamp(0., MAX_BATTLE_TICKS as f64);
+    *clock = (*clock - whole / TICK_HZ).clamp(0., 1. / TICK_HZ);
+    whole as u64
+}
+/// Most roaming ticks one frame of a battle runs (a long frame does not make them run on for seconds).
+const MAX_BATTLE_TICKS: u64 = 8;
+
+/// Whether cell `c` is one a battle stands on: the row of its two sides, their people and the camera's ground (`battle_strip::in_strip`), and
+/// the cells beside the player, whichever stage the battle is on. The roaming Pokemon keep off them.
+fn on_battle_ground(frame: battle_strip::Frame, in_world: bool, double: bool, player: Cell, c: Cell) -> bool {
+    (c.0 - player.0).abs().max((c.1 - player.1).abs()) <= 1
+        || (in_world && battle_strip::in_strip(frame, Vec3::new(c.0 as f32, frame.origin.y, c.1 as f32), double))
+}
+
 /// One step of `step` (a share of the whole fade) from `now` toward `target`, never past it.
 pub(super) fn ease_to(now: f32, target: f32, step: f32) -> f32 {
     if now < target { (now + step).min(target) } else { (now - step).max(target) }
@@ -40,6 +70,8 @@ pub(super) struct Roamers {
     pub no_touch: bool,
     /// Roaming runs on the current map: the step path skips its hidden encounter roll there.
     pub applies: bool,
+    /// The part of a game tick the roaming has run on its own clock in a battle (the game's own stands still there).
+    battle_clock: f64,
     /// Battles started by touching a roaming Pokémon (for the smoke test).
     pub battles: u32,
     /// CPU time of the last roaming update, in microseconds (design test 16).
@@ -74,6 +106,7 @@ impl Roamers {
             blend: 1.,
             entities: HashMap::new(),
             contact: None,
+            battle_clock: 0.,
             in_battle: None,
             no_touch: false,
             applies: false,
@@ -203,7 +236,12 @@ pub(super) fn update(
         // them is how a battle starts.
         let actors = &field.actors;
         let scripts = &field.actor_data;
-        let blocked = |c: Cell| actors.map == map_id && (actors.occupies(c) || watched(actors, scripts, &map_id, c));
+        let standing = s.game.position;
+        let (frame, in_world, double, in_battle) = (battle_strip::current(), battle_strip::in_world(), battle.battle.double, battle.active);
+        let blocked = |c: Cell| {
+            (actors.map == map_id && (actors.occupies(c) || watched(actors, scripts, &map_id, c)))
+                || (in_battle && on_battle_ground(frame, in_world, double, standing, c))
+        };
         // A model is ready once its scene has loaded; a marker at once.
         let entities = &roamers.entities;
         let ready = |id: u32| entities.get(&id).is_some_and(|e| characters.get(*e).map_or(true, |ch| ch.ready));
@@ -214,14 +252,8 @@ pub(super) fn update(
             roamable,
             both: session.state.rules().beyond_kanto(),
             enabled,
-            frozen: up.0
-                || battle.active
-                || roamers.in_battle.is_some()
-                || roamers.contact.is_some()
-                || s.game.dialogue.is_some()
-                || s.game.script_locked
-                || s.game.sky.is_some()
-                || field.active(),
+            frozen: world_frozen(up.0, s.game.sky.is_some(), battle.active, roamers.in_battle.is_some(), roamers.contact.is_some(), s.game.dialogue.is_some(), s.game.script_locked, field.active()),
+            battle: battle.active,
             player_pos: [s.displayed.x, s.displayed.z],
             player_cell: s.game.position,
             can_battle: party_slot.is_some(),
@@ -235,7 +267,7 @@ pub(super) fn update(
         let mut events = Vec::new();
         // The rules run on the game's own ticks. Where roaming doesn't apply, one call clears any
         // roaming Pokémon left from before (another map, the setting just switched off).
-        let ticks = if roamers.applies { s.ticks } else { 1 };
+        let ticks = if roamers.applies { roaming_ticks(battle.active, s.ticks as u64, &mut roamers.battle_clock, time.delta_secs_f64() * f64::from(p.game_speed)) } else { 1 };
         for _ in 0..ticks {
             for r in &roamers.state.roamers {
                 roamers.prev.insert(r.id, r.pos());
@@ -244,7 +276,7 @@ pub(super) fn update(
         }
         events
     };
-    roamers.blend = if s.blend { (s.accumulator * TICK_HZ).clamp(0., 1.) as f32 } else { 1. };
+    roamers.blend = if battle.active { 1. } else if s.blend { (s.accumulator * TICK_HZ).clamp(0., 1.) as f32 } else { 1. };
     for e in events {
         match e {
             RoamEvent::Spawned(id) => {
@@ -425,6 +457,57 @@ fn watched(actors: &firered_native_prototype::actors::Actors, data: &firered_nat
 mod tests {
     use super::*;
 
+    /// D-1272: a battle does not freeze the wild Pokemon beside it; a menu, a flight and, with no battle, a line or a script still do.
+    #[test]
+    fn a_battle_is_no_reason_for_the_wild_ones_to_stand() {
+        // (screens up, sky, battle, in_battle, contact, dialogue, script locked, field active)
+        assert!(!world_frozen(false, false, true, false, false, false, false, false), "a battle alone");
+        assert!(!world_frozen(false, false, true, true, false, true, true, true), "the script that waits on a battle, and the roamer's own battle");
+        assert!(world_frozen(true, false, true, false, false, false, false, false), "a menu in the battle");
+        assert!(world_frozen(false, true, true, false, false, false, false, false), "a flight");
+        for i in 0..5 {
+            let mut f = [false; 5];
+            f[i] = true;
+            assert!(world_frozen(false, false, false, f[0], f[1], f[2], f[3], f[4]), "with no battle: {f:?}");
+        }
+        assert!(!world_frozen(false, false, false, false, false, false, false, false));
+    }
+
+    /// D-1272: the game's clock stops in a battle, so the roaming keeps its own at the game's speed, and gives the game's ticks back after it.
+    #[test]
+    fn a_battle_runs_the_roaming_on_a_clock_of_its_own() {
+        let mut clock = 0.;
+        assert_eq!(roaming_ticks(false, 3, &mut clock, 1.), 3, "no battle: the game's own");
+        let mut ran = 0;
+        for _ in 0..60 {
+            ran += roaming_ticks(true, 0, &mut clock, 1. / 60.);
+        }
+        assert!((59..=60).contains(&ran), "a second of frames is a second of ticks, got {ran}");
+        assert_eq!(roaming_ticks(true, 0, &mut clock, 10.), MAX_BATTLE_TICKS, "a long frame is capped");
+        assert!(clock <= 1. / TICK_HZ + 1e-9, "no debt is carried");
+        assert_eq!(roaming_ticks(false, 2, &mut clock, 1.), 2);
+        assert_eq!(clock, 0.);
+    }
+
+    /// D-1272: the cells a battle stands on (its row, the people, the camera's ground, the cells beside the player) are ones the wild Pokemon
+    /// keep off; far from it they walk as before.
+    #[test]
+    fn the_cells_a_battle_stands_on_are_kept_clear() {
+        let player = Cell(20, 20);
+        // The row runs north (-Z) from RED: the foe 5.4 m ahead, the camera 6.4 m behind.
+        let frame = battle_strip::Frame { origin: Vec3::new(20., 0., 20.), yaw: 0., scale: 1. };
+        for c in [Cell(20, 20), Cell(20, 16), Cell(20, 15), Cell(20, 26), Cell(21, 18), Cell(19, 24)] {
+            assert!(on_battle_ground(frame, true, false, player, c), "{c:?}");
+        }
+        for c in [Cell(26, 20), Cell(14, 20), Cell(20, 10), Cell(20, 30)] {
+            assert!(!on_battle_ground(frame, true, false, player, c), "{c:?}");
+        }
+        // A double battle's row is wider.
+        assert!(on_battle_ground(frame, true, true, player, Cell(23, 20)) && !on_battle_ground(frame, true, false, player, Cell(23, 20)));
+        // On the far stage nothing of the field is in the picture, but the cells beside the player stay clear for when it ends.
+        assert!(on_battle_ground(frame, false, false, player, Cell(21, 21)) && !on_battle_ground(frame, false, false, player, Cell(20, 16)));
+    }
+
     /// A touched Pokemon's battle starts only once it has turned, with no battle running and no screen up: with the BAG (or any menu) open the
     /// turned Pokemon waits, and the battle starts on the frame the screen closes (the wild hand-over, C26).
     #[test]
@@ -459,7 +542,7 @@ mod tests {
         assert_eq!((roamers.shown(7), roamers.shown(8)), (0., 1.), "the foe stays undrawn until its battle is over, as the field goes on after a catch");
     }
 
-    /// C23, C26, through the real path: a roamer touches him, its battle runs (every tick frozen for it), it ends. The one that fought is gone with
+    /// C23, C26, through the real path: a roamer touches him, its battle runs (the others go on, nothing new starts), it ends. The one that fought is gone with
     /// its entity and the quiet time and the spot nothing spawns near start; the other roamer keeps its place, its Pokemon (shiny), its entity,
     /// and the refill clock stands where the battle found it.
     #[test]
@@ -474,14 +557,15 @@ mod tests {
         let player = Cell(17, 10);
         let movement = |_: &str| roam::Movement::Walk(1.5);
         let nobody = |_: Cell| false;
-        let ctx = |frozen: bool| RoamCtx {
+        let ctx = |battle: bool| RoamCtx {
             map_id,
             map: world.map(map_id),
             table,
             roamable: roam::roamable(map_id, table, |_, _, _| true),
             both: false,
             enabled: true,
-            frozen,
+            frozen: false,
+            battle,
             player_pos: [player.0 as f32, player.1 as f32],
             player_cell: player,
             can_battle: true,
@@ -513,13 +597,14 @@ mod tests {
             }
         }
         assert!(touched, "the roamer next to him touches him");
-        // Its battle: nothing moves (the game's ticks stop while it runs).
+        // Its battle (D-1272: the others go on living, with nothing new started: no touch, no spawn; and the refill clock stands).
         roamers.in_battle = Some(fought);
-        let (cell_of, refill) = (roamers.state.get(other).map(|r| r.cell), roamers.state.refill);
+        let refill = roamers.state.refill;
         for _ in 0..600 {
-            assert!(roamers.state.tick(1. / 60., &ctx(true)).is_empty());
+            assert!(roamers.state.tick(1. / 60., &ctx(true)).iter().all(|e| !matches!(e, RoamEvent::Contact(_) | RoamEvent::Spawned(_))));
         }
-        assert_eq!((roamers.state.get(other).map(|r| r.cell), roamers.state.refill), (cell_of, refill), "the battle holds the others and the refill clock");
+        let cell_of = roamers.state.get(other).map(|r| r.cell);
+        assert!(cell_of.is_some() && roamers.state.refill == refill, "the other one is still out and the refill clock stands");
         // Its end.
         let drawn = roamers.entities[&fought];
         assert_eq!(roamers.end_battle(fought), Some(drawn), "its own entity goes");

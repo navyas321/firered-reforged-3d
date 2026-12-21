@@ -1,0 +1,10 @@
+{
+  "id": "water-on-a-plateau-has-one-level-across-the-maps-it-runs-through",
+  "areas": [
+    "route4",
+    "route24"
+  ],
+  "changes": "Water that goes on across a map border is one body: where it lies on high ground it has one level for every map of it. Route 4's pool, held at the sea's level under the plateau's ground, and Route 24's river, drawn at two levels a few hundredths apart, take the level of the lowest lake of their body (Cerulean's). A body that is the sea (Route 12 and the coast) is not touched.",
+  "gains": "Route 4's pool is drawn at its banks and Route 24's river has no step across it",
+  "at": "1.2.0"
+}

@@ -83,6 +83,8 @@ KNOWN = {
     ('gf2glb.py', '_PENDING'): 'the crown searches a map gave its helpers (prefetch_owners), one per mesh of a model read, keyed by id(mesh), only the future (the mesh is not held): dropped after every map (gf2glb.clear_caches -> stop_prefetch)',
     ('gf2glb.py', '_POOL'): 'the helpers of this process, one pool made on first use: stopped and dropped after every map (gf2glb.clear_caches -> stop_prefetch)',
     ('gf2glb.py', 'SEATED'): 'a count for the import log only (C39b: the parts the last convert set down on the reshaped ground): import_map sets it to 0 before each scene and reads it after; no file or map reads it',
+    ('gf2glb.py', 'FOLD_LINES'): 'the import log lines of the card fragments joined into one seat (C39c): the convert appends them, import_map writes them to the log and empties the list after each scene; no file or map reads it',
+    ('scenery_kinds.py', 'FOLDED'): 'a count for the import log only (C39c: the card fragments the last standing_seats joined): the caller zeroes it before and reads it after; no file or map reads it',
     ('gf2glb.py', '_WHOLE'): 'the standing triangles of the ONE mesh last asked for (whole_standing): a pure function of the mesh; emptied after every map (gf2glb.clear_caches)',
 }
 MODULES = ['import_letsgo_field.py', 'area_rules.py', 'world_fit.py', 'stand_in.py', 'gf2glb.py', 'terrain.py', 'lane_fit.py', 'wall_faces.py',

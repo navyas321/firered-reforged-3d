@@ -120,6 +120,7 @@ mod darkness;
 mod battle_start;
 mod versus_backdrop;
 mod scenery_fit;
+mod crossing_log;
 mod gpu_uploads;
 mod scenery_loaded;
 mod softlock;
@@ -293,14 +294,18 @@ pub(crate) fn smooth_movement_applies(free_active: bool) -> bool {
     !free_active
 }
 
-/// How a game is played is read from its save (Y-8), into the values used while playing, never into the player's own
-/// switches: a Story game has FireRed's scripts and the map's scenes and no quick start; a Free play game has the quick
-/// start, and the scripts and scenes as the player's MAP SCENES says (as before 0.10.0). OPTION shows the rows the way
-/// of playing obeys (point 2: MAP SCENES only in Free play).
-fn follow_play(p: &mut Preferences, play: firered_native_prototype::core::Play) {
-    let story = play == firered_native_prototype::core::Play::Story;
-    (p.field_scripts, p.actor_scenes, p.quick_start) = if story { (true, true, false) } else { (p.own.scenes, p.own.scenes, true) };
-    option_screen::set_story(story);
+/// The game that stands behind the launcher is nobody's choice: a player picks a save or a new game on the title, and each pick makes
+/// its own session. So the one behind it writes nothing (QUIT on the title must not leave an AUTOSAVE of it), and the quick start's
+/// 1 / 2 / 3 on the title gives it nothing.
+fn stand_behind_the_launcher(session: &mut persistence::Session, p: &mut Preferences) {
+    session.active = false;
+    p.quick_start = false;
+}
+
+/// A player's game always runs the story (FREE PLAY has left the game): FireRed's scripts and the map's scenes, and no quick start. Not the
+/// player's own switches: config.ini's values are read and written back unchanged, and nothing a player plays obeys them.
+fn play_the_story(p: &mut Preferences) {
+    (p.field_scripts, p.actor_scenes, p.quick_start) = (true, true, false);
 }
 
 /// The box is up only while there is something in it: a line, a notice, a hint. A running script that walks the player or
@@ -839,6 +844,9 @@ fn main() {
     let mut title_screen = launcher::Launcher::default();
     if !qa || launcher_smoke || report_smoke || args.iter().any(|a| a == "--launcher") {
         title_screen.open_on(saves.clone(), &world);
+        if !qa {
+            stand_behind_the_launcher(&mut persistence, &mut prefs);
+        }
     }
     if (closed_unexpectedly.is_some() && !qa) || report_smoke {
         title_screen.closed_unexpectedly(base.clone());
@@ -1263,6 +1271,8 @@ fn main() {
         // of a few frames no longer outlasted a step (BL-3019).
         .insert_resource(MaxFps(args.iter().position(|a| a == "--max-fps").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<f64>().ok()).filter(|n| *n >= 1.)))
         .add_systems(Last, max_fps)
+        .add_systems(Last, crossing_log::frame_end)
+        .add_systems(bevy::app::SpawnScene, (crossing_log::spawn_start.before(bevy::scene::scene_spawner), crossing_log::spawn_end.after(bevy::scene::scene_spawner_system)))
         .insert_resource(smoke::Replay::new(
             smoke,
             base.join("smoke-result.json"),
@@ -1361,6 +1371,7 @@ fn main() {
         }))
         .add_systems(Startup, presentation::setup)
         .add_systems(Update, presentation::animate_water)
+        .add_systems(Update, presentation::unsettle_modified_scenes)
         .add_systems(Startup, models::setup)
         .add_systems(Startup, battle_screen::setup)
         .add_systems(Startup, battle_stage::setup)
@@ -1494,6 +1505,7 @@ fn main() {
         }), base.join("roam-smoke-result.json")))
         .add_systems(PreUpdate, walk_stills::drive.after(gamepad::translate))
         .add_systems(Update, models::swim_rings.after(models::update))
+        .add_systems(Update, models::afloat_casts_no_shadow.after(models::update))
         .add_systems(Update, walk_stills::capture.after(models::update))
         .add_systems(Update, door_panels::animate.after(models::update))
         .insert_resource({
@@ -1724,7 +1736,8 @@ fn main() {
         .add_systems(PostUpdate, display::pointer)
         .add_systems(Update, scene_anim::play.after(letsgo_material::swap))
         .add_systems(Update, letsgo_material::side_uv_cliffs.after(letsgo_material::swap))
-        .add_systems(Update, (letsgo_material::swap, letsgo_material::pool_water, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, presentation::cut_wall_view, letsgo_material::fade_diag, letsgo_material::clear_near_eye).chain())
+        .add_systems(Update, letsgo_material::plain_broadleaf_trees.after(letsgo_material::swap))
+        .add_systems(Update, (letsgo_material::swap, letsgo_material::pool_water, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, presentation::cut_wall_view, presentation::exit_pane_view, letsgo_material::fade_diag, letsgo_material::clear_near_eye).chain())
         .add_systems(
             Update,
             (
@@ -1815,23 +1828,20 @@ fn input(
             launcher::Act::Load(slot) => {
                 *session = persistence::Session::open(files::path(&base, slot), true, &mut s.game, &world);
             }
-            launcher::Act::New(play) => {
+            launcher::Act::New => {
                 // H-7: overwrites nothing now. The new game's first autosave replaces the AUTOSAVE; where that
                 // held a game no SAVE has, the launcher asked first (V3-4). SAVE proposes the first empty save.
                 let empty = (1..=files::MANUAL).find(|n| !files::path(&base, files::Slot::Manual(*n)).exists()).unwrap_or(1);
                 // V-8 (0.9.0 C-2): every new game, Story or Free play, begins where FireRed's does, in the player's
                 // room upstairs, as the intro import says (Session::begin).
-                *session = persistence::Session::begin(files::path(&base, files::Slot::Manual(empty)), &mut s.game, &world, play, welcome.intro());
+                *session = persistence::Session::begin(files::path(&base, files::Slot::Manual(empty)), &mut s.game, &world, welcome.intro());
                 // S-3: a Story game begins with Oak's welcome, which names the player and the rival. One player
                 // model so far: no BOY or GIRL (Y-7). Its draw is FireRed's Random() for an empty player name.
-                if play == firered_native_prototype::core::Play::Story {
-                    welcome.open(false, session.state.rng.next16());
-                }
+                welcome.open(false, session.state.rng.next16());
             }
         }
         if !matches!(act, launcher::Act::Quit | launcher::Act::Title { .. } | launcher::Act::Leave { .. }) {
-            // Y-8: the game is played as its save says, Story or Free play.
-            follow_play(&mut p, session.state.play());
+            play_the_story(&mut p);
             field.reset_world(&mut s);
             *field = field_screen::Field::new(session.state.rng.next16());
             battle.active = false;
@@ -1840,6 +1850,10 @@ fn input(
             let (map, cell, facing) = (s.game.map.clone(), s.game.position, s.game.facing);
             s.place(&map, cell, Some(facing));
             s.dirty = true;
+            // An old save turned into a story save says so, in the field's text box, waiting for A.
+            if let Some(pages) = session.converted_card() {
+                s.game.dialogue = Some((String::new(), pages, 0));
+            }
         }
         title_screen.open = false;
         title_screen.just_changed = true;
@@ -2179,13 +2193,6 @@ fn input(
             p.roaming = !p.roaming;
             p.save();
         }
-        // MAP SCENES, the player's own switch: a Free play game follows it at once (the scenes need FireRed's scripts).
-        // A Story game does not show the row and does not obey it (#110's read, point 2).
-        if pick == Some(KeyCode::KeyM) && session.state.play() == firered_native_prototype::core::Play::Free {
-            p.own.scenes = !p.own.scenes;
-            (p.actor_scenes, p.field_scripts) = (p.own.scenes, p.own.scenes);
-            p.save();
-        }
         if pick == Some(KeyCode::KeyV) {
             p.red_model = !p.red_model;
             p.save();
@@ -2461,7 +2468,6 @@ fn setting_on(p: &Preferences, key: KeyCode) -> bool {
         KeyCode::KeyJ => p.roaming,
         KeyCode::KeyO => p.battle_set,
         KeyCode::KeyV => p.red_model,
-        KeyCode::KeyM => p.own.scenes,
         KeyCode::KeyA => p.character_animation,
         KeyCode::KeyT => p.trainer_models,
         KeyCode::KeyP => p.pokemon_models,
@@ -2766,7 +2772,7 @@ mod test_run_tests {
 
 #[cfg(test)]
 mod gpu_preprocessing_tests {
-    use super::{Preferences, gpu_preprocessing_for_run, gpu_preprocessing_on, setting_on};
+    use super::{Preferences, display, gpu_preprocessing_for_run, gpu_preprocessing_on, option_screen, setting_on};
     use bevy::prelude::KeyCode;
 
     /// The Workhorse's review: with the setting at 1, the hidden `--no-gpu-preprocessing` wins for the run, and
@@ -2799,6 +2805,45 @@ mod gpu_preprocessing_tests {
         assert!(!gpu_preprocessing_on(true, true));
         assert!(!gpu_preprocessing_on(false, false));
         assert!(!gpu_preprocessing_on(false, true));
+    }
+
+    /// D-1271: a config.ini with no `fullscreen` line starts the game in fullscreen (a fresh copy); a saved 0 is the player's own
+    /// window and stays; the OPTION row FULLSCREEN shows what the game is in and stays in step with the F11 / Alt+Enter / hold-View
+    /// toggle both ways, which is the one that saves `fullscreen=`.
+    #[test]
+    fn a_fresh_copy_starts_fullscreen_and_the_option_row_follows_the_toggle() {
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-fullscreen-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.ini");
+        // No file at all, then a file with other lines only.
+        let mut p = Preferences::load(path.clone());
+        assert!(p.fullscreen && p.saved_fullscreen, "no config.ini: fullscreen");
+        assert_eq!(display::startup_mode(p.fullscreen), bevy::window::WindowMode::BorderlessFullscreen(bevy::window::MonitorSelection::Primary));
+        std::fs::write(&path, "[Prototype]\nmusic=1\n").unwrap();
+        assert!(Preferences::load(path.clone()).fullscreen, "no fullscreen line: fullscreen");
+        // The player's own choices.
+        std::fs::write(&path, "[Prototype]\nfullscreen=0\n").unwrap();
+        let mut p0 = Preferences::load(path.clone());
+        assert!(!p0.fullscreen && !p0.saved_fullscreen, "a saved 0 stays a window");
+        assert_eq!(display::startup_mode(p0.fullscreen), bevy::window::WindowMode::Windowed);
+        std::fs::write(&path, "[Prototype]\nfullscreen=1\n").unwrap();
+        assert!(Preferences::load(path.clone()).fullscreen);
+        // OPTION has the row, in DISPLAY, and its value is the game's own state.
+        let row = option_screen::all().find(|r| r.label == "FULLSCREEN").expect("the FULLSCREEN row");
+        assert_eq!(row.key, KeyCode::KeyF);
+        assert!(option_screen::GROUPS.iter().any(|(g, rows)| *g == "DISPLAY" && rows.iter().any(|r| r.label == "FULLSCREEN")));
+        // The row and the key toggle are one: the toggle (display::hotkeys, hold View's F12, the row) changes the row and the file.
+        std::fs::write(&path, "[Prototype]\nfullscreen=0\n").unwrap();
+        p0 = Preferences::load(path.clone());
+        assert!(!setting_on(&p0, KeyCode::KeyF));
+        p0.toggle_fullscreen();
+        assert!(setting_on(&p0, KeyCode::KeyF));
+        assert!(std::fs::read_to_string(&path).unwrap().contains("fullscreen=1\n"));
+        p0.toggle_fullscreen();
+        assert!(!setting_on(&p0, KeyCode::KeyF));
+        assert!(std::fs::read_to_string(&path).unwrap().contains("fullscreen=0\n"));
+        p.save();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("fullscreen=1\n"), "a fresh copy's first save keeps fullscreen");
     }
 
     /// BL-3098: `gpu_preprocessing=` round-trips through config.ini; a missing line is on; OPTION's row reads it.
@@ -3046,26 +3091,43 @@ mod palette_tests {
 
 #[cfg(test)]
 mod play_tests {
-    use super::{Preferences, follow_play};
-    use firered_native_prototype::core::Play;
+    use super::{Preferences, play_the_story, stand_behind_the_launcher};
 
-    /// Y-8 (0.10.0 S-3): a Story game runs FireRed's scripts and the map's scenes and has no quick start; a Free play
-    /// game has the quick start, and the scripts only with MAP SCENES on (as before 0.10.0).
+    /// Hole 1 of the FREE PLAY removal: the game behind the launcher is never written (no AUTOSAVE on QUIT from the title, no
+    /// SAVE), and the quick start is off, so 1 / 2 / 3 on the title give it nothing.
     #[test]
-    fn the_game_is_played_as_its_save_says() {
-        let mut p = Preferences::load(std::env::temp_dir().join("fr3d-no-config-for-play.ini"));
-        p.own.scenes = false;
-        follow_play(&mut p, Play::Story);
-        assert_eq!((p.field_scripts, p.actor_scenes, p.quick_start), (true, true, false));
-        follow_play(&mut p, Play::Free);
-        assert_eq!((p.field_scripts, p.actor_scenes, p.quick_start), (false, false, true));
-        p.own.scenes = true;
-        follow_play(&mut p, Play::Free);
-        assert_eq!((p.field_scripts, p.actor_scenes, p.quick_start), (true, true, true), "MAP SCENES needs the scripts");
+    fn the_game_behind_the_launcher_is_never_written() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-behind-launcher-{}", firered_native_prototype::test_run_id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let save = dir.join("native-state.json");
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let mut session = crate::persistence::Session::open(save.clone(), true, &mut game, &world);
+        let mut p = Preferences::load(std::env::temp_dir().join("fr3d-no-config-for-launcher.ini"));
+        p.quick_start = true;
+        stand_behind_the_launcher(&mut session, &mut p);
+        assert!(!p.quick_start, "no starter prompt behind the title");
+        assert!(session.save_recovery(&game).is_ok());
+        assert!(session.save_now(&game).is_err(), "SAVE is refused");
+        let written: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert!(written.is_empty(), "nothing written: {written:?}");
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
     }
 
-    /// #110's read, point 1: MAP SCENES off, a Story game, back to the title, FREE PLAY: the scripts and scenes are off,
-    /// and the preferences file, saved on the way, still says MAP SCENES off (and the scripts and quick start as before).
+    /// FREE PLAY has left the game: whatever the player's switches say, a player's game has FireRed's scripts, the map's scenes and no quick start.
+    #[test]
+    fn a_player_s_game_always_runs_the_story() {
+        let mut p = Preferences::load(std::env::temp_dir().join("fr3d-no-config-for-play.ini"));
+        for (scenes, scripts, quick) in [(false, false, true), (true, false, true), (false, true, false)] {
+            p.own.scenes = scenes;
+            (p.field_scripts, p.actor_scenes, p.quick_start) = (scripts, scenes, quick);
+            play_the_story(&mut p);
+            assert_eq!((p.field_scripts, p.actor_scenes, p.quick_start), (true, true, false), "own scenes {scenes}");
+        }
+    }
+
+    /// #110's read, point 1: MAP SCENES off in config.ini, a story game, back to the title and on again: the preferences file, saved on
+    /// the way, is unchanged (the scripts, the scenes and the quick start as the player's file has them).
     #[test]
     fn a_story_game_never_changes_the_player_s_switches() {
         let path = firered_native_prototype::TestPath::new(format!("fr3d-play-prefs-{}.ini", firered_native_prototype::test_run_id()));
@@ -3073,11 +3135,10 @@ mod play_tests {
         let mut p = Preferences::load(path.clone());
         p.save();
         let before = std::fs::read_to_string(&path).unwrap();
-        follow_play(&mut p, Play::Story);
+        play_the_story(&mut p);
         assert!(p.actor_scenes && p.field_scripts);
         p.save();
-        follow_play(&mut p, Play::Free);
-        assert_eq!((p.field_scripts, p.actor_scenes), (false, false), "FREE PLAY after a Story game: as the player set it");
+        play_the_story(&mut p);
         p.save();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before, "the preferences file is unchanged");
         assert!(before.contains("actor_scenes=0"));
@@ -3314,5 +3375,15 @@ mod scene_order_tests {
         let src = include_str!("main.rs");
         let line = src.lines().find(|l| l.contains(".add_systems(Update, presentation::keep_scenes")).expect("main() adds keep_scenes to the schedule");
         assert!(line.contains("keep_scenes.after(input).before(presentation::rebuild)"), "keep_scenes must follow input and precede rebuild: {line}");
+    }
+
+    /// BUG look|any|tree-kit-black-crowns: a broadleaf tree takes no colour from its vertices (design SMALL-TREE change 2). The system that
+    /// strips them, `plain_broadleaf_trees`, had its own test but was never added to the schedule, so the kit's trees (94 to 98 percent black
+    /// vertices, 20 percent alpha 0) and Route 1's own were drawn dark teal and with holes. The schedule is read from the source.
+    #[test]
+    fn broadleaf_trees_are_made_plain_by_the_schedule() {
+        let src = include_str!("main.rs");
+        let line = src.lines().find(|l| l.contains(".add_systems(Update, letsgo_material::plain_broadleaf_trees")).expect("main() adds plain_broadleaf_trees to the schedule");
+        assert!(line.contains("plain_broadleaf_trees.after(letsgo_material::swap)"), "plain_broadleaf_trees must follow swap, as side_uv_cliffs does: {line}");
     }
 }

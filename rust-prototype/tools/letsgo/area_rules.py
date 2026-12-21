@@ -22,6 +22,13 @@ TREE_REACH = 0.6   # parts of one tree lie within 60 units of each other (terrai
 BOULDER = 2.5      # a rock part no wider than this (cells) is a thing of its own (SF-6's "its rock")
 MOUND_HIGH = 0.75      # BUG-b63569f9 (D-1174, M-3): a bare stone cell's rock stands this high over the ground: three steps (world_fit.HIGH), half head height
 MOUND_STRETCH = 3.0    # ... by stretching Let's Go's one low rock upward about its foot, at most this much (a piece that would need more is passed over)
+MOUND_CHOICES = 4      # D-1282: how many rocks that differ from the neighbours' a mound chooses among (the nearest ones that fit)
+MOUND_UP = (1.0, 1.1, 1.2, 1.3)      # D-1282: the heights a mound may take over MOUND_HIGH's (up only: it still covers its cell), chosen by the cell
+
+
+def cell_hash(x, z):
+    """A number fixed by the cell alone (the importer is run again and gives the same mounds); (0, 0) is 0."""
+    return ((x * 73856093) ^ (z * 19349663)) & 0x7fffffff
 ROCK_WHOLE = 0.9   # R24: Routes 24 and 25 stand a rock fill only from rock pieces at least this wide (cells): a pebble on every cell of a rock mass left it bare
 
 
@@ -29,6 +36,88 @@ def walkable(fm, x, z):
     """A cell one can walk on (WR-4): inside the map, neither blocking nor water."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     return 0 <= x < w and 0 <= z < h and fm['tiles'][z][x] not in 'XW'
+
+
+SEA_NEAR = 4      # cells: on a map that has sea water, a group of water this near the sea (Chebyshev) is sea: Route 12's groups under its pier stand 3 from it, Route 6's pond 12
+
+
+def pond_groups(fm, sea=()):
+    """Rule P (vp-pond-level): the groups (four-neighbour) of FireRed's water cells of `fm` that are a lake or a pond, the shore they stand under being a walked
+    dry cell (neither blocked, water nor ledge) beside them. `sea`: the water cells that are the one sea (import_letsgo_field.border_sea_cells). On a map with
+    no sea water every group is a pond. On a map that has sea water the gate is per group: a group that holds a sea cell, touches the map's edge or lies within
+    SEA_NEAR cells of the sea is sea (Route 12's groups are one water with the sea, split by the pier's walked cells, which no tile or behaviour tells from
+    land: the importer has no other mark of them), any other closed group is a pond (Route 6's). From FireRed's tiles alone."""
+    tiles = fm['tiles']
+    h, w = len(tiles), len(tiles[0])
+    sea = set(sea)
+    rest = set(cells_of(fm, 'W'))
+    out = []
+    while rest:
+        group = {rest.pop()}
+        todo = list(group)
+        while todo:
+            x, z = todo.pop()
+            for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                if n in rest:
+                    rest.discard(n)
+                    group.add(n)
+                    todo.append(n)
+        if sea and (group & sea or any(x in (0, w - 1) or z in (0, h - 1) for x, z in group)
+                    or any(max(abs(x - a), abs(z - b)) <= SEA_NEAR for x, z in group for a, b in sea)):
+            continue
+        if any(0 <= x + dx < w and 0 <= z + dz < h and walkable(fm, x + dx, z + dz) and tiles[z + dz][x + dx] not in 'WL'
+               for x, z in group for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+            out.append(group)
+    return out
+
+
+def reached(fm, maps=None):
+    """VP-GROUND-DESIGN rule F, question 3 (owner D-1287): the cells a walk can reach, the cells of a stretch of cells that are not blocked (water and ledge
+    cells are open: one swims, one jumps) that holds a warp, or a border cell where the map `fm` meets another map whose cell across the border is not blocked
+    either (the connection's offset says which; `maps` is every map by id). A cell shut in by blocked cells with no way in (Route 22's north-east corner,
+    under Let's Go's hill) is no walked cell for the ground rules. A map none of whose ways in is known (no warp, no border cell leading on) has every
+    open cell reached."""
+    tiles = fm['tiles']
+    h, w = len(tiles), len(tiles[0])
+    seeds = {tuple(wp['at']) for wp in fm.get('warps') or [] if wp.get('at')}
+    for c in fm.get('connections') or []:
+        n = (maps or {}).get(c.get('map'))
+        if n is None:
+            continue
+        nh, nw, off, d = len(n['tiles']), len(n['tiles'][0]), c.get('offset', 0), c['direction']
+        if d in ('left', 'right'):
+            for z in range(h):
+                zn = z - off
+                if 0 <= zn < nh and n['tiles'][zn][nw - 1 if d == 'left' else 0] != 'X':
+                    seeds.add((0 if d == 'left' else w - 1, z))
+        elif d in ('up', 'down'):
+            for x in range(w):
+                xn = x - off
+                if 0 <= xn < nw and n['tiles'][nh - 1 if d == 'up' else 0][xn] != 'X':
+                    seeds.add((x, 0 if d == 'up' else h - 1))
+    inside = lambda x, z: 0 <= x < w and 0 <= z < h      # noqa: E731
+    open_ = {(x, z) for z in range(h) for x in range(w) if tiles[z][x] != 'X'}
+    seeds = {s for s in seeds if inside(*s)}
+    if not seeds:
+        return open_
+    front = [s for s in seeds if s in open_]
+    # a warp's cell may itself be a wall tile (a door stands in the wall): the cells round it are where one steps from it
+    front += [(s[0] + dx, s[1] + dz) for s in seeds if s not in open_ for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)) if (s[0] + dx, s[1] + dz) in open_]
+    seen = set(front)
+    while front:
+        x, z = front.pop()
+        for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            n = (x + dx, z + dz)
+            if n in open_ and n not in seen:
+                seen.add(n)
+                front.append(n)
+    return seen
+
+
+def unreached(fm, maps=None):
+    """The cells that are not blocked and that no walk reaches (`reached`): the ground rules W, F and S-31 leave them as Let's Go has them."""
+    tiles = fm['tiles']
+    return {(x, z) for z, row in enumerate(tiles) for x, ch in enumerate(row) if ch != 'X'} - reached(fm, maps)
 
 
 def closed_ledges(fm):
@@ -371,7 +460,63 @@ def model_parts(m, root, cave, decode, placed=None, tree_of=None, groups=None):
             if p['key'] in fills:
                 p['kind'] = 'prop'
                 p['fill'] = True
+        mark_raised(out)
     return out
+
+
+RAISED_MIN = 0.2      # raised strip (BUG-65bc14c9): tiles; a strip of ground stands at least this far over the ground round it ...
+RAISED_MAX = 0.5      # ... and at most this far (a step of a stair or a plinth is higher, a paving seam lower)
+RAISED_PLAN = 3.0     # square tiles; a strip's plan box is no larger (a terrace or a plinth is)
+RAISED_RING = 0.5     # tiles; the ground round a strip is read this far outside its plan box
+RAISED_WIDTH = 0.5    # tiles; both sides of its plan box at least this: Indigo Plateau's stair treads (2.44 x 0.2) and kerb slivers are steps and edges
+RAISED_LAWN = 'grass01_com'  # the lawn cards' material names begin so (grass01_com_plane02, grass01_com_001, grass01_com_soil01_com)
+
+
+def raised_strips(parts):
+    """BUG-65bc14c9 (D-375, SF-5): the keys of the parts of ground that are a raised strip: a part of kind ground whose vertices are all at one height
+    (SHEET_FLAT), over no more than RAISED_PLAN square tiles, standing RAISED_MIN to RAISED_MAX over the ground round it (the triangles of the other parts of
+    ground and paving within RAISED_RING of its plan box, their median height). Lavender Town's kerb strip: a green strip with a white edge 0.33 over the
+    road beside the south houses, which the height map read as ground and one walked on. It is a thing standing on the ground, not ground."""
+    out = set()
+    others = [p for p in parts if p['kind'] in ('ground', 'paving')]
+    for p in parts:
+        if p['kind'] != 'ground':
+            continue
+        ys = [v[1] for _, tri in p['tris'] for v in tri]
+        x0, x1, z0, z1 = p['bbox']
+        if min(x1 - x0, z1 - z0) < RAISED_WIDTH:
+            continue
+        if any((n or '').startswith(RAISED_LAWN) for n, _ in p['tris']):
+            continue  # the model's own lawn cards (Cerulean, Vermilion, Route 11, Viridian): a look question for the owner, not this rule
+        if max(ys) - min(ys) > SHEET_FLAT or (x1 - x0) * (z1 - z0) > RAISED_PLAN:
+            continue
+        near = []
+        for q in others:
+            if q is p:
+                continue
+            qx0, qx1, qz0, qz1 = q['bbox']
+            if qx1 < x0 - RAISED_RING or qx0 > x1 + RAISED_RING or qz1 < z0 - RAISED_RING or qz0 > z1 + RAISED_RING:
+                continue
+            for _, tri in q['tris']:
+                cx, cz = sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3
+                if x0 - RAISED_RING <= cx <= x1 + RAISED_RING and z0 - RAISED_RING <= cz <= z1 + RAISED_RING:
+                    near.append(sum(v[1] for v in tri) / 3)
+        if not near:
+            continue
+        near.sort()
+        if RAISED_MIN <= min(ys) - near[len(near) // 2] <= RAISED_MAX:
+            out.add(p['key'])
+    return out
+
+
+def mark_raised(parts):
+    """The raised strips of `parts` (raised_strips) are given the prop's kind: they stand, go with SF-5 where one walks, and the height map never reads them."""
+    keys = raised_strips(parts)
+    for p in parts:
+        if p['key'] in keys:
+            p['kind'] = 'prop'
+            p['raised'] = True
+    return parts
 
 
 def seams(band, w, h):
@@ -485,7 +630,7 @@ def footprint_cells(bbox, margin=DECOR_MARGIN):
     return out
 
 
-DECOR_MAPS = ('celadon', 'saffron_connection')     # BUG-c2364d7b: the maps the rule is proven on (census, 12-17); Vermilion, Lavender and Cinnabar are not, for after 1.0.0
+DECOR_MAPS = ('celadon', 'cerulean', 'saffron_connection')     # BUG-c2364d7b: the maps the rule is proven on (census, 12-17); Vermilion, Lavender and Cinnabar are not, for after 1.0.0
 
 
 def decor_buildings(parts, fm, gone, placed, door_nodes, node_of, entry_cells, why=None):
@@ -521,6 +666,11 @@ def decor_buildings(parts, fm, gone, placed, door_nodes, node_of, entry_cells, w
 FOLLOW_TOUCH = 0.1 + 1e-6      # building_of's own gap: a house touches the building it follows when a part of each lies within this (model tiles)
 DECOR_DOOR_REACH = 0.6  # a door of the model within this of a cluster's box makes it an entry's house, not a decor house
 SQUEEZES = tuple((axis, f) for axis in (0, 1) for f in (0.95, 0.9, 0.85))      # D-595's bound: one axis, at most 15%, x before z
+# BUG-c2364d7b (owner-for decision, option A, 12-18): Celadon's Gym row is 4.4 deep and FireRed's blocked band behind the Gym 3 rows (27..29): after the 15% squeezes
+# a map named here also tries 0.8 and 0.75, and a squeeze on an axis the house only overlaps the carrier on is also tried pinned at the other end (the south
+# edge is the one that crosses the road row). Proven on the 1.1.0 files for Celadon only; Saffron Connection's decor clusters are not measured.
+DEEP_SQUEEZES = tuple((axis, f) for axis in (0, 1) for f in (0.8, 0.75))
+DECOR_DEEP_MAPS = ('celadon',)
 
 
 def _box_gap(a, b):
@@ -549,7 +699,7 @@ def _walls_box(cl, box):
     return (min(v[0] for v in pts), max(v[0] for v in pts), min(v[2] for v in pts), max(v[2] for v in pts))
 
 
-def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occupied, why=None):
+def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occupied, why=None, deep=False):
     """BUG-c2364d7b (design DECOR-HOUSE-CARRY-REVIEW, pick D): the decorative houses Let's Go draws beside the buildings of a town. A decor house is a
     CLUSTER (building_clusters: boxes within a quarter tile) of the building parts SF-4 left out (`gone`) that no placed building took (`placed`), with
     no part of a door, no door of the model (`door_boxes`) within DECOR_DOOR_REACH of its box and no entry cell (`entry_cells`) in its box: judged
@@ -596,14 +746,20 @@ def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occ
               min(carried_box(b, c)[2] for b in c['boxes']), max(carried_box(b, c)[3] for b in c['boxes']))
         free = set(c['cover'])
         # (the plain carry, then each squeeze about the face that touches the carrier: the contact is kept)
-        tries = [(None, 1.0)] + list(SQUEEZES)
-        for axis, f in tries:
+        tries = [(None, 1.0, False)] + [(ax, f_, False) for ax, f_ in SQUEEZES]
+        if deep:
+            tries += [(ax, f_, False) for ax, f_ in DEEP_SQUEEZES] + [(ax, f_, True) for ax, f_ in SQUEEZES + DEEP_SQUEEZES]
+        for axis, f, flip in tries:
             sq = [1.0, 1.0]
             pin = [0.0, 0.0]
             if axis is not None:
                 lo, hi = (hb[0], hb[1]) if axis == 0 else (hb[2], hb[3])
                 clo, chi = (cb[0], cb[1]) if axis == 0 else (cb[2], cb[3])
                 pin[axis] = lo if lo >= chi - FOLLOW_TOUCH else hi if hi <= clo + FOLLOW_TOUCH else (lo if abs(lo - (clo + chi) / 2) < abs(hi - (clo + chi) / 2) else hi)
+                if flip:
+                    if lo >= chi - FOLLOW_TOUCH or hi <= clo + FOLLOW_TOUCH:
+                        continue        # a contact face on this axis: the pin stays there
+                    pin[axis] = lo if pin[axis] == hi else hi
                 sq[axis] = f
             kx, kz = c['k'] * c['axis'][0], c['k'] * c['axis'][1]
             (sx, sz), (dx, dz) = c['src'], c['dst']
@@ -759,12 +915,29 @@ def prop_off_ground(t, ground, lift=None):
     return d if abs(d) > PROP_ON_GROUND else None
 
 
+def is_lamp(t):
+    """Whether a prop thing is a street lamp: every part wears a material named for a lamp (lamp01_town006_area9, streetlamp01_01_area05)."""
+    return t['kind'] == 'prop' and bool(t['parts']) and all(
+        any('lamp' in (n or '').lower() for n, _ in p['tris']) and p['tris'] for p in t['parts'])
+
+
+def lamp_on_water(t, fm, x, z):
+    """BUG-18d92d0a step 7: a lamp whose base (the thing's middle, S-30) is on the cell (x, z) that FireRed draws water on. Water is no cell one walks on,
+    so the cull kept it; a pier's post or a boat's fittings (no lamp material) are left to the harbour rules."""
+    tiles = fm['tiles']
+    return is_lamp(t) and 0 <= z < len(tiles) and 0 <= x < len(tiles[z]) and tiles[z][x] == 'W'
+
+
 def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=False, thing_dy=None):
     """SF-5: every thing standing on a cell one walks on is taken away: a tree or prop whose middle stands on such a
     cell; then (WR-4) the things whose triangles cover half or more of such a cell, the worst first, until none does;
     a fence with no FireRed fence run to be fitted onto (world_fit.best_run) is a fence FireRed does not have; a
     building part that belongs to no placed building and stands on a cell one walks on goes the same way (SF-4b).
     `keep`: part keys never taken (buildings placed on their entries). Returns (dropped part keys, kept things)."""
+    for p in parts:
+        # BUG-65bc14c9: a raised strip (mark_raised) is a thing only over a cell one walks on; over a cell FireRed blocks it stays the ground it was
+        if p.get('raised') and not walkable(fm, *cell_of(*p['centre'])):
+            p['kind'], p['raised'] = 'ground', False
     runs = world_fit.fence_runs(fm)
     keep = set(keep)
     all_things = [t for t in things(parts, by_cell) if not any(p['key'] in keep for p in t['parts'])]
@@ -787,6 +960,8 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
             gone.append(t)      # MC-3: a ladder not in `keep` (kept ones were moved onto a warp) has no FireRed place
         elif t['kind'] in ('tree', 'prop', 'building', 'door') and walkable(fm, x, z):
             gone.append(t)
+        elif lamp_on_water(t, fm, x, z):
+            gone.append(t)      # BUG-18d92d0a step 7: a street lamp whose base stands on a water cell has no FireRed place (Vermilion's harbour)
         elif t['kind'] in ('building', 'door') and orphan_on_walkable(t, fm):
             gone.append(t)
         else:
@@ -834,7 +1009,27 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
     log(f"{fm['id']}: cull census: {len(cell_rule)} fence/tree thing(s) taken on cells FireRed walks {kinds}, {len(on_blocked)} on cells FireRed blocks; {len(spared)} thing(s) on cells FireRed blocks kept that the cull took before")
     if on_blocked:
         raise RuntimeError(f"{fm['id']}: cull took {len(on_blocked)} thing(s) whose middle stands on a cell FireRed blocks: {[t['centre'] for t in on_blocked][:6]}")
-    return {p['key'] for t in gone for p in t['parts']}, kept, len(gone)
+    overhead = overhead_decals(parts, ground)
+    if overhead:
+        log(f"{fm['id']}: {len(overhead)} shadow decal(s) standing over {OVERHEAD_DECAL} tile(s) above the ground are not drawn (BUG-36ea3b24)")
+    return {p['key'] for t in gone for p in t['parts']} | overhead, kept, len(gone)
+
+
+OVERHEAD_DECAL = 1.0     # tiles; BUG-36ea3b24: a shadow decal this far over the drawn ground has no ground to lie on
+
+
+def overhead_decals(parts, ground, reach=OVERHEAD_DECAL):
+    """The keys of the parts that are shadow decals (scenery_kinds.is_shadow_decal: a ground shadow's picture) every vertex of which stands more than `reach`
+    over the ground `ground(x, z)` the game draws. In Let's Go Viridian Forest's `shadow01_forest` is a 95 x 95 tile card at the model's own height (y 8.2)
+    that the forest shader projects on the floor as the canopy's shade; drawn as it stands it is a grey sheet overhead with the sky showing through. A decal
+    that lies on the ground (decal_ground.conform sets it 2 cm over it) is never reached by this."""
+    out = set()
+    for p in parts:
+        if not p['tris'] or not all(scenery_kinds.is_shadow_decal((n or '').split('|')[0].split('/')[-1]) for n, _ in p['tris']):
+            continue
+        if all(v[1] - ground(v[0], v[2]) > reach for _, tri in p['tris'] for v in tri):
+            out.add(p['key'])
+    return out
 
 
 SHEET_FLAT = 0.01   # SF-5b: tiles; a sheet's vertices all lie within this of one height
@@ -1334,13 +1529,57 @@ def low_crown_cut(parts, fm, ground):
     The trunk, the rest of the crown and the cell FireRed blocks stay."""
     cut = []
     for p in parts:
-        for n, tri in p['tris']:
-            if 'miki' in (n or '').lower():
-                continue
+        crown = [tri for n, tri in p['tris'] if 'miki' not in (n or '').lower()]
+        hit = []
+        for tri in crown:
             g = ground(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
-            if any(walkable(fm, sx // world_fit.SUB, sz // world_fit.SUB) for sx, sz in world_fit.low_samples(tri, g)):
-                cut.append(tri)
+            hit.append(any(walkable(fm, sx // world_fit.SUB, sz // world_fit.SUB) for sx, sz in world_fit.low_samples(tri, g)))
+        # BUG-70e70b97: a leaf card (a vertex-joined group of at most CARD_TRIANGLES triangles) goes whole when any triangle of it is cut: a bush on the
+        # edge of a walkable cell left the other half of its cards lying about. A larger joined group is a crown surface and keeps the triangle-level cut.
+        group = _vertex_groups(crown)
+        size = {}
+        for gi in group:
+            size[gi] = size.get(gi, 0) + 1
+        taken = {gi for gi, h in zip(group, hit) if h and size[gi] <= CARD_TRIANGLES}
+        cut.extend(tri for tri, h, gi in zip(crown, hit, group) if h or gi in taken)
     return cut
+
+
+CARD_TRIANGLES = 8       # BUG-70e70b97: the most triangles of one leaf card (a folded quad has four); a joined group above it is a crown surface
+
+
+def _vertex_groups(tris):
+    """For each triangle (tiles) the index of its vertex-joined group: triangles that share a corner (to a tenth of a millimetre) are one group."""
+    parent = {}
+
+    def find(a):
+        while parent.setdefault(a, a) != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    keys = [[(round(v[0], 4), round(v[1], 4), round(v[2], 4)) for v in tri] for tri in tris]
+    for ks in keys:
+        for k in ks[1:]:
+            parent[find(k)] = find(ks[0])
+    return [find(ks[0]) for ks in keys]
+
+
+def fence_cut(parts, fm, ground, free=()):
+    """BUG-2601b098 (the owner's word: fences only): the triangles of fence pieces that stand over a cell FireRed walks, where the census would count it: a
+    cell one walks on (not a door's) under at least half of its 16 samples of fence between FireRed's 0.25 and head height, over all the fence `parts` of
+    the map together (world_fit.low_samples, as the census counts). Every fence triangle with a sample in such a cell is taken away; a fence that
+    only spills a sliver onto an open cell beside the cell FireRed blocks keeps it. `ground(x, z)`: where the fence is drawn (tiles). Returns the triangles."""
+    samples, owner = {}, []
+    for p in parts:
+        for n, tri in p['tris']:
+            g = ground(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
+            own = world_fit.low_samples(tri, g)
+            owner.append((tri, own))
+            for sx, sz in own:
+                samples.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), set()).add((sx, sz))
+    free = set(free)
+    cells = {c for c, ss in samples.items() if walkable(fm, *c) and c not in free and len(ss) >= world_fit.SUB ** 2 / 2}
+    return [tri for tri, own in owner if any((sx // world_fit.SUB, sz // world_fit.SUB) in cells for sx, sz in own)]
 
 
 def moved_part(p, f):
@@ -1509,15 +1748,15 @@ def standing_triangles(mat_tris):
     return [tuple((v[0], v[2]) for v in t) for _, m, t in mat_tris if not scenery_kinds.is_ground(m)]
 
 
-def triangle_touches_square(tri, cx, cz):
+def triangle_touches_square(tri, cx, cz, half=0.5):
     """True when the xz triangle `tri` ((x, z) x3) overlaps the open square of cell (cx, cz) (x and z within 0.5 of it): the box test first,
     then the separating-axis test (a triangle and a square are convex: they are apart exactly when one of the square's two axes or one of
-    the triangle's three edge normals splits them)."""
+    the triangle's three edge normals splits them). `half` is the square's half side (0.5 the cell's own)."""
     x0, x1 = min(p[0] for p in tri), max(p[0] for p in tri)
     z0, z1 = min(p[1] for p in tri), max(p[1] for p in tri)
-    if not (x0 < cx + 0.5 and x1 > cx - 0.5 and z0 < cz + 0.5 and z1 > cz - 0.5):
+    if not (x0 < cx + half and x1 > cx - half and z0 < cz + half and z1 > cz - half):
         return False
-    corners = ((cx - 0.5, cz - 0.5), (cx + 0.5, cz - 0.5), (cx + 0.5, cz + 0.5), (cx - 0.5, cz + 0.5))
+    corners = ((cx - half, cz - half), (cx + half, cz - half), (cx + half, cz + half), (cx - half, cz + half))
     for i in range(3):
         (ax, az), (bx, bz) = tri[i], tri[(i + 1) % 3]
         nx, nz = az - bz, bx - ax
@@ -1569,6 +1808,56 @@ def fence_cells_nothing_touches(fm, cover, tris):
     return [(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row) if (x, z) in want]
 
 
+FENCE_BORDER = 0.05     # a model fence this near a cell's edge stands on its border (the posts are thin: a rail edge lies ON the border)
+
+
+def fence_cells_a_model_fence_stands_on(fm, cover, fence_tris):
+    """vp-fence-doubled (D-1273, G9): the blocked cells FireRed gives a fence (fill_kind) with a cover under 0.5 that the model's OWN fence
+    stands on or borders, as [(x, z)]. `fence_tris`: the xz triangles ((x, z) x3) of the fence nodes of the map's scenes. Let's Go's fence is
+    not laid on FireRed's grid: Route 2's posts stand at z 26.36 to 26.6, on the border of rows 26 and 27, and FireRed's fence row is 26. The
+    fence fill then added a second line at z 26.0 on (16,26) (17,26) (19,26) (20,26) (21,26). A fence the model draws on or beside the cell is
+    the cell's fence, whichever FireRed metatile it is (the fence runs of world_fit take only FireRed's five), so the cell is covered."""
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    want = {(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row)
+            if c == 'X' and cover[z][x] < 0.5 and fill_kind(fm, x, z) == 'fence'}
+    half = 0.5 + FENCE_BORDER
+    got = set()
+    for t in fence_tris:
+        if not want:
+            break
+        x0, x1 = min(p[0] for p in t), max(p[0] for p in t)
+        z0, z1 = min(p[1] for p in t), max(p[1] for p in t)
+        for z in range(max(0, math.floor(z0 - half)), min(h - 1, math.ceil(z1 + half)) + 1):
+            for x in range(max(0, math.floor(x0 - half)), min(w - 1, math.ceil(x1 + half)) + 1):
+                if (x, z) in want and triangle_touches_square(t, x, z, half):
+                    got.add((x, z))
+                    want.discard((x, z))
+    return sorted(got, key=lambda c: (c[1], c[0]))
+
+
+def stone_cells_a_model_wall_touches(fm, cover, tris):
+    """vp-cobble-rest (D-1273, G3): the blocked cells FireRed draws as its own stone block (a wall, roof, rock or cliff face: the map's `stone_metatiles`) with a
+    cover under 0.5 that a piece of the model's own wall (`tris`: the xz triangles ((x, z) x3) of its rock and building kinds) really lies on, as
+    [(x, z)]. Cover counts the area a piece fills, so a thin cliff piece along a cell leaves it under half and the game stood its kit cube there as well
+    (Viridian Forest: 43 of 59 cells). The model's wall is that cell's wall: covered by it, no cube. A cell nothing of the model lies on keeps its cube."""
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    stone = set(fm.get('stone_metatiles') or [])
+    want = {(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row)
+            if c == 'X' and cover[z][x] < 0.5 and (fm['cells'][z * w + x] & 0x3ff) in stone}
+    got = set()
+    for t in tris:
+        if not want:
+            break
+        x0, x1 = min(p[0] for p in t), max(p[0] for p in t)
+        z0, z1 = min(p[1] for p in t), max(p[1] for p in t)
+        for z in range(max(0, math.floor(z0 - 0.5) + 1), min(h - 1, math.ceil(z1 + 0.5) - 1) + 1):
+            for x in range(max(0, math.floor(x0 - 0.5) + 1), min(w - 1, math.ceil(x1 + 0.5) - 1) + 1):
+                if (x, z) in want and triangle_touches_square(t, x, z):
+                    got.add((x, z))
+                    want.discard((x, z))
+    return sorted(got, key=lambda c: (c[1], c[0]))
+
+
 def touched_cells(fm, tri_boxes):
     """A grid (rows of booleans, as the map's tiles) of the cells a triangle's xz box overlaps (`tri_boxes`: [(x0, x1, z0, z1)])."""
     h, w = len(fm['tiles']), len(fm['tiles'][0])
@@ -1613,6 +1902,39 @@ def fill_kind(fm, x, z):
     if harbour(fm) and any(0 <= x + dx < w and 0 <= z + dz < len(fm['tiles']) and fm['tiles'][z + dz][x + dx] == 'W' for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
         return 'fence'
     return 'rock'
+
+
+def kindless_beside_walk(fm):
+    """BUG-70e70b97 (gaps-new-cells): the blocked cells of no kind (FireRed's metatile is no tree, fence, stone, bush or signpost, so the game's own filler stands
+    nothing on it: world_fill.rs, D-716) that touch a cell one walks on (8 neighbours): the player meets them, and they showed bare ground or a 0.22 pebble
+    (Fuchsia's strip south of the lake, Viridian Forest's (1,9), Route 2's (12,2)). They take a mound like a stone cell. Outdoors only (a cave's rock has its own rule)."""
+    if fm.get('indoor') or fm.get('map_type') == 'MAP_TYPE_UNDERGROUND':
+        return set()
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    stone, bush = set(fm.get('stone_metatiles') or []), set(fm.get('bush_metatiles') or [])
+    out = set()
+    for z in range(h):
+        for x in range(w):
+            if fm['tiles'][z][x] != 'X':
+                continue
+            mid = fm['cells'][z * w + x] & 0x3ff
+            if mid in stone or mid in bush or fill_kind(fm, x, z) != 'rock' or fm['behaviors'][z * w + x] == 0x84:
+                continue
+            if any(walkable(fm, x + a, z + b) for a in (-1, 0, 1) for b in (-1, 0, 1) if a or b):
+                out.add((x, z))
+    return out
+
+
+def mound_cells(fm, lowered=()):
+    """BUG-b63569f9 + BUG-70e70b97: the cells that take a mound: the outdoor stone cells a D-260 lowering did not touch (they already hold a Let's Go thing), and
+    every blocked cell of no kind a player meets (`kindless_beside_walk`), lowered or not."""
+    if fm.get('indoor') or fm.get('map_type') == 'MAP_TYPE_UNDERGROUND':
+        return set()
+    w = len(fm['tiles'][0])
+    stone = set(fm.get('stone_metatiles') or [])
+    cells = {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row)
+             if ch == 'X' and (fm['cells'][z * w + x] & 0x3ff) in stone and (x, z) not in lowered}
+    return cells | kindless_beside_walk(fm)
 
 
 def cell_fit(t):
@@ -1760,7 +2082,7 @@ def _pool(kind, things_by_model, rocks_by_model, min_rock):
                      and has_a_body(s[1]) and not is_cliff_face(s[1])]
             rocks = whole or rocks
         return [(n, dict(kind='rock', parts=p.get('stone') or [p], centre=p['centre'])) for n, p in rocks]
-    return [s for s in sources(things_by_model, kind) if kind != 'tree' or is_tree_sized(s[1])]
+    return [s for s in sources(things_by_model, kind) if (kind != 'tree' or is_tree_sized(s[1])) and (kind != 'sign' or is_sign_sized(s[1]))]
 
 
 def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0, more=None, mound=()):
@@ -1810,6 +2132,13 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
             return True
         return any(walkable(fm, x + a, z + b) for a in (-1, 0, 1) for b in (-1, 0, 1) if a or b)
 
+    mound_key = {}      # cell -> the source rock (its first part's key) of the mound stood on it
+
+    def round_(x, z, edge_only=False):
+        """The source rocks of the mounds already stood on the cells round (x, z): the 8 cells, or the 4 that share an edge."""
+        near = ((1, 0), (-1, 0), (0, 1), (0, -1)) if edge_only else tuple((a, b) for a in (-1, 0, 1) for b in (-1, 0, 1) if a or b)
+        return {mound_key[(x + a, z + b)] for a, b in near if (x + a, z + b) in mound_key}
+
     def place_mound(x, z):
         """M-2 to M-5 (D-1174): the nearest whole rock (the map's own, its neighbours', then the area's) stretched upward about its foot to MOUND_HIGH over
         the ground, a rim cell's kept inside its own cell; None (today's fill) when no whole rock can."""
@@ -1823,6 +2152,7 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                 mound_pools['far'] = whole_rocks(late['models'])
             tiers.append(mound_pools['far'])
         for pool in tiers:
+            fits = []
             for n, t in ranked(pool, x, z):
                 k = cell_fit(t)
                 if rim(x, z):
@@ -1837,6 +2167,29 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                     continue
                 if blocks_walk(fm, t, x, z, k, ground, taken, ways, ky):
                     continue
+                key = t['parts'][0]['key']
+                fits.append((n, t, k, ky, key))
+                # D-1282 (vp-stone-rows): the nearest rock that fits is not taken for every cell of a run. The MOUND_CHOICES nearest rocks that fit are
+                # kept; the cell takes the one its place in its 2 x 2 block names (stable: two imports give the same result; four rocks colour a run so
+                # no two touching cells match), or, when a neighbour already stands on that rock, the nearest of the others that no neighbour has, then
+                # that no cell sharing an edge has.
+                if len(fits) >= MOUND_CHOICES:
+                    break
+            if fits:
+                near4, near8 = round_(x, z, edge_only=True), round_(x, z)
+                pick = sorted(fits, key=lambda f: (str(f[0]), f[4]))[(x % 2 + 2 * (z % 2)) % len(fits)]      # in one order for every cell
+                for avoid in (near8, near4):
+                    if pick[4] not in avoid:
+                        break
+                    pick = next((f for f in fits if f[4] not in avoid), pick)
+                n, t, k, ky, key = pick
+                # the height varies too, upward only (a mound still covers its cell), by the cell's hash, inside MOUND_STRETCH and where it blocks no walk
+                for up in sorted(MOUND_UP, key=lambda u: u != MOUND_UP[(cell_hash(x, z) >> 4) % len(MOUND_UP)]):
+                    kyv = min(MOUND_STRETCH, ky * up)
+                    if kyv == ky or not blocks_walk(fm, t, x, z, k, ground, taken, ways, kyv):
+                        ky = kyv
+                        break
+                mound_key[(x, z)] = key
                 return n, t, k, ky
         return None
 
@@ -1905,6 +2258,16 @@ def has_a_body(p):
 
 
 TREE_MIN = 1.5     # S-29: a tree fill is at least this wide (cells), as a tree is
+
+
+SIGN_MIN = 1.0     # vp-sign-block: a sign fill is at least this high (cells); the kit's own signpost, which the game stands on every sign cell a file leaves bare, is 1.51
+
+
+def is_sign_sized(t):
+    """vp-sign-block: a sign FireRed blocks a cell with is drawn by a thing as tall as a post. Let's Go's `signboard01_01_area02` is a stone slab
+    (0.6 to 0.8 high, no post): taken as the fill it stood in the cell of the kit's signpost, a post through a white block (G10 of the census)."""
+    ys = [y for p in t['parts'] for _, tri in p['tris'] for _, y, _ in tri]
+    return not ys or max(ys) - min(ys) >= SIGN_MIN
 
 
 def is_tree_sized(t):

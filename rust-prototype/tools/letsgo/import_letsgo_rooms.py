@@ -757,6 +757,35 @@ class Model:
         self.splits[bone] = ids
         return ids
 
+    def outlines(self, bone):
+        """D-1290 (Oak's Lab window): the separate things of a part by their floor outlines, west to east, whatever their sizes (`split` wants a
+        cluster of three or more like ones; a wall part is thin and holds a band of glass and a window, which are two). A hand row names one as
+        'part#outlineN'. The triangles joined by shared vertices, then outlines that touch (within 2) are one."""
+        key = ("outlines", bone)
+        if key in self.splits:
+            return self.splits[key]
+        boxes = [[l[0][0], l[0][1], l[0][2], l[0][3], list(l[1])] for l in self.lumps(bone)]
+        merged = True
+        while merged:
+            merged = False
+            for i in range(len(boxes)):
+                for j in range(i + 1, len(boxes)):
+                    a, b = boxes[i], boxes[j]
+                    if a[0] <= b[1] + 2 and b[0] <= a[1] + 2 and a[2] <= b[3] + 2 and b[2] <= a[3] + 2:
+                        boxes[i] = [min(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), max(a[3], b[3]), a[4] + b[4]]
+                        del boxes[j]
+                        merged = True
+                        break
+                if merged:
+                    break
+        ids = []
+        for k, b in enumerate(sorted(boxes, key=lambda b: (b[0] + b[1]) / 2)):
+            i = len(self.m["bones"]) + len(self.objects)
+            self.objects[i] = (bone, b[4], "outline%d" % k)
+            ids.append(i)
+        self.splits[key] = ids
+        return ids
+
     def pieces_of(self, bone):
         """The separate pieces of a part: [(triangles, centre x)], the triangles joined by shared vertices (per mesh)."""
         key = ("pieces", bone)
@@ -1256,6 +1285,9 @@ def hand_part(mdl, part_name, cells, contain=True):
     else:
         obj = re.fullmatch(r"(.+)#(\d+)", part_name)
         groups = mdl.split(by_name[obj.group(1)]) if obj and obj.group(1) in by_name else []
+        outline = re.fullmatch(r"(.+)#outline(\d+)", part_name)
+        if outline and outline.group(1) in by_name:
+            groups = mdl.outlines(by_name[outline.group(1)])
     for i in groups:
         if mdl.name(i) == part_name:
             # A window of lumps is never half a thing: what touches the window's lumps comes with it (a flight of stairs: its steps).
@@ -2946,6 +2978,54 @@ def counter_bars(name, laid, entry, bare_kinds, dest, released):
                     raise SystemExit(f"rooms: {name}: the counter round a corner has no straight bar (room_cover.straight_run cut none from {os.path.basename(src)}): its corner would stay open")
 
 
+def kit_piece(entry):
+    """A field-kit entry of the kind table: "buildmodel/model" (the whole model) or "buildmodel/model:part" (that part of it, which names the thing
+    itself, D-1285). Returns (model key, part or None)."""
+    key, _, part = entry.partition(":")
+    return key, part or None
+
+
+def scoped(info, room_name):
+    """D-1288: a kind's table entry as it reads in one room. An entry's `in` maps a part of a room's name ("PokemonCenter") to the fields that replace the
+    entry's own in the rooms whose name holds it (a kit part, `piece`: the one source piece the kind is, `none`: nothing is drawn), so a Pokemon Center's
+    monitor is not the Harbour's. No `in`, or no room it names: the entry as it is, and a room that does not match is made as before."""
+    over = info.get("in")
+    if not over:
+        return info
+    for part, fields in over.items():
+        if part in room_name:
+            return {**{k: v for k, v in info.items() if k != "in"}, **fields}
+    return {k: v for k, v in info.items() if k != "in"}
+
+
+def kit_replaces(info, source):
+    """D-1285: whether a piece of `source` ("model:part") stands where the field kit has the kind's own piece: the kind's kit names a part (the Center's
+    healing machine) and the source is not that model. A kind with no kit, or a kit of whole models (the rock), replaces nothing."""
+    named = [kit_piece(e)[0] for e in info.get("kit", []) if kit_piece(e)[1]]
+    return bool(named) and source.partition(":")[0] not in named
+
+
+# D-1285: the words of a material's name that make it a building's structure (the steps and railing of a platform, a wall, a floor).
+STRUCTURE_MATERIAL_WORDS = {"step", "stair", "stairs", "fence", "rail", "railing", "floor", "wall", "ceiling", "roof"}
+
+
+STRUCTURE_SHARE = 0.75   # a part is structure when at least this share of its triangles wear structure materials (a small sign on a railing does not make it a device)
+
+
+def structure_materials(names):
+    """Whether `names` (the material name of each triangle of a part) are mostly a structure's: at least STRUCTURE_SHARE of them have a stair, fence,
+    wall or floor word."""
+    names = list(names)
+    hit = sum(1 for n in names if set(re.findall("[a-z]+", n.lower())) & STRUCTURE_MATERIAL_WORDS)
+    return bool(names) and hit >= STRUCTURE_SHARE * len(names)
+
+
+def is_structure_part(mdl, bone):
+    """D-1285: whether the part (or object cut from one) is mostly made of structure materials (`structure_materials`)."""
+    mats = mdl.m["materials"]
+    return structure_materials(mats[t[0]]["name"] for t in mdl.triangles([bone]))
+
+
 def search_places(room, own_folder, folders, kit, models_of):
     """RC-3's places for a piece of a room, in the order they are searched: [(place, model keys)].
     - own room: the room's own model;
@@ -3135,18 +3215,38 @@ def make_rooms(run, rooms, log=print, announce=None):
         left_why = None
         for kind, want in sorted(kinds.items()):
             TIDY[0] = table["kinds"][kind]["class"] == "piece" and not (kind.endswith(" up") or kind.endswith(" down") or kind == "stairs")
-            info = table["kinds"][kind]
+            info = scoped(table["kinds"][kind], name)
             if info["class"] == "structure" and kind not in ("stairs", "stairs up", "stairs down", "escalator up", "escalator down"):
                 continue
             if info.get("made") in ("beam", "door", "porthole"):
                 made_here[kind] = want
+                continue
+            if info.get("none"):
+                # D-1288: Let's Go has no such thing (the Centers' first-aid box): nothing is drawn on its cell, the counter under it stays.
+                log(f"rooms: {name}: {kind}: Let's Go has no piece of its own for it (D-1288): nothing is drawn")
                 continue
             stairs = info["class"] == "structure"
             words = list(STAIR_WORDS) if stairs else info["letsgo"]
             hand = [c for c in rooms_data["corrections"] if c["map"] == name and c.get("piece") and fr_kind_at(fr, table, c["at"], rooms_data["corrections"], name) == kind]
             found = None
             pin = pinned.get(name, {}).get("pieces", {}).get(kind)
-            if frozen(name) and not pin:
+            if info.get("piece"):
+                # D-1288: the kind IS one named source piece here (the Centers' records machine and wireless monitor: the PC on its desk the 1F PC is).
+                pin = {"source": info["piece"]}
+                hand = [c for c in hand if c["piece"] == info["piece"]]
+            if pin and kit_replaces(info, pin["source"]):
+                # D-1285: a released room's piece borrowed from another building where the field kit has the kind's own is let go (the Centers'
+                # healing machine, a slice of another building's rack): chosen again by the rule, which takes the kit's.
+                log(f"rooms: {name}: {kind}: the pinned part {pin['source']} is another building's where the field kit has the kind's own (D-1285): chosen again by today's rules")
+                pin = None
+                thawed.add((name, kind))
+            hand = [c for c in hand if not kit_replaces(info, c["piece"])]
+            if pin and any(c.get("over_pin") for c in hand):
+                # D-1285: a hand row that says `over_pin` takes a released room's piece by hand over the pin (Oak's Lab's own machine).
+                log(f"rooms: {name}: {kind}: the pinned part {pin['source']} is let go for the hand row's piece (over_pin, D-1285)")
+                pin = None
+                thawed.add((name, kind))
+            if frozen(name) and not pin and (name, kind) not in thawed:
                 raise SystemExit(f"rooms: {name} is a released room and the pinned file has no piece for its kind {kind}")
             if pin:
                 # RC-24: a released room is made of exactly the parts it shipped with, not of what the rules choose now.
@@ -3201,6 +3301,11 @@ def make_rooms(run, rooms, log=print, announce=None):
                             found = None
                             pin = None
                             thawed.add((name, kind))
+            if pin and info.get("device") and found is not None and is_structure_part(found[0], found[1]):
+                log(f"rooms: {name}: {kind}: the pinned part {pin['source']} is mostly stair, fence, wall or floor materials, no device (D-1285): chosen again by today's rules")
+                found = None
+                pin = None
+                thawed.add((name, kind))
             floor_rule = None   # #1104: the rule's record when it finds no flight for the cells; the line's own pick (below) then decides
             if found is None and not hand and kind in STAIRS_CUT.get(name, ()):
                 # D-1023, D-1104: on its own cells, never scaled: the room's own flight of the kind's way (whole where it fits, else cut to
@@ -3208,7 +3313,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 # never worse than the line's (#1104, the bound of #1093): the line's own pick below is kept if the game draws it at half or
                 # more on its cells (RC-19), else no piece (the floor), listed with the room's stairs parts.
                 others = list(zip(("field kit", "same kind of building", "anywhere"),
-                                  [list(table["kinds"][kind].get("kit", [])),
+                                  [list(info.get("kit", [])),
                                    [k for f in folders if building_of(f) == room["building"] and f != own.folder for k in models_of(f)],
                                    [k for f in folders if building_of(f) != room["building"] and f != own.folder for k in models_of(f)]]))
                 found, cut = stairs_on_cells(own, name, kind, laid, words, others, model, sides.get(kind, "south"), max(room_kinds.groups.get(kind, [set()]), key=len))
@@ -3247,7 +3352,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 found = (mdl, bone, e, under, None, sc, "by hand: " + hand[0]["why"])
             else:
                 # RC-3: the room's own model, the same kind of building, then every room; RC-3b: then the room's own building.
-                named_places = search_places(room, own.folder, folders, table["kinds"][kind].get("kit", []), models_of)
+                named_places = search_places(room, own.folder, folders, info.get("kit", []), models_of)
                 places = [keys for _, keys in named_places]
                 # RC-11c: in that order, the first place with a candidate that fits its cells within a quarter wins
                 # (the nearest in size there); RC-11i: when none fits anywhere, RC-3's order decides again (the first
@@ -3281,6 +3386,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                     near = [(x, z) for x in range(min(gx) - 1, max(gx) + 2) for z in range(min(gz) - 1, max(gz) + 2) if (x, z) in room_kinds.walkable]
                     for place, keys in zip(("own room", "field kit", "same kind of building", "anywhere"), places):
                         for key in keys:
+                            key = kit_piece(key)[0] if place == "field kit" else key
                             try:
                                 mdl = model(key)
                             except Exception as ex:
@@ -3328,6 +3434,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                         break
                     best = None
                     for key in keys:
+                        key, kit_part = kit_piece(key) if place == "field kit" else (key, None)   # D-1285: the kit's part that is the thing itself
                         try:
                             mdl = model(key)
                         except Exception as ex:  # a model this reader cannot open is skipped, said once
@@ -3336,7 +3443,9 @@ def make_rooms(run, rooms, log=print, announce=None):
                             log(f"rooms: {key} skipped ({ex})")
                             continue
                         box = room_box(mdl)
-                        cands = mdl.candidates(words, stairs, names, info.get("device", False))
+                        cands = mdl.candidates(words, stairs, list(names) + ([kit_part] if kit_part else []), info.get("device", False))
+                        if kit_part:
+                            cands = [c for c in cands if mdl.name(c[1]) == kit_part]
                         # The Pewter rock ruling: in the room's own model, a part that is a heap of many lumps gives
                         # its cells one lump or a small group of lumps (any heap, any kind, nothing named).
                         # RC-19: and at the size of each of the kind's runs, not only the largest: a run of one cell takes a group
@@ -3367,6 +3476,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                                     continue
                                 if (way == "down") != kind.endswith("down"):
                                     continue  # a flight is a way down when it descends more than it rises, a way up when it rises more (D-956)
+                            if info.get("device") and info["class"] == "piece" and is_structure_part(mdl, bone):
+                                continue  # D-1285: a device is never the steps and railing of a platform (Oak's Lab `machine_base`)
                             under = support(mdl, bone, e) if info["class"] == "piece" else None
                             if under is not None and info.get("device"):
                                 mdl.narrow_pairs.add((bone, under))  # RC-13: the support gives way, the device does not
@@ -3394,7 +3505,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                             way_ok = True
                             if stairs and not kind.endswith("down") and not kind.startswith("escalator"):
                                 way_ok = way_up_whole(mdl, bone, kind, squeeze(ext_m, q, cells), sides.get(kind, "south"), max(room_kinds.groups.get(kind, [set()]), key=len))
-                            if info["class"] == "wall":
+                            if info["class"] == "wall" and not kit_part:   # (D-1288: the kit's own wall piece, the Centers' monitor, is shrunk to its cells below)
                                 # RC-11b: a thing hung on a wall keeps one scale within a quarter of its own size: a window
                                 # much wider than its cells (the Route 22 gate's, 6.3 wide for two cells) is passed over.
                                 across = (ext_m[2][1] - ext_m[2][0] if q % 2 else ext_m[0][1] - ext_m[0][0]) / UNIT
@@ -3412,7 +3523,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                                 sq = squeeze_pairs(ext_m, q, room_kinds.groups, kind, joins)
                             else:
                                 sq = squeeze(ext_m, q, cells)
-                            scale = 1.0 if info["class"] in ("wall", "cover", "cushion") else min(sq[0], sq[1])
+                            scale = 1.0 if info["class"] in ("wall", "cover", "cushion") and not kit_part else min(sq[0], sq[1])
                             cost = rank + size_cost(ext, q, cells)
                             item = (cost, mdl, bone, ext, under, joins, scale)
                             # RC-19: the nearest in size of the first place with a candidate; in a room that takes the rule (DRAWN_FIRST or DRAWN_FIRST_SHIPPED), a piece
@@ -3429,7 +3540,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                             flat = info["class"] in ("wall", "cover", "cushion")
                             # A small piece may be scaled up by a quarter at most, never more (RC-11i); RC-11j: or
                             # its depth alone or its width alone squeezed to a half, height kept.
-                            if (flat or sq[2]) and (best is None or cost < best[0]):
+                            if (flat or sq[2] or kit_part) and (best is None or cost < best[0]):   # the kit's own piece is the kind's at any scale (RC-19 leaves it out below the bound)
                                 if way_ok:
                                     best = item
                                 elif fallback is None or cost < fallback[0]:

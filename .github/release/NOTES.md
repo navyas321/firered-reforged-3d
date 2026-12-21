@@ -1,67 +1,33 @@
-## FireRed Reforged 3D 1.1.0 for Windows
+## FireRed Reforged 3D 1.2.1 for Windows
 
-Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole story: Pallet Town to the Hall of Fame, then the Sevii Islands and MEWTWO. Rooms and scenery are still being fitted, so some places draw plain blocks where Let's Go's scenery is not in yet.
+Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole story: Pallet Town to the Hall of Fame, then the Sevii Islands and MEWTWO. Rooms and scenery are still being fitted, so some places draw plain blocks where Let's Go's scenery is not in yet.
 
 **Install:** download **FireRed-Reforged-3D-Setup.exe** below and open it. Setup walks you through it: choose a folder, point it at your own files if you have them, and click **Install**, then **Play now**. If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 1.1.0
+### What's new in 1.2.1
 
-**Water**
+**Sea**
 
-- **The sea is one sea.** Where two maps meet over water, one used to stand higher than the other, with a straight edge and the bank showing under it; now the whole coast stands at one height, and the land at the shore comes up to meet it. Land and trees that stood in or over the water, and land edges with no face down to the water, are fixed, as are water drawn twice and see-through water that drew black.
-- **Pallet Town's pond is one water.** It showed a dark rectangle beside a light strip, a bank rim standing over the water and foam in the middle of the pond; it is one surface of one colour now. A strip of land across the pond, where it joins Route 21 North's water, is gone.
-- **No dark line where the canal meets the sea** on Route 21 North, and no thin green ribbon hanging over the river at the foot of Route 24's bridge.
-- **Rivers run at their own level.** The bridge piers of Route 24 stood on the river bed with the water far below; the rivers of Route 24, Cerulean City, Route 25 and Route 4 now sit at their bank's height.
-- **Shore foam stays at the shore.** On the S.S. Anne dock and five Sevii harbours, white foam streaks lay out in open water; the foam now stays along the shore and round the things standing in the water.
-- **Swimmers swim.** A Pokémon or a trainer on the water stood upright on the surface; now they lie forward at the water line. The sun's glint on the sea is a soft sparkle and no longer a white slab, and Cerulean Gym's pool looks like water, not a flat cyan sheet.
+- **Route 19's sea shows again while you surf.** A map whose scene file was read a second time lost the lift that sets it on FireRed's own ground, so Route 19's sea stayed low under its sea bed and you saw a grass plane. Every map drawn on FireRed's own ground (33 maps) now keeps its lift.
 
-**Cliffs and ground**
+**Maps**
 
-- **The Sevii Islands' cliffs.** The outdoor walls were flat wood-grain boxes; they are now cliffs made from real cliff pieces, leaning, with natural edges and corners, a grass lip on top and no dark green bars.
-- **Kanto's cliffs.** The rock picture on cliff faces (Routes 3, 4, 9, 22 and others) was stretched about three and a half times up the face; it is drawn at its own scale now.
-- **Jump ledges look like ledges.** On 37 maps a jump ledge was drawn as a flat tan slab; where the scenery already has a cliff piece there, you see the piece.
-- **Stone cells stand as mounds.** Bare stone (Lavender Town's south edge most, 44 maps in all) showed as a flat sand slab with single rocks on it; it stands as a rock mound now.
-- **Route borders meet smoothly.** The ground meets the next map's ground sample by sample along the whole border, with no step where two routes join (33 of the 56 borders had one over a tenth of a tile).
-- **S.S. Anne dock.** The walkway toward the ship was a row of thin spikes, the jetty had cut-off planks and two empty foam outlines lay on the water; all are whole or gone.
-- **Route 18** no longer has a grass hump at the Route 17 border; the rail there is a rail, not boulders.
+- **Bare blocked cells beside a path get a rock.** A cell FireRed blocks, with nothing standing on it, showed bare ground or a small pebble where you walk up to it: the strip south of Fuchsia City's lake, one cell on Route 2 and two in Viridian Forest. Each now shows a rock.
+- **No grass block on Lavender Town's south road.** A block of bright green grass, two steps high, stood on the purple road beside the south houses; the road lies flat again.
 
-**Grass and trees**
+**Setup**
 
-- **Grass looks like grass.** Beside Pallet Town's pond, and on 34 other maps, the grass was drawn as dark flat plates, dark bars and straight-edged squares. It is now cut from its own tufts, and the tufts are lit properly: seen from behind they are no longer dark, and they cast no shadow on each other or on the ground. This applies to every map with grass.
-- **Shadows on the grass are soft.** In Saffron City, on the road below it and in Viridian Forest, thin black outline squares lay on the grass; the shadows of trees and signs are soft now.
-- **Trees no longer hang over your path.** Branches at head height over a cell you walk on (23 trees on 15 maps, among them Routes 8, 9, 10, 12, 15 and 18, Celadon City, Indigo Plateau and Cinnabar Island) are cut back.
-
-**Towns and fences**
-
-- **Fences stand where FireRed has them.** A roof's edge in Fuchsia City, Cerulean City and the Safari Zone is no longer taken for a fence; fence posts missing on Route 8 and on Saffron's connection are drawn; plain white fence pieces beside the rock on that connection's stairs are gone.
-- **Back doors have an opening.** A building you can walk into from behind now has a doorway cut in its back wall (Cerulean City's burgled house, Celadon Mansion, Fuchsia City, Route 10); Celadon's decorative houses keep their walls.
-- **Route 16's lower gate:** one cell beside the gate stopped you with nothing in front of you; the wall is drawn now.
-
-**Rooms**
-
-- Nothing new in this draft.
-
-**Play**
-
-- **Seven moves show their effect in battle.** CONFUSION, FAKE OUT, FLASH, GROWTH, HARDEN, HAZE and PSYCHIC drew nothing when used; each has its own look.
-- **Event tickets work on older saves.** A save from 0.17.0 to 0.20.6 that holds the Mystic or Aurora ticket can now sail to Navel Rock and Birth Island.
-- **A pushed boulder is no longer left stuck.** On Victory Road 3F the switch boulder could be pushed once and then never again; it can be pushed again.
+- **Setup remembers your Brilliant Diamond files.** Until now Setup remembered where your FireRed and Let's Go files were but not your Pokémon Brilliant Diamond files, so an update could not remake the Brilliant Diamond models, and 1.2.0's fixes for followers that slide their feet (Ariados, Lotad, Togepi, Larvitar and the hopping ones) never reached an install that has them. In this update you pick the files once: open the new setup, click **Update**, and choose your Brilliant Diamond game, its update and your keys file. After that Setup remembers them, and every later update remakes those models by itself (it takes several minutes). If it cannot find the files, the end of an update says so.
 
 **Setup: what your Update remakes**
 
 Your saves and settings are kept. Click **Update** in the new setup; these changes are in the made files, so Setup remakes the maps they touch from your own game files (an update that finds none has nothing to remake):
 
-- Water: the maps with water (62 of them): one sea, no water twice, no land under the sea.
-- The pond, the foam on the harbours, the ribbons over rivers and the rivers' own level.
-- Grass: 35 maps (Pallet Town, Route 1 and others).
-- Sevii cliffs: the walls and their edges; the dock; stone mounds; jump ledges; soft shadows; trees cut back; the borders between maps; Route 16's lower gate; the fence rows (roof edges, rails and posts, white filler); back-door openings and Celadon's houses.
+- Bare blocked cells beside a path: Fuchsia City, Route 2 and Viridian Forest.
+- The road's ground: Lavender Town.
+- Pokémon: the Brilliant Diamond models, once you have chosen your Brilliant Diamond files (see above).
 
-No remake is needed for: the grass's light, the swimmers, the sun's glint and the gym pool, Kanto's cliff picture, the seven moves, the ticket repair, the boulder.
-
-**Still open in 1.1.0**
-
-- A small tree whose crown shows flat bright green with dark slashes (37 maps; the same as in 1.0.0); it is fixed next.
-- One fence cell on Route 21 North's west shore (3,14) is still bare.
+No remake is needed for Route 19's sea: it is in the game, not in the made files.
 
 ### What you get
 
@@ -81,18 +47,6 @@ No remake is needed for: the grass's light, the swimmers, the sun's glint and th
 - **One file to install, and fast updates.** Download one file and open it; Setup builds the Let's Go pieces from your own games (none are included). An update rebuilds only the maps and rooms the new version changes, and keeps your saves and settings. To update, open the new setup and click **Update**.
 - **An automatic play test** plays the story, photographs the maps and writes down faults; if the game ever closes by itself, the next start says so and offers to report it.
 
-### Fixes that matter
-
-- Saves made after BILL's scene on Cinnabar load again.
-- Two crashes are gone: one on the field's first frame with the mouse camera off, one when the display held a frame for over a second.
-- You can no longer be trapped on stairs (S.S. ANNE captain's office, Pokémon Tower).
-- Warps follow FireRed's rule: Seafoam's boulder puzzle, the Dotted Hole, the Pokémon Mansion and Victory Road can be finished.
-- Setup finishes the Let's Go step on every map, and says what went wrong with a file it cannot copy or when memory runs out.
-- A white-out resets the Elite Four, as in FireRed.
-- Saffron City's Gym no longer stands over a street cell, and Route 16's upper gate and Route 18's gate have a building round both doors.
-- Double battles: the foe trainer switches and uses items as FireRed's AI does, and the POKé FLUTE is a battler's action.
-- Under the Modern rules ALLY SWITCH, GASTRO ACID and PSYCHO SHIFT work.
-
 ### What you need
 
 - A Windows PC.
@@ -104,12 +58,12 @@ No remake is needed for: the grass's light, the swimmers, the sun's glint and th
 
 **Faults we know of:**
 
-- Maps: A small tree whose crown shows flat bright green with dark slashes appears on 37 maps (the same as in 1.0.0); it is fixed next. One fence cell on Route 21 North's west shore (3,14) is still bare.
+- Maps: Here and there a place is drawn wrong: Route 4 shows a flat sand wedge on its grass and sky through a gap beside Mt. Moon's doorway, Route 24's riverbank ends in a flat tongue over the water, and Bulbasaur looks pale; a few other places are still drawn wrong here and there.
 - Game: In play-test runs, two long checks did not finish in time: the one that plays every move's look in battle, and the controller check through the team screen and the boxes.
-- Game: The game can pause for a moment as you cross from one map into the next.
+- Game: The game can still pause for a moment as you cross from one map into the next: the pause is shorter than it was, but a short one can still show.
 - Story: The Icefall Cave's ice puzzle has not been walked through by a test run.
 - Story: Some of what comes after the credits has not been played through yet: the second League run, the Trainer Tower, ARTICUNO, Navel Rock and Birth Island, the Master Trainers and MELTAN.
-- Free play: In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop.
+- Maps: 31 of 56 borders between outdoor maps still have a step in the ground height; the biggest, Route 21 into Cinnabar Island, is a step you can see.
 - Maps: In the Safari Zone you can step slightly into one fence base.
 - Maps: In the Safari Zone, two or three cells block you with nothing drawn there.
 

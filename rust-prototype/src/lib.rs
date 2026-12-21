@@ -464,8 +464,6 @@ pub fn mats(map: &Map) -> Vec<Mat> {
 pub enum Service {
     /// A Pokémon Center nurse or Mom: their original script heals the team.
     Heal,
-    /// A clerk behind a shop counter: Poké Balls topped up to 10, free, until the shop arrives.
-    Balls,
 }
 
 impl Map {
@@ -479,7 +477,6 @@ impl Map {
         match npc.graphics.as_str() {
             "OBJ_EVENT_GFX_NURSE" if self.behind_counter(npc.at) => Some(Service::Heal),
             "OBJ_EVENT_GFX_MOM" => Some(Service::Heal),
-            "OBJ_EVENT_GFX_CLERK" if self.behind_counter(npc.at) => Some(Service::Balls),
             _ => None,
         }
     }
@@ -1481,8 +1478,6 @@ pub struct Game {
     /// one, also at a warp that lands on the map it started on (FireRed's LoadMapFromWarp runs at every warp).
     pub warps: u32,
     pub pending_script: Option<(String, String)>,
-    /// A shop clerk was talked to with story scripts off: the field tops Poké Balls up (its name).
-    pub pending_clerk: Option<String>,
     /// A hidden item was pressed: the field puts its flag, item and quantity where its script reads them.
     pub pending_hidden: Option<HiddenItem>,
     /// A PC was booted up (A in front of an MB_PC tile): the boxes open after FireRed's line (BL-3011).
@@ -1625,7 +1620,6 @@ impl Game {
             script_locked: false,
             warps: 0,
             pending_script: None,
-            pending_clerk: None,
             pending_hidden: None,
             pending_pc: false,
             allow_diagonal: false,
@@ -1736,6 +1730,17 @@ impl Game {
                 self.arrive_at(world, true);
             }
         }
+    }
+    /// TryDoorWarp (field_control_avatar.c 987-1004): north into an animated warp door that has a record and a warp opens the door first (Task_DoorWarp
+    /// begins, its case 0 in this frame); false where the cell ahead is no such door. The grid's step and the free body's both ask it.
+    pub(crate) fn try_door_warp(&mut self, world: &World) -> bool {
+        let ahead = self.position.offset(NORTH);
+        let m = world.map(&self.map);
+        let record = self.door_cells.get(&self.map).and_then(|cells| cells.iter().find(|(c, _)| *c == ahead));
+        let Some((_, sound)) = record.filter(|_| door_anim::animates(m.behavior(ahead)) && m.warp_taken_at(ahead).is_some()) else { return false };
+        self.door_warp = Some(DoorWarp { cell: ahead, entering: door_anim::Entering::new(*sound), walked: false });
+        self.door_frame(world);
+        true
     }
     /// One frame of Task_DoorWarp: its events, then the movement of the frame.
     fn door_frame(&mut self, world: &World) {
@@ -1888,17 +1893,8 @@ impl Game {
         // TryDoorWarp (field_control_avatar.c 987-1004): north into an animated warp door that has a warp opens the door first; the step
         // is the sequence's own, once it has opened. The warp is one the step would take (D-1106, `Map::warp_taken_at`: 996's
         // IsWarpMetatileBehavior, which MB_WARP_DOOR is).
-        if d == NORTH && self.last_collision == Collision::None {
-            let ahead = self.position.offset(NORTH);
-            let m = world.map(&self.map);
-            let record = self.door_cells.get(&self.map).and_then(|cells| cells.iter().find(|(c, _)| *c == ahead));
-            if let Some((_, sound)) = record.filter(|_| door_anim::animates(m.behavior(ahead)) && m.warp_taken_at(ahead).is_some()) {
-                // DoDoorWarp makes Task_DoorWarp in CB1 (the key's frame) and OverworldBasic's RunTasks runs it in that same frame
-                // (overworld.c 1460-1463): case 0, the sound and the door opening, is the key's frame.
-                self.door_warp = Some(DoorWarp { cell: ahead, entering: door_anim::Entering::new(*sound), walked: false });
-                self.door_frame(world);
-                return;
-            }
+        if d == NORTH && self.last_collision == Collision::None && self.try_door_warp(world) {
+            return;
         }
         let distance = if self.last_collision == Collision::Ledge {
             2
@@ -1987,7 +1983,7 @@ impl Game {
     }
     /// A warp taken: `by_door` is a step of the grid that ended on the warp (or a door's sequence that ended): arriving on a door that has a
     /// record keeps him on the door's cell for Task_ExitDoor; the free body and every other caller put him on the cell south of it as before.
-    fn arrive_at(&mut self, world: &World, by_door: bool) {
+    pub(crate) fn arrive_at(&mut self, world: &World, by_door: bool) {
         // FL-14: doors, stairs and warps are tiles; the air has none.
         if self.sky.is_some() {
             self.continuous = false;
@@ -2209,7 +2205,7 @@ impl Game {
         let q = if m.behavior(q) == MB_COUNTER && !m.npcs.iter().any(|n| n.at == q) { q.offset(self.facing) } else { q };
         self.interact_at(world, q);
         // Nothing of the cell's own answered: the water in front of him (GetInteractedWaterScript comes last).
-        if !self.script_locked && self.dialogue.is_none() && self.pending_clerk.is_none() && !self.pending_pc && self.pending_hidden.is_none() {
+        if !self.script_locked && self.dialogue.is_none() && !self.pending_pc && self.pending_hidden.is_none() {
             self.interact_water(world);
         }
     }
@@ -2230,10 +2226,6 @@ impl Game {
                 let speaker = if crate::actors::Data::is_inanimate(&n.graphics) { SPEAKER_FROM_SCRIPT.to_owned() } else { n.name.clone() };
                 self.pending_script = Some((script, speaker));
                 self.script_locked = true;
-                return;
-            }
-            if service == Some(Service::Balls) {
-                self.pending_clerk = Some(n.name.clone());
                 return;
             }
             let mut lines = n.lines.clone();
@@ -3303,7 +3295,8 @@ mod tests {
         assert_eq!(g.pending_script.as_ref().map(|s| s.0.as_str()), Some("PalletTown_PlayersHouse_1F_EventScript_MomHeal"));
         for map in ["viridian_mart", "pewter_mart", "cerulean_mart", "celadon_dept_store_2f"] {
             let (m, n) = find(map, "OBJ_EVENT_GFX_CLERK");
-            assert_eq!(m.service(n), Some(Service::Balls), "{map}");
+            // The clerk is no free service any more: the shop's own script serves the player.
+            assert_eq!(m.service(n), None, "{map}");
         }
         // Route 1's clerk hands a Potion out in the open: no counter, no service.
         let m = w.map("route1");
@@ -3312,7 +3305,7 @@ mod tests {
         // Shoppers in a Mart are not clerks.
         let m = w.map("viridian_mart");
         assert!(m.npcs.iter().filter(|n| n.graphics != "OBJ_EVENT_GFX_CLERK").all(|n| m.service(n).is_none()));
-        // Facing the counter: the nurse behind it runs her script, the clerk tops up.
+        // Facing the counter: the nurse behind it runs her script; the clerk runs the shop's own script (the story path).
         let mut g = Game::new(&w, "viridian_center");
         g.position = Cell(7, 4);
         g.facing = Cell(0, -1);
@@ -3321,9 +3314,10 @@ mod tests {
         let mut g = Game::new(&w, "viridian_mart");
         g.position = Cell(4, 3);
         g.facing = Cell(-1, 0);
+        g.field_scripts = true;
         g.interact(&w);
-        assert_eq!(g.pending_clerk.as_deref(), Some("Clerk"));
-        assert!(g.dialogue.is_none() && g.pending_script.is_none());
+        assert!(g.dialogue.is_none());
+        assert_eq!(g.pending_script.as_ref().map(|s| s.0.as_str()), Some("ViridianCity_Mart_EventScript_Clerk"));
         // Facing a Pokemon Center's PC boots it up (BL-3011); facing a wall does not.
         let mut g = Game::new(&w, "viridian_center");
         g.position = Cell(11, 2);

@@ -1,0 +1,16 @@
+{
+  "id": "ledge-step-outside-the-face-gets-the-drop",
+  "areas": [
+    "route3",
+    "route4",
+    "route6",
+    "route7",
+    "route9",
+    "route10",
+    "route15",
+    "route25"
+  ],
+  "changes": "A jump ledge cell whose model ground falls a whole step between the cell's middle and the middle of the cell past it, but only a few hundredths across the two ground quads where the game draws the cliff, kept the game's cliff picture on a near-level strip with no lip. It now takes FireRed's drop at the edge, as one the ground never stepped at always did. A gentle slope under a step in all stays as it is",
+  "gains": "the remaining jump ledges of Routes 3, 4, 6, 7, 9, 10, 15 and 25 drop at the edge, not a flat strip of cliff picture",
+  "at": "1.2.2"
+}

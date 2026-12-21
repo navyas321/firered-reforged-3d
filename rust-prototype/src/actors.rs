@@ -576,6 +576,9 @@ pub struct Actors {
     rng: u32,
     /// The map's hidden items (none with the exploration fixture); `sync` gives the world those that can be found.
     pub hidden: Vec<crate::HiddenItem>,
+    /// The cells wild roaming Pokemon stand on or step from (the field sets them every frame, `roam::Roamer` cell and from): a person does not step onto one
+    /// (BUG-c7b2fd22: Route 1's Boy walked onto a wild PIDGEY; the rule was one way, the Pokemon keep off people, roaming.rs `blocked`).
+    pub wild: Vec<Cell>,
 }
 /// FireRed loads a map's object templates from its header each time the map is entered (LoadObjEventTemplatesFromHeader,
 /// overworld.c 760 and 793), so what a script set on them (`setobjectxyperm`, `setobjectmovementtype`,
@@ -1170,7 +1173,8 @@ impl Actors {
             let (mut walk, mut at, mut face) = (a.walk.clone(), a.at, a.facing);
             let (home, object, others) = (a.home, &a.object, &self.actors);
             let elevation = around.world.maps.iter().find(|m| m.id == self.map).map_or(a.elevation, |m| a.current_elevation(m));
-            let taken = |c: Cell| player.contains(&c) || crate::free::body_claims(body, c) || others.iter().enumerate().any(|(j, b)| j != i && b.present && b.covers(c));
+            let wild = &self.wild;
+            let taken = |c: Cell| player.contains(&c) || wild.contains(&c) || crate::free::body_claims(body, c) || others.iter().enumerate().any(|(j, b)| j != i && b.present && b.covers(c));
             let look = |at: Cell, d: Cell| meets(around.world, &self.map, object, elevation, home, at, d, &taken);
             let mut rng = self.rng;
             let mut rand = || {
@@ -1605,6 +1609,45 @@ mod tests {
             overlapped |= actors.actors[i].at == game.position;
         }
         assert!(overlapped, "the person ends its step on the cell the player was placed on: nothing moves it out");
+    }
+
+    /// BUG-c7b2fd22 (C05): a wandering person never steps onto the cell of a wild roaming Pokemon (`Actors::wild`), as the Pokemon keep off people.
+    #[test]
+    fn a_wanderer_does_not_step_onto_a_wild_pokemon_s_cell() {
+        let data = Data::source();
+        let mut world = World::load(&crate::game_data("world.json")).unwrap();
+        let scripts = Scripts::source();
+        let mut actors = Actors::default();
+        actors.load_fixture(&data, "pallet", &mut world);
+        let mut game = Game::new(&world, "pallet");
+        let i = actors.actors.iter().position(|a| matches!(kind(a.object.movement), Kind::Wander { .. })).expect("Pallet has a wanderer");
+        let home = actors.actors[i].at;
+        // control: with no wild Pokemon about it leaves its cell
+        let mut moved = false;
+        for _ in 0..20_000 {
+            actors.tick(&scripts, &mut game, &Around { world: &world, frozen: false, selected: 0 }).unwrap();
+            actors.sync_fixture(&mut world);
+            moved |= actors.actors[i].at != home;
+        }
+        assert!(moved, "control: a wanderer with nothing in its way leaves its cell");
+        // wait for it to stand still (a step in hand has its two cells), then every cell round it holds a wild Pokemon: it never steps onto one
+        for _ in 0..2_000 {
+            if actors.actors[i].also().is_none() {
+                break;
+            }
+            actors.tick(&scripts, &mut game, &Around { world: &world, frozen: false, selected: 0 }).unwrap();
+            actors.sync_fixture(&mut world);
+        }
+        assert!(actors.actors[i].also().is_none(), "it comes to rest");
+        let at = actors.actors[i].at;
+        let ring: Vec<Cell> = (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (dx, dy))).filter(|&d| d != (0, 0)).map(|(dx, dy)| Cell(at.0 + dx, at.1 + dy)).collect();
+        actors.wild = ring.clone();
+        for f in 0..20_000 {
+            actors.tick(&scripts, &mut game, &Around { world: &world, frozen: false, selected: 0 }).unwrap();
+            actors.sync_fixture(&mut world);
+            let a = &actors.actors[i];
+            assert!(!ring.contains(&a.at) && a.also().is_none_or(|c| !ring.contains(&c)), "frame {f}: the person is on a wild Pokemon's cell {:?}", a.at);
+        }
     }
 
     /// 0.19.0 (Seafoam, HandleBoulderFallThroughHole): a boulder at rest on a hole falls through and gives back the flag its template

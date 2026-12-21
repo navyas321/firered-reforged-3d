@@ -300,6 +300,9 @@ enum Step {
     SetupCards,
     /// Hold a key for this many frames (a direction to fly).
     Hold(KeyCode, u32),
+    /// Hold a key until he has moved this many cells from where the hold began and stands still (C01: a hold by frames is not by the game's clock,
+    /// and on the grid a new direction first turns him in place); a hold that never moves him fails by name after 600 frames.
+    HoldMoves(KeyCode, u32),
     /// Hold a key until the game answers: a line comes up or the map changes (not a fixed count, so the walk's length does not matter). A step
     /// the game refuses with no line (`refusal`) fails by name; the world's edge is such a refusal, so the hold always ends.
     HoldUntilAnswer(KeyCode),
@@ -598,6 +601,53 @@ fn gym_script() -> Vec<Step> {
     ]
 }
 
+/// What a TalkTo step does on a frame (BUG-62b49e98): the key is pressed only on frames the field has been quiet (nothing rebuilding, no scene), every 20
+/// frames from the tenth quiet one, until a dialogue or a script has started; a talk that never starts fails after 600 frames.
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum Talk {
+    Wait,
+    Press,
+    Started,
+    GiveUp,
+    Replace,
+}
+
+/// Whether RED is at the cell a talk put him on: the cell, and in free movement (`body`) the body within a quarter of a cell of its middle.
+fn at_talk_place(cell: Cell, want: Cell, body: Option<[f32; 2]>) -> bool {
+    cell == want && body.is_none_or(|b| (b[0] - want.0 as f32).abs() <= 0.25 && (b[1] - want.1 as f32).abs() <= 0.25)
+}
+
+fn talk_move(quiet_for: u32, t: u32, started: bool, in_place: bool) -> Talk {
+    if started {
+        Talk::Started
+    } else if t > 600 {
+        Talk::GiveUp
+    } else if quiet_for >= 10 && (quiet_for - 10) % 20 == 0 {
+        if in_place { Talk::Press } else { Talk::Replace }
+    } else {
+        Talk::Wait
+    }
+}
+
+/// What a HoldMoves step does on a frame (C01): the key is held until `gone` cells are behind him and he stands still; after 600 frames of it he
+/// never moved.
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum Held {
+    Press,
+    Moved,
+    NeverMoved,
+}
+
+fn hold_move(gone: u32, want: u32, still: bool, t: u32) -> Held {
+    if gone >= want && still {
+        Held::Moved
+    } else if t > 600 {
+        Held::NeverMoved
+    } else {
+        Held::Press
+    }
+}
+
 fn daycare_script() -> Vec<Step> {
     const MAN: &str = "Route5_PokemonDayCare_EventScript_DaycareMan";
     const DELETER: &str = "FuchsiaCity_House3_EventScript_MoveDeleter";
@@ -615,7 +665,7 @@ fn daycare_script() -> Vec<Step> {
     v.extend([Step::TalkTo(WOMAN), Step::Wait(60), Step::Shot("ride-daycare-08-woman-asks"), Step::Mash]);
     v.extend([Step::Check("four island: two POKeMON left with the woman, the team down to one, a score of 70")]);
     v.extend([Step::WalkUntilEggWaiting, Step::Check("four island: the Day Care has counted steps and the man has an egg")]);
-    v.extend([Step::Place("four_island", 12, 13, Cell(0, -1)), Step::Scenery, Step::TalkTo(MAN4), Step::Wait(60), Step::Shot("ride-daycare-09-man-has-an-egg"), Step::Mash]);
+    v.extend([Step::Place("four_island", 12, 13, Cell(0, -1)), Step::Scenery, Step::Wait(120), Step::Mash, Step::TalkTo(MAN4), Step::Wait(60), Step::Shot("ride-daycare-09-man-has-an-egg"), Step::Mash]);
     v.extend([Step::Check("four island: the man gives the egg, a PIDGEY egg in the team")]);
     v.extend([Step::SetEggCycles(1), Step::Place("four_island_day_care", 6, 6, Cell(0, -1)), Step::Scenery, Step::WalkUntilHatch, Step::HatchScene, Step::Wait(30)]);
     v.extend([Step::Check("four island: the egg hatched, a PIDGEY of level 5 and no egg left"), Step::Wait(10)]);
@@ -757,10 +807,13 @@ fn look19_script() -> Vec<Step> {
 /// 0.18.0 (owner find C9, `FR3D_RIDE_SMOKE=trainerlook`): BEN's sight on Route 3: he walks up to the player and the battle begins; stills of the
 /// walk-up and of the battle's opening (ride-trainer-*.png) are read by the look read for "the shoes of another character model" (the shoes
 /// are a look; the checks are that he is unseen before, and that each walk-up picture is taken at its own point of the sighting, the camera still).
+/// Where C17 starts RED on Route 3 (before and after the scripts are on): out of every trainer's sight, because the run has the scripts on from its first frame.
+const TRAINER_START: Cell = Cell(22, 5);
+
 fn trainer_script() -> Vec<Step> {
     // Out of every Route 3 trainer's sight (BEN at 17,4 looks down two tiles; GREG at 25,4 likewise; COLTON's line is row 6 west of 16) and more
     // than three tiles from where BEN's sight ends, so the place after it is made at once (the camera cuts, it does not ease) and BEN is in the picture.
-    let mut v = vec![Step::Wait(40), Step::SetupTrainer, Step::Wait(60), Step::ScriptsOn, Step::Place("route3", 22, 5, Cell(-1, 0)), Step::Scenery, Step::Check("no trainer has seen him yet"), Step::Shot("ride-trainer-01-before")];
+    let mut v = vec![Step::Wait(40), Step::SetupTrainer, Step::Wait(60), Step::ScriptsOn, Step::Place("route3", TRAINER_START.0, TRAINER_START.1, Cell(-1, 0)), Step::Scenery, Step::Check("no trainer has seen him yet"), Step::Shot("ride-trainer-01-before")];
     // BEN's sighting pictured at its own points, each on the frame the scene is there with the camera still: his "!", his walk up, his talk.
     v.extend([Step::IntoSight, Step::SightShot(Sight::Exclaim, "ride-trainer-02-walkup-exclaim"), Step::SightShot(Sight::Walking, "ride-trainer-03-walkup-walking"), Step::SightShot(Sight::Talk, "ride-trainer-04-walkup-talk")]);
     v.extend([Step::TalkUntilBattle, Step::Wait(20), Step::Shot("ride-trainer-08-battle"), Step::Wait(60), Step::Shot("ride-trainer-09-battle-later")]);
@@ -801,7 +854,7 @@ fn follower_script() -> Vec<Step> {
     v.extend([Step::Hold(KeyCode::ArrowUp, 50), Step::Wait(40), Step::Check("follower: drawn just behind him"), Step::Shot("ride-follower-01-behind")]);
     v.extend([Step::Place("pallet", 12, 2, Cell(0, -1)), Step::Scenery, Step::Hold(KeyCode::ArrowUp, 120), Step::Wait(60),
         Step::Check("follower: kept up across the map border"), Step::Shot("ride-follower-02-border")]);
-    v.extend([Step::Place("home", 3, 4, Cell(0, 1)), Step::Scenery, Step::Hold(KeyCode::ArrowRight, 30), Step::Wait(40),
+    v.extend([Step::Place("home", 3, 4, Cell(0, 1)), Step::Scenery, Step::HoldMoves(KeyCode::ArrowRight, 2), Step::Wait(40),
         Step::Check("follower: through a door"), Step::Shot("ride-follower-03-indoors")]);
     v.extend([Step::Place("route1", 2, 4, Cell(0, 1)), Step::Scenery, Step::HoldUntilJump(KeyCode::ArrowDown, "ride-follower-04-ledge"), Step::Wait(60), Step::Check("follower: over a ledge")]);
     v.extend([Step::Place("route1", 11, 8, Cell(0, -1)), Step::Scenery, Step::GrassUntilBattle, Step::Wait(10), Step::Check("follower: put away in a battle"), Step::Shot("ride-follower-05-battle"),
@@ -1342,16 +1395,48 @@ pub(super) fn drive(
                 })
             });
             if sm.t == 1 {
+                sm.free_for = 0;
                 match found {
                     Some((c, face)) => {
                         let id = s.game.map.clone();
                         s.place(&id, c, Some(face));
+                        for k in [KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight] {
+                            keys.release(k);
+                        }
                     }
-                    None => sm.check("someone to talk to", false, format!("{script}: person {person:?}")),
+                    None => {
+                        sm.check("someone to talk to", false, format!("{script}: person {person:?}"));
+                        sm.next();
+                    }
                 }
-            } else if sm.t == 20 {
-                keys.press(KeyCode::Space);
-                sm.next();
+            } else {
+                // BUG-62b49e98: the key goes in only while the field is quiet, again every 20 frames, until the talk has started.
+                let started = s.game.dialogue.is_some() || s.game.script_locked || s.game.pending_script.is_some();
+                if field.active() || started { sm.free_for = 0 } else { sm.free_for += 1 }
+                // C04 (BUG-e7cb81e4): RED may stand off the talk cell (a walk's arrow key stayed down over the uncounted map-load frames).
+                let in_place = found.is_none_or(|(c, _)| at_talk_place(s.game.position, c, s.free_active.then_some(s.free.position)));
+                match talk_move(sm.free_for, sm.t, started, in_place) {
+                    Talk::Press => keys.press(KeyCode::Space),
+                    Talk::Started => {
+                        sm.free_for = 0;
+                        sm.next();
+                    }
+                    Talk::GiveUp => {
+                        sm.check("the talk started", false, format!("{script}: no dialogue or script after 600 frames"));
+                        sm.free_for = 0;
+                        sm.next();
+                    }
+                    Talk::Replace => {
+                        if let Some((c, face)) = found {
+                            let id = s.game.map.clone();
+                            s.place(&id, c, Some(face));
+                            for k in [KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight] {
+                                keys.release(k);
+                            }
+                        }
+                    }
+                    Talk::Wait => {}
+                }
             }
         }
         Step::Mash => {
@@ -1367,7 +1452,9 @@ pub(super) fn drive(
             if sm.free_for > 60 && sm.t > 40 {
                 sm.next();
             } else if sm.t > 2400 {
-                sm.check("the script ends", false, format!("still busy: dialogue {} locked {} team {}", s.game.dialogue.is_some(), s.game.script_locked, team.open));
+                // BUG-62b49e98: what the field is waiting on, so a script that never lets go is named by the run itself.
+                sm.check("the script ends", false, format!("still busy: dialogue {} locked {} team {} field active {} waiting on {} entering {} pending {:?} at {:?} on {}", s.game.dialogue.is_some(), s.game.script_locked, team.open,
+                    field.active(), field.waiting_on(), field.entering(), s.game.pending_script.as_ref().map(|p| p.0.as_str()), s.game.position, s.game.map));
                 sm.next();
             }
         }
@@ -1957,7 +2044,7 @@ pub(super) fn drive(
             p.wild_encounters = false;
             p.roaming = false;
             member(&mut session, "SPECIES_CHARMANDER");
-            s.place("route3", Cell(17, 5), Some(Cell(0, -1)));
+            s.place("route3", TRAINER_START, Some(Cell(-1, 0)));
             sm.next();
         }
         Step::SetupFollower => {
@@ -2269,6 +2356,21 @@ pub(super) fn drive(
                 keys.press(k);
             }
         }
+        Step::HoldMoves(k, cells) => {
+            if sm.t == 1 {
+                sm.cell_from = Some(s.game.position);
+            }
+            let from = sm.cell_from.unwrap_or(s.game.position);
+            let gone = ((s.game.position.0 - from.0).abs() + (s.game.position.1 - from.1).abs()) as u32;
+            match hold_move(gone, cells, s.game.motion.is_none(), sm.t) {
+                Held::Press => keys.press(k),
+                Held::Moved => sm.next(),
+                Held::NeverMoved => {
+                    sm.check("he moved under the hold", false, format!("{k:?} held for 600 frames and he moved {gone} of {cells} cells from {from:?}, now at {:?} on {}", s.game.position, s.game.map));
+                    sm.next();
+                }
+            }
+        }
         Step::HoldUntilAnswer(k) => {
             if sm.t == 1 {
                 sm.cell_from = Some(s.game.position);
@@ -2543,12 +2645,16 @@ pub(super) fn drive(
                 };
                 let camera_arrived = now.is_some() && now == sm.cam_last;
                 sm.cam_last = now;
-                if loaded.settled(&s.game.map) && !s.dirty && !s.went_through && field.taken_in == s.game.map && camera_arrived && pipes.0 && !view.cut && people == 0 {
+                // BUG-59a65fbc (C17): a trainer's sighting or a talk that plays while the place is waited for keeps the field "in transition" for as long as its
+                // text box is open, and no key is pressed in this step: the wait never ended (1800 s). An open dialogue with that as the only thing the signal waits for
+                // is a place as settled as it will get; the script's own next step presses the keys.
+                let script_talk = s.game.dialogue.is_some() && !loaded.waiting.is_empty() && loaded.waiting.iter().all(|w| w == "the field is still taking the map in");
+                if (loaded.settled(&s.game.map) || script_talk) && !s.dirty && !s.went_through && field.taken_in == s.game.map && camera_arrived && pipes.0 && !view.cut && people == 0 {
                     sm.cam_last = None;
                     sm.check(&format!("the scenery of {} is loaded", s.game.map), true, "settled".into());
                     sm.next();
                 } else if sm.t % 600 == 0 {
-                    eprintln!("[ride-smoke] still waiting for the scenery of {}: {:?}; camera at {now:?}, arrived {camera_arrived}, pipelines idle {}, camera cut pending {}, people loading {people}", s.game.map, loaded.waiting, pipes.0, view.cut);
+                    eprintln!("[ride-smoke] step {} ({:?}) still waiting for the scenery of {}: {:?}; dialogue open {}; camera at {now:?}, arrived {camera_arrived}, pipelines idle {}, camera cut pending {}, people loading {people}", sm.at, sm.script.get(sm.at), s.game.map, loaded.waiting, s.game.dialogue.is_some(), pipes.0, view.cut);
                 }
             }
         }
@@ -2791,6 +2897,87 @@ mod tests {
         assert!(file.exists(), "the capture observer wrote the picture");
         assert!(!holds(&mut sm, asked(&mut app)), "written and noted: the script goes on");
         assert!(sm.unsaved.is_empty());
+    }
+
+    /// C01: the door check of the follower script holds until he has moved (his first step after a Place that turns him comes 7 ticks late and the
+    /// room's frames are fast); the hold ends only when he has moved the cells asked and stands still, and a hold that moves him nowhere is reported.
+    #[test]
+    fn a_hold_ends_on_the_game_s_answer_not_on_a_frame_count() {
+        assert_eq!(hold_move(0, 2, true, 31), Held::Press, "30 frames gone and he has only turned: still holding");
+        assert_eq!(hold_move(1, 2, false, 40), Held::Press);
+        assert_eq!(hold_move(2, 2, false, 50), Held::Press, "two cells but still walking: not yet");
+        assert_eq!(hold_move(2, 2, true, 60), Held::Moved);
+        assert_eq!(hold_move(0, 2, true, 600), Held::Press);
+        assert_eq!(hold_move(0, 2, true, 601), Held::NeverMoved);
+        assert_eq!(hold_move(2, 2, true, 700), Held::Moved, "arriving wins over the budget");
+        let door = follower_script();
+        let at = door.iter().position(|s| matches!(s, Step::Place("home", 3, 4, _))).expect("the Place into the house");
+        assert!(matches!(door[at + 2], Step::HoldMoves(KeyCode::ArrowRight, 2)), "the door check's walk is a HoldMoves");
+        assert!(!door[at..at + 4].iter().any(|s| matches!(s, Step::Hold(KeyCode::ArrowRight, 30))), "no hold by frames after the turn");
+    }
+
+    /// BUG-62b49e98: a talk starts only once the field is quiet and is pressed for again until it starts: the key pressed while a map was being rebuilt
+    /// (Route 5's second talk) or while the arrival scene played (Four Island) was lost, and the smoke went on as though the man had spoken.
+    #[test]
+    fn a_talk_presses_on_quiet_frames_every_twenty_until_it_starts() {
+        assert_eq!(talk_move(0, 5, true, true), Talk::Started, "a dialogue or script is up: the talk has started");
+        assert_eq!(talk_move(30, 200, true, true), Talk::Started);
+        assert!((1..600).all(|t| talk_move(0, t, false, true) == Talk::Wait), "no key while the field is busy, however long");
+        let pressed: Vec<u32> = (0..100).filter(|q| talk_move(*q, 300, false, true) == Talk::Press).collect();
+        assert_eq!(pressed, vec![10, 30, 50, 70, 90], "from the tenth quiet frame, every twenty");
+        assert_eq!(talk_move(10, 601, false, true), Talk::GiveUp, "a talk that never starts is reported after 600 frames");
+        assert_eq!(talk_move(10, 600, false, true), Talk::Press);
+    }
+
+    /// C04 on 1.2.0 (BUG-e7cb81e4): Route 5's second talk never started because RED stood one cell west of where he was put (the walk's arrow key
+    /// was still down while the map's people were rebuilt), two cells from the man, out of A's reach in free movement. A talk whose key is due while
+    /// RED is not at the talk cell puts him there again first, and presses only once he is.
+    #[test]
+    fn a_talk_puts_red_back_at_the_talk_cell_before_it_presses() {
+        assert_eq!(talk_move(10, 300, false, false), Talk::Replace, "not at the cell: put there again, no key");
+        assert_eq!(talk_move(30, 300, false, false), Talk::Replace);
+        assert_eq!(talk_move(10, 300, false, true), Talk::Press, "at the cell: the key goes in");
+        assert_eq!(talk_move(11, 300, false, false), Talk::Wait, "between the due frames nothing is done");
+        assert_eq!(talk_move(0, 300, false, false), Talk::Wait, "never while the field is busy");
+        assert_eq!(talk_move(10, 300, true, false), Talk::Started, "a started talk is a started talk wherever he stands");
+        assert_eq!(talk_move(10, 601, false, false), Talk::GiveUp);
+        // Where he stands counts only when the cell, and in free movement the body, are the talk's (A reaches 1.3 cells).
+        let c = Cell(4, 5);
+        assert!(at_talk_place(Cell(4, 5), c, None), "the grid: the cell");
+        assert!(!at_talk_place(Cell(3, 5), c, None), "one cell west of it");
+        assert!(at_talk_place(Cell(4, 5), c, Some([4.0, 5.0])));
+        assert!(at_talk_place(Cell(4, 5), c, Some([4.2, 5.1])), "a little off the middle still reaches");
+        assert!(!at_talk_place(Cell(4, 5), c, Some([4.45, 5.0])), "the body half a cell off is too far from the man");
+    }
+
+    /// C17 on 1.2.0 (BUG-1f0365ce): the run has the scripts on from its first frame, so where Setup puts RED must be out of every Route 3 trainer's
+    /// sight: it was (17, 5), the first cell of the Youngster's (17, 4, looking down two cells), who saw him at once and was done before the check
+    /// "no trainer has seen him yet". A trainer sees along a row or a column for as many cells as his sight (any way, wanderers included).
+    #[test]
+    fn the_trainer_check_starts_red_out_of_every_trainers_sight() {
+        let actors = firered_native_prototype::actors::Data::source();
+        for o in actors.maps["route3"].objects.iter().filter(|o| o.trainer_type != 0) {
+            let (dx, dy) = ((TRAINER_START.0 - o.at.0).abs(), (TRAINER_START.1 - o.at.1).abs());
+            let seen = (dx == 0 && dy <= i32::from(o.trainer_sight)) || (dy == 0 && dx <= i32::from(o.trainer_sight));
+            assert!(!seen, "trainer {} at {:?} (sight {}) sees the start {:?}", o.local_id, o.at, o.trainer_sight, TRAINER_START);
+        }
+        let script = trainer_script();
+        let setup = script.iter().position(|s| matches!(s, Step::SetupTrainer)).unwrap();
+        let first_place = script[setup..].iter().find_map(|s| if let Step::Place(m, x, y, _) = s { Some((*m, *x, *y)) } else { None }).unwrap();
+        assert_eq!(first_place, ("route3", TRAINER_START.0, TRAINER_START.1), "the script's own placement after the scripts are on is the same cell");
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        assert!(world.map("route3").terrain_walkable(TRAINER_START), "a cell he can stand on");
+    }
+
+    /// BUG-62b49e98: FireRed's arrival scene on Four Island (the rival's, FourIsland_EventScript_RivalScene) runs out before the man is talked to.
+    #[test]
+    fn the_arrival_scene_on_four_island_is_played_out_before_the_man_is_talked_to() {
+        let script = daycare_script();
+        let place = script.iter().position(|s| matches!(s, Step::Place("four_island", _, _, _))).expect("the Place onto Four Island");
+        let talk = script.iter().position(|s| matches!(s, Step::TalkTo(t) if t.contains("FourIsland_EventScript_DaycareMan"))).expect("the talk with the man");
+        assert!(place < talk);
+        assert!(script[place..talk].iter().any(|s| matches!(s, Step::Mash)), "a Mash plays the scene out");
+        assert!(script[place..talk].iter().any(|s| matches!(s, Step::Wait(n) if *n >= 120)), "after a wait long enough for the scene to start");
     }
 
     /// C04's Four Island half: the pair the setup leaves has a score of 70 (a male and a female of one kind, of two trainers) with FireRed's own rules

@@ -52,6 +52,11 @@ def read_file(path):
 
 
 _FITTED = {}
+def fold_line(glb, group, k):
+    """C39c: the import log's line for a mesh group whose card fragments of one part were given one seat (scenery_kinds.FOLDED): the maps that print it are the ones the fix changes."""
+    return f'{glb}, group {group}: C39c: {k} card fragment(s) of one part take one seat'
+
+FOLD_LINES = []      # C39c: fold_line of each group of the last converts, for the import's log (import_letsgo_field writes and empties it)
 SEATED = [0]      # C39b: the parts the last convert set down by seat_moves_only (`stand`), for the import's log; no file holds it
 
 
@@ -870,6 +875,38 @@ def choose(shader, mat, m, tri_n, tri_c, rock_all=False):
 
 BUILDING_MATS = ('house', 'rooftile', 'window', 'doorway', 'tile01', 'lab')
 
+def water_to_shift(levels, target):
+    """BUG-18d92d0a: the change (model units) that puts the lowest of a water body's `levels` (its sheet; the waves ride above it) on `target`."""
+    return target - min(levels)
+
+
+LEVEL_SLACK = 0.5      # model units (a hundredth of a tile): a lake this near its level is where it stands (the safari ponds already stand BANK under their shore)
+
+
+def levelled_shift(levels, dys, level):
+    """Rule P: the extra change (model units, up or down) that puts a lake's sheet, after the moves `dys` its parts take, on `level`; 0 within LEVEL_SLACK."""
+    if level is None:
+        return 0.0
+    d = level - (min(levels) + max(dys))
+    return 0.0 if abs(d) < LEVEL_SLACK else d
+
+
+def lake_shifts(levels, dys, centres, level_at):
+    """Rule P: {part: the extra change (model units, up or down)} for each part of a model's own lake: `levels` {part: its sheet's vertex heights},
+    `dys` {part: the move it takes}, `centres` {part: (x, z) of its middle}; `level_at(x, z)` where the water stands there (None: nowhere in particular).
+    Each part answers to the level of its own place, so a pond whose shore is fine keeps its level."""
+    want = {r: level_at(*centres[r]) for r in levels}
+    out = {}
+    for r in levels:
+        if want[r] is None:
+            out[r] = 0.0
+            continue
+        # the parts of one pond (its sheet and its waves) answer to one level and move together: the waves stay over the sheet
+        same = [q for q in levels if want[q] == want[r]]
+        out[r] = levelled_shift([y for q in same for y in levels[q]], [dys[q] for q in same], want[r])
+    return out
+
+
 def components(n, polys):
     """The connected parts of a mesh (vertices joined by faces): lists of vertex indices, in a fixed order (by
     their lowest vertex), so world_fit and convert name the same part (group, lowest vertex) alike."""
@@ -1253,7 +1290,7 @@ def two_sided(mat, mask):
 
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, water_lift=None, shift=None,
             skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, stand=None, authored=None, cut=None, band=None, band_ground=None, crowns=True,
-            under=None, bridge_band=None, seat_moves_only=False, rock_all=False):
+            under=None, bridge_band=None, seat_moves_only=False, rock_all=False, water_to=None, water_level=None):
     """cut(material, ((x, z) of the three corners in model units)) -> None (the face is drawn whole) or the polygons of it to draw, each a list of
     barycentric weights of the corners ([] draws none): the face is replaced by those pieces, their vertices made between the corners' own
     (position, normal, pictures, colour). The face is asked only when `drop` has kept it (vermilion-canal-over-land-row14: tile_clip.clip_to_cells).
@@ -1267,6 +1304,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
     seat, seat_keys: the model's own ground (model units) and the shifted parts that stand on it (the signs): see `apply_shift`.
     flat(name, (centroid x, z, top y, corners), normal y): called for a triangle of a cliff or rock material; True lays the
     triangle's ground picture, not its face's (S-16: a cell one walks on never wears a cliff's face).
+    water_level (rule P, vp-pond-level): level_at(x, z) -> where the model's own lake stands at that place (model units; None: nowhere in particular): each part of the lake is put on it, up as well as down, its waves above it as they were.
+    water_to (BUG-18d92d0a): the level (model units) the model's own sea body is set on, its lowest vertex there; wins over water_lift.
     water_lift (SF-9h): the height (model units) a model's own water body takes in place of `lift`'s (the sea is the datum).
     thing_lift, is_ground: with both, an object that is not ground (a tree, a rock, a building: some material of it
     is not `is_ground(name)`) moves further by thing_lift(x, z) at its middle, where the ground itself was reshaped
@@ -1416,13 +1455,16 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             seated = set()
             if stand is not None:
                 try:
+                    scenery_kinds.FOLDED[0] = 0
                     seats, exact, clash = scenery_kinds.standing_seats(drawn_pieces, pos, comps, stand, authored)
                 except scenery_kinds.CardNoGround as e:
                     tx_, tz_, sc_ = root if root else (0.0, 0.0, 1.0)
                     raise scenery_kinds.CardNoGround(e.x, e.z, e.why, f'; node {os.path.basename(mdl_path)} mesh {grp["mesh"]} (group {gi}), '
                                                      f'cell ({round(e.x * sc_ + tx_)}, {round(e.z * sc_ + tz_)})') from None
                 dy.update(seats)
-                scenery_kinds.refuse_clash(clash, f'{os.path.basename(out)}, group {gi}')
+                if scenery_kinds.FOLDED[0]:
+                    FOLD_LINES.append(fold_line(os.path.basename(out), gi, scenery_kinds.FOLDED[0]))
+                scenery_kinds.refuse_clash(clash, f'{os.path.basename(out)}, group {gi}', root)
                 seated = set(seats)
             if drawn_pieces is not None:
                 # Q1 (BUG-85342e11): a piece the seat leaves moves whole, as the part that holds its foot (its crown with it).
@@ -1438,13 +1480,27 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                             bridged.add(r)
                 exact = {v: y for v, y in exact.items() if owner[v] not in bridged}      # a bridge's own rule holds its parts
                 seated -= bridged
-            if water_lift is not None:
+            if water_lift is not None or water_to is not None or water_level is not None:
                 # SF-9h: a model's own water body (a sea sheet of its mesh) stays at the datum while the rest of the model takes `lift`.
-                for poly in mesh['polys']:
-                    mat = m['materials'][poly['material']]
-                    if scenery_kinds.is_water(mat['name'] or '') and (mat.get('shader') or '').startswith('FieldWaterShader0'):
-                        for r in {owner[v] for v in poly['faces']}:
-                            dy[r] = water_lift
+                # BUG-18d92d0a: with `water_to` the body is put ON that level instead (its lowest vertex there, the waves above it as they were).
+                body = [poly for poly in mesh['polys'] if scenery_kinds.is_water(m['materials'][poly['material']]['name'] or '')
+                        and (m['materials'][poly['material']].get('shader') or '').startswith('FieldWaterShader0')]
+                to_sheet = water_lift
+                if water_to is not None and body:
+                    to_sheet = water_to_shift([pos[v][1] for poly in body for v in poly['faces']], water_to)
+                for poly in body:
+                    for r in {owner[v] for v in poly['faces']}:
+                        if to_sheet is not None:
+                            dy[r] = to_sheet
+                if water_to is None and water_level is not None and body:
+                    verts_ = {}
+                    for poly in body:
+                        for v in poly['faces']:
+                            verts_.setdefault(owner[v], set()).add(v)
+                    extra_ = lake_shifts({r: [pos[v][1] for v in vs] for r, vs in verts_.items()}, {r: dy[r] for r in verts_},
+                                         {r: (sum(pos[v][0] for v in vs) / len(vs), sum(pos[v][2] for v in vs) / len(vs)) for r, vs in verts_.items()}, water_level)
+                    for r, d_ in extra_.items():
+                        dy[r] += d_
             floor_v = set()
             if bent and floor_face is not None:
                 nv = cols.get(1)

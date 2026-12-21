@@ -58,6 +58,19 @@ const F_DECAL: u32 = 16777216;
 const F_POOL: u32 = 33554432;
 /// A Let's Go grass card (`is_grass_card`): lit by its own normal on both faces, casts no shadow (letsgo_field.wgsl).
 const F_CARD: u32 = 67108864;
+/// A flat ground or paving piece (`is_flat_ground`): the camera-line fade (S-12) never thins it (letsgo_field.wgsl, cutaway::fades_piece).
+const F_FLAT: u32 = 134217728;
+/// A Let's Go hedge (`is_hedge`: FieldTreeShader01): its leaf cards get the material's own rim colour (letsgo_field.wgsl, foliage_shading); a tree's are as before.
+const F_HEDGE: u32 = 268435456;
+/// Whether a Let's Go shader is the hedge's (FieldTreeShader01). A broadleaf tree (04, 05), a conifer (02) and the grass cards are not.
+fn is_hedge(shader: &str) -> bool {
+    shader == "FieldTreeShader01"
+}
+/// Whether a field material (gf2glb's "<name>|<texture>") is ground or paving by the importer's kinds table (`scenery_kinds.kind`).
+fn is_flat_ground(material: &str) -> bool {
+    static KINDS: std::sync::OnceLock<sky_band::Kinds> = std::sync::OnceLock::new();
+    KINDS.get_or_init(|| sky_band::Kinds::load().expect("letsgo_kinds.json reads")).is_ground(sky_band::letsgo_name(material))
+}
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -327,6 +340,19 @@ impl From<&LgExt> for LgKey {
     fn from(e: &LgExt) -> Self {
         LgKey { decal: e.p.flags & F_DECAL != 0 }
     }
+}
+
+/// BUG-3e9810ab (Charmander's flame was a flat pale shard): the colour and see-through of a Let's Go flame (KIND_FIRE, the FireCore material:
+/// Blend0Tex, Blend1Tex and LerpTex, and the colours the importer writes as `base_color` = BaseColor0, the OUTER colour (Charmander: red) and
+/// `deep_color` = LayerColor0, the CORE colour (yellow); 50 of the 52 flame materials are so). Two scrolled pictures give the flame's heat (their
+/// mean, as the gas mixes its two smoke pictures); the heat runs from the outer colour (none) to the core colour (full); the LerpTex picture is
+/// the flame's shape: its value is the see-through (0 = nothing). The shader's `fire()` (letsgo_field.wgsl) is this rule:
+/// `mix(base, deep, saturate(0.5 * (a + b)))` and `saturate(shape)`.
+#[allow(dead_code)]
+pub(super) fn fire_mix(a: f32, b: f32, shape: f32, outer: [f32; 3], core: [f32; 3]) -> [f32; 4] {
+    let heat = (0.5 * (a + b)).clamp(0., 1.);
+    let mix = |o: f32, c: f32| o + (c - o) * heat;
+    [mix(outer[0], core[0]), mix(outer[1], core[1]), mix(outer[2], core[2]), shape.clamp(0., 1.)]
 }
 
 /// A Let's Go material that is an overlay decal by its own material data: BlendMode 5 (`values.BlendMode`, written as `extras.lg.blend5`;
@@ -616,6 +642,13 @@ fn take_texture(server: &AssetServer, file: &str, i: usize) -> Option<Handle<Ima
     matches!(server.get_load_state(id), Some(bevy::asset::LoadState::Loaded)).then(|| server.load(label))
 }
 
+/// The glb files whose scenes are held: the maps' resident scenes, the files asked ahead of a border (`SceneResidency::ahead`: their
+/// pictures are taken as they land, so the crossing finds them and reads no file a second time), and the scenes of `roots`.
+pub(super) fn held_files<'a>(residency: &'a crate::models::SceneResidency, roots: impl Iterator<Item = &'a Handle<Scene>>) -> HashSet<String> {
+    let file_of = |h: &Handle<Scene>| h.path().map(|p| p.without_label().to_string()).filter(|p| p.ends_with(".glb"));
+    residency.handles.values().flatten().chain(residency.ahead.values().flatten()).chain(roots).filter_map(file_of).collect()
+}
+
 /// Takes and holds the textures of every glTF file whose scene is held (the maps' resident scenes and every spawned scene),
 /// and lets a file's go once none of its scenes is held. Runs in `PreUpdate` after Bevy handles the loaded assets and before
 /// it removes the ones let go, so a texture let go in the frame its file lands is still there to keep.
@@ -629,8 +662,7 @@ pub(super) fn hold_textures(
     mut tick: Local<u32>,
 ) {
     let _slow = Timed::new("hold_textures");
-    let file_of = |h: &Handle<Scene>| h.path().map(|p| p.without_label().to_string()).filter(|p| p.ends_with(".glb"));
-    let wanted: HashSet<String> = residency.handles.values().flatten().filter_map(file_of).chain(new_roots.iter().filter_map(|r| file_of(&r.0))).collect();
+    let wanted: HashSet<String> = held_files(&residency, new_roots.iter().map(|r| &r.0));
     let t_count = std::time::Instant::now();
     // Each held the frame its JSON facts are known (read off the main thread: `GlbInfos`); a new scene's file waits for them.
     let counted = held.hold_new(wanted, &super::models::asset_root());
@@ -639,7 +671,7 @@ pub(super) fn hold_textures(
     let (mut asked, mut files) = (0usize, 0usize);
     *tick += 1;
     if *tick % 120 == 0 {
-        let live: HashSet<String> = residency.handles.values().flatten().filter_map(file_of).chain(all_roots.iter().filter_map(|r| file_of(&r.0))).collect();
+        let live: HashSet<String> = held_files(&residency, all_roots.iter().map(|r| &r.0));
         held.files.retain(|f, _| live.contains(f));
         held.waiting.retain(|f| live.contains(f));
         held.infos.forget_failed(&live);
@@ -912,8 +944,10 @@ pub(super) fn swap(
         let shader = lg["shader"].as_str().unwrap_or("");
         if shader.starts_with("FieldTreeShader") || shader.starts_with("FieldEncGrassShader") { flags |= F_FOLIAGE; }
         if shader.starts_with("FieldEncGrassShader") { flags |= F_GRASS; }
+        if is_hedge(shader) { flags |= F_HEDGE; }
         if lg["building"].as_u64() == Some(1) { flags |= F_BUILDING; }
         if lg["foliage"].as_u64() == Some(1) { flags |= F_LEAVES; }
+        if material_name.is_some_and(|n| is_flat_ground(&n.0)) { flags |= F_FLAT; }
         flags = tree_bits(kind, shader, flags);
         let discard = lg["discard"].as_f64().unwrap_or(0.) as f32;
         let discard = if kind == KIND_WATER { 0. } else if matches!(base.alpha_mode, AlphaMode::Mask(_)) { discard.clamp(0.0, 0.6).max(if discard > 0. { 0.35 } else { 0. }) } else { 0. };
@@ -1742,7 +1776,7 @@ pub(super) fn sky(
 
 #[cfg(test)]
 mod tests {
-    use super::{CharShading, is_eye_material, keeps_painted_darks, tree_bits, uses_ramp, KIND_CHAR, KIND_TREE};
+    use super::{CharShading, fire_mix, is_eye_material, keeps_painted_darks, tree_bits, uses_ramp, KIND_CHAR, KIND_TREE};
 
     /// Every blend the Brilliant Diamond importer can write (its BLENDS tuple, read from tools/letsgo/bdsp_eyes.py) builds its own alpha mode, and a
     /// name it does not write is an error, never a silent plain blend.
@@ -1832,6 +1866,36 @@ mod tests {
         assert_eq!(tree_bits(KIND_TREE, "FieldTreeShader04", 0b010), 0b010);
         assert_eq!(tree_bits(KIND_TREE, "FieldTreeShader02", 0b111), 0b101, "a conifer loses the ramp bit");
         assert_eq!(tree_bits(2, "FieldTreeShader02", 0b111), 0b111, "another kind comes back as given");
+    }
+
+    /// BUG-3e9810ab: a flame's colour is the OUTER colour (BaseColor0, written as `base_color`: red) at no heat and the CORE colour (LayerColor0,
+    /// `deep_color`: yellow) at full heat, in between by the mean of its two pictures; its see-through is its shape picture (nothing where the
+    /// shape is 0). Charmander's real colours (the 1.1.0 model's FireCore): 50 of the 52 flame materials carry the red in `base_color`.
+    #[test]
+    fn a_flame_mixes_its_two_colours_by_heat_and_is_see_through_by_its_shape() {
+        let outer = [1.0, 0.0542, 0.0103];
+        let core = [0.871, 0.617, 0.0];
+        assert_eq!(fire_mix(1., 1., 1., outer, core), [0.871, 0.617, 0.0, 1.0], "full heat: the yellow core, whole");
+        assert_eq!(fire_mix(0., 0., 1., outer, core), [1.0, 0.0542, 0.0103, 1.0], "no heat: the red outer colour");
+        let mid = fire_mix(1., 0., 1., outer, core);
+        assert!((mid[0] - 0.9355).abs() < 1e-4 && (mid[1] - 0.3356).abs() < 1e-4 && (mid[2] - 0.00515).abs() < 1e-4, "half heat is half way: {mid:?}");
+        assert_eq!(fire_mix(1., 1., 0., outer, core)[3], 0., "no shape, no flame");
+        assert_eq!(fire_mix(2., 2., 2., outer, core), [0.871, 0.617, 0.0, 1.0], "pictures read beyond 1 are held at 1");
+    }
+
+    /// The shader's `fire()` is that rule, and a KIND_FIRE material is drawn by it (the gas has its own branch the same way). X
+    #[test]
+    fn the_shader_draws_a_flame_by_the_same_rule() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let body = shader.split("fn fire(").nth(1).expect("a fire() function").split("\n}\n").next().unwrap();
+        assert!(body.contains("mix(lg.base.rgb, lg.deep.rgb, saturate(0.5 * (a + b)))"), "the heat mix: outer (base) to core (deep)");
+        assert!(body.contains("saturate(shape)"), "the shape is the see-through");
+        assert!(shader.contains("if (lg.kind == KIND_FIRE) {"), "a flame is drawn by fire()");
+        for name in ["FIRE_SPEED_A", "FIRE_SPEED_B"] {
+            let line = shader.lines().find(|l| l.starts_with(&format!("const {name}"))).expect("the speed constant");
+            let y: f32 = line.split("vec2<f32>(").nth(1).unwrap().split(',').nth(1).unwrap().trim().trim_end_matches(");").parse().unwrap();
+            assert!(y > 0., "{name}: the pictures flow up the flame (v falls to the tip): {line}");
+        }
     }
 
     /// The shader paints a crown by height (the ramp read at the second coordinates, v from the picture's bottom), the leaf detail at half
@@ -1994,6 +2058,21 @@ mod tests {
         }
         frame(&mut app);
         assert_eq!(*app.world().get::<Visibility>(between).unwrap(), Visibility::Inherited, "the tree is behind the camera now");
+        // vp-scene-not-drawn (candidate, ruled in as a mechanism): a piece hidden on the line while it still wears its glTF material, then given
+        // its field material by `swap` (the standard one is removed), leaves this system's query: it must still be shown when the line moves off it.
+        app.world_mut().resource_mut::<crate::Simulation>().displayed = Vec3::new(10., 0., 10.);
+        for mut c in cameras.iter_mut(app.world_mut()) {
+            *c = GlobalTransform::from_translation(Vec3::new(10., 3.2, 14.));
+        }
+        frame(&mut app);
+        assert_eq!(*app.world().get::<Visibility>(between).unwrap(), Visibility::Hidden, "on the line again");
+        app.world_mut().entity_mut(between).remove::<MeshMaterial3d<StandardMaterial>>();
+        for mut c in cameras.iter_mut(app.world_mut()) {
+            *c = GlobalTransform::from_translation(Vec3::new(10., 3.2, 22.));
+        }
+        app.world_mut().resource_mut::<crate::Simulation>().displayed = Vec3::new(10., 0., 18.);
+        frame(&mut app);
+        assert_eq!(*app.world().get::<Visibility>(between).unwrap(), Visibility::Inherited, "a piece hidden on the line and then swapped to its field material is shown again");
     }
 }
 #[cfg(test)]
@@ -2015,6 +2094,26 @@ mod texture_count_tests {
             assert!(std::time::Instant::now() < until, "the read of {key} did not end in 10 s");
             std::thread::yield_now();
         }
+    }
+    /// crossing-ahead: a file held ahead of a border counts as held, in the frame it lands and at the 120-tick sweep, so its pictures are taken
+    /// and kept and the crossing does not read the file a second time; one not held anywhere does not count.
+    #[test]
+    fn a_file_held_ahead_of_a_border_is_a_held_file() {
+        use bevy::asset::{AssetApp, AssetServer, Handle};
+        use bevy::scene::Scene;
+        let mut app = bevy::app::App::new();
+        app.add_plugins((bevy::app::TaskPoolPlugin::default(), bevy::asset::AssetPlugin::default()));
+        app.init_asset::<Scene>();
+        let server = app.world().resource::<AssetServer>().clone();
+        let mut residency = crate::models::SceneResidency::default();
+        residency.ahead.insert("lavender".into(), vec![server.load("letsgo/lavender_0.glb#Scene0")]);
+        residency.handles.insert("pallet".into(), vec![server.load("letsgo/pallet_0.glb#Scene0")]);
+        let stray: Handle<Scene> = server.load("letsgo/elsewhere_0.glb#Scene0");
+        let held = super::held_files(&residency, std::iter::empty());
+        assert!(held.contains("letsgo/lavender_0.glb"), "asked ahead: held");
+        assert!(held.contains("letsgo/pallet_0.glb"), "drawn: held");
+        assert!(!held.contains("letsgo/elsewhere_0.glb"), "{held:?}");
+        assert!(super::held_files(&residency, std::iter::once(&stray)).contains("letsgo/elsewhere_0.glb"), "a spawned scene's file is held");
     }
     /// held-map-set (t0529-792-stutter's `[SLOW] hold_textures` lines): a glb file's JSON facts are read once, off the main thread, and
     /// kept for the session. The first ask starts the read and answers None (nothing waits for it), the next after the read answers with
@@ -2240,7 +2339,7 @@ pub(super) fn fade_diag(
 const CLEAR_EYE: f32 = 1.2;
 pub(super) fn clear_near_eye(
     line: Res<FadeLine>,
-    mut pieces: Query<(Entity, &GlobalTransform, &bevy::camera::primitives::Aabb, &mut Visibility), (With<Mesh3d>, With<MeshMaterial3d<StandardMaterial>>)>,
+    mut pieces: Query<(Entity, &GlobalTransform, &bevy::camera::primitives::Aabb, &mut Visibility, Has<MeshMaterial3d<StandardMaterial>>), With<Mesh3d>>,
     mut hidden: Local<HashSet<Entity>>,
 ) {
     // The same line the shader reads (the fade's strength is a.w: 0 indoors, in a battle's own scene, with the fade off).
@@ -2249,9 +2348,14 @@ pub(super) fn clear_near_eye(
         return;
     }
     let (eye, head) = (line.0.a.truncate(), line.0.b.truncate());
-    for (e, g, aabb, mut vis) in &mut pieces {
+    for (e, g, aabb, mut vis, standard) in &mut pieces {
+        // A piece this system hid stays in the loop after `swap` gave it its field material (the field shader dithers it itself), so it is shown again
+        // when the line leaves it; a piece it never hid, and not standard, is not its business.
+        if !standard && !hidden.contains(&e) {
+            continue;
+        }
         let mut hide = false;
-        if on {
+        if on && standard {
             let m = g.affine().matrix3.abs();
             let centre = g.affine().transform_point3a(aabb.center);
             let half = m * aabb.half_extents;
@@ -2275,6 +2379,18 @@ pub(super) fn clear_near_eye(
 #[cfg(test)]
 mod card_tests {
     use super::*;
+
+    #[test]
+    fn ground_and_paving_are_flat_and_a_wall_a_roof_or_a_bench_is_not() {
+        for n in ["tile01_01_area07|tile01_01_area07", "asphalt01_area07|asphalt01", "grass01_com_soil01_com"] {
+            assert!(is_flat_ground(n), "{n} is flat ground or paving");
+        }
+        for n in ["wall01_01_area010|wall01_01_area010", "roof01_area04|roof01", "house01_area06", "roadbench02_area07|roadbench02", "tree_a"] {
+            assert!(!is_flat_ground(n), "{n} is not");
+        }
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains(&format!("const F_FLAT: u32 = {}u;", F_FLAT)), "the shader holds F_FLAT with Rust's value");
+    }
 
     #[test]
     fn a_grass_card_is_a_cut_two_sided_grass_shader() {
@@ -2897,5 +3013,25 @@ mod leaf_from_bottom_tests {
         let block = body.split("F_T1").nth(1).unwrap().split("let lit").next().unwrap();
         assert!(!block.contains("in.uv "), "{block}");
         assert!(!block.contains("in.uv)"), "{block}");
+    }
+
+    /// vp-hedge-cards (G8): a hedge (FieldTreeShader01) is the one foliage that takes the material's own rim colour, and the shader adds it from
+    /// `rim_color` at the edge facing away, at the leaf's level; a tree (04, 05), a conifer (02) and the grass cards keep what they had.
+    #[test]
+    fn a_hedge_takes_the_materials_rim_colour_and_a_tree_does_not() {
+        assert!(is_hedge("FieldTreeShader01"), "the hedge");
+        for no in ["FieldTreeShader02", "FieldTreeShader04", "FieldTreeShader05", "FieldEncGrassShader01", "FieldObjectShader", ""] {
+            assert!(!is_hedge(no), "{no} is not a hedge");
+        }
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains(&format!("const F_HEDGE: u32 = {}u;", F_HEDGE)), "the shader holds F_HEDGE with Rust's value");
+        let body = shader.split("fn foliage_shading(").nth(1).expect("foliage_shading").split("\n}\n").next().unwrap();
+        let rim = body.split("F_HEDGE").nth(1).expect("the hedge's rim line");
+        assert!(rim.contains("lg.rim_color.rgb"), "the rim is the material's rim colour: {rim}");
+        assert!(rim.contains("lg.rim.x"), "at the strength the file gives: {rim}");
+        assert!(rim.contains("pow(1.0 - ndv, 3.0)"), "at the edge, as the other rims: {rim}");
+        assert!(rim.contains("level"), "at the leaf's own level: {rim}");
+        let crown = body.split("F_T1").nth(1).unwrap().split("let lit").next().unwrap();
+        assert!(!crown.contains("F_HEDGE"), "a crown's own block is not touched: {crown}");
     }
 }

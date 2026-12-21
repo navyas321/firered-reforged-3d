@@ -1,0 +1,11 @@
+{
+  "id": "blocked-cells-of-no-kind-beside-a-path-take-a-mound",
+  "areas": [
+    "fuchsia",
+    "route2",
+    "viridian_forest"
+  ],
+  "changes": "A cell FireRed blocks whose picture is no tree, fence, stone or bush showed bare ground or a pebble 0.22 high where you walk up to it: the strip south of Fuchsia's lake (five cells), Route 2's (12,2), Viridian Forest's two cells beside the west wall and the tree line. Each now takes a rock stood up to 0.75 high, as the stone cells do",
+  "gains": "No bare blocked cell in front of you on these three maps",
+  "at": "1.2.1"
+}

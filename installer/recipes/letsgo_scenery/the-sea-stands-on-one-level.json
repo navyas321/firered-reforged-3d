@@ -1,0 +1,10 @@
+{
+  "id": "the-sea-stands-on-one-level",
+  "areas": [
+    "route14",
+    "route18"
+  ],
+  "changes": "The sea on these two maps stood at its own height where Let's Go made it: Route 18's east end 0.97 above the rest of its sea, Route 14's water 0.5 under the level of the sea of the other routes. Their sea now stands at the one level of the sea everywhere",
+  "gains": "One level of sea along Route 18 and on Route 14, with no step in the water",
+  "at": "1.2.0"
+}

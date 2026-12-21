@@ -1,0 +1,9 @@
+{
+  "id": "celadon-gym-row-squeezes-into-the-blocked-rows",
+  "areas": [
+    "celadon"
+  ],
+  "changes": "Celadon City's row of decorative houses beside the Gym is 4.4 tiles deep and the Gym's move put it half a tile over the road under the Gym's door, so it was left out; it is now made up to a fifth to a quarter shallower and stands in the three blocked rows behind the Gym",
+  "gains": "Celadon City's row of houses beside its Gym is drawn, a little shallower than Let's Go's",
+  "at": "1.2.0"
+}

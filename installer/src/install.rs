@@ -83,6 +83,8 @@ pub struct Plan {
     pub again: Again,
     pub fullscreen: Option<bool>,
     pub source: Source,
+    /// What an update could not add again from remembered files (choices::with_remembered): one plain line each, written to the setup log.
+    pub not_added_again: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -436,6 +438,12 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
                 cx.log(&format!("import note not written: {e}"));
             }
         }
+        // BUG-6d8abaac: an update can add these models again by itself only from files Setup remembers.
+        if result.is_ok() {
+            if let Err(e) = crate::choices::remember_bdsp(&plan.dir, bd) {
+                cx.log(&format!("file locations not remembered: {e}"));
+            }
+        }
         cx.mark("Brilliant Diamond: ended");
         finish_part(&mut cx, index, result, if nothing { ALREADY_ADDED } else { "The Pokémon beyond the first 151 are ready." });
         index += 1;
@@ -582,6 +590,10 @@ fn install_game(plan: &Plan, cx: &mut Ctx, existing: bool) -> Result<(), String>
     cx.log = File::create(&log_path).ok();
     cx.st.lock().unwrap().log_path = Some(log_path);
     cx.log(&format!("{APP_NAME} setup log. Install folder: {}", dir.display()));
+    // What the update could not add again from remembered files (BUG-6d8abaac): in the log, not only in the window.
+    for line in crate::choices::not_added_log(&plan.not_added_again) {
+        cx.log(&line);
+    }
 
     cx.activity("Copying the game", Some(0.));
     trail("opening the game files in Setup");
@@ -2315,7 +2327,7 @@ mod tests {
             std::fs::create_dir_all(d).unwrap();
         }
         let source = Source::locate(Some(guard.path().join("none.zip"))).unwrap();
-        let plan = |leave: bool, start_menu: bool, desktop: bool| Plan { dir: dir.clone(), start_menu, desktop, leave_shortcuts: leave, register: false, registry: system::Registry::real(), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source: source.clone() };
+        let plan = |leave: bool, start_menu: bool, desktop: bool| Plan { dir: dir.clone(), start_menu, desktop, leave_shortcuts: leave, register: false, registry: system::Registry::real(), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source: source.clone(), not_added_again: Vec::new() };
         let ours_start = start.join(format!("{APP_NAME}.lnk"));
         let ours_desk = desk.join(format!("{APP_NAME}.lnk"));
         let theirs = start.join(format!("{APP_NAME} Setup.lnk"));
@@ -2352,7 +2364,7 @@ mod tests {
         // BL-2936: the job used to stay unfinished for ever, and a window-less run waited at no CPU.
         let dir = std::env::temp_dir().join("fr3d-setup-test").join("panic-test");
         let source = Source::locate(Some(dir.join("none.zip"))).unwrap();
-        let plan = Plan { dir, start_menu: false, desktop: false, leave_shortcuts: false, register: true, registry: system::Registry::for_test("panic-test"), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source };
+        let plan = Plan { dir, start_menu: false, desktop: false, leave_shortcuts: false, register: true, registry: system::Registry::for_test("panic-test"), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source, not_added_again: Vec::new() };
         let job = start(plan, || {});
         let t0 = std::time::Instant::now();
         while !job.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner).finished {
@@ -2396,7 +2408,7 @@ mod tests {
         // The player's own entry, read before and after: a run with its own key (--register-as) never touches it.
         let players = system::Registry::real().snapshot();
         let source = Source::locate(Some(zip_path)).unwrap();
-        let plan = |register: bool| Plan { dir: dir.clone(), start_menu: false, desktop: false, leave_shortcuts: false, register, registry: key.0.clone(), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source: source.clone() };
+        let plan = |register: bool| Plan { dir: dir.clone(), start_menu: false, desktop: false, leave_shortcuts: false, register, registry: key.0.clone(), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source: source.clone(), not_added_again: Vec::new() };
         let st: Shared = Default::default();
         let cancel = AtomicBool::new(false);
         let repaint = || {};

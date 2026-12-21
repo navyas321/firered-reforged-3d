@@ -38,6 +38,32 @@ def near_water_cells(fm, near=NEAR):
             and any((x + dx, z + dz) in walk for dx in range(-near, near + 1) for dz in range(-near, near + 1))}
 
 
+SKIRT_MATERIAL = 'block01_area09_grass01'   # the harbour's concrete block under a quay or pier: its sides are named for grass (kind ground)
+SKIRT_STEP = 0.75                           # cells either side of a face's middle, outward from its outer edge
+
+
+def skirt_over_water(name, corners, tiles):
+    """BUG-1aadb31e (the lime bar on the water): a vertical side face of the harbour's block (material `block01_area09_grass01*`, three
+    corners (x, z) in cells, in a line) with a FireRed water cell beside it, judged from the face's outer edge: the cells `SKIRT_STEP` either
+    side of its middle (across the line), never its middle. FireRed has no grass bank there, so the face goes; between land cells it stays."""
+    if not (name or '').lower().startswith(SKIRT_MATERIAL):
+        return False
+    (ax, az), (bx, bz), (cx, cz) = corners
+    if abs((bx - ax) * (cz - az) - (cx - ax) * (bz - az)) > 1e-4:
+        return False                                   # a flat triangle: the block's top or bottom
+    ends = max(((p, q) for p in corners for q in corners), key=lambda pq: (pq[0][0] - pq[1][0]) ** 2 + (pq[0][1] - pq[1][1]) ** 2)
+    (px, pz), (qx, qz) = ends
+    length = math.hypot(qx - px, qz - pz)
+    if length < 1e-6:
+        return False
+    mx, mz, nx, nz = (px + qx) / 2, (pz + qz) / 2, -(qz - pz) / length, (qx - px) / length
+    for sign in (1, -1):
+        x, z = area_rules.cell_of(mx + sign * SKIRT_STEP * nx, mz + sign * SKIRT_STEP * nz)
+        if 0 <= z < len(tiles) and 0 <= x < len(tiles[z]) and tiles[z][x] == 'W':
+            return True
+    return False
+
+
 def place_from_warps(fm, like):
     """E2 (LOOK-ssanne-exterior.md): where the dock stands in its town, from FireRed's own warps: for each warp of `fm` to the map `like`, its
     cell minus the cell it leads to; they must all agree. The result is the shift of the dock's root from the town's root, in cells."""
@@ -143,6 +169,38 @@ def lone_foam(sea_parts, drawn, level):
         if not near:
             out.add((p['group'], p['first']))
     return out
+
+
+def in_the_water_corners(paths, level, sea_names=()):
+    """BUG-2bb4ca64: the corners (x, z) of the triangles `in_the_water` names, with their middles: the points a foam triangle is measured against
+    (`beside_all`). A thing is as wide as its corners, not only its middles (a wall of two big triangles has two middles)."""
+    out = []
+    for path in paths:
+        for name, tri, _ in triangles_uv(path):
+            if name.split('|')[0] in sea_names or min(v[1] for v in tri) > level + AT_SEA:
+                continue
+            out.append((sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3))
+            out.extend((v[0], v[2]) for v in tri)
+    return out
+
+
+def beside_index(drawn):
+    """The points `drawn` (in_the_water_corners) binned by BESIDE-sized cell, for `beside_all`."""
+    at = {}
+    for x, z in drawn:
+        at.setdefault((math.floor(x / BESIDE), math.floor(z / BESIDE)), []).append((x, z))
+    return at
+
+
+def beside_all(verts, at):
+    """BUG-2bb4ca64: True when EVERY corner of a foam triangle (`verts`, (x, y, z)) is within BESIDE of a point of `at` (beside_index of in_the_water_corners).
+    `lone_foam` keeps a piece for one corner near a thing; a long strip or a wide sheet of the donor's wave stood out over open water from the
+    one corner that touched a pier or a rock, a panel with a saw-tooth outline (S.S. Anne's dock). Only a triangle wholly beside its thing is
+    a ring round it; the rest is the shore-half rule's."""
+    return all(any((x - v[0]) ** 2 + (z - v[2]) ** 2 <= BESIDE * BESIDE
+                   for dx in (-1, 0, 1) for dz in (-1, 0, 1)
+                   for x, z in at.get((math.floor(v[0] / BESIDE) + dx, math.floor(v[2] / BESIDE) + dz), ()))
+               for v in verts)
 
 
 def drops_town_water(name, cell, rocks, dry):
@@ -414,7 +472,36 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
     return quads, grass, rates
 
 
-def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None):
+def corner_height(res, grid, tiles, cx, cz, dx, dz):
+    """The height of the corner of the walk quad of cell (cx, cz) at (cx + dx, cz + dz) (dx, dz = +-0.5). BUG-1aadb31e (Vermilion's quay corner): where a water
+    cell shares the corner, the grid's samples across the shared line are the water's lowered bed (-2.62 beside the quay at 0.0), so the bilinear read
+    there pulled the land's corner down into the sea (0.0 -> -1.31) and the bank face above it stood as a wedge. Such a corner is read half a sample
+    inside the cell instead. `tiles`: the map's tiles (None: every corner is read where it is)."""
+    x, z = cx + dx, cz + dz
+    if tiles is not None:
+        sx, sz = (1 if dx > 0 else -1), (1 if dz > 0 else -1)
+        near = [(cx + sx, cz), (cx, cz + sz), (cx + sx, cz + sz)]
+        if any(0 <= nz < len(tiles) and 0 <= nx < len(tiles[0]) and tiles[nz][nx] == 'W' for nx, nz in near):
+            x, z = x - sx * 0.5 / res, z - sz * 0.5 / res
+    return terrain.sample(res, grid, x, z)
+
+
+QUAD_OVER = 0.05      # how far a walk quad may stand over the grid at a sample inside its own cell
+
+
+def quad_over_samples(res, grid, cx, cz, h):
+    """True when the walk quad of cell (cx, cz) with corner heights `h` (corners in the order write_walk lays them, two triangles split on the corner
+    0 to corner 2 line) stands more than QUAD_OVER over the grid at a sample inside the cell: the player stands on the grid, so he would be under it."""
+    for k in range(res):
+        for m in range(res):
+            u, v = (k + 0.5) / res, (m + 0.5) / res
+            y = h[0] + (h[1] - h[0]) * (u - v) + (h[2] - h[0]) * v if v <= u else h[0] + (h[3] - h[0]) * (v - u) + (h[2] - h[0]) * u
+            if y - terrain.sample(res, grid, cx - 0.5 + u, cz - 0.5 + v) > QUAD_OVER:
+                return True
+    return False
+
+
+def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tiles=None):
     """`<map>_walk.glb`: one quad per cell at the walking height of its corners, in the material (picture) of the walk surface it was taken from.
     `flat` ({cell: y}): a cell in it is drawn flat at that height (a pond's bed), not at the grid's.
     Returns the glb's manifest info, or None when there are no quads."""
@@ -443,13 +530,24 @@ def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None):
         rate = r[0] if r else (1.0, 0.0, 0.0, 1.0)
         pos, uvs, nrm, idx = [], [], [], []
         for cx, cz in cells:
-            base = len(pos)
-            for dx, dz in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)):
-                x, z = cx + dx, cz + dz
-                pos.append((x, (flat[(cx, cz)] if flat and (cx, cz) in flat else terrain.sample(res, grid, x, z) + lift), z))
-                uvs.append((rate[0] * x + rate[1] * z, rate[2] * x + rate[3] * z))
-                nrm.append((0.0, 1.0, 0.0))
-            idx += [base, base + 2, base + 1, base, base + 3, base + 2]
+            corners = [(cx + dx, (flat[(cx, cz)] if flat and (cx, cz) in flat else corner_height(res, grid, tiles, cx, cz, dx, dz) + lift), cz + dz)
+                       for dx, dz in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5))]
+            if not (flat and (cx, cz) in flat) and quad_over_samples(res, grid, cx, cz, [c[1] for c in corners]):
+                # The quad stands over the ground the player is stood on inside this cell (a shore: the corners read the land beside it, the cell's own
+                # samples are lower): laid on the grid's own sample lattice, each vertex at the grid's height, so no sample of it is over the player.
+                xs = [cx - 0.5] + [cx - 0.5 + (k + 0.5) / res for k in range(res)] + [cx + 0.5]
+                zs = [cz - 0.5] + [cz - 0.5 + (k + 0.5) / res for k in range(res)] + [cz + 0.5]
+                quads_at = [[(xs[a], terrain.sample(res, grid, xs[a], zs[b]) + lift, zs[b]) for a, b in ((a0, b0), (a0 + 1, b0), (a0 + 1, b0 + 1), (a0, b0 + 1))]
+                            for b0 in range(len(zs) - 1) for a0 in range(len(xs) - 1)]
+            else:
+                quads_at = [corners]
+            for four in quads_at:
+                base = len(pos)
+                for x, y, z in four:
+                    pos.append((x, y, z))
+                    uvs.append((rate[0] * x + rate[1] * z, rate[2] * x + rate[3] * z))
+                    nrm.append((0.0, 1.0, 0.0))
+                idx += [base, base + 2, base + 1, base, base + 3, base + 2]
         mesh_prims.append(dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc(nrm, 'VEC3'), TEXCOORD_0=g.acc(uvs, 'VEC2')),
                                indices=g.acc(idx, 'SCALAR', comp=5125, target=34963),
                                material=mi, mode=4))
