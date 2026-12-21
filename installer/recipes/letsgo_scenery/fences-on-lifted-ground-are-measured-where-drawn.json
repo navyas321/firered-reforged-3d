@@ -1,0 +1,13 @@
+{
+  "id": "fences-on-lifted-ground-are-measured-where-drawn",
+  "areas": [
+    "route8",
+    "route10",
+    "route15",
+    "route16",
+    "route18"
+  ],
+  "changes": "A fence of Let's Go's that stands on ground the importer lifts to FireRed's was read as lying far under its ground, so the cut that takes a fence's triangles off cells FireRed lets one walk missed it and one still walked through the fence. The fence is now measured where it is drawn and those triangles are cut. Route 17's Cycling Road fence is left as it was.",
+  "gains": "fences you cannot walk through on Routes 8, 10, 15, 16 and 18",
+  "at": "1.2.2"
+}

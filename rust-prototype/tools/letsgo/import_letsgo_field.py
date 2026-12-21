@@ -2644,7 +2644,7 @@ def wants_tree_fits(cave, north):
 FENCE_CUT_SKIP = ('route17',)    # the Cycling Road's fence line stands on open cells by Let's Go's look: the owner's call (BUG-2601b098), not cut
 
 
-def fence_trim_of(md, aparts, fm, ground_final, mid):
+def fence_trim_of(md, aparts, fm, ground_final, mid, lift=None):
     """BUG-2601b098: the fence triangles that stand over a cell FireRed walks (area_rules.fence_cut), as the keys `drop` looks them up by (a tree's cut
     is in md['trim']); none on a cave map or on a map in FENCE_CUT_SKIP."""
     if md['cave'] or mid in FENCE_CUT_SKIP or not aparts:
@@ -2655,7 +2655,7 @@ def fence_trim_of(md, aparts, fm, ground_final, mid):
     parts = [p for t in area_rules.things(aparts) if t['kind'] == 'fence' for p in t['parts'] if p['kind'] == 'fence']
     tx0, tz0 = md['root'][0], md['root'][1]
     return {area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE)
-            for tri in area_rules.fence_cut(parts, fm, ground_final, free)}
+            for tri in area_rules.fence_cut(parts, fm, ground_final, free, lift)}
 
 
 def tree_fit_maps(maps, rows_by_map):
@@ -2663,7 +2663,7 @@ def tree_fit_maps(maps, rows_by_map):
     return sorted(m for m, v in maps.items() if not v.get('released') and not v.get('north') and m in rows_by_map and not any(r['cave'] for r in rows_by_map[m]))
 
 
-def scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprints, entry_cells, thing_dy, north):
+def scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprints, entry_cells, thing_dy, north, lift=None):
     """The two fits of a map's scene, in the order they always ran: buildings to their footprints, then trees (md['trim'] carries the cut)."""
     cave = md['cave']
     if wants_footprint_fits(cave, north):
@@ -2672,7 +2672,7 @@ def scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprint
         md['trim'] = set()
         md['trim_clip'] = {}
         aparts = tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, md['trim'])
-    md['fence_trim'] = fence_trim_of(md, aparts, fm, ground_final, mid)
+    md['fence_trim'] = fence_trim_of(md, aparts, fm, ground_final, mid, lift)
     if md['fence_trim']:
         log(f"{mid}: {len(md['fence_trim'])} fence triangle(s) over cells one walks on cut away (BUG-2601b098)")
     return aparts
@@ -4340,7 +4340,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         thing_dy = lambda t, lift=lift, stand_at=stand_at, thing_lift=thing_lift, tx=tx, tz=tz: area_rules.thing_move(t, s, tx, tz, lift, stand_at, thing_lift)
         aparts = [p for p in md['aparts'] if p['key'] not in gone]
         aparts = [area_rules.moved_part(p, follow[p['key']]) if p['key'] in follow else p for p in aparts]      # a decor house stands where it follows
-        aparts = scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprints, [c for e in all_entries for c in e['cells']], thing_dy, north)
+        up = lambda x, z, old=old, mres=md['res']: terrain.sample(res, grid, x, z) - terrain.sample(mres, old, x, z)
+        aparts = scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprints, [c for e in all_entries for c in e['cells']], thing_dy, north, lift=up)
         ladder_keep = set()
         if cave:
             # MC-3 under D-899: each FireRed ladder warp to another floor of the cave is paired with the one Let's Go ladder on or within one cell of it and that
@@ -4351,8 +4352,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             move_ladders_with_their_openings(mid, md, lads, moves, cave_warps, sruns, w, h, log, ladder_keep, ladders_kept, open_cells, ladder_cells, LADDERS_LEFT)
             log(f'{mid} {md["row"]["model"]}: {len(lads) - len(moves)} ladder(s) with no warp near taken away; warps with no ladder: {[list(c) for c in no_ladder]}')
             report['warps_without_ladder'] = report.get('warps_without_ladder', []) + [list(c) for c in no_ladder]
-        # SF-5 measured where things will be drawn: on the map's final ground, each part moved up as convert moves it.
-        up = lambda x, z, old=old, mres=md['res']: terrain.sample(res, grid, x, z) - terrain.sample(mres, old, x, z)
+        # SF-5 measured where things will be drawn: on the map's final ground, each part moved up as convert moves it (`up`, defined above the scene fits).
         culled, kept, n_culled = area_rules.cull(aparts, fm, ground_final, keep=set(placed) | ladder_keep, log=log, lift=up, by_cell=north, thing_dy=thing_dy)
         culled_total += n_culled
         strip_boxes += [p_['bbox'] for p_ in aparts if p_.get('raised') and p_['key'] in culled]      # BUG-65bc14c9: where a raised strip stood (tiles)
