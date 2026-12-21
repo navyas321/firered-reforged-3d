@@ -17,7 +17,8 @@ pub(super) struct Shown {
 
 /// The cry of the Summary this frame, if one is due: when the Summary comes up, and when its Pokemon changes (up or down in the team); not on a change of page, and none for an egg.
 /// `last` is the Pokemon (its place in the team) the Summary showed the frame before, None while it was not up.
-pub(super) fn summary_cry(last: &mut Option<usize>, up: bool, cursor: usize, shown: Option<Shown>) -> Option<(u16, CryMode)> {
+pub(super) fn summary_cry(last: &mut Option<usize>, up: bool, select: bool, cursor: usize, shown: Option<Shown>) -> Option<(u16, CryMode)> {
+    let _ = select;
     if !up {
         *last = None;
         return None;
@@ -56,7 +57,7 @@ pub(super) fn dex_cry(last: &mut Option<DexView>, now: DexView, replay: bool) ->
 pub(super) fn summary(team: Res<super::team_screen::Team>, session: Res<super::persistence::Session>, mut sound: ResMut<super::sound_device::SoundPlayer>, mut last: Local<Option<usize>>) {
     let up = team.open && matches!(team.mode, super::team_screen::Mode::Summary(_));
     let shown = session.state.party.get(team.cursor).map(|m| Shown { species: m.species, egg: m.is_egg, hp: m.hp, max: m.stats[0], status: m.status });
-    if let Some((species, mode)) = summary_cry(&mut last, up, team.cursor, shown) {
+    if let Some((species, mode)) = summary_cry(&mut last, up, false, team.cursor, shown) {
         sound.sounds.cry(species, mode, 0);
     }
 }
@@ -90,25 +91,41 @@ mod tests {
     #[test]
     fn the_summary_cries_as_it_comes_up_and_weakly_when_the_pokemon_is_hurt() {
         let mut last = None;
-        assert_eq!(summary_cry(&mut last, false, 0, mon(20, 20, 0)), None, "not up: nothing");
-        assert_eq!(summary_cry(&mut last, true, 0, mon(20, 20, 0)), Some((PIKACHU, CryMode::Normal)));
+        assert_eq!(summary_cry(&mut last, false, false, 0, mon(20, 20, 0)), None, "not up: nothing");
+        assert_eq!(summary_cry(&mut last, true, false, 0, mon(20, 20, 0)), Some((PIKACHU, CryMode::Normal)));
         let mut last = None;
-        assert_eq!(summary_cry(&mut last, true, 0, mon(5, 20, 0)), Some((PIKACHU, CryMode::Weak)), "a red bar");
+        assert_eq!(summary_cry(&mut last, true, false, 0, mon(5, 20, 0)), Some((PIKACHU, CryMode::Weak)), "a red bar");
         let mut last = None;
-        assert_eq!(summary_cry(&mut last, true, 0, mon(20, 20, 1 << 3)), Some((PIKACHU, CryMode::Weak)), "a status");
+        assert_eq!(summary_cry(&mut last, true, false, 0, mon(20, 20, 1 << 3)), Some((PIKACHU, CryMode::Weak)), "a status");
     }
 
     /// It stays quiet while the same Pokemon is looked at (a page turned, the next frames); another one up or down in the team cries; an egg never does; closing and coming up again cries again.
     #[test]
     fn the_summary_cries_again_for_another_pokemon_and_not_for_the_same_or_an_egg() {
         let mut last = None;
-        assert!(summary_cry(&mut last, true, 0, mon(20, 20, 0)).is_some());
-        assert_eq!(summary_cry(&mut last, true, 0, mon(20, 20, 0)), None, "the same one, a page turned");
-        assert!(summary_cry(&mut last, true, 1, mon(20, 20, 0)).is_some(), "the next one");
-        assert_eq!(summary_cry(&mut last, false, 1, None), None);
-        assert!(summary_cry(&mut last, true, 1, mon(20, 20, 0)).is_some(), "up again");
+        assert!(summary_cry(&mut last, true, false, 0, mon(20, 20, 0)).is_some());
+        assert_eq!(summary_cry(&mut last, true, false, 0, mon(20, 20, 0)), None, "the same one, a page turned");
+        assert!(summary_cry(&mut last, true, false, 1, mon(20, 20, 0)).is_some(), "the next one");
+        assert_eq!(summary_cry(&mut last, false, false, 1, None), None);
+        assert!(summary_cry(&mut last, true, false, 1, mon(20, 20, 0)).is_some(), "up again");
         let egg = Some(Shown { species: PIKACHU, egg: true, hp: 10, max: 10, status: 0 });
-        assert_eq!(summary_cry(&mut last, true, 2, egg), None, "an egg has no cry");
+        assert_eq!(summary_cry(&mut last, true, false, 2, egg), None, "an egg has no cry");
+    }
+
+    /// FireRed's Task_InputHandler_SelectOrForgetMove (pokemon_summary_screen.c 3785-3791): as the move-selecting screen comes up (from the Summary's page, or opened by an item or a level
+    /// that asks which move to forget) the Pokemon cries again; staying in it, and backing out of it, do not.
+    #[test]
+    fn the_summary_cries_as_the_move_select_comes_up_and_not_while_in_it_or_on_leaving_it() {
+        let mut last = None;
+        assert!(summary_cry(&mut last, true, false, 0, mon(20, 20, 0)).is_some(), "the page");
+        assert_eq!(summary_cry(&mut last, true, false, 0, mon(20, 20, 0)), None);
+        assert_eq!(summary_cry(&mut last, true, true, 0, mon(20, 20, 0)), Some((PIKACHU, CryMode::Normal)), "the move select comes up");
+        assert_eq!(summary_cry(&mut last, true, true, 0, mon(20, 20, 0)), None, "in it");
+        assert_eq!(summary_cry(&mut last, true, false, 0, mon(20, 20, 0)), None, "backing out of it");
+        assert!(summary_cry(&mut last, true, true, 0, mon(5, 20, 0)).is_some_and(|(_, m)| m == CryMode::Weak), "again, as it is now");
+        // An item's question comes up with no page before it.
+        let mut last = None;
+        assert!(summary_cry(&mut last, true, true, 3, mon(20, 20, 0)).is_some());
     }
 
     /// The POKeDEX: a seen kind's page coming up, the highlighted kind changing, and START each cry; FOUND HERE, an unseen kind and the screen closed are silent.
