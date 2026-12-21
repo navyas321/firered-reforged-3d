@@ -7,6 +7,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import game_data  # noqa: E402
 import import_letsgo_rooms as rooms  # noqa: E402
 
 PROTO = os.path.dirname(os.path.dirname(HERE))
@@ -142,7 +143,7 @@ def side_from_landing(cells, landing):
 
 
 def test_a_made_escalators_side_is_the_one_its_firered_warp_and_body_say_and_a_mirrored_room_faces_the_other_way():
-    with open(os.path.join(PROTO, "data", "world.json"), encoding="utf-8") as f:
+    with open(game_data.data_file("world.json", PROTO), encoding="utf-8") as f:
         maps = {m["source"]: m for m in json.load(f)["maps"]}
     plans = json.load(open(os.path.join(PROTO, "room-plans.json"), encoding="utf-8"))
     plans = plans.get("rooms", plans)
