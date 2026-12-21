@@ -985,7 +985,7 @@ def usual_lowest(groups, bones, bind, ibm, skin_list, clip):
 
 
 def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, flip_v=True, size_rule=None, walk_floor_pct=None,
-            stand=False, battle_clips=None, shiny=False, max_raise_m=0.10):
+            stand=False, battle_clips=None, shiny=False, max_raise_m=0.10, files=None):
     """stand: a person or a thing (the people's import, PM-2): the model is raised or lowered so its usual lowest point in
     its standing clip (Idle; the bind pose for a thing with no clip) is on the floor, when it is more than
     STAND_TOLERANCE_M off it (D-318). Not used for a Pokemon (MR-8), whose floor is set by the height rules below."""
@@ -998,7 +998,8 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     max_raise_m: the most a kind that usually stands below the floor is raised onto it (10 cm; a kind on the importer's list more)."""
     global CURRENT_PACK, CURRENT_EYE_STEPS
     CURRENT_PACK = os.path.basename(pack)[:-6]
-    files = gfpak.read(pack)
+    # files: the pack's files when the caller has read them already (a kind's three conversions read its pack once); read here otherwise
+    files = gfpak.read(pack) if files is None else files
     CURRENT_EYE_STEPS = eye_steps.closed_steps(files, gfpak.name_hashes(pack)) if os.path.basename(pack).startswith('pm') else {}
     texdir = texdir or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'work', 'tex', os.path.basename(pack)[:-6])
     bntx.export_once([d for _, d in files], texdir)
