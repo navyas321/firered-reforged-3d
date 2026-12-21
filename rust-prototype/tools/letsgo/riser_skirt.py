@@ -430,6 +430,66 @@ def plan(m, log=lambda s: None):
     return faces + sheets
 
 
+BORDER_FOOT = 0.05      # a border face's foot goes this far under the lower ground
+BORDER_INTERIOR = 0.1   # a standing piece this far inside the face's height span is something that already stands there
+
+_OUTWARD = {'up': (0.0, -1.0), 'down': (0.0, 1.0), 'left': (-1.0, 0.0), 'right': (1.0, 0.0)}
+
+
+def border_faces(fm, grid, res, maps, made, standing=None):
+    """HOLE-STRIP-1221 (card saffron-strip): the face of a step where two maps meet over cells nobody walks. Along every border of `fm` with a MADE neighbour
+    (`made`: {map id: its height file's res and grid}: only the maps made before `fm`, so a pair's face is written once, by the later map), for each sample
+    (`seam_blend.along_samples`, 4 a cell) of a cell pair that is NOT open on both sides, neither a water or ledge cell, whose two edge heights stand more than
+    CENTRE_STEP and at most MAX_DROP apart: one vertical quad on the border line from the higher height to BORDER_FOOT under the lower, looking toward the lower
+    ground. A run shorter than MIN_RUN (tiles) gets none. `standing(x, z, lo, hi)`: whether something of the models already stands there between those heights
+    (the face is left out then). Walked pairs are `blend_edges`' and `settle_borders`'. Returns faces as `plan` does (a, b, top_a, top_b, bottom, n, s0, s1, None)."""
+    import seam_blend
+    faces = []
+    for c in fm['connections']:
+        nb = made.get(c['map'])
+        nm = maps.get(c['map'])
+        if nb is None or nm is None:
+            continue
+        d = c['direction']
+        horizontal = d in ('up', 'down')
+        ins = 0.5 / res
+        ia = {'up': (0, ins), 'down': (0, -ins), 'left': (ins, 0), 'right': (-ins, 0)}[d]
+        ib = {'up': (0, -ins), 'down': (0, ins), 'left': (-ins, 0), 'right': (ins, 0)}[d]
+        out = _OUTWARD[d]
+        run = []
+
+        def close():
+            if len(run) / float(res) >= MIN_RUN:
+                faces.extend(run)
+            run.clear()
+        for a, b, both in world_fit.shared_edge(fm, nm, c):
+            if both or 'W' in (fm['tiles'][a[1]][a[0]], nm['tiles'][b[1]][b[0]]) or 'L' in (fm['tiles'][a[1]][a[0]], nm['tiles'][b[1]][b[0]]):
+                close()
+                continue
+            ax, az = world_fit.edge_point(fm, a, d)
+            bx, bz = world_fit.edge_point(nm, b, world_fit.OPPOSITE[d])
+            for dl in seam_blend.along_samples(res):
+                ux, uz = (dl, 0.0) if horizontal else (0.0, dl)
+                own = terrain.sample(res, grid, ax + ia[0] + ux, az + ia[1] + uz)
+                theirs = terrain.sample(nb['res'], nb['grid'], bx + ib[0] + ux, bz + ib[1] + uz)
+                step = abs(own - theirs)
+                x0, z0 = ax + ux, az + uz
+                if not (CENTRE_STEP < step <= MAX_DROP):
+                    close()
+                    continue
+                hi, lo = max(own, theirs), min(own, theirs)
+                if standing is not None and standing(x0, z0, lo, hi):
+                    close()
+                    continue
+                n = out if own > theirs else (-out[0], -out[1])
+                half = 0.5 / res
+                ea, eb = ((x0 - half, z0), (x0 + half, z0)) if horizontal else ((x0, z0 - half), (x0, z0 + half))
+                s0 = (ea[0] if horizontal else ea[1])
+                run.append((ea, eb, hi, hi, lo - BORDER_FOOT, n, s0, s0 + 2 * half, None))
+        close()
+    return faces
+
+
 def write_skirt(path, groups):
     """`<map>_skirt.glb`: one vertical quad per face, looking outward, in the material each group names. `groups`: [((src file, material name), [face], rate)] with a face
     (a, b, top_a, top_b, bottom, n, s0, s1); the picture runs along the rim (u = arc length x rate) and up the wall (v = -y x rate), at the donor's own rate."""
@@ -557,6 +617,29 @@ def read_map(out, mid, entry, fm):
     return m, Looks(faces_of, meta), list(faces_of)
 
 
+def _border_faces_of(out, mid, fm, m, maps, log):
+    """`border_faces` for one map of `out`: the made neighbours are those before it in the table (`maps`' order), read from their height files."""
+    if not maps or mid not in maps:
+        return []
+    order = list(maps)
+    made = {}
+    for c in fm.get('connections', ()):
+        nid = c['map']
+        path = os.path.join(out, nid + '_height.json')
+        if nid in maps and order.index(nid) < order.index(mid) and nid not in made and os.path.exists(path):
+            h = json.load(open(path, encoding='utf-8'))
+            made[nid] = dict(res=h['res'], grid=h['grid'])
+    if not made:
+        return []
+
+    def standing(x, z, lo, hi):
+        return any(lo + BORDER_INTERIOR < h < hi - BORDER_INTERIOR for t in m.solid.at(x, z) for h in [_height_at(t, x, z)] if h is not None)
+    faces = border_faces(fm, m.grid, m.res, maps, made, standing)
+    if faces:
+        log('%s: %d border face(s) over cells nobody walks' % (mid, len(faces)))
+    return faces
+
+
 def apply(out, mid, fm, log=print, maps=None):
     """The step on one map of `out`: `<map>_skirt.glb` and its scenery.json entry (wet_rules.MANIFEST, the map's own file in a worker). A cave, a map on
     FireRed's own ground and a map that already names its skirt are left. True when a file was written."""
@@ -570,6 +653,7 @@ def apply(out, mid, fm, log=print, maps=None):
         return False
     m, looks, files = read
     got = plan(m, log=lambda s: log('%s: %s' % (mid, s)))
+    got = got + _border_faces_of(out, mid, fm, m, maps, log)
     if not got:
         return False
     fallback = lambda face: wet_rules.bank_material(files, face[4])
