@@ -4820,6 +4820,14 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     for f in heights['fill']:
         if f.get('drawn'):
             heights['cover'][f['cell'][1]][f['cell'][0]] = 1.0
+    # vp-cobble-rest (D-1273, G3): a stone cell the model's own wall (rock or building pieces) lies on is covered by it: the game stands its kit cube only where nothing of
+    # the model's lies. Cover counts the area a piece fills, so a thin cliff piece along a cell left it under half and the cube stood in front of it too.
+    model_wall = area_rules.stone_cells_a_model_wall_touches(
+        fm, heights['cover'], [tuple((v[0], v[2]) for v in t) for p_, m_, t in mat_tris if scenery_kinds.kind(m_, cave) in ('rock', 'building') and not world_fit.walk_through(p_)])
+    for x, z in model_wall:
+        heights['cover'][z][x] = 1.0
+    if model_wall:
+        log(f'{mid}: {len(model_wall)} stone cell(s) FireRed blocks that the models own wall lies on are covered by it: the game stands no cube there')
     if holes is not None and lane:
         # R17: the census counts the fence the fills WROTE (drawn: a Let's Go thing in <map>_fills.glb), so it is read here, after place_fills.
         lane_census(mid, fm, lane['table'], rail_fenced, heights['holes'], res, log,
