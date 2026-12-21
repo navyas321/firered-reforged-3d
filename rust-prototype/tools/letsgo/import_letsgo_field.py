@@ -5214,8 +5214,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     if kindless:
         dry = world_fit.cover([t for p_, m_, t in mat_tris if scenery_kinds.kind(m_, cave) != 'water' and not world_fit.walk_through(p_)],
                               ground_cover, w, h)
-        held = set(world_fit.line_pieces(fm, node_tris, cave)) | set(world_fit.building_cells(fm, world_fit.body_boxes(mats_by_scene)))
-        bare = {c for c in kindless if dry[c[1]][c[0]] < 0.5 and c not in held}
+        bare = area_rules.bare_kindless(kindless, dry, set(world_fit.line_pieces(fm, node_tris, cave)),
+                                        set(world_fit.building_cells(fm, world_fit.body_boxes(mats_by_scene))))
         mound_cells -= kindless - bare
         forced = [c for c in sorted(bare) if heights['cover'][c[1]][c[0]] >= 0.5]
         for x, z in forced:

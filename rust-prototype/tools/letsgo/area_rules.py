@@ -2575,6 +2575,15 @@ def kindless_beside_walk(fm):
     return out
 
 
+def bare_kindless(kindless, dry, line_cells, building_cells):
+    """safari-cells part 1: of the kindless cells a player meets, the ones left bare, which take the mound. A cell under half covered (`dry`, the cover
+    without a lake's water sheet) is bare unless a line piece holds it, or a building holds it AND something of the building stands over it (cover above 0):
+    a building's bounding box (`building_cells`) holds the cells beside its front too (Cinnabar (12,11) and (16,11), 39 cells on 16 maps), where no
+    triangle of it stands; holding them left FireRed's blocked cells bare and the mound planner never saw them."""
+    return {(x, z) for x, z in kindless
+            if dry[z][x] < 0.5 and (x, z) not in line_cells and not ((x, z) in building_cells and dry[z][x] > 0)}
+
+
 def mound_cells(fm, lowered=()):
     """BUG-b63569f9 + BUG-70e70b97: the cells that take a mound: the outdoor stone cells a D-260 lowering did not touch (they already hold a Let's Go thing), and
     every blocked cell of no kind a player meets (`kindless_beside_walk`), lowered or not."""

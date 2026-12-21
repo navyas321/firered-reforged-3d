@@ -1015,3 +1015,25 @@ def test_the_made_rock_cells_of_a_sevii_map_are_listed_for_the_camera_boom_and_o
     fm['fence_metatiles'] = [244]
     assert import_letsgo_field.made_rock_cells(fm, built={(2, 0)}) == [[1, 0]]
     assert import_letsgo_field.made_rock_cells(made_map(['...']), built=()) == []
+
+
+# --- safari-cells part 1: a kindless cell inside a building's bounding box that nothing of the building stands on ---------------------------
+
+def test_a_kindless_cell_in_a_buildings_box_with_nothing_over_it_takes_a_mound():
+    # Cinnabar (12,11) and (16,11), and 37 more on 16 maps: FireRed blocks them, no kind, beside a walked cell; the building's bounding box holds
+    # them (building_cells) but no triangle of it stands over them (cover 0.0): the box is only its bounding rectangle, so they take the mound.
+    dry = [[0.0, 0.0], [0.0, 0.0]]
+    got = area_rules.bare_kindless({(0, 1), (1, 1)}, dry, line_cells=set(), building_cells={(0, 1), (1, 1)})
+    assert got == {(0, 1), (1, 1)}, got
+
+
+def test_a_kindless_cell_a_building_stands_over_a_little_stays_with_the_building():
+    dry = [[0.0, 0.0], [0.0, 0.25]]
+    got = area_rules.bare_kindless({(0, 1), (1, 1)}, dry, line_cells=set(), building_cells={(0, 1), (1, 1)})
+    assert got == {(0, 1)}, got       # (1,1): a wall reaches 0.25 into it, so the building keeps it
+
+
+def test_a_kindless_cell_a_line_piece_holds_or_half_covered_keeps_what_it_has():
+    dry = [[0.5, 0.0], [0.0, 0.0]]
+    got = area_rules.bare_kindless({(0, 0), (0, 1), (1, 1)}, dry, line_cells={(0, 1)}, building_cells=set())
+    assert got == {(1, 1)}, got       # (0,0) half covered, (0,1) held by a line piece
