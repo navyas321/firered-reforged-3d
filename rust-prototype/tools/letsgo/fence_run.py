@@ -52,8 +52,8 @@ def pieces_by_cell(corners):
     return out
 
 
-def to_run(path, forbidden, ground, which, step=STEP):
-    """See the module. `forbidden`: a set of cells (x, z) or a function (x, z) -> bool; `ground(x, z)`: the grid's height; `which(own material name)`."""
+def to_run(path, forbidden, ground, which, step=STEP, pieces=None):
+    """See the module. `forbidden`: a set of cells (x, z) or a function (x, z) -> bool; `ground(x, z)`: the grid's height; `which(own material name)`. `pieces(corners)`: another way to cut a triangle than at the cells' edges ([(key, weights)] as `pieces_by_cell`; `forbidden` is then asked of the key), see `outside_boxes`."""
     is_forbidden = forbidden if callable(forbidden) else (lambda x, z: (x, z) in forbidden)
     j, b, start = harbour_rules._read(path)
     b = bytearray(b)
@@ -92,7 +92,7 @@ def to_run(path, forbidden, ground, which, step=STEP):
                 ks = idx[t:t + 3]
                 corners = [pos[k] for k in ks]
                 ys += [c[1] for c in corners]
-                got = pieces_by_cell(corners)
+                got = (pieces or pieces_by_cell)(corners)
                 if not got:                       # a triangle with no area at all: left as it is
                     tris.append((ks, None))
                     continue
@@ -167,3 +167,41 @@ def to_run(path, forbidden, ground, which, step=STEP):
         total = 12 + len(head) + 8 + len(binary)
         open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
     return cut
+
+
+def outside_boxes(boxes):
+    """A `pieces` for `to_run` that cuts a triangle at the edges of the boxes (x0, x1, z0, z1, ...) seen from above, a vertical face too: the key of a piece is (1, 0) when it
+    lies inside a box, (0, 0) otherwise; the pieces of one triangle meet edge to edge."""
+    def pieces(corners):
+        first = tuple((c[0], c[2], w) for c, w in zip(corners, ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))))
+        rest, inside = [first], []
+        xs, zs = [c[0] for c in corners], [c[2] for c in corners]
+        for b in boxes:
+            x0, x1, z0, z1 = b[0], b[1], b[2], b[3]
+            if max(xs) <= x0 or min(xs) >= x1 or max(zs) <= z0 or min(zs) >= z1:
+                continue      # no part of the triangle lies in this box: it is not cut
+            across = ((0, x0, True), (0, x1, False))
+            left = []
+            for poly in rest:
+                for bounds, into in (((0, x0, False),), False), (((0, x1, True),), False), (across + ((1, z0, False),), False), (across + ((1, z1, True),), False), (across + ((1, z0, True), (1, z1, False)), True):
+                    cut = tile_clip._clip_polygon(poly, bounds)
+                    if len(cut) >= 3:
+                        (inside if into else left).append(cut)
+            rest = left
+        out = []
+        if not inside:      # the triangle lies outside every box: whole, as it is
+            return [((0, 0), [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)])] if _area3(corners) > EPS else []
+        for key, polys in (((0, 0), rest), ((1, 0), inside)):
+            for poly in polys:
+                ws = [p[2] for p in poly]
+                pts = [tuple(sum(w[q] * corners[q][a] for q in range(3)) for a in range(3)) for w in ws]
+                if sum(_area3((pts[0], pts[k], pts[k + 1])) for k in range(1, len(pts) - 1)) > EPS:
+                    out.append((key, ws))
+        return out
+    return pieces
+
+
+def cut_boxes(path, boxes, which):
+    """The parts of the primitives `which(own material name)` accepts that lie inside a box of `boxes` ((x0, x1, z0, z1, ...) in the file's frame) are cut away, the rest of a
+    triangle that crosses a box's edge is kept; returns the number of triangles cut or dropped. A made rock's face inside a building's box lies inside the building."""
+    return to_run(path, lambda a, b: a == 1, lambda x, z: 0.0, which, pieces=outside_boxes(boxes))
