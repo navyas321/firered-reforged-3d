@@ -96,6 +96,19 @@ fn key_of(k: KeyCode) -> Option<Key> {
     }
 }
 
+/// Opens the help when the START menu's HELP row was chosen: in the context of the map the player stands in (SetHelpContextForMap).
+pub(super) fn open_from_menu(mut screen: ResMut<HelpScreen>, mut menu: ResMut<super::start_menu::StartMenu>, s: Res<super::Simulation>, session: Res<persistence::Session>) {
+    // The field reads this to stand still while the help is up (after `input`, so the key that opened it is not also the help's first press).
+    menu.help_showing = screen.is_open();
+    if !std::mem::take(&mut menu.help_request) {
+        return;
+    }
+    let map = s.world.map(&s.game.map);
+    let tanoby = session.state.events.flag_get(firered_native_prototype::encounter::FLAG_SYS_UNLOCKED_TANOBY_RUINS);
+    screen.open(super::help_system::context_for_map(&map.source, map.indoor, s.game.surf.is_some(), tanoby));
+    menu.help_showing = true;
+}
+
 /// Feeds the open help the keys pressed this frame.
 pub(super) fn input(mut screen: ResMut<HelpScreen>, keys: Res<ButtonInput<KeyCode>>, session: Res<persistence::Session>) {
     let Some(f) = screen.flow.as_mut() else { return };

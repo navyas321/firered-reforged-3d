@@ -176,6 +176,7 @@ mod team_screen;
 mod level_up_panel;
 mod hall_of_fame_screen;
 mod help_filter;
+mod help_maps;
 mod help_flow;
 mod help_screen;
 mod help_system;
@@ -1462,7 +1463,7 @@ fn main() {
         .init_resource::<ride_field::SelectPicker>()
         // The party screen draws after the keys that change HP (the use frame shows the old HP, the next one the first step: party_menu.c
         // 1674-1717), never before them by the scheduler's chance.
-        .add_systems(Update, ((start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw.after(team_screen::controls).after(bag_screen::controls), bag_draw::draw, shop_draw::draw, trainer_card::draw).chain(), (fame_screen::draw, town_map_screen::draw, diploma_screen::draw, help_screen::input, help_screen::draw, slot_screen::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, choice_screen::draw, choice_screen::place, evolution_screen::draw, boxes_screen::draw).chain()).chain())
+        .add_systems(Update, ((start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw.after(team_screen::controls).after(bag_screen::controls), bag_draw::draw, shop_draw::draw, trainer_card::draw).chain(), (fame_screen::draw, town_map_screen::draw, diploma_screen::draw, help_screen::input, help_screen::open_from_menu, help_screen::draw, slot_screen::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, choice_screen::draw, choice_screen::place, evolution_screen::draw, boxes_screen::draw).chain()).chain())
         .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
         .add_systems(Update, braille_window::draw.after(hud).before(panel_cue))
         .add_systems(Update, (panel_cue.after(hud).before(font_safe_text), ui_parts::bob_wait_cues.after(panel_cue), ui_parts::pulse_move_halos))
@@ -1872,6 +1873,10 @@ fn input(
     if keys.just_pressed(KeyCode::Tab) && !director.opening() {
         p.menu = !p.menu;
         p.reset_pending = false;
+    }
+    // F (RT on a controller; FireRed's R button) opens the HELP SYSTEM in the field, in the context of the map (help_screen::open_from_menu reads the request).
+    if keys.just_pressed(team_screen::NICKNAME_KEY) && !p.menu && !director.opening() && !battle.active && field_free(&p, &s, &session, &field) {
+        menu.help_request = true;
     }
     // F1 (View on a controller) hides or shows the text box while exploring. It has no effect
     // while the box is needed (a dialogue, a choice, settings), which always show it.

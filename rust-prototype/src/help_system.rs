@@ -43,6 +43,33 @@ pub fn set_context(current: u8, new: u8) -> u8 {
     }
 }
 
+/// SetHelpContextForMap (help_system.c 1859-1883): surfing, else a dungeon's maps, else (indoors) the player's house, Oak's lab, a POKeMON CENTER, a MART, a GYM or other
+/// indoors, else the overworld. `source`: the map's name as world.json spells it; `tanoby`: FLAG_SYS_UNLOCKED_TANOBY_RUINS is set (its chambers are a dungeon only then).
+pub fn context_for_map(source: &str, indoor: bool, surfing: bool, tanoby: bool) -> u8 {
+    use super::help_maps as m;
+    if surfing {
+        SURFING
+    } else if m::DUNGEON_MAPS.iter().any(|(names, ruins)| (!*ruins || tanoby) && names.contains(&source)) {
+        DUNGEON
+    } else if indoor {
+        if matches!(source, "PalletTown_PlayersHouse_1F" | "PalletTown_PlayersHouse_2F") {
+            PLAYERS_HOUSE
+        } else if source == "PalletTown_ProfessorOaksLab" {
+            OAKS_LAB
+        } else if m::POKE_CENTER_MAPS.contains(&source) {
+            POKECENTER
+        } else if m::MART_MAPS.contains(&source) {
+            MART
+        } else if m::GYM_MAPS.contains(&source) {
+            GYM
+        } else {
+            INDOORS
+        }
+    } else {
+        OVERWORLD
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -153,5 +180,28 @@ mod tests {
             }
         }
         assert!(flags.contains("FLAG_SYS_POKEMON_GET") && flags.contains("FLAG_WORLD_MAP_VIRIDIAN_CITY"), "{flags:?}");
+    }
+    #[test]
+    fn the_context_of_a_map_is_the_cs_rule() {
+        assert_eq!(context_for_map("Route1", false, false, false), OVERWORLD);
+        assert_eq!(context_for_map("Route1", false, true, false), SURFING);
+        assert_eq!(context_for_map("PalletTown_PlayersHouse_2F", true, false, false), PLAYERS_HOUSE);
+        assert_eq!(context_for_map("PalletTown_ProfessorOaksLab", true, false, false), OAKS_LAB);
+        assert_eq!(context_for_map("ViridianCity_PokemonCenter_1F", true, false, false), POKECENTER);
+        assert_eq!(context_for_map("CeladonCity_DepartmentStore_Roof", true, false, false), MART);
+        assert_eq!(context_for_map("PewterCity_Gym", true, false, false), GYM);
+        assert_eq!(context_for_map("ViridianCity_House1", true, false, false), INDOORS);
+        assert_eq!(context_for_map("ViridianForest", false, false, false), DUNGEON, "a dungeon is no overworld though its map type is outdoors");
+        assert_eq!(context_for_map("MtMoon_B1F", false, false, false), DUNGEON, "the second map of the group's run of three");
+        assert_eq!(context_for_map("MtMoon_B2F", false, false, false), DUNGEON);
+        assert_eq!(context_for_map("Route1", false, true, false), SURFING, "surfing first");
+    }
+
+    #[test]
+    fn tanoby_ruins_are_a_dungeon_only_once_unlocked() {
+        let (names, ruins) = super::super::help_maps::DUNGEON_MAPS[15];
+        assert!(ruins && names.len() == 7 && names[0].contains("Monean"), "{names:?}");
+        assert_eq!(context_for_map(names[0], false, false, false), OVERWORLD);
+        assert_eq!(context_for_map(names[0], false, false, true), DUNGEON);
     }
 }
