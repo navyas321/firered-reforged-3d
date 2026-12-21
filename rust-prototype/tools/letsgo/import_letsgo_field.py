@@ -3702,7 +3702,14 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             snap_wall_foot(fm, grid, res, log=log)      # MC-11
             # MC-10: the floor keeps its levels (no cell is eased toward another: a drop of a level between two cells is a ramp of that
             # cell's width, at most 0.25 a quarter tile for a drop of one level); see terrace_ground.
-            terrace = terrace_ground(fm, grid, res)
+            # CAVE-FALLS-STAIRS part W: the cave's water (every wet behaviour, currents and falls too) is water here as in a Sevii cave: its pools have their floor
+            # under the sheet's level (one level a pool) and no cell of water is a node of the walk.
+            wet_fm = area_rules.cave_wet(fm)
+            pools = area_rules.cave_pools(fm, {(x, z): SEA_LEVEL for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'W'},
+                                          lambda x, z: terrain.sample(res, grid, x, z))
+            for j, row in enumerate(area_rules.pool_floor(grid, res, pools)):
+                grid[j][:] = row
+            terrace = terrace_ground(wet_fm, grid, res)
             height, _, node, _ = terrace
             for j in range(len(grid)):
                 for i in range(len(grid[0])):
@@ -6398,6 +6405,8 @@ def wet_unit_made(unit):
     wet_rules.MANIFEST = private
     try:
         fm_ = maps_[mid]
+        if fm_.get('map_type') == 'MAP_TYPE_UNDERGROUND' and MAPS.get(mid, {}).get('terraced'):
+            fm_ = area_rules.cave_wet(fm_)      # CAVE-FALLS-STAIRS part W: a model cave's currents and falls are water to the wet rules, as 'W' is
         sea_ = border_sea_cells(fm_, maps_, open_edge=True) if 'connections' in fm_ else None      # a map of the real world always has them
         ponds_ = frozenset(c for g in area_rules.pond_groups(fm_, sea_) for c in g) if sea_ is not None else frozenset()      # BANK-RING: the waters inside the map (rule P's own gate)
         wet_rules.apply(out, mid, fm_, log=lines.append, maps=maps_, ponds=ponds_)

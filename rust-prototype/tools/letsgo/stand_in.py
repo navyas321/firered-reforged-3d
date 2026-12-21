@@ -180,25 +180,12 @@ POND_RIM = 0.12      # a pond lies one rim under the lowest ground beside it (ar
 
 
 def cave_water(fm):
-    """SV-11: the cells of a Sevii cave FireRed draws water on: its water tiles ('W': pond, fast, deep and ocean water), its hot springs
-    (MB_HOT_SPRINGS, the pools one walks into and the ones one cannot: the Ember Spa's), and a waterfall's foot where no wall stands
-    (MB_WATERFALL on a cell one is not blocked on: the spa's falls end in their pools there, Icefall Cave's is climbed from its pool), and a
-    sea current (MB_CURRENTS: Seafoam B4F's, on tiles that read as floor; no Sevii cave has one).
-    A waterfall's cells in a wall stay wall. A cell of a warp is never water (its way is drawn, SV-6)."""
-    w, h = len(fm['tiles'][0]), len(fm['tiles'])
-    behaviours = fm.get('behaviors') or []
-    if len(behaviours) != w * h:
-        raise SeviiError(f"{fm.get('id')}: {len(behaviours)} metatile behaviours for {w * h} cells (world.json): its water cannot be read")
-    warps = {tuple(wp['at']) for wp in fm.get('warps', [])}
-    out = set()
-    for z in range(h):
-        for x in range(w):
-            ch, b = fm['tiles'][z][x], behaviours[z * w + x]
-            if (x, z) in warps:
-                continue
-            if ch == 'W' or b == MB_HOT_SPRINGS or b in MB_CURRENTS or (b == MB_WATERFALL and ch != 'X'):
-                out.add((x, z))
-    return out
+    """SV-11: the cells of a cave FireRed draws water on: area_rules.cave_water (one definition for every cave, CAVE-FALLS-STAIRS part W)."""
+    import area_rules
+    try:
+        return area_rules.cave_water(fm)
+    except ValueError as e:
+        raise SeviiError(str(e))
 
 
 def cave_ponds(fm, ground, water):

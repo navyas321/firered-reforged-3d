@@ -2630,3 +2630,77 @@ def boulders(parts, cave=False):
         rocky = [stone(ps) if len(ps) > 1 else ps[0] for ps in stones(rocky)]
     return [p for p in rocky if p['bbox'][1] - p['bbox'][0] <= BOULDER and p['bbox'][3] - p['bbox'][2] <= BOULDER
             and not is_cliff_face(p) and has_a_body(p)]
+
+
+# CAVE-FALLS-STAIRS-1221 part W (BUG-32280478): one definition of a cave's water for every cave, model or Sevii.
+MB_WATERFALL, MB_HOT_SPRINGS = 0x13, 0x28
+MB_CURRENTS = range(0x50, 0x54)
+CAVE_POND_RIM = 0.12      # a pool lies one rim under the lowest ground beside it when Let's Go's own water does not cover it (stand_in.POND_RIM)
+CAVE_BED_UNDER = 0.3      # a pool's floor lies this far under its level (wet_rules.SHORE_DOWN)
+
+
+def cave_water(fm):
+    """The cells of a cave FireRed draws water on: its water tiles ('W'), every wet behaviour (WET_BEHAVIOURS: currents, falls, deep and shallow water)
+    on a cell that is no wall, and its hot springs (MB_HOT_SPRINGS). A cell of a warp is never water. A fall's cells in a wall stay wall."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    behaviours = fm.get('behaviors') or []
+    if len(behaviours) != w * h:
+        raise ValueError(f"{fm.get('id')}: {len(behaviours)} metatile behaviours for {w * h} cells (world.json): its water cannot be read")
+    warps = {tuple(wp['at']) for wp in fm.get('warps', [])}
+    out = set()
+    for z in range(h):
+        for x in range(w):
+            ch, b = fm['tiles'][z][x], behaviours[z * w + x]
+            if (x, z) in warps:
+                continue
+            if ch == 'W' or b == MB_HOT_SPRINGS or b in MB_CURRENTS or (ch != 'X' and b in WET_BEHAVIOURS):
+                out.add((x, z))
+    return out
+
+
+def cave_falls(fm):
+    """The cave's falls: groups of joined waterfall cells (MB_WATERFALL) that are no wall and no warp: [set of cells]."""
+    return patches({c for c in cave_water(fm) if fm['behaviors'][c[1] * len(fm['tiles'][0]) + c[0]] == MB_WATERFALL})
+
+
+def cave_wet(fm):
+    """A copy of the map whose letter is 'W' on every cell of `cave_water`: what the height passes and the wet rules read in a model cave. The map's own
+    cells and behaviours do not change; a cave whose water is its 'W' alone comes back equal."""
+    water = cave_water(fm)
+    if all(fm['tiles'][z][x] == 'W' for x, z in water):
+        return fm
+    tiles = [list(row) for row in fm['tiles']]
+    for x, z in water:
+        tiles[z][x] = 'W'
+    return dict(fm, tiles=[''.join(row) for row in tiles])
+
+
+def cave_pools(fm, model_levels, ground):
+    """The cave's pools: each group of joined water cells without the falls is ONE pool with ONE level: Let's Go's own water level where the model's water
+    (`model_levels`: {cell: level}) covers half or more of the pool's cells, else one rim under the lowest ground (`ground(x, z)`) of the cells round it.
+    [{set, level}]."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    falls = {c for g in cave_falls(fm) for c in g}
+    out = []
+    for group in sorted(patches(cave_water(fm) - falls), key=min):
+        seen = [model_levels[c] for c in group if c in model_levels]
+        if len(seen) * 2 >= len(group):
+            level = round(min(seen), 3)
+        else:
+            banks = {(x + dx, z + dz) for x, z in group for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                     if 0 <= x + dx < w and 0 <= z + dz < h and (x + dx, z + dz) not in group}
+            level = round(min(ground(*c) for c in (banks or group)) - CAVE_POND_RIM, 3)
+        out.append(dict(set=group, level=level))
+    return out
+
+
+def pool_floor(grid, res, pools):
+    """The grid with the samples over a pool's cells lowered to CAVE_BED_UNDER under its level, never raised (a copy)."""
+    out = [row[:] for row in grid]
+    for pool in pools:
+        bed = round(pool['level'] - CAVE_BED_UNDER, 3)
+        for j, row in enumerate(out):
+            for i, v in enumerate(row):
+                if v > bed and cell_of((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5) in pool['set']:
+                    row[i] = bed
+    return out
