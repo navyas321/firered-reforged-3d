@@ -608,11 +608,16 @@ def _masked_blend_texture(m, mat, texdir):
             masks.append(n)
     if len(masks) != 1:
         return None
-    name = '%s__%s__mask' % (base_n, masks[0])
+    name = '%s__%s__maskmean' % (base_n, masks[0])
     path = os.path.join(texdir, name + '.png')
     if not os.path.exists(path):
         mk = Image.open(os.path.join(texdir, masks[0] + '.png')).convert('RGBA')
-        base = Image.open(os.path.join(texdir, base_n + '.png')).convert('RGB').resize(mk.size)
+        # The card reads this picture by its SECOND coordinates (the mask's: inside the card they are one point, round its rim a strip, see
+        # `decor` in convert), while the soil is laid by the first set (tile coordinates). One picture cannot be read by both, and the soil
+        # picture stretched under the mask's coordinates drew the card's inside as one texel of it (a flat pale sheet on the ground):
+        # the card takes the soil's mean colour, as the cut cards and tufts take their grass's.
+        mean = Image.open(os.path.join(texdir, base_n + '.png')).convert('RGB').resize((1, 1), Image.BOX).getpixel((0, 0))
+        base = Image.new('RGB', mk.size, mean)
         base.putalpha(mk.getchannel('A'))
         save_picture(base, path)
     return name
