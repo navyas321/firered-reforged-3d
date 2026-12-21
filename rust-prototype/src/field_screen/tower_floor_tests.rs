@@ -407,9 +407,12 @@ fn talk_to_owner(app: &mut App, free: bool, said: &mut Vec<String>) -> Result<()
         }
         key(app, None);
     }
-    key(app, None);
+    // Eight frames at rest after the turn (the story walks' own order: turn, rest, A), then A as the game's own interact; when that starts nothing, A once more as the
+    // app's own key (Space) the way a player's thumb does, so one of the two ways to press it is always tried.
+    for _ in 0..8 {
+        super::tower_tests::frame(app, false);
+    }
     {
-        // A: the game's own interact, as walk_to's holds are the game's own tick.
         let mut sim = app.world_mut().resource_mut::<Simulation>();
         let sim = &mut *sim;
         sim.game.tick(&sim.world, Input { interact: true, ..Default::default() });
@@ -419,6 +422,18 @@ fn talk_to_owner(app: &mut App, free: bool, said: &mut Vec<String>) -> Result<()
             break;
         }
         super::tower_tests::frame(app, false);
+    }
+    if quiet(app) {
+        for _ in 0..3 {
+            super::tower_tests::frame(app, true);
+            super::tower_tests::frame(app, false);
+        }
+        for _ in 0..60 {
+            if !quiet(app) {
+                break;
+            }
+            super::tower_tests::frame(app, false);
+        }
     }
     if quiet(app) {
         let sim = app.world().resource::<Simulation>();
