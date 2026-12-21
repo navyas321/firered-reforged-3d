@@ -165,7 +165,6 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - Fuchsia City: A dug pen has a black floor and no water, a strip of raised grass lies on the paving beside a wood-walled pit.
 - Cerulean Cave: On 1F a black void lies behind the water, and the grey floor is flat sheets with straight edges.
 - Game: The game can still pause for a moment as you cross from one map into the next: it is meant to be shorter now, but that has not been measured on this version, and a short one can still show.
-- Story: Some of what comes after the credits has not been played through yet: the second League run, the Trainer Tower, ARTICUNO, Navel Rock and Birth Island, the Master Trainers and MELTAN.
 - Maps: Seafoam Islands B3F: the fall to the floor below is drawn as a smooth steep slope, the floor is plates with ragged edges, a flat blue slab floats over the stairs, and by the water a rock slab hangs over the way at head height, with planks and bushes in the ice.
 - Maps: Celadon City: the condo's back door is drawn as a plain block, and two plain cubes fill a fountain's basin.
 - Maps: Saffron City's connection road: a flat sheet of grass slants up over the hedges beside the road, thin black lines lie on the grass, and see-through sheets hang over the road.
@@ -177,7 +176,6 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 
 **Not built yet:**
 
-- Story: Where [the table](#how-far-you-can-go-today) says *Not played through yet*, the story is in the game and the automatic play test has not played it through, so expect faults there. Saffron City's gates open when you hand a guard the TEA.
 - Sevii Islands: Let's Go has no Sevii Islands, so they are made from Let's Go's pieces by rule. Their 67 caves (Mt. Ember's paths, the Ember Spa, Icefall Cave and the rest) take a Let's Go cave's floor and walls: rock walls two to three tiles high on the cells you cannot walk on, the floor cut in, and no ceiling. Berry Forest and Pattern Bush are simple ground with trees. Out of doors, the cells you cannot walk on are low, flat-topped blocks of cliff.
 - Game: The help system, the quest log and Teachy TV are coming in a later version.
 - Battle: Seven kinds of Poké Ball look like the nearest-coloured ball (a NEST BALL looks like a PREMIER BALL) unless you also give Setup your Pokémon Brilliant Diamond files.

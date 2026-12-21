@@ -183,7 +183,6 @@ Battle music and the fixed Let's Go models are made from your own files during s
 
 **What doesn't work yet?**
 
-- Where [the table](#how-far-you-can-go-today) says *Not played through yet*, the story is in the game and the automatic play test has not played it through, so expect faults there. Saffron City's gates open when you hand a guard the TEA.
 
 The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
 
