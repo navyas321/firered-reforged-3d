@@ -1714,6 +1714,7 @@ fn main() {
         .add_systems(PostUpdate, display::pointer)
         .add_systems(Update, scene_anim::play.after(letsgo_material::swap))
         .add_systems(Update, letsgo_material::side_uv_cliffs.after(letsgo_material::swap))
+        .add_systems(Update, letsgo_material::fade_made_rock.after(letsgo_material::swap))
         .add_systems(Update, letsgo_material::plain_broadleaf_trees.after(letsgo_material::swap))
         .add_systems(Update, (letsgo_material::swap, letsgo_material::pool_water, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, presentation::cut_wall_view, presentation::exit_pane_view, letsgo_material::fade_diag, letsgo_material::clear_near_eye).chain())
         .add_systems(
