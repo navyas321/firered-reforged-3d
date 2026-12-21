@@ -1388,13 +1388,14 @@ def foam_beside_things(path, scene_files, level):
                           if ((m.get('extras') or {}).get('lg') or {}).get('kind') == gf2glb.KIND_WATER}
     wave = {m.get('name', '').split('|')[0] for m in harbour_rules._read(path)[0].get('materials', []) if ((m.get('extras') or {}).get('lg') or {}).get('kind') == gf2glb.KIND_WAVE}
     tris = [t for _, mat, t in world_fit.glb_triangles(path, materials=True) if (mat or '').split('|')[0] in wave]
-    parts = [dict(mats=['wave_com'], verts=t, group=0, first=i) for i, t in enumerate(tris)]
-    drawn = harbour_rules.in_the_water([f for f in scene_files if f != path and os.path.exists(f)], level, sea_names)
-    lone = harbour_rules.lone_foam(parts, drawn, level)
+    others = [f for f in scene_files if f != path and os.path.exists(f)]
+    drawn = harbour_rules.beside_index(harbour_rules.in_the_water_corners(others, level, sea_names))
     sheets = _water_sheets(scene_files)
-    # a piece at the sea's level (harbour_rules.FLAT) is foam like any other and goes; one with no water sheet under it is the surface there, and stays
+    # a piece at the sea's level (harbour_rules.FLAT) is foam like any other and goes; one with no water sheet under it is the surface there, and stays.
+    # BUG-2bb4ca64: a foam triangle stays whole only when every corner of it is beside a drawn thing (beside_all): one corner at a pier made the whole
+    # strip or sheet stand over open water. The rest of it is the shore-half rule's (take_foam).
     stay = {tuple(tuple(round(c, 3) for c in v) for v in t) for i, t in enumerate(tris)
-            if (max(v[1] for v in t) > level + harbour_rules.FLAT and (0, i) not in lone)
+            if (max(v[1] for v in t) > level + harbour_rules.FLAT and harbour_rules.beside_all(t, drawn))
             or (max(v[1] for v in t) <= level + harbour_rules.FLAT and not sheets(sum(v[0] for v in t) / 3, sum(v[2] for v in t) / 3))}
     return lambda tri: tuple(tuple(round(c, 3) for c in v) for v in tri) in stay
 

@@ -1255,6 +1255,19 @@ class Wet(unittest.TestCase):
         self.assertEqual((min(v[0] for v in vs), max(v[0] for v in vs)), (-19.0, 78.0), "no wider than the sheet")
         self.assertIsNone(wet_rules.write_sea_apron(far, sea, []))
 
+
+    def test_a_foam_sheet_with_one_corner_at_a_thing_and_the_rest_over_open_water_does_not_stand_there(self):
+        # BUG-2bb4ca64 (S.S. Anne's dock, panels with a saw-tooth outline beside the gangway): a foam piece stayed whole when ONE corner of it was within a
+        # tile of a drawn thing, so a long strip or a wide sheet of the donor's wave stood out over open water from the pier or rock it touched.
+        # Only a triangle wholly beside its thing is a ring round it: the rest goes by the shore-half rule.
+        folder, path = self.harbour([(3.0, 4.6, 1.9, 2.4),      # starts at the rock, runs 1.4 tiles out over open water
+                                     (2.5, 3.5, 1.9, 2.4)],     # the ring round the rock
+                                    rock=(3.0, 2.2))
+        wet_rules.apply(folder, 't', fm_of(self.POND), log=lambda s: None)
+        tris = [t for _, _, t in wet_rules.world_fit.glb_triangles(path, materials=True)]
+        self.assertFalse([t for t in tris if any(v[0] > 4.0 for v in t)], "no foam stands over open water from a corner at the rock")
+        self.assertEqual(sum(1 for t in tris if all(1.8 < v[2] < 2.5 and 2.4 < v[0] < 3.6 for v in t)), 2, "the ring round the rock is whole")
+
     def test_a_flat_foam_streak_in_open_water_on_a_harbour_map_goes_and_one_with_no_sheet_under_it_stays(self):
         # A foam piece lying at the sea's level is foam like any other: out of the shore half it goes, unless no water sheet lies under it (it is the
         # surface there, and taking it would leave a hole in the sea).

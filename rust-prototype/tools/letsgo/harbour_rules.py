@@ -171,6 +171,38 @@ def lone_foam(sea_parts, drawn, level):
     return out
 
 
+def in_the_water_corners(paths, level, sea_names=()):
+    """BUG-2bb4ca64: the corners (x, z) of the triangles `in_the_water` names, with their middles: the points a foam triangle is measured against
+    (`beside_all`). A thing is as wide as its corners, not only its middles (a wall of two big triangles has two middles)."""
+    out = []
+    for path in paths:
+        for name, tri, _ in triangles_uv(path):
+            if name.split('|')[0] in sea_names or min(v[1] for v in tri) > level + AT_SEA:
+                continue
+            out.append((sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3))
+            out.extend((v[0], v[2]) for v in tri)
+    return out
+
+
+def beside_index(drawn):
+    """The points `drawn` (in_the_water_corners) binned by BESIDE-sized cell, for `beside_all`."""
+    at = {}
+    for x, z in drawn:
+        at.setdefault((math.floor(x / BESIDE), math.floor(z / BESIDE)), []).append((x, z))
+    return at
+
+
+def beside_all(verts, at):
+    """BUG-2bb4ca64: True when EVERY corner of a foam triangle (`verts`, (x, y, z)) is within BESIDE of a point of `at` (beside_index of in_the_water_corners).
+    `lone_foam` keeps a piece for one corner near a thing; a long strip or a wide sheet of the donor's wave stood out over open water from the
+    one corner that touched a pier or a rock, a panel with a saw-tooth outline (S.S. Anne's dock). Only a triangle wholly beside its thing is
+    a ring round it; the rest is the shore-half rule's."""
+    return all(any((x - v[0]) ** 2 + (z - v[2]) ** 2 <= BESIDE * BESIDE
+                   for dx in (-1, 0, 1) for dz in (-1, 0, 1)
+                   for x, z in at.get((math.floor(v[0] / BESIDE) + dx, math.floor(v[2] / BESIDE) + dz), ()))
+               for v in verts)
+
+
 def drops_town_water(name, cell, rocks, dry):
     """R1 with E5: the dock's test on a town triangle of the water kind (material `name`, its middle on `cell`): True (dropped) for the town's
     water, which the harbour sea draws once for the dock; False (kept) for a sea rock of `rocks` (sea_rocks) off the dock's `dry` cells."""
