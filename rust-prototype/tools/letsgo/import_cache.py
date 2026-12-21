@@ -175,6 +175,7 @@ RELEASED_FUNCTIONS = (
     ('released_trees', 'cut_triangles'),
     ('released_trees', 'released_ids'),
     ('world_fit', 'low_samples'),
+    ('world_fit', 'low_samples_many'),
     # area_rules
     ('area_rules', 'model_parts'),
     ('area_rules', '_tri_arrays'),
@@ -363,6 +364,7 @@ RELEASED_FUNCTIONS = (
     ('world_fit', '_bbox'),
     ('world_fit', '_components'),
     ('world_fit', '_edge_steps'),
+    ('world_fit', 'low_samples_many'),
     ('world_fit', 'bone_path'),
     ('world_fit', 'building_boxes'),
     ('world_fit', 'door_face'),

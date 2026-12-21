@@ -49,7 +49,7 @@ with open(os.path.join(os.environ['FAKE_LOG'], m + '.ended'), 'w') as f:
 '''
 
 
-def run(parts, neighbours, env=None, workers=3, signal=True, setup=None, keep=None, prework=None):
+def run(parts, neighbours, env=None, workers=3, signal=True, setup=None, keep=None, prework=None, first=()):
     root = tempfile.mkdtemp()
     out, work, log = os.path.join(root, 'out'), os.path.join(root, 'work'), os.path.join(root, 'log')
     for d in (out, work, log):
@@ -67,7 +67,7 @@ def run(parts, neighbours, env=None, workers=3, signal=True, setup=None, keep=No
             setup(out)
         if prework:
             prework(work)
-        field_parts.run_parts(parts, neighbours, out, work, launch, say=lines.append, workers=workers, keep=keep)
+        field_parts.run_parts(parts, neighbours, out, work, launch, say=lines.append, workers=workers, keep=keep, first=first)
     except subprocess.CalledProcessError as ex:
         err = ex
 
@@ -76,6 +76,34 @@ def run(parts, neighbours, env=None, workers=3, signal=True, setup=None, keep=No
         return float(open(p).read()) if os.path.exists(p) else None
     return dict(out=out, work=work, lines=lines, err=err, began=lambda m: stamp(m, 'began'), ended=lambda m: stamp(m, 'ended'),
                 seeded=lambda m: json.load(open(os.path.join(log, m + '.seeded'))))
+
+
+def _first_made(r, maps):
+    return min((m for m in maps if r['began'](m) is not None), key=lambda m: r['began'](m))
+
+
+def test_in_an_update_the_part_that_runs_first_is_a_quick_one_that_reads_no_made_map():
+    # update-first-part: with nothing measured, the part that runs alone is not the first of the table but the quickest of the parts to be made that
+    # read no earlier made part (k is kept, so d, which reads only k, qualifies; r reads the made map x, so it does not)
+    parts, near = [['k'], ['x', 'y'], ['d'], ['z', 'w', 'v'], ['r']], {'d': {'k'}, 'r': {'x'}}
+    keep = lambda part, made, *snaps: 'kept' if part == ['k'] else None
+    r = run(parts, near, keep=keep, env={'FAKE_x': '0.2,0.6,0', 'FAKE_d': '0.2,0.6,0'})
+    assert r['err'] is None
+    assert r['began']('k') is None, 'a kept part is not made'
+    assert _first_made(r, ['x', 'y', 'd', 'z', 'w', 'v', 'r']) == 'd', 'the one-map part goes first, not the first of the table'
+    assert r['began']('r') > r['began']('x'), 'a part that reads a made map waits for it'
+    # a map named by `first` goes before the fewest-maps rule
+    r = run(parts, near, keep=keep, first=('z',))
+    assert _first_made(r, ['x', 'y', 'd', 'z', 'w', 'v', 'r']) == 'z'
+    # nothing kept: the quickest ready part is still chosen among the parts that read no earlier map
+    r = run([['p', 'q'], ['s'], ['t']], {'t': {'s'}}, keep=lambda part, made, *snaps: None)
+    assert _first_made(r, ['p', 'q', 's', 't']) == 's'
+    assert r['began']('t') > r['began']('s')
+
+
+def test_a_whole_run_with_no_keep_starts_its_parts_as_before():
+    r = run([['p', 'q'], ['s']], {})
+    assert _first_made(r, ['p', 'q', 's']) == 'p', 'no keep: the table order, unchanged'
 
 
 def test_a_map_beside_an_earlier_one_starts_after_its_edge_signal_and_before_the_earlier_part_ends():

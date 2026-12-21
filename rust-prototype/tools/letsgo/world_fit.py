@@ -572,6 +572,48 @@ def low_samples(tri, g, head=HEAD, step=0.1):
     return set(zip(sx.tolist(), sz.tolist()))
 
 
+def low_samples_many(tris, gs, head=HEAD, step=0.1, chunk=256):
+    """`low_samples` of many triangles at once: (sx, sz), two int arrays, the sample points of every triangle given (`tris`: (T, 3, 3) float array of
+    (x, y, z) corners, `gs`: (T,) the ground heights), each triangle's points in turn, a point that two triangles share twice. The caller has dropped the
+    triangles `low_samples` would pass over (not wholly above HIGH, or wholly at `head` or above). The same points: the lattice of the same size per triangle
+    (`_edge_steps`' own arithmetic on arrays, and its own function for a triangle whose quotient is within 1e-6 of a whole number), the same arithmetic
+    per point in the same order (a + u * (b - a) + v * (c - a), one coordinate at a time, no fused step), the same band test and floor; only the
+    work is shared between triangles (test_low_samples_many)."""
+    import numpy as np
+    T = len(tris)
+    if not T:
+        return np.zeros(0, dtype=int), np.zeros(0, dtype=int)
+    A, B, C = tris[:, 0], tris[:, 1], tris[:, 2]
+    u_, v_, w_ = B - A, C - B, A - C
+    longest = np.maximum(np.maximum(np.sqrt(u_[:, 0] * u_[:, 0] + u_[:, 1] * u_[:, 1] + u_[:, 2] * u_[:, 2]),
+                                    np.sqrt(v_[:, 0] * v_[:, 0] + v_[:, 1] * v_[:, 1] + v_[:, 2] * v_[:, 2])),
+                         np.sqrt(w_[:, 0] * w_[:, 0] + w_[:, 1] * w_[:, 1] + w_[:, 2] * w_[:, 2])) / step
+    n = np.clip(np.ceil(longest), 1, 48).astype(int)
+    for i in np.nonzero(np.abs(longest - np.round(longest)) < 1e-6)[0].tolist():
+        n[i] = _edge_steps([tuple(float(x) for x in v) for v in tris[i]], step)
+    xs, zs = [], []
+    for size in np.unique(n).tolist():
+        if (size,) not in _lattice:
+            uv = [(i / size, j / size) for i in range(size + 1) for j in range(size + 1 - i)]
+            _lattice[(size,)] = (np.array([p[0] for p in uv], dtype=float), np.array([p[1] for p in uv], dtype=float))
+        u, v = _lattice[(size,)]
+        which = np.nonzero(n == size)[0]
+        for at in range(0, len(which), chunk):
+            idx = which[at:at + chunk]
+            a, b, c, g = A[idx], B[idx], C[idx], gs[idx][:, None]
+            py = a[:, 1:2] + u[None, :] * (b[:, 1:2] - a[:, 1:2]) + v[None, :] * (c[:, 1:2] - a[:, 1:2])
+            keep = ((py - g) > HIGH) & ((py - g) < head)
+            if not keep.any():
+                continue
+            px = a[:, 0:1] + u[None, :] * (b[:, 0:1] - a[:, 0:1]) + v[None, :] * (c[:, 0:1] - a[:, 0:1])
+            pz = a[:, 2:3] + u[None, :] * (b[:, 2:3] - a[:, 2:3]) + v[None, :] * (c[:, 2:3] - a[:, 2:3])
+            xs.append(np.floor((px[keep] + 0.5) * SUB).astype(int))
+            zs.append(np.floor((pz[keep] + 0.5) * SUB).astype(int))
+    if not xs:
+        return np.zeros(0, dtype=int), np.zeros(0, dtype=int)
+    return np.concatenate(xs), np.concatenate(zs)
+
+
 def cover(tris, ground, width, height):
     """Share of each cell (rows of `width`) covered by triangles standing more than HIGH above the ground there.
     `tris`: [(x, y, z) * 3] in tiles; `ground(x, z)`: the ground's height."""
@@ -658,8 +700,9 @@ def glb_triangles(path, materials=False, pictures=False):
             del cache[k]                      # an older state of the same file
         while cache and sum(len(v) for v in cache.values()) + len(got) > CACHE_MAX:
             del cache[next(iter(cache))]
-        if len(got) <= CACHE_MAX:
-            cache[key] = got
+        if len(got) > CACHE_MAX:
+            return got                        # too big to keep (a map's fills: 758,000 triangles): nobody else holds this list, so it is handed out as it is, not copied
+        cache[key] = got
     if materials:
         return [(n, m, list(t)) for n, m, t in got]
     return [(n, list(t)) for n, t in got]

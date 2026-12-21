@@ -24,6 +24,7 @@ Needs numpy-free Python 3.10+ with lz4, texture2ddecoder and Pillow (as the othe
 """
 import array
 import bisect
+import collections
 import glob
 import hashlib
 import json
@@ -522,30 +523,59 @@ class Normals(Sequence):
         return iter(self._all())
 
 
+# What a room-model file IS, apart from what a room does to it (rooms-shared): its parse, bone tables and the vertices decoded and placed from it are a
+# pure function of the file, so the rooms one worker makes share them, as the room's own Model (objects, splits, lumps, candidates, extents: what a
+# room works out, numbered by how many there were) is made new for each room. Memory (rooms-memory, measured on the real models, tracemalloc): a model
+# held with its vertices read costs about 13 times its mesh data (parse 1.2-2x, positions, normals and placed copies 11-13x). The room search reads
+# models most rooms never ask for twice (the "anywhere" places), so a model is held only from the SECOND time this worker is asked for it, and the
+# table holds at most SHARE_CAP bytes of mesh data (about 80 MB per worker at 6 MB; the oldest goes first). The gate (par.MemoryGate) reads a worker's
+# peak commit, and a worker's figure may rise by that much at most: at 24 MB it would have been about 315 MB and a 16 GB PC would have started fewer rooms.
+SHARE_MODELS = True
+SHARE_CAP = 6 << 20
+_SHARED = collections.OrderedDict()      # (romfs, key) -> (data, bytes of mesh data); data = (m, children, meshes, decoded, placed, rests), never changed by a room
+_SHARED_BYTES = 0
+_ASKED = set()                           # (romfs, key) this worker has been asked for once: held when asked again
+
+
 class Model:
     """A Let's Go room model: its parts (named bones) with the vertices under each."""
 
     def __init__(self, romfs, key):
+        global _SHARED_BYTES
         folder, name = key.split("/")
         self.key, self.folder = key, folder
-        if folder == KIT:
-            self.m = kit_model(romfs, name)
+        held = _SHARED.get((romfs, key)) if SHARE_MODELS else None
+        if held is not None:
+            _SHARED.move_to_end((romfs, key))
+            self.m, self.children, self.meshes, self.decoded, self.placed, self.rests = held[0]
         else:
-            self.m = gfbmdl.load(open(os.path.join(romfs, "bin", "field", "model", folder, name + ".gfbmdl"), "rb").read())
-        # Each polygon list's vertex numbers as 2-byte numbers (the file's own 'H'), not a list of Python ints: two thirds of a read
-        # model's memory once its vertices are read only when asked for (Columns). The same numbers, read the same way (triangles).
-        for mesh in self.m["meshes"]:
-            for poly in mesh["polys"]:
-                poly["faces"] = array.array("H", poly["faces"])
-        bones = self.m["bones"]
-        self.children = {}
-        for i, b in enumerate(bones):
-            self.children.setdefault(b["parent"], []).append(i)
-        self.meshes = {}   # bone -> [(group's mesh index)]
-        for g in self.m["groups"]:
-            self.meshes.setdefault(g["bone"], []).append(g["mesh"])
-        self.decoded = {}
-        self.placed, self.rests = {}, {}
+            if folder == KIT:
+                self.m = kit_model(romfs, name)
+            else:
+                self.m = gfbmdl.load(open(os.path.join(romfs, "bin", "field", "model", folder, name + ".gfbmdl"), "rb").read())
+            # Each polygon list's vertex numbers as 2-byte numbers (the file's own 'H'), not a list of Python ints: two thirds of a read
+            # model's memory once its vertices are read only when asked for (Columns). The same numbers, read the same way (triangles).
+            for mesh in self.m["meshes"]:
+                for poly in mesh["polys"]:
+                    poly["faces"] = array.array("H", poly["faces"])
+            bones = self.m["bones"]
+            self.children = {}
+            for i, b in enumerate(bones):
+                self.children.setdefault(b["parent"], []).append(i)
+            self.meshes = {}   # bone -> [(group's mesh index)]
+            for g in self.m["groups"]:
+                self.meshes.setdefault(g["bone"], []).append(g["mesh"])
+            self.decoded = {}
+            self.placed, self.rests = {}, {}
+            size = sum(len(mesh["data"]) for mesh in self.m["meshes"])
+            if SHARE_MODELS and size <= SHARE_CAP:
+                if (romfs, key) not in _ASKED:
+                    _ASKED.add((romfs, key))       # the first ask: this room has it alone (it may be one no other room asks for)
+                else:
+                    _SHARED[(romfs, key)] = ((self.m, self.children, self.meshes, self.decoded, self.placed, self.rests), size)
+                    _SHARED_BYTES += size
+                    while _SHARED_BYTES > SHARE_CAP:
+                        _SHARED_BYTES -= _SHARED.popitem(last=False)[1][1]
         # The separate objects of split clusters (RC-11i rule): id -> (part's bone, its triangles, its number).
         self.objects = {}
         self.splits = {}
