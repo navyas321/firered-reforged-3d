@@ -78,7 +78,7 @@ No remake is needed for Route 19's sea: it is in the game, not in the made files
 - Story: Some of what comes after the credits has not been played through yet: the second League run, the Trainer Tower, ARTICUNO, Navel Rock and Birth Island, the Master Trainers and MELTAN.
 - Maps: Where some maps meet there is still a small step in the ground, at most a quarter of a tile: Route 14 to Route 15, Route 12 to Route 13, and Routes 7 and 8 and Lavender beside the Saffron City connection.
 - Maps: In the Safari Zone you can step slightly into one fence base.
-- Maps: Seafoam Islands B3F: the fall to the floor below is drawn as a smooth steep slope, the floor is plates with ragged edges, and a flat blue slab floats over the stairs.
+- Maps: Seafoam Islands B3F: the fall to the floor below is drawn as a smooth steep slope, the floor is plates with ragged edges, a flat blue slab floats over the stairs, and by the water a rock slab hangs over the way at head height, with planks and bushes in the ice.
 - Maps: The S.S. Anne: the sea beside the gangway shows see-through sheets with a jagged edge, and ends in a straight line.
 - Maps: Celadon City: the condo's back door and the Safari Zone's entrance are drawn as plain blocks, and two plain cubes fill a fountain's basin.
 - Maps: Saffron City's connection road: a flat sheet of grass slants up over the hedges beside the road, thin black lines lie on the grass, and see-through sheets hang over the road.
@@ -86,7 +86,7 @@ No remake is needed for Route 19's sea: it is in the game, not in the made files
 - Maps: Route 12's pier meets Route 13 with a step in the ground.
 - Maps: Professor Oak's Lab: the round tables show a white folded slab on top.
 - Rooms: In many rooms a plain orange-brown board runs along a wall and a plain slab lies at the foot of the stairs.
-- Rooms: Some furniture is the wrong object or a cut piece: the Trainer Tower's lobby, the Route 5 Day Care, and a disc over the machines in Vermilion City's Gym.
+- Rooms: Some furniture is the wrong object or a cut piece: the Trainer Tower's lobby, the Route 5 Day Care, and a disc over the machines in Vermilion City's Gym. In Silph Co. 9F the floor between two low walls is an open black slot.
 - Sevii Islands: Some banks beside water have bare straight sides, such as Two Island's canal, and thin blue gaps show in One Island's sand.
 - Vermilion City: Two plain cubes stand by the harbour's row of stones, the pier's end is a ragged deck with a hole in it, and thin lime slivers and a seam lie on the water by the quay.
 - Maps: On Route 4, Route 14 and some other routes, two fences stand along one row, and dark rails stand among white pickets. On Routes 8 and 9 some fence posts stand alone and a few pieces lean broken in the grass.
