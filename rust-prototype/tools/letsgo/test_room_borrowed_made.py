@@ -126,3 +126,41 @@ def test_every_escalator_row_has_the_plan_the_piece_is_turned_by_and_one_run_the
         assert len(here) == 1, (r["map"], "one escalator of the kind in the room, so the made piece has one run and one side")
         assert here[0]["side"] in ("south", "east", "west", "north") and here[0]["size"] == [1.0, 2.0], (r["map"], here[0])
         assert len(here[0]["cells"]) == 2, "the two cells the piece stands on"
+
+
+OPPOSITE = {"east": "west", "west": "east", "north": "south", "south": "north"}
+STEP = {"east": (1, 0), "west": (-1, 0), "south": (0, 1), "north": (0, -1)}
+
+
+def side_from_landing(cells, landing):
+    """The side an escalator is stepped on from, from FireRed's own cells (rooms.rs: the landing is the escalator's warp cell, 0x6A up / 0x6B down; its body is the
+    other cell it stands over; one steps on from the side opposite the body): the direction from the landing to the body, turned round."""
+    body = [c for c in cells if c != landing]
+    assert len(body) == 1, cells
+    d = (body[0][0] - landing[0], body[0][1] - landing[1])
+    return OPPOSITE[next(k for k, v in STEP.items() if v == d)]
+
+
+def test_a_made_escalators_side_is_the_one_its_firered_warp_and_body_say_and_a_mirrored_room_faces_the_other_way():
+    with open(os.path.join(PROTO, "data", "world.json"), encoding="utf-8") as f:
+        maps = {m["source"]: m for m in json.load(f)["maps"]}
+    plans = json.load(open(os.path.join(PROTO, "room-plans.json"), encoding="utf-8"))
+    plans = plans.get("rooms", plans)
+    seen = set()
+    for r in table()["made_by_rule"]:
+        if "escalator" not in r["kind"]:
+            continue
+        m = maps[r["map"]]
+        plan = next(p for p in plans[r["map"]] if p["kind"] == r["kind"])
+        cells = [tuple(c) for c in plan["cells"]]
+        width = len(m["tiles"][0])
+        warps = [tuple(w["at"]) if isinstance(w, dict) else tuple(w) for w in m["warps"]]
+        landing = [c for c in cells if c in warps]
+        assert len(landing) == 1, (r["map"], "the escalator's one warp cell")
+        assert m["behaviors"][landing[0][1] * width + landing[0][0]] == (0x6A if r["kind"] == "escalator up" else 0x6B), "FireRed's own up / down escalator behaviour"
+        assert plan["side"] == side_from_landing(cells, landing[0]), (r["map"], plan["side"])
+        seen.add(plan["side"])
+    assert seen == {"east"}, "every Center's escalator is laid the same way in FireRed: the belt's body west of its warp"
+    # a Center laid the other way round (the body east of the warp) faces the other way: the check tells the two apart, so a plan turned the wrong way is caught
+    assert side_from_landing([(5, 6), (6, 6)], (5, 6)) == "west" and side_from_landing([(5, 6), (4, 6)], (5, 6)) == "east"
+    assert side_from_landing([(2, 3), (2, 4)], (2, 3)) == "north"
