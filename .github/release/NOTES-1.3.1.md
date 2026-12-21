@@ -48,6 +48,9 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **The pond in Fuchsia City has no dark patch.** The ground under a pond or the sea takes no shadow of a building beside it.
 - **Rocket Hideout B2F's elevator door** is cut away when its car stands between the camera and RED, as furniture is.
 - **A statue wears its figure** in the Pokémon Mansion's four floors, the Trainer Tower's lobby, the gate on Route 22 and Viridian City's Gym.
+- **A Sevii island's rock no longer comes through a house's roof,** on 19 islands, among them Cape Brink's house.
+- **A blocked cell with nothing drawn on it shows a low rock, fence or bush of the map** instead of a grey stone cube; the Safari Zone Center's way out has no slab that hid RED to the chest.
+- **Pictures made from your Brilliant Diamond files take less memory.**
 - **Vermilion City and ponds:** a block of the model's land standing in the water or under a pier is dropped, and a bed under water shows soil or rock, not lawn.
 - **Lavender Town:** the Pokémon Tower's own doorway pairs with FireRed's door.
 - **Silph Co. 9F:** a wall two or more cells thick has floor between its two partitions.
@@ -70,6 +73,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Vermilion City's Gym has no disc floating over its machines and no dark slabs on its walls;** the same machine in Five Island's Rocket Warehouse and Rocket Hideout B1F and B3F is mended.
 - **Professor Oak's Lab's round tables show no white folded slab.**
 - **A statue stands whole,** the figure on its pedestal, in six rooms; a gym with no statue of its own takes the League's.
+- **A machine or computer that stands free in a room is closed at its back,** in 8 rooms.
 - **Counters are roofed from end to end,** as in Celadon Department Store 3F, and a shelf that stands free has a back.
 - **A shelf or kitchen unit is never cut through its middle:** Copycat's bookcase and five houses' kitchens are whole.
 - **Blocks and posts in harbour rooms are whole boxes,** not thin partitions with no top, and the water walls have no black strip round them.
@@ -80,8 +84,8 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 
 Your saves and settings are kept. Click **Update** in the new setup; these changes are in the made files, so Setup remakes what they touch from your own game files:
 
-- Maps: cave floors, Water Labyrinth's bank, seam steps and border walls, ground drawn once, dirt paths, ledges, fences, trees and props over paths, back doors, caves' water, falls and stairs, Sevii banks, the S.S. Anne's dock, Route 12's pier, the floor under ponds.
-- Rooms: statues, the Pokémon Centers' stairs and most rooms' back walls, stairs and roofs, the Route 5 Day Care, computers, wall things and windows, counters and shelves, Vermilion's Gym, Professor Oak's Lab.
+- Maps: cave floors, Sevii rock under houses, blocked cells, Water Labyrinth's bank, seam steps and border walls, ground drawn once, dirt paths, ledges, fences, trees and props over paths, back doors, caves' water, falls and stairs, Sevii banks, the S.S. Anne's dock, Route 12's pier, the floor under ponds.
+- Rooms: statues, free-standing machines, the Pokémon Centers' stairs and most rooms' back walls, stairs and roofs, the Route 5 Day Care, computers, wall things and windows, counters and shelves, Vermilion's Gym, Professor Oak's Lab.
 
 ### What you get
 
