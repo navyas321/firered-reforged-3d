@@ -46,7 +46,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, mips, standing_glb  # noqa: E402
+import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, mips, standing_glb, deck_level  # noqa: E402
 import stand_in  # noqa: E402
 import drop_ground  # noqa: E402
 import walk_ground  # noqa: E402
@@ -427,7 +427,7 @@ def borders_left(fm, grid, res, maps, made, cap=CENTRE_STEP, max_step=SEAM_EASE_
     return out
 
 
-def settle_borders(fm, grid, res, maps, made, cap=CENTRE_STEP, passes=8, log=print):
+def settle_borders(fm, grid, res, maps, made, cap=CENTRE_STEP, passes=8, log=print, deck_skip=()):
     """BUG-owner-D1273 (Viridian to Route 22 stood 0.89 apart at the cell centres, the limit 0.25): the last word on a border another map meets.
     One `soften_edges` pass moves a cell's centre only 0.81 of the way (the weight of its rows), so the pass is repeated until every border pair
     is within `cap` (each pass takes 81% of what is left), after every other height pass of the map, so none lifts the border back. It never reaches
@@ -437,7 +437,7 @@ def settle_borders(fm, grid, res, maps, made, cap=CENTRE_STEP, passes=8, log=pri
     step left: ...") and returned in the second value: the map is made, not failed (it stood further off before), and the import's log carries the line.
     Returns (the cells eased in the first pass, the pairs left)."""
     tiles = fm['tiles']
-    skip = {(x, z) for z, row in enumerate(tiles) for x, t in enumerate(row) if t in 'LW'} | set(stairs_cells(fm))
+    skip = {(x, z) for z, row in enumerate(tiles) for x, t in enumerate(row) if t in 'LW'} | set(stairs_cells(fm)) | set(deck_skip)      # PIER-DECK-1221: a deck border is never eased
     first = 0
     # The neighbours whose border stood over `cap` before: the borders this rule itself moves (a border already within `cap` is the hill's own tilt and is left).
     over = {other for other, _, _ in borders_left(fm, grid, res, maps, made, cap)}
@@ -1272,12 +1272,16 @@ def border_sea_cells(fm, maps, open_edge=False):
     return sea
 
 
-def level_with_sea(fm, grid, res, maps, made, log, later, sea):
+def level_with_sea(fm, grid, res, maps, made, log, later, sea, decks=None):
     """edge_level, then SF-9h's flood_lift: no level is measured on water, and a map whose levelled land would stand under the sea has its
     level changed (land up, never the sea down) and the edges measured again against it. `sea`: None (no area sea on this map) or
     dict(level, firered)."""
     water = {k: set(map(tuple, area_rules.cells_of(m, 'W'))) for k, m in maps.items()}
-    offset, residuals = edge_level(fm, grid, res, maps, made, log, later, water=water)
+    # PIER-DECK-1221: a bridge's deck is tied to the sea and cannot bend: where it crosses a border into a made map's deck, the level is the deck's.
+    deck_fixed = deck_level.deck_level(deck_level.deck_pairs(fm, res, decks, maps, made)) if decks else None
+    offset, residuals = edge_level(fm, grid, res, maps, made, log, later, water=water, fixed=deck_fixed)
+    if deck_fixed is not None:
+        log(f"{fm['id']}: level {deck_fixed:+.3f} from the deck samples at the border (PIER-DECK-1221)")
     if sea is None:
         return offset, seam_blend.walk_residuals(fm, maps, residuals, res)
     walk = {(x, z) for z in range(len(fm['tiles'])) for x in range(len(fm['tiles'][0]))
@@ -3810,6 +3814,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     band_residuals = None      # D-1016 (b): the blend of the model's own ground, which its ground pieces in the band take too
     seam_walk = seam_low = None      # CE-3c, SF-9f: what the seams did to the walk and to the ground (seam_fields), a model-ground map's only
     map_offset = 0.0
+    deck_y, deck_drawn, deck_rows, deck_skip = {}, {}, {}, set()      # PIER-DECK-1221: the deck's samples, as the model has them and as drawn; the blend's depth at a deck border; the cells never eased
     walk_changed, walk_holes = set(), set()      # rule W: the samples (i, j) whose height it changed, and the walk holes
     bridge_o = 0.0      # CE-3: how far the bridge's geometry moves (tiles): the map's offset, never the ground's per-sample change (CE-3c: but what the seams did to the walk, on a model-ground map)
     if firered:
@@ -3824,14 +3829,18 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 # R24: a deck's own steps dive under the terrain at a bridge's end (Route 24's north end: 0.6 below the ground, a pit one walked
                 # into): the walking surface is the deck where it is above FireRed's ground there, else the ground.
                 new[j][i] = max(new[j][i], round(y + dshift, 3)) if north else round(y + dshift, 3)
-        offset, residuals = level_with_sea(fm, new, res, maps, made, log, later, sea_rule(True))
+        deck_y = {k: new[k[0]][k[1]] for k in decks}
+        offset, residuals = level_with_sea(fm, new, res, maps, made, log, later, sea_rule(True), decks=deck_y)
+        deck_drawn = {k: round(y + offset, 3) for k, y in deck_y.items()}
+        deck_rows = {d: deck_level.deck_rows(fm, res, deck_y, d) for d in {c['direction'] for c, _, _, _ in deck_level.deck_pairs(fm, res, deck_y, maps, made)}}
+        deck_skip = deck_level.deck_cells(fm, res, deck_y, maps, made)
         bridge_o = offset + dshift
         new = [[round(v + offset, 3) for v in row] for row in new]
-        blend_edges(fm, new, res, residuals)
+        blend_edges(fm, new, res, residuals, deck_rows=deck_rows)
         soften_edges(fm, new, res, maps, made, log=log)
         grid = new
         firered_levels(fm, grid, res, log)
-        if settle_borders(fm, grid, res, maps, made, log=log)[0]:
+        if settle_borders(fm, grid, res, maps, made, log=log, deck_skip=deck_skip)[0]:
             level_walkable(fm, grid, res, log=log)      # the inner rows follow the eased border
         if not cave:
             stairs_slope(fm, grid, res, log)
@@ -3861,11 +3870,14 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # S-1: a model's own ground is levelled to its neighbours like FireRed's (the same edge_level, the same
         # blend); S-2: its ledges are given FireRed's drop. Where that reshapes the ground, the model's ground is
         # taken away and the game draws the height map there (the holes below), one level kept as an offset.
-        offset, residuals = level_with_sea(fm, own_grid, res, maps, made, log, later, sea_rule(False))
+        deck_y = {(j, i): own_grid[j][i] for (i, j) in decks}
+        offset, residuals = level_with_sea(fm, own_grid, res, maps, made, log, later, sea_rule(False), decks=deck_y)
+        deck_rows = {d: deck_level.deck_rows(fm, res, deck_y, d) for d in {c['direction'] for c, _, _, _ in deck_level.deck_pairs(fm, res, deck_y, maps, made)}}
+        deck_skip = deck_level.deck_cells(fm, res, deck_y, maps, made)
         map_offset = offset
         grid = [[round(v + offset, 3) for v in row] for row in own_grid]
         level = [row[:] for row in grid]
-        blend_edges(fm, grid, res, residuals)
+        blend_edges(fm, grid, res, residuals, deck_rows=deck_rows)
         band_residuals = residuals
         soften_edges(fm, grid, res, maps, made, log=log)
         if cave and MAPS.get(mid, {}).get('terraced'):
@@ -3904,7 +3916,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             ledge_ground(fm, grid, res, log)
             level_walkable(fm, grid, res, log=log, skip=lost)      # the ledge's own blend leaves a step beside it
             log_ledges(fm, before_ledges, ledge_drops(fm, res, grid), log)
-            if settle_borders(fm, grid, res, maps, made, log=log)[0]:
+            if settle_borders(fm, grid, res, maps, made, log=log, deck_skip=deck_skip)[0]:
                 level_walkable(fm, grid, res, log=log, skip=lost)      # the inner rows follow the eased border
         if not cave:
             # GRID-EDGES-1221 part 2: a walked cell the levelling moved holds no step of the model's old bank inside it (a ramp, not a hump)
@@ -3914,6 +3926,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             # follows it), for the bridges and the area's sea, which are drawn from the model and move with the map as a whole (CE-3, SF-9e)
             still = without_seams(fm, level, res, drop=drop_step, skip=lost)
             seam_walk, seam_low = seam_fields(fm, [[a - b for a, b in zip(ra, rb)] for ra, rb in zip(grid, still)], res)
+            deck_drawn = {(j, i): round(y + map_offset + (seam_walk((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5) if seam_walk else 0.0), 3) for (j, i), y in deck_y.items()}
         diff = [[abs(a - b) > 0.004 or (i, j) in walk_changed for i, (a, b) in enumerate(zip(ra, rb))] for j, (ra, rb) in enumerate(zip(grid, level))]      # rule W's change is a reshaping too
         if any(any(r) for r in diff) and cave and MAPS.get(mid, {}).get('terraced'):
             # MC-10: a cave's levelled floor is the model's own floor bent to it (convert's `bend`): its triangles and its walls' feet follow the
@@ -5180,6 +5193,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # kept (the same area's first, RC-3), then, only for a cell none of those can fill, the other models of its own area. Nothing
     # of it depends on which maps this process made: the same in a whole run, in parts, and for this map alone.
     clock.mark('cover')
+    edge_samples = deck_level.deck_edge(fm, res, deck_drawn)
+    if edge_samples:
+        heights['deck_edge'] = edge_samples      # PIER-DECK-1221: the drawn deck at each border it reaches, for the map made after this one
     write_kept(out, mid, kept_models)
     write_edge(out, mid, heights)      # EDGE-EARLY: the maps beside this one may start now (grid and holes are final; no step after this one writes them)
     near = {}
@@ -6264,7 +6280,7 @@ def with_dependents(names, order, maps):
 #   <map>_kept.json, through read_kept, only for its fill_sources: the whole file, and whether there is one.
 # No other key of the height file (fill, cover, trees, ponds, buildings ...), and no scene, wall or scenery.json entry of the map, is read.
 # Of a connected map made AFTER it, no file at all: neighbour_ground_squares reads only its FireRed tiles (world.json; BUG-7fe14cbb).
-HEIGHT_READS = ('res', 'grid', 'holes')
+HEIGHT_READS = ('res', 'grid', 'holes', 'deck_edge')      # PIER-DECK-1221: deck_edge only on a map with a deck at a border
 
 
 def edge_band(reader, nb, conn, maps, res, shape):
@@ -6289,7 +6305,7 @@ def reads_of(reader, nb, maps):
 
 def height_view(reader, nb, maps, heights):
     """All that the import of `reader` reads of `nb`'s height file (`heights`, parsed; None when there is none): its res, its grid's shape, the
-    samples of `edge_band` along every connection between them (each with its place) and its holes."""
+    samples of `edge_band` along every connection between them (each with its place), its holes and its deck's edge samples."""
     if heights is None:
         return None
     grid, res = heights['grid'], heights['res']
@@ -6298,7 +6314,7 @@ def height_view(reader, nb, maps, heights):
     for c in maps[reader]['connections']:
         if c['map'] == nb:
             band |= edge_band(reader, nb, c, maps, res, shape)
-    return dict(res=res, shape=shape, grid=[(j, i, grid[j][i]) for j, i in sorted(band)], holes=heights.get('holes'))
+    return dict(res=res, shape=shape, grid=[(j, i, grid[j][i]) for j, i in sorted(band)], holes=heights.get('holes'), deck_edge=heights.get('deck_edge'))      # PIER-DECK-1221: and where its deck meets a border
 
 
 def read_json_or_none(path):
