@@ -19,6 +19,7 @@ kinds read into <work>/romfs (under 0.8 GB), no copy and no unpack; the stages t
 A game table that cannot be read ends the run with its error before anything is written. A kind that fails to read is listed under `failed`
 in the report and the run goes on with the rest (BD-10); the run then exits 1.
 """
+import inspect
 import json
 import os
 import sys
@@ -72,13 +73,14 @@ def make_variant(unit):
     try:
         st.restore_folder(os.path.join(models, v['key']))     # before anything can fail this kind: a killed run's only copy of its folder
         made, clips, speed, missing = {}, None, {}, []
+        shared, tracks_of = ({}, {}) if 'shared' in inspect.signature(bu.read_kind).parameters else (None, None)      # the looks of a variant read what they share once
         if st.shiny_problems(v):
             raise ValueError('; '.join(st.shiny_problems(v)))
         for look, row, _ in st.files_of(v):
             if look.startswith('female') and not FEMALE_LOOKS:
                 continue
             try:
-                sk, meshes, materials, chosen, rep = bu.read_kind(romfs, row)
+                sk, meshes, materials, chosen, rep = bu.read_kind(romfs, row, shared=shared) if shared is not None else bu.read_kind(romfs, row)
                 looks[look] = dict(bundle=row['AssetBundleName'], materials=rep['materials'], undrawn_submeshes=rep['undrawn_submeshes'],
                                    missing_roles=rep['missing_roles'])
                 chosen = {r: c for r, c in chosen.items() if r not in UNUSED_ROLES}
@@ -86,7 +88,7 @@ def make_variant(unit):
                 lacking = [r for r in bc.REQUIRED if r not in chosen]
                 if lacking or not meshes:
                     raise ValueError(('no clip for ' + ', '.join(lacking)) if lacking else 'no mesh could be read')
-                data, report = br.write_model(sk, meshes, materials, chosen)
+                data, report = br.write_model(sk, meshes, materials, chosen, tracks_of=tracks_of)
                 br.parse_glb(data)
             except Exception as ex:
                 raise ValueError('%s: %s: %s' % (look, type(ex).__name__, ex))      # BD-10: a look that cannot be read fails the kind
@@ -107,14 +109,15 @@ def make_variant(unit):
         st.game_key(v['kind'], v['form'])                 # BD-23: a look the game has no key for fails here, named
         # BD-23: the size it is drawn at, by Let's Go's rule on its own height (bdsp_measure.py); measured on a scratch copy of the normal look and the
         # entry made BEFORE a file is written to the model's folder: nothing that can fail a kind comes after its folder is put in place.
-        with tempfile.TemporaryDirectory() as scratch:
+        with tempfile.TemporaryDirectory() as scratch:      # one scratch file of the normal look for all its measures (one write, not three)
             probe = os.path.join(scratch, v['key'] + '.glb')
             with open(probe, 'wb') as f:
                 f.write(kept['normal'][0])
             own = bm.own_height(probe)
-        e = st.manifest_entry(v, kept, clips, unit['number'], unit['hit'], speed, female_hits=unit['female_hit'] if v['female'] else None,
-                              own_m=round(own, 4), drawn_m=lp.drawn_height(own),
-                              measures=dict(st.measured_fields(kept['normal'][0], v['key'], recorded=[round(speed[r], 4) for r in ('Idle', 'Walk', 'Run')]), **st.field_idle_fields(kept['normal'][0])))   # foot-slide-rate: stride_speed, plant_start_s, clip_warp, clip_rate
+            e = st.manifest_entry(v, kept, clips, unit['number'], unit['hit'], speed, female_hits=unit['female_hit'] if v['female'] else None,
+                                  own_m=round(own, 4), drawn_m=lp.drawn_height(own),
+                                  measures=dict(st.measured_fields(kept['normal'][0], v['key'], recorded=[round(speed[r], 4) for r in ('Idle', 'Walk', 'Run')], path=probe),
+                                                **st.field_idle_fields(kept['normal'][0], path=probe)))
         # The kind's folder is replaced whole, only when every file is written (st.put_folder).
         st.put_folder(os.path.join(models, v['key']), {v['key'] + dict(st.LOOKS)[look] + '.glb': data for look, (data, _) in kept.items()})
         e['missing_roles'] = missing
