@@ -1679,6 +1679,9 @@ fn move_into_place(from: &Path, to: &Path, rename: &dyn Fn(&Path, &Path) -> std:
     if let Err(e) = clear_earlier(to, &new, &old) {
         return Some(Err(e));
     }
+    if let Some(parent) = to.parent() {
+        let _ = std::fs::create_dir_all(parent);      // a first install has no assets folder yet (the copy makes it too)
+    }
     // A folder that cannot be renamed (another drive, in use) is left exactly where it was: the copy takes over.
     rename(from, &new).ok()?;
     Some(swap_in(&new, to, &old))
