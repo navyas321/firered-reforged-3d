@@ -152,19 +152,34 @@ def test_a_run_of_three_blocked_cells_takes_the_hedge_once_at_its_own_size():
     assert by[(0, 0)]['source'] is None and by[(2, 0)]['source'] is None, 'the other cells of the run draw nothing of their own: the hedge covers them'
 
 
-def test_a_single_blocked_cell_still_takes_the_hedge_shrunk_to_fit_it():
+def test_a_single_blocked_cell_whose_bush_would_be_a_toy_takes_the_made_hedge():
+    # R15 (D-1313): a cell no run covers is not left bare and not a toy cube either: the made-by-rule hedge, a block of the cell's size
     fm = stone_map(['X.'], [105, 0])
     got = area_rules.LowFills(fm, [('own', [thing_of(long_hedge())])], [], FLAT).pick(0, 0, 'rock')
-    assert got is not None and got['scale'] < 0.5, 'a cell no run covers is never left bare (R15)'
+    assert got is not None and got['scale'] == 1.0 and got['low'] is True
+    assert got['source']['model'] == area_rules.MADE_HEDGE and got['source']['made'] == 'hedge'
+    small = dict(rock_slab((9, 5), 0.9, 0.4, 0.9, key=(0, 6)), kind='tree')
+    got = area_rules.LowFills(fm, [('own', [thing_of(small)])], [], FLAT).pick(0, 0, 'rock')
+    assert got['source']['parts'] == [[0, 6]] and got['scale'] == 1.0 and 'made' not in got['source'], 'a bush that fits at half its size or more is the map\'s own'
+
+
+def test_the_made_hedge_is_a_block_the_cells_size_in_the_hedge_green():
+    import tempfile
+    import import_letsgo_rooms as rooms
+    path = os.path.join(tempfile.mkdtemp(), 'hedge.glb')
+    rooms.hedge_piece(path, 1.0, 1.0)
+    lo, hi = rooms.glb_box(path)
+    assert [round(v, 2) for v in lo] == [-0.5, 0.0, -0.5] and [round(v, 2) for v in hi] == [0.5, 0.45, 0.5], (lo, hi)
+    assert len(rooms.gf2glb.GLB.__mro__) and rooms.HEDGE_GREEN[1] > rooms.HEDGE_GREEN[0]
 
 
 def test_a_run_of_two_is_two_cells_and_a_thing_that_does_not_fit_the_run_goes_cell_by_cell():
     fm = stone_map(['XX'], [105, 105])
     fills = fills_of([(0, 0), (1, 0)])
     assert F.give_low_things(fills, area_rules.LowFills(fm, [('own', [thing_of(long_hedge())])], [], FLAT), lambda f: True) == {(0, 0), (1, 0)}
-    assert all(f['source'] is not None and f['scale'] < 0.5 for f in fills), 'two cells: one shrunk copy each, as before'
+    assert all(f['source'] is not None and f['source'].get('made') == 'hedge' for f in fills), 'two cells: the cell by cell rule, each a made hedge where the bush would be a toy'
     fm = stone_map(['XXX'], [105, 105, 105])
     fills = fills_of([(0, 0), (1, 0), (2, 0)])
     wide = dict(rock_slab((5, 5), 5.0, 0.7, 1.0, key=(0, 8)), kind='tree')
     F.give_low_things(fills, area_rules.LowFills(fm, [('own', [thing_of(wide)])], [], FLAT), lambda f: True)
-    assert all(f['source'] is not None and f['scale'] < 1.0 for f in fills), 'a hedge longer than the run is not laid across it'
+    assert all(f['source'] is not None and f['source'].get('made') != 'hedge' or f['scale'] == 1.0 for f in fills) and not any(f['source'] is None for f in fills), 'a thing longer than the run is not laid across it: cell by cell'

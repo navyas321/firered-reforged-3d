@@ -3542,6 +3542,8 @@ def has_a_body(p):
 
 
 LOW_HIGH = 0.5      # plain-blocks: a low thing is at most this high (tiles) at the scale it stands at
+TOY_SCALE = 0.5      # a low thing shrunk below this to fit its cell is a toy: the cell takes the made-by-rule hedge instead
+MADE_HEDGE = 'made:hedge'      # the `source.model` of that hedge
 RUN_HIGH = 1.0      # a thing taken once across a run of blocked cells keeps its own size: a hedge may be this high
 RUN_SLACK = 0.25      # a thing may stand this much (cells) longer than its run, over the run's end cells' edges
 RUN_MIN = 3      # the shortest run (an odd number of cells in a line) a whole thing is taken across
@@ -3619,6 +3621,11 @@ class LowFills:
             if pick[3] in near:
                 pick = next((f for f in fits if f[3] not in near), pick)
             n, t, k, key = pick
+            if k < TOY_SCALE:
+                # R15 (D-1313): a cell whose bush would be shrunk to a toy takes the made-by-rule hedge instead: a block of the cell's size (import_letsgo_rooms.hedge_piece)
+                self.keyed[(x, z)] = key
+                return dict(cell=[x, z], kind=kind, scale=1.0, shrunk=False, intrudes=0, low=True, source=dict(
+                    model=MADE_HEDGE, made='hedge', group=0, first=0, at=[0.0, 0.0], parts=[[0, 0]], low=0.0))
             self.keyed[(x, z)] = key
             p = t['parts'][0]
             return dict(cell=[x, z], kind=kind, scale=k, shrunk=False, intrudes=0, low=True, source=dict(

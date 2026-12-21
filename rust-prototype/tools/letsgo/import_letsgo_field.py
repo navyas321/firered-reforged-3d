@@ -5999,10 +5999,16 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         for f in heights['fill']:
             f.pop('drawn', None)
             src = f['source']
-            if src is None or src['model'] not in rows_by_model or tuple(f['cell']) in skip_cells:
+            if src is None or (src['model'] not in rows_by_model and not src.get('made')) or tuple(f['cell']) in skip_cells:
                 continue
             key = (src['model'], tuple(tuple(k) for k in src['parts']), bool(f.get('mound')) and src['model'] not in mine, bool(src.get('slice')))
             if key not in placed_at:
+                if key not in made_things and src.get('made') == 'hedge':
+                    # R15 (D-1313): the made-by-rule hedge of a cell whose bush would be a toy (import_letsgo_rooms.hedge_piece)
+                    import import_letsgo_rooms as rooms_made
+                    tmp = os.path.join(models.work, 'fill_%s_made_hedge.glb' % mid)
+                    rooms_made.hedge_piece(tmp, 1.0, 1.0)
+                    made_things[key] = tmp
                 if key not in made_things:
                     row = rows_by_model[src['model']]
                     rec = models.get(row['area'], row['model'], (row['root'][0], row['root'][1], SCALE))
