@@ -12,6 +12,7 @@ the most a worker process has held, read from the workers, and the commit free o
 """
 import concurrent.futures
 import concurrent.futures.process
+import json
 import multiprocessing
 import os
 import queue
@@ -184,6 +185,34 @@ def read_figure(path):
         return 0
 
 
+UNITS_SUFFIX = '.units.json'
+MARGIN = 1.15      # a unit's kept figure is its own earlier peak plus this margin (a wrong low figure is an out-of-memory run)
+
+
+def read_units(path):
+    """The figure each unit kept in `path` + UNITS_SUFFIX ({unit name: bytes}), or {} when there is none or it cannot be read."""
+    if not path:
+        return {}
+    try:
+        with open(path + UNITS_SUFFIX, encoding='ascii') as f:
+            raw = json.load(f)
+        return {str(k): int(v) for k, v in raw.items() if isinstance(v, int) and v > 0}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def write_units(path, units):
+    """Keeps each unit's own peak ({unit name: bytes}) for the next run (a file of its own, replaced whole); a folder that cannot be written keeps nothing."""
+    if not path:
+        return
+    try:
+        with open(path + UNITS_SUFFIX + '.part', 'w', encoding='ascii') as f:
+            json.dump({str(k): int(v) for k, v in sorted(units.items())}, f)
+        os.replace(path + UNITS_SUFFIX + '.part', path + UNITS_SUFFIX)
+    except OSError:
+        pass
+
+
 def write_figure(path, figure):
     """Keeps `figure` in `path` for the next run (a file of its own, replaced whole); a folder that cannot be written keeps nothing."""
     try:
@@ -215,28 +244,69 @@ class MemoryGate:
         # run measures a unit, this run's own figure decides, as before.
         self.kept_file = os.environ.get(FIGURE_FILE_ENV) or None
         self.kept = read_figure(self.kept_file)
+        self.own = read_units(self.kept_file)      # each unit's own peak in an earlier run, by name (a part of the field, a map of the wet rules)
 
-    def measure(self, peak):
+    def measure(self, peak, unit=None):
+        """A unit's peak. `unit` (a name): the unit's own peak is kept by name too (read_units), so the next run reserves each unit's own figure."""
         self.measured = max(self.measured, peak)
+        if unit is not None:
+            self.own[unit] = int(peak)
+            write_units(self.kept_file, self.own)
         if self.kept_file and self.measured > self.kept:
             self.kept = self.measured
             write_figure(self.kept_file, self.kept)
 
-    def may_start(self, running, workers, free=None):
+    def figure_for(self, *names):
+        """The figure to reserve for a unit made of the units `names` (a part of several maps): the largest own peak among them plus MARGIN, or None
+        when any of them has none (then the largest figure of any unit stands, as it always did)."""
+        got = [self.own.get(n) for n in names]
+        if not got or not all(got):
+            return None
+        return int(max(got) * MARGIN)
+
+    def current_share(self):
+        """The bytes this importer may hold: the file FR3D_IMPORT_MEMORY_FILE names (import_all.py rewrites it when another stage ends and its share
+        is let go) when there is one that reads, else FR3D_IMPORT_MEMORY as it was at the start."""
+        path = os.environ.get('FR3D_IMPORT_MEMORY_FILE', '').strip()
+        if path:
+            try:
+                with open(path, encoding='ascii') as f:
+                    raw = f.read().strip()
+                if raw.isdigit():
+                    return int(raw)
+            except OSError:
+                pass
+        return self.share
+
+    def may_start(self, running, workers, free=None, figure=None, running_figures=None, paired=False):
         """`running`: the units of work running now; `workers`: ProcessMemory of each worker process that may hold memory now
         (running a unit or idle between units). A running unit whose worker is not among them yet (a process just started)
-        may still take the whole figure. `free`: the commit free now (default free_commit())."""
+        may still take the whole figure. `free`: the commit free now (default free_commit()).
+        `figure`: the bytes the unit that would start may take (figure_for), `running_figures`: the same for each running unit (in the order of
+        `workers` when `paired` and there are as many; else only their sum counts against what the workers hold: a pool's workers are not tied to a unit). Left out, one figure serves all: the largest
+        any unit has held (this run's, or the kept one), as before; a unit whose figure is not known takes that one."""
         if running == 0:
             return True
         start = self.measured or self.kept
-        if not start:
+        if figure is None and not start:
             return False
         held = [w.read() for w in workers]
-        figure = max([start] + [peak for _, peak in held])
-        still = sum(max(0, figure - now) for now, _ in held) + figure * max(0, running - len(held))
-        if (free_commit() if free is None else free) - still < figure:
+        share = self.current_share()
+        if figure is None and running_figures is None:
+            figure = max([start] + [peak for _, peak in held])
+            still = sum(max(0, figure - now) for now, _ in held) + figure * max(0, running - len(held))
+            begin = figure
+        else:
+            begin = figure or start
+            each = [(f or start or begin) for f in (running_figures if running_figures is not None else [None] * running)]
+            if paired and len(each) == len(held):
+                still = sum(max(0, max(f, peak) - now) for f, (now, peak) in zip(each, held))
+            else:
+                still = max(0, sum(each) - sum(now for now, _ in held))
+            still += begin * max(0, running - len(each)) if len(each) < running else 0
+        if (free_commit() if free is None else free) - still < begin:
             return False
-        if self.share is not None and sum(now for now, _ in held) + still + figure > self.share:
+        if share is not None and sum(now for now, _ in held) + still + begin > share:
             return False
         return True
 
@@ -259,11 +329,13 @@ def start_worker(initializer=None, initargs=(), pids=None):
         initializer(*initargs)
 
 
-def pool(n, initializer=None, initargs=(), pids=None):
+def pool(n, initializer=None, initargs=(), pids=None, fresh=False):
     """A pool of `n` processes (spawned: the same on Windows and elsewhere, and no forked state); each runs `initializer(*initargs)` once, first
-    (and puts its process id on `pids`, a queue of the spawn context, when given)."""
+    (and puts its process id on `pids`, a queue of the spawn context, when given). `fresh`: each process takes ONE unit and ends (Python 3.11 and later),
+    so the most it held is that unit's own, never the sum of the units a reused worker has done before it (speed review rec 2)."""
+    extra = {'max_tasks_per_child': 1} if fresh and sys.version_info >= (3, 11) else {}     # Python 3.11 and later (Setup's own is 3.12)
     return concurrent.futures.ProcessPoolExecutor(max_workers=n, mp_context=multiprocessing.get_context('spawn'), initializer=start_worker,
-                                                  initargs=(initializer, initargs, pids))
+                                                  initargs=(initializer, initargs, pids), **extra)
 
 
 def _measured(func, unit):
@@ -271,7 +343,7 @@ def _measured(func, unit):
     return func(unit), peak_memory()
 
 
-def run_ordered(func, units, n=None, started=None, finished=None, initializer=None, initargs=(), memory=False, longest_first=None):
+def run_ordered(func, units, n=None, started=None, finished=None, initializer=None, initargs=(), memory=False, longest_first=None, unit_key=None, fresh=False):
     """[func(unit) for unit in units], the units done by `n` processes (default `workers(len(units))`), the results in the
     units' own order. `func` must be a function a module defines at its top (a worker process imports it by name) and
     its units and results must be picklable. One process (n = 1, or one unit) runs the units here, one after another (after
@@ -285,11 +357,13 @@ def run_ordered(func, units, n=None, started=None, finished=None, initializer=No
     when a large unit is queued (terminate_broken joins a feeder blocked on its pipe; fixed in 3.12): run the importers with 3.12.
     `longest_first(unit)`: a figure for how long a unit will take (a size of what it reads: nothing measured in this run); the units are handed to the
     workers by it, the largest first (equal figures in the units' own order), so a long unit does not begin last and end the run alone. The results are
-    still returned in the units' own order; `started` and `finished` are given the unit's place in the order it was handed out."""
+    still returned in the units' own order; `started` and `finished` are given the unit's place in the order it was handed out.
+    `unit_key(unit)` (memory only): the unit's name for MemoryGate's kept figures: a unit starts when ITS own peak of an earlier run (plus a margin) fits, each
+    running unit reserves its own, and this run's peak of each is kept by name. `fresh` (memory only): a new process for each unit (see `pool`)."""
     units = list(units)
     if longest_first is not None and len(units) > 1:
         order = sorted(range(len(units)), key=lambda i: -longest_first(units[i]))      # (sorted is stable: equal figures keep the units' order)
-        got = run_ordered(func, [units[i] for i in order], n, started, finished, initializer, initargs, memory)
+        got = run_ordered(func, [units[i] for i in order], n, started, finished, initializer, initargs, memory, None, unit_key, fresh)
         results = [None] * len(units)
         for place, i in enumerate(order):
             results[i] = got[place]
@@ -318,7 +392,7 @@ def run_ordered(func, units, n=None, started=None, finished=None, initializer=No
         sys.path.insert(0, here)
     try:
         if memory:
-            return _run_gated(func, units, n, started, finished, initializer, initargs, results)
+            return _run_gated(func, units, n, started, finished, initializer, initargs, results, unit_key, fresh)
         # The pool's processes as they were started (the executor starts them at `submit` and empties its own table once it is broken),
         # so a broken pool can name them.
         seen = {}
@@ -356,12 +430,12 @@ def _died(seen, e):
                       'error is in the log above (%s)' % (', '.join('pid %d, exit code %s' % x for x in ended) or 'none seen ended yet', e))
 
 
-def _run_gated(func, units, n, started, finished, initializer, initargs, results):
+def _run_gated(func, units, n, started, finished, initializer, initargs, results, unit_key=None, fresh=False):
     """run_ordered(memory=True) with more than one process: the units handed out one by one as MemoryGate lets them start."""
     pids = multiprocessing.get_context('spawn').Queue()
     gate, procs, futures, nxt, seen = MemoryGate(), {}, {}, 0, {}
     try:
-        with pool(n, initializer, initargs, pids) as ex:
+        with pool(n, initializer, initargs, pids, fresh) as ex:
             try:
                 while nxt < len(units) or futures:
                     while True:
@@ -370,7 +444,12 @@ def _run_gated(func, units, n, started, finished, initializer, initargs, results
                         except queue.Empty:
                             break
                         procs[pid] = ProcessMemory(pid)
-                    while nxt < len(units) and len(futures) < n and gate.may_start(len(futures), list(procs.values())):
+                    def asks():
+                        if unit_key is None:
+                            return gate.may_start(len(futures), list(procs.values()))
+                        return gate.may_start(len(futures), list(procs.values()), figure=gate.figure_for(unit_key(units[nxt])),
+                                              running_figures=[gate.figure_for(unit_key(units[i])) for i in futures.values()])
+                    while nxt < len(units) and len(futures) < n and asks():
                         if started:
                             started(nxt, units[nxt])
                         futures[ex.submit(_measured, func, units[nxt])] = nxt
@@ -382,7 +461,7 @@ def _run_gated(func, units, n, started, finished, initializer, initargs, results
                     for fut in done:
                         i = futures.pop(fut)
                         results[i], peak = fut.result()
-                        gate.measure(peak)
+                        gate.measure(peak, unit=None if unit_key is None else unit_key(units[i]))
                         if finished:
                             finished(i, units[i], results[i])
             except concurrent.futures.process.BrokenProcessPool as e:

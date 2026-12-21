@@ -283,7 +283,7 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
                 if timed:
                     map_times.append((timed.group(1), float(timed.group(2)), int(timed.group(3)), int(timed.group(4))))
                 if held:
-                    gate.measure(int(held.group(2)))      # a map of it is made: the most the process has held by now
+                    gate.measure(int(held.group(2)), unit=held.group(1))      # a map of it is made: the most the process has held by now, kept for that map by name
                 if m:
                     begun[0] += 1
                     line = 'field: %s (%d of %d)' % (m.group(1), begun[0], total)
@@ -392,7 +392,10 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
                 if len(running) >= capacity:
                     break
                 with lock:
-                    room = gate.may_start(len(running), [r[5] for r in running.values()])
+                    # Speed review rec 1: the part that would start reserves ITS maps' own peak (kept from an earlier run), and each running part its own,
+                    # not the largest any map has held; a part with a map of no kept figure takes the largest, as before.
+                    room = gate.may_start(len(running), [r[5] for r in running.values()], figure=gate.figure_for(*parts[j]),
+                                          running_figures=[gate.figure_for(*parts[k]) for k in running], paired=True)
                 if not room:
                     break
                 pending.remove(j)

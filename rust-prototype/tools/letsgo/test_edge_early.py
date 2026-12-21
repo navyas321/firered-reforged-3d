@@ -164,7 +164,8 @@ def test_a_part_that_fails_after_its_signal_still_fails_the_run():
 
 
 def test_the_memory_gate_still_holds_a_part_whose_neighbours_are_edge_ready(monkeypatch):
-    monkeypatch.setattr(par.MemoryGate, 'may_start', lambda self, running, workers, free=None: running == 0)
+    # changed on purpose (speed review rec 1): may_start takes the starting unit's figure and the running units' figures too; the stand-in takes and ignores them
+    monkeypatch.setattr(par.MemoryGate, 'may_start', lambda self, running, workers, free=None, **figures: running == 0)
     r = run([['a'], ['b']], {'b': {'a'}}, env={'FAKE_a': '0.3,1.2,0'})
     assert r['err'] is None
     assert r['began']('b') >= r['ended']('a') - 0.05, 'the gate said no while a ran: b waited for the end'
