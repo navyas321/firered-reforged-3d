@@ -16,15 +16,15 @@ import terrain
 NONE = -1e9
 
 
-def walk_cells(fm):
-    """The walked cells: FireRed's cells that are neither blocked nor water (area_rules.walkable), not a ledge cell (S-2 reads those as before) and not a
-    stairs cell (stairs_slope reads those as before)."""
+def walk_cells(fm, skip=()):
+    """The walked cells: FireRed's cells that are neither blocked nor water (area_rules.walkable), not a ledge cell (S-2 reads those as before), not a
+    stairs cell (stairs_slope reads those as before) and not one of `skip` (the cells no walk reaches, area_rules.unreached: Let's Go's ground stays there)."""
     import area_rules
     import import_letsgo_field as importer
     h, w = len(fm['tiles']), len(fm['tiles'][0])
     stairs = importer.stairs_cells(fm)
     return {(x, z) for z in range(h) for x in range(w)
-            if area_rules.walkable(fm, x, z) and fm['tiles'][z][x] != 'L' and (x, z) not in stairs}
+            if area_rules.walkable(fm, x, z) and fm['tiles'][z][x] != 'L' and (x, z) not in stairs and (x, z) not in skip}
 
 
 def sample_cell(i, j, res):
