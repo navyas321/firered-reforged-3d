@@ -5416,6 +5416,11 @@ def make_exterior(mid, models, out):
         if harbour_rules.stands_on_walk(name, (mx, mz), walking):
             census['off_walk'] += 1
             return True
+        if harbour_rules.bridge_stays_whole(name):
+            # BUG-85f4b3db: a bridge piece bridge_pieces_off kept is drawn whole (the dry-cell test below is for the town's ground)
+            drawn_cells.update(cell for cell in (area_rules.cell_of(px * s + root[0], pz * s + root[1]) for px, pz in
+                                                 [(c[0], c[1])] + [(k[0], k[1]) for k in c[3]]) if dry_cell(*cell))
+            return False
         if backdrop(mx, mz):
             census['kept'] += 1
             drawn_cells.add((mx, mz))

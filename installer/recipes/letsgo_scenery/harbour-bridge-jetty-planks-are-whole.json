@@ -1,0 +1,9 @@
+{
+  "id": "harbour-bridge-jetty-planks-are-whole",
+  "areas": [
+    "ssanne_exterior"
+  ],
+  "changes": "The bridge pieces the S.S. Anne's dock keeps are drawn whole: the jetty and the gangway keep every plank (the dock's dry-cell cut took about four planks in five away)",
+  "gains": "the S.S. Anne's jetty and gangway show all their planks, not a few cut ends",
+  "at": "1.2.2"
+}
