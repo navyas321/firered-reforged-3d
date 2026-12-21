@@ -73,7 +73,6 @@ No remake is needed for Route 19's sea: it is in the game, not in the made files
 - Story: Some of what comes after the credits has not been played through yet: the second League run, the Trainer Tower, ARTICUNO, Navel Rock and Birth Island, the Master Trainers and MELTAN.
 - Maps: Where some maps meet there is still a small step in the ground, at most a quarter of a tile: Route 14 to Route 15, Route 12 to Route 13, and Routes 7 and 8 and Lavender beside the Saffron City connection.
 - Maps: In the Safari Zone you can step slightly into one fence base.
-- Maps: In the Safari Zone, two or three cells block you with nothing drawn there.
 - Maps: Seafoam Islands B3F: the fall to the floor below is drawn as a smooth steep slope, the floor is plates with ragged edges, and a flat blue slab floats over the stairs.
 - Maps: The S.S. Anne: the sea beside the gangway shows see-through sheets with a jagged edge, and ends in a straight line.
 - Maps: Celadon City: the condo's back door and the Safari Zone's entrance are drawn as plain blocks, and two plain cubes fill a fountain's basin.

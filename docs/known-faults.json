@@ -24,7 +24,6 @@
     {"id": "galarian-and-other-megas", "area": "Pokémon", "sees": "Galarian forms and 26 of the Mega Evolutions are left out.", "since": "0.17.0", "kind": "left-out", "in_readme": false},
     {"id": "beaten-legendary-stays-gone", "area": "Story", "sees": "A legendary Pokémon you have beaten does not come back.", "since": "0.17.0", "kind": "left-out", "in_readme": false},
     {"id": "safari-fence-base-cell", "area": "Maps", "sees": "In the Safari Zone you can step slightly into one fence base.", "since": "0.20.6", "kind": "fault", "in_readme": false},
-    {"id": "safari-invisible-cells", "area": "Maps", "sees": "In the Safari Zone, two or three cells block you with nothing drawn there.", "since": "0.20.6", "kind": "fault", "in_readme": false},
     {"id": "seafoam-b3f-floor", "area": "Maps", "sees": "Seafoam Islands B3F: the fall to the floor below is drawn as a smooth steep slope, the floor is plates with ragged edges, and a flat blue slab floats over the stairs.", "since": "1.3.0", "kind": "fault", "in_readme": false},
     {"id": "ssanne-sea-sheets", "area": "Maps", "sees": "The S.S. Anne: the sea beside the gangway shows see-through sheets with a jagged edge, and ends in a straight line.", "since": "1.3.0", "kind": "fault", "in_readme": false},
     {"id": "celadon-condo-safari-entrance", "area": "Maps", "sees": "Celadon City: the condo's back door and the Safari Zone's entrance are drawn as plain blocks, and two plain cubes fill a fountain's basin.", "since": "1.3.0", "kind": "fault", "in_readme": false},
