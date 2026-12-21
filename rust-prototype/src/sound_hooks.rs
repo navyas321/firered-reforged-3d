@@ -90,6 +90,9 @@ pub const HOOKS: &[(&str, Sound)] = &[
     ("pc.login", Sound::Effect("SE_PC_LOGIN")),
     ("pc.on", Sound::Effect("SE_PC_ON")),
     ("pc.off", Sound::Effect("SE_PC_OFF")),
+    // start_menu.c 821 and 841: the line "saved the game" and a save that failed.
+    ("save", Sound::Effect("SE_SAVE")),
+    ("save.fail", Sound::Effect("SE_BOO")),
     ("shop", Sound::Effect("SE_SHOP")),
     ("door", Sound::Effect("SE_DOOR")),
     // DoWarp (field_fadetransition.c 541) and Task_StairWarp (818): a mat, a cave's mouth, a ladder and a stairs.
@@ -197,6 +200,14 @@ mod tests {
         ("pc.off", "the PC scripts' own playse SE_PC_OFF"),
     ];
 
+    /// Hooks whose caller is another card's work, still to come (each named, and each must go off this list when its caller lands: the test fails
+    /// on one that is asked for by name).
+    const WAITING_FOR_ITS_CALLER: &[(&str, &str)] = &[
+        ("ball.bounce.2", "AUDIO-CENSUS 17: the ball's 2nd bounce (pokeball.c 548-554)"),
+        ("ball.bounce.3", "AUDIO-CENSUS 17: the ball's 3rd bounce"),
+        ("ball.bounce.4", "AUDIO-CENSUS 17: the ball's 4th bounce"),
+    ];
+
     /// Every .rs file of the crate but this one, as text.
     fn other_sources() -> Vec<(String, String)> {
         fn walk(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
@@ -223,9 +234,9 @@ mod tests {
         let sources = other_sources();
         assert!(sources.len() > 50, "the test read the game's sources");
         let asked = |hook: &str| sources.iter().any(|(_, t)| t.contains(&format!("\"{hook}\"")));
-        let unasked: Vec<&str> = HOOKS.iter().map(|(h, _)| *h).filter(|h| !asked(h) && !REACHED_BY_NAME.iter().any(|(r, _)| r == h)).collect();
+        let unasked: Vec<&str> = HOOKS.iter().map(|(h, _)| *h).filter(|h| !asked(h) && !REACHED_BY_NAME.iter().chain(WAITING_FOR_ITS_CALLER).any(|(r, _)| r == h)).collect();
         assert!(unasked.is_empty(), "hooks nothing asks for: {unasked:?}");
-        for (hook, how) in REACHED_BY_NAME {
+        for (hook, how) in REACHED_BY_NAME.iter().chain(WAITING_FOR_ITS_CALLER) {
             assert!(lookup(hook).is_some(), "{hook} ({how}) is not in the table");
             assert!(!asked(hook), "{hook} is asked for by name now: take it off the list ({how})");
         }
