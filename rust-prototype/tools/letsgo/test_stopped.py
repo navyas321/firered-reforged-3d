@@ -5,6 +5,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import glb_stage  # noqa: E402
 import par  # noqa: E402
 import stopped  # noqa: E402
 
@@ -12,14 +13,14 @@ MAPS = ('alpha', 'beta', 'gamma')
 
 
 def step(unit):
-    """A made-up step: writes the map's file in place in two stages and raises for beta between them."""
+    """A made-up step: writes the map's file in two stages (as the steps do: a new file put in the old one's place) and raises for beta between them."""
     out, mid = unit[0], unit[1]
     path = os.path.join(out, mid + '_0.glb')
-    open(path, 'w').write('stage one of ' + mid)
+    glb_stage.put(path, b'stage one of ' + mid.encode())
     open(os.path.join(out, mid + '_extra.glb'), 'w').write('made')
     if mid == 'beta':
         raise ValueError('a crown without its trunk')
-    open(path, 'w').write('whole ' + mid)
+    glb_stage.put(path, b'whole ' + mid.encode())
     return mid, ['said ' + mid]
 
 
@@ -88,3 +89,31 @@ def test_5_a_step_that_writes_nothing_before_it_can_raise_copies_nothing():
     got = run(stopped.Guard('borders', step, whole=False), out)
     assert isinstance(got[1], stopped.Stopped)
     assert not os.path.exists(os.path.join(out, stopped.KEEP))
+
+
+def test_6_the_files_put_back_are_not_copied_a_link_holds_them():
+    out = folder()
+    seen = []
+
+    def look(unit):
+        seen.append(os.stat(os.path.join(unit[0], unit[1] + '_0.glb')).st_nlink)
+        return unit[1], []
+
+    par.run_ordered(stopped.Guard('wet rules', look), [(out, 'alpha')], n=1)
+    assert seen == [2], 'the file has a second name (a hard link), no second copy of its bytes'
+    assert not os.path.exists(os.path.join(out, stopped.KEEP))
+
+
+def test_7_a_step_that_writes_a_file_in_place_cannot_be_put_back_so_the_run_stops():
+    out = folder()
+
+    def in_place(unit):
+        open(os.path.join(unit[0], unit[1] + '_0.glb'), 'w').write('half')
+        raise ValueError('late')
+
+    try:
+        run(stopped.Guard('wet rules', in_place), out)
+    except RuntimeError as e:
+        assert 'in place' in str(e)
+    else:
+        raise AssertionError('a map left half written must not be reported as put back')

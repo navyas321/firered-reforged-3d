@@ -26,12 +26,19 @@ def read(path):
         return f.read()
 
 
+def put(path, data):
+    """Write a file as a NEW file put in the old one's place (a `.part` file, then os.replace): a hard link to the old file (stopped.Guard's copy of it
+    to put back) keeps the old bytes. Never `open(path, 'wb')` on a scene file a guarded step may write."""
+    with open(path + '.part', 'wb') as f:
+        f.write(data)
+    os.replace(path + '.part', path)
+
+
 def write(path, data):
     if _held is not None:
         _held[key(path)] = bytes(data)
         return
-    with open(path, 'wb') as f:
-        f.write(data)
+    put(path, data)
 
 
 @contextlib.contextmanager
@@ -47,5 +54,4 @@ def staging():
     finally:
         _held = None
     for path, data in held.items():
-        with open(path, 'wb') as f:
-            f.write(data)
+        put(path, data)

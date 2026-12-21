@@ -48,12 +48,12 @@ class Guard:
     def __call__(self, unit):
         out, mid = unit[0], unit[1]
         keep = os.path.join(out, KEEP, '%s-%s' % (self.step.replace(' ', '_'), mid))
-        before = None
+        before, held = None, {}
         if self.whole:
             before = self.files(out, mid)
             os.makedirs(keep, exist_ok=True)
             for f in before:
-                shutil.copy2(os.path.join(out, f), keep)
+                held[f] = hold(os.path.join(out, f), os.path.join(keep, f), link=self.whole is True)
         try:
             result = self.func(unit)
         except Exception as e:  # noqa: BLE001
@@ -64,7 +64,7 @@ class Guard:
                     if f not in before:
                         os.remove(os.path.join(out, f))      # a file the stopped step made
                 for f in before:
-                    shutil.copy2(os.path.join(keep, f), os.path.join(out, f))
+                    give_back(os.path.join(keep, f), os.path.join(out, f), held[f])
             return Stopped(mid, self.step, '%s: %s' % (type(e).__name__, e))
         finally:
             shutil.rmtree(keep, ignore_errors=True)
@@ -73,6 +73,33 @@ class Guard:
             except OSError:
                 pass
         return result
+
+
+def stamp(path):
+    st = os.stat(path)
+    return st.st_size, st.st_mtime_ns
+
+
+def hold(path, keep, link):
+    """Keep a file as it is now: a hard link (no bytes copied; the steps write a file as a new one put in its place: glb_stage.put, os.replace) or, where
+    that cannot be (`link` False, no links on the volume), a copy. Returns what to check before giving it back."""
+    if link:
+        try:
+            os.link(path, keep)
+            return True, stamp(path)
+        except OSError:
+            pass
+    shutil.copy2(path, keep)
+    return False, None
+
+
+def give_back(keep, path, held):
+    linked, was = held
+    if linked and os.path.exists(path) and os.path.samefile(keep, path):
+        if stamp(path) != was:
+            raise RuntimeError('a step wrote %s in place; the file it had cannot be put back' % os.path.basename(path))      # no map's own failure: the run stops
+        return      # not written at all
+    os.replace(keep, path) if linked else shutil.copy2(keep, path)
 
 
 def note(result):
