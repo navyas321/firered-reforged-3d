@@ -409,6 +409,7 @@ def soften_edges(fm, grid, res, maps, made, cap=CENTRE_STEP, rows=3, log=print, 
 
 
 SEAM_LEVEL = 0.005     # the step the border pairs settle_borders moved are eased down to (a rounding of the grid's own 0.001)
+SEAM_VISIBLE = 0.05     # route-seams-height-steps (decided 12-21): a step this big or bigger at a border one walks is seen; settle_borders levels every such border, not only those over CENTRE_STEP
 SEAM_EASE_MAX = 1.0     # a border step over this is a drop of the ground itself (Route 24 to Route 25: 8.5), not a seam fit
 
 
@@ -441,8 +442,8 @@ def settle_borders(fm, grid, res, maps, made, cap=CENTRE_STEP, passes=8, log=pri
     tiles = fm['tiles']
     skip = {(x, z) for z, row in enumerate(tiles) for x, t in enumerate(row) if t in 'LW'} | set(stairs_cells(fm)) | set(deck_skip)      # PIER-DECK-1221: a deck border is never eased
     first = 0
-    # The neighbours whose border stood over `cap` before: the borders this rule itself moves (a border already within `cap` is the hill's own tilt and is left).
-    over = {other for other, _, _ in borders_left(fm, grid, res, maps, made, cap)}
+    # The neighbours whose border stood over `cap` before: the borders this rule itself moves (route-seams-height-steps, decided 12-21: from a step of SEAM_VISIBLE, not only over `cap`: the hill's own tilt of 0.07 to 0.17 is a step a player sees).
+    over = {other for other, _, _ in borders_left(fm, grid, res, maps, made, min(cap, SEAM_VISIBLE))}
     for n in range(passes):
         moved = soften_edges(fm, grid, res, maps, made, cap, log=log if n == 0 else (lambda *_: None), max_step=SEAM_EASE_MAX, skip_cells=skip)
         first = first or moved
