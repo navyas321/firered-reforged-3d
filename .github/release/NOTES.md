@@ -74,6 +74,12 @@ No remake is needed for Route 19's sea: it is in the game, not in the made files
 - Maps: Some benches, lamps and the rim of a fountain stand on cells you can walk on, so you walk through them.
 - Maps: Route 12's pier meets Route 13 with a step in the ground.
 - Maps: Professor Oak's Lab: the round tables show a white folded slab on top.
+- Rooms: In many rooms a plain orange-brown board runs along a wall and a plain slab lies at the foot of the stairs.
+- Rooms: Some furniture is the wrong object or a cut piece: the Trainer Tower's lobby, the Route 5 Day Care, and a disc over the machines in Vermilion City's Gym.
+- Sevii Islands: Some banks beside water have bare straight sides, such as Two Island's canal.
+- Vermilion City: Two plain cubes stand by the harbour's row of stones.
+- Maps: On Route 4 and some other routes, two fences stand along one row.
+- Cerulean City: The ledge bank by the Pokémon Center ends in a torn corner.
 
 **Not built yet:**
 
