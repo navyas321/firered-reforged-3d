@@ -13,6 +13,8 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Doors open with their sound** as you walk through them, and the door you leave by opens too.
 - **All twenty new Gen 9 moves play,** among them Raging Bull, Retaliate, Rage Fist, Axe Kick, Shed Tail, Snowscape and Chilly Reception. Under the Modern rules every Pokémon learns moves from the newest games' level-up lists.
 - **Every Pokémon Center has its real healing machine** on the counter, and its wall monitor, first-aid box and upstairs machines are Let's Go's own.
+- **Trainers look like their own class.** Bird keepers, jugglers, cue balls, super nerds, burglars, gamers, tamers, psychics, painters and engineers each wear their own Let's Go model, on the map and in battle, instead of a shared walking picture.
+- **Setup shows where it is in the Brilliant Diamond step.** Its bar and its text move as the Pokémon are made, one count after another, instead of standing still.
 - **Brilliant Diamond's Pokémon are made straight from your game files.** Setup no longer unpacks them first, so the step skips about ten minutes and about 12 GB of free disk. Setup asks for exactly the room the step needs, and its log lists the Pokémon it did not add again. Brilliant Diamond's flying Pokémon roam on their own when idle.
 
 **Maps**
@@ -22,7 +24,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Fences stand whole.** A fence cell shows a fence with its rails, not a lone post, on 43 maps, and the fence is one line where FireRed has one.
 - **Water looks right at the S.S. Anne's dock and the Sevii harbours.** No foam panels with an outline over open water, no green wedge on the quay's corner, and the sea runs out to the horizon at the dock and on Route 19.
 - **Oak's Lab is the lab.** Its computer is a computer, its machine and window are the lab's own, and the hole in the outer wall beside the machine is closed. The Pewter Museum's stairs, counter and chair are in place.
-- **Route 2's south gate house is Let's Go's gate house,** and the blocks of plain stone are gone where a wall stands.
+- **Route 2's south gate house is Let's Go's gate house,** and no block of plain stone stands where a building's wall is, on Route 2 and across Kanto; the ground is drawn there instead.
 
 **Setup: what your Update remakes**
 
@@ -30,6 +32,7 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 
 - Maps: the ground, ledges, ponds, fences, stone, trees, water and map borders named above.
 - Rooms: the Pokémon Centers, Professor Oak's Lab and the Pewter Museum.
+- People: the models of the trainers named above.
 - Pokémon: the Brilliant Diamond models, once you have chosen your Brilliant Diamond files.
 
 ### What you get
