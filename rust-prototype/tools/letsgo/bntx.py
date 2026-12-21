@@ -84,7 +84,10 @@ def export(d, outdir):
         if t['fmt'] >> 8 not in FMTS:
             print('  skip', t['name'], hex(t['fmt']), 'unsupported format 0x%x' % t['fmt'])
             continue
-        to_image(t).save(os.path.join(outdir, t['name'] + '.png'))
+        dest = os.path.join(outdir, t['name'] + '.png')
+        tmp = '%s.%d.part' % (dest, os.getpid())      # written whole under a temp name, then renamed: a reader of a shared folder never sees half
+        to_image(t).save(tmp, format='PNG')
+        os.replace(tmp, dest)
         names.append(t['name'])
     return names
 
