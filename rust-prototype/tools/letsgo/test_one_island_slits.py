@@ -98,6 +98,25 @@ def test_the_cell_past_the_border_is_land_where_the_neighbour_is_walked_and_the_
     assert area_rules.beyond_walked
 
 
+def test_the_foot_of_a_rock_on_the_border_asks_the_map_that_lies_there():
+    """12-21: a side over the next map's land asked this map for the class of a cell it does not have: past the east or south border the import ended with an error (Kindle Road, One Island,
+    Treasure Beach), past the west or north one it read the cell of the opposite edge."""
+    import import_letsgo_field as F
+    grass, sand = 0, stand_in.MB_SAND
+
+    def made(name, tiles, ground, **kw):
+        n = len(tiles) * len(tiles[0])
+        return dict(id=name, tiles=tiles, behaviors=[ground] * n, cells=[0] * n, tilesets=[], **kw)
+    mid = made('mid', ['...', '...', '...'], sand, connections=[dict(direction=d, offset=0, map=m) for d, m in (('down', 'lawn'), ('right', 'lawn'), ('up', 'beach'), ('left', 'lawn'))])
+    maps = dict(mid=mid, lawn=made('lawn', ['...', '...', '...'], grass), beach=made('beach', ['...', '...', '...'], sand))
+    on = F.grass_beside(mid, maps)
+    assert on(1, 3) and on(3, 1), 'the lawn below and to the east'
+    assert on(-1, 1), 'the lawn to the west, not the sand of this map\'s own east edge'
+    assert not on(1, -1), 'the beach to the north'
+    assert not on(1, 1), 'a cell of this map is asked as before'
+    assert not F.grass_beside(mid)(1, 3), 'nothing is known past the border without the world: no grass'
+
+
 def test_the_row_names_the_islands_whose_bed_has_steps_or_whose_rock_meets_walked_land():
     """The 23 Sevii maps whose bed file of 1.3.0 holds two neighbouring cells of different heights (1440 such edges, 8 of them across a map border), read from the made files; the four maps whose
     rock has an edge cell over a walked cell of the map beside (One Island, Sevault Canyon entrance, Seven Island, Water Path) are among them."""

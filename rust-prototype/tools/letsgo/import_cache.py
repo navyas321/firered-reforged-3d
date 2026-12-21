@@ -172,6 +172,7 @@ RELEASED_FUNCTIONS = (
     ('area_rules', 'things'),
     ('area_rules', 'walkable'),
     ('area_rules', 'beyond_walked'),
+    ('area_rules', 'beyond_cells'),
     ('area_rules', 'with_beyond'),
     ('import_letsgo_field', 'released_root'),
     ('import_letsgo_field', 'released_tree_cut'),

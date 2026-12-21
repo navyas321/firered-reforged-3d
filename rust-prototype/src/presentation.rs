@@ -2061,6 +2061,7 @@ fn pond_water_donor(map: &str) -> &str {
     match map {
         "cerulean_cave_b1f" => "cerulean_cave_1f",
         "seafoam_islands_b4f" | "icefall_cave_entrance" | "icefall_cave_back" | "navel_rock_base" => "seafoam_islands_b3f",
+        "route19" => "route20",      // sea-past-the-edge: Route 19 has a sea past its edge and the install makes no water sheet for it (route19_bed.glb only)
         "berry_forest" | "safari_zone_center" | "safari_zone_east" | "safari_zone_north" | "safari_zone_west" => "route22",
         other => other,
     }
@@ -2173,7 +2174,7 @@ fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &
     let OuterGround { pos, uv, idx, sea_pos, sea_idx } = outer_ground(m, &edge, beyond, sea, wet);
     if !sea_idx.is_empty() {
         let local: Vec<[f32; 2]> = sea_pos.iter().map(|p| [p[0], p[2]]).collect();
-        spawn_made_water(c, a, meshes, &m.id, made_water_meshes(sea_pos, &local, sea_idx), Transform::from_translation(origin()), None);
+        spawn_made_water(c, a, meshes, pond_water_donor(&m.id), made_water_meshes(sea_pos, &local, sea_idx), Transform::from_translation(origin()), None);
     }
     if idx.is_empty() {
         return;
@@ -5463,6 +5464,7 @@ pub(super) fn settle(
     let mut alone: Vec<(Entity, AssetId<Mesh>, bevy::math::Affine3A)> = Vec::new();
     let mut things: HashMap<Entity, (Vec3, Vec3, Vec<(Entity, bevy::math::Affine3A)>)> = HashMap::new();
     let mut boxes: HashMap<AssetId<Mesh>, (Vec3, Vec3)> = HashMap::new();
+    let mut empty: std::collections::HashSet<AssetId<Mesh>> = std::collections::HashSet::new();
     for (e, id) in found {
         let (rel, own) = place_in_scene(e, root, parts)?;
         let to_map = to_root * rel;
@@ -5470,11 +5472,19 @@ pub(super) fn settle(
             alone.push((e, id, to_map));
             continue;
         }
+        if empty.contains(&id) {
+            continue;
+        }
         let (lo, hi) = match boxes.get(&id).or_else(|| settled.1.get(&id)) {
             Some(b) => *b,
             None => {
                 let b = drawn_box(meshes.get(id).ok_or_else(|| format!("mesh {id:?}, shared and with no box kept, is not in Assets<Mesh>"))?)
                     .map_err(|why| format!("mesh {id:?}, drawn by {e:?}: {why}"))?;
+                // empty-parts: a part that draws nothing (a cut took all its triangles) is left out: the rest of its node settles as if it were not there, and a node of such parts only is no thing.
+                let Some(b) = b else {
+                    empty.insert(id);
+                    continue;
+                };
                 boxes.insert(id, b);
                 b
             }
@@ -5527,8 +5537,8 @@ pub(super) fn settle(
     Ok(Some(SettleReport { meshes: uses.len(), bytes_before, bytes_after, assets_before, assets_after: meshes.len(), in_place, whole }))
 }
 /// The box (in the mesh's own frame) of what a mesh draws: of the vertices its triangles use, which may be a few of a buffer shared by a
-/// whole batch of things. An error for a mesh with no Float32x3 positions, an index past them, or nothing drawn.
-fn drawn_box(mesh: &Mesh) -> Result<(Vec3, Vec3), String> {
+/// whole batch of things. An error for a mesh with no Float32x3 positions or an index past them; Ok(None) for a part that draws nothing (no triangles).
+fn drawn_box(mesh: &Mesh) -> Result<Option<(Vec3, Vec3)>, String> {
     let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
         return Err("no Float32x3 positions".into());
     };
@@ -5543,7 +5553,7 @@ fn drawn_box(mesh: &Mesh) -> Result<(Vec3, Vec3), String> {
         Some(indices) => indices.iter().try_for_each(&mut take)?,
         None => (0..positions.len()).try_for_each(&mut take)?,
     }
-    if lo.x <= hi.x { Ok((lo, hi)) } else { Err("it draws nothing".into()) }
+    Ok(if lo.x <= hi.x { Some((lo, hi)) } else { None })
 }
 fn settle_mesh(mesh: &mut Mesh, to_map: bevy::math::Affine3A, moved: &dyn Fn(f32, f32) -> f32) -> Result<(), String> {
     match mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION) {
@@ -6796,10 +6806,12 @@ mod tests {
             ("berry_forest", "route22"), ("safari_zone_center", "route22"), ("safari_zone_east", "route22"), ("safari_zone_north", "route22"), ("safari_zone_west", "route22"),
             ("seafoam_islands_b4f", "seafoam_islands_b3f"), ("cerulean_cave_b1f", "cerulean_cave_1f"), ("icefall_cave_entrance", "seafoam_islands_b3f"),
             ("icefall_cave_back", "seafoam_islands_b3f"), ("navel_rock_base", "seafoam_islands_b3f"),
+            ("route19", "route20"),      // sea-past-the-edge: Route 19 has a sea past its edge and no made water sheet of its own (the 1.3.0 install: route19_bed.glb only)
         ] {
             assert_eq!(pond_water_donor(map), donor, "{map}");
         }
         assert_eq!(pond_water_donor("route17"), "route17", "a map with made water of its own wears it");
+        assert!(include_str!("presentation.rs").contains("pond_water_donor(&m.id), made_water_meshes(sea_pos"), "the sea past a map's edge wears the same donor as its ponds");
     }
 
     /// berry-pond-flat-2: a pond wears its donor's made water, and the donor's files are scenes of a map that is not in view (Berry Forest is nowhere near Route 22):
@@ -9162,6 +9174,61 @@ mod seam_tint_tests {
         assert_eq!(ys(&world, lone), vec![0., 0., 0.], "nothing of a broken scene moves");
         assert_eq!(world.get::<Transform>(s1).unwrap().translation.y, 0.);
     }
+    /// empty-parts: a part that draws nothing (a cut took all its triangles: index list of no entries) and is drawn by two nodes was an error that left the whole scene
+    /// unsettled (Route 17's fills). It is left out: the rest of its node settles as if it were not there, and a node of such parts only is no thing.
+    #[test]
+    fn a_shared_part_that_draws_nothing_is_left_out_of_the_settle() {
+        use bevy::asset::RenderAssetUsages;
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::mesh::{Indices, PrimitiveTopology};
+        use bevy::prelude::*;
+        let tri = |points: Vec<[f32; 3]>, idx: Vec<u32>| {
+            Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points).with_inserted_indices(Indices::U32(idx))
+        };
+        let mut world = World::new();
+        let mut scenery = super::models::Scenery::default();
+        let mut h = super::models::Heights::new(1, 6, 6, vec![0.; 36]);
+        h.moved = vec![0.5; 36];
+        scenery.heights.insert("route1".into(), h);
+        world.insert_resource(scenery);
+        world.insert_resource(super::SettledMeshes::default());
+        let mut meshes = Assets::<Mesh>::default();
+        let full = meshes.add(tri(vec![[3., 0., 3.], [4., 0., 3.], [3., 0., 4.]], vec![0, 1, 2]));
+        let none = meshes.add(tri(vec![[1., 0., 1.], [2., 0., 1.], [1., 0., 2.]], vec![]));
+        world.insert_resource(meshes);
+        let root = world.spawn((super::LetsGoScene("route1".into(), 0), Transform::default())).id();
+        let (mixed_a, mixed_b, only_a, only_b) = (
+            world.spawn((Transform::default(), ChildOf(root))).id(),
+            world.spawn((Transform::from_xyz(0., 0., 1.), ChildOf(root))).id(),
+            world.spawn((Transform::default(), ChildOf(root))).id(),
+            world.spawn((Transform::from_xyz(0., 0., 1.), ChildOf(root))).id(),
+        );
+        let part = |world: &mut World, node: Entity, mesh: &Handle<Mesh>| world.spawn((Transform::default(), ChildOf(node), Mesh3d(mesh.clone()))).id();
+        let (full_a, empty_a) = (part(&mut world, mixed_a, &full), part(&mut world, mixed_a, &none));
+        let (full_b, empty_b) = (part(&mut world, mixed_b, &full), part(&mut world, mixed_b, &none));
+        let (only_empty_a, only_empty_b) = (part(&mut world, only_a, &none), part(&mut world, only_b, &none));
+        let report = world
+            .run_system_once(
+                move |mut c: Commands,
+                      roots: Query<&super::LetsGoScene>,
+                      children: Query<&Children>,
+                      mut parts: Query<(&mut Transform, Option<&ChildOf>)>,
+                      drawn: Query<&Mesh3d>,
+                      scenery: Res<super::models::Scenery>,
+                      mut meshes: ResMut<Assets<Mesh>>,
+                      mut settled: ResMut<super::SettledMeshes>| {
+                    let scene = roots.get(root).unwrap();
+                    super::settle(root, scene, &mut c, &children, &mut parts, &drawn, &scenery, &mut meshes, &mut settled)
+                },
+            )
+            .unwrap()
+            .expect("an empty shared part is no error")
+            .expect("route1 was moved");
+        assert_eq!(report.whole, 2, "the two nodes with a part that draws are things; the two with only empty parts are not: {report:?}");
+        let y = |e: Entity| world.get::<Transform>(e).unwrap().translation.y;
+        assert_eq!((y(full_a), y(full_b)), (0.5, 0.5), "the part that draws moves with its node");
+        assert_eq!((y(empty_a), y(empty_b), y(only_empty_a), y(only_empty_b)), (0., 0., 0., 0.), "a part that draws nothing is left where it was");
+    }
     /// settle-after-release: a scene made again after the main world let its meshes' bytes go (#732's `cpu_copies::release` calls
     /// `remove_untracked` once a mesh is on the GPU) settles with no error. The ground's correction slopes (0.1 a sample along x), so a
     /// wrong box would move the shared things by another amount: they end exactly where the first instance's did, by the box kept then
@@ -9219,7 +9286,7 @@ mod seam_tint_tests {
         let mut w = world();
         let lone = w.resource_mut::<Assets<Mesh>>().add(tri(vec![[1., 0., 1.], [2., 0., 1.], [1., 0., 2.]]));
         let shared = w.resource_mut::<Assets<Mesh>>().add(tri(vec![[3., 0., 3.], [4., 0., 3.], [3., 0., 4.]]));
-        let want_box = super::drawn_box(w.resource::<Assets<Mesh>>().get(&shared).unwrap()).unwrap();
+        let want_box = super::drawn_box(w.resource::<Assets<Mesh>>().get(&shared).unwrap()).unwrap().expect("the shared mesh draws");
         let (root, [s1, s2]) = scene(&mut w, &lone, &shared);
         let first = run(&mut w, root).expect("the first instance settles").expect("route1 was moved");
         assert_eq!((first.in_place, first.whole), (1, 2), "{first:?}");

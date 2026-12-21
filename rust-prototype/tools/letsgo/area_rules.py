@@ -50,8 +50,13 @@ def beyond_walked(fm, maps, depth=BEYOND_DEPTH):
     its border, put in this map's frame by each connection's offset (a neighbour's cell (xb, zb): down (xb + offset, h + zb), up (xb + offset, zb - hb), left
     (xb - wb, zb + offset), right (w + xb, zb + offset)). From FireRed's tiles alone (world.json): no made file of the neighbour is read, whether it is made
     before this map or after it (R1). A frozenset of (x, z)."""
+    return frozenset(beyond_cells(fm, maps, depth))
+
+
+def beyond_cells(fm, maps, depth=BEYOND_DEPTH):
+    """The cells of beyond_walked with whose they are: {(x, z) in this map's frame: (the neighbour, its own x, its own z)}."""
     wa, ha = len(fm['tiles'][0]), len(fm['tiles'])
-    out = set()
+    out = {}
     for c in fm.get('connections', ()):
         nb = maps.get(c['map'])
         if not nb:
@@ -65,8 +70,8 @@ def beyond_walked(fm, maps, depth=BEYOND_DEPTH):
                 x, z = {'down': (xb + off, ha + zb), 'up': (xb + off, zb - hb), 'left': (xb - wb, zb + off), 'right': (wa + xb, zb + off)}[c['direction']]
                 if (0 <= x < wa and 0 <= z < ha) or not (-depth <= x < wa + depth and -depth <= z < ha + depth):
                     continue
-                out.add((x, z))
-    return frozenset(out)
+                out.setdefault((x, z), (nb, xb, zb))
+    return out
 
 
 def with_beyond(fm, maps):
@@ -618,6 +623,19 @@ def beyond(seam, x, z):
 def standing_samples(p, ground, dy=0.0):
     """The 4 x 4-per-cell samples where a part stands (SF-5a): its geometry between HIGH and head height (HEAD) above
     the ground; a crown above head height stands on nothing."""
+    many = getattr(ground, 'many', None)
+    if many is not None and len(p['tris']) > 1:
+        # import clock 1.3.1: on a ground that answers many places at once every triangle's ground is read in one go and the triangles that stand in the band are sampled together
+        # (world_fit.low_samples_many: the same points as low_samples gives each one); the samples are a set, so the order does not matter
+        import numpy as np
+        T = np.array([tri for _, tri in p['tris']], dtype=float).reshape(-1, 3, 3)
+        g = many((T[:, 0, 0] + T[:, 1, 0] + T[:, 2, 0]) / 3, (T[:, 0, 2] + T[:, 1, 2] + T[:, 2, 2]) / 3) - dy
+        ys = T[:, :, 1] - g[:, None]
+        band = np.nonzero(~((ys.max(axis=1) <= world_fit.HIGH) | (ys.min(axis=1) >= world_fit.HEAD)))[0]
+        if not len(band):
+            return set()
+        sx, sz = world_fit.low_samples_many(T[band], g[band])
+        return set(zip(sx.tolist(), sz.tolist()))
     out = set()
     for _, tri in p['tris']:
         cx, cz = sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3
@@ -763,17 +781,25 @@ def standing_cells(cl, box):
     `world_fit.SUB` per cell where it lies between HIGH and head height over the cluster's lowest point (`world_fit.low_samples`, the lattice is cut by the triangle's
     size, so a triangle many cells long reaches every cell it crosses), and a cell with half of its samples or more is stood on. A colonnade's box holds the path between its
     columns; its samples do not. The cluster's box cells (`footprint_cells`) when its parts carry no triangles."""
-    ys = [v[1] for p in cl for _, tri in (p.get('tris') or ()) for v in tri]
+    tris = [tri for p in cl for _, tri in (p.get('tris') or ())]
+    ys = [v[1] for tri in tris for v in tri]
     if not ys:
         return footprint_cells(box)
     low = min(ys)
-    seen = set()
-    for p in cl:
-        for _, tri in (p.get('tris') or ()):
-            seen |= world_fit.low_samples(tri, low)
+    # every triangle's points in arrays at once (world_fit.low_samples_many: the same points as low_samples one by one; the triangles low_samples passes over are dropped here)
+    import numpy as np
+    arr = np.array([[tuple(float(x) for x in v) for v in tri] for tri in tris], dtype=float)
+    keep = (arr[:, :, 1].max(axis=1) - low > world_fit.HIGH) & (arr[:, :, 1].min(axis=1) - low < world_fit.HEAD)
+    if not keep.any():
+        return []
+    sx, sz = world_fit.low_samples_many(arr[keep], np.full(int(keep.sum()), float(low)))
+    if not len(sx):
+        return []
+    lo_x, lo_z = int(sx.min()), int(sz.min())
+    width = int(sz.max()) - lo_z + 1
     count = {}
-    for sx, sz in seen:
-        c = (sx // world_fit.SUB, sz // world_fit.SUB)
+    for code in np.unique((sx - lo_x) * width + (sz - lo_z)).tolist():      # one entry per distinct sample, as the set was
+        c = ((lo_x + code // width) // world_fit.SUB, (lo_z + code % width) // world_fit.SUB)
         count[c] = count.get(c, 0) + 1
     return sorted(c for c, n in count.items() if n >= world_fit.SUB ** 2 / 2)
 
@@ -1490,6 +1516,16 @@ def placed_box_cells(parts, src_face, dst_face, k, ground, fm, free=(), low=None
     if low is None:
         low = min(v[1] for p in parts for _, tri in p['tris'] for v in tri)
     dy = sill_dy(parts, src_face, dst_face, k, ground, low, walked(fm) if walked_only else None)
+    arrays = [_tri_arrays(p['tris']) for p in parts] if getattr(ground, 'many', None) is not None else [None]
+    if all(a is not None for a in arrays):
+        # in arrays: each triangle placed by the same operations on each float (as `_placed_samples` places them), the body box asked of them whole
+        import numpy as np
+        pieces = []
+        for a in arrays:
+            W = a[2][~a[3]]
+            if len(W):
+                pieces.append(np.stack([dst_face[0] + k * kx * (W[:, :, 0] - src_face[0]), k * W[:, :, 1] + dy, dst_face[1] + k * kz * (W[:, :, 2] - src_face[1])], axis=2))
+        return sorted(body_box_cells(np.concatenate(pieces) if pieces else np.zeros((0, 3, 3)), ground, 0.0, fm, free)), dy
     placed = []
     for p in parts:
         for n, tri in p['tris']:
@@ -2239,7 +2275,7 @@ BODY_HALF = 0.25       # props-left (1.3.1): RED's body takes the middle half of
 BODY_LOW, BODY_HIGH = 0.25, 1.6      # ... from 0.25 to 1.6 above the ground (this list only: HEAD stays 1.5 everywhere else)
 
 
-def body_box_cells(tris, ground, dy=0.0, fm=None, free=()):
+def _body_box_cells_py(tris, ground, dy=0.0, fm=None, free=()):
     """props-left: the cells one walks on where a triangle of `tris` (tiles) has a point in the space RED's body takes: |x - cell middle| and |z - cell middle| at
     most BODY_HALF, BODY_LOW to BODY_HIGH above the ground (`ground(x, z)` less `dy`). A prop that reaches into it is in a player's way whatever its sample count."""
     out = set()
@@ -2259,6 +2295,56 @@ def body_box_cells(tris, ground, dy=0.0, fm=None, free=()):
                 if BODY_LOW < y - (ground(x, z) - dy) < BODY_HIGH and (fm is None or walkable(fm, *c)) and c not in free:
                     out.add(c)
     return out
+
+
+_BODY_CHUNK = 400000      # points held in arrays at once by `body_box_cells`
+
+
+def body_box_cells(tris, ground, dy=0.0, fm=None, free=()):
+    """`_body_box_cells_py`'s cells, found in arrays (import clock 1.3.1: a building's body-box measure and a prop's walked a triangle's sample points one by one, each asking
+    the ground in plain code). With a ground that answers many places at once (`ground.many`, terrain.FrozenGridGround) every triangle's points are made by the same
+    arithmetic on each float, in the same order, and tested in arrays; the cells are a set, so the order does not matter. Any other ground is measured by the plain code."""
+    many = getattr(ground, 'many', None)
+    if many is None:
+        return _body_box_cells_py(tris, ground, dy, fm, free)
+    import numpy as np
+    T = tris if isinstance(tris, np.ndarray) else np.array(list(tris), dtype=float)      # (N, 3, 3), or the triangles as lists
+    if not T.size:
+        return set()
+    T = T.reshape(-1, 3, 3)
+    ax, ay, az, bx, by, bz, cx, cy, cz = (T[:, i, j] for i in range(3) for j in range(3))
+    keep = np.nonzero(np.maximum(np.maximum(ay, by), cy) - (many((ax + bx + cx) / 3, (az + bz + cz) / 3) - dy) > BODY_LOW)[0]
+    if not len(keep):
+        return set()
+    steps = {}      # the sample count along the longest side, as the plain code counts it (math.dist per triangle)
+    for t, tri in zip(keep.tolist(), T[keep].tolist()):
+        (x1, y1, z1), (x2, y2, z2), (x3, y3, z3) = tri
+        longest = max(math.dist((x1, y1, z1), (x2, y2, z2)), math.dist((x2, y2, z2), (x3, y3, z3)), math.dist((x3, y3, z3), (x1, y1, z1)))
+        steps.setdefault(int(max(1, min(48, math.ceil(longest / 0.1)))), []).append(t)
+    found = []
+    for k, group in steps.items():
+        ij = [(i, j) for i in range(k + 1) for j in range(k + 1 - i)]
+        I = np.array([i for i, _ in ij], dtype=float)
+        J = np.array([j for _, j in ij], dtype=float)
+        per = max(1, _BODY_CHUNK // len(ij))
+        for at in range(0, len(group), per):
+            g = np.array(group[at:at + per])
+            x = ax[g][:, None] + (bx[g] - ax[g])[:, None] * I / k + (cx[g] - ax[g])[:, None] * J / k
+            y = ay[g][:, None] + (by[g] - ay[g])[:, None] * I / k + (cy[g] - ay[g])[:, None] * J / k
+            z = az[g][:, None] + (bz[g] - az[g])[:, None] * I / k + (cz[g] - az[g])[:, None] * J / k
+            ccx, ccz = np.floor(x + 0.5), np.floor(z + 0.5)
+            near = (np.abs(x - ccx) < BODY_HALF) & (np.abs(z - ccz) < BODY_HALF)
+            x, y, z, ccx, ccz = x[near], y[near], z[near], ccx[near], ccz[near]
+            if not len(x):
+                continue
+            rise = y - (many(x, z) - dy)
+            ok = (rise > BODY_LOW) & (rise < BODY_HIGH)
+            if ok.any():
+                found.append(np.stack([ccx[ok], ccz[ok]], axis=1).astype(np.int64))
+    if not found:
+        return set()
+    cells = np.unique(np.concatenate(found), axis=0).tolist()
+    return {(x, z) for x, z in cells if (fm is None or walkable(fm, x, z)) and (x, z) not in free}
 
 
 LOOSE_SHARE = 10      # a loose piece is at most this share (percent) of its thing's triangles

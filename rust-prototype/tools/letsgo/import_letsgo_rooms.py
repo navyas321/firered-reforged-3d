@@ -2244,7 +2244,7 @@ def has_top(tris, outline, share=0.25):
         length = math.sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2])
         if length > 0 and abs(n[1]) / length > 0.7:
             flat += abs(n[1]) / 2
-    return flat >= share * (outline[1] - outline[0]) * (outline[3] - outline[2])
+    return flat > 0 and flat >= share * (outline[1] - outline[0]) * (outline[3] - outline[2])      # (a flat sheet of doors has an outline of no area)
 
 
 def bodied_groups(mdl, groups, kind, fixed):
@@ -2257,7 +2257,11 @@ def bodied_groups(mdl, groups, kind, fixed):
 
 
 def group_has_top(mdl, g):
-    """kitchen-needs-body: whether the lump group `g` (an object made by `lump_groups`) has a top over the outline of its lumps."""
+    """kitchen-needs-body: whether the lump group `g` (an object made by `lump_groups`) has a top over the outline of its lumps; a whole figure (`figure_copies`: a part made of the
+    same unit twice) was made of no lumps and is asked by its own outline."""
+    if g not in mdl.group_of:
+        (x0, x1), _, (z0, z1) = mdl.extent([g])
+        return has_top(mdl.objects[g][1], (x0, x1, z0, z1))
     bone, members = mdl.group_of[g]
     boxes = [mdl.lumps(bone)[j][0] for j in members]
     outline = (min(b[0] for b in boxes), max(b[1] for b in boxes), min(b[2] for b in boxes), max(b[3] for b in boxes))
