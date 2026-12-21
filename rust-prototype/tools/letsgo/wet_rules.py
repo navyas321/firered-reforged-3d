@@ -797,25 +797,35 @@ def bed_wears(own):
     return scenery_kinds.kind(own) not in BED_REFUSED and not own.startswith('tenjo') and scenery_kinds.standing_piece(own) in (None, 'boulder')
 
 
-def bank_material(files, top_level, bed=False):
+def bank_material(files, top_level, bed=False, island=False):
     """(file, material name) of the face Let's Go itself draws a bank with on this map: the commonest steep (|normal y| < 0.3) triangle's material that is no
-    water, wave or sea rock and reaches down to the water's level; None when the map has none."""
+    water, wave or sea rock and reaches down to the water's level; None when the map has none. `island` (BUG-0493bfb0, a made Sevii island): its cliffs are
+    made to stand from the ground, half a tile over the sea, so none reaches the water: when none does, the commonest steep material of the files is the pick."""
     import collections
     seen = collections.Counter()
     src = {}
+    near = collections.Counter()
+    near_src = {}
     for f in files:
         for _, mat, t in world_fit.glb_triangles(f, materials=True):
             own = (mat or '').split('|')[0]
-            if scenery_kinds.kind(own) == 'water' or scenery_kinds.standing_piece(own) is not None or min(v[1] for v in t) > top_level + 0.1:
+            if scenery_kinds.kind(own) == 'water' or scenery_kinds.standing_piece(own) is not None:
                 continue
             if bed and not bed_wears(own):
                 continue
+            reaches = min(v[1] for v in t) <= top_level + 0.1
             n = [(t[1][k] - t[0][k]) for k in range(3)], [(t[2][k] - t[0][k]) for k in range(3)]
             nx, ny, nz = (n[0][1] * n[1][2] - n[0][2] * n[1][1], n[0][2] * n[1][0] - n[0][0] * n[1][2], n[0][0] * n[1][1] - n[0][1] * n[1][0])
             ln = math.sqrt(nx * nx + ny * ny + nz * nz)
             if ln > 1e-9 and abs(ny) / ln < 0.3:
-                seen[own] += 1
-                src.setdefault(own, f)
+                if reaches:
+                    seen[own] += 1
+                    src.setdefault(own, f)
+                elif island:
+                    near[own] += 1
+                    near_src.setdefault(own, f)
+    if not seen and island:
+        seen, src = near, near_src
     if not seen:
         return None
     own = seen.most_common(1)[0][0]
@@ -1901,7 +1911,7 @@ def bed_step(out, mid, fm, files, entry, heights, res, got, cells, log):
     # Only under FireRed's water cells (never under the land beside the pond), in the pond's own bed material: the bank material Let's Go draws the
     # pond's walls and floor with (never the grass of the shore).
     wet = lambda c: fm['tiles'][c[1]][c[0]] == 'W'
-    own_bed = bank_material(files, max(bed_levels.values()), bed=True) if bed_levels else None
+    own_bed = bank_material(files, max(bed_levels.values()), bed=True, island=bool(entry.get('sevii'))) if bed_levels else None
     rates_bed = dict(got['rates'])
     if own_bed:
         rates_bed[own_bed[1]] = ((1.0, 0.0, 0.0, 1.0), own_bed[0])
@@ -1936,7 +1946,7 @@ def bank_step(out, mid, fm, files, entry, heights, res, water, log, skip_present
                     levels[c] = min(levels.get(c, v[1]), v[1])
     for c, l, _ in water:
         levels.setdefault(c, l)
-    material = bank_material(files, max(levels.values())) if levels else None
+    material = bank_material(files, max(levels.values()), island=bool(entry.get('sevii'))) if levels else None
     drawn = GroundAt(files)
     # Where the files draw no ground at the land edge (a piece a later step of the import adds), the grid's height there is the edge's top.
     top_at = lambda x, z: drawn.at(x, z) or [terrain.sample(res, heights['grid'], x, z)]
