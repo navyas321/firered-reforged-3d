@@ -620,6 +620,8 @@ struct HeldFile {
     ramps: Vec<usize>,
     /// The file's textures are registered in `LgImages` (`register`).
     registered: bool,
+    /// Textures whose load failed: over, not waited for (ssanne-deck-pictures), named once on stderr.
+    lost: HashSet<usize>,
 }
 
 /// A file whose textures are all taken and held: what its Let's Go materials name is registered as seen (its ramps as clamped), the
@@ -646,6 +648,8 @@ const GLB_TRIES: u8 = 1;
 /// Where a field material's texture comes from.
 enum Tex {
     Held(Handle<Image>),
+    /// A texture the file does not hold (its material names a number past the file's textures) or whose load failed: no picture, never waited for.
+    Gone,
     /// Not taken yet: the file is being read, or read once more.
     Wait,
     /// Not one of the held files' textures (or it could not be taken): asked for by its label.
@@ -653,11 +657,18 @@ enum Tex {
 }
 
 impl HeldFile {
+    /// Every texture is taken or over (its load failed): nothing here is waited for any more.
+    fn settled(&self) -> bool {
+        self.tex.iter().enumerate().all(|(i, t)| t.is_some() || self.lost.contains(&i))
+    }
     fn tex(&self, i: usize) -> Tex {
         match self.tex.get(i) {
             Some(Some(h)) => Tex::Held(h.clone()),
+            Some(None) if self.lost.contains(&i) => Tex::Gone,
             Some(None) if self.again.is_some() || self.tries < GLB_TRIES => Tex::Wait,
-            _ => Tex::Ask,
+            Some(None) => Tex::Ask,
+            // A number past the file's own textures (the deck's tables named Texture3 in a file of one): no such label to ask for, it would never load.
+            None => Tex::Gone,
         }
     }
 }
@@ -675,6 +686,12 @@ fn texture_source(file: Option<&HeldFile>, waiting: bool, i: usize) -> Tex {
 
 /// A texture of `file` without a read: the handle the file's read holds, or one let go but not yet removed (asked for again
 /// it is kept). None when neither: asking for it by label would read the whole file.
+/// Whether the load of texture `i` of `file` has failed (the file's read landed without it, or the label is not in the file).
+fn texture_failed(server: &AssetServer, file: &str, i: usize) -> bool {
+    let label = GltfAssetLabel::Texture(i).from_asset(file.to_owned());
+    server.get_path_id(label).is_some_and(|id| matches!(server.get_load_state(id), Some(bevy::asset::LoadState::Failed(_))))
+}
+
 fn take_texture(server: &AssetServer, file: &str, i: usize) -> Option<Handle<Image>> {
     let label = GltfAssetLabel::Texture(i).from_asset(file.to_owned());
     if let Some(h) = server.get_handle::<Image>(label.clone()) {
@@ -725,17 +742,27 @@ pub(super) fn hold_textures(
         clean_ms = t_clean.elapsed().as_secs_f32() * 1000.;
     }
     for (f, file) in held.files.iter_mut() {
-        if file.tex.iter().all(Option::is_some) {
+        if file.settled() {
             file.again = None;
             register(file, &mut lg_images);
             continue;
         }
         files += 1;
-        for (i, slot) in file.tex.iter_mut().enumerate().filter(|(_, s)| s.is_none()) {
+        let lost_now = file.lost.clone();
+        let mut failed_now = Vec::new();
+        for (i, slot) in file.tex.iter_mut().enumerate().filter(|(i, s)| s.is_none() && !lost_now.contains(i)) {
             asked += 1;
             *slot = take_texture(&server, f, i);
+            if slot.is_none() && texture_failed(&server, f, i) {
+                failed_now.push(i);
+            }
         }
-        if file.tex.iter().all(Option::is_some) {
+        for i in failed_now {
+            if file.lost.insert(i) {
+                eprintln!("[TEXTURE] {f}: texture {i} failed to load: counted as over, its material draws without it");
+            }
+        }
+        if file.settled() {
             file.again = None;
             register(file, &mut lg_images);
             continue;
@@ -978,6 +1005,7 @@ pub(super) fn swap(
         }
         let mut got: Vec<Option<Handle<Image>>> = wanted.iter().zip(found).map(|(&i, t)| match t? {
             Tex::Held(h) => Some(h),
+            Tex::Gone => None,
             _ => Some(crate::models::load_glb(&server, GltfAssetLabel::Texture(i as usize).from_asset(path.clone()))),
         }).collect();
         let cloud = got.pop().flatten();
@@ -2554,6 +2582,20 @@ mod texture_count_tests {
         assert!(!held.waiting.contains("broken.glb") && !held.files.contains_key("broken.glb"), "a failed file waits no more");
         assert!(matches!(super::texture_source(None, false, 0), Tex::Ask), "a file not held: asked for by label");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    /// ssanne-deck-pictures: a material that names a texture past the file's own (the deck's tables named Texture3 in a file of one) is not asked for by a
+    /// label that is not in the file (it never loaded: "3 materials with a picture still loading", 300 s): the texture is gone, and the file is settled.
+    #[test]
+    fn a_texture_the_file_does_not_hold_or_that_failed_is_over_not_waited_for() {
+        use super::Tex;
+        let mut file = super::HeldFile { tex: vec![None], ..Default::default() };
+        file.tries = super::GLB_TRIES;
+        assert!(matches!(file.tex(3), Tex::Gone), "texture 3 of a file of one is not asked for by label");
+        assert!(matches!(file.tex(0), Tex::Ask), "a texture the file holds, let go, is asked for as before");
+        assert!(!file.settled(), "a texture not taken and not failed is still waited for");
+        file.lost.insert(0);
+        assert!(file.settled(), "a texture whose load failed counts as over");
+        assert!(matches!(file.tex(0), Tex::Gone));
     }
     /// 12-14 (`counting 0 new files` up to 170 ms a frame): a read under way is polled without asking the file system for the file's length
     /// and time, which the read took itself. Here the file is gone by the time the read is polled: its facts are given all the same (the
