@@ -521,28 +521,44 @@ def low_points(tri, lo, hi, step=0.1):
     return list(zip(sx.tolist(), sz.tolist(), pts[:, 1].tolist()))
 
 
+def _edge_steps(tri, step):
+    """ceil(longest edge / step), at least 1, at most 48: what low_samples uses for the lattice size. Plain floats decide it unless the
+    quotient is within 1e-6 of a whole number (where the last bit of numpy's own norm could tip the ceiling): then numpy's norm decides, as before."""
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = tri
+    ux, uy, uz, vx, vy, vz, wx, wy, wz = bx - ax, by - ay, bz - az, cx - bx, cy - by, cz - bz, ax - cx, ay - cy, az - cz
+    t = max(math.sqrt(ux * ux + uy * uy + uz * uz), math.sqrt(vx * vx + vy * vy + vz * vz), math.sqrt(wx * wx + wy * wy + wz * wz)) / step
+    if abs(t - round(t)) < 1e-6:
+        import numpy as np
+        a, b, c = (np.array(v, dtype=float) for v in tri)
+        t = max(np.linalg.norm(b - a), np.linalg.norm(c - b), np.linalg.norm(a - c)) / step
+    return int(max(1, min(48, math.ceil(t))))
+
+
 def low_samples(tri, g, head=HEAD, step=0.1):
     """The 4 x 4-per-cell samples where a triangle (tiles) lies between HIGH and `head` above the ground height `g`:
     points spread over the triangle (about `step` apart) are kept where their own height is in that band, so a
-    wall's foot, a trunk or a rock counts and the part of a crown above head height does not."""
-    import numpy as np
+    wall's foot, a trunk or a rock counts and the part of a crown above head height does not. (The same points and the same arithmetic per
+    point as the numpy version it replaced, test_world_fit_speed: a + u * (b - a) + v * (c - a), one coordinate at a time, the height first.)"""
     ys = [v[1] - g for v in tri]
     if max(ys) <= HIGH or min(ys) >= head:
         return set()
-    a, b, c = (np.array(v, dtype=float) for v in tri)
-    edge = max(np.linalg.norm(b - a), np.linalg.norm(c - b), np.linalg.norm(a - c))
-    n = int(max(1, min(48, math.ceil(edge / step))))
-    if n not in _lattice:
+    import numpy as np
+    tri = [tuple(float(x) for x in v) for v in tri]
+    n = _edge_steps(tri, step)
+    if (n,) not in _lattice:                                  # the columns of the same lattice low_points keeps under n (a pure function of n)
         uv = [(i / n, j / n) for i in range(n + 1) for j in range(n + 1 - i)]
-        _lattice[n] = np.array(uv, dtype=float)
-    uv = _lattice[n]
-    pts = a + np.outer(uv[:, 0], b - a) + np.outer(uv[:, 1], c - a)
-    h = pts[:, 1] - g
-    pts = pts[(h > HIGH) & (h < head)]
-    if not len(pts):
+        _lattice[(n,)] = (np.array([p[0] for p in uv], dtype=float), np.array([p[1] for p in uv], dtype=float))
+    u, v = _lattice[(n,)]
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = tri
+    py = ay + u * (by - ay) + v * (cy - ay)
+    keep = np.nonzero(((py - g) > HIGH) & ((py - g) < head))[0]
+    if not len(keep):
         return set()
-    sx = np.floor((pts[:, 0] + 0.5) * SUB).astype(int)
-    sz = np.floor((pts[:, 2] + 0.5) * SUB).astype(int)
+    u, v = u[keep], v[keep]
+    px = ax + u * (bx - ax) + v * (cx - ax)
+    pz = az + u * (bz - az) + v * (cz - az)
+    sx = np.floor((px + 0.5) * SUB).astype(int)
+    sz = np.floor((pz + 0.5) * SUB).astype(int)
     return set(zip(sx.tolist(), sz.tolist()))
 
 

@@ -1284,6 +1284,7 @@ fn main() {
         .init_resource::<presentation::SettledMeshes>()
         .init_resource::<presentation::BorderTrees>()
         .init_resource::<presentation::TerrainAhead>()
+        .init_resource::<presentation::Pace>()
         .init_resource::<presentation::SceneAhead>()
         .init_resource::<presentation::BorderAhead>()
         .init_resource::<presentation::Gust>()
@@ -1713,6 +1714,7 @@ fn main() {
         // #746 (Opus read): the ahead work (terrain, pieces and people, border fill) runs after everything that moves the player and marks the
         // simulation dirty (advance, field_screen::update: the chain up to persistence::update) and before the rebuild, so on a crossing's frame
         // all three see it dirty and return: that frame does only the crossing, and the ahead work for the new map starts on the next one.
+        .add_systems(Update, presentation::note_pace.after(persistence::update).before(presentation::build_ahead).before(presentation::build_ahead_scenery).before(presentation::build_ahead_border))
         .add_systems(Update, presentation::build_ahead.after(persistence::update).before(stutter_smoke::mark_rebuild_start))
         .add_systems(Update, presentation::build_ahead_scenery.after(persistence::update).before(stutter_smoke::mark_rebuild_start))
         .add_systems(Update, presentation::build_ahead_border.after(persistence::update).before(stutter_smoke::mark_rebuild_start))

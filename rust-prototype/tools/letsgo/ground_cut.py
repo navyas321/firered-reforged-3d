@@ -82,13 +82,21 @@ def walls_that_go(tris, covered, flat=0.65):
         if steep[i]:
             faces.setdefault(find(i), []).append(i)
     gone = set()
-    for members in faces.values():
-        shared = {}
-        for e, who in edges.items():
-            if any(i in members for i in who):
-                for j in who:
-                    if not steep[j]:
-                        shared.setdefault(j, []).append(max(e[0][1], e[1][1]))
+    # Each face's shared edges, in ONE pass over the edges (a face was asked of every edge, `any(i in members ...)`: faces x edges).
+    face_of = {i: find(i) for i in range(n) if steep[i]}
+    shared_by = {root: {} for root in faces}
+    for e, who in edges.items():
+        roots = {face_of[i] for i in who if steep[i]}
+        if not roots:
+            continue
+        top = max(e[0][1], e[1][1])
+        for root in roots:
+            shared = shared_by[root]
+            for j in who:
+                if not steep[j]:
+                    shared.setdefault(j, []).append(top)
+    for root, members in faces.items():
+        shared = shared_by[root]
         if not shared:
             continue
         top_edge = max(max(v) for v in shared.values())

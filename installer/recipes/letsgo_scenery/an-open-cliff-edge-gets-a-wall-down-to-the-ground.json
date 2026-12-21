@@ -1,0 +1,31 @@
+{
+  "id": "an-open-cliff-edge-gets-a-wall-down-to-the-ground",
+  "areas": [
+    "cerulean",
+    "cinnabar_island",
+    "fuchsia",
+    "lavender",
+    "pallet",
+    "route10",
+    "route15",
+    "route16",
+    "route17",
+    "route22",
+    "route23",
+    "route24",
+    "route25",
+    "route3",
+    "route4",
+    "route9",
+    "safari_zone_center",
+    "safari_zone_east",
+    "safari_zone_north",
+    "saffron",
+    "saffron_connection",
+    "ssanne_exterior",
+    "vermilion"
+  ],
+  "changes": "Where the model draws a shelf of ground over a lower one and no wall between them, the open edge showed the sky or the far world through it from a low camera (Route 4's cliff beside the cave door, Route 10 beside Rock Tunnel). The importer now lays a wall from the shelf's edge down to the ground below it, in the picture of the cliff beside it, wherever the edge faces a place one can walk to. Not on edges that already have a wall, beside water, at a ledge or under a building.",
+  "gains": "no sky seen through the cliffs of these maps",
+  "at": "1.2.2"
+}
