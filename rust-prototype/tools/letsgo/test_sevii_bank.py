@@ -82,9 +82,22 @@ class BedFloor(unittest.TestCase):
         got = wet_rules.bank_material(self.files(-0.2), 0.0, bed=True)
         self.assertEqual(got and got[1], 'grass01_com_soil01_com')
 
+    def test_a_bed_that_wears_any_other_picture_than_a_cliff_stays_as_it_is(self):
+        folder = tempfile.mkdtemp()
+        f = glb(folder, 'r_0.glb', {'soil05_com': wall(5.0, 0.0, 5.0, 1.0, 0.0, 2.0) * 3, 'grass01_com_soil01_com': quad(0.0, 0.0, 3.0, 3.0, -0.2)})
+        self.assertEqual(wet_rules.bank_material([f], 0.0, bed=True)[1], 'soil05_com')
+
     def test_the_bank_still_wears_the_cliff_and_a_bed_with_no_floor_under_the_water_wears_it_too(self):
         self.assertEqual(wet_rules.bank_material(self.files(-0.2), 0.0)[1], 'cliff07_com_grass01_com')
         self.assertEqual(wet_rules.bank_material(self.files(1.5), 0.0, bed=True)[1], 'cliff07_com_grass01_com', 'the flat ground is above the water: not a floor')
+
+
+    def test_the_setup_row_names_the_maps_whose_bed_wore_a_cliff_in_the_whole_imports_files(self):
+        # measured by the rule itself over runs/line-1221/assets/letsgo (bank_material(bed=True) against each map's bed file), read only
+        row = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
+                                          'a-river-bed-in-a-cliffs-picture-wears-the-ground-under-the-water.json'), encoding='utf-8'))
+        self.assertEqual(row['at'], '1.2.2')
+        self.assertEqual(row['areas'], ['cerulean', 'fuchsia', 'route10', 'route14', 'route16', 'route22', 'route24', 'route4'])
 
 
 if __name__ == '__main__':
