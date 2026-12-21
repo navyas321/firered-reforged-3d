@@ -111,3 +111,72 @@ def test_fall_between_two_pools():
         area_rules.cave_fall_plan(fm, pools, {}, lambda x, z: 0.0)
     high = area_rules.cave_pools(fm, {(x, 0): 1.5 for x in (1, 2, 3)} | {(x, 6): -0.5 for x in (1, 2, 3)}, lambda x, z: 0.0)
     assert area_rules.cave_fall_plan(fm, high, {}, lambda x, z: 0.0)[0]['head'] == 1.5
+
+# --- the row's map list comes from the rule (CAVE-FALLS-STAIRS part W, #1447) ---
+ROW = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery', 'cave-currents-and-falls-are-water.json')
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _before_model(fm):
+    """The water a model cave had before part W: its water letters alone."""
+    return {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'W'}
+
+
+def _before_sevii(fm):
+    """The water a Sevii-rule cave had before part W (stand_in.cave_water as it was): letters, hot springs, currents, falls on a cell that is no wall."""
+    w = len(fm['tiles'][0])
+    warps = {tuple(wp['at']) for wp in fm.get('warps', [])}
+    return {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row)
+            if (x, z) not in warps and (ch == 'W' or fm['behaviors'][z * w + x] in (0x28, 0x50, 0x51, 0x52, 0x53) or (fm['behaviors'][z * w + x] == 0x13 and ch != 'X'))}
+
+
+def _world():
+    import json
+    import game_data
+    return {m['id']: m for m in json.load(open(game_data.data_file('world.json', os.path.dirname(os.path.dirname(HERE))), encoding='utf-8'))['maps']}
+
+
+def _maps_the_rule_changes():
+    """From FireRed's own cells: every cave whose water the rule changes: a model cave (a row of the table, terraced) whose water was its letters only,
+    a cave the Sevii rules make (stand_in: Sevii caves and the rowless floors) whose water was the older definition."""
+    maps = _world()
+    rows = imp.plan()
+    out = set()
+    for mid, fm in maps.items():
+        if fm.get('map_type') != 'MAP_TYPE_UNDERGROUND':
+            continue
+        if mid in rows and imp.MAPS.get(mid, {}).get('terraced'):
+            if area_rules.cave_water(fm) != _before_model(fm):
+                out.add(mid)
+        elif mid in imp.sevii_maps(maps) or mid in imp.rowless_caves(maps):
+            if area_rules.cave_water(fm) != _before_sevii(fm):
+                out.add(mid)
+    return out
+
+
+def test_the_row_names_every_map_the_rule_changes():
+    import json
+    row = json.load(open(ROW, encoding='utf-8'))
+    changed = _maps_the_rule_changes()
+    assert changed >= {'seafoam_islands_b3f', 'seafoam_islands_b4f'}, changed
+    assert sorted(row['areas']) == sorted(changed), (row['areas'], sorted(changed))
+    assert row['at'] == '1.3.1'
+
+
+def test_no_cell_gets_two_sheets():
+    """A cell's water is drawn by ONE path: the wet rules' sheet (a model cave made from Let's Go's water) or the game's pond sheet (a cave the Sevii rules make,
+    stand_in.cave_ponds). The wet rules read the cave's currents and falls as water only in a model cave."""
+    maps = _world()
+    made_by_sevii = set(imp.sevii_maps(maps)) | set(imp.rowless_caves(maps))
+    for mid, fm in maps.items():
+        if fm.get('map_type') != 'MAP_TYPE_UNDERGROUND':
+            continue
+        wet = imp.wet_map(mid, fm)
+        if mid in made_by_sevii:
+            assert wet is fm, f'{mid}: the Sevii rules draw its water as ponds; the wet rules must not lay a sheet on those cells too'
+        elif imp.MAPS.get(mid, {}).get('terraced'):
+            assert wet['tiles'] == area_rules.cave_wet(fm)['tiles']
+        else:
+            assert wet is fm
+    assert imp.wet_map('seafoam_islands_b3f', maps['seafoam_islands_b3f']) is not maps['seafoam_islands_b3f']
+    assert imp.wet_map('seafoam_islands_b4f', maps['seafoam_islands_b4f']) is maps['seafoam_islands_b4f']
