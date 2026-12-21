@@ -171,6 +171,8 @@ const F_POOL: u32 = 33554432u;
 const F_CARD: u32 = 67108864u;
 // A flat ground or paving piece (letsgo_material.rs F_FLAT): the camera-line fade below never thins it.
 const F_FLAT: u32 = 134217728u;
+// A Let's Go hedge (letsgo_material.rs F_HEDGE, FieldTreeShader01): its cards take the material's rim colour (foliage_shading).
+const F_HEDGE: u32 = 268435456u;
 // The same bit marks exactly the Pokemon materials (letsgo_material::keeps_painted_darks: kind CHAR, a shader starting "Poke"):
 // the colour-pop rule below is theirs.
 const F_POKEMON: u32 = 262144u;
@@ -347,7 +349,14 @@ fn foliage_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     // As bright as the scene's sun-lit white makes the texture (no extra gain: the material's tune is for
     // people and Pokemon).
     let level = l.full / lg.light_ref * FOLIAGE_GAIN;
-    return (col * lit + sdw * (1.0 - lit)) * level;
+    var seen = (col * lit + sdw * (1.0 - lit)) * level;
+    if ((lg.flags & F_HEDGE) != 0u) {
+        // vp-hedge-cards: a hedge's picture has no baked ramp, so its cards are the dark atlas; the file's own rim colour (yellow-green) is
+        // added at the edge facing away, as the character rim is, at the leaf's own level (both faces of a card count).
+        let ndv = saturate(abs(dot(p.N, pbr_input.V)));
+        seen = seen + col * lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * clamp(lg.rim.x, 0.0, 1.0) * level;
+    }
+    return seen;
 }
 
 // An eye (BL-3222) keeps its painted darks: the rim adds the same light to a near-black pupil as to a bright iris,

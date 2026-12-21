@@ -55,7 +55,7 @@ import tile_clip  # noqa: E402
 import door_table_file  # noqa: E402
 import step_clock  # noqa: E402
 import import_cache  # noqa: E402
-from ledge_rule import CLIFF_MATERIAL, LEDGE_DROPS, ledge_edge_falls, ledge_stepped, model_steps, spanning_ledge_cells, town  # noqa: E402  (R24: the one ledge rule, shared with tools/world_gaps_report.py)
+from ledge_rule import CLIFF_MATERIAL, LEDGE_DROPS, ledge_edge_falls, ledge_step_off_the_face, ledge_stepped, model_steps, spanning_ledge_cells, town  # noqa: E402  (R24: the one ledge rule, shared with tools/world_gaps_report.py)
 
 def scene_convert(*args, **kwargs):
     """gf2glb.convert for a map's scenes (args: the model, its textures, the file to write)."""
@@ -737,8 +737,9 @@ def ledge_ground(fm, grid, res, log=print):
     half) are the only cells a town's ledge changes."""
     w, hh = len(fm['tiles'][0]), len(fm['tiles'])
     # R24 (F2): the one rule, whole jump, every map; BUG-247379e8: and the ground falls across the jump edge where the face is drawn (not in a
-    # town: its ledge is the kit's raised ledge, built only where the model has no step of its own, #755)
-    todo = [(x, z, d) for x, z, d in ledge_cells(fm) if not ledge_stepped(res, grid, x, z, d) or (not town(fm) and not ledge_edge_falls(res, grid, x, z, d))]
+    # town: its ledge is the kit's raised ledge, built only where the model has no step of its own, #755); part 2 (a): and a whole step of the ground
+    # lies outside the face quads (the fall across them is under LIP_MIN_DROP, the game draws no lip there)
+    todo = [(x, z, d) for x, z, d in ledge_cells(fm) if not ledge_stepped(res, grid, x, z, d) or (not town(fm) and (not ledge_edge_falls(res, grid, x, z, d) or ledge_step_off_the_face(res, grid, x, z, d, LIP_MIN_DROP)))]
     if not todo:
         return 0
     old = [row[:] for row in grid]
@@ -2468,7 +2469,10 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False, ta
         return None      # D-595: every candidate was tried, fitted or logged as a stand-in for its building
     if own and best is not None:
         log(f'entry {entry["at"]} ({entry["kind"]}): its own building keeps {len(best["cells"])} cell(s) one walks on under its walls at its best scale {best["scale"]}: {best["cells"][:6]}')
-    if landmark(entry) and best is not None:
+    if own and best is not None:
+        # vp-cobble-blocks (D-1278): D-617 for every map, not the pinned rule alone: the entry's own building at its best fit, the cells it still keeps listed,
+        # is drawn at FireRed's entry wherever its door stood in Let's Go's (Route 2's south gate house, the door 4.9 tiles off the entry, keeps two cells
+        # beside its way out and was left to FireRed's kit body and a ring of cobble cubes); `best` keeps none of the way out's cells (`way_out`).
         return best
     return None
 
@@ -4587,6 +4591,14 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         heights['cover'][z][x] = 0.0
     if bare_fence:
         log(f'{mid}: {len(bare_fence)} fence cell(s) FireRed blocks that nothing drawn touches were held covered by a box: uncovered so the fence fill is planned')
+    # vp-fence-doubled (D-1273, G9): a fence the model draws on or beside a cell FireRed gives a fence IS that cell's fence, whichever FireRed metatile it is
+    # (world_fit.line_pieces fits only FireRed's five): the fill stood a second line half a tile off Route 2's (16..21,26).
+    model_fence = area_rules.fence_cells_a_model_fence_stands_on(
+        fm, heights['cover'], [tuple((v[0], v[2]) for v in t) for p, t in node_tris if 'fence' in p.lower()])
+    for x, z in model_fence:
+        heights['cover'][z][x] = 1.0
+    if model_fence:
+        log(f'{mid}: {len(model_fence)} fence cell(s) FireRed blocks that the models own fence stands on are covered by it: the fence fill plans nothing there')
     # D-260: a blocked cell whose side one meets it from shows nothing there is under half covered, whatever the rest of the cell holds:
     # it gets a thing of the area's own below, like a cell the models leave bare. Cells that are fully covered by what they are (fence,
     # sign, building, bridge rail: cover 1.0 above) count whole.

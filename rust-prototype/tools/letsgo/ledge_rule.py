@@ -38,6 +38,16 @@ def ledge_edge_falls(res, grid, x, z, d):
     return sample(res, grid, x + d[0] * 0.25, z + d[1] * 0.25) > sample(res, grid, x + d[0] * 0.75, z + d[1] * 0.75)
 
 
+def ledge_step_off_the_face(res, grid, x, z, d, step):
+    """Ledge slabs part 2 (a): the ground falls a whole step (`step`, the game's LIP_MIN_DROP, the least fall it draws a ledge's lip over) from the
+    ledge cell's middle to the middle of the cell it is jumped onto, but less than a step across the jump edge where the game's face stands: the
+    step lies outside the face quads (before or after them), so the face stands on a near-level strip with no lip. A fall under a step in all is a
+    gentle slope, which R24 does not read as a ledge: not this."""
+    whole = sample(res, grid, x, z) - sample(res, grid, x + d[0], z + d[1])
+    at_edge = sample(res, grid, x + d[0] * 0.25, z + d[1] * 0.25) - sample(res, grid, x + d[0] * 0.75, z + d[1] * 0.75)
+    return whole >= step and at_edge < step
+
+
 def town(fm):
     """D-740: FireRed's own map type says a town: its one-way ledges are short pieces in the streets, never a step of the whole map."""
     return fm.get('map_type') == 'MAP_TYPE_TOWN'
