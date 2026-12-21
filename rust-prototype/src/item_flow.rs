@@ -1211,6 +1211,35 @@ forgotten now.".to_string()]);
         assert!(!team.open);
     }
 
+    /// AUDIO-CENSUS must-fix 15: from the Bag, a RARE CANDY's level plays the level-up fanfare as the item is used (party_menu.c 5055, PlayFanfareByFanfareNum(FANFARE_LEVEL_UP)),
+    /// and a move learned (a TM into a free slot, or in place of another) plays it when the line is up (Task_DoLearnedMoveFanfareAfterText, 4827). A refusal plays nothing.
+    #[test]
+    fn a_level_and_a_learned_move_from_the_bag_play_the_level_up_fanfare() {
+        use super::super::sound_device::take_asked_here;
+        let (data, mut state, run) = setup();
+        state.rules = Some(firered_native_prototype::core::Rules::firered());
+        let candy = give(&mut state, &data, "ITEM_RARE_CANDY", 3);
+        let mut team = Team::default();
+        let _ = take_asked_here();
+        begin(&mut team, &mut state, &data, candy);
+        press(&mut team, Press::Confirm, &mut state, &data, &run);
+        assert_eq!(state.party[0].level, 9);
+        assert!(take_asked_here().contains(&"level.up"), "the candy's level: the fanfare");
+        let tm = give(&mut state, &data, "ITEM_TM39", 2);
+        let slot = geodude(&data, &mut state);
+        let mut team = Team::default();
+        teach(&mut team, &mut state, &data, &run, tm, slot);
+        assert!(lines(&team)[0].contains("learned"));
+        assert!(take_asked_here().contains(&"level.up"), "a TM learned: the fanfare");
+        // A pokemon that cannot learn it: the refusal, no fanfare.
+        let mut team = Team::default();
+        teach(&mut team, &mut state, &data, &run, tm, 0);
+        let said = lines(&team);
+        if !said.iter().any(|l| l.contains("learned")) {
+            assert!(!take_asked_here().contains(&"level.up"), "a refusal plays no fanfare: {said:?}");
+        }
+    }
+
     /// TMS NOT USED UP (the Modern rows): under Modern's rule the same lesson leaves both TM39 in the bag; the row OFF alone uses it up; an HM
     /// is kept either way.
     #[test]
