@@ -48,6 +48,7 @@ import room_cover  # noqa: E402
 import scene_fit  # noqa: E402
 import scene_ground  # noqa: E402
 import scene_pieces  # noqa: E402
+import tile_colour  # noqa: E402
 import world_fit  # noqa: E402
 import gfpak  # noqa: E402
 import scenery_kinds  # noqa: E402
@@ -3402,7 +3403,22 @@ def porthole_piece(out, w, d):
                              ("glass", (0.20, 0.34, 0.48, 1.0), [("disc", 0.0, cy, 0.0, glass, depth + 0.012, 20)])])
 
 
-def machine_piece(out, w, d):
+def tone(colour, default, k=1.0):
+    """furn-made-by-rule (owner pick 12-21 16:29): a made piece's colour is FireRed's own, the mean of the metatile picture on its cell (`tile_colour.cell_rgb`), `k` lighter or darker for a
+    part of the piece; with no tile colour (None) the maker's own default."""
+    if colour is None:
+        return default
+    return tuple(min(1.0, c * k) for c in colour) + (1.0,)
+
+
+def cell_tone(proto, fr, cells):
+    """The tile colour of the first of a piece's `cells` on map `fr` (None where its picture is all clear or there is no map)."""
+    if not fr or not cells:
+        return None
+    return tile_colour.cell_rgb(proto, fr, tuple(cells[0]))
+
+
+def machine_piece(out, w, d, colour=None):
     """kp-room-furniture: a machine made by rule where the room's own model has none (the Vermilion Gym): a grey cabinet on FireRed's cells (`w` x `d`
     cells less a hand's width each side), a dark panel with a lit strip on its south face, a vent on top. Floor at y = 0, one cell to a metre."""
     hx, hz, h = max(w - 0.2, 0.3) / 2, max(d - 0.2, 0.3) / 2, 1.1
@@ -3410,11 +3426,11 @@ def machine_piece(out, w, d):
     panel = [((-hx * 0.8, h * 0.45, hz), (hx * 0.8, h * 0.85, hz + 0.02))]
     strip = [((-hx * 0.6, h * 0.55, hz + 0.02), (hx * 0.6, h * 0.62, hz + 0.03))]
     top = [((-hx * 0.5, h, -hz * 0.5), (hx * 0.5, h + 0.06, hz * 0.5))]
-    return _made_parts(out, [("body", (0.62, 0.64, 0.68, 1.0), body), ("panel", (0.12, 0.14, 0.18, 1.0), panel),
+    return _made_parts(out, [("body", tone(colour, (0.62, 0.64, 0.68, 1.0)), body), ("panel", (0.12, 0.14, 0.18, 1.0), panel),
                              ("strip", (0.45, 0.95, 0.60, 1.0), strip), ("vent", (0.30, 0.32, 0.36, 1.0), top)])
 
 
-def firstaid_piece(out, w, d):
+def firstaid_piece(out, w, d, colour=None):
     """The Pokemon Centers' first-aid box (FireRed's red-cross box on the counter; Let's Go has none, D-1288 drew nothing, the owner 16:15 reversed it): made by rule on
     its cell, a white case 0.6 of the cell wide and 0.3 high standing on the counter (0.9 up), a red cross on its south face and a darker lid. `w`, `d` are the cells."""
     hx, hz = min(max(w, 1.0) * 0.3, 0.4), min(max(d, 1.0) * 0.2, 0.3)
@@ -3422,10 +3438,10 @@ def firstaid_piece(out, w, d):
     case = [((-hx, y0, -hz), (hx, y1, hz))]
     lid = [((-hx * 1.04, y1, -hz * 1.04), (hx * 1.04, y1 + 0.03, hz * 1.04))]
     cross = [((-0.04, y0 + 0.05, hz), (0.04, y1 - 0.05, hz + 0.01)), ((-0.11, y0 + 0.11, hz), (0.11, y0 + 0.19, hz + 0.01))]
-    return _made_parts(out, [("case", (0.93, 0.93, 0.90, 1.0), case), ("lid", (0.70, 0.70, 0.68, 1.0), lid), ("cross", (0.80, 0.10, 0.10, 1.0), cross)])
+    return _made_parts(out, [("case", tone(colour, (0.93, 0.93, 0.90, 1.0), 1.1), case), ("lid", tone(colour, (0.70, 0.70, 0.68, 1.0), 0.75), lid), ("cross", (0.80, 0.10, 0.10, 1.0), cross)])
 
 
-def elevator_door_piece(out, w, d):
+def elevator_door_piece(out, w, d, colour=None):
     """furn-made-by-rule (cause D's last step): an elevator's doors where the building's model has none (or none passes K3): a steel frame and two sliding leaves, across the
     wider side of its cells (`w` x `d`, three of them in the department stores), 2.1 high. Faces south (+z); a side turns it."""
     span = min(max(w, d), 3.0)
@@ -3433,10 +3449,10 @@ def elevator_door_piece(out, w, d):
     frame = [((-hx - 0.06, 0.0, -t), (-hx, 2.1, t)), ((hx, 0.0, -t), (hx + 0.06, 2.1, t)), ((-hx - 0.06, 2.04, -t), (hx + 0.06, 2.1, t))]
     leaves = [((-hx, 0.0, -t * 0.6), (-0.01, 2.04, t * 0.6)), ((0.01, 0.0, -t * 0.6), (hx, 2.04, t * 0.6))]
     seam = [((-0.01, 0.0, t * 0.6), (0.01, 2.04, t * 0.6 + 0.01))]
-    return _made_parts(out, [("frame", (0.30, 0.31, 0.34, 1.0), frame), ("leaf", (0.72, 0.74, 0.78, 1.0), leaves), ("seam", (0.22, 0.23, 0.25, 1.0), seam)])
+    return _made_parts(out, [("frame", tone(colour, (0.30, 0.31, 0.34, 1.0), 0.6), frame), ("leaf", tone(colour, (0.72, 0.74, 0.78, 1.0)), leaves), ("seam", tone(colour, (0.22, 0.23, 0.25, 1.0), 0.4), seam)])
 
 
-def barrel_piece(out, w, d):
+def barrel_piece(out, w, d, colour=None):
     """furn-made-by-rule: a barrel made by rule where no part of Let's Go's is one (the S.S. Anne's deck): a wooden drum on its cell (0.85 of the smaller side), three iron
     hoops, a lid. Floor at y = 0, one cell to a metre."""
     r = max(min(w, d) * 0.85, 0.3) / 2
@@ -3444,25 +3460,28 @@ def barrel_piece(out, w, d):
     body = [((-r, 0.0, -r), (r, h, r))]
     hoops = [((-r * 1.03, y, -r * 1.03), (r * 1.03, y + 0.05, r * 1.03)) for y in (0.1, 0.43, 0.75)]
     lid = [((-r * 0.9, h, -r * 0.9), (r * 0.9, h + 0.03, r * 0.9))]
-    return _made_parts(out, [("wood", (0.45, 0.30, 0.16, 1.0), body), ("hoop", (0.25, 0.25, 0.27, 1.0), hoops), ("lid", (0.55, 0.38, 0.22, 1.0), lid)])
+    return _made_parts(out, [("wood", tone(colour, (0.45, 0.30, 0.16, 1.0)), body), ("hoop", tone(colour, (0.25, 0.25, 0.27, 1.0), 0.5), hoops), ("lid", tone(colour, (0.55, 0.38, 0.22, 1.0), 1.15), lid)])
 
 
-def crate_piece(out, w, d):
+def crate_piece(out, w, d, colour=None):
     """furn-made-by-rule: a crate (or a stack of them over `w` x `d` cells) made by rule: a wooden box 0.9 high on the cells less a hand's width, a darker batten round its
     top and foot. Floor at y = 0."""
     hx, hz, h = max(w - 0.08, 0.3) / 2, max(d - 0.08, 0.3) / 2, 0.9
     body = [((-hx, 0.0, -hz), (hx, h, hz))]
     battens = [((-hx * 1.02, y, -hz * 1.02), (hx * 1.02, y + 0.06, hz * 1.02)) for y in (0.0, h - 0.06)]
-    return _made_parts(out, [("planks", (0.62, 0.46, 0.27, 1.0), body), ("batten", (0.38, 0.27, 0.15, 1.0), battens)])
+    return _made_parts(out, [("planks", tone(colour, (0.62, 0.46, 0.27, 1.0)), body), ("batten", tone(colour, (0.38, 0.27, 0.15, 1.0), 0.6), battens)])
 
 
-def block_piece(out, w, d):
+def block_piece(out, w, d, colour=None):
     """furn-made-by-rule: a kind no rule gives a shape of its own (a counter-height cabinet) is made as a plain case on its cells, 0.9 high: a piece of furniture standing on
     FireRed's cells, never nothing and never the wall's block."""
     hx, hz, h = max(w - 0.1, 0.3) / 2, max(d - 0.1, 0.3) / 2, 0.9
     body = [((-hx, 0.0, -hz), (hx, h, hz))]
     top = [((-hx * 1.02, h, -hz * 1.02), (hx * 1.02, h + 0.04, hz * 1.02))]
-    return _made_parts(out, [("case", (0.66, 0.60, 0.50, 1.0), body), ("top", (0.48, 0.43, 0.36, 1.0), top)])
+    return _made_parts(out, [("case", tone(colour, (0.66, 0.60, 0.50, 1.0)), body), ("top", tone(colour, (0.48, 0.43, 0.36, 1.0), 0.75), top)])
+
+
+COLOURED = ("machine", "statue", "firstaid", "barrel", "crate", "block", "elevator")      # the makers that take FireRed's tile colour (the S1 door and porthole, and the beam, keep their own)
 
 
 def made_how_for(kind):
@@ -3483,14 +3502,14 @@ def made_how_for(kind):
     return "block"
 
 
-def statue_piece(out, w, d):
+def statue_piece(out, w, d, colour=None):
     """kp-room-furniture: a statue made by rule where the room's own model has none (the Trainer Tower lobby's, on its plinth): a stone plinth on FireRed's
     cells (`w` x `d` cells less a hand's width), a stone figure on it, shoulders and head, a metre and a half over the plinth. Floor at y = 0."""
     hx, hz = max(w - 0.2, 0.3) / 2, max(d - 0.2, 0.3) / 2
     plinth = [((-hx, 0.0, -hz), (hx, 0.45, hz))]
     fx, fz = min(hx, hz) * 0.5, min(hx, hz) * 0.35
     figure = [((-fx, 0.45, -fz), (fx, 1.35, fz)), ((-fx * 1.3, 1.0, -fz), (fx * 1.3, 1.35, fz)), ((-fx * 0.45, 1.35, -fz * 0.8), (fx * 0.45, 1.75, fz * 0.8))]
-    return _made_parts(out, [("plinth", (0.58, 0.56, 0.52, 1.0), plinth), ("figure", (0.72, 0.70, 0.66, 1.0), figure)])
+    return _made_parts(out, [("plinth", tone(colour, (0.58, 0.56, 0.52, 1.0), 0.8), plinth), ("figure", tone(colour, (0.72, 0.70, 0.66, 1.0), 1.1), figure)])
 
 
 def glb_box(path):
@@ -3553,7 +3572,7 @@ def leave_out_nodes(path, pattern=LOOSE_DECK, names=()):
 DECK_SIDE_TURN = {"south": 0, "east": 90, "north": 180, "west": 270}      # a made piece faces south (+z); the turn about y that has it face its side (the game turns it about its cells' middle)
 
 
-def deck_pieces(dst, dest, map_name, plan, kinds, log, turn=0):
+def deck_pieces(dst, dest, map_name, plan, kinds, log, turn=0, colour_of=None):
     """Deck rule 3: FireRed's plan pieces (tables, crates, barrels...) cut from the scene's own parts, one glb each, placed by FireRed's cell
     (`scene_pieces`) over the scene file `dst` BEFORE its parts are left out (`leave_out_nodes`); `turn` is the scene's turn to FireRed's cells. A piece with no part of its kind in this scene is listed
     in the log, never guessed. Returns the manifest list (`deck_pieces`)."""
@@ -3574,8 +3593,9 @@ def deck_pieces(dst, dest, map_name, plan, kinds, log, turn=0):
         how = (kinds or {}).get(x["kind"], {}).get("made") or made_how_for(x["kind"])
         name = f"{map_name}_made_{j:02d}_{re.sub(r'[^a-z0-9]+', '_', x['kind'].lower())}.glb"
         w, d = x["size"]
-        {"door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
-         "crate": crate_piece, "block": block_piece, "beam": beam_piece, "elevator": elevator_door_piece}[how](os.path.join(dest, name), w, d)
+        maker = {"door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
+                 "crate": crate_piece, "block": block_piece, "beam": beam_piece, "elevator": elevator_door_piece}[how]
+        maker(os.path.join(dest, name), w, d, **({"colour": colour_of(x["cells"])} if colour_of and how in COLOURED else {}))
         cells = x["cells"]
         at = [(min(c[0] for c in cells) + max(c[0] for c in cells)) / 2, (min(c[1] for c in cells) + max(c[1] for c in cells)) / 2]
         out.append({"kind": x["kind"], "cells": cells, "part": "made:" + how, "at": at, "turn": DECK_SIDE_TURN.get(x.get("side", "south"), 0), "scale": 1.0,
@@ -3585,7 +3605,7 @@ def deck_pieces(dst, dest, map_name, plan, kinds, log, turn=0):
     return out
 
 
-def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, corrections=(), kinds=None):
+def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, corrections=(), kinds=None, proto=None):
     """A room drawn as ONE whole scene (rooms.json `"scene": true`: the S.S. Anne's deck, an open-air scene and not a closed
     room): the Let's Go model converted whole to `rooms/<map>_scene.glb`, one cell to 100 of its units, and its manifest entry:
     no floor, wall or pieces. `at` is where the scene's origin stands from the map's own origin, in cells: its middle over the
@@ -3615,7 +3635,7 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
     else:
         t, ax, az, covered, total = 0, w / 2 - (lo[0] + hi[0]) / 2 / UNIT, h / 2 - (lo[2] + hi[2]) / 2 / UNIT, 0, len(walk)
     turn = t if turn is None else turn
-    pieces = deck_pieces(whole, dest, room["map"], plan, kinds, log, turn)
+    pieces = deck_pieces(whole, dest, room["map"], plan, kinds, log, turn, colour_of=(lambda cells: cell_tone(proto, fr, cells)) if proto else None)
     left += leave_out_nodes(dst, names={x["part"] for x in pieces})      # a part a piece was cut from is not drawn in the whole scene too
     if anim:
         anim = material_anim.keep_drawn(anim, dst, log)      # the clip only names materials a mesh of the finished scene draws
@@ -3966,7 +3986,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             if fr is None:
                 log(f"rooms: {name}: not in the game's world import; not built")
                 continue
-            manifest["rooms"][name] = scene_room(romfs, room, fr, dest, work, log, plan=plans.get(name), table=table, corrections=rooms_data["corrections"], kinds=table["kinds"])
+            manifest["rooms"][name] = scene_room(romfs, room, fr, dest, work, log, plan=plans.get(name), table=table, corrections=rooms_data["corrections"], kinds=table["kinds"], proto=proto)
             continue
         if room.get("status"):
             log(f"rooms: {name}: not built (status): {room['status']}")
@@ -4562,7 +4582,9 @@ def make_rooms(run, rooms, log=print, announce=None):
             bw, bd = want_of.get(kind, want[:2])
             file = f"{stem}_{re.sub(r'[^a-z0-9]+', '_', kind.lower())}.glb"
             how = made_how(rooms_data, name, kind) or made_by_how.get(kind) or scoped(table["kinds"][kind], name)["made"]
-            size, ys = {"beam": beam_piece, "door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece, "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece}[how](os.path.join(dest, file), bw, bd)
+            maker = {"beam": beam_piece, "door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece, "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece}[how]
+            tint = cell_tone(proto, world.get(name), next((p["cells"] for p in plans[name] if p["kind"] == kind), None))
+            size, ys = maker(os.path.join(dest, file), bw, bd, **({"colour": tint} if how in COLOURED else {}))
             entry["pieces"][kind] = {"path": "letsgo/rooms/" + file, "source": "made:" + how,
                                      "found": ("made by rule (RC-28): Let's Go's Gym has no beam part" if how == "beam" else
                                                f"made by rule (kp-room-furniture): the room's own model has no {how} part, and none is taken from another room" if how in ("machine", "statue") else
