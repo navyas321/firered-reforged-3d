@@ -32,6 +32,12 @@ if os.environ.get('FAKE_SIGNAL') == '1':
     json.dump({'models': []}, open(os.path.join(out, m + '_kept.json'), 'w'))
     json.dump(edge, open(os.path.join(out, m + '_edge.json'), 'w'))
     open(os.path.join(out, m + '_edge.done'), 'w').close()
+# FAKE_HOLD_<map>: stay running until that map has begun (the ORDER the test pins: "it began before this one ended", not a clock: a loaded machine
+# takes longer than any fixed end_after to start the next part). 120 s is only the stop for a part that never comes.
+held = os.environ.get('FAKE_HOLD_' + m)
+stop = time.time() + 120
+while held and not os.path.exists(os.path.join(os.environ['FAKE_LOG'], held + '.began')) and time.time() < stop:
+    time.sleep(0.05)
 time.sleep(end_after)
 if os.environ.get('FAKE_ORPHAN') == '1':      # a pool worker: holds this part's output pipe, carries the parent id on its command line
     import subprocess; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)', 'parent_pid=%d' % os.getpid()])
@@ -107,7 +113,7 @@ def test_a_whole_run_with_no_keep_starts_its_parts_as_before():
 
 
 def test_a_map_beside_an_earlier_one_starts_after_its_edge_signal_and_before_the_earlier_part_ends():
-    r = run([['a'], ['b']], {'b': {'a'}}, env={'FAKE_a': '0.5,2.5,0'})
+    r = run([['a'], ['b']], {'b': {'a'}}, env={'FAKE_a': '0.5,0,0', 'FAKE_HOLD_a': 'b'})
     assert r['err'] is None
     assert r['began']('b') > r['began']('a') + 0.4, 'not before the signal (0.5 s)'
     assert r['began']('b') < r['ended']('a'), 'before the earlier part ends'
@@ -128,7 +134,7 @@ def test_with_the_switch_off_the_start_order_is_todays_exactly():
     for switch, early in (('0', False), ('1', True)):
         os.environ['FR3D_FIELD_EDGE_EARLY'] = switch      # the parent reads the switch
         try:
-            r = run([['a'], ['b'], ['c']], {'b': {'a'}, 'c': {'b'}}, env={'FAKE_a': '0.4,1.2,0', 'FAKE_b': '0.4,1.2,0'})
+            r = run([['a'], ['b'], ['c']], {'b': {'a'}, 'c': {'b'}}, env=dict({'FAKE_a': '0.4,1.2,0', 'FAKE_b': '0.4,1.2,0'}, **({'FAKE_HOLD_a': 'b', 'FAKE_HOLD_b': 'c', 'FAKE_a': '0.4,0,0', 'FAKE_b': '0.4,0,0'} if early else {})))      # on: each holds until the next has begun, no clock
         finally:
             del os.environ['FR3D_FIELD_EDGE_EARLY']
         assert r['err'] is None
@@ -264,7 +270,7 @@ def test_an_update_asks_keep_for_a_reader_at_the_edge_signal_with_the_running_pa
     def setup(out):
         json.dump({'res': 4, 'grid': [[9.0]], 'holes': ['0']}, open(os.path.join(out, 'a_height.json'), 'w'))
         json.dump({'a': {'heights': 'a_height.json'}}, open(os.path.join(out, 'scenery.json'), 'w'))
-    r = run([['a'], ['b']], {'b': {'a'}}, env={'FAKE_a': '0.5,2.5,0'}, setup=setup, keep=keep)
+    r = run([['a'], ['b']], {'b': {'a'}}, env={'FAKE_a': '0.5,0,0', 'FAKE_HOLD_a': 'b'}, setup=setup, keep=keep)
     assert r['err'] is None
     ask_b = [x for x in asked if x[0] == ['b']]
     assert len(ask_b) == 1 and ask_b[0][1] == {'a'} and set(ask_b[0][2]) == {'a'}, asked
@@ -364,7 +370,7 @@ def test_case1_a_reader_kept_for_a_change_it_does_not_read_does_not_hide_the_cha
     old_a = dict(OLD_SAME, grid=[[1.5, 7.7], [3.5, 4.5]])      # the right column differs from what a becomes, the bottom row does not
     write_old(u.out, {'a': old_a, 'b': OLD_SAME, 'c': OLD_SAME})
     old_b = {n: open(os.path.join(u.out, n), 'rb').read() for n in u.files() if n.startswith('b_')}
-    r = u.go(['a'], env={'FAKE_a': '0.4,2.0,0'})
+    r = u.go(['a'], env={'FAKE_a': '0.4,0,0', 'FAKE_HOLD_a': 'c'})
     assert r['err'] is None
     assert r['c'].kept == ['b'] and r['c'].made_again == ['c'], (r['c'].kept, r['c'].made_again)
     asked = {a[0][0]: a for a in r['asks']}
@@ -383,7 +389,7 @@ def test_case2_a_reader_is_decided_from_the_map_before_it_as_that_map_is_in_this
     final), is made again, and starts from the snapshot, not from b's old file."""
     u = Update(monkeypatch)
     write_old(u.out, {'a': OLD_OTHER, 'b': OLD_OTHER, 'c': OLD_SAME})
-    r = u.go(['a'], env={'FAKE_a': '0.4,0.6,0', 'FAKE_b': '0.4,2.0,0'})
+    r = u.go(['a'], env={'FAKE_a': '0.4,0.6,0', 'FAKE_b': '0.4,0,0', 'FAKE_HOLD_b': 'c'})
     assert r['err'] is None
     assert r['c'].made_again == ['b', 'c'], r['c'].made_again
     ask_c = [a for a in r['asks'] if a[0] == ['c']]
@@ -437,7 +443,7 @@ def test_case5_a_reader_seeds_from_the_running_part_s_snapshot_even_when_the_fol
     def setup(out):
         json.dump({'res': 4, 'grid': [[9.0]], 'holes': ['0']}, open(os.path.join(out, 'a_height.json'), 'w'))
         json.dump({'a': {'heights': 'a_height.json'}}, open(os.path.join(out, 'scenery.json'), 'w'))
-    r = run([['a'], ['b']], {'b': {'a'}}, env={'FAKE_a': '0.5,2.0,0'}, setup=setup)
+    r = run([['a'], ['b']], {'b': {'a'}}, env={'FAKE_a': '0.5,0,0', 'FAKE_HOLD_a': 'b'}, setup=setup)
     assert r['err'] is None and r['began']('b') < r['ended']('a')
     assert json.loads(r['seeded']('b')['a'])['grid'] == [[1.5, 2.5], [3.5, 4.5]]
     # a released map: in the manifest, in no part, its file in the folder: read from the folder
@@ -482,7 +488,7 @@ def test_e1_an_update_in_which_every_dependent_map_is_named_levels_the_reader_to
     `n in base_entries` clause sent it to the folder, which has no height file of a: b was made with its border to a not levelled."""
     def setup(out):
         json.dump({'a': {'heights': 'a_height.json'}, 'b': {'heights': 'b_height.json'}}, open(os.path.join(out, 'scenery.json'), 'w'))      # entries held, files cleared
-    r = run([['a'], ['b']], {'b': {'a'}}, env={'FAKE_a': '0.5,2.5,0'}, setup=setup)
+    r = run([['a'], ['b']], {'b': {'a'}}, env={'FAKE_a': '0.5,0,0', 'FAKE_HOLD_a': 'b'}, setup=setup)
     assert r['err'] is None
     assert r['began']('b') < r['ended']('a'), 'b started at a\'s signal'
     assert 'a' in r['seeded']('b'), 'b is seeded with a height file of a'

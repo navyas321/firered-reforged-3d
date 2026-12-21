@@ -96,7 +96,8 @@ _R17_STRIP_ROWS.update({z: (10, 11, 12) for z in (72, 73, 78, 79, 84, 85, 90, 91
 _R17_X17_ROWS = (72, 73, 78, 79, 84, 85, 90, 91)
 _R17_GROUND_X17 = "the model's road has no ground under all of the cell's height samples (rows 72-91 in pairs, x 17: listed by the v0.19.4 report, no cause measured beyond that)"
 _R17_NO_GROUND = {
-    **{(x, z): _R17_GROUND_END for z in range(4) for x in range(2, 15)},
+    **{(x, z): _R17_GROUND_END for z in range(2) for x in range(2, 15)},      # rows 2 and 3: Let's Go's own paving covers them (#1428) but for the five below
+    **{(x, 2): _R17_GROUND_END for x in range(10, 15)},
     **{(x, 158): _R17_GROUND_END for x in (8, 9, 10, 11, 13, 14, 15, 16)},
     **{(x, 159): _R17_GROUND_END for x in range(8, 17)},
     **{(x, z): _R17_GROUND_STRIP for z, xs in _R17_STRIP_ROWS.items() for x in xs},
@@ -3056,11 +3057,12 @@ def lane_census(mid, fm, table, rail_fenced, holes, res, log=print, filled=(), d
         report.append(f"{len(no_fence)} rail cell(s) with no fence {[list(c) for c in no_fence]}")
     if no_ground:
         report.append(f"{len(no_ground)} lane cell(s) with no Let's Go ground {[list(c) for c in no_ground]}")
-    if stale:
+    misses = len(report)
+    if stale:      # a name too many takes nothing away from the map: said, never a stop (12-21: it stopped a whole import after #1428 closed 21 of the holes)
         report.append(f"{len(stale)} cell(s) let off in MAPS that do not miss (take them out) {[list(c) for c in stale]}")
     for line in report:
         log(f"{mid}: lane census REPORT: {line}")
-    if report:
+    if misses:
         raise RuntimeError(f"{mid}: the lane census failed: " + '; '.join(report))
     return report
 
@@ -3432,7 +3434,9 @@ _TREE_RUN = None      # a tree-cut worker's own Models and the released maps' ro
 
 def _tree_start(romfs, work, fms):
     global _TREE_RUN
-    _TREE_RUN = (Models(romfs, os.path.join(work, 'treecut-%d' % os.getpid())), fms)
+    own = os.path.join(work, 'treecut-%d' % os.getpid())
+    os.makedirs(own, exist_ok=True)      # Models.get writes the model's file there
+    _TREE_RUN = (Models(romfs, own), fms)
 
 
 def _tree_unit(unit):
