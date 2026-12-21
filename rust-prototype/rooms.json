@@ -356,6 +356,9 @@
 ],
  "made_by_rule": [
   {"map": "TrainerTower_Lobby", "kind": "statue", "how": "statue", "why": "kp-room-furniture: the lobby's own model has no statue part (it holds fountain_L and fountain_R, which stand as the model has them); the Champion room's statue, pinned there from the release, was a stand-in from another room. The statue is made by rule on its plinth cell."},
-  {"map": "VermilionCity_Gym", "kind": "machine", "how": "machine", "why": "kp-room-furniture: the gym's own model has no machine part; the search took the Trainer Tower's machine_08 ('anywhere', worst 0.55), a stand-in from another room with a part hung 0.63 to 1.59 m up. The machine is made by rule on FireRed's cells."}
+  {"map": "VermilionCity_Gym", "kind": "machine", "how": "machine", "why": "kp-room-furniture: the gym's own model has no machine part; the search took the Trainer Tower's machine_08 ('anywhere', worst 0.55), a stand-in from another room with a part hung 0.63 to 1.59 m up. The machine is made by rule on FireRed's cells."},
+  {"map": "Route5_PokemonDayCare", "kind": "PC", "how": "pc", "why": "rooms-wrong-furniture: the Day Care's own model has no computer part; the search took Cerulean's computer with its desk (r025r01 pc01 + bm_desk02), a stand-in from another house. It is made by rule on FireRed's cells, never cut from another room"},
+  {"map": "Route5_PokemonDayCare", "kind": "table", "how": "table", "why": "rooms-wrong-furniture: the Day Care's own model has no table part; the search took Pewter's house table (t004r01 bm_table03), a stand-in from another house. It is made by rule on FireRed's cells, never cut from another room"},
+  {"map": "FourIsland_PokemonDayCare", "kind": "PC", "how": "pc", "why": "rooms-wrong-furniture: the Day Care's own model has no computer part; the search took Cerulean's computer with its desk (r025r01 pc01 + bm_desk02), 'anywhere', a stand-in from another house. It is made by rule on FireRed's cells, never cut from another room"}
  ]
 }

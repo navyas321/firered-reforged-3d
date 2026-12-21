@@ -3481,13 +3481,35 @@ def block_piece(out, w, d, colour=None):
     return _made_parts(out, [("case", tone(colour, (0.66, 0.60, 0.50, 1.0)), body), ("top", tone(colour, (0.48, 0.43, 0.36, 1.0), 0.75), top)])
 
 
+def pc_piece(out, w, d, colour=None):
+    """rooms-wrong-furniture (the Day Care's PC): a computer made for its cell where the room's own model has none, so that none is cut from another house together with that
+    house's desk (Cerulean's pc01 + bm_desk02): a low stand 0.75 of the cell, a cream case on it with a dark screen on its south face, a keyboard slab in front. Floor at y = 0."""
+    hx, hz = max(min(w, 1.0) - 0.25, 0.3) / 2, max(min(d, 1.0) - 0.25, 0.3) / 2
+    stand = [((-hx, 0.0, -hz), (hx, 0.55, hz))]
+    case = [((-hx * 0.9, 0.55, -hz * 0.8), (hx * 0.9, 1.0, hz * 0.8))]
+    screen = [((-hx * 0.7, 0.62, hz * 0.8), (hx * 0.7, 0.93, hz * 0.8 + 0.02))]
+    keys = [((-hx * 0.7, 0.55, hz * 0.8), (hx * 0.7, 0.58, hz * 0.8 + 0.18))]
+    return _made_parts(out, [("stand", tone(colour, (0.62, 0.55, 0.42, 1.0), 0.8), stand), ("case", tone(colour, (0.93, 0.90, 0.80, 1.0), 1.3), case),
+                             ("screen", (0.10, 0.18, 0.22, 1.0), screen), ("keys", tone(colour, (0.55, 0.55, 0.52, 1.0), 0.9), keys)])
+
+
+def table_piece(out, w, d, colour=None):
+    """rooms-wrong-furniture (the Day Care's table): a low table made over its cells (`w` x `d`, a hand's width less) where the room's own model has none, so that none is
+    taken from another house: a top 0.06 thick at 0.45, four legs. Floor at y = 0."""
+    hx, hz = max(w - 0.15, 0.3) / 2, max(d - 0.15, 0.3) / 2
+    top = [((-hx, 0.39, -hz), (hx, 0.45, hz))]
+    lx, lz = 0.05, 0.05
+    legs = [((sx * (hx - 0.04) - lx, 0.0, sz * (hz - 0.04) - lz), (sx * (hx - 0.04) + lx, 0.39, sz * (hz - 0.04) + lz)) for sx in (-1, 1) for sz in (-1, 1)]
+    return _made_parts(out, [("top", tone(colour, (0.66, 0.48, 0.30, 1.0)), top), ("legs", tone(colour, (0.48, 0.34, 0.20, 1.0), 0.7), legs)])
+
+
 def made_when_unbound(info, kind, stairs, released):
     """furn-made-by-rule slice 2: whether a kind whose nearest piece fits no run within the bound (RC-19, which the game drops: its cells show blocks) is made by rule instead: a
     furniture kind of class piece, in a room that is not released (a released room keeps what it shipped with), never a way up and never the counter (its own straight bar draws it)."""
     return info["class"] == "piece" and not stairs and not released and kind != "counter"
 
 
-COLOURED = ("machine", "statue", "firstaid", "barrel", "crate", "block", "elevator")      # the makers that take FireRed's tile colour (the S1 door and porthole, and the beam, keep their own)
+COLOURED = ("machine", "statue", "firstaid", "barrel", "crate", "block", "elevator", "pc", "table")      # the makers that take FireRed's tile colour (the S1 door and porthole, and the beam, keep their own)
 
 
 def made_how_for(kind):
@@ -3505,6 +3527,10 @@ def made_how_for(kind):
         return "machine"
     if "statue" in k:
         return "statue"
+    if k == "pc" or k.endswith(" pc"):
+        return "pc"
+    if k == "table":
+        return "table"
     return "block"
 
 
@@ -4594,7 +4620,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             bw, bd = want_of.get(kind, want[:2])
             file = f"{stem}_{re.sub(r'[^a-z0-9]+', '_', kind.lower())}.glb"
             how = made_how(rooms_data, name, kind) or made_by_how.get(kind) or scoped(table["kinds"][kind], name)["made"]
-            maker = {"beam": beam_piece, "door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece, "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece}[how]
+            maker = {"beam": beam_piece, "door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece, "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece}[how]
             tint = cell_tone(proto, world.get(name), next((p["cells"] for p in plans[name] if p["kind"] == kind), None))
             size, ys = maker(os.path.join(dest, file), bw, bd, **({"colour": tint} if how in COLOURED else {}))
             entry["pieces"][kind] = {"path": "letsgo/rooms/" + file, "source": "made:" + how,
@@ -4602,6 +4628,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                                                f"made by rule (kp-room-furniture): the room's own model has no {how} part, and none is taken from another room" if how in ("machine", "statue") else
                                                "made by rule (D-1288, owner 16:15): Let's Go has no first-aid box, and the Center's cell is not left bare" if how == "firstaid" else
                                                f"made by rule (furn-made-by-rule): no part of any room names a {kind}, so none is taken and none is left out" if how in ("barrel", "crate", "block", "elevator") else
+                                               f"made by rule (rooms-wrong-furniture): the Day Care's own model has no {how} part, and none is cut from another house" if how in ("pc", "table") else
                                                "made by rule (S1): the S.S. ANNE's rooms have no " + how + " part of their own"),
                                      "size": size, "y": ys, "side": sides.get(kind, "south"),
                                      "want": [round(bw, 3), round(bd, 3)], "counted": [1.0, 1.0], "worst": 1.0}
