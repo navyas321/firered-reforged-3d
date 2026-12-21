@@ -45,7 +45,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, mips, standing_glb  # noqa: E402
+import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, island_rules, mips, standing_glb  # noqa: E402
 import stand_in  # noqa: E402
 import drop_ground  # noqa: E402
 import walk_ground  # noqa: E402
@@ -5956,6 +5956,7 @@ def water_pass(out, log=print, mids=None):
         end_step_line(f'field: wet rules {mid} ({k} of {len(todo)})')
         t0 = time.time()
         wet_rules.apply(out, mid, maps_[mid], log=log, maps=maps_)
+        island_rules.apply(out, mid, maps_[mid], log=log)      # rule I (after the pond rule and the cut): an island ringed by water on one level
         wet_rules.record_tops(out, mid, maps_[mid], log=log)
         end_step_line(f'field: wet rules {mid} took {time.time() - t0:.1f} s')
 

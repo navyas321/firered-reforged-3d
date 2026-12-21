@@ -1,0 +1,14 @@
+{
+  "id": "an-island-stands-on-one-level",
+  "areas": [
+    "route12",
+    "route20",
+    "route21_north",
+    "route21_south",
+    "route23",
+    "safari_zone_center"
+  ],
+  "changes": "An island in the water (ground all round by water) was drawn as a tilted sheet with its two sides at different heights and no wall down to the water, so it looked like a flat slab floating on the river. Each island now stands on one level and has a bank face from that level down to the bed on every side.",
+  "gains": "islands that stand in the water, not slabs floating on it",
+  "at": "1.2.2"
+}
