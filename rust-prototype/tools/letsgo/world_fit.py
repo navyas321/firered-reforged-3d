@@ -527,7 +527,33 @@ def own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, li
 
 
 
-def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=3.0, cave=False, spare=(), own_buildings=False):
+ATTACH_GAP = 0.25      # a quarter tile, as the own-building search joins the groups of a building
+
+
+def attach_groups(owner, groups, gap=ATTACH_GAP):
+    """Lavender-tower mend (ready, off until a tour fails ob-lavender-18-9): a building group no door's box holds, whose box touches (within `gap`) the box of exactly one
+    owned group's building, joins that building, and so on outwards (a tower's upper storeys behind its porch). A group that touches two different
+    buildings stays where it is (a row of houses has no group of its own); a group a door holds is not changed. `owner`: {group: move index}; `groups`: {group: vertices}.
+    Returns the new owner map."""
+    owner = dict(owner)
+    boxes = {g: _bbox(vs) for g, vs in groups.items()}
+
+    def touches(a, b):
+        return boxes[a][0] - gap <= boxes[b][1] and boxes[b][0] - gap <= boxes[a][1] and boxes[a][2] - gap <= boxes[b][3] and boxes[b][2] - gap <= boxes[a][3]
+    while True:
+        joined = {}
+        for g in groups:
+            if g in owner:
+                continue
+            near = {owner[o] for o in owner if touches(g, o)}
+            if len(near) == 1:
+                joined[g] = near.pop()
+        if not joined:
+            return owner
+        owner.update(joined)
+
+
+def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=3.0, cave=False, spare=(), own_buildings=False, attach=False):
     """The rule (WR-10): each drawn door is paired with FireRed's nearest entry tile, and its building (every building
     part whose group's box holds that door and no other) moves so the door's opening lies on the entry tile's face.
     Each sign (a signboard, or a mailbox part of a building) moves onto FireRed's nearest sign cell. Returns
@@ -601,6 +627,8 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=
         for g in found[i].get('own_groups', ()):
             if g in groups:
                 owner[g] = k
+    if attach:
+        owner = attach_groups(owner, groups)
     rects = {}
     for gi, k in owner.items():
         x0, x1, z0, z1 = _bbox(groups[gi])

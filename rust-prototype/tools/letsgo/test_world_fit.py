@@ -158,3 +158,33 @@ def test_every_group_of_a_building_an_entry_took_moves_with_it_when_its_front_li
     assert not rep['buildings_without_door'] and not rep['gone_parts'] and not rep['gone_buildings'], (rep['buildings_without_door'], rep['gone_parts'])
     assert shift(body) == shift(roof) == shift(porch) != (0.0, 0.0), 'the whole building moves with its door'
     assert {tuple(k) for k in rep['placed_parts']} == {(1, 0), (2, 0), (3, 0)}, 'and every group of it is a placed part'
+
+
+def _tower():
+    """A made-up tower the shape of Lavender's: a body whose box holds the drawn doorway, and a wing that touches the body's side but lies outside the body's box and
+    beyond the doorway's reach. (A storey inside the body's box moves with it already: the building's rectangle takes every part in it.)"""
+    body = part(1, 'town005_00_obj/p_tower/base', (14.5, 21.5, 0.0, 6.6), y=4.0)
+    wing = part(2, 'town005_00_obj/p_tower/wing', (21.6, 25.0, 0.0, 5.0), y=17.0)
+    door = part(9, 'town005_00_obj/p_tower/town005_00_doorway', (17.5, 18.5, 6.3, 6.7), y=2.0)
+    return body, wing, door
+
+
+def test_attach_groups_joins_a_group_that_touches_exactly_one_building_and_leaves_a_row_alone():
+    groups = {1: [(0, 0, 0), (4, 0, 4)], 2: [(0, 0, 4.1), (4, 0, 8)], 3: [(10, 0, 0), (14, 0, 4)], 4: [(4.1, 0, 0), (9.9, 0, 4)], 5: [(0, 0, 20), (1, 0, 21)]}
+    owner = world_fit.attach_groups({1: 0, 3: 1}, groups)
+    assert owner[2] == 0, 'touches only the first building (a gap of 0.1)'
+    assert 4 not in owner, 'touches two different buildings: stays where it is'
+    assert 5 not in owner, 'touches none'
+    chain = world_fit.attach_groups({1: 0}, {1: [(0, 0, 0), (1, 0, 1)], 2: [(1.1, 0, 0), (2, 0, 1)], 3: [(2.2, 0, 0), (3, 0, 1)]})
+    assert chain == {1: 0, 2: 0, 3: 0}, 'outwards, storey by storey'
+
+
+def test_a_wing_that_touches_the_tower_but_lies_outside_its_box_moves_with_it_when_the_rule_is_on():
+    """The Lavender Tower's mend (ready, off by default): the wing is held by no door's box and lies outside the body's rectangle, so it stays behind (the building torn in
+    two); with `attach` it moves with the body."""
+    body, wing, door = _tower()
+    shift, rep = fit([body, wing, door], [entry((18, 9))])
+    assert shift(body) != (0.0, 0.0) and shift(wing) == (0.0, 0.0), 'today: the body moves to its entry, the wing stays'
+    body, wing, door = _tower()
+    shift, rep = fit([body, wing, door], [entry((18, 9))], attach=True)
+    assert shift(wing) == shift(body) != (0.0, 0.0), 'with the rule: the whole tower moves'
