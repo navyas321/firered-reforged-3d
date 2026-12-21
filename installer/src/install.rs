@@ -543,9 +543,13 @@ fn work_note() -> PathBuf {
     std::env::temp_dir().join("fr3d-setup-work.txt")
 }
 
-/// Room the unpacked Brilliant Diamond game needs: the two program files as hactool writes their RomFS, and the models (about 0.4 GB).
+/// What hactool writes of the whole game when the update is applied: 5.06 GB measured (18,022 files); the copies of the program files are still on the disk then.
+const BDSP_UNPACKED: u64 = 5 << 30;
+
+/// Room Brilliant Diamond's stage needs at its peak: the copies of the two program files (7.35 GB), the unpacked game beside them (5.06 GB) and the
+/// models it makes (about 0.4 GB, with room to spare).
 pub fn bdsp_space(bd: &Bdsp) -> u64 {
-    bd.game.program.size + bd.update.as_ref().map_or(0, |u| u.program.size) + (1 << 30)
+    bd.game.program.size + bd.update.as_ref().map_or(0, |u| u.program.size) + BDSP_UNPACKED + (1 << 30)
 }
 
 /// Brilliant Diamond's import: bdsp_import.py opens the player's files with Setup's hactool into the work folder (bdsp_romfs.py, which
@@ -1826,6 +1830,27 @@ mod tests {
     }
 
     use super::*;
+
+    /// The free-disk check asks for what the stage holds at its peak: the copies of the program files and the unpacked game beside them
+    /// (12.4 GB for the real files), never only the copies.
+    #[test]
+    fn brilliant_diamonds_disk_check_asks_for_the_copies_and_the_unpacked_game_together() {
+        let nsp = |size: u64, update: bool| crate::files::Nsp {
+            path: "bd.nsp".into(),
+            game: crate::files::Game::BrilliantDiamond,
+            update,
+            rights_id: [0; 16],
+            title_key: [0; 16],
+            program: crate::files::Entry { name: "p.nca".into(), offset: 0, size },
+            version: None,
+        };
+        let bd = Bdsp { game: nsp(4_610_588_672, false), update: Some(nsp(2_740_371_456, true)), keys: crate::files::Keys { path: "prod.keys".into(), count: 2 } };
+        let peak = 4_610_588_672 + 2_740_371_456 + 5_060_000_000;
+        assert!(bdsp_space(&bd) >= peak + (1 << 30), "the peak is the copies plus the unpacked game, and room for the models");
+        assert!(bdsp_space(&bd) > 12_400_000_000, "more than the 12.4 GB the stage writes");
+        let alone = Bdsp { update: None, ..bd };
+        assert!(bdsp_space(&alone) >= 4_610_588_672 + 5_060_000_000, "no update: still the unpacked game");
+    }
 
     fn put(path: &Path, text: &str) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
