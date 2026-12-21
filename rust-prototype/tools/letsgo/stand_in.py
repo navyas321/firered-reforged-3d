@@ -251,14 +251,16 @@ GROUND_CLASSES = ('grass', 'path', 'sand', 'rock')
 # model named here (data, with the reason; never searched). Any other class the donor lacks stops the import.
 CLASS_DONORS = {
     # Cinnabar (town009_00) has no part in a sand picture (its pack holds sand01_com, worn by no face, so it has no rate); 19 of the
-    # 28 islands have sand cells. Route 21's beach (road021_00, area02 as Cinnabar) wears sand01_com on 330 parts (cliff06_com_sand01_com).
-    'sand': ('area02', 'road021_00'),
+    # 28 islands have sand cells. Route 20's beach (road020_00, area02 as Cinnabar) shows sand01_com lying flat (230 units flat against 47 steep on the made files' faces;
+    # Route 21's, the donor before, shows more of it steep than flat: 51 against 72, which the flat-only rule refuses).
+    'sand': ('area02', 'road020_00'),
     # BUG-305f1886: Cinnabar shows a rock picture (cliff02_area02) only on cliff sides and cliff tops that wear grass, never lying flat; a class's picture must be flat
-    # on its donor, so rock takes the same beach route's rock picture (rock01_com, worn by its stones). A donor with no flat rock stops the import, naming the map.
-    'rock': ('area02', 'road021_00'),
-    # Q3 (decided 12-21): FireRed's paths are yellow; Cinnabar's own soil (soil01_area02) is dark brown. Pallet Town (town001_00, the same area02 pack) shows the light soil01_com
-    # (the made files of its ground wear it: grass01_com_soil01_com|soil01_com), so the islands' paths take it at its rate.
-    'path': ('area02', 'town001_00'),
+    # on its donor, so rock takes Pallet Town's (town001_00, same area02 pack), whose rock01_com lies flat on 13180 units of the made files' faces and stands on none steep
+    # (Route 21's rock01_com is mostly steep: 52 flat against 189). A donor with no flat rock stops the import, naming the map.
+    'rock': ('area02', 'town001_00'),
+    # Q3 (decided 12-21): FireRed's paths are yellow; Cinnabar's own soil (soil01_area02) is dark brown. Route 22 (road022_00, the same area02 pack) shows the light
+    # soil01_com lying flat (2732 flat against 29 steep on the made files' faces; Pallet's own soil is not drawn flat), so the islands' paths take it at its rate.
+    'path': ('area02', 'road022_00'),
 }
 
 # SV-3: the metatiles FireRed draws its yellow ground with, the ground of its paths and its beaches: every metatile of the islands'
