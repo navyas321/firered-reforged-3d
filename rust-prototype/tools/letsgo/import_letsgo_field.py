@@ -3432,7 +3432,9 @@ _TREE_RUN = None      # a tree-cut worker's own Models and the released maps' ro
 
 def _tree_start(romfs, work, fms):
     global _TREE_RUN
-    _TREE_RUN = (Models(romfs, os.path.join(work, 'treecut-%d' % os.getpid())), fms)
+    own = os.path.join(work, 'treecut-%d' % os.getpid())
+    os.makedirs(own, exist_ok=True)      # Models.get writes the model's file there
+    _TREE_RUN = (Models(romfs, own), fms)
 
 
 def _tree_unit(unit):
