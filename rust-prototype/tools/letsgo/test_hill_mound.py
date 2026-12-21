@@ -50,3 +50,43 @@ def test_a_mountain_of_stone_metatiles_keeps_its_rocks_and_a_bush_hill_is_a_moun
     hill = hill_mound.grass_hill_cells(fm, cells)
     assert hill == block(0, 0, 3, h), 'only the bush metatiles are a grass hill; the stone ones keep their rocks'
     assert hill_mound.plan(hill)[0] == hill
+
+
+def _folder_with_ground():
+    """A made-up map folder: one ground scene (grass over every cell of a 24 x 24 map), its scenery entry and its height file naming a 5 x 4 hill. No game file."""
+    import json
+    import glb_merge
+    import wet_rules
+    n = 24
+    folder = tempfile.mkdtemp()
+    out = glb_merge.Out()
+    pos = [(-0.5, 0.0, -0.5), (n - 0.5, 0.0, -0.5), (-0.5, 0.0, n - 0.5), (n - 0.5, 0.0, n - 0.5)]
+    import gf2glb
+    out.j['materials'].append(dict(name='grass01_com', pbrMetallicRoughness={}, extras=dict(lg=dict(kind=gf2glb.KIND_GROUND))))
+    prim = dict(attributes=dict(POSITION=wet_rules._acc(out, pos, 'VEC3', 5126, 34962, True), NORMAL=wet_rules._acc(out, [(0.0, 1.0, 0.0)] * 4, 'VEC3', 5126, 34962),
+                                TEXCOORD_0=wet_rules._acc(out, [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)], 'VEC2', 5126, 34962)),
+                indices=wet_rules._acc(out, [(k,) for k in (0, 2, 1, 1, 2, 3)], 'SCALAR', 5125, 34963), material=0, mode=4)
+    out.j['meshes'].append(dict(name='m', primitives=[prim]))
+    out.j['nodes'].append(dict(name='ground', mesh=0))
+    out.j['scenes'][0]['nodes'].append(0)
+    out.save(os.path.join(folder, 'hill1_0.glb'))
+    json.dump(dict(hill1=dict(scenes=[dict(path='letsgo/hill1_0.glb')])), open(os.path.join(folder, 'scenery.json'), 'w'))
+    hill = sorted(block(8, 8, 5, 4))
+    json.dump(dict(res=1, grid=[[0.0] * n for _ in range(n)], hill=[list(c) for c in hill]), open(os.path.join(folder, 'hill1_height.json'), 'w'))
+    return folder, dict(id='hill1', tiles=['.' * n] * n)
+
+
+def test_apply_runs_the_step_to_its_end_on_a_made_up_map():
+    """The import's step (wet_unit_made calls hill_mound.apply): the height file's hill cells get a mound file, named in the scenery entry, in the ground picture beside it."""
+    import json
+    folder, fm = _folder_with_ground()
+    assert hill_mound.apply(folder, 'hill1', fm), 'a hill with a ground picture beside it is written'
+    entry = json.load(open(os.path.join(folder, 'scenery.json')))['hill1']
+    assert entry['scenes'][-1]['path'] == 'letsgo/hill1_hill.glb'
+    assert harbour_rules.triangles_uv(os.path.join(folder, 'hill1_hill.glb')), 'the file holds the mound'
+    assert not hill_mound.apply(folder, 'hill1', fm), 'a second run writes nothing again'
+    bare, _ = _folder_with_ground()
+    heights = json.load(open(os.path.join(bare, 'hill1_height.json')))
+    heights['hill'] = []
+    json.dump(heights, open(os.path.join(bare, 'hill1_height.json'), 'w'))
+    assert not hill_mound.apply(bare, 'hill1', fm), 'no hill cells, no file'
