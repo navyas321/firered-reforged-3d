@@ -1555,6 +1555,11 @@ def _is_trunk(p):
 
 
 def tall_trunk_cut(parts, ground=None):
+    """The triangles `tall_trunk_plan` names (a list; [] when the tree is left alone)."""
+    return tall_trunk_plan(parts, ground)[1]
+
+
+def tall_trunk_plan(parts, ground=None):
     """viridian-canopy (BUG-36ea3b24): Let's Go's forest has 108 trunks that stand 2.3 to 5.5 tiles over their own crowns (its camera never shows the tops).
     The trunk triangles that lie wholly above the line TRUNK_INSIDE under the crown's top (a crownless trunk: CROWNLESS_TOP over its foot) of a tree whose
     trunk stands TRUNK_GAP or more over that line, as a list of triangles: every trunk triangle that reaches above the line (a trunk's long top
@@ -1564,7 +1569,7 @@ def tall_trunk_cut(parts, ground=None):
     ps = [p for p in parts if p['kind'] == 'tree']
     trunks = [p for p in ps if _is_trunk(p)]
     if not trunks:
-        return []
+        return None, []
     crown = [v[1] for p in ps if not _is_trunk(p) for _, t in p['tris'] for v in t]
     ys = [v[1] for p in trunks for _, t in p['tris'] for v in t]
     if crown:
@@ -1576,8 +1581,8 @@ def tall_trunk_cut(parts, ground=None):
             foot = ground(sum(v[0] for p in trunks for _, t in p['tris'] for v in t) / n, sum(v[2] for p in trunks for _, t in p['tris'] for v in t) / n)
         line = foot + CROWNLESS_TOP
     if max(ys) < line + TRUNK_GAP:
-        return []
-    return [t for p in trunks for _, t in p['tris'] if max(v[1] for v in t) > line]
+        return None, []
+    return line, [t for p in trunks for _, t in p['tris'] if max(v[1] for v in t) > line]
 
 
 CARD_TRIANGLES = 8       # BUG-70e70b97: the most triangles of one leaf card (a folded quad has four); a joined group above it is a crown surface
