@@ -5637,6 +5637,8 @@ fn within_cap(maps: Vec<String>, drawn: u64, cap: u64, weight: &dyn Fn(&str) -> 
 /// drawn when it was entered stay held (`SceneResidency::kept`, held-map-set-door-lift): going back out reads nothing, so the fade
 /// lifts when the place is built.
 pub(super) fn keep_scenes(
+    mut c: Commands,
+    mut donor_water: Local<HashMap<String, Entity>>,
     s: Res<Simulation>,
     scenery: Res<models::Scenery>,
     mut held: ResMut<models::SceneResidency>,
@@ -5661,6 +5663,7 @@ pub(super) fn keep_scenes(
             held.kept.clone()
         };
         held.keep(&now, &also, &scenery.scenes, &load);
+        hold_donor_water(&mut c, &mut donor_water, now.iter().chain(&also), &scenery.scenes, &load);
         held.for_map = s.game.map.clone();
         *last_at = None;
     }
@@ -5690,6 +5693,44 @@ pub(super) fn keep_scenes(
         // the files held ahead that this place's plan does not name, so they do not sit on top of the new drawn set. Indoors the plan is None: stays.
         if let Some((via, maps)) = files_ahead_plan(&s.world, &s.game.map, at, held.ahead_via.as_deref(), 0, drawn, cap, &weight, &|id| scenery.scenes.contains_key(id)) {
             held.keep_ahead_only(via.as_deref(), &maps);
+        }
+    }
+}
+/// berry-pond-flat-2: the made water files (sheet and bed) of the donor maps the ponds of `maps` wear (`pond_water_donor`), as `(file)` in order, none twice. A donor
+/// the install has no such file for (missing, or never imported) gives none: its ponds keep the plain colour.
+fn donor_water_files<'a>(maps: impl IntoIterator<Item = &'a String>, scenes: &HashMap<String, Vec<String>>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for id in maps {
+        let donor = pond_water_donor(id);
+        if donor == id.as_str() {
+            continue;
+        }
+        for file in scenes.get(donor).into_iter().flatten() {
+            if super::letsgo_material::water_file(file).is_some_and(|(m, _)| m == donor) && !out.contains(file) {
+                out.push(file.clone());
+            }
+        }
+    }
+    out.sort();
+    out
+}
+/// berry-pond-flat-2: holds the donor's made water files while a pond that wears them is drawn. A donor's files are scenes of ITS map, which are asked for only
+/// while that map is in view (Berry Forest, the Safari Zone and the cave floors never have Route 22's or Seafoam's), so the pond's look would never arrive. Each file
+/// is held as a hidden scene: `swap` gives its sheet the field material and `record_made_water` notes it (`MadeWater`), which `outer_water_look` gives the
+/// pond. Until it has loaded, and when it never does, the pond keeps the plain colour. A file no longer wanted is let go with its entity.
+fn hold_donor_water<'a>(c: &mut Commands, held: &mut HashMap<String, Entity>, maps: impl IntoIterator<Item = &'a String>, scenes: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>) {
+    let wanted = donor_water_files(maps, scenes);
+    held.retain(|file, entity| {
+        let keep = wanted.contains(file);
+        if !keep {
+            c.entity(*entity).despawn();
+        }
+        keep
+    });
+    for file in wanted {
+        if !held.contains_key(&file) {
+            let entity = c.spawn((SceneRoot(load(&file)), Transform::default(), Visibility::Hidden)).id();
+            held.insert(file, entity);
         }
     }
 }
@@ -6414,6 +6455,23 @@ mod tests {
             assert_eq!(pond_water_donor(map), donor, "{map}");
         }
         assert_eq!(pond_water_donor("route17"), "route17", "a map with made water of its own wears it");
+    }
+
+    /// berry-pond-flat-2: a pond wears its donor's made water, and the donor's files are scenes of a map that is not in view (Berry Forest is nowhere near Route 22):
+    /// they are asked for by the pond's map, only the water sheet and bed of the donor, none twice; a donor with no such files (a missing install) asks for nothing.
+    #[test]
+    fn a_pond_asks_for_its_donors_water_files_and_a_missing_one_asks_for_none() {
+        let scenes: HashMap<String, Vec<String>> = HashMap::from([
+            ("route22".to_string(), vec!["letsgo/route22_0.glb".to_string(), "letsgo/route22_water.glb".to_string(), "letsgo/route22_bed.glb".to_string(), "letsgo/route22_foam.glb".to_string()]),
+            ("route17".to_string(), vec!["letsgo/route17_water.glb".to_string()]),
+        ]);
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let want = ["letsgo/route22_bed.glb".to_string(), "letsgo/route22_water.glb".to_string()];
+        assert_eq!(donor_water_files(&ids(&["berry_forest"]), &scenes), want);
+        assert_eq!(donor_water_files(&ids(&["safari_zone_east", "berry_forest", "safari_zone_west"]), &scenes), want, "none twice");
+        assert!(donor_water_files(&ids(&["route17", "route22"]), &scenes).is_empty(), "a map with made water of its own asks for none");
+        assert!(donor_water_files(&ids(&["seafoam_islands_b4f"]), &scenes).is_empty(), "a donor whose files the install lacks: the pond keeps the plain colour");
+        assert!(donor_water_files(&ids(&["berry_forest"]), &HashMap::new()).is_empty());
     }
 
     /// berry-pond-flat-2: Berry Forest (no made ground, so no pond of its own) draws its water as sheets, one a body, not a block a cell; a map with ground or a room draws none here.
