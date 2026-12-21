@@ -116,10 +116,41 @@ def test_a_land_cell_beside_a_pier_with_no_ground_gets_it():
     assert cells_of(got) == [(0, 0), (2, 0)] and len(got) == 2 * RES * RES
 
 
-def test_a_cave_is_not_touched():
+def add_floor(out, name, cell, k):
+    """One more floor piece named `name` on `cell` in the made folder."""
+    os.replace(glb(name, square(cell, 0.0)), os.path.join(out, 'm_%d.glb' % k))
+    entry = json.load(open(os.path.join(out, 'scenery.json')))
+    entry['m']['scenes'].append(dict(path='letsgo/m_%d.glb' % k))
+    json.dump(entry, open(os.path.join(out, 'scenery.json'), 'w'))
+
+
+CAVE = dict(tiles=TILES, map_type='MAP_TYPE_UNDERGROUND')
+
+
+def test_a_cave_gets_the_games_own_ground_where_the_made_files_have_none():
+    """cave-late-bare (was: a cave is not touched, which left Mt. Moon 1F (4, 5) with no triangle and no hole mark, so nothing was drawn there): the pass runs in a cave too."""
     out = made(ground=[(0, 0), (2, 0), (1, 1)], deck=[(2, 1)], marked=[])
-    assert late_bare.apply(out, 'm', dict(tiles=TILES, map_type='MAP_TYPE_UNDERGROUND')) == []
-    assert sum(r.count('1') for r in json.load(open(os.path.join(out, 'm_height.json')))['holes']) == 0
+    got = late_bare.apply(out, 'm', dict(CAVE))
+    assert cells_of(got) == [(1, 0)] and len(got) == RES * RES
+    assert sum(r.count('1') for r in json.load(open(os.path.join(out, 'm_height.json')))['holes']) == RES * RES
+
+
+def test_a_caves_floor_of_the_shadow_table_alone_is_its_floor_not_a_trees_shade():
+    """In a cave the shadow table is the floor (letsgo_kinds cave_materials); outdoors it is the shade under a tree, no ground."""
+    out = made(ground=[(0, 0), (2, 0), (1, 1)], deck=[(2, 1)])
+    add_floor(out, 'shadowtable02_t', (1, 0), 9)
+    assert late_bare.apply(out, 'm', dict(CAVE), write=False) == []
+    assert cells_of(late_bare.apply(out, 'm', dict(tiles=TILES), write=False)) == [(1, 0)]     # outdoors the same piece is no ground
+
+
+def test_a_caves_floor_named_by_its_picture_part_is_ground_whichever_part_comes_first():
+    for k, name in enumerate(('shadowtable02_t|grass01_r020d01', 'cliff001_01_r004d01_grd004_02|grd001_02_r004d01', 'rockmask03_r004d01|grd001_01_r023d01')):
+        out = made(ground=[(0, 0), (2, 0), (1, 1)], deck=[(2, 1)])
+        add_floor(out, name, (1, 0), 9)
+        assert late_bare.apply(out, 'm', dict(CAVE), write=False) == [], name
+    out = made(ground=[(0, 0), (2, 0), (1, 1)], deck=[(2, 1)])
+    add_floor(out, 'tree19_01_com__tree19_02_com__tree', (1, 0), 9)
+    assert cells_of(late_bare.apply(out, 'm', dict(CAVE), write=False)) == [(1, 0)]     # a tree's own picture is still no floor
 
 
 def test_a_floor_whose_material_reads_shadow_over_ground_is_ground():
