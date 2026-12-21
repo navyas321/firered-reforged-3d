@@ -56,10 +56,30 @@ class Glb:
         return v.get('byteOffset', 0) + a.get('byteOffset', 0), v.get('byteStride', size * comp), comp, fmt, a['count']
 
     def read(self, i):
+        """The values of accessor `i`, one tuple per element. Kept per file (this Glb's own, dropped with it) until write_positions changes the bytes: the
+        callers read the list and never change it; seat_fill read a foot's whole accessor once per piece."""
+        memo = self.__dict__.setdefault('_memo', {})
+        if i not in memo:
+            memo[i] = self._read(i)
+        return memo[i]
+
+    def _read(self, i):
         off, stride, comp, fmt, count = self._at(i)
-        return [struct.unpack_from('<%d%s' % (comp, fmt), self.bin, off + k * stride) for k in range(count)]
+        if count < 8:
+            return [struct.unpack_from('<%d%s' % (comp, fmt), self.bin, off + k * stride) for k in range(count)]
+        import numpy as _np
+        # the same values from one strided view (a float32 or integer widens to the same Python float or int that struct gives)
+        dt = _np.dtype('<' + {'f': 'f4', 'I': 'u4', 'H': 'u2', 'B': 'u1'}[fmt])
+        need = off + (count - 1) * stride + comp * dt.itemsize
+        if off < 0 or stride < 0 or need > len(self.bin):
+            return [struct.unpack_from('<%d%s' % (comp, fmt), self.bin, off + k * stride) for k in range(count)]   # raises as before
+        arr = _np.ndarray((count, comp), dtype=dt, buffer=self.bin, offset=off, strides=(stride, dt.itemsize))
+        rows = arr.tolist()
+        del arr
+        return list(map(tuple, rows))
 
     def write_positions(self, i, pos):
+        self.__dict__.pop('_memo', None)
         off, stride, comp, fmt, count = self._at(i)
         assert (comp, fmt, count) == (3, 'f', len(pos))
         for k, p in enumerate(pos):

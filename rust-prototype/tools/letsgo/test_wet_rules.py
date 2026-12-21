@@ -147,6 +147,25 @@ class Wet(unittest.TestCase):
         got = wet_rules.plan(fm_of(tiles), [ground, water], grid, 1)
         self.assertEqual(got['raised'], [((2, 0), 0.5, 'grass01_com')])
 
+    def test_a_quad_added_over_a_lake_cell_stands_at_the_level_of_the_lakes_other_sheets_and_the_sea_is_untouched(self):
+        # lake-quad-level (Route 24): the lake's sheets stand at 0.5 but one sheet is left at 0.44, the nearest to the cell no sheet covers; the added quad took
+        # the 0.44 and the river had a step of 0.06 across it. One body, one level: with the lake's level known the quad takes the body's highest sheet.
+        tiles = ['WWWW']
+        folder = tempfile.mkdtemp()
+        grid = [[-2.0] * 6]
+        ground = ground_scene(folder, range(4), grid)
+        high = water_scene(folder, [0, 1], 0.5, name='high.glb')
+        low = water_scene(folder, [2], 0.44, name='low.glb')
+        lake = wet_rules.plan(fm_of(tiles), [ground, high, low], grid, 1, lakes=[0.5])
+        self.assertEqual([(c, round(y, 3)) for c, y, _ in lake['water']], [((3, 0), 0.5)], 'a lake: the body\'s level')
+        sea = wet_rules.plan(fm_of(tiles), [ground, high, low], grid, 1)
+        self.assertEqual([(c, round(y, 3)) for c, y, _ in sea['water']], [((3, 0), 0.44)], 'no lake (the sea): as before')
+        far = water_scene(folder, [2], 0.3, name='far.glb')
+        apart = wet_rules.plan(fm_of(tiles), [ground, high, far], grid, 1, lakes=[0.5])
+        self.assertEqual([(c, round(y, 3)) for c, y, _ in apart['water']], [((3, 0), 0.3)], 'a sheet 0.2 under is another water: not moved')
+        two = wet_rules.plan(fm_of(['WW.W']), [ground, high, low], grid, 1, lakes=[0.5])
+        self.assertTrue(all(y != 0.5 for c, y, _ in two['water'] if c == (3, 0)), 'a cell of another body does not take this body\'s level')
+
     def test_land_beside_a_water_cell_still_gives_the_level_when_a_bed_is_also_beside_it(self):
         tiles = ['W..WW']
         folder = tempfile.mkdtemp()
