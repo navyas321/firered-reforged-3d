@@ -49,7 +49,7 @@ with open(os.path.join(os.environ['FAKE_LOG'], m + '.ended'), 'w') as f:
 '''
 
 
-def run(parts, neighbours, env=None, workers=3, signal=True, setup=None):
+def run(parts, neighbours, env=None, workers=3, signal=True, setup=None, keep=None):
     root = tempfile.mkdtemp()
     out, work, log = os.path.join(root, 'out'), os.path.join(root, 'work'), os.path.join(root, 'log')
     for d in (out, work, log):
@@ -63,7 +63,9 @@ def run(parts, neighbours, env=None, workers=3, signal=True, setup=None):
         return subprocess.Popen([sys.executable, '-I', '-u', script, 'romfs', part_out, part[0]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=e)
     err = None
     try:
-        field_parts.run_parts(parts, neighbours, out, work, launch, say=lines.append, workers=workers)
+        if setup:
+            setup(out)
+        field_parts.run_parts(parts, neighbours, out, work, launch, say=lines.append, workers=workers, keep=keep)
     except subprocess.CalledProcessError as ex:
         err = ex
 
@@ -218,3 +220,27 @@ def test_a_part_that_dies_while_a_worker_of_it_holds_its_pipe_fails_the_run_with
     took = time.time() - t
     assert r['err'] is not None and r['err'].returncode == 3
     assert took < 10, 'the run hung %.0f s on the orphan holding the pipe' % took
+
+
+def test_an_update_asks_keep_for_a_reader_at_the_edge_signal_with_the_running_part_s_folder_and_the_reader_starts_from_the_snapshot():
+    """An update (a `keep` callback: Cascade) no longer waits for the whole part before a reader: it is asked, and starts, at the edge signal. The folder
+    already holds the map's OLD files and a manifest entry for it (an update's): the reader is seeded from the snapshot, never the old file."""
+    asked = []
+
+    def keep(part, made, snapshots=None):
+        asked.append((part, set(made), dict(snapshots or {}), time.time(), sorted(os.listdir(snapshots['a'])) if snapshots else None))
+        return None
+
+    def setup(out):
+        json.dump({'res': 4, 'grid': [[9.0]], 'holes': ['0']}, open(os.path.join(out, 'a_height.json'), 'w'))
+        json.dump({'a': {'heights': 'a_height.json'}}, open(os.path.join(out, 'scenery.json'), 'w'))
+    r = run([['a'], ['b']], {'b': {'a'}}, env={'FAKE_a': '0.5,2.5,0'}, setup=setup, keep=keep)
+    assert r['err'] is None
+    ask_b = [x for x in asked if x[0] == ['b']]
+    assert len(ask_b) == 1 and ask_b[0][1] == {'a'} and set(ask_b[0][2]) == {'a'}, asked
+    assert 'a_edge.json' in ask_b[0][4] and 'a_edge.done' in ask_b[0][4], 'asked when the edge is final, its snapshot in the part folder'
+    assert ask_b[0][3] < r['ended']('a'), 'asked before the earlier part ends'
+    assert r['began']('b') < r['ended']('a')
+    seeded = json.loads(r['seeded']('b')['a'])
+    assert seeded['grid'] == [[1.5, 2.5], [3.5, 4.5]], 'the snapshot, not the folder\'s old file'
+    assert [x for x in asked if x[0] == ['a']][0][2] == {}, 'a part with nothing before it is asked with no snapshots'
