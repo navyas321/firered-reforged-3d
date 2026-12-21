@@ -63,12 +63,10 @@ No remake is needed for Route 19's sea: it is in the game, not in the made files
 - Maps: White teeth stand along the edge of some pond, cave and quay water: the ponds of Viridian City, Route 6 and Route 22, Cerulean Cave and Vermilion City's quay.
 - Caves: Flat grey slabs and torn sheets lie on the floor of Victory Road 1F and 3F and of Rock Tunnel.
 - Caves: A cave wall's flat top can hide you, in the Altering Cave and at both ends of Diglett's Cave. At Diglett's Cave's south end a black pit also lies at your feet.
-- Maps: A cave gate's doors lean out as flat planks, at Route 4's Mt. Moon gate and at both ends of Diglett's Cave.
 - Route 4: Pale slivers of sky show under the floor of the Mt. Moon gate, and the ground beside it is torn into wedges.
 - Route 24: The riverbank ends in a flat tongue of grass over the water, with a striped brown sheet under it.
 - Fuchsia City: A dug pen has a black floor and no water, a strip of raised grass lies on the paving beside a wood-walled pit, and a dark patch lies in a pond.
 - Cerulean Cave: On 1F a black void lies behind the water, and the grey floor is flat sheets with straight edges.
-- Cape Brink: A row of fence that FireRed has is not drawn.
 - Maps: Route 5 beside Saffron City's connection road has a wood-striped step and a loose wooden frame, and Route 23 meets the Indigo Plateau's gate with a stone lip and a ramp: neither runs level.
 - Game: In play-test runs, two long checks did not finish in time: the one that plays every move's look in battle, and the controller check through the team screen and the boxes.
 - Game: The game can still pause for a moment as you cross from one map into the next: it is meant to be shorter now, but that has not been measured on this version, and a short one can still show.
@@ -83,7 +81,7 @@ No remake is needed for Route 19's sea: it is in the game, not in the made files
 - Maps: Saffron City's connection road: thin black outline squares lie on the grass beside the road.
 - Maps: Some benches, lamps, a curved roof and the rim of a fountain stand over cells you can walk on, so you walk through them, as in Celadon City and Fuchsia City.
 - Maps: Route 12's pier meets Route 13 with a step in the ground.
-- Maps: Professor Oak's Lab: the machine's glass tubes are solid white, and the round tables show a white folded slab on top.
+- Maps: Professor Oak's Lab: the round tables show a white folded slab on top.
 - Rooms: In many rooms a plain orange-brown board runs along a wall and a plain slab lies at the foot of the stairs.
 - Rooms: Some furniture is the wrong object or a cut piece: the Trainer Tower's lobby, the Route 5 Day Care, and a disc over the machines in Vermilion City's Gym.
 - Sevii Islands: Some banks beside water have bare straight sides, such as Two Island's canal.
