@@ -2558,7 +2558,8 @@ def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None):
         if trim is not None:
             # viridian-canopy (BUG-36ea3b24): a trunk that stands over its own crown (Let's Go's camera never shows the top) ends in the crown
             tx0, tz0 = md['root'][0], md['root'][1]
-            tall = area_rules.tall_trunk_cut(t['parts'])
+            dy_t = thing_dy(t)
+            tall = area_rules.tall_trunk_cut(t['parts'], lambda x, z, dy=dy_t: ground_final(x, z) - dy)
             for tri in tall:
                 trim.add(area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE))
             if tall:

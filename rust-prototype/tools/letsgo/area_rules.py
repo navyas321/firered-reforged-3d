@@ -1554,21 +1554,30 @@ def _is_trunk(p):
     return any(m in (n or '').lower() for n, _ in p['tris'] for m in ('miki', 'wood', 'shadowtable02'))
 
 
-def tall_trunk_cut(parts):
+def tall_trunk_cut(parts, ground=None):
     """viridian-canopy (BUG-36ea3b24): Let's Go's forest has 108 trunks that stand 2.3 to 5.5 tiles over their own crowns (its camera never shows the tops).
     The trunk triangles that lie wholly above the line TRUNK_INSIDE under the crown's top (a crownless trunk: CROWNLESS_TOP over its foot) of a tree whose
-    trunk stands TRUNK_GAP or more over that line, as a list of triangles; a triangle that reaches below the line stays whole. Only the parts of a tree
-    (`kind` 'tree'); a fence or a prop is never cut."""
+    trunk stands TRUNK_GAP or more over that line, as a list of triangles: every trunk triangle that reaches above the line (a trunk's long top
+    triangles run from a ring below the line to the tip, so a triangle wholly above it is rare; the trunk then ends at its last ring under the line).
+    A trunk part standing alone (its foot or crown in another piece) takes its foot from `ground(x, z)` when given, else from its own lowest vertex.
+    Only the parts of a tree (`kind` 'tree'); a fence or a prop is never cut."""
     ps = [p for p in parts if p['kind'] == 'tree']
     trunks = [p for p in ps if _is_trunk(p)]
     if not trunks:
         return []
     crown = [v[1] for p in ps if not _is_trunk(p) for _, t in p['tris'] for v in t]
     ys = [v[1] for p in trunks for _, t in p['tris'] for v in t]
-    line = (max(crown) - TRUNK_INSIDE) if crown else min(ys) + CROWNLESS_TOP
+    if crown:
+        line = max(crown) - TRUNK_INSIDE
+    else:
+        foot = min(ys)
+        if ground is not None:
+            n = sum(len(t) for p in trunks for _, t in p['tris'])
+            foot = ground(sum(v[0] for p in trunks for _, t in p['tris'] for v in t) / n, sum(v[2] for p in trunks for _, t in p['tris'] for v in t) / n)
+        line = foot + CROWNLESS_TOP
     if max(ys) < line + TRUNK_GAP:
         return []
-    return [t for p in trunks for _, t in p['tris'] if min(v[1] for v in t) >= line]
+    return [t for p in trunks for _, t in p['tris'] if max(v[1] for v in t) > line]
 
 
 CARD_TRIANGLES = 8       # BUG-70e70b97: the most triangles of one leaf card (a folded quad has four); a joined group above it is a crown surface

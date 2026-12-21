@@ -38,10 +38,10 @@ def top(tris):
 def test_a_trunk_standing_above_its_crown_loses_what_is_above_the_crown_top_less_a_margin():
     cut = area_rules.tall_trunk_cut([trunk(9.0), crown(4.0, 5.5)])
     assert cut, 'the trunk above the crown is taken away'
-    assert min(min(v[1] for v in t) for t in cut) >= 5.5 - area_rules.TRUNK_INSIDE - 1e-9, 'nothing below the line inside the crown'
+    assert min(max(v[1] for v in t) for t in cut) > 5.5 - area_rules.TRUNK_INSIDE, 'only triangles that reach above the line go'
     assert top(cut) == 9.0
     kept = [t for _, t in trunk(9.0)['tris'] if t not in cut]
-    assert top(kept) <= 6.0 + 1e-9, 'the unit-high triangle that crosses the line (5.2) stays whole, the ones above go'
+    assert top(kept) <= 5.5 - area_rules.TRUNK_INSIDE + 1e-9, 'what stays ends at the last ring under the line (5.2)'
 
 
 def test_a_trunk_not_a_tile_over_its_crown_is_left_alone():
@@ -50,8 +50,18 @@ def test_a_trunk_not_a_tile_over_its_crown_is_left_alone():
 
 def test_a_tall_trunk_with_no_crown_of_its_own_is_cut_at_the_forests_usual_crown_height_over_its_foot():
     cut = area_rules.tall_trunk_cut([trunk(9.0)])
-    assert cut and min(min(v[1] for v in t) for t in cut) >= area_rules.CROWNLESS_TOP - 1e-9
+    assert cut and min(max(v[1] for v in t) for t in cut) > area_rules.CROWNLESS_TOP
     assert area_rules.tall_trunk_cut([trunk(5.0)]) == [], 'a short crownless trunk stays'
+
+
+def test_a_long_top_triangle_that_runs_from_below_the_line_to_the_tip_goes_and_a_loose_upper_piece_is_cut_over_the_ground():
+    tall = part('tree', 'shadowtable02_t|wood01_forest', quad(0.0, 1.0) + quad(1.0, 9.0))
+    cut = area_rules.tall_trunk_cut([tall, crown(4.0, 5.5)])
+    assert len(cut) == 2 and top(cut) == 9.0, 'the two long triangles that reach the tip go'
+    upper = trunk(9.0)['tris']
+    piece = part('tree', 'shadowtable02_t|wood01_forest', [t for _, t in upper if min(v[1] for v in t) >= 4.0])
+    assert area_rules.tall_trunk_cut([piece]) == [], 'on its own lowest vertex a loose upper piece (4 to 9) looks short'
+    assert area_rules.tall_trunk_cut([piece], lambda x, z: 0.0), 'over the ground it stands on it is 9 high and is cut at 5.5'
 
 
 def test_a_trunk_of_a_miki_material_and_a_thing_that_is_no_tree_are_judged_the_same_way_and_never_a_fence():
