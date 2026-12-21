@@ -155,3 +155,32 @@ def test_one_long_slab_over_cells_of_different_ground_is_judged_cell_by_cell():
     assert left == [], 'the part over the low cell (x -3) goes: %s' % left
     kept = [tri for tri in read_tris(path) if tri[0] != tri[1]]
     assert kept and all(v[0] >= -2.55 - 1e-6 for tri in kept for v in tri), 'the part over the high cells stays'
+
+
+# route6-under-saffron: a map the game draws beside this one but FireRed does not connect: everything of this map's past its edge that stands over its cells goes.
+def test_a_map_drawn_but_not_connected_has_its_cells_cut_over_whatever_the_height():
+    tiles = ['....'] * 4
+    mine = dict(tiles=tiles, connections=[], indoor=False, behaviors=[0] * 16, cells=[0] * 16)
+    other = dict(tiles=tiles, connections=[], indoor=False, behaviors=[0] * 16, cells=[0] * 16)
+    # a lone pair of maps with no connection is drawn only through a third map that connects them both: b joins a (left) and c (right)
+    a = dict(mine, connections=[dict(map='b', direction='right', offset=0)])
+    b = dict(mine, connections=[dict(map='a', direction='left', offset=0), dict(map='c', direction='right', offset=0)])
+    c = dict(other, connections=[dict(map='b', direction='left', offset=0)])
+    maps = dict(a=a, b=b, c=c)
+    lv = O.unconnected_levels(a, maps, 'a')
+    assert lv and all(v == float('-inf') for v in lv.values())
+    assert (8, 1) in lv and (4, 1) not in lv, 'c lies at x 8..11 in a frame; b (connected) is not in this set'
+    low = glb('rock01_com_grass01_com', square((9, 1), 0.2))        # 0.2 above c's cell: far under the 0.6 of a connected map's test: still goes
+    near = glb('rock01_com_grass01_com', square((6, 1), 0.2))       # over b's cell (connected, not this rule's): stays
+    wet_rules.cut_ground(low, lv, which=lambda own: True)
+    wet_rules.cut_ground(near, lv, which=lambda own: True)
+    assert [t for t in read_tris(low) if t[0] != t[1]] == []
+    assert len([t for t in read_tris(near) if t[0] != t[1]]) == 2
+
+
+def test_a_not_connected_maps_water_cells_are_not_cut():
+    a = dict(tiles=['....'] * 4, connections=[dict(map='b', direction='right', offset=0)], indoor=False)
+    b = dict(tiles=['....'] * 4, connections=[dict(map='a', direction='left', offset=0), dict(map='c', direction='right', offset=0)], indoor=False)
+    c = dict(tiles=['WW..'] * 4, connections=[dict(map='b', direction='left', offset=0)], indoor=False)
+    lv = O.unconnected_levels(a, dict(a=a, b=b, c=c), 'a')
+    assert (8, 1) not in lv and (9, 1) not in lv and (10, 1) in lv and (11, 1) in lv, sorted(lv)
