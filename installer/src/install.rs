@@ -1841,7 +1841,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             // not stay behind from the old one.
             // The scenery made for some maps only keeps every other map's files: the field importer clears the files of the maps it makes.
             // The rooms made for some rooms only keep every other room's: the rooms importer clears the files of the rooms it makes (D-1108).
-            clear_made(&assets.join("letsgo"), clears_whole_scenery(made("letsgo_scenery"), plan.field_maps.as_deref()), made("letsgo_rooms") && plan.rooms.is_none())
+            clear_made(&assets.join("letsgo"), clears_whole_scenery(made("letsgo_scenery"), plan.field_maps.as_deref(), &plan.scripts), made("letsgo_rooms") && plan.rooms.is_none())
                 .map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
         }
         // The people and the Pokémon both made (a whole import among them): the models' work copy starts without the game's folder, and
@@ -1900,8 +1900,9 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
 
 /// Whether the work copy's whole scenery is emptied before the scripts run: when the scenery is made and no map list says it is made for
 /// some maps only (the field importer clears the files of the maps it makes itself).
-fn clears_whole_scenery(scenery_made: bool, field_maps: Option<&str>) -> bool {
-    scenery_made && field_maps.is_none()
+/// setup-remake-named: and the field script runs: a scenery made only for a stage a row names (battle, kit, spawns) empties nothing of the maps.
+fn clears_whole_scenery(scenery_made: bool, field_maps: Option<&str>, scripts: &[&str]) -> bool {
+    scenery_made && field_maps.is_none() && scripts.contains(&LETSGO_SCRIPTS[0])
 }
 
 /// Empties, in the work copy of the game's `assets/letsgo`, what the groups about to be made own: the rooms own the
@@ -2071,11 +2072,22 @@ fn letsgo_plan(groups: &[crate::notes::Recipe]) -> LetsGoPlan {
     let scripts = crate::notes::stages_of(groups, &LETSGO_SCRIPTS);
     let areas = |group: &str| groups.iter().find(|g| g.group == group).and_then(|g| g.areas.as_ref()).map(|a| a.join(","));
     let rooms = areas("letsgo_rooms");
-    let Some(maps) = areas("letsgo_scenery") else { return LetsGoPlan { scripts, field_maps: None, rooms, keyed_maps: None } };
-    let keyed = groups.iter().find(|g| g.group == "letsgo_scenery").map(|g| g.keyed_areas.join(",")).filter(|k| !k.is_empty());
+    let Some(named) = groups.iter().find(|g| g.group == "letsgo_scenery").and_then(|g| g.areas.as_ref()) else { return LetsGoPlan { scripts, field_maps: None, rooms, keyed_maps: None } };
+    // setup-remake-named: a stage a row names (kit, battle, spawns) is made whole and its script runs; the maps it names are made by area; the field script runs only when a map is named.
+    let stage_script = |a: &str| match a {
+        "kit" => Some(LETSGO_SCRIPTS[1]),
+        "battle" => Some(LETSGO_SCRIPTS[3]),
+        "spawns" => Some(LETSGO_SCRIPTS[4]),
+        _ => None,
+    };
+    let maps: Vec<&String> = named.iter().filter(|a| stage_script(a).is_none()).collect();
+    let stages: Vec<&str> = named.iter().filter_map(|a| stage_script(a)).collect();
     let scenery = &groups.iter().find(|g| g.group == "letsgo_scenery").expect("found above").stages;
-    let scripts = scripts.into_iter().filter(|s| *s == LETSGO_SCRIPTS[0] || !scenery.iter().any(|x| x == s)).collect();
-    LetsGoPlan { scripts, field_maps: Some(maps), rooms, keyed_maps: keyed }
+    let scripts = scripts.into_iter().filter(|s| if *s == LETSGO_SCRIPTS[0] { !maps.is_empty() } else { !scenery.iter().any(|x| x == s) || stages.contains(s) }).collect();
+    // The maps named only by keyed rows (SETUP-MAP-CACHE): those of the maps made by area; a stage name is never a map.
+    let keyed_all = &groups.iter().find(|g| g.group == "letsgo_scenery").expect("found above").keyed_areas;
+    let keyed = maps.iter().filter(|m| keyed_all.contains(**m)).map(|m| m.as_str()).collect::<Vec<_>>().join(",");
+    LetsGoPlan { scripts, field_maps: (!maps.is_empty()).then(|| maps.iter().map(|m| m.as_str()).collect::<Vec<_>>().join(",")), rooms, keyed_maps: Some(keyed).filter(|k| !k.is_empty()) }
 }
 
 /// The scripts alone, in that order (recipes.json names each group's).
@@ -2876,6 +2888,13 @@ mod tests {
         let plan = super::letsgo_plan(&whole);
         assert_eq!(plan.field_maps, None);
         assert_eq!(plan.scripts, ["import_letsgo_field.py", "import_letsgo_kit.py", "import_letsgo_battle.py", "import_letsgo_spawns.py"]);
+        // setup-remake-named: a row that names a stage beside maps runs that stage whole and the maps by area; a stage alone runs no field script and empties no map.
+        let plan = super::letsgo_plan(&[group("letsgo_scenery", Some(vec!["battle", "pewter", "route24"]))]);
+        assert_eq!((plan.field_maps.as_deref(), plan.scripts.clone()), (Some("pewter,route24"), vec!["import_letsgo_field.py", "import_letsgo_battle.py"]));
+        let plan = super::letsgo_plan(&[group("letsgo_scenery", Some(vec!["battle"]))]);
+        assert_eq!((plan.field_maps.as_deref(), plan.scripts.clone()), (None, vec!["import_letsgo_battle.py"]), "a stage alone: no field script");
+        assert!(!super::clears_whole_scenery(true, plan.field_maps.as_deref(), &plan.scripts), "and the maps are not emptied for it");
+        assert!(super::clears_whole_scenery(true, None, &super::letsgo_plan(&[group("letsgo_scenery", None)]).scripts), "the whole scenery still empties them");
         // No scenery in the plan: no map list, the scripts of the groups made.
         let plan = super::letsgo_plan(&[group("letsgo_rooms", None)]);
         assert_eq!(plan, super::LetsGoPlan { scripts: vec!["import_letsgo_rooms.py"], field_maps: None, rooms: None, keyed_maps: None });
@@ -2905,7 +2924,7 @@ mod tests {
         let present = || (letsgo.join("route3_1.glb").is_file(), letsgo.join("rooms").join("a.json").is_file());
         fill();
         let plan = super::letsgo_plan(&[group("letsgo_scenery", Some(vec!["pewter", "route24"]))]);
-        super::clear_made(&letsgo, super::clears_whole_scenery(true, plan.field_maps.as_deref()), false).unwrap();
+        super::clear_made(&letsgo, super::clears_whole_scenery(true, plan.field_maps.as_deref(), &plan.scripts), false).unwrap();
         assert_eq!(present(), (true, true), "an update of two maps empties nothing: the importer clears those maps itself");
         // D-1108: an update of two rooms empties no room either (import_letsgo's own rule: rooms made, and made whole).
         let plan = super::letsgo_plan(&[group("letsgo_rooms", Some(vec!["SSAnne_2F_Corridor", "SilphCo_3F"]))]);
@@ -2916,7 +2935,7 @@ mod tests {
         assert_eq!(present(), (true, false), "the rooms whole empty the rooms' folder");
         fill();
         let plan = super::letsgo_plan(&[group("letsgo_scenery", None)]);
-        super::clear_made(&letsgo, super::clears_whole_scenery(true, plan.field_maps.as_deref()), false).unwrap();
+        super::clear_made(&letsgo, super::clears_whole_scenery(true, plan.field_maps.as_deref(), &plan.scripts), false).unwrap();
         assert_eq!(present(), (false, true), "a whole scenery empties its files and leaves the rooms'");
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -2959,7 +2978,17 @@ mod tests {
             row("old", &["pewter", "route24"], false), row("new", &["route24", "cerulean"], true)], areas: Some(vec!["cerulean".into(), "pewter".into(), "route24".into()]), keyed_areas: vec!["cerulean".into()] };
         assert_eq!(super::letsgo_plan(&[scenery.clone()]).keyed_maps.as_deref(), Some("cerulean"), "route24 is named by an old row too: a floor");
         scenery.keyed_areas.clear();
-        assert_eq!(super::letsgo_plan(&[scenery]).keyed_maps, None, "no keyed map: nothing is passed");
+        // With a stage a row names beside the maps: the stage runs whole, the maps by area, and only a map (never the stage name) goes to the key.
+        scenery.areas = Some(vec!["battle".into(), "cerulean".into(), "pewter".into()]);
+        scenery.keyed_areas = vec!["battle".into(), "cerulean".into()];
+        let plan = super::letsgo_plan(&[scenery.clone()]);
+        assert_eq!((plan.field_maps.as_deref(), plan.keyed_maps.as_deref(), plan.scripts.clone()), (Some("cerulean,pewter"), Some("cerulean"), vec!["import_letsgo_field.py", "import_letsgo_battle.py"]));
+        scenery.areas = Some(vec!["battle".into()]);
+        scenery.keyed_areas = vec!["battle".into()];
+        let plan = super::letsgo_plan(&[scenery.clone()]);
+        assert_eq!((plan.field_maps, plan.keyed_maps, plan.scripts), (None, None, vec!["import_letsgo_battle.py"]), "a stage alone: no maps, no key");
+        scenery.keyed_areas.clear();
+        assert_eq!(super::letsgo_plan(&[scenery.clone()]).keyed_maps, None, "no keyed map: nothing is passed");
     }
 
     #[test]
