@@ -15,6 +15,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Every Pokémon Center has its real healing machine** on the counter, and its wall monitor, first-aid box and upstairs machines are Let's Go's own.
 - **Trainers look like their own class.** Bird keepers, jugglers, cue balls, super nerds, burglars, gamers, tamers, psychics, painters and engineers each wear their own Let's Go model, on the map and in battle, instead of a shared walking picture.
 - **Setup no longer looks stuck.** It counts every map as it is made and its bar never goes back; the Brilliant Diamond step counts its Pokémon the same way.
+- **The pause between maps is meant to be shorter.** When you cross into the next map its scenery now comes a few frames at a time, not all at once, and on a bicycle or down the Cycling Road the next map's ground starts being made sooner.
 - **Installing and updating is faster.** An update makes the maps it names side by side, a map that reads its neighbour starts as soon as the neighbour's edge is ready, the maps' water step runs on several maps at once, and files are read once instead of again for each map or person.
 - **Brilliant Diamond's Pokémon are made straight from your game files.** Setup no longer unpacks them first, so the step skips about ten minutes and about 12 GB of free disk. Setup asks for exactly the room the step needs, and its log lists the Pokémon it did not add again. Brilliant Diamond's flying Pokémon roam on their own when idle.
 
@@ -27,7 +28,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Viridian Forest's trees keep their leaves over their trunks.** Trunks no longer stand bare above the crowns and end flat against the sky.
 - **No sky through open cliff edges.** A wall now runs down from a shelf of ground whose edge was open, so the patch of sky beside Route 4's cave gate, and the same gap on other maps, is closed.
 - **The Sevii islands' cliffs stand in the sea, and the camera stays out of their rock.** The cliff side beside water goes down to the sea bed, the islands have a sloped shore and a sea bed in their own rock, and Mount Ember's summit is drawn with the same cliff.
-- **Shores and river beds are drawn right.** A river or pond bed wears the flat ground Let's Go draws under the water, not a cliff's brown stripes, and Two Island's canal no longer has bare brown sides.
+- **Shores and river beds are drawn right.** A river, pond or Sevii sea bed wears the flat ground or the island's own sand or rock under the water, not a cliff's brown stripes, and Two Island's canal no longer has bare brown sides. Route 24's river is one height, with no step or grey slabs in it.
 - **Water looks right at the S.S. Anne's dock and the Sevii harbours.** No foam panels with an outline over open water, no green wedge on the quay's corner, and the sea runs out to the horizon at the dock and on Route 19.
 - **The S.S. Anne's jetty and gangway have their planks.** Most of them were missing and ended in ragged cuts; the whole bridge is drawn now.
 - **Oak's Lab is the lab.** Its computer is a computer, its machine and window are the lab's own, and the hole in the outer wall beside the machine is closed. The Pewter Museum's stairs, counter and chair are in place.
@@ -73,7 +74,7 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 
 - Maps: Here and there a place is drawn wrong: Route 4 shows a flat sand wedge on its grass and sky through a gap beside Mt. Moon's doorway, Route 24's riverbank ends in a flat tongue over the water, and Bulbasaur looks pale; a few other places are still drawn wrong here and there.
 - Game: In play-test runs, two long checks did not finish in time: the one that plays every move's look in battle, and the controller check through the team screen and the boxes.
-- Game: The game can still pause for a moment as you cross from one map into the next: the pause is shorter than it was, but a short one can still show.
+- Game: The game can still pause for a moment as you cross from one map into the next: it is meant to be shorter now, but that has not been measured on this version, and a short one can still show.
 - Story: The Icefall Cave's ice puzzle has not been walked through by a test run.
 - Story: Some of what comes after the credits has not been played through yet: the second League run, the Trainer Tower, ARTICUNO, Navel Rock and Birth Island, the Master Trainers and MELTAN.
 - Maps: Where some maps meet there is still a small step in the ground, at most a quarter of a tile: Route 14 to Route 15, Route 12 to Route 13, and Routes 5, 7 and 8 and Lavender beside the Saffron City connection.

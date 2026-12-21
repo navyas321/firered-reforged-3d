@@ -60,7 +60,7 @@ No remake is needed for Route 19's sea: it is in the game, not in the made files
 
 - Maps: Here and there a place is drawn wrong: Route 4 shows a flat sand wedge on its grass and sky through a gap beside Mt. Moon's doorway, Route 24's riverbank ends in a flat tongue over the water, and Bulbasaur looks pale; a few other places are still drawn wrong here and there.
 - Game: In play-test runs, two long checks did not finish in time: the one that plays every move's look in battle, and the controller check through the team screen and the boxes.
-- Game: The game can still pause for a moment as you cross from one map into the next: the pause is shorter than it was, but a short one can still show.
+- Game: The game can still pause for a moment as you cross from one map into the next: it is meant to be shorter now, but that has not been measured on this version, and a short one can still show.
 - Story: The Icefall Cave's ice puzzle has not been walked through by a test run.
 - Story: Some of what comes after the credits has not been played through yet: the second League run, the Trainer Tower, ARTICUNO, Navel Rock and Birth Island, the Master Trainers and MELTAN.
 - Maps: Where some maps meet there is still a small step in the ground, at most a quarter of a tile: Route 14 to Route 15, Route 12 to Route 13, and Routes 5, 7 and 8 and Lavender beside the Saffron City connection.
