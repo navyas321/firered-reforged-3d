@@ -1453,8 +1453,8 @@ pub(super) fn drive(
                 sm.next();
             } else if sm.t > 2400 {
                 // BUG-62b49e98: what the field is waiting on, so a script that never lets go is named by the run itself.
-                sm.check("the script ends", false, format!("still busy: dialogue {} locked {} team {} field active {} waiting on {} entering {} pending {:?} at {:?} on {}; {}", s.game.dialogue.is_some(), s.game.script_locked, team.open,
-                    field.active(), field.waiting_on(), field.entering(), s.game.pending_script.as_ref().map(|p| p.0.as_str()), s.game.position, s.game.map, field.stall_report()));
+                sm.check("the script ends", false, format!("still busy: dialogue {} locked {} team {} field active {} waiting on {} entering {} pending {:?} at {:?} on {}; grid step {} sighting {} free step {} flying {}; {}", s.game.dialogue.is_some(), s.game.script_locked, team.open,
+                    field.active(), field.waiting_on(), field.entering(), s.game.pending_script.as_ref().map(|p| p.0.as_str()), s.game.position, s.game.map, s.game.motion.is_some(), field.sighting(), s.free.moving, s.game.sky.is_some(), field.stall_report()));
                 sm.next();
             }
         }

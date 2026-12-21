@@ -10674,6 +10674,66 @@ mod four_island_scene_tests {
         Err(format!("still busy: locked {} dialogue {} entering {} waiting {} {}", s.game.script_locked, s.game.dialogue.is_some(), f.entering(), f.waiting_on(), f.stall_report()))
     }
 
+    /// The settings and the state the check's run has when it reaches Four Island: the story mode, no wild encounters or roaming, free movement
+    /// with the third-person camera, the team of the egg walk (PIDGEY, PIDGEY, CHARMANDER), a Day Care that has taken two Pokemon.
+    fn as_the_check_has_it(app: &mut App) {
+        use firered_native_prototype::core::{OtId, Play, Pokemon};
+        {
+            let mut p = app.world_mut().resource_mut::<Preferences>();
+            p.wild_encounters = false;
+            p.roaming = false;
+            p.music = true;
+            p.free_move = true;
+            p.third_person = true;
+        }
+        let mut session = app.world_mut().resource_mut::<Session>();
+        session.state.play = Some(Play::Story);
+        session.state.party.clear();
+        for (species, personality, ot) in [("SPECIES_PIDGEY", 0xFF_u32, OtId::Preset(31337)), ("SPECIES_PIDGEY", 0x00, OtId::Player), ("SPECIES_CHARMANDER", 0x00, OtId::Player)] {
+            let Session { data, state, .. } = &mut *session;
+            let id = data.ids[species];
+            let m = Pokemon::create(data, &mut state.rng, id, 5, 31, Some(personality), ot, state.trainer_id).expect("a Pokemon");
+            state.party.push(m);
+        }
+        let mut sim = app.world_mut().resource_mut::<Simulation>();
+        sim.free_active = true;
+    }
+
+    /// The same scene with the check's settings and state, and with RED walked to and fro in the Day Care's room (the egg walk's arrow keys)
+    /// right up to the Place, as the check's step before it does.
+    #[test]
+    fn the_arrival_scene_ends_with_the_check_s_settings_after_the_egg_walk() {
+        for frame_ms in [4_u64, 16] {
+            let mut app = rig(frame_ms);
+            as_the_check_has_it(&mut app);
+            {
+                let mut sim = app.world_mut().resource_mut::<Simulation>();
+                sim.game.map = "four_island_day_care".into();
+                sim.game.position = Cell(6, 6);
+            }
+            for t in 0..300 {
+                if t > 100 {
+                    let key = if (t / 40) % 2 == 0 { KeyCode::ArrowRight } else { KeyCode::ArrowLeft };
+                    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(key);
+                }
+                app.update();
+                let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+                keys.release(KeyCode::ArrowRight);
+                keys.release(KeyCode::ArrowLeft);
+                keys.clear();
+                app.world_mut().resource_mut::<Time>().advance_by(Duration::from_millis(frame_ms));
+            }
+            app.world_mut().resource_mut::<Simulation>().place("four_island", Cell(12, 13), Some(Cell(0, -1)));
+            for _ in 0..120 {
+                app.update();
+                app.world_mut().resource_mut::<Time>().advance_by(Duration::from_millis(frame_ms));
+            }
+            let r = mash(&mut app, frame_ms, 12000);
+            assert!(r.is_ok(), "frame {frame_ms} ms: {r:?}");
+            assert_eq!(app.world().resource::<Session>().state.events.var_get(0x4086).unwrap(), 1, "frame {frame_ms} ms: the scene was played to its end");
+        }
+    }
+
     /// Four Island's people as the scene has them: the field's actors for the map, the game on it, and the rival's (local id 10) own movement.
     fn island() -> (Field, firered_native_prototype::Game, Session, firered_native_prototype::World) {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
