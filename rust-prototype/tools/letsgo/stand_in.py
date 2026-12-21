@@ -651,7 +651,28 @@ def named_picture(path, name, dest):
     return None
 
 
-def made_faces(fm, ground, looks, is_wall, holes=(), beds=()):
+# sevii-cave-slabs: where Let's Go stands its cave ladder against its hole: the offset of the ladder piece's middle from the middle of the warp's cell
+# (x east, z south, tiles; the piece is not turned). READ from a made file of Let's Go's own cave with a ladder: Diglett's Cave's entrance rooms
+# (digletts_cave_north_entrance_1.glb, material ladder001_r023d01): the footprint is x 5.29 to 6.11, z 3.56 to 4.07 on the warp cell (6, 4), so the
+# middle lies (-0.30, -0.185) from the cell's middle (the ladder is 0.83 wide along x, 0.51 deep along z), its foot 0.85 under the floor and its top
+# 1.07 over it. The rules in world_fill.rs (LADDER_AT, ladder_stand) are the same numbers for the game's own kit ladder.
+LADDER_AT = (-0.30, -0.185)
+LADDER_SIZE = (0.83, 0.51)      # the donor ladder's width (x) and depth (z) in tiles (kit.json 'ladder' size)
+LADDER_FOOT = 0.45              # how far under the floor the piece's foot stands in its shaft (its top then stands about 1.0 over the floor)
+SHAFT_DEPTH = 0.9               # how deep the open cell's walls and bottom reach
+
+
+def ladder_stand(width=LADDER_SIZE[0], depth=LADDER_SIZE[1]):
+    """(dx, dz) of the ladder piece's middle from its cell's middle: Let's Go's offset, kept within the cell's width (the shaft is one cell) and with the
+    piece's near (south) face, towards the camera behind RED, not past the cell's middle where RED arrives: against the hole's far edge."""
+    hw, hd = width / 2, depth / 2
+    return (min(max(LADDER_AT[0], -0.5 + hw), 0.5 - hw), min(LADDER_AT[1], -hd))
+
+
+STEP_FACE_MIN = 0.01     # tiles: a difference of two walls' tops below this is no step
+
+
+def made_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
     """SV-3, SV-4: the map's own faces, in tiles: {'floor': [quad], 'wall': [quad]}, each quad four (x, y, z) corners in
     order round it. Every cell that is not a wall nor water is a floor quad on `ground(x, z)` (FireRed's ground: its ledges);
     every wall cell stands `looks['wall_height']` above the ground at its middle, its top a quad and each side `wall_runs`
@@ -661,7 +682,7 @@ def made_faces(fm, ground, looks, is_wall, holes=(), beds=()):
     floor, wall, tops = [], [], []
     for z in range(h):
         for x in range(w):
-            if is_wall(x, z) or (fm['tiles'][z][x] == 'W' and (x, z) not in beds) or (x, z) in holes:
+            if is_wall(x, z) or (fm['tiles'][z][x] == 'W' and (x, z) not in beds) or (x, z) in holes or (x, z) in shafts:
                 continue
             floor.append([(x + dx, ground(x + dx, z + dz), z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
     for x, z, side in wall_runs(fm, is_wall):
@@ -674,6 +695,33 @@ def made_faces(fm, ground, looks, is_wall, holes=(), beds=()):
         a = (x + sx * .5 - sz * .5, z + sz * .5 + sx * .5)
         b = (x + sx * .5 + sz * .5, z + sz * .5 - sx * .5)
         wall.append([(a[0], ground(*a), a[1]), (b[0], ground(*b), b[1]), (b[0], top, b[1]), (a[0], top, a[1])])
+    # sevii-cave-slabs: a ladder's cell (`shafts`) is an open shaft, as Let's Go's own caves have: no floor on it (above), its four sides from the floor down to
+    # SHAFT_DEPTH, facing in (each is the side of the neighbouring cell that looks at the shaft), and a bottom.
+    for x, z in sorted(shafts):
+        g = ground(x, z)
+        floor.append([(x + dx, g - SHAFT_DEPTH, z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
+        for sx, sz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            nx, nz = x - sx, z - sz     # the neighbour whose side faces the shaft
+            a = (nx + sx * .5 - sz * .5, nz + sz * .5 + sx * .5)
+            b = (nx + sx * .5 + sz * .5, nz + sz * .5 - sx * .5)
+            wall.append([(a[0], g - SHAFT_DEPTH, a[1]), (b[0], g - SHAFT_DEPTH, b[1]), (b[0], g, b[1]), (a[0], g, a[1])])
+    # icefall-dunsparce: a face between two walls of different top (a terrace step: the ground under them rises): on the higher cell's side towards the
+    # lower one, from the lower top to the higher (a side was made only against a cell that is no wall, so the step stood open and black under its top).
+    for z in range(h):
+        for x in range(w):
+            if not is_wall(x, z) or (x, z) in holes:
+                continue
+            top = ground(x, z) + looks['wall_height']
+            for sx, sz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nx, nz = x + sx, z + sz
+                if not (0 <= nx < w and 0 <= nz < h and is_wall(nx, nz)) or (nx, nz) in holes:
+                    continue
+                low = ground(nx, nz) + looks['wall_height']
+                if top - low <= STEP_FACE_MIN:
+                    continue
+                a = (x + sx * .5 - sz * .5, z + sz * .5 + sx * .5)
+                b = (x + sx * .5 + sz * .5, z + sz * .5 - sx * .5)
+                wall.append([(a[0], low, a[1]), (b[0], low, b[1]), (b[0], top, b[1]), (a[0], top, a[1])])
     return dict(floor=floor, wall=wall, **(dict(top=tops) if 'top' in looks else {}))
 
 
