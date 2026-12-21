@@ -12012,6 +12012,7 @@ pub(crate) mod tests {
         b.mons[1].moves[0] = "MOVE_GROWL".into();
         told_rolls(true, false);
         run_move(&mut b, &all, 1, 0).unwrap();
+        let _ = battle::untell();
         b.mons[1].moves[0] = "MOVE_TACKLE".into();
         told_rolls(false, false);
         run_move(&mut b, &all, 1, 0).unwrap();
@@ -12024,7 +12025,8 @@ pub(crate) mod tests {
         run_move(&mut b, &all, 0, 1).unwrap();
         let _ = battle::untell();
         assert!(logged(&b, "hit with recoil") || b.mons[0].hp < 999, "{:?}", b.log);
-        assert_eq!(b.times_hit, [[0; 6]; 2], "{:?}", b.log);
+        // The user's recoil is no hit on the user; its own move hit the foe, whose count is the one that rose.
+        assert_eq!((b.times_hit[0], b.times_hit[1][0]), ([0; 6], 1), "{:?}", b.log);
         // It stays through a switch: hit twice, switched out, sent in again: 150; the one that stood in for it had a count of its own.
         let (mut b, all) = own_battle(&["MOVE_RAGE_FIST"], "Rattata");
         b.times_hit[0][0] = 2;
@@ -12070,7 +12072,7 @@ pub(crate) mod tests {
         let row = &all.moves["MOVE_AXE_KICK"];
         assert_eq!((row.effect.as_str(), row.kind.as_str(), row.power, row.accuracy, row.pp, row.secondary_chance, row.crash), ("EFFECT_CONFUSE_HIT", "TYPE_FIGHTING", 120, 90, 10, 30, Some([1, 2])));
         assert!(["FLAG_MAKES_CONTACT", "FLAG_METRONOME"].iter().all(|w| row.flags.iter().any(|f| f == w)), "{:?}", row.flags);
-        assert!(all.moves["MOVE_JUMP_KICK"].crash.is_none() && all.moves["MOVE_HIGH_JUMP_KICK"].crash.is_none(), "not asked (design Q5)");
+        assert!(all.moves["MOVE_JUMP_KICK"].crash.is_none() && all.moves["MOVE_HI_JUMP_KICK"].crash.is_none(), "not asked (design Q5)");
         let go = |foe: &str, hit: bool, secondary: bool, setup: &dyn Fn(&mut Battle)| {
             let (mut b, all) = own_battle(&["MOVE_AXE_KICK"], foe);
             assert!(runs_today(&all, "MOVE_AXE_KICK"), "{:?}", missing(&all, "MOVE_AXE_KICK", BUILT));
