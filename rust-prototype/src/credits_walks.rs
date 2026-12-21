@@ -76,6 +76,26 @@ fn walk(world: &World, from: Game, goal: &dyn Fn(&Game) -> bool) -> Option<(Game
     None
 }
 
+/// Every (map, cell) the game's step reaches from `from` on foot, warps included, up to `cap` states (a flood that does not end is cut there).
+fn explore(world: &World, from: Game, cap: usize) -> std::collections::HashSet<(String, i32, i32)> {
+    let key = |g: &Game| (g.map.clone(), g.position.0, g.position.1);
+    let mut seen = std::collections::HashSet::new();
+    seen.insert(key(&from));
+    let mut queue = VecDeque::from([from]);
+    while let Some(g) = queue.pop_front() {
+        if seen.len() >= cap {
+            break;
+        }
+        for d in [NORTH, SOUTH, EAST, WEST] {
+            let next = press(world, &g, d);
+            if seen.insert(key(&next)) {
+                queue.push_back(next);
+            }
+        }
+    }
+    seen
+}
+
 fn beside(g: &Game, map: &str, target: Cell) -> bool {
     g.map == map && (g.position.0 - target.0).abs() + (g.position.1 - target.1).abs() == 1
 }
@@ -209,9 +229,11 @@ fn run(field: &Scripts, core: &CoreData, state: &mut State, label: &str) -> Run 
             }
             Ok(Step::Host(Host::Message(a))) => out.said.push(a),
             Ok(Step::Host(Host::Object { command, id, values, .. })) if command == "setobjectxyperm" => out.placed.push((id, values)),
-            Ok(Step::Host(Host::Special { destination, .. })) => {
+            Ok(Step::Host(Host::Special { name, destination })) => {
                 if let Some(d) = destination {
-                    state.events.var_set(d, 0).unwrap();
+                    // The one special these scripts read besides the zero of the rest (field.rs: IsNationalPokedexEnabled).
+                    let value = if name == "IsNationalPokedexEnabled" { u16::from(state.national_pokedex_enabled()) } else { 0 };
+                    state.events.var_set(d, value).unwrap();
                 }
             }
             Ok(_) => {}
@@ -311,7 +333,7 @@ fn the_safari_zone_leads_on_foot_to_the_secret_house_and_fuchsia_to_the_wardens(
     let start = at(&world, "safari_zone_entrance", world.map("safari_zone_entrance").spawn);
     let (_, maps) = walk(&world, start, &|g| g.map == "safari_secret_house").unwrap_or_else(|| panic!("no way from the Safari Zone's entrance to the Secret House"));
     eprintln!("secret house: {maps:?}");
-    let city = at(&world, "fuchsia_city", world.map("fuchsia_city").spawn);
+    let city = at(&world, "fuchsia", world.map("fuchsia").spawn);
     let (_, maps) = walk(&world, city, &|g| g.map == "safari_wardens_house").unwrap_or_else(|| panic!("no way from Fuchsia City to the Warden's house"));
     eprintln!("warden: {maps:?}");
 }
@@ -325,6 +347,9 @@ fn the_viridian_gym_leads_from_its_door_to_giovanni() {
     let (_, maps) = walk(&world, start, &|g| beside(g, "viridian_gym", Cell(2, 2))).unwrap_or_else(|| panic!("no way from the Viridian Gym's door to a cell beside GIOVANNI"));
     eprintln!("giovanni: {maps:?}");
 }
+
+/// The maps whose masters stand on or beyond the sea: reached surfing, which is not walked on foot here.
+const SURF_ROUTES: [&str; 4] = ["route19", "route20", "route21_north", "route21_south"];
 
 /// The Master Trainers (master-trainers.json, own-scenes.json MASTER_*, SHOWME_*): on the map each stands on, the cell in front of each is reached on foot from the map's
 /// own start by the game's step, so no title is out of reach by the ground (the eight of Route 23 and Victory Road had no cell at all).
@@ -351,6 +376,7 @@ fn every_master_trainer_can_be_walked_up_to() {
         dist.insert((spawn.0, spawn.1), ());
         queue.push_back(at(&world, &map, spawn));
         let blocked: Vec<(i32, i32)> = people.iter().map(|(_, a, _)| (a[0], a[1])).collect();
+        let mut flooded: Option<std::collections::HashSet<(String, i32, i32)>> = None;
         while let Some(g) = queue.pop_front() {
             for d in [NORTH, SOUTH, EAST, WEST] {
                 let next = press(&world, &g, d);
@@ -369,7 +395,17 @@ fn every_master_trainer_can_be_walked_up_to() {
                 "west" => (-1, 0),
                 _ => (1, 0),
             };
-            if !dist.contains_key(&(a[0] + f.0, a[1] + f.1)) {
+            let front = (a[0] + f.0, a[1] + f.1);
+            if !dist.contains_key(&front) {
+                // Not on this map's own ground: the way may go through other maps (a house, a cave, a gate) and come back: the flood over every map's step from the start.
+                let flood = flooded.get_or_insert_with(|| explore(&world, at(&world, &map, spawn), 150_000));
+                if flood.contains(&(map.clone(), front.0, front.1)) {
+                    continue;
+                }
+                // The sea routes: FireRed's water is crossed on SURF, which this walk on foot has not (the sea cell of the Seafoam test sets its surfer).
+                if SURF_ROUTES.contains(&map.as_str()) {
+                    continue;
+                }
                 stuck.push(format!("{map} kind {kind} at {a:?}: the cell in front is not reached from the start {spawn:?}"));
             }
         }

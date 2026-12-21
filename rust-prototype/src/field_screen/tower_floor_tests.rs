@@ -52,6 +52,35 @@ fn every_picture_the_tower_sets_has_a_number() {
     assert!(none.is_empty(), "pictures the Tower sets with no number in people-models.json: {none:?}");
 }
 
+/// How long one wait (`run_until`, `walk_to`) may take on the clock: a wait that is stuck (a key that moves nothing while a box is open, a
+/// script that never ends) fails by name instead of holding the run. Frames here take a few thousandths of a second, so a real wait is far
+/// inside it. A test sets its own limit for its thread.
+const WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+thread_local! {
+    static WAIT_LIMIT_HERE: std::cell::Cell<std::time::Duration> = const { std::cell::Cell::new(WAIT_LIMIT) };
+}
+
+/// The clock of one wait: `tick` is called once a frame in every loop of a wait and says by name when the wait has run out.
+struct Wait {
+    until: std::time::Instant,
+    frames: u32,
+}
+
+impl Wait {
+    fn new() -> Wait {
+        Wait { until: std::time::Instant::now() + WAIT_LIMIT_HERE.with(|l| l.get()), frames: 0 }
+    }
+
+    fn tick(&mut self, what: &str) -> Result<(), String> {
+        self.frames += 1;
+        if std::time::Instant::now() > self.until {
+            return Err(format!("{what}: stuck, {} frames and no end in {:?}", self.frames, WAIT_LIMIT_HERE.with(|l| l.get())));
+        }
+        Ok(())
+    }
+}
+
 /// One frame with `k` held (or no key).
 fn key(app: &mut App, k: Option<KeyCode>) {
     app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_micros(16_667));
@@ -64,6 +93,42 @@ fn key(app: &mut App, k: Option<KeyCode>) {
     app.update();
 }
 
+#[cfg(test)]
+mod wait_tests {
+    use super::*;
+
+    /// A wait that has run out says so by name: the clock itself.
+    #[test]
+    fn a_wait_runs_out_by_name() {
+        WAIT_LIMIT_HERE.with(|l| l.set(std::time::Duration::from_millis(50)));
+        let started = std::time::Instant::now();
+        let mut wait = Wait::new();
+        let e = loop {
+            if let Err(e) = wait.tick("waiting for the end") {
+                break e;
+            }
+        };
+        assert!(e.contains("waiting for the end: stuck"), "{e}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(5), "the wait ended on its limit, not much after");
+    }
+
+    /// A walk whose key moves nothing because a script holds him (`script_locked`, no box to press through) used to spin for ever; it now
+    /// fails by name inside its limit.
+    #[test]
+    fn a_walk_held_by_a_script_that_never_ends_fails_inside_its_limit() {
+        WAIT_LIMIT_HERE.with(|l| l.set(std::time::Duration::from_millis(300)));
+        let (mut app, _dir) = rig_unentered("trainer_tower_lobby", Cell(9, 8), false, &[]);
+        let (mut said, mut none) = (Vec::new(), Vec::new());
+        run_until(&mut app, &mut said, &mut none, "the lobby taken in", &quiet).expect("the lobby is taken in");
+        app.world_mut().resource_mut::<Simulation>().game.script_locked = true;
+        let started = std::time::Instant::now();
+        let r = walk_to(&mut app, Cell(9, 7), false);
+        assert!(started.elapsed() < std::time::Duration::from_secs(30), "it fails inside a minute");
+        let e = r.expect_err("a stuck walk is an error, not a hang");
+        assert!(e.contains("stuck"), "{e}");
+    }
+}
+
 /// Runs frames until `done`, as a player answers: A for the lines once the box has printed its page (a press while it prints only speeds it
 /// up: `BoxPrinter::printing`), and every list that opens answered at the next row
 /// of `answers` (FireRed's row number; `names` holds the row's text, checked) with the arrow keys and A. It stops with the reason when a
@@ -73,7 +138,9 @@ fn run_until(app: &mut App, said: &mut Vec<String>, answers: &mut Vec<(usize, &s
     // The rows of the list the answer was given on: the answer is used once that list is gone, closed or replaced by another (FireRed's
     // ChooseChallenge opens the mode list as the Yes/No/Info list closes, with no frame between: TrainerTower_Lobby/scripts.inc 158-172).
     let mut answered: Option<Vec<String>> = None;
+    let mut wait = Wait::new();
     loop {
+        wait.tick(&format!("waiting for {what}"))?;
         if done(app) {
             return Ok(());
         }
@@ -136,7 +203,9 @@ fn walk_to(app: &mut App, target: Cell, free: bool) -> Result<bool, String> {
         let game = &app.world().resource::<Simulation>().game;
         field.active() || field.sighting() || battle_on(app) || game.pending_script.is_some()
     };
+    let mut wait = Wait::new();
     loop {
+        wait.tick(&format!("walking to {target:?}"))?;
         if app.world().resource::<Simulation>().game.map != start_map {
             return Ok(false);
         }
@@ -155,6 +224,7 @@ fn walk_to(app: &mut App, target: Cell, free: bool) -> Result<bool, String> {
             // In free movement a warp fires when his body is near the tile's centre (free.rs, the warp check of `tick`), not
             // when his tile is the warp's: he walks on toward the centre until the warp takes him to another map.
             loop {
+                wait.tick(&format!("walking onto the warp {target:?}"))?;
                 if app.world().resource::<Simulation>().game.map != start_map {
                     return Ok(false);
                 }
@@ -212,6 +282,7 @@ fn walk_to(app: &mut App, target: Cell, free: bool) -> Result<bool, String> {
         };
         let d = Cell(next.0 - from.0, next.1 - from.1);
         while app.world().resource::<Simulation>().game.position == from && app.world().resource::<Simulation>().game.map == start_map {
+            wait.tick(&format!("a step from {from:?} toward {next:?}"))?;
             if taken(app) {
                 return Ok(true);
             }
