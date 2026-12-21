@@ -1,0 +1,76 @@
+"""CAVE-GATE-OPEN-1221: nothing of the ground or the cliffs stands inside a cave gate's opening.
+
+An outdoor cave's way in is a stone gate (two posts and a lintel) in a hill. FireRed's door cell is the cell in front of it; the player walks in
+between the posts. Let's Go's own hill can run straight through that opening (Route 10's north gate: the model's cliff steps and grass climb from the
+door cell to the lintel's height), so the posts frame a hillside and no dark mouth. The rule: from the door cell's outer edge back to the gate's back,
+between the inner faces of the posts, no triangle of the model's ground or cliffs stands above the floor one walks in on.
+
+Pure functions on triangles in tile units ((x, y, z) points); the importer calls them with the placed gate's triangles and the door cell's ground."""
+
+OUTWARD = {'up': (0, -1), 'down': (0, 1), 'left': (-1, 0), 'right': (1, 0)}      # the way a door of each opening faces, in (x, z)
+POST_BAND = 0.5        # the posts' inner faces are read on the stretch this far above the gate's lowest point and up to the lintel
+ABOVE_FLOOR = 0.5      # a piece whose middle stands no higher than this over the floor at the door cell is the floor (a step of the model's ground, a lip): it stays
+RISE = 0.15           # and the floor may climb this much per tile going in (a sloped floor stays)
+BACK_KEPT = 1.0       # the last tile before the gate's back is the mouth's own back wall, in the model's hill: it stays whole (Route 10's south mouth)
+FLAT = 0.02          # a face whose points differ by less than this across the opening is a face of a post
+STEEP = 0.3            # a triangle whose normal's vertical part is below this is a wall (a post's face)
+
+
+def _normal_y(tri):
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = tri
+    ux, uy, uz = bx - ax, by - ay, bz - az
+    vx, vy, vz = cx - ax, cy - ay, cz - az
+    nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+    length = (nx * nx + ny * ny + nz * nz) ** 0.5
+    return abs(ny) / length if length else 1.0
+
+
+def opening_of(tris, at, opening):
+    """The opening of a gate drawn by `tris` for the door cell `at` (x, z) whose door faces `opening` ('down', 'up', 'left', 'right'), or None when the
+    triangles hold no two posts either side of the door: {'lat': (low, high), 'depth': (low, high), 'axis': 0 or 2} where `axis` is the coordinate the
+    door faces along (2 for down and up, 0 for left and right), `lat` is the span between the posts' inner faces on the other coordinate and `depth`
+    runs from the gate's back to the door cell's outer edge, both in tile units."""
+    ox, oz = OUTWARD[opening]
+    axis = 2 if oz else 0
+    lat_i = 0 if axis == 2 else 2
+    sign = oz if oz else ox
+    tris = list(tris)
+    if not tris:
+        return None
+    base = min(v[1] for t in tris for v in t)
+    centre = at[0] if lat_i == 0 else at[1]
+    left, right = [], []
+    for t in tris:
+        lo, hi = min(v[1] for v in t), max(v[1] for v in t)
+        if _normal_y(t) >= STEEP or lo > base + POST_BAND or hi < base + POST_BAND:
+            continue      # only a wall that stands across the band above the floor lip: a post's face
+        side = [v[lat_i] for v in t]
+        if max(side) - min(side) > FLAT:
+            continue      # a face of a post lies in one plane across the opening (a back wall's triangles run along it)
+        (left if side[0] < centre else right).append(side[0])
+    if not left or not right:
+        return None
+    lat = (max(left), min(right))
+    if lat[1] - lat[0] <= 0:
+        return None
+    along = [v[axis] for t in tris for v in t]
+    back = min(along) if sign > 0 else max(along)
+    front = (at[0] if axis == 0 else at[1]) + 0.5 * sign
+    inner = back + BACK_KEPT * sign      # (the back is the low end for a door facing +, the high end for one facing -)
+    return dict(lat=lat, depth=(min(inner, front), max(inner, front)), axis=axis, front=front, sign=sign)
+
+
+def inside(op, x, z):
+    """Whether the point (x, z) lies between the posts and from the door cell's outer edge to a tile short of the gate's back."""
+    lat_v, depth_v = (x, z) if op['axis'] == 2 else (z, x)
+    return op['lat'][0] <= lat_v <= op['lat'][1] and op['depth'][0] <= depth_v <= op['depth'][1]
+
+
+def goes(op, floor, x, y, z):
+    """Whether a triangle of the ground or the cliffs whose middle is (x, y, z) stands in the opening above its floor and so goes: `floor` is the ground
+    at the door cell; the floor may stand ABOVE_FLOOR over it and climb RISE per tile going in from the door cell's outer edge."""
+    if not inside(op, x, z):
+        return False
+    depth_v = z if op['axis'] == 2 else x
+    going_in = max(0.0, (op['front'] - depth_v) * op['sign'])
+    return y > floor + ABOVE_FLOOR + RISE * going_in

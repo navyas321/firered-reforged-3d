@@ -1,0 +1,85 @@
+"""CAVE-GATE-OPEN-1221: nothing of the ground or the cliffs stands between a cave gate's posts above the floor one walks in on (gate_opening.py).
+A made-up gate shaped like Rock Tunnel's (two posts 1.78 apart, a lintel, a back wall with a vertex at the middle); no game files."""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gate_opening as go  # noqa: E402
+
+BASE, LINTEL = 9.66, 11.46
+
+
+def quad(a, b, c, d):
+    return [(a, b, c), (a, c, d)]
+
+
+def gate_down(at=(8.0, 19.0), half=0.89, outer=2.0, back=16.77, front=19.5):
+    """A gate facing +z (down) at the door cell `at`: posts' inner faces at at_x -+ half, outer faces `outer` out, lintel over the middle."""
+    ax = at[0]
+    t = []
+    for sgn in (-1, 1):
+        inner, out = ax + sgn * half, ax + sgn * outer
+        t += quad((inner, BASE, back), (inner, BASE, front), (inner, LINTEL, front), (inner, LINTEL, back))       # the inner face: one plane
+        t += quad((out, BASE, back), (out, BASE, front), (out, LINTEL, front), (out, LINTEL, back))
+        t += quad((inner, BASE, front), (out, BASE, front), (out, LINTEL, front), (inner, LINTEL, front))        # the post's front
+    t += quad((ax - half, BASE, back), (ax + half, BASE, back), (ax + half, LINTEL, back), (ax - half, LINTEL, back))
+    t = [tuple(tri) for tri in t]
+    t += [((ax - half, BASE, back), (ax, BASE, back), (ax, LINTEL, back)), ((ax, BASE, back), (ax + half, BASE, back), (ax, LINTEL, back))]      # back wall's middle vertex
+    t += quad((ax - outer, LINTEL, back), (ax + outer, LINTEL, back), (ax + outer, LINTEL + 0.4, front), (ax - outer, LINTEL + 0.4, front))     # the lintel
+    return t
+
+
+def turned(tris, to):
+    """The gate turned from facing +z to facing `to` ('down', 'up', 'left', 'right') about the point (8, 19)."""
+    def f(v):
+        x, y, z = v[0] - 8.0, v[1], v[2] - 19.0
+        x, z = {'down': (x, z), 'up': (-x, -z), 'right': (z, -x), 'left': (-z, x)}[to]
+        return (x + 8.0, y, z + 19.0)
+    return [tuple(f(v) for v in t) for t in tris]
+
+
+def test_the_opening_is_the_gap_between_the_posts_inner_faces():
+    op = go.opening_of(gate_down(), (8.0, 19.0), 'down')
+    assert op is not None
+    assert abs(op['lat'][0] - 7.11) < 1e-9 and abs(op['lat'][1] - 8.89) < 1e-9      # not the middle vertex (8.0) of the back wall
+    assert op['depth'] == (17.77, 19.5)      # from the door cell's outer edge to a tile short of the gate's back (that tile is the hill's own back wall)
+
+
+def test_the_ground_and_cliffs_between_the_posts_go_above_the_floor_only():
+    op = go.opening_of(gate_down(), (8.0, 19.0), 'down')
+    floor = 9.27
+    assert go.goes(op, floor, 8.0, 10.9, 18.0)      # a cliff step in the mouth
+    assert go.goes(op, floor, 8.0, 11.7, 18.9)      # the hill's slope climbing to the lintel
+    assert go.goes(op, floor, 7.3, 10.4, 19.2)      # beside the door cell's middle, still between the posts
+    assert not go.goes(op, floor, 8.0, 9.7, 19.0)      # a step of the model's own ground (under half a tile above the floor) stays
+    assert not go.goes(op, floor, 8.0, 9.95, 17.9)      # the floor may climb a little going in
+    assert not go.goes(op, floor, 8.0, 8.76, 17.9)      # and what lies under it stays
+    assert not go.goes(op, floor, 6.5, 10.9, 18.0)      # a post's own side: beyond the inner face
+    assert not go.goes(op, floor, 8.0, 11.5, 17.3)      # the hill's back wall, the last tile before the gate's back
+    assert not go.goes(op, floor, 8.0, 10.9, 19.8)      # in front of the door cell
+
+
+def test_a_gate_open_in_the_model_cuts_nothing():
+    op = go.opening_of(gate_down(at=(8.0, 57.0), back=53.62, front=57.5), (8.0, 57.0), 'down')      # the south exit: nothing stands there to go
+    assert op['depth'] == (54.62, 57.5)
+    # what Route 10's south mouth has in it: a lip of the grass bench in the door cell (to 0.48 over the floor), flat floor, the hill's face at the back
+    pieces = [(8.0, 5.46, 57.4), (8.0, 5.35, 56.9), (8.0, 4.98, 56.0), (7.6, 4.98, 55.0), (8.0, 7.4, 53.9), (8.0, 6.95, 54.15)]
+    assert not any(go.goes(op, 4.98, *p) for p in pieces)
+
+
+def test_every_way_the_door_faces():
+    for way in ('down', 'up', 'left', 'right'):
+        tris = turned(gate_down(), way)
+        op = go.opening_of(tris, (8.0, 19.0), way)
+        assert op is not None, way
+        inside_pt = {'down': (8.0, 18.5), 'up': (8.0, 19.5), 'right': (7.5, 19.0), 'left': (8.5, 19.0)}[way]      # inside the opening, toward the gate's back
+        outside_pt = {'down': (6.5, 18.0), 'up': (6.5, 20.0), 'right': (7.0, 21.0), 'left': (9.0, 21.0)}[way]      # past a post
+        assert go.inside(op, *inside_pt), way
+        assert not go.inside(op, *outside_pt), way
+        assert abs((op['lat'][1] - op['lat'][0]) - 1.78) < 1e-9, way
+
+
+def test_no_gate_no_opening():
+    assert go.opening_of([], (8.0, 19.0), 'down') is None
+    one_post = [t for t in gate_down() if min(v[0] for v in t) >= 8.0]      # only the right post: nothing to frame an opening
+    assert go.opening_of(one_post, (8.0, 19.0), 'down') is None
