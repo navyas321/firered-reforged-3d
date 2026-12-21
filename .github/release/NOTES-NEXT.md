@@ -23,6 +23,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Ground meets at the borders between maps** within a step, so the roads that cross a map border, such as Saffron City's connection roads and the Indigo Plateau, no longer end in a cliff.
 - **Fences stand whole.** A fence cell shows a fence with its rails, not a lone post, on 43 maps, and the fence is one line where FireRed has one.
 - **Water looks right at the S.S. Anne's dock and the Sevii harbours.** No foam panels with an outline over open water, no green wedge on the quay's corner, and the sea runs out to the horizon at the dock and on Route 19.
+- **The S.S. Anne's jetty and gangway have their planks.** Most of them were missing and ended in ragged cuts; the whole bridge is drawn now.
 - **Oak's Lab is the lab.** Its computer is a computer, its machine and window are the lab's own, and the hole in the outer wall beside the machine is closed. The Pewter Museum's stairs, counter and chair are in place.
 - **Route 2's south gate house is Let's Go's gate house,** and no block of plain stone stands where a building's wall is, on Route 2 and across Kanto; the ground is drawn there instead.
 
