@@ -165,7 +165,7 @@ def test_import_map_signals_after_the_kept_file_and_no_step_after_it_writes_the_
     kept = next(i for i in range(fn.lineno, fn.end_lineno) if 'write_kept(out, mid, kept_models)' in lines[i])
     assert kept < sig
     after = '\n'.join(lines[sig + 1:fn.end_lineno])
-    for bad in ("heights['grid'] =", "heights['holes'] =", 'lower_pond_beds(grid', 'grid[j][i] ='):
+    for bad in ("heights['grid'] =", "heights['holes'] =", 'lower_pond_beds(grid', 'grid[j][i] =', 'settle_borders(', 'soften_edges(', 'level_with_sea('):
         assert bad not in after, 'a step after the signal writes %s: the snapshot would not be final' % bad
 
 
@@ -399,6 +399,7 @@ def test_case3_with_keep_going_the_run_still_fails_and_the_reader_made_on_the_sn
     r2 = u.go(['a'], env={'FAKE_a': '0.3,0.5,0', 'FAKE_b': '0,0,0', 'FAKE_c': '0,0,0'})
     assert r2['err'] is None
     assert 'b' in r2['c'].made_again, (r2['c'].made_again, r2['c'].kept)
+    # c, which read a too and (started after a failed) may have been made with no neighbour data, is made again as well
 
 
 def test_case5_a_reader_seeds_from_the_running_part_s_snapshot_even_when_the_folder_and_its_manifest_hold_an_old_file_of_that_map(monkeypatch):
@@ -445,3 +446,29 @@ def test_case6_keep_is_asked_once_for_each_part_however_long_it_waits_for_a_work
     r = run([['a'], ['b'], ['c']], {'b': {'a'}, 'c': {'b'}}, env={'FAKE_a': '0.3,1.5,0', 'FAKE_b': '0.3,1.5,0'}, workers=1, keep=keep)
     assert r['err'] is None
     assert sorted(asked) == ['a', 'b', 'c'], asked
+
+
+def test_e1_an_update_in_which_every_dependent_map_is_named_levels_the_reader_to_its_neighbour_s_snapshot():
+    """Review finding 1 (the line, 1.1.0 to 1.2.1): a and b are both named, so there is no Cascade (keep None) and edge-early is on. The folder holds
+    their manifest entries and clear_maps has removed their files. b starts at a's edge signal and must be seeded with a's snapshot; the line's
+    `n in base_entries` clause sent it to the folder, which has no height file of a: b was made with its border to a not levelled."""
+    def setup(out):
+        json.dump({'a': {'heights': 'a_height.json'}, 'b': {'heights': 'b_height.json'}}, open(os.path.join(out, 'scenery.json'), 'w'))      # entries held, files cleared
+    r = run([['a'], ['b']], {'b': {'a'}}, env={'FAKE_a': '0.5,2.5,0'}, setup=setup)
+    assert r['err'] is None
+    assert r['began']('b') < r['ended']('a'), 'b started at a\'s signal'
+    assert 'a' in r['seeded']('b'), 'b is seeded with a height file of a'
+    assert json.loads(r['seeded']('b')['a'])['grid'] == [[1.5, 2.5], [3.5, 4.5]]
+
+
+def test_e1_the_same_with_the_part_size_above_one_and_with_the_real_update_plan(monkeypatch):
+    """The whole update with every map named (update_plan gives no reader, so no Cascade): c, which reads b and a, is levelled to both."""
+    u = Update(monkeypatch, c_borders_a=True)
+    write_old(u.out, {'a': OLD_OTHER, 'b': OLD_OTHER, 'c': OLD_OTHER})
+    named, readers = field.update_plan(u.out, ['a', 'b', 'c'], ORDER3, u.maps)
+    assert readers == [], 'every dependent is named: no reader'
+    r = u.go(['a', 'b', 'c'], env={'FAKE_a': '0.4,1.5,0', 'FAKE_b': '0.4,1.5,0'})
+    assert r['err'] is None
+    assert r['asks'] == [] or all(a[3] is None for a in r['asks'])
+    for m, nb in (('b', 'a'), ('c', 'a'), ('c', 'b')):
+        assert json.loads(r['seeded'](m)[nb])['grid'] == EDGE['grid'], (m, nb, 'seeded from the snapshot of the map it borders')
