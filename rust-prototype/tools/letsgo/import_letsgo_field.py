@@ -542,6 +542,11 @@ def uncut_near_holes(md, fm, w, h, res, grid, offset, cut_mark, walk_holes, log,
     if n:
         log(f"{mid}: ground-holes-uncut: {n} marked sample(s) are no hole: the model's own ground stands within {ground_cut.NEAR} of the walked height under the whole hole")
     return ground_cut.without_freed(cut_mark, freed)
+def bridge_offset(md):
+    """route24-deck-line: the move onto the map the bridge pieces of model `md` take. A bridge drawn by two models of one Let's Go frame (Nugget Bridge:
+    road024_00 and town004_00, C37) is one bridge at one level: the later model's pieces take the lead model's offset (`md['bridge_lead']`), not the one
+    its own ground was raised by along the seam (which left a step of 0.07 and no riser across the deck and both rails). Any other model: its own."""
+    return (md.get('bridge_lead') or md)['offset']
 
 
 def stairs_cells(fm):
@@ -4098,6 +4103,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         if lead is not None and md is not lead and md['area'] == lead['area'] and md['root'] != lead['root']:
             md['bridge_move'] = ((lead['root'][0] - md['root'][0]) / SCALE, (lead['root'][1] - md['root'][1]) / SCALE)
             md['bridge_rec'] = models.get(md['area'], md['row']['model'], lead['root'])
+            md['bridge_lead'] = lead
     # CE-3: a bridge's deck is the ground of the cells one walks on over it: it goes into the model's height map (where the model has
     # no ground under it, nor does the game fill any), so the seam is levelled to the deck and the player walks on it.
     for md in md_list:
@@ -5419,7 +5425,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 return True
             return False
         dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
-        bridge_dy = (bridge_o if firered else md['offset'] + map_offset) / s     # CE-3: the bridge moves by the map's offset (CE-3c: and by the seams' change of the walk, bridge_band)
+        bridge_dy = (bridge_o if firered else bridge_offset(md) + map_offset) / s     # route24-deck-line: one bridge, one level. CE-3: the bridge moves by the map's offset (CE-3c: and by the seams' change of the walk, bridge_band)
         # BL-3264: a sign moved onto FireRed's sign cell is set on the model's own ground there (apply_shift).
         seat = lambda x, z, old=old, mres=md['res'], tx=tx, tz=tz: terrain.sample(mres, old, x * s + tx, z * s + tz) / s
         seat_keys = {(p['group'], p['first']) for p in rec['wparts'] if world_fit.is_sign(p, md['cave'])}
