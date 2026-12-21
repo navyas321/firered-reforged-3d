@@ -250,12 +250,27 @@ pub(super) fn release_pieces(mut c: Commands, s: Res<Simulation>, trees: Res<Bor
         return;
     }
     let budget = if trees.all_at_once { usize::MAX } else { PIECE_NODES_PER_FRAME };
-    let mut list: Vec<(f32, Entity, Handle<Scene>)> = waiting.iter().map(|(e, d, t)| (t.translation.distance_squared(s.displayed), e, d.0.clone())).collect();
+    let list: Vec<(f32, Entity, Handle<Scene>)> = waiting.iter().map(|(e, d, t)| (t.translation.distance_squared(s.displayed), e, d.0.clone())).collect();
+    give_scenes(&mut c, list, &scenes, budget);
+}
+/// Gives the nearest of the waiting `(distance, entity, scene)` their scene roots, up to `budget` nodes (the first always).
+fn give_scenes(c: &mut Commands, mut list: Vec<(f32, Entity, Handle<Scene>)>, scenes: &Assets<Scene>, budget: usize) {
     list.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let count = pieces_within_budget(list.iter().map(|(_, _, h)| scene_nodes(&scenes, h)), budget);
+    let count = pieces_within_budget(list.iter().map(|(_, _, h)| scene_nodes(scenes, h)), budget);
     for (_, e, scene) in list.into_iter().take(count) {
         c.entity(e).remove::<Deferred>().insert(SceneRoot(scene));
     }
+}
+/// PAUSE-LEFT-1221 cut 2: whether a Let's Go scene file of `map` waits for its scene root (`Deferred`, given by `release_pieces` a frame budget at a time,
+/// nearest first) instead of getting it in the frame the map comes into view. Only a border's crossing (`crossing`) defers, and never the player's own
+/// map: a door, a Fly, a setting or a new game makes every scene at once, and the map he stands on is whole in the frame it is first seen.
+pub(super) fn defers_scene(crossing: bool, map: &str, player_map: &str) -> bool {
+    crossing && map != player_map
+}
+/// A Let's Go scene root that waits (`defers_scene`): what the kept-scenes loop of `rebuild` and the scenery checks read (the scene's map and index, its
+/// place and a visibility) without the scene itself; `release_pieces` adds the `SceneRoot`.
+fn deferred_scene_root(scene: Handle<Scene>, at: Transform, map: &str, index: usize) -> impl Bundle {
+    (Deferred(scene), at, Visibility::default(), LetsGoScene(map.to_string(), index), LaterScene)
 }
 fn origin() -> Vec3 {
     ORIGIN.with(|o| o.get())
@@ -1573,6 +1588,12 @@ pub(crate) const FACE_SLOPE: f32 = 0.8;
 pub(crate) fn edge_face(on_edge: bool, rise: f32, step: f32) -> bool {
     on_edge && rise > FACE_SLOPE * step
 }
+/// ledge-ends-torn: the quads of a ledge cell's last column at a run's end (`world_fill::ledge_end_side`) are the run's end wall, a face wherever they rise at all above this (tiles):
+/// 0.8 of a quad's width cut the wall in steps along its sloping top, and left squares of grass in it.
+pub(crate) const LEDGE_END_MIN_RISE: f32 = 0.004;
+pub(crate) fn ledge_end_wall(end_side: bool, rise: f32) -> bool {
+    end_side && rise > LEDGE_END_MIN_RISE
+}
 /// The cliff picture is tiled by height (v = -y * 2) and has a band of green moss at its top and foot, so a FLAT floor at the wrong
 /// height wore it as a green sheet (Diglett's Cave's south entrance): only a face wears it, and underground nothing is grass.
 pub(crate) fn ground_kind(face: bool, cave: bool) -> usize {
@@ -1657,7 +1678,9 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             // D-1007: FireRed's cell decides, one answer per cell. A cell one walks on is ground at any slope (`walked`); the quads either side of a ledge's jump edge are its
             // face (`ledge_quad`); a blocked or water cell is one face or none over all its quads (`cell_is_face`), so the picture never flips inside a cell. A file that does not say
             // `walked_ground` keeps the quad's own rise.
-            let face = if edge_face(super::world_fill::edge_quad(m, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res()), rise, 1. / g.res()) {
+            let face = if edge_face(super::world_fill::edge_quad(m, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res()), rise, 1. / g.res())
+                || ledge_end_wall(super::world_fill::ledge_end_side(m, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res()), rise)
+            {
                 true
             } else if let Some(ledge_face) = ledge_quad {
                 ledge_face
@@ -4664,6 +4687,37 @@ pub(super) fn effects(
 }
 #[derive(Component)]
 pub(super) struct LetsGoScene(pub String, pub usize);
+/// PAUSE-LEFT-1221 cut 3: marks a scene root of a map that is not the player's own, made at a border's crossing (`deferred_scene_root`). Such a scene
+/// whose map the ground correction moved (`Heights::moved`) is settled one a frame (`settle_queued`), not in the frame it is instanced.
+#[derive(Component)]
+pub(super) struct LaterScene;
+/// A scene instanced but not settled yet: it stays hidden (`Visibility::Hidden`) until `settle_queued` has lifted it, so it is never drawn at the
+/// importer's height under a ground that was lifted.
+#[derive(Component)]
+pub(super) struct Unsettled;
+/// The roots waiting for `settle_queued`, in the order they were instanced.
+#[derive(Resource, Default)]
+pub(super) struct SettleQueue(pub std::collections::VecDeque<Entity>);
+/// Whether a scene waits for `settle_queued`: only a crossing's later scene of a map the correction moved (any other settles in its own frame, as
+/// before, and is never hidden).
+pub(super) fn is_settled_later(later: bool, map_moved: bool) -> bool {
+    later && map_moved
+}
+/// The roots `settle_queued` settles this frame: the first `n` of the queue that are still waiting (`alive`); a root that is gone is dropped.
+pub(super) fn settle_turn(queue: &mut std::collections::VecDeque<Entity>, n: usize, alive: impl Fn(Entity) -> bool) -> Vec<Entity> {
+    let mut out = Vec::new();
+    while out.len() < n {
+        let Some(e) = queue.pop_front() else { break };
+        if alive(e) {
+            out.push(e);
+        }
+    }
+    out
+}
+/// What `rebuild` makes of a kept scene's visibility: shown, except while it waits for its settle.
+pub(super) fn kept_visibility(unsettled: bool) -> Visibility {
+    if unsettled { Visibility::Hidden } else { Visibility::Inherited }
+}
 /// C32 (#742): the meshes of Let's Go scenes already moved in place by their map's correction (`settle_scene`): a mesh one entity of its
 /// scene draws is moved once, by whichever instance of the scene is made first, and never again. And the box of what each shared mesh
 /// draws, kept once a scene that read it has settled whole (settle-after-release): a scene made again moves its things by it, so it reads
@@ -4770,6 +4824,46 @@ pub(super) fn unsettle_scene_meshes(scene: &Scene, settled: &mut SettledMeshes) 
 pub(super) fn settle_scene(
     event: On<bevy::scene::SceneInstanceReady>,
     mut c: Commands,
+    roots: Query<(&LetsGoScene, Has<LaterScene>)>,
+    children: Query<&Children>,
+    mut parts: Query<(&mut Transform, Option<&ChildOf>)>,
+    drawn: Query<&Mesh3d>,
+    scenery: Res<models::Scenery>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut settled: ResMut<SettledMeshes>,
+    mut queue: Option<ResMut<SettleQueue>>,
+) {
+    let root = event.entity;
+    let timed = std::time::Instant::now();
+    super::crossing_log::note_scene_ready(children.iter_descendants(root).count());
+    // This observer is attached only to the roots `spawn` makes with a LetsGoScene, so a root without one is a fault of the caller.
+    let Ok((scene, later)) = roots.get(root) else {
+        eprintln!("[settle] ERROR: SceneInstanceReady on {root:?}, which has no LetsGoScene; nothing settled");
+        return;
+    };
+    // Cut 3: a later scene of a map that was moved is hidden and settled by `settle_queued`, one a frame.
+    if let Some(queue) = queue.as_mut().filter(|_| is_settled_later(later, scenery.heights.get(scene.0.as_str()).is_some_and(|h| !h.moved.is_empty()))) {
+        c.entity(root).insert((Unsettled, Visibility::Hidden));
+        queue.0.push_back(root);
+        return;
+    }
+    match settle(root, scene, &mut c, &children, &mut parts, &drawn, &scenery, &mut meshes, &mut settled) {
+        Ok(Some(r)) => eprintln!(
+            "[settle] {} scene {}: {} mesh(es) drawn, {:.1} MB of the meshes moved in place before, {:.1} MB after; Assets<Mesh> {} before, {} after; {} moved in place, {} thing(s) drawn by shared meshes moved whole",
+            scene.0, scene.1, r.meshes, r.bytes_before as f32 / 1048576., r.bytes_after as f32 / 1048576., r.assets_before, r.assets_after, r.in_place, r.whole
+        ),
+        Ok(None) => {}
+        Err(e) => eprintln!("[settle] ERROR {} scene {}: {e}; the scene is left as it was imported", scene.0, scene.1),
+    }
+    super::crossing_log::note_system("settle", timed.elapsed().as_secs_f32() * 1000.);
+}
+/// PAUSE-LEFT-1221 cut 3: settles the scenes `settle_scene` queued, one a frame (every one in the frame of a door, a Fly, a setting or a new game:
+/// `BorderTrees::all_at_once`), and shows each one once it is lifted.
+pub(super) fn settle_queued(
+    mut c: Commands,
+    mut queue: ResMut<SettleQueue>,
+    trees: Res<BorderTrees>,
+    waiting: Query<(), With<Unsettled>>,
     roots: Query<&LetsGoScene>,
     children: Query<&Children>,
     mut parts: Query<(&mut Transform, Option<&ChildOf>)>,
@@ -4778,21 +4872,23 @@ pub(super) fn settle_scene(
     mut meshes: ResMut<Assets<Mesh>>,
     mut settled: ResMut<SettledMeshes>,
 ) {
-    let root = event.entity;
-    let timed = std::time::Instant::now();
-    super::crossing_log::note_scene_ready(children.iter_descendants(root).count());
-    // This observer is attached only to the roots `spawn` makes with a LetsGoScene, so a root without one is a fault of the caller.
-    let Ok(scene) = roots.get(root) else {
-        eprintln!("[settle] ERROR: SceneInstanceReady on {root:?}, which has no LetsGoScene; nothing settled");
+    if queue.0.is_empty() {
         return;
-    };
-    match settle(root, scene, &mut c, &children, &mut parts, &drawn, &scenery, &mut meshes, &mut settled) {
-        Ok(Some(r)) => eprintln!(
-            "[settle] {} scene {}: {} mesh(es) drawn, {:.1} MB of the meshes moved in place before, {:.1} MB after; Assets<Mesh> {} before, {} after; {} moved in place, {} thing(s) drawn by shared meshes moved whole",
-            scene.0, scene.1, r.meshes, r.bytes_before as f32 / 1048576., r.bytes_after as f32 / 1048576., r.assets_before, r.assets_after, r.in_place, r.whole
-        ),
-        Ok(None) => {}
-        Err(e) => eprintln!("[settle] ERROR {} scene {}: {e}; the scene is left as it was imported", scene.0, scene.1),
+    }
+    let timed = std::time::Instant::now();
+    let n = if trees.all_at_once { usize::MAX } else { 1 };
+    for root in settle_turn(&mut queue.0, n, |e| waiting.get(e).is_ok()) {
+        if let Ok(scene) = roots.get(root) {
+            match settle(root, scene, &mut c, &children, &mut parts, &drawn, &scenery, &mut meshes, &mut settled) {
+                Ok(Some(r)) => eprintln!(
+                    "[settle] {} scene {}: {} mesh(es) drawn, {:.1} MB of the meshes moved in place before, {:.1} MB after; Assets<Mesh> {} before, {} after; {} moved in place, {} thing(s) drawn by shared meshes moved whole (a frame later)",
+                    scene.0, scene.1, r.meshes, r.bytes_before as f32 / 1048576., r.bytes_after as f32 / 1048576., r.assets_before, r.assets_after, r.in_place, r.whole
+                ),
+                Ok(None) => {}
+                Err(e) => eprintln!("[settle] ERROR {} scene {}: {e}; the scene is left as it was imported", scene.0, scene.1),
+            }
+        }
+        c.entity(root).remove::<Unsettled>().insert(kept_visibility(false));
     }
     super::crossing_log::note_system("settle", timed.elapsed().as_secs_f32() * 1000.);
 }
@@ -5459,7 +5555,7 @@ pub(super) fn rebuild(
     preferences: Res<Preferences>,
     catalog: Res<models::Catalog>,
     scenery: Res<models::Scenery>,
-    mut scenes: Query<(Entity, &LetsGoScene, &mut Transform, &mut Visibility)>,
+    mut scenes: Query<(Entity, &LetsGoScene, &mut Transform, &mut Visibility, Has<Unsettled>)>,
     mut shift: ResMut<WorldShift>,
     kit: Res<models::Kit>,
     rooms: Res<models::RoomArt>,
@@ -5568,7 +5664,7 @@ pub(super) fn rebuild(
     // A map's Let's Go scenes are kept while the map is drawn (moved with the origin at a crossing), and despawned the frame it is not
     // (held-map-set: `keep_scenes` let go of its files the same frame, so its meshes and pictures go with its last entity).
     let mut kept = Vec::new();
-    for (e, scene, mut transform, mut visibility) in &mut scenes {
+    for (e, scene, mut transform, mut visibility, unsettled) in &mut scenes {
         let place = maps.iter().find(|(id, _)| *id == scene.0);
         match place {
             // SV-10: and a scene made for another layout than the one the map shows (the Dunsparce Tunnel's dug-out tunnel) goes.
@@ -5576,7 +5672,7 @@ pub(super) fn rebuild(
                 || scenery.off_layout(&scene.0, scene.1, s.world.map(&scene.0).layout_showing()) => c.entity(e).despawn(),
             Some((_, o)) if preferences.letsgo_scenery => {
                 *transform = scenery.scene_transform(&scene.0, *o);
-                *visibility = Visibility::Inherited;
+                *visibility = kept_visibility(unsettled);
                 kept.push((scene.0.clone(), scene.1));
             }
             _ => c.entity(e).despawn(),
@@ -5599,7 +5695,11 @@ pub(super) fn rebuild(
                 }
                 if !kept.iter().any(|(k, j)| k == id && *j == i) {
                     made_scenes += 1;
-                    c.spawn((SceneRoot(h.clone()), scenery.scene_transform(id, *o), LetsGoScene(id.clone(), i))).observe(settle_scene);
+                    if defers_scene(crossing, id, &m.id) {
+                        c.spawn(deferred_scene_root(h.clone(), scenery.scene_transform(id, *o), id, i)).observe(settle_scene);
+                    } else {
+                        c.spawn((SceneRoot(h.clone()), scenery.scene_transform(id, *o), LetsGoScene(id.clone(), i))).observe(settle_scene);
+                    }
                 }
             }
         }
@@ -6153,6 +6253,14 @@ mod tests {
         assert!(!cell_is_face(b'X', column[..1].iter().cloned(), 0.2));
         assert_eq!(ground_kind(cell_is_face(b'L', column.iter().cloned(), 0.2), false), 2);
         assert_eq!(ground_kind(cell_is_face(b'.', column.iter().cloned(), 0.2), false), 0);
+    }
+    #[test]
+    fn the_end_wall_of_a_ledge_run_is_a_face_from_its_first_rise_not_in_steps() {
+        for rise in [0.03_f32, 0.06, 0.09, 0.16, 0.47] {
+            assert!(ledge_end_wall(true, rise), "rise {rise} in the end column is wall");
+        }
+        assert!(!ledge_end_wall(true, 0.0), "the level top is ground");
+        assert!(!ledge_end_wall(false, 0.47), "only the end column");
     }
     /// Route 1's ledge end, Viridian's wedge and the west exit's wall (design GRID-EDGES-1221): a quad on an edge is a face from 0.8 of its width.
     #[test]
@@ -8874,6 +8982,164 @@ mod piece_budget_tests {
         assert_eq!(pieces_within_budget([1usize; 50], 2000), 50);
         assert_eq!(pieces_within_budget(Vec::<usize>::new(), 2000), 0);
         assert_eq!(pieces_within_budget([usize::MAX, 5], usize::MAX), 2);
+    }
+}
+
+#[cfg(test)]
+mod settle_queue_tests {
+    use super::*;
+    use bevy::prelude::World;
+    use std::collections::VecDeque;
+
+    fn roots(n: usize) -> (World, Vec<Entity>) {
+        let mut w = World::new();
+        let es = (0..n).map(|_| w.spawn(Unsettled).id()).collect();
+        (w, es)
+    }
+
+    /// PAUSE-LEFT-1221 cut 3: one queued scene a frame, in the order they were instanced.
+    #[test]
+    fn one_scene_a_frame_from_the_settle_queue() {
+        let (w, es) = roots(3);
+        let mut q: VecDeque<Entity> = es.iter().copied().collect();
+        let alive = |e: Entity| w.get::<Unsettled>(e).is_some();
+        assert_eq!(settle_turn(&mut q, 1, alive), vec![es[0]]);
+        assert_eq!(settle_turn(&mut q, 1, alive), vec![es[1]]);
+        assert_eq!(q.len(), 1);
+    }
+
+    /// A root despawned before its turn is dropped without taking the turn: the next one is settled.
+    #[test]
+    fn a_root_gone_before_its_turn_is_dropped_not_settled() {
+        let (mut w, es) = roots(3);
+        w.despawn(es[0]);
+        let mut q: VecDeque<Entity> = es.iter().copied().collect();
+        let got = settle_turn(&mut q, 1, |e| w.get::<Unsettled>(e).is_some());
+        assert_eq!(got, vec![es[1]], "the gone root is skipped, not counted as a frame's one");
+    }
+
+    /// A door, a Fly, a setting or a new game (`all_at_once`: n is `usize::MAX`) settles every queued scene in its frame.
+    #[test]
+    fn all_at_once_settles_every_queued_scene() {
+        let (w, es) = roots(4);
+        let mut q: VecDeque<Entity> = es.iter().copied().collect();
+        assert_eq!(settle_turn(&mut q, usize::MAX, |e| w.get::<Unsettled>(e).is_some()), es);
+        assert!(q.is_empty());
+    }
+
+    /// `rebuild` shows every kept scene every time it runs: one that waits for its settle stays hidden, else a crossing during the queue would draw it
+    /// at the importer's height.
+    #[test]
+    fn an_unsettled_scene_stays_hidden_through_a_rebuild() {
+        assert_eq!(kept_visibility(true), Visibility::Hidden);
+        assert_eq!(kept_visibility(false), Visibility::Inherited);
+    }
+
+    /// The player's own map is never a later scene (`defers_scene`), so it is settled in its own frame, as before.
+    #[test]
+    fn the_players_own_map_is_settled_in_its_own_frame() {
+        assert!(!defers_scene(true, "route2", "route2"));
+        assert!(!is_settled_later(false, true), "a scene made whole is settled at once, moved map or not");
+    }
+
+    /// A map the correction did not move has nothing to settle: its scenes are never queued or hidden, deferred or not.
+    #[test]
+    fn a_map_the_correction_did_not_move_is_never_queued_or_hidden() {
+        assert!(!is_settled_later(true, false));
+        assert!(is_settled_later(true, true));
+    }
+
+    /// A deferred scene root carries the mark `settle_scene` reads; a root made whole does not.
+    #[test]
+    fn only_a_deferred_scene_root_is_marked_later() {
+        let mut w = World::new();
+        let later = w.spawn(deferred_scene_root(Handle::default(), Transform::default(), "route3", 0)).id();
+        let whole = w.spawn((SceneRoot(Handle::default()), Transform::default(), LetsGoScene("route2".into(), 0))).id();
+        assert!(w.get::<LaterScene>(later).is_some());
+        assert!(w.get::<LaterScene>(whole).is_none());
+    }
+}
+
+#[cfg(test)]
+mod deferred_scene_tests {
+    use super::*;
+
+    /// PAUSE-LEFT-1221 cut 2: a border's crossing defers the scenes of the maps it brings into view, further out than the player's own.
+    #[test]
+    fn a_crossing_defers_the_scenes_of_the_maps_it_brings_into_view() {
+        assert!(defers_scene(true, "route3", "route2"));
+        assert!(defers_scene(true, "pewter", "route2"));
+    }
+
+    /// The player's own map is whole in the frame it is first seen: never deferred; and a door, a Fly, a setting or a new game (no crossing) defers nothing.
+    #[test]
+    fn the_players_own_map_and_every_non_crossing_rebuild_are_whole_at_once() {
+        assert!(!defers_scene(true, "route2", "route2"), "his own map");
+        assert!(!defers_scene(false, "route3", "route2"), "a door or a Fly");
+        assert!(!defers_scene(false, "route2", "route2"));
+    }
+
+    /// A deferred scene root is found by the kept-scenes loop of `rebuild` (it asks for the scene, a transform and a visibility) and by the scenery check
+    /// (it counts as waiting): else the next rebuild would spawn the scene again.
+    #[test]
+    fn a_deferred_scene_root_is_found_by_the_kept_loop_and_reads_as_waiting() {
+        let mut world = bevy::prelude::World::new();
+        let e = world.spawn(deferred_scene_root(Handle::default(), Transform::from_xyz(1., 2., 3.), "route3", 4)).id();
+        let mut kept = world.query::<(Entity, &LetsGoScene, &mut Transform, &mut Visibility)>();
+        let found: Vec<_> = kept.iter_mut(&mut world).map(|(en, sc, t, _)| (en, sc.0.clone(), sc.1, t.translation)).collect();
+        assert_eq!(found, vec![(e, "route3".to_string(), 4, Vec3::new(1., 2., 3.))]);
+        let mut waiting = world.query_filtered::<(), (With<Deferred>, Without<AheadPiece>)>();
+        assert_eq!(waiting.iter(&world).count(), 1, "the scenery check counts it as a piece waiting for its scene");
+        assert!(world.entity(e).get::<SceneRoot>().is_none(), "no scene instance yet: nothing is copied");
+    }
+
+    fn scene_of(nodes: usize) -> Scene {
+        let mut w = bevy::prelude::World::new();
+        for _ in 0..nodes {
+            w.spawn_empty();
+        }
+        Scene::new(w)
+    }
+
+    /// The release: nearest first, up to the node budget a frame, the first always; each scene gets its root once and a later frame adds nothing.
+    #[test]
+    fn a_deferred_scene_is_given_its_root_once_nearest_first_within_the_budget() {
+        let mut scenes = Assets::<Scene>::default();
+        let (big_a, big_b, small) = (scenes.add(scene_of(1500)), scenes.add(scene_of(1500)), scenes.add(scene_of(100)));
+        let mut world = bevy::prelude::World::new();
+        let near = world.spawn(Deferred(big_a.clone())).id();
+        let far = world.spawn(Deferred(big_b.clone())).id();
+        let last = world.spawn(Deferred(small.clone())).id();
+        let list = |world: &bevy::prelude::World| -> Vec<(f32, Entity, Handle<Scene>)> {
+            [(1., near), (4., far), (9., last)].into_iter().filter_map(|(d, e)| world.get::<Deferred>(e).map(|x| (d, e, x.0.clone()))).collect()
+        };
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        give_scenes(&mut Commands::new(&mut queue, &world), list(&world), &scenes, PIECE_NODES_PER_FRAME);
+        queue.apply(&mut world);
+        assert!(world.get::<SceneRoot>(near).is_some() && world.get::<Deferred>(near).is_none(), "the nearest goes first");
+        assert!(world.get::<SceneRoot>(far).is_none(), "1500 + 1500 nodes are over a frame's 2000");
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        give_scenes(&mut Commands::new(&mut queue, &world), list(&world), &scenes, PIECE_NODES_PER_FRAME);
+        queue.apply(&mut world);
+        assert!(world.get::<SceneRoot>(far).is_some() && world.get::<SceneRoot>(last).is_some(), "the next frame: 1500 + 100 fit together");
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        give_scenes(&mut Commands::new(&mut queue, &world), list(&world), &scenes, PIECE_NODES_PER_FRAME);
+        queue.apply(&mut world);
+        assert_eq!(world.query::<&SceneRoot>().iter(&world).count(), 3, "nothing is given twice");
+    }
+
+    /// A door or a new game gives every waiting scene at once (`BorderTrees::all_at_once`: the budget is `usize::MAX`).
+    #[test]
+    fn with_no_budget_every_waiting_scene_goes_at_once() {
+        let mut scenes = Assets::<Scene>::default();
+        let handles: Vec<_> = (0..3).map(|_| scenes.add(scene_of(3000))).collect();
+        let mut world = bevy::prelude::World::new();
+        let es: Vec<Entity> = handles.iter().map(|h| world.spawn(Deferred(h.clone())).id()).collect();
+        let list: Vec<_> = es.iter().zip(&handles).enumerate().map(|(i, (e, h))| (i as f32, *e, h.clone())).collect();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        give_scenes(&mut Commands::new(&mut queue, &world), list, &scenes, usize::MAX);
+        queue.apply(&mut world);
+        assert!(es.iter().all(|e| world.get::<SceneRoot>(*e).is_some() && world.get::<Deferred>(*e).is_none()));
     }
 }
 

@@ -444,6 +444,22 @@ pub fn edge_quad(m: &Map, cx: f32, cz: f32, step: f32) -> bool {
     false
 }
 
+/// ledge-ends-torn: whether the quad centred at (`cx`, `cz`) is in a ledge cell within one quad of its run's END, against the walked cell beside it along the run (the ledge side of
+/// `edge_quad`'s kind (a)). The end of a run is a thin wall from the ledge's top down to the ground the way round slopes away on; its quads rise from nothing at the top to the
+/// ledge's full drop, and a threshold on each quad's rise cut the wall in steps with grass squares in it. The wall is one face: every quad of this column that rises at all.
+pub fn ledge_end_side(m: &Map, cx: f32, cz: f32, step: f32) -> bool {
+    let (x, z) = (cx.round() as i32, cz.round() as i32);
+    if !m.in_bounds(Cell(x, z)) || ledge_face_quad(m, cx, cz, step) == Some(true) {
+        return false;
+    }
+    let Some(q) = ledge_drop(m, x, z) else { return false };
+    [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter().any(|d| {
+        let along = (cx - x as f32) * d.0 as f32 + (cz - z as f32) * d.1 as f32;
+        let n = (x + d.0, z + d.1);
+        along > 0.5 - step + 1e-4 && q.0 * d.0 + q.1 * d.1 == 0 && !matches!(tile(m, n.0, n.1), b'X' | b'W' | b'L')
+    })
+}
+
 /// What the ground drawing asks for a quad centred at (`cx`, `cz`): `ledge_face_quad`, on a map whose ground says it is drawn by FireRed's cells (`walked_ground`) and
 /// for a quad inside the map (the quad on the foot side of a jump edge is in a plain cell, not in a ledge cell, and is answered here too).
 pub fn ground_quad_ledge_face(m: &Map, covered: &std::collections::HashSet<(i32, i32)>, walked_ground: bool, cx: f32, cz: f32, step: f32) -> Option<bool> {
@@ -2127,6 +2143,21 @@ mod tests {
         assert!(!edge_quad(&m, 8.0625, 0.5625, s), "the back of the ledge");
         assert!(!edge_quad(&m, 7.5625, 1.0625, s), "between two cells of one run");
         assert!(!edge_quad(&m, 1.5625, 1.0625, s), "a run's end against X is not a walked side");
+    }
+
+    #[test]
+    fn the_ledge_side_of_a_runs_end_is_one_column_of_quads_beside_the_way_round() {
+        let mut m = map(&["..............", "XXLL.LLLL..LLL", ".............."], vec![1; 42]);
+        let row: Vec<u16> = m.tiles[1].bytes().map(|c| if c == b'L' { MB_JUMP_SOUTH } else { 0 }).collect();
+        m.behaviors = [vec![0; 14], row, vec![0; 14]].concat();
+        let s = 0.125;
+        assert!(ledge_end_side(&m, 8.4375, 1.0625, s), "the ledge cell at its run's end, a row from the top");
+        assert!(ledge_end_side(&m, 8.4375, 0.8125, s), "the same column higher up");
+        assert!(!ledge_end_side(&m, 8.5625, 1.0625, s), "the walked side is the way round's ground");
+        assert!(!ledge_end_side(&m, 8.3125, 1.0625, s), "the second quad in");
+        assert!(!ledge_end_side(&m, 8.4375, 1.4375, s), "the jump edge is the ledge rule's");
+        assert!(!ledge_end_side(&m, 7.5625, 1.0625, s), "between two cells of one run");
+        assert!(!ledge_end_side(&m, 1.5625, 1.0625, s), "a run's end against X is not a way round");
     }
 
     #[test]
