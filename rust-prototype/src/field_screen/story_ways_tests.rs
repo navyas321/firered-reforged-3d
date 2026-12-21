@@ -1411,3 +1411,90 @@ fn outcast_island_leads_from_the_green_path_to_the_altering_cave() {
     assert_eq!(here(&app).0, "altering_cave");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Where the person or thing whose script ends in `suffix` stands on `map`.
+fn npc_at(app: &App, map: &str, suffix: &str) -> Cell {
+    let sim = app.world().resource::<Simulation>();
+    sim.world.map(map).npcs.iter().find(|n| n.script.ends_with(suffix)).unwrap_or_else(|| panic!("{map} has no {suffix}")).at
+}
+
+/// The Berry Forest's three items (FULL HEAL, MAX ELIXIR, MAX ETHER lie in the forest, behind its trees): from where Bond Bridge ends, each is walked up to and picked up with A.
+#[test]
+fn the_berry_forests_three_items_are_walked_to_and_picked_up() {
+    let (mut app, dir) = story("berry_forest", spawn_of("berry_forest"), &[]);
+    winning();
+    let mut said = vec![];
+    let opens = |l: &str| l.contains("CutTree");
+    for (suffix, item) in [("_ItemFullHeal", "ITEM_FULL_HEAL"), ("_ItemMaxElixir", "ITEM_MAX_ELIXIR"), ("_ItemMaxEther", "ITEM_MAX_ETHER")] {
+        let at = npc_at(&app, "berry_forest", suffix);
+        go_beside(&mut app, "berry_forest", at, &opens, false, &mut said).unwrap_or_else(|e| panic!("to the {item}: {e}"));
+        talk(&mut app, at, false, &mut said);
+        settle_all(&mut app, &mut said);
+        assert!(holds(&app, item), "the {item} is in the bag: {said:?}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Resort Gorgeous (Five Island): from its arrival cell the way leads in at the house's door to LADY SELPHY, who, found and brought home, makes her wish
+/// ("please, hear my wish") of the player.
+#[test]
+fn resort_gorgeous_leads_to_selphys_house_and_her_wish() {
+    let (mut app, dir) = story("resort_gorgeous", spawn_of("resort_gorgeous"), &[&BADGES[..7][..], &["FLAG_HIDE_LOST_CAVE_SELPHY"][..]].concat());
+    winning();
+    let mut said = vec![];
+    let none = |_: &str| false;
+    go(&mut app, "resort_gorgeous_house", ANY, &none, false, &mut said).unwrap_or_else(|e| panic!("into Selphy's house: {e}"));
+    settle_all(&mut app, &mut said);
+    let selphy = npc_at(&app, "resort_gorgeous_house", "_Selphy");
+    go_beside(&mut app, "resort_gorgeous_house", selphy, &none, false, &mut said).unwrap_or_else(|e| panic!("to Selphy: {e}"));
+    talk(&mut app, selphy, false, &mut said);
+    settle_all(&mut app, &mut said);
+    assert!(said.iter().any(|l| l.contains("SELPHY")), "Selphy speaks: {said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Sevault Canyon to the Tanoby Key: from the canyon's entrance through the canyon to the Key, and there each boulder pushed onto a floor switch (one search at a time; the
+/// boulders already on their switches stay walls) until the seventh: FLAG_SYS_UNLOCKED_TANOBY_RUINS, the way to the Ruins.
+#[test]
+fn sevault_canyon_leads_to_the_tanoby_key_whose_boulders_open_the_ruins() {
+    let (mut app, dir) = story("sevault_canyon_entrance", spawn_of("sevault_canyon_entrance"), &BADGES[..7]);
+    winning();
+    let mut said = vec![];
+    let opens = |l: &str| l.contains("CutTree");
+    let way = go(&mut app, "tanoby_key", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("to the Tanoby Key: {e}"));
+    assert!(way.maps.contains(&"sevault_canyon".to_string()), "through the canyon: {:?}", way.maps);
+    let onto_switch = |app: &App| -> Vec<Cell> {
+        let sim = app.world().resource::<Simulation>();
+        let m = sim.world.map("tanoby_key");
+        boulder_cells(app).into_iter().filter(|c| m.behavior(*c) == firered_native_prototype::MB_STRENGTH_BUTTON).collect()
+    };
+    for round in 0..8 {
+        if has(&app, "FLAG_SYS_UNLOCKED_TANOBY_RUINS") {
+            break;
+        }
+        let keep = onto_switch(&app);
+        let more = push_with(&mut app, Some(Cell(0, 0)), &keep).unwrap_or_else(|e| panic!("round {round}: {e}"));
+        settle_all(&mut app, &mut said);
+        assert!(more || has(&app, "FLAG_SYS_UNLOCKED_TANOBY_RUINS"), "round {round}: no push within the bound helps, boulders on switches {keep:?}");
+    }
+    assert!(has(&app, "FLAG_SYS_UNLOCKED_TANOBY_RUINS"), "the seven switches are pressed: {said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Cape Brink (Two Island's north): from Two Island's arrival the way leads to the house and its tutor, who is spoken to (the lesson needs a fully liked starter; the walk is the way to him).
+#[test]
+fn two_islands_way_leads_to_cape_brinks_house_and_its_tutor() {
+    let (mut app, dir) = story("two_island", spawn_of("two_island"), &BADGES[..7]);
+    winning();
+    let mut said = vec![];
+    let none = |_: &str| false;
+    let way = go(&mut app, "cape_brink_house", ANY, &none, false, &mut said).unwrap_or_else(|e| panic!("to Cape Brink's house: {e}"));
+    assert!(way.maps.contains(&"cape_brink".to_string()), "over Cape Brink: {:?}", way.maps);
+    settle_all(&mut app, &mut said);
+    let tutor = npc_at(&app, "cape_brink_house", "_StarterTutor");
+    go_beside(&mut app, "cape_brink_house", tutor, &none, false, &mut said).unwrap_or_else(|e| panic!("to the tutor: {e}"));
+    talk(&mut app, tutor, false, &mut said);
+    settle_all(&mut app, &mut said);
+    assert!(!said.is_empty(), "the tutor speaks");
+    let _ = std::fs::remove_dir_all(dir);
+}
