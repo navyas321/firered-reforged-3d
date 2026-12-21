@@ -612,6 +612,21 @@ def dark_pocket(path, face, side, depth, floor, height, half=0.5, shade=(0.02, 0
              (pt(-half, 0, y0), pt(-half, depth, y0), pt(-half, depth, y1), pt(-half, 0, y1)),
              (pt(half, 0, y0), pt(half, depth, y0), pt(half, depth, y1), pt(half, 0, y1)),
              (pt(-half, 0, y1), pt(half, 0, y1), pt(half, depth, y1), pt(-half, depth, y1))]
+    _write_dark(path, j, blob, root_i, tx, tz, sc, quads, shade)
+
+
+def dark_sheet(path, a, b, y0, y1, shade=(0.02, 0.02, 0.02)):
+    """CAVE-GATE-OPEN-1221: a flat dark sheet from the point `a` to the point `b` (x, z in tiles) and from height `y0` to `y1`, written into the glb of a cave gate
+    under its root node as `dark_pocket` writes its box: the black mouth of the way in, one dark material, both sides drawn."""
+    j, blob = _read(path)
+    root_i = next(i for i, n in enumerate(j["nodes"]) if n.get("name") == "letsgo_root")
+    tx, _, tz = j["nodes"][root_i].get("translation", [0.0, 0.0, 0.0])
+    sc = j["nodes"][root_i].get("scale", [1.0])[0]
+    quad = ((a[0], y0, a[1]), (b[0], y0, b[1]), (b[0], y1, b[1]), (a[0], y1, a[1]))
+    _write_dark(path, j, blob, root_i, tx, tz, sc, [quad], shade)
+
+
+def _write_dark(path, j, blob, root_i, tx, tz, sc, quads, shade):
     pos, idx = [], []
     for q in quads:
         base = len(pos)
