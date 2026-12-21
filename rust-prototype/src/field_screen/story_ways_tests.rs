@@ -80,6 +80,10 @@ pub(super) fn story(map: &str, at: Cell, flags: &[&str]) -> (App, firered_native
             None => set(&mut app, f),
         }
     }
+    // The lead knows the field moves the story asks for on foot (CUT, STRENGTH, FLASH, ROCK SMASH: `checkpartymove`); the badges come with each walk's flags.
+    if let Some(lead) = app.world_mut().resource_mut::<Session>().state.party.first_mut() {
+        lead.moves = [15, 70, 148, 249];
+    }
     app.init_resource::<super::super::menu_repeat::MenuRepeat>()
         .init_resource::<super::super::choice_screen::ChoiceDraw>()
         .init_resource::<ButtonInput<MouseButton>>()
@@ -167,7 +171,8 @@ pub(super) fn settle(app: &mut App, said: &mut Vec<String>) {
             return;
         }
     }
-    panic!("the game never settled: {said:?} waiting on {}", app.world().resource::<Field>().waiting_on());
+    let (field, game) = (app.world().resource::<Field>(), &app.world().resource::<Simulation>().game);
+    panic!("the game never settled: {said:?} waiting on {}; at {:?}; active {} sighting {} entering {} dialogue {} locked {} pending {:?} motion {} label {}", field.waiting_on(), here(app), field.active(), field.sighting(), field.entering(), game.dialogue.is_some(), game.script_locked, game.pending_script, game.motion.is_some(), field.script_label);
 }
 
 /// Where a walk ends: on a cell (or the warp on it), or past one edge of the map where a connection leads on.
@@ -864,7 +869,7 @@ fn the_mansion_gives_the_secret_key_and_cinnabars_gym_leads_to_blaine() {
         let r = walk_to(app, to);
         assert!(r.is_ok(), "the Mansion: {map} to {to:?}: {r:?}");
         settle_all(app, said);
-        assert_eq!(here(app).0, map, "the Mansion: after {to:?} he is at {:?}", here(app));
+        assert_eq!(here(app).0, map, "the Mansion: after {to:?} he is at {:?}, said {:?}", here(app), said.iter().rev().take(5).collect::<Vec<_>>());
     };
     step(&mut app, "pokemon_mansion_2f", Cell(10, 13), &mut said);
     let r = walk_to(&mut app, Cell(2, 17));
@@ -993,7 +998,7 @@ fn three_islands_bikers_are_met_on_the_way_north_and_beaten() {
 /// Lostelle: from Three Island over Bond Bridge into the Berry Forest to the child; the wild HYPNO beaten, she goes home: the Game Corner's scene gives the MOON STONE.
 #[test]
 fn the_berry_forest_leads_to_lostelle_and_the_game_corner_gives_the_moon_stone() {
-    let (mut app, dir) = story("three_island", spawn_of("three_island"), &["VAR_MAP_SCENE_THREE_ISLAND=4", "VAR_MAP_SCENE_TWO_ISLAND_JOYFUL_GAME_CORNER=1", "FLAG_HIDE_THREE_ISLAND_BIKERS", "FLAG_HIDE_THREE_ISLAND_LONE_BIKER"]);
+    let (mut app, dir) = story("three_island", spawn_of("three_island"), &["FLAG_BADGE02_GET", "VAR_MAP_SCENE_THREE_ISLAND=4", "VAR_MAP_SCENE_TWO_ISLAND_JOYFUL_GAME_CORNER=1", "FLAG_HIDE_THREE_ISLAND_BIKERS", "FLAG_HIDE_THREE_ISLAND_LONE_BIKER"]);
     winning();
     let mut said = vec![];
     let opens = |l: &str| l.contains("CutTree");
@@ -1014,9 +1019,11 @@ fn gym_leads_to_its_leader(map: &str, leader_script: &str, beside: Cell, badges:
     let (mut app, dir) = story(map, spawn_of(map), &BADGES[..badges]);
     let _ = Vm::start(&Field::new(0).data, leader_script).ok().and_then(|vm| vm.peek_trainer(&Field::new(0).data)).map(|t| app.world_mut().resource_mut::<Session>().state.events.flag_clear(0x500 + t));
     let mut said = vec![];
-    go_beside(&mut app, map, beside, opens, true, &mut said).unwrap_or_else(|e| panic!("{map}: to the leader: {e}"));
+    // `beside` is the cell he stands on; the leader stands on the cell his own script names.
+    let leader = npc_at(&app, map, leader_script.rsplit("_EventScript_").next().unwrap());
+    go(&mut app, map, beside, opens, true, &mut said).unwrap_or_else(|e| panic!("{map}: to the leader: {e}"));
     if !battle_on(&app) {
-        talk(&mut app, beside, true, &mut said);
+        talk(&mut app, leader, true, &mut said);
     }
     assert!(battle_on(&app), "{map}: the leader battles: {said:?}");
     let _ = std::fs::remove_dir_all(dir);
@@ -1199,7 +1206,7 @@ fn the_cycling_road_is_ridden_from_route_16_to_route_18s_gate() {
 /// harbour's sailor, answered with VERMILION CITY, takes him back to the pier.
 #[test]
 fn the_ferry_runs_from_vermilion_to_one_island_and_back() {
-    let (mut app, dir) = story("vermilion", spawn_of("vermilion"), &["VAR_MAP_SCENE_VERMILION_CITY=3", "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F=1"]);
+    let (mut app, dir) = story("vermilion", spawn_of("vermilion"), &["VAR_MAP_SCENE_VERMILION_CITY=3", "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F=1", "VAR_MAP_SCENE_CINNABAR_ISLAND=4"]);
     winning();
     let mut said = vec![];
     let none = |_: &str| false;
