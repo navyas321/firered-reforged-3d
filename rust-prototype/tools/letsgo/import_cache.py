@@ -37,7 +37,7 @@ RELEASED_CACHE_VERSION = 2      # 2: released_tree_cut cut nothing (c7f94c15); a
 # (b) The door table: import_letsgo_field.door_table and plan, and what they call.
 DOOR_TABLE_FUNCTIONS = (
     # pictures written whole and renamed (door pictures once per run, 12-21)
-    ('import_letsgo_field', 'door_keys'),
+    ('import_letsgo_field', 'table_model_keys'),
     ('bntx', 'put_whole'),
     # area_rules
     ('area_rules', 'model_parts'),
