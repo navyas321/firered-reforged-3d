@@ -493,10 +493,11 @@ pub fn repeat_layout(want_w: f32, want_d: f32, size: [f32; 2]) -> ((usize, usize
     ((nw, nd), squeeze(want_w / nw as f32, want_d / nd as f32, size[0], size[1]))
 }
 
-/// ROOM-PIECES K5: a kind that repeats AND has a straight bar (`run` in rooms.json) is laid along its run as N whole pieces at true size and the bar over
-/// what is left, never squeezed along the run. `n`: pieces along x and along z in the side's frame (one of them is the run's N, the other the rows across,
-/// which are squeezed as before: RC-11j's 0.5 stays across); `rest`: the length along the run the bar closes, in cells (0: none); `along_x`: whether the
-/// run lies along the piece's width; `exact`: false for the older layout (N rounded, each piece squeezed to its slot: a kind with no bar).
+/// ROOM-PIECES K5 (decided 12-21): a kind that repeats is laid along its run as N whole pieces at true size, centred on the run, never squeezed along it;
+/// what is left of the run is no piece's: its cells are the plan's bare cells (the import's `fill`: the kind's straight bar where it has one, else the block of
+/// the room's wall picture). Where not even one whole piece fits (N = 0) the older layout stays: one piece squeezed to the run. `n`: pieces along x and along z in
+/// the side's frame (one of them is the run's N, the other the rows across, squeezed as before: RC-11j's 0.5 stays across); `rest`: the length along the run that
+/// no piece covers, in cells; `along_x`: whether the run lies along the piece's width; `exact`: true for whole pieces, false for the older layout.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Run {
     pub n: (usize, usize),
@@ -567,9 +568,9 @@ pub fn row_outline(at: [f32; 2], side: Side, want_w: f32, nw: usize, piece_w: f3
     Rect { lo: [at[0] - hx, at[1] - hz], hi: [at[0] + hx, at[1] + hz] }
 }
 
-/// K5: the floor outline of a run laid as whole pieces and its bar: the whole run along its axis (pieces and bar), the rows' depth across.
-pub fn run_outline(at: [f32; 2], side: Side, want_w: f32, want_d: f32, run: Run, cd: f32, cw: f32) -> Rect {
-    let (la, lb) = if run.along_x { (want_w, run.n.1 as f32 * cd) } else { (want_d, run.n.0 as f32 * cw) };
+/// K5: the floor outline of a run laid as whole pieces, centred on `at`: the pieces' length along the run's axis (`pa` each), the rows' depth across.
+pub fn run_outline(at: [f32; 2], side: Side, run: Run, pa: f32, cd: f32, cw: f32) -> Rect {
+    let (la, lb) = if run.along_x { (run.n.0 as f32 * pa, run.n.1 as f32 * cd) } else { (run.n.1 as f32 * pa, run.n.0 as f32 * cw) };
     let (hx, hz) = if run.along_x { (la / 2., lb / 2.) } else { (lb / 2., la / 2.) };
     let (hx, hz) = if matches!(side, Side::South | Side::North) { (hx, hz) } else { (hz, hx) };
     Rect { lo: [at[0] - hx, at[1] - hz], hi: [at[0] + hx, at[1] + hz] }
@@ -618,9 +619,9 @@ pub fn whole_side(plan: &Plan, i: usize) -> Side {
 /// The row a counter's piece is laid as (spawn_room, every room, released or not): with `repeat` = Some((nw, nd)), nw x nd whole pieces
 /// side by side over its rectangle `want_w` wide (`row_outline`); else the one piece (`drawn_outline`). `size` is the piece's own width and
 /// depth, `scale` its scale on them. The row runs along the longer side of its outline.
-pub fn laid_row(piece: usize, at: [f32; 2], side: Side, size: [f32; 2], scale: [f32; 2], repeat: Option<Run>, want_w: f32, want_d: f32) -> LaidRow {
+pub fn laid_row(piece: usize, at: [f32; 2], side: Side, size: [f32; 2], scale: [f32; 2], repeat: Option<Run>, want_w: f32) -> LaidRow {
     let outline = match repeat {
-        Some(run) if run.exact => run_outline(at, side, want_w, want_d, run, size[1] * scale[1], size[0] * scale[0]),
+        Some(run) if run.exact => run_outline(at, side, run, if run.along_x { size[0] * scale[0] } else { size[1] * scale[1] }, size[1] * scale[1], size[0] * scale[0]),
         Some(Run { n: (nw, nd), .. }) => row_outline(at, side, want_w, nw, size[0] * scale[0], nd, size[1] * scale[1]),
         None => drawn_outline(at, side, size, scale),
     };
@@ -633,13 +634,14 @@ pub fn laid_row(piece: usize, at: [f32; 2], side: Side, size: [f32; 2], scale: [
 /// (`laid_whole`), else squeezed on each floor axis (RC-11j); RC-17 its back against the wall it stands at; RC-27 clear of FireRed's open
 /// cells (`keep_clear`, a single piece). `size` the piece's own width and depth, `base_back` how far its base stands in front of its back,
 /// `repeats` its kind's own repeat. Returns where it stands, its scale on width and depth, and the repeat (pieces across, rows).
-pub fn lay_piece(map: &Map, plan: &Plan, p: &Piece, side: Side, size: [f32; 2], base_back: f32, repeats: bool, has_bar: bool) -> ([f32; 2], [f32; 2], Option<Run>) {
+pub fn lay_piece(map: &Map, plan: &Plan, p: &Piece, side: Side, size: [f32; 2], base_back: f32, repeats: bool) -> ([f32; 2], [f32; 2], Option<Run>) {
     let [w, d] = p.rect.size();
     let (want_w, want_d) = if matches!(side, Side::South | Side::North) { (w, d) } else { (d, w) };
-    // K5: a repeating kind with a straight bar lays whole pieces and the bar; one with none keeps the older layout (N rounded, each squeezed to its slot).
+    // K5: whole pieces centred on the run; the older layout (N rounded, each squeezed to its slot) only where not one whole piece fits.
     let repeat_lay = (repeats || laid_whole(map, p, size)).then(|| {
-        if has_bar {
-            run_layout(want_w, want_d, size)
+        let (run, scale) = run_layout(want_w, want_d, size);
+        if (if run.along_x { run.n.0 } else { run.n.1 }) >= 1 {
+            (run, scale)
         } else {
             let (n, s) = repeat_layout(want_w, want_d, size);
             (Run { n, rest: 0., along_x: true, exact: false }, s)
@@ -2785,8 +2787,8 @@ mod tests {
                 let q = &p.pieces[i];
                 let [w, d] = q.rect.size();
                 let want_w = if matches!(q.front, Side::South | Side::North) { w } else { d };
-                let (at, scale, repeat) = lay_piece(m, p, q, q.front, size, back, repeats, false);
-                laid_row(i, at, q.front, size, scale, repeat, want_w, if matches!(q.front, Side::South | Side::North) { d } else { w })
+                let (at, scale, repeat) = lay_piece(m, p, q, q.front, size, back, repeats);
+                laid_row(i, at, q.front, size, scale, repeat, want_w)
             })
             .collect()
     }
@@ -2820,10 +2822,10 @@ mod tests {
         assert_eq!((bar.lo[1], bar.hi[1]), (short.outline.lo[1], short.outline.hi[1]), "as deep as the row");
     }
 
-    /// ROOM-PIECES K5 (test 7 and Rust test 13's third): a run takes whole pieces at true size and the straight bar over what is left; nothing is
+    /// ROOM-PIECES K5 (decided 12-21; test 7 and Rust test 13's third): a run takes whole pieces at true size; what is left is no piece's (the import's fill covers it); nothing is
     /// squeezed along the run, only across it (RC-11j's 0.5).
     #[test]
-    fn a_run_is_laid_as_whole_pieces_and_its_bar() {
+    fn a_run_is_laid_as_whole_pieces_centred_and_the_rest_is_left() {
         // piece 1.82 wide, 0.92 deep: a run of 6.92 x 0.92 is 3 pieces and a bar of 1.46.
         let (run, scale) = run_layout(6.92, 0.92, [1.82, 0.92]);
         assert_eq!((run.n, run.along_x, run.exact), ((3, 1), true, true));
@@ -2845,12 +2847,12 @@ mod tests {
         let (run, scale) = run_layout(0.92, 4.5, [0.92, 1.5]);
         assert_eq!((run.n, run.along_x), ((1, 3), false));
         assert_eq!((run.rest, scale), (0., [1., 1.]));
-        // the row's outline covers the whole run: pieces and bar
+        // the row's outline covers the pieces, centred: 3 x 1.82 = 5.46 long
         let (run, scale) = run_layout(6.92, 0.92, [1.82, 0.92]);
-        let o = run_outline([0., 0.], Side::South, 6.92, 0.92, run, 0.92 * scale[1], 1.82);
-        assert!((o.size()[0] - 6.92).abs() < 1e-4 && (o.size()[1] - 0.92).abs() < 1e-4, "{o:?}");
-        let o = run_outline([0., 0.], Side::West, 6.92, 0.92, run, 0.92 * scale[1], 1.82);
-        assert!((o.size()[1] - 6.92).abs() < 1e-4 && (o.size()[0] - 0.92).abs() < 1e-4, "turned west the run lies along z: {o:?}");
+        let o = run_outline([0., 0.], Side::South, run, 1.82, 0.92 * scale[1], 1.82);
+        assert!((o.size()[0] - 5.46).abs() < 1e-4 && (o.size()[1] - 0.92).abs() < 1e-4, "{o:?}");
+        let o = run_outline([0., 0.], Side::West, run, 1.82, 0.92 * scale[1], 1.82);
+        assert!((o.size()[1] - 5.46).abs() < 1e-4 && (o.size()[0] - 0.92).abs() < 1e-4, "turned west the run lies along z: {o:?}");
     }
 
     /// #771 review: a row runs along the longer side of its outline, whatever the piece's own long side. The Pokemon Tower's counter is an L
