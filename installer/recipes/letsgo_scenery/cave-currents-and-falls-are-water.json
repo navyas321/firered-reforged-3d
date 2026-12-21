@@ -1,0 +1,10 @@
+{
+  "id": "cave-currents-and-falls-are-water",
+  "areas": [
+    "seafoam_islands_b3f",
+    "seafoam_islands_b4f"
+  ],
+  "changes": "Seafoam Islands B3F laid water on its six water cells only, so a sheet of water floated over two cells while the pool round them (currents and falls FireRed draws as water) had none; B4F's pools missed two more cells of FireRed's water. Every water cell of these caves is now water: one level and one floor under it for each pool, and no current is a place one walks.",
+  "gains": "Seafoam Islands B3F's pools are one sheet each with a floor under it, no sheet floats over bare floor, and B4F's pools hold every water cell FireRed draws",
+  "at": "1.3.1"
+}
