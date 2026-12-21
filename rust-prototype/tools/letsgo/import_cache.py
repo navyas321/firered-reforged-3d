@@ -354,6 +354,7 @@ RELEASED_FUNCTIONS = (
     # world_fit
     ('world_fit', '_bbox'),
     ('world_fit', '_components'),
+    ('world_fit', '_edge_steps'),
     ('world_fit', 'bone_path'),
     ('world_fit', 'building_boxes'),
     ('world_fit', 'door_face'),

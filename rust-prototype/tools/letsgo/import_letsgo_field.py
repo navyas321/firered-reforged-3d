@@ -1298,6 +1298,32 @@ def sea_cells(cells, model_wet, down):
     return set(cells)
 
 
+def _wet_in_triangle(ax, az, bx, bz, cx, cz, d, wet):
+    """Whether any cell (x, z) of `wet` has barycentric coordinates >= -1e-6 in the triangle (the test water_on and water_on_tiles made over every wet cell).
+    Only the cells inside the box that holds the triangle grown by that margin can pass, so the whole-number cells of the box are asked of `wet` in place
+    of every wet cell (the box is wide for a big surface: then every wet cell is asked, as before). The test itself is the old arithmetic, unchanged."""
+    def hit(x, z):
+        l1 = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d
+        l2 = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d
+        return l1 >= -1e-6 and l2 >= -1e-6 and 1 - l1 - l2 >= -1e-6
+    # the corners of the triangle where every coordinate is -1e-6 (grown by it), in x and z; 1e-3 more as a margin over rounding
+    gx, gz = (ax + bx + cx) / 3, (az + bz + cz) / 3
+    grow = 1 + 3e-6
+    xs = [gx + (p - gx) * grow for p in (ax, bx, cx)]
+    zs = [gz + (p - gz) * grow for p in (az, bz, cz)]
+    x0, x1, z0, z1 = math.floor(min(xs) - 1e-3), math.ceil(max(xs) + 1e-3), math.floor(min(zs) - 1e-3), math.ceil(max(zs) + 1e-3)
+    if isinstance(wet, (set, frozenset)) and (x1 - x0 + 1) * (z1 - z0 + 1) < len(wet):
+        for x in range(x0, x1 + 1):
+            for z in range(z0, z1 + 1):
+                if (x, z) in wet and hit(x, z):
+                    return True
+        return False
+    for x, z in wet:
+        if hit(x, z):
+            return True
+    return False
+
+
 def water_on_tiles(tri, wet):
     """SF-9 as water_on judges it, for a triangle given by its three corners (x, z) in tiles."""
     mx, mz = sum(p[0] for p in tri) / 3, sum(p[1] for p in tri) / 3
@@ -1307,12 +1333,7 @@ def water_on_tiles(tri, wet):
     d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
     if abs(d) < 1e-9:
         return False
-    for x, z in wet:
-        l1 = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d
-        l2 = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d
-        if l1 >= -1e-6 and l2 >= -1e-6 and 1 - l1 - l2 >= -1e-6:
-            return True
-    return False
+    return _wet_in_triangle(ax, az, bx, bz, cx, cz, d, wet)
 
 
 def fills_on_ways(fm, ground, ways, other_tris, fill_tris):
@@ -1373,12 +1394,7 @@ def water_on(c, tx, tz, wet):
     d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
     if abs(d) < 1e-9:
         return False
-    for x, z in wet:
-        l1 = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d
-        l2 = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d
-        if l1 >= -1e-6 and l2 >= -1e-6 and 1 - l1 - l2 >= -1e-6:
-            return True
-    return False
+    return _wet_in_triangle(ax, az, bx, bz, cx, cz, d, wet)
 
 
 _THING_TRIS = {}
