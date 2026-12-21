@@ -369,6 +369,12 @@ pub fn fullscreen_in(dir: &Path) -> Option<bool> {
     config_value(dir, "fullscreen").map(|v| v.trim() == "1")
 }
 
+/// Whether Setup's fullscreen box starts ticked (D-1271): what the installed game's config.ini says (an update keeps what the
+/// player had, a saved 0 stays a window), and ticked when there is no such line (a first install), as the game itself starts.
+pub fn fullscreen_default(installed: Option<&Path>) -> bool {
+    installed.and_then(fullscreen_in).unwrap_or(true)
+}
+
 /// An install folder counts while it has the game or setup's marker: a removal that stopped
 /// halfway (a file in use) may already have deleted the exe, and the player must still be able
 /// to finish it from Add/Remove Programs.
@@ -732,6 +738,22 @@ mod tests {
         std::fs::write(a.join("config.ini"), "[Prototype]\nfullscreen=1\n").unwrap();
         assert_eq!(fullscreen_in(&a), Some(true));
         assert_eq!(fullscreen_in(&b), None);
+    }
+
+    /// D-1271: Setup's fullscreen box starts ticked on a first install and on a folder whose config.ini has no fullscreen line;
+    /// an update keeps what the player had (a saved 0 stays unticked).
+    #[test]
+    fn the_fullscreen_box_starts_ticked_and_an_update_keeps_the_players_choice() {
+        let guard = crate::testdir::TestDir::new("fsdefault");
+        let d = guard.path().to_path_buf();
+        assert!(fullscreen_default(None), "a first install: ticked");
+        assert!(fullscreen_default(Some(&d)), "a folder with no config.ini: ticked");
+        std::fs::write(d.join("config.ini"), "[Prototype]\nmusic=1\n").unwrap();
+        assert!(fullscreen_default(Some(&d)), "a config.ini with no fullscreen line: ticked");
+        std::fs::write(d.join("config.ini"), "[Prototype]\nfullscreen=0\n").unwrap();
+        assert!(!fullscreen_default(Some(&d)), "the player's own window stays");
+        std::fs::write(d.join("config.ini"), "[Prototype]\nfullscreen=1\n").unwrap();
+        assert!(fullscreen_default(Some(&d)));
     }
 
     #[test]
