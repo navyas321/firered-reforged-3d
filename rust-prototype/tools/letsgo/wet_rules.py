@@ -888,12 +888,12 @@ SHORE_DOWN = 0.3     # W8: a bank face runs down to this far under the water
 BANK_FILE = '%s_bank.glb'
 
 
-BED_REFUSED = ('sign', 'bridge', 'fence', 'paving', 'building', 'door', 'prop', 'tree', 'water')   # kinds (scenery_kinds.kind) a bed never wears: a prop's picture
+BED_REFUSED = ('sign', 'bridge', 'fence', 'paving', 'building', 'door', 'prop', 'tree', 'water', 'walk')   # kinds (scenery_kinds.kind) a bed never wears: a prop's picture
 
 
 def bed_wears(own):
     """BUG-18d92d0a (water-bed-ground): whether a material may be a bed's: ground, cliff, soil, sand or rock; never a prop's picture (a signboard under Route 19's sea, a
-    bridge, a fence, a tile, a cave's ceiling `tenjo*`)."""
+    bridge, a fence, a tile, a cave's ceiling `tenjo*`), nor a walk-through card (Route 19's flower cards lie under its sea: their flat faces made its whole bed wear the flower picture)."""
     return scenery_kinds.kind(own) not in BED_REFUSED and not own.startswith('tenjo') and scenery_kinds.standing_piece(own) in (None, 'boulder')
 
 
@@ -1129,7 +1129,7 @@ def own_side_closes(index, ends, d, level):
     return ('over', foot, max(back, 0.0))
 
 
-def bank_faces(tiles, levels, ground, sides=None, ponds=frozenset(), closes=None):
+def bank_faces(tiles, levels, ground, sides=None, ponds=frozenset(), closes=None, decked=None):
     """W8 (BUG-c3924eae, v3, count 4): [(a, b, top_a, top_b, bottom, (dx, dz))]: for each land cell beside a FireRed water cell whose drawn ground stands over
     the water, a vertical face on the cells' shared line from the ground's edge down to SHORE_DOWN under the water. `levels`: {(x, z): the water's level}
     of the map's water cells; `ground`: GroundAt.at. The face looks toward the water. `sides(ends, (dx, dz))`: how low the land's own side reaches there
@@ -1138,7 +1138,10 @@ def bank_faces(tiles, levels, ground, sides=None, ponds=frozenset(), closes=None
     BANK-RING K2: on a water cell of `ponds` (a pond, lake or river inside the map) the edge asks `closes(ends, d, level)` (`own_side_closes`) instead: an edge
     shut WHOLE by its own side ('closed') gets no face, a whole side that stops over the water ('over') a face from its foot down, anything less (a side over
     part of it, one that tops out at the water) a face over the whole edge. A face that ends beside a closed edge of the ring that stands more than 0.05
-    behind its line gets a RETURN face, from its end straight into the land to that side: same top and foot, the same normal."""
+    behind its line gets a RETURN face, from its end straight into the land to that side: same top and foot, the same normal.
+    BANK-UNDER-DECK: `decked(x, z)`: a pier's deck stands over the land at that place and no ground is drawn there. A face stands at the edge of land the files draw; an edge whose land
+    beside it (the middle and both ends, a little in) is all decked has none: the face stood under the deck, half a tile in from its edge, and showed below it as a torn wedge
+    (Vermilion's pier front)."""
     w, h = len(tiles[0]), len(tiles)
     out = []
     kept = {}      # a closed edge of a pond's ring: (the line's end point) -> [(direction into the land, how far behind)]
@@ -1155,6 +1158,8 @@ def bank_faces(tiles, levels, ground, sides=None, ponds=frozenset(), closes=None
                 ys = ground(ex + dx * 0.05 + 0.02 * abs(dz) * (1 if ex < bx else -1), ez + dz * 0.05 + 0.02 * abs(dx) * (1 if ez < bz else -1))
                 tops.append(max(ys) if ys else None)
             if all(t is None for t in tops):
+                continue
+            if decked is not None and all(decked(px + dx * 0.05, pz + dz * 0.05) for px, pz in ends + [(bx, bz)]):
                 continue
             tops = [lv if t is None else t for t in tops]
             pond = (cx, cz) in ponds and closes is not None
@@ -2341,12 +2346,16 @@ class GroundAt:
     """The heights of the ground the files draw at a place (`at(x, z)`): every triangle of a ground material (scenery_kinds.is_ground) that is
     no tree, hedge or boulder (scenery_kinds.standing_piece), found by cell."""
 
-    def __init__(self, files):
+    def __init__(self, files, decks=False):
+        """`decks`: the pier and bridge pieces instead (scenery_kinds.kind 'bridge'), not the ground."""
         self.cells = {}
         for f in files:
             for _, mat, t in world_fit.glb_triangles(f, materials=True):
                 own = (mat or '').split('|')[0]
-                if not (scenery_kinds.is_ground(own) or own.startswith(STAND_IN_GROUND)) or scenery_kinds.standing_piece(own) is not None:
+                if decks:
+                    if scenery_kinds.kind(own) != 'bridge':
+                        continue
+                elif not (scenery_kinds.is_ground(own) or own.startswith(STAND_IN_GROUND)) or scenery_kinds.standing_piece(own) is not None:
                     continue
                 for cx in range(int(math.floor(min(v[0] for v in t))), int(math.floor(max(v[0] for v in t))) + 1):
                     for cz in range(int(math.floor(min(v[2] for v in t))), int(math.floor(max(v[2] for v in t))) + 1):
@@ -2570,6 +2579,21 @@ def _water_cell_of(face):
             int(math.floor(mz - dz * 0.5 + 0.5)) if dz else int(math.floor(mz + 1e-6)))
 
 
+def land_top_at(drawn_at, grid_at, island):
+    """sand-pads-on-planks: the heights a bank face tops out at on a land edge: the ground the files draw there, else the height grid. The grid blends toward the water
+    cell beside it, so sampled at a point 0.05 inside a shore cell it reads 0.07 to 0.45 under the cell's own height (Five Island: -0.112 at the pad's edge, the pad
+    at 0.0): the face stopped under the pad and showed as a strip of wood-striped cliff under a floating sand slab. On a made Sevii island (`island`) the fallback reads
+    the grid at the middle of the land cell the point lies in: a made island's cells are flat. Every other map keeps the point's own sample."""
+    def at(x, z):
+        got = drawn_at(x, z)
+        if got:
+            return got
+        if island:
+            return [grid_at(math.floor(x + 0.5), math.floor(z + 0.5))]
+        return [grid_at(x, z)]
+    return at
+
+
 def bank_step(out, mid, fm, files, entry, heights, res, water, log, skip_present=False, ponds=None):
     """W8 (v3, count 4): a face under every land edge at FireRed's shore, down to under the water: the map's own bank material, a file of its own. Run on
     every map with water cells the files draw a sheet over (`skip_present`: not on an edge that already has a steep face, the way the EDGE count reads one), also when the step has no water to draw and no bed to keep (water-edge). True when a file was added."""
@@ -2596,10 +2620,13 @@ def bank_step(out, mid, fm, files, entry, heights, res, water, log, skip_present
             pond_materials[frozenset(g)] = pick
     drawn = GroundAt(files)
     # Where the files draw no ground at the land edge (a piece a later step of the import adds), the grid's height there is the edge's top.
-    top_at = lambda x, z: drawn.at(x, z) or [terrain.sample(res, heights['grid'], x, z)]
+    top_at = land_top_at(drawn.at, lambda x, z: terrain.sample(res, heights['grid'], x, z), bool(entry.get('sevii')))
     own = own_side_index([(m, tri) for f in files for _, m, tri in world_fit.glb_triangles(f, materials=True)])
+    # BANK-UNDER-DECK: a pier's deck over land with no ground of its own gets no face under it (Vermilion's pier front)
+    decks = GroundAt(files, decks=True)
+    decked = lambda x, z: bool(decks.at(x, z)) and not drawn.at(x, z)
     faces = bank_faces(fm['tiles'], levels, top_at, lambda ends, d: own_side_foot(own, ends, d), ponds=ponds,
-                       closes=lambda ends, d, lv: own_side_closes(own, ends, d, lv)) if (material or pond_materials) else []
+                       closes=lambda ends, d, lv: own_side_closes(own, ends, d, lv), decked=decked) if (material or pond_materials) else []
     if faces and skip_present:
         walls = []
         for f in files:
