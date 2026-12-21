@@ -5874,11 +5874,18 @@ def cave_rock(mid, fm, out, scenes, heights, work, log=print):
     ground = lambda x, z: terrain.sample(heights['res'], heights['grid'], x, z)
     entry = dict(scenes=list(scenes), cave=True)
     samples = wall_faces.map_samples(out, entry, fm, ground, bridge_cover)
-    cells, open_sides, low = wall_faces.bare_rock(fm, samples, heights['cover'])
+    stood = set()
+    cells, open_sides, low = wall_faces.bare_rock(fm, samples, heights['cover'], stood)
+    for x, z in stood:
+        heights['cover'][z][x] = 1.0       # the piece standing there covers it: no box, and no game filler beside it
+    if stood:
+        log(f'{mid}: cave rock: {len(stood)} bare blocked cell(s) have a piece of the model standing on them: no box ({sorted(stood)[:12]})')
     dst = os.path.join(out, '%s_rock.glb' % mid)
     if not cells:
         if os.path.exists(dst):
             os.remove(dst)
+        if stood:
+            heights['rock_boxes'] = sorted(list(c) for c in stood)
         log(f'{mid}: cave rock: no blocked cell is bare')
         return None
     tris, holder = [], {}
@@ -5904,6 +5911,8 @@ def cave_rock(mid, fm, out, scenes, heights, work, log=print):
     stand_in.write_faces(dst, made, dict(wall=picture), dict(wall=stand_in.picture_rate(faces, looks['wall'])))
     for x, z in cells:
         heights['cover'][z][x] = 1.0
+    # a box with no top (a lone one) shows no cover samples: the walls file must still not list its cell (walls_without_no_cube)
+    heights['rock_boxes'] = sorted(list(c) for c in set(cells) | stood)
     log(f"{mid}: cave rock: {len(cells)} bare blocked cell(s) ({sum(len(v) for v in open_sides.values())} side(s) showing nothing, "
         f"{len(low)} under half covered) drawn in its own cliff {looks['wall']}, {looks['wall_height']:.2f} high")
     return dict(path='letsgo/%s' % os.path.basename(dst), source="cave rock: the cave's own cliff on the blocked cells its scenes leave bare",
@@ -6445,7 +6454,7 @@ def walls_without_no_cube(out, mid, cells, hj):
     cell that has its stone must not be in the file (and a cell the models own fence is, `model_fence` of the height file: the game's pickets would be a second fence): a cell the rule gave no cube (`no_cube` of the height file: a building body FireRed has more of than Let's Go draws)
     and a cell a Let's Go rock is drawn on (a `fill` of kind rock that is `drawn`: a mound or a whole rock; its cover is 1.0 and the file put the cube back under it).
     Rewrites the file without them and returns the cells left."""
-    skip = {tuple(c) for c in hj.get('no_cube', [])} | {tuple(c) for c in hj.get('model_fence', [])} | drawn_rock_cells(hj)
+    skip = {tuple(c) for c in hj.get('no_cube', [])} | {tuple(c) for c in hj.get('model_fence', [])} | {tuple(c) for c in hj.get('rock_boxes', [])} | drawn_rock_cells(hj)
     if not skip or not ({tuple(c) for c in cells} & skip):
         return cells
     left = [c for c in cells if tuple(c) not in skip]
@@ -7001,9 +7010,9 @@ def keep_entries(base, made):
 
 def map_files(out, mid):
     """The files of one map in `out`: what this importer writes for it (<map>_<n>.glb, _fills.glb, _things.glb, _height.json, _kept.json,
-    _walls.json, and 1.3.0's _border.glb; the map's name alone before the underscore, so route2 is not route24 and viridian is not viridian_forest) and the files its
+    _walls.json, and 1.3.0's border file (map name + _border + .glb); the map's name alone before the underscore, so route2 is not route24 and viridian is not viridian_forest) and the files its
     scenery.json entry names (its scenes, heights and kept file)."""
-    mine = re.compile('^' + re.escape(mid) + r'_(\d+\.glb|fills\.glb|things\.glb|height\.json|kept\.json|walls\.json|border\.glb)$')      # border.glb: 1.3.0's <map>_border.glb, no rule writes it now (held-stack-2)
+    mine = re.compile('^' + re.escape(mid) + r'_(\d+\.glb|fills\.glb|things\.glb|height\.json|kept\.json|walls\.json|border\.glb)$')      # border.glb: 1.3.0's border file of the map, no rule writes it now (held-stack-2)
     found = {f for f in os.listdir(out) if mine.match(f)}
     path = os.path.join(out, 'scenery.json')
     entry = json.load(open(path, encoding='utf-8')).get(mid) if os.path.exists(path) else None

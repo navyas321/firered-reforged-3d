@@ -920,6 +920,16 @@ pub fn block_is_water(world: &firered_native_prototype::World, m: &Map, block: u
     wet
 }
 
+/// BUG-b2b70abb (route24-tongue): whether the fill cell at `(lx, lz)` (in the frame of the map `m` whose border pattern it shows) lies past an edge of `m`
+/// where the map's own edge cell is WATER and no other map holds the cell: the water runs on past the edge, so the fill there is the map's water, not a
+/// grass lawn laid over the river's end (Route 24's east river, z 27 to 39: a flat grass tongue 8 cells long with a straight cut edge, over a striped floor).
+/// A cell inside the map (a neighbour not drawn, whose border pattern stands in) is not past an edge and is not this rule's.
+pub fn runs_on_water(m: &Map, lx: i32, lz: i32) -> bool {
+    let (w, h) = (m.width() as i32, m.height() as i32);
+    let past = lx < 0 || lz < 0 || lx >= w || lz >= h;
+    past && tile(m, lx.clamp(0, w - 1), lz.clamp(0, h - 1)) == b'W'
+}
+
 /// One cell of the border fill (S2, SW-5): `at` in the frame the maps are placed in; `owner` the index in `around`
 /// of the map whose border pattern it shows, `local` the cell in that map's frame; `tree` (seed, kind) when a kit tree
 /// stands on it.
@@ -995,7 +1005,7 @@ pub fn border_cells(world: &firered_native_prototype::World, drawn: &[String], a
             let (i, m, ox, oz, _, _) = *r;
             let (lx, lz) = (x - ox, z - oz);
             let block = m.border[(lx.rem_euclid(2) + 2 * lz.rem_euclid(2)) as usize] & 0x3ff;
-            let sea = *water.entry((i, block)).or_insert_with(|| block_is_water(world, m, block));
+            let sea = *water.entry((i, block)).or_insert_with(|| block_is_water(world, m, block)) || runs_on_water(m, lx, lz);
             let tree = (!sea && !modelled(&m.id) && is_tree(m, block) && lx.rem_euclid(2) == 0 && lz.rem_euclid(2) == 0).then(|| kit_tree(lx, lz, kinds));
             out.push(FillCell { at: (x, z), owner: i, local: (lx, lz), tree, sea });
         }
@@ -1084,11 +1094,39 @@ mod tests {
         let mut checked = 0;
         for m in world.maps.iter().filter(|m| !m.indoor && m.border.len() == 4 && m.border.iter().all(|&b| is_tree(m, b & 0x3ff))) {
             let cells = fill_of(&world, &m.id);
-            assert!(cells.iter().all(|c| !c.sea), "{}: a land border (blocks {:?}) gave a sea fill", m.id, m.border);
+            // A land border keeps its grass, but where the map's own edge cell is water the fill is the water running on (`runs_on_water`).
+            assert!(cells.iter().all(|c| c.sea == runs_on_water(m, c.local.0, c.local.1)), "{}: a land border (blocks {:?}) gave a sea fill beside dry land", m.id, m.border);
             checked += 1;
         }
         assert!(checked >= 15, "{checked} maps checked");
         assert!(fill_of(&world, "pallet").iter().any(|c| c.tree.is_some()), "Pallet Town's trees stand in its fill");
+    }
+
+    /// route24-tongue (BUG-b2b70abb): Route 24's east edge cells z 27 to 39 are the river; no map lies past them (Route 25 joins at z 0 to 19). The fill
+    /// past those cells is water, not a lawn; past the dry cells of the same edge it is grass still.
+    #[test]
+    fn the_fill_past_a_rivers_end_is_water_not_a_lawn() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("route24");
+        assert!(!block_is_water(&world, m, m.border[0] & 0x3ff), "premise: Route 24's border is land");
+        let cells = fill_of(&world, "route24");
+        let past_river: Vec<&FillCell> = cells.iter().filter(|c| c.local.0 >= 24 && (27..=39).contains(&c.local.1)).collect();
+        assert!(past_river.len() >= 13 * 8, "{} cells past the river", past_river.len());
+        assert!(past_river.iter().all(|c| c.sea && c.tree.is_none()), "a lawn lies over the river's end");
+        let dry: Vec<&FillCell> = cells.iter().filter(|c| c.local.0 >= 24 && (20..=26).contains(&c.local.1)).collect();
+        assert!(!dry.is_empty() && dry.iter().all(|c| !c.sea), "the dry edge keeps its grass");
+    }
+
+    /// The rule for any map: an edge cell that is water makes the fill past it water; a corner takes the corner cell's own kind.
+    #[test]
+    fn runs_on_water_reads_the_edge_cell_the_cell_lies_past() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("route24");
+        assert!(runs_on_water(m, 24, 30) && runs_on_water(m, 31, 39), "past the river");
+        assert!(!runs_on_water(m, 24, 26), "past a dry edge cell");
+        assert!(!runs_on_water(m, 23, 30), "inside the map is not past an edge");
+        assert!(runs_on_water(m, 24, 40), "a corner takes the corner cell's own kind: (23, 39) is water");
+        assert!(!runs_on_water(m, 24, -1), "a corner over a dry cell is dry: (23, 0)");
     }
 
     /// stills11-caves-no-exits (the 40 caves of stills-11 the kit alone draws: Lost Cave 15, Navel Rock 8, Mt. Ember 13, Icefall Cave 4): every warp on a ladder cell

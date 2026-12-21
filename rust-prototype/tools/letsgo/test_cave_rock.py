@@ -46,18 +46,19 @@ def test_the_rock_stands_on_the_ground_one_walks_on():
     # cell (1, 1)'s own ground is the rock's top (5); the cell east of it, one walks on, lies at 0
     ground = lambda x, z: 5.0 if x < 1.5 else 0.0
     least = lambda x, z: 0.0
-    q = stand_in.rock_faces({(1, 1)}, {(1, 1): [(1, 0)]}, ground, 0.8, least)['wall']
+    q = stand_in.rock_faces({(1, 1), (1, 2)}, {(1, 1): [(1, 0)]}, ground, 0.8, least)['wall']
     top, side = q[0], q[1]
     assert all(abs(p[1] - 0.8) < 1e-9 for p in top), 'the top stands its height over the ground beside it, not over the rock top'
     assert sorted(round(p[0], 3) for p in top) == [0.5, 0.5, 1.5, 1.5]
     assert all(abs(p[0] - 1.5) < 1e-9 for p in side), "the side stands on the cell's east edge"
     assert sorted(round(p[1], 3) for p in side) == [0.0, 0.0, 0.8, 0.8], 'the side runs from the ground one walks on up to the top'
     # never under `least`: the cell must show as drawn
-    q = stand_in.rock_faces({(1, 1)}, {(1, 1): [(1, 0)]}, ground, 0.8, lambda x, z: 5.5)['wall']
+    q = stand_in.rock_faces({(1, 1), (1, 2)}, {(1, 1): [(1, 0)]}, ground, 0.8, lambda x, z: 5.5)['wall']
     assert all(abs(p[1] - 5.5) < 1e-9 for p in q[0])
     # a cell with no side met from a cell one walks on: a top over its own ground
-    q = stand_in.rock_faces({(1, 1)}, {}, lambda x, z: 2.0, 0.8, least)['wall']
-    assert len(q) == 1 and all(abs(p[1] - 2.8) < 1e-9 for p in q[0])
+    # (VR-BOXES: a top only where a neighbouring box shares it, so this one has a neighbour)
+    q = stand_in.rock_faces({(1, 1), (1, 2)}, {}, lambda x, z: 2.0, 0.8, least)['wall']
+    assert len(q) == 2 and all(abs(p[1] - 2.8) < 1e-9 for p in q[0])
 
 
 def test_the_rock_top_clears_a_spike_of_ground_between_coarse_samples():
@@ -87,8 +88,16 @@ def test_the_cave_s_rock_leaves_the_walls_file_nothing_where_the_game_stood_a_tr
     assert cells == {(0, 1)} and open_sides == {(0, 1): [(1, 0)]} and low == {(0, 1)}
     ground = lambda x, z: 0.0
     made = stand_in.rock_faces(cells, open_sides, ground, 0.8, lambda x, z: 2 * world_fit.HIGH)
-    drawn = wall_faces.drawn_samples([('sevii/wall', t) for q in made['wall'] for t in quad_tris(q)], ground)
-    assert wall_faces.bare_cells(fm, samples | drawn) == [], 'the rock shows the cell: the walls file lists nothing, no tree stands'
+    # (VR-BOXES: a lone box is its bare side with no top, so it adds no cover sample; the importer lists its cell in the height
+    # file's `rock_boxes` and walls_without_no_cube leaves it out of the walls file: no tree stands there)
+    import tempfile
+    import import_letsgo_field as f
+    with tempfile.TemporaryDirectory() as out:
+        walls = wall_faces.walls_name('m')
+        import json
+        json.dump({'cells': [list(c) for c in wall_faces.bare_cells(fm, samples)]}, open(os.path.join(out, walls), 'w'))
+        assert f.walls_without_no_cube(out, 'm', [(0, 1)], dict(rock_boxes=[[0, 1]])) == [], 'the rock shows the cell: the walls file lists nothing, no tree stands'
+        assert json.load(open(os.path.join(out, walls)))['cells'] == []
 
 
 def test_no_rock_stands_in_a_way_out_on_a_warp_or_on_a_sign():
@@ -141,3 +150,47 @@ if __name__ == '__main__':
         if name.startswith('test_'):
             f()
     print('ok')
+
+
+# --- VR-BOXES (victory-road-slabs): a box only where nothing of the model stands on FireRed's rock cell; a top only where a neighbour shares it
+def bare_room():
+    """A room whose west wall cell (0, 1) is rock with a side one walks up to (1, 1), the scene covering all but it."""
+    fm = cave(['XXXX', 'X..X', 'XXXX'])
+    cover = [[1.0] * 4, [0.0, 1.0, 1.0, 1.0], [1.0] * 4]
+    blocked = {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'X'}
+    return fm, cover, blocked
+
+
+def test_a_cave_cell_the_model_covers_with_a_fill_column_gets_no_box():
+    fm, cover, blocked = bare_room()
+    # a drum (fills.glb column) stands on a fifth of the cell, away from the side one meets it from
+    samples = samples_of(blocked - {(0, 1)}) | wall_faces.rect_samples(-0.45, 0.55, -0.25, 1.45)
+    stood = set()
+    cells, _, _ = wall_faces.bare_rock(fm, samples, cover, stood)
+    assert cells == set() and stood == {(0, 1)}
+
+
+def test_a_cave_cell_the_model_covers_with_a_wall_piece_gets_no_box():
+    fm, cover, blocked = bare_room()
+    # a wall piece covers the far half of the cell (the side band, the near half, shows nothing)
+    samples = samples_of(blocked - {(0, 1)}) | wall_faces.rect_samples(-0.5, 0.5, -0.1, 1.5)
+    stood = set()
+    cells, _, _ = wall_faces.bare_rock(fm, samples, cover, stood)
+    assert cells == set() and stood == {(0, 1)}
+
+
+def test_a_cave_cell_nothing_stands_on_keeps_its_box():
+    fm, cover, blocked = bare_room()
+    stood = set()
+    cells, open_sides, _ = wall_faces.bare_rock(fm, samples_of(blocked - {(0, 1)}), cover, stood)
+    assert cells == {(0, 1)} and open_sides == {(0, 1): [(1, 0)]} and stood == set()
+
+
+def test_a_box_top_is_not_a_lone_flat_plate():
+    ground = lambda x, z: 0.0
+    least = lambda x, z: 0.0
+    up = lambda quads: [q for q in quads if len({p[1] for p in q}) == 1]
+    lone = stand_in.rock_faces({(0, 1)}, {(0, 1): [(1, 0)]}, ground, 0.8, least)['wall']
+    assert len(lone) == 1 and not up(lone), 'a lone box is its bare side: no flat top'
+    pair = stand_in.rock_faces({(0, 1), (0, 2)}, {(0, 1): [(1, 0)], (0, 2): [(1, 0)]}, ground, 0.8, least)['wall']
+    assert len(up(pair)) == 2, 'boxes side by side share their tops'

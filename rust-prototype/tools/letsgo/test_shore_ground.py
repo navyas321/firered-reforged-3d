@@ -160,6 +160,23 @@ class ShoreGround(unittest.TestCase):
         for c in [(x, 2) for x in range(5)]:
             self.assertGreater(levels[c], -0.2, "%s stands at the land beside it, not at the water's top: %s" % (c, levels[c]))
 
+    def test_a_walked_cell_under_a_models_pond_takes_the_walked_land_beside_it_not_the_blocked_pit_round_it(self):
+        # fuchsia-pen: the Kangaskhan pen is land to FireRed (walkable cells) but Let's Go draws a pond there, walled in logs: the walls' cells FireRed blocks keep the model's pit
+        # (-1.26). The pen's cells took the LOWEST level of every cell beside them, the blocked pit included, so the land was dug to the pond's bed with no water over it
+        # (the water is cut to FireRed's water cells). They take the level of the cells FireRed lets one walk beside them: no dig where FireRed has land.
+        f = self.folder()
+        tiles = ['.....', 'X...X', 'XXXXX']
+        pit = -1.26
+        land = cells_file(f, [(x, 0, 0.0) for x in range(5)] + [(x, z, pit) for x in range(5) for z in (1, 2)], 'land.glb')
+        water = cells_file(f, [(x, 1, -0.5) for x in (1, 2, 3)], 'water.glb', material='sea_com', kind=5)
+        grid = [[0.0] * 5, [pit] * 5, [pit] * 5]
+        fm = dict(id='t', tiles=tiles, cells=[0] * 15, map_type='MAP_TYPE_CITY')
+        got = wet_rules.plan(fm, [land, water], grid, 1)
+        levels = {c: lv for c, lv, _ in got['raised']}
+        for c in [(1, 1), (2, 1), (3, 1)]:
+            self.assertIn(c, levels)
+            self.assertGreater(levels[c], -0.2, "%s is land to FireRed: it stands at the walked land beside it, not in the blocked pit: %s" % (c, levels[c]))
+
     def test_a_t_junction_between_two_filled_cells_is_no_outer_edge(self):
         # cell A (x 0..1) is two triangles, cell B (x 1..2) is cut finer along the shared line x = 1; a short ground edge stands 0.1 off that line, beside the T vertex:
         # the shared line's vertices are inside the filled area and stay where they are, the true outer edge (x = 2) has no ground near.
