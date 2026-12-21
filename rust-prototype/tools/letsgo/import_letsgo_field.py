@@ -1672,7 +1672,12 @@ def give_low_things(fills, lows, wanted):
 
 def fills_in_gate_openings(fill_tris, gate_openings):
     """CAVE-GATE-OPEN-1221: the cells of the fills that have a triangle in a cave gate's opening above its floor. `fill_tris`: [(cell, triangle)] as fill_triangles
-    gives them; `gate_openings`: [(opening, floor)] (gate_opening.opening_of, the ground at the door cell)."""
+    gives them, or the FillTriangles of fill_triangle_arrays; `gate_openings`: [(opening, floor)] (gate_opening.opening_of, the ground at the door cell)."""
+    if isinstance(fill_tris, FillTriangles):
+        T = fill_tris.tris
+        mid = [((T[:, 0, i] + T[:, 1, i]) + T[:, 2, i]) / 3 for i in range(3)]      # the order of sum(v[i] for v in tri) / 3
+        return {tuple(cell) for cell, x, y, z in zip(fill_tris.cells, *(m.tolist() for m in mid))
+                if any(gate_opening.goes(op, fl, x, y, z) for op, fl in gate_openings)}
     return {tuple(cell) for cell, tri in fill_tris
             if any(gate_opening.goes(op, fl, sum(v[0] for v in tri) / 3, sum(v[1] for v in tri) / 3, sum(v[2] for v in tri) / 3) for op, fl in gate_openings)}
 
@@ -1697,12 +1702,15 @@ def fills_on_ways(fm, ground, ways, other_tris, fill_tris):
                 if area_rules.walkable(fm, *c) and c not in doors and (table is low or c in ways):
                     table.setdefault(c, {}).setdefault((sx, sz), set()).add(who)
     many = getattr(ground, 'many', None)
-    if many is not None and (other_tris or fill_tris):
+    arrays = fill_tris if isinstance(fill_tris, FillTriangles) else None
+    if many is not None and (other_tris or len(fill_tris)):
         # import clock 1.3.1: every triangle's ground is read in one go and the triangles are sampled together (world_fit.low_samples_split: the very points, in the very order, each
         # triangle's set is made by the same inserts as low_samples makes it), so the tables, and what the loop below picks from them, are the same
         import numpy as np
-        who = [None] * len(other_tris) + [tuple(cell) for cell, _ in fill_tris]
-        T = np.array(list(other_tris) + [tri for _, tri in fill_tris], dtype=float).reshape(-1, 3, 3)
+        if arrays is None:
+            arrays = FillTriangles.of_list(fill_tris)
+        who = [None] * len(other_tris) + arrays.cells
+        T = np.concatenate([np.array(list(other_tris), dtype=float).reshape(-1, 3, 3), arrays.tris])
         g = many((T[:, 0, 0] + T[:, 1, 0] + T[:, 2, 0]) / 3, (T[:, 0, 2] + T[:, 1, 2] + T[:, 2, 2]) / 3)
         ys = T[:, :, 1] - g[:, None]
         top, bottom = ys.max(axis=1), ys.min(axis=1)
@@ -1720,7 +1728,7 @@ def fills_on_ways(fm, ground, ways, other_tris, fill_tris):
     else:
         for tri in other_tris:
             add(tri, None)
-        for cell, tri in fill_tris:
+        for cell, tri in (arrays.as_list() if arrays is not None else fill_tris):
             add(tri, tuple(cell))
     dropped = set()
     while True:
@@ -1763,18 +1771,46 @@ def water_on(c, tx, tz, wet):
 _THING_TRIS = {}
 
 
-def fill_triangles(sources, cave):
+class FillTriangles:
+    """The standing triangles of a map's fills, held as arrays (import clock 1.3.1: a place's triangles were built one Python tuple at a time, and again for the
+    cave-gate step): `tris` (n, 3, 3) floats, `cells[i]` the cell (x, z) of the fill that emitted triangle i."""
+
+    def __init__(self, cells, tris):
+        self.cells, self.tris = cells, tris
+
+    def __len__(self):
+        return len(self.cells)
+
+    def as_list(self):
+        """[(cell, triangle)] as fill_triangles has always given them: a triangle is a list of (x, y, z) tuples."""
+        return list(zip(self.cells, [[tuple(v) for v in tri] for tri in self.tris.tolist()]))
+
+    @classmethod
+    def of_list(cls, fill_tris):
+        import numpy as np
+        return cls([tuple(cell) for cell, _ in fill_tris], np.array([tri for _, tri in fill_tris], dtype=float).reshape(-1, 3, 3))
+
+
+def fill_triangle_arrays(sources, cave):
     """The standing triangles of every fill as the merged scene would hold them: each thing's own file (read once in a run)
-    at each place (x, y, z, scale) it is put at (glb_merge.merge moves it by that point, scaled about its origin). [(the fill's cell (x, z),
-    triangle)]: a place is the middle of its fill's cell."""
-    out = []
+    at each place (x, y, z, scale) it is put at (glb_merge.merge moves it by that point, scaled about its origin). A FillTriangles: a place is the middle
+    of its fill's cell. Each vertex is v * scale + place in doubles, the very number the per-vertex Python arithmetic gives."""
+    import numpy as np
+    cells, parts = [], []
     for tmp, places in sources:
         if tmp not in _THING_TRIS:
-            _THING_TRIS[tmp] = [t for _, m_, t in world_fit.glb_triangles(tmp, materials=True) if scenery_kinds.is_standing(m_, cave)]
+            _THING_TRIS[tmp] = np.array([t for _, m_, t in world_fit.glb_triangles(tmp, materials=True) if scenery_kinds.is_standing(m_, cave)], dtype=float).reshape(-1, 3, 3)
+        base = _THING_TRIS[tmp]
         for x, y, z, k in places:
             kx, ky, kz = k if isinstance(k, (tuple, list)) else (k, k, k)
-            out += [((round(x), round(z)), [(v[0] * kx + x, v[1] * ky + y, v[2] * kz + z) for v in tri]) for tri in _THING_TRIS[tmp]]
-    return out
+            parts.append(base * np.array((kx, ky, kz)) + np.array((x, y, z)))
+            cells.extend([(round(x), round(z))] * len(base))
+    return FillTriangles(cells, np.concatenate(parts) if parts else np.zeros((0, 3, 3)))
+
+
+def fill_triangles(sources, cave):
+    """[(the fill's cell (x, z), triangle)] of fill_triangle_arrays, a triangle a list of (x, y, z) tuples."""
+    return fill_triangle_arrays(sources, cave).as_list()
 
 
 def seam_distance(seam, x, z):
@@ -5983,9 +6019,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # of each thing's own file at each place (no scene is merged to be measured); the scene is merged once, after.
         ways = area_rules.ways_in(fm)
         others = [t for p_, m_, t in mat_tris if scenery_kinds.is_standing(m_, cave) and not world_fit.walk_through(p_)]
-        dropped = fills_on_ways(fm, ground_final.frozen(), ways, others, fill_triangles(sources, cave)) if sources else set()
+        fill_tris = fill_triangle_arrays(sources, cave) if sources else None      # import clock 1.3.1: built once, as arrays, for both steps below
+        dropped = fills_on_ways(fm, ground_final.frozen(), ways, others, fill_tris) if sources else set()
         if sources and gate_openings:      # CAVE-GATE-OPEN-1221: nor does a fill (a rock mound, stretched over its neighbours) stand in a cave gate's opening above its floor:
-            dropped |= fills_in_gate_openings(fill_triangles(sources, cave), gate_openings)      # the whole fill goes, as one that stands on a way in does
+            dropped |= fills_in_gate_openings(fill_tris, gate_openings)      # the whole fill goes, as one that stands on a way in does
         if dropped:
             for f in heights['fill']:
                 if tuple(f['cell']) in dropped and not f.get('low'):

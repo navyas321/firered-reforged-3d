@@ -728,8 +728,12 @@ COVER_N = 8        # the samples across a cell that say whether a sheet covers i
 
 def _sheet_cover(path):
     """{(x, z): {sample: height}} of the sheet triangles (the water kind, not foam or a rock) the file draws, on the importer's cell grid: COVER_N x COVER_N
-    samples a cell, a sample covered when a triangle holds it (the samples lie off every corner the cell grid and the quads share)."""
+    samples a cell, a sample covered when a triangle holds it (the samples lie off every corner the cell grid and the quads share).
+    Import clock 1.3.1: the samples of all the cells in a triangle's box are tried together in arrays (the very expressions, in doubles); the covered ones are put in
+    cell by cell, sample by sample in the order the loops made (x, z, i, k), so the dicts are the same, down to their order (the sums over them run in it)."""
+    import numpy as np
     out = {}
+    unit = (np.arange(COVER_N) + 0.5) / COVER_N
     for p, kind, pos, idx, single in _sea_prims(path)[3]:
         if kind != 'sheet':
             continue
@@ -738,18 +742,22 @@ def _sheet_cover(path):
             d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
             if abs(d) < 1e-12:
                 continue
-            for x in range(math.floor(min(ax, bx, cx) + 0.5), math.floor(max(ax, bx, cx) + 0.5) + 1):
-                for z in range(math.floor(min(az, bz, cz) + 0.5), math.floor(max(az, bz, cz) + 0.5) + 1):
-                    got = None
-                    for i in range(COVER_N):
-                        for k in range(COVER_N):
-                            px, pz = x - 0.5 + (i + 0.5) / COVER_N, z - 0.5 + (k + 0.5) / COVER_N
-                            l1 = ((bz - cz) * (px - cx) + (cx - bx) * (pz - cz)) / d
-                            l2 = ((cz - az) * (px - cx) + (ax - cx) * (pz - cz)) / d
-                            if min(l1, l2, 1 - l1 - l2) >= -1e-9:
-                                if got is None:
-                                    got = out.setdefault((x, z), {})
-                                got.setdefault((i, k), l1 * ay + l2 * by + (1 - l1 - l2) * cy)
+            xs = np.arange(math.floor(min(ax, bx, cx) + 0.5), math.floor(max(ax, bx, cx) + 0.5) + 1)
+            zs = np.arange(math.floor(min(az, bz, cz) + 0.5), math.floor(max(az, bz, cz) + 0.5) + 1)
+            if not len(xs) or not len(zs):
+                continue
+            px = ((xs - 0.5)[:, None] + unit[None, :])[:, None, :, None]      # (x, z, i, k)
+            pz = ((zs - 0.5)[:, None] + unit[None, :])[None, :, None, :]
+            l1 = ((bz - cz) * (px - cx) + (cx - bx) * (pz - cz)) / d
+            l2 = ((cz - az) * (px - cx) + (ax - cx) * (pz - cz)) / d
+            l3 = 1 - l1 - l2
+            hit = np.argwhere(np.minimum(np.minimum(l1, l2), l3) >= -1e-9)
+            if not len(hit):
+                continue
+            hx, hz, hi, hk = hit[:, 0], hit[:, 1], hit[:, 2], hit[:, 3]
+            height = (l1[hx, hz, hi, hk] * ay + l2[hx, hz, hi, hk] * by + l3[hx, hz, hi, hk] * cy).tolist()
+            for x, z, i, k, y in zip(xs[hx].tolist(), zs[hz].tolist(), hi.tolist(), hk.tolist(), height):
+                out.setdefault((x, z), {}).setdefault((i, k), y)
     return out
 
 
