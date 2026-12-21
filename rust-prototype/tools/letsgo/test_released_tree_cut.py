@@ -235,6 +235,47 @@ def test_the_step_cuts_route_1s_low_crown_in_the_files_own_units(tmp_path):
     assert all(_r(t) in kept for n, t in raw_named if n == 'miki'), 'the trunk stays'
 
 
+def test_the_workers_cut_the_same_files_and_say_the_same_lines_in_the_same_order(tmp_path, monkeypatch):
+    """released_tree_cut_in_workers: each map cut by a worker over a work folder of its own; the files and the lines are the serial step's."""
+    import area_rules
+    import shutil
+    fms = ilf.world()
+    fm = fms['route1']
+    cell = next((x, z) for z in range(10, 30) for x in range(6, 14) if area_rules.walkable(fm, x, z) and all(area_rules.walkable(fm, x + dx, z + dz) for dx in (-1, 0, 1) for dz in (-1, 0, 1)))
+    tree = _tree(cell[0] + 0.5, cell[1] + 0.5, 1.0)
+    raw_named = [(n, _raw_of([t], ROUTE1_ROOT)[0]) for n, t in tree['tris']]
+
+    def folder(name):
+        d = tmp_path / name
+        d.mkdir()
+        (d / 'route1_0.glb').write_bytes(_glb_of([t for _, t in raw_named]))
+        for mid in ('pallet', 'route1'):
+            h, w = len(fms[mid]['tiles']), len(fms[mid]['tiles'][0])
+            json.dump(dict(res=1, grid=[[0.0] * w for _ in range(h)]), open(d / (mid + '_height.json'), 'w'))
+        return d
+
+    class Models:
+        def __init__(self, romfs=None, work=None):
+            if work:
+                os.makedirs(work, exist_ok=True)
+
+        def get(self, area, name, root):
+            return dict(name=name, root=root)
+
+        def aparts(self, rec):
+            return [_placed(raw_named, rec['root'])] if rec['name'] == ilf.RELEASED_MODEL['route1'] else []
+
+    serial, parallel, work = folder('serial'), folder('parallel'), tmp_path / 'work'
+    said_a, said_b = [], []
+    ilf.released_tree_cut(str(serial), Models(), fms, log=said_a.append)
+    monkeypatch.setattr(ilf, 'Models', Models)
+    monkeypatch.setattr(ilf.par, 'workers', lambda n: 1)
+    ilf.released_tree_cut_in_workers(str(parallel), 'romfs', str(work), fms, log=said_b.append)
+    assert said_a and said_a == said_b
+    assert (serial / 'route1_0.glb').read_bytes() == (parallel / 'route1_0.glb').read_bytes()
+    assert [f for f in os.listdir(work) if f.startswith('treecut-')] == [] if work.exists() else True
+
+
 def test_the_row_of_1_2_2_makes_the_cut_again_on_the_released_maps_from_the_rule():
     row = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery', 'released-maps-tree-cut-lands-on-the-trees.json')
     j = json.load(open(row, encoding='utf-8'))

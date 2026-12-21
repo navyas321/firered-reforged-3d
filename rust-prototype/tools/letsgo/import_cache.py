@@ -168,6 +168,7 @@ RELEASED_FUNCTIONS = (
     ('area_rules', 'walkable'),
     ('import_letsgo_field', 'released_root'),
     ('import_letsgo_field', 'released_tree_cut'),
+    ('import_letsgo_field', 'tree_cut_one'),
     ('import_letsgo_field', 'released_tree_doomed'),
     ('released_trees', 'cut_triangles'),
     ('released_trees', 'released_ids'),
