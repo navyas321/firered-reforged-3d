@@ -17,16 +17,16 @@ pub(super) struct Shown {
 
 /// The cry of the Summary this frame, if one is due: when the Summary comes up, and when its Pokemon changes (up or down in the team); not on a change of page, and none for an egg.
 /// `last` is the Pokemon (its place in the team) the Summary showed the frame before, None while it was not up.
-pub(super) fn summary_cry(last: &mut Option<usize>, up: bool, select: bool, cursor: usize, shown: Option<Shown>) -> Option<(u16, CryMode)> {
-    let _ = select;
+pub(super) fn summary_cry(last: &mut Option<(usize, bool)>, up: bool, select: bool, cursor: usize, shown: Option<Shown>) -> Option<(u16, CryMode)> {
     if !up {
         *last = None;
         return None;
     }
-    if *last == Some(cursor) {
+    // A change of Pokemon, or the move select coming up (from a page, or where it is the first thing: an item's question): PokeSum_TryPlayMonCry.
+    let before = last.replace((cursor, select));
+    if before.is_some_and(|(c, was)| c == cursor && !(select && !was)) {
         return None;
     }
-    *last = Some(cursor);
     let s = shown.filter(|s| !s.egg)?;
     Some((s.species, super::battle_director::send_out_cry(s.hp, s.max, s.status)))
 }
@@ -54,10 +54,13 @@ pub(super) fn dex_cry(last: &mut Option<DexView>, now: DexView, replay: bool) ->
 }
 
 /// The Summary's cry: the screen's Pokemon, asked when it comes up or changes.
-pub(super) fn summary(team: Res<super::team_screen::Team>, session: Res<super::persistence::Session>, mut sound: ResMut<super::sound_device::SoundPlayer>, mut last: Local<Option<usize>>) {
-    let up = team.open && matches!(team.mode, super::team_screen::Mode::Summary(_));
+pub(super) fn summary(team: Res<super::team_screen::Team>, session: Res<super::persistence::Session>, mut sound: ResMut<super::sound_device::SoundPlayer>, mut last: Local<Option<(usize, bool)>>) {
+    use super::team_screen::Mode;
+    // The screens FireRed's summary is: the pages, the moves' small menu, and the ones that ask which move (an item's or a level's "Forget which move?", FORGET A MOVE, the reminder's).
+    let select = matches!(team.mode, Mode::Teach(..) | Mode::Forget(_) | Mode::ForgetAsk(..) | Mode::RememberForget(..));
+    let up = team.open && (select || matches!(team.mode, Mode::Summary(_) | Mode::MovesMenu(_)));
     let shown = session.state.party.get(team.cursor).map(|m| Shown { species: m.species, egg: m.is_egg, hp: m.hp, max: m.stats[0], status: m.status });
-    if let Some((species, mode)) = summary_cry(&mut last, up, false, team.cursor, shown) {
+    if let Some((species, mode)) = summary_cry(&mut last, up, select, team.cursor, shown) {
         sound.sounds.cry(species, mode, 0);
     }
 }
