@@ -1,0 +1,10 @@
+{
+ "id": "update-levelling-heal",
+ "areas": [
+  "treasure_beach",
+  "water_labyrinth"
+ ],
+ "changes": "An update of 1.1.0, 1.2.0 or 1.2.1 that named maps with no map reading them could make a map beside another named map with its border to that neighbour not levelled (its edge took its own mean). Treasure Beach and Water Labyrinth are made again so that, with the other maps this update makes, none is left that way",
+ "gains": "Maps updated from an older version meet their neighbours at the border",
+ "at": "1.2.2"
+}
