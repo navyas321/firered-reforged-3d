@@ -45,6 +45,18 @@ def opening_wanted(gap, back_made):
     return back_made or not is_short(gap)
 
 
+FRAME_ONE_CELL = 1.25      # a doorway frame no wider than this (tiles) is one cell's
+
+
+def frame_faces(cells, face, frame_width, face_of):
+    """celadon-condo-safari-entrance (the Safari Zone centre's way out, two arrow cells wide): the faces a back way in sets its doorway frames on. The kit's frame is one
+    cell wide, so a way in of two or more arrow cells takes one frame on each cell's face (`face_of(cell)`) and the dark pocket and the cut wall behind them are
+    as wide as the way: one frame at the middle left 0.5 of raw cut wall and dark pocket beside it. A frame wider than a cell, or one cell, keeps the middle `face`."""
+    if len(cells) < 2 or frame_width > FRAME_ONE_CELL:
+        return [face]
+    return [face_of(c_) for c_ in cells]
+
+
 def moves(gap, depth):
     """The moves toward the face of the pieces: the gap, then gap - depth, ... while the last is over the host's depth (a gap longer than the host takes a whole copy and a slice)."""
     m = gap

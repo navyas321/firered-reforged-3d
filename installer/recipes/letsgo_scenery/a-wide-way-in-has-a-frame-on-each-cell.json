@@ -1,0 +1,9 @@
+{
+  "id": "a-wide-way-in-has-a-frame-on-each-cell",
+  "areas": [
+    "safari_zone_center"
+  ],
+  "changes": "The Safari Zone's two-cell way had one doorway frame between bare cut wall, and it stood as a black block in the doorway; each cell has its frame",
+  "gains": "No black block in the Safari Zone's doorway",
+  "at": "1.3.3"
+}
