@@ -2300,6 +2300,38 @@ def stairs_on_cells(own, name, kind, laid, words, places, model, side, group):
     return None, {"why": f"D-1023: {why}; no flight of another room fits its {cells[0]} x {cells[1]} cells whole", "cells": [cells[0], cells[1]], "parts": parts}
 
 
+SEE_THROUGH_SKIPPED = True   # lorelei-glass-walls: the rule can be read off (the count of the rooms it changes asks both ways)
+GREY = 12   # the widest spread between a picture's red, green and blue (0..255) that still reads as grey
+
+
+def is_grey(path):
+    """Whether the picture at `path` is a grey pane: grey (a reflection map, no colour) and covering its surface (no fully clear pixel: a decal such as
+    a Center's bubble panel has clear pixels around its drawing), judged on a 32 by 32 sample. A missing picture is not."""
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            px = list(im.convert("RGBA").resize((32, 32)).getdata())
+    except (OSError, ImportError):
+        return False
+    return max(max(c[:3]) - min(c[:3]) for c in px) <= GREY and min(c[3] for c in px) > 0
+
+
+def see_through(mat, model=None, texdir=None):
+    """lorelei-glass-walls: a window's glass is no picture of a wall, a floor or a skirting: a material drawn by the window shader (FieldWindowShader), or
+    drawn blended (BlendMode other than 0) with a grey picture that covers its surface (a reflection map: the grey bands of Lorelei's house, the black quilting of the gates'
+    upper floors). A blended picture with colour (the Hall of Fame's floor) or with clear pixels (a Center's bubble panel, a decal) is a surface and stays. By how the material is drawn
+    and what its picture is, never by its name."""
+    if not SEE_THROUGH_SKIPPED:
+        return False
+    if (mat.get("shader") or "") == "FieldWindowShader":
+        return True
+    if (mat.get("values") or {}).get("BlendMode", 0) == 0 or model is None or texdir is None:
+        return False
+    sh, _ = gf2glb.choose(mat["shader"] or "", mat, model.m, 1.0, 0.0)
+    t = gf2glb.tex_name(model.m, mat, sh) if sh else None
+    return bool(t) and is_grey(os.path.join(texdir, t + ".png"))
+
+
 def base_texture(model, texdir, bone, level=False, sampler=None):
     """The picture most of a surface's triangles use, and how many cells one repeat of it covers. `sampler` names the picture slot to read when the
     material's shader has no base picture of the kinds gf2glb.choose knows (a water shader: its first slot, gf2glb.SLOTS)."""
@@ -2308,6 +2340,8 @@ def base_texture(model, texdir, bone, level=False, sampler=None):
     span = {}
     for mi, f, cols, nr in model.triangles([bone]):
         mat = model.m["materials"][mi]
+        if sampler is None and see_through(mat, model, texdir):
+            continue
         s = sampler or gf2glb.choose(mat["shader"] or "", mat, model.m, 1.0, 0.0)[0]
         t = gf2glb.tex_name(model.m, mat, s) if s else None
         if not t or not os.path.exists(os.path.join(texdir, t + ".png")):
@@ -2400,6 +2434,8 @@ def wall_measure(model, texdir):
         if top < 0.8 * tallest:
             continue
         mat = model.m["materials"][mi]
+        if see_through(mat, model, texdir):
+            continue
         sh, _ = gf2glb.choose(mat["shader"] or "", mat, model.m, 1.0, 0.0)
         t = gf2glb.tex_name(model.m, mat, sh) if sh else None
         if not t or not os.path.exists(os.path.join(texdir, t + ".png")):
@@ -2850,6 +2886,8 @@ def floor_texture(model, texdir):
     area, span = {}, {}
     for mi, f, cols, a in faces:
         mat = model.m["materials"][mi]
+        if see_through(mat, model, texdir):
+            continue
         sh, _ = gf2glb.choose(mat["shader"] or "", mat, model.m, 1.0, 0.0)
         t = gf2glb.tex_name(model.m, mat, sh) if sh else None
         if not t or not os.path.exists(os.path.join(texdir, t + ".png")):

@@ -1,0 +1,10 @@
+{
+  "id": "a-prop-in-the-space-of-red-s-body-is-moved-or-taken-away",
+  "areas": [
+    "celadon",
+    "pallet"
+  ],
+  "changes": "A prop (a lamp, a rail, a plant, a container) that reaches into the space the player's body takes over a cell FireRed walks (the middle half of the cell, from a quarter above the ground to one and six tenths) is moved off it, however few of the cell's samples it covers; before, only a prop over half of a cell's samples was. Where no place in reach is clear of that space the place the rule took before stays, and only a loose end piece of a row is cut. Counted by the rule itself over the 158 maps the importer makes with 1.3.0's files: two change (Celadon: four props moved; Pallet: two); the rest are the same. Buildings and trees are not touched.",
+  "gains": "nothing stands in RED's way on a walked cell",
+  "at": "1.3.1"
+}
