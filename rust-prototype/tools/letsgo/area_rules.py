@@ -1960,6 +1960,94 @@ def over_walked_props(parts, fm, ground, free=(), lift=None, thing_dy=None, keep
     return res
 
 
+BLOCK_FIT_MIN = 0.55      # rule F: a standing piece is scaled onto its block by no more than this (Celadon's rim needs 0.59 across the block)
+SLIDE_IN = 0.5            # rule B: a building slides into its block by at most half a cell (Pallet needs 0.25 to 0.5), then across its door by a quarter at most
+SLIDE_STEP = 0.25
+
+
+def _blocked_group(fm, cell):
+    """The 4-joined group of cells FireRed blocks (neither walked nor water) that holds `cell`; empty when `cell` is not one."""
+    tiles = fm['tiles']
+    w, h = len(tiles[0]), len(tiles)
+    blocked = lambda x, z: 0 <= x < w and 0 <= z < h and not walkable(fm, x, z) and tiles[z][x] != 'W'
+    if not blocked(*cell):
+        return set()
+    group, todo = {cell}, [cell]
+    while todo:
+        x, z = todo.pop()
+        for c in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+            if c not in group and blocked(*c):
+                group.add(c)
+                todo.append(c)
+    return group
+
+
+def block_fit(cluster, fm, ground, free=(), lift=None):
+    """Rule F (OVER-WALKED-CELLS-1221), a fountain or any standing piece no entry places: its BLOCK is the 4-joined group of blocked cells (no water) that holds the cell
+    under the middle of its low samples (none there, or a group of more than twice the piece's box: no block). The piece's low box is centred on the block's box and
+    scaled along each axis alone by min(1, block side / piece side), never under BLOCK_FIT_MIN. Parts that are ground or `walk` do not move. Returns the fit
+    (as moved_part takes it) or None when there is no block, the scale is under the bound, or the fit still names a cell."""
+    parts = [p for p in cluster if p['kind'] not in ('ground', 'walk')]
+    xs, zs, pts = [], [], []
+    for p in parts:
+        dy = lift(*p['centre']) if lift else 0.0
+        for _, tri in p['tris']:
+            ss = world_fit.low_samples(tri, ground(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3) - dy)
+            if ss:
+                pts += [((sx + 0.5) / world_fit.SUB - 0.5, (sz + 0.5) / world_fit.SUB - 0.5) for sx, sz in ss]
+                xs += [v[0] for v in tri]
+                zs += [v[2] for v in tri]
+    if not pts:
+        return None
+    pw, pd = max(xs) - min(xs), max(zs) - min(zs)
+    group = _blocked_group(fm, cell_of(sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)))
+    if not group or len(group) > 2 * pw * pd:
+        return None
+    bx0, bx1 = min(c[0] for c in group) - 0.5, max(c[0] for c in group) + 0.5
+    bz0, bz1 = min(c[1] for c in group) - 0.5, max(c[1] for c in group) + 0.5
+    kx, kz = min(1.0, (bx1 - bx0) / pw), min(1.0, (bz1 - bz0) / pd)
+    if kx < BLOCK_FIT_MIN or kz < BLOCK_FIT_MIN:
+        return None
+    cx, cz = (min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2
+    fit = dict(cx=cx, cz=cz, kx=kx, kz=kz, dx=(bx0 + bx1) / 2 - cx, dz=(bz0 + bz1) / 2 - cz)
+    if over_walked([moved_part(p, fit) for p in parts], fm, ground, free, lift):
+        return None
+    return fit
+
+
+def building_over_walked(parts, fm, ground, free, out, beyond):
+    """Rule B (OVER-WALKED-CELLS-1221), a building placed on its block: `parts` are its kept parts where they stand now (tiles), `out` the way its door faces
+    (x, z), `beyond(part)` whether a part lies wholly outside the door's wall (a porch, steps). Never cut or hidden: nothing of it is dropped but a porch.
+    1. `over_walked` names no cell: done. 2. PORCH OFF: the `beyond` parts with a sample in a named cell, with the rest of their material when all of that
+    stands beyond. 3. SLIDE IN: the whole building moves into its block along the door's axis in steps of SLIDE_STEP up to SLIDE_IN, then across it by
+    SLIDE_STEP either way; the first slide that names no cell. Returns dict(off={part keys}, slide=(dx, dz) or None, left=[cells still named])."""
+    named = over_walked(parts, fm, ground, free)
+    if not named:
+        return dict(off=set(), slide=None, left=[])
+    hit = {k for by in named.values() for k in by}
+    off = {p['key'] for p in parts if p['key'] in hit and beyond(p)}
+    first = lambda p: sorted({n for n, _ in p['tris']})[0] if p['tris'] else None
+    for m in {first(p) for p in parts if p['key'] in off}:
+        group = [p for p in parts if first(p) == m]
+        if group and all(beyond(p) for p in group):
+            off |= {p['key'] for p in group}
+    rest = [p for p in parts if p['key'] not in off]
+    named = over_walked(rest, fm, ground, free)
+    if not named:
+        return dict(off=off, slide=None, left=[])
+    ox, oz = out
+    along = [(-ox * a, -oz * a) for a in (SLIDE_STEP * i for i in range(1, int(SLIDE_IN / SLIDE_STEP) + 1))]
+    across = (abs(oz) * SLIDE_STEP, abs(ox) * SLIDE_STEP)
+    cands = [(a, (0.0, 0.0)) for a in along] + [((0.0, 0.0), (s * across[0], s * across[1])) for s in (1, -1)] \
+        + [(a, (s * across[0], s * across[1])) for a in along for s in (1, -1)]
+    for a, c in cands:
+        dx, dz = a[0] + c[0], a[1] + c[1]
+        fit = dict(cx=0.0, cz=0.0, kx=1.0, kz=1.0, dx=dx, dz=dz)
+        if not over_walked([moved_part(p, fit) for p in rest], fm, ground, free):
+            return dict(off=off, slide=(dx, dz), left=[])
+    return dict(off=off, slide=None, left=sorted(named))
+
+
 def orphan_on_walkable(t, fm):
     """SF-4b: a building part that belongs to no placed building stands on a cell one walks on when it covers half
     of it, at any height (the ground under it may still change: FireRed's own ground, SF-13)."""

@@ -127,3 +127,84 @@ def test_the_importer_runs_rule_0_and_rule_p_on_the_scene_and_on_the_harbour_pie
     assert "culled = culled | md.get('over_gone', set())" in src                  # a prop with no place near goes with what the cull takes
     assert "kind in ('prop', 'sign') and area_rules.tri_key(c[0], c[1], c[2]) in prop_trim" in src
     assert "pier_props(mid, pier, root)" in src and "middle_cull=False" in src     # the pier file's props pass the same function (no cull passes it)
+
+
+# ---- rules F and B (OVER-WALKED-CELLS-1221 sections 2) ----
+
+def ring_tris(cx, cz, r, h, name='rim01', n=32):
+    import math
+    tris = []
+    for i in range(n):
+        a, b = 2 * math.pi * i / n, 2 * math.pi * (i + 1) / n
+        ax, az, bx, bz = cx + r * math.cos(a), cz + r * math.sin(a), cx + r * math.cos(b), cz + r * math.sin(b)
+        tris.append((name, ((ax, 0.0, az), (bx, 0.0, bz), (bx, h, bz))))
+        tris.append((name, ((ax, 0.0, az), (bx, h, bz), (ax, h, az))))
+        ia, ib = (cx + (r - 0.3) * math.cos(a), cz + (r - 0.3) * math.sin(a)), (cx + (r - 0.3) * math.cos(b), cz + (r - 0.3) * math.sin(b))
+        tris.append((name, ((ax, h, az), (bx, h, bz), (ib[0], h, ib[1]))))      # the rim's top, 0.3 wide
+        tris.append((name, ((ax, h, az), (ib[0], h, ib[1]), (ia[0], h, ia[1]))))
+    return tris
+
+
+def test_fountain_takes_its_block():
+    tiles = ['.........'] * 8
+    tiles[3] = '...XXX...'
+    tiles[4] = '...XXX...'
+    fm = dict(tiles=tiles)
+    rim = part_of((0, 0), ring_tris(4.1, 3.45, 1.7, 0.65), 'prop')       # a round rim 3.4 across over a block of 3 x 2 cells
+    assert area_rules.over_walked([rim], fm, FLAT), 'the rim names cells as it stands'
+    f = area_rules.block_fit([rim], fm, FLAT)
+    assert f is not None and abs(f['kx'] - 3.0 / 3.4) < 0.01 and abs(f['kz'] - 2.0 / 3.4) < 0.01
+    after = area_rules.moved_part(rim, f)
+    assert abs((after['bbox'][1] - after['bbox'][0]) - 3.0) < 0.02 and abs((after['bbox'][3] - after['bbox'][2]) - 2.0) < 0.02
+    assert abs(after['centre'][0] - 4.0) < 0.02 and abs(after['centre'][1] - 3.5) < 0.02
+    assert area_rules.over_walked([after], fm, FLAT) == {}
+    tiles[4] = '.........'                                                   # a block of 3 x 1: 0.29 across is under the bound, the piece is rule P's
+    assert area_rules.block_fit([rim], dict(tiles=tiles), FLAT) is None
+
+
+def gate_fixture():
+    """A gate house on a block of 6 x 4 cells (x 3..8, z 1..4; its faces at x 2.5, 8.5, z 0.5, 4.5), its door in the west face."""
+    tiles = ['..............'] * 6
+    for z in range(1, 5):
+        tiles[z] = '...XXXXXX.....'
+    return dict(tiles=tiles)
+
+
+def test_gate_porch_goes_gate_stays():
+    fm = gate_fixture()
+    walls = box((0, 0), 2.5, 8.5, 0.5, 4.5, y1=3.0, kind='building', name='wall01')
+    door = box((0, 1), 2.45, 2.5, 2.3, 2.7, y1=1.0, kind='building', name='door01')
+    porch = box((0, 2), 1.24, 2.45, 0.7, 4.3, y1=1.0, kind='building', name='porch01')       # 1.26 wide, 3.6 across: over the entry and the cells each side
+    parts = [walls, door, porch]
+    assert area_rules.over_walked(parts, fm, FLAT), 'the porch names the cells before 2.5'
+    res = area_rules.building_over_walked(parts, fm, FLAT, free={(2, 2), (2, 3)}, out=(-1, 0), beyond=lambda p: p['key'] == (0, 2))
+    assert res['off'] == {(0, 2)} and res['slide'] is None and res['left'] == []
+
+
+def test_house_slides_into_its_block():
+    tiles = ['.......'] * 6
+    for z in range(1, 4):
+        tiles[z] = '..XXXX.'
+    fm = dict(tiles=tiles)                                                   # block x 2..5, z 1..3: its south face at z 3.5
+    body = box((0, 0), 1.5, 5.5, 0.6, 3.5, y1=3.0, kind='building', name='wall01')
+    plinth = box((0, 1), 1.6, 5.4, 3.5, 3.8, y1=0.5, kind='building', name='step01')       # 0.3 past the face, over the row in front
+    res = area_rules.building_over_walked([body, plinth], fm, FLAT, free=(), out=(0, 1), beyond=lambda p: False)
+    assert res['off'] == set() and res['slide'] == (0.0, -0.25) and res['left'] == []
+
+
+def test_building_never_cut_or_hidden():
+    tiles = ['.......'] * 7
+    for z in range(1, 4):
+        tiles[z] = '..XXXX.'
+    fm = dict(tiles=tiles)
+    body = box((0, 0), 1.5, 5.5, 0.6, 4.7, y1=1.2, kind='building', name='wall01')           # 1.2 cells past the block: no slide of half a cell clears it
+    res = area_rules.building_over_walked([body], fm, FLAT, free=(), out=(0, 1), beyond=lambda p: False)
+    assert res['off'] == set() and res['slide'] is None and res['left'], 'nothing is taken, the cells it keeps are reported'
+
+
+def test_the_importer_runs_rule_f_in_the_footprint_fit_and_rule_b_before_a_building_is_made():
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
+    assert "area_rules.block_fit(cluster, fm, ground_final, free, lift)" in src
+    assert "pl = over_walked_building(pl, rec, d, e, fm, ground_final, jp, models, mid, log)" in src
+    assert "area_rules.building_over_walked(placed, fm, ground_final, free, OUTWARD[d['opening']]" in src
+    assert "aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints, entry_cells, ground_final, lift)" in src
