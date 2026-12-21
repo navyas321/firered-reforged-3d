@@ -1397,6 +1397,17 @@ def tidy(tris):
     return out
 
 
+def without_tray_sheets(tris, name_of):
+    """G22 (decided for the owner 12-21): a tray sheet and the shadow quad of it are drawn over a counter's top as flat panels (the Pewter Museum's
+    counter, Let's Go's t007r05 r0502_counter, hangs blue sheets off it). A material named tray... whose `_shadow` quad is in the part too is left off,
+    with the quad; a tray sheet alone (Celadon's ground floor) and any other shadow (a poster's, a champion counter's own top) stay. `name_of`: a
+    triangle's material index to its name."""
+    names = {t[0]: name_of(t[0]) for t in tris}
+    present = set(names.values())
+    gone = {m for m, n in names.items() if n.startswith("tray") and (n + "_shadow" in present or (n.endswith("_shadow") and n[:-7] in present))}
+    return [t for t in tris if t[0] not in gone]
+
+
 def made(mdl, bones, stairs, tris_wanted=True, leave=()):
     """RC-11n, the one place the importer decides how a part is made: its triangles (stairs without their home
     room's wall, RC-16b), their extent, and the quarter turns that make its front (stairs: its entry) look south.
@@ -1407,6 +1418,8 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
     if key not in mdl.made_cache:
         drop = tuple(wall_parts(mdl, bones[0])) if stairs else ()
         tris = mdl.triangles(bones, drop + tuple(leave))
+        if not stairs:
+            tris = without_tray_sheets(tris, lambda m: mdl.m["materials"][m]["name"])
         if TIDY[0]:
             tris = tidy(tris)
         pts = [t[2][0][v] for t in tris for v in t[1]]
@@ -1426,7 +1439,10 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
     if not tris_wanted:
         return None, e, q, drop
     gone = drop + tuple(leave)
-    return (tidy(mdl.triangles(bones, gone)) if TIDY[0] else mdl.triangles(bones, gone)), e, q, drop
+    tris = mdl.triangles(bones, gone)
+    if not stairs:
+        tris = without_tray_sheets(tris, lambda m: mdl.m["materials"][m]["name"])
+    return (tidy(tris) if TIDY[0] else tris), e, q, drop
 
 
 def flight_way(e):

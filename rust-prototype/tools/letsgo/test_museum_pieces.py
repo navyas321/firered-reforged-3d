@@ -53,5 +53,76 @@ def test_museum_ground_floor_stairs_up_is_the_buildings_own_flight_standing_on_t
     assert 1.0 < hi < 1.4, ('the flight is its own 1.2 high', hi)
 
 
+# ---- counter: a tray sheet and its shadow quad are no part of a counter (G22; decided for the owner 12-21) ----
+SHEETED = ['PewterCity_Museum_1F', 'CeladonCity_DepartmentStore_2F', 'CeladonCity_DepartmentStore_4F', 'UndergroundPath_NorthEntrance',
+           'UndergroundPath_SouthEntrance', 'UndergroundPath_EastEntrance', 'UndergroundPath_WestEntrance']
+# Read from every counter piece the 1.2.1 rooms shipped (160 files): these 7 carry a trayset sheet AND its _shadow quad over the counter top;
+# Celadon 1F carries a small tray sheet alone; Fuchsia's Warden's House (a poster's shadow) and Indigo's 2F (the counter's own shadowed top) are
+# counter bodies. Those three keep every material.
+KEPT = {'CeladonCity_DepartmentStore_1F': 'trayset01', 'FuchsiaCity_WardensHouse': 'poster01', 'IndigoPlateau_PokemonCenter_2F': 'counter11'}
+
+
+def test_a_tray_sheet_is_dropped_only_with_its_shadow_quad():
+    names = {0: 'counter02_t007r05', 1: 'trayset01_t007r05', 2: 'trayset01_t007r05_shadow', 3: 'poster01_t003r01', 4: 'poster01_t003r01_shadow',
+             5: 'counter11_t010champ', 6: 'counter11_t010champ_shadow'}
+    tris = [(m, (0, 1, 2), None, None) for m in names]
+    kept = [t[0] for t in rooms.without_tray_sheets(tris, lambda m: names[m])]
+    assert kept == [0, 3, 4, 5, 6], kept
+    lone = [(1, (0, 1, 2), None, None), (0, (0, 1, 2), None, None)]
+    assert rooms.without_tray_sheets(lone, lambda m: names[m]) == lone   # a small tray with no shadow quad stays (Celadon 1F)
+
+
+def counter_materials(out, piece):
+    b = open(os.path.join(out, piece['path'][len('letsgo/'):]), 'rb').read()
+    n = struct.unpack('<I', b[12:16])[0]
+    j = json.loads(b[20:20 + n])
+    return {j['materials'][p['material']].get('name', '') for me in j['meshes'] for p in me['primitives']}
+
+
+@needs_files
+def test_only_the_seven_rooms_with_a_tray_sheet_and_shadow_quad_lose_them(tmp_path):
+    assert not rooms.ONLY
+    all_rows = {r['map']: r for r in load('rooms.json')['rooms']}
+    maps = SHEETED + sorted(KEPT)
+    run = rooms.RoomRun(ROMFS, str(tmp_path / 'out'), PROTO, str(tmp_path / 'work'))
+    made = rooms.make_rooms(run, [all_rows[m] for m in maps], log=lambda *a: None)
+    for m in maps:
+        pieces = {k: v for k, v in made['rooms'][m]['pieces'].items() if k.startswith('counter')}
+        assert pieces, m
+        for k, piece in pieces.items():
+            mats = counter_materials(str(tmp_path / 'out'), piece)
+            if m in SHEETED:
+                assert not [x for x in mats if 'tray' in x], (m, k, mats)
+            else:
+                assert any(x.startswith(KEPT[m]) for x in mats), (m, k, mats)
+
+
+def test_the_chair_has_a_hand_row_for_the_museum_only():
+    rows = [r for r in load('rooms.json')['corrections'] if r.get('piece', '').endswith(':bm_chair08_1#lumps0')]
+    assert [(r['map'], r['quarter']) for r in rows] == [(MUSEUM, 1)], rows
+
+
+@needs_files
+def test_museum_chair_faces_south_its_back_to_the_north(tmp_path):
+    import numpy as np
+    assert not rooms.ONLY
+    row = next(r for r in load('rooms.json')['rooms'] if r['map'] == MUSEUM)
+    run = rooms.RoomRun(ROMFS, str(tmp_path / 'out'), PROTO, str(tmp_path / 'work'))
+    made = rooms.make_rooms(run, [row], log=lambda *a: None)
+    piece = made['rooms'][MUSEUM]['pieces']['chair']
+    b = open(os.path.join(str(tmp_path / 'out'), piece['path'][len('letsgo/'):]), 'rb').read()
+    n = struct.unpack('<I', b[12:16])[0]
+    j = json.loads(b[20:20 + n])
+    pts = []
+    for me in j['meshes']:
+        for p in me['primitives']:
+            a = j['accessors'][p['attributes']['POSITION']]
+            bv = j['bufferViews'][a['bufferView']]
+            pts.append(np.frombuffer(b[20 + n + 8:], dtype='<f4', count=a['count'] * 3, offset=bv.get('byteOffset', 0) + a.get('byteOffset', 0)).reshape(-1, 3))
+    P = np.vstack(pts)
+    back, seat = P[P[:, 1] > 0.6], P[(P[:, 1] > 0.2) & (P[:, 1] < 0.43)]
+    assert back[:, 2].mean() < seat[:, 2].mean() - 0.1, (back[:, 2].mean(), seat[:, 2].mean())   # +z is south: the back is north of the seat
+
+
 if __name__ == '__main__':
     sys.exit(pytest.main([__file__, '-q', '-p', 'no:cacheprovider']))
