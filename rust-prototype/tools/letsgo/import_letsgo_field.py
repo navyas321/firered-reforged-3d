@@ -2466,7 +2466,10 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False, ta
         return None      # D-595: every candidate was tried, fitted or logged as a stand-in for its building
     if own and best is not None:
         log(f'entry {entry["at"]} ({entry["kind"]}): its own building keeps {len(best["cells"])} cell(s) one walks on under its walls at its best scale {best["scale"]}: {best["cells"][:6]}')
-    if landmark(entry) and best is not None:
+    if own and best is not None:
+        # vp-cobble-blocks (D-1278): D-617 for every map, not the pinned rule alone: the entry's own building at its best fit, the cells it still keeps listed,
+        # is drawn at FireRed's entry wherever its door stood in Let's Go's (Route 2's south gate house, the door 4.9 tiles off the entry, keeps two cells
+        # beside its way out and was left to FireRed's kit body and a ring of cobble cubes); `best` keeps none of the way out's cells (`way_out`).
         return best
     return None
 
