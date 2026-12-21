@@ -1845,11 +1845,27 @@ def fence_run_moves(parts, fm, ground, free=(), lift=None, others=(), keep_cells
     dys = lambda p: lift(*p['centre']) if lift else 0.0
     cell = lambda s: (s[0] // world_fit.SUB, s[1] // world_fit.SUB)
     now = {id(p): p for p in parts}
+    memo = {}
+
+    def own(p):
+        if id(p) not in memo:
+            memo[id(p)] = standing_samples(p, ground, dys(p))
+        return memo[id(p)]
+    other_sets = []
     for run in fence_runs(parts):
         cur = [now[id(p)] for p in run]
-        sets = lambda ps: [standing_samples(p, ground, dys(p)) for p in ps]
+        sets = lambda ps: [own(p) for p in ps]
+        # only the cells round the run matter: its box and one cell more each way
+        bx0, bx1 = min(p['bbox'][0] for p in cur), max(p['bbox'][1] for p in cur)
+        bz0, bz1 = min(p['bbox'][2] for p in cur), max(p['bbox'][3] for p in cur)
+        near = lambda s: bx0 - 1.5 <= (s[0] + 0.5) / world_fit.SUB <= bx1 + 1.5 and bz0 - 1.5 <= (s[1] + 0.5) / world_fit.SUB <= bz1 + 1.5
         ss_run = set().union(*sets(cur)) if cur else set()
-        base = [standing_samples(p, ground, dys(p)) for p in now.values() if p not in cur] + sets(others)
+        if not any(walkable(fm, *cell(s)) and cell(s) not in free for s in ss_run):
+            continue
+        if others and not other_sets:
+            other_sets = [standing_samples(p, ground, dys(p)) for p in others]
+        curids = {id(p) for p in cur}
+        base = [{s for s in own(p) if near(s)} for p in now.values() if id(p) not in curids] + [{s for s in ss if near(s)} for ss in other_sets]
         named_before = set(_over_cells(sets(cur) + base, fm, free))
 
         def slivers(ps):
