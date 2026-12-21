@@ -73,6 +73,7 @@ No remake is needed for Route 19's sea: it is in the game, not in the made files
 - Maps: Saffron City's connection road: thin black outline squares lie on the grass beside the road.
 - Maps: Some benches, lamps and the rim of a fountain stand on cells you can walk on, so you walk through them.
 - Maps: Route 12's pier meets Route 13 with a step in the ground.
+- Maps: Professor Oak's Lab: the round tables show a white folded slab on top.
 
 **Not built yet:**
 

@@ -23,6 +23,7 @@
     {"id": "celadon-condo-safari-entrance", "area": "Maps", "sees": "Celadon City: the condo's back door and the Safari Zone's entrance are drawn as plain blocks.", "since": "1.3.0", "kind": "fault", "in_readme": false},
     {"id": "saffron-connection-strips", "area": "Maps", "sees": "Saffron City's connection road: thin black outline squares lie on the grass beside the road.", "since": "1.3.0", "kind": "fault", "in_readme": false},
     {"id": "props-on-walked-cells", "area": "Maps", "sees": "Some benches, lamps and the rim of a fountain stand on cells you can walk on, so you walk through them.", "since": "1.3.0", "kind": "fault", "in_readme": false},
-    {"id": "route12-pier-step", "area": "Maps", "sees": "Route 12's pier meets Route 13 with a step in the ground.", "since": "1.3.0", "kind": "fault", "in_readme": false}
+    {"id": "route12-pier-step", "area": "Maps", "sees": "Route 12's pier meets Route 13 with a step in the ground.", "since": "1.3.0", "kind": "fault", "in_readme": false},
+    {"id": "oaks-lab-table-slab", "area": "Maps", "sees": "Professor Oak's Lab: the round tables show a white folded slab on top.", "since": "1.3.0", "kind": "fault", "in_readme": false}
   ]
 }

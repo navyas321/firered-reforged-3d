@@ -43,6 +43,8 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **The Pewter Museum's display cases have their glass,** and so do the glass cases of machines in other rooms.
 - **Route 8's fence leaves no low rail or post feet lying on the grass** where you can walk.
 - **Walked grass keeps no hump and dip of an old bank.** The west way out of Viridian City and its border with Route 22, and 25 more maps, no longer have a ridge or a sink in the ground you walk on.
+- **Ledges end cleanly.** No sharp pieces of grass stick out at the end of a ledge, as on Route 1.
+- **No thin line of sky along a cliff's lip** by cave gates such as Route 4's, on 19 maps.
 - **Stones stand on the ground.** A stone has no plain block under it any more, on 37 maps.
 - **Diglett's Cave's gate stands in the rock wall,** so you no longer walk through it, and the floor in front of the way out is as wide as it should be.
 - **Route 2's south gate house is Let's Go's gate house,** and no block of plain stone stands where a building's wall is, on Route 2 and across Kanto; the ground is drawn there instead.
@@ -100,6 +102,7 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - Maps: Saffron City's connection road: thin black outline squares lie on the grass beside the road.
 - Maps: Some benches, lamps and the rim of a fountain stand on cells you can walk on, so you walk through them.
 - Maps: Route 12's pier meets Route 13 with a step in the ground.
+- Maps: Professor Oak's Lab: the round tables show a white folded slab on top.
 
 **Not built yet:**
 
