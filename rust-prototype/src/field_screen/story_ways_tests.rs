@@ -758,6 +758,42 @@ fn the_league_leads_from_its_center_through_five_rooms_to_the_hall_of_fame() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Victory Road 1F: the rock barrier at (12, 14) and (12, 15) (set on load until VAR_MAP_SCENE_VICTORY_ROAD_1F is 100) stands in the corridor to the north, and goes when a boulder is
+/// pushed onto the floor switch at (20, 16) (MB_STRENGTH_BUTTON: its coord event FloorSwitch). Three boulders stand on the floor: (7, 18) by the mouth, (4, 12) and (16, 3). The one
+/// by the mouth is the one: found by a search over (his cell, the boulders) on the floor's own cells (the trainers and the items stand), from the arrival cell (11, 20) to a boulder on
+/// the switch: 19 pushes in 44 steps. The pushes: the boulder (7, 18) south to (7, 19) from (7, 17); east along row 19 to (11, 19) from (6, 19); north to (12, 18) from (12, 20) pushed twice
+/// after it is at (12, 19) (the second push from (12, 19)); east along row 17 from (11, 17) to (18, 17); north from (19, 18) to (19, 16) and (19, 15); east to (20, 15) from (18, 15); south
+/// onto the switch (20, 16) from (20, 14). The steps, each a key held until he has moved (a push is a step into the boulder):
+const VICTORY_ROAD_1F_STEPS: [(i32, i32); 44] = [
+    (0, -1), (-1, 0), (-1, 0), (-1, 0), (-1, 0), (-1, 0), (0, -1), (0, -1), (1, 0), (0, 1), (-1, 0), (0, 1), (1, 0), (1, 0), (1, 0), (1, 0), (1, 0), (0, 1), (1, 0), (0, -1),
+    (0, -1), (-1, 0), (0, -1), (1, 0), (1, 0), (1, 0), (1, 0), (1, 0), (1, 0), (1, 0), (0, 1), (1, 0), (0, -1), (0, -1), (0, 1), (-1, 0), (-1, 0), (0, -1), (0, -1), (1, 0), (1, 0),
+    (0, -1), (1, 0), (0, 1),
+];
+
+/// The 44 steps of `VICTORY_ROAD_1F_STEPS` from (11, 20): each key is held (a turn, then the step, a boulder moving before him when he steps into it) until his cell has changed
+/// or twenty ticks have passed, then the frames of the step play out.
+fn victory_road_1f_boulder(app: &mut App) {
+    assert_eq!(here(app), ("victory_road_1f".to_string(), Cell(11, 20)), "the walk starts at the road's mouth");
+    for (n, (dx, dy)) in VICTORY_ROAD_1F_STEPS.iter().enumerate() {
+        let before = here(app).1;
+        for _ in 0..20 {
+            {
+                let mut sim = app.world_mut().resource_mut::<Simulation>();
+                let sim = &mut *sim;
+                sim.game.tick(&sim.world, firered_native_prototype::Input { direction: Some(Cell(*dx, *dy)), ..Default::default() });
+            }
+            frame(app, false);
+            if here(app).1 != before {
+                break;
+            }
+        }
+        for _ in 0..16 {
+            frame(app, false);
+        }
+        assert_ne!(here(app).1, before, "step {n} ({dx}, {dy}) from {before:?} moved him: the way is not clear (a boulder that would not go, a trainer's sighting)");
+    }
+}
+
 /// Route 23 from the gate on Route 22 with all eight badges: each guard's trigger recognises its badge, and the way goes on over Victory Road's floors to the Plateau.
 #[test]
 fn route_23_and_victory_road_lead_from_the_gate_to_the_plateau() {
@@ -767,7 +803,11 @@ fn route_23_and_victory_road_lead_from_the_gate_to_the_plateau() {
     let mut said = vec![];
     let opens = |l: &str| l.contains("BadgeGuard") || l.contains("Switch");
     // The guards' way ends at Victory Road's mouth: the road is walked in, and the upper end of Route 23 (the Plateau's side) is reached from the road's far exit, not on foot from the south.
-    let first = go(&mut app, "victory_road_2f", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("into the road: {e}"));
+    let mouth = go(&mut app, "victory_road_1f", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("to the road's mouth: {e}"));
+    victory_road_1f_boulder(&mut app);
+    assert_eq!(var_of(&app, "VAR_MAP_SCENE_VICTORY_ROAD_1F"), 100, "the boulder is on the floor switch and the rock barrier is gone: said {said:?}");
+    let mut first = go(&mut app, "victory_road_2f", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("into the road: {e}"));
+    first.maps.extend(mouth.maps);
     let way = go(&mut app, "indigo_plateau", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("through the road to the Plateau: {e}"));
     let seen: Vec<String> = first.maps.iter().chain(way.maps.iter()).cloned().collect();
     eprintln!("victory road: {seen:?}");
