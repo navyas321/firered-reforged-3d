@@ -472,6 +472,13 @@ pub fn ledge_end_dir(m: &Map, cx: f32, cz: f32, step: f32) -> Option<Cell> {
     })
 }
 
+/// ledge-ends-torn (BUG-3b2498a7): the end direction the ground drawing uses for a quad: on every map, `ledge_end_dir`. On a map drawn by FireRed's cells (`walked_ground`: Route 1,
+/// Pewter) it was left out, so the corners on the gap side read the ramp that eases down in the gap and the end of the ledge was a wedge torn along that ramp; the ledge cell now ends
+/// square in a face at its own edge (its gap-side corners read one quad inward) and the ramp keeps its grass top.
+pub fn ledge_end_dir_drawn(m: &Map, _walked_ground: bool, cx: f32, cz: f32, step: f32) -> Option<Cell> {
+    ledge_end_dir(m, cx, cz, step)
+}
+
 /// battle-lawn-slab: whether a quad corner (`x`, `z`) of the ledge cell (`ex`, `ez`) whose end wall faces `end_dir` lies on that end's cell edge: its height is read one quad inward.
 pub fn on_end_edge(end_dir: Option<Cell>, ex: f32, ez: f32, x: f32, z: f32) -> Option<Cell> {
     end_dir.filter(|d| (x - ex) * d.0 as f32 + (z - ez) * d.1 as f32 > 0.5 - 1e-3)
@@ -2286,6 +2293,19 @@ mod tests {
         let d = ledge_end_dir(&m, 2.375, 0.875, step);
         assert_eq!(on_end_edge(d, 2.0, 1.0, 2.5, 0.75), Some(Cell(1, 0)));
         assert_eq!(on_end_edge(d, 2.0, 1.0, 2.25, 0.75), None);
+    }
+
+    #[test]
+    fn a_ledge_run_ends_square_on_a_map_drawn_by_firereds_cells_too() {
+        // ledge-ends-torn: Route 1's gap (two cells with a ramp) beside a run: on a `walked_ground` map the end still reads its corners one quad inward.
+        let mut m = map(&["XXXXXXXX", "XLL..LLX", "........"], vec![1; 24]);
+        for x in [1usize, 2, 5, 6] {
+            m.behaviors[8 + x] = MB_JUMP_SOUTH;
+        }
+        let step = 0.25;
+        assert_eq!(ledge_end_dir_drawn(&m, true, 2.375, 0.875, step), Some(Cell(1, 0)), "the end faces the gap on a walked-ground map");
+        assert_eq!(ledge_end_dir_drawn(&m, false, 2.375, 0.875, step), Some(Cell(1, 0)));
+        assert_eq!(ledge_end_dir_drawn(&m, true, 1.0, 0.875, step), None, "a quad inside the run has no end");
     }
 
     #[test]
