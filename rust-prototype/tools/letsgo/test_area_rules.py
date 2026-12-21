@@ -1053,3 +1053,20 @@ def test_saffron_road_squares_a_shadow_decal_is_no_part_of_a_thing_a_fill_plants
     names = [n for _, t in pool for p in t['parts'] for n, _ in p['tris']]
     assert names and not any('shadow' in n for n in names), names
     assert len(pool) == 1 and {p['key'] for p in pool[0][1]['parts']} == {trunk['key'], crown['key']}
+
+
+def test_seafoam_plates_a_ceiling_piece_is_no_rock_fill():
+    # seafoam-b3f-plates: Seafoam's fills were all `tenjo_01` parts (the cave's roof): slabs and cubes standing on the floor. A part wholly in a
+    # ceiling picture is no boulder; a rock of the same size in a rock picture still is.
+    def part(material, n):
+        tris = [(material, ((0.0, 0.0, 0.0), (0.6, 0.0, 0.0), (0.0, 0.6, 0.6))), (material, ((0.6, 0.0, 0.0), (0.6, 0.6, 0.6), (0.0, 0.6, 0.6))),
+                (material, ((0.0, 0.0, 0.6), (0.6, 0.0, 0.6), (0.3, 0.6, 0.3)))]
+        xs = [v[0] for _, tr in tris for v in tr]
+        zs = [v[2] for _, tr in tris for v in tr]
+        bbox = (min(xs), max(xs), min(zs), max(zs))
+        return dict(group=0, first=n * 8, path='x', tris=tris, bbox=bbox, centre=((bbox[0] + bbox[1]) / 2, (bbox[2] + bbox[3]) / 2),
+                    low=0.0, key=(0, n * 8), kind='rock')
+    ceiling, rock = part('tenjo_01_r020d01_01|tenjo_01_r020d01', 0), part('rock03_r020d01', 1)
+    assert area_rules.is_ceiling(ceiling) and not area_rules.is_ceiling(rock)
+    assert area_rules.boulders([ceiling, rock], cave=True) == [rock]
+    assert area_rules.boulders([ceiling], cave=True) == []
