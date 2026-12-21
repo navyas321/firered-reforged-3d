@@ -865,7 +865,16 @@ RIDGE_END = 0.35   # D-740: the kit's raised ledge slopes down to the ground ove
 LIP_MIN_DROP = 0.2  # the least fall the game draws a ledge's lip over (presentation.rs LIP_MIN_DROP): a fall the game reads as a step
 
 
-def ledge_ground(fm, grid, res, log=print):
+def covered_ledges(fm, md_list, grid, res):
+    """ledge-face-seen: the ledge cells of a town a Let's Go cliff piece of its models spans (`spanning_ledge_cells`, as the heights file's `ledge_covered` lists them
+    once the scenes are written), read from the models before the ledge rule shapes the ground. Empty for a map that is no town (its ledge rule does not ask)."""
+    if not town(fm) or not ledge_cells(fm):
+        return set()
+    tris = [t for md in md_list for t in terrain.cliff_triangles(md['rec']['m'], md['root'], CLIFF_MATERIAL)]
+    return {tuple(c) for c in spanning_ledge_cells(ledge_cells(fm), tris, lambda x, z: terrain.sample(res, grid, x, z))}
+
+
+def ledge_ground(fm, grid, res, log=print, covered=()):
     """S-2: the ground source is chosen per ledge, not per map. Every FireRed ledge cell (`ledge_cells`) the ground
     does not fall across (`ledge_stepped`) gets FireRed's drop there: the high side's height (the one the cell before it,
     on the high side, has) up to the cell's jump edge and LEDGE_STEP lower beyond, on the cell and one cell round it (full inside
@@ -888,14 +897,19 @@ def ledge_ground(fm, grid, res, log=print):
     # town: its ledge is the kit's raised ledge, built only where the model has no step of its own, #755); part 2 (a): and a whole step of the ground
     # lies outside the face quads (the fall across them is under LIP_MIN_DROP, the game draws no lip there)
     least = TOWN_NO_STEP if town(fm) else 0.0      # a fall under it across a town ledge's jump is flat ground, no step of the model's own (Fuchsia's wedge)
-    todo = [(x, z, d) for x, z, d in ledge_cells(fm) if not ledge_stepped(res, grid, x, z, d, least) or (not town(fm) and (not ledge_edge_falls(res, grid, x, z, d) or ledge_step_off_the_face(res, grid, x, z, d, LIP_MIN_DROP)))]
+    # ledge-face-seen: in a town too, a cell whose ground does not fall across the face quads (the fall lies before them, between the cell's middle and a
+    # quarter beyond it: Fuchsia's west and east ledges) is built, so the face stands where the ground falls; not a cell a Let's Go cliff piece covers (`covered`:
+    # that piece is the cliff, the game draws no face there, Viridian's south ledge row), whose ground stays the model's own.
+    todo = [(x, z, d) for x, z, d in ledge_cells(fm) if not ledge_stepped(res, grid, x, z, d, least)
+            or (town(fm) and (x, z) not in covered and not ledge_edge_falls(res, grid, x, z, d, least))
+            or (not town(fm) and (not ledge_edge_falls(res, grid, x, z, d) or ledge_step_off_the_face(res, grid, x, z, d, LIP_MIN_DROP)))]
     if not todo:
         return 0
     old = [row[:] for row in grid]
     if town(fm):
         # cerulean-edges (#755 narrowed): the model's own step is left as it is only where the ground falls across the ledge's face too; a step that lies before
         # the face leaves the game's face on level ground (a flat slab), so that cell is built like a flat-ground ledge.
-        own = [(x, z) for x, z, d in todo if model_steps(old, res, x, z, d, least) and ledge_edge_falls(res, old, x, z, d)]
+        own = [(x, z) for x, z, d in todo if model_steps(old, res, x, z, d, least) and ledge_edge_falls(res, old, x, z, d, least)]
         todo = [(x, z, d) for x, z, d in todo if (x, z) not in own]
         # A run is the built cells of one drop side by side: a neighbour that is the model's own step keeps the model's ground, so a built
         # cell beside it ends there as at an open end (sloping down over RIDGE_END), not at full height (a sheer half-tile face).
@@ -3913,7 +3927,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     log(f'{mid}: rule F: {len(dropped)} walked sample(s) take the level of the part they join, the drop falls on FireRed\'s own wall, water or ledge')
             level_walkable(fm, grid, res, log=log, skip=lost)
             before_ledges = ledge_drops(fm, res, grid)
-            ledge_ground(fm, grid, res, log)
+            ledge_ground(fm, grid, res, log, covered=covered_ledges(fm, md_list, grid, res))
             level_walkable(fm, grid, res, log=log, skip=lost)      # the ledge's own blend leaves a step beside it
             log_ledges(fm, before_ledges, ledge_drops(fm, res, grid), log)
             if settle_borders(fm, grid, res, maps, made, log=log, deck_skip=deck_skip)[0]:

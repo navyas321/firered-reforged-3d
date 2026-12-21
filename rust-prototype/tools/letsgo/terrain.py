@@ -455,6 +455,23 @@ def wall_cells(m, root, cells):
     return out
 
 
+def cliff_triangles(m, root, prefix):
+    """ledge-face-seen: the triangles ((x, y, z) points, in tiles) of the model `m` (at `root`) whose material is named `prefix`... (Let's Go's cliff pieces), as the
+    scene written from it will hold them: the ledge cells a piece covers are known before the ground is shaped (`ledge_rule.spanning_ledge_cells`)."""
+    tx, tz, s = root
+    out = []
+    for grp in m['groups']:
+        mesh = m['meshes'][grp['mesh']]
+        n, cols = decode_vertices(mesh)
+        for poly in mesh['polys']:
+            if not (m['materials'][poly['material']]['name'] or '').startswith(prefix):
+                continue
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                out.append([(cols[0][v][0] * s + tx, cols[0][v][1] * s, cols[0][v][2] * s + tz) for v in f[t:t + 3]])
+    return out
+
+
 def _holds(tri, x, z):
     """Whether the top-down shape of a triangle ((x, y, z) points) holds the point (x, z)."""
     (ax, _, az), (bx, _, bz), (cx, _, cz) = tri
