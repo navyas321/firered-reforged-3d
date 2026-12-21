@@ -88,6 +88,12 @@ def apply(out, mid, fm, log=print, write=True):
         for j, i in gone:
             rows[j][i] = '0'
         heights['holes'] = [''.join(r) for r in rows]
+        soil = heights.get('hole_soil')      # #1552: the picture of each hole sample, '.' where the model had no ground: a new hole has none, a mark taken out none
+        if soil:
+            srows = [list(r) for r in soil]
+            for j, i in list(got) + list(gone):
+                srows[j][i] = '.'
+            heights['hole_soil'] = [''.join(r) for r in srows]
         with open(hpath + '.part', 'w', encoding='utf-8') as f:
             json.dump(heights, f)
         os.replace(hpath + '.part', hpath)

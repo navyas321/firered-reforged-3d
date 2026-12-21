@@ -135,3 +135,17 @@ def test_a_floor_whose_material_reads_shadow_over_ground_is_ground():
     # a fence-named piece alone is still no ground
     out2 = made(ground=[(0, 0), (2, 0), (1, 1)], deck=[(2, 1)], standing=[(1, 0)])
     assert cells_of(late_bare.apply(out2, 'm', dict(tiles=TILES), write=False)) == [(1, 0)]
+
+
+def test_the_hole_soil_key_stays_and_a_new_hole_or_a_removed_mark_has_none():
+    """#1552: hole_soil is the picture of each hole sample ('0'..'9', '.' where the model had no ground), the same grid as holes."""
+    out = made(ground=[(0, 0), (2, 0), (1, 1)], deck=[(2, 1)], marked=[(0, 0)])
+    p = os.path.join(out, 'm_height.json')
+    h = json.load(open(p))
+    h['hole_soil'] = [''.join('5' for i in range(3 * RES)) for j in range(2 * RES)]      # a stale digit everywhere: the pass must put '.' on what it marks
+    json.dump(h, open(p, 'w'))
+    late_bare.apply(out, 'm', dict(tiles=TILES))
+    h = json.load(open(p))
+    assert 'hole_soil' in h and len(h['hole_soil']) == 2 * RES
+    assert h['hole_soil'][0][0] == '5', 'an old mark keeps its picture'
+    assert h['hole_soil'][0][1 * RES] == '.' and h['holes'][0][1 * RES] == '1', 'the new hole (cell (1, 0)) has no soil picture'
