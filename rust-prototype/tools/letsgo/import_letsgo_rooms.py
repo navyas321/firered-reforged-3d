@@ -3425,6 +3425,64 @@ def firstaid_piece(out, w, d):
     return _made_parts(out, [("case", (0.93, 0.93, 0.90, 1.0), case), ("lid", (0.70, 0.70, 0.68, 1.0), lid), ("cross", (0.80, 0.10, 0.10, 1.0), cross)])
 
 
+def elevator_door_piece(out, w, d):
+    """furn-made-by-rule (cause D's last step): an elevator's doors where the building's model has none (or none passes K3): a steel frame and two sliding leaves, across the
+    wider side of its cells (`w` x `d`, three of them in the department stores), 2.1 high. Faces south (+z); a side turns it."""
+    span = min(max(w, d), 3.0)
+    hx, t = span / 2 - 0.1, 0.05
+    frame = [((-hx - 0.06, 0.0, -t), (-hx, 2.1, t)), ((hx, 0.0, -t), (hx + 0.06, 2.1, t)), ((-hx - 0.06, 2.04, -t), (hx + 0.06, 2.1, t))]
+    leaves = [((-hx, 0.0, -t * 0.6), (-0.01, 2.04, t * 0.6)), ((0.01, 0.0, -t * 0.6), (hx, 2.04, t * 0.6))]
+    seam = [((-0.01, 0.0, t * 0.6), (0.01, 2.04, t * 0.6 + 0.01))]
+    return _made_parts(out, [("frame", (0.30, 0.31, 0.34, 1.0), frame), ("leaf", (0.72, 0.74, 0.78, 1.0), leaves), ("seam", (0.22, 0.23, 0.25, 1.0), seam)])
+
+
+def barrel_piece(out, w, d):
+    """furn-made-by-rule: a barrel made by rule where no part of Let's Go's is one (the S.S. Anne's deck): a wooden drum on its cell (0.85 of the smaller side), three iron
+    hoops, a lid. Floor at y = 0, one cell to a metre."""
+    r = max(min(w, d) * 0.85, 0.3) / 2
+    h = 0.9
+    body = [((-r, 0.0, -r), (r, h, r))]
+    hoops = [((-r * 1.03, y, -r * 1.03), (r * 1.03, y + 0.05, r * 1.03)) for y in (0.1, 0.43, 0.75)]
+    lid = [((-r * 0.9, h, -r * 0.9), (r * 0.9, h + 0.03, r * 0.9))]
+    return _made_parts(out, [("wood", (0.45, 0.30, 0.16, 1.0), body), ("hoop", (0.25, 0.25, 0.27, 1.0), hoops), ("lid", (0.55, 0.38, 0.22, 1.0), lid)])
+
+
+def crate_piece(out, w, d):
+    """furn-made-by-rule: a crate (or a stack of them over `w` x `d` cells) made by rule: a wooden box 0.9 high on the cells less a hand's width, a darker batten round its
+    top and foot. Floor at y = 0."""
+    hx, hz, h = max(w - 0.08, 0.3) / 2, max(d - 0.08, 0.3) / 2, 0.9
+    body = [((-hx, 0.0, -hz), (hx, h, hz))]
+    battens = [((-hx * 1.02, y, -hz * 1.02), (hx * 1.02, y + 0.06, hz * 1.02)) for y in (0.0, h - 0.06)]
+    return _made_parts(out, [("planks", (0.62, 0.46, 0.27, 1.0), body), ("batten", (0.38, 0.27, 0.15, 1.0), battens)])
+
+
+def block_piece(out, w, d):
+    """furn-made-by-rule: a kind no rule gives a shape of its own (a counter-height cabinet) is made as a plain case on its cells, 0.9 high: a piece of furniture standing on
+    FireRed's cells, never nothing and never the wall's block."""
+    hx, hz, h = max(w - 0.1, 0.3) / 2, max(d - 0.1, 0.3) / 2, 0.9
+    body = [((-hx, 0.0, -hz), (hx, h, hz))]
+    top = [((-hx * 1.02, h, -hz * 1.02), (hx * 1.02, h + 0.04, hz * 1.02))]
+    return _made_parts(out, [("case", (0.66, 0.60, 0.50, 1.0), body), ("top", (0.48, 0.43, 0.36, 1.0), top)])
+
+
+def made_how_for(kind):
+    """furn-made-by-rule: the maker for a kind that no part of Let's Go's, no field kit and no named piece gives (cause A of design FURNITURE-NOT-DROPPED): by the kind's name."""
+    k = kind.lower()
+    if "first-aid" in k:
+        return "firstaid"
+    if "elevator" in k:
+        return "elevator"
+    if "barrel" in k:
+        return "barrel"
+    if "crate" in k or k.endswith("boxes") or k == "boxes":
+        return "crate"
+    if "machine" in k:
+        return "machine"
+    if "statue" in k:
+        return "statue"
+    return "block"
+
+
 def statue_piece(out, w, d):
     """kp-room-furniture: a statue made by rule where the room's own model has none (the Trainer Tower lobby's, on its plinth): a stone plinth on FireRed's
     cells (`w` x `d` cells less a hand's width), a stone figure on it, shoulders and head, a metre and a half over the plinth. Floor at y = 0."""
@@ -3492,6 +3550,9 @@ def leave_out_nodes(path, pattern=LOOSE_DECK, names=()):
     return out
 
 
+DECK_SIDE_TURN = {"south": 0, "east": 90, "north": 180, "west": 270}      # a made piece faces south (+z); the turn about y that has it face its side (the game turns it about its cells' middle)
+
+
 def deck_pieces(dst, dest, map_name, plan, kinds, log, turn=0):
     """Deck rule 3: FireRed's plan pieces (tables, crates, barrels...) cut from the scene's own parts, one glb each, placed by FireRed's cell
     (`scene_pieces`) over the scene file `dst` BEFORE its parts are left out (`leave_out_nodes`); `turn` is the scene's turn to FireRed's cells. A piece with no part of its kind in this scene is listed
@@ -3508,9 +3569,19 @@ def deck_pieces(dst, dest, map_name, plan, kinds, log, turn=0):
         entry["path"] = "letsgo/rooms/" + name
         out.append(entry)
         log(f"rooms: {map_name}: piece {piece['kind']} at {piece['cells']} from the scene's {piece['part']}, scale {entry['scale']}")
-    for x in listed:
-        log(f"rooms: {map_name}: NO PART for {x['kind']} at {x['cells']}: {x['why']}")
-    log(f"rooms: {map_name}: census: FireRed pieces drawn {len(taken)} of {len(taken) + len(listed)}")
+    for j, x in enumerate(listed):
+        # furn-made-by-rule: a piece the scene has no part for is made by rule on its cells (a porthole, a cabin door, a barrel, a crate), turned to its side; never left out.
+        how = (kinds or {}).get(x["kind"], {}).get("made") or made_how_for(x["kind"])
+        name = f"{map_name}_made_{j:02d}_{re.sub(r'[^a-z0-9]+', '_', x['kind'].lower())}.glb"
+        w, d = x["size"]
+        {"door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
+         "crate": crate_piece, "block": block_piece, "beam": beam_piece, "elevator": elevator_door_piece}[how](os.path.join(dest, name), w, d)
+        cells = x["cells"]
+        at = [(min(c[0] for c in cells) + max(c[0] for c in cells)) / 2, (min(c[1] for c in cells) + max(c[1] for c in cells)) / 2]
+        out.append({"kind": x["kind"], "cells": cells, "part": "made:" + how, "at": at, "turn": DECK_SIDE_TURN.get(x.get("side", "south"), 0), "scale": 1.0,
+                    "path": "letsgo/rooms/" + name, "source": "made:" + how})
+        log(f"rooms: {map_name}: {x['kind']} at {x['cells']}: no part of the scene is named for it ({x['why']}): made by rule ({how}) on its cells")
+    log(f"rooms: {map_name}: census: FireRed pieces drawn {len(taken) + len(listed)} of {len(taken) + len(listed)} ({len(listed)} made by rule)")
     return out
 
 
@@ -4006,6 +4077,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         fitted = {}   # BUG-cf3f1557: kind -> the runs (width, depth) its own building's part on a base is fitted to (fitted_piece), one file each
         kept = {}   # #1104: kind -> the record of a listed stairs kind the rule found no flight for, whose line's own pick is kept (`line_kept`)
         made_here = {}
+        made_by_how = {}      # furn-made-by-rule: kind -> the maker its name gives, for a kind found nowhere
         left_why = None
         for kind, want in sorted(kinds.items()):
             TIDY[0] = table["kinds"][kind]["class"] == "piece" and not (kind.endswith(" up") or kind.endswith(" down") or kind == "stairs")
@@ -4435,6 +4507,12 @@ def make_rooms(run, rooms, log=print, announce=None):
                 entry.setdefault("left_out", {})[kind] = floor_rule
                 log(f"rooms: {name}: {kind}: no piece, its cells the room's floor: {floor_rule['why']}")
                 continue
+            if not found and ((info["class"] == "piece" and not stairs) or "elevator" in kind):
+                # furn-made-by-rule (owner 12-21 16:15: no FireRed furniture is left undrawn): no part anywhere names this kind, so it is made by rule on FireRed's cells.
+                made_here[kind] = want
+                made_by_how[kind] = made_how_for(kind)
+                log(f"rooms: {name}: {kind}: no part of any room names it: made by rule ({made_by_how[kind]}) on FireRed's cells")
+                continue
             if not found:
                 nearest = sorted({f"{n} ({why})" for _, mm in [(0, own)] for n, why in mm.turned_down})[:3]
                 log(f"rooms: {name}: {kind}: none" + (f": the nearest candidates were turned down: {', '.join(nearest)}" if nearest else "") + f"; no piece, its cells show blocks (ROOM-PIECES K6); FA-9 wants a corrections row")
@@ -4483,12 +4561,13 @@ def make_rooms(run, rooms, log=print, announce=None):
         for kind, want in sorted(made_here.items()):
             bw, bd = want_of.get(kind, want[:2])
             file = f"{stem}_{re.sub(r'[^a-z0-9]+', '_', kind.lower())}.glb"
-            how = made_how(rooms_data, name, kind) or scoped(table["kinds"][kind], name)["made"]
-            size, ys = {"beam": beam_piece, "door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece}[how](os.path.join(dest, file), bw, bd)
+            how = made_how(rooms_data, name, kind) or made_by_how.get(kind) or scoped(table["kinds"][kind], name)["made"]
+            size, ys = {"beam": beam_piece, "door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece, "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece}[how](os.path.join(dest, file), bw, bd)
             entry["pieces"][kind] = {"path": "letsgo/rooms/" + file, "source": "made:" + how,
                                      "found": ("made by rule (RC-28): Let's Go's Gym has no beam part" if how == "beam" else
                                                f"made by rule (kp-room-furniture): the room's own model has no {how} part, and none is taken from another room" if how in ("machine", "statue") else
                                                "made by rule (D-1288, owner 16:15): Let's Go has no first-aid box, and the Center's cell is not left bare" if how == "firstaid" else
+                                               f"made by rule (furn-made-by-rule): no part of any room names a {kind}, so none is taken and none is left out" if how in ("barrel", "crate", "block", "elevator") else
                                                "made by rule (S1): the S.S. ANNE's rooms have no " + how + " part of their own"),
                                      "size": size, "y": ys, "side": sides.get(kind, "south"),
                                      "want": [round(bw, 3), round(bd, 3)], "counted": [1.0, 1.0], "worst": 1.0}
