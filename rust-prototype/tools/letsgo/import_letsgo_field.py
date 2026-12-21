@@ -2502,10 +2502,11 @@ def beyond_door(part, door, slack=0.05):
     return {'down': z0 >= dz1 - slack, 'up': z1 <= dz0 + slack, 'right': x0 >= dx1 - slack, 'left': x1 <= dx0 + slack}.get(door['opening'], False)
 
 
+BODY_SLIDE_MAX = 0.5      # low-pieces-left: a building slides back for RED's body box by at most this (the table: 0.04 to 0.24 deep)
 SLIDE_STEP, SLIDE_MAX = 0.25, 2.0      # OB-4 (ii): a building slides back along its door's axis in quarter cells, at most two cells (SF-14's FIT_SHIFTS)
 
 
-def slide_back(parts, keep, src, dst, k, ground, fm, free, door, walked_only=True, exits=(), body=False, kx=1.0, kz=1.0):
+def slide_back(parts, keep, src, dst, k, ground, fm, free, door, walked_only=True, exits=(), body=False, kx=1.0, kz=1.0, slide_max=SLIDE_MAX):
     """OB-4 (ii) (OWN-BUILDINGS-1221): a building whose only cells left on a cell one walks on are covered by parts that lie wholly in front of its door
     (`beyond_door`: Bill's Sea Cottage's deck, 1.5 to 1.8 cells before the door) slides back along the door's axis, away from the entry, by the least
     quarter cells (at most SLIDE_MAX) that leave none, none of the way out's cells (`exits`) under it and, OB-5, no water cell. Returns (dst', dy, cells
@@ -2525,7 +2526,7 @@ def slide_back(parts, keep, src, dst, k, ground, fm, free, door, walked_only=Tru
         if not set(cells) <= covered:
             return None      # something else than the parts in front of the door is on a cell one walks on: no slide mends it
     ox, oz = OUTWARD[door['opening']]
-    steps = int(round(SLIDE_MAX / SLIDE_STEP))
+    steps = int(round(slide_max / SLIDE_STEP))
     for n in range(1, steps + 1):
         s_ = n * SLIDE_STEP
         dst_s = (dst[0] - ox * s_, dst[1] - oz * s_)
@@ -2673,12 +2674,12 @@ def bound_building(models, cands, entry, fm, ground, log=print, pinned=False):
 def place_building(models, cands, entry, fm, ground, log=print, pinned=False, taken=(), base=False, r15=False, force=None):
     """`_place_building`'s placement, slid back where the building reaches into the space RED's body takes over a cell he walks on (low-pieces-left, 1.3.1)."""
     pl = _place_building(models, cands, entry, fm, ground, log, pinned=pinned, taken=taken, base=base, r15=r15, force=force)
-    if pl is None or base or not fm or not pl.get('keep') or 'rec' not in pl or 'door' not in pl or pl['door'].get('opening') not in OUTWARD:
-        return pl
+    if pl is None or base or not fm or not pl.get('keep') or 'rec' not in pl or 'door' not in pl or pl['door'].get('opening') not in OUTWARD or pl.get('cells'):
+        return pl      # (a building that keeps cells under its walls is placed at the entry as it is)
     parts = [p for p in building_parts(models, pl['rec'], pl['door']) if p['key'] in pl['keep']]
     kx, kz = pl.get('axis', (1.0, 1.0))
     slid = slide_back(parts, pl['keep'], pl['src'], pl['dst'], pl['scale'], ground, fm, entry['cells'], pl['door'], walked_only=not r15,
-                      exits=set(exit_cells(fm, entry)), body=True, kx=kx, kz=kz)
+                      exits=set(exit_cells(fm, entry)), body=True, kx=kx, kz=kz, slide_max=BODY_SLIDE_MAX)
     if slid is None:
         return pl
     log(f'entry {entry["at"]} ({entry["kind"]}): building of {pl["rec"]["name"]} {pl["door"]["node"]} reached into the space RED\'s body takes: slid back {slid[2]} cell(s) along its door (low-pieces-left)')

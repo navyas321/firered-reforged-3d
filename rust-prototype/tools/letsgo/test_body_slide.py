@@ -29,3 +29,8 @@ def test_a_wall_clear_of_the_box_is_not_slid():
     parts = house(1.3)
     assert area_rules.placed_box_cells(parts, (0, 0), (0, 0), 1.0, FLAT, FM)[0] == []
     assert imp.slide_back(parts, {(0, 0)}, (0, 0), (0, 0), 1.0, FLAT, FM, (), dict(opening='left'), body=True) is None
+
+
+def test_the_slide_for_the_body_box_is_at_most_half_a_cell():
+    parts = house(0.7)                          # the wall stands 0.55 in the box of (1, 1): half a cell does not clear it
+    assert imp.slide_back(parts, {(0, 0)}, (0, 0), (0, 0), 1.0, FLAT, FM, (), dict(opening='left'), body=True, slide_max=imp.BODY_SLIDE_MAX) is None
