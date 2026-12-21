@@ -892,7 +892,9 @@ def ledge_ground(fm, grid, res, log=print):
         return 0
     old = [row[:] for row in grid]
     if town(fm):
-        own =[(x, z) for x, z, d in todo if model_steps(old, res, x, z, d, least)]
+        # cerulean-edges (#755 narrowed): the model's own step is left as it is only where the ground falls across the ledge's face too; a step that lies before
+        # the face leaves the game's face on level ground (a flat slab), so that cell is built like a flat-ground ledge.
+        own = [(x, z) for x, z, d in todo if model_steps(old, res, x, z, d, least) and ledge_edge_falls(res, old, x, z, d)]
         todo = [(x, z, d) for x, z, d in todo if (x, z) not in own]
         # A run is the built cells of one drop side by side: a neighbour that is the model's own step keeps the model's ground, so a built
         # cell beside it ends there as at an open end (sloping down over RIDGE_END), not at full height (a sheer half-tile face).

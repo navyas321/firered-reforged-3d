@@ -109,9 +109,10 @@ def test_755_a_town_s_ledge_the_model_already_steps_at_is_left_as_it_is_and_has_
     res = 4
     grid = [[0.5 if (j + 0.5) / res - 0.5 < 1.25 else 0.0 for _ in range(5 * res)] for j in range(5 * res)]
     assert not any(imp.ledge_stepped(res, grid, x, 2, (0, 1)) for x in (1, 2, 3)) and all(imp.model_steps(grid, res, x, 2, (0, 1)) for x in (1, 2, 3))
-    before = [row[:] for row in grid]
-    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 0
-    assert grid == before
+    # cerulean-edges (coordinator 12-21): this step lies before the face quads (no fall across the jump edge), so the game's face would stand on level ground
+    # (a flat slab): #755's reason, the model's own drawn step, does not hold and the cells are built. The no-trench half of #755 is kept: no trench results.
+    assert not any(imp.ledge_edge_falls(res, grid, x, 2, (0, 1)) for x in (1, 2, 3))
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 3
     assert imp.ledge_trenches(fm, grid, res) == []
 
 
@@ -203,8 +204,9 @@ def test_755_a_built_ledge_beside_the_model_s_own_step_slopes_down_to_it():
         fm['behaviors'][10 + x] = 0x3b
     res = 4
     pos = lambda k: (k + 0.5) / res - 0.5
-    grid = [[0.5 if (2.5 <= pos(i) < 3.5 and pos(j) < 1.25) else 0.0 for i in range(5 * res)] for j in range(5 * res)]
-    assert imp.model_steps(grid, res, 3, 2, (0, 1)) and not imp.model_steps(grid, res, 2, 2, (0, 1))
+    # cerulean-edges: the east cell's ground falls across its face (the step at z 2.5), so it is the model's own; (a step before the face is built, below)
+    grid = [[0.5 if (2.5 <= pos(i) < 3.5 and pos(j) < 2.5) else 0.0 for i in range(5 * res)] for j in range(5 * res)]
+    assert imp.ledge_stepped(res, grid, 3, 2, (0, 1)) and not imp.ledge_stepped(res, grid, 2, 2, (0, 1))
     assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 2
     at = lambda x, z: grid[round((z + 0.5) * res - 0.5)][round((x + 0.5) * res - 0.5)]
     # The middle cell's last sample toward the east (0.125 from the cell's edge), on its flat top (0.375 toward the drop): RIDGE_END's slope.
@@ -213,7 +215,7 @@ def test_755_a_built_ledge_beside_the_model_s_own_step_slopes_down_to_it():
     assert at(1.875, 2.375) == imp.LEDGE_STEP
     # The east cell is the model's own: untouched.
     east = [(i, j) for j in range(5 * res) for i in range(5 * res) if 2.5 <= pos(i) < 3.5]
-    assert [grid[j][i] for i, j in east] == [0.5 if pos(j) < 1.25 else 0.0 for i, j in east]
+    assert [grid[j][i] for i, j in east] == [0.5 if pos(j) < 2.5 else 0.0 for i, j in east]
 
 
 def test_755_the_ledge_numbers_are_the_game_s_own():
@@ -649,3 +651,25 @@ def test_fuchsia_wedge_a_town_s_ledge_on_ground_that_barely_falls_is_built_whole
     assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 4
     at = lambda x, z: grid[round((z + 0.5) * res - 0.5)][round((x + 0.5) * res - 0.5)]
     assert at(2.0625, 1.4375) == at(3.0625, 1.4375) == at(2.5625, 1.4375) and at(2.0625, 1.4375) > 1.4, 'one level over the run\'s middle cells'
+
+
+def test_cerulean_edges_a_town_ledge_cell_is_the_model_s_own_step_only_where_the_ground_falls_across_its_face():
+    # cerulean-edges (#755 narrowed): the model's own step is left as it is because the model draws the drop. Where the ground falls from the upper cell to
+    # the landing cell but NOT across the jump edge's face quads (a quarter either side), the game's face stands on level ground: a flat slab, and
+    # #755's reason does not hold. That cell is built like a flat-ground ledge; a cell whose ground does fall across its face stays the model's.
+    rows = ['.....', '.....', '.LL..', '.....', '.....']
+    fm = rows_map('m', rows, map_type='MAP_TYPE_TOWN')
+    for x in (1, 2):
+        fm['behaviors'][10 + x] = 0x3b
+    res = 4
+    pos = lambda k: (k + 0.5) / res - 0.5
+    # x = 1: the step lies at z 1.25 (before the cell's middle, none across its face); x = 2: the step lies across the face, z 2.5
+    grid = [[0.5 if pos(j) < (1.25 if pos(i) < 1.5 else 2.5) else 0.0 for i in range(5 * res)] for j in range(5 * res)]
+    assert imp.model_steps(grid, res, 1, 2, (0, 1)) and imp.model_steps(grid, res, 2, 2, (0, 1))
+    assert not imp.ledge_edge_falls(res, grid, 1, 2, (0, 1)) and imp.ledge_edge_falls(res, grid, 2, 2, (0, 1))
+    before = [row[:] for row in grid]
+    assert imp.ledge_ground(fm, grid, res, log=lambda *x: None) == 1
+    east = [(i, j) for j in range(5 * res) for i in range(5 * res) if 1.5 <= pos(i) < 2.5]
+    assert [grid[j][i] for i, j in east] == [before[j][i] for i, j in east], 'the cell whose ground falls across its face is untouched'
+    west = [(i, j) for j in range(5 * res) for i in range(5 * res) if 0.5 <= pos(i) < 1.5]
+    assert [grid[j][i] for i, j in west] != [before[j][i] for i, j in west], 'the cell with no fall across its face is built'
