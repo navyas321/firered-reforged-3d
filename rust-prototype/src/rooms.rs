@@ -510,6 +510,14 @@ pub fn cut_runs(drawn: &[WallBox]) -> Vec<(Rect, Vec<usize>)> {
         .collect()
 }
 
+/// ssanne-cabin-door: the run of full-height wall (`cut_runs`) a cabin door stands in, the footprint the camera cuts away with that wall: the door's leaf
+/// is cut with the wall it is set in, never left standing alone between the camera and RED. None where the door's wall cell is not in a full-height run.
+pub fn door_cut_run(drawn: &[WallBox], wall: Cell) -> Option<Rect> {
+    let cell = Rect::of_cell(wall);
+    let touches = |r: &Rect| r.lo[0] <= cell.hi[0] + 0.01 && r.hi[0] >= cell.lo[0] - 0.01 && r.lo[1] <= cell.hi[1] + 0.01 && r.hi[1] >= cell.lo[1] - 0.01;
+    cut_runs(drawn).into_iter().find(|(run, boxes)| touches(run) && boxes.iter().any(|&i| touches(&drawn[i].rect))).map(|(run, _)| run)
+}
+
 /// Whether the cell `c` of a wall (a way out's opening) stands in a full-height wall: none of the room's floor is north of it in its
 /// column (the rule `plan` gives a wall its height by: the near wall, with the room north of it, is cut low).
 pub fn in_full_height_wall(plan: &Plan, c: Cell) -> bool {
@@ -3207,6 +3215,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// ssanne-cabin-door: a cabin door of the S.S. Anne stands in a wall run the camera cuts away, so its leaf goes with that wall (it stood alone between the
+    /// camera and RED in the near wall). Prints the rooms whose door is in the near wall (its front looks north).
+    #[test]
+    fn every_cabin_door_is_cut_with_the_wall_it_stands_in() {
+        let w = world();
+        let mut near = Vec::new();
+        let mut doors = 0;
+        for m in w.maps.iter().filter(|m| m.indoor && m.source.starts_with("SSAnne_") && room(m).is_some()) {
+            let p = plan(m);
+            let drawn = drawn_walls(m, &p);
+            for d in p.pieces.iter().filter(|q| q.kind == "cabin door") {
+                doors += 1;
+                let run = door_cut_run(&drawn, d.cells[0]);
+                assert!(run.is_some(), "{}: the cabin door at {:?} stands in no cut wall run", m.source, d.cells[0]);
+                if d.front == Side::North {
+                    near.push(format!("{} {:?}", m.source, d.cells[0]));
+                }
+            }
+        }
+        eprintln!("cabin doors {doors}; in the near wall (front north): {near:?}");
+        assert!(doors > 0);
     }
 
     /// league-rooms-doors: a warp set in a thick wall (a run of at least two wall cells one wide, wall on both sides, the warp at the far end,
