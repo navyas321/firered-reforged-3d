@@ -32,15 +32,11 @@ PINNED = {
     'data/mods/gen8bdsp/moves.ts': '8c292719fa5d2ea310608f8c63831495821e74ae9871a54e114534c0917958f5',
     'data/mods/gen8/moves.ts': 'd75a2e25ce019c8619a71bd271ebb3521d8ed54b33540a0961f67320f5231f2e',
     'data/mods/gen7/moves.ts': 'd043fc23b4a812ba8734d3520c8f4d7ee629b42b24d005382a447b050db9f8bc',
-    # D-457 (ST-1): the newest main games' level-up entries ("9L12"), for the nine kinds of NEWEST_LEVEL_UP only.
+    # D-457 (ST-1), D-1277: the newest main games' level-up entries ("9L12") for every kind 1 to 386.
     'data/learnsets.ts': 'cdab542e58b6d276122cce4ee2ff5597123f773cd1d053ecbfd4b81a54d1bafb',
 }
-# D-457 (ST-1, the owner: "Do 1 A"): under MODERN the three Kanto starter lines learn by the newest main games' list
-# (Scarlet and Violet's, "9L" in the pinned data; Sword and Shield's is the same for them), not Let's Go's. A rule as
-# data: the kinds that take it; a move of it the game does not ship is left out and listed, never replaced by hand.
-NEWEST_LEVEL_UP = ('SPECIES_BULBASAUR', 'SPECIES_IVYSAUR', 'SPECIES_VENUSAUR',
-                   'SPECIES_CHARMANDER', 'SPECIES_CHARMELEON', 'SPECIES_CHARIZARD',
-                   'SPECIES_SQUIRTLE', 'SPECIES_WARTORTLE', 'SPECIES_BLASTOISE')
+# D-457 (ST-1, the owner: "Do 1 A"), D-1277: under MODERN every kind numbered 1 to 386 learns by the newest main games' list it has
+# (`newest_level_up`); a move of it the game does not ship is left out and listed, never replaced by hand.
 # D-457 (ST-2): one override on top, with its reason: the CHARMANDER line learns METAL CLAW at level 10 (FireRed gave it
 # at 13, Radical Red at 10), so a level-13 CHARMANDER stands up to BROCK.
 LEVEL_UP_OVERRIDES = {
@@ -285,20 +281,35 @@ def letsgo_level_up(src, dex, species, fire_moves, added):
     return out
 
 
+# D-1277: the newest list a kind has, in this order: Scarlet and Violet's ("9L" in the pinned main learn list), else Sword and Shield's
+# ("8L" there), else Brilliant Diamond and Shining Pearl's ("8L" in mods/gen8bdsp), else Gen 7's ("7L" in the main list). The name is
+# kept per kind in the provenance.
+NEWEST_SOURCES = (('Scarlet/Violet', 'main', '9'), ('Sword/Shield', 'main', '8'), ('Brilliant Diamond/Shining Pearl', 'bdsp', '8'), ('Gen 7', 'main', '7'))
+
+
 def newest_level_up(src, dex, species, fire_moves, added):
-    """D-457 (ST-1, ST-2): the level-up list of each kind of NEWEST_LEVEL_UP from the pinned main learn list ("9L12":
-    level 12; "9L0" on evolving is level 1, as Let's Go's), as [[level, move constant], ...] by level, then by the
-    source's order, then LEVEL_UP_OVERRIDES laid over. A move the game does not ship (neither FireRed's nor an added
-    one) is left out: returned second as [kind, move id] pairs, never replaced by hand."""
-    table = learnsets((src / 'data/learnsets.ts').read_text(encoding='utf-8'))
+    """D-457 (ST-1, ST-2), D-1277: the level-up list of every kind numbered 1 to 386 (no forms) from the pinned learn lists, the newest games'
+    that the kind has (`NEWEST_SOURCES`; "9L12": level 12; "9L0" on evolving is level 1, as Let's Go's), as [[level, move constant], ...] by
+    level, then by the source's order, then LEVEL_UP_OVERRIDES laid over. A move the game does not ship (neither FireRed's nor an added
+    one) is left out: returned second as [kind, move id] pairs, never replaced by hand. Third: the games' name each kind's list is from."""
+    tables = {'main': learnsets((src / 'data/learnsets.ts').read_text(encoding='utf-8')),
+              'bdsp': learnsets((src / 'data/mods/gen8bdsp/learnsets.ts').read_text(encoding='utf-8'))}
     to_id = {a['showdown']: k for k, a in added.items()}
-    out, left_out = {}, []
-    for kind in NEWEST_LEVEL_UP:
+    out, left_out, sources = {}, [], {}
+    for kind, row in species.items():
+        drow = dex[row['showdown']]
+        if not 1 <= int(field(drow, 'num') or 0) <= 386 or field(drow, 'forme'):
+            continue
+        for name, table, gen in NEWEST_SOURCES:
+            levels_of = {mid: sorted({max(1, int(w[2:])) for w in ways if re.fullmatch(gen + r'L\d+', w)})
+                         for mid, ways in tables[table].get(row['showdown'], {}).items()}
+            levels_of = {mid: lv for mid, lv in levels_of.items() if lv}
+            if levels_of:
+                break
+        else:
+            sys.exit(f'{kind}: no level-up list in any of the newest games')
         rows_ = []
-        for mid, ways in table[species[kind]['showdown']].items():
-            levels = sorted({max(1, int(w[2:])) for w in ways if re.fullmatch(r'9L\d+', w)})
-            if not levels:
-                continue
+        for mid, levels in levels_of.items():
             const = to_id.get(mid) or fire_move_id(mid, fire_moves)
             if const is None:
                 left_out.append([kind, mid])
@@ -306,7 +317,8 @@ def newest_level_up(src, dex, species, fire_moves, added):
             rows_ += [[lv, const] for lv in levels]
         rows_ += LEVEL_UP_OVERRIDES.get(kind, [])
         out[kind] = sorted(rows_, key=lambda r: r[0])
-    return out, left_out
+        sources[kind] = name
+    return out, left_out, sources
 
 
 def alolan_forms(src, dex, species, fire_moves, added):
@@ -518,7 +530,7 @@ def main():
     added = added_moves(src, dex, species)
     for kind, level_up in letsgo_level_up(src, dex, species, fr['moves'], added).items():
         species[kind]['letsgo_level_up'] = level_up
-    newest, left_out = newest_level_up(src, dex, species, fr['moves'], added)
+    newest, left_out, newest_from = newest_level_up(src, dex, species, fr['moves'], added)
     for kind, level_up in newest.items():
         species[kind]['newest_level_up'] = level_up
     # MA-2: the added moves that are FireRed effects with numbers, as rows of FireRed's move table (Modern only).
@@ -539,7 +551,7 @@ def main():
                    'added_abilities': len(abilities), 'mega_forms': len(megas),
                    'added_with_code': sum(1 for a in added.values() if a['code']),
                    'letsgo_level_up_kinds': sum(1 for s in species.values() if 'letsgo_level_up' in s),
-                   'newest_level_up_kinds': len(newest), 'newest_level_up_left_out': left_out,
+                   'newest_level_up_kinds': len(newest), 'newest_level_up_left_out': left_out, 'newest_level_up_from': newest_from,
                    'alolan_forms': len(forms), 'alolan_level_up_left_out': forms_left_out,
                    'added_species': len(new_kinds), 'added_species_level_up_left_out': new_kinds_left_out,
                    'class_a_rows': len(class_rows), 'class_a_left': len(class_left)},
