@@ -2401,4 +2401,23 @@ mod tests {
         assert_eq!(crate::item_use::stone_target(&core, meltan, core.ids["ITEM_METAL_COAT"]), Some(melmetal));
         assert_eq!(crate::item_use::stone_target(&core, meltan, core.ids["ITEM_FIRE_STONE"]), None);
     }
+
+    /// MELTAN is kept whatever the team holds: with six in the team the gift goes to the PC (FireRed's own gift pattern, `givemon` result 1), still once, the
+    /// flag set and the POKeDEX entry made.
+    #[test]
+    fn meltan_goes_to_the_pc_when_the_team_is_full_and_is_kept() {
+        let (field, core, actor_data) = (Scripts::source(), CoreData::source(), crate::actors::Data::source());
+        let mut world = world();
+        let p = person("POWER_PLANT_MELTAN");
+        let meltan = core.ids["SPECIES_MELTAN"];
+        let mut state = game(&core, Rules::modern(), &[], 0, 6);
+        state.events.flag_set(term("FLAG_SYS_GAME_CLEAR").unwrap().0 as u16);
+        state.enable_national_pokedex().unwrap();
+        talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).expect("the ball");
+        assert_eq!(state.party.len(), 6, "the team is as it was");
+        let stored = state.storage.boxes.iter().flatten().flatten().filter(|m| m.species == meltan).count();
+        assert_eq!(stored, 1, "one MELTAN in the boxes");
+        assert!(state.events.flag_get(term("FLAG_GAME_GIFT_MELTAN").unwrap().0 as u16) && state.pokedex.caught(meltan));
+        assert!(talk(&field, &core, &actor_data, &mut world, &mut state, &p.map, &p.script).is_none(), "the ball is gone");
+    }
 }

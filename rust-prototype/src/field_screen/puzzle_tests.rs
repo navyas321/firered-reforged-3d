@@ -327,3 +327,49 @@ fn both_boulders_down_stop_the_current_of_seafoam_b3f() {
         assert_eq!(cells(&app, &id) == stopped_cells(&id), stops, "boulders hidden {hidden:?}: the layout on the next entry");
     }
 }
+
+/// Seafoam Islands B4F's current (data/maps/SeafoamIslands_B4F/scripts.inc, EnterByFalling): a player who falls onto the water at (8, 17) or (9, 17) is carried on by the
+/// current (up three, right, up: RideCurrentFar / RideCurrentClose, then dumped on land to the north) unless both boulders of the floor are in place (FLAG_HIDE_SEAFOAM_B4F_BOULDER_1
+/// and _2 clear), when the current is stopped and he stays surfing where he fell, the way to ARTICUNO open (walked in credits_walks.rs).
+#[test]
+fn a_fall_onto_b4fs_water_is_carried_off_unless_both_boulders_are_in() {
+    const STOPPED: u16 = 0x2D3;
+    const HIDE_1: u16 = 0x4C;
+    const HIDE_2: u16 = 0x4D;
+    for landing in [Cell(8, 17), Cell(9, 17)] {
+        // (the boulders hidden, so absent) -> (RED stays where he fell)
+        for (hidden, stays) in [(&[][..], true), (&[HIDE_1][..], false), (&[HIDE_2][..], false), (&[HIDE_1, HIDE_2][..], false)] {
+            let (mut app, _id) = rig_on("SeafoamIslands_B4F");
+            app.world_mut().resource_mut::<Session>().state.events.flag_clear(STOPPED);
+            for f in [HIDE_1, HIDE_2] {
+                app.world_mut().resource_mut::<Session>().state.events.flag_clear(f);
+            }
+            for f in hidden {
+                set_flag(&mut app, *f);
+            }
+            {
+                let mut sim = app.world_mut().resource_mut::<Simulation>();
+                let sim = &mut *sim;
+                sim.game.position = landing;
+                sim.game.elevation = sim.world.map(&sim.game.map).elevation(landing);
+                sim.game.previous = (sim.game.map.clone(), landing);
+                sim.game.surf = None;
+                sim.game.fell = true;
+            }
+            enter_again(&mut app);
+            let (map, at, surfing) = {
+                let sim = app.world().resource::<Simulation>();
+                (sim.game.map.clone(), sim.game.position, sim.game.surf.is_some())
+            };
+            let what = format!("fallen at {landing:?}, boulders hidden {hidden:?}: on {map} at {at:?}, surfing {surfing}");
+            assert_eq!(map, "seafoam_islands_b4f", "{what}");
+            if stays {
+                // (whether the surf Pokemon is under him depends on a made model, which this rig has none of: where he stands is the current's answer)
+                assert_eq!(at, landing, "{what}");
+            } else {
+                assert_ne!(at, landing, "{what}: the current carries him on");
+                assert!(!surfing, "{what}: the current leaves him on land");
+            }
+        }
+    }
+}
