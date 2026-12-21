@@ -15,6 +15,7 @@ Which keys of those two files a map's import reads is pinned in import_letsgo_fi
 reader's turn comes, whether that changed (run_parts' `keep`, import_letsgo_field.Cascade).
 """
 import json
+import errno
 import os
 import re
 import shutil
@@ -47,18 +48,24 @@ def slowest_table(rows, n=SLOWEST):
 
 
 def collecting():
-    """FR3D_FIELD_COLLECT=1 is a proof job's switch (never Setup's): each map's stop is said as "STOP <map>: <message>" and the run goes on, so one run lists
-    every map that stops; the run then ends with exit code 4 (`finish_collecting`). Without it the first stop ends the run, as Setup needs."""
-    return os.environ.get('FR3D_FIELD_COLLECT') == '1'
+    """stop-named-not-fatal: always. Each map's own stop is said as "STOP <map>: <message>" and the run goes on, so one run lists every map that stops (Setup
+    too: it finishes with the other maps made); `finish_collecting` hands the list to stopped.py, whose report ends the run with exit code 3. What is no
+    map's own (no memory, a full disk, a killed worker) still stops the run (`attempt`)."""
+    return True
+
+
+def not_the_maps(stop):
+    """A stop that is no map's own: no memory, a full disk."""
+    return isinstance(stop, MemoryError) or (isinstance(stop, OSError) and stop.errno in (errno.ENOSPC, errno.EDQUOT))
 
 
 def attempt(mid, make, say=lambda line: print(line, flush=True)):
-    """(True, what `make()` returns), or, when collecting and `make` stops (a SystemExit or any error), (False, None) after saying "STOP <mid>: <message>".
-    Without the switch the stop is raised as it always was."""
+    """(True, what `make()` returns), or, when `make` stops on the map's own account (a SystemExit or any error), (False, None) after saying "STOP <mid>: <message>".
+    No memory and a full disk are raised: they are the run's, not the map's."""
     try:
         return True, make()
     except (SystemExit, Exception) as stop:
-        if not collecting():
+        if not_the_maps(stop):
             if isinstance(stop, MemoryError):
                 raise par.out_of_memory(f'field: {mid}') from stop      # Setup's stop shows this line, not a bare "MemoryError"
             raise
@@ -67,8 +74,8 @@ def attempt(mid, make, say=lambda line: print(line, flush=True)):
 
 
 def note(line):
-    """The parent takes a STOP line a part said into its list (only while collecting: without the switch no line is a stop)."""
-    if collecting() and STOP_LINE.match(line):
+    """The parent takes a STOP line a part said into its list."""
+    if STOP_LINE.match(line):
         STOPS.append(line)
 
 
@@ -113,13 +120,11 @@ def run_part(cmd, env):
         raise subprocess.CalledProcessError(code, cmd)
 
 
-def finish_collecting(say=lambda line: print(line, flush=True)):
-    """Collecting and a map stopped: every STOP line again together, and the run ends with exit code 4. Nothing when no map stopped."""
-    if STOPS:
-        for line in STOPS:
-            say(line)
-        say(f'field: {len(STOPS)} map(s) stop (FR3D_FIELD_COLLECT=1 lists them all; Setup stops at the first; a map after a stopped one that reads its files may stop because of it)')
-        raise SystemExit(4)
+def finish_collecting(add):
+    """The maps a part said it stopped: handed to `add(map, message)` (stopped.STOPPED), which ends the run with exit 3 after the last passes. Nothing when none stopped."""
+    for line in STOPS:
+        mid, _, text = line[len('STOP '):].partition(': ')
+        add(mid, text)
 
 
 def partition(order, v1_maps, size=1):

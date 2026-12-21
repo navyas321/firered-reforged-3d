@@ -7,6 +7,8 @@ import math
 import re
 import statistics
 
+import hole_outline
+
 # SV-1: FireRed's own list of the Sevii map sections (pret/pokefirered src/region_map.c:527, sSeviiMapsecs: the three Sevii region
 # maps). A map is a Sevii map when its region_section is one of them: 151 maps, 55 of them rooms.
 SEVII_MAPSECS = frozenset((
@@ -431,9 +433,11 @@ def sea_offset(wet, covered):
     return best[1] if best else None
 
 
-def class_quads(fm, ground, holes=()):
+def class_quads(fm, ground, holes=(), eased=None):
     """SV-3: the floor quads of each ground class: {class: [quad]} (as made_faces' floor: four (x, y, z) corners on FireRed's
-    ground), every cell one walks on in the quad list of its class."""
+    ground), every cell one walks on in the quad list of its class.
+    sevii-lawn-holes: `eased` ({water cell: its eased corners}, hole_outline.eased_corners): the lid has a triangle over each, in the class of the land beside it (on x, else on z)
+    (a quad whose last two points are one: write_faces reads four points), its far sides the cut points the bank and the bed end at."""
     out, yellow = {}, yellow_ground(fm)
     for z in range(len(fm['tiles'])):
         for x in range(len(fm['tiles'][0])):
@@ -441,6 +445,12 @@ def class_quads(fm, ground, holes=()):
             if cls in ('water', 'blocked') or (x, z) in holes:
                 continue
             out.setdefault(cls, []).append([(x + dx, ground(x + dx, z + dz), z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
+    for cell, corners in sorted((eased or {}).items()):
+        for corner in corners:
+            beside = (cell[0] + corner[0], cell[1]) if hole_outline.is_land(fm['tiles'], cell[0] + corner[0], cell[1]) else (cell[0], cell[1] + corner[1])
+            cls = cell_class(fm, beside[0], beside[1], yellow)
+            tri = [(px, ground(px, pz), pz) for px, pz in hole_outline.cut_points(cell, corner)]
+            out.setdefault(cls, []).append(tri + [tri[-1]])
     return out
 
 

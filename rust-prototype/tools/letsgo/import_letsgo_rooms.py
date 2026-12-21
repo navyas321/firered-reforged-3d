@@ -1488,7 +1488,8 @@ def front_of(model, e, room_box, stairs=None):
     return q
 
 
-COLLECT = os.environ.get("FR3D_ROOMS_COLLECT") == "1"   # a proof job lists every room that stops instead of ending at the first (make_one_room); Setup never sets it
+COLLECT = True   # stop-named-not-fatal: every room that stops is listed and the others are made (make_one_room), Setup too; no memory and a full disk still stop the run
+ROOM_STOPS = []   # [(room, message)] of the last import_rooms: the main program ends with them, exit code 3
 WAY_NOTES = []   # D-956: each flight whose way by its whole part differs from its way as made (written by `made`, logged by `make_rooms`)
 ROOM = [None]   # the map whose room is being made (set by make_rooms as each room begins)
 QUARTER = {}    # (map, model key, part name) -> the quarter turns a hand row (`"quarter"`) fixes for that part in that map's room only (a released room that uses the same part keeps its own turn): 0.17.2, the Mart's counter bar is laid as modelled (long side along its depth)
@@ -3992,7 +3993,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             # loose-room-pieces (1.3.1): an open-backed piece stands only with its back to a wall: where the room stands a piece of this kind with none behind it, the pick
             # is a machine closed at the back (the nearest in size of the first place that has one); only when none anywhere fits is an open one taken, as before.
             closed_wanted = kind in OPEN_BACK_KINDS and info["class"] == "piece" and not stairs and not frozen(name) and free_standing_kind(plans[name], kind)
-            hand = [c for c in rooms_data["corrections"] if c["map"] == name and c.get("piece") and fr_kind_at(fr, table, c["at"], rooms_data["corrections"], name) == kind]
+            hand = [c for c in rooms_data["corrections"] if row_in(c, name) and c.get("piece") and fr_kind_at(fr, table, c["at"], rooms_data["corrections"], name) == kind]
             found = None
             pin = pinned.get(name, {}).get("pieces", {}).get(kind)
             if info.get("piece"):
@@ -4643,8 +4644,9 @@ def _start_worker(romfs, out, proto, work):
 
 
 def make_one_room(run, room, lines):
-    """One room, made by `make_rooms`. With FR3D_ROOMS_COLLECT=1 (a proof job's switch, never Setup's) a room's stop is caught and comes back as made["stop"],
-    the line "STOP <room>: <message>", with nothing made for that room, so one run lists every room that stops; without it the stop is raised as it always was."""
+    """One room, made by `make_rooms`. A room's own stop is caught and comes back as made["stop"], the line "STOP <room>: <message>", with nothing made for that
+    room (its files are written into the rooms' folder only after all rooms are made, so no half of it is there), so one run lists every room that stops and
+    makes the others. No memory and a full disk are the run's, not the room's: they are raised."""
     started = time.time()
     try:
         made = make_rooms(run, [room], lines.append)
@@ -4653,10 +4655,11 @@ def make_one_room(run, room, lines):
         made["seconds"], made["peak"] = time.time() - started, par.peak_memory()
         return made
     except (SystemExit, Exception) as stop:
-        if not COLLECT:
+        import errno
+        if not COLLECT or isinstance(stop, MemoryError) or (isinstance(stop, OSError) and stop.errno in (errno.ENOSPC, errno.EDQUOT)):
             raise
         WAY_NOTES.clear()
-        return dict(rooms={}, scaled=[], walls=[], left=[], unbound={}, copies=[], stop=f"STOP {room['map']}: {stop}")
+        return dict(rooms={}, scaled=[], walls=[], left=[], unbound={}, copies=[], stop=f"STOP {room['map']}: {stop}", why=f"{type(stop).__name__}: {stop}")
 
 
 def time_line(name, seconds, peak, pieces):
@@ -4817,11 +4820,11 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     for line in slowest_table([t for t in (timing_of(made, made["name"]) for made in results if "seconds" in made) if t]):
         log(line)
     stops = [made["stop"] for made in results if made.get("stop")]
+    ROOM_STOPS[:] = [(made["name"], made["why"]) for made in results if made.get("stop")]
     if stops:
         for line in stops:
             log(line)
-        log(f"rooms: {len(stops)} of {len(rows)} rooms stop (FR3D_ROOMS_COLLECT=1 lists them all; Setup stops at the first)")
-        raise SystemExit(4)
+        log(f"rooms: {len(stops)} of {len(rows)} rooms stop; the others are made")
     manifest = {"rooms": {}}
     scaled, walls, left, unbound, copies = [], [], [], {}, []
     for made in results:
@@ -4839,7 +4842,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     for stale in glob.glob(os.path.join(work, "rooms-*")):
         shutil.rmtree(stale, ignore_errors=True)
     if old is not None:
-        manifest["rooms"], left, unbound = merged_update(old, manifest["rooms"], left, unbound, [r["map"] for r in rooms_data["rooms"]], set(r["map"] for r in rows))
+        manifest["rooms"], left, unbound = merged_update(old, manifest["rooms"], left, unbound, [r["map"] for r in rooms_data["rooms"]], set(r["map"] for r in rows) - {name for name, _ in ROOM_STOPS})      # a stopped room keeps the entry it had
     with open(os.path.join(dest, "rooms.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, indent=1)
     doubled = doubled_bases(manifest)
@@ -4872,7 +4875,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             pieces = {}
             for kind, v in manifest["rooms"][n]["pieces"].items():
                 e = {"source": v["source"]}
-                hand = next((c for c in rooms_data["corrections"] if c["map"] == n and c.get("piece") == v["source"]), None)
+                hand = next((c for c in rooms_data["corrections"] if row_in(c, n) and c.get("piece") == v["source"]), None)
                 if hand and "piece_cells" in hand:
                     e["piece_cells"] = hand["piece_cells"]
                 if hand and hand.get("include_support") is False:
@@ -4894,6 +4897,11 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             f.write(json.dumps(data, indent=1) + chr(10))
         log(f"rooms: pinned {wanted} in room-plans-released.json")
     return manifest
+
+
+def row_in(c, name):
+    """A corrections row of room `c["map"]` also holds for the rooms it names in `also` (the same donor, tileset and tile ids on that cell: the two Day Cares)."""
+    return c["map"] == name or name in c.get("also", ())
 
 
 def fr_kind_at(fr, table, at, corrections=(), name=None):
@@ -4918,3 +4926,8 @@ if __name__ == "__main__":
         raise SystemExit(__doc__)
     import profile_parts      # FR3D_PROFILE_PARTS=<dir>: one cProfile file for this process (`parent`); unset, the import runs as ever
     profile_parts.run_named("parent", lambda: import_rooms(sys.argv[1], sys.argv[2]))
+    if ROOM_STOPS:      # stop-named-not-fatal: the same lines and exit code as the field importer's (stopped.py)
+        for name, why in ROOM_STOPS:
+            print(f"STOPPED MAP {name}: step rooms: {why}", flush=True)
+        print(f"{len(ROOM_STOPS)} map(s) stopped, not whole: {', '.join(sorted(n for n, _ in ROOM_STOPS))}", flush=True)
+        sys.exit(3)

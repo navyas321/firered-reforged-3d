@@ -270,6 +270,9 @@ struct Ctx<'a> {
     began: std::time::Instant,
     /// What the last helper program that ended with a failure printed last (`Stop`); `finish_part` reads it into the failed part.
     stop: Option<Stop>,
+    /// The maps (and rooms) the last helper program ended without making whole, as (name, step): it finished with exit code 3 and named each in a "STOPPED MAP" line
+    /// (stop-named-not-fatal). Setup goes on with the others made; `stopped_groups` puts these into the import notes.
+    stopped: Vec<(String, String)>,
 }
 
 impl Ctx<'_> {
@@ -350,7 +353,7 @@ impl Drop for Updating {
 }
 
 fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send)) {
-    let mut cx = Ctx { st, cancel, repaint, log: None, began: std::time::Instant::now(), stop: None };
+    let mut cx = Ctx { st, cancel, repaint, log: None, began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
     let mut index = 0;
     trail(&format!("install folder {}", plan.dir.display()));
     // Fresh: missing or empty (a folder just made with the Browse dialog's "New folder" counts). Decided before
@@ -456,9 +459,13 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         cx.mark(&if nothing { "Let's Go: already made from these files by this version; nothing to make".to_string() } else { format!("Let's Go: making {}", names(&lg_groups)) });
         let result = if nothing { Ok(String::new()) } else { tools.clone().and_then(|_| import_letsgo(lg, &plan.dir, &work, &mut cx, &lg_groups, &mut bd_beside_run)) };
         if let Ok(added) = &result {
+            let old = crate::notes::read(&plan.dir);
             let made: Vec<_> = lg_groups
                 .iter()
-                .map(|g| crate::notes::note(&g.group, lg_sources.clone(), if g.group == "letsgo_pokemon" { added.trim_end_matches('.') } else { "" }))
+                .map(|g| {
+                    let n = crate::notes::note(&g.group, lg_sources.clone(), if g.group == "letsgo_pokemon" { added.trim_end_matches('.') } else { "" });
+                    crate::notes::with_stopped(n, &old, g.areas.as_deref(), stopped_of(&g.group, &cx.stopped))
+                })
                 .collect();
             if let Err(e) = crate::notes::write(&plan.dir, &made) {
                 cx.log(&format!("import note not written: {e}"));
@@ -472,6 +479,11 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             _ if nothing => ALREADY_ADDED.to_string(),
             Ok(added) if !added.is_empty() => format!("Let's Go models, scenery and battle arenas are ready. {added}"),
             _ => "Let's Go models, scenery and battle arenas are ready.".to_string(),
+        };
+        let ok = if cx.stopped.is_empty() || result.is_err() {
+            ok
+        } else {
+            format!("{ok} {} area(s) could not be finished; the next update makes them again (the log names them).", cx.stopped.len())
         };
         finish_part(&mut cx, index, result.map(|_| ()), &ok);
         index += 1;
@@ -1023,6 +1035,17 @@ impl Tool {
         if status.success() {
             return Ok(lines);
         }
+        // A helper that ended with exit code 3 and named the maps that stopped made all the others: Setup goes on, says each in its log, and the notes do not
+        // call those maps up to date (the next update makes them again). A failure that is no map's own ends as it did.
+        let stopped: Vec<String> = std::mem::take(&mut self.out.lock().unwrap().stopped);
+        if status.code() == Some(EXIT_STOPPED) && !stopped.is_empty() {
+            for line in &stopped {
+                cx.log(line);
+            }
+            cx.stopped = stopped.iter().filter_map(|l| stopped_map(l)).collect();
+            cx.log(&format!("{} map(s) not whole: made again by the next update", cx.stopped.len()));
+            return Ok(lines);
+        }
         // The stop stays a stop: the helper's last error line is kept and logged so the failed part can name it (the v0.20.0 Setup failed on a player's PC
         // with no line in the result or the log that said why).
         let stop = Stop { cause: stop_cause(&lines), script: failed_script(&lines), stages: self.out.lock().unwrap().stages.join("\n") };
@@ -1047,6 +1070,7 @@ impl Drop for Tool {
 /// its own part). The second is left running when the main one ends well: its own part takes it up (`BdBeside::finish`).
 fn run_tool_beside(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool, mut tick: impl FnMut(&Ctx, &str), beside: &mut BdBeside) -> Result<Vec<String>, String> {
     cx.stop = None;
+    cx.stopped.clear();
     let mut tool = Tool::start(cmd, cx, scrub_keys)?;
     let mut polls = 0u32;
     let status = loop {
@@ -1294,6 +1318,23 @@ fn log_progress(cx: &mut Ctx, out: &Mutex<ToolOutput>) {
     }
 }
 
+/// The start of the line an importer says for each map (or room) whose own rule stopped while the others were made, and the exit code it then ends with.
+const STOPPED_MAP: &str = "STOPPED MAP ";
+const EXIT_STOPPED: i32 = 3;
+
+/// The areas of `group` the helper named as stopped: the rooms importer says step "rooms", every other step is the scenery's.
+fn stopped_of(group: &str, stopped: &[(String, String)]) -> Vec<String> {
+    stopped.iter().filter(|(_, step)| (step == "rooms") == (group == "letsgo_rooms")).filter(|_| group == "letsgo_rooms" || group == "letsgo_scenery").map(|(name, _)| name.clone()).collect()
+}
+
+/// The (map, step) a "STOPPED MAP <map>: step <step>: <error>" line names.
+fn stopped_map(line: &str) -> Option<(String, String)> {
+    let rest = line.strip_prefix(STOPPED_MAP)?;
+    let (name, rest) = rest.split_once(": step ")?;
+    let step = rest.split_once(": ").map_or(rest, |(s, _)| s);
+    Some((name.trim().to_string(), step.trim().to_string()))
+}
+
 /// What a helper printed, already scrubbed: the last 400 lines (where failures are reported), every "== <stage>"
 /// line import_all.py prints, and the last "field: <area> (n of N)" and "pokemon <n>/<total> <key>: ..." lines, for
 /// progress.
@@ -1301,6 +1342,8 @@ fn log_progress(cx: &mut Ctx, out: &Mutex<ToolOutput>) {
 struct ToolOutput {
     tail: std::collections::VecDeque<String>,
     stages: Vec<String>,
+    /// Every "STOPPED MAP <map>: step <step>: <error>" line printed (the tail keeps only the last 400).
+    stopped: Vec<String>,
     /// Every line printed so far (the tail keeps only the last 400).
     lines: u64,
     /// The progress lines printed since the last look, for `log_progress` to write to the setup log as they come.
@@ -1330,6 +1373,9 @@ impl ToolOutput {
         }
         if line.starts_with("== ") {
             self.stages.push(line.clone());
+        }
+        if line.starts_with(STOPPED_MAP) {
+            self.stopped.push(line.clone());
         }
         // Only a line that carries a count is the importer's place: "field: wet rules x took 26 s", "field: x is made again" and the like
         // changed the bar's place to the start of the stage (setup-map-count).
@@ -2297,7 +2343,7 @@ mod tests {
         let st: super::Shared = Default::default();
         let cancel = std::sync::atomic::AtomicBool::new(false);
         let repaint = || {};
-        let mut cx = super::Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
+        let mut cx = super::Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
         let mut cmd = crate::system::hidden("cmd");
         cmd.args(["/C", "echo == import_letsgo_pokemon.py & echo pokemon: 130 of 151 Pokemon added (not added: mr_mime, ditto); 1.0 MB of models; 1 s"]);
         let mut ticks_saw_count = false;
@@ -2368,7 +2414,7 @@ mod tests {
         let keys = dir.join("prod.keys");
         std::fs::write(&keys, "header_key = 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff\n").unwrap();
         let bd = bd_for_test(&keys);
-        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&log_path).unwrap()), began: std::time::Instant::now(), stop: None };
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&log_path).unwrap()), began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
         let mut commands: Vec<String> = Vec::new();
         let mut run = |cx: &mut Ctx, cmd: &mut std::process::Command| {
             let line = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ");
@@ -2658,7 +2704,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("fr3d-progress-log-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("setup-log.txt");
-        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&path).unwrap()), began: std::time::Instant::now(), stop: None };
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&path).unwrap()), began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
         let mut cmd = crate::system::hidden("cmd");
         cmd.args(["/C", "echo == import_letsgo_field.py & echo field: pallet_town (1 of 3) & echo field memory: pallet_town 5 bytes at most & echo some other line & echo pokemon 7/151 squirtle: done & echo done"]);
         run_tool_with(&mut cmd, &mut cx, false, |_, _| {}).unwrap();
@@ -2797,7 +2843,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("fr3d-stop-log-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("setup-log.txt");
-        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&path).unwrap()), began: std::time::Instant::now(), stop: None };
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&path).unwrap()), began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
         let mut cmd = crate::system::hidden("cmd");
         cmd.args(["/C", "echo == import_letsgo_rooms.py & echo rooms: Route25_SeaCottage: a piece has no cell & exit 1"]);
         let e = run_tool_with(&mut cmd, &mut cx, false, |_, _| {}).unwrap_err();
@@ -2813,6 +2859,38 @@ mod tests {
         let log = std::fs::read_to_string(&path).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(log.contains("STOPPED: rooms: Route25_SeaCottage: a piece has no cell"), "{log}");
+    }
+
+    /// stop-named-not-fatal: a helper that ends with exit code 3 after naming the maps that stopped is no failure: its lines are in the log, `cx.stopped` holds
+    /// each (map, step) for the notes, and the part is not stopped; exit code 3 with no such line, and any other code, still fail as before.
+    #[test]
+    fn a_helper_that_names_stopped_maps_and_ends_with_exit_3_is_not_a_failure() {
+        let st: Shared = Default::default();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let repaint = || {};
+        let dir = std::env::temp_dir().join(format!("fr3d-stopped-maps-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("setup-log.txt");
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&path).unwrap()), began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
+        let mut cmd = crate::system::hidden("cmd");
+        cmd.args(["/C", "echo == import_letsgo_field.py & echo STOPPED MAP route12: step wet rules: ValueError: a crown & echo STOPPED MAP Room_B: step rooms: SystemExit: rooms: Room_B & exit 3"]);
+        run_tool_with(&mut cmd, &mut cx, false, |_, _| {}).expect("the other maps were made: Setup goes on");
+        assert_eq!(cx.stopped, vec![("route12".to_string(), "wet rules".to_string()), ("Room_B".to_string(), "rooms".to_string())]);
+        assert!(cx.stop.is_none());
+        assert_eq!(stopped_of("letsgo_scenery", &cx.stopped), vec!["route12".to_string()]);
+        assert_eq!(stopped_of("letsgo_rooms", &cx.stopped), vec!["Room_B".to_string()]);
+        assert!(stopped_of("letsgo_people", &cx.stopped).is_empty());
+        let mut none = crate::system::hidden("cmd");
+        none.args(["/C", "echo == import_letsgo_field.py & echo boom & exit 3"]);
+        assert_eq!(run_tool_with(&mut none, &mut cx, false, |_, _| {}).unwrap_err(), "helper exit code 3", "exit 3 with no map named is a failure");
+        assert!(cx.stopped.is_empty());
+        let mut other = crate::system::hidden("cmd");
+        other.args(["/C", "echo STOPPED MAP route12: step wet rules: x & exit 1"]);
+        assert_eq!(run_tool_with(&mut other, &mut cx, false, |_, _| {}).unwrap_err(), "helper exit code 1");
+        drop(cx);
+        let log = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(log.contains("STOPPED MAP route12: step wet rules: ValueError: a crown") && log.contains("2 map(s) not whole"), "{log}");
     }
 
     /// Proposal 8 (the coordinator's C): Brilliant Diamond is not made again because Let's Go's Pokémon were; its sizes and strides are written again
@@ -3131,7 +3209,7 @@ mod tests {
         let st: Shared = Default::default();
         let cancel = AtomicBool::new(false);
         let repaint = || {};
-        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
         finish_install(&plan(false), &mut cx).unwrap();
         assert!(!key.0.exists(), "--no-register: nothing is written");
         finish_install(&plan(true), &mut cx).unwrap();
@@ -3265,7 +3343,7 @@ mod tests {
     fn with_cx<R>(cancel: &AtomicBool, f: impl FnOnce(&mut Ctx) -> R) -> R {
         let st: Shared = Default::default();
         let repaint = || {};
-        let mut cx = Ctx { st: &st, cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
+        let mut cx = Ctx { st: &st, cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
         f(&mut cx)
     }
 
@@ -3424,7 +3502,7 @@ mod tests {
         let st: Shared = Default::default();
         let cancel = AtomicBool::new(false);
         let repaint = || {};
-        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
         let mut cmd = system::hidden("cmd.exe");
         cmd.args(["/C", "start /B ping -n 40 127.0.0.1 > nul & echo the last line"]);
         let began = std::time::Instant::now();
@@ -3469,7 +3547,7 @@ mod tests {
         let (st2, cancel2, script) = (st.clone(), cancel.clone(), script.to_string());
         let handle = std::thread::spawn(move || {
             let repaint = || {};
-            let mut cx = Ctx { st: &st2, cancel: &cancel2, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
+            let mut cx = Ctx { st: &st2, cancel: &cancel2, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
             let mut cmd = system::hidden("powershell.exe");
             cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
             let _ = run_tool_with(&mut cmd, &mut cx, false, |_, _| {});

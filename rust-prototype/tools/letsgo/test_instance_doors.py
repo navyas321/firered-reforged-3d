@@ -200,3 +200,23 @@ def test_saffrons_dojo_is_lets_gos_own_with_no_stand_in_over_it():
     assert box[0] < 40.0 < box[1] and box[2] < 12.0 < box[3] + 0.5, box
     over = [p for p, t in others if 'town004_00_obj' in p and box[0] < sum(v[0] for v in t) / 3 < box[1] and box[2] < sum(v[2] for v in t) / 3 < box[3]]
     assert not over, 'a stand-in house draws over the Dojo: %s' % sorted(set(over))[:5]
+
+
+class Terrace:
+    """Saffron's houses side by side under ONE node (town011_00_obj/area07_minka/area07_minka03: 2357 parts), their walls touching, three doors Let's Go sets with no doorway."""
+    def boxes(self, rec):
+        return [dict(key=(g, 0), kind='building', path='town011_00_obj/area07_minka/area07_minka03', bbox=(6.0 * (g - 1), 6.0 * g, 0.0, 4.0)) for g in (1, 2, 3)]
+
+
+def terrace_door(x):
+    return dict(centre=(x, 3.95), bbox=(x - 0.5, x + 0.5, 3.9, 4.0), opening='down', found=False, node='town011_door01', kind=None, parts=[], instance=0)
+
+
+def test_a_terrace_under_one_node_is_cut_between_the_doors_set_in_it():
+    doors = [terrace_door(3.0), terrace_door(9.0), terrace_door(15.0)]
+    imp._BUILDINGS.clear()
+    rec = dict(name='town011_00', doors=[])
+    assert imp.building_of(Terrace(), rec, doors[1]) == {(1, 0), (2, 0), (3, 0)}, 'no instance doors known: the whole terrace (the cut needs them)'
+    imp._BUILDINGS.clear()
+    rec = dict(name='town011_00', doors=[], instance_doors=doors)
+    assert [sorted(imp.building_of(Terrace(), rec, d)) for d in doors] == [[(1, 0)], [(2, 0)], [(3, 0)]], 'a house each, by the nearest door'
