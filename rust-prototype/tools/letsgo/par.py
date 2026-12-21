@@ -172,6 +172,15 @@ def out_of_memory(what):
 FIGURE_FILE_ENV = 'FR3D_IMPORT_FIGURE_FILE'
 
 
+def gate_file(path, gate):
+    """The figure file of the gate `gate` that sits beside the stage's own figure file `path` (`name.txt` -> `name-<gate>.txt`): one file per gate, so a
+    pass of small units (the walls, the borders) never starts from the figure of a pass of large ones (the wet rules). No gate name: the stage's file."""
+    if not path or not gate:
+        return path
+    root, ext = os.path.splitext(path)
+    return '%s-%s%s' % (root, gate, ext)
+
+
 def read_figure(path):
     """The figure a MemoryGate kept in `path` (bytes), or 0 when there is none or it cannot be read."""
     if not path:
@@ -203,7 +212,7 @@ class MemoryGate:
     runs stages at once), only when what the workers hold, may still take and the new one's figure stay within that share.
     A unit is always let start while none of this importer's runs: an importer never waits for memory other programs hold."""
 
-    def __init__(self):
+    def __init__(self, gate=None):
         self.measured = 0
         raw = os.environ.get('FR3D_IMPORT_MEMORY', '').strip()
         if raw and not raw.isdigit():
@@ -213,7 +222,7 @@ class MemoryGate:
         # folder): until a unit of this run is measured it stands in for the measurement, so the first unit need not run alone (speed review
         # 12-14, the owner's OK). It is a measurement, never a figure set by hand, and only ever the largest seen, so it errs high; once this
         # run measures a unit, this run's own figure decides, as before.
-        self.kept_file = os.environ.get(FIGURE_FILE_ENV) or None
+        self.kept_file = gate_file(os.environ.get(FIGURE_FILE_ENV) or None, gate)
         self.kept = read_figure(self.kept_file)
 
     def measure(self, peak):
@@ -271,7 +280,7 @@ def _measured(func, unit):
     return func(unit), peak_memory()
 
 
-def run_ordered(func, units, n=None, started=None, finished=None, initializer=None, initargs=(), memory=False, longest_first=None):
+def run_ordered(func, units, n=None, started=None, finished=None, initializer=None, initargs=(), memory=False, longest_first=None, gate=None):
     """[func(unit) for unit in units], the units done by `n` processes (default `workers(len(units))`), the results in the
     units' own order. `func` must be a function a module defines at its top (a worker process imports it by name) and
     its units and results must be picklable. One process (n = 1, or one unit) runs the units here, one after another (after
@@ -289,7 +298,7 @@ def run_ordered(func, units, n=None, started=None, finished=None, initializer=No
     units = list(units)
     if longest_first is not None and len(units) > 1:
         order = sorted(range(len(units)), key=lambda i: -longest_first(units[i]))      # (sorted is stable: equal figures keep the units' order)
-        got = run_ordered(func, [units[i] for i in order], n, started, finished, initializer, initargs, memory)
+        got = run_ordered(func, [units[i] for i in order], n, started, finished, initializer, initargs, memory, gate=gate)
         results = [None] * len(units)
         for place, i in enumerate(order):
             results[i] = got[place]
@@ -318,7 +327,7 @@ def run_ordered(func, units, n=None, started=None, finished=None, initializer=No
         sys.path.insert(0, here)
     try:
         if memory:
-            return _run_gated(func, units, n, started, finished, initializer, initargs, results)
+            return _run_gated(func, units, n, started, finished, initializer, initargs, results, gate)
         # The pool's processes as they were started (the executor starts them at `submit` and empties its own table once it is broken),
         # so a broken pool can name them.
         seen = {}
@@ -356,10 +365,10 @@ def _died(seen, e):
                       'error is in the log above (%s)' % (', '.join('pid %d, exit code %s' % x for x in ended) or 'none seen ended yet', e))
 
 
-def _run_gated(func, units, n, started, finished, initializer, initargs, results):
+def _run_gated(func, units, n, started, finished, initializer, initargs, results, gate=None):
     """run_ordered(memory=True) with more than one process: the units handed out one by one as MemoryGate lets them start."""
     pids = multiprocessing.get_context('spawn').Queue()
-    gate, procs, futures, nxt, seen = MemoryGate(), {}, {}, 0, {}
+    gate, procs, futures, nxt, seen = MemoryGate(gate), {}, {}, 0, {}
     try:
         with pool(n, initializer, initargs, pids) as ex:
             try:

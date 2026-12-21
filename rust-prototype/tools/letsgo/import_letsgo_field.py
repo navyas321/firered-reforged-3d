@@ -6941,7 +6941,7 @@ def write_walls(out, mids=None, log=print):
         for line in lines:
             log(line)
 
-    par.run_ordered(walls_unit, units, started=started, finished=finished, memory=True, initializer=pool_world, initargs=(world(),))
+    par.run_ordered(walls_unit, units, started=started, finished=finished, memory=True, gate='walls', initializer=pool_world, initargs=(world(),))
 
 
 def walls_unit(unit):
@@ -7320,7 +7320,7 @@ def over_neighbour_pass(out, manifest, maps_, mids, log=print):
     def started(i, unit):
         end_step_line(f'field: borders {unit[1]} ({i + 1} of {len(todo)})')
 
-    for unit, result in zip(units, par.run_ordered(border_unit, units, started=started, memory=True, initializer=pool_world, initargs=(maps_,),
+    for unit, result in zip(units, par.run_ordered(border_unit, units, started=started, memory=True, gate='borders', initializer=pool_world, initargs=(maps_,),
                                                    longest_first=lambda unit: border_pass_size(out, unit[2]))):
         for line in result[0]:
             log(line)
@@ -7437,7 +7437,7 @@ def water_pass(out, log=print, mids=None):
             log(line)
         end_step_line(f'field: wet rules {unit[1]} took {result[3]:.1f} s')
 
-    for mid, _, entry, _ in par.run_ordered(wet_unit, units, started=started, finished=finished, memory=True, initializer=pool_world, initargs=(maps_,), longest_first=lambda unit: water_pass_size(out, unit[2])):
+    for mid, _, entry, _ in par.run_ordered(wet_unit, units, started=started, finished=finished, memory=True, gate='wet', initializer=pool_world, initargs=(maps_,), longest_first=lambda unit: water_pass_size(out, unit[2])):
         manifest[mid] = entry
     path = os.path.join(out, 'scenery.json')
     with open(path + '.part', 'w', encoding='utf-8') as fh:

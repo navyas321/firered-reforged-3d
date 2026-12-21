@@ -730,13 +730,16 @@ def read_kind(romfs, row, shared=None):
         chosen, missing, idle0, sk = hit['chosen'], hit['missing'], hit['idle0'], hit['sk']
         geometry = shared.setdefault('geometry', {})
     else:
+        # The names first, then only the clips a role picks are decoded (about nine of a kind's many): the names come from the type tree, which
+        # the reader holds already; the last clip of a code wins, as when all were decoded.
         codes = {}
         owners = set()
         for o in B.of_type('AnimationClip'):
-            clip = bc.Clip(B.typetree(o))
-            codes[bc.clip_code(clip.name)] = clip
-            owners.add(bc.clip_owner(clip.name))
-        chosen, missing = bc.pick_roles(codes)
+            name = B.typetree(o)['m_Name']
+            codes[bc.clip_code(name)] = o
+            owners.add(bc.clip_owner(name))
+        picked, missing = bc.pick_roles(codes)
+        chosen = {role: (code, bc.Clip(B.typetree(o))) for role, (code, o) in picked.items()}
         # A role with no clip is the game's own only if no file of the kind holds a clip of its codes made for this model: one that does is a clip
         # not found, and fails the kind. Another form's clip (same folders, another owner) is not this model's.
         elsewhere = role_clips_elsewhere(base, row['MonsNo'], files, missing, owners)

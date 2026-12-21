@@ -184,7 +184,7 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
     total = sum(len(p) for p in parts)
     bases = [sum(len(p) for p in parts[:j]) for j in range(len(parts))]
     capacity = par.workers(len(parts)) if workers is None else max(1, min(workers, len(parts)))
-    gate = par.MemoryGate()
+    gate = par.MemoryGate('field-parts')
     manifest_path = os.path.join(out, 'scenery.json')
     base_entries = read_json(manifest_path) if os.path.exists(manifest_path) else {}
     entries = {}                    # map -> its manifest entry, from the parts done
