@@ -452,14 +452,15 @@ def ledge_touch(tiles, stairs=()):
     return near
 
 
-def riser_pairs(fm, grid, res, cap=RISER_LIMIT):
+def riser_pairs(fm, grid, res, cap=RISER_LIMIT, skip=()):
     """S-31: the pairs of side-by-side cells one walks on (no ledge, no wall, no water) whose centres stand more than
     `cap` apart: each pair is a riser (a step with a vertical face) between two cells FireRed puts on one level.
+    `skip`: cells no walk reaches (area_rules.unreached): they are no walked cell, Let's Go's ground stays there (rule F, D-1287).
     Returns [((x, z), (x2, z2), height difference)]; the import proof counts it per area and it must be 0."""
     tiles = fm['tiles']
     H, W = len(tiles), len(tiles[0])
     touch = ledge_touch(tiles, stairs_cells(fm))
-    on = lambda x, z: tiles[z][x] not in 'XWL' and (x, z) not in touch
+    on = lambda x, z: tiles[z][x] not in 'XWL' and (x, z) not in touch and (x, z) not in skip
     apart = no_step_pairs(fm)       # MC-10
     terraced = bool(MAPS.get(fm.get('id'), {}).get('terraced'))
     found = []
@@ -581,22 +582,22 @@ def terrace_ground(fm, grid, res):
     return height, weight, node, foot
 
 
-def level_walkable(fm, grid, res, cap=CENTRE_STEP, log=print):
+def level_walkable(fm, grid, res, cap=CENTRE_STEP, log=print, skip=()):
     """S-31 (see _level_once): repeated, since spreading the change between the centres moves a centre a little less than its
-    share, until `riser_pairs` finds none (or a few rounds have passed); returns the cells moved in the first round."""
+    share, until `riser_pairs` finds none (or a few rounds have passed); returns the cells moved in the first round. `skip`: the cells no walk reaches."""
     first = 0
     free = set()      # border cells that could not both be held (two of them a riser apart): they move too
     for n in range(16):
-        moved = _level_once(fm, grid, res, cap, log if n == 0 else (lambda *_: None), free)
+        moved = _level_once(fm, grid, res, cap, log if n == 0 else (lambda *_: None), free, skip)
         first = first or moved
-        left = riser_pairs(fm, grid, res)
+        left = riser_pairs(fm, grid, res, skip=skip)
         if not left:
             break
         free |= {c for a, b, _ in left for c in (a, b)}
     return first
 
 
-def _level_once(fm, grid, res, cap, log, free=()):
+def _level_once(fm, grid, res, cap, log, free=(), skip=()):
     """S-31: two walkable cells side by side that FireRed puts on one level (no ledge, wall or water between) never
     stand more than `cap` apart at their centres, in every area: no riser, whose vertical face would wear the cliff
     picture (the Gym's striped plateau). The heights at the cells' centres are eased toward each other (each moves half
@@ -606,7 +607,7 @@ def _level_once(fm, grid, res, cap, log, free=()):
     tiles = fm['tiles']
     H, W = len(tiles), len(tiles[0])
     touch = ledge_touch(tiles, stairs_cells(fm))
-    on = lambda x, z: tiles[z][x] not in 'XWL' and (x, z) not in touch
+    on = lambda x, z: tiles[z][x] not in 'XWL' and (x, z) not in touch and (x, z) not in skip
     apart = no_step_pairs(fm)       # MC-10
     pairs = [((x, z), n) for z in range(H) for x in range(W) if on(x, z)
              for n in ((x + 1, z), (x, z + 1)) if n[0] < W and n[1] < H and on(*n) and frozenset(((x, z), n)) not in apart]
@@ -1168,15 +1169,18 @@ def river_bank_lift(name, rim_lifts):
     return sum(rim_lifts) / len(rim_lifts)
 
 
-def without_seams(fm, level, res):
+def without_seams(fm, level, res, drop=None, skip=()):
     """CE-3c, SF-9f (BUG-4952e9cf): the height map a model-ground map would have with no neighbour: its own ground at its level (`level`: S-1's
     offset added) through the map's own steps after the levelling (S-31's easing, S-2's ledges, CE-4's stairs), but none of WR-7's blend and
-    border easing. The map's height map less this is what its seams did to its ground (`seam_fields`). `level` is not changed."""
+    border easing. The map's height map less this is what its seams did to its ground (`seam_fields`). `level` is not changed.
+    `drop`: rule F's step (a function of the grid), run before the first easing as the map's own steps run it; `skip`: the cells no walk reaches."""
     quiet = lambda *_: None      # noqa: E731  (the map's own steps log once, for the height map the game draws)
     still = [row[:] for row in level]
-    level_walkable(fm, still, res, log=quiet)
+    if drop is not None:
+        drop(still)
+    level_walkable(fm, still, res, log=quiet, skip=skip)
     ledge_ground(fm, still, res, quiet)
-    level_walkable(fm, still, res, log=quiet)
+    level_walkable(fm, still, res, log=quiet, skip=skip)
     stairs_slope(fm, still, res, quiet)
     return still
 

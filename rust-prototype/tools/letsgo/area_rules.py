@@ -38,6 +38,55 @@ def walkable(fm, x, z):
     return 0 <= x < w and 0 <= z < h and fm['tiles'][z][x] not in 'XW'
 
 
+def reached(fm, maps=None):
+    """VP-GROUND-DESIGN rule F, question 3 (owner D-1287): the cells a walk can reach, the cells of a stretch of cells that are not blocked (water and ledge
+    cells are open: one swims, one jumps) that holds a warp, or a border cell where the map `fm` meets another map whose cell across the border is not blocked
+    either (the connection's offset says which; `maps` is every map by id). A cell shut in by blocked cells with no way in (Route 22's north-east corner,
+    under Let's Go's hill) is no walked cell for the ground rules. A map none of whose ways in is known (no warp, no border cell leading on) has every
+    open cell reached."""
+    tiles = fm['tiles']
+    h, w = len(tiles), len(tiles[0])
+    seeds = {tuple(wp['at']) for wp in fm.get('warps') or [] if wp.get('at')}
+    for c in fm.get('connections') or []:
+        n = (maps or {}).get(c.get('map'))
+        if n is None:
+            continue
+        nh, nw, off, d = len(n['tiles']), len(n['tiles'][0]), c.get('offset', 0), c['direction']
+        if d in ('left', 'right'):
+            for z in range(h):
+                zn = z - off
+                if 0 <= zn < nh and n['tiles'][zn][nw - 1 if d == 'left' else 0] != 'X':
+                    seeds.add((0 if d == 'left' else w - 1, z))
+        elif d in ('up', 'down'):
+            for x in range(w):
+                xn = x - off
+                if 0 <= xn < nw and n['tiles'][nh - 1 if d == 'up' else 0][xn] != 'X':
+                    seeds.add((x, 0 if d == 'up' else h - 1))
+    inside = lambda x, z: 0 <= x < w and 0 <= z < h      # noqa: E731
+    open_ = {(x, z) for z in range(h) for x in range(w) if tiles[z][x] != 'X'}
+    seeds = {s for s in seeds if inside(*s)}
+    if not seeds:
+        return open_
+    front = [s for s in seeds if s in open_]
+    # a warp's cell may itself be a wall tile (a door stands in the wall): the cells round it are where one steps from it
+    front += [(s[0] + dx, s[1] + dz) for s in seeds if s not in open_ for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)) if (s[0] + dx, s[1] + dz) in open_]
+    seen = set(front)
+    while front:
+        x, z = front.pop()
+        for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            n = (x + dx, z + dz)
+            if n in open_ and n not in seen:
+                seen.add(n)
+                front.append(n)
+    return seen
+
+
+def unreached(fm, maps=None):
+    """The cells that are not blocked and that no walk reaches (`reached`): the ground rules W, F and S-31 leave them as Let's Go has them."""
+    tiles = fm['tiles']
+    return {(x, z) for z, row in enumerate(tiles) for x, ch in enumerate(row) if ch != 'X'} - reached(fm, maps)
+
+
 def closed_ledges(fm):
     """MC-2: the ledge cells ('L') that are no way down: groups of ledge cells side by side (a wall's top decoration) none of
     whose cells has a walkable cell that is not a ledge on its high or low side (the way it is jumped, `behaviors`). Such
