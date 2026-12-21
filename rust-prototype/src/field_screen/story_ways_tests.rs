@@ -1514,10 +1514,20 @@ fn sevault_canyon_leads_to_the_tanoby_key_whose_boulders_open_the_ruins() {
         let Some(&next) = switches.iter().filter(|c| !pressed.contains(c)).find(|c| push_onto(&mut app, **c, &pressed).unwrap_or_else(|e| panic!("round {round}: {e}"))) else {
             panic!("round {round}: no remaining switch can be pressed with the boulders on {pressed:?} kept: {said:?}");
         };
+        // SwitchPressed (scripts.inc): a shake and a delay each press; only the seventh (NUM_SWITCHES_PRESSED = 7) runs PuzzleSolved: two more shakes, the line "A mysterious rumble
+        // echoed somewhere far away." waiting for A, and only then setflag FLAG_SYS_UNLOCKED_TANOBY_RUINS. The counts (VAR_TEMP_1..8) are zeroed on each entry of the map, so all seven
+        // are pressed in this one visit (settle presses A on every message, and never leaves the room).
         settle_all(&mut app, &mut said);
         pressed.push(next);
+        let rumble = said.iter().any(|l| l.contains("mysterious rumble"));
+        if pressed.len() < 7 {
+            assert!(!has(&app, "FLAG_SYS_UNLOCKED_TANOBY_RUINS") && !rumble, "{} of 7 switches: nothing is unlocked yet: {said:?}", pressed.len());
+        } else {
+            assert!(rumble, "the seventh press: the rumble is heard: {said:?}");
+        }
     }
-    assert!(has(&app, "FLAG_SYS_UNLOCKED_TANOBY_RUINS"), "the seven switches are pressed: {said:?}");
+    assert_eq!(here(&app).0, "tanoby_key", "all seven in one visit");
+    assert!(has(&app, "FLAG_SYS_UNLOCKED_TANOBY_RUINS"), "the line read, the flag is set: {said:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
 
