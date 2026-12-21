@@ -2188,6 +2188,39 @@ def body_box_cells(tris, ground, dy=0.0, fm=None, free=()):
     return out
 
 
+LOOSE_SHARE = 10      # a loose piece is at most this share (percent) of its thing's triangles
+
+
+def loose_box_groups(tris, group, boxcells, dy, foot, total):
+    """props-left: of the vertex-joined groups (`group[k]` for `tris[k]`) those that reach into the space RED's body takes and are LOOSE: a small part of the thing
+    (at most LOOSE_SHARE percent of its triangles each, not the one that holds its lowest vertex) and at the edge of it: along x or z the group does not lie between
+    what stays along the row, so cutting it leaves no gap in it (a fence, a rail). Only a row counts (one side at least twice the other: a block, such as a container, is never
+    cut into). The others stay as they are."""
+    out = set()
+    gs = sorted(set(group))
+    if len(gs) < 2:
+        return out
+    ext = {}
+    for g in gs:
+        pts = [v for tri, gg in zip(tris, group) if gg == g for v in tri]
+        ext[g] = (min(v[0] for v in pts), max(v[0] for v in pts), min(v[2] for v in pts), max(v[2] for v in pts))
+    xs = [v[0] for tri in tris for v in tri]
+    zs = [v[2] for tri in tris for v in tri]
+    lx, lz = max(xs) - min(xs), max(zs) - min(zs)
+    if max(lx, lz) < 2 * min(lx, lz):
+        return out
+    for g in gs:
+        mine = [tri for tri, gg in zip(tris, group) if gg == g]
+        if g == foot or len(mine) * 100 > LOOSE_SHARE * total or not boxcells(mine, dy):
+            continue
+        rest = [ext[o] for o in gs if o != g and o not in out]
+        a = 0 if lx >= lz else 2          # along the row
+        enclosed = bool(rest) and min(r[a] for r in rest) < ext[g][a] and ext[g][a + 1] < max(r[a + 1] for r in rest)
+        if not enclosed:
+            out.add(g)
+    return out
+
+
 def over_walked_props(parts, fm, ground, free=(), lift=None, thing_dy=None, keep=(), middle_cull=True, movable=('prop', 'sign')):
     """Rule P (OVER-WALKED-CELLS-1221): each prop or sign (`things`) that holds a cell one walks on named by the census where the cell reaches 8 samples only with it
     (`over_walked`'s measure, over every thing that stays) is
@@ -2240,18 +2273,22 @@ def over_walked_props(parts, fm, ground, free=(), lift=None, thing_dy=None, keep
                 out.add(c)
         return out
 
+    boxcells = lambda tris, dy_t: body_box_cells(tris, ground, dy_t, fm, free)
     for i, t in enumerate(ts):
         if t['kind'] not in movable or any(p['key'] in keep for p in t['parts']):
             continue
-        boxed = body_box_cells([tri for p in t['parts'] for _, tri in p['tris']], ground, _dy_of(t, lift, thing_dy)(t['parts'][0]), fm, free)
-        need = named_through(sets[i], i, need_more=True) | boxed
+        dy_of = _dy_of(t, lift, thing_dy)
+        boxed = boxcells([tri for p in t['parts'] for _, tri in p['tris']], dy_of(t['parts'][0]))
+        named = named_through(sets[i], i, need_more=True)       # the census's cells: what rule P took before the body box
+        need = named | boxed
         if not need:
             continue
         shared = lambda ss: sum(1 for s in ss if held.get(s, 0) - (s in sets[i]) > 0)
         keys = sorted(p['key'] for p in t['parts'])
         old_shared = shared(sets[i])
         x0, x1, z0, z1 = _thing_box(t)
-        # 1. MOVE
+        # 1. MOVE: the first shift that names no cell and leaves the body box clear; where none does, a thing the census named keeps the place rule P took before the box
+        chosen, fallback = None, None
         for dx, dz in PROP_SHIFTS:
             if x0 + dx < -0.5 or x1 + dx > w - 0.5 or z0 + dz < -0.5 or z1 + dz > h - 0.5:
                 continue
@@ -2261,35 +2298,54 @@ def over_walked_props(parts, fm, ground, free=(), lift=None, thing_dy=None, keep
             if t['kind'] == 'prop' and prop_off_ground(q, ground, lift):
                 continue
             ss = standing_samples_of(q, ground, lift, thing_dy)
-            if named_through(ss, i) or shared(ss) - old_shared > PROP_OVERLAP or body_box_cells([tri for p in q['parts'] for _, tri in p['tris']], ground, _dy_of(q, lift, thing_dy)(q['parts'][0]), fm, free):
+            if named_through(ss, i) or shared(ss) - old_shared > PROP_OVERLAP:
                 continue
+            if boxcells([tri for p in q['parts'] for _, tri in p['tris']], _dy_of(q, lift, thing_dy)(q['parts'][0])):
+                if fallback is None:
+                    fallback = (dx, dz, fit, ss)
+                continue
+            chosen = (dx, dz, fit, ss)
+            break
+        if chosen is None and named and fallback is not None:
+            chosen = fallback
+        if chosen is not None:
+            dx, dz, fit, ss = chosen
             res['moved'].update({k: fit for k in keys})
             swap(sets[i], ss)
             sets[i] = ss
             res['notes'].append(f"prop at x {x0:.1f}..{x1:.1f} z {z0:.1f}..{z1:.1f} stands on {len(need)} cell(s) one walks on: moved ({dx:+.2f}, {dz:+.2f}) (OVER-WALKED rule P)")
-            break
-        else:
-            # 2. PIECES
-            dy_of = _dy_of(t, lift, thing_dy)
-            flat = [(p, n, tri) for p in t['parts'] for n, tri in p['tris']]
-            group = _vertex_groups([tri for _, _, tri in flat])
-            foot = min(((v[1], v[0], v[2]), group[k]) for k, (_, _, tri) in enumerate(flat) for v in tri)[1]
-            low = [world_fit.low_samples(tri, ground(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3) - dy_of(p)) for p, n, tri in flat]
-            hit = {group[k] for k in range(len(flat)) if any(cell_of_sample(s) in need for s in low[k])}
-            cut = [k for k in range(len(flat)) if group[k] in hit]
-            rest_ss = set().union(*[low[k] for k in range(len(flat)) if group[k] not in hit]) if len(cut) < len(flat) else set()
-            rest_box = body_box_cells([flat[k][2] for k in range(len(flat)) if group[k] not in hit], ground, dy_of(t['parts'][0]), fm, free)
-            if cut and foot not in hit and len(cut) * 2 <= len(flat) and not named_through(rest_ss, i) and not rest_box:
-                res['cut'] += [flat[k][2] for k in cut]
-                swap(sets[i], rest_ss)
-                sets[i] = rest_ss
-                res['notes'].append(f"prop at x {x0:.1f}..{x1:.1f} z {z0:.1f}..{z1:.1f} stands on {len(need)} cell(s) one walks on: {len(hit)} piece(s) of {len(set(group))} cut away (OVER-WALKED rule P)")
-            else:
-                # 3. OUT
-                res['gone'] |= set(keys)
-                swap(sets[i], set())
-                sets[i] = set()
-                res['notes'].append(f"prop at x {x0:.1f}..{x1:.1f} z {z0:.1f}..{z1:.1f} stands on {len(need)} cell(s) one walks on and has no place near: taken away (OVER-WALKED rule P)")
+            continue
+        # 2. PIECES
+        flat = [(p, n, tri) for p in t['parts'] for n, tri in p['tris']]
+        group = _vertex_groups([tri for _, _, tri in flat])
+        foot = min(((v[1], v[0], v[2]), group[k]) for k, (_, _, tri) in enumerate(flat) for v in tri)[1]
+        low = [world_fit.low_samples(tri, ground(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3) - dy_of(p)) for p, n, tri in flat]
+        hit = {group[k] for k in range(len(flat)) if any(cell_of_sample(s) in named for s in low[k])}
+        cut = [k for k in range(len(flat)) if group[k] in hit]
+        rest_ss = set().union(*[low[k] for k in range(len(flat)) if group[k] not in hit]) if len(cut) < len(flat) else set()
+        old_ok = bool(cut) and foot not in hit and len(cut) * 2 <= len(flat) and not named_through(rest_ss, i)
+        if named and not old_ok:
+            # 3. OUT
+            res['gone'] |= set(keys)
+            swap(sets[i], set())
+            sets[i] = set()
+            res['notes'].append(f"prop at x {x0:.1f}..{x1:.1f} z {z0:.1f}..{z1:.1f} stands on {len(need)} cell(s) one walks on and has no place near: taken away (OVER-WALKED rule P)")
+            continue
+        if old_ok:
+            res['cut'] += [flat[k][2] for k in cut]
+            swap(sets[i], rest_ss)
+            sets[i] = rest_ss
+            res['notes'].append(f"prop at x {x0:.1f}..{x1:.1f} z {z0:.1f}..{z1:.1f} stands on {len(need)} cell(s) one walks on: {len(hit)} piece(s) of {len(set(group))} cut away (OVER-WALKED rule P)")
+        # what is still in RED's body box: a loose piece goes (small part of its thing, an end of it, no gap in a row), nothing else is touched
+        left = [k for k in range(len(flat)) if group[k] not in hit]
+        loose = loose_box_groups([flat[k][2] for k in left], [group[k] for k in left], boxcells, dy_of(t['parts'][0]), foot, len(flat))
+        if loose:
+            more = [k for k in left if group[k] in loose]
+            res['cut'] += [flat[k][2] for k in more]
+            rest2 = set().union(*[low[k] for k in left if group[k] not in loose]) if len(more) < len(left) else set()
+            swap(sets[i], rest2)
+            sets[i] = rest2
+            res['notes'].append(f"prop at x {x0:.1f}..{x1:.1f} z {z0:.1f}..{z1:.1f} reaches into the space of RED's body: {len(loose)} loose piece(s) cut away (rule P)")
     return res
 
 
