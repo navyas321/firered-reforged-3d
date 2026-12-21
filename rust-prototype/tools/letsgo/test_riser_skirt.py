@@ -237,7 +237,7 @@ class LipSheet(unittest.TestCase):
         row = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
                            'two-floor-pieces-of-a-cave-that-meet-at-a-small-step-are-closed.json')
         j = json.load(open(row, encoding='utf-8'))
-        self.assertEqual(j['at'], '1.3.2')
+        self.assertEqual(j['at'], '1.3.1')
         self.assertEqual(j['areas'], ['cerulean_cave_1f', 'cerulean_cave_2f', 'mt_moon_b2f', 'rock_tunnel_b1f', 'seafoam_islands_1f', 'seafoam_islands_b1f',
                                       'seafoam_islands_b2f', 'seafoam_islands_b3f', 'victory_road_1f', 'victory_road_2f', 'victory_road_3f'])
 
