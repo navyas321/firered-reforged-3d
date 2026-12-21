@@ -29,7 +29,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **After an update the ground meets where two maps join.** An update that remade some maps could leave a step in the ground at the border; the neighbours are remade too, among them Treasure Beach and the Water Labyrinth.
 - **Ground meets at the borders between maps.** Roads that cross a map border no longer end in a cliff. Where the rule moved a border, the ground is levelled right across it, and the way from Viridian City to Route 22 is level.
 - **Nothing of the next map lies over your path.** Big brown slabs hung over Route 22's paths; they are gone, and so is the same fault on nine other maps.
-- **Fences stand whole.** A fence cell shows a whole fence with its rails, and no single rod lies in the grass, on Route 2, Pewter City and 43 more maps. The fence is one line where FireRed has one, and no fence is drawn across a cell you can walk on beside a gate or a house.
+- **Most fences stand whole.** On Route 2, Pewter City and 43 more maps most fences now show their rails, where loose rods lay in the grass. No fence is drawn across a cell you can walk on beside a gate or a house.
 - **You can no longer walk through fences on lifted ground.** On Routes 8, 10, 15, 16 and 18 a fence that stands on raised ground now blocks you where it is drawn.
 - **No sky through open cliff edges.** A wall now runs down from a shelf of ground whose edge was open, so the gap of sky beside a cave gate is closed on other maps.
 - **The Sevii islands' cliffs stand in the sea, and the camera stays out of their rock.** The cliff side beside water goes down to the sea bed, the islands have a sloped shore and a sea bed in their own rock, and Mount Ember's summit is drawn with the same cliff.
@@ -42,9 +42,8 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **No green plane over the sea.** Where a map's edge is water, the far ground past the border is sea too, not a flat lime-green sheet.
 - **A river that ends at a map's edge runs on as water.** No strip of grass lies over it, on Route 24, Route 25, Route 6, Cerulean City's north-east corner, Two Island and Sevault Canyon.
 - **Glass in rooms is see-through.** The Pewter Museum's display cases, windows and the machine's tubes in Professor Oak's Lab show what is behind them, not solid white.
-- **Route 8's fence leaves no low rail or post feet lying on the grass** where you can walk.
 - **Walked grass keeps no hump and dip of an old bank.** The west way out of Viridian City and its border with Route 22, and 25 more maps, no longer have a ridge or a sink in the ground you walk on.
-- **Most ledges end cleanly.** No sharp pieces of grass stick out at the end of a ledge, as on Route 1.
+- **Fewer sharp pieces of grass at a ledge's end.** Most ledges no longer have them.
 - **No thin line of sky along a cliff's lip** by cave gates, on other maps.
 - **Stones stand on the ground.** A stone has no plain block under it any more, on 37 maps.
 - **Route 2's south gate house is Let's Go's gate house,** with no block of plain stone where its wall is.
@@ -87,9 +86,14 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 
 **Faults we know of:**
 
-- Maps: Flat squares of lime grass lie on dirt paths, with small pits cut into the path, in Viridian City, Route 3 and Route 4. Some slopes end in torn, jagged edges, as at Viridian City's west exit.
+- Maps: Grass lies in flat squares and sheets with straight or stepped edges on dirt and sand, with small pits in places, in Viridian City, Pallet Town and on Routes 3, 4, 14 and 22. Some slopes end in torn, jagged edges, as at Viridian City's west exit.
 - Viridian Forest: Many tree trunks end flat against the sky, with no leaves on top.
-- Maps: White teeth stand along the edge of some pond, cave and quay water: the ponds of Viridian City, Route 6 and Route 22, Cerulean Cave and Vermilion City's quay.
+- Maps: White teeth stand along the edge of some pond, cave and quay water: the ponds of Viridian City, Route 6 and Route 22, Route 14's shore, Cerulean Cave and Vermilion City's quay.
+- Lavender Town: The Pokémon Tower itself is not drawn: only its entrance house stands there, with a few thin poles above it.
+- Maps: The end of a ledge is a torn brown wedge instead of a clean end, on Route 1 and in Pewter City.
+- Pallet Town: The bank wall beside the pond shows its stone smeared into stripes.
+- Maps: Past the edge of some maps the sea goes on as one flat blue sheet with straight edges and no waves, as seen from Routes 12, 14, 19 and 20.
+- Route 22: A long thin brown strip hangs in the air north of the path.
 - Caves: Flat grey slabs and torn sheets lie on the floor of Victory Road 1F and 3F and of Rock Tunnel.
 - Caves: A cave wall's flat top can hide you, in the Altering Cave and at both ends of Diglett's Cave. At Diglett's Cave's south end a black pit also lies at your feet.
 - Route 4: Pale slivers of sky show under the floor of the Mt. Moon gate, and the ground beside it is torn into wedges.
@@ -105,15 +109,15 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - Maps: Seafoam Islands B3F: the fall to the floor below is drawn as a smooth steep slope, the floor is plates with ragged edges, and a flat blue slab floats over the stairs.
 - Maps: The S.S. Anne: the sea beside the gangway shows see-through sheets with a jagged edge, and ends in a straight line.
 - Maps: Celadon City: the condo's back door and the Safari Zone's entrance are drawn as plain blocks, and two plain cubes fill a fountain's basin.
-- Maps: Saffron City's connection road: thin black outline squares lie on the grass beside the road.
+- Maps: Saffron City's connection road: a flat sheet of grass slants up over the hedges beside the road, thin black lines lie on the grass, and see-through sheets hang over the road.
 - Maps: Some benches, lamps, a curved roof and the rim of a fountain stand over cells you can walk on, so you walk through them, as in Celadon City and Fuchsia City.
 - Maps: Route 12's pier meets Route 13 with a step in the ground.
 - Maps: Professor Oak's Lab: the round tables show a white folded slab on top.
 - Rooms: In many rooms a plain orange-brown board runs along a wall and a plain slab lies at the foot of the stairs.
 - Rooms: Some furniture is the wrong object or a cut piece: the Trainer Tower's lobby, the Route 5 Day Care, and a disc over the machines in Vermilion City's Gym.
-- Sevii Islands: Some banks beside water have bare straight sides, such as Two Island's canal.
+- Sevii Islands: Some banks beside water have bare straight sides, such as Two Island's canal, and thin blue gaps show in One Island's sand.
 - Vermilion City: Two plain cubes stand by the harbour's row of stones, the pier's end is a ragged deck with a hole in it, and thin lime slivers and a seam lie on the water by the quay.
-- Maps: On Route 4 and some other routes, two fences stand along one row, and dark rails lie slanted across white pickets.
+- Maps: On Route 4, Route 14 and some other routes, two fences stand along one row, and dark rails stand among white pickets. On Routes 8 and 9 some fence posts stand alone and a few pieces lean broken in the grass.
 - Cerulean City: The ledge bank by the Pokémon Center is a flat slab with no drop and ends in a torn corner.
 
 **Not built yet:**
