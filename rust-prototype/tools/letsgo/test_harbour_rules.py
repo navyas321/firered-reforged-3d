@@ -369,6 +369,20 @@ class DockFoam(unittest.TestCase):
         self.assertEqual(hr.lone_foam(parts, drawn, -0.5), {(1, 0)})
         self.assertEqual(hr.lone_foam(parts, drawn, None), set())
 
+    def test_a_foam_triangle_is_beside_a_thing_only_when_every_corner_is(self):
+        """BUG-2bb4ca64: one corner at a pier does not make a strip or a sheet a ring."""
+        near = hr.beside_index([(20.0, 8.0), (20.5, 8.0)])
+        self.assertTrue(hr.beside_all([(19.6, -0.3, 8.0), (20.4, -0.3, 8.3), (20.2, -0.3, 8.8)], near))
+        self.assertFalse(hr.beside_all([(19.6, -0.3, 8.0), (20.4, -0.3, 8.3), (20.2, -0.3, 11.0)], near), 'one corner three tiles out')
+        self.assertFalse(hr.beside_all([(30.0, -0.3, 8.0), (30.2, -0.3, 8.3), (30.1, -0.3, 8.1)], near), 'none')
+
+    def test_the_corners_of_a_wall_are_things_in_the_water_as_its_middles_are(self):
+        path = os.path.join(tempfile.mkdtemp(), 'quay.glb')
+        hr.write_walk(path, [((0, 0), 'tile_pier')], {}, [], [[-1.0] * 2] * 2, 1)
+        points = hr.in_the_water_corners([path], -0.5)
+        self.assertEqual(len(points), 2 * 4, 'each of two triangles: its middle and its three corners')
+        self.assertEqual(hr.in_the_water_corners([path], -1.5), [])
+
     def test_only_what_reaches_the_water_is_in_it(self):
         path = os.path.join(tempfile.mkdtemp(), 'quay.glb')
         hr.write_walk(path, [((0, 0), 'tile_pier')], {}, [], [[-1.0] * 2] * 2, 1)          # a quad at -1: under the sea
