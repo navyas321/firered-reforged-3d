@@ -389,3 +389,25 @@ class LipRow(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SkirtWinding(unittest.TestCase):
+    def test_a_skirt_face_looks_outward_in_all_four_directions(self):
+        # cerulean-cave-1f: the winding was tested on the cross product's y where its z was meant (the same slip as the bank's): a face looking north or south
+        # was never turned, so one of the two looked into the rock.
+        folder = tempfile.mkdtemp()
+        src = os.path.join(folder, 'soil.glb')
+        hr.write_walk(src, [((0, 0), 'soil05_com')], {}, [], [[0.0] * 8], 1)
+        for n in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            for swap in (False, True):
+                a, c = ((1.5, -0.5), (1.5, 0.5)) if n[0] else ((-0.5, 1.5), (0.5, 1.5))
+                a, c = (c, a) if swap else (a, c)
+                dst = os.path.join(folder, 'skirt.glb')
+                rs.write_skirt(dst, [((src, 'soil05_com'), [(a, c, 0.0, 0.0, -0.8, n, 0.0, 1.0)], 1.0)])
+                for _, tri, _ in hr.triangles_uv(dst):
+                    p, q, r = tri
+                    e1 = [q[k] - p[k] for k in range(3)]
+                    e2 = [r[k] - p[k] for k in range(3)]
+                    cross = (e1[1] * e2[2] - e1[2] * e2[1], e1[0] * e2[1] - e1[1] * e2[0])
+                    self.assertGreater(cross[0] * n[0] + cross[1] * n[1], 0, 'normal %s, swap %s' % (n, swap))
+

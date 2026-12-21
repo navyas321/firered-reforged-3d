@@ -1187,7 +1187,7 @@ def write_banks(path, groups):
             # winding: the face's normal looks toward the water, (-dx, -dz)
             e1 = [quad[1][k] - quad[0][k] for k in range(3)]
             e2 = [quad[2][k] - quad[0][k] for k in range(3)]
-            nrm = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2])
+            nrm = (e1[1] * e2[2] - e1[2] * e2[1], e1[0] * e2[1] - e1[1] * e2[0])      # the cross product's x and z (its y was read here: a face with land to the south looked at the land)
             flip = (nrm[0] * -dx + nrm[1] * -dz) < 0
             for x, y, z in quad:
                 pos.append((x, y, z))
@@ -2435,7 +2435,46 @@ def bedless_near(fm, files):
     return out
 
 
-def bed_step(out, mid, fm, files, entry, heights, res, got, cells, log):
+def pool_rim(fm, files):
+    """cerulean-cave-1f: {(x, z): the sheet's level} of the cells that are not FireRed water but touch a water cell on a side, that Let's Go's water sheet covers at
+    half or more of their 4 x 4 samples and that no ground of the files covers at half: Let's Go's pool runs a cell wider than FireRed's water cells over a pit
+    (Cerulean Cave 1F, the strip west of its pool). It is the pool's rim: its sheet is not cut with the sheet over land beside a pond, and it has a bed."""
+    tiles = fm['tiles']
+    w, h = len(tiles[0]), len(tiles)
+    near = {(x + dx, z + dz) for z in range(h) for x in range(w) if tiles[z][x] == 'W' for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))}
+    near = {c for c in near if 0 <= c[0] < w and 0 <= c[1] < h and tiles[c[1]][c[0]] != 'W'}
+    if not near:
+        return {}
+    sheet, ground = {}, {}
+    for path in files:
+        if not os.path.exists(path):
+            continue
+        for t in _body_triangles(path):
+            for c in _cells_of(t):
+                if c in near:
+                    sheet.setdefault(c, []).append(t)
+        for _, mat, t in world_fit.glb_triangles(path, materials=True):
+            if scenery_kinds.is_water((mat or '').split('|')[0]):
+                continue
+            for c in _cells_of(t):
+                if c in near:
+                    ground.setdefault(c, []).append(t)
+    out = {}
+    for c in sorted(sheet):
+        wet = [[_height_on(t, c[0] + dx, c[1] + dz) for t in sheet[c]] for dx, dz in BARE_POINTS]
+        dry = sum(1 for dx, dz in BARE_POINTS if any(_height_on(t, c[0] + dx, c[1] + dz) is not None for t in ground.get(c, [])))
+        if sum(1 for ys in wet if any(y is not None for y in ys)) * 2 >= len(BARE_POINTS) and dry * 2 < len(BARE_POINTS):
+            out[c] = min(y for ys in wet for y in ys if y is not None)
+    return out
+
+
+def _cells_of(t):
+    """The cells (area_rules.cell_of) a triangle's box reaches."""
+    return [(cx, cz) for cx in range(math.floor(min(v[0] for v in t) + 0.5), math.floor(max(v[0] for v in t) + 0.5) + 1)
+            for cz in range(math.floor(min(v[2] for v in t) + 0.5), math.floor(max(v[2] for v in t) + 0.5) + 1)]
+
+
+def bed_step(out, mid, fm, files, entry, heights, res, got, cells, log, rim=()):
     """W7e / W7f: a flat bed under each of `cells` ({(x, z): the water's level}), in the shore's ground, BED_DEPTH under the water. True when a file was added."""
     if not cells:
         return False
@@ -2453,7 +2492,7 @@ def bed_step(out, mid, fm, files, entry, heights, res, got, cells, log):
     quads, flat = [], {}
     # Only under FireRed's water cells (never under the land beside the pond), in the pond's own bed material: the bank material Let's Go draws the
     # pond's walls and floor with (never the grass of the shore).
-    wet = lambda c: fm['tiles'][c[1]][c[0]] == 'W'
+    wet = lambda c: fm['tiles'][c[1]][c[0]] == 'W' or c in rim      # the pool's rim (pool_rim) is under the pool's sheet too
     own_bed = bank_material(files, max(bed_levels.values()), bed=True, island=bool(entry.get('sevii'))) if bed_levels else None
     rates_bed = dict(got['rates'])
     if own_bed:
@@ -2467,7 +2506,11 @@ def bed_step(out, mid, fm, files, entry, heights, res, got, cells, log):
         flat[c] = round(bed_levels[c] - BED_DEPTH, 3)
     raise_to_feet(flat, bed_levels, files)
     dst = os.path.join(out, BED_FILE % mid)
-    info = harbour_rules.write_walk(dst, quads, rates_bed, files, heights['grid'], res, flat=flat)
+    # one-island-slits: on a Sevii island the bed's cells stand at different heights (the shallows raised to the rock's feet beside the deep bed) with no face between them, and each map's
+    # bed ends on its border where the map beside has its own: the sea showed through those edges as thin slits. Each step gets its face, each border cell a skirt down to the deepest bed.
+    sevii = bool(entry.get('sevii'))
+    deep = round(min(bed_levels.values()) - BED_DEPTH, 3) if bed_levels else None
+    info = harbour_rules.write_walk(dst, quads, rates_bed, files, heights['grid'], res, flat=flat, risers=sevii, size=(len(fm['tiles'][0]), len(fm['tiles'])) if sevii else None, deep=deep if sevii else None)
     if info:
         entry['scenes'].append(dict(path='letsgo/%s' % (BED_FILE % mid),
                                     source="the wet rules (W7e): a flat bed under every cell of a pond, in the shore's ground, so the cut-out water shows one tone",
@@ -2685,6 +2728,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     level = {c: lv for c, lv, _ in water}
     edges = []
     inmap = lambda c: 0 <= c[0] < len(fm['tiles'][0]) and 0 <= c[1] < len(fm['tiles'])
+    rim_pit = pool_rim(fm, files) if bed and heights.get('water') is None else {}      # read before any cut: the sheet and the ground as the model drew them
     counts = [cut_ground(f, level, edges=edges, deep=bed, above={c: y for c, y in bed.items() if inmap(c)}, core={c: y for c, y in bed.items() if inmap(c) and fm['tiles'][c[1]][c[0]] == 'W'}) if water or bed else 0 for f in files]
     cut = sum(counts)
     walls = [cut_submerged(f, bed) if bed else 0 for f in files]
@@ -2714,6 +2758,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
         wh, ww = len(fm['tiles']), len(fm['tiles'][0])
         # No distance bound: the sheet of a kept-pond map lies over no cell that is not water, however far from the pond it overran (the importer's count NONWETALL says so).
         rim = {(x, z) for z in range(wh) for x in range(ww) if fm['tiles'][z][x] != 'W'}
+        rim -= set(rim_pit)      # cerulean-cave-1f: the sheet over the pool's pit beside FireRed's water cells is the pool, not an overrun over land
     rim_counts = [cut_ground(f, {c: float('-inf') for c in rim}, WATER_SHEET, edges=edges, kinds={gf2glb.KIND_WATER, gf2glb.KIND_WAVE}) if rim else 0 for f in files]
     past_counts = [a + b for a, b in zip(past_counts, rim_counts)]
 
@@ -2819,7 +2864,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     # bed it was made over is cut (W7); under every cell of the pond a flat bed in the shore's ground, BED_DEPTH under the water, takes its place: one
     # tone under all of the pond, never the void.
     if BANK_ON:
-        bed_step(out, mid, fm, files, entry, heights, res, got, {**bedless_near(fm, files), **bed}, log)
+        bed_step(out, mid, fm, files, entry, heights, res, got, {**bedless_near(fm, files), **bed, **rim_pit}, log, rim=frozenset(rim_pit))
     # BUG-d0c5aab6, BUG-b38add71: each fill piece whose foot's ground this step changed is set down again on the ground as it is now
     # (standing_glb.seat_again): on a map that keeps its own ground, outdoors, the ground the game draws (W2's and W3's cuts, W1's own ground,
     # the grid where the game draws its own, terrain.DrawnGround); elsewhere the grid W1 raised (the bilinear read of the game's Heights::at).

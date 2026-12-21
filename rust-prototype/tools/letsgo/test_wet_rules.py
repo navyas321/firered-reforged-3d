@@ -1495,6 +1495,59 @@ class Wet(unittest.TestCase):
         both = ground_scene(folder, [0, 1, 2, 3, 4], [[0.0] * 9])
         self.assertEqual(wet_rules.bedless_near(fm_of(tiles), [both, water]), {})
 
+    def test_a_bank_face_looks_toward_the_water_on_all_four_sides_of_a_pond(self):
+        # cerulean-cave-1f: the winding was tested on the cross product's y where its z was meant, so every face with land south of the water (dz = +1) looked
+        # away from it: the far shore of a pond was no face from the water, the sky or the void showed above the sea, 61 of Cerulean Cave 1F's 168 faces.
+        folder = tempfile.mkdtemp()
+        soil = os.path.join(folder, 'soil.glb')
+        hr.write_walk(soil, [((0, 0), 'soil05_com')], {}, [], [[0.0] * 8], 1)
+        for (dx, dz), (a, c) in {(1, 0): ((1.5, -0.5), (1.5, 0.5)), (-1, 0): ((1.5, -0.5), (1.5, 0.5)), (0, 1): ((-0.5, 1.5), (0.5, 1.5)), (0, -1): ((-0.5, 1.5), (0.5, 1.5))}.items():
+            for swap in (False, True):
+                wall = os.path.join(folder, 'wall.glb')
+                wet_rules.write_bank(wall, [((c if swap else a), (a if swap else c), 0.0, 0.0, -0.8, (dx, dz))], soil, 'soil05_com')
+                for _, tri, _ in hr.triangles_uv(wall):
+                    p, q, r = tri
+                    e1 = [q[k] - p[k] for k in range(3)]
+                    e2 = [r[k] - p[k] for k in range(3)]
+                    n = (e1[1] * e2[2] - e1[2] * e2[1], e1[0] * e2[1] - e1[1] * e2[0])      # the normal's x and z
+                    self.assertGreater(n[0] * -dx + n[1] * -dz, 0, 'land at (%d, %d) from the water: the face looks toward the water (swap %s)' % (dx, dz, swap))
+
+    def test_a_blocked_cell_beside_the_pond_that_the_models_water_covers_and_no_ground_does_is_the_ponds_rim(self):
+        # cerulean-cave-1f: Let's Go's cave pool runs a cell wider than FireRed's water cells, over a pit with no ground; the sheet there was cut with the
+        # rest of the sheet over cells that are not water and the cell became a black hole. Only a cell the sheet covers and no ground does is the rim.
+        folder = tempfile.mkdtemp()
+        tiles = ['..XWWW']
+        dry = ground_scene(folder, [0, 1], [[0.0] * 8])
+        water = water_scene(folder, [2, 3, 4], -0.5)
+        self.assertEqual(wet_rules.pool_rim(fm_of(tiles), [dry, water]), {(2, 0): -0.5})
+        land = ground_scene(folder, [0, 1, 2], [[0.0] * 8])
+        self.assertEqual(wet_rules.pool_rim(fm_of(tiles), [land, water]), {}, 'ground under the sheet: that is land beside the pond (Pallet), not a pit')
+        self.assertEqual(wet_rules.pool_rim(fm_of(['..XXWW']), [dry, water]), {(3, 0): -0.5}, 'only the cell beside a water cell is the rim, not the one behind it')
+
+    def test_the_rim_keeps_the_models_sheet_and_gets_a_bed_while_a_sheet_over_land_beside_the_pond_is_still_cut(self):
+        folder = tempfile.mkdtemp()
+        tiles = ['.XWWW']
+        dry = ground_scene(folder, [0], [[0.0] * 7])
+        water = water_scene(folder, [1, 2, 3], -0.5)
+        json.dump(dict(res=1, width=5, height=1, grid=[[0.0] * 7], ponds=[], buildings=[]), open(os.path.join(folder, 't_height.json'), 'w'))
+        json.dump({'t': dict(scenes=[dict(path='letsgo/' + os.path.basename(p)) for p in (dry, water)])}, open(os.path.join(folder, 'scenery.json'), 'w'))
+        wet_rules.apply(folder, 't', fm_of(tiles), log=lambda s: None)
+        cells = lambda path: {int(math.floor(sum(p[0] for p in tri[1]) / 3 + 0.5)) for tri in hr.triangles_uv(path)}
+        sheet = {int(math.floor(sum(v[0] for v in t) / 3 + 0.5)) for p in (water, os.path.join(folder, 't_water.glb')) if os.path.exists(p) for t in wet_rules._body_triangles(p)}
+        self.assertIn(1, sheet, 'the pit beside the pond is under water, not open to the sky')
+        bed = os.path.join(folder, 't_bed.glb')
+        self.assertTrue(os.path.exists(bed))
+        self.assertIn(1, cells(bed), 'and it has a bed')
+        # the same sheet over a cell with ground is cut: land beside the pond has no water on it
+        folder2 = tempfile.mkdtemp()
+        dry2 = ground_scene(folder2, [0, 1], [[0.0] * 7])
+        water2 = water_scene(folder2, [1, 2, 3], -0.5)
+        json.dump(dict(res=1, width=5, height=1, grid=[[0.0] * 7], ponds=[], buildings=[]), open(os.path.join(folder2, 't_height.json'), 'w'))
+        json.dump({'t': dict(scenes=[dict(path='letsgo/' + os.path.basename(p)) for p in (dry2, water2)])}, open(os.path.join(folder2, 'scenery.json'), 'w'))
+        wet_rules.apply(folder2, 't', fm_of(tiles), log=lambda s: None)
+        left = {int(math.floor(sum(v[0] for v in t) / 3 + 0.5)) for t in wet_rules._body_triangles(water2)}
+        self.assertNotIn(1, left)
+
     def test_things_on_water_cells_trees_hedges_and_boulders_are_taken_bridges_ships_roofs_walls_and_fences_stay_by_kind(self):
         # water-things: only a standing piece (a tree, a hedge, a boulder) whose foot is on a water cell with no ground drawn over the sheet is taken. What stands OVER
         # water by design stays, by its kind: a new kind is a decision, not an accident (1.0.0's top models over water cells).

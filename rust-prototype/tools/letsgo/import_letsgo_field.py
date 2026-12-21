@@ -56,6 +56,7 @@ import decal_ground  # noqa: E402
 import ground_pictures  # noqa: E402
 import cliff_mesh  # noqa: E402
 import over_neighbour
+import fence_run
 import building_backs
 import scene_ground  # noqa: E402
 import gate_join  # noqa: E402
@@ -1571,6 +1572,13 @@ def water_on_tiles(tri, wet):
     return _wet_in_triangle(ax, az, bx, bz, cx, cz, d, wet)
 
 
+def fence_fills_to_run(path, fm, ground):
+    """route8-fence-bits (fence_run.to_run): a fence piece of the fills' file is cut at the cell edges and what lies over a cell one walks on goes; where the ground steps
+    across one placement (over 0.3) each part stands level on its own cell's ground. Returns the number of triangles cut or dropped."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    return fence_run.to_run(path, lambda x, z: 0 <= x < w and 0 <= z < h and area_rules.walkable(fm, x, z), ground, lambda own: scenery_kinds.kind(own) == 'fence')
+
+
 def fills_on_ways(fm, ground, ways, other_tris, fill_tris):
     """S-3, measured as drawn: the fills to drop so that none stands on a cell one walks on or covers a way in. A cell
     is covered when half or more of its samples hold geometry between HIGH and head height (any height above HIGH on a
@@ -2252,7 +2260,12 @@ def opening_wanted(fm, entry):
     is a cell one walks on; None when that is not one side only."""
     cells = {tuple(c) for c in entry['cells']}
     sides = {(0, -1): 'up', (0, 1): 'down', (-1, 0): 'left', (1, 0): 'right'}
-    found = {sides[(dx, dz)] for x, z in cells for dx, dz in sides if (x + dx, z + dz) not in cells and area_rules.walkable(fm, x + dx, z + dz)}
+    # safari-entrance-left (1.3.1): the cells of an entry in one row (or column) are walked up to from across it: ground that goes on beside the row's end
+    # (the gap in the Safari Zone's south wall, (24, 30) beside (25..27, 30)) is no side to walk up from.
+    xs, zs = {c[0] for c in cells}, {c[1] for c in cells}
+    across = None if len(cells) < 2 else ((0, 1) if len(zs) == 1 else (1, 0) if len(xs) == 1 else None)     # the axis the cells do not run along
+    found = {sides[(dx, dz)] for x, z in cells for dx, dz in sides if (x + dx, z + dz) not in cells and area_rules.walkable(fm, x + dx, z + dz)
+             and (across is None or (abs(dx), abs(dz)) == across)}
     return next(iter(found)) if len(found) == 1 else None
 
 
@@ -5230,7 +5243,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     if stand:
         built = world_fit.building_cells(fm, world_fit.building_boxes([t for e in entries_out if e.get('building') for t in world_fit.glb_triangles(
             os.path.join(out, os.path.basename(e['path'])), materials=True)]))
-        entries_out.append(sevii_ground(mid, fm, models, stand[0]['rec'], lambda x, z: terrain.sample(res, grid, x, z), out, built, log))
+        entries_out.append(sevii_ground(mid, fm, models, stand[0]['rec'], lambda x, z: terrain.sample(res, grid, x, z), out, built, log, maps))
         rock_cells = made_rock_cells(fm, built)
     sea_levels = []      # R1b: the flat plane of each water file written for this map
     water_written = []   # the level each area water file was given, and whether the plateau rule (or a river's bank) lifted it: `record_water_levels`
@@ -5660,6 +5673,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             log(mid, 'fills dropped because they stood on a cell one walks on or over a way in:', len(dropped))
         if sources:
             glb_merge.merge(sources, fills_path)
+            cut_run = fence_fills_to_run(fills_path, fm, fill_ground)      # route8-fence-bits: a fence fill stays on its own cell run
+            if cut_run:
+                log(mid, 'fence fill triangles cut or dropped where they lay over a cell one walks on:', cut_run)
             lifted = decal_ground.conform(fills_path, fill_ground)    # BUG-37debd39: a shadow decal lies on the drawn ground, 2 cm over it
             if lifted:
                 log(mid, 'shadow decals laid on the ground:', lifted, 'vertices')
@@ -5814,14 +5830,21 @@ def sevii_wall_cell(fm, x, z, built=()):
     return fm['tiles'][z][x] == 'X' and (x, z) not in built and area_rules.fill_kind(fm, x, z) == 'rock'
 
 
-def sea_beyond_edge(fm):
-    """one-island-bank: `outside(x, z)` for cliff_mesh.mesh_faces: whether a cell outside the map is sea: the map's edge it lies past is half water or more (the sea goes on past the
+def sea_beyond_edge(fm, maps=None):
+    """one-island-slits: with `maps` (the world's maps) a cell past the border that a FireRed neighbour lets one walk on (area_rules.beyond_walked, one cell deep) is 'land' where the edge is
+    no sea: a rock cell of this map over the land of the next has a side there too, from its lid down to the ground (the Treasure Beach rock over One Island's grass left a hole of sky). The
+    neighbour's own files are never read (R1).
+    one-island-bank: `outside(x, z)` for cliff_mesh.mesh_faces: whether a cell outside the map is sea: the map's edge it lies past is half water or more (the sea goes on past the
     border: the ground past a sea border is sea). A rock cell on that edge then has a side to the sea, which stands down to the bed like any side beside water."""
     h, w = len(fm['tiles']), len(fm['tiles'][0])
     half = lambda cells: 2 * sum(1 for c in cells if c == 'W') >= len(cells)      # the edge is sea when half of its cells or more are water (a canyon's one pool is not a sea)
     edges = {'west': half([fm['tiles'][z][0] for z in range(h)]), 'east': half([fm['tiles'][z][w - 1] for z in range(h)]),
              'north': half(fm['tiles'][0]), 'south': half(fm['tiles'][h - 1])}
-    return lambda x, z: edges['west'] if x < 0 else edges['east'] if x >= w else edges['north'] if z < 0 else edges['south'] if z >= h else False
+    sea = lambda x, z: edges['west'] if x < 0 else edges['east'] if x >= w else edges['north'] if z < 0 else edges['south'] if z >= h else False
+    if not maps:
+        return sea
+    walked = area_rules.beyond_walked(fm, maps, 1)
+    return lambda x, z: True if sea(x, z) else (cliff_mesh.LAND if (x, z) in walked else False)
 
 
 def made_rock_cells(fm, built=()):
@@ -5830,7 +5853,7 @@ def made_rock_cells(fm, built=()):
     return [[x, z] for z in range(len(fm['tiles'])) for x in range(len(fm['tiles'][0])) if sevii_wall_cell(fm, x, z, built)]
 
 
-def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print):
+def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=None):
     """SV-3, SV-4 outdoors: the ground of a Sevii island map, one glb. Every cell one walks on stands on FireRed's ground (`ground`)
     in the donor's picture of the cell's class (stand_in.cell_class, stand_in.class_pictures) at the donor's own rate for it, a mesh
     per class; a blocked cell that is no rock (a tree's, a sign's, a fence's) is ground of the class most of its open neighbours have
@@ -5874,7 +5897,7 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print):
         plain_ = {(x, z, (dx, dz)) for z in range(h) for x in range(w) if rock(x, z) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)) if (x + dx, z + dz) in ways_}
         made_, meshes_, grid_ = cliff_mesh.mesh_faces(fm, ground, looks, rock, templates, made_faces=stand_in.made_faces, wall_runs=stand_in.wall_runs,
                                                       grass=lambda x_, z_: stand_in.cell_class(fm, x_, z_) == 'grass', plain=plain_,
-                                                      water=lambda x_, z_: fm['tiles'][z_][x_] == 'W', bed=SEA_LEVEL - SEA_BED_UNDER, outside=sea_beyond_edge(fm))      # BUG-6660a320: a side beside water stands down to the bed      # BUG-a30905d0: only a lowest band on grass wears the green piece
+                                                      water=lambda x_, z_: fm['tiles'][z_][x_] == 'W', bed=SEA_LEVEL - SEA_BED_UNDER, outside=sea_beyond_edge(fm, maps))      # BUG-6660a320: a side beside water stands down to the bed      # BUG-a30905d0: only a lowest band on grass wears the green piece
         log(f"{mid}: the walls are the donor's cliff pieces on one band grid: {grid_['n']} bands of {grid_['bh']:.3f} to the wall height, {grid_['steps']} sides between walls of two heights, {sum(len(v) for v in meshes_.values())} triangles")
     else:
         made_ = stand_in.terraced_faces(fm, ground, looks, rock)      # the donor has no cliff pieces: the hillside in terraces (made_faces' one face when it has one cliff picture)
@@ -6901,10 +6924,15 @@ def over_neighbour_pass(out, manifest, maps_, mids, log=print):
     for m in sorted(manifest):
         if (mids is not None and m not in mids) or m not in maps_ or (MAPS.get(m) or {}).get('released'):
             continue
-        if not any(c['map'] in maps_ for c in maps_[m].get('connections') or ()) or heights.get(m) is None:
+        if heights.get(m) is None:
             continue
         owners = {}
-        level_of = over_neighbour.levels(maps_[m], maps_, heights, owners=owners)
+        level_of = over_neighbour.levels(maps_[m], maps_, heights, owners=owners) if any(c['map'] in maps_ for c in maps_[m].get('connections') or ()) else {}
+        # route6-under-saffron: a map the game draws beside this one but FireRed does not connect (view_set): all of this map's pieces over its cells go
+        far = {}
+        for c, lv in over_neighbour.unconnected_levels(maps_[m], maps_, m, owners=far).items():
+            if c not in level_of:
+                level_of[c], owners[c] = lv, far[c]
         if not level_of:
             continue
         files = [os.path.join(out, os.path.basename(e['path'])) for e in manifest[m]['scenes']
@@ -6912,7 +6940,13 @@ def over_neighbour_pass(out, manifest, maps_, mids, log=print):
         cut, trees = 0, 0
         for nb in sorted(set(owners.values())):
             sub = {c: lv for c, lv in level_of.items() if owners[c] == nb}
-            n = sum(wet_rules.cut_ground(f, sub, which=seam_cut_material) for f in files)
+            far_nb = nb not in {c['map'] for c in maps_[m].get('connections') or ()}
+            if far_nb:
+                ground = wet_rules.GroundAt(files).at
+                for f in files:
+                    gone, _ = wet_rules.take_trees(f, sub, ground, kinds=('tree', 'hedge', 'boulder'))
+                    trees += len(gone)
+            n = sum(wet_rules.cut_ground(f, sub, which=(lambda own: True) if far_nb else seam_cut_material) for f in files)
             if n:
                 cut += n
                 ground = wet_rules.GroundAt(files).at
