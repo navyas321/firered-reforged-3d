@@ -63,36 +63,47 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Faults we know of:**
 
-- Maps: Grass lies in flat squares and sheets with straight or stepped edges on dirt and sand, with small pits in places, in Viridian City, Pallet Town and on Routes 3, 4, 14 and 22. Some slopes end in torn, jagged edges, as at Viridian City's west exit.
-- Maps: Some of Kanto's landmarks are not drawn as themselves: most of Cinnabar's Pokémon Mansion is missing, and some of Saffron City's gate houses are not there or stand as plain houses.
-- Maps: The end of a ledge is a torn brown wedge instead of a clean end, on Route 1.
-- Pallet Town: The bank wall beside the pond is two flat tones, not its own stone, and a flat lime slab lies at its foot.
-- Maps: Past the edge of some maps the sea ends in a hard straight line, or lies in flat sheets with straight seams, as seen from Vermilion City and Routes 12, 14 and 19.
-- Caves: Torn and folded pale sheets lie on the floor of Victory Road 1F, and loose tan sheets on the floors of Mt. Moon B1F and B2F.
-- Route 4: Beside the Mt. Moon gate the ground is a patchwork of torn brown and lime sheets.
-- Fuchsia City: A sunken trench with a dark striped face crosses the paving in front of the Pokémon Center, and a dark square pit with bare wood sides lies beside a pen.
-- Cerulean Cave: On 1F the grey floor shows flat sheets with straight edges, and some stairs are plain white.
-- Game: The game can still pause for a moment as you cross from one map into the next: it is meant to be shorter now, but that has not been measured on this version, and a short one can still show.
-- Caves: Seafoam Islands B3F: parts of the floor are steep plates with ragged edges.
+- Maps: Grass lies in flat squares and sheets with straight or stepped edges on dirt and sand, in Viridian City and on Routes 3, 4, 14, 19 and 22. Some slopes end in torn edges, as at Viridian City's west exit.
+- Maps: Most of Cinnabar's Pokémon Mansion is missing, and some of Saffron City's gate houses are missing or stand as plain houses.
+- Maps: Route 1: a ledge's end is a torn brown wedge. Short grooves and trenches cross a few paths beside ledges (Route 4, Route 22).
+- Pallet Town: The pond's bank wall is two flat tones, with a flat lime slab at its foot.
+- Maps: Past some maps' edges the sea ends in a hard straight line or lies in flat sheets with straight seams, as seen from Vermilion City and Routes 12, 14 and 19.
+- Caves: Torn, folded pale sheets lie on Victory Road 1F's floor, and loose tan sheets on Mt. Moon B1F and B2F.
+- Route 4: Torn brown and lime sheets patch the ground beside the Mt. Moon gate.
+- Fuchsia City: A sunken trench with a dark striped face crosses the paving before the Pokémon Center, and a dark square pit with bare wood sides lies beside a pen.
+- Cerulean Cave: 1F's grey floor shows flat straight-edged sheets, and some stairs are plain white.
+- Game: A short pause can still show as you cross between maps; it is meant to be shorter now, but that has not been measured on this version.
+- Caves: Seafoam Islands B3F: parts of the floor are steep, ragged plates.
 - Celadon City: At the fountain a large tan slab lies over the way and hides RED, and flat slabs fill the basin.
-- Maps: Saffron City's connection road: a flat sheet of grass slants up beside the road, and see-through sheets hang over the road near the camera.
+- Maps: Saffron City's connection road: a flat sheet of grass slants up beside the road, and see-through sheets hang over it near the camera.
 - Maps: Route 21: torn wedges of sand lie at the edges of the ground slabs.
 - Maps: Pewter City: rocks stand in front of the museum's door.
-- Maps: Saffron City: the row of houses south of the road is drawn as plain stand-in houses.
-- Maps: Route 8: at the west entrance a flat lawn lies over the ground and hides RED's feet.
-- Rooms: In the Pewter Museum's 1F a counter has a torn edge and one glass case shows only a dark lump; counters in Celadon Department Store 3F and the Indigo Plateau's Center are stacked thin sheets.
+- Maps: Saffron City: the houses south of the road are plain stand-ins.
+- Maps: Route 8: at the west entrance a flat lawn hides RED's feet. Flat lawn sheets can hang over a few other paths (Route 7).
+- Rooms: Pewter Museum 1F: a counter has a torn edge and one glass case is a dark lump. Counters in Celadon Department Store 3F and the Indigo Plateau's Center are stacked thin sheets.
+- Maps: Far land beside the sea (Bond Bridge, Water Path, Tanoby, Kindle Road) can show a flat edge with no wall down to the water.
+- Maps: Some gate arches (Route 10, Route 23) are filled with plank slabs.
+- Maps: Route 12's pier shows floating lime strips and small holes under the deck.
+- Maps: Route 16's east gate shows a dark standing slab and a loose fence rail near the Celadon border.
+- Maps: Some fences are drawn twice, with lone posts or loose rails.
+- Maps: Viridian Forest shows some tall bare trunks with no crowns.
+- Maps: Safari Zone East's hill foot is drawn as rows of lime rock lumps.
+- Sevii Islands: Some island pads show brown striped slabs in their banks, and some lawns have square notches beside water.
+- Rooms: Some furniture is a plain block or left out: the first-aid box beside the nurse, some machines, counters and plants, elevator doors, and a few things on the S.S. ANNE's deck.
+- Maps: Route 20: grey wedge sheets stand at the sea's horizon.
+- Maps: Vermilion City's quay: a torn orange wedge at the far end of the gangway, loose green cubes at its foot, and tile slabs lying over the quay.
 
 **Not built yet:**
 
-- Sevii Islands: Let's Go has no Sevii Islands, so they are made from Let's Go's pieces by rule. Their 67 caves (Mt. Ember's paths, the Ember Spa, Icefall Cave and the rest) take a Let's Go cave's floor and walls: rock walls two to three tiles high on the cells you cannot walk on, the floor cut in, and no ceiling. Berry Forest and Pattern Bush are simple ground with trees. Out of doors, the cells you cannot walk on are low, flat-topped blocks of cliff.
+- Sevii Islands: Made from Let's Go's pieces by rule, as Let's Go has none. Their 67 caves (Mt. Ember's paths, the Ember Spa, Icefall Cave and the rest) have a Let's Go cave's floor, rock walls two to three tiles high and no ceiling. Berry Forest and Pattern Bush are simple ground with trees. Outdoors, cells you cannot walk on are low, flat-topped cliff blocks.
 - Game: The help system, the quest log and Teachy TV are coming in a later version.
-- Battle: Seven kinds of Poké Ball look like the nearest-coloured ball (a NEST BALL looks like a PREMIER BALL) unless you also give Setup your Pokémon Brilliant Diamond files.
+- Battle: Seven kinds of Poké Ball look like the nearest-coloured ball (a NEST BALL like a PREMIER BALL) unless Setup has your Brilliant Diamond files.
 
 **Left out on purpose:**
 
-- Link: Cable Club trades and battles, the Union Room, the Trade Center and Colosseum rooms, wireless minigames, Berry Crush, Mystery Gift, the e-Reader trainers, and easy chat outside MAIL are left out; the Pokémon Centers' upstairs says so.
-- Pokémon: With the FireRed original rules, 206 of the 386 Pokémon cannot be obtained: they need Johto or Hoenn sources, a trade or the clock, none of which one FireRed cartridge has. The Modern rules reach all 386.
-- Pokémon: Galarian forms and 26 of the Mega Evolutions are left out.
+- Link: Cable Club trades and battles, the Union Room, the Trade Center and Colosseum rooms, wireless minigames, Berry Crush, Mystery Gift, the e-Reader trainers and easy chat outside MAIL. The Pokémon Centers' upstairs says so.
+- Pokémon: With the FireRed original rules, 206 of the 386 Pokémon cannot be obtained (they need Johto or Hoenn sources, a trade or the clock). The Modern rules reach all 386.
+- Pokémon: Galarian forms and 26 of the Mega Evolutions.
 
 ### What comes in 1.x
 
