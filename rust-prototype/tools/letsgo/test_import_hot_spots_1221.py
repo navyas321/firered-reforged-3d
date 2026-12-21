@@ -517,9 +517,9 @@ def test_placed_samples_in_arrays_give_the_old_sets_and_dy():
                 old = area_rules._placed_samples_py(parts, src, dst, k, plain, low, kx, kz, tall, both, walk)
                 new = area_rules._placed_samples(parts, src, dst, k, fro, low, kx, kz, tall, both, walk)
                 assert new == old
-                for a, b in zip(new, old):          # (the sets too: the same inserts, so the same order of the cells and the samples)
+                for a, b in zip(new, old):          # (the cells and the samples of each are sets: what reads them (counts, unions, sorted cells) does not depend on their order)
                     if isinstance(a, dict):
-                        assert list(a) == list(b) and all(list(a[c]) == list(b[c]) for c in a)
+                        assert set(a) == set(b) and all(a[c] == b[c] for c in a)
     finally:
         area_rules.STRICT_PLACED = was
 
@@ -783,3 +783,41 @@ if __name__ == '__main__':
         if n.startswith('test_'):
             fn()
             print('ok', n)
+
+
+def test_low_samples_many_gives_the_points_low_samples_gives_triangle_by_triangle():
+    # route16-long: the same sample points as the one-triangle function, over many triangles in arrays; edges of whole tenths (the lattice size sits on a
+    # whole number: the scalar function decides there), triangles at the edges of the band and wholly out of it, grounds of every height
+    import random
+    import numpy as np
+    import world_fit
+    rnd = random.Random(16)
+    tris, gs = [], []
+    for i in range(1500):
+        sc = rnd.choice([0.05, 0.3, 1.0, 3.0, 9.0])
+        x, z = rnd.uniform(-40, 40), rnd.uniform(-40, 40)
+        if i % 5 == 0:
+            ex = rnd.choice([0.1, 0.2, 0.3, 0.7, 1.0, 2.9, 4.8])     # whole-tenth edges
+            tri = [(x, rnd.uniform(0, 3), z), (x + ex, rnd.uniform(0, 3), z), (x, rnd.uniform(0, 3), z + ex)]
+        else:
+            tri = [(x + rnd.uniform(-sc, sc), rnd.uniform(-1, 4), z + rnd.uniform(-sc, sc)) for _ in range(3)]
+        g = rnd.choice([0.0, 0.25, 1.0, rnd.uniform(-1, 3)])
+        if i % 7 == 0:
+            tri = [(a, g + rnd.choice([world_fit.HIGH, world_fit.HEAD, 0.5]), c) for a, _, c in tri]      # exactly on the band's edges
+        top, bottom = max(v[1] for v in tri) - g, min(v[1] for v in tri) - g
+        if top > world_fit.HIGH and bottom < world_fit.HEAD:
+            tris.append(tri)
+            gs.append(g)
+    assert len(tris) > 500
+    sx, sz = world_fit.low_samples_many(np.array(tris, dtype=float), np.array(gs, dtype=float))
+    want = set()
+    for t, g in zip(tris, gs):
+        want |= world_fit.low_samples(t, g)
+    assert set(zip(sx.tolist(), sz.tolist())) == want
+    # triangle by triangle too (a point two triangles share is told twice, never lost): the counts per triangle add up
+    n = 0
+    for t, g in zip(tris, gs):
+        a, b = world_fit.low_samples_many(np.array([t], dtype=float), np.array([g], dtype=float))
+        assert set(zip(a.tolist(), b.tolist())) == world_fit.low_samples(t, g)
+        n += len(a)
+    assert n == len(sx)

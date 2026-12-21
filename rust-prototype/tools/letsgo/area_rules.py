@@ -1435,15 +1435,27 @@ def _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz, tall=Fals
         pick = np.nonzero(count)[0]
         if not len(pick):
             continue
+        if low_too:
+            # the triangles low_samples samples at all (it passes over one wholly at head height or above): every point of them in arrays, the same points
+            # (world_fit.low_samples_many); a cell's samples are a set, so the order they are put in does not matter to anything that reads them
+            band = pick[(above & (bottom < head))[pick]]
+            if len(band):
+                tri_xyz = np.stack([tx[band], ty[band], tz[band]], axis=2)
+                sx, sz = world_fit.low_samples_many(tri_xyz, g[band])
+                if len(sx):
+                    lo_x, lo_z = int(sx.min()), int(sz.min())
+                    width = int(sz.max()) - lo_z + 1
+                    for code in np.unique((sx - lo_x) * width + (sz - lo_z)).tolist():
+                        x, z = lo_x + code // width, lo_z + code % width
+                        samples.setdefault((x // sub, z // sub), set()).add((x, z))
         txs, tys, tzs = tx[pick].tolist(), ty[pick].tolist(), tz[pick].tolist()
-        for q, gq, tq, bq in zip(range(len(pick)), g[pick].tolist(), top[pick].tolist(), bottom[pick].tolist()):
+        for q, tq, bq in zip(range(len(pick)), top[pick].tolist(), bottom[pick].tolist()):
+            if not ((low_too and STRICT_PLACED and tq > high and bq <= overhead) or (over_too and tq > high)):
+                continue
             t = [(txs[q][0], tys[q][0], tzs[q][0]), (txs[q][1], tys[q][1], tzs[q][1]), (txs[q][2], tys[q][2], tzs[q][2])]
-            if low_too:
-                for sx, sz in world_fit.low_samples(t, gq):
+            if low_too and STRICT_PLACED and tq > high and bq <= overhead:
+                for sx, sz in world_fit.tri_samples(t):
                     samples.setdefault((sx // sub, sz // sub), set()).add((sx, sz))
-                if STRICT_PLACED and tq > high and bq <= overhead:
-                    for sx, sz in world_fit.tri_samples(t):
-                        samples.setdefault((sx // sub, sz // sub), set()).add((sx, sz))
             if over_too and tq > high:
                 for sx, sz in world_fit.tri_samples(t):
                     over.setdefault((sx // sub, sz // sub), set()).add((sx, sz))
