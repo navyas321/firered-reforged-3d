@@ -2207,7 +2207,12 @@ def opening_wanted(fm, entry):
     is a cell one walks on; None when that is not one side only."""
     cells = {tuple(c) for c in entry['cells']}
     sides = {(0, -1): 'up', (0, 1): 'down', (-1, 0): 'left', (1, 0): 'right'}
-    found = {sides[(dx, dz)] for x, z in cells for dx, dz in sides if (x + dx, z + dz) not in cells and area_rules.walkable(fm, x + dx, z + dz)}
+    # safari-entrance-left (1.3.1): the cells of an entry in one row (or column) are walked up to from across it: ground that goes on beside the row's end
+    # (the gap in the Safari Zone's south wall, (24, 30) beside (25..27, 30)) is no side to walk up from.
+    xs, zs = {c[0] for c in cells}, {c[1] for c in cells}
+    across = None if len(cells) < 2 else ((0, 1) if len(zs) == 1 else (1, 0) if len(xs) == 1 else None)     # the axis the cells do not run along
+    found = {sides[(dx, dz)] for x, z in cells for dx, dz in sides if (x + dx, z + dz) not in cells and area_rules.walkable(fm, x + dx, z + dz)
+             and (across is None or (abs(dx), abs(dz)) == across)}
     return next(iter(found)) if len(found) == 1 else None
 
 
