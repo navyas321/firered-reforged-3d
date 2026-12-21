@@ -830,3 +830,68 @@ def test_the_model_fence_row_is_what_the_shipped_files_say():
         if area_rules.fence_cells_a_model_fence_stands_on(fm, cover, tris):
             found.add(mid)
     assert sorted(found) == MODEL_FENCE_MAPS
+
+
+# --- vp-cobble-rest (D-1273, G3): a stone cell a Let's Go wall lies on gets no cube ----------------------------------------------------------
+
+def _stone_map(w=6):
+    fm = made_map(['X' * w] * 2, stone_metatiles=[7])
+    fm['cells'] = [7] * (w * 2)
+    return fm, [[0.0] * w for _ in range(2)]
+
+
+def test_a_stone_cell_a_model_wall_lies_on_is_covered_by_it_and_gets_no_cube():
+    # Viridian Forest (5..9,0..1) and 43 more cells: FireRed's wall cell, Let's Go's own cliff piece over part of it (cover under 0.5), the cube stood anyway.
+    fm, cover = _stone_map()
+    wall = ((0.9, 0.0), (1.4, 0.0), (0.9, 0.4))             # a piece over part of cell (1,0)
+    got = area_rules.stone_cells_a_model_wall_touches(fm, cover, [wall])
+    assert got == [(1, 0)], got
+
+
+def test_a_stone_cell_nothing_of_the_model_lies_on_keeps_its_cube():
+    fm, cover = _stone_map()
+    got = area_rules.stone_cells_a_model_wall_touches(fm, cover, [((0.9, 0.0), (1.4, 0.0), (0.9, 0.4))])
+    assert (0, 0) not in got and (2, 0) not in got and (5, 1) not in got, 'cells the piece is not on stay for the filler'
+    assert area_rules.stone_cells_a_model_wall_touches(fm, cover, []) == []
+
+
+def test_only_a_stone_cell_under_half_covered_is_named_and_a_piece_on_the_border_is_not_on_the_cell():
+    fm, cover = _stone_map()
+    cover[0][1] = 0.5
+    assert area_rules.stone_cells_a_model_wall_touches(fm, cover, [((0.9, 0.0), (1.4, 0.0), (0.9, 0.4))]) == []
+    cover[0][1] = 0.0
+    edge = ((1.5, 0.0), (1.9, 0.0), (1.5, 0.4))             # starts exactly on the border of cells 1 and 2: it is on cell 2 only
+    assert area_rules.stone_cells_a_model_wall_touches(fm, cover, [edge]) == [(2, 0)]
+    fm['cells'][0 * 6 + 3] = 8                              # a blocked cell of no stone metatile is no stone cell
+    assert (3, 0) not in area_rules.stone_cells_a_model_wall_touches(fm, cover, [((3.2, 0.0), (3.8, 0.0), (3.2, 0.4))])
+
+
+def test_the_shipped_forest_cells_a_rock_or_building_piece_lies_on_lose_their_cube():
+    """With the made files of a shipped install (FIRERED_SHIPPED_LETSGO): Viridian Forest has 59 stone cells under half covered; 43 have a rock- or
+    building-kind piece of the model on them, 16 do not ((2,5) (9,6) (9,7) (10,6..9) and the gate row (26..32,67..68))."""
+    import glob
+    import json
+    folder = os.environ.get('FIRERED_SHIPPED_LETSGO')
+    if not folder:
+        print('skipped: FIRERED_SHIPPED_LETSGO is not set: needs the made files of an install')
+        return
+    import register_areas
+    import scenery_kinds
+    fm = register_areas.world()['viridian_forest']
+    cover = json.load(open(os.path.join(folder, 'viridian_forest_height.json'), encoding='utf-8'))['cover']
+    tris = [tuple((v[0], v[2]) for v in t) for f in sorted(glob.glob(os.path.join(folder, 'viridian_forest_[0-9]*.glb')))
+            for p, m, t in world_fit.glb_triangles(f, materials=True) if scenery_kinds.kind(m) in ('rock', 'building') and not world_fit.walk_through(p)]
+    w = len(fm['tiles'][0])
+    stone = [(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row)
+             if c == 'X' and cover[z][x] < 0.5 and (fm['cells'][z * w + x] & 0x3ff) in set(fm['stone_metatiles'])]
+    got = set(area_rules.stone_cells_a_model_wall_touches(fm, cover, tris))
+    assert len(stone) == 59 and len(got) == 43, (len(stone), len(got))
+    assert not got & {(2, 5), (9, 6), (9, 7), (10, 6), (10, 7), (10, 8), (10, 9), (26, 67), (27, 68), (32, 68)}
+
+
+def test_the_stone_cells_row_names_the_maps_the_rule_reaches_in_the_shipped_files():
+    import json
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery')
+    row = json.load(open(os.path.join(root, 'stone-cells-a-model-wall-lies-on-get-no-cube.json'), encoding='utf-8'))
+    assert row['at'] == '1.2.2'
+    assert sorted(row['areas']) == ['celadon', 'viridian_forest'], 'read from shipped 1.2.1: celadon 21 cells, viridian_forest 43; no other map has one'
