@@ -20,9 +20,14 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **A fountain's basin is empty of stone.** Celadon City's fountain has no stone standing in it.
 - **A cave's stones have no grass on them.** Grass-topped rocks no longer stand in Seafoam Islands' ice, Mt. Moon and Diglett's Cave, on 14 cave maps.
 - **Cinnabar Island's Pokémon Mansion stands whole at its door,** all six groups of its parts, and Route 23's two colonnades along the path stay.
+- **Saffron City's four gate houses and three of its houses are their own buildings,** the ones Let's Go's model of the town holds, not stand-ins of other places' buildings; a house's props and paths go with the house they touch.
 - **Pier edges:** the walking surface of a pier ends on the deck's own edge, and no bank face shows under a deck's front, on Route 12, the S.S. Anne's dock and Vermilion City.
 - **Crossing between maps:** the ground of a map that comes into view beyond the new one is made a slice a frame, not all in the frame of the crossing, so the crossing's pause is meant to be shorter (not measured yet).
 - **A loading cover no longer lets a whole load reach the graphics card in one frame.** It is meant against the rare loss of the graphics device seen twice in picture runs; you should see nothing.
+
+**Items**
+
+- **The seven Poké Balls without a Let's Go model have FireRed's own colours:** the Safari, Net, Dive, Nest, Repeat, Timer and Luxury Balls no longer look like the nearest-coloured ball, with or without Brilliant Diamond's files.
 
 **Rooms**
 
@@ -32,7 +37,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 
 Your saves and settings are kept. Click **Update** in the new setup; these changes are in the made files, so Setup remakes what they touch from your own game files:
 
-- Maps: grass cards beside cut lawns, steps and paving past a map's edge, the ground beside a seam between two models, cave floors and the steps between their pieces, ledge ends, the lawn squares in dirt, the edges of holes, Celadon's fountain, the stones of caves, Cinnabar's Mansion, Route 23's colonnades and the piers' edges.
+- Maps: grass cards beside cut lawns, steps and paving past a map's edge, the ground beside a seam between two models, cave floors and the steps between their pieces, ledge ends, the lawn squares in dirt, the edges of holes, Celadon's fountain, the stones of caves, Cinnabar's Mansion, Saffron's houses and gate houses, the seven balls, Route 23's colonnades and the piers' edges.
 - Rooms: the Day Cares and the Fan Clubs' tables.
 
 ### What you get
