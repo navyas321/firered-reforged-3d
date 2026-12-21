@@ -5802,7 +5802,7 @@ def walls_without_no_cube(out, mid, cells, hj):
 
 def drawn_rock_cells(hj):
     """The cells a Let's Go rock is drawn on (the height file's `fill` entries of kind rock with `drawn`): a cell with a drawn stone has no cube under it."""
-    return {tuple(f['cell']) for f in hj.get('fill', []) if f.get('kind') == 'rock' and f.get('drawn')}
+    return {tuple(f['cell']) for f in hj.get('fill', []) if isinstance(f, dict) and f.get('kind') == 'rock' and f.get('drawn')}
 
 
 def write_walls(out, mids=None, log=print):
