@@ -343,8 +343,12 @@ impl Screen {
     pub(super) fn sendable(&self, slot: usize, session: &super::persistence::Session) -> bool {
         session.state.party.get(slot).is_some_and(|m| m.hp > 0 && !self.is_out(slot) && firered_native_prototype::battle::Mon::from_pokemon(&self.data, &session.data, m).is_ok())
     }
-    /// The pictures the foe's trainer is drawn from, in order: the person the battle is with, then the trainer's own picture.
+    /// The pictures the foe's trainer is drawn from, in order: the person the battle is with, then the trainer's own picture (the other way round for a class with a model of its own).
     pub fn foe_specs(&self) -> Vec<&str> {
+        // A class with a model of its own (people-models.json `own`: a BIRD KEEPER, not the ROCKER it walks as) is drawn by it, the person's picture second.
+        if self.trainer_pic.as_deref().is_some_and(|p| firered_native_prototype::people_models::table().is_own_class(p)) {
+            return [self.trainer_pic.as_deref(), self.trainer_graphics.as_deref()].into_iter().flatten().collect();
+        }
         [self.trainer_graphics.as_deref(), self.trainer_pic.as_deref()].into_iter().flatten().collect()
     }
     /// The picture of a double battle's second foe person (R-2 D-9), the one list of pictures `foe_trainer_key` reads.
@@ -3912,11 +3916,10 @@ mod tests {
             crate::battle_screen::engine_set_modern(modern);
             let engine = firered_native_prototype::engine::active().expect("the engine's data");
             // Left out: MOVE_UNAVAILABLE (a marker, no move); an added move under FireRed's rules (added_moves: Modern's tables alone hold it,
-            // and nothing offers it under FireRed's); and under Modern's, an added move the engine does not build yet (engine.rs ADDED_NOT_ON_ENGINE:
+            // and nothing offers it under FireRed's); and under Modern's, an added move the engine does not build yet (added_moves::NOT_ON_ENGINE (the one list):
             // it plays as "But it failed!" and is in neither battle table).
-            let not_on_engine: [&str; 0] = []; // engine.rs ADDED_NOT_ON_ENGINE (D-1280): every Gen 9 level-up move is built
             for (name, id) in s.data.ids.iter().filter(|(k, _)| k.starts_with("MOVE_") && k.as_str() != "MOVE_NONE" && k.as_str() != firered_native_prototype::engine::MOVE_UNAVAILABLE
-                && !(firered_native_prototype::added_moves::is_added(k) && (!modern || not_on_engine.contains(&k.as_str())))) {
+                && !(firered_native_prototype::added_moves::is_added(k) && (!modern || firered_native_prototype::added_moves::NOT_ON_ENGINE.contains(&k.as_str())))) {
                 let core = s.data.moves.get(id).map(|m| m.pp);
                 let screen = screen_data.move_data(name).map(|m| m.pp);
                 let eng = firered_native_prototype::engine::move_of(engine, name).ok().map(|m| m.pp);
