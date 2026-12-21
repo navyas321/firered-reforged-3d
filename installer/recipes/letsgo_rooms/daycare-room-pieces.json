@@ -1,0 +1,9 @@
+{
+  "id": "daycare-room-pieces",
+  "areas": [
+    "Route5_PokemonDayCare"
+  ],
+  "changes": "The Route 5 Day Care's windows wear their frame (the houses' window, not a bare black pane), its plant cells are one potted plant each (not a flat outdoor bush over the run), and its computer has its top (not Trainer Tower's machine standing out of the wall) and its cushioned table is a table (not plain blocks)",
+  "gains": "the Day Care with real windows, pot plants, a computer and a table",
+  "at": "1.3.1"
+}
