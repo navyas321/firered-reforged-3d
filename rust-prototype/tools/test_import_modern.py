@@ -341,6 +341,49 @@ def test_meltan_and_melmetal_are_read_from_the_pinned_rows_with_their_moves_left
     assert melmetal['abilities'] == ['Iron Fist'] and 'ironfist' in im.ADDED_ABILITIES
 
 
+def test_every_kind_learns_by_the_newest_list_it_has_d_1277():
+    """D-1277: every kind numbered 1 to 386 (no forms) takes the newest games' level-up list it has, Scarlet/Violet's, else Sword/Shield's, else
+    Brilliant Diamond's, else Gen 7's, named per kind; a move the game lacks is left out and listed; the starters' override stays on top."""
+    dex_text = "export const Pokedex = {\n" + "".join(
+        f'\t{k}: {{\n\t\tnum: {n},\n\t\tname: "{k}",\n{extra}\t}},\n' for k, n, extra in (
+            ('charmander', 4, ''), ('pidgey', 16, ''), ('zubat', 41, ''), ('weedle', 13, ''), ('ditto', 132, ''),
+            ('chikorita', 152, ''), ('pikachustarter', 25, '\t\tforme: "Starter",\n'), ('melmetal', 809, ''))) + "};\n"
+    def learn(rows):
+        return "export const Learnsets = {\n" + "".join(
+            f'\t{k}: {{\n\t\tlearnset: {{\n' + "".join(f'\t\t\t{m}: [{", ".join(chr(34) + w + chr(34) for w in ways)}],\n' for m, ways in moves.items()) + '\t\t},\n\t},\n'
+            for k, moves in rows.items()) + "};\n"
+    main = learn({
+        'charmander': {'scratch': ['9L1', '8L1'], 'ember': ['9L4', '7L7'], 'wavecrash': ['9L30']},
+        'pidgey': {'tackle': ['9L1', '8L1'], 'gust': ['8L5', '7L5'], 'wingattack': ['9L0']},
+        'zubat': {'leechlife': ['8L1', '7L1'], 'supersonic': ['8L4', '7M']},
+        'weedle': {'poisonsting': ['7L1'], 'stringshot': ['7L1'], 'bugbite': ['8M']},
+        'ditto': {'transform': ['9L1']},
+        'chikorita': {'tackle': ['9L1'], 'razorleaf': ['9L12', '7L12']},
+        'pikachustarter': {'tackle': ['9L1']},
+        'melmetal': {'tackle': ['9L1']},
+    })
+    bdsp = learn({'weedle': {'poisonsting': ['8L1'], 'stringshot': ['8L1'], 'bugbite': ['8L15']}, 'zubat': {'bite': ['8L9']}})
+    with tempfile.TemporaryDirectory() as d:
+        src = pathlib.Path(d)
+        (src / 'data/mods/gen8bdsp').mkdir(parents=True)
+        (src / 'data/learnsets.ts').write_text(main, encoding='utf-8')
+        (src / 'data/mods/gen8bdsp/learnsets.ts').write_text(bdsp, encoding='utf-8')
+        dex = im.rows(dex_text)
+        species = {f'SPECIES_{k.upper()}': {'showdown': k} for k in ('charmander', 'pidgey', 'zubat', 'weedle', 'ditto', 'chikorita', 'pikachustarter', 'melmetal')}
+        fire = ['MOVE_NONE', 'MOVE_SCRATCH', 'MOVE_EMBER', 'MOVE_TACKLE', 'MOVE_GUST', 'MOVE_WING_ATTACK', 'MOVE_LEECH_LIFE', 'MOVE_SUPERSONIC', 'MOVE_POISON_STING',
+                'MOVE_STRING_SHOT', 'MOVE_TRANSFORM', 'MOVE_RAZOR_LEAF', 'MOVE_BITE']
+        out, left, sources = im.newest_level_up(src, dex, species, fire, {'bugbite': {}} and {'MOVE_BUG_BITE': {'showdown': 'bugbite'}})
+    assert sorted(out) == ['SPECIES_CHARMANDER', 'SPECIES_CHIKORITA', 'SPECIES_DITTO', 'SPECIES_PIDGEY', 'SPECIES_WEEDLE', 'SPECIES_ZUBAT'], 'kinds 1 to 386, no forms'
+    assert sources == {'SPECIES_CHARMANDER': 'Scarlet/Violet', 'SPECIES_CHIKORITA': 'Scarlet/Violet', 'SPECIES_DITTO': 'Scarlet/Violet', 'SPECIES_PIDGEY': 'Scarlet/Violet',
+                       'SPECIES_ZUBAT': 'Sword/Shield', 'SPECIES_WEEDLE': 'Brilliant Diamond/Shining Pearl'}, sources
+    assert out['SPECIES_CHARMANDER'] == [[1, 'MOVE_SCRATCH'], [4, 'MOVE_EMBER'], [10, 'MOVE_METAL_CLAW']], 'the newest list, wave crash left out, the override on top'
+    assert left == [['SPECIES_CHARMANDER', 'wavecrash']], left
+    assert out['SPECIES_PIDGEY'] == [[1, 'MOVE_TACKLE'], [1, 'MOVE_WING_ATTACK']], 'a kind with a Gen 9 list takes only it (GUST is Gen 8 and 7 only)'
+    assert out['SPECIES_ZUBAT'] == [[1, 'MOVE_LEECH_LIFE'], [4, 'MOVE_SUPERSONIC']], "Sword/Shield's, not Brilliant Diamond's BITE"
+    assert out['SPECIES_WEEDLE'] == [[1, 'MOVE_POISON_STING'], [1, 'MOVE_STRING_SHOT'], [15, 'MOVE_BUG_BITE']], "Brilliant Diamond's, not Gen 7's"
+    assert out['SPECIES_CHIKORITA'] == [[1, 'MOVE_TACKLE'], [12, 'MOVE_RAZOR_LEAF']], 'a kind above 151 takes the newest list too'
+
+
 def test_an_import_that_changes_nothing_leaves_the_files_it_writes_alone():
     """A build or a run that changes nothing must not change a tracked file: a file holding the text already (with the CRLF a checkout makes)
     is not rewritten, so git does not list it; a file that differs is written, with LF."""
