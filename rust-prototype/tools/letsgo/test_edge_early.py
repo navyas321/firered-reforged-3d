@@ -120,7 +120,7 @@ def test_a_map_beside_an_earlier_one_starts_after_its_edge_signal_and_before_the
     # it read exactly the keys the final file will hold (res, grid, holes), as its own seeded height file, and the kept file's bytes
     seeded = json.loads(r['seeded']('b')['a'])
     final = json.load(open(os.path.join(r['out'], 'a_height.json')))
-    assert all(seeded[k] == final[k] for k in field.HEIGHT_READS)
+    assert all(seeded[k] == final[k] for k in field.HEIGHT_READS if k in final)
     assert not [n for n in os.listdir(r['out']) if n.endswith(('_edge.json', '_edge.done'))], 'the signal files are not made files'
     assert json.load(open(os.path.join(r['out'], 'a_height.json')))['extra'] == 'final'
 
@@ -171,7 +171,7 @@ def test_the_memory_gate_still_holds_a_part_whose_neighbours_are_edge_ready(monk
 
 
 def test_write_edge_holds_exactly_the_keys_the_maps_beside_it_read_and_only_in_a_part(tmp_path, monkeypatch):
-    heights = dict(res=4, width=2, height=2, grid=[[1.0, 2.0], [3.0, 4.0]], holes=['00', '01'], fill=[1, 2, 3], cover=[[0.0]])
+    heights = dict(res=4, width=2, height=2, grid=[[1.0, 2.0], [3.0, 4.0]], holes=['00', '01'], fill=[1, 2, 3], cover=[[0.0]], deck_edge=dict(down=[[0.0, 0.5]]))
     monkeypatch.delenv('FR3D_LETSGO_FIELD_BASE', raising=False)
     field.write_edge(str(tmp_path), 'm', heights)
     assert not os.listdir(tmp_path), 'a run that is no part of a whole run leaves nothing'

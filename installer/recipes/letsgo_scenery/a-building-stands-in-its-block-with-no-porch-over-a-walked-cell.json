@@ -1,0 +1,25 @@
+{
+  "id": "a-building-stands-in-its-block-with-no-porch-over-a-walked-cell",
+  "areas": [
+    "celadon",
+    "five_island",
+    "fuchsia",
+    "pallet",
+    "pewter",
+    "route10",
+    "route15",
+    "route16",
+    "route18",
+    "route2",
+    "route5",
+    "route8",
+    "saffron",
+    "seven_island",
+    "six_island",
+    "tanoby_ruins",
+    "viridian"
+  ],
+  "changes": "A gate house, house or shop stood with a porch, steps or a front wall that reached over cells you walk on in front of its door. A porch or steps beyond the door's wall that stands over such a cell is no longer drawn; a building whose front still reaches over one slides up to half a cell back into its block, its door with it. No building is cut or hidden.",
+  "gains": "gate houses and houses whose fronts leave the path in front of them free",
+  "at": "1.3.1"
+}

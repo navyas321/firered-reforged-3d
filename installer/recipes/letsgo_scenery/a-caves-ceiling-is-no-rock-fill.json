@@ -1,0 +1,12 @@
+{
+  "id": "a-caves-ceiling-is-no-rock-fill",
+  "areas": [
+    "seafoam_islands_1f",
+    "seafoam_islands_b1f",
+    "seafoam_islands_b2f",
+    "seafoam_islands_b3f"
+  ],
+  "changes": "Seafoam Islands' roof pieces (the model's own ceiling) were taken as rocks to stand on the cave's blocked cells, so jagged slabs and cubes of the roof stood on the floor. A piece drawn wholly in a cave's ceiling picture is no rock fill any more.",
+  "gains": "no slab or cube of the cave's roof stands on the floor of Seafoam Islands 1F, B1F, B2F and B3F",
+  "at": "1.3.1"
+}

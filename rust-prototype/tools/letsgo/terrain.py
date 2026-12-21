@@ -111,14 +111,90 @@ STAND_TOL = 0.05      # a tile: how far the model's own surface may stand off th
 STAND_NORMAL = 0.5    # the y of a unit normal from which a face is stood on (a ramp), not a wall
 
 
-def stood_on(m, root, width, height, res, grid, offset=0.0, tol=STAND_TOL, cave=False):
+def stood_on(m, root, width, height, res, grid, offset=0.0, tol=STAND_TOL, cave=False, soil=None):
     """holes-paving: the samples (a boolean grid, rows of the map's sample grid) that a model's own up-facing ground surface (what `heightmap` is made of: ground,
     paving, rock outside a cave; never a roof, a prop's top or a deck) covers at the height the game walks on there: `grid` (the game's height of each sample)
     within `tol` of the surface's height + `offset` (the model's move onto the map). Such a sample is no hole: the model's surface stays and the game lays no
-    ground (no grass, no terrace face) over it. A prop's fill is no ground (SF-5c). Not for a cave (its floor is bent or levelled by its own rules)."""
+    ground (no grass, no terrace face) over it. A prop's fill is no ground (SF-5c). Not for a cave (its floor is bent or levelled by its own rules).
+    route4-ground: `soil(x, z)` (ground_pictures.path_weight of the map) over 0 is where the game lays a path's dirt: a lawn (scenery_kinds.is_grass) there covers
+    nothing, so the sample stays the game's (FireRed's cell decides the picture, D-1007); paving and stone cover whatever the cell."""
     tx, tz, s = root
     W, H = width * res, height * res
     out = [[False] * W for _ in range(H)]
+    fills = prop_fill_vertices(m, root, cave)
+    for gi, grp in enumerate(m['groups']):
+        mesh = m['meshes'][grp['mesh']]
+        n, cols = decode_vertices(mesh)
+        pts = np.array([(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]], dtype=np.float32)
+        fill = fills.get(gi, ())
+        for poly in mesh['polys']:
+            name = m['materials'][poly['material']]['name'] or ''
+            if not is_ground(name, cave) or _statue(m, grp, name):
+                continue
+            lawn = soil is not None and scenery_kinds.is_grass(name.split('|')[0])
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                if f[t] in fill:
+                    continue
+                a, b, c = pts[f[t]], pts[f[t + 1]], pts[f[t + 2]]
+                if signed_normal_y((a, b, c)) < STAND_NORMAL:
+                    continue
+                for j, i, y in cover(a, b, c, res, W, H):
+                    if lawn and soil(((i + 0.5) / res) - 0.5, ((j + 0.5) / res) - 0.5) > 0.0:
+                        continue
+                    if abs(grid[j][i] - (y + offset)) <= tol:
+                        out[j][i] = True
+    return out
+
+
+def soil_weights(m, root, width, height, res, cave=False, channel=0):
+    """hole-picture: for each grid sample (rows of the map's sample grid) the soil weight of the model's own ground at the sample's middle, 0 to 9 (the vertex
+    colour's `channel`, red, as gf2glb reads it for the soil layer: 0 the lawn's 0.17, 9 whole dirt), or None where the model's up-facing ground surface does not
+    cover it. The topmost surface wins where two lie over each other. The same surface `stood_on` and `heightmap` read (ground, paving, outdoor rock; a prop's fill
+    and a statue are no ground). The game draws the picture of a hole sample from this, so a hole wears what the model's own ground showed there."""
+    tx, tz, s = root
+    W, H = width * res, height * res
+    top = [[None] * W for _ in range(H)]
+    out = [[None] * W for _ in range(H)]
+    fills = prop_fill_vertices(m, root, cave)
+    for gi, grp in enumerate(m['groups']):
+        mesh = m['meshes'][grp['mesh']]
+        n, cols = decode_vertices(mesh)
+        if 7 not in cols:
+            continue
+        pts = np.array([(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]], dtype=np.float32)
+        weight = [c[channel] / 255.0 for c in cols[7]]
+        fill = fills.get(gi, ())
+        for poly in mesh['polys']:
+            name = m['materials'][poly['material']]['name'] or ''
+            if not is_ground(name, cave) or _statue(m, grp, name):
+                continue
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                if f[t] in fill:
+                    continue
+                ids = f[t:t + 3]
+                a, b, c = pts[ids[0]], pts[ids[1]], pts[ids[2]]
+                if signed_normal_y((a, b, c)) < STAND_NORMAL:
+                    continue
+                # cover() gives the height; the weight is the same barycentric blend, so it is read through three covers of the corners' own values
+                wa, wb, wc = (weight[v] for v in ids)
+                for (j, i, y), (_, _, k) in zip(cover(a, b, c, res, W, H), cover((a[0], wa, a[2]), (b[0], wb, b[2]), (c[0], wc, c[2]), res, W, H)):
+                    if top[j][i] is None or y > top[j][i]:
+                        top[j][i] = y
+                        out[j][i] = max(0, min(9, int(round(k * 9))))
+    return out
+
+
+def stand_off(m, root, width, height, res, grid, offset=0.0, cave=False):
+    """ground-holes-uncut: per sample (a grid of rows) `(off, over)` or None. `off`: how far the walked height `grid` stands from the nearest up-facing
+    ground face of the model (the faces `stood_on` reads: ground, paving, rock outside a cave; a prop's fill, a statue, a wall and a roof are none) at
+    the face's height + `offset`; `over`: how far the highest such face stands over the walked height (negative when all lie under it). None where no
+    face covers the sample."""
+    tx, tz, s = root
+    W, H = width * res, height * res
+    nearest = [[None] * W for _ in range(H)]
+    highest = [[None] * W for _ in range(H)]
     fills = prop_fill_vertices(m, root, cave)
     for gi, grp in enumerate(m['groups']):
         mesh = m['meshes'][grp['mesh']]
@@ -137,9 +213,13 @@ def stood_on(m, root, width, height, res, grid, offset=0.0, tol=STAND_TOL, cave=
                 if signed_normal_y((a, b, c)) < STAND_NORMAL:
                     continue
                 for j, i, y in cover(a, b, c, res, W, H):
-                    if abs(grid[j][i] - (y + offset)) <= tol:
-                        out[j][i] = True
-    return out
+                    d = abs(grid[j][i] - (y + offset))
+                    if nearest[j][i] is None or d < nearest[j][i]:
+                        nearest[j][i] = d
+                    o = (y + offset) - grid[j][i]
+                    if highest[j][i] is None or o > highest[j][i]:
+                        highest[j][i] = o
+    return [[None if nearest[j][i] is None else (nearest[j][i], highest[j][i]) for i in range(W)] for j in range(H)]
 
 
 def wall_keys_that_go(m, root, cave, covered):
@@ -168,6 +248,34 @@ def wall_keys_that_go(m, root, cave, covered):
                 tris.append([(raw[v][0] * s + tx, raw[v][1] * s, raw[v][2] * s + tz) for v in ids])
                 keys.append(area_rules.tri_key(sum(raw[v][0] for v in ids) / 3, sum(raw[v][2] for v in ids) / 3, max(raw[v][1] for v in ids)))
     return {keys[i] for i in ground_cut.walls_that_go(tris, covered)}
+
+
+def islet_keys_that_go(m, root, cave, in_water):
+    """route21-shards: the keys (`area_rules.tri_key`, model units: what `drop` is told) of the ground model's triangles in a piece that stands on water cells only
+    (`ground_cut.islet_groups_that_go`). The triangles judged are the ones `wall_keys_that_go` reads."""
+    import area_rules
+    import ground_cut
+    tx, tz, s = root
+    fills = prop_fill_vertices(m, root, cave)
+    tris, keys, names = [], [], []
+    for gi, grp in enumerate(m['groups']):
+        mesh = m['meshes'][grp['mesh']]
+        n, cols = decode_vertices(mesh)
+        raw = cols[0]
+        fill = fills.get(gi, ())
+        for poly in mesh['polys']:
+            name = m['materials'][poly['material']]['name'] or ''
+            if not is_ground(name, cave) or _statue(m, grp, name):
+                continue
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                if f[t] in fill:
+                    continue
+                ids = f[t:t + 3]
+                tris.append([(raw[v][0] * s + tx, raw[v][1] * s, raw[v][2] * s + tz) for v in ids])
+                keys.append(area_rules.tri_key(sum(raw[v][0] for v in ids) / 3, sum(raw[v][2] for v in ids) / 3, max(raw[v][1] for v in ids)))
+                names.append(name)
+    return {keys[i] for i in ground_cut.islet_groups_that_go(tris, names, in_water)}
 
 
 def heightmap(m, root, width, height, res=4, holes=False, cave=False, along_rows=False, walkable=None, floor=None):
@@ -452,6 +560,23 @@ def wall_cells(m, root, cells):
                 for c in want - out:
                     if _holds(tri, c[0], c[1]):
                         out.add(c)
+    return out
+
+
+def cliff_triangles(m, root, prefix):
+    """ledge-face-seen: the triangles ((x, y, z) points, in tiles) of the model `m` (at `root`) whose material is named `prefix`... (Let's Go's cliff pieces), as the
+    scene written from it will hold them: the ledge cells a piece covers are known before the ground is shaped (`ledge_rule.spanning_ledge_cells`)."""
+    tx, tz, s = root
+    out = []
+    for grp in m['groups']:
+        mesh = m['meshes'][grp['mesh']]
+        n, cols = decode_vertices(mesh)
+        for poly in mesh['polys']:
+            if not (m['materials'][poly['material']]['name'] or '').startswith(prefix):
+                continue
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                out.append([(cols[0][v][0] * s + tx, cols[0][v][1] * s, cols[0][v][2] * s + tz) for v in f[t:t + 3]])
     return out
 
 

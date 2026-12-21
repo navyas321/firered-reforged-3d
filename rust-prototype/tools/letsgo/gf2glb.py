@@ -608,11 +608,16 @@ def _masked_blend_texture(m, mat, texdir):
             masks.append(n)
     if len(masks) != 1:
         return None
-    name = '%s__%s__mask' % (base_n, masks[0])
+    name = '%s__%s__maskmean' % (base_n, masks[0])
     path = os.path.join(texdir, name + '.png')
     if not os.path.exists(path):
         mk = Image.open(os.path.join(texdir, masks[0] + '.png')).convert('RGBA')
-        base = Image.open(os.path.join(texdir, base_n + '.png')).convert('RGB').resize(mk.size)
+        # The card reads this picture by its SECOND coordinates (the mask's: inside the card they are one point, round its rim a strip, see
+        # `decor` in convert), while the soil is laid by the first set (tile coordinates). One picture cannot be read by both, and the soil
+        # picture stretched under the mask's coordinates drew the card's inside as one texel of it (a flat pale sheet on the ground):
+        # the card takes the soil's mean colour, as the cut cards and tufts take their grass's.
+        mean = Image.open(os.path.join(texdir, base_n + '.png')).convert('RGB').resize((1, 1), Image.BOX).getpixel((0, 0))
+        base = Image.new('RGB', mk.size, mean)
         base.putalpha(mk.getchannel('A'))
         save_picture(base, path)
     return name
@@ -644,6 +649,27 @@ def _cut_card_texture(m, mat, texdir):
         out.putalpha(shape.getchannel('A'))
         save_picture(out.transpose(Image.FLIP_TOP_BOTTOM), path)
     return name
+
+
+def mask_alpha_at(png_path):
+    """A reader of a baked mask picture's alpha: f(u, v) -> 0..255 at the model's second coordinates (V from the picture's bottom, repeating), as the
+    game turns and reads them (letsgo_material `picture_turn`)."""
+    from PIL import Image
+    a = Image.open(png_path).convert('RGBA').getchannel('A')
+    w, hgt = a.size
+    return lambda u, v: a.getpixel((int((u % 1.0) * w) % w, min(hgt - 1, int((1.0 - (v % 1.0)) * hgt))))
+
+
+def split_mask_card(idx, uv2, alpha_at, solid=250):
+    """The triangles (a flat list of vertex numbers, three to a triangle) of a blended soil card, split in two: the inside, whose three corners read ONE point of
+    the mask (`uv2(vertex)`: the model's second coordinates) and that point is solid, and the rim, the rest. The inside is plain soil laid by the first
+    coordinates like the ground round it; only the rim needs the mask. Returns (inside, rim)."""
+    inside, rim = [], []
+    for k in range(0, len(idx) - 2, 3):
+        tri = idx[k:k + 3]
+        pts = [tuple(round(c, 4) for c in uv2(v)[:2]) for v in tri]
+        (inside if pts[0] == pts[1] == pts[2] and alpha_at(*pts[0]) >= solid else rim).extend(tri)
+    return inside, rim
 
 
 def decoration_texture(m, mat, texdir):
@@ -1289,6 +1315,71 @@ def cut_outside_squares(xz, squares):
     return [[tuple(float(w) for w in ws) for ws in poly] for poly in pieces], True
 
 
+def split_by_squares(xz, squares):
+    """paving-holes-laid: the triangle with corners `xz` ((x, z) each) cut along `squares` ((x0, x1, z0, z1) each, disjoint): (inside, outside), two lists of
+    convex pieces as in `cut_outside_squares` (barycentric weight triples over the corners), `inside` the parts that lie in a square, `outside` the
+    rest. Every piece has an area; the arithmetic is exact. A triangle no square covers any area of is one outside piece."""
+    from fractions import Fraction as F
+    fxz = [(float(x), float(z)) for x, z in xz]
+    squares = [sq for sq in squares if not square_misses(fxz, sq)]
+    outside, changed = cut_outside_squares(xz, squares) if squares else ([[(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]], False)
+    if not changed:
+        return [], outside
+    exz = [(F(x), F(z)) for x, z in xz]
+    one, zero = F(1), F(0)
+    inside = []
+    for x0, x1, z0, z1 in squares:
+        x0, x1, z0, z1 = F(x0), F(x1), F(z0), F(z1)
+        poly = [(one, zero, zero), (zero, one, zero), (zero, zero, one)]
+        for f in (lambda x, z: x - x0, lambda x, z: x1 - x, lambda x, z: z - z0, lambda x, z: z1 - z):
+            poly = _keep_side(poly, exz, f)
+            if len(poly) < 3:
+                break
+        if len(poly) >= 3 and _poly_area(poly, exz) > 0:
+            inside.append([tuple(float(w) for w in ws) for ws in poly])
+    return inside, outside
+
+
+def lay_ground_faces(polys, names, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old, lay, skip):
+    """paving-holes-laid: a paving or stone face (material `lay['ground'](name)`, normal y of at least `lay['up']`, not `skip(poly index, first index, corners)`)
+    that lies over laid ground (`lay['squares']`, model units) is cut at every laid sample's lines, all its pieces kept; a vertex strictly inside the laid ground
+    (`lay['y'](x, z)` a height, not None) takes that height, a vertex on the outline keeps its own (no slit against the ground beside it). Returns {(poly, first
+    index): [triangles of vertex ids]}; `pos` gets the new vertices (and the moved heights)."""
+    bounds = square_bounds(lay['squares'])
+    ground_v, other_v = set(), set()
+    for poly, name in zip(polys, names):
+        (ground_v if lay['ground'](name) else other_v).update(poly['faces'])
+    touched, opened = set(), {}
+    for pi, (poly, name) in enumerate(zip(polys, names)):
+        if not lay['ground'](name):
+            continue
+        f = poly['faces']
+        for t in range(0, len(f) - 2, 3):
+            tri = (f[t], f[t + 1], f[t + 2])
+            if skip(pi, t, tri) or sum(nrm[v][1] for v in tri) / 3 < lay['up']:
+                continue
+            xz = [(pos[v][0], pos[v][2]) for v in tri]
+            near = squares_near(lay['squares'], bounds, xz)
+            if not near:
+                continue
+            inside_p, outside_p = split_by_squares(xz, near)
+            if not inside_p:
+                continue
+            out_tris = []
+            for piece in inside_p + outside_p:
+                ids = [mix_vertex(tri, ws, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old) for ws in piece]
+                touched.update(ids)
+                out_tris.extend((ids[0], ids[k], ids[k + 1]) for k in range(1, len(ids) - 1))
+            opened[(pi, t)] = out_tris
+    for v in touched:
+        if v < n_old and (v not in ground_v or v in other_v):
+            continue
+        y = lay['y'](pos[v][0], pos[v][2])
+        if y is not None:
+            pos[v] = (pos[v][0], y, pos[v][2])
+    return opened
+
+
 def clip_below(ys, line):
     """viridian-canopy: the part of a triangle (corner heights `ys`) at or under the height `line`, as one polygon of barycentric weights of its
     corners (the corner itself where it lies under, a new point on the edge where the edge crosses the line), [] when it lies wholly over."""
@@ -1365,7 +1456,7 @@ def two_sided(mat, mask):
 
 
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, water_lift=None, shift=None,
-            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, stand=None, authored=None, cut=None, band=None, band_ground=None, crowns=True,
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, stand=None, authored=None, cut=None, band=None, band_ground=None, lay=None, crowns=True,
             under=None, bridge_band=None, seat_moves_only=False, rock_all=False, water_to=None, water_level=None, tree_clip=None):
     """cut(material, ((x, z) of the three corners in model units)) -> None (the face is drawn whole) or the polygons of it to draw, each a list of
     barycentric weights of the corners ([] draws none): the face is replaced by those pieces, their vertices made between the corners' own
@@ -1794,6 +1885,10 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                         continue
                     pieces = clip_below([cols[0][a][1], cols[0][b2][1], cols[0][c][1]], line)
                     face_cuts[(pi, t)] = cut_face_triangles(pieces, (a, b2, c), lambda ids, w: mix_vertex(ids, w, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old))
+        if lay is not None and lay['squares']:
+            # paving-holes-laid (lay_ground_faces): the paving over laid ground is cut at every laid sample's lines and laid on the walked height
+            opened.update(lay_ground_faces(mesh['polys'], [mt['name'] or '' for mt in m['materials']], pos, nrm, colr, uv_ext, col_ext, src_cols, n_old, lay,
+                                           lambda pi, t, tri: tri[0] in gone or (pi, t) in flagged or (pi, t) in cuts or (pi, t) in opened))
         pa = g.acc(pos, 'VEC3', minmax=True)
         na = g.acc(nrm, 'VEC3')
         mask = light_mask(m, mesh, cols, texdir)
@@ -1885,15 +1980,26 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         primitives = []
         # C44: a fence's posts and rails are one primitive each fence, never one for every fence of the area.
         pieces = []
+        plain = set()      # pieces that are the inside of a blended soil card: plain soil by the first coordinates, no mask (split_mask_card)
         for (mi, s, uvt), idx in prims.items():
             if 'fence' in (m['materials'][mi]['name'] or '').lower() or 'fance' in (m['materials'][mi]['name'] or '').lower():
                 pieces.extend(((mi, s, uvt), unit) for unit in fence_units(pos, idx))
             else:
-                pieces.append(((mi, s, uvt), idx))
-        for (mi, s, uvt), idx in pieces:
+                inner = None
+                if 4 in cols and (m['materials'][mi]['shader'] or '') == 'FieldGrassShader02' and m['materials'][mi].get('values', {}).get('BlendMode', 0) == 5:
+                    bake = decoration_texture(m, m['materials'][mi], texdir)
+                    if bake and bake.endswith('__maskmean'):
+                        uv_src = list(cols[4]) + uv_ext.get(4, [])
+                        inner, idx = split_mask_card(idx, lambda v, u_=uv_src: u_[v], mask_alpha_at(os.path.join(texdir, bake + '.png')))
+                if inner:
+                    pieces.append(((mi, s, uvt), inner))
+                    plain.add(len(pieces) - 1)
+                if idx:
+                    pieces.append(((mi, s, uvt), idx))
+        for pn, ((mi, s, uvt), idx) in enumerate(pieces):
             mat = m['materials'][mi]
             tn = tree_texture(m, mat, texdir) if s == 'TREE' else (tex_name(m, mat, s) if s else None)
-            decor = decoration_texture(m, mat, texdir)     # S-18: a card whose shape is its own alpha picture
+            decor = None if pn in plain else decoration_texture(m, mat, texdir)     # S-18: a card whose shape is its own alpha picture
             if decor and reads_second_set(decor) and 4 not in cols:
                 decor = None                               # BL-3289: no second coordinates to read the atlas by
             if decor:

@@ -185,9 +185,19 @@ def placed(entry, plan_piece, kind_class, glb_dir, cache, world_map=None, plan_p
     tx, tz = (x0 + x1) / 2, (z0 + z1) / 2
     tiles = None
     if art.get("repeat") and kind_class == "piece":
-        nw, nd = max(1, round(want_w / max(size[0], 0.01))), max(1, round(want_d / max(size[2], 0.01)))
-        sx, sz = min(1.0, want_w / nw / max(size[0], 0.01)), min(1.0, want_d / nd / max(size[2], 0.01))
-        tiles = (nw, nd, want_w, want_d, size)
+        # ROOM-PIECES K5 (rooms.rs run_layout): whole pieces at true size along the run, centred; the older slot layout where not one whole piece fits.
+        along_x = want_w >= want_d
+        la, lb, pa, pb = (want_w, want_d, size[0], size[2]) if along_x else (want_d, want_w, size[2], size[0])
+        na = int((la + 0.02) // max(pa, 0.01))
+        if na >= 1:
+            nb = max(1, round(lb / max(pb, 0.01)))
+            sb = min(1.0, lb / nb / max(pb, 0.01))
+            (nw, nd, sx, sz) = (na, nb, 1.0, sb) if along_x else (nb, na, sb, 1.0)
+            tiles = (nw, nd, want_w, want_d, size, True)
+        else:
+            nw, nd = max(1, round(want_w / max(size[0], 0.01))), max(1, round(want_d / max(size[2], 0.01)))
+            sx, sz = min(1.0, want_w / nw / max(size[0], 0.01)), min(1.0, want_d / nd / max(size[2], 0.01))
+            tiles = (nw, nd, want_w, want_d, size, False)
     else:
         sx, sz = min(1.0, want_w / max(size[0], 0.01)), min(1.0, want_d / max(size[2], 0.01))
     if plan_piece.get("against_wall"):
@@ -212,8 +222,10 @@ def piece_cover(entry, plan_piece, kind_class, glb_dir, cache, blocked, world_ma
         return {}
     if tiles is None:
         return footprint(tris, tx, tz, rot, sx, sz, cells)
-    nw, nd, want_w, want_d, size = tiles
-    cw, cd = want_w / nw, size[2] * sz
+    nw, nd, want_w, want_d, size, exact = tiles
+    cw, cd = (size[0] * sx, size[2] * sz) if exact else (want_w / nw, size[2] * sz)
+    if exact:
+        want_w = nw * cw          # K5: whole pieces centred on the run (rooms.rs: `local` = (i + 0.5) * piece - n * piece / 2)
     cs, sn = math.cos(rot), math.sin(rot)
     out = {c: 0.0 for c in cells}
     used_d = nd * cd
@@ -762,6 +774,84 @@ def _write_glb(dst, j, binary, prims, name):
     data = struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(blob)) + struct.pack("<II", len(js), 0x4E4F534A) + js + struct.pack("<II", len(blob), 0x004E4942) + bytes(blob)
     with open(dst, "wb") as f:
         f.write(data)
+
+
+def back_cover(tris, depth=0.1, grid=0.04):
+    """The share (0..1) of a piece's back plane (its width by its height, at its lowest z: a piece is made facing +z) that triangles facing
+    -z cover within `depth` of that plane. `tris`: vertex tuples whose first three numbers are the position."""
+    pts = [v[:3] for t in tris for v in t]
+    if not pts:
+        return 1.0
+    x0, x1 = min(p[0] for p in pts), max(p[0] for p in pts)
+    y0, y1 = min(p[1] for p in pts), max(p[1] for p in pts)
+    z0 = min(p[2] for p in pts)
+    back = []
+    for t in tris:
+        a, b, c = (v[:3] for v in t)
+        n = ((b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]), (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]),
+             (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
+        if n[2] < 0 and abs(n[2]) > 0.9 * math.sqrt(n[0] ** 2 + n[1] ** 2 + n[2] ** 2) and (a[2] + b[2] + c[2]) / 3 < z0 + depth:
+            back.append((a, b, c))
+    nx, ny = max(1, int((x1 - x0) / grid)), max(1, int((y1 - y0) / grid))
+    hit = 0
+    for i in range(nx):
+        for k in range(ny):
+            px, py = x0 + (i + .5) * (x1 - x0) / nx, y0 + (k + .5) * (y1 - y0) / ny
+            for a, b, c in back:
+                d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+                if abs(d) < 1e-12:
+                    continue
+                l1 = ((b[1] - c[1]) * (px - c[0]) + (c[0] - b[0]) * (py - c[1])) / d
+                l2 = ((c[1] - a[1]) * (px - c[0]) + (a[0] - c[0]) * (py - c[1])) / d
+                if l1 >= -1e-6 and l2 >= -1e-6 and 1 - l1 - l2 >= -1e-6:
+                    hit += 1
+                    break
+    return hit / (nx * ny)
+
+
+def open_backed(tris, whole=0.9):
+    """loose-room-pieces (1.3.1): whether a piece made facing +z has an open back: its back plane (`back_cover`) is covered less than `whole`. `tris`: vertex tuples whose first
+    three numbers are the position (tiles), as `back_cover` takes them."""
+    return back_cover(tris) < whole
+
+
+def close_back(path, whole=0.9):
+    """store-counters (5F, 12-21: a free-standing shelf is walked round, and its back shows what the model never drew, the open shelves seen
+    from behind): a shelf whose back plane (`back_cover`) is covered less than `whole` gets one plain back panel in the piece's OWN material,
+    over its whole width and height at the plane, facing -z, with the picture position and colour of a vertex of the piece's own back
+    (else of its largest face). The file keeps its materials and pictures. Returns the share covered before, or None when it was whole."""
+    j, binary, prims = _glb_prims(path)
+    tris = [t for p in prims for t in p[4]]
+    share = back_cover(tris)
+    if share >= whole:
+        return None
+    pts = [v[:3] for t in tris for v in t]
+    x0, x1 = min(p[0] for p in pts), max(p[0] for p in pts)
+    y0, y1 = min(p[1] for p in pts), max(p[1] for p in pts)
+    z0 = min(p[2] for p in pts)
+
+    def area(t):
+        a, b, c = (v[:3] for v in t)
+        u, w = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+        return math.sqrt((u[1] * w[2] - u[2] * w[1]) ** 2 + (u[2] * w[0] - u[0] * w[2]) ** 2 + (u[0] * w[1] - u[1] * w[0]) ** 2) / 2
+
+    near = [(area(t), pi, t) for pi, p in enumerate(prims) for t in p[4] if min(v[2] for v in t) < z0 + 0.1]
+    pick = max(near or [(area(t), pi, t) for pi, p in enumerate(prims) for t in p[4]], key=lambda q: q[0])
+    pr = prims[pick[1]]
+    names, comps = pr[2], pr[3]
+    sample = pick[2][0]
+    n0 = sum(comps[:names.index("NORMAL")]) if "NORMAL" in names else None
+
+    def vert(x, y):
+        w = list(sample)
+        w[0], w[1], w[2] = x, y, z0
+        if n0 is not None:
+            w[n0], w[n0 + 1], w[n0 + 2] = 0.0, 0.0, -1.0
+        return tuple(w)
+    a, b, c, d = vert(x0, y0), vert(x0, y1), vert(x1, y1), vert(x1, y0)
+    out = [(p[0], p[2], p[3], list(p[4]) + ([(a, b, c), (a, c, d)] if i == pick[1] else [])) for i, p in enumerate(prims)]
+    _write_glb(path, j, binary, out, os.path.splitext(os.path.basename(path))[0])
+    return share
 
 
 def fitted_piece(src, dst, want, part_words):

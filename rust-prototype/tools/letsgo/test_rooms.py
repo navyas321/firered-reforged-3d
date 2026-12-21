@@ -622,7 +622,7 @@ class Rules(unittest.TestCase):
         m.m = {"bones": [{"name": "root", "parent": -1}, {"name": "vent01_03", "parent": 0}]}
         m.objects, m.splits = {7: (1, [], 0), 8: (1, [], 1)}, {1: [7, 8]}
         m.split = lambda bone: m.splits.get(bone, [])
-        m.lump_groups = lambda bone, cells, contain=True: []
+        m.lump_groups = lambda bone, cells, contain=True, figures=True: []
         self.assertEqual(self.R.hand_part(m, "vent01_03", (1, 1)), 1, "a part by its own name")
         self.assertEqual(self.R.hand_part(m, "vent01_03#1", (1, 1)), 8, "an object of a cluster part")
         with self.assertRaises(SystemExit):
@@ -646,7 +646,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(m.name(whole), "stairs01#lumps0", "the name a row gave")
         self.assertEqual(m.whole_of_group(6), 6, "a group that touches nothing outside it comes back as it is")
         # the one rule for every row: hand_part gives the whole of a lump group, not the group
-        m.lump_groups = lambda bone, cells, contain=True: [5, 6]
+        m.lump_groups = lambda bone, cells, contain=True, figures=True: [5, 6]
         self.assertEqual(R.hand_part(m, "stairs01#lumps0", (2, 3)), whole)
         self.assertEqual(R.hand_part(m, "stairs01#lumps1", (2, 3)), 6)
 
@@ -860,16 +860,24 @@ class Rules(unittest.TestCase):
         self.assertNotIn("shelf", t["display case"]["letsgo"])
 
     def test_rc19_a_repeated_kind_is_whole_pieces_none_squeezed_below_half(self):
-        # RC-19 (i), numbers worked by hand. A bookcase 1.5 wide, 0.65 deep (a 150 x 65 footprint), on 2.92 x 0.92 cells:
-        # 2.92 / 1.5 = 1.95 -> 2 pieces across, 0.92 / 0.65 = 1.4 -> 1 row; across, 2 x 1.5 = 3.0 on 2.92 squeezes each to
-        # 2.92 / 3.0 = 0.973; deep, 0.65 fits (1.0).
+        # RC-19 (i), numbers worked by hand, as changed by ROOM-PIECES K5 (decided 12-21): the reason of this test stands (no piece is squeezed under half), and
+        # the new rule keeps more of it: along the run no piece is squeezed at all. N = floor(run / piece) whole pieces at true size, centred; what is left of the
+        # run is the plan's bare cells (the kind's bar or the wall picture's block). Only where not one whole piece fits along the run the old rule stays.
+        # A bookcase 1.5 wide, 0.65 deep (a 150 x 65 footprint), on 2.92 x 0.92 cells: 2.92 / 1.5 = 1.95 -> ONE piece at 1.0 (the old rule laid two
+        # squeezed to 0.973), 0.92 / 0.65 = 1.4 -> 1 row, which fits (1.0).
         R = self.R
         sx, sz, fits, nw, nd = R.repeat_squeeze(([0, 150], [0, 100], [0, 65]), 0, (2.92, 0.92))
-        self.assertEqual((round(sx, 3), sz, fits, nw, nd), (0.973, 1.0, True, 2, 1))
+        self.assertEqual((sx, sz, fits, nw, nd), (1.0, 1.0, True, 1, 1))
         # The same piece as Let's Go made it turned a quarter (65 along x, 150 along z): the quarter turn swaps its sides first.
         sx, sz, fits, nw, nd = R.repeat_squeeze(([0, 65], [0, 100], [0, 150]), 1, (2.92, 0.92))
-        self.assertEqual((round(sx, 3), sz, fits, nw, nd), (0.973, 1.0, True, 2, 1))
-        # A 3.8 wide case on one 0.92 cell: one piece, squeezed to 0.92 / 3.8 = 0.242: not a fit (it is passed over).
+        self.assertEqual((sx, sz, fits, nw, nd), (1.0, 1.0, True, 1, 1))
+        # A run of 6.92 x 0.92 on a 1.82 x 0.92 piece (K5's test 7): three pieces, none squeezed; the 1.46 left is bare cells.
+        sx, sz, fits, nw, nd = R.repeat_squeeze(([0, 182], [0, 100], [0, 92]), 0, (6.92, 0.92))
+        self.assertEqual((sx, sz, fits, nw, nd), (1.0, 1.0, True, 3, 1))
+        # Across the run RC-11j's squeeze stays: 1.16 deep on 0.92 is 0.793.
+        sx, sz, fits, nw, nd = R.repeat_squeeze(([0, 182], [0, 100], [0, 116]), 0, (6.92, 0.92))
+        self.assertEqual((sx, round(sz, 3), fits, nw, nd), (1.0, 0.793, True, 3, 1))
+        # A 3.8 wide case on one 0.92 cell: not one whole piece fits, so the old rule: one piece squeezed to 0.92 / 3.8 = 0.242: not a fit (it is passed over).
         sx, sz, fits, nw, nd = R.repeat_squeeze(([0, 380], [0, 100], [0, 90]), 0, (0.92, 0.92))
         self.assertEqual((round(sx, 3), fits, nw, nd), (0.242, False, 1, 1))
 
@@ -939,11 +947,13 @@ class Rules(unittest.TestCase):
         dead = [(c["map"], c["at"], self.R.fr_kind_at(world[c["map"]], table, c["at"], corrections, c["map"])) for c in rows
                 if self.R.fr_kind_at(world[c["map"]], table, c["at"], corrections, c["map"]) not in {p["kind"] for p in plans.get(c["map"], [])}]
         self.assertEqual(dead, [], "hand rows whose cell's kind the room's plan does not lay: never read")
-        # D-1285: 86 -> 68: the 18 rows that copied a lab rack in as every Center's healing machine are gone (the field kit's machine is the rule's pick).
-        # (+1: Oak's Lab's own machine by hand over its pin, D-1285; +1: its own window by hand over its pin, D-1290.)
-        # D-1288: 70 -> 69: Indigo Plateau's Center 2F's row that copied a lab rack in as its records machine is gone (the PC on its desk is the rule's pick).
-        # G22 (the Pewter Museum): 69 -> 71: its stairs up by hand (the building's own flight) and its chair by hand (a quarter turn); its counter row was already one.
-        self.assertEqual(len(rows), 71)
+        # What the census guarded was never the number: each hand row names a room that is built (a room of rooms.json with no status) and a cell of
+        # its map, once (two rows on one cell fight), and its kind is laid by the plan (the check above). A new row needs no count changed.
+        built = {r["map"] for r in load("rooms.json")["rooms"] if not r.get("status")}
+        self.assertEqual([c["map"] for c in rows if c["map"] not in built], [], "a hand row of a room that is not built is never read")
+        seen = [(c["map"], tuple(c["at"])) for c in rows]
+        self.assertEqual(sorted(k for k in set(seen) if seen.count(k) > 1), [], "two piece rows on one cell")
+        self.assertEqual([c["at"] for c in rows if not (0 <= c["at"][0] < len(world[c["map"]]["tiles"][0]) and 0 <= c["at"][1] < len(world[c["map"]]["tiles"]))], [], "a row off its map")
         self.assertNotIn(("SSAnne_1F_Corridor", [1, 7]), [(c["map"], c["at"]) for c in rows])
 
     def test_the_ss_anne_kitchens_counter_fits_each_of_its_counters_at_half_or_more(self):
@@ -2148,6 +2158,68 @@ class StairsCutToCells(unittest.TestCase):
                              "reaches the floor above, and the line's pick reaches 1.2 m: no way up")
             self.assertEqual(kept, {("CeladonCity_Condominiums_2F", "stairs up"), ("CeladonCity_Condominiums_3F", "stairs up")},
                              "the condominiums' model has no stairs part and no other room's flight up fits 2 x 2 cells whole: the line's is kept")
+
+
+class KitchenNeedsBody(unittest.TestCase):
+    """kitchen-needs-body: a kitchen piece without a body is no kitchen. Made-up part: two door-front lumps (and, in one case, a counter lump small enough to
+    join them) among 48 far-off specks (a heap: MANY_LUMPS). The counter run of Mr. Psychic's house is one lump too big for a cell's window, so its group of
+    doors alone had no counter top (two flat black panels)."""
+
+    @classmethod
+    def setUpClass(cls):
+        import import_letsgo_rooms
+        cls.R = import_letsgo_rooms
+
+    def _part(self, counter_width):
+        def quad(x0, x1, z0, z1, y):
+            cols = {0: [(x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1)]}
+            nr = [(0.0, 1.0, 0.0)] * 4
+            return [(0, (0, 1, 2), cols, nr), (0, (0, 2, 3), cols, nr)]
+        def door(x0, x1, z):
+            cols = {0: [(x0, 0.0, z), (x1, 0.0, z), (x1, 30.0, z), (x0, 30.0, z)]}
+            nr = [(0.0, 0.0, 1.0)] * 4
+            return [(0, (0, 1, 2), cols, nr), (0, (0, 2, 3), cols, nr)]
+        lumps = [((0, counter_width, 0, 100), quad(0, counter_width, 0, 100, 70)),
+                 ((10, 60, 40, 100), door(10, 60, 100)),
+                 ((65, 115, 40, 100), door(65, 115, 100))]
+        lumps += [((1000 + 10 * k, 1001 + 10 * k, 500, 501), quad(1000 + 10 * k, 1001 + 10 * k, 500, 501, 1)) for k in range(48)]
+        m = object.__new__(self.R.Model)
+        m.m = {"bones": [{"name": "bm_kitchen02", "parent": -1}]}
+        m.objects, m.splits, m.grouped, m.group_of, m.near_cache, m.lump_cache = {}, {}, {}, {}, {}, {}
+        m.lumps = lambda bone, _l=lumps: _l
+        m.lump_stack = lambda bone, _n=len(lumps): [[] for _ in range(_n)]
+        m.set_components = lambda bone: ({}, {})
+        m.lump_tops = lambda bone, _n=len(lumps): [50.0] * _n
+        m.figure_copies = lambda bone: []
+        return m
+
+    def test_a_group_of_doors_alone_is_no_kitchen(self):
+        m = self._part(300)        # the counter run is too big for the window: the groups are doors
+        groups = [g for g in m.lump_groups(0, (1, 1)) if len(m.objects[g][1]) == 4]
+        self.assertTrue(groups, "the made-up part offers a group of the two doors")
+        self.assertEqual(self.R.bodied_groups(m, groups, "kitchen", False), [], "doors with no top are no kitchen")
+
+    def test_other_kinds_and_shipped_rooms_keep_their_groups(self):
+        m = self._part(300)
+        groups = [g for g in m.lump_groups(0, (1, 1)) if len(m.objects[g][1]) == 4]
+        self.assertEqual(self.R.bodied_groups(m, groups, "shelf", False), groups)
+        self.assertEqual(self.R.bodied_groups(m, groups, "kitchen", True), groups, "a room the newest release shipped keeps its pieces")
+
+    def test_a_group_with_a_counter_top_is_kept(self):
+        m = self._part(100)        # the counter lump fits the window and joins the doors
+        groups = [g for g in m.lump_groups(0, (1, 1)) if len(m.objects[g][1]) > 4]
+        self.assertTrue(groups, "a group with the counter lump")
+        self.assertEqual(self.R.bodied_groups(m, groups, "kitchen", False), groups)
+
+    def test_a_whole_figure_a_part_is_made_of_twice_is_asked_by_its_own_outline(self):
+        """12-21: a kitchen part that is two identical units side by side gives them as whole figures (`figure_copies`), objects no lump group was recorded for: the question for their body
+        ended the import of every room after it."""
+        m = self._part(300)
+        unit, doors = m.lumps(0)[0][1], m.lumps(0)[1][1]
+        m.extents = {}
+        m.triangles = lambda ids: [t for i in ids for t in m.objects[i][1]]
+        m.objects[900], m.objects[901] = (0, unit, "outline0"), (0, doors, "outline1")
+        self.assertEqual(self.R.bodied_groups(m, [900, 901], "kitchen", False), [900], "the unit has its top, the doors have none")
 
 
 if __name__ == "__main__":

@@ -1336,7 +1336,7 @@ impl ToolOutput {
         // The walls of the two released maps are written (and counted "1 of 2") near the start of the stage, before any map is made: a walls line
         // is the walls PASS only once the water pass has begun.
         if let Some((area, _, _)) = line.starts_with("field: ").then(|| field_progress(&line)).flatten() {
-            if area.starts_with("wet rules ") {
+            if area.starts_with("wet rules ") || area.starts_with("borders ") {
                 self.water_seen = true;
             }
             if !area.starts_with("walls ") || self.water_seen {
@@ -1385,19 +1385,23 @@ fn field_progress(output: &str) -> Option<(String, usize, usize)> {
     (total > 0 && !area.is_empty()).then(|| (area.to_string(), n, total))
 }
 
-/// The scenery stage runs three counted passes one after the other: the maps (`field: <map> (n of N)`), the water pass (`field: wet rules <map> (n of N)`)
-/// and the walls (`field: walls <map> (n of N)`). Each owns a share of the stage's bar, in the order they run, so a pass counting from 1 again moves the
+/// The scenery stage runs four counted passes one after the other: the maps (`field: <map> (n of N)`), the borders (`field: borders <map> (n of N)`, the
+/// water pass's first step), the water pass (`field: wet rules <map> (n of N)`) and the walls (`field: walls <map> (n of N)`). Each owns a share of the stage's bar, in the order they run, so a pass counting from 1 again moves the
 /// bar on and never back. Shares from measured times: the maps about 39 minutes on 8 workers, the water pass about 24 minutes one map at a time; the walls
 /// pass follows the water pass and is short (taken as a twentieth of the water pass's time).
-// ONE place for the shares (they add up to 1; a test holds it). Seconds of a whole run on 8 workers: maps 2305 (156 parts, 6.15 workers busy); water pass
-// 1440 one map at a time = 1440 / 8 = 180 through the pool; walls about a twentieth of the water pass, 72 / 8 = 9; total 2494: 0.924 / 0.072 / 0.004.
-const SCENERY_MAPS_SHARE: f32 = 0.924;
-const SCENERY_WATER_SHARE: f32 = 0.072;
-const SCENERY_WALLS_SHARE: f32 = 0.004;
+// ONE place for the shares (they add up to 1; a test holds it). Seconds of a whole run on 8 workers, read from 1.3.0's own test run: the maps 3420
+// (57 minutes up to the last map); the borders 502 on one core (the pass stood silent from second 4423 to 4925), through the pool and with each file
+// read and written once about 502 / 8 = 63; the water pass 1440 one map at a time = 1440 / 8 = 180 through the pool; walls about a twentieth of the
+// water pass, 72 / 8 = 9; total 3672: 0.931 / 0.017 / 0.049 / 0.003.
+const SCENERY_MAPS_SHARE: f32 = 0.931;
+const SCENERY_BORDERS_SHARE: f32 = 0.017;
+const SCENERY_WATER_SHARE: f32 = 0.049;
+const SCENERY_WALLS_SHARE: f32 = 0.003;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum SceneryPass {
     Maps,
+    Borders,
     Water,
     Walls,
 }
@@ -1437,7 +1441,9 @@ fn area_words(area: &str) -> String {
 /// The scenery importer's place from its last counted `field:` line, with the pass that line belongs to.
 fn scenery_progress(output: &str) -> Option<SceneryProgress> {
     let (area, n, of) = field_progress(output)?;
-    let (pass, area) = if let Some(rest) = area.strip_prefix("wet rules ") {
+    let (pass, area) = if let Some(rest) = area.strip_prefix("borders ") {
+        (SceneryPass::Borders, rest.to_string())
+    } else if let Some(rest) = area.strip_prefix("wet rules ") {
         (SceneryPass::Water, rest.to_string())
     } else if let Some(rest) = area.strip_prefix("walls ") {
         (SceneryPass::Walls, rest.to_string())
@@ -1452,8 +1458,9 @@ impl SceneryProgress {
     fn fraction(&self) -> f32 {
         let (before, share) = match self.pass {
             SceneryPass::Maps => (0.0, SCENERY_MAPS_SHARE),
-            SceneryPass::Water => (SCENERY_MAPS_SHARE, SCENERY_WATER_SHARE),
-            SceneryPass::Walls => (SCENERY_MAPS_SHARE + SCENERY_WATER_SHARE, SCENERY_WALLS_SHARE),
+            SceneryPass::Borders => (SCENERY_MAPS_SHARE, SCENERY_BORDERS_SHARE),
+            SceneryPass::Water => (SCENERY_MAPS_SHARE + SCENERY_BORDERS_SHARE, SCENERY_WATER_SHARE),
+            SceneryPass::Walls => (SCENERY_MAPS_SHARE + SCENERY_BORDERS_SHARE + SCENERY_WATER_SHARE, SCENERY_WALLS_SHARE),
         };
         before + share * (self.n.min(self.of) as f32 - 1.0).max(0.0) / self.of as f32
     }
@@ -1461,6 +1468,7 @@ impl SceneryProgress {
     fn words(&self) -> String {
         match self.pass {
             SceneryPass::Maps => format!("Scenery: {}, map {} of {}", self.area, self.n, self.of),
+            SceneryPass::Borders => format!("Borders: {}, map {} of {}", self.area, self.n, self.of),
             SceneryPass::Water => format!("Water and shores: {}, map {} of {}", self.area, self.n, self.of),
             SceneryPass::Walls => format!("Walls: {}, map {} of {}", self.area, self.n, self.of),
         }
@@ -3150,6 +3158,9 @@ mod tests {
             "field: dotted_hole_1f (4 of 6)",
             "field: navel_rock_1f (5 of 6)",
             "field: ssanne_exterior (6 of 6)",
+            "field: borders pallet (1 of 8)",
+            "field: borders route1 (2 of 8)",
+            "field: borders viridian_forest (8 of 8)",
             "field: wet rules pallet (1 of 8)",
             "field: wet rules pallet took 26.2 s",
             "field: wet rules route1 (2 of 8)",
@@ -3162,7 +3173,7 @@ mod tests {
             "field: walls viridian_forest (8 of 8)",
         ];
         let mut out = ToolOutput::default();
-        let (mut last, mut seen_water, mut seen_walls) = (0.0f32, false, false);
+        let (mut last, mut seen_water, mut seen_walls, mut seen_borders) = (0.0f32, false, false, false);
         for l in lines {
             out.push(l.to_string());
             if let Some(p) = scenery_progress(&out.progress_text()) {
@@ -3170,13 +3181,14 @@ mod tests {
                 assert!(f >= last, "the bar fell from {last} to {f} at {l:?}");
                 last = f;
                 seen_water |= p.pass == SceneryPass::Water;
+                seen_borders |= p.pass == SceneryPass::Borders;
                 seen_walls |= p.pass == SceneryPass::Walls;
             }
         }
-        assert!(seen_water && seen_walls);
+        assert!(seen_water && seen_walls && seen_borders);
         let end = scenery_progress(&out.progress_text()).unwrap();
         assert_eq!((end.pass, end.n, end.of), (SceneryPass::Walls, 8, 8));
-        assert!(end.fraction() > SCENERY_MAPS_SHARE + SCENERY_WATER_SHARE - 1e-4 && end.fraction() <= 1.0);
+        assert!(end.fraction() > SCENERY_MAPS_SHARE + SCENERY_BORDERS_SHARE + SCENERY_WATER_SHARE - 1e-4 && end.fraction() <= 1.0);
         assert_eq!(end.words(), "Walls: Viridian Forest, map 8 of 8");
         assert_eq!(area_words("seafoam_islands_b3f"), "Seafoam Islands B3F");
         assert_eq!(area_words("route22"), "Route 22");
@@ -3202,10 +3214,12 @@ mod tests {
     fn the_passes_own_their_share_in_the_order_they_run() {
         let mk = |pass, n, of| SceneryProgress { pass, area: String::new(), n, of }.fraction();
         assert!(mk(SceneryPass::Maps, 156, 156) <= SCENERY_MAPS_SHARE);
-        assert!((mk(SceneryPass::Water, 1, 158) - SCENERY_MAPS_SHARE).abs() < 1e-6);
-        assert!(mk(SceneryPass::Water, 158, 158) <= SCENERY_MAPS_SHARE + SCENERY_WATER_SHARE);
-        assert!((mk(SceneryPass::Walls, 1, 158) - (SCENERY_MAPS_SHARE + SCENERY_WATER_SHARE)).abs() < 1e-6);
-        assert!((SCENERY_MAPS_SHARE + SCENERY_WATER_SHARE + SCENERY_WALLS_SHARE - 1.0).abs() < 1e-6);
+        assert!((mk(SceneryPass::Borders, 1, 93) - SCENERY_MAPS_SHARE).abs() < 1e-6);
+        assert!(mk(SceneryPass::Borders, 93, 93) <= SCENERY_MAPS_SHARE + SCENERY_BORDERS_SHARE);
+        assert!((mk(SceneryPass::Water, 1, 158) - (SCENERY_MAPS_SHARE + SCENERY_BORDERS_SHARE)).abs() < 1e-6);
+        assert!(mk(SceneryPass::Water, 158, 158) <= SCENERY_MAPS_SHARE + SCENERY_BORDERS_SHARE + SCENERY_WATER_SHARE);
+        assert!((mk(SceneryPass::Walls, 1, 158) - (SCENERY_MAPS_SHARE + SCENERY_BORDERS_SHARE + SCENERY_WATER_SHARE)).abs() < 1e-6);
+        assert!((SCENERY_MAPS_SHARE + SCENERY_BORDERS_SHARE + SCENERY_WATER_SHARE + SCENERY_WALLS_SHARE - 1.0).abs() < 1e-6);
     }
 
     #[test]
@@ -3262,16 +3276,19 @@ mod tests {
         let dir = crate::testdir::TestDir::new("beside-order");
         let d = dir.path().to_string_lossy().replace('\'', "''");
         let main = format!("Start-Sleep -Milliseconds 300; [Console]::Out.WriteLine('== import_letsgo_field.py'); Start-Sleep -Seconds 4; Set-Content '{d}\\main-ended' x");
-        let side = format!("Set-Content '{d}\\side-started' x; Start-Sleep -Seconds 1; Set-Content '{d}\\side-ended' x");
+        // The reading is slow to start, as PowerShell is on a PC under load (a reading that waited for the whole of the main run's four seconds failed that way).
+        let side = format!("Start-Sleep -Seconds 6; Set-Content '{d}\\side-started' x; Start-Sleep -Seconds 1; Set-Content '{d}\\side-ended' x");
         let cancel = AtomicBool::new(false);
         with_cx(&cancel, |cx| {
             let mut beside = BdBeside::Waiting { cmd: ps(&side), room: 0, work: dir.path().to_path_buf() };
             assert!(!dir.path().join("side-started").exists());
             let out = run_tool_beside(&mut ps(&main), cx, false, |_, _| {}, &mut beside);
             assert!(out.is_ok(), "{out:?}");
-            assert!(dir.path().join("side-started").exists(), "the reading never began beside the importer");
-            assert!(dir.path().join("main-ended").exists());
+            // The reading was handed to the system while the importer ran (it is running or ended, never still waiting); when it writes its first file is
+            // PowerShell's start-up, so the test waits for that event itself, not for the end of the main run.
             assert!(matches!(beside, BdBeside::Done(Ok(()))) || matches!(beside, BdBeside::Running(_)), "the reading is neither running nor ended");
+            wait_for(&dir.path().join("side-started"));
+            assert!(dir.path().join("main-ended").exists());
             assert_eq!(beside.finish(cx), Some(Ok(())));
             assert!(dir.path().join("side-ended").exists());
             assert_eq!(beside.finish(cx), None, "a reading is taken up once");

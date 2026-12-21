@@ -95,18 +95,26 @@ def _tree(cx, cz, crown_y):
     return dict(key=(cx, cz), kind='tree', tris=tris, bbox=(cx - 1.6, cx + 1.6, cz - 1.6, cz + 1.6), centre=(cx, cz))
 
 
-def _glb_of(tris):
-    """A binary glTF with one tree primitive holding `tris` (positions, then indices)."""
-    pos = [v for t in tris for v in t]
+def _glb_of(tris, trunk=()):
+    """A binary glTF with one tree primitive holding `tris` (positions, then indices); with `trunk` a second primitive of the house's shader (FieldObjectShader)
+    holds those, as in Let's Go's files: a tree's trunk (a `miki` material) is not in the tree shader's primitive."""
     binary = bytearray()
-    for p in pos:
-        binary += struct.pack('<3f', *p)
-    at = len(binary)
-    binary += struct.pack('<%dH' % len(pos), *range(len(pos)))
-    j = dict(asset=dict(version='2.0'), buffers=[dict(byteLength=len(binary))],
-             bufferViews=[dict(buffer=0, byteOffset=0, byteLength=at), dict(buffer=0, byteOffset=at, byteLength=2 * len(pos))],
-             accessors=[dict(bufferView=0, componentType=5126, count=len(pos), type='VEC3'), dict(bufferView=1, componentType=5123, count=len(pos), type='SCALAR')],
-             materials=[TREE], meshes=[dict(primitives=[dict(attributes={'POSITION': 0}, indices=1, material=0)])])
+    views, accessors, prims = [], [], []
+    for mat, group in ((0, tris), (1, trunk)):
+        if not group:
+            continue
+        pos = [v for t in group for v in t]
+        views.append(dict(buffer=0, byteOffset=len(binary), byteLength=12 * len(pos)))
+        for p in pos:
+            binary += struct.pack('<3f', *p)
+        accessors.append(dict(bufferView=len(views) - 1, componentType=5126, count=len(pos), type='VEC3'))
+        a = len(accessors) - 1
+        views.append(dict(buffer=0, byteOffset=len(binary), byteLength=2 * len(pos)))
+        binary += struct.pack('<%dH' % len(pos), *range(len(pos)))
+        accessors.append(dict(bufferView=len(views) - 1, componentType=5123, count=len(pos), type='SCALAR'))
+        prims.append(dict(attributes={'POSITION': a}, indices=len(accessors) - 1, material=mat))
+    binary += b'\0' * (-len(binary) % 4)
+    j = dict(asset=dict(version='2.0'), buffers=[dict(byteLength=len(binary))], bufferViews=views, accessors=accessors, materials=[TREE, OTHER], meshes=[dict(primitives=prims)])
     js = json.dumps(j, separators=(',', ':')).encode()
     js += b' ' * (-len(js) % 4)
     body = struct.pack('<I4s', len(js), b'JSON') + js + struct.pack('<I4s', len(binary), b'BIN\0') + bytes(binary)
@@ -120,9 +128,14 @@ def _r(tri):
 
 def _kept_triangles(glb):
     j, b = parse(glb)
-    idx = indices(j, b, j['meshes'][0]['primitives'][0])
-    pos = struct.unpack_from('<%df' % (3 * j['accessors'][0]['count']), b, 0)
-    return [_r(tuple(tuple(pos[3 * i:3 * i + 3]) for i in idx[t:t + 3])) for t in range(0, len(idx), 3)]
+    out = []
+    for prim in j['meshes'][0]['primitives']:
+        idx = indices(j, b, prim)
+        pa = j['accessors'][prim['attributes']['POSITION']]
+        at = j['bufferViews'][pa['bufferView']]['byteOffset']
+        pos = struct.unpack_from('<%df' % (3 * pa['count']), b, at)
+        out += [_r(tuple(tuple(pos[3 * i:3 * i + 3]) for i in idx[t:t + 3])) for t in range(0, len(idx), 3)]
+    return out
 
 
 def test_the_step_cuts_only_the_low_crown_of_a_tree_and_not_its_trunk():
@@ -210,7 +223,8 @@ def test_the_step_cuts_route_1s_low_crown_in_the_files_own_units(tmp_path):
     cell = next((x, z) for z in range(10, 30) for x in range(6, 14) if area_rules.walkable(fm, x, z) and all(area_rules.walkable(fm, x + dx, z + dz) for dx in (-1, 0, 1) for dz in (-1, 0, 1)))
     tree = _tree(cell[0] + 0.5, cell[1] + 0.5, 1.0)                     # tile frame: a crown at 1.0 over open ground
     raw_named = [(n, _raw_of([t], ROUTE1_ROOT)[0]) for n, t in tree['tris']]
-    (tmp_path / 'route1_0.glb').write_bytes(_glb_of([t for _, t in raw_named]))
+    # 1.3.1: as in Let's Go's files the trunk (`miki`) is its own primitive, of the object shader: the tree shader's primitive holds the crown (the cut decides on the file's own triangles)
+    (tmp_path / 'route1_0.glb').write_bytes(_glb_of([t for n, t in raw_named if n == 'happa'], [t for n, t in raw_named if n == 'miki']))
     for mid in ('pallet', 'route1'):
         h, w = len(fms[mid]['tiles']), len(fms[mid]['tiles'][0])
         json.dump(dict(res=1, grid=[[0.0] * w for _ in range(h)]), open(tmp_path / (mid + '_height.json'), 'w'))
@@ -281,3 +295,25 @@ def test_the_row_of_1_2_2_makes_the_cut_again_on_the_released_maps_from_the_rule
     row = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery', 'released-maps-tree-cut-lands-on-the-trees.json')
     j = json.load(open(row, encoding='utf-8'))
     assert j['at'] == '1.2.2' and j['areas'] == released_trees.released_ids(ilf.MAPS)
+
+
+def test_a_lifted_tree_in_the_file_is_cut_by_the_rule_on_the_files_own_triangles():
+    """1.3.1, Route 1: the released importer lifts and fits each tree on its own, so a tree's triangle in the file is not at the place the model has it, and the
+    cut that looked the model's triangles up in the file by their place found none (Route 1: 0 of 1,630 matched; 20 cells kept their low leaves). The cut now
+    decides on the file's triangles: here the model's crown is over head height (2.4) and the file's copy was lowered to 1.0 over the ground."""
+    fm = dict(tiles=['.' * 12 for _ in range(12)])
+    fm['tiles'][2] = '..X.........'
+    ground = lambda x, z: 0.0
+    model = _tree(2.0, 2.0, 2.4)
+    drawn = _tree(2.0, 2.0, 1.0)                                          # what the file holds: the same tree lowered by 1.4
+    raw = [t for _, t in drawn['tris'] if t[0][1] > 0.5]                  # the crown fan only (the trunk is another material in the file)
+    glb = _glb_of(raw)
+    old = released_trees.cut_triangles(glb, ilf.released_tree_doomed([model], fm, ground))
+    assert old == glb, 'the lookup by the model\'s place finds nothing: the file keeps its low crown (the cause)'
+    out = released_trees.cut_by_primitive(glb, ilf.released_tree_decide(fm, ground, (0.0, 0.0, 1.0)))
+    kept = _kept_triangles(out)
+    assert len(kept) < len(raw), 'the low crown over the cells one walks on is cut'
+    again = released_trees.cut_by_primitive(out, ilf.released_tree_decide(fm, ground, (0.0, 0.0, 1.0)))
+    assert again == out, 'cutting again changes nothing'
+    high = _glb_of([t for _, t in _tree(8.0, 8.0, 2.4)['tris'] if t[0][1] > 0.5])
+    assert released_trees.cut_by_primitive(high, ilf.released_tree_decide(fm, ground, (0.0, 0.0, 1.0))) == high, 'a crown over head height is left'

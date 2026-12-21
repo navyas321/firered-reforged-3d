@@ -1,0 +1,9 @@
+{
+  "id": "lab-table-has-no-foreign-paper",
+  "areas": [
+    "PalletTown_ProfessorOaksLab"
+  ],
+  "changes": "The round tables in Professor Oak's Lab carried a sheet of printed paper that belongs to another building's atlas, drawn as a white folded slab on the table top. A piece no longer takes a paper sheet whose room is not its own.",
+  "gains": "Oak's Lab's round tables are bare tables, with no white slab on them",
+  "at": "1.3.1"
+}

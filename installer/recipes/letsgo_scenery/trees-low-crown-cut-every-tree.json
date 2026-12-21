@@ -1,0 +1,33 @@
+{
+  "id": "trees-low-crown-cut-every-tree",
+  "areas": [
+    "celadon",
+    "fuchsia",
+    "indigo_plateau",
+    "pewter",
+    "route10",
+    "route11",
+    "route12",
+    "route14",
+    "route15",
+    "route16",
+    "route17",
+    "route18",
+    "route19",
+    "route2",
+    "route25",
+    "route4",
+    "route8",
+    "safari_zone_center",
+    "safari_zone_east",
+    "safari_zone_north",
+    "safari_zone_west",
+    "saffron",
+    "saffron_connection",
+    "viridian",
+    "viridian_forest"
+  ],
+  "changes": "A tree's leaves that hang below head height over a cell you walk on were cut only for some trees: the fit that moves and shrinks a tree counted a cell as covered from a share of its samples, so a crown that spilled a hand's breadth over a walked cell, or that a fitted scale had 'cleared', kept its low leaves and you walked into them. Every tree's low crown over a walked cell is now cut by the one rule, on the tree as it is drawn; trunks and the rest of the crown stay.",
+  "gains": "Trees on 24 maps, among them Saffron City, Viridian Forest, Celadon City and the Safari Zone, no longer have leaves in your way at head height over the cells you walk on",
+  "at": "1.3.1"
+}

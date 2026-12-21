@@ -369,7 +369,10 @@
    "letsgo": [
     "pc"
    ],
-   "device": true
+   "device": true,
+   "named": [
+    "r025r01/r025r0101_00:pc01_1+bm_desk02_1"
+   ]
   },
   "TV": {
    "class": "piece",
@@ -414,7 +417,18 @@
    "class": "piece",
    "letsgo": [
     "statue"
-   ]
+   ],
+   "in": {
+    "PokemonMansion": {
+     "piece": "t010champ/t010champ01_00:statue_set#outline0"
+    },
+    "TrainerTower": {
+     "piece": "t010champ/t010champ01_00:statue_set#outline0"
+    },
+    "Route22_NorthEntrance": {
+     "piece": "t010champ/t010champ01_00:statue_set#outline0"
+    }
+   }
   },
   "wireless monitor": {
    "class": "piece",
@@ -440,7 +454,15 @@
    "class": "piece",
    "letsgo": [
     "statue"
-   ]
+   ],
+   "named": [
+    "t010champ/t010champ01_00:statue_set"
+   ],
+   "in": {
+    "ViridianCity_Gym": {
+     "piece": "t010champ/t010champ01_00:statue_set#outline0"
+    }
+   }
   },
   "computer": {
    "class": "piece",
@@ -448,7 +470,10 @@
     "pc",
     "machine"
    ],
-   "device": true
+   "device": true,
+   "named": [
+    "r025r01/r025r0101_00:pc01_1+bm_desk02_1"
+   ]
   },
   "desk": {
    "class": "piece",
@@ -459,9 +484,7 @@
   },
   "first-aid box": {
    "class": "piece",
-   "letsgo": [
-    "box"
-   ],
+   "letsgo": [],
    "in": {
     "PokemonCenter": {
      "none": true

@@ -144,6 +144,28 @@ class BridgeWhole(unittest.TestCase):
         not_a_bridge = self.piece(3, ['obj01_area09|obj01'], 34.2, 44.8)
         self.assertEqual(hr.bridge_pieces_off([over_water, over_land, not_a_bridge], dry), {(1, 0)})
 
+    def deck(self, group, x0, x1, z0, z1, y=0.0):
+        """A plank piece as the town's glb holds it: the four deck corners and the sides' lower corners."""
+        vs = [(x0, y, z0), (x1, y, z0), (x0, y, z1), (x1, y, z1), (x0, y - 0.2, z0), (x1, y - 0.2, z1)]
+        return dict(group=group, first=0, mats=['roadbrige01_area09'], verts=vs)
+
+    def test_a_plank_over_water_with_one_end_on_the_jetty_cells_edge_goes_with_the_water(self):
+        """BUG-85f4b3db (the jetty's stray planks, S.S. Anne's dock): the jetty's dry cells begin at x 46 (their edge 45.5). The made town kept pieces whose
+        deck lay over the water cells 43..45 with the end vertices at x 46.0 (counted as lying over the dry cell 46), seen as boards standing out
+        over the sea at the jetty's end."""
+        dry = {(x, z) for x in range(46, 55) for z in (2, 3, 4)} | {(x, z) for x in range(31, 34) for z in range(5, 15)}
+        long_plank = self.deck(1, 43.0, 46.0, 2.0, 5.0)           # three cells over water, the end vertices on x 46.0
+        side_plank = self.deck(2, 44.5, 45.97, 1.53, 1.97)         # a board standing out west of the jetty
+        flat_sliver = self.deck(3, 45.55, 45.85, 1.0, 2.0)         # half over the dry cell (46, 2), half over water: a tie goes
+        jetty = self.deck(4, 46.0, 55.0, 2.0, 5.0)
+        gangway = self.deck(5, 30.03, 32.97, 5.03, 5.47)
+        self.assertEqual(hr.bridge_pieces_off([long_plank, side_plank, flat_sliver, jetty, gangway], dry), {(1, 0), (2, 0), (3, 0)})
+
+    def test_deck_dry_share_is_the_share_of_the_decks_box_over_dry_cells(self):
+        dry = {(0, 0), (1, 0)}
+        self.assertAlmostEqual(hr.deck_dry_share([(-0.5, 0, -0.5), (1.5, 0, 0.4)], dry), 1.0)
+        self.assertAlmostEqual(hr.deck_dry_share([(-0.5, 0, -0.5), (2.5, 0, 0.4)], dry), 2 / 3)
+
     def test_a_triangle_of_a_bridge_piece_the_dock_keeps_is_never_dropped_by_its_cell(self):
         """BUG-85f4b3db (jetty): a piece bridge_pieces_off keeps is drawn whole; the town's dry-cell test (a triangle's middle and corners over dry cells the pier
         leaves bare) is for the town's ground and took 1040 of 1316 triangles of the jetty's planks (276 stayed)."""
@@ -181,6 +203,19 @@ class Skirt(unittest.TestCase):
         self.assertTrue(hr.skirt_over_water(self.NAME, [(0.0, 1.0), (3.0, 1.0), (3.0, 1.0)], self.TILES))
         # a face deep in the water (water both sides) goes too
         self.assertTrue(hr.skirt_over_water(self.NAME, [(0.2, 3.0), (2.8, 3.0), (0.2, 3.0)], self.TILES))
+
+    def test_a_face_between_two_walked_cells_on_one_level_goes_and_a_step_stays(self):
+        # vermilion-pier-end: the quay's end face (z = 0.0 here: the cells either side both walked) is the block's inside, not a bank
+        face = [(0.2, 0.0), (2.8, 0.0), (0.2, 0.0)]
+        walk = {(x, z) for z in range(-2, 2) for x in range(4)}
+        flat = lambda c: 0.0
+        self.assertFalse(hr.skirt_over_water(self.NAME, face, self.TILES), "no walk given: land both sides stays, as before")
+        self.assertFalse(hr.skirt_over_water(self.NAME, face, self.TILES, walk), "no levels given: it stays")
+        self.assertTrue(hr.skirt_over_water(self.NAME, face, self.TILES, walk, flat), "both sides walked, one level: no face")
+        self.assertTrue(hr.skirt_over_water(self.NAME, face, self.TILES, walk, lambda c: 0.09 * (c[1] > 0)), "0.09 apart is one level")
+        self.assertFalse(hr.skirt_over_water(self.NAME, face, self.TILES, walk, lambda c: 0.3 * (c[1] > 0)), "0.3 apart is a step: the face stays")
+        self.assertFalse(hr.skirt_over_water(self.NAME, face, self.TILES, walk - {(x, z) for x in range(4) for z in (1, 2)}, flat), "a land cell one does not walk keeps it")
+        self.assertTrue(hr.skirt_over_water(self.NAME, [(0.2, 1.5), (2.8, 1.5), (0.2, 1.5)], self.TILES, walk, lambda c: 5.0 * c[1]), "water past it: still goes, whatever the levels")
 
     def test_only_the_block_material_and_only_a_vertical_face_is_judged(self):
         over = [(0.2, 1.5), (2.8, 1.5), (0.2, 1.5)]
@@ -497,3 +532,41 @@ class WalkQuadUnderPlayer(unittest.TestCase):
         path = os.path.join(tempfile.mkdtemp(), 'walk.glb')
         hr.write_walk(path, [((1, 1), 'rock01_com')], {}, [], grid, self.RES)
         self.assertEqual(len(world_fit.glb_triangles(path, materials=True)), 2, 'one quad, two triangles')
+
+
+class WalkFloorKeepsToItsOwnCell(unittest.TestCase):
+    """A walked cell's floor lies at that cell's own height and joins only the neighbours one can walk to from it. A cell beside a blocked cell (a cave's
+    rock, whose samples stand high) read that rock's height across the shared line into its corners and into the edge of its lattice, so the floor
+    climbed the rock and folded into steep sheets (Victory Road 1F). A corner shared with a blocked cell is read inside its own cell."""
+
+    RES = 2
+
+    def heights(self, grid, tiles, cells, closed):
+        import world_fit
+        path = os.path.join(tempfile.mkdtemp(), 'walk.glb')
+        hr.write_walk(path, [(c, 'rock01_com') for c in cells], {}, [], grid, self.RES, tiles=tiles, closed=closed)
+        return [round(v[1], 3) for _, _, t in world_fit.glb_triangles(path, materials=True) for v in t]
+
+    def rock_beside(self):
+        grid = [[0.0] * 6 for _ in range(6)]
+        for j in range(6):
+            for i in (4, 5):
+                grid[j][i] = 2.0                                  # the blocked column at x = 2: rock
+        return grid, ['..X', '..X', '..X']
+
+    def test_a_corner_beside_a_blocked_cell_stays_at_the_cells_own_height(self):
+        grid, tiles = self.rock_beside()
+        ys = self.heights(grid, tiles, [(1, 1)], 'WX')
+        self.assertLessEqual(max(ys) - min(ys), 0.01, ys)
+
+    def test_a_corner_beside_a_walked_cell_still_joins_it(self):
+        grid, tiles = self.rock_beside()
+        tiles = ['...', '...', '...']                             # the same ground, all of it walked: the corner reads across
+        ys = self.heights(grid, tiles, [(1, 1)], 'WX')
+        self.assertGreater(max(ys) - min(ys), 0.5, ys)
+
+    def test_the_lattice_of_a_cell_beside_a_blocked_cell_stays_at_its_height_too(self):
+        grid, tiles = self.rock_beside()
+        grid[2][2] = grid[3][2] = grid[2][3] = grid[3][3] = -0.5
+        ys = self.heights(grid, tiles, [(1, 1)], 'WX')
+        self.assertLessEqual(max(ys) - min(ys), 0.5, ys)

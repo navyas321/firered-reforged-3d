@@ -1,0 +1,21 @@
+{
+  "id": "a-ledge-row-has-one-bank",
+  "areas": [
+    "pewter",
+    "route10",
+    "route14",
+    "route15",
+    "route22",
+    "route24",
+    "route25",
+    "route3",
+    "route4",
+    "route6",
+    "route7",
+    "route9",
+    "viridian"
+  ],
+  "changes": "A jump ledge row has one bank. Where Let's Go's own soil bank gives the drop on most of a row's cells it is drawn alone along the whole row, ends included, with no striped face and no green lip beside it. Where it gives the drop on few, our striped face is drawn alone and the model's piece is left out of the row",
+  "gains": "ledge rows drawn as one bank, with no striped face in front of the soil bank and no green blade running over both",
+  "at": "1.3.1"
+}

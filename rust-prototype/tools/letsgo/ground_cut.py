@@ -46,6 +46,20 @@ def keep_covered(mark, covered):
     return [[bool(on) and not bool(cov) for on, cov in zip(row, crow)] for row, crow in zip(mark, covered)]
 
 
+def one_drawer(walk_holes, covered, mark):
+    """HOLE-STRIP-1221 rule 2 (one drawer a sample): rule W's walk holes (a set of samples (i, j)) are holes the game draws over, but the cut mark did not cover
+    them, so the model's own ground quad stayed under the game's ground at the same place (two grounds on one place, z-fighting along their edge: Saffron
+    Connection's asphalt, 62 of 68 triangles within 0.05 of the game's grid). A walk hole the model's surface already stands on at the walking height
+    (`covered`, terrain.stood_on) is no hole: the model draws it (holes-paving's rule for the mark, now for walk holes too). The others stay holes and join the
+    mark, so the model's ground is cut exactly there: the game is the one drawer. Returns (the walk holes left, a copy of `mark` with them in it)."""
+    left = {(i, j) for i, j in walk_holes if not (j < len(covered) and i < len(covered[j]) and covered[j][i])}
+    out = [row[:] for row in mark]
+    for i, j in left:
+        if j < len(out) and i < len(out[j]):
+            out[j][i] = True
+    return left, out
+
+
 def _key(p):
     return (round(p[0], 3), round(p[1], 3), round(p[2], 3))
 
@@ -108,6 +122,58 @@ def walls_that_go(tris, covered, flat=0.65):
         top_edge = max(max(v) for v in shared.values())
         tops = [j for j, v in shared.items() if max(v) >= top_edge - 1e-6]
         if tops and all(covered(tris[j]) for j in tops):
+            gone.update(members)
+    return gone
+
+
+SEA_CLIFF = ('sand01', 'block0')      # the donor's islet pieces: its sand cliff and its block (a grass or rock cliff on a coast is no islet's)
+
+
+def islet_groups_that_go(tris, names, in_water, near=0.1, top=0.9, share=0.7):
+    """route21-shards (12-21): the pieces of a made map's ground that stand in the sea go whole or stay whole. `tris`: each three (x, y, z) points, tile units;
+    `names`: the material name of each; `in_water(x, z)`: whether the cell under a point is FireRed water. The triangles are grouped by the vertices they share
+    (the cliff's steep faces, its sloped sand and the block's sides are one piece; a flat top, a normal over `top`, is the island's ground and joins no group), and a group whose BASE (its vertices within `near` of its lowest
+    height) has at least `share` of its foot beside water and is a closed ring goes, every triangle of it: nothing of a block's side or a cliff's slope is left above the sea as a wedge or a striped band. A
+    group of any other material (grass, rock) stays, and a
+    group with any foot on land, or whose foot is an open strip, stays. Returns the set of indices into `tris`."""
+    n = len(tris)
+    parent = list(range(n))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    owner = {}
+    side = [i for i, t in enumerate(tris) if _normal_y(t) < top]
+    groups = {}
+    for i in side:
+        for p in tris[i]:
+            k = _key(p)
+            if k in owner:
+                parent[find(i)] = find(owner[k])
+            else:
+                owner[k] = i
+    for i in side:
+        groups.setdefault(find(i), []).append(i)
+    gone = set()
+    for members in groups.values():
+        if not all(any(w in names[i] for w in SEA_CLIFF) for i in members):
+            continue
+        low = min(p[1] for i in members for p in tris[i])
+        foot = [p for i in members for p in tris[i] if p[1] <= low + near]
+        if sum(1 for p in foot if in_water(p[0], p[2])) < share * len(foot):
+            continue
+        # an islet's piece is a ring: its foot edges (both ends at the foot) meet two by two all round; a strip of cliff along a coast has ends
+        degree = {}
+        for i in members:
+            t = tris[i]
+            for a in range(3):
+                p, q = t[a], t[(a + 1) % 3]
+                if p[1] <= low + near and q[1] <= low + near and _key(p) != _key(q):
+                    for v, o in ((_key(p), _key(q)), (_key(q), _key(p))):
+                        degree.setdefault(v, set()).add(o)
+        if degree and all(len(v) == 2 for v in degree.values()):
             gone.update(members)
     return gone
 
@@ -209,3 +275,71 @@ def close_ledge_runs(mark, res, runs, walked):
             if lo < k < hi and not mark[j][i] and walked(int(centre(i) + 0.5), int(centre(j) + 0.5)):
                 out[j][i] = True
     return out
+
+
+def hole_soil_rows(holes, grids, res, inside):
+    """hole-picture: the picture of each hole sample, from what the model's own ground showed there. `holes` (rows of booleans, the samples the game draws),
+    `grids` (terrain.soil_weights of each model: 0 to 9 or None, in the order the models are read), `inside[k](x, z)` (the model k's ground counts at this
+    tile point: not past its seam). A hole sample takes the first model's weight that has one; a sample no model had ground at stays '.', and the game
+    draws it by FireRed's cell as before. Returns the rows as strings of '0'..'9' and '.', or None when no hole sample has a weight."""
+    rows, any_weight = [], False
+    for j, row in enumerate(holes):
+        out = []
+        for i, hole in enumerate(row):
+            ch = '.'
+            if hole:
+                x, z = (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
+                for g, ok in zip(grids, inside):
+                    if j < len(g) and i < len(g[j]) and g[j][i] is not None and ok(x, z):
+                        ch = str(g[j][i])
+                        any_weight = True
+                        break
+            out.append(ch)
+        rows.append(''.join(out))
+    return rows if any_weight else None
+
+
+NEAR = 0.125      # ground-holes-uncut: half of the riser easing's CENTRE_STEP: a ramp laid through steps no higher than that stays this near them
+
+
+def near_holes(mark, off, never, near=NEAR):
+    """ground-holes-uncut (design GROUND-HOLES-1221): the samples of every hole (a group of marked samples touching by an edge or a corner) the model's own
+    ground already stands near enough under: a boolean grid like `mark`, True on every sample of a hole freed. A hole is freed whole or not at all: freed
+    when, under each of its samples, `off[j][i]` is `(off, over)` (terrain.stand_off) with off <= near and over <= near (no ground over the walked
+    height by more than `near`), and no sample is in `never` (a set of (i, j): walk holes, samples under the model's water, ledge and stairs cells).
+    `mark` is not changed."""
+    h = len(mark)
+    w = len(mark[0]) if h else 0
+    seen = [[False] * w for _ in range(h)]
+    freed = [[False] * w for _ in range(h)]
+    eps = 1e-9
+    for j0 in range(h):
+        for i0 in range(w):
+            if not mark[j0][i0] or seen[j0][i0]:
+                continue
+            seen[j0][i0] = True
+            stack, hole = [(i0, j0)], []
+            while stack:
+                i, j = stack.pop()
+                hole.append((i, j))
+                for dj in (-1, 0, 1):
+                    for di in (-1, 0, 1):
+                        a, b = i + di, j + dj
+                        if 0 <= b < h and 0 <= a < w and mark[b][a] and not seen[b][a]:
+                            seen[b][a] = True
+                            stack.append((a, b))
+            ok = True
+            for i, j in hole:
+                v = off[j][i] if j < len(off) and i < len(off[j]) else None
+                if (i, j) in never or v is None or v[0] > near + eps or v[1] > near + eps:
+                    ok = False
+                    break
+            if ok:
+                for i, j in hole:
+                    freed[j][i] = True
+    return freed
+
+
+def without_freed(mark, freed):
+    """A copy of `mark` with the freed samples taken out."""
+    return [[bool(on) and not bool(fr) for on, fr in zip(row, frow)] for row, frow in zip(mark, freed)]

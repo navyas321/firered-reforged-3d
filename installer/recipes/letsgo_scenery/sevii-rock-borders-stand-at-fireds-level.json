@@ -1,0 +1,10 @@
+{
+  "id": "sevii-rock-borders-stand-at-fireds-level",
+  "areas": [
+    "water_path",
+    "three_island"
+  ],
+  "changes": "FireRed gives a blocked cell no height, and a Sevii map's rock stood on the Let's Go model's ground under it. Where a blocked cell on a map's border meets a blocked cell of the map beside, and the walked cells either side are at the same level (FireRed's elevation 3), Water Path's rock stood on 0.27 beside Ruin Valley's 3.0: tops 3.4 apart with nothing between them. Such a cell now takes the level of the walked cell that ends its run along the border.",
+  "gains": "the rock either side of the Ruin Valley to Water Path border (and Bond Bridge to Three Island) meets at one height, no step of rock",
+  "at": "1.3.1"
+}

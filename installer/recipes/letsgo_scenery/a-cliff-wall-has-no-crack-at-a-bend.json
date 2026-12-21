@@ -1,0 +1,27 @@
+{
+  "id": "a-cliff-wall-has-no-crack-at-a-bend",
+  "areas": [
+    "cerulean",
+    "lavender",
+    "pallet",
+    "route10",
+    "route15",
+    "route16",
+    "route22",
+    "route23",
+    "route24",
+    "route3",
+    "route4",
+    "route6",
+    "route9",
+    "safari_zone_center",
+    "safari_zone_east",
+    "safari_zone_north",
+    "saffron",
+    "saffron_connection",
+    "vermilion"
+  ],
+  "changes": "The wall made under an open cliff edge stood a little inside the edge along each piece's own direction, so where the edge bends the two pieces ended a hair apart and a thin line of sky showed between them (Route 4, beside the Mt. Moon gate house). The two pieces now end at one point.",
+  "gains": "no sky line in a cliff wall at a bend",
+  "at": "1.3.1"
+}

@@ -325,6 +325,17 @@ enum Sight {
     Talk,
 }
 
+/// Whether the picture of a sighting's point is taken now, `frames` after its step began. His talk waits for a camera that stands still (the same place two
+/// frames running). While his "!" shows and while he walks up the camera turns to him and follows him, so it never stands still: those two are
+/// taken a few frames in, when it has turned to him.
+fn sight_picture_due(point: Sight, frames: u32, still: bool) -> bool {
+    match point {
+        Sight::Exclaim => still || frames >= 20,
+        Sight::Walking => still || frames >= 4,
+        Sight::Talk => still,
+    }
+}
+
 /// The trainer of Route 3 the trainer steps look at: `FR3D_TRAINER_LOCAL` (8 = bug catcher COLTON with the net, 5 = GREG), BEN (9) when unset.
 fn trainer_local() -> u16 {
     match std::env::var("FR3D_TRAINER_LOCAL") {
@@ -675,7 +686,7 @@ fn daycare_script() -> Vec<Step> {
     v.extend([Step::WalkUntilEggWaiting, Step::Check("four island: the Day Care has counted steps and the man has an egg")]);
     v.extend([Step::Place("four_island", 12, 13, Cell(0, -1)), Step::Scenery, Step::Wait(120), Step::Mash, Step::TalkTo(MAN4), Step::Wait(60), Step::Shot("ride-daycare-09-man-has-an-egg"), Step::Mash]);
     v.extend([Step::Check("four island: the man gives the egg, a PIDGEY egg in the team")]);
-    v.extend([Step::SetEggCycles(1), Step::Place("four_island_day_care", 6, 6, Cell(0, -1)), Step::Scenery, Step::WalkUntilHatch, Step::HatchScene, Step::Wait(30)]);
+    v.extend([Step::SetEggCycles(0), Step::Place("four_island_day_care", 6, 6, Cell(0, -1)), Step::Scenery, Step::WalkUntilHatch, Step::HatchScene, Step::Wait(30)]);
     v.extend([Step::Check("four island: the egg hatched, a PIDGEY of level 5 and no egg left"), Step::Wait(10)]);
     v
 }
@@ -1512,6 +1523,9 @@ pub(super) fn drive(
             if let Some(egg) = session.state.party.iter_mut().find(|m| m.is_egg) {
                 egg.set_friendship(n);
             }
+            // The cycle counter ends its round at 255 (breeding.rs): 40 steps are left of this one. The walk here turns with the camera and meets the room's walls
+            // (171 steps in 40000 frames on 1.3.0), so a whole round, or two, does not fit in its limit.
+            session.state.day_care.step_counter = 215;
             sm.next();
         }
         Step::WalkUntilHatch => {
@@ -1692,8 +1706,8 @@ pub(super) fn drive(
                 Sight::Walking => (focus.is_some_and(|(_, walking)| walking), over),
                 Sight::Talk => (over && s.game.dialogue.is_some(), battle.active),
             };
-            let said = format!("{name}: pictured while the sighting was at {point:?}, the camera still");
-            if here && still && pipes.0 {
+            let said = format!("{name}: pictured while the sighting was at {point:?}");
+            if here && sight_picture_due(point, sm.t, still) && pipes.0 {
                 shot(sm, &mut c, name);
                 sm.check(&said, true, format!("camera at {now:?}, sighting {focus:?}"));
                 sm.next();
@@ -2874,6 +2888,16 @@ pub(super) fn drive(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// C17 on 1.2.0 and 1.3.0: the camera follows the trainer while he walks up, so a picture that waits for it to stand still is never taken.
+    #[test]
+    fn a_walk_up_is_pictured_with_the_camera_on_the_move_and_the_talk_with_it_still() {
+        assert!(!sight_picture_due(Sight::Exclaim, 0, false), "not on the first frame: the camera still turns away from RED");
+        assert!((0..60).any(|t| sight_picture_due(Sight::Exclaim, t, false)), "the \"!\" shows for 60 frames");
+        assert!((0..16).any(|t| sight_picture_due(Sight::Walking, t, false)), "one cell of his walk is 16 frames");
+        assert!(!(0..600).any(|t| sight_picture_due(Sight::Talk, t, false)), "his talk waits for the camera");
+        assert!(sight_picture_due(Sight::Talk, 0, true));
+    }
 
     /// #750 third read: a picture asked for holds the script (and its end) until its file is written, not only until it is taken. Through the
     /// real path: the still is asked for with `flat_check::shoot` (as the script's `shot` does), `flat_check::release_shots` takes it as a
