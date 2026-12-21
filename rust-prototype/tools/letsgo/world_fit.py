@@ -544,13 +544,13 @@ def _edge_steps(tri, step):
     return int(max(1, min(48, math.ceil(t))))
 
 
-def low_samples(tri, g, head=HEAD, step=0.1):
+def low_samples(tri, g, head=HEAD, step=0.1, high=HIGH):
     """The 4 x 4-per-cell samples where a triangle (tiles) lies between HIGH and `head` above the ground height `g`:
     points spread over the triangle (about `step` apart) are kept where their own height is in that band, so a
     wall's foot, a trunk or a rock counts and the part of a crown above head height does not. (The same points and the same arithmetic per
     point as the numpy version it replaced, test_world_fit_speed: a + u * (b - a) + v * (c - a), one coordinate at a time, the height first.)"""
     ys = [v[1] - g for v in tri]
-    if max(ys) <= HIGH or min(ys) >= head:
+    if max(ys) <= high or min(ys) >= head:
         return set()
     import numpy as np
     tri = [tuple(float(x) for x in v) for v in tri]
@@ -561,7 +561,7 @@ def low_samples(tri, g, head=HEAD, step=0.1):
     u, v = _lattice[(n,)]
     (ax, ay, az), (bx, by, bz), (cx, cy, cz) = tri
     py = ay + u * (by - ay) + v * (cy - ay)
-    keep = np.nonzero(((py - g) > HIGH) & ((py - g) < head))[0]
+    keep = np.nonzero(((py - g) > high) & ((py - g) < head))[0]
     if not len(keep):
         return set()
     u, v = u[keep], v[keep]
