@@ -1690,10 +1690,32 @@ def fills_on_ways(fm, ground, ways, other_tris, fill_tris):
                 c = (sx // SUB, sz // SUB)
                 if area_rules.walkable(fm, *c) and c not in doors and (table is low or c in ways):
                     table.setdefault(c, {}).setdefault((sx, sz), set()).add(who)
-    for tri in other_tris:
-        add(tri, None)
-    for cell, tri in fill_tris:
-        add(tri, tuple(cell))
+    many = getattr(ground, 'many', None)
+    if many is not None and (other_tris or fill_tris):
+        # import clock 1.3.1: every triangle's ground is read in one go and the triangles are sampled together (world_fit.low_samples_split: the very points, in the very order, each
+        # triangle's set is made by the same inserts as low_samples makes it), so the tables, and what the loop below picks from them, are the same
+        import numpy as np
+        who = [None] * len(other_tris) + [tuple(cell) for cell, _ in fill_tris]
+        T = np.array(list(other_tris) + [tri for _, tri in fill_tris], dtype=float).reshape(-1, 3, 3)
+        g = many((T[:, 0, 0] + T[:, 1, 0] + T[:, 2, 0]) / 3, (T[:, 0, 2] + T[:, 1, 2] + T[:, 2, 2]) / 3)
+        ys = T[:, :, 1] - g[:, None]
+        top, bottom = ys.max(axis=1), ys.min(axis=1)
+        keep = {}
+        for table, head in ((low, world_fit.HEAD), (far, 1e9)):
+            pick = np.nonzero(~((top <= world_fit.HIGH) | (bottom >= head)))[0]
+            for i, (sx, sz) in zip(pick.tolist(), world_fit.low_samples_split(T[pick], g[pick], head)):
+                for s in set(zip(sx.tolist(), sz.tolist())):
+                    c = (s[0] // SUB, s[1] // SUB)
+                    ok = keep.get(c)
+                    if ok is None:
+                        ok = keep[c] = area_rules.walkable(fm, *c) and c not in doors
+                    if ok and (table is low or c in ways):
+                        table.setdefault(c, {}).setdefault(s, set()).add(who[i])
+    else:
+        for tri in other_tris:
+            add(tri, None)
+        for cell, tri in fill_tris:
+            add(tri, tuple(cell))
     dropped = set()
     while True:
         worst = None
@@ -5953,7 +5975,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # of each thing's own file at each place (no scene is merged to be measured); the scene is merged once, after.
         ways = area_rules.ways_in(fm)
         others = [t for p_, m_, t in mat_tris if scenery_kinds.is_standing(m_, cave) and not world_fit.walk_through(p_)]
-        dropped = fills_on_ways(fm, ground_final, ways, others, fill_triangles(sources, cave)) if sources else set()
+        dropped = fills_on_ways(fm, ground_final.frozen(), ways, others, fill_triangles(sources, cave)) if sources else set()
         if sources and gate_openings:      # CAVE-GATE-OPEN-1221: nor does a fill (a rock mound, stretched over its neighbours) stand in a cave gate's opening above its floor:
             dropped |= fills_in_gate_openings(fill_triangles(sources, cave), gate_openings)      # the whole fill goes, as one that stands on a way in does
         if dropped:
