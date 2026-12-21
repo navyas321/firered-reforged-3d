@@ -3562,6 +3562,21 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
                 edges.quad([lo, hi, hi + up, lo + up], n, [[0., 0.], [1., 0.], [1., 0.9], [0., 0.9]]);
             }
         }
+        // harbor-rooms (2): where the water meets a wall (a side that is neither floor nor water) the wall goes down to the bed, in its own picture.
+        let mut skirt = Quads { rows: look.wall_rows, ..Default::default() };
+        for (cell, d) in firered_native_prototype::rooms::water_walls(plan) {
+            let r = Rect::of_cell(cell);
+            let (x, z) = (r.lo[0] + (r.hi[0] - r.lo[0]) * (d.0 as f32 + 1.) / 2., r.lo[1] + (r.hi[1] - r.lo[1]) * (d.1 as f32 + 1.) / 2.);
+            let along = if d.0 != 0 { Vec3::new(0., 0., 0.5) } else { Vec3::new(0.5, 0., 0.) };
+            let (lo, hi) = (Vec3::new(x, -BED, z) - along, Vec3::new(x, -BED, z) + along);
+            let up = Vec3::new(0., BED, 0.);
+            let n = Vec3::new(-d.0 as f32, 0., -d.1 as f32);
+            let per = look.wall.1;
+            let rise = if look.wall_rows > 0. { look.wall_rows } else { per };
+            let (a0, a1) = if d.0 != 0 { (lo.z, hi.z) } else { (lo.x, hi.x) };
+            skirt.quad([lo, hi, hi + up, lo + up], n, [[a0 / per, BED / rise], [a1 / per, BED / rise], [a1 / per, 0.], [a0 / per, 0.]]);
+        }
+        skirt.spawn(c, meshes, look.wall.0.clone());
         // stills10-cerulean-gym-no-pool: the room's own water (Let's Go's pool); a room made before the import gave it one (Setup not run again)
         // has no `water` in its rooms.json and keeps the field's water colour.
         if let Some(e) = surface.spawn(c, meshes, look.water.as_ref().map_or_else(|| a.colors[WATER].clone(), |w| w.body.clone())) {

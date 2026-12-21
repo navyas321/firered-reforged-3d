@@ -383,6 +383,103 @@ fn partition_floor_parts(map: &Map, plan: &Plan) -> (Vec<Cell>, usize) {
 /// The thickest wall (cells) `partition_floor` looks across for floor on both sides.
 const THICK_WALL_MAX: usize = 6;
 
+/// harbor-rooms (1): the small blocks of blocked cells that stand alone in the floor. A group of whole wall cells (8-joined) with open ground on every side of it,
+/// that no piece stands in and nothing hangs on, drawn as thin partitions round it was a hollow box open at the top (nine ferry harbours' posts and rails, Lorelei's
+/// house, the Department Store 3F's block by the stairs, Lavender's volunteer house). FireRed's cells say a solid thing is there; it is drawn as one: its whole cells.
+/// At most `HOLLOW_MAX` cells (a bigger mass is a room's own wall). The cells of every such group.
+pub fn hollow_cells(map: &Map, plan: &Plan) -> HashSet<Cell> {
+    hollow_cells_with(map, plan, false)
+}
+
+/// `hollow_cells`; with `lines` a straight line of three or more one cell thick (a divider, drawn as one thin partition a cell) counts as a block too (the census of what the divider rule leaves).
+pub fn hollow_cells_with(map: &Map, plan: &Plan, lines: bool) -> HashSet<Cell> {
+    let solid: HashSet<Cell> = plan.walls.iter().filter(|b| b.height != LEDGE && (b.rect.size()[0] - 1.).abs() < 0.01 && (b.rect.size()[1] - 1.).abs() < 0.01).map(|b| {
+        let [x, z] = b.rect.centre();
+        Cell(x.round() as i32, z.round() as i32)
+    }).collect();
+    let held = |c: Cell| plan.pieces.iter().any(|p| (p.class != Class::Wall && !p.stand && p.rect.covers(c) > 0.5) || (p.class == Class::Wall && p.cells.contains(&c)));
+    let mut seen: HashSet<Cell> = HashSet::new();
+    let mut out = HashSet::new();
+    let mut starts: Vec<Cell> = solid.iter().copied().collect();
+    starts.sort_by_key(|c| (c.1, c.0));
+    for s in starts {
+        if !seen.insert(s) {
+            continue;
+        }
+        let mut group = vec![s];
+        let mut i = 0;
+        while i < group.len() {
+            for dz in -1..=1 {
+                for dx in -1..=1 {
+                    let o = group[i].offset(Cell(dx, dz));
+                    if solid.contains(&o) && seen.insert(o) {
+                        group.push(o);
+                    }
+                }
+            }
+            i += 1;
+        }
+        let ring_open = group.iter().all(|c| [Cell(1, 0), Cell(-1, 0), Cell(0, 1), Cell(0, -1)].iter().all(|d| {
+            let n = c.offset(*d);
+            group.contains(&n) || (map.in_bounds(n) && !solid.contains(&n) && !plan.walls.iter().any(|b| b.rect.covers(n) > 0.01))
+        }));
+        // A straight line of three or more one cell thick is a divider: drawn as one thin partition a cell, which is what it is (a_wall_drawn_as_one_partition...).
+        let (xs, zs): (Vec<i32>, Vec<i32>) = (group.iter().map(|c| c.0).collect(), group.iter().map(|c| c.1).collect());
+        let line = group.len() >= 3 && (xs.iter().min() == xs.iter().max() || zs.iter().min() == zs.iter().max());
+        if group.len() <= HOLLOW_MAX && ring_open && (lines || !line) && !group.iter().any(|c| held(*c)) {
+            out.extend(group);
+        }
+    }
+    out
+}
+
+/// harbor-rooms (2): where a room's water meets a wall. The water's sheet lies below the floor and the floor's cells step down to it
+/// (`edges`); a water cell's side that is neither floor nor water is a wall's (or the map's edge): there was nothing from the wall's
+/// foot down to the water, a black strip all round the sheet (the nine harbours, the Cerulean Gym's pool). Each such side: (the water cell,
+/// the step to the cell beyond it).
+pub fn water_walls(plan: &Plan) -> Vec<(Cell, Cell)> {
+    let mut out = Vec::new();
+    for c in &plan.water {
+        for d in [Cell(1, 0), Cell(-1, 0), Cell(0, 1), Cell(0, -1)] {
+            let o = c.offset(d);
+            if !plan.floor.contains(&o) && !plan.water.contains(&o) {
+                out.push((*c, d));
+            }
+        }
+    }
+    out
+}
+
+/// harbor-rooms (1): the cells `drawn_walls` draws whole, as the closed blocks they are: `hollow_cells` (an island of wall cells in the floor) and the low
+/// cells (the near wall's height, `WALL_LOW`) with floor on a side other than the north: the harbours' posts and rails stand at the walkway's edge, joined to
+/// the foot ledges, so they are no island; drawn as partitions each was a hollow box of low panels with no top and no floor inside. A low cell with floor only
+/// on its north is the near wall itself: its one partition stays.
+/// harbor-rooms (3): a door cell one can go through: FireRed's terrain walks it, or it is the mouth of a passage door (the League rooms' way in: the passage's cells are
+/// blocked ground the warp carries one through, and the mouth's cell is where one stands before it). A door cell FireRed blocks and no way goes through keeps its wall.
+pub fn open_door_cell(map: &Map, plan: &Plan, c: Cell) -> bool {
+    map.terrain_walkable(c) || plan.passage_doors.contains(&c)
+}
+
+pub fn closed_blocks(map: &Map, plan: &Plan) -> HashSet<Cell> {
+    let mut out = hollow_cells(map, plan);
+    let floor: HashSet<Cell> = plan.floor.iter().chain(plan.water.iter()).copied().collect();
+    for b in &plan.walls {
+        let [w, d] = b.rect.size();
+        if b.height != WALL_LOW || (w - 1.).abs() >= 0.01 || (d - 1.).abs() >= 0.01 || plan.door_cells.iter().any(|c| open_door_cell(map, plan, *c) && b.rect.covers(*c) > 0.5) {
+            continue;
+        }
+        let [x, z] = b.rect.centre();
+        let c = Cell(x.round() as i32, z.round() as i32);
+        if [Cell(1, 0), Cell(-1, 0), Cell(0, 1)].iter().any(|dd| floor.contains(&c.offset(*dd))) {
+            out.insert(c);
+        }
+    }
+    out
+}
+
+/// The most cells a block standing alone in the floor has (`hollow_cells`).
+pub const HOLLOW_MAX: usize = 6;
+
 /// The walls as drawn. A building's walls (every room rooms.json builds but the tunnel) are thin partitions (`PARTITION`): on each edge
 /// of a wall cell that faces the room, standing on the plane the whole cell's face stood on (what hangs on a wall stays put); a cell
 /// that is one cell thick with room on both opposite sides is ONE partition centred on it (no slot between two), or stays whole where
@@ -403,6 +500,7 @@ pub fn drawn_walls(map: &Map, plan: &Plan) -> Vec<WallBox> {
         Cell(x.round() as i32, z.round() as i32)
     };
     let solid: std::collections::HashSet<Cell> = walls.iter().filter(|b| whole(b)).map(cell).collect();
+    let closed = closed_blocks(map, plan);
     let mut out = Vec::new();
     for b in walls {
         if !whole(b) {
@@ -410,6 +508,11 @@ pub fn drawn_walls(map: &Map, plan: &Plan) -> Vec<WallBox> {
             continue;
         }
         let c = cell(b);
+        // harbor-rooms (3): a door or passage cell in a low (near) wall is open down to the floor (the closed blocks' neighbour rule): no low box stands on it, so the wall does
+        // not cut the feet of whoever stands in the door or before it (the League's three rooms: the box at (6,11) south of RED's (6,10)).
+        if b.height == WALL_LOW && plan.door_cells.contains(&c) && open_door_cell(map, plan, c) {
+            continue;
+        }
         // A piece that fills the cell stands in it: the partition is not drawn over it.
         if plan.pieces.iter().any(|p| p.class != Class::Wall && !p.stand && p.rect.covers(c) > 0.5) {
             out.push(b.clone());
@@ -426,6 +529,11 @@ pub fn drawn_walls(map: &Map, plan: &Plan) -> Vec<WallBox> {
         let juts = |n: Cell| solid.contains(&n) && [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().filter(|d| { let m = n.offset(**d); map.in_bounds(m) && !solid.contains(&m) }).count() == 3;
         // S2': a cell of the ship's wall mass with no room beside it keeps its whole top (the cabins' block was a ring of partitions round nothing).
         if map.source.starts_with("SSAnne_") && !(north || south || west || east) {
+            out.push(b.clone());
+            continue;
+        }
+        // harbor-rooms (1): a block standing in the floor is drawn whole, with its top.
+        if closed.contains(&c) {
             out.push(b.clone());
             continue;
         }
@@ -2197,6 +2305,177 @@ mod tests {
         w.maps.iter().filter(|m| built(m)).collect()
     }
 
+    /// harbor-rooms (2): every side of a room's water is floor, water, or a wall that `water_walls` lists (so the wall goes down to the bed); the nine ferry
+    /// harbours have such sides, and every one of them is a wall cell of the plan or the map's edge, never open floor.
+    #[test]
+    fn every_side_of_the_water_is_floor_water_or_a_listed_wall() {
+        let w = world();
+        let mut harbours = 0;
+        for m in w.maps.iter().filter(|m| built(m)) {
+            let p = plan(m);
+            if p.water.is_empty() {
+                continue;
+            }
+            let listed = water_walls(&p);
+            for c in &p.water {
+                for d in [Cell(1, 0), Cell(-1, 0), Cell(0, 1), Cell(0, -1)] {
+                    let o = c.offset(d);
+                    let side = !p.floor.contains(&o) && !p.water.contains(&o);
+                    assert_eq!(listed.contains(&(*c, d)), side, "{}: water {c:?} towards {d:?}", m.source);
+                    if side {
+                        assert!(!m.in_bounds(o) || p.walls.iter().any(|b| b.rect.covers(o) > 0.01) || o.1 < 0, "{}: the side of water {c:?} towards {d:?} is no wall: {o:?}", m.source);
+                    }
+                }
+            }
+            if m.source.ends_with("Harbor") {
+                harbours += 1;
+                assert!(!listed.is_empty(), "{}: its water meets walls", m.source);
+            }
+        }
+        assert!(harbours >= 9, "the nine harbours were checked: {harbours}");
+    }
+
+    /// harbor-rooms (3): where the near wall stands against the door cell, for the four rooms the first reading names. Printed with --nocapture.
+    #[test]
+    fn near_wall_at_the_door_census() {
+        let w = world();
+        for (src, at) in [("PokemonLeague_AgathasRoom", (6, 10)), ("PokemonLeague_BrunosRoom", (6, 10)), ("PokemonLeague_LoreleisRoom", (6, 10)), ("TrainerTower_Roof", (5, 6)), ("PokemonLeague_LancesRoom", (6, 10))] {
+            let Some(m) = w.maps.iter().find(|m| m.source == src) else { continue };
+            let p = plan(m);
+            let mut near: Vec<String> = p.walls.iter().filter(|b| { let [x, z] = b.rect.centre(); (x - at.0 as f32).abs() <= 2.6 && (z - at.1 as f32).abs() <= 2.6 }).map(|b| format!("{:?}..{:?} h{:.2}", b.rect.lo, b.rect.hi, b.height)).collect();
+            near.sort();
+            println!("NEARWALL {src}: map {}x{}, doors {:?}, mats {:?}, openings {:?}, floor has {at:?} {}; walls: {near:?}", m.width(), m.height(), p.door_cells, p.door_mats, p.openings, p.floor.contains(&Cell(at.0, at.1)));
+        }
+    }
+
+    /// harbor-rooms (1): what the plan holds on the harbour's blocked cells beside the walkway (FireRed's (6,5) (10,5) (6..7,6) (9..10,6) on Seven Island's). Printed.
+    #[test]
+    fn harbour_blocks_diag() {
+        let w = world();
+        for src in ["SevenIsland_Harbor", "OneIsland_Harbor"] {
+            let m = w.maps.iter().find(|m| m.source == src).unwrap();
+            let p = plan(m);
+            println!("HARBOUR {src}: {}x{} built {} thin {}", m.width(), m.height(), built(m), thin_walls(m));
+            for z in 0..m.height() as i32 {
+                let row: Vec<String> = (0..m.width() as i32).map(|x| {
+                    let c = Cell(x, z);
+                    let wall = p.walls.iter().find(|b| b.rect.covers(c) > 0.01).map(|b| format!("W{:.2}", b.height)).unwrap_or_default();
+                    format!("{}{}{}{}", if p.floor.contains(&c) { "f" } else { "" }, if p.water.contains(&c) { "~" } else { "" }, wall, if m.terrain_walkable(c) { "" } else { "#" })
+                }).collect();
+                println!("HARBOUR z{z}: {}", row.join(" | "));
+            }
+            let h = hollow_cells(m, &p);
+            println!("HARBOUR hollow {h:?}; pieces {:?}", p.pieces.iter().map(|q| (q.kind.clone(), q.cells.clone())).collect::<Vec<_>>());
+        }
+    }
+
+    /// harbor-rooms (3): a door or passage cell in a low (near) wall is open down to the floor: no low wall box stands on it, so the near wall does not cut the feet of whoever
+    /// stands before or in the door (the League's three rooms at (6,11), south of RED's (6,10)). Every built building: no drawn low box covers a door cell.
+    #[test]
+    fn a_door_cell_in_the_near_wall_has_no_low_wall_box() {
+        let w = world();
+        let mut seen = 0;
+        for m in w.maps.iter().filter(|m| built(m) && thin_walls(m)) {
+            let p = plan(m);
+            let drawn = drawn_walls(m, &p);
+            for c in &p.door_cells {
+                let low = p.walls.iter().any(|b| b.height == WALL_LOW && b.rect == Rect::of_cell(*c));
+                if !low || !open_door_cell(m, &p, *c) {
+                    continue;
+                }
+                seen += 1;
+                assert!(!drawn.iter().any(|b| b.height == WALL_LOW && b.rect.covers(*c) > 0.01), "{}: the door cell {c:?} has a low wall box", m.source);
+            }
+        }
+        for room in ["PokemonLeague_AgathasRoom", "PokemonLeague_BrunosRoom", "PokemonLeague_LoreleisRoom"] {
+            let m = w.maps.iter().find(|m| m.source == room).unwrap();
+            let p = plan(m);
+            assert!(p.door_cells.contains(&Cell(6, 11)), "{room}: (6,11) is the passage door's cell");
+            let on: Vec<String> = drawn_walls(m, &p).iter().filter(|b| b.rect.covers(Cell(6, 11)) > 0.01).map(|b| format!("{:?} h{}", b.rect, b.height)).collect();
+            assert!(on.is_empty(), "{room}: nothing drawn on the door's cell; {on:?}");
+        }
+        println!("DOORCELLS {seen} low door cells in all");
+        // The census for the PR text: the rooms whose drawn walls the three rules change (a read of the plan), per rule.
+        let (mut doors, mut blocks, mut lines, mut kept) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for m in w.maps.iter().filter(|m| built(m) && thin_walls(m)) {
+            let p = plan(m);
+            if !closed_blocks(m, &p).is_empty() {
+                blocks.push(m.source.clone());
+            }
+            if hollow_cells_with(m, &p, true).len() != hollow_cells(m, &p).len() {
+                lines.push(m.source.clone());
+            }
+            for c in &p.door_cells {
+                if p.walls.iter().any(|b| b.height == WALL_LOW && b.rect == Rect::of_cell(*c)) {
+                    if open_door_cell(m, &p, *c) { doors.push(m.source.clone()) } else { kept.push(m.source.clone()) }
+                }
+            }
+        }
+        doors.dedup();
+        kept.dedup();
+        println!("RULECENSUS blocks {} rooms; door cells open {} rooms {doors:?}; blocked door cells keep their wall {} rooms {kept:?}; dividers left as dividers {} rooms {lines:?}", blocks.len(), doors.len(), kept.len(), lines.len());
+    }
+
+    /// harbor-rooms (1): a block standing in the floor is drawn whole (a box with its top), never as a ring of partitions: in every building the builder makes each cell of
+    /// `closed_blocks` has one drawn box that covers the whole cell; the harbour's posts and rails at the walkway are in it; the near wall's own row (floor on its north only) is not.
+    #[test]
+    fn a_block_standing_in_the_floor_is_drawn_whole() {
+        let w = world();
+        let mut total = 0;
+        for m in w.maps.iter().filter(|m| built(m) && thin_walls(m)) {
+            let p = plan(m);
+            let drawn = drawn_walls(m, &p);
+            let closed = closed_blocks(m, &p);
+            for c in &closed {
+                total += 1;
+                let r = Rect::of_cell(*c);
+                assert!(drawn.iter().any(|b| b.rect == r), "{}: {c:?} is a block in the floor and is drawn whole", m.source);
+            }
+            if m.source == "SevenIsland_Harbor" {
+                for c in [Cell(6, 5), Cell(10, 5), Cell(7, 6), Cell(9, 6)] {
+                    assert!(closed.contains(&c), "Seven Island's harbour: {c:?} is a block beside the walkway");
+                }
+                assert!(!closed.contains(&Cell(3, 12)), "the near wall's row keeps its one partition");
+            }
+        }
+        println!("CLOSED {total} block cells in all");
+        assert!(total > 0);
+    }
+
+    /// harbor-rooms (1): the census of the hollow blocks, over every map the builder makes: per map the groups `hollow_cells` finds, and what FireRed draws on each cell
+    /// (the kind table's name, the metatile). Printed (cargo test -- --nocapture hollow_census) and, with FR3D_HOLLOW_OUT=<file>, written there.
+    #[test]
+    fn hollow_census() {
+        let w = world();
+        let mut lines = Vec::new();
+        let (mut groups, mut cells_n) = (0, 0);
+        let mut by_kind: std::collections::BTreeMap<String, usize> = Default::default();
+        for m in w.maps.iter().filter(|m| built(m) && thin_walls(m)) {
+            let p = plan(m);
+            let hollow = closed_blocks(m, &p);
+            if hollow.is_empty() {
+                continue;
+            }
+            let mut cs: Vec<Cell> = hollow.iter().copied().collect();
+            cs.sort_by_key(|c| (c.1, c.0));
+            let names: Vec<String> = cs.iter().map(|c| {
+                let kind = match cell_kind(m, *c) { CellKind::Kind(k) => k, CellKind::Plain => "plain".into(), CellKind::Missing(x) => format!("missing{x}") };
+                *by_kind.entry(kind.clone()).or_default() += 1;
+                format!("({},{}) {} {:?}", c.0, c.1, kind, metatile(m, *c))
+            }).collect();
+            groups += 1;
+            cells_n += cs.len();
+            lines.push(format!("{}: {}", m.source, names.join("; ")));
+        }
+        lines.push(format!("TOTAL {cells_n} cells in {groups} maps; by what FireRed draws: {by_kind:?}"));
+        for l in &lines {
+            println!("HOLLOW {l}");
+        }
+        if let Ok(f) = std::env::var("FR3D_HOLLOW_OUT") {
+            std::fs::write(f, lines.join("\n")).unwrap();
+        }
+    }
+
     /// The rooms built, as the release's notes name them: the rooms whose pictures show no fault by the rulings
     /// (rooms.json's status says why each of the others is not). A room built later changes this list and the notes with it.
     #[test]
@@ -2727,7 +3006,7 @@ mod tests {
     /// mass, the wall cells with no room beside them). A building is right when the first is no more than the other two together.
     fn whole_walls_left(m: &Map, p: &Plan, drawn: &[WallBox]) -> (usize, usize, usize, usize) {
         let whole_left = drawn.iter().filter(|b| b.height != LEDGE && b.rect.size().iter().all(|s| *s > PARTITION + 0.001)).count();
-        let held = p.pieces.iter().filter(|q| q.class != Class::Wall && !q.stand).count() + p.pieces.iter().filter(|q| q.class == Class::Wall).map(|q| q.cells.len()).sum::<usize>();
+        let held = p.pieces.iter().filter(|q| q.class != Class::Wall && !q.stand).count() + p.pieces.iter().filter(|q| q.class == Class::Wall).map(|q| q.cells.len()).sum::<usize>() + closed_blocks(m, p).len();
         // wall cells that draw nothing: no room beside them
         let solid: std::collections::HashSet<Cell> = p.walls.iter().map(|b| Cell(b.rect.centre()[0].round() as i32, b.rect.centre()[1].round() as i32)).collect();
         let nothing = solid.iter().filter(|c| [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().all(|d| !m.in_bounds(c.offset(*d)) || solid.contains(&c.offset(*d)))).count();
