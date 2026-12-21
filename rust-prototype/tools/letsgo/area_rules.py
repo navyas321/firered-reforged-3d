@@ -2796,6 +2796,20 @@ def fence_row_beside(want, box, reach=FENCE_ROW_REACH, share=FENCE_ROW_SHARE):
     return best[1] if best else set()
 
 
+FENCE_END_MAX = 1.0     # route5-fence-ends: a rail across its cells' line shorter than a cell is a loose end; a whole cell's length or more is a fence of its own
+
+
+def fence_end_across(want, box, cells):
+    """route5-fence-ends: whether a whole fence piece (box (x0, x1, z0, z1)) is a loose END: shorter than FENCE_END_MAX, and none of the `cells` it touches has a cell of
+    `want` (FireRed's fence cells) beside it along the piece's own line, so it does not run along any run of FireRed's fence (a piece that turns a fence's corner has one)."""
+    x0, x1, z0, z1 = box
+    along_x = (x1 - x0) >= (z1 - z0)
+    if max(x1 - x0, z1 - z0) >= FENCE_END_MAX or not cells:
+        return False
+    step = (1, 0) if along_x else (0, 1)
+    return not any((cx + sx * d, cz + sz * d) in want for cx, cz in cells for sx, sz in [step] for d in (-1, 1))
+
+
 def whole_fence_cells(fm, fence_tris, want=None):
     """route2-fence-posts: for the fence triangles drawn (xz, as `fence_pieces`): (cells, loose). `cells`: the blocked cells FireRed gives a fence (fill_kind;
     or those of `want`) that a WHOLE piece (a rail) stands on or borders (FENCE_BORDER): the fence the model has there is that cell's fence. `loose`:
@@ -2816,6 +2830,9 @@ def whole_fence_cells(fm, fence_tris, want=None):
                 if (x, z) in want and triangle_touches_square(t, x, z, half):
                     touched.setdefault(g, set()).add((x, z))
     whole = {g for g, (x0, x1, z0, z1) in boxes.items() if max(x1 - x0, z1 - z0) >= FENCE_RAIL_MIN}
+    # route5-fence-ends: a short rail ACROSS the column or row of fence cells it stands on (no fence cell beside its cells along its own line) is a fence's end the
+    # cut left loose over a blocked cell (Route 5 (19,3): 0.59 long, its fence gone west of it); it is no cell's fence, so the fill fences the cell and it goes.
+    whole = {g for g in whole if not fence_end_across(want, boxes[g], touched.get(g, ()))}
     cells = set()
     for g in whole:
         cells |= touched.get(g, set())

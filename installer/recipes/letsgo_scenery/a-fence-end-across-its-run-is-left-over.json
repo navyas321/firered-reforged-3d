@@ -1,0 +1,11 @@
+{
+  "id": "a-fence-end-across-its-run-is-left-over",
+  "areas": [
+    "fuchsia",
+    "route5",
+    "saffron"
+  ],
+  "changes": "Where the model's fence ran across FireRed's fence line and the cut took most of it off the cells one walks on, a short rail with its post stood loose over a blocked fence cell with its rails turned across the line (Route 5 (19,3), every fifth cell down the fence), and counted as that cell's fence, so the fill laid none. A rail shorter than a cell that lies across its cells' line, with no fence cell beside them along it, is no longer a cell's fence: the cell keeps the fill's fence and the loose end is taken away.",
+  "gains": "no bent fence end standing loose where a fence has a gap",
+  "at": "1.3.1"
+}

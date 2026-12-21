@@ -1070,3 +1070,37 @@ def test_seafoam_plates_a_ceiling_piece_is_no_rock_fill():
     assert area_rules.is_ceiling(ceiling) and not area_rules.is_ceiling(rock)
     assert area_rules.boulders([ceiling, rock], cave=True) == [rock]
     assert area_rules.boulders([ceiling], cave=True) == []
+
+
+def _route5_fence_column():
+    # Route 5 (19, 0..8): FireRed's fence column (metatile 230) with a gap at (19,3). The model's fence there ends in a rail 0.59 long ACROSS the column
+    # (x 18.35 to 18.94 at z 3.4, its post at x 18.76 to 18.94): the cut took the rest of that fence off the walked cells to the west, and this end stood
+    # loose over the blocked cell, so the cell counted as covered and the fill laid no fence there.
+    fm = made_map(['.' * 24] * 10, fence_metatiles=[230])
+    w = 24
+    for z in range(0, 9):
+        fm['tiles'][z] = fm['tiles'][z][:19] + 'X' + fm['tiles'][z][20:]
+        fm['cells'][z * w + 19] = 230
+    return fm, [[0.0] * w for _ in range(10)]
+
+
+def test_a_rail_across_the_fence_column_is_no_fence_cell_s_fence_and_is_left_over():
+    fm, cover = _route5_fence_column()
+    stub = [((18.35, 3.37), (18.85, 3.37), (18.85, 3.43)), ((18.85, 3.35), (18.94, 3.35), (18.94, 3.45))]
+    cells, loose = area_rules.whole_fence_cells(fm, stub)
+    assert cells == set(), cells
+    assert sorted(loose) == [0, 1], 'the stub is taken away and the fill lays the cell its fence'
+    assert area_rules.fence_cells_a_model_fence_stands_on(fm, cover, stub) == []
+
+
+def test_a_rail_along_the_fence_column_still_covers_its_cells():
+    fm, cover = _route5_fence_column()
+    along = [((18.97, 4.4), (19.03, 4.4), (19.03, 5.5))]
+    cells, loose = area_rules.whole_fence_cells(fm, along)
+    assert (19, 4) in cells and (19, 5) in cells and loose == []
+    # a rail that turns the fence's corner: its row has a fence cell beside the one it stands on
+    fm['tiles'][3] = fm['tiles'][3][:20] + 'X' + fm['tiles'][3][21:]
+    fm['cells'][3 * 24 + 20] = 230
+    across = [((19.0, 3.4), (20.0, 3.4), (20.0, 3.45))]
+    cells, loose = area_rules.whole_fence_cells(fm, across)
+    assert (20, 3) in cells and loose == []
