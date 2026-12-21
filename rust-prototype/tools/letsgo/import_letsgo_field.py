@@ -458,10 +458,63 @@ def settle_borders(fm, grid, res, maps, made, cap=CENTRE_STEP, passes=8, log=pri
         for n in range(passes):
             if not soften_edges(fm, grid, res, maps, made, SEAM_LEVEL, log=lambda *_: None, max_step=SEAM_EASE_MAX, skip_cells=skip, only=over):
                 break
+    level_rock_borders(fm, grid, res, maps, made, log=log)
     left = borders_left(fm, grid, res, maps, made, cap)
     for other, cell, step in left:
         log(f"{fm['id']}: border step left: {fm['id']} {list(cell)} to {other}: {step:+.2f} (limit {cap})")
     return first, left
+
+
+ROCK_STEP = 0.5      # ruin-valley-step: a blocked border cell this far from the walked cell that ends its run stands on the model's ground, not FireRed's level
+
+
+def level_rock_borders(fm, grid, res, maps, made, log=print):
+    """ruin-valley-step (Ruin Valley | Water Path: the rock tops differ by 3.4 at 16 cell edges, nothing between them): FireRed gives a blocked cell no elevation, and
+    the rock stands on whatever ground the grid holds there. On a Sevii map the model's ground under a blocked cell on the border (Water Path 0.27) was far
+    under the walked cells either side of it (2.7 to 3.0, FireRed's elevation 3, the same on both maps), so the rock beside the neighbour's stood 3.4 lower.
+    A blocked border cell whose neighbour across the border is blocked too takes the level of the walked cell that ends its run along the border (both
+    maps' cells open there), the neighbour's own level where it is made and within ROCK_STEP of that (the seam stays level), or that walked cell's where
+    the neighbour is not made yet; a neighbour made off that level leaves the cell. Only a Sevii map's. Returns the cells set."""
+    if not stand_in.is_sevii(fm):
+        return 0
+    tiles = fm['tiles']
+    set_cells = 0
+    for c in fm['connections']:
+        nm = maps.get(c['map'])
+        if nm is None:
+            continue
+        nb = made.get(c['map'])
+        pairs = world_fit.shared_edge(fm, nm, c)
+        blocked = [tiles[a[1]][a[0]] == 'X' and nm['tiles'][b[1]][b[0]] == 'X' for a, b, _ in pairs]
+        k = 0
+        while k < len(pairs):
+            if not blocked[k]:
+                k += 1
+                continue
+            j = k
+            while j < len(pairs) and blocked[j]:
+                j += 1
+            ends = [m for m in (k - 1, j) if 0 <= m < len(pairs) and pairs[m][2]]
+            if ends:
+                anchor = terrain.sample(res, grid, *pairs[min(ends, key=lambda m: min(abs(m - k), abs(m - j + 1)))][0])
+                for a, b, _ in pairs[k:j]:
+                    own = terrain.sample(res, grid, a[0], a[1])
+                    if abs(own - anchor) <= ROCK_STEP:
+                        continue
+                    level = anchor
+                    if nb is not None:
+                        theirs = terrain.sample(nb['res'], nb['grid'], b[0], b[1])
+                        if abs(theirs - anchor) > ROCK_STEP:
+                            continue
+                        level = theirs
+                    for q in range(res):
+                        for p in range(res):
+                            grid[a[1] * res + q][a[0] * res + p] = round(level, 3)
+                    set_cells += 1
+            k = j
+    if set_cells:
+        log(f"{fm['id']}: {set_cells} blocked border cell(s) stood on the model's ground far from FireRed's level: set to the level of the walked cell beside them")
+    return set_cells
 
 
 STAIRS = 0x2A      # CE-4: FireRed's rock stairs (a behavior): a rise between two levels, like a ledge, never levelled across
