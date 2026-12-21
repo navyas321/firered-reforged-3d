@@ -12,13 +12,13 @@ from gf2glb import GLB, decode_vertices, tex_name, choose, tree_texture, lg_extr
 
 S = 0.01
 
-def piece_from_tris(m, texdir, tris, out, center, v_from_bottom=False):
+def piece_from_tris(m, texdir, tris, out, center, v_from_bottom=False, blend_rule=False):
     """tris: [(material index, (a,b,c), mesh cols)] -> recentred GLB. `v_from_bottom`: the model's texture coordinates count V from the
     bottom of its pictures (every model of the kit pack, buildmodel.gfpak: whole_model), so each V is written as 1 - V, glTF counting V
     from the top (BUG-ba92c067: read as they were, the Strength boulder's coordinates fell on the plain top of its picture and it was a
     plain grey block)."""
     g = GLB()
-    primitives = _primitives(g, m, texdir, tris, center, v_from_bottom)
+    primitives = _primitives(g, m, texdir, tris, center, v_from_bottom, blend_rule)
     g.j['meshes'].append(dict(name=os.path.basename(out)[:-4], primitives=primitives))
     g.j['nodes'].append(dict(name=os.path.basename(out)[:-4], mesh=0))
     g.j['scenes'][0]['nodes'] = [0]
@@ -26,7 +26,46 @@ def piece_from_tris(m, texdir, tris, out, center, v_from_bottom=False):
         if not g.j[k]: del g.j[k]
     g.save(out)
 
-def _primitives(g, m, texdir, tris, center, v_from_bottom):
+ALPHA_EDGE = 0.02      # a picture's alpha (times the vertex alpha) at or under this is empty, at or over 1 - this is full
+ALPHA_MIDDLE = 0.01    # the share of samples that may lie between empty and full for a picture still to count as only empty and full (its soft edge)
+SAMPLES = 6            # the lattice a triangle is read at: SAMPLES + 1 points along each edge
+
+
+def blend5_mode(mat, texpath, uvs, alphas):
+    """see-through-solid: how a BlendMode 5 material of a room piece is to be drawn, by what its picture shows where its triangles lie, never by its name:
+    'opaque' (the picture's alpha, times the vertex alpha, is full over the whole area: as before), 'mask' (only full or empty: a cut-out) or 'blend' (anything between:
+    a tube's glass, a shelf's front, a screen). `uvs`: for each triangle three (u, v) as the model counts them (V from the bottom: the picture's row is 1 - v);
+    `alphas`: the vertex alpha of each corner, 0..1. A material with no picture is 'opaque'."""
+    import numpy as np
+    from PIL import Image
+    if not texpath or not os.path.exists(texpath):
+        return 'opaque'
+    img = np.asarray(Image.open(texpath).convert('RGBA'), dtype=float)[:, :, 3] / 255.0
+    h, w = img.shape
+    n = SAMPLES
+    lat = [(i / n, j / n) for i in range(n + 1) for j in range(n + 1 - i)]
+    a = np.array([(1 - x - y, x, y) for x, y in lat])           # (P, 3) barycentric weights
+    vals = []
+    for tri_uv, tri_a in zip(uvs, alphas):
+        uv = np.array(tri_uv, dtype=float)
+        u = a @ uv[:, 0]
+        v = 1.0 - a @ uv[:, 1]
+        col = np.clip(np.floor((u % 1.0) * w).astype(int), 0, w - 1)
+        row = np.clip(np.floor((v % 1.0) * h).astype(int), 0, h - 1)
+        vals.append(img[row, col] * (a @ np.array(tri_a, dtype=float)))
+    if not vals:
+        return 'opaque'
+    v = np.concatenate(vals)
+    full = v >= 1.0 - ALPHA_EDGE
+    empty = v <= ALPHA_EDGE
+    if (~full).mean() <= ALPHA_MIDDLE:
+        return 'opaque'
+    if (~(full | empty)).mean() <= ALPHA_MIDDLE:
+        return 'mask'
+    return 'blend'
+
+
+def _primitives(g, m, texdir, tris, center, v_from_bottom, blend_rule=False):
     """The primitives of `tris` as one piece in the file `g` (see piece_from_tris), their positions counted from `center`."""
     flip = (lambda t: (t[0], 1.0 - t[1])) if v_from_bottom else (lambda t: (t[0], t[1]))
     cx, y0, cz = center
@@ -60,6 +99,16 @@ def _primitives(g, m, texdir, tris, center, v_from_bottom):
         ex = lg_extras(g, m, mat, mat['shader'] or '', texdir, tn)
         cutoff = min(ex['discard'], 0.6) if mask and ex['discard'] > 0 else 0.5
         see_through = scenery_kinds.is_see_through_glass(mat)      # G18: a machine's glass is blended, not drawn solid
+        if blend_rule and mat['values'].get('BlendMode', 0) == 5 and ex['kind'] == gf2glb.KIND_PLAIN:      # the game itself honours blend5 for the grass, water, wave and fire kinds
+            # see-through-solid: a room piece's BlendMode 5 material is drawn as its picture is, not as its name says (the rule replaces the glass test)
+            how = blend5_mode(mat, os.path.join(texdir, tn + '.png') if tn else None,
+                              [[cols.get(3, [(0, 0)] * (v + 1))[v] for v in (a, b, c)] for a, b, c, cols, nrm in faces],
+                              [[cols.get(7, [(255, 255, 255, 255)] * (v + 1))[v][3] / 255.0 for v in (a, b, c)] for a, b, c, cols, nrm in faces])
+            see_through = how == 'blend'
+            if how == 'mask':
+                mask = True
+            elif how == 'blend':
+                mask = False
         mid = g.material(mat['name'], os.path.join(texdir, tn + '.png') if tn else None, mask and not see_through, True, None, ex, cutoff, see_through)
         primitives.append(dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc(nr, 'VEC3'),
                                                TEXCOORD_0=g.acc(uv, 'VEC2'), TEXCOORD_1=g.acc(uv1, 'VEC2'), COLOR_0=g.acc(vc, 'VEC4')),
