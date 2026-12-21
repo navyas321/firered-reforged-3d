@@ -7020,9 +7020,13 @@ def over_neighbour_pass(out, manifest, maps_, mids, log=print):
     them go (the border's face is riser_skirt.apply's, once). A map the run did not make, a released map and a map with no height file are left; only the maps in
     question and their neighbours have their height files read."""
     heights = over_neighbour.Heights(out)
+    # border-pass-silent: a counted line per map, "field: borders <map> (n of N)", as the water pass says its maps (Setup's bar reads it)
+    todo = [m for m in sorted(manifest) if not ((mids is not None and m not in mids) or m not in maps_ or (MAPS.get(m) or {}).get('released'))
+            and os.path.exists(os.path.join(out, m + '_height.json'))]
     for m in sorted(manifest):
-        if (mids is not None and m not in mids) or m not in maps_ or (MAPS.get(m) or {}).get('released'):
+        if m not in todo:
             continue
+        end_step_line(f'field: borders {m} ({todo.index(m) + 1} of {len(todo)})')
         if heights.get(m) is None:
             continue
         owners = {}
