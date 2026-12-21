@@ -29,3 +29,31 @@ class OwnRunPiece(unittest.TestCase):
         self.assertAlmostEqual(big["size"][0], 2.76, places=2)
         self.assertAlmostEqual(small["size"][0], 0.92, places=2)
         self.assertGreater(small["size"][1], 0.0)
+
+
+class PerRunPick(unittest.TestCase):
+    """furn-never-left-out steps 1 to 3: a kind with runs of 0.92 and 5.92 cells has a piece for both, each the one that fits ITS run."""
+
+    @staticmethod
+    def e(w, d, h=0.8):
+        import import_letsgo_rooms as R
+        u = R.UNIT
+        return ((0.0, w * u), (0.0, h * u), (0.0, d * u))
+
+    def test_each_run_takes_the_piece_that_fits_it_though_no_one_piece_fits_both(self):
+        import import_letsgo_rooms as R
+        tried = [dict(e=self.e(0.92, 0.92), q=0, order=0, name="one"), dict(e=self.e(5.92, 0.92), q=0, order=1, name="long")]
+        runs = [(5.92, 0.92), (0.92, 0.92)]
+        for t in tried:     # neither piece alone fits both runs within the bound
+            self.assertFalse(all(R.squeeze(t["e"], t["q"], r)[2] for r in runs), t["name"])
+        picks = R.per_run_picks(runs, tried)
+        self.assertEqual({r: p["name"] for r, p in picks.items()}, {(5.92, 0.92): "long", (0.92, 0.92): "one"})
+
+    def test_a_run_no_piece_fits_gives_none_so_the_nearest_is_drawn_whole(self):
+        import import_letsgo_rooms as R
+        self.assertIsNone(R.per_run_picks([(0.92, 0.92), (5.92, 0.92)], [dict(e=self.e(0.92, 0.92), q=0, order=0)]))
+
+    def test_the_nearer_in_size_wins_and_an_earlier_place_breaks_a_tie(self):
+        import import_letsgo_rooms as R
+        tried = [dict(e=self.e(1.3, 0.92), q=0, order=0, name="far"), dict(e=self.e(0.92, 0.92), q=0, order=2, name="exact"), dict(e=self.e(0.92, 0.92), q=0, order=1, name="exact_earlier")]
+        self.assertEqual(R.per_run_picks([(0.92, 0.92)], tried)[(0.92, 0.92)]["name"], "exact_earlier")
