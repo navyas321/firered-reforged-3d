@@ -3101,6 +3101,9 @@ def sources(things_by_model, kind):
                 # saffron-road-squares: a shadow decal is no part of a thing a fill plants (`things` joins a tree's shadow to its tree; planted, the decal's
                 # 112 small triangles drew black squares on Saffron's road), and a thing of decals alone is no thing.
                 parts = [p for p in t['parts'] if not is_decal_part(p)]
+                # vforest-crownless-trunks: a tree thing of trunk parts alone (its crown is another piece of the model) is no tree a fill plants: bare poles on the blocked cells
+                if kind == 'tree' and parts and all(_is_trunk(p) for p in parts):
+                    continue
                 if parts:
                     out.append((name, t if len(parts) == len(t['parts']) else dict(t, parts=parts)))
     return out

@@ -1069,6 +1069,19 @@ def test_saffron_road_squares_a_shadow_decal_is_no_part_of_a_thing_a_fill_plants
     assert len(pool) == 1 and {p['key'] for p in pool[0][1]['parts']} == {trunk['key'], crown['key']}
 
 
+def test_a_tree_thing_of_a_trunk_alone_is_no_tree_a_fill_plants():
+    # vforest-crownless-trunks: Let's Go's forest holds trunks whose crown is another piece of the model (108 stand 2.3 to 5.5 tiles over their own crown). The cut leaves a trunk of
+    # them cut at 5.5 over its foot, and a fill that took it as the nearest "tree" planted bare poles on the forest's blocked cells (66 of them on Viridian Forest). A thing a fill
+    # plants as a tree has a crown: a thing of trunk parts alone is no source.
+    trunk = part('tree', (0, 0), ('area02_tree1_tree_miki',))
+    crown = part('tree', (0.2, 0.1), ('area02_tree1_leaf',))
+    pole = part('tree', (9, 9), ('area02_tree2_tree_miki',))
+    made = [t for t in area_rules.things([trunk, crown, pole]) if t['kind'] == 'tree']
+    assert any(p is pole for t in made for p in t['parts']), 'the trunk alone is a thing (a tree) today'
+    pool = area_rules.sources([('m', made)], 'tree')
+    assert len(pool) == 1 and {p['key'] for p in pool[0][1]['parts']} == {trunk['key'], crown['key']}
+
+
 def test_seafoam_plates_a_ceiling_piece_is_no_rock_fill():
     # seafoam-b3f-plates: Seafoam's fills were all `tenjo_01` parts (the cave's roof): slabs and cubes standing on the floor. A part wholly in a
     # ceiling picture is no boulder; a rock of the same size in a rock picture still is.
