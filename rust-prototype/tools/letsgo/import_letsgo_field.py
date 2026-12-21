@@ -2673,7 +2673,7 @@ def bound_building(models, cands, entry, fm, ground, log=print, pinned=False):
 def place_building(models, cands, entry, fm, ground, log=print, pinned=False, taken=(), base=False, r15=False, force=None):
     """`_place_building`'s placement, slid back where the building reaches into the space RED's body takes over a cell he walks on (low-pieces-left, 1.3.1)."""
     pl = _place_building(models, cands, entry, fm, ground, log, pinned=pinned, taken=taken, base=base, r15=r15, force=force)
-    if pl is None or base or not fm or not pl.get('keep') or 'rec' not in pl or 'door' not in pl:
+    if pl is None or base or not fm or not pl.get('keep') or 'rec' not in pl or 'door' not in pl or pl['door'].get('opening') not in OUTWARD:
         return pl
     parts = [p for p in building_parts(models, pl['rec'], pl['door']) if p['key'] in pl['keep']]
     kx, kz = pl.get('axis', (1.0, 1.0))
