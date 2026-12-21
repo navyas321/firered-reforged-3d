@@ -2349,7 +2349,10 @@ def back_opening(fm, e):
     if not arrow or len({side for _, side in arrow}) != 1:
         return None
     cell, side = arrow[0]
-    return dict(at=tuple(e['at']), cell=cell, side=side, face=world_fit.tile_face(cell, side))
+    # BUILDING-BACKS-1221 no. 5: a way in two arrows wide has ONE opening at the middle of the faces of all its arrow cells (the first cell alone put it off centre)
+    faces = [world_fit.tile_face(c_, side) for c_, _ in arrow]
+    face = (sum(f_[0] for f_ in faces) / len(faces), sum(f_[1] for f_ in faces) / len(faces))
+    return dict(at=tuple(e['at']), cell=cell, cells=[c_ for c_, _ in arrow], side=side, face=face)
 
 
 WAIT = 'wait'      # door_host: the host is an entry whose building is not placed yet
@@ -3787,6 +3790,50 @@ def move_ladders_with_their_openings(mid, md, lads, moves, cave_warps, sruns, w,
     area_rules.check_left_openings(mid, lefts, listed)
 
 
+def map_seams(mid, fm, rows):
+    """The seams of each row's model of a map (area_rules.band_seams), as import_map has them. R17: no model draws across the end of a lane map (Route 16's road ran
+    22 rows over Route 17's): its things and ground stop at the edge. And a lane map's own model stops at its ends: lane_fit lays its road end to end on the map's
+    rows, and past them the neighbours' models draw."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    seams = area_rules.band_seams([r['band'] for r in rows], w, h)
+    for c in fm['connections']:
+        if bool(MAPS.get(c['map'], {}).get('lane')) != bool(MAPS.get(mid, {}).get('lane')):
+            edge = dict(up=(-0.5, max), down=(h - 0.5, min), left=(-0.5, max), right=(w - 0.5, min))[c['direction']]
+            for sm in seams:
+                sm[c['direction']] = edge[1](sm[c['direction']], edge[0]) if c['direction'] in sm else edge[0]
+    return seams
+
+
+def paired_doors(models, maps, mid):
+    """The own building of each entry of an outdoor map, from the world table, the plan and Let's Go's files alone: {entry tile: (the plan row, the node of the door
+    Let's Go draws for it)}, by the fit import_map makes for that map (world_fit.fit_moves over each row's model, the entries of that row's band). No other
+    map's result is read, so the answer is the same on a first install, in any order the maps are made, and whatever scenery.json holds (BUILDING-BACKS-1221 B4).
+    A map with no row, or a cave, has none."""
+    rows = plan().get(mid)
+    fm = maps.get(mid)
+    if not rows or fm is None or any(r['cave'] for r in rows):
+        return {}
+    quiet = lambda *a, **k: None      # noqa: E731
+    seams = map_seams(mid, fm, rows)
+    entries = [e for e in world_fit.entries(fm, maps) if e['map'] not in HARBOURS]
+    first = {id(e): next((k for k, sm in enumerate(seams) if not area_rules.beyond(sm, *e['at'])), None) for e in entries}
+    found = {}
+    for k, r in enumerate(rows):
+        mine = [e for e in entries if first[id(e)] == k]
+        if not mine:
+            continue
+        root = (r['root'][0], r['root'][1], SCALE)
+        lane_map = dict(fm, ends=lane_fit.ends(fm, maps)) if MAPS.get(mid, {}).get('lane') else None
+        fresh = (r['area'], r['model'], root, lane_map['id'] if lane_map else None) not in models.cache
+        rec = models.get(r['area'], r['model'], root, lane=lane_map, log=quiet)
+        _, fit = world_fit.fit_moves(rec['wparts'], fm, maps, mid, quiet, entry_list=mine, limit=PAIR_REACH, cave=False, spare=instance_doors(models, mid, rec, quiet))
+        for d_, tile in fit['paired']:
+            found[tuple(tile)] = (r, d_['node'])
+        if fresh:
+            models.lighten(rec)      # (a model read here only for its pairing: its vertices are let go, as for a stand-in's candidate)
+    return found
+
+
 def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=None):
     """Import one map. SF-6 fills a blocking cell in RC-3's order from what the map's own models keep standing, then from what
     its neighbours' files say they kept (`fill_sources`, `read_kept`), then from the other models of its own Let's Go area
@@ -3800,14 +3847,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     fm = maps[mid]
     north = bool(MAPS.get(mid, {}).get('north'))
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
-    seams = area_rules.band_seams([r['band'] for r in rows], w, h)
-    # R17: no model draws across the end of a lane map (Route 16's road ran 22 rows over Route 17's): its things and ground stop at the edge.
-    # And a lane map's own model stops at its ends: lane_fit lays its road end to end on the map's rows, and past them the neighbours' models draw.
-    for c in fm['connections']:
-        if bool(MAPS.get(c['map'], {}).get('lane')) != bool(MAPS.get(mid, {}).get('lane')):
-            edge = dict(up=(-0.5, max), down=(h - 0.5, min), left=(-0.5, max), right=(w - 0.5, min))[c['direction']]
-            for sm in seams:
-                sm[c['direction']] = edge[1](sm[c['direction']], edge[0]) if c['direction'] in sm else edge[0]
+    seams = map_seams(mid, fm, rows)
     md_list = []
     for r, seam in zip(rows, seams):
         root = (r['root'][0], r['root'][1], SCALE)
@@ -4585,6 +4625,49 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # that SF-4c leaves to another door's building, or that no stand-in fits, has no doorway of its own. It gets an opening flush on the host's wall
     # at the cell the arrow points to: the wall cut over that cell, the kit's doorway frame (the door of a house model, as a stand-in uses), and a
     # dark inside; no building behind it.
+    def make_donor_of(e_o, o_):
+        """BUILDING-BACKS-1221 B4: a way in with no building of its own on its map (the Safari Zone's way out) takes the building Let's Go draws at the OTHER outdoor way into
+        the same room (Fuchsia's Safari building): whole, unscaled, its rear wall on the face, its middle on the middle of the arrows; the door and the sign left out. The donor's
+        model and door are the pairing of that map's own fit (paired_doors: the world table, the plan and Let's Go's files alone, never another map's result or scenery.json, so a made file is
+        the same on a first install and in any order the maps are made); a way in with no such building stays as today (D-1128).
+        Returns the glb of the donor's placement, or None."""
+        side_o = o_['side']
+        for mid2, fm2 in maps.items():
+            if mid2 == mid or fm2.get('indoor'):
+                continue
+            pairs_2 = None
+            for e2 in world_fit.entries(fm2, maps):
+                if e2['map'] != e_o['map'] or e2['kind'] == 'cave' or back_opening(fm2, e2) is not None:
+                    continue
+                if pairs_2 is None:
+                    pairs_2 = paired_doors(models, maps, mid2)
+                row_b, node_b = pairs_2.get(tuple(e2['at']), (None, None))
+                if row_b is None:
+                    continue
+                rec_d = models.stand_in(row_b['area'], row_b['model'], (row_b['root'][0], row_b['root'][1], SCALE))
+                door_d = next((d_ for d_ in rec_d['doors'] if d_['node'] == node_b), None)
+                if door_d is None or door_d['opening'] != side_o:
+                    continue      # (a quarter turn of the donor is not made: the entry stays as today)
+                parts_d = building_parts(models, rec_d, door_d)
+                keep_d = {p_['key'] for p_ in parts_d} - {tuple(k_) for k_ in door_d.get('parts') or ()} - set(standin_signs(parts_d, {p_['key'] for p_ in parts_d}))
+                if not keep_d:
+                    continue
+                x0_, x1_, z0_, z1_ = world_fit._bbox([v_ for p_ in parts_d if p_['key'] in keep_d for _, tri_ in p_['tris'] for v_ in tri_])
+                src_d = {'down': ((x0_ + x1_) / 2, z0_), 'up': ((x0_ + x1_) / 2, z1_), 'left': (x1_, (z0_ + z1_) / 2), 'right': (x0_, (z0_ + z1_) / 2)}[side_o]
+                low_d = min(v_[1] for p_ in parts_d if p_['key'] in keep_d for _, tri_ in p_['tris'] for v_ in tri_)
+                dy_d = area_rules.sill_dy([p_ for p_ in parts_d if p_['key'] in keep_d], src_d, o_['face'], 1.0, ground_final, low_d, area_rules.walked(fm))
+                pl_d = dict(rec=rec_d, door=door_d, keep=keep_d, scale=1.0, dy=dy_d, src=src_d, dst=o_['face'], axis=None)
+                dst_d = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
+                info_d = convert_pl(pl_d, rec_d, dst_d)
+                entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst_d), source='bin/archive/field/%s/%s.gfpak' % (rec_d['area'], rec_d['name']),
+                                        sha256=hashlib.sha256(open(dst_d, 'rb').read()).hexdigest(), building=True, **info_d))
+                report['no_building'] = [t_ for t_ in report.get('no_building', []) if tuple(t_) != tuple(e_o['at'])]
+                report.setdefault('backs', []).append(dict(tile=list(e_o['at']), donor=list(e2['at']), donor_map=mid2, pieces=1, gap=None))
+                log(f'{mid}: entry {e_o["at"]}: a back from the building of {mid2} {list(e2["at"])} ({rec_d["name"]}), whole, its rear wall on the face (BUILDING-BACKS-1221 B4)')
+                return dst_d
+        log(f'{mid}: entry {e_o["at"]}: no donor building for the way in (the other outdoor way into room {e_o["map"]} has no model door paired with it): the kit door stays (BUILDING-BACKS-1221 B4)')
+        return None
+
     def make_back_of(e_o, o_, host_o, host_glb):
         """BUILDING-BACKS-1221 B1 to B3, B6: the back of a short way in, from the host's own placement; the glb of the piece whose wall stands on the face, or None (the way in
         is not short, no placement to read, the kit door stays, or more than 2 walked cells lie under the back)."""
@@ -4637,9 +4720,12 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         if o_ is None or tuple(e_o['at']) in glb_of:
             continue
         host_o = next((h_ for h_ in all_entries if h_ is not e_o and tuple(h_['at']) in glb_of and one_building(fm, h_, e_o)), None)
+        donor_glb = None
         if host_o is None:
-            log(f'{mid}: entry {e_o["at"]}: a back way in with no building of its own door standing: no opening drawn (BUG-2071c0c1)')
-            continue
+            donor_glb = make_donor_of(e_o, o_)      # BUILDING-BACKS-1221 B4: the building of the room's other way in, from the other map
+            if donor_glb is None:
+                log(f'{mid}: entry {e_o["at"]}: a back way in with no building of its own door standing: no opening drawn (BUG-2071c0c1)')
+                continue
         opp = {'down': 'up', 'up': 'down', 'left': 'right', 'right': 'left'}[o_['side']]
         # (Let's Go's houses open to the south only: a back way in takes the kit's doorway frame of the opposite opening and sets its rear face on the wall's:
         # a frame is the same from either side.)
@@ -4668,22 +4754,24 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                                 sha256=hashlib.sha256(open(dst_f, 'rb').read()).hexdigest(), building=True, **info_o))
         sx_, sz_ = {'down': (0, 1), 'up': (0, -1), 'left': (-1, 0), 'right': (1, 0)}[o_['side']]
         wall_c = (o_['cell'][0] + sx_, o_['cell'][1] + sz_)
-        host_glb = glb_of[tuple(host_o['at'])]
+        wall_cs = [(c_[0] + sx_, c_[1] + sz_) for c_ in o_['cells']]
+        host_glb = donor_glb or glb_of[tuple(host_o['at'])]
+        host_at = (host_o or e_o)['at']
         # BUILDING-BACKS-1221 B1-B3: a host that stops short of the face the arrow walks into is carried back to it (its own parts, unscaled, cut where they meet it);
         # the opening is then cut in the piece whose wall stands on the face, in place of a frame and a dark inside standing alone in front of nothing
-        back_o = make_back_of(e_o, o_, host_o, host_glb)
+        back_o = make_back_of(e_o, o_, host_o, host_glb) if host_o is not None else None
         if back_o is not None:
             host_glb = back_o
         blocked_o = {(x_, z_) for z_ in range(h) for x_ in range(w) if not area_rules.walkable(fm, x_, z_)}
-        gone_o, closed_o = scene_ground.cut_over_cells(host_glb, [wall_c], blocked_o, lambda x, z: terrain.sample(res, grid, x, z), world_fit.HIGH, world_fit.CLEARANCE)
-        scene_ground.dark_pocket(host_glb, o_['face'], (sx_, sz_), 0.9, ground_final(*o_['face']), world_fit.CLEARANCE)
+        gone_o, closed_o = scene_ground.cut_over_cells(host_glb, wall_cs, blocked_o, lambda x, z: terrain.sample(res, grid, x, z), world_fit.HIGH, world_fit.CLEARANCE)
+        scene_ground.dark_pocket(host_glb, o_['face'], (sx_, sz_), 0.9, ground_final(*o_['face']), world_fit.CLEARANCE, half=len(wall_cs) / 2.0)
         for r_ in entries_out:
             if r_['path'].endswith(os.path.basename(host_glb)):
                 r_['sha256'] = hashlib.sha256(open(host_glb, 'rb').read()).hexdigest()
-        log(f'{mid}: entry {e_o["at"]}: a back opening at {list(wall_c)} ({o_["side"]}): {rec_o["name"]} {d_o["node"]} doorway frame, the wall of entry {host_o["at"]}\'s building cut '
+        log(f'{mid}: entry {e_o["at"]}: a back opening at {list(wall_c)} ({o_["side"]}): {rec_o["name"]} {d_o["node"]} doorway frame, the wall of entry {host_at}\'s building cut '
             f'({sum(gone_o.values())} piece(s) taken, {sum(closed_o.values())} edge(s) closed), a dark inside (BUG-2071c0c1)')
         report.setdefault('back_openings', []).append(dict(tile=list(e_o['at']), cell=list(wall_c), side=o_['side'], model=rec_o['name'], door=d_o['node'],
-                                                           host=list(host_o['at']), pieces=sum(gone_o.values())))
+                                                           host=list(host_at), pieces=sum(gone_o.values())))
     # D-614 (maps batch 1): where a stand-in building takes an entry and the model's own building of that entry stands there too (its door
     # was too far from the entry to pair), the model's own building is hidden WHOLE, every part of its group as one unit; the stand-in
     # takes its place (D-595: a stand-in for that building alone; never some parts of a building hidden and others kept).
