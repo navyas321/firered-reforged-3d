@@ -1710,6 +1710,54 @@ fn ground_row_count(m: &firered_native_prototype::Map, g: &models::Heights) -> u
 fn rock_or_cave(rock: bool, m: &firered_native_prototype::Map) -> bool {
     rock || m.map_type == "MAP_TYPE_UNDERGROUND"
 }
+/// route8-lawn-over-red (BUG-461115c7): a measurement behind an environment variable, off unless it is set. `FR_GROUND_PROBE=x0,x1,z0,z1` (tiles, in the frame of the map the
+/// player stands on) logs, to stderr, a `[PROBE]` line for every ground quad the game draws itself that touches that box (map, part, heights, corners), every cell of the border
+/// fill in it, and for every map in view its fitted level, tilt and origin (`models::fit_levels`: what lifts and turns a scene). It changes nothing that is drawn.
+pub(super) fn ground_probe() -> Option<[f32; 4]> {
+    static BOX: std::sync::OnceLock<Option<[f32; 4]>> = std::sync::OnceLock::new();
+    *BOX.get_or_init(|| parse_probe_box(&std::env::var("FR_GROUND_PROBE").ok()?))
+}
+pub(super) fn parse_probe_box(text: &str) -> Option<[f32; 4]> {
+    let v: Vec<f32> = text.split(',').map(|t| t.trim().parse::<f32>()).collect::<Result<_, _>>().ok()?;
+    (v.len() == 4 && v[0] <= v[1] && v[2] <= v[3]).then(|| [v[0], v[1], v[2], v[3]])
+}
+/// Whether a quad with these corners (x, z) lies on the box.
+pub(super) fn probe_touches(b: [f32; 4], xs: [f32; 4], zs: [f32; 4]) -> bool {
+    let (x0, x1) = (xs.iter().cloned().fold(f32::MAX, f32::min), xs.iter().cloned().fold(f32::MIN, f32::max));
+    let (z0, z1) = (zs.iter().cloned().fold(f32::MAX, f32::min), zs.iter().cloned().fold(f32::MIN, f32::max));
+    x1 >= b[0] && x0 <= b[1] && z1 >= b[2] && z0 <= b[3]
+}
+fn probe_quad(map: &str, part: &str, corners: &[Vec3; 4]) {
+    let Some(b) = ground_probe() else { return };
+    let o = ORIGIN.with(|v| v.get());
+    let (xs, zs) = (corners.map(|p| p.x + o.x), corners.map(|p| p.z + o.z));
+    if probe_touches(b, xs, zs) {
+        let (y0, y1) = (corners.iter().map(|p| p.y + o.y).fold(f32::MAX, f32::min), corners.iter().map(|p| p.y + o.y).fold(f32::MIN, f32::max));
+        eprintln!("[PROBE] quad map={map} part={part} y {y0:.3}..{y1:.3} x {:.2}..{:.2} z {:.2}..{:.2} origin ({:.1}, {:.1}, {:.1})",
+            xs.iter().cloned().fold(f32::MAX, f32::min), xs.iter().cloned().fold(f32::MIN, f32::max), zs.iter().cloned().fold(f32::MAX, f32::min), zs.iter().cloned().fold(f32::MIN, f32::max), o.x, o.y, o.z);
+    }
+}
+fn probe_map(scenery: &models::Scenery, map: &str, origin: Vec3) {
+    if ground_probe().is_none() {
+        return;
+    }
+    let slope = scenery.slopes.get(map).copied().unwrap_or([0., 0.]);
+    let level = scenery.scene_level(map);
+    let t = scenery.scene_transform(map, origin);
+    eprintln!("[PROBE] map {map} origin ({:.1}, {:.1}) level {level:.3} slope x {:.5} z {:.5} (rise per tile) scene lift ({:.3}, {:.3}, {:.3}) own ground {}",
+        origin.x, origin.z, slope[0], slope[1], t.translation.x, t.translation.y, t.translation.z, scenery.own_ground.contains(map));
+}
+fn probe_fill(fill: &FillMesh) {
+    let Some(b) = ground_probe() else { return };
+    let mut cells: Vec<_> = fill.corners.iter().filter(|((x, z), _)| {
+        let (x, z) = (*x as f32, *z as f32);
+        x + 0.5 >= b[0] && x - 0.5 <= b[1] && z + 0.5 >= b[2] && z - 0.5 <= b[3]
+    }).collect();
+    cells.sort_by_key(|(k, _)| **k);
+    for ((x, z), h) in cells {
+        eprintln!("[PROBE] border fill cell ({x}, {z}) corner heights {:.3} {:.3} {:.3} {:.3}", h[0], h[1], h[2], h[3]);
+    }
+}
 fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, only: Option<&[bool]>, rock: bool, down: f32, tint: &dyn Fn(f32, f32) -> [f32; 3], beyond: &dyn Fn(f32, f32) -> Option<f32>, first_row: usize, until: Option<std::time::Instant>) -> usize {
     /// A quad rising more than this (tiles) across its corners is a face.
     const STEEP: f32 = 0.2;
@@ -1801,6 +1849,7 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
                 rise > STEEP && !walked
             };
             let k = ground_kind(face, cave);
+            probe_quad(&m.id, ["grass", "path", "cliff"][k], &corners);
             // The ground's slope here (corners: (x0,z0), (x0,z1), (x1,z1), (x1,z0)): the normal faces up and downhill,
             // so a terrace face is lit from its open side.
             let dx = (ys[2] + ys[3] - ys[0] - ys[1]) / (2. * step);
@@ -1827,6 +1876,7 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             if wears_face_lawn(tile, face, only.is_some(), cave, ledge_quad.is_some(), edge_quad) {
                 let cover: [f32; 4] = std::array::from_fn(|n| lawn_cover(corner_slope(&height, corners[n].x, corners[n].z, step), weights[n]));
                 if cover.iter().any(|w| *w > 0.) {
+                    probe_quad(&m.id, "lawn over a face", &corners);
                     let first = lawn.0.len() as u32;
                     for (p, w) in corners.iter().zip(cover) {
                         let t = tint(p.x, p.z);
@@ -2800,6 +2850,7 @@ fn spawn_border_fill(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, world
     };
     let kinds = if kit_on { Some((&a.kit_tree, &a.kit_trees_more[..])) } else { None };
     fill_rows(&mut fill, &cells, 0, None, world, around, scenery, preferences, kinds, trees, &mut loose);
+    probe_fill(&fill);
     for (owner, pair) in fill.sea_meshes() {
         spawn_made_water(c, a, meshes, &owner, pair, Transform::default(), None);
     }
@@ -6251,6 +6302,7 @@ pub(super) fn rebuild(
         let t0 = std::time::Instant::now();
         let map = s.world.map(id);
         let lg = preferences.letsgo_scenery && !map.indoor && scenery.scenes.contains_key(id.as_str());
+        probe_map(&scenery, id, *o);
         if lg {
             for (i, h) in residency.handles.get(id.as_str()).into_iter().flatten().enumerate() {
                 if scene_gone(&scenery, &field, &session, &preferences, id, i) || scenery.off_layout(id, i, map.layout_showing()) {
@@ -10312,5 +10364,26 @@ mod fill_bank_tests {
         slope.insert((1, 0), flat(0.5));
         let banks = fill_banks(&slope);
         assert_eq!(banks, vec![[[0.5, 0.5, -0.5], [0.5, 1.0, 0.5], [0.5, 0.5, 0.5], [0.5, 0.0, -0.5]]]);
+    }
+}
+
+#[cfg(test)]
+mod ground_probe_tests {
+    use super::*;
+
+    /// route8-lawn-over-red: the probe's box is read from four numbers; a bad one means no probe (nothing is logged, nothing drawn differs); a quad is on the box when its
+    /// corners reach it, whatever the map's origin.
+    #[test]
+    fn the_probe_box_is_four_ordered_numbers_and_a_quad_touches_it_by_its_corners() {
+        assert_eq!(parse_probe_box("-1,3.5,12,14"), Some([-1., 3.5, 12., 14.]));
+        assert_eq!(parse_probe_box(" -1 , 3.5 , 12 , 14 "), Some([-1., 3.5, 12., 14.]));
+        for bad in ["", "1,2,3", "1,2,3,4,5", "a,b,c,d", "3,1,12,14", "-1,3.5,14,12"] {
+            assert_eq!(parse_probe_box(bad), None, "{bad:?}");
+        }
+        let b = [-1., 3.5, 12., 14.];
+        assert!(probe_touches(b, [0., 0., 0.5, 0.5], [12., 12.5, 12.5, 12.]), "inside");
+        assert!(probe_touches(b, [3.4, 3.4, 4., 4.], [13., 13.5, 13.5, 13.]), "across the east edge");
+        assert!(!probe_touches(b, [3.6, 3.6, 4., 4.], [13., 13.5, 13.5, 13.]), "just east of it");
+        assert!(!probe_touches(b, [0., 0., 0.5, 0.5], [14.1, 14.6, 14.6, 14.1]), "just south of it");
     }
 }
