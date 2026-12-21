@@ -734,3 +734,99 @@ def test_with_two_rocks_the_cells_that_share_an_edge_still_differ():
     for (x, z), k in key.items():
         for a, b in ((1, 0), (0, 1)):
             assert key.get((x + a, z + b), -1) != k, ((x, z), (x + a, z + b))
+
+
+# --- vp-fence-doubled (D-1273, G9): a model fence standing on a cell's border covers the cell -----------------------------------------------
+
+def _route2_fence_row():
+    # Route 2 (16..21,26): FireRed's fence row (metatile 230, a map `fence_metatiles` one; (18,26) is the open gate). The model's own posts stand at
+    # z 26.36 to 26.6, on the border of rows 26 and 27 (x 15.36 to 15.6, 16.13 to 16.33, 16.86 to 17.1, 19.36 to 19.6, 20.13 to 20.33, 20.86 to 21.1).
+    fm = made_map(['.' * 24] * 28, fence_metatiles=[230])
+    w = 24
+    for x in (16, 17, 19, 20, 21):
+        fm['tiles'][26] = fm['tiles'][26][:x] + 'X' + fm['tiles'][26][x + 1:]
+        fm['cells'][26 * w + x] = 230
+    posts = [(15.36, 15.6), (16.13, 16.33), (16.86, 17.1), (19.36, 19.6), (20.13, 20.33), (20.86, 21.1)]
+    tris = [((x0, 26.36), (x1, 26.36), (x1, 26.6)) for x0, x1 in posts]
+    return fm, [[0.0] * w for _ in range(28)], tris
+
+
+def test_a_model_fence_on_the_border_of_a_fence_row_covers_the_cells_it_borders():
+    fm, cover, tris = _route2_fence_row()
+    got = area_rules.fence_cells_a_model_fence_stands_on(fm, cover, tris)
+    assert got == [(16, 26), (17, 26), (19, 26), (20, 26), (21, 26)], got
+
+
+def test_a_model_fence_exactly_on_a_cell_border_covers_that_cell_too():
+    fm, cover, _ = _route2_fence_row()
+    on_border = [((16.0, 26.5), (16.3, 26.5), (16.3, 26.9))]      # the posts' rail: its edge lies on the border of rows 26 and 27
+    assert area_rules.fence_cells_a_model_fence_stands_on(fm, cover, on_border) == [(16, 26)]
+
+
+def test_a_model_fence_far_from_a_fence_cell_or_over_a_covered_one_changes_nothing():
+    fm, cover, tris = _route2_fence_row()
+    assert area_rules.fence_cells_a_model_fence_stands_on(fm, cover, [((16.0, 28.6), (16.3, 28.6), (16.3, 28.9))]) == []
+    cover[26][16] = 1.0
+    got = area_rules.fence_cells_a_model_fence_stands_on(fm, cover, tris)
+    assert (16, 26) not in got and (17, 26) in got, 'a cell that is already covered is not named'
+
+
+def test_the_shipped_route_2_fence_row_is_covered_by_the_models_own_fence():
+    """With the made files of a shipped install (FIRERED_SHIPPED_LETSGO = its assets/letsgo): Route 2's model fence (road002_2_00_fence_02_group)
+    stands at z 26.4 to 26.6 and the fence fill added a second line on (16,26) (17,26) (19,26) (20,26) (21,26) (shipped 1.2.1)."""
+    import glob
+    folder = os.environ.get('FIRERED_SHIPPED_LETSGO')
+    if not folder:
+        print('skipped: FIRERED_SHIPPED_LETSGO is not set: needs the made files of an install')
+        return
+    import register_areas
+    fm = register_areas.world()['route2']
+    tris = [tuple((v[0], v[2]) for v in t) for f in sorted(glob.glob(os.path.join(folder, 'route2_[0-9]*.glb')))
+            for p, t in world_fit.glb_triangles(f) if 'fence' in p.lower()]
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    got = area_rules.fence_cells_a_model_fence_stands_on(fm, [[0.0] * w for _ in range(h)], tris)
+    assert {(16, 26), (17, 26), (19, 26), (20, 26), (21, 26)} <= set(got), got
+
+
+def _fence_row():
+    import json
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery')
+    return json.load(open(os.path.join(root, 'fence-the-model-draws-is-the-cells-fence.json'), encoding='utf-8'))
+
+
+MODEL_FENCE_MAPS = ['celadon', 'cerulean', 'fuchsia', 'route10', 'route11', 'route12', 'route13', 'route14', 'route15', 'route16', 'route18', 'route2',
+                    'route22', 'route23', 'route24', 'route25', 'route3', 'route4', 'route5', 'route6', 'route7', 'route8', 'route9', 'safari_zone_east',
+                    'saffron', 'saffron_connection', 'vermilion', 'viridian']
+
+
+def test_the_model_fence_row_names_the_maps_the_rule_reaches():
+    row = _fence_row()
+    assert row['at'] == '1.2.2'
+    assert sorted(row['areas']) == MODEL_FENCE_MAPS
+
+
+def test_the_model_fence_row_is_what_the_shipped_files_say():
+    """With the made files of a shipped install (FIRERED_SHIPPED_LETSGO = its assets/letsgo): the maps where the fence fill stood a fence on a
+    blocked fence cell that the model's own fence stands on or borders (28 maps in shipped 1.2.1)."""
+    import glob
+    import json
+    folder = os.environ.get('FIRERED_SHIPPED_LETSGO')
+    if not folder:
+        print('skipped: FIRERED_SHIPPED_LETSGO is not set: needs the made files of an install')
+        return
+    import register_areas
+    found = set()
+    for mid, fm in register_areas.world().items():
+        hp = os.path.join(folder, mid + '_height.json')
+        scenes = sorted(glob.glob(os.path.join(folder, mid + '_[0-9]*.glb')))
+        if not os.path.exists(hp) or not scenes:
+            continue
+        w, h = len(fm['tiles'][0]), len(fm['tiles'])
+        cover = [[1.0] * w for _ in range(h)]
+        for f in json.load(open(hp, encoding='utf-8')).get('fill', []):
+            if f['kind'] == 'fence':
+                cover[f['cell'][1]][f['cell'][0]] = 0.0       # a fence the fill stood: the cell was under half covered
+        tris = [tuple((v[0], v[2]) for v in t) for fp in scenes for p, t in world_fit.glb_triangles(fp) if 'fence' in p.lower()]
+        if area_rules.fence_cells_a_model_fence_stands_on(fm, cover, tris):
+            found.add(mid)
+    assert sorted(found) == MODEL_FENCE_MAPS
