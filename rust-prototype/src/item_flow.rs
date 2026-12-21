@@ -502,8 +502,8 @@ fn forget(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnable, 
         Ok(Some(old)) => {
             let old = learn::move_label(data, old);
             lines.extend([format!("1, 2, and... ... ... Poof!"), format!("{name} forgot {old}."), "And...".to_string(), format!("{name} learned {new}!")]);
-            // Task_DoLearnedMoveFanfareAfterText (party_menu.c 4827): the learned line up, MUS_LEVEL_UP.
-            super::sound_device::ask("level.up");
+            // Task_DoLearnedMoveFanfareAfterText (party_menu.c 4827): MUS_LEVEL_UP once the learned line is up (ui_cries::learned_fanfare).
+            team.fanfare_pending = true;
         }
         Ok(None) => lines.push(format!("{name} did not learn {new}.")),
         Err(e) => lines.push(e),
@@ -631,10 +631,10 @@ fn finish_teach(team: &mut Team, state: &mut State, data: &Data, replace: Option
         }
     }
     lines.push(iu::expand(iu::word(data, "gText_PkmnLearnedMove3"), &name, &move_name));
-    // Task_DoLearnedMoveFanfareAfterText (party_menu.c 4827): the learned line up, MUS_LEVEL_UP.
-    super::sound_device::ask("level.up");
     team.mode = Mode::UseItem;
     say(team, lines);
+    // Task_DoLearnedMoveFanfareAfterText (party_menu.c 4827): MUS_LEVEL_UP once the learned line is up (ui_cries::learned_fanfare).
+    team.fanfare_pending = true;
 }
 
 fn step(c: usize, n: usize, back: bool) -> usize {

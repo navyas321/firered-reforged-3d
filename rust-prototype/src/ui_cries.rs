@@ -56,13 +56,15 @@ pub(super) fn dex_cry(last: &mut Option<DexView>, now: DexView, replay: bool) ->
 /// Whether the learned-move fanfare is due: it waits for its line to be on the screen (Task_DoLearnedMoveFanfareAfterText: `!IsPartyMenuTextPrinterActive()`), and for the HP bars to
 /// stop (the note stays hidden while they run, pokemon_screen.rs).
 pub(super) fn fanfare_due(pending: bool, note_shown: bool, bars_running: bool) -> bool {
-    let _ = (pending, note_shown, bars_running);
-    false
+    pending && note_shown && !bars_running
 }
 
 /// The learned-move fanfare, asked once the line that says it is up.
 pub(super) fn learned_fanfare(mut team: ResMut<super::team_screen::Team>, screen: Res<super::pokemon_screen::PokemonScreen>) {
-    let _ = (&mut team, &screen);
+    if fanfare_due(team.fanfare_pending, team.note.is_some(), screen.note_hidden()) {
+        team.fanfare_pending = false;
+        super::sound_device::ask("level.up");
+    }
 }
 
 /// The Summary's cry: the screen's Pokemon, asked when it comes up or changes.
