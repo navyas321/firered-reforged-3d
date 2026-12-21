@@ -2015,12 +2015,12 @@ def block_fit(cluster, fm, ground, free=(), lift=None):
     return fit
 
 
-def building_over_walked(parts, fm, ground, free, out, beyond):
+def building_over_walked(parts, fm, ground, free, out, beyond, allow=None):
     """Rule B (OVER-WALKED-CELLS-1221), a building placed on its block: `parts` are its kept parts where they stand now (tiles), `out` the way its door faces
     (x, z), `beyond(part)` whether a part lies wholly outside the door's wall (a porch, steps). Never cut or hidden: nothing of it is dropped but a porch.
     1. `over_walked` names no cell: done. 2. PORCH OFF: the `beyond` parts with a sample in a named cell, with the rest of their material when all of that
     stands beyond. 3. SLIDE IN: the whole building moves into its block along the door's axis in steps of SLIDE_STEP up to SLIDE_IN, then across it by
-    SLIDE_STEP either way; the first slide that names no cell. Returns dict(off={part keys}, slide=(dx, dz) or None, left=[cells still named])."""
+    SLIDE_STEP either way; the first slide that names no cell and that `allow((dx, dz))` (the importer: the door stays on its warp cell) lets. Returns dict(off={part keys}, slide=(dx, dz) or None, left=[cells still named])."""
     named = over_walked(parts, fm, ground, free)
     if not named:
         return dict(off=set(), slide=None, left=[])
@@ -2042,6 +2042,8 @@ def building_over_walked(parts, fm, ground, free, out, beyond):
         + [(a, (s * across[0], s * across[1])) for a in along for s in (1, -1)]
     for a, c in cands:
         dx, dz = a[0] + c[0], a[1] + c[1]
+        if allow is not None and not allow((dx, dz)):
+            continue
         fit = dict(cx=0.0, cz=0.0, kx=1.0, kz=1.0, dx=dx, dz=dz)
         if not over_walked([moved_part(p, fit) for p in rest], fm, ground, free):
             return dict(off=off, slide=(dx, dz), left=[])

@@ -2821,6 +2821,13 @@ def prop_fits(md, aparts, placed, fm, ground_final, log, mid, thing_dy, entry_ce
     return out
 
 
+def door_stays(pl, d, e, slide):
+    """Rule B's door check: after `slide` (tiles) the placed door's middle stands within DOOR_OFF of its warp cell along the wall, as place_building leaves it. The door's leaf, frame
+    and the rest of the building are parts moved by the same dst, so they move together; the warp stays on the entry cell, so this is the one thing a slide can break."""
+    axis = 0 if d['opening'] in ('down', 'up') else 1
+    return abs(pl['dst'][axis] + slide[axis] + (d['centre'][axis] - pl['src'][axis]) * pl['scale'] - e['at'][axis]) <= DOOR_OFF + 1e-9
+
+
 def over_walked_building(pl, rec, d, e, fm, ground_final, jp, models, mid, log):
     """Rule B of OVER-WALKED-CELLS-1221 (area_rules.building_over_walked), on a placed building before it is made: its kept parts as they stand (the placement's own
     transform) that stand over a cell FireRed walks (the census's measure, on the final ground; a door's cells, its entry's and the cells cut by pieces are free). A
@@ -2839,7 +2846,7 @@ def over_walked_building(pl, rec, d, e, fm, ground_final, jp, models, mid, log):
     behaviours = fm.get('behaviors') or []
     w = len(fm['tiles'][0])
     free = {(i % w, i // w) for i, b in enumerate(behaviours) if b in area_rules.DOOR_BEHAVIOURS} | {tuple(c) for c in e['cells']} | {tuple(c) for c in (pl.get('cut') or ())}
-    res = area_rules.building_over_walked(placed, fm, ground_final, free, OUTWARD[d['opening']], lambda p: beyond_door(orig[p['key']], d))
+    res = area_rules.building_over_walked(placed, fm, ground_final, free, OUTWARD[d['opening']], lambda p: beyond_door(orig[p['key']], d), allow=lambda sl: door_stays(pl, d, e, sl))
     if res['off']:
         pl = dict(pl, keep=set(pl['keep']) - res['off'])
         log(f'{mid}: entry {e["at"]} ({e["kind"]}): {len(res["off"])} porch or step part(s) of {rec["name"]} {d["node"]} over cells FireRed walks are not drawn (OVER-WALKED rule B)')

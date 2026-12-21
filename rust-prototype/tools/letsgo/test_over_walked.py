@@ -208,3 +208,32 @@ def test_the_importer_runs_rule_f_in_the_footprint_fit_and_rule_b_before_a_build
     assert "pl = over_walked_building(pl, rec, d, e, fm, ground_final, jp, models, mid, log)" in src
     assert "area_rules.building_over_walked(placed, fm, ground_final, free, OUTWARD[d['opening']]" in src
     assert "aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints, entry_cells, ground_final, lift)" in src
+
+
+def test_a_slide_that_takes_the_door_off_its_entry_is_not_made():
+    """Coordinator's question on rule B: the door, its leaf and frame are parts of the building and move with it; the warp stays on the entry cell. So a slide may not
+    take the door's middle off its warp cell along the wall by more than the door fit (import_letsgo_field.DOOR_OFF, 0.1): `allow` refuses it."""
+    tiles = ['.......'] * 6
+    for z in range(1, 4):
+        tiles[z] = '..XXXX.'
+    fm = dict(tiles=tiles)
+    body = box((0, 0), 1.5, 5.5, 0.6, 3.5, y1=3.0, kind='building', name='wall01')
+    plinth = box((0, 1), 1.6, 5.4, 3.5, 3.8, y1=0.5, kind='building', name='step01')
+    # the way in is a quarter along the wall: only a slide across the door clears it, and that takes the door off its warp
+    shifted = box((0, 1), 1.6, 5.4, 3.5, 3.8, y1=0.5, kind='building', name='step01')
+    refuse_across = lambda s: s[0] == 0.0
+    res = area_rules.building_over_walked([body, plinth], fm, FLAT, free=(), out=(0, 1), beyond=lambda p: False, allow=refuse_across)
+    assert res['slide'] == (0.0, -0.25), 'along the door axis the door stays on its entry cell'
+    res = area_rules.building_over_walked([body, plinth], fm, FLAT, free=(), out=(0, 1), beyond=lambda p: False, allow=lambda s: False)
+    assert res['slide'] is None and res['left'], 'a refused slide leaves the building and reports it'
+    assert shifted
+
+
+def test_door_stays_on_its_warp_cell_helper():
+    import import_letsgo_field as f
+    pl = dict(src=(4.0, 3.5), dst=(4.0, 3.5), scale=1.0)
+    d = dict(centre=(4.0, 3.5), opening='down')
+    e = dict(at=(4, 4))
+    assert f.door_stays(pl, d, e, (0.0, -0.25)) is True      # along the door axis: still on the warp's column
+    assert f.door_stays(pl, d, e, (0.25, 0.0)) is False      # 0.25 across: off the warp by more than DOOR_OFF
+    assert f.door_stays(pl, d, e, (0.05, -0.5)) is True
