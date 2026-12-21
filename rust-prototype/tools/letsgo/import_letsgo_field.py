@@ -2679,7 +2679,7 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False, ta
     parts = [p for p in building_parts(models, pl['rec'], pl['door']) if p['key'] in pl['keep']]
     kx, kz = pl.get('axis', (1.0, 1.0))
     slid = slide_back(parts, pl['keep'], pl['src'], pl['dst'], pl['scale'], ground, fm, entry['cells'], pl['door'], walked_only=not r15,
-                      exits=set(exit_cells(fm, entry)), body=True, kx=kx, kz=kz, slide_max=BODY_SLIDE_MAX)
+                      exits=set(exit_cells(fm, entry)), body=True, kx=kx, kz=kz, slide_max=min(SLIDE_MAX, BODY_SLIDE_MAX))
     if slid is None:
         return pl
     log(f'entry {entry["at"]} ({entry["kind"]}): building of {pl["rec"]["name"]} {pl["door"]["node"]} reached into the space RED\'s body takes: slid back {slid[2]} cell(s) along its door (low-pieces-left)')
