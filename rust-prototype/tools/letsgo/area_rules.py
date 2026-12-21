@@ -864,6 +864,12 @@ def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occ
         wbox = _walls_box(cl, box)
         inplace_why = ''
         wcells = standing_cells(cl, wbox) if max(box[1] - box[0], box[3] - box[2]) > DECOR_LONG else footprint_cells(wbox)      # OB-6: a long cluster by what it stands on
+        long_ = max(box[1] - box[0], box[3] - box[2]) > DECOR_LONG
+        if not wcells and long_ and 0 <= (box[0] + box[1]) / 2 < w and 0 <= (box[2] + box[3]) / 2 < h:
+            # OB-6: a long cluster that stands on no cell by the placement's measure (a canopy, thin pillars: no cell has half of its samples under them) is in nothing's
+            # way; it stays where the model has it (Route 23's two colonnades were left out whole as 'no building touched'). SF-5 cuts what stands over a walked cell.
+            stay |= {p['key'] for p in cl}
+            continue
         if wcells:
             unfit = [(x, z) for x, z in wcells if not (0 <= x < w and 0 <= z < h and fm['tiles'][z][x] == 'X' and (x, z) not in entry_cells)]
             if unfit:
