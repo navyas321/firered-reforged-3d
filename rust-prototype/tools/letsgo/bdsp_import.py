@@ -111,7 +111,7 @@ def make_variant(unit):
             own = bm.own_height(probe)
         e = st.manifest_entry(v, kept, clips, unit['number'], unit['hit'], speed, female_hits=unit['female_hit'] if v['female'] else None,
                               own_m=round(own, 4), drawn_m=lp.drawn_height(own),
-                              measures=st.measured_fields(kept['normal'][0], v['key'], recorded=[round(speed[r], 4) for r in ('Idle', 'Walk', 'Run')]))   # foot-slide-rate: stride_speed, plant_start_s, clip_warp, clip_rate
+                              measures=dict(st.measured_fields(kept['normal'][0], v['key'], recorded=[round(speed[r], 4) for r in ('Idle', 'Walk', 'Run')]), **st.field_idle_fields(kept['normal'][0])))   # foot-slide-rate: stride_speed, plant_start_s, clip_warp, clip_rate
         # The kind's folder is replaced whole, only when every file is written (st.put_folder).
         st.put_folder(os.path.join(models, v['key']), {v['key'] + dict(st.LOOKS)[look] + '.glb': data for look, (data, _) in kept.items()})
         e['missing_roles'] = missing
@@ -123,7 +123,7 @@ def make_variant(unit):
 
 
 # The fields stride_speed.measure_glb writes into an entry (a refresh drops the old ones before it writes the new).
-STRIDE_KEYS = ('stride_speed', 'plant_start_s', 'hop_over', 'clip_rate', 'clip_warp')
+STRIDE_KEYS = ('stride_speed', 'plant_start_s', 'hop_over', 'clip_rate', 'clip_warp', 'field_idle')
 
 
 def numbers_of(unit):
@@ -134,7 +134,7 @@ def numbers_of(unit):
     import import_letsgo_pokemon as lp
     path, recorded = unit
     own = round(bm.own_height(path), 4)
-    return dict(own=own, drawn=lp.drawn_height(own), measures=st.measured_fields(open(path, 'rb').read(), os.path.basename(path), recorded=recorded))
+    return dict(own=own, drawn=lp.drawn_height(own), measures=dict(st.measured_fields(open(path, 'rb').read(), os.path.basename(path), recorded=recorded), **st.field_idle_fields(open(path, 'rb').read())))
 
 
 def refresh_numbers(assets):
