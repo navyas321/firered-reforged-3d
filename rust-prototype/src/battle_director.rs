@@ -2364,7 +2364,7 @@ impl Player {
             // JOY_NEW(A_BUTTON | B_BUTTON), text.c TextPrinterWaitWithDownArrow: a held button passes nothing).
             Beat::Page(..) => {
                 // The press that passes a page plays SE_SELECT (text.c 560-563, 578-581).
-                if a_or_b {
+                if a_or_b && self.printed() {
                     self.sounds.push(Ask::Hook("menu.confirm"));
                 }
                 a_or_b
@@ -3104,6 +3104,7 @@ pub(crate) mod tests {
     #[test]
     fn the_press_that_passes_a_page_plays_the_select_sound_once() {
         let mut p = Player::default();
+        p.text_speed = Some(1);
         p.begin(vec![Beat::Page("PIKACHU used GROWL!".into(), true), Beat::Page("The foe's ATTACK fell!".into(), false)]);
         let select = |p: &mut Player| std::mem::take(&mut p.sounds).into_iter().filter(|a| *a == Ask::Hook("menu.confirm")).count();
         p.step(1. / 60., true, false);
@@ -3186,6 +3187,8 @@ fainted!".into(), id: None },
             asked.extend(std::mem::take(&mut p.sounds));
         }
         assert!(p.choosing(), "the turn played to its end");
+        // the helper presses every button the player would: the pages it passes play SE_SELECT (their own test), not what these tests are about
+        asked.retain(|a| *a != Ask::Hook("menu.confirm"));
         asked
     }
     /// The sounds an opening asks for, played to its buttons.
@@ -3199,6 +3202,8 @@ fainted!".into(), id: None },
             asked.extend(std::mem::take(&mut p.sounds));
         }
         assert!(p.choosing());
+        // the helper presses every button the player would: the pages it passes play SE_SELECT (their own test), not what these tests are about
+        asked.retain(|a| *a != Ask::Hook("menu.confirm"));
         asked
     }
 
