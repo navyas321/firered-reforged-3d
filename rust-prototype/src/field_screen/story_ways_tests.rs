@@ -429,6 +429,11 @@ pub(super) struct Way {
 /// cell no place to stand unless it is the target. First a way to the target with the boulders moved; failing that, a boulder pushed onto a floor switch (MB_STRENGTH_BUTTON), whose
 /// coord event may take the barrier away. `Ok(true)`: pushes were made and the way is to be planned again; `Ok(false)`: no push within the bound helps.
 fn push_the_way(app: &mut App, target: Cell) -> Result<bool, String> {
+    push_with(app, Some(target), &[])
+}
+
+/// `push_the_way`, or (no target) one boulder let fall through a hole (`Want::Fall`); the boulders on the cells of `keep` stand as walls and are not pushed.
+fn push_with(app: &mut App, target: Option<Cell>, keep: &[Cell]) -> Result<bool, String> {
     use super::story_boulders::{replay, solve, Floor, Want};
     const BOUND: usize = 300_000;
     let (map, pos) = here(app);
@@ -437,7 +442,7 @@ fn push_the_way(app: &mut App, target: Cell) -> Result<bool, String> {
     let (boulders, others): (Vec<Cell>, Vec<Cell>) = {
         let field = app.world().resource::<Field>();
         let present = field.actors.actors.iter().filter(|a| a.present);
-        let (b, o): (Vec<_>, Vec<_>) = present.partition(|a| firered_native_prototype::mew_truck::is_pushable_script(&a.object.script));
+        let (b, o): (Vec<_>, Vec<_>) = present.partition(|a| firered_native_prototype::mew_truck::is_pushable_script(&a.object.script) && !keep.contains(&a.at));
         (b.iter().map(|a| a.at).collect(), o.iter().map(|a| a.at).collect())
     };
     if boulders.is_empty() {
@@ -445,30 +450,31 @@ fn push_the_way(app: &mut App, target: Cell) -> Result<bool, String> {
     }
     let warps: HashSet<Cell> = m.warps.iter().map(|w| w.at).collect();
     let (others_r, warps_r) = (&others, &warps);
-    let open_to = |goal: Cell| move |c: Cell| m.terrain_walkable(c) && !others_r.contains(&c) && (!warps_r.contains(&c) || c == goal);
+    let open_to = |goal: Option<Cell>| move |c: Cell| m.terrain_walkable(c) && !others_r.contains(&c) && (!warps_r.contains(&c) || Some(c) == goal);
     let hole = |c: Cell| m.behavior(c) == firered_native_prototype::MB_FALL_WARP;
     let door = |c: Cell| m.behavior(c) == 0x60;
     let mut plans: Vec<(Vec<Cell>, Cell)> = Vec::new();
     {
         let open = open_to(target);
         let floor = Floor { open: &open, hole: &hole, door: &door };
-        if let Some(keys) = solve(&floor, pos, &boulders, Want::Stand(target), BOUND) {
-            plans.push((keys, target));
-        } else {
-            for y in 0..m.height() as i32 {
-                for x in 0..m.width() as i32 {
-                    let c = Cell(x, y);
-                    if m.behavior(c) == firered_native_prototype::MB_STRENGTH_BUTTON {
-                        if let Some(keys) = solve(&floor, pos, &boulders, Want::Press(c), BOUND) {
-                            plans.push((keys, c));
-                            break;
+        if let Some(t) = target {
+            if let Some(keys) = solve(&floor, pos, &boulders, Want::Stand(t), BOUND) {
+                plans.push((keys, t));
+            } else {
+                'switches: for y in 0..m.height() as i32 {
+                    for x in 0..m.width() as i32 {
+                        let c = Cell(x, y);
+                        if m.behavior(c) == firered_native_prototype::MB_STRENGTH_BUTTON {
+                            if let Some(keys) = solve(&floor, pos, &boulders, Want::Press(c), BOUND) {
+                                plans.push((keys, c));
+                                break 'switches;
+                            }
                         }
                     }
                 }
-                if !plans.is_empty() {
-                    break;
-                }
             }
+        } else if let Some(keys) = solve(&floor, pos, &boulders, Want::Fall, BOUND) {
+            plans.push((keys, pos));
         }
     }
     let Some((keys, _)) = plans.into_iter().next() else { return Ok(false) };
@@ -479,8 +485,9 @@ fn push_the_way(app: &mut App, target: Cell) -> Result<bool, String> {
     let floor = Floor { open: &open, hole: &hole, door: &door };
     let expect = replay(&floor, pos, &boulders, &keys);
     app.world_mut().resource_mut::<Simulation>().game.strength = true;
+    let movable = |app: &App| -> Vec<Cell> { boulder_cells(app).into_iter().filter(|c| !keep.contains(c)).collect() };
     for (n, (d, (want_pos, want_boulders))) in keys.iter().zip(expect.iter()).enumerate() {
-        let before = (here(app).1, boulder_cells(app));
+        let before = (here(app).1, movable(app));
         for _ in 0..20 {
             {
                 let mut sim = app.world_mut().resource_mut::<Simulation>();
@@ -488,7 +495,7 @@ fn push_the_way(app: &mut App, target: Cell) -> Result<bool, String> {
                 sim.game.tick(&sim.world, Input { direction: Some(*d), ..Default::default() });
             }
             frame(app, false);
-            if (here(app).1, boulder_cells(app)) != before {
+            if (here(app).1, movable(app)) != before {
                 break;
             }
         }
@@ -498,12 +505,29 @@ fn push_the_way(app: &mut App, target: Cell) -> Result<bool, String> {
                 break;
             }
         }
-        let now = (here(app).1, boulder_cells(app));
+        let now = (here(app).1, movable(app));
         if now.0 != *want_pos || now.1 != *want_boulders {
             return Err(format!("{map}: boulder push {n} of {} ({d:?}) from {:?}: he is at {:?} with boulders {:?}; the search expected {want_pos:?} and {want_boulders:?}", keys.len(), before.0, now.0, now.1));
         }
     }
     Ok(true)
+}
+
+/// Every boulder of the floor he stands on, but those standing on `keep`, pushed down a hole it can reach (the Seafoam Islands' floors fill one another: a boulder let fall shows the
+/// one of the floor below; on B3F the two that stand at (23, 8) and (24, 8) stay, they are what stops the current). The number that fell.
+fn drop_boulders(app: &mut App, keep: &[Cell], said: &mut Vec<String>) -> Result<usize, String> {
+    let mut fell = 0;
+    for _ in 0..16 {
+        match push_with(app, None, keep) {
+            Ok(true) => {
+                fell += 1;
+                settle_all(app, said);
+            }
+            Ok(false) => break,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(fell)
 }
 
 /// The cells the field's boulders stand on, in order.
@@ -1178,5 +1202,67 @@ fn the_ferry_runs_from_vermilion_to_one_island_and_back() {
     settle_all(&mut app, &mut said);
     destination(None);
     assert_eq!(here(&app).0, "vermilion", "the ferry brings him back to the pier: said {said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The Seafoam Islands through their boulders to the current on B4F, with STRENGTH and a SURF carrier: on each floor the boulders that stand there are let fall down the holes
+/// (`drop_boulders`, found by the boulder search; each fall shows the boulders of the floor below), but on B3F the two that stand at (23, 8) and (24, 8), which stop that
+/// floor's current when he enters it; B4F is entered with both of its boulders in, its current is stopped, and ARTICUNO at (9, 2) is reached from the cell below it: a battle.
+#[test]
+fn the_seafoam_islands_lead_through_the_boulders_to_the_stopped_current_and_articuno() {
+    let (mut app, dir) = story("seafoam_islands_1f", spawn_of("seafoam_islands_1f"), &BADGES[..6]);
+    give(&mut app, "ITEM_HM04");
+    set(&mut app, "FLAG_SYS_USE_STRENGTH");
+    winning();
+    let mut said = vec![];
+    let none = |_: &str| false;
+    for (floor, keep) in [("seafoam_islands_1f", vec![]), ("seafoam_islands_b1f", vec![]), ("seafoam_islands_b2f", vec![]), ("seafoam_islands_b3f", vec![Cell(23, 8), Cell(24, 8)])] {
+        if here(&app).0 != floor {
+            go(&mut app, floor, ANY, &none, false, &mut said).unwrap_or_else(|e| panic!("down to {floor}: {e}"));
+        }
+        let fell = drop_boulders(&mut app, &keep, &mut said).unwrap_or_else(|e| panic!("{floor}: the boulders: {e}"));
+        eprintln!("{floor}: {fell} boulders fell");
+        assert!(fell >= 1, "{floor}: boulders are let fall (the floor below shows theirs)");
+    }
+    go(&mut app, "seafoam_islands_b3f", ANY, &none, false, &mut said).unwrap_or_else(|e| panic!("to B3F: {e}"));
+    assert!(has(&app, "FLAG_STOPPED_SEAFOAM_B3F_CURRENT"), "B3F's current is stopped: both its boulders stood when he came in");
+    go_beside(&mut app, "seafoam_islands_b4f", Cell(9, 3), &none, true, &mut said).unwrap_or_else(|e| panic!("to ARTICUNO: {e}"));
+    assert!(has(&app, "FLAG_STOPPED_SEAFOAM_B4F_CURRENT"), "B4F's current is stopped");
+    if !battle_on(&app) {
+        talk(&mut app, Cell(9, 2), true, &mut said);
+    }
+    assert!(battle_on(&app), "ARTICUNO battles: {said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Icefall Cave's back room, from Four Island: the way in from the entrance over the 1F and B1F to the Back; the trigger cells on row 18 start the scene (LORELEI and the
+/// Rockets, the Grunts beaten): VAR_MAP_SCENE_ICEFALL_CAVE_BACK is 1 and she is gone.
+#[test]
+fn icefall_caves_back_room_starts_loreleis_scene_and_the_rockets_are_beaten() {
+    let (mut app, dir) = story("icefall_cave_entrance", spawn_of("icefall_cave_entrance"), &BADGES[..7]);
+    give(&mut app, "ITEM_HM04");
+    set(&mut app, "FLAG_SYS_USE_STRENGTH");
+    winning();
+    let mut said = vec![];
+    let none = |_: &str| false;
+    go(&mut app, "icefall_cave_back", Cell(12, 17), &none, false, &mut said).unwrap_or_else(|e| panic!("to the back room: {e}"));
+    settle_all(&mut app, &mut said);
+    assert_eq!(var_of(&app, "VAR_MAP_SCENE_ICEFALL_CAVE_BACK"), 1, "the scene is over: {said:?}");
+    assert!(has(&app, "FLAG_HIDE_ICEFALL_CAVE_LORELEI"), "LORELEI has gone");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The Rocket Warehouse of Five Island: from its door over the floor (the Admin's trigger cells on row 11 start his battle, won) to a cell beside GIDEON at (27,4): beaten, he
+/// lets the SAPPHIRE go: FLAG_RECOVERED_SAPPHIRE and the item.
+#[test]
+fn the_rocket_warehouse_leads_to_gideon_and_the_sapphire() {
+    let (mut app, dir) = story("rocket_warehouse", spawn_of("rocket_warehouse"), &BADGES[..7]);
+    winning();
+    let mut said = vec![];
+    let none = |_: &str| false;
+    unbeat(&mut app, "FiveIsland_RocketWarehouse_EventScript_Gideon");
+    go_beside(&mut app, "rocket_warehouse", Cell(27, 5), &none, false, &mut said).unwrap_or_else(|e| panic!("to GIDEON: {e}"));
+    talk(&mut app, Cell(27, 4), false, &mut said);
+    assert!(has(&app, "FLAG_RECOVERED_SAPPHIRE") && holds(&app, "ITEM_SAPPHIRE"), "the SAPPHIRE: {said:?}");
     let _ = std::fs::remove_dir_all(dir);
 }

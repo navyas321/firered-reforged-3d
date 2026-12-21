@@ -13,6 +13,8 @@ pub(super) enum Want {
     Stand(Cell),
     /// A boulder rests on the cell (a floor switch).
     Press(Cell),
+    /// Any boulder has fallen through a hole (Seafoam's boulders, which fill the floors below).
+    Fall,
 }
 
 /// The map as the search asks about it.
@@ -31,9 +33,11 @@ const DIRS: [Cell; 4] = [Cell(0, 1), Cell(-1, 0), Cell(1, 0), Cell(0, -1)];
 pub(super) fn solve(floor: &Floor, start: Cell, boulders: &[Cell], want: Want, bound: usize) -> Option<Vec<Cell>> {
     let mut bs: Vec<Cell> = boulders.to_vec();
     bs.sort_by_key(|c| (c.0, c.1));
+    let n0 = bs.len();
     let done = |p: Cell, b: &[Cell]| match want {
         Want::Stand(c) => p == c,
         Want::Press(c) => b.contains(&c),
+        Want::Fall => b.len() < n0,
     };
     if done(start, &bs) {
         return Some(Vec::new());
@@ -204,6 +208,14 @@ mod tests {
         let r = Room::new(&["#.....", "#.o..S", "#.@...", "######"]);
         let keys = r.solve(Want::Press(r.find('S')[0])).unwrap();
         assert!(!keys.is_empty() && keys.len() < 12, "{keys:?}");
+    }
+
+    /// A boulder is pushed into a hole to let it fall: the corridor's boulder goes onto the hole at its end and is gone.
+    #[test]
+    fn a_boulder_is_pushed_down_a_hole_when_that_is_the_aim() {
+        let r = Room::new(&["#.....", "#@o.H.", "#....."]);
+        let keys = r.solve(Want::Fall).unwrap();
+        assert_eq!(keys, vec![Cell(1, 0); 3], "push the boulder to (3,1), step to (2,1), push it onto the hole at (4,1)");
     }
 
     /// The bound ends a search that has no end: a room with more boulders than the bound allows gives `None`, not a hang.
