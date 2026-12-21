@@ -2,7 +2,7 @@
 
 **Pokémon FireRed remade from scratch as a 3D game for Windows:** FireRed's own towns, routes, people, wild Pokémon and battle rules, with the look of Pokémon: Let's Go.
 
-It is still being made. The game is built from Pallet Town to Vermilion City as the table below shows it, and the story is written from Professor Oak's welcome on through KOGA's SOULBADGE, the League, the Sevii Islands and MEWTWO; the automatic play test has played it through from Professor Oak's welcome to the credits, though you will still meet faults. Let's Go's scenery and rooms are being fitted area by area: see [how far you can go today](#how-far-you-can-go-today). No game files come with it: setup uses your own copies of the games (see [your game files](#your-game-files)).
+It is still being made. The game is built from Pallet Town to Vermilion City as the table below shows it, and the story is written from Professor Oak's welcome on through KOGA's SOULBADGE, the League, the Sevii Islands and MEWTWO; the automatic play test has played it through from Professor Oak's welcome to the credits and on through the Sevii Islands, MEWTWO and the second League run, though you will still meet faults. Let's Go's scenery and rooms are being fitted area by area: see [how far you can go today](#how-far-you-can-go-today). No game files come with it: setup uses your own copies of the games (see [your game files](#your-game-files)).
 
 <img src="docs/screenshots/readme-hero.jpg" width="100%" alt="Cerulean City by day: the player and a following Pokémon in front of the Pokémon Center, the houses and the town behind them">
 
@@ -61,7 +61,7 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 
 ## How far you can go today
 
-An area is **Done** when the automatic play test has played FireRed's story through there, its outdoors wear Let's Go's scenery and every room in it is built from Let's Go's furniture. **Partly done** means some of that is there. **Not done** means none of it yet. **Not played through yet** means the story is in the game there, and the play test has not yet played it to its end.
+An area is **Done** when the automatic play test has played FireRed's story through there, its outdoors wear Let's Go's scenery and every room in it is built from Let's Go's furniture. **Partly done** means some of that is there. **Not done** means none of it yet.
 
 | Area | State | Story | Let's Go scenery | Rooms built | Wild battles |
 |---|---|---|---|---|---|
@@ -183,6 +183,7 @@ Battle music and the fixed Let's Go models are made from your own files during s
 
 **What doesn't work yet?**
 
+- The help system, the quest log and Teachy TV are coming in a later version.
 
 The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
 

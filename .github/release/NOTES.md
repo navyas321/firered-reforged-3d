@@ -156,23 +156,22 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 
 - Maps: Grass lies in flat squares and sheets with straight or stepped edges on dirt and sand, with small pits in places, in Viridian City, Pallet Town and on Routes 3, 4, 14 and 22. Some slopes end in torn, jagged edges, as at Viridian City's west exit.
 - Maps: Some of Kanto's landmarks are not drawn as themselves: most of Cinnabar's Pokémon Mansion is missing, and some of Saffron City's gate houses are not there or stand as plain houses.
-- Maps: The end of a ledge is a torn brown wedge instead of a clean end, on Route 1 and in Pewter City.
-- Pallet Town: The bank wall beside the pond shows its stone smeared into stripes.
-- Maps: Past the edge of some maps the sea goes on as one flat blue sheet with straight edges and no waves, as seen from Routes 12, 14, 19 and 20.
-- Caves: Flat grey slabs and torn sheets lie on the floor of Victory Road 1F and 3F and of Rock Tunnel.
-- Caves: A cave wall's flat top can hide you, in the Altering Cave and at both ends of Diglett's Cave. At Diglett's Cave's south end a black pit also lies at your feet.
-- Route 4: Pale slivers of sky show under the floor of the Mt. Moon gate, and the ground beside it is torn into wedges.
-- Fuchsia City: A dug pen has a black floor and no water, a strip of raised grass lies on the paving beside a wood-walled pit.
-- Cerulean Cave: On 1F a black void lies behind the water, and the grey floor is flat sheets with straight edges.
+- Maps: The end of a ledge is a torn brown wedge instead of a clean end, on Route 1.
+- Pallet Town: The bank wall beside the pond is two flat tones, not its own stone, and a flat lime slab lies at its foot.
+- Maps: Past the edge of some maps the sea ends in a hard straight line, or lies in flat sheets with straight seams, as seen from Vermilion City and Routes 12, 14 and 19.
+- Caves: Torn and folded pale sheets lie on the floor of Victory Road 1F, and loose tan sheets on the floors of Mt. Moon B1F and B2F.
+- Route 4: Beside the Mt. Moon gate the ground is a patchwork of torn brown and lime sheets.
+- Fuchsia City: A sunken trench with a dark striped face crosses the paving in front of the Pokémon Center, and a dark square pit with bare wood sides lies beside a pen.
+- Cerulean Cave: On 1F the grey floor shows flat sheets with straight edges, and some stairs are plain white.
 - Game: The game can still pause for a moment as you cross from one map into the next: it is meant to be shorter now, but that has not been measured on this version, and a short one can still show.
-- Maps: Seafoam Islands B3F: the fall to the floor below is drawn as a smooth steep slope, the floor is plates with ragged edges, a flat blue slab floats over the stairs, and by the water a rock slab hangs over the way at head height, with planks and bushes in the ice.
-- Maps: Celadon City: the condo's back door is drawn as a plain block, and two plain cubes fill a fountain's basin.
-- Maps: Saffron City's connection road: a flat sheet of grass slants up over the hedges beside the road, thin black lines lie on the grass, and see-through sheets hang over the road.
+- Caves: Seafoam Islands B3F: parts of the floor are steep plates with ragged edges.
+- Celadon City: At the fountain a large tan slab lies over the way and hides RED, and flat slabs fill the basin.
+- Maps: Saffron City's connection road: a flat sheet of grass slants up beside the road, and see-through sheets hang over the road near the camera.
 - Maps: Route 21: torn wedges of sand lie at the edges of the ground slabs.
 - Maps: Pewter City: rocks stand in front of the museum's door.
 - Maps: Saffron City: the row of houses south of the road is drawn as plain stand-in houses.
 - Maps: Route 8: at the west entrance a flat lawn lies over the ground and hides RED's feet.
-- Rooms: Some furniture is the wrong object or a cut piece: the Trainer Tower's lobby, the Route 5 Day Care, and a disc over the machines in Vermilion City's Gym. In Silph Co. 9F the floor between two low walls is an open black slot, and the Pewter Museum's glass cases are empty.
+- Rooms: In the Pewter Museum's 1F a counter has a torn edge and one glass case shows only a dark lump; counters in Celadon Department Store 3F and the Indigo Plateau's Center are stacked thin sheets.
 
 **Not built yet:**
 
