@@ -38,6 +38,25 @@ def islands(fm):
     return out
 
 
+def covered(fm, entry):
+    """The cells rule I owns on a map: every island's cells where the map stands on Let's Go's ground (apply's own gate), else none. The wet rules' bank
+    step (W8) leaves their edges to rule I: W8 runs first and would lay a face at the old, tilted edge, and rule I lays the island's own faces at its
+    one level, so an island would carry two sets."""
+    if entry.get('ground') == 'firered' or entry.get('cave'):
+        return set()
+    return set().union(*islands(fm)) if islands(fm) else set()
+
+
+def without_island_edges(faces, cells):
+    """W8's faces `[(a, b, top_a, top_b, bottom, (dx, dz))]` (the face looks toward the water, so the land cell is half a tile past the middle of its line,
+    on the (dx, dz) side) with those standing on a land cell of `cells` taken out."""
+    cells = set(cells)
+    if not cells:
+        return faces
+    return [f for f in faces if (int((f[0][0] + f[1][0]) / 2 + f[5][0] * 0.5 + 0.5 + 1e6) - 1000000,
+                                 int((f[0][1] + f[1][1]) / 2 + f[5][1] * 0.5 + 0.5 + 1e6) - 1000000) not in cells]
+
+
 def island_level(samples):
     """The one level of an island: the median of its walk-ground samples (the two sides of Route 23's island disagree by 0.9: neither side is the level)."""
     return statistics.median(samples)

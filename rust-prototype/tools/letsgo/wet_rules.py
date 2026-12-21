@@ -33,6 +33,7 @@ import area_rules
 import gf2glb
 import glb_merge
 import harbour_rules
+import island_rules
 import scenery_kinds
 import standing_glb
 import terrain
@@ -1941,6 +1942,8 @@ def bank_step(out, mid, fm, files, entry, heights, res, water, log, skip_present
     top_at = lambda x, z: drawn.at(x, z) or [terrain.sample(res, heights['grid'], x, z)]
     own = own_side_index([(m, tri) for f in files for _, m, tri in world_fit.glb_triangles(f, materials=True)])
     faces = bank_faces(fm['tiles'], levels, top_at, lambda ends, d: own_side_foot(own, ends, d)) if material else []
+    # rule I owns an island's edge (island_rules.apply lays its faces at its one level): none of W8's here, or the island carries two sets
+    faces = island_rules.without_island_edges(faces, island_rules.covered(fm, entry))
     if faces and skip_present:
         walls = []
         for f in files:

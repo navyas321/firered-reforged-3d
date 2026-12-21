@@ -61,7 +61,23 @@ def test_a_bank_face_stands_on_every_outer_edge_of_the_island_and_on_no_other_sh
     faces = island_rules.island_faces(tiles, cells, levels, lambda x, z: [3.4] if 1.5 < x < 4.5 and 1.5 < z < 2.5 else [9.0])
     assert len(faces) == 3 * 2 + 2                                # 3 north + 3 south + 1 west + 1 east: the mainland's shore (cells at 9.0) gets none here
     assert all(max(f[2], f[3]) == 3.4 for f in faces)
+    import wet_rules
+    assert all(abs(f[4] - (1.0 - wet_rules.SHORE_DOWN)) < 1e-9 for f in faces), 'down to under the water, as W8 lays them'
     assert {f[5] for f in faces} == {(0, -1), (0, 1), (-1, 0), (1, 0)} or {f[5] for f in faces} == {(0, 1), (0, -1), (1, 0), (-1, 0)}
+
+
+def test_the_wet_rules_lay_no_faces_on_an_islands_edge_and_keep_every_other_shore():
+    import wet_rules
+    tiles = ['.......', '.WWWWW.', '.W...W.', '.WWWWW.', '.......']
+    cells = island_rules.covered({'tiles': tiles}, {})
+    assert cells == {(2, 2), (3, 2), (4, 2)}
+    levels = {(x, z): 1.0 for z, row in enumerate(tiles) for x, c in enumerate(row) if c == 'W'}
+    faces = wet_rules.bank_faces(tiles, levels, lambda x, z: [3.4])
+    kept = island_rules.without_island_edges(faces, cells)
+    assert len(faces) - len(kept) == 8, 'the island carried 8 of W8\'s faces (3 north, 3 south, west, east)'
+    assert kept and all(f in faces for f in kept), 'the mainland shore keeps its faces'
+    assert island_rules.without_island_edges(faces, set()) == faces
+    assert island_rules.covered({'tiles': tiles}, {'ground': 'firered'}) == set(), "on FireRed's own ground rule I does not run: W8 keeps the island"
 
 
 def _glb_world(folder, tiles, heights):
