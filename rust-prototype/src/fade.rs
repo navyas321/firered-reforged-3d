@@ -149,8 +149,8 @@ pub(super) fn tell_the_game(fade: Res<Fade>, mut s: ResMut<super::Simulation>) {
 /// As the title's cover does (title_gate.rs, ST-5); the limit is put back when the lift starts, by this system only if it took it away.
 pub(super) fn upload_limit(fade: Res<Fade>, mut limit: ResMut<bevy::render::render_asset::RenderAssetBytesPerFrame>, mut lifted: Local<bool>) {
     let dark = fade.alpha() >= 1.;
-    if dark && limit.max_bytes.is_some() {
-        limit.max_bytes = None;
+    if dark && limit.max_bytes == Some(super::RENDER_ASSET_BYTES_PER_FRAME) {
+        limit.max_bytes = Some(super::DARK_ASSET_BYTES_PER_FRAME);
         *lifted = true;
     } else if !dark && *lifted {
         limit.max_bytes = Some(super::RENDER_ASSET_BYTES_PER_FRAME);
@@ -260,18 +260,27 @@ mod tests {
         app.insert_resource(RenderAssetBytesPerFrame::new(crate::RENDER_ASSET_BYTES_PER_FRAME));
         app.add_systems(Update, upload_limit);
         app.update();
-        assert_eq!(app.world().resource::<RenderAssetBytesPerFrame>().max_bytes, None, "dark: no limit");
+        assert_eq!(app.world().resource::<RenderAssetBytesPerFrame>().max_bytes, Some(crate::DARK_ASSET_BYTES_PER_FRAME), "dark: a high limit, never none (the device was lost on a map's whole load in one frame)");
         // (the lift's first frame is still full dark, alpha 1: the limit comes back once the light starts to show)
         app.world_mut().resource_mut::<Fade>().lift = Some(LIFT / 2.);
         app.update();
         assert_eq!(app.world().resource::<RenderAssetBytesPerFrame>().max_bytes, Some(crate::RENDER_ASSET_BYTES_PER_FRAME), "lifting: the limit is back");
         // The cover took the limit away: a fade that starts and ends under it leaves it away.
-        app.world_mut().resource_mut::<RenderAssetBytesPerFrame>().max_bytes = None;
+        app.world_mut().resource_mut::<RenderAssetBytesPerFrame>().max_bytes = Some(crate::DARK_ASSET_BYTES_PER_FRAME);
         app.world_mut().resource_mut::<Fade>().lift = None;
         app.update();
         app.world_mut().resource_mut::<Fade>().lift = Some(LIFT / 2.);
         app.update();
-        assert_eq!(app.world().resource::<RenderAssetBytesPerFrame>().max_bytes, None);
+        assert_eq!(app.world().resource::<RenderAssetBytesPerFrame>().max_bytes, Some(crate::DARK_ASSET_BYTES_PER_FRAME));
+    }
+
+    /// The number put into one frame while hidden: finite (a whole map's 1.5 GB in one frame ended a run), over the usual limit, and room for the
+    /// biggest single picture (a 2048 x 2048 chain, 21 MB: an asset is never cut).
+    #[test]
+    fn the_hidden_frames_upload_limit_is_finite_and_holds_the_biggest_picture() {
+        assert!(crate::DARK_ASSET_BYTES_PER_FRAME < (256 << 20), "a bounded burst");
+        assert!(crate::DARK_ASSET_BYTES_PER_FRAME > crate::RENDER_ASSET_BYTES_PER_FRAME);
+        assert!(crate::DARK_ASSET_BYTES_PER_FRAME >= 21 << 20);
     }
 
     #[test]

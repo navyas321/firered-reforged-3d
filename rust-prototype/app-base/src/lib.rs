@@ -133,6 +133,10 @@ pub struct TextPanel;
 pub const FIELD_SKY: Color = Color::srgb(137. / 255., 201. / 255., 225. / 255.);
 /// What one frame may upload of meshes and textures to the GPU (the soft limit of `RenderAssetBytesPerFrame`: an asset is never cut).
 pub const RENDER_ASSET_BYTES_PER_FRAME: usize = 4 << 20;
+/// What one frame may upload while a cover or a full darkness hides the frames (a long frame there is not seen): 16 times the usual limit, never none.
+/// With no limit at all a map's whole load (462 textures, 1.5 GB of the card's memory in 3 s) went to the GPU in a frame or two and the driver ended the run
+/// (a graphics exception, the device lost, 12-21).
+pub const DARK_ASSET_BYTES_PER_FRAME: usize = 64 << 20;
 /// The next field speed after `speed`: 1x -> 2x -> 4x -> 1x.
 pub fn next_game_speed(speed: u8) -> u8 {
     match speed {
