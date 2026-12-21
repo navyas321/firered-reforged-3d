@@ -151,3 +151,23 @@ def test_a_grass_card_goes_whole_with_the_ground_it_stands_on_and_is_never_left_
     pieces, changed = gf2glb.card_cut(mid_out, squares)
     assert not changed and len(pieces) == 1, "a card whose middle is past the mark stays whole"
     assert gf2glb.card_cut(across, squares)[1] is not None
+
+
+def test_a_card_of_two_triangles_is_judged_once_and_never_cut_along_its_diagonal():
+    # card-with-its-ground: one tuft of two triangles sharing its diagonal; their own middles lie on either side of the mark's edge (x 32.0), the card's
+    # middle (all four corners) at x 32.0 + 0.1: the whole card stays; moved over, the whole card goes.
+    mark = mark_of(40, 12, lambda i, j: i <= 129 and 28 <= j <= 36)
+    squares = [(float(a), float(b), float(c), float(d)) for a, b, c, d in ground_cut.mark_squares(mark, RES)]
+    def card(x0):
+        pts = {0: (x0, 7.3), 1: (x0 + 0.6, 7.3), 2: (x0 + 0.6, 7.9), 3: (x0, 7.9)}
+        return [(0, 1, 2), (0, 2, 3)], pts
+    for x0, goes in ((31.75, False), (31.2, True)):
+        tris, pts = card(x0)
+        mids = gf2glb.card_middles(tris, lambda v: pts[v])
+        assert mids[0] == mids[1], "both triangles take the card's one middle"
+        assert mids[0][0] == pytest.approx(x0 + 0.3)
+        out = [gf2glb.card_cut([pts[v] for v in t], squares, m) for t, m in zip(tris, mids)]
+        assert out[0][1] == out[1][1] == goes, (x0, out)
+    tris, pts = card(31.75)
+    own = [gf2glb.card_cut([pts[v] for v in t], squares)[1] for t in tris]
+    assert own[0] != own[1], "judged by its own middle each, the two triangles of this card part (the fault)"
