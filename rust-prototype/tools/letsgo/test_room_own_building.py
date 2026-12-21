@@ -18,20 +18,21 @@ import import_letsgo_rooms as rooms  # noqa: E402
 ROMFS = os.environ.get('FIRERED_LETSGO_ROMFS', '')
 
 
-def test_the_rooms_own_building_is_a_place_after_every_other_and_holds_its_other_floors():
+def test_the_rooms_own_building_is_a_place_before_anywhere_and_holds_its_other_floors():
     folders = ['t007r01', 't011r04', 'r012g01', 't001pc01']
     models = {'t007r01': ['t007r01/t007r0101_00', 't007r01/t007r0103_00'], 't011r04': ['t011r04/t011r0402_00', 't011r04/t011r0403_00', 't011r04/t011r0409_00'],
               'r012g01': ['r012g01/r012g0101_00'], 't001pc01': ['t001pc01/t001pc01_00']}
     room = {'map': 'SilphCo_3F', 'letsgo': 't011r04/t011r0403_00', 'building': 'house'}
     places = rooms.search_places(room, 't011r04', folders, ['buildmodel/kairiki_rock'], lambda f: models[f])
-    assert [p for p, _ in places] == ['own room', 'field kit', 'same kind of building', 'anywhere', 'own building']
+    # borrowed-furn-a (BUG-00b2c402), changed on purpose: the own building is searched before 'anywhere', so a room draws its own building's piece, not another building's
+    assert [p for p, _ in places] == ['own room', 'field kit', 'same kind of building', 'own building', 'anywhere']
     got = dict(places)
     assert got['own room'] == ['t011r04/t011r0403_00']
     assert got['field kit'] == ['buildmodel/kairiki_rock']
     assert got['same kind of building'] == models['t007r01'], 'the other houses, never the own folder'
     assert got['anywhere'] == models['r012g01'] + models['t001pc01']
     assert got['own building'] == ['t011r04/t011r0402_00', 't011r04/t011r0409_00'], 'the other floors of the building, never the room itself'
-    assert not any(k.startswith('t011r04/') for p, keys in places[1:4] for k in keys), 'RC-3 kept the own folder out of every other place'
+    assert not any(k.startswith('t011r04/') for p, keys in places[1:3] + places[4:] for k in keys), 'RC-3 kept the own folder out of every other place'
 
 
 @pytest.mark.skipif(not ROMFS or not os.path.isdir(ROMFS), reason="FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")

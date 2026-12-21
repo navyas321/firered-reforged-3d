@@ -3959,16 +3959,17 @@ def search_places(room, own_folder, folders, kit, models_of, named=()):
     - field kit: the kit's own piece of the kind (a Strength boulder), before any other building's;
     - same kind of building: every model of the other folders of the room's kind of building (building_of);
     - anywhere: every model of the other folders;
-    - own building (RC-3b, BUG-cf3f1557, BUG-66a5e4aa): the other models of the room's own Let's Go folder (the other floors of Silph Co.).
+    - own building (RC-3b, BUG-cf3f1557, BUG-66a5e4aa): the other models of the room's own Let's Go folder (the other floors of Silph Co.). Searched BEFORE
+      "anywhere" (borrowed-furn-a, BUG-00b2c402): what the room's own building holds comes before another building's piece.
       The places before it leave the room's whole folder out, so those floors were searched nowhere: Silph Co.'s floors left their
       telephone out while 9F's phone on its table fits their cells, and the Rocket Warehouse (dressed by Silph Co. 1F) had no shutter while
-      the other floors' fit its one cell. make_rooms searches this place only where the room would draw no piece of the kind (none found,
-      or a piece RC-19 leaves out), and takes only one that fits there: nothing the rules draw today changes."""
+      the other floors' fit its one cell. make_rooms searches this place only where the room would draw no piece of the kind from the places before it
+      (none found, or a piece RC-19 leaves out), and takes only one that fits there."""
     places = [("own room", [room["letsgo"]]),
             ("field kit", list(kit)),
             ("same kind of building", [k for f in folders if building_of(f) == room["building"] and f != own_folder for k in models_of(f)]),
-            ("anywhere", [k for f in folders if building_of(f) != room["building"] and f != own_folder for k in models_of(f)]),
-            ("own building", [k for k in models_of(own_folder) if k != room["letsgo"]])]
+            ("own building", [k for k in models_of(own_folder) if k != room["letsgo"]]),
+            ("anywhere", [k for f in folders if building_of(f) != room["building"] and f != own_folder for k in models_of(f)])]
     if named:      # ROOM-PIECES K7: the one piece a kind is named for, after the room's own and the kit's
         places.insert(2, ("named piece", list(named)))
     return places
@@ -3984,6 +3985,14 @@ def fitted_run_fits(e, quarter, run):
     size = (min(w, run[0]), d) if run[0] >= run[1] else (d, min(w, run[1]))
     sx, sz = min(1.0, run[0] / max(size[0], 0.01)), min(1.0, run[1] / max(size[1], 0.01))
     return min(sx, sz) >= 0.5 and size[0] * sx * size[1] * sz >= 0.5 * run[0] * run[1]
+
+
+def own_part_before_anywhere(place, own_base, left_out, frozen_room, runs):
+    """borrowed-furn-a (BUG-00b2c402): at the step before "anywhere", whether the room takes its OWN room's or building's part on a base, fitted to each of
+    the kind's runs (never left out), rather than a piece from another building: the room would draw nothing from the places before it (`left_out`), is
+    not a room the newest release shipped (RC-24), holds such a part (`own_base`: (item, extent, quarter turns)) and the part fits every run (`fitted_run_fits`)."""
+    return bool(place == "anywhere" and own_base is not None and left_out and not frozen_room
+                and all(fitted_run_fits(own_base[1], own_base[2], r) for r in runs))
 
 
 def make_rooms(run, rooms, log=print, announce=None):
@@ -4309,7 +4318,8 @@ def make_rooms(run, rooms, log=print, announce=None):
             else:
                 # RC-3: the room's own model, the same kind of building, then every room; RC-3b: then the room's own building.
                 named_places = search_places(room, own.folder, folders, info.get("kit", []), models_of, info.get("named", []))
-                places = [keys for _, keys in named_places]
+                # (the one-piece-over-the-group search below reads the places in RC-3's earlier order, the own building last)
+                places = [keys for p, keys in named_places if p != "own building"] + [keys for p, keys in named_places if p == "own building"]
                 # RC-11c: in that order, the first place with a candidate that fits its cells within a quarter wins
                 # (the nearest in size there); RC-11i: when none fits anywhere, RC-3's order decides again (the first
                 # place with any candidate, the nearest in size there), scaled down as far as it must be and counted.
@@ -4388,7 +4398,17 @@ def make_rooms(run, rooms, log=print, announce=None):
                     if found:
                         break
                     if place == "own building" and not left_out_next():
-                        break
+                        continue
+                    if place == "anywhere" and own_base is not None and left_out_next() and not frozen(name):
+                        # (own_part_before_anywhere is this rule on its own, for its test)
+                        # borrowed-furn-a (BUG-00b2c402): the own room's or building's part on a base, fitted to each of the kind's runs (never left out), comes
+                        # BEFORE a piece from another building: the room draws its own thing, not a borrowed one.
+                        own_runs = list(dict.fromkeys([tuple(want[:2])] + [tuple(w) for w in wants_of.get(kind, [])]))
+                        if own_part_before_anywhere(place, own_base, True, False, own_runs):
+                            fitted[kind] = own_runs
+                            found = own_base[0][1:] + ("own building, fitted to each of its runs (" + ", ".join(f"{r[0]:.2f} x {r[1]:.2f}" for r in own_runs) + "): its base cut to the run, "
+                                                       "turned a quarter along a run into the room, the part kept whole (fitted_piece)",)
+                            break
                     best = None
                     for key in keys:
                         key, kit_part = kit_piece(key) if place == "field kit" else (key, None)   # D-1285: the kit's part that is the thing itself
@@ -4527,7 +4547,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                             # (RC-3b: the own building's rooms are a place for a piece that fits only, never the nearest one left out)
                             if place != "own building" and (nearest is None or (nearest[1] == place and takes_over(name, cost, drawn, nearest[0][0], nearest_drawn))):
                                 nearest, nearest_drawn = (item, place), drawn
-                            if (place == "own building" and under is not None and not joins and not stairs and info["class"] == "piece"
+                            if (place in ("own room", "own building") and under is not None and not joins and not stairs and info["class"] == "piece"
                                     and (own_base is None or cost < own_base[0][0])):
                                 own_base = (item, ext_m, q)
                             # RC-11h: it fits when, scaled down by at most a quarter (never up), it does not reach
