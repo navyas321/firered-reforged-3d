@@ -5000,6 +5000,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # kept (the same area's first, RC-3), then, only for a cell none of those can fill, the other models of its own area. Nothing
     # of it depends on which maps this process made: the same in a whole run, in parts, and for this map alone.
     clock.mark('cover')
+    edge_samples = deck_level.deck_edge(fm, res, deck_drawn)
+    if edge_samples:
+        heights['deck_edge'] = edge_samples      # PIER-DECK-1221: the drawn deck at each border it reaches, for the map made after this one
     write_kept(out, mid, kept_models)
     write_edge(out, mid, heights)      # EDGE-EARLY: the maps beside this one may start now (grid and holes are final; no step after this one writes them)
     near = {}
@@ -5190,9 +5193,6 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     log(f"{mid}: blocked cells {len(blocked)}: under half covered by the models {drawn_by + len(filler)}, drawn by a Let's Go fill {drawn_by}, "
         f"left to the game's own filler {len(filler)}, nothing drawn on them {len(bare)}")
     heights['bare'] = len(bare)
-    edge_samples = deck_level.deck_edge(fm, res, deck_drawn)
-    if edge_samples:
-        heights['deck_edge'] = edge_samples      # PIER-DECK-1221: the drawn deck at each border it reaches, for the map made after this one
     heights['walked_ground'] = True      # S-16: the game lays the ground picture on every walkable quad of a file that says so
     if not firered:
         # BUG-1a1549b5: the lowest water the map's files draw, where it lies under its lowest ground: the game's WR-9 floor goes under it.
@@ -6060,7 +6060,7 @@ def with_dependents(names, order, maps):
 #   <map>_kept.json, through read_kept, only for its fill_sources: the whole file, and whether there is one.
 # No other key of the height file (fill, cover, trees, ponds, buildings ...), and no scene, wall or scenery.json entry of the map, is read.
 # Of a connected map made AFTER it, no file at all: neighbour_ground_squares reads only its FireRed tiles (world.json; BUG-7fe14cbb).
-HEIGHT_READS = ('res', 'grid', 'holes')
+HEIGHT_READS = ('res', 'grid', 'holes', 'deck_edge')      # PIER-DECK-1221: deck_edge only on a map with a deck at a border
 
 
 def edge_band(reader, nb, conn, maps, res, shape):
@@ -6085,7 +6085,7 @@ def reads_of(reader, nb, maps):
 
 def height_view(reader, nb, maps, heights):
     """All that the import of `reader` reads of `nb`'s height file (`heights`, parsed; None when there is none): its res, its grid's shape, the
-    samples of `edge_band` along every connection between them (each with its place) and its holes."""
+    samples of `edge_band` along every connection between them (each with its place), its holes and its deck's edge samples."""
     if heights is None:
         return None
     grid, res = heights['grid'], heights['res']
@@ -6094,7 +6094,7 @@ def height_view(reader, nb, maps, heights):
     for c in maps[reader]['connections']:
         if c['map'] == nb:
             band |= edge_band(reader, nb, c, maps, res, shape)
-    return dict(res=res, shape=shape, grid=[(j, i, grid[j][i]) for j, i in sorted(band)], holes=heights.get('holes'))
+    return dict(res=res, shape=shape, grid=[(j, i, grid[j][i]) for j, i in sorted(band)], holes=heights.get('holes'), deck_edge=heights.get('deck_edge'))      # PIER-DECK-1221: and where its deck meets a border
 
 
 def read_json_or_none(path):
