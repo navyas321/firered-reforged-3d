@@ -22,6 +22,13 @@ TREE_REACH = 0.6   # parts of one tree lie within 60 units of each other (terrai
 BOULDER = 2.5      # a rock part no wider than this (cells) is a thing of its own (SF-6's "its rock")
 MOUND_HIGH = 0.75      # BUG-b63569f9 (D-1174, M-3): a bare stone cell's rock stands this high over the ground: three steps (world_fit.HIGH), half head height
 MOUND_STRETCH = 3.0    # ... by stretching Let's Go's one low rock upward about its foot, at most this much (a piece that would need more is passed over)
+MOUND_CHOICES = 4      # D-1282: how many rocks that differ from the neighbours' a mound chooses among (the nearest ones that fit)
+MOUND_UP = (1.0, 1.1, 1.2, 1.3)      # D-1282: the heights a mound may take over MOUND_HIGH's (up only: it still covers its cell), chosen by the cell
+
+
+def cell_hash(x, z):
+    """A number fixed by the cell alone (the importer is run again and gives the same mounds); (0, 0) is 0."""
+    return ((x * 73856093) ^ (z * 19349663)) & 0x7fffffff
 ROCK_WHOLE = 0.9   # R24: Routes 24 and 25 stand a rock fill only from rock pieces at least this wide (cells): a pebble on every cell of a rock mass left it bare
 
 
@@ -1993,6 +2000,13 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
             return True
         return any(walkable(fm, x + a, z + b) for a in (-1, 0, 1) for b in (-1, 0, 1) if a or b)
 
+    mound_key = {}      # cell -> the source rock (its first part's key) of the mound stood on it
+
+    def round_(x, z, edge_only=False):
+        """The source rocks of the mounds already stood on the cells round (x, z): the 8 cells, or the 4 that share an edge."""
+        near = ((1, 0), (-1, 0), (0, 1), (0, -1)) if edge_only else tuple((a, b) for a in (-1, 0, 1) for b in (-1, 0, 1) if a or b)
+        return {mound_key[(x + a, z + b)] for a, b in near if (x + a, z + b) in mound_key}
+
     def place_mound(x, z):
         """M-2 to M-5 (D-1174): the nearest whole rock (the map's own, its neighbours', then the area's) stretched upward about its foot to MOUND_HIGH over
         the ground, a rim cell's kept inside its own cell; None (today's fill) when no whole rock can."""
@@ -2006,6 +2020,7 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                 mound_pools['far'] = whole_rocks(late['models'])
             tiers.append(mound_pools['far'])
         for pool in tiers:
+            fits = []
             for n, t in ranked(pool, x, z):
                 k = cell_fit(t)
                 if rim(x, z):
@@ -2020,6 +2035,29 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                     continue
                 if blocks_walk(fm, t, x, z, k, ground, taken, ways, ky):
                     continue
+                key = t['parts'][0]['key']
+                fits.append((n, t, k, ky, key))
+                # D-1282 (vp-stone-rows): the nearest rock that fits is not taken for every cell of a run. The MOUND_CHOICES nearest rocks that fit are
+                # kept; the cell takes the one its place in its 2 x 2 block names (stable: two imports give the same result; four rocks colour a run so
+                # no two touching cells match), or, when a neighbour already stands on that rock, the nearest of the others that no neighbour has, then
+                # that no cell sharing an edge has.
+                if len(fits) >= MOUND_CHOICES:
+                    break
+            if fits:
+                near4, near8 = round_(x, z, edge_only=True), round_(x, z)
+                pick = sorted(fits, key=lambda f: (str(f[0]), f[4]))[(x % 2 + 2 * (z % 2)) % len(fits)]      # in one order for every cell
+                for avoid in (near8, near4):
+                    if pick[4] not in avoid:
+                        break
+                    pick = next((f for f in fits if f[4] not in avoid), pick)
+                n, t, k, ky, key = pick
+                # the height varies too, upward only (a mound still covers its cell), by the cell's hash, inside MOUND_STRETCH and where it blocks no walk
+                for up in sorted(MOUND_UP, key=lambda u: u != MOUND_UP[(cell_hash(x, z) >> 4) % len(MOUND_UP)]):
+                    kyv = min(MOUND_STRETCH, ky * up)
+                    if kyv == ky or not blocks_walk(fm, t, x, z, k, ground, taken, ways, kyv):
+                        ky = kyv
+                        break
+                mound_key[(x, z)] = key
                 return n, t, k, ky
         return None
 

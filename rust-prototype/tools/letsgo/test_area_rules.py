@@ -702,3 +702,35 @@ def test_the_setup_row_names_the_three_maps_measured_on_the_1_2_0_made_files():
     row = json.load(open(os.path.join(here, '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
                                       'blocked-cells-of-no-kind-beside-a-path-take-a-mound.json'), encoding='utf-8'))
     assert row['at'] == '1.2.1' and sorted(row['areas']) == ['fuchsia', 'route2', 'viridian_forest']
+
+
+# --- D-1282 (vp-stone-rows): a run of bare stone cells is not one stretched rock repeated ------------------------------------------------
+
+def test_neighbouring_mounds_are_not_the_same_rock_and_a_second_call_gives_the_same_result():
+    # Route 22's and Viridian's comb: the nearest whole rock took every cell of a run (Route 22: 362 stones from 13 rocks, one copied 50 times).
+    # Four whole rocks stand near a 6 x 3 block of stone cells (a king's move needs four): no two cells that touch (8 neighbours) take the same source rock, every mound still
+    # stands over its cell (MOUND_HIGH reached within MOUND_STRETCH), and a second call gives the same record for record.
+    fm = stone_map(['XXXXXX'] * 3, [105] * 18)
+    rocks = [rock_slab((0.5, 1), 1.0, 0.3, key=(1, 1)), rock_slab((2.5, 1), 1.1, 0.32, key=(1, 2)), rock_slab((4.5, 1), 0.9, 0.28, key=(1, 3)), rock_slab((3.5, 2), 1.0, 0.3, key=(1, 4))]
+    cells = {(x, z) for x in range(6) for z in range(3)}
+    run = lambda: area_rules.fill(fm, [[0.0] * 6] * 3, [], [('own', rocks)], ground=lambda x, z: 0.0, mound=cells)
+    out = run()
+    assert len(out) == 18 and all(f['mound'] is True for f in out), out
+    key = {tuple(f['cell']): f['source']['first'] for f in out}
+    for (x, z), k in key.items():
+        for a in (-1, 0, 1):
+            for b in (-1, 0, 1):
+                if (a or b) and (x + a, z + b) in key:
+                    assert key[(x + a, z + b)] != k, ((x, z), (x + a, z + b))
+    assert all(f['stretch'] <= area_rules.MOUND_STRETCH for f in out)
+    assert run() == out, 'stable per cell: two imports give the same result'
+
+
+def test_with_two_rocks_the_cells_that_share_an_edge_still_differ():
+    fm = stone_map(['XXXXXX'] * 3, [105] * 18)
+    rocks = [rock_slab((0.5, 1), 1.0, 0.3, key=(1, 1)), rock_slab((4.5, 1), 1.0, 0.3, key=(1, 2))]
+    out = area_rules.fill(fm, [[0.0] * 6] * 3, [], [('own', rocks)], ground=lambda x, z: 0.0, mound={(x, z) for x in range(6) for z in range(3)})
+    key = {tuple(f['cell']): f['source']['first'] for f in out}
+    for (x, z), k in key.items():
+        for a, b in ((1, 0), (0, 1)):
+            assert key.get((x + a, z + b), -1) != k, ((x, z), (x + a, z + b))
