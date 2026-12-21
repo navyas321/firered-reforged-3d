@@ -189,6 +189,18 @@ def is_soft_card(name):
     return bool(re.search(r'^bm_comlight', (name or '').lower()))
 
 
+def is_glass(name):
+    """G18: a glass material of a room's model or of a piece cut from one (glass01_t001r0301, glass03_t011r04, glass02_t007r08)."""
+    return bool(re.match(r'^glass\d', (name or '').lower()))
+
+
+def is_see_through_glass(mat):
+    """G18 (decided for the owner 12-21): a glass material whose own blend state is BlendMode 5 (the Emission and room shaders' glass of a machine's tube)
+    is written see-through (glTF alphaMode BLEND, which the game reads as extras.lg.blend5 on a plain card). Glass the shader gives BlendMode 0 (a window's
+    FieldWindowShader) stays as it was. `mat`: a gfbmdl material ({'name', 'values'})."""
+    return is_glass(mat.get('name')) and (mat.get('values') or {}).get('BlendMode', 0) == 5
+
+
 def soft_of(cave):
     """The test for a material written blended by its own alpha: a cave's light cards, outdoors a ground shadow's picture. One place, so a map's
     scenes and the fill things made from its models cannot differ (the fills were cut at one half: black squares round a tree's foot)."""
