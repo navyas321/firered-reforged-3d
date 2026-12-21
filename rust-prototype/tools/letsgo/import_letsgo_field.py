@@ -47,6 +47,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, mips, standing_glb  # noqa: E402
 import stand_in  # noqa: E402
+import drop_ground  # noqa: E402
 import walk_ground  # noqa: E402
 import ground_cut  # noqa: E402
 import decal_ground  # noqa: E402
@@ -3391,8 +3392,14 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     else:
         # Rule W (vp-ground-walk-level, D-1273): a walked cell reads Let's Go's walk ground only (up-facing, not under its water), a gap takes the nearest
         # walk ground through walked cells and is a hole for the game. It runs after the choice of ground above (which reads the ledges as the model has them).
+        # Rule F (vp-ground-drop, D-1287): ground the walk cannot reach (no warp or open border leads to it) stays Let's Go's for W, F and S-31.
+        lost = ()
+        drop_step = None
         if not cave and not area_rules.harbour(fm) and mid not in HARBOURS:
-            wcells = walk_ground.walk_cells(fm)
+            lost = area_rules.unreached(fm, maps)
+            wcells = walk_ground.walk_cells(fm, skip=lost)
+            decks = set().union(*(set(md.get('deck', ())) for md in md_list))
+            drop_step = lambda g, fm=fm, wcells=wcells, decks=decks: drop_ground.apply(fm, g, res, wcells, keep=lambda i, j: (i, j) in decks)      # noqa: E731
             for md in md_list:
                 wanted = [[walk_ground.sample_cell(i, j, res) in wcells for i in range(w * res)] for j in range(h * res)]
                 walk = walk_ground.walk_grid(walk_ground.walk_tris(md['rec']['m'], md['root'], w, h), res, w * res, h * res, wanted,
@@ -3429,16 +3436,20 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                             and frozenset((c, n)) not in no_step_pairs(fm) and not ({c, n} & ledge_touch(fm['tiles'], stairs_cells(fm)))})
             log(f"{mid}: the biggest drop between two neighbouring cells one walks on, off the stairs and the one-way walls: {drops[-1] if drops else 0:.2f}")
         else:
-            level_walkable(fm, grid, res, log=log)
+            if drop_step is not None:
+                dropped = drop_step(grid)      # rule F: a drop inside one FireRed level falls on FireRed's own wall, water or ledge
+                if dropped:
+                    log(f'{mid}: rule F: {len(dropped)} walked sample(s) take the level of the part they join, the drop falls on FireRed\'s own wall, water or ledge')
+            level_walkable(fm, grid, res, log=log, skip=lost)
             before_ledges = ledge_drops(fm, res, grid)
             ledge_ground(fm, grid, res, log)
-            level_walkable(fm, grid, res, log=log)      # the ledge's own blend leaves a step beside it
+            level_walkable(fm, grid, res, log=log, skip=lost)      # the ledge's own blend leaves a step beside it
             log_ledges(fm, before_ledges, ledge_drops(fm, res, grid), log)
         if not cave:
             stairs_slope(fm, grid, res, log)
             # CE-3c, SF-9f (BUG-4952e9cf): what the seams did to the ground (WR-7's blend toward a lower or higher neighbour and the easing that
             # follows it), for the bridges and the area's sea, which are drawn from the model and move with the map as a whole (CE-3, SF-9e)
-            still = without_seams(fm, level, res)
+            still = without_seams(fm, level, res, drop=drop_step, skip=lost)
             seam_walk, seam_low = seam_fields(fm, [[a - b for a, b in zip(ra, rb)] for ra, rb in zip(grid, still)], res)
         diff = [[abs(a - b) > 0.004 or (i, j) in walk_changed for i, (a, b) in enumerate(zip(ra, rb))] for j, (ra, rb) in enumerate(zip(grid, level))]      # rule W's change is a reshaping too
         if any(any(r) for r in diff) and cave and MAPS.get(mid, {}).get('terraced'):
