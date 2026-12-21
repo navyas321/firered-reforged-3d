@@ -3115,6 +3115,17 @@ pub struct Battle {
     /// it stays through a switch out and back in.
     #[serde(default)]
     pub ate_berry_slots: Side<u8>,
+    /// RETALIATE's memory (moves.ts retaliate; sim/side.ts faintedThisTurn and faintedLastTurn; D-1280, design GEN9-EIGHT-MOVES section 3): a Pokemon of the side fainted
+    /// during this turn, and during the turn just past. Set where a faint is shown (note_faint), shifted as the next turn starts (clear_flinches). Belongs to the
+    /// side, so a switch leaves it alone. Modern's added move reads it; FireRed's rules never do.
+    #[serde(default)]
+    pub fainted_this_turn: Side<bool>,
+    #[serde(default)]
+    pub fainted_last_turn: Side<bool>,
+    /// RAGE FIST's count (moves.ts ragefist; sim/pokemon.ts timesAttacked; D-1280, design section 4): the hits that reached each Pokemon itself, by side and party slot. The
+    /// simulator sets it to 0 when the Pokemon is made and never clears it, so a switch or a faint leaves it. Counted under Modern's rules only.
+    #[serde(default)]
+    pub times_hit: Side<[u8; 6]>,
     /// The simulator's attackedBy for each battler this turn: who hit it and the damage of each hit, in order (METAL BURST's getLastDamagedBy).
     #[serde(default)]
     pub hits_taken: Each<Vec<(usize, u16)>>,
@@ -3548,6 +3559,9 @@ impl Battle {
             smacked_down: [false; 4],
             ate_berry: [false; 4],
             ate_berry_slots: [0; 2],
+            fainted_this_turn: [false; 2],
+            fainted_last_turn: [false; 2],
+            times_hit: [[0; 6]; 2],
             hits_taken: Default::default(),
             used_moves: [0; 4],
             throat_chop: [0; 4],
@@ -3757,6 +3771,9 @@ impl Battle {
             smacked_down: [false; 4],
             ate_berry: [false; 4],
             ate_berry_slots: [0; 2],
+            fainted_this_turn: [false; 2],
+            fainted_last_turn: [false; 2],
+            times_hit: [[0; 6]; 2],
             hits_taken: Default::default(),
             used_moves: [0; 4],
             throat_chop: [0; 4],
@@ -3957,6 +3974,9 @@ impl Battle {
             smacked_down: [false; 4],
             ate_berry: [false; 4],
             ate_berry_slots: [0; 2],
+            fainted_this_turn: [false; 2],
+            fainted_last_turn: [false; 2],
+            times_hit: [[0; 6]; 2],
             hits_taken: Default::default(),
             used_moves: [0; 4],
             throat_chop: [0; 4],
@@ -4503,6 +4523,8 @@ impl Battle {
         (self.hurt_this_turn, self.round_boosted, self.hit_by_this_turn) = ([false; 4], [false; 4], [[false; 4]; 4]);
         self.hits_taken = Default::default();
         self.cancel_action = [false; 4];
+        // RETALIATE (sim/battle.ts endTurn): last turn's faint memory takes this turn's, and this turn's starts empty.
+        self.fainted_last_turn = std::mem::take(&mut self.fainted_this_turn);
         // TurnValuesCleanUp: isFirstTurn runs down (at the turn's end in the source; nothing reads it between).
         for t in &mut self.first_turn {
             *t = t.saturating_sub(1);
@@ -4607,6 +4629,21 @@ impl Battle {
         self.knocked_off_slots[side_of(side)] |= 1 << self.party_active[side].min(7);
         self.mons[side].held_item = None;
         self.mons[side].knocked_off = true;
+    }
+    /// RAGE FIST's `timesAttacked` for the Pokemon in battle at `battler`: on its party slot for the whole battle (sim/pokemon.ts, never cleared).
+    pub fn times_hit_of(&self, battler: usize) -> u8 {
+        self.times_hit[side_of(battler)][self.party_active[battler].min(5)]
+    }
+    /// One more hit that reached the Pokemon in battle at `battler` itself (Modern's rules only: a FireRed-rules battle keeps the table at 0).
+    pub fn count_hit(&mut self, battler: usize) {
+        if self.modern_details {
+            let n = &mut self.times_hit[side_of(battler)][self.party_active[battler].min(5)];
+            *n = n.saturating_add(1);
+        }
+    }
+    /// RETALIATE's `faintedThisTurn` (sim/battle.ts resolveFaints): a Pokemon of `side` fainted in this turn.
+    fn note_faint(&mut self, side: usize) {
+        self.fainted_this_turn[side_of(side)] = true;
     }
     /// BELCH's `ateBerry` for the Pokemon in battle at `battler`: on its party slot for the whole battle.
     pub fn record_ate_berry(&mut self, battler: usize) {
@@ -5262,6 +5299,7 @@ impl Battle {
     }
     /// tryfaintmon's faint (BattleScript_FaintTarget): the cry, then the faint animation, then the line.
     fn show_faint(&mut self, side: usize) {
+        self.note_faint(side);
         self.show(ShowEvent::PlayFaintCry { side: side as u8 });
         self.show(ShowEvent::FaintAnimation { side: side as u8 });
     }
