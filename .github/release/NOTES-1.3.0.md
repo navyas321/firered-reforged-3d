@@ -40,6 +40,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Shores, ledges and hedges are drawn right.** The ground beside a pond wears the ground next to it and joins it, a ledge is one piece, a row of ledge cells in town is built whole, and hedges show their leaves.
 - **Paving and steps stay whole.** The Pewter Museum's steps and the paving of 37 maps are no longer cut into and covered with grass.
 - **No green plane over the sea.** Where a map's edge is water, the far ground past the border is sea too, not a flat lime-green sheet.
+- **A river that ends at a map's edge runs on as water.** No strip of grass lies over it, on Route 24, Route 25, Route 6, Cerulean City's north-east corner, Two Island and Sevault Canyon.
 - **Glass in rooms is see-through.** The Pewter Museum's display cases, windows and the machine's tubes in Professor Oak's Lab show what is behind them, not solid white.
 - **Route 8's fence leaves no low rail or post feet lying on the grass** where you can walk.
 - **Walked grass keeps no hump and dip of an old bank.** The west way out of Viridian City and its border with Route 22, and 25 more maps, no longer have a ridge or a sink in the ground you walk on.
@@ -92,7 +93,6 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - Caves: Flat grey slabs and torn sheets lie on the floor of Victory Road 1F and 3F and of Rock Tunnel.
 - Caves: A cave wall's flat top can hide you, in the Altering Cave and at both ends of Diglett's Cave. At Diglett's Cave's south end a black pit also lies at your feet.
 - Route 4: Pale slivers of sky show under the floor of the Mt. Moon gate, and the ground beside it is torn into wedges.
-- Route 24: The riverbank ends in a flat tongue of grass over the water, with a striped brown sheet under it.
 - Fuchsia City: A dug pen has a black floor and no water, a strip of raised grass lies on the paving beside a wood-walled pit, and a dark patch lies in a pond.
 - Cerulean Cave: On 1F a black void lies behind the water, and the grey floor is flat sheets with straight edges.
 - Maps: Route 5 beside Saffron City's connection road has a wood-striped step and a loose wooden frame, and Route 23 meets the Indigo Plateau's gate with a stone lip and a ramp: neither runs level.
