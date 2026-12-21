@@ -2277,11 +2277,11 @@ mod tests {
         }
         let step = 0.25;
         // The gap's quad beside the run's end (cell 3, its first column) was a face by `edge_quad` kind (a); with the end switched off it is ground.
-        assert!(edge_quad(&m, 2.875, 1.0, step), "kind (a) alone calls it an edge");
-        assert!(!edge_quad_with(&m, 2.875, 1.0, step, false), "with ledge ends off the gap is ground");
+        assert!(edge_quad(&m, 2.625, 1.0, step), "kind (a) alone calls it an edge");
+        assert!(!edge_quad_with(&m, 2.625, 1.0, step, false), "with ledge ends off the gap is ground");
         // The ledge side stays the run's end wall, and says which way the gap is.
         assert_eq!(ledge_end_dir(&m, 2.375, 0.875, step), Some(Cell(1, 0)));
-        assert_eq!(ledge_end_dir(&m, 5.375 - 0.75, 0.875, step), None, "a quad inside the run has no end");
+        assert_eq!(ledge_end_dir(&m, 1.0, 0.875, step), None, "a quad inside the run has no end");
         // Its corners on the gap side are read one quad inward; the others as they are.
         let d = ledge_end_dir(&m, 2.375, 0.875, step);
         assert_eq!(on_end_edge(d, 2.0, 1.0, 2.5, 0.75), Some(Cell(1, 0)));
