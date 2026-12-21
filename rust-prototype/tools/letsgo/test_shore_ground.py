@@ -199,6 +199,17 @@ class ShoreGround(unittest.TestCase):
         rows = [[0.24] * 6, [0.24, 0.06, -0.07, -0.06, 0.12, 0.24], [0.24] * 6]
         self.assertEqual(sorted(self._dug_plan(rows)['dug']), [(1, 1), (2, 1), (3, 1), (4, 1)])
 
+    def test_a_hollow_with_a_behaviour_of_its_own_is_left(self):
+        # FireRed's own basins and slopes (rock stairs 0x2a, a bike slope, a cave mouth) carry a behaviour: Ruin Valley's and Route 17's hollows stay.
+        f = self.folder()
+        rows = [[0.24] * 5, [0.24, -0.26, -0.26, -0.26, 0.24], [0.24] * 5]
+        land = cells_file(f, [(x, z, rows[z][x]) for z in range(3) for x in range(5)], 'land.glb')
+        for code, dug in ((0x00, 3), (0x02, 3), (0x2a, 0), (0x1b, 0)):
+            beh = [0] * 15
+            beh[7] = code
+            fm = dict(id='t', tiles=['.....'] * 3, cells=[0] * 15, map_type='MAP_TYPE_CITY', behaviors=beh)
+            self.assertEqual(len(wet_rules.plan(fm, [land], [list(r) for r in rows], 1)['dug']), dug, hex(code))
+
     def test_a_slope_a_big_valley_a_cave_floor_and_a_row_open_to_the_edge_are_not_dug(self):
         slope = [[0.4 - 0.1 * x for x in range(5)] for _ in range(3)]
         self.assertEqual(self._dug_plan(slope)['dug'], [])

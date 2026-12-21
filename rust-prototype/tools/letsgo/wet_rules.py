@@ -91,6 +91,7 @@ def lake_quad_level(cell, y, sea, tiles, lakes):
 
 DUG_MIN = 0.12      # fuchsia-strip: the least a walked cell's ground may lie under the lowest way out of it to be a dug cell
 DUG_MAX = 0.5       # ... the most (a deeper hollow is a sunken place FireRed built, not a pit the model dug under walkable land)
+PLAIN_BEHAVIOURS = (0x00, 0x02, 0x03)      # ... plain ground, tall grass, long grass: any other behaviour in a hollow keeps it
 DUG_CELLS = 12      # ... the most cells one such hollow may have
 
 
@@ -105,6 +106,7 @@ def dug_cells(fm, level, walk, wet=()):
     import heapq
     h, w = len(fm['tiles']), len(fm['tiles'][0])
     cells = {c for c in walk if c in level and c not in wet}
+    beh = fm.get('behaviors') or []
     out, heap, spill = set(), [], {}
     for c in sorted(cells):
         for n in ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1)):
@@ -134,7 +136,9 @@ def dug_cells(fm, level, walk, wet=()):
             group.add(c)
             todo += [(c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1)]
         seen |= group
-        if len(group) <= DUG_CELLS:
+        # a cell with a behaviour of its own (rock stairs, a bike slope, a puddle, a cave mouth: FireRed built a basin or a slope there) keeps its hollow
+        special = any(beh[c[1] * w + c[0]] not in PLAIN_BEHAVIOURS for c in group) if len(beh) == w * h else False
+        if len(group) <= DUG_CELLS and not special:
             out |= group
     return out
 
