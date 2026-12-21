@@ -26,21 +26,20 @@ def _deck(name):
 GROUND_KINDS = ('ground', 'paving', 'bridge', 'walk', 'rock')
 
 
-def is_ground(cls, name):
+def is_ground(cls, name, cave=False):
     """A drawn surface is ground when harbour_rules.classes calls it land, or when ANY part of its material name (the parts are joined by '|') is a ground picture: a cave
     floor's material reads 'shadowtable02_t|grass01_r020d01...' (a shadow table laid over a grass picture), whose first part names a tree, and classes() reads the
     first part only (Seafoam B1F (15,7): the floor was there and counted as a standing piece). classes() itself stays as it is: other rules read it."""
-    return cls == 'land' or any(scenery_kinds.kind(part) in GROUND_KINDS for part in name.split('|'))
+    return cls == 'land' or any(scenery_kinds.kind(part, cave) in GROUND_KINDS for part in name.split('|'))
 
 
 def plan(files, fm, holes, res):
     """([(j, i)] to mark, [(j, i)] to unmark): 12-21. A DECK CELL (a walked cell a deck piece (a pier's, a bridge's) covers, `DECK_SHARE`, with FireRed water on a side of it)
     gets no ground of ours at all: its old marks go, and nothing is marked on it, its samples beside the deck show the water under them. Any other walked sample with
-    neither ground ('land' layer) nor a mark is marked. A cave is left out (a map_type MAP_TYPE_UNDERGROUND: cave-late-bare)."""
-    if fm.get('map_type') == 'MAP_TYPE_UNDERGROUND':
-        return [], []
+    neither ground ('land' layer) nor a mark is marked. A cave is no longer left out (cave-late-bare): its floor is read by the cave rule (`is_ground`, harbour_rules.classes `cave`)."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
-    layers, _ = harbour_rules.classes(files, w, h, res)
+    cave = fm.get('map_type') == 'MAP_TYPE_UNDERGROUND'
+    layers, _ = harbour_rules.classes(files, w, h, res, cave)
 
     def deck_cell(x, z):
         if not any(0 <= x + dx < w and 0 <= z + dz < h and fm['tiles'][z + dz][x + dx] == 'W' for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
@@ -59,7 +58,7 @@ def plan(files, fm, holes, res):
                     if deck:
                         if marked:
                             remove.append((j, i))
-                    elif not marked and not any(is_ground(cls, n) for _, cls, n in layers.get((j, i), ())):
+                    elif not marked and not any(is_ground(cls, n, cave) for _, cls, n in layers.get((j, i), ())):
                         add.append((j, i))
     return add, remove
 
