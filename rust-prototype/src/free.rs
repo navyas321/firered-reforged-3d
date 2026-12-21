@@ -86,6 +86,65 @@ mod tests {
             c.tick(g, w, v, false, false);
         }
     }
+    /// The owner's free movement (12-20, "doors do not play the opening animation or sound"): walking into a warp door that has a record starts
+    /// Task_DoorWarp (the door's sound as it opens, the door shut behind him before the map changes), as the grid's step does; a door with no record
+    /// (a cave mouth, stairs and every other warp are none) takes the warp at once as it always did.
+    #[test]
+    fn free_walking_into_a_door_with_a_record_opens_it_with_its_sound_before_the_warp() {
+        let w = world();
+        let door = Cell(27, 21);
+        for (record, opens) in [(true, true), (false, false)] {
+            let mut g = Game::new(&w, "saffron");
+            g.position = Cell(27, 22);
+            g.elevation = w.map("saffron").elevation(g.position);
+            if record {
+                g.door_cells.entry("saffron".to_string()).or_default().push((door, crate::door_anim::DoorSound::Normal));
+            }
+            let mut c = Controller::new(&g);
+            c.warp_ready = true;
+            let mut sounds = Vec::new();
+            let (mut opening, mut frames) = (false, 0);
+            while g.map == "saffron" && frames < 200 {
+                c.tick(&mut g, &w, [0., -1.], false, false);
+                frames += 1;
+                sounds.extend(g.door_sounds.drain(..));
+                opening |= g.door_warp.is_some();
+            }
+            assert_eq!(g.map, "saffron_house", "record: {record}: he gets in");
+            assert_eq!(opening, opens, "record: {record}: the door sequence runs only for a door with a record");
+            assert_eq!(sounds, if opens { vec![crate::door_anim::DoorSound::Normal] } else { vec![] }, "record: {record}: the sound is made once, before the map changes");
+            assert!(if opens { frames > 50 } else { frames < 30 }, "record: {record}: {frames} frames (a door takes about 58, the plain warp a few)");
+        }
+    }
+    /// Coming out through a door that has a record (Task_ExitDoor) in free movement: he is hidden on the door's cell until it has opened, with its
+    /// sound, then walks one step south and the field is his again.
+    #[test]
+    fn free_coming_out_of_a_building_through_a_door_with_a_record_opens_the_door() {
+        let w = world();
+        let door = Cell(27, 21);
+        let mut g = Game::new(&w, "saffron_house");
+        g.position = Cell(4, 7);
+        g.elevation = w.map("saffron_house").elevation(g.position);
+        g.door_cells.entry("saffron".to_string()).or_default().push((door, crate::door_anim::DoorSound::Normal));
+        let mut c = Controller::new(&g);
+        c.warp_ready = true;
+        let mut sounds = Vec::new();
+        let mut hidden = false;
+        for _ in 0..300 {
+            c.tick(&mut g, &w, [0., 1.], false, false);
+            sounds.extend(g.door_sounds.drain(..));
+            hidden |= g.door_hidden;
+            g.screen_held = false; // the field lights the screen once the new map is up (the warp's fade, not under test)
+            if g.map == "saffron" && g.door_exit.is_none() {
+                break;
+            }
+        }
+        assert_eq!(g.map, "saffron");
+        assert!(hidden, "he is hidden while the door opens");
+        assert_eq!(sounds, vec![crate::door_anim::DoorSound::Normal], "the door's sound, once");
+        assert_eq!(g.position, Cell(27, 22), "he walked out to the cell south of the door");
+        assert!(!g.door_hidden);
+    }
     #[test]
     fn arbitrary_angle_is_continuous_and_speed_normalized() {
         let w = open();
@@ -601,7 +660,8 @@ impl Controller {
     }
     fn warp(&mut self, game: &mut Game, world: &World, at: Cell) {
         game.position = at;
-        game.arrive(world);
+        // A warp taken is Task_ExitDoor's where he lands on a door that has a record (SetUpWarpExitTask looks at the landing cell only).
+        game.arrive_at(world, true);
         self.position = [game.position.0 as f32, game.position.1 as f32];
         self.warp_ready = false;
     }
@@ -772,6 +832,19 @@ impl Controller {
             self.moving = game.motion.is_some();
             return;
         }
+        // Task_DoorWarp (Game::door_frame): the door opens, he steps in, it closes and the screen fades before the warp.
+        if game.door_warp.is_some() {
+            let walking = game.motion.is_some();
+            game.tick(world, Input::default());
+            if !walking && game.motion.is_some() {
+                self.begin_motion();
+            }
+            if game.motion.is_some() || game.door_warp.is_none() {
+                self.follow_motion(game);
+            }
+            self.moving = game.motion.is_some();
+            return;
+        }
         // The spinner floor carries him on (Game::spin_step): the next spin step starts from where his body is.
         if game.motion.is_none() && !interact && game.spin_step(world) {
             self.jump_from = self.position;
@@ -896,6 +969,15 @@ impl Controller {
                             && self.position[1] > w.at.1 as f32 + 0.5
                             && next[1] <= w.at.1 as f32 + 0.75
                     }) {
+                        // TryDoorWarp: a door with a record opens first, its sound as it does (Game::try_door_warp); the sequence then warps him.
+                        let south = Cell(w.at.0, w.at.1 + 1);
+                        if game.motion.is_none() && game.position == south {
+                            game.facing = Cell(0, -1);
+                            if game.try_door_warp(world) {
+                                self.warp_ready = false;
+                                return;
+                            }
+                        }
                         self.warp(game, world, w.at);
                         return;
                     }

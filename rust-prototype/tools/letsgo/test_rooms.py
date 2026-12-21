@@ -940,9 +940,9 @@ class Rules(unittest.TestCase):
                 if self.R.fr_kind_at(world[c["map"]], table, c["at"], corrections, c["map"]) not in {p["kind"] for p in plans.get(c["map"], [])}]
         self.assertEqual(dead, [], "hand rows whose cell's kind the room's plan does not lay: never read")
         # D-1285: 86 -> 68: the 18 rows that copied a lab rack in as every Center's healing machine are gone (the field kit's machine is the rule's pick).
-        # (+1: Oak's Lab's own machine by hand over its pin, D-1285.)
-        # D-1288: 69 -> 68: Indigo Plateau's Center 2F's row that copied a lab rack in as its records machine is gone (the PC on its desk is the rule's pick).
-        self.assertEqual(len(rows), 68)
+        # (+1: Oak's Lab's own machine by hand over its pin, D-1285; +1: its own window by hand over its pin, D-1290.)
+        # D-1288: 70 -> 69: Indigo Plateau's Center 2F's row that copied a lab rack in as its records machine is gone (the PC on its desk is the rule's pick).
+        self.assertEqual(len(rows), 69)
         self.assertNotIn(("SSAnne_1F_Corridor", [1, 7]), [(c["map"], c["at"]) for c in rows])
 
     def test_the_ss_anne_kitchens_counter_fits_each_of_its_counters_at_half_or_more(self):

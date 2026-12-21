@@ -112,6 +112,24 @@ def building_body(fm, span, into):
     return body
 
 
+def drawn_body_cells(fm, maps):
+    """The cells of the bodies of every building FireRed puts a door to (an indoor warp, its doorway cells, `building_body`): the building as FireRed has it,
+    whatever Let's Go's own building covers of it (Pallet's lab: 7 cells wide in FireRed, 5 in Let's Go)."""
+    indoor = lambda mid: maps.get(mid, {}).get('indoor', False)
+    extra = {}
+    for c, i in doorway_cells(fm, fm['warps'], indoor):
+        extra[c] = i
+    out = set()
+    for i, wp in enumerate(fm['warps']):
+        if not indoor(wp['map']):
+            continue
+        into = way_in(fm, tuple(wp['at']))
+        if into is None:
+            continue
+        out |= building_body(fm, [tuple(wp['at'])] + [c for c, j in extra.items() if j == i], into)
+    return out
+
+
 def kit_body_cells(fm, maps, no_building):
     """The cells of the buildings the game draws with kit pieces: for each entry of `no_building` (the entry's middle, as the
     importer lists it), the body behind its doorway (its warp cells and the alcove cells beside them)."""

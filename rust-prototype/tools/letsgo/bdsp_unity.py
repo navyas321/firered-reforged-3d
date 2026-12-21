@@ -498,9 +498,19 @@ def role_clips_elsewhere(base, mons_no, loaded, roles, owners):
     KIND_FOLDERS) that is not among `loaded`. Empty when the kind's files hold no such clip: the role is missing in the game's own files."""
     if not roles:
         return {}
-    names = {os.path.relpath(p, base): [o.peek_name() for o in Bundles([p]).env.objects if o.type.name == 'AnimationClip']
-             for p in kind_files(base, mons_no, loaded)}
+    names = {os.path.relpath(p, base): clip_names_of(p) for p in kind_files(base, mons_no, loaded)}
     return roles_in_files(names, roles, owners)
+
+
+_CLIP_NAMES = {}
+
+
+def clip_names_of(path):
+    """The names of the clips a file holds (read once per run: a look that lacks a clip asks every other file of its kind, and the next look asks again;
+    Unown's 28 letters make 56 such looks)."""
+    if path not in _CLIP_NAMES:
+        _CLIP_NAMES[path] = [o.peek_name() for o in Bundles([path]).env.objects if o.type.name == 'AnimationClip']
+    return _CLIP_NAMES[path]
 
 
 def submesh_draws(renderer, submeshes, materials):

@@ -2058,6 +2058,21 @@ mod tests {
         }
         frame(&mut app);
         assert_eq!(*app.world().get::<Visibility>(between).unwrap(), Visibility::Inherited, "the tree is behind the camera now");
+        // vp-scene-not-drawn (candidate, ruled in as a mechanism): a piece hidden on the line while it still wears its glTF material, then given
+        // its field material by `swap` (the standard one is removed), leaves this system's query: it must still be shown when the line moves off it.
+        app.world_mut().resource_mut::<crate::Simulation>().displayed = Vec3::new(10., 0., 10.);
+        for mut c in cameras.iter_mut(app.world_mut()) {
+            *c = GlobalTransform::from_translation(Vec3::new(10., 3.2, 14.));
+        }
+        frame(&mut app);
+        assert_eq!(*app.world().get::<Visibility>(between).unwrap(), Visibility::Hidden, "on the line again");
+        app.world_mut().entity_mut(between).remove::<MeshMaterial3d<StandardMaterial>>();
+        for mut c in cameras.iter_mut(app.world_mut()) {
+            *c = GlobalTransform::from_translation(Vec3::new(10., 3.2, 22.));
+        }
+        app.world_mut().resource_mut::<crate::Simulation>().displayed = Vec3::new(10., 0., 18.);
+        frame(&mut app);
+        assert_eq!(*app.world().get::<Visibility>(between).unwrap(), Visibility::Inherited, "a piece hidden on the line and then swapped to its field material is shown again");
     }
 }
 #[cfg(test)]
@@ -2324,7 +2339,7 @@ pub(super) fn fade_diag(
 const CLEAR_EYE: f32 = 1.2;
 pub(super) fn clear_near_eye(
     line: Res<FadeLine>,
-    mut pieces: Query<(Entity, &GlobalTransform, &bevy::camera::primitives::Aabb, &mut Visibility), (With<Mesh3d>, With<MeshMaterial3d<StandardMaterial>>)>,
+    mut pieces: Query<(Entity, &GlobalTransform, &bevy::camera::primitives::Aabb, &mut Visibility, Has<MeshMaterial3d<StandardMaterial>>), With<Mesh3d>>,
     mut hidden: Local<HashSet<Entity>>,
 ) {
     // The same line the shader reads (the fade's strength is a.w: 0 indoors, in a battle's own scene, with the fade off).
@@ -2333,9 +2348,14 @@ pub(super) fn clear_near_eye(
         return;
     }
     let (eye, head) = (line.0.a.truncate(), line.0.b.truncate());
-    for (e, g, aabb, mut vis) in &mut pieces {
+    for (e, g, aabb, mut vis, standard) in &mut pieces {
+        // A piece this system hid stays in the loop after `swap` gave it its field material (the field shader dithers it itself), so it is shown again
+        // when the line leaves it; a piece it never hid, and not standard, is not its business.
+        if !standard && !hidden.contains(&e) {
+            continue;
+        }
         let mut hide = false;
-        if on {
+        if on && standard {
             let m = g.affine().matrix3.abs();
             let centre = g.affine().transform_point3a(aabb.center);
             let half = m * aabb.half_extents;
