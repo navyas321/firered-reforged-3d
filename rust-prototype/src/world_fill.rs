@@ -881,6 +881,11 @@ pub fn kit_tree(x: i32, z: i32, kinds: usize) -> (usize, usize) {
     (seed, (seed / 7 + (x / 2 * 3 + z / 2).unsigned_abs() as usize) % kinds.max(1))
 }
 
+/// BUG-5d7e1a40: whether all four blocks of a map's border are water: what the map's border fill and the ground past it are made of is sea.
+pub fn border_is_water(world: &firered_native_prototype::World, m: &Map) -> bool {
+    m.border.len() == 4 && m.border.iter().all(|&b| block_is_water(world, m, b & 0x3ff))
+}
+
 /// Whether a metatile of `m` (its number without the collision bits) is WATER: the cells of the map that show it are all water cells (`W`); a block
 /// the map shows nowhere (Route 16's border) is judged by the other maps of the same primary tileset, which share the numbers below 0x280. A block
 /// no map shows as water, or one shown as water and as land, is not water.
