@@ -5119,10 +5119,15 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # ledge-slabs (12-21): a ledge row has ONE bank. The cells a Let's Go cliff piece is the drop of are read from the models here (as covered_ledges does for a
     # town); of the rows the piece gives on few cells, the piece is cut from those cells (the game's face is drawn alone there).
     bank_cut = []
+    bank_caps = []
     if not cave and ledge_cells(fm):
         tris_b = [t for md in md_list for t in terrain.cliff_triangles(md['rec']['m'], md['root'], CLIFF_MATERIAL)]
         have_b = spanning_ledge_cells(ledge_cells(fm), tris_b, lambda x, z: terrain.sample(res, grid, x, z))
-        _, cut_b = ledge_rule.one_bank(ledge_cells(fm), have_b)
+        whole_b, cut_b = ledge_rule.one_bank(ledge_cells(fm), have_b)
+        # ledge-ends-torn: the model's end caps beside a row the game's face is alone on go whole (their pieces, not cells)
+        bank_caps = ledge_rule.end_caps([[tuple(v) for v in t] for t in tris_b], ledge_cells(fm), whole_b, lambda x, z: terrain.sample(res, grid, x, z))
+        if bank_caps:
+            log(f'{mid}: ledge rows with one bank: {len(bank_caps)} end cap(s) of the model\'s bank beside a row the game\'s face is alone on are left out')
         bank_cut = [(x_b, z_b, d_b) for x_b, z_b, d_b in ledge_cells(fm) if [x_b, z_b] in cut_b]
         if bank_cut:
             log(f'{mid}: ledge rows with one bank: the model\'s own piece is cut from {len(bank_cut)} cell(s) of rows it gives the drop on few cells of, the game\'s face is drawn alone there')
@@ -5433,6 +5438,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 return True                                                  # SF-9; on FireRed's own ground the game draws its water cells
             if gate_openings and terrain.is_ground(name, cave) and any(gate_opening.goes(op_, fl_, sx, c[2] * s + md['offset'] + map_offset, sz) for op_, fl_ in gate_openings):
                 return True                                                  # CAVE-GATE-OPEN-1221: no ground or cliff stands between a cave gate's posts above its floor
+            if bank_caps and name.lower().startswith(CLIFF_MATERIAL) and any(cx0 - 0.01 <= sx <= cx1 + 0.01 and cz0 - 0.01 <= sz <= cz1 + 0.01 for cx0, cx1, cz0, cz1, *_ in bank_caps):
+                return True                                                  # ledge-ends-torn: an end cap beside a game-faced row goes whole
             if bank_cut and name.lower().startswith(CLIFF_MATERIAL) and ledge_rule.in_cut_zone(bank_cut, sx, sz):
                 return True                                                  # ledge-slabs: a ledge row has one bank; this row's is the game's face
             if cut_mark is not None and c[4] is None and terrain.is_ground(name, cave) and ground_cut.layer_past_edge_goes(cut_mark, grid, res, w, h, sx, sz, c[2] * s + md['offset'] + map_offset):

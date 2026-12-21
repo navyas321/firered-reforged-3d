@@ -131,6 +131,101 @@ def one_bank(ledges, covered):
     return sorted([x, z] for x, z in whole), sorted([x, z] for x, z in cut)
 
 
+CAP_TOL = 0.3        # tiles: how far a cap's corner may stand outside the row's cells and still be inside them (a Let's Go piece is not cut to the cell line)
+CAP_SPARE = 0.1      # tiles: how far a cap's top may stand over the ledge's own upper ground
+WEDGE_MAX = 4.0      # tiles: the longest piece that is a wedge, not a wall: a bank's end is no longer than this
+WEDGE_NEAR = 0.3     # tiles: a piece with another piece's corner this near its end is joined to it there (a wall meets a wall)
+
+
+def game_runs(ledges, covered):
+    """The runs (cells side by side, one drop) `one_bank` leaves to the game's face: [(d, [(x, z)...] in order)]."""
+    have = {tuple(c) for c in covered}
+    runs = {}
+    for x, z, d in ledges:
+        runs.setdefault((tuple(d), z if d[1] else x), []).append((x, z))
+    out = []
+    for (d, _), row in runs.items():
+        along = (lambda c: c[0]) if d[1] else (lambda c: c[1])
+        row.sort(key=along)
+        stretch = [row[0]]
+        for c in row[1:] + [None]:
+            if c is not None and along(c) == along(stretch[-1]) + 1:
+                stretch.append(c)
+                continue
+            if sum(1 for s in stretch if s in have) * 2 <= len(stretch):
+                out.append((d, stretch))
+            stretch = [c] if c is not None else []
+    return out
+
+
+def pieces_of(tris):
+    """Cliff triangles ([(x, y, z)] * 3) joined into whole pieces by the places they share (a corner at the same point, to a thousandth of a tile): [[triangle index]]."""
+    parent = list(range(len(tris)))
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    seen = {}
+    for k, tri in enumerate(tris):
+        for v in tri:
+            key = (round(v[0], 3), round(v[1], 3), round(v[2], 3))
+            if key in seen:
+                parent[find(k)] = find(seen[key])
+            else:
+                seen[key] = k
+    groups = {}
+    for k in range(len(tris)):
+        groups.setdefault(find(k), []).append(k)
+    return sorted(groups.values())
+
+
+def open_end_falls(piece, pieces, tris, ground, ax, low, spare=CAP_SPARE, near=WEDGE_NEAR):
+    """A wedge: the end of the piece AWAY from the row (the low end along axis `ax`, 0 for x and 2 for z, when `low`, else the high end; a tenth and a half of a tile deep)
+    has no corner of any OTHER piece within `near` of it, and its top there runs down to the ground (`ground(x, z)` at that end, `spare` to spare). A wall ends in a corner
+    or meets another wall, or stands up where it ends."""
+    pts = [v for k in piece for v in tris[k]]
+    edge = min(v[ax] for v in pts) if low else max(v[ax] for v in pts)
+    end = [v for v in pts if abs(v[ax] - edge) <= 0.15]
+    mine = set(piece)
+    if any((o[0] - v[0]) ** 2 + (o[2] - v[2]) ** 2 <= near * near for k in range(len(tris)) if k not in mine for o in tris[k] for v in end):
+        return False
+    cx, cz = sum(v[0] for v in end) / len(end), sum(v[2] for v in end) / len(end)
+    return max(v[1] for v in end) <= ground(cx, cz) + spare
+
+
+def end_caps(tris, ledges, covered, ground, tol=CAP_TOL, spare=CAP_SPARE):
+    """ledge-ends-torn: the end caps of the model's bank beside a row the game's face is alone on. A piece (`pieces_of`) is an end cap when ALL of it lies in the row's
+    own cells and the one cell past each end of the row (the drop's own width, `tol` to spare) AND its top is no higher than the ledge's upper ground there (`ground(x, z)`
+    at the run's end cell next to it, `spare` to spare) AND some of it lies in a cell past an end (`end_cut_zones`). A wall runs on past that cell or stands higher: it
+    stays whole. -> [(x0, x1, z0, z1, size, outside)]: the box of each cap piece (size its longer side, outside how far it stands past the row's cells), for the importer to take whole."""
+    caps = []
+    pieces = pieces_of(tris)
+    for d, run in game_runs(ledges, covered):
+        row_axis = (1, 0) if d[1] else (0, 1)
+        r = [c[0] * row_axis[0] + c[1] * row_axis[1] for c in run]
+        lo_r, hi_r = min(r) - 1.5 - tol, max(r) + 1.5 + tol
+        dc = run[0][0] * d[0] + run[0][1] * d[1]
+        lo_d, hi_d = dc - 0.5 - tol, dc + 1.0 + tol
+        ends = [(run[0], r[0] - 1), (run[-1], r[-1] + 1)]
+        for piece in pieces:
+            pts = [v for k in piece for v in tris[k]]
+            rs = [v[0] * row_axis[0] + v[2] * row_axis[1] for v in pts]
+            ds = [v[0] * d[0] + v[2] * d[1] for v in pts]
+            inside = not (min(rs) < lo_r or max(rs) > hi_r or min(ds) < lo_d or max(ds) > hi_d)
+            if not inside and (max(rs) - min(rs) > WEDGE_MAX or max(rs) - min(rs) < max(ds) - min(ds)):      # a wedge lies along the row, no longer than a bank's end
+                continue
+            mids = [(sum(v[0] for v in tris[k]) / 3, sum(v[2] for v in tris[k]) / 3) for k in piece]
+            for edge, beyond in ends:
+                if any(abs((m[0] * row_axis[0] + m[1] * row_axis[1]) - beyond) <= 0.5 and lo_d <= m[0] * d[0] + m[1] * d[1] <= hi_d for m in mids):
+                    if (max(v[1] for v in pts) <= ground(edge[0], edge[1]) + spare) if inside else open_end_falls(piece, pieces, tris, ground, 0 if d[1] else 2, beyond < r[0], spare):
+                        xs, zs = [v[0] for v in pts], [v[2] for v in pts]
+                        caps.append((min(xs), max(xs), min(zs), max(zs), max(max(xs) - min(xs), max(zs) - min(zs)), max(min(r) - 0.5 - min(rs), max(rs) - max(r) - 0.5, 0)))
+                    break
+    return sorted(set(caps))
+
+
 def in_cut_zone(zones, x, z):
     """Whether the point (x, z) lies in the jump zone of one of `zones` [(x, z, d)] (as spanning_ledge_cells reads it: from the cell's middle to the middle of the cell
     it is jumped onto, half a cell either side)."""
