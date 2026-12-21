@@ -33,6 +33,25 @@ fn press(world: &World, game: &Game, d: Cell) -> Game {
     g
 }
 
+/// `press`, and where it moves nothing and water lies ahead, the jump onto it on the Pokemon that carries him (the walks' lent SURF carrier, as the story walks do).
+fn press_or_surf(world: &World, game: &Game, d: Cell) -> Game {
+    let next = press(world, game, d);
+    if next.position == game.position && next.map == game.map && game.surf.is_none() {
+        let mut g = game.clone();
+        g.facing = d;
+        if g.start_surf(world, crate::surf::Surfer { species: 131, slot: crate::field_move::LENT_SLOT as u8, pid: 0 }) {
+            let mut ticks = 0;
+            while g.motion.is_some() || g.spin.is_some() || g.slip {
+                g.tick(world, Input { direction: None, run: false, interact: false });
+                ticks += 1;
+                assert!(ticks < 4000, "he never settles at {:?} {:?}", game.map, game.position);
+            }
+            return g;
+        }
+    }
+    next
+}
+
 /// Breadth first over (map, cell) by key presses through the game's own step, warps included; `None` when no way reaches `goal`.
 fn walk(world: &World, from: Game, goal: &dyn Fn(&Game) -> bool) -> Option<(Game, Vec<String>)> {
     let mut seen: HashMap<(String, i32, i32), (Option<(String, i32, i32)>, &'static str)> = HashMap::new();
@@ -87,7 +106,7 @@ fn explore(world: &World, from: Game, cap: usize) -> std::collections::HashSet<(
             break;
         }
         for d in [NORTH, SOUTH, EAST, WEST] {
-            let next = press(world, &g, d);
+            let next = press_or_surf(world, &g, d);
             if seen.insert(key(&next)) {
                 queue.push_back(next);
             }
@@ -350,17 +369,7 @@ fn the_viridian_gym_leads_from_its_door_to_giovanni() {
 
 /// The maps whose masters stand where this walk, on foot and with no item, cannot go, and what stops it. Each is walked by its own story walk (story_ways_tests.rs)
 /// or is a move away from it; the walk here is only the ground and the warps.
-const GATED: [(&str, &str); 9] = [
-    ("route19", "the sea: crossed surfing"),
-    ("route20", "the sea: crossed surfing"),
-    ("route21_north", "the sea: crossed surfing"),
-    ("route21_south", "the sea: crossed surfing"),
-    ("celadon", "a cut tree on the way to the south of the city"),
-    ("rocket_hideout_b2f", "the Hideout's doors, opened by the LIFT KEY and the floors' switches"),
-    ("route12", "SNORLAX, who sleeps on the way until the POKe FLUTE wakes him"),
-    ("route17", "the Cycling Road: ridden, the gate refuses a walker"),
-    ("route18", "the Cycling Road's far end: ridden"),
-];
+const GATED: [(&str, &str); 0] = [];
 
 /// The Master Trainers (master-trainers.json, own-scenes.json MASTER_*, SHOWME_*): on the map each stands on, the cell in front of each is reached on foot from the map's
 /// own start by the game's step, so no title is out of reach by the ground (the eight of Route 23 and Victory Road had no cell at all).
@@ -390,7 +399,7 @@ fn every_master_trainer_can_be_walked_up_to() {
         let mut flooded: Option<std::collections::HashSet<(String, i32, i32)>> = None;
         while let Some(g) = queue.pop_front() {
             for d in [NORTH, SOUTH, EAST, WEST] {
-                let next = press(&world, &g, d);
+                let next = press_or_surf(&world, &g, d);
                 let k = (next.position.0, next.position.1);
                 if next.map != map || blocked.contains(&k) || dist.contains_key(&k) {
                     continue;
@@ -416,7 +425,10 @@ fn every_master_trainer_can_be_walked_up_to() {
                 if GATED.iter().any(|(m, _)| *m == map) {
                     continue;
                 }
-                stuck.push(format!("{map} kind {kind} at {a:?}: the cell in front is not reached from the start {spawn:?}"));
+                let m = world.map(&map);
+                let fc = Cell(front.0, front.1);
+                let near = flood.iter().filter(|k| k.0 == map).min_by_key(|k| (k.1 - front.0).abs() + (k.2 - front.1).abs()).map(|k| (k.1, k.2));
+                stuck.push(format!("{map} kind {kind} at {a:?}: the cell in front {front:?} (walkable {}, height {}) is not reached from the start {spawn:?}; the nearest cell reached on this map {near:?}", m.terrain_walkable(fc), m.elevation(fc)));
             }
         }
     }
