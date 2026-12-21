@@ -100,5 +100,26 @@ class BedFloor(unittest.TestCase):
         self.assertEqual(row['areas'], ['cerulean', 'fuchsia', 'route10', 'route14', 'route16', 'route22', 'route24', 'route4'])
 
 
+class SeviiBed(unittest.TestCase):
+    """A made island's bed in sevii_cliff_* is the cliff's stripes laid flat too (BUG-b2b70abb): it wears the island's own sand, else its own rock floor."""
+
+    def files(self, floors):
+        folder = tempfile.mkdtemp()
+        mats = {'sevii_cliff_1': wall(5.0, 0.0, 5.0, 1.0, 0.0, 2.0) * 3}
+        for k, name in enumerate(floors):
+            mats[name] = quad(0.0 + 4 * k, 0.0, 3.0 + 4 * k, 3.0, 0.0)
+        return [glb(folder, 'isle_ground.glb', mats)]
+
+    def test_a_made_islands_bed_in_a_sevii_cliff_wears_its_own_sand(self):
+        self.assertEqual(wet_rules.bank_material(self.files(['sevii_floor_grass', 'sevii_floor_rock', 'sevii_floor_sand']), -0.5, bed=True, island=True)[1], 'sevii_floor_sand')
+
+    def test_with_no_sand_it_wears_the_rock_floor_never_grass_never_the_cliff(self):
+        self.assertEqual(wet_rules.bank_material(self.files(['sevii_floor_grass', 'sevii_floor_rock']), -0.5, bed=True, island=True)[1], 'sevii_floor_rock')
+        self.assertEqual(wet_rules.bank_material(self.files(['sevii_floor_grass']), -0.5, bed=True, island=True)[1], 'sevii_cliff_1', 'only grass: the cliff stays, never grass')
+
+    def test_the_bank_of_a_made_island_still_wears_the_cliff(self):
+        self.assertEqual(wet_rules.bank_material(self.files(['sevii_floor_sand']), -0.5, island=True)[1], 'sevii_cliff_1')
+
+
 if __name__ == '__main__':
     unittest.main()
