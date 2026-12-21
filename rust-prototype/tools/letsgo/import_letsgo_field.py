@@ -7451,7 +7451,10 @@ def border_unit(unit):
         # Saffron Connection's step group over Route 5's lawn)
         psub = over_neighbour.drawn_levels(level_of)
         if psub:
-            n = sum(wet_rules.cut_ground(f, psub, which=lambda own: scenery_kinds.kind(own) in ('paving', 'rock')) for f in files)
+            def in_file(f):      # a cell outside a file's own extent cannot change a byte of it: the file is not asked about it (as the neighbours' cuts above)
+                ex = extent[f]
+                return psub if ex is None else {c: lv for c, lv in psub.items() if ex[0] <= c[0] <= ex[1] and ex[2] <= c[1] <= ex[3]}
+            n = sum(wet_rules.cut_ground(f, sub_f, which=lambda own: scenery_kinds.kind(own) in ('paving', 'rock')) for f in files for sub_f in [in_file(f)] if sub_f)
             paved_cut = n
             cut += n
     wet_rules.forget_tree_pieces()
