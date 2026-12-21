@@ -59,7 +59,9 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **The far land past a map's edge has a skirt down to the sea,** so no flat edge stands in the sky over the sea at Water Path, Bond Bridge and Route 18.
 - **A ledge row's face ends square at its last cell,** and the gap beside it is ground, as on Route 1's ledge.
 - **The sea past a map's edge** wears the map's own water.
+- **Route 19's sea past its edge has waves and tint** like the water beside it, not one flat blue sheet.
 - **One Island:** the Sevii bed has its steps, and the rock has its side over the next map's land.
+- **A rock on the border between two Sevii maps** has its side toward the land of the map beside it, and the foot of that side is grass only beside a cell you can walk on.
 - **Cerulean Cave 1F:** bank faces look toward the water, and the pool's rim keeps its sheet and has a bed.
 - **Water Labyrinth has a bank and a bed.** The island of grass and path no longer stands as a thin sheet over the sea.
 - **Cave floors lie at their own height.** A walked cell of a cave floor, or of the S.S. Anne's dock, is no longer pulled up the rock beside it, which tore Victory Road 1F's sand into folded sheets with holes.
@@ -72,6 +74,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Pictures made from your Brilliant Diamond files take less memory.**
 - **Vermilion City and ponds:** a block of the model's land standing in the water or under a pier is dropped, and a bed under water shows soil or rock, not lawn.
 - **Lavender Town:** the Pokémon Tower's own doorway pairs with FireRed's door.
+- **Cinnabar Island's Pokémon Mansion** is taken by the middle of its front wall: Let's Go's model has no doorway there, so no door panel hangs in a doorway that is not there, and the map's other doors keep theirs.
 - **Silph Co. 9F:** a wall two or more cells thick has floor between its two partitions.
 - **Crossing between maps:** the next maps' scenes are given to the game a frame's budget at a time, nearest first, and stay hidden until they are ready.
 - **Viridian Forest's tall bare trunks:** a trunk that ends bare over cells you cannot walk is taken out whole and the cell gets the game's own tree.
@@ -81,6 +84,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Houses Let's Go draws that FireRed has no door for stay where the model has them,** and a building is drawn whole or not at all, on every map.
 - **The floor under caves and the sea is a path, not a cliff's stripes.** Brown and green stripes no longer show through the ladder's shaft in Diglett's Cave and Mt. Ember's Ruby Path, the gaps in Mt. Moon's floor, or as a band at the horizon of the sea maps.
 - **Route 17's fence is a fence,** not a thin flat rail.
+- **Route 17's filler scenery settles onto the ground with the rest of its map.** In 1.3.0 one of the map's files held a part that drew nothing, and the game left the whole file as it was made.
 - **Berry Forest's water is one sheet** instead of a dark square for each cell, and every pond wears the same water as the other maps.
 - **Vermilion City's quay has no lime line under your feet** at the end of the deck.
 
