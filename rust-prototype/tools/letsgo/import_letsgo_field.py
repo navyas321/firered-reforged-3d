@@ -6125,6 +6125,18 @@ def sea_beyond_edge(fm, maps=None):
     return lambda x, z: True if sea(x, z) else (cliff_mesh.LAND if (x, z) in walked else False)
 
 
+def grass_beside(fm, maps=None):
+    """`grass(x, z)` for cliff_mesh.mesh_faces: whether the cell a rock's side looks at is grass, so that its foot wears the green piece. A cell past the border is asked of the map that lies
+    there (area_rules.beyond_cells, FireRed's own cells, as sea_beyond_edge); with no walked cell there, or without `maps`, it is no grass."""
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    beyond = area_rules.beyond_cells(fm, maps, 1) if maps else {}
+
+    def grass(x, z):
+        whose = (fm, x, z) if 0 <= x < w and 0 <= z < h else beyond.get((x, z))
+        return whose is not None and stand_in.cell_class(*whose) == 'grass'
+    return grass
+
+
 def made_rock_cells(fm, built=()):
     """BUG-2561de2a: [[x, z]] of the cells sevii_ground draws as a cliff wall, written to the height file as `made_rock`: the game's camera boom stops at them (`clear_boom`),
     as the cover the same cells carry would let it pass them as a thing that fades."""
@@ -6174,7 +6186,7 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=No
         ways_ = area_rules.ways_in(fm)      # a door or a warp in a wall keeps its flat face: the sides facing a way in stand plain (no lean, no bend, no lip's overhang)
         plain_ = {(x, z, (dx, dz)) for z in range(h) for x in range(w) if rock(x, z) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)) if (x + dx, z + dz) in ways_}
         made_, meshes_, grid_ = cliff_mesh.mesh_faces(fm, ground, looks, rock, templates, made_faces=stand_in.made_faces, wall_runs=stand_in.wall_runs,
-                                                      grass=lambda x_, z_: stand_in.cell_class(fm, x_, z_) == 'grass', plain=plain_,
+                                                      grass=grass_beside(fm, maps), plain=plain_,
                                                       water=lambda x_, z_: fm['tiles'][z_][x_] == 'W', bed=SEA_LEVEL - SEA_BED_UNDER, outside=sea_beyond_edge(fm, maps))      # BUG-6660a320: a side beside water stands down to the bed      # BUG-a30905d0: only a lowest band on grass wears the green piece
         log(f"{mid}: the walls are the donor's cliff pieces on one band grid: {grid_['n']} bands of {grid_['bh']:.3f} to the wall height, {grid_['steps']} sides between walls of two heights, {sum(len(v) for v in meshes_.values())} triangles")
     else:
