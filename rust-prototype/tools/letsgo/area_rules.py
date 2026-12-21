@@ -2110,8 +2110,11 @@ def fence_run_moves(parts, fm, ground, free=(), lift=None, others=(), keep_cells
     it no sample in any such cell, names no cell the census did not name before, keeps its base on the ground and stays inside the map. A run that cannot be cleared this way
     stays as it is (one line in `notes`); no sliver is cut off and no single post is moved out of its line (a run needs a box at most RUN_WIDTH across and twice as long as
     across). A run with a sample in `keep_cells` is left. `others`: the parts of every other low piece, whose samples count toward a cell's half as the census counts them.
-    Returns dict(moved={part key: fit for moved_part}, notes=[one line each])."""
-    res = dict(moved={}, notes=[])
+    A run (or a lone post) that stays and holds a sliver of a cell whose four sides are all cells one walks on stands in the open, beside nothing FireRed blocks (a rail down
+    the middle of a way, rails across a field: BUG route16-rails, route16): its triangles with a sample in such a cell are taken away (`cut`), as the sliver triangles of a fence
+    are (the design of 12-21); a sliver beside a blocked cell stays as it was.
+    Returns dict(moved={part key: fit for moved_part}, cut=[triangles], notes=[one line each]))."""
+    res = dict(moved={}, cut=[], notes=[])
     free, keep_cells = set(free), set(keep_cells)
     parts, others = list(parts), list(others)
     h, w = len(fm['tiles']), len(fm['tiles'][0])
@@ -2119,6 +2122,22 @@ def fence_run_moves(parts, fm, ground, free=(), lift=None, others=(), keep_cells
     cell = lambda s: (s[0] // world_fit.SUB, s[1] // world_fit.SUB)
     now = {id(p): p for p in parts}
     memo = {}
+
+    def open_cut(cur, found, where):
+        """The triangles of the run `cur` with a sample in a sliver cell of `found` that has no blocked side, noted."""
+        opened = {c for c in found if all(walkable(fm, c[0] + di, c[1] + dj) for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)))}
+        if not opened:
+            return
+        taken = []
+        for p in cur:
+            dy = dys(p)
+            for n, tri in p['tris']:
+                g = ground(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
+                own = world_fit.low_samples(tri, g - dy) | world_fit.low_samples(tri, g - dy, high=-1e9)
+                if any(cell(s) in opened for s in own):
+                    taken.append(tri)
+        res['cut'] += taken
+        res['notes'].append(f"fence at {where}: {len(taken)} triangle(s) over {len(opened)} cell(s) one walks on with no blocked side cut away (open sliver)")
 
     def own(p):
         if id(p) not in memo:
@@ -2159,6 +2178,7 @@ def fence_run_moves(parts, fm, ground, free=(), lift=None, others=(), keep_cells
         across = min(x1 - x0, z1 - z0)
         if len(cur) < 2 or across > RUN_WIDTH or max(x1 - x0, z1 - z0) < 2 * across:
             res['notes'].append(f"fence at {where} holds a sliver of {len(found)} cell(s) one walks on and is not a run (one post or no line): stays (safari-cells)")
+            open_cut(cur, found, where)
             continue
         along_x = (x1 - x0) >= (z1 - z0)
         centre = ((x0 + x1) / 2, (z0 + z1) / 2)
@@ -2181,6 +2201,7 @@ def fence_run_moves(parts, fm, ground, free=(), lift=None, others=(), keep_cells
             break
         else:
             res['notes'].append(f"fence run at {where} holds a sliver of {len(found)} cell(s) one walks on that a slide of a quarter tile does not clear: stays (safari-cells)")
+            open_cut(cur, found, where)
     return res
 
 
