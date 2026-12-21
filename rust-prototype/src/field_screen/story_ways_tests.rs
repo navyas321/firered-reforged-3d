@@ -939,3 +939,62 @@ fn celadons_gym_leads_by_its_cut_trees_to_erika() {
 fn saffrons_gym_leads_by_its_warp_pads_to_sabrina() {
     gym_leads_to_its_leader("saffron_gym", "SaffronCity_Gym_EventScript_Sabrina", Cell(14, 12), 6, &|_: &str| false);
 }
+
+/// A trainer's battle is not yet won: the flag the game sets at his defeat is cleared (the walks beat every trainer on the way; the ones a scene waits on are put back).
+fn unbeat(app: &mut App, script: &str) {
+    let _ = Vm::start(&Field::new(0).data, script).ok().and_then(|vm| vm.peek_trainer(&Field::new(0).data)).map(|t| app.world_mut().resource_mut::<Session>().state.events.flag_clear(0x500 + t));
+}
+
+/// The Pokemon Tower with the SILPH SCOPE: up the floors (the rival on 2F, the ghost on 6F: a wild MAROWAK, won) to the 7F, where MR. FUJI, freed of the Rockets,
+/// thanks him and goes home: FLAG_RESCUED_MR_FUJI, and the way ends in the Lavender volunteer house.
+#[test]
+fn the_pokemon_tower_leads_past_the_ghost_to_mr_fuji() {
+    let (mut app, dir) = story("pokemon_tower_1f", spawn_of("pokemon_tower_1f"), &[]);
+    give(&mut app, "ITEM_SILPH_SCOPE");
+    winning();
+    let mut said = vec![];
+    go_beside(&mut app, "pokemon_tower_7f", Cell(11, 5), &any_door, false, &mut said).unwrap_or_else(|e| panic!("to MR. FUJI: {e}"));
+    talk(&mut app, Cell(11, 5), false, &mut said);
+    assert!(has(&app, "FLAG_RESCUED_MR_FUJI"), "MR. FUJI is rescued: {said:?}");
+    settle_all(&mut app, &mut said);
+    assert_eq!(here(&app).0, "lavender_volunteer_house", "he takes him home: {said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The Celadon Game Corner: the poster in the wall hides a switch (read, YES), the stairs behind it lead down the Rocket Hideout's floors to the 4F, where the Grunt by
+/// the stairs, beaten, lets the LIFT KEY be seen (the key is picked up), and GIOVANNI at (19,4) battles.
+#[test]
+fn the_rocket_hideout_leads_from_the_game_corner_to_the_lift_key_and_giovanni() {
+    let (mut app, dir) = story("celadon_game_corner", spawn_of("celadon_game_corner"), &[]);
+    winning();
+    let mut said = vec![];
+    let opens = |l: &str| l.ends_with("_EventScript_Poster");
+    go_beside(&mut app, "rocket_hideout_b4f", Cell(4, 3), &opens, false, &mut said).unwrap_or_else(|e| panic!("to the Grunt by the key: {e}"));
+    unbeat(&mut app, "RocketHideout_B4F_EventScript_Grunt1");
+    talk(&mut app, Cell(4, 2), false, &mut said);
+    assert!(!has(&app, "FLAG_HIDE_LIFT_KEY"), "the Grunt beaten, the key is there: {said:?}");
+    go_beside(&mut app, "rocket_hideout_b4f", Cell(3, 3), &opens, false, &mut said).unwrap_or_else(|e| panic!("to the LIFT KEY: {e}"));
+    talk(&mut app, Cell(3, 2), false, &mut said);
+    assert!(holds(&app, "ITEM_LIFT_KEY"), "the LIFT KEY: {said:?}");
+    unbeat(&mut app, "RocketHideout_B4F_EventScript_Giovanni");
+    go_beside(&mut app, "rocket_hideout_b4f", Cell(19, 5), &opens, true, &mut said).unwrap_or_else(|e| panic!("to GIOVANNI: {e}"));
+    if !battle_on(&app) {
+        talk(&mut app, Cell(19, 5), true, &mut said);
+    }
+    assert!(battle_on(&app), "GIOVANNI battles: {said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The S.S. ANNE with the ticket: from the 1F corridor over the ship (the rival's trigger on the 2F corridor is met and won) to the Captain's office, where rubbing his
+/// back gives HM01 (CUT): FLAG_GOT_HM01 and the item.
+#[test]
+fn the_ss_anne_leads_to_the_captain_and_hm01_cut() {
+    let (mut app, dir) = story("ssanne_1f_corridor", spawn_of("ssanne_1f_corridor"), &["FLAG_GOT_SS_TICKET"]);
+    winning();
+    let mut said = vec![];
+    go_beside(&mut app, "ssanne_captains_office", Cell(5, 5), &any_door, false, &mut said).unwrap_or_else(|e| panic!("to the Captain: {e}"));
+    talk(&mut app, Cell(5, 5), false, &mut said);
+    assert!(has(&app, "FLAG_GOT_HM01"), "the Captain's HM01: {said:?}");
+    assert!(holds(&app, "ITEM_HM01"), "HM01 (CUT) in the bag: {said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
