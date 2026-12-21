@@ -622,7 +622,7 @@ mod tests {
         assert_eq!(legendary_song_of(&ids, 150), 340);
         assert_eq!(legendary_song_of(&ids, 386), 339);
         assert_eq!(legendary_song_of(&ids, 144), 0);
-        let data = firered_native_prototype::core::Data::source();
+        let data = firered_native_prototype::battle::Data::source();
         let mut b = firered_native_prototype::battle::Battle::new(&data, 1);
         b.is_wild = true;
         b.legendary = true;
