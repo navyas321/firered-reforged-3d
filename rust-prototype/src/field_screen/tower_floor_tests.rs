@@ -368,8 +368,101 @@ fn walking_the_tower_floor_by_floor_starts_every_floors_battle_and_ends_each_tra
             failures.push(format!("{run} the roof: {e}"));
             continue 'runs;
         }
+        // The Owner (TrainerTower_EventScript_SpeakToOwner): the first talk stops the timer, gives the mode's one prize and writes the run's time as the best of a
+        // set with none; a second talk gives nothing and the time stays.
+        if let Err(e) = owner_is_spoken_to(&mut app, mode, free, &mut said) {
+            failures.push(format!("{run} the Owner: {e}"));
+            continue 'runs;
+        }
     }
     assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
+}
+
+/// The prize of each mode (SINGLE, DOUBLE, KNOCKOUT, MIXED), the item's name as the bag shows it.
+const PRIZES: [&str; 4] = ["UP-GRADE", "DRAGON SCALE", "METAL COAT", "KING'S ROCK"];
+
+fn bag_items(app: &App) -> std::collections::BTreeMap<u16, u16> {
+    let mut items = std::collections::BTreeMap::new();
+    for slot in app.world().resource::<Session>().state.bag.pockets.iter().flatten() {
+        *items.entry(slot.item).or_insert(0u16) += slot.quantity;
+    }
+    items
+}
+
+/// One word with the Owner from the cell south of him, the way a player does it: face him, press A, and read on until the script is over.
+fn talk_to_owner(app: &mut App, free: bool, said: &mut Vec<String>) -> Result<(), String> {
+    let mut none: Vec<(usize, &str)> = Vec::new();
+    // On the cell south of him, north held the way walk_to holds a direction (the game's own tick): the press against the Owner turns him to face him.
+    walk_to(app, Cell(9, 8), free)?;
+    for _ in 0..10 {
+        {
+            let mut sim = app.world_mut().resource_mut::<Simulation>();
+            let sim = &mut *sim;
+            if free {
+                let Simulation { game, world, free, .. } = sim;
+                free.tick(game, world, [0., -1.], false, false);
+            } else {
+                sim.game.tick(&sim.world, Input { direction: Some(Cell(0, -1)), ..Default::default() });
+            }
+        }
+        key(app, None);
+    }
+    key(app, None);
+    {
+        // A: the game's own interact, as walk_to's holds are the game's own tick.
+        let mut sim = app.world_mut().resource_mut::<Simulation>();
+        let sim = &mut *sim;
+        sim.game.tick(&sim.world, Input { interact: true, ..Default::default() });
+    }
+    for _ in 0..60 {
+        if !quiet(app) {
+            break;
+        }
+        super::tower_tests::frame(app, false);
+    }
+    if quiet(app) {
+        let sim = app.world().resource::<Simulation>();
+        let npcs: Vec<_> = sim.world.map(&sim.game.map).npcs.iter().map(|n| (n.script.clone(), n.at)).collect();
+        return Err(format!("A, facing the Owner at (9,7), started no script: on {} at {:?} facing {:?}; npcs {npcs:?}", sim.game.map, sim.game.position, sim.game.facing));
+    }
+    run_until(app, said, &mut none, "the Owner's words", &quiet)
+}
+
+/// The run's end on the roof, in the mode `mode`: see the call.
+fn owner_is_spoken_to(app: &mut App, mode: usize, free: bool, said: &mut Vec<String>) -> Result<(), String> {
+    let record = |app: &App| app.world().resource::<Session>().state.tower.record().clone();
+    // The clock's own tick is a system of the game's schedule (start_menu::controls, `Tower::tick` with the frame's seconds), which this rig does not run: the time
+    // of the run is given it here, a minute and a half, as the frames of the eight floors would.
+    app.world_mut().resource_mut::<Session>().state.tower.tick(90.);
+    let arrived = record(app);
+    if arrived.timer == 0 || !arrived.running {
+        return Err(format!("eight floors of battles later the timer reads {} and running is {}", arrived.timer, arrived.running));
+    }
+    let before = bag_items(app);
+    talk_to_owner(app, free, said)?;
+    let first = record(app);
+    if first.running || !first.spoke_to_owner || !first.received_prize || !first.checked_final_time {
+        return Err(format!("after the first word the timer runs {}, spoke {}, prize {}, time checked {}", first.running, first.spoke_to_owner, first.received_prize, first.checked_final_time));
+    }
+    if first.timer < arrived.timer || first.best_time != first.timer {
+        return Err(format!("the time of the run {} is not its best {} (it was {} on the roof's floor)", first.timer, first.best_time, arrived.timer));
+    }
+    let after = bag_items(app);
+    let gained: Vec<(u16, u16)> = after.iter().filter(|(id, n)| **n > before.get(id).copied().unwrap_or(0)).map(|(id, n)| (*id, *n - before.get(id).copied().unwrap_or(0))).collect();
+    let session = app.world().resource::<Session>();
+    let names: Vec<(String, u16)> = gained.iter().map(|(id, n)| (firered_native_prototype::shops::item_name(&session.data, *id), *n)).collect();
+    if names != [(PRIZES[mode].to_string(), 1)] || after.values().sum::<u16>() != before.values().sum::<u16>() + 1 {
+        return Err(format!("the prize of the mode should be one {}: the bag gained {names:?}", PRIZES[mode]));
+    }
+    // Another word, and another after it: nothing more is given and the time stands.
+    for n in 2..=3 {
+        talk_to_owner(app, free, said)?;
+        let again = record(app);
+        if bag_items(app) != after || again.timer != first.timer || again.best_time != first.best_time || again.running {
+            return Err(format!("word {n}: the bag, the time or the timer changed (timer {} then {}, best {} then {}, running {})", first.timer, again.timer, first.best_time, again.best_time, again.running));
+        }
+    }
+    Ok(())
 }
 
 // ---- The Tower's heals (FireRed: TrainerTower_Lobby_EventScript_BeginChallenge and TrainerTower_EventScript_WarpToLobbyLost each run
