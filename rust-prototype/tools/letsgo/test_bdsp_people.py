@@ -191,3 +191,64 @@ def test_the_picture_is_tinted_by_the_masks_three_channels():
     assert out[3] == (200, 200, 200, 255), 'a pixel in none is the picture as it is'
     small = Image.new('RGBA', (1, 1), (255, 0, 0, 255))          # a mask smaller than the picture (a body's is 8 by 8) is stretched over it
     assert set(bp.bake(Image.new('RGBA', (8, 8), (100, 100, 100, 255)), small, (0.5, 0.5, 0.5), (1, 1, 1), (1, 1, 1)).getdata()) == {(50, 50, 50, 255)}
+
+
+def _made_up_person():
+    """What read_person hands over for a tiny made-up body (the reader's own made-up prefab, mesh, picture and walk clip): no game file, no Unity package."""
+    import bdsp_reader as br
+    import test_bdsp_reader as tr
+    sk = br.Skeleton(tr.prefab(), clip_origin_scale=(1.0, 1.0, 1.0))
+    clip = bc.Clip(tr.walk_clip())
+    ibm = [[1, 0, 0, -0.5], [0, 1, 0, -1.0], [0, 0, 1, 0], [0, 0, 0, 1]]
+    mesh = dict(name='Body', pos=[br.convert_vertex(v) for v in ((0, 0, 0), (1, 0, 0), (0, 1.6, 0))], nrm=[br.convert_vertex((0, 0, 1))] * 3, uv=[(0, 1), (1, 1), (0, 0)],
+                joints=[(0, 0, 0, 0)] * 3, weights=[(1.0, 0, 0, 0)] * 3, skin_nodes=[2], ibm=[ibm], prims=[(br.convert_triangles([(0, 1, 2)]), 0)], hidden=False)
+    mat = tr.material('Body', tr.tiny_png(), (br.GL_MIRROR, br.GL_REPEAT))
+    chosen = {'BattleIdle': ('wait_b', clip), 'Idle': ('wait_f', clip), 'Walk': ('walk_f', clip)}
+    return sk, [mesh], [mat], chosen, dict(model='tr1007_00', materials=[], undrawn_submeshes=[])
+
+
+def test_make_person_runs_to_the_end_on_a_made_up_body_and_writes_its_glb_and_entry():
+    """The stage's step for one class, from the body the reader hands over to the folder, the .glb and the entry (the read itself needs the game's bundles)."""
+    saved = bp.read_person
+    bp.read_person = lambda romfs, model, bu: _made_up_person()
+    try:
+        with tempfile.TemporaryDirectory() as models:
+            cls = bp.CLASSES[0]
+            e = bp.make_person('romfs', models, cls, object(), lambda path: 1.66, lambda data, key, recorded, path: dict(stride_speed=[0.0, 3.5, 0.0]))
+            assert e['key'] == cls[1] == e['bd_key'] and e['bd_model'] == cls[2] and e['source'] == 'bdsp'
+            assert e['height'] == 1.66 and e['stride_speed'] == [0.0, 3.5, 0.0]
+            glb = os.path.join(models, cls[1], cls[1] + '.glb')
+            assert os.path.getsize(glb) > 0 and e['file'] == 'models/%s/%s.glb' % (cls[1], cls[1])
+            with open(glb, 'rb') as f:
+                assert f.read(4) == b'glTF', 'a real glb was written'
+            assert not os.path.exists(glb + '.new')
+    finally:
+        bp.read_person = saved
+
+
+def test_make_people_lists_a_person_that_fails_and_keeps_the_others():
+    saved_read = bp.read_person
+    calls = []
+
+    def read(romfs, model, bu):
+        calls.append(model)
+        if model == bp.CLASSES[1][2]:
+            raise bp.PeopleError('%s: the game holds no file' % model)
+        return _made_up_person()
+    bp.read_person = read
+    try:
+        import bdsp_measure
+        import bdsp_stages
+        sm, sf = bdsp_measure.own_height, bdsp_stages.measured_fields
+        bdsp_measure.own_height = lambda path: 1.5
+        bdsp_stages.measured_fields = lambda data, key, recorded, path: {}
+        try:
+            with tempfile.TemporaryDirectory() as out:
+                failed = bp.make_people('romfs', out, object(), log=lambda s: None)
+                assert list(failed) == [bp.CLASSES[1][1]] and 'holds no file' in failed[bp.CLASSES[1][1]]
+                made = json.load(open(os.path.join(out, 'models', 'slice-models.json'), encoding='utf-8'))
+                assert len(made) == len(bp.CLASSES) - 1 and len(calls) == len(bp.CLASSES)
+        finally:
+            bdsp_measure.own_height, bdsp_stages.measured_fields = sm, sf
+    finally:
+        bp.read_person = saved_read
