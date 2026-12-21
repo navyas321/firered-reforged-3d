@@ -5222,7 +5222,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         def tree_clip(name, c, clip_line=clip_line):
             # viridian-canopy: a trunk triangle over the crown's line that starts under it is cut there (gf2glb.clip_below), not dropped
             return clip_line.get(area_rules.tri_key(c[0], c[1], c[2])) if clip_line and scenery_kinds.kind(name, md['cave']) == 'tree' else None
-        def drop(name, c, islet_gone=islet_gone, seam=md['seam'], tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes, trim=trim, fence_trim=fence_trim, prop_trim=prop_trim):
+        def drop(name, c, seam=md['seam'], tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes, trim=trim, fence_trim=fence_trim, prop_trim=prop_trim):
             x, z = c[0] * s + tx, c[1] * s + tz
             # C39 (Q1, 12-08): a tree, hedge or boulder is judged at a seam by its foot (gf2glb.tri_info's last): the model on the foot's side
             # draws it whole, the other none; anything else by the triangle's middle.
