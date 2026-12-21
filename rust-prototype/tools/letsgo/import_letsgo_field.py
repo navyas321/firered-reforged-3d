@@ -2746,6 +2746,8 @@ def fence_trim_of(md, aparts, fm, ground_final, mid, lift=None):
     parts = [p for t in area_rules.things(aparts) if t['kind'] == 'fence' for p in t['parts'] if p['kind'] == 'fence']
     tx0, tz0 = md['root'][0], md['root'][1]
     others = [p for t in area_rules.things(aparts) if t['kind'] in ('building', 'tree', 'prop', 'sign') for p in t['parts'] if p['kind'] in ('building', 'tree', 'prop', 'sign')]
+    # rule 0 (OVER-WALKED-CELLS-1221): the fence a gate's or a house's part holds (fence MATERIAL in a part of another kind) is cut as any fence is
+    parts += area_rules.fence_material_parts(others, md['cave'])
     return {area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE)
             for tri in area_rules.fence_cut(parts, fm, ground_final, free, lift, others)}
 
@@ -2778,10 +2780,44 @@ def scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprint
         md['trim'] = set()
         md['trim_clip'] = {}
         aparts = tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, md['trim'])
+    aparts = prop_fits(md, aparts, placed, fm, ground_final, log, mid, thing_dy, entry_cells, lift)
     md['fence_trim'] = fence_trim_of(md, aparts, fm, ground_final, mid, lift)
     if md['fence_trim']:
         log(f"{mid}: {len(md['fence_trim'])} fence triangle(s) over cells one walks on cut away (BUG-2601b098)")
     return aparts
+
+
+def prop_fits(md, aparts, placed, fm, ground_final, log, mid, thing_dy, entry_cells, lift=None):
+    """BUG-2601b098, rule P of OVER-WALKED-CELLS-1221 (area_rules.over_walked_props): a prop or sign that holds a cell FireRed walks (the census's half of its 16 samples)
+    is moved off it (md['shift'], as a footprint fit is), cut by pieces (md['prop_trim'], the triangle keys `drop` looks them up by) or taken whole
+    (md['over_gone'], the part keys, added to what the cull takes). Not on a cave map. Returns the parts, the moved ones in place."""
+    md['prop_trim'], md['over_gone'] = set(), set()
+    if md['cave'] or not aparts:
+        return aparts
+    behaviours = fm.get('behaviors') or []
+    w = len(fm['tiles'][0])
+    free = {(i % w, i // w) for i, b in enumerate(behaviours) if b in area_rules.DOOR_BEHAVIOURS} | {tuple(c) for c in entry_cells}
+    r = area_rules.over_walked_props(aparts, fm, ground_final, free, lift, thing_dy, keep=set(placed) | set(md['shift']))
+    for line in r['notes']:
+        log(f'{mid}: {line}')
+    tx0, tz0 = md['root'][0], md['root'][1]
+    for key, f in r['moved'].items():
+        md['shift'][key] = (f['dx'] / SCALE, f['dz'] / SCALE, f['kx'], f['kz'], (f['cx'] - tx0) / SCALE, (f['cz'] - tz0) / SCALE)
+    cut = set(r['cut'])
+    md['prop_trim'] = {area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE) for tri in cut}
+    md['over_gone'] = set(r['gone'])
+    out = []
+    for p in aparts:
+        if p['key'] in r['gone']:
+            continue
+        if cut and any(t in cut for _, t in p['tris']):
+            left = [(n, t) for n, t in p['tris'] if t not in cut]
+            if not left:
+                md['over_gone'].add(p['key'])
+                continue
+            p = dict(p, tris=left, low=min(v[1] for _, t in left for v in t))
+        out.append(area_rules.moved_part(p, r['moved'][p['key']]) if p['key'] in r['moved'] else p)
+    return out
 
 
 def footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints=None, entry_cells=()):
@@ -4505,6 +4541,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             report['warps_without_ladder'] = report.get('warps_without_ladder', []) + [list(c) for c in no_ladder]
         # SF-5 measured where things will be drawn: on the map's final ground, each part moved up as convert moves it (`up`, defined above the scene fits).
         culled, kept, n_culled = area_rules.cull(aparts, fm, ground_final, keep=set(placed) | ladder_keep, log=log, lift=up, by_cell=north, thing_dy=thing_dy)
+        culled = culled | md.get('over_gone', set())      # rule P: the props that have no place near (prop_fits)
         culled_total += n_culled
         strip_boxes += [p_['bbox'] for p_ in aparts if p_.get('raised') and p_['key'] in culled]      # BUG-65bc14c9: where a raised strip stood (tiles)
         # SF-5b: a thing taken away that lay over the ground (a flower bed) leaves the ground Let's Go painted under it for it: where that is of a
@@ -4577,6 +4614,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         sky_ground_max = (max(max(row) for row in old) if old else 0.0) + md['offset'] + map_offset
         trim = md.get('trim') or set()
         fence_trim = set(md.get('fence_trim') or ())
+        prop_trim = md.get('prop_trim') or set()
         leftover = fence_leftover_trim(md, kept, fm, mid, fence_trim)
         if leftover:
             log(f"{mid}: {len(leftover)} fence triangle(s) of pieces with no rail on cells FireRed gives a fence cut away: the cell keeps the fill's fence (route2-fence-posts)")
@@ -4607,7 +4645,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         def tree_clip(name, c, clip_line=clip_line):
             # viridian-canopy: a trunk triangle over the crown's line that starts under it is cut there (gf2glb.clip_below), not dropped
             return clip_line.get(area_rules.tri_key(c[0], c[1], c[2])) if clip_line and scenery_kinds.kind(name, md['cave']) == 'tree' else None
-        def drop(name, c, seam=md['seam'], tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes, trim=trim, fence_trim=fence_trim):
+        def drop(name, c, seam=md['seam'], tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes, trim=trim, fence_trim=fence_trim, prop_trim=prop_trim):
             x, z = c[0] * s + tx, c[1] * s + tz
             # C39 (Q1, 12-08): a tree, hedge or boulder is judged at a seam by its foot (gf2glb.tri_info's last): the model on the foot's side
             # draws it whole, the other none; anything else by the triangle's middle.
@@ -4620,6 +4658,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 return True                                                  # SF-15 option A: a crown triangle below head height over a cell one walks on
             if kind == 'fence' and area_rules.tri_key(c[0], c[1], c[2]) in fence_trim:
                 return True                                                  # BUG-2601b098: a fence triangle over a cell FireRed walks
+            if kind in ('prop', 'sign') and area_rules.tri_key(c[0], c[1], c[2]) in prop_trim:
+                return True                                                  # BUG-2601b098 rule P: a piece of a prop cut away (prop_fits)
             if area_rules.in_the_sky(kind, c[2] * s + md['offset'] + map_offset, sky_ground_max):
                 return True                                                  # R-15b: a ground or border triangle above the horizon band
             if scenery_kinds.is_encounter_grass(name) and (cell not in g_cells or cell in kit_grass):
@@ -5442,6 +5482,26 @@ def glb_extent(path):
     return lo, hi
 
 
+def pier_props(mid, pier, root, log=print):
+    """BUG-2601b098, rule P of OVER-WALKED-CELLS-1221 for the harbour's pier file (no cull passes it, so a prop whose middle is on a cell one walks on counts too):
+    (shift for gf2glb.convert, the part keys not drawn, the triangle keys cut away) of the pier model's props that stand over a cell FireRed walks, measured on the
+    pier's own ground."""
+    fm = world()[mid]
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    parts = area_rules.model_parts(pier['m'], root, False, gf2glb.decode_vertices)
+    res, grid = terrain.heightmap(pier['m'], root, w, h)
+    ground = lambda x, z: terrain.sample(res, grid, x, z)
+    behaviours = fm.get('behaviors') or []
+    free = {(i % w, i // w) for i, b in enumerate(behaviours) if b in area_rules.DOOR_BEHAVIOURS}
+    r = area_rules.over_walked_props(parts, fm, ground, free, middle_cull=False)
+    for line in r['notes']:
+        log(f'{mid}: pier {line}')
+    tx0, tz0 = root[0], root[1]
+    shift = {key: (f['dx'] / SCALE, f['dz'] / SCALE, f['kx'], f['kz'], (f['cx'] - tx0) / SCALE, (f['cz'] - tz0) / SCALE) for key, f in r['moved'].items()}
+    trim = {area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE) for tri in r['cut']}
+    return shift, set(r['gone']), trim
+
+
 def make_ship(mid, rows, models, out, work, wet=None):
     """The ship's scene (`<map>_ship.glb`) and its manifest entry, at the root the map's pier model stands on. R1 (0.18.0): `wet` (SF-9's cells) are
     the cells the map's own water file already draws: the harbour sea leaves them out, so one sea lies over a cell, never two."""
@@ -5471,10 +5531,12 @@ def make_ship(mid, rows, models, out, work, wet=None):
     # R3: the pier's walk surfaces end where walking ends (the dock's water cells within two of a walkable one).
     pier_far = harbour_rules.drop_far_land(world()[mid])
     pier_tiles = world()[mid]['tiles']
+    pier_shift, pier_gone, pier_trim = pier_props(mid, pier, root)      # rule P (OVER-WALKED-CELLS-1221): the pier's props over cells FireRed walks
     # BUG-1aadb31e: the block's side faces over FireRed water (a lime bar on the water) are not drawn.
-    gf2glb.convert(pier['tmp'], pier['texdir'], pier_dst, root=root,
+    gf2glb.convert(pier['tmp'], pier['texdir'], pier_dst, root=root, shift=pier_shift or None, skip_parts=pier_gone or None,
                    drop=lambda n, c, tx=root[0], tz=root[1]: 'truck' in n.lower() or pier_far(n, area_rules.cell_of(c[0] * SCALE + tx, c[1] * SCALE + tz))
-                   or harbour_rules.skirt_over_water(n, [(k[0] * SCALE + tx, k[1] * SCALE + tz) for k in c[3]], pier_tiles))
+                   or harbour_rules.skirt_over_water(n, [(k[0] * SCALE + tx, k[1] * SCALE + tz) for k in c[3]], pier_tiles)
+                   or (scenery_kinds.kind(n) in ('prop', 'sign') and area_rules.tri_key(c[0], c[1], c[2]) in pier_trim))
     sea = models.get(spec['sea'][0], spec['sea'][1], root)
     sea_dst = os.path.join(out, '%s_sea.glb' % mid)
     gf2glb.convert(sea['tmp'], sea['texdir'], sea_dst, root=root,
