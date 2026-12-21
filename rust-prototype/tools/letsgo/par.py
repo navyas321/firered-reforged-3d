@@ -300,8 +300,10 @@ def run_ordered(func, units, n=None, started=None, finished=None, initializer=No
     # unpickle its work, so this module's own folder is on sys.path while the pool runs, whoever imported it and however (12-09: a
     # system Python run of import_battle_art, which took the folder off before its pool ran, had every worker die at start with
     # "No module named 'par'"; Setup's embedded Python lists the folder in its ._pth, make_payload.py).
+    # FIRST on it: tools/letsgo_released holds modules of the same names (import_letsgo_field, terrain, world_fit), and with that folder ahead a worker
+    # imported the released one and died at start (12-21, a test process; a run of the importer itself has only its own folder on the path).
     here = os.path.dirname(os.path.abspath(__file__))
-    added = here not in sys.path
+    added = sys.path[:1] != [here]
     if added:
         sys.path.insert(0, here)
     try:

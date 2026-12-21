@@ -950,3 +950,13 @@ def test_a_fence_rail_in_a_cell_never_stands_on_a_cell_one_walks_on():
     assert [o['source']['parts'] for o in out if o['cell'] == [1, 1]] == [[list(along['key'])]], out
     only_across = area_rules.fill(fm, cover, [('own', [thing(across)])], [])
     assert [o['source'] is not None for o in only_across if o['cell'] == [1, 1]] == [True], 'no rail fits: the cell still gets a piece, never open'
+
+
+def test_the_made_rock_cells_of_a_sevii_map_are_listed_for_the_camera_boom_and_only_those():
+    # BUG-2561de2a: heights `made_rock` = the cells sevii_ground draws as a cliff wall (the boom stops at them as at any solid thing; a map with none writes no key).
+    import import_letsgo_field
+    fm = made_map(['XXX', '...'])
+    fm['cells'] = [244, 9, 9, 1, 1, 1]
+    fm['fence_metatiles'] = [244]
+    assert import_letsgo_field.made_rock_cells(fm, built={(2, 0)}) == [[1, 0]]
+    assert import_letsgo_field.made_rock_cells(made_map(['...']), built=()) == []
