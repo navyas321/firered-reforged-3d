@@ -75,3 +75,17 @@ def test_the_far_end_too_and_a_row_the_model_gives_has_no_caps():
     assert len(_caps(_piece(24.8, 25.2, 6.8, 7.5, 6.5, 6.9))) == 1
     tris = _piece(18.8, 19.2, 6.8, 7.5, 6.5, 6.9)
     assert ledge_rule.end_caps(tris, RUN, [[x, 7] for x in range(20, 24)], FLAT) == []
+
+
+def test_a_short_piece_with_an_open_end_whose_top_falls_is_a_wedge_and_goes_even_past_the_cell():
+    wedge = _piece(17.4, 19.2, 6.8, 7.5, 6.5, 6.9)      # 1.8 long, runs past the cell beside the run, its far end open and low
+    caps = _caps(wedge)
+    assert len(caps) == 1 and caps[0][:4] == (17.4, 19.2, 6.8, 7.5)
+
+
+def test_a_piece_that_meets_another_stands_up_or_is_long_stays():
+    wedge = _piece(17.4, 19.2, 6.8, 7.5, 6.5, 6.9)
+    meets = wedge + _piece(15.0, 17.5, 6.8, 7.5, 6.5, 6.9)      # another piece's corner within 0.3 of its open end: a wall meets a wall
+    assert _caps(meets) == []
+    assert _caps(_piece(17.4, 19.2, 6.8, 7.5, 6.5, 7.6)) == []      # the top does not run down to the ground
+    assert _caps(_piece(13.0, 19.2, 6.8, 7.5, 6.5, 6.9)) == []      # 6.2 long: a wall
