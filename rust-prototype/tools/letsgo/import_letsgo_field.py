@@ -4489,7 +4489,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         keep = ({(c[0] + a, c[1] + b) for c in ladder_cells for a in (-1, 0, 1) for b in (-1, 0, 1)} | open_cells) if cave else ()
         quads, grass, rates = harbour_rules.plan_walk(fm, files, grid, holes, res, cave=cave, keep=keep, met=r2_met)
         walk_dst = os.path.join(out, '%s_walk.glb' % mid)
-        info = harbour_rules.write_walk(walk_dst, quads, rates, files, grid, res)
+        info = harbour_rules.write_walk(walk_dst, quads, rates, files, grid, res, tiles=fm["tiles"])
         if info:
             entries_out.append(dict(path='letsgo/%s' % os.path.basename(walk_dst), source="the nearest walk surface's own picture, on the walkable cells with no ground or with water over it (R2)",
                                     sha256=hashlib.sha256(open(walk_dst, 'rb').read()).hexdigest(), **info))
@@ -4506,8 +4506,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         for j, i in bare:
             holes[j][i] = True
         # BUG-65bc14c9 (lavender-slab): the grid there still holds the height of the piece a rule took away: the ground beside it instead
+        # (BUG-65bc14c9, again: the samples a removed strip stood on are mostly holes BEFORE bare_samples runs, the reshaped ground's footprint, so `bare`
+        # was empty on Lavender and nothing moved: every hole sample under a removed strip is settled, bare or not)
         under = terrain.samples_under(strip_boxes, res, w, h)
-        moved = terrain.settle_bare_grid(grid, holes, [b for b in bare if b in under])
+        moved = terrain.settle_bare_grid(grid, holes, sorted(s for s in under if holes[s[0]][s[1]]), skip=under)
         if moved:
             log(f'{mid}: {len(moved)} sample(s) of the game ground the grid held at a removed piece\'s height take the ground beside them (BUG-65bc14c9)')
         log(f'{mid}: {len(bare)} dry sample(s) nothing of the map draws, drawn by the game (BUG-7fe14cbb)'
@@ -5302,7 +5304,7 @@ def make_exterior(mid, models, out):
     files = [os.path.join(out, '%s_pier.glb' % mid), town_dst, os.path.join(out, '%s_sea.glb' % mid)]
     quads, grass, rates = harbour_rules.plan_walk(fm, files, grid, holes, res, dry=True, bed=sea_y)
     walk_dst = os.path.join(out, '%s_walk.glb' % mid)
-    winfo = harbour_rules.write_walk(walk_dst, quads, rates, files, grid, res)
+    winfo = harbour_rules.write_walk(walk_dst, quads, rates, files, grid, res, tiles=fm["tiles"])
     if winfo:
         extra.append(dict(path='letsgo/%s' % os.path.basename(walk_dst), source="the pier's own walk surface, on the dock's dry cells with no ground or with water over it (R2, E4)",
                           sha256=hashlib.sha256(open(walk_dst, 'rb').read()).hexdigest(), **winfo))

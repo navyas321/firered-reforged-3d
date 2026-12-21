@@ -40,3 +40,11 @@ if __name__ == '__main__':
     test_the_best_rate_is_the_one_with_the_least_slide_and_ties_go_nearer_one()
     test_the_verdict_and_the_summary()
     print('ok')
+
+
+def test_the_markdown_has_a_line_for_a_kind_the_game_hops_at_that_pace():
+    # a 'hops' row carries a pace and no stride (rows_for): the table line is the short one, not a KeyError on 'stride' (found on the 1.2.1 install)
+    rows = [dict(key='nincada', clip='Run', recorded=0.6, pace=7.47, note='the game hops at this pace', verdict='hops')]
+    summary = dict(bound_cm=6.0, rows=1, played=0, over=0, median_cm=None, p90_cm=None, worst_cm=None)
+    text = F.markdown(rows, summary)
+    assert '| nincada | Run |' in text and 'hops (the game hops at this pace)' in text
