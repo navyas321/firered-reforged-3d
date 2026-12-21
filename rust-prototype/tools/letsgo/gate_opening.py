@@ -93,3 +93,14 @@ def floorless(op, res, has_floor):
     """The samples of the opening with no floor: `has_floor(x, z)` says whether a piece (the model's, a fill, the gate's own) stands within ABOVE_FLOOR of the door
     cell's ground at the point. These are given the door cell's ground (the gate's floor carried in to the kept tile); a sample with a floor is left as it is."""
     return [(i, j) for i, j in samples_of(op, res) if not has_floor((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5)]
+
+
+def lay_floor(mark, grid, op, floor, res, has_floor):
+    """The floorless samples of the opening (`floorless`) are given the door cell's ground: the grid there is `floor` and the sample joins `mark` (the
+    holes the game draws its own ground over; the model's ground is cut along the mark). Changes `mark` and `grid` in place; returns the set of samples."""
+    laid = set(floorless(op, res, has_floor))
+    for i, j in laid:
+        if 0 <= j < len(mark) and 0 <= i < len(mark[j]):
+            mark[j][i] = True
+            grid[j][i] = floor
+    return {(i, j) for i, j in laid if 0 <= j < len(mark) and 0 <= i < len(mark[j])}

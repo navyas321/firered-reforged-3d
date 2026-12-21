@@ -123,3 +123,17 @@ def test_every_sample_between_the_posts_has_a_floor_once_the_floorless_ones_get_
 def test_a_gate_with_a_floor_of_its_own_gets_none_added():
     op = go.opening_of(gate_down(), (8.0, 19.0), 'down')
     assert go.floorless(op, 4, lambda x, z: True) == []
+
+
+def test_lay_floor_marks_the_floorless_samples_as_holes_at_the_door_cells_level_and_leaves_the_rest():
+    op = go.opening_of(gate_down(), (8.0, 19.0), 'down')
+    res = 4
+    grid = [[9.0] * (20 * res) for _ in range(30 * res)]
+    mark = [[False] * (20 * res) for _ in range(30 * res)]
+    has = lambda x, z: x < 8.0
+    laid = go.lay_floor(mark, grid, op, 5.0, res, has)
+    assert laid and laid == set(go.floorless(op, res, has))
+    assert all(mark[j][i] and grid[j][i] == 5.0 for i, j in laid)
+    keep = set(go.samples_of(op, res)) - laid
+    assert keep and all(not mark[j][i] and grid[j][i] == 9.0 for i, j in keep)      # a sample with a floor is left alone
+    assert sum(map(sum, mark)) == len(laid)
