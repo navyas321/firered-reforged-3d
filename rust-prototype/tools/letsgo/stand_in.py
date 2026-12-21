@@ -766,6 +766,8 @@ def rock_faces(cells, open_sides, ground, height, least):
     quads = []
     for x, z in sorted(cells):
         sides = sorted(open_sides.get((x, z), ()))
+        # VR-BOXES: a top only where a neighbouring box shares it; a lone box is its bare sides, never a flat plate on the floor
+        shares = any((x + dx, z + dz) in cells for dx, dz in ((0, -1), (0, 1), (-1, 0), (1, 0)))
         feet = {}
         for sx, sz in sides:
             # the side's two corners, seen from the cell it meets (counter-clockwise from outside), as made_faces lays them
@@ -774,7 +776,8 @@ def rock_faces(cells, open_sides, ground, height, least):
             feet[(sx, sz)] = [(p, ground(p[0] + sx * .25, p[1] + sz * .25)) for p in (a, b)]
         base = max((y for f in feet.values() for _, y in f), default=ground(x, z))
         top = max(base + height, least(x, z))
-        quads.append([(x + dx, top, z + dz) for dx, dz in ((-.5, -.5), (-.5, .5), (.5, .5), (.5, -.5))])     # facing up
+        if shares:
+            quads.append([(x + dx, top, z + dz) for dx, dz in ((-.5, -.5), (-.5, .5), (.5, .5), (.5, -.5))])     # facing up
         for (sx, sz), ((a, ya), (b, yb)) in sorted(feet.items()):
             quads.append([(a[0], ya, a[1]), (b[0], yb, b[1]), (b[0], top, b[1]), (a[0], top, a[1])])
     return dict(wall=quads)
