@@ -1,0 +1,9 @@
+{
+  "id": "a-blocked-cell-takes-no-thing-shrunk-to-a-toy",
+  "areas": [
+    "vermilion"
+  ],
+  "changes": "A blocked cell the import drew nothing on took a bush of the map's own, shrunk to fit inside the cell; a long hedge shrunk to a third stood as a loose green cube. A thing that would have to shrink below half its size is no longer taken, so the cell is left as it was",
+  "gains": "No loose green cubes at the foot of Vermilion's gangway",
+  "at": "1.3.2"
+}

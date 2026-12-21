@@ -3542,6 +3542,7 @@ def has_a_body(p):
 
 
 LOW_HIGH = 0.5      # plain-blocks: a low thing is at most this high (tiles) at the scale it stands at
+LOW_MIN_SCALE = 0.5      # a low thing is shrunk to fit its cell no further than half (a hedge three cells long shrunk to a third was a green cube, Vermilion quay)
 LOW_CHOICES = 4      # plain-blocks: the nearest low things that fit; the cell's place in its 2 x 2 block names one (as the mounds do)
 
 
@@ -3601,7 +3602,7 @@ class LowFills:
             for n, t in ranked:
                 k = _inside_cell(t)
                 high = _thing_high(t, k)
-                if high <= 0 or high > LOW_HIGH + 1e-9:
+                if k < LOW_MIN_SCALE or high <= 0 or high > LOW_HIGH + 1e-9:
                     continue
                 if blocks_walk(fm, t, x, z, k, self.ground, {}, self.ways, 1.0, 1):
                     continue

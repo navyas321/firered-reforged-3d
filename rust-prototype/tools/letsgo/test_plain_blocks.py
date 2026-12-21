@@ -130,3 +130,17 @@ def test_a_body_beside_a_building_let_s_go_drew_is_left_as_it_is():
     fm = ms['safari_zone_center']
     beside = [[19.0, 21.0, 33.0, 34.0]]
     assert door_rule.plain_body_cells(fm, ms, [[26.0, 30.0]], beside) == set(), 'a real building\'s wall (a gate house, the Celadon Mansion\'s back): no low things'
+
+
+def long_hedge(key=(0, 5)):
+    return dict(rock_slab((5, 5), 3.1, 0.7, 1.1, key=key), kind='tree')      # Vermilion's hedge: 3.1 x 0.7 x 1.1, a bush of the map's own
+
+
+def test_a_thing_that_would_be_shrunk_to_a_toy_to_fit_the_cell_is_no_low_thing():
+    # vermilion-quay-wedge (BUG-ff9383fb): the gangway's foot took a 3-cell hedge shrunk to a third, three loose green cubes 0.23 high
+    fm = stone_map(['X.'], [105, 0])
+    assert area_rules._inside_cell(thing_of(long_hedge())) < area_rules.LOW_MIN_SCALE
+    assert area_rules.LowFills(fm, [('own', [thing_of(long_hedge())])], [], FLAT).pick(0, 0, 'rock') is None, 'a hedge a third of its size is a toy, not a bush: the cell is left as it was'
+    small = dict(rock_slab((9, 5), 0.9, 0.4, 0.9, key=(0, 6)), kind='tree')
+    got = area_rules.LowFills(fm, [('own', [thing_of(small), thing_of(long_hedge())])], [], FLAT).pick(0, 0, 'rock')
+    assert got is not None and got['source']['parts'] == [[0, 6]], 'a bush that fits at its own size is still taken'
