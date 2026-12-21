@@ -359,6 +359,8 @@ fn use_plain(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnabl
     let mon = &state.party[slot];
     let mut lines = Vec::new();
     if kind == iu::Kind::RaiseLevel {
+        // ItemUseCB_RareCandyStep (party_menu.c 5055): PlayFanfareByFanfareNum(FANFARE_LEVEL_UP) as the level is gained.
+        super::sound_device::ask("level.up");
         lines.push(iu::level_line(data, &name, mon.level));
         let from = before_level;
         let mut mon = state.party[slot].clone();
@@ -500,6 +502,8 @@ fn forget(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnable, 
         Ok(Some(old)) => {
             let old = learn::move_label(data, old);
             lines.extend([format!("1, 2, and... ... ... Poof!"), format!("{name} forgot {old}."), "And...".to_string(), format!("{name} learned {new}!")]);
+            // Task_DoLearnedMoveFanfareAfterText (party_menu.c 4827): the learned line up, MUS_LEVEL_UP.
+            super::sound_device::ask("level.up");
         }
         Ok(None) => lines.push(format!("{name} did not learn {new}.")),
         Err(e) => lines.push(e),
@@ -627,6 +631,8 @@ fn finish_teach(team: &mut Team, state: &mut State, data: &Data, replace: Option
         }
     }
     lines.push(iu::expand(iu::word(data, "gText_PkmnLearnedMove3"), &name, &move_name));
+    // Task_DoLearnedMoveFanfareAfterText (party_menu.c 4827): the learned line up, MUS_LEVEL_UP.
+    super::sound_device::ask("level.up");
     team.mode = Mode::UseItem;
     say(team, lines);
 }
