@@ -631,7 +631,7 @@ class Model:
             bone, _, k = self.objects[i]
             if "," in str(k):
                 return str(k)  # parts taken together (RC-12): their own names
-            return "%s#%s" % (self.m["bones"][bone]["name"], k)
+            return "%s#%s" % (self.name(bone) if bone in self.objects else self.m["bones"][bone]["name"], k)      # an object cut from an object (K3's front slice of a lump group) is named after its base object
         return self.m["bones"][i]["name"]
 
     def under(self, i):
