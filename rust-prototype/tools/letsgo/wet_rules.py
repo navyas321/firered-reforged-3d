@@ -1952,9 +1952,9 @@ SEA_REACH = 600.0      # tiles: how far past the donor's sheet the sea goes on a
 SEA_APRON_FILE = '%s_seafar.glb'
 
 
-def sea_rectangle(sea_path):
-    """BUG-bb4a0f42: (x0, x1, z0, z1, y, name, source) of the flat sea sheet of a harbour's sea file: the box of the triangles of its commonest water
-    material that lie flat (the sea's own surface, not its waves), at the sea's level `y`; None for a file with no such sheet."""
+def _sea_sheet(sea_path):
+    """(material name, [triangle]) of the flat sea sheet of a harbour's sea file: the flat triangles (not the waves) of its commonest water
+    material; None for a file with no such sheet."""
     flat = {}
     sea = {m.get('name', '') for m in harbour_rules._read(sea_path)[0].get('materials', []) if ((m.get('extras') or {}).get('lg') or {}).get('kind') == gf2glb.KIND_WATER}
     for name, tri, _ in harbour_rules.triangles_uv(sea_path):
@@ -1963,17 +1963,52 @@ def sea_rectangle(sea_path):
     if not flat:
         return None
     name = max(flat, key=lambda n: len(flat[n]))
-    vs = [v for t in flat[name] for v in t]
+    return name, flat[name]
+
+
+def sea_rectangle(sea_path):
+    """BUG-bb4a0f42: (x0, x1, z0, z1, y, name, source) of the flat sea sheet of a harbour's sea file: the box of the triangles of its commonest water
+    material that lie flat (the sea's own surface, not its waves), at the sea's level `y`; None for a file with no such sheet."""
+    sheet = _sea_sheet(sea_path)
+    if sheet is None:
+        return None
+    name, tris = sheet
+    vs = [v for t in tris for v in t]
     return (min(v[0] for v in vs), max(v[0] for v in vs), min(v[2] for v in vs), max(v[2] for v in vs), vs[0][1], name)
 
 
-def write_sea_apron(path, sea_path, sides, reach=SEA_REACH):
+def sea_holes(sea_path, cells):
+    """BUG-2bb4ca64 (the sea bed seen through the sea at S.S. Anne's dock): the sorted `cells` (x, z) whose middle no triangle of the sea file's flat
+    sheet lies over. The donor's sheet is a rectangle with rectangular holes where Let's Go drew something else on the water (the ship's berth and
+    a pier of Vermilion's); the dock has FireRed's water on those cells and nothing standing there, so the bed showed through."""
+    sheet = _sea_sheet(sea_path)
+    if sheet is None:
+        return []
+    tris = [[(v[0], v[2]) for v in t] for t in sheet[1]]
+    boxes = [(min(p[0] for p in t), max(p[0] for p in t), min(p[1] for p in t), max(p[1] for p in t), t) for t in tris]
+
+    def under(x, z):
+        for x0, x1, z0, z1, ((ax, az), (bx, bz), (cx, cz)) in boxes:
+            if x < x0 or x > x1 or z < z0 or z > z1:
+                continue
+            d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+            if abs(d) < 1e-12:
+                continue
+            l1 = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d
+            l2 = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d
+            if min(l1, l2, 1 - l1 - l2) >= -1e-9:
+                return True
+        return False
+    return sorted(c for c in cells if not under(*c))
+
+
+def write_sea_apron(path, sea_path, sides, reach=SEA_REACH, fill=()):
     """BUG-bb4a0f42: `<map>_seafar.glb`: the harbour's sea carried on past the edge of the donor's sheet (a rectangle, which ended in a straight edge with
     the sky beyond it), on the map's open `sides` ('up', 'down', 'left', 'right': FireRed's names, up = -z). One flat quad per open side, level with the
     sheet and in the sheet's own material (copied whole, as write_foam does), its picture running on at the sheet's own rate; the quads at the
-    corners belong to both sides they touch. Returns the glb's manifest info, or None when there is no sheet or no open side."""
+    corners belong to both sides they touch. `fill` (BUG-2bb4ca64): cells (x, z) inside the sheet it has no triangle on (sea_holes), one quad a row of them. Returns the glb's manifest info, or None when there is no sheet or nothing to lay."""
     rect = sea_rectangle(sea_path)
-    if rect is None or not sides:
+    if rect is None or not (sides or fill):
         return None
     x0, x1, z0, z1, y, name = rect
     j, b = glb_merge.read(sea_path)
@@ -1995,6 +2030,17 @@ def write_sea_apron(path, sea_path, sides, reach=SEA_REACH):
         boxes.append((xa, x0, z0, z1))
     if east:
         boxes.append((x1, xb, z0, z1))
+    rows = {}
+    for cx, cz in sorted(fill):
+        rows.setdefault(cz, []).append(cx)
+    for cz, xs in sorted(rows.items()):
+        run = [xs[0], xs[0]]
+        for cx in xs[1:] + [None]:
+            if cx is not None and cx == run[1] + 1:
+                run[1] = cx
+                continue
+            boxes.append((run[0] - 0.5, run[1] + 0.5, cz - 0.5, cz + 0.5))
+            run = [cx, cx]
     pos, uvs, nrm, idx = [], [], [], []
     for bx0, bx1, bz0, bz1 in boxes:
         base = len(pos)

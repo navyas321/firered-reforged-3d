@@ -226,19 +226,33 @@ def bridge_stays_whole(material):
     return bool(material) and material.split('|')[0].startswith('roadbrige')
 
 
+DECK_STEP = 0.1     # tiles: the spacing of the points a bridge piece's deck is judged at
+
+
+def deck_dry_share(deck, dry, step=DECK_STEP):
+    """BUG-85f4b3db: the share (0..1) of the box of `deck` (its vertices) that lies over `dry` cells, measured at points `step` apart, each in the middle
+    of its step (a plank's end on a cell's edge is never counted as lying over that cell: a vertex-count made a plank three cells over water, one
+    end on a dry cell's edge, half dry)."""
+    x0, x1 = min(v[0] for v in deck), max(v[0] for v in deck)
+    z0, z1 = min(v[2] for v in deck), max(v[2] for v in deck)
+    nx, nz = max(1, int(math.ceil((x1 - x0) / step - 1e-9))), max(1, int(math.ceil((z1 - z0) / step - 1e-9)))
+    over = sum(1 for i in range(nx) for k in range(nz) if area_rules.cell_of(x0 + (i + 0.5) * (x1 - x0) / nx, z0 + (k + 0.5) * (z1 - z0) / nz) in dry)
+    return over / (nx * nz)
+
+
 def bridge_pieces_off(parts, dry, below=DECK):
-    """BUG-85f4b3db: {(group, first)} of the bridge pieces (every material `roadbrige*`) whose deck lies mostly over cells the dock does not have
-    as dry land (`dry`): FireRed's water. The town's bridge is decided WHOLE by its deck cells, as the sea's rocks are (pieces_on): cut triangle
+    """BUG-85f4b3db: {(group, first)} of the bridge pieces (every material `roadbrige*`) whose deck does not lie MORE than half over cells the dock has
+    as dry land (`dry`; FireRed's water otherwise). The town's bridge is decided WHOLE by its deck, as the sea's rocks are (pieces_on): cut triangle
     by triangle, the deck over the water went and the planks' vertical edges stayed, a row of thin spikes, and a jetty's planks ended in
-    jagged cuts at a cell's edge. The deck's vertices are those within `below` of the piece's top."""
+    jagged cuts at a cell's edge. The deck's vertices are those within `below` of the piece's top; the deck is its box (deck_dry_share), so a stray plank
+    over three water cells with one end on the jetty's edge goes with the water, and a half and half piece (a tie) goes too."""
     out = set()
     for p in parts:
         if not p['mats'] or not all(bridge_stays_whole(m) for m in p['mats']):
             continue
         top = max(v[1] for v in p['verts'])
         deck = [v for v in p['verts'] if v[1] >= top - below]
-        over = sum(1 for v in deck if area_rules.cell_of(v[0], v[2]) in dry)
-        if over * 2 < len(deck):
+        if deck_dry_share(deck, dry) * 2 <= 1:
             out.add((p['group'], p['first']))
     return out
 

@@ -1264,6 +1264,47 @@ class Wet(unittest.TestCase):
         us = {(round(x, 3), round(z, 3)): uv for _, t, uv in wet_rules.harbour_rules.triangles_uv(far) for (x, _, z), uv in zip(t, uv)}
         self.assertEqual(us[(78.0 + reach, 60.0 + reach)], (0.25 * (78.0 + reach), 0.25 * (60.0 + reach)))
 
+    def sea_sheet_with_hole(self, folder, hole=(3.5, 6.5, 1.5, 3.5), box=(-0.5, 9.5, -0.5, 5.5), level=-0.5):
+        """A sea file whose one flat sheet is the box less a rectangular hole (x0, x1, z0, z1): four rectangles round it, two triangles each."""
+        g = gf2glb.GLB()
+        mi = g.material('sea_com', None, False, True, color=(0.35, 0.5, 0.95, 1.0), extras=dict(kind=5, shader='FieldWaterShader01', tex=[], cloud=-1))
+        X0, X1, Z0, Z1 = box
+        hx0, hx1, hz0, hz1 = hole
+        rects = [(X0, X1, Z0, hz0), (X0, X1, hz1, Z1), (X0, hx0, hz0, hz1), (hx1, X1, hz0, hz1)]
+        pos, idx = [], []
+        for x0, x1, z0, z1 in rects:
+            b = len(pos)
+            pos += [(x0, level, z0), (x1, level, z0), (x1, level, z1), (x0, level, z1)]
+            idx += [b, b + 2, b + 1, b, b + 3, b + 2]
+        uv = [(0.25 * x, 0.25 * z) for x, _, z in pos]
+        prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * len(pos), 'VEC3'), TEXCOORD_0=g.acc(uv, 'VEC2')),
+                    indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
+        g.j['meshes'].append(dict(primitives=[prim]))
+        g.j['nodes'].append(dict(name='sea', mesh=0))
+        g.j['scenes'][0]['nodes'].append(0)
+        path = os.path.join(folder, 'sea.glb')
+        g.save(path)
+        return path
+
+    def test_water_cells_the_donors_sheet_has_a_hole_on_are_named_and_laid_with_sheet(self):
+        # BUG-2bb4ca64 (S.S. Anne's dock): the donor's sheet has rectangular holes (the ship's berth, a pier of Vermilion's) over cells FireRed has water on:
+        # the bed showed through the sea there, and when the ship sailed, in a long strip.
+        folder = tempfile.mkdtemp()
+        sea = self.sea_sheet_with_hole(folder)
+        cells = [(x, z) for z in range(0, 6) for x in range(0, 10)]
+        holes = wet_rules.sea_holes(sea, cells)
+        self.assertEqual(holes, [(x, z) for x in (4, 5, 6) for z in (2, 3)], "the cells whose middle lies in the hole (4..6 by 2..3), nothing else")
+        far = os.path.join(folder, 'far.glb')
+        self.assertTrue(wet_rules.write_sea_apron(far, sea, [], fill=holes))
+        tris = list(wet_rules.world_fit.glb_triangles(far, materials=True))
+        self.assertEqual(len(tris), 4, "one quad a row of the hole")
+        self.assertTrue(all(mat == 'sea_com' for _, mat, _ in tris) and all(abs(v[1] + 0.5) < 1e-6 for _, _, t in tris for v in t), "the sheet's own material, level with it")
+        area = sum(abs((t[1][0] - t[0][0]) * (t[2][2] - t[0][2]) - (t[2][0] - t[0][0]) * (t[1][2] - t[0][2])) / 2 for _, _, t in tris)
+        self.assertAlmostEqual(area, 6.0)
+        vs = [v for _, _, t in tris for v in t]
+        self.assertEqual((min(v[0] for v in vs), max(v[0] for v in vs), min(v[2] for v in vs), max(v[2] for v in vs)), (3.5, 6.5, 1.5, 3.5))
+        self.assertEqual(wet_rules.sea_holes(sea, [(0, 0), (9, 5)]), [], "a cell over the sheet is no hole")
+
     def test_the_sea_goes_on_only_past_the_open_sides(self):
         folder = tempfile.mkdtemp()
         sea = self.sea_sheet(folder)
