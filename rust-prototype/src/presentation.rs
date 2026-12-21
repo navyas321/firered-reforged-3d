@@ -3831,6 +3831,13 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         let mut piece = c.spawn((geo(), SceneRoot(scene), Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale)));
         animate_piece(&mut piece, art);
         let id = piece.id();
+        // ssanne-cabin-door: a cabin door stands in a full-height wall; the leaf goes with the run of wall it is set in while the camera cuts
+        // that wall away (it stood alone between the camera and RED when he came in).
+        if p.kind == "cabin door" {
+            if let Some(run) = firered_native_prototype::rooms::door_cut_run(&drawn, p.cells[0]) {
+                c.entity(id).insert(CutWall { rect: in_world(run) });
+            }
+        }
         // 0.12.0: where a Sea Cottage machine or its cable stands as drawn (the box of the placed piece), for the lights of Bill's
         // scene (teleporter_screen.rs); a machine's door cut from it is laid on the same spot and moves by itself.
         if p.class == Class::Piece && matches!(p.kind.as_str(), "teleporter" | "cable") {

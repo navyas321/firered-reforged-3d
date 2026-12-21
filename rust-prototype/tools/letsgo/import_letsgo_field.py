@@ -459,10 +459,63 @@ def settle_borders(fm, grid, res, maps, made, cap=CENTRE_STEP, passes=8, log=pri
         for n in range(passes):
             if not soften_edges(fm, grid, res, maps, made, SEAM_LEVEL, log=lambda *_: None, max_step=SEAM_EASE_MAX, skip_cells=skip, only=over):
                 break
+    level_rock_borders(fm, grid, res, maps, made, log=log)
     left = borders_left(fm, grid, res, maps, made, cap)
     for other, cell, step in left:
         log(f"{fm['id']}: border step left: {fm['id']} {list(cell)} to {other}: {step:+.2f} (limit {cap})")
     return first, left
+
+
+ROCK_STEP = 0.5      # ruin-valley-step: a blocked border cell this far from the walked cell that ends its run stands on the model's ground, not FireRed's level
+
+
+def level_rock_borders(fm, grid, res, maps, made, log=print):
+    """ruin-valley-step (Ruin Valley | Water Path: the rock tops differ by 3.4 at 16 cell edges, nothing between them): FireRed gives a blocked cell no elevation, and
+    the rock stands on whatever ground the grid holds there. On a Sevii map the model's ground under a blocked cell on the border (Water Path 0.27) was far
+    under the walked cells either side of it (2.7 to 3.0, FireRed's elevation 3, the same on both maps), so the rock beside the neighbour's stood 3.4 lower.
+    A blocked border cell whose neighbour across the border is blocked too takes the level of the walked cell that ends its run along the border (both
+    maps' cells open there), the neighbour's own level where it is made and within ROCK_STEP of that (the seam stays level), or that walked cell's where
+    the neighbour is not made yet; a neighbour made off that level leaves the cell. Only a Sevii map's. Returns the cells set."""
+    if not stand_in.is_sevii(fm):
+        return 0
+    tiles = fm['tiles']
+    set_cells = 0
+    for c in fm['connections']:
+        nm = maps.get(c['map'])
+        if nm is None:
+            continue
+        nb = made.get(c['map'])
+        pairs = world_fit.shared_edge(fm, nm, c)
+        blocked = [tiles[a[1]][a[0]] == 'X' and nm['tiles'][b[1]][b[0]] == 'X' for a, b, _ in pairs]
+        k = 0
+        while k < len(pairs):
+            if not blocked[k]:
+                k += 1
+                continue
+            j = k
+            while j < len(pairs) and blocked[j]:
+                j += 1
+            ends = [m for m in (k - 1, j) if 0 <= m < len(pairs) and pairs[m][2]]
+            if ends:
+                anchor = terrain.sample(res, grid, *pairs[min(ends, key=lambda m: min(abs(m - k), abs(m - j + 1)))][0])
+                for a, b, _ in pairs[k:j]:
+                    own = terrain.sample(res, grid, a[0], a[1])
+                    if abs(own - anchor) <= ROCK_STEP:
+                        continue
+                    level = anchor
+                    if nb is not None:
+                        theirs = terrain.sample(nb['res'], nb['grid'], b[0], b[1])
+                        if abs(theirs - anchor) > ROCK_STEP:
+                            continue
+                        level = theirs
+                    for q in range(res):
+                        for p in range(res):
+                            grid[a[1] * res + q][a[0] * res + p] = round(level, 3)
+                    set_cells += 1
+            k = j
+    if set_cells:
+        log(f"{fm['id']}: {set_cells} blocked border cell(s) stood on the model's ground far from FireRed's level: set to the level of the walked cell beside them")
+    return set_cells
 
 
 STAIRS = 0x2A      # CE-4: FireRed's rock stairs (a behavior): a rise between two levels, like a ledge, never levelled across
@@ -1521,9 +1574,11 @@ def water_on_tiles(tri, wet):
 
 def fence_fills_to_run(path, fm, ground):
     """route8-fence-bits (fence_run.to_run): a fence piece of the fills' file is cut at the cell edges and what lies over a cell one walks on goes; where the ground steps
-    across one placement (over 0.3) each part stands level on its own cell's ground. Returns the number of triangles cut or dropped."""
+    across one placement (over 0.3) each part stands level on its own cell's ground. A fill never stands past its own map's edge either (route7-saffron-piece: a Saffron
+    Connection fence stood a quarter tile over Route 7's cell (23, 7), 2.7 over its ground): a cell outside the map is no cell of the run. Returns the number of triangles
+    cut or dropped."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
-    return fence_run.to_run(path, lambda x, z: 0 <= x < w and 0 <= z < h and area_rules.walkable(fm, x, z), ground, lambda own: scenery_kinds.kind(own) == 'fence')
+    return fence_run.to_run(path, lambda x, z: not (0 <= x < w and 0 <= z < h) or area_rules.walkable(fm, x, z), ground, lambda own: scenery_kinds.kind(own) == 'fence')
 
 
 def fills_on_ways(fm, ground, ways, other_tris, fill_tris):
@@ -2207,7 +2262,12 @@ def opening_wanted(fm, entry):
     is a cell one walks on; None when that is not one side only."""
     cells = {tuple(c) for c in entry['cells']}
     sides = {(0, -1): 'up', (0, 1): 'down', (-1, 0): 'left', (1, 0): 'right'}
-    found = {sides[(dx, dz)] for x, z in cells for dx, dz in sides if (x + dx, z + dz) not in cells and area_rules.walkable(fm, x + dx, z + dz)}
+    # safari-entrance-left (1.3.1): the cells of an entry in one row (or column) are walked up to from across it: ground that goes on beside the row's end
+    # (the gap in the Safari Zone's south wall, (24, 30) beside (25..27, 30)) is no side to walk up from.
+    xs, zs = {c[0] for c in cells}, {c[1] for c in cells}
+    across = None if len(cells) < 2 else ((0, 1) if len(zs) == 1 else (1, 0) if len(xs) == 1 else None)     # the axis the cells do not run along
+    found = {sides[(dx, dz)] for x, z in cells for dx, dz in sides if (x + dx, z + dz) not in cells and area_rules.walkable(fm, x + dx, z + dz)
+             and (across is None or (abs(dx), abs(dz)) == across)}
     return next(iter(found)) if len(found) == 1 else None
 
 
