@@ -6650,4 +6650,5 @@ def main(romfs, out, work, only=None, log=print):
 
 if __name__ == '__main__':
     work = os.environ.get('FR3D_LETSGO_WORK') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'work')
-    main(sys.argv[1], sys.argv[2], work, only=sys.argv[3:] or None)
+    import profile_parts      # FR3D_PROFILE_PARTS=<dir>: one cProfile file for this process; unset, main runs as ever
+    profile_parts.run(lambda: main(sys.argv[1], sys.argv[2], work, only=sys.argv[3:] or None), sys.argv)

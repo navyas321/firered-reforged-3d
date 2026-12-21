@@ -1266,13 +1266,14 @@ def cut_submerged(path, deep):
                 keep = []
                 for t in range(0, len(idx) - 2, 3):
                     ks = idx[t:t + 3]
-                    cells = {area_rules.cell_of(pos[k][0] + a, pos[k][2] + c) for k in ks for a in (-0.1, 0.0, 0.1) for c in (-0.1, 0.0, 0.1)}
                     (ax, ay, az), (bx, by, bz), (cx_, cy_, cz_) = (pos[k] for k in ks)
                     ux, uy, uz, vx, vy, vz = bx - ax, by - ay, bz - az, cx_ - ax, cy_ - ay, cz_ - az
                     nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
                     norm = math.sqrt(nx * nx + ny * ny + nz * nz)
                     steep = norm > 0 and abs(ny) / norm < 0.5      # a wall's face; a flat shelf or bed is cut_ground's
-                    if steep and cells <= set(deep) and all(pos[k][1] <= min(deep[c] for c in cells) + RIM for k in ks):
+                    # import-hot-spots: the 27 cells are read only for a steep face (a flat one is kept whatever its cells), and `deep` is the dict itself (a key test)
+                    cells = {area_rules.cell_of(pos[k][0] + a, pos[k][2] + c) for k in ks for a in (-0.1, 0.0, 0.1) for c in (-0.1, 0.0, 0.1)} if steep else None
+                    if steep and all(c in deep for c in cells) and all(pos[k][1] <= min(deep[c] for c in cells) + RIM for k in ks):
                         dropped += 1
                     else:
                         keep += ks
@@ -1996,6 +1997,19 @@ def raise_to_feet(flat, levels, files):
 MANIFEST = 'scenery.json'
 
 
+def _reads_kept(fn):
+    """import-hot-spots: the step of one map reads each of its files about nine times; inside this call a file that has not changed is parsed once
+    (world_fit.kept_parses), and what was kept is dropped when the call ends: no state passes to the next map."""
+    import functools
+
+    @functools.wraps(fn)
+    def run(*a, **k):
+        with world_fit.kept_parses():
+            return fn(*a, **k)
+    return run
+
+
+@_reads_kept
 def apply(out, mid, fm, log=print, maps=None):
     """The step on one map of `out`: the raised cells' samples set in its height file and their ground written as `<map>_wet.glb`; the water cells
     drawn as `<map>_water.glb` in the map's own water material, with the pond sheet and the ground above the water level taken off them; both
