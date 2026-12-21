@@ -3556,6 +3556,76 @@ pub(super) fn cut_wall_view(p: Res<Preferences>, s: Res<Simulation>, camera: Que
         }
     }
 }
+/// A piece of furniture in a built room that stands higher than RED's chest takes the camera's cut as a wall run does (celadon-rooms-2: Celadon
+/// condo 3F's cupboard, 1.7 high, lay under the eye and its top filled the picture, with RED behind it): `rect` is its floor outline in the
+/// world's frame, `top` how high it stands.
+#[derive(Component, Clone, Copy)]
+pub(super) struct CutPiece {
+    rect: firered_native_prototype::rooms::Rect,
+    top: f32,
+    /// Whether it is hidden now: once hidden, it shows again only when the line is clear by `CUT_PIECE_KEEP`, so nothing blinks at the edge.
+    hidden: bool,
+}
+/// How high RED's chest is above his feet: a piece that stands higher hides him (his head is 1.15 up; the fade's `above` starts under his waist).
+pub(super) const CHEST: f32 = 0.85;
+/// How far a piece's outline is grown for the line from the eye to RED's chest to hide it: RED's half width (a shelf he walks along stands 0.5 from his middle and hides nothing).
+pub(super) const CUT_PIECE_MARGIN: f32 = 0.25;
+/// A piece that is hidden shows again only when the line is clear of its outline grown by this much (the lens sees past the edge of what is close to it).
+pub(super) const CUT_PIECE_KEEP: f32 = 0.4;
+/// Where the segment from `from` to `to` on the floor plan is inside the rectangle `r`: the first and the last share of the way (by slabs).
+pub(super) fn segment_span(r: &firered_native_prototype::rooms::Rect, from: [f32; 2], to: [f32; 2]) -> Option<(f32, f32)> {
+    let (mut lo, mut hi) = (0f32, 1f32);
+    for axis in 0..2 {
+        let d = to[axis] - from[axis];
+        if d == 0. {
+            if from[axis] < r.lo[axis] || from[axis] > r.hi[axis] {
+                return None;
+            }
+            continue;
+        }
+        let (a, b) = ((r.lo[axis] - from[axis]) / d, (r.hi[axis] - from[axis]) / d);
+        lo = lo.max(a.min(b));
+        hi = hi.min(a.max(b));
+    }
+    (lo <= hi).then_some((lo, hi))
+}
+/// Which of `pieces` (a floor outline in the world's frame and the height of its top) stand between the eye and RED's chest: the line from the eye to
+/// his chest (`head` is 1.15 up) passes through the outline grown by `CUT_PIECE_MARGIN`, and the piece's top is above the line where it leaves
+/// the outline (the line comes down toward him, so there it is lowest). A piece lower than his chest is never above that line where it
+/// matters; one the eye stands over, higher than the line, is cut. The cut's own rule for a room's furniture: the walls have `cut_walls`.
+pub(super) fn cut_pieces(pieces: &[(firered_native_prototype::rooms::Rect, f32)], was: &[bool], eye: Vec3, head: Vec3) -> Vec<bool> {
+    let chest = Vec3::new(head.x, head.y - (1.15 - CHEST), head.z);
+    pieces
+        .iter()
+        .zip(was)
+        .map(|((r, top), hidden)| {
+            let m = if *hidden { CUT_PIECE_KEEP } else { CUT_PIECE_MARGIN };
+            let grown = firered_native_prototype::rooms::Rect { lo: [r.lo[0] - m, r.lo[1] - m], hi: [r.hi[0] + m, r.hi[1] + m] };
+            segment_span(&grown, [eye.x, eye.z], [chest.x, chest.z]).is_some_and(|(_, out)| *top > CHEST && *top > eye.y + (chest.y - eye.y) * out)
+        })
+        .collect()
+}
+/// Each frame the furniture of a built room that stands between the camera and RED's chest and higher than it is hidden, the rest shown.
+pub(super) fn cut_piece_view(p: Res<Preferences>, s: Res<Simulation>, camera: Query<&GlobalTransform, With<SceneCamera>>, mut pieces: Query<(&mut CutPiece, &mut Visibility)>) {
+    let Some(eye) = camera.iter().next().map(|t| t.translation()) else { return };
+    let head = s.displayed + Vec3::Y * 1.15;
+    let rects: Vec<_> = pieces.iter().map(|(w, _)| (w.rect, w.top)).collect();
+    let was: Vec<bool> = pieces.iter().map(|(w, _)| w.hidden).collect();
+    let cut = if p.third_person { cut_pieces(&rects, &was, eye, head) } else { vec![false; rects.len()] };
+    for ((mut w, mut v), hide) in pieces.iter_mut().zip(cut) {
+        w.hidden = hide;
+        let want = if hide { Visibility::Hidden } else { Visibility::Inherited };
+        if *v != want {
+            *v = want;
+        }
+    }
+}
+/// celadon-rooms-2: which tall piece (by its outline) each of the places `at` stands inside, if any: a thing on a tall cupboard takes the cupboard's own outline and
+/// top for the cut, so it is hidden and shown with it and never floats in the air where the cupboard was. Its own top is not asked: what stands on a piece is
+/// over the piece's top, whatever it measures from the floor or from what it stands on.
+pub(super) fn ride_with(carriers: &[firered_native_prototype::rooms::Rect], at: &[[f32; 2]]) -> Vec<Option<usize>> {
+    at.iter().map(|a| carriers.iter().position(|r| a[0] > r.lo[0] && a[0] < r.hi[0] && a[1] > r.lo[1] && a[1] < r.hi[1])).collect()
+}
 /// RC-11b: one scale on all three axes, the one that fits the piece in its cells, never more than a quarter up or
 /// down (a piece the importer could find no fitting one for stays too large and is listed).
 pub(super) fn fit_scale(want_w: f32, want_d: f32, own_w: f32, own_d: f32) -> f32 {
@@ -3574,6 +3644,13 @@ pub(super) fn squeeze_scale(want_w: f32, want_d: f32, own_w: f32, own_d: f32) ->
 /// side (RC-12), at one scale (RC-11). What stands over a cell FireRed leaves open is printed (RC-11a).
 /// A cut piece with its own material animation plays it (`scene_anim::play`, the deck's player). Every drawing of a piece shares its glTF material
 /// instances, so all of them read one clock (start 0) and cannot pull a shared screen two ways.
+/// `CutPiece` for a piece of a built room standing at `centre` (the world's frame) facing `side`, `lw` wide and `ld` deep in its own frame, `top` high;
+/// None for what stands no higher than RED's chest, which the cut never takes.
+fn cut_piece_of(centre: Vec3, side: firered_native_prototype::rooms::Side, lw: f32, ld: f32, top: f32) -> Option<CutPiece> {
+    use firered_native_prototype::rooms::Side;
+    let (w, d) = if matches!(side, Side::South | Side::North) { (lw, ld) } else { (ld, lw) };
+    (top > CHEST).then(|| CutPiece { rect: footprint(centre, Vec3::new(w, 0., d)), top, hidden: false })
+}
 fn animate_piece(piece: &mut EntityCommands, art: &models::RoomPiece) {
     if let Some(d) = &art.anim {
         piece.insert(super::scene_anim::SceneAnimRoot { data: d.clone(), bound: None, clock_start: Some(0.) }).observe(super::scene_anim::ready);
@@ -3747,6 +3824,10 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         }
     }
     let mut corner_rows = Vec::new();
+    // celadon-rooms-2: the tall pieces that take the camera's cut, and the other pieces of the room (with the place they stand at): one that stands inside a
+    // tall piece's outline stands on it (a plant or a television on a cupboard) and goes with it (`ride_with`).
+    let mut carriers: Vec<CutPiece> = Vec::new();
+    let mut riders: Vec<(Entity, [f32; 2])> = Vec::new();
     for (pi, p) in plan.pieces.iter().enumerate() {
         // The Vermilion Gym's beams are drawn once, by gym_beams (they switch off with the puzzle): the room's made "electric barrier" piece would show a second, never-switching beam on the same cells.
         if p.kind == "electric barrier" && m.id == firered_native_prototype::gym_beams::MAP {
@@ -3880,6 +3961,12 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
                     let local = Vec3::new((ix as f32 + 0.5) * pw - nw as f32 * pw / 2., 0., (iz as f32 + 0.5) * pd - nd as f32 * pd / 2.);
                     let mut piece = c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(at + rotation * local + origin()).with_rotation(rotation).with_scale(scale)));
                     animate_piece(&mut piece, art);
+                    if let Some(cut) = (p.class == Class::Piece).then(|| cut_piece_of(at + rotation * local + origin(), side, pw, pd, art.bottom + art_size.y)).flatten() {
+                        carriers.push(cut);
+                        piece.insert(cut);
+                    } else if p.class == Class::Piece {
+                        riders.push((piece.id(), [at.x + origin().x, at.z + origin().z]));
+                    }
                 }
             }
             continue;
@@ -3892,12 +3979,24 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
                     let local = Vec3::new((ix as f32 + 0.5) * cw - want_w / 2., 0., (iz as f32 + 0.5) * cd - used_d / 2.);
                     let mut piece = c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(at + rotation * local + origin()).with_rotation(rotation).with_scale(scale)));
                     animate_piece(&mut piece, art);
+                    if let Some(cut) = (p.class == Class::Piece).then(|| cut_piece_of(at + rotation * local + origin(), side, cw, cd, art.bottom + art_size.y)).flatten() {
+                        carriers.push(cut);
+                        piece.insert(cut);
+                    } else if p.class == Class::Piece {
+                        riders.push((piece.id(), [at.x + origin().x, at.z + origin().z]));
+                    }
                 }
             }
             continue;
         }
         let mut piece = c.spawn((geo(), SceneRoot(scene), Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale)));
         animate_piece(&mut piece, art);
+        if let Some(cut) = (p.class == Class::Piece && p.stairs.is_none()).then(|| cut_piece_of(at + origin(), side, art_size.x * scale.x, art_size.z * scale.z, art.bottom + art_size.y)).flatten() {
+            carriers.push(cut);
+            piece.insert(cut);
+        } else if p.class == Class::Piece && p.stairs.is_none() {
+            riders.push((piece.id(), [at.x + origin().x, at.z + origin().z]));
+        }
         let id = piece.id();
         // ssanne-cabin-door: a cabin door stands in a full-height wall; the leaf goes with the run of wall it is set in while the camera cuts
         // that wall away (it stood alone between the camera and RED when he came in).
@@ -3926,6 +4025,12 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
                     super::teleporter_screen::PlacedDoor { map: m.id.clone(), base: at + origin(), scale, lo: a.min(z), hi: a.max(z) },
                 ));
             }
+        }
+    }
+    let centres: Vec<[f32; 2]> = riders.iter().map(|r| r.1).collect();
+    for (rider, on) in riders.iter().zip(ride_with(&carriers.iter().map(|k| k.rect).collect::<Vec<_>>(), &centres)) {
+        if let Some(i) = on {
+            c.entity(rider.0).insert(carriers[i]);
         }
     }
     // 0.19.0: a counter round a corner is closed (rooms::corner_bars): the counter's straight bar from a row's end to the side of the row it
@@ -7628,6 +7733,99 @@ mod tests {
         let walls = [wall(5., 0.), wall(6.8, 0.), wall(5., 6.), wall(5., -6.), wall(4.6, 1.), wall(9., 0.), side(3.5, -6., 6.)];
         assert_eq!(cut_walls(&walls, eye, head), vec![true, true, false, false, true, false, false]);
         assert!(6.8 - 0.5 - 5. < CUT_REACH && 9. - 0.5 - 5. > CUT_REACH);
+    }
+
+    /// celadon-rooms-2: furniture higher than RED's chest that stands between the eye and him is cut, as the walls are. Celadon condo 3F: RED at
+    /// (3, 10), the eye 2.4 behind him over a cupboard 1.7 high (cells 3,12 and 3,13); the desks at 0.65 are lower than his chest.
+    #[test]
+    fn the_cut_takes_furniture_higher_than_his_chest() {
+        use firered_native_prototype::rooms::Rect;
+        let (eye, head) = (Vec3::new(3., 1.86, 12.29), Vec3::new(3., 1.15, 10.));
+        let cupboard = Rect { lo: [2.5, 11.5], hi: [3.5, 13.5] };
+        let desk = Rect { lo: [2.5, 11.0], hi: [3.5, 12.0] };
+        let beside = Rect { lo: [6.0, 11.5], hi: [7.0, 13.5] };
+        let behind = Rect { lo: [2.5, 6.0], hi: [3.5, 7.0] };
+        let got = cut_pieces(&[(cupboard, 1.7), (desk, 0.65), (beside, 1.7), (behind, 1.7)], &[false; 4], eye, head);
+        assert_eq!(got, vec![true, false, false, false], "the cupboard under the eye, not a low desk, not one off the line, not one behind him");
+    }
+
+    /// celadon-rooms-2: how many built rooms have a piece higher than RED's chest on the camera's side of a walked cell. Over the game's own plans
+    /// (`rooms::plan`) and the heights of the pieces Setup made (rooms.json: set FIRERED_ROOMS_JSON to its path; without it the count is not made).
+    /// RED on each walked cell, the eye 2.4 behind him on each of the four sides and 1.86 up, as in Celadon condo 3F.
+    #[test]
+    fn rooms_with_a_piece_higher_than_his_chest_on_the_cameras_side_of_a_walked_cell() {
+        use firered_native_prototype::rooms::{self, Class};
+        let Some(path) = std::env::var_os("FIRERED_ROOMS_JSON") else {
+            eprintln!("FIRERED_ROOMS_JSON is not set: the rooms' piece heights are made by Setup; nothing counted");
+            return;
+        };
+        let made: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut hit: Vec<String> = Vec::new();
+        let mut rooms_seen = 0;
+        for m in world.maps.iter().filter(|m| m.indoor && rooms::built(m)) {
+            let Some(room) = made["rooms"].get(m.source.as_str()) else { continue };
+            rooms_seen += 1;
+            let plan = rooms::plan(m);
+            let top_of = |kind: &str| room["pieces"][kind]["y"][1].as_f64().unwrap_or(0.) as f32;
+            let tall: Vec<(rooms::Rect, f32)> = plan.pieces.iter().filter(|p| p.class == Class::Piece).map(|p| (p.rect, top_of(&p.kind))).filter(|(_, t)| *t > CHEST).collect();
+            if tall.is_empty() {
+                continue;
+            }
+            let blocked: Vec<Cell> = plan.pieces.iter().filter(|p| p.class == Class::Piece).flat_map(|p| p.cells.clone()).collect();
+            let walked = plan.floor.iter().filter(|c| !blocked.contains(c));
+            let mut found = false;
+            'cells: for c in walked {
+                let head = Vec3::new(c.0 as f32, 1.15, c.1 as f32);
+                for (dx, dz) in [(0., 2.4), (0., -2.4), (2.4, 0.), (-2.4, 0.)] {
+                    let eye = Vec3::new(head.x + dx, 1.86, head.z + dz);
+                    if cut_pieces(&tall, &vec![false; tall.len()], eye, head).contains(&true) {
+                        found = true;
+                        break 'cells;
+                    }
+                }
+            }
+            if found {
+                hit.push(m.id.clone());
+            }
+        }
+        eprintln!("{} of {} built rooms have such a piece: {hit:?}", hit.len(), rooms_seen);
+        assert!(hit.iter().any(|id| id == "celadon_condo_3f"), "Celadon condo 3F, the room the rule is made for");
+    }
+
+    /// celadon-rooms-2: RED in an aisle between two tall shelves (their sides 0.5 from his middle), the eye 2.4 to 4.6 behind him, turned 0 to 3 degrees: neither
+    /// shelf is cut, they hide nothing; and a piece at the edge of the line does not change twice for a step of 0.05 there and back.
+    #[test]
+    fn a_shelf_beside_him_is_not_cut_and_a_piece_at_the_edge_does_not_blink() {
+        use firered_native_prototype::rooms::Rect;
+        let head = Vec3::new(5., 1.15, 5.);
+        let left = Rect { lo: [3.5, 4.0], hi: [4.5, 10.] };
+        let right = Rect { lo: [5.5, 4.0], hi: [6.5, 10.] };
+        for dist in [2.4f32, 3.5, 4.6] {
+            for deg in [0f32, 1., 2., 3.] {
+                let eye = Vec3::new(head.x + dist * deg.to_radians().sin(), 1.86, head.z + dist * deg.to_radians().cos());
+                assert_eq!(cut_pieces(&[(left, 1.7), (right, 1.7)], &[false, false], eye, head), vec![false, false], "boom {dist}, turned {deg}");
+            }
+        }
+        // a piece whose edge the line crosses: the eye is moved sideways 0.05 at a time and back; the line goes into the outline grown by 0.25 at x 5.75 and the piece stays hidden until it is clear of the outline grown by 0.4
+        let piece = Rect { lo: [6.0, 6.0], hi: [7.0, 8.0] };
+        let eye_at = |x: f32| Vec3::new(x, 1.86, 7.4);
+        let mut state = [false];
+        let mut changes = 0;
+        for x in [5.7f32, 5.78, 5.72, 5.78, 5.72, 5.7] {
+            let now = cut_pieces(&[(piece, 2.4)], &state, eye_at(x), head)[0];      // a tall unit: the line is under its top where it leaves the outline
+            changes += (now != state[0]) as usize;
+            state = [now];
+        }
+        assert!(changes == 1 && state[0], "{changes} changes for a step there and back (it goes once and stays)");
+    }
+
+    /// celadon-rooms-2: what stands inside a tall piece's outline (a plant on a cupboard) rides with it.
+    #[test]
+    fn a_thing_on_a_cupboard_goes_with_the_cupboard() {
+        use firered_native_prototype::rooms::Rect;
+        let cupboard = Rect { lo: [2.5, 11.5], hi: [3.5, 13.5] };
+        assert_eq!(ride_with(&[cupboard], &[[3.0, 12.0], [3.0, 10.0], [6.0, 12.]]), vec![Some(0), None, None]);
     }
 
     /// What a built room hides while it stands between the eye and RED, as `spawn_room` marks it (`CutWall`): each full-height wall run
