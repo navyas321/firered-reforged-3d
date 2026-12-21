@@ -452,7 +452,7 @@ def write_piece(mdl, texdir, tris, out, centre):
     V is written as glTF counts it, from the top; a room's own model, or another room's, counts V from the bottom too and is written as read: the game
     turns it (letsgo_material.rs picture_turn, PICTURES-FROM-THE-BOTTOM-1221).
     Read as the pack counts it, the Power Plant's boulder stood on the plain stone at the top of its picture: a plain grey block (BUG-94a3fac0)."""
-    piece_from_tris(mdl.m, texdir, tris, out, centre, v_from_bottom=mdl.folder == KIT)
+    piece_from_tris(mdl.m, texdir, tris, out, centre, v_from_bottom=mdl.folder == KIT, blend_rule=True)      # see-through-solid: a BlendMode 5 material is drawn as its picture is
 
 
 def kit_model_names(romfs):
