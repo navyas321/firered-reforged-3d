@@ -1521,9 +1521,11 @@ def water_on_tiles(tri, wet):
 
 def fence_fills_to_run(path, fm, ground):
     """route8-fence-bits (fence_run.to_run): a fence piece of the fills' file is cut at the cell edges and what lies over a cell one walks on goes; where the ground steps
-    across one placement (over 0.3) each part stands level on its own cell's ground. Returns the number of triangles cut or dropped."""
+    across one placement (over 0.3) each part stands level on its own cell's ground. A fill never stands past its own map's edge either (route7-saffron-piece: a Saffron
+    Connection fence stood a quarter tile over Route 7's cell (23, 7), 2.7 over its ground): a cell outside the map is no cell of the run. Returns the number of triangles
+    cut or dropped."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
-    return fence_run.to_run(path, lambda x, z: 0 <= x < w and 0 <= z < h and area_rules.walkable(fm, x, z), ground, lambda own: scenery_kinds.kind(own) == 'fence')
+    return fence_run.to_run(path, lambda x, z: not (0 <= x < w and 0 <= z < h) or area_rules.walkable(fm, x, z), ground, lambda own: scenery_kinds.kind(own) == 'fence')
 
 
 def fills_on_ways(fm, ground, ways, other_tris, fill_tris):
