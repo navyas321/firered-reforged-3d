@@ -15,7 +15,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Every Pokémon Center has its real healing machine** on the counter, and its wall monitor, first-aid box and upstairs machines are Let's Go's own.
 - **Trainers look like their own class.** Bird keepers, jugglers, cue balls, super nerds, burglars, gamers, tamers, psychics, painters and engineers each wear their own Let's Go model, on the map and in battle, instead of a shared walking picture.
 - **Setup no longer looks stuck.** It counts every map as it is made and its bar never goes back; the Brilliant Diamond step counts its Pokémon the same way.
-- **Installing and updating is faster.** The maps' water step runs on several maps at once, and files are read once instead of again for each map or person.
+- **Installing and updating is faster.** An update makes the maps it names side by side, a map that reads its neighbour starts as soon as the neighbour's edge is ready, the maps' water step runs on several maps at once, and files are read once instead of again for each map or person.
 - **Brilliant Diamond's Pokémon are made straight from your game files.** Setup no longer unpacks them first, so the step skips about ten minutes and about 12 GB of free disk. Setup asks for exactly the room the step needs, and its log lists the Pokémon it did not add again. Brilliant Diamond's flying Pokémon roam on their own when idle.
 
 **Maps**
@@ -24,6 +24,10 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **After an update the ground meets where two maps join.** An update that remade some maps could leave a step in the ground at the border; the neighbours are remade too, among them Treasure Beach and the Water Labyrinth.
 - **Ground meets at the borders between maps** within a step, so the roads that cross a map border, such as Saffron City's connection roads and the Indigo Plateau, no longer end in a cliff.
 - **Fences stand whole.** A fence cell shows a fence with its rails, not a lone post, on 43 maps, and the fence is one line where FireRed has one.
+- **Viridian Forest's trees keep their leaves over their trunks.** Trunks no longer stand bare above the crowns and end flat against the sky.
+- **No sky through open cliff edges.** A wall now runs down from a shelf of ground whose edge was open, so the patch of sky beside Route 4's cave gate, and the same gap on other maps, is closed.
+- **The Sevii islands' cliffs stand in the sea, and the camera stays out of their rock.** The cliff side beside water goes down to the sea bed, the islands have a sloped shore and a sea bed in their own rock, and Mount Ember's summit is drawn with the same cliff.
+- **Shores and river beds are drawn right.** A river or pond bed wears the flat ground Let's Go draws under the water, not a cliff's brown stripes, and Two Island's canal no longer has bare brown sides.
 - **Water looks right at the S.S. Anne's dock and the Sevii harbours.** No foam panels with an outline over open water, no green wedge on the quay's corner, and the sea runs out to the horizon at the dock and on Route 19.
 - **The S.S. Anne's jetty and gangway have their planks.** Most of them were missing and ended in ragged cuts; the whole bridge is drawn now.
 - **Oak's Lab is the lab.** Its computer is a computer, its machine and window are the lab's own, and the hole in the outer wall beside the machine is closed. The Pewter Museum's stairs, counter and chair are in place.
@@ -72,7 +76,7 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - Game: The game can still pause for a moment as you cross from one map into the next: the pause is shorter than it was, but a short one can still show.
 - Story: The Icefall Cave's ice puzzle has not been walked through by a test run.
 - Story: Some of what comes after the credits has not been played through yet: the second League run, the Trainer Tower, ARTICUNO, Navel Rock and Birth Island, the Master Trainers and MELTAN.
-- Maps: 31 of 56 borders between outdoor maps still have a step in the ground height; the biggest, Route 21 into Cinnabar Island, is a step you can see.
+- Maps: Where some maps meet there is still a small step in the ground, at most a quarter of a tile: Route 14 to Route 15, Route 12 to Route 13, and Routes 5, 7 and 8 and Lavender beside the Saffron City connection.
 - Maps: In the Safari Zone you can step slightly into one fence base.
 - Maps: In the Safari Zone, two or three cells block you with nothing drawn there.
 
