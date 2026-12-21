@@ -10,5 +10,5 @@
   ],
   "changes": "Where two maps meet, the importer eased a border only until a player could walk over it (a step of 0.25) and stopped there, so six borders stood at 0.24 to 0.251 and a quarter-step could be seen across them. It now goes on to level the borders it moved, over the same three cells, wherever no ledge, stairs, water or drop of the ground itself holds the ground",
   "gains": "The ground at these maps' borders meets the neighbour's without a step",
-  "at": "1.3.1"
+  "at": "1.2.2"
 }
