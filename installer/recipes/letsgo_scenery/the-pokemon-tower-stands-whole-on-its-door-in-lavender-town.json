@@ -1,0 +1,9 @@
+{
+  "id": "the-pokemon-tower-stands-whole-on-its-door-in-lavender-town",
+  "areas": [
+    "lavender"
+  ],
+  "changes": "Lavender Town's Pokemon Tower is found by its own doorway (the node tower005_00_018, which no door row named) and set on FireRed's door at (18, 6) with all of its walls, front and back, in place of the stand-in house. No other entry of any map takes a different door: the node is in no other model.",
+  "gains": "the Tower stands in Lavender Town where FireRed has it, whole",
+  "at": "1.3.1"
+}
