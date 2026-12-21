@@ -136,6 +136,28 @@ pub(super) struct Art {
 /// D-562: one piece of the light that fills a way out of a room (a floor slab and an upright pane); the hour sets its colour.
 #[derive(Component)]
 pub(super) struct ExitLight;
+/// vp-room-exit-pane (G21): the upright pane of a way out, which stands at the opening's outer edge. `at` is its centre in the world and `out` the
+/// step from the mat to the opening (the way out): the pane is daylight to be seen from inside the room, looking out.
+#[derive(Component)]
+pub(super) struct ExitPane {
+    out: (f32, f32),
+}
+/// Whether the eye sees the pane of a way out: only from its inside. An eye beyond the pane (outside the room: the camera behind RED as he
+/// stands in the doorway) has the pane between it and RED, a bright block over him, so the pane is not drawn then; the floor slab of the
+/// same light stays (D-562's daylight on the floor).
+pub(super) fn exit_pane_seen(eye: Vec3, at: Vec3, out: (f32, f32)) -> bool {
+    (eye.x - at.x) * out.0 + (eye.z - at.z) * out.1 <= 0.
+}
+/// vp-room-exit-pane: each frame the pane of every way out is hidden while the camera stands beyond it (`exit_pane_seen`).
+pub(super) fn exit_pane_view(camera: Query<&GlobalTransform, With<SceneCamera>>, mut panes: Query<(&ExitPane, &GlobalTransform, &mut Visibility)>) {
+    let Some(eye) = camera.iter().next().map(|t| t.translation()) else { return };
+    for (pane, at, mut v) in panes.iter_mut() {
+        let want = if exit_pane_seen(eye, at.translation(), pane.out) { Visibility::Inherited } else { Visibility::Hidden };
+        if *v != want {
+            *v = want;
+        }
+    }
+}
 /// The material of every exit light (D-562): unlit and ADDED over what lies behind it, never a solid.
 fn exit_material() -> StandardMaterial {
     StandardMaterial { base_color: Color::srgb(1., 0.93, 0.72), unlit: true, alpha_mode: AlphaMode::Add, ..default() }
@@ -3441,6 +3463,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         let mut light = |at: Vec3, size: Vec3| c.spawn((geo(), ExitLight, Mesh3d(a.cube.clone()), MeshMaterial3d(a.mat_exit.clone()), Transform::from_translation(at + origin()).with_scale(size), NotShadowCaster)).id();
         light(Vec3::new(o.0 as f32, 0.02, o.1 as f32), Vec3::new(1., 0.04, 1.));
         let e = light(at, pane);
+        c.entity(e).insert(ExitPane { out: ((at.x - o.0 as f32) * 2., (at.z - o.1 as f32) * 2.) });
         // The pane of a way out in a full-height wall goes with that wall when the camera stands behind it (BUG-ded6b030: left standing
         // in the cut, it was a glowing sheet over RED).
         if firered_native_prototype::rooms::in_full_height_wall(plan, o) {
@@ -8391,6 +8414,20 @@ mod exit_light_tests {
         let mut q = bevy_world.query::<&Transform>();
         let n = q.iter(&bevy_world).filter(|t| (t.scale - Vec3::new(0.45, 0.015, 0.08)).abs().max_element() < 1e-6).count();
         assert_eq!(n, 0, "no wave mark floats over the water of an overlay map");
+    }
+
+    /// vp-room-exit-pane (G21): the camera behind RED in the doorway stands beyond the pane (the pane is at the opening's outer edge): the pane
+    /// is between it and him, so it is not drawn; from inside the room, looking out, it is. The Lab's way out (6, 11), the mat inside at (6, 10).
+    #[test]
+    fn the_pane_of_a_way_out_is_not_drawn_with_the_camera_outside_it() {
+        let out = (0., 1.);                                        // from the mat (6, 10) to the opening (6, 11)
+        let at = Vec3::new(6., 0.65, 11.5);                       // the pane, across the outer edge
+        assert!(!exit_pane_seen(Vec3::new(6., 2.4, 14.), at, out), "the camera behind RED in the doorway: the pane is between them");
+        assert!(exit_pane_seen(Vec3::new(6., 2.4, 7.), at, out), "from inside the room, looking out at the daylight");
+        assert!(exit_pane_seen(Vec3::new(6., 2.4, 11.5), at, out), "on the pane's own plane it is edge on, kept");
+        let west = (-1., 0.);                                      // a way out to the west: the pane at x = 4.5 over an opening at x = 5
+        assert!(!exit_pane_seen(Vec3::new(2., 2., 6.), Vec3::new(4.5, 0.65, 6.), west));
+        assert!(exit_pane_seen(Vec3::new(9., 2., 6.), Vec3::new(4.5, 0.65, 6.), west));
     }
 
     /// vp-ledge-end (D-1273, G11): a ledge lip tapers to a point at each end of its drawn stretch, whole in the middle.
