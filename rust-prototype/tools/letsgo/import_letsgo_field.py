@@ -7010,9 +7010,9 @@ def keep_entries(base, made):
 
 def map_files(out, mid):
     """The files of one map in `out`: what this importer writes for it (<map>_<n>.glb, _fills.glb, _things.glb, _height.json, _kept.json,
-    _walls.json, and 1.3.0's _border.glb; the map's name alone before the underscore, so route2 is not route24 and viridian is not viridian_forest) and the files its
+    _walls.json, and 1.3.0's border file (map name + _border + .glb); the map's name alone before the underscore, so route2 is not route24 and viridian is not viridian_forest) and the files its
     scenery.json entry names (its scenes, heights and kept file)."""
-    mine = re.compile('^' + re.escape(mid) + r'_(\d+\.glb|fills\.glb|things\.glb|height\.json|kept\.json|walls\.json|border\.glb)$')      # border.glb: 1.3.0's <map>_border.glb, no rule writes it now (held-stack-2)
+    mine = re.compile('^' + re.escape(mid) + r'_(\d+\.glb|fills\.glb|things\.glb|height\.json|kept\.json|walls\.json|border\.glb)$')      # border.glb: 1.3.0's border file of the map, no rule writes it now (held-stack-2)
     found = {f for f in os.listdir(out) if mine.match(f)}
     path = os.path.join(out, 'scenery.json')
     entry = json.load(open(path, encoding='utf-8')).get(mid) if os.path.exists(path) else None
