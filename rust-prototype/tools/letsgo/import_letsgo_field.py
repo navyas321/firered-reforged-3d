@@ -5840,20 +5840,23 @@ class Cascade:
             for f in map_files(self.out, r):
                 shutil.move(os.path.join(self.out, f), os.path.join(self.held, r, f))
 
-    def differs(self, reader, nb):
-        """Whether what `reader` reads of `nb` (made again in this run, its files in `out`) differs from what the folder held before the run."""
+    def differs(self, reader, nb, snapshot=None):
+        """Whether what `reader` reads of `nb` (made again in this run, its files in `out`) differs from what the folder held before the run.
+        `snapshot`: the folder of the part still making `nb` with its edge final (EDGE-EARLY): its `<nb>_edge.json` and `<nb>_kept.json` are the files read."""
         for kind in reads_of(reader, nb, self.maps):
             if kind == 'height':
+                if snapshot and self.wet.get(nb):
+                    return True      # the wet rules raise cells after the readers read: no view of the snapshot stands for it; made again (never fewer files)
                 if self.wet.get(nb):
                     # cells raised after its readers read it: what they read is not in the folder; unless a run with the cache kept the view they took
                     if self.signatures is None or not self.same_signature(reader, nb):
                         return True
                     continue
                 old = read_json_or_none(os.path.join(self.before, nb + '_height.json'))
-                new = read_json_or_none(os.path.join(self.out, nb + '_height.json'))
+                new = read_json_or_none(os.path.join(snapshot, nb + '_edge.json') if snapshot else os.path.join(self.out, nb + '_height.json'))
                 if height_view(reader, nb, self.maps, old) != height_view(reader, nb, self.maps, new):
                     return True
-            elif read_json_or_none(os.path.join(self.before, nb + '_kept.json')) != read_json_or_none(os.path.join(self.out, nb + '_kept.json')):
+            elif read_json_or_none(os.path.join(self.before, nb + '_kept.json')) != read_json_or_none(os.path.join(snapshot or self.out, nb + '_kept.json')):
                 return True
         return False
 
@@ -5890,14 +5893,15 @@ class Cascade:
         self.signatures.save()
         self.pending = {}
 
-    def keep(self, part, made):
-        """run_parts' `keep`: None when the part is made (a named map, or a reader whose reads changed), else why it is kept."""
+    def keep(self, part, made, snapshots=None):
+        """run_parts' `keep`: None when the part is made (a named map, or a reader whose reads changed), else why it is kept. `snapshots`
+        {map: folder of its running part}: maps in `made` whose edge is final but whose part has not ended."""
         if len(part) != 1 or part[0] not in self.readers:
             return None
         r = part[0]
         made = set(made) | self.released_made
         reads = [n for n in self.reads(r) if n in made or n in self.kept]
-        changed = [n for n in reads if n in made and self.differs(r, n)]
+        changed = [n for n in reads if n in made and self.differs(r, n, (snapshots or {}).get(n))]
         if changed:
             self.made_again.append(r)
             self.log(f'field: {r} is made again: what it reads of {", ".join(changed)} changed')
