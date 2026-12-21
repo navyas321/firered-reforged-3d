@@ -26,6 +26,28 @@ pub const TEXT_T_MS_SCRIPT2: &str = r#"Wow, I talked a lot today!\nAll righty, b
 pub const TEXT_REGISTER_SCRIPT1: &str = r#"A TRAINER's BAG has a bunch of\nnifty, convenient features!\pTake stuff in the KEY ITEMS\nPOCKET, for instance.\pYou can use a key item without\nopening the BAG every time.\pFor example, let's pretend I have\na TEACHY TV in my BAG.\pI can register it for instant use,\nand I'll show you how!\pAll righty, here goes!\pKeep your eyes glued to the sorta\nsuper POKé DUDE SHOW!"#;
 pub const TEXT_REGISTER_SCRIPT2: &str = r#"And now, your TEACHY TV is\nregistered.\pHow do you use it?\nWell, here's how it works.\pOnce an item in the KEY ITEMS\nPOKCET is registered, you can use\lit by pressing SELECT.\pSo, you've given yourself\none-touch access to TEACHY TV.\pAll it takes for you to see me is\npressing one button!\pThat kind of attention is a little\nembarrassing!\pAll righty, be seeing you!\pRemember, TRAINERS, a good deed\na day brings happiness to stay!"#;
 
+// The POKe DUDE's voice-over texts of the four battle lessons (data/text/pokedude.inc), generated from the reference file.
+pub const TEXT_PD_SPEEDIER_BATTLER_GOES_FIRST: &str = r#"POKé DUDE: The speedier of the\nbattlers gets to attack first."#;
+pub const TEXT_PD_MY_RATTATA_FASTER_THAN_PIDGEY: &str = r#"It looks like my RATTATA was\nfaster than the PIDGEY."#;
+pub const TEXT_PD_BATTLERS_TAKE_TURNS_ATTACKING: &str = r#"The battlers take turns attacking\nand reducing each other's HP."#;
+pub const TEXT_PD_MY_RATTATA_WON_GETS_E_X_P: &str = r#"My RATTATA reduced the foe's HP\nto zero, so it wins!\pThe POKéMON that took part in the\nbattle get EXP. Points.\pWhen a POKéMON collects enough\nEXP. Points, it levels up.\pLeveling up makes your POKéMON\nstronger than before."#;
+pub const TEXT_PD_UH_OH_RATTATA_POISONED: &str = r#"POKé DUDE: Uh-oh…\nMy RATTATA has been poisoned…\pIf a POKéMON is poisoned, it loses\nHP steadily."#;
+pub const TEXT_PD_HEAL_STATUS_RIGHT_AWAY: &str = r#"If a POKéMON develops a status\nproblem, heal it right away."#;
+pub const TEXT_PD_USING_ITEM_TAKES_TURN: &str = r#"Using an item on a POKéMON uses\nup one turn, though.\pNow, it's the opponent's turn!"#;
+pub const TEXT_PD_YAY_WE_MANAGED_TO_WIN: &str = r#"Yay!\nWe managed to win!"#;
+pub const TEXT_PD_WATER_NOT_VERY_EFFECTIVE_AGAINST_GRASS: &str = r#"POKé DUDE: The move BUBBLE is\na WATER-type attack.\pThe targeted ODDISH is a\nGRASS/POISON-type POKéMON.\pThe WATER-type attack is absorbed\nby the GRASS-type POKéMON…\pAs a result, the move becomes not\nvery effective, and inflicts only\lhalf the usual damage."#;
+pub const TEXT_PD_GRASS_EFFECTIVE_AGAINST_WATER: &str = r#"Uh-oh, this is not good!\pThe ABSORB attack you just saw\nis a GRASS-type move.\pPOLIWAG is a WATER-type POKéMON.\pSo, ABSORB becomes super\neffective, doubling the damage."#;
+pub const TEXT_PD_LETS_TRY_SHIFTING_MONS: &str = r#"It's not going to be easy to win\nwith this matchup…\pLet's try shifting POKéMON!"#;
+pub const TEXT_PD_SHIFTING_USES_TURN: &str = r#"Shifting POKéMON in and out uses\nup one turn.\pNow, it's the opponent's turn."#;
+pub const TEXT_PD_BUTTERFREE_DOUBLE_RESISTS_GRASS: &str = r#"BUTTERFREE is a BUG/FLYING-type\nPOKéMON.\pAgainst this POKéMON, a GRASS-\ntype attack…\p…inflicts only half the usual\ndamage on a BUG-type POKéMON…\p…And, it also causes only half the\ndamage on a FLYING-type POKéMON.\pTherefore, BUTTERFREE, being a\nBUG/FLYING POKéMON, only takes\lone quarter of the usual damage."#;
+pub const TEXT_PD_BUTTERFREE_GOOD_AGAINST_ODDISH: &str = r#"ODDISH is a GRASS/POISON-type\nPOKéMON.\pA FLYING- or PSYCHIC-type attack\nis super effective against it.\pOne of those types of attacks will\ninflict double the usual damage.\pOkay, here we go!"#;
+pub const TEXT_PD_YEAH_WE_WON: &str = r#"Yeah!\nWe won!"#;
+pub const TEXT_PD_WEAKEN_MON_BEFORE_CATCHING: &str = r#"POKé DUDE: When you're trying to\ncatch a POKéMON, don't throw any\lPOKé BALLS right away.\pFirst, you need to weaken it by\nreducing its HP."#;
+pub const TEXT_PD_BEST_IF_TARGET_STATUSED: &str = r#"Okay, that should be good enough.\pBut, if it's possible, it would be\nbest if the target has a status\lproblem.\pFor instance, it would be easier\nto catch if it were asleep or\lparalyzed."#;
+pub const TEXT_PD_CANT_DOUBLE_UP_ON_STATUS: &str = r#"This will make the POKéMON a lot\neasier to catch!\pOh, yes. If you paralyze a\nPOKéMON, you can't make it fall\lasleep on top of paralysis.\pIn other words, you can't double\nup status problems, okay?"#;
+pub const TEXT_PD_LET_ME_THROW_BALL: &str = r#"Okay!\nLet me throw my POKé BALL!"#;
+pub const TEXT_PD_PICK_BEST_KIND_OF_BALL: &str = r#"Before you throw a POKé BALL,\nconsider the condition and the\ltype of POKéMON, and pick the kind\lof BALL that would work best."#;
+
 /// The lessons, in the order of the list (TTVSCR_*).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lesson { Battle, Status, Matchups, Catching, Tms, Register }
@@ -89,6 +111,230 @@ pub fn party(lesson: Lesson) -> Option<&'static [Mon]> {
     }
 }
 
+
+/// What the controller is asked to do (the battle commands the voice-over table names, battle_controller_pokedude.c 2146-2320): the
+/// player's action menu, move menu, party menu and bag opening; the strings the battle prints that the table waits for (the foe used a
+/// move, the player's Pokemon gained EXP, the foe is fast asleep); the end of the battle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cmd { Action, Move, Pokemon, Bag, FoeUsedMove, GainedExp, FoeAsleep, End }
+
+/// One header of a lesson's voice-over table: the command it waits for and its text (None: the C's callback is NULL, it passes with no text).
+pub struct Header { pub cmd: Cmd, pub text: Option<&'static str> }
+
+/// What the POKe DUDE's player does at a menu (the action cursor of sInputScripts_ChooseAction: 0 FIGHT, 1 BAG, 2 POKeMON).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice { Fight, Item, Switch }
+
+/// A battle lesson's whole script: its voice-over table, the player's action at each menu, and the move slot each side picks at each move menu
+/// (the player's, the foe's); every list starts again at its first row after its last (PokedudeSimulateInputChooseMove: cursor 255).
+pub struct Script { pub headers: &'static [Header], pub actions: &'static [Choice], pub moves: &'static [(usize, usize)] }
+
+/// How long a menu stays up before its scripted press: the C's delay of 64 frames (the cursor moves at half of it).
+pub const MENU_FRAMES: u32 = 64;
+
+const fn h(cmd: Cmd, text: &'static str) -> Header { Header { cmd, text: Some(text) } }
+const fn quiet(cmd: Cmd) -> Header { Header { cmd, text: None } }
+
+static SCRIPT_BATTLE: Script = Script {
+    headers: &[h(Cmd::Action, TEXT_PD_SPEEDIER_BATTLER_GOES_FIRST), h(Cmd::FoeUsedMove, TEXT_PD_MY_RATTATA_FASTER_THAN_PIDGEY), h(Cmd::Action, TEXT_PD_BATTLERS_TAKE_TURNS_ATTACKING), h(Cmd::GainedExp, TEXT_PD_MY_RATTATA_WON_GETS_E_X_P)],
+    actions: &[Choice::Fight],
+    moves: &[(2, 2)],
+};
+static SCRIPT_STATUS: Script = Script {
+    headers: &[quiet(Cmd::Action), h(Cmd::Action, TEXT_PD_UH_OH_RATTATA_POISONED), h(Cmd::Bag, TEXT_PD_HEAL_STATUS_RIGHT_AWAY), h(Cmd::FoeUsedMove, TEXT_PD_USING_ITEM_TAKES_TURN), h(Cmd::GainedExp, TEXT_PD_YAY_WE_MANAGED_TO_WIN)],
+    actions: &[Choice::Fight, Choice::Item, Choice::Fight],
+    moves: &[(2, 2), (2, 0), (2, 0)],
+};
+static SCRIPT_MATCHUPS: Script = Script {
+    headers: &[h(Cmd::FoeUsedMove, TEXT_PD_WATER_NOT_VERY_EFFECTIVE_AGAINST_GRASS), h(Cmd::Action, TEXT_PD_GRASS_EFFECTIVE_AGAINST_WATER), h(Cmd::Pokemon, TEXT_PD_LETS_TRY_SHIFTING_MONS), h(Cmd::FoeUsedMove, TEXT_PD_SHIFTING_USES_TURN), h(Cmd::Action, TEXT_PD_BUTTERFREE_DOUBLE_RESISTS_GRASS), h(Cmd::Move, TEXT_PD_BUTTERFREE_GOOD_AGAINST_ODDISH), h(Cmd::GainedExp, TEXT_PD_YEAH_WE_WON)],
+    actions: &[Choice::Fight, Choice::Switch, Choice::Fight],
+    moves: &[(2, 0), (0, 0), (0, 0)],
+};
+static SCRIPT_CATCHING: Script = Script {
+    headers: &[h(Cmd::Action, TEXT_PD_WEAKEN_MON_BEFORE_CATCHING), quiet(Cmd::Action), h(Cmd::Action, TEXT_PD_BEST_IF_TARGET_STATUSED), h(Cmd::FoeAsleep, TEXT_PD_CANT_DOUBLE_UP_ON_STATUS), h(Cmd::Bag, TEXT_PD_LET_ME_THROW_BALL), h(Cmd::End, TEXT_PD_PICK_BEST_KIND_OF_BALL)],
+    actions: &[Choice::Fight, Choice::Fight, Choice::Item],
+    moves: &[(0, 2), (2, 2)],
+};
+
+/// The script of a battle lesson (None for TMs and REGISTER, which have no battle).
+pub fn script(lesson: Lesson) -> Option<&'static Script> {
+    match lesson {
+        Lesson::Battle => Some(&SCRIPT_BATTLE),
+        Lesson::Status => Some(&SCRIPT_STATUS),
+        Lesson::Matchups => Some(&SCRIPT_MATCHUPS),
+        Lesson::Catching => Some(&SCRIPT_CATCHING),
+        Lesson::Tms | Lesson::Register => None,
+    }
+}
+
+/// A battle lesson as it plays: where it is in its tables (HandlePokedudeVoiceoverEtc's pdMessageNo, the action and move indexes of
+/// gPokedudeBattlerStates). Every command of the battle goes through `cue`; every menu asks `choice`, `own_move` and `foe_move`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Run { pub lesson: Lesson, header: usize, menus: usize, own: usize, foe: usize }
+
+impl Run {
+    pub fn new(lesson: Lesson) -> Option<Run> {
+        script(lesson).map(|_| Run { lesson, header: 0, menus: 0, own: 0, foe: 0 })
+    }
+    fn script(&self) -> &'static Script {
+        script(self.lesson).expect("a battle lesson")
+    }
+    /// A battle command: the voice-over it prints when it is the next header's (a header with no text passes with none; any other command
+    /// is not the table's and changes nothing).
+    pub fn cue(&mut self, cmd: Cmd) -> Option<&'static str> {
+        let header = self.script().headers.get(self.header)?;
+        if header.cmd != cmd {
+            return None;
+        }
+        self.header += 1;
+        header.text
+    }
+    /// The action pressed at the next menu (past the script's last row: FIGHT, as the C's cursor 4 repeats the first row of the one-row script).
+    pub fn choice(&mut self) -> Choice {
+        let c = self.script().actions.get(self.menus).copied().unwrap_or(Choice::Fight);
+        self.menus += 1;
+        c
+    }
+    /// The move slot the player picks at its next move menu: the rows go round.
+    pub fn own_move(&mut self) -> usize {
+        let rows = self.script().moves;
+        let slot = rows[self.own % rows.len()].0;
+        self.own += 1;
+        slot
+    }
+    /// The move slot the foe picks at its move menu, asked once every turn: its rows go round as the player's do.
+    pub fn foe_move(&mut self) -> usize {
+        let rows = self.script().moves;
+        let slot = rows[self.foe % rows.len()].1;
+        self.foe += 1;
+        slot
+    }
+}
+
+/// A voice-over text as the pages the battle text box prints: "\p" ends a page, "\n" and "\l" break a line.
+pub fn pages(text: &str) -> Vec<String> {
+    text.split("\\p").map(|p| p.replace("\\n", "\n").replace("\\l", "\n")).collect()
+}
+
+
+/// The nature numbers (include/constants/pokemon.h NATURE_*), a personality's nature being its value modulo 25.
+const NATURES: [&str; 25] = ["HARDY", "LONELY", "BRAVE", "ADAMANT", "NAUGHTY", "BOLD", "DOCILE", "RELAXED", "IMPISH", "LAX", "TIMID", "HASTY", "SERIOUS", "JOLLY", "NAIVE", "MODEST", "MILD", "QUIET", "BASHFUL", "RASH", "CALM", "GENTLE", "SASSY", "CAREFUL", "QUIRKY"];
+
+/// One Pokemon of a lesson made as InitPokedudePartyAndOpponent makes it (battle_controller_pokedude.c 2325-2420: CreateMonWithNature at its
+/// level, then its four moves with full PP, male): personalities are drawn until the nature and the gender come out as the table says.
+pub fn make_pokemon(data: &firered_native_prototype::core::Data, rng: &mut firered_native_prototype::core::Rng, mon: &Mon) -> Result<firered_native_prototype::core::Pokemon, String> {
+    use firered_native_prototype::{breeding, core::{OtId, Pokemon}};
+    let species = data.id(mon.species)?;
+    let nature = NATURES.iter().position(|n| mon.nature.strip_prefix("NATURE_") == Some(*n)).ok_or("unknown nature")? as u32;
+    let mut made = None;
+    for _ in 0..4096 {
+        let personality = rng.next32();
+        let male = breeding::gender_of(data, species, 0, personality) == breeding::Gender::Male;
+        if personality % 25 == nature && male == mon.male {
+            made = Some(Pokemon::create(data, rng, species, mon.level, 32, Some(personality), OtId::Player, 0)?);
+            break;
+        }
+    }
+    let mut made = made.ok_or("no personality of that nature and gender")?;
+    made.moves = [0; 4];
+    made.pp = [0; 4];
+    made.pp_bonuses = 0;
+    for (slot, name) in mon.moves.iter().enumerate() {
+        if *name == "MOVE_NONE" {
+            continue;
+        }
+        let id = data.id(name)?;
+        made.moves[slot] = id;
+        made.pp[slot] = data.max_pp(id, 0, slot);
+    }
+    Ok(made)
+}
+
+/// The lesson's party for each side: the player's Pokemon in their order, and the opponent.
+pub fn make_sides(data: &firered_native_prototype::core::Data, rng: &mut firered_native_prototype::core::Rng, lesson: Lesson) -> Result<(Vec<firered_native_prototype::core::Pokemon>, firered_native_prototype::core::Pokemon), String> {
+    let mons = party(lesson).ok_or("a lesson with no battle")?;
+    let mut own = Vec::new();
+    let mut foe = None;
+    for m in mons {
+        let made = make_pokemon(data, rng, m)?;
+        if m.player { own.push(made) } else { foe = Some(made) }
+    }
+    Ok((own, foe.ok_or("no opponent")?))
+}
+
+/// What the lesson flow asks the field to show now.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Out {
+    /// A text box with these pages (the POKe DUDE speaking); A goes on.
+    Say(Vec<String>),
+    /// The list of lessons: its lines and where the cursor is; the answer is the row (CANCEL, or B, leaves).
+    List { lines: Vec<&'static str>, cursor: usize },
+    /// This lesson's battle is to be played; `battle_over` goes on.
+    Battle(Lesson),
+    /// The TEACHY TV is turned off.
+    Done,
+}
+
+/// Where the flow is: the greeting and lesson's first text, the lesson (a battle, or its demonstration text), its last text, the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step { List, Intro(Lesson), Lesson(Lesson), Outro(Lesson), Off }
+
+/// The TEACHY TV as FireRed's screen plays it (teachy_tv.c): the list, a lesson (the greeting and its first text, the battle or the text
+/// lessons' own lines, its last text), and back to the list on that lesson. The BAG demonstrations of the TMs and REGISTER lessons are not played:
+/// their texts are said as they are.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Flow { has_tm_case: bool, step: Step, cursor: usize }
+
+impl Flow {
+    pub fn new(has_tm_case: bool) -> Flow {
+        Flow { has_tm_case, step: Step::List, cursor: 0 }
+    }
+    pub fn out(&self) -> Out {
+        match self.step {
+            Step::List => Out::List { lines: rows(self.has_tm_case).iter().map(|r| r.line).collect(), cursor: self.cursor },
+            Step::Intro(l) => Out::Say(pages(&format!("{}{}", TEXT_POKEDUDE_SAYS_HELLO, texts(l).0))),
+            Step::Lesson(l) => match l {
+                Lesson::Tms => Out::Say(pages(&format!("{}\\p{}", TEXT_T_M_TYPES, TEXT_READ_T_M_DESCRIPTION))),
+                Lesson::Register => Out::Say(Vec::new()),
+                _ => Out::Battle(l),
+            },
+            Step::Outro(l) => Out::Say(pages(texts(l).1)),
+            Step::Off => Out::Done,
+        }
+    }
+    /// A text box was read to its end (a lesson with no text of its own passes at once).
+    pub fn said(&mut self) {
+        self.step = match self.step {
+            Step::Intro(l) => Step::Lesson(l),
+            Step::Lesson(l) => Step::Outro(l),
+            Step::Outro(l) => {
+                self.cursor = rows(self.has_tm_case).iter().position(|r| r.lesson == Some(l)).unwrap_or(0);
+                Step::List
+            }
+            other => other,
+        };
+        if matches!(self.out(), Out::Say(p) if p.is_empty()) {
+            self.said();
+        }
+    }
+    /// The list was answered with this row (None: B).
+    pub fn answer(&mut self, row: Option<usize>) {
+        if self.step != Step::List {
+            return;
+        }
+        self.step = match row.and_then(|r| rows(self.has_tm_case).get(r).map(|r| r.lesson)) {
+            Some(Some(l)) => Step::Intro(l),
+            _ => Step::Off,
+        };
+    }
+    /// The lesson's battle is over (or could not be played): its last text follows.
+    pub fn battle_over(&mut self) {
+        if let Step::Lesson(l) = self.step {
+            self.step = Step::Outro(l);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,5 +368,124 @@ mod tests {
         }
         assert!(TEXT_POKEDUDE_SAYS_HELLO.starts_with("Hey, all you TRAINERS out there!"));
         assert!(TEXT_REGISTER_SCRIPT2.contains("pressing SELECT"));
+    }
+
+    #[test]
+    fn the_voice_over_fires_in_the_tables_order_and_only_on_its_command() {
+        let mut r = Run::new(Lesson::Battle).unwrap();
+        assert_eq!(r.cue(Cmd::FoeUsedMove), None, "the first header waits for the menu, not for the foe's move");
+        assert_eq!(r.cue(Cmd::Action), Some(TEXT_PD_SPEEDIER_BATTLER_GOES_FIRST));
+        assert_eq!(r.cue(Cmd::Action), None, "the second header is the foe's move");
+        assert_eq!(r.cue(Cmd::FoeUsedMove), Some(TEXT_PD_MY_RATTATA_FASTER_THAN_PIDGEY));
+        assert_eq!(r.cue(Cmd::Action), Some(TEXT_PD_BATTLERS_TAKE_TURNS_ATTACKING));
+        assert_eq!(r.cue(Cmd::GainedExp), Some(TEXT_PD_MY_RATTATA_WON_GETS_E_X_P));
+        assert_eq!(r.cue(Cmd::GainedExp), None, "the table is used up");
+        // A header whose callback is NULL passes with no text and the next one is waited for.
+        let mut s = Run::new(Lesson::Status).unwrap();
+        assert_eq!(s.cue(Cmd::Action), None);
+        assert_eq!(s.cue(Cmd::Action), Some(TEXT_PD_UH_OH_RATTATA_POISONED));
+        let mut c = Run::new(Lesson::Catching).unwrap();
+        assert_eq!(c.cue(Cmd::Action), Some(TEXT_PD_WEAKEN_MON_BEFORE_CATCHING));
+        assert_eq!(c.cue(Cmd::Action), None);
+        assert_eq!(c.cue(Cmd::Action), Some(TEXT_PD_BEST_IF_TARGET_STATUSED));
+        assert_eq!(Run::new(Lesson::Tms), None);
+    }
+
+    #[test]
+    fn the_scripted_menus_choose_what_the_c_scripts_choose() {
+        let mut m = Run::new(Lesson::Matchups).unwrap();
+        assert_eq!([m.choice(), m.choice(), m.choice(), m.choice()], [Choice::Fight, Choice::Switch, Choice::Fight, Choice::Fight]);
+        let mut st = Run::new(Lesson::Status).unwrap();
+        assert_eq!([st.choice(), st.choice(), st.choice()], [Choice::Fight, Choice::Item, Choice::Fight]);
+        let mut ca = Run::new(Lesson::Catching).unwrap();
+        assert_eq!([ca.choice(), ca.choice(), ca.choice()], [Choice::Fight, Choice::Fight, Choice::Item]);
+        let mut b = Run::new(Lesson::Battle).unwrap();
+        assert!((0..5).all(|_| b.choice() == Choice::Fight));
+        // The move rows go round, the player's and the foe's each by their own count (the foe picks every turn, the player only when it fights).
+        let mut s = Run::new(Lesson::Status).unwrap();
+        assert_eq!((0..4).map(|_| s.own_move()).collect::<Vec<_>>(), vec![2, 2, 2, 2]);
+        assert_eq!((0..4).map(|_| s.foe_move()).collect::<Vec<_>>(), vec![2, 0, 0, 2]);
+        let mut c = Run::new(Lesson::Catching).unwrap();
+        assert_eq!(((c.own_move(), c.foe_move()), (c.own_move(), c.foe_move()), (c.own_move(), c.foe_move())), ((0, 2), (2, 2), (0, 2)));
+    }
+
+    #[test]
+    fn a_voice_over_prints_as_pages() {
+        let p = pages(TEXT_PD_MY_RATTATA_WON_GETS_E_X_P);
+        assert_eq!(p.len(), 4);
+        assert_eq!(p[0], "My RATTATA reduced the foe's HP\nto zero, so it wins!");
+        assert_eq!(pages(TEXT_PD_YEAH_WE_WON), vec!["Yeah!\nWe won!".to_string()]);
+        assert_eq!(pages(TEXT_PD_WATER_NOT_VERY_EFFECTIVE_AGAINST_GRASS).last().unwrap(), "As a result, the move becomes not\nvery effective, and inflicts only\nhalf the usual damage.");
+    }
+
+    #[test]
+    fn every_voice_over_text_is_the_reference_files() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("reference/pokefirered/data/text/pokedude.inc");
+        let Ok(src) = std::fs::read_to_string(path) else { return };
+        // The text of a label: its .string lines joined, "$" dropped; compared with the table's texts by their pages.
+        let strings: Vec<String> = src.split("::\n").skip(1).map(|b| b.lines().take_while(|l| l.trim_start().starts_with(".string")).map(|l| l.trim().trim_start_matches(".string \"").trim_end_matches('"').to_string()).collect::<String>().trim_end_matches('$').to_string()).collect();
+        for lesson in [Lesson::Battle, Lesson::Status, Lesson::Matchups, Lesson::Catching] {
+            for header in script(lesson).unwrap().headers.iter().filter_map(|h| h.text) {
+                assert!(strings.iter().any(|s| s == header), "{header}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_flow_runs_the_list_a_lesson_and_back_to_the_list_on_it() {
+        let mut f = Flow::new(true);
+        assert!(matches!(f.out(), Out::List { cursor: 0, ref lines } if lines.len() == 7));
+        f.answer(Some(2));
+        let Out::Say(p) = f.out() else { panic!("{:?}", f.out()) };
+        assert!(p[0].starts_with("Hey, all you TRAINERS out there!") && p.last().unwrap().ends_with("super\nPOKé DUDE SHOW!"), "{p:?}");
+        f.said();
+        assert_eq!(f.out(), Out::Battle(Lesson::Matchups));
+        f.battle_over();
+        assert!(matches!(f.out(), Out::Say(ref p) if p[0].starts_with("Is it possible to launch an attack")));
+        f.said();
+        assert!(matches!(f.out(), Out::List { cursor: 2, .. }), "back on the lesson it showed");
+        f.answer(Some(6));
+        assert_eq!(f.out(), Out::Done);
+        let mut g = Flow::new(false);
+        g.answer(None);
+        assert_eq!(g.out(), Out::Done, "B leaves");
+        let mut h = Flow::new(false);
+        h.answer(Some(4));
+        assert_eq!(h.out(), Out::Done, "row 4 is CANCEL without the TM CASE");
+    }
+
+    #[test]
+    fn the_text_lessons_have_no_battle_and_register_goes_straight_to_its_last_text() {
+        let mut f = Flow::new(true);
+        f.answer(Some(4));
+        f.said();
+        assert!(matches!(f.out(), Out::Say(ref p) if p[0].starts_with("POKé DUDE: NORMAL, WATER, GRASS")));
+        f.said();
+        assert!(matches!(f.out(), Out::Say(ref p) if p[0].starts_with("Wow, I talked a lot today!")));
+        let mut r = Flow::new(true);
+        r.answer(Some(5));
+        r.said();
+        assert!(matches!(r.out(), Out::Say(ref p) if p[0].starts_with("And now, your TEACHY TV is")), "{:?}", r.out());
+    }
+
+    #[test]
+    fn the_lessons_pokemon_are_made_as_the_table_says() {
+        let data = firered_native_prototype::core::Data::source();
+        let mut rng = firered_native_prototype::core::Rng { state: 0x1234, calls: 0 };
+        for lesson in [Lesson::Battle, Lesson::Status, Lesson::Matchups, Lesson::Catching] {
+            let (own, foe) = make_sides(&data, &mut rng, lesson).unwrap();
+            let table = party(lesson).unwrap();
+            assert_eq!(own.len(), table.iter().filter(|m| m.player).count());
+            let all: Vec<_> = own.iter().chain(std::iter::once(&foe)).zip(table.iter().filter(|m| m.player).chain(table.iter().filter(|m| !m.player))).collect();
+            for (made, want) in all {
+                assert_eq!(made.species, data.id(want.species).unwrap());
+                assert_eq!(made.level, want.level, "{}", want.species);
+                assert_eq!(made.personality % 25, NATURES.iter().position(|n| want.nature.ends_with(n)).unwrap() as u32);
+                let moves: Vec<_> = want.moves.iter().filter(|m| **m != "MOVE_NONE").map(|m| data.id(m).unwrap()).collect();
+                assert_eq!(made.moves.iter().copied().filter(|m| *m != 0).collect::<Vec<_>>(), moves);
+                assert!(made.pp.iter().zip(made.moves).all(|(pp, m)| (m == 0) == (*pp == 0)));
+                assert!(made.hp > 0);
+            }
+        }
     }
 }
