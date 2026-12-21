@@ -1843,6 +1843,41 @@ def tall_trunk_plan(parts, ground=None):
     return line, [t for p in trunks for _, t in p['tris'] if max(v[1] for v in t) > line]
 
 
+BARE_REACH = 1.5       # forest-crownless (BUG-36ea3b24): tiles; a leaf triangle this near a trunk's cut top is its crown
+
+
+def bare_trunk(t, fm, ground, lift=None, thing_dy=None):
+    """forest-crownless (BUG-36ea3b24): the cells of a tree (a `things` item) whose trunk stands over its crown line (`tall_trunk_plan`) and ends BARE: no leaf triangle
+    has a corner within BARE_REACH of the point over the trunk's middle at the cut line, and every cell the trunk stands on (`standing_samples_of`: all of them for a
+    thick trunk) is a cell FireRed blocks. The tree is then taken out whole and its cells are tree cells for the fill (the map's own tree is planted there). None for
+    a tree that is not such a trunk: a crown at the top, a trunk that is not tall, a cell one walks on under it (that tree is left to the other rules)."""
+    if t['kind'] != 'tree':
+        return None
+    dy = thing_dy(t) if thing_dy is not None else 0.0
+    line, tall = tall_trunk_plan(t['parts'], lambda x, z: ground(x, z) - dy)
+    if line is None or not tall:
+        return None
+    trunks = [p for p in t['parts'] if p['kind'] == 'tree' and _is_trunk(p)]
+    pts = [v for p in trunks for _, tri in p['tris'] for v in tri]
+    cx, cz = sum(v[0] for v in pts) / len(pts), sum(v[2] for v in pts) / len(pts)
+    for p in t['parts']:
+        if p['kind'] != 'tree' or _is_trunk(p):
+            continue
+        if any(math.dist(v, (cx, line, cz)) <= BARE_REACH for _, tri in p['tris'] for v in tri):
+            return None
+    # the cells the trunk's own box lies on by a quarter of the cell or more, and the cell of its middle (a trunk is a tube: its triangles are upright and stand on
+    # no samples of their own); a thick trunk that fills more than its cell gives all of them back
+    x0, x1, z0, z1 = min(v[0] for v in pts), max(v[0] for v in pts), min(v[2] for v in pts), max(v[2] for v in pts)
+    cells = {cell_of(cx, cz)}
+    for x in range(math.floor(x0 + 0.5), math.floor(x1 + 0.5) + 1):
+        for z in range(math.floor(z0 + 0.5), math.floor(z1 + 0.5) + 1):
+            if (min(x1, x + 0.5) - max(x0, x - 0.5)) * (min(z1, z + 0.5) - max(z0, z - 0.5)) >= 0.25:
+                cells.add((x, z))
+    if any(walkable(fm, x, z) for x, z in cells):
+        return None
+    return cells
+
+
 CARD_TRIANGLES = 8       # BUG-70e70b97: the most triangles of one leaf card (a folded quad has four); a joined group above it is a crown surface
 
 
@@ -2690,6 +2725,8 @@ def fill_kind(fm, x, z):
     """The kind of thing a blocking cell shows by FireRed's own tile (SF-6): a tree, a sign, a fence, else rock;
     a building's bare cells take a tree. R6: a blocked cell on a water's edge (a quay, a pier's side) takes a fence, never a boulder."""
     w = len(fm['tiles'][0])
+    if (x, z) in (fm.get('forced_tree_cells') or ()):
+        return 'tree'      # forest-crownless: the cell a bare trunk stood on (bare_trunk) is a tree cell whatever FireRed's tile is: the fill plants a tree there
     metatile = fm['cells'][z * w + x] & 0x3ff
     if metatile in set(fm.get('tree_metatiles') or []):
         return 'tree'
