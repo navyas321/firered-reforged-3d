@@ -2024,14 +2024,14 @@ def _hits(y, foot, g, top):
     return world_fit.HIGH < foot + y - g < top
 
 
-def reaches(fm, t, x, z, k, ground=None, taken=None, ways=(), ky=1.0):
+def reaches(fm, t, x, z, k, ground=None, taken=None, ways=(), ky=1.0, min_hit=None):
     """The cells one walks on that a thing placed at cell (x, z), scaled by k, stands on (SF-5a): half or more of the
     cell's samples hold its geometry between HIGH and head height above that cell's own ground, counted with what
     `taken` already holds there ({cell: samples}: the fills placed before it, so neighbours do not add up). A cell of
     `ways` (ways_in) counts whatever height the geometry is at above HIGH: a crown over a way in is in the way too."""
     ground = ground or (lambda x, z: 0.0)
     foot = ground(x, z)
-    half = world_fit.SUB * world_fit.SUB / 2
+    half = world_fit.SUB * world_fit.SUB / 2 if min_hit is None else min_hit      # min_hit: a fence rail, which stands on NO cell one walks on
     out = []
     for (dx, dz), pts in footprint(t, k, ky).items():
         cx, cz = x + dx, z + dz
@@ -2058,9 +2058,9 @@ def add_taken(fm, t, x, z, k, ground, taken, ways=(), ky=1.0):
                                                      if _hits(y, foot, g, top))
 
 
-def blocks_walk(fm, t, x, z, k, ground=None, taken=None, ways=(), ky=1.0):
+def blocks_walk(fm, t, x, z, k, ground=None, taken=None, ways=(), ky=1.0, min_hit=None):
     """Whether a thing placed at cell (x, z), scaled by k, stands on a cell one walks on (SF-5a)."""
-    return bool(reaches(fm, t, x, z, k, ground, taken, ways, ky))
+    return bool(reaches(fm, t, x, z, k, ground, taken, ways, ky, min_hit))
 
 def fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0, strict=False, more=None, mound=()):
     global _STRICT_FILL
@@ -2108,6 +2108,11 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
     late = {}      # the last tier, once asked for: 'models' = (things_by_model, rocks_by_model), then {kind: pool}
     taken = {}
 
+    def late_models():
+        if 'models' not in late:
+            late['models'] = more()
+        return late['models']
+
     def late_pool(kind):
         if more is None:
             return []
@@ -2123,9 +2128,9 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
             order.setdefault(n, len(order))
         return sorted(pool, key=lambda s: (order[s[0]], math.hypot(s[1]['centre'][0] - x, s[1]['centre'][1] - z)))
 
-    def first(candidates, scales, x, z):
+    def first(candidates, scales, x, z, min_hit=None):
         return next(((n, t, k) for n, t in candidates for k in [cell_fit(t) * f for f in scales]
-                     if not blocks_walk(fm, t, x, z, k, ground, taken, ways)), None)
+                     if not blocks_walk(fm, t, x, z, k, ground, taken, ways, 1.0, min_hit)), None)
     mound_pools = {}
 
     def whole_rocks(models_):
@@ -2221,32 +2226,47 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                         parts=[list(q['key']) for q in t['parts']],
                         low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3))))
                     continue
-            if kind not in pools:
-                pools[kind] = _pool(kind, things_by_model, rocks_by_model, min_rock)
-            near = ranked(pools[kind], x, z)
-            chosen = first(near, FILL_SCALES, x, z)
-            far = []
-            if chosen is None and more is not None:
-                far = ranked(late_pool(kind), x, z)
-                chosen = first(far, FILL_SCALES, x, z)
-            if kind == 'fence' and not near and not far:
-                # G9: no model of any tier has a rail: the posts (a fence cell is never left open)
-                near = ranked(_pool(kind, things_by_model, rocks_by_model, min_rock, True), x, z)
-                if more is not None:
-                    if 'models' not in late:
-                        late['models'] = more()
-                    far = ranked(_pool(kind, late['models'][0], late['models'][1], min_rock, True), x, z)
-                chosen = first(near, FILL_SCALES, x, z) or first(far, FILL_SCALES, x, z)
-            if not near and not far:
-                out.append(dict(cell=[x, z], kind=kind, source=None))
-                continue
-            shrunk = chosen is None
-            intrudes = 0
-            if shrunk:
-                chosen = first(near, FILL_SHRINK, x, z) or first(far, FILL_SHRINK, x, z)
+            if kind == 'fence':
+                # G9: a fence cell takes a rail that stands on NO cell one walks on (a 1.0 to 1.5 rail centred on its cell reaches a quarter cell
+                # into its neighbours, and a walkable neighbour must have none of it: min_hit=1), at its size, then at 0.75; the posts only
+                # where no rail of any tier fits. Never a cell left open while any piece of fence exists.
+                chosen, shrunk, near, far = None, False, [], []
+                for posts_too in (False, True):
+                    near = ranked(_pool(kind, things_by_model, rocks_by_model, min_rock, posts_too), x, z)
+                    far = ranked(_pool(kind, late_models()[0], late_models()[1], min_rock, posts_too), x, z) if more is not None else []
+                    for scales, sh in ((FILL_SCALES, False), (FILL_SHRINK, True)):
+                        chosen = first(near, scales, x, z, 1) or first(far, scales, x, z, 1)
+                        if chosen is not None:
+                            shrunk = sh
+                            break
+                    if chosen is not None:
+                        break
+                if not near and not far:
+                    out.append(dict(cell=[x, z], kind=kind, source=None))
+                    continue
                 if chosen is None:
                     out.append(dict(cell=[x, z], kind=kind, source=None, dropped=True))
                     continue
+                intrudes = 0
+            else:
+                if kind not in pools:
+                    pools[kind] = _pool(kind, things_by_model, rocks_by_model, min_rock)
+                near = ranked(pools[kind], x, z)
+                chosen = first(near, FILL_SCALES, x, z)
+                far = []
+                if chosen is None and more is not None:
+                    far = ranked(late_pool(kind), x, z)
+                    chosen = first(far, FILL_SCALES, x, z)
+                if not near and not far:
+                    out.append(dict(cell=[x, z], kind=kind, source=None))
+                    continue
+                shrunk = chosen is None
+                intrudes = 0
+                if shrunk:
+                    chosen = first(near, FILL_SHRINK, x, z) or first(far, FILL_SHRINK, x, z)
+                    if chosen is None:
+                        out.append(dict(cell=[x, z], kind=kind, source=None, dropped=True))
+                        continue
             name, t, k = chosen
             add_taken(fm, t, x, z, k, ground, taken, ways)
             p = t['parts'][0]

@@ -930,3 +930,23 @@ def test_the_fence_fill_row_names_the_maps_whose_fills_were_posts_or_cards():
     assert row['at'] == '1.2.2'
     assert len(row['areas']) == 43 and {'route2', 'pewter', 'route3'} <= set(row['areas']), row['areas']
     assert not {'bond_bridge', 'green_path', 'two_island'} & set(row['areas']), 'maps whose fence fills are all rails do not change'
+
+
+def test_a_fence_rail_in_a_cell_never_stands_on_a_cell_one_walks_on():
+    # vp-small-pieces G9: a rail a cell and a fifth wide, centred on its cell, reaches a tenth of a cell into each neighbour; where that neighbour is
+    # walkable (a door, the way beside the run) the rail would stand on it. The fill takes the rail that fits the run's free length (one that lies
+    # along the run), and only if none fits, the post; the cell is never left open.
+    def bar(centre, along_x, long=0.6, thin=0.04):
+        x, z = centre
+        dx, dz = (long, thin) if along_x else (thin, long)
+        tri = ((x - dx, 0.0, z - dz), (x + dx, 1.0, z), (x, 1.0, z + dz))
+        return dict(kind='fence', key=(0, int(x * 100 + z + (1 if along_x else 2))), centre=centre, bbox=(x - dx, x + dx, z - dz, z + dz), tris=[('x', tri)], low=0.0, path='')
+    thing = lambda p_: dict(kind='fence', parts=[p_], centre=p_['centre'])
+    across = bar((3.0, 0.0), True)      # lies across the cell's row: a walkable cell on its left and right
+    along = bar((6.0, 0.0), False)      # lies along the column: reaches only the cells above and below, which are blocked
+    fm = made_map(['XXX', '.X.', 'XXX'], fence_metatiles=[7], cells=[0] * 4 + [7] + [0] * 4)
+    cover = [[1.0, 1.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 1.0]]
+    out = area_rules.fill(fm, cover, [('own', [thing(across), thing(along)])], [])
+    assert [o['source']['parts'] for o in out if o['cell'] == [1, 1]] == [[list(along['key'])]], out
+    only_across = area_rules.fill(fm, cover, [('own', [thing(across)])], [])
+    assert [o['source'] is not None for o in only_across if o['cell'] == [1, 1]] == [True], 'no rail fits: the cell still gets a piece, never open'
