@@ -4792,6 +4792,14 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             cut_mark = ground_cut.keep_covered(cut_mark, stood)
             if kept_marks != sum(map(sum, cut_mark)):
                 log(f"{mid}: holes-paving: {kept_marks - sum(map(sum, cut_mark))} of {kept_marks} marked sample(s) are no hole: the model's own ground already stands at the walking height there")
+            if walk_holes:
+                # HOLE-STRIP-1221 rule 2 (one drawer a sample): a walk hole the model's own ground already stands on at the walking height is no hole; the
+                # others are cut out of the model's ground along with the mark, so the game is the one drawer there
+                before = len(walk_holes)
+                left, cut_mark = ground_cut.one_drawer(walk_holes, stood, cut_mark)
+                walk_holes.intersection_update(left)
+                if before != len(walk_holes):
+                    log(f"{mid}: one drawer a sample: {before - len(walk_holes)} of {before} walk hole(s) are no hole: the model's own ground already stands at the walking height there")
         if cut_mark is not None:
             # vp-ledge-run-one-drawer: along one ledge run the game's sheet is one piece: the mark is closed between its first and last marked sample
             cut_mark = ground_cut.close_ledge_runs(cut_mark, res, ground_cut.ledge_runs(fm), lambda cx, cz: area_rules.walkable(fm, cx, cz))

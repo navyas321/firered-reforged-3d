@@ -106,3 +106,16 @@ if __name__ == '__main__':
         if name.startswith('test_') and callable(fn):
             fn()
             print('ok', name)
+
+
+def test_no_face_where_the_game_draws_the_edge_sample_itself():
+    """Design section 9, read in presentation::spawn_ground_rows: a hole's quad at a map's edge reaches 0.25 past it and takes the neighbour's height at its outer
+    corners, so the game closes the step there: no face where either edge sample is a hole."""
+    a, maps, grid, made = pair()
+    own_holes = {(i, j) for j in range(2 * RES, 4 * RES) for i in range(3 * RES, 4 * RES)}      # a's last sample column on the blocked rows
+    assert rs.border_faces(a, grid, RES, maps, made, holes=own_holes) == []
+    a, maps, grid, made = pair()
+    made['b']['holes'] = ['0' * (4 * RES) if j < 2 * RES else '1' + '0' * (4 * RES - 1) for j in range(4 * RES)]      # b's first column on the blocked rows
+    assert rs.border_faces(a, grid, RES, maps, made) == []
+    made['b']['holes'] = None
+    assert len(rs.border_faces(a, grid, RES, maps, made)) == 8
