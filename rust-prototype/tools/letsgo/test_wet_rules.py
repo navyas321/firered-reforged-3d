@@ -1979,3 +1979,13 @@ class BedRow(unittest.TestCase):
                                           'water-bed-wears-ground-never-a-prop.json'), encoding='utf-8'))
         self.assertEqual(row['areas'], ['celadon', 'fuchsia', 'route12', 'route13', 'route14', 'route18', 'route19', 'seafoam_islands_b3f'])
         self.assertEqual(row['at'], '1.2.0')
+
+
+def test_every_map_with_water_cells_gets_the_bank_step_whatever_else_the_step_did():
+    """Water Labyrinth (a made island, 1374 water cells, water past its edge, no water or bed drawn) got no bank: the bank step ran only when the step drew water or a bed (or on the short way)."""
+    import wet_rules as wr
+    assert wr.shore_bank_mode([((1, 1), 0.0, 'm')], [], ['..', '..']) == 'full'
+    assert wr.shore_bank_mode([], {(2, 2): 0.0}, ['..', '..']) == 'full'
+    assert wr.shore_bank_mode([], [], ['..', '.W']) == 'edge'      # today: no step
+    assert wr.shore_bank_mode([], [], ['..', '..']) is None
+    assert 'mode = shore_bank_mode(water, bed, fm' in open(wr.__file__, encoding='utf-8').read()
