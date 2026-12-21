@@ -3270,6 +3270,34 @@ def water_fits(md, aparts, fm, log, mid):
     return out
 
 
+PROP_COUNT_MAPS = ('safari_zone_center',)      # safari-bench: rule P's own sample count per prop, printed (a bench held 8 samples in the made files and rule P took nothing)
+
+
+def prop_counts(aparts, fm, ground, lift, thing_dy, keep, result):
+    """One line per prop or sign thing of the map that has samples over a cell FireRed walks: the samples it holds in each such cell as rule P measures them
+    (standing_samples_of, with the lift and the thing's own move), whether the whole thing is kept (placed or shifted), whether its middle stands on a walked cell
+    (then the cull's, not rule P's), and what rule P did with it. Lines only; nothing is changed."""
+    out = []
+    for t in area_rules.things(aparts):
+        if t['kind'] not in ('prop', 'sign'):
+            continue
+        ss = area_rules.standing_samples_of(t, ground, lift, thing_dy)
+        per = {}
+        for sx, sz in ss:
+            c = (sx // world_fit.SUB, sz // world_fit.SUB)
+            if area_rules.walkable(fm, *c):
+                per.setdefault(c, set()).add((sx, sz))
+        if not per:
+            continue
+        keys = sorted(p['key'] for p in t['parts'])
+        did = 'moved' if keys[0] in result['moved'] else 'gone' if keys[0] in result['gone'] else 'cut' if result['cut'] else 'nothing'
+        mid_cell = area_rules.cell_of(*t['centre'])
+        out.append('rule P count: %s at x %.1f z %.1f: cells %s; kept whole %s; middle on a walked cell %s; rule P %s (it names a cell at %d)' % (
+            t['kind'], t['centre'][0], t['centre'][1], sorted((c, len(v)) for c, v in per.items())[:8], any(k in keep for k in keys),
+            area_rules.walkable(fm, *mid_cell), did, area_rules.OVER_MIN))
+    return out
+
+
 def prop_fits(md, aparts, placed, fm, ground_final, log, mid, thing_dy, entry_cells, lift=None):
     """BUG-2601b098, rule P of OVER-WALKED-CELLS-1221 (area_rules.over_walked_props): a prop or sign that holds a cell FireRed walks (the census's half of its 16 samples)
     is moved off it (md['shift'], as a footprint fit is), cut by pieces (md['prop_trim'], the triangle keys `drop` looks them up by) or taken whole
@@ -3284,6 +3312,9 @@ def prop_fits(md, aparts, placed, fm, ground_final, log, mid, thing_dy, entry_ce
     r = area_rules.over_walked_props(aparts, fm, ground_final.frozen() if hasattr(ground_final, 'frozen') else ground_final, free, lift, thing_dy, keep=set(placed) | set(md['shift']))
     for line in r['notes']:
         log(f'{mid}: {line}')
+    if mid in PROP_COUNT_MAPS:
+        for line in prop_counts(aparts, fm, ground_final.frozen() if hasattr(ground_final, 'frozen') else ground_final, lift, thing_dy, set(placed) | set(md['shift']), r):
+            log(f'{mid}: {line}')
     tx0, tz0 = md['root'][0], md['root'][1]
     for key, f in r['moved'].items():
         md['shift'][key] = (f['dx'] / SCALE, f['dz'] / SCALE, f['kx'], f['kz'], (f['cx'] - tx0) / SCALE, (f['cz'] - tz0) / SCALE)
