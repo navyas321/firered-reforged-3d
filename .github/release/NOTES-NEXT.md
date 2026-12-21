@@ -8,6 +8,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 
 **New**
 
+- **Scenery no longer goes missing.** Parts of a place, such as a path, a cliff face, tree crowns or a building, could vanish until you left the map and came back; this was in 1.2.1 too, and it is mended.
 - **The game starts fullscreen.** F11 or Alt+Enter switches it, and the Fullscreen row under Display in the options follows. Setup's box for it is ticked.
 - **A wild Pokémon beside a battle keeps living.** It no longer freezes where it stands.
 - **Doors open as Let's Go's own do, with their sound.** A Pokémon Center's and a Gym's two leaves swing apart and a Mart's panel slides, as you walk in and as you leave.
@@ -37,6 +38,10 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **Oak's Lab is the lab.** Its computer is a computer, its machine and window are the lab's own, and the hole in the outer wall beside the machine is closed, and the glass of its machine is see-through (so is Silph Co. 9F's). The Pewter Museum's stairs, counter and chair are in place.
 - **Shores, ledges and hedges are drawn right.** The ground beside a pond wears the ground next to it and joins it, a ledge is one piece, a row of ledge cells in town is built whole, and hedges show their leaves.
 - **Paving and steps stay whole.** The Pewter Museum's steps and the paving of 37 maps are no longer cut into and covered with grass.
+- **Pond banks are drawn whole.** A bank runs right round its pond, its picture follows its length, and foam lies on every edge.
+- **Rock Tunnel's floor has no grey plates** lying on the sand.
+- **The Pewter Museum's display cases have their glass,** and so do the glass cases of machines in other rooms.
+- **Route 8's fence leaves no low rail or post feet lying on the grass** where you can walk.
 - **Stones stand on the ground.** A stone has no plain block under it any more, on 37 maps.
 - **Diglett's Cave's gate stands in the rock wall,** so you no longer walk through it, and the floor in front of the way out is as wide as it should be.
 - **Route 2's south gate house is Let's Go's gate house,** and no block of plain stone stands where a building's wall is, on Route 2 and across Kanto; the ground is drawn there instead.
@@ -79,7 +84,7 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 
 **Faults we know of:**
 
-- Maps: Here and there a place is drawn wrong: some of Route 4's ground shows flat patches of dirt on the grass, where the game's own ground has them; a few other places are still drawn wrong here and there.
+- Maps: Here and there a place is drawn wrong: Route 4 shows sky through a gap beside Mt. Moon's doorway and some of its ground shows flat patches of dirt on the grass, where the game's own ground has them; Route 24's riverbank ends in a flat tongue over the water; a few other places are still drawn wrong here and there.
 - Game: In play-test runs, two long checks did not finish in time: the one that plays every move's look in battle, and the controller check through the team screen and the boxes.
 - Game: The game can still pause for a moment as you cross from one map into the next: it is meant to be shorter now, but that has not been measured on this version, and a short one can still show.
 - Story: The Icefall Cave's ice puzzle has not been walked through by a test run.
@@ -92,6 +97,8 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - Maps: The S.S. Anne: the sea beside the gangway shows see-through sheets with a jagged edge, and ends in a straight line.
 - Maps: Celadon City: the condo's back door and the Safari Zone's entrance are drawn as plain blocks.
 - Maps: Saffron City's connection road: thin black outline squares lie on the grass beside the road.
+- Maps: Some benches, lamps and the rim of a fountain stand on cells you can walk on, so you walk through them.
+- Maps: Route 12's pier meets Route 13 with a step in the ground.
 
 **Not built yet:**
 

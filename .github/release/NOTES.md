@@ -58,7 +58,7 @@ No remake is needed for Route 19's sea: it is in the game, not in the made files
 
 **Faults we know of:**
 
-- Maps: Here and there a place is drawn wrong: some of Route 4's ground shows flat patches of dirt on the grass, where the game's own ground has them; a few other places are still drawn wrong here and there.
+- Maps: Here and there a place is drawn wrong: Route 4 shows sky through a gap beside Mt. Moon's doorway and some of its ground shows flat patches of dirt on the grass, where the game's own ground has them; Route 24's riverbank ends in a flat tongue over the water; a few other places are still drawn wrong here and there.
 - Game: In play-test runs, two long checks did not finish in time: the one that plays every move's look in battle, and the controller check through the team screen and the boxes.
 - Game: The game can still pause for a moment as you cross from one map into the next: it is meant to be shorter now, but that has not been measured on this version, and a short one can still show.
 - Story: The Icefall Cave's ice puzzle has not been walked through by a test run.
@@ -71,6 +71,8 @@ No remake is needed for Route 19's sea: it is in the game, not in the made files
 - Maps: The S.S. Anne: the sea beside the gangway shows see-through sheets with a jagged edge, and ends in a straight line.
 - Maps: Celadon City: the condo's back door and the Safari Zone's entrance are drawn as plain blocks.
 - Maps: Saffron City's connection road: thin black outline squares lie on the grass beside the road.
+- Maps: Some benches, lamps and the rim of a fountain stand on cells you can walk on, so you walk through them.
+- Maps: Route 12's pier meets Route 13 with a step in the ground.
 
 **Not built yet:**
 
