@@ -56,6 +56,7 @@ import decal_ground  # noqa: E402
 import ground_pictures  # noqa: E402
 import cliff_mesh  # noqa: E402
 import over_neighbour
+import fence_run
 import building_backs
 import scene_ground  # noqa: E402
 import gate_join  # noqa: E402
@@ -1516,6 +1517,13 @@ def water_on_tiles(tri, wet):
     if abs(d) < 1e-9:
         return False
     return _wet_in_triangle(ax, az, bx, bz, cx, cz, d, wet)
+
+
+def fence_fills_to_run(path, fm, ground):
+    """route8-fence-bits (fence_run.to_run): a fence piece of the fills' file is cut at the cell edges and what lies over a cell one walks on goes; where the ground steps
+    across one placement (over 0.3) each part stands level on its own cell's ground. Returns the number of triangles cut or dropped."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    return fence_run.to_run(path, lambda x, z: 0 <= x < w and 0 <= z < h and area_rules.walkable(fm, x, z), ground, lambda own: scenery_kinds.kind(own) == 'fence')
 
 
 def fills_on_ways(fm, ground, ways, other_tris, fill_tris):
@@ -5607,6 +5615,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             log(mid, 'fills dropped because they stood on a cell one walks on or over a way in:', len(dropped))
         if sources:
             glb_merge.merge(sources, fills_path)
+            cut_run = fence_fills_to_run(fills_path, fm, fill_ground)      # route8-fence-bits: a fence fill stays on its own cell run
+            if cut_run:
+                log(mid, 'fence fill triangles cut or dropped where they lay over a cell one walks on:', cut_run)
             lifted = decal_ground.conform(fills_path, fill_ground)    # BUG-37debd39: a shadow decal lies on the drawn ground, 2 cm over it
             if lifted:
                 log(mid, 'shadow decals laid on the ground:', lifted, 'vertices')
