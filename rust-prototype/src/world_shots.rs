@@ -50,7 +50,7 @@ use std::path::PathBuf;
 const SCENE_FAILED: i32 = 5;
 
 /// How long a placed shot waits for its place's scenery, wall-clock seconds: past it the shot is not taken and the run fails, naming what is missing.
-const SCENERY_CAP_SECS: f32 = 120.;
+const SCENERY_CAP_SECS: f32 = 300.;
 
 /// What a shot is still missing once it has waited past the cap for its scenery: the signals it waits on, except its own wait (content, not a wait
 /// for the scene). None while within the cap, or when nothing but its own wait remains.
@@ -669,9 +669,9 @@ mod tests {
     fn a_shot_past_the_cap_names_the_scenery_still_missing() {
         let own = vec!["the shot's own wait of 2 s".to_string()];
         let scene = vec!["the scenery of pallet is not drawn: pallet_water.glb (loading)".to_string(), "the shot's own wait of 2 s".to_string()];
-        assert_eq!(overdue(119., &scene), None, "within the cap it waits on");
-        assert_eq!(overdue(121., &own), None, "only its own wait left: not a missing scene");
-        assert_eq!(overdue(121., &scene), Some(vec![scene[0].clone()]), "past the cap: the missing scene, by name");
+        assert_eq!(overdue(SCENERY_CAP_SECS - 1., &scene), None, "within the cap it waits on");
+        assert_eq!(overdue(SCENERY_CAP_SECS + 1., &own), None, "only its own wait left: not a missing scene");
+        assert_eq!(overdue(SCENERY_CAP_SECS + 1., &scene), Some(vec![scene[0].clone()]), "past the cap: the missing scene, by name");
     }
 
     /// The wait is logged once per change of what it waits for, never per frame, and an empty wait logs nothing but is remembered (so a later wait logs again).
