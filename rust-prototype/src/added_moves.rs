@@ -62,7 +62,7 @@ pub const DESCRIPTIONS: &[(&str, &str)] = &[
     ("MOVE_AQUA_RING", "A veil of water restores a little HP every turn."),
     ("MOVE_AQUA_TAIL", "The user attacks by swinging its tail as if it were a wave."),
     ("MOVE_ASSURANCE", "Hits twice as hard if the foe has already been hurt this turn."),
-    ("MOVE_AURORA_VEIL", "A veil that weakens damage to the user's side. Works only in hail."),
+    ("MOVE_AURORA_VEIL", "A veil that weakens damage to the user's side. Works only in hail or snow."),
     ("MOVE_AUTOTOMIZE", "The user sheds weight to sharply raise its SPEED."),
     ("MOVE_AVALANCHE", "Hits twice as hard if the user was hurt first. It strikes late."),
     ("MOVE_BABY_DOLL_EYES", "The user stares with big eyes to lower the foe's ATTACK. Strikes first."),
