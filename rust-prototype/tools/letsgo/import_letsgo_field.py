@@ -83,7 +83,7 @@ def without_meshes(path, info):
 
 SCALE = 0.01
 PAIR_REACH = 8.0  # SF-4b
-OWN_WHOLE_ON = {'lavender', 'cinnabar_island', 'route25', 'route5', 'route6', 'route7', 'route8'}      # OB-7: the maps a building goes whole on (the first change's row)
+# (OB-7 was a set of the maps the first change's row named; it holds on every map now: a building goes whole or not at all)
 OWN_KINDS = ('ground', 'prop', 'walk')      # OB-1: the kinds of part besides building and door that a building's own node holds
 _OWN_MAP = [None]      # the map being imported (set at its pass 1): building_of reads it for OB-1
 OWN_BUILDINGS = True      # OB-2 (OWN-BUILDINGS-1221): an entry no door pairs takes the nearest building no door holds (world_fit.own_building_pairs)
@@ -1970,7 +1970,7 @@ def building_of(models, rec, door):
                 c = ((b[0] + b[1]) / 2, (b[2] + b[3]) / 2)
                 return min(range(len(centres)), key=lambda i: math.hypot(c[0] - centres[i][0], c[1] - centres[i][1]))
             keep = {k for k in keep if k in owned or (k not in others and nearest(k) == 0)}
-    if _OWN_MAP[0] in OWN_WHOLE_ON:
+    if _OWN_MAP[0] is not None:
         # OB-1: the parts of any other kind under the building's own node (the Mansion's ivy, steps) belong to the building: they move, scale and go with it.
         nodes = {node_of(p) for p in parts if p['key'] in keep} - {None}
         keep = keep | {p['key'] for p in models.boxes(rec) if p['kind'] in OWN_KINDS and node_of(p) in nodes}
@@ -4326,7 +4326,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 md['shift'][(p['group'], p['first'])] = (dx / SCALE, dz / SCALE)
         centre = {(p['group'], p['first']): p['centre'] for p in rec['wparts']}
         # OB-7: a building goes whole or not at all: its box's middle is asked of the map, not each part's (the Tower's back parts lay beyond the map's edge and stayed)
-        whole = fit.get('gone_buildings', []) if mid in OWN_WHOLE_ON else []      # (the maps whose Setup row says so: DECIDED, OB-7's other maps are the second change's)
+        whole = fit.get('gone_buildings', [])      # OB-7, every map
+        md['whole'] = whole
         in_whole = {tuple(k) for b in whole for k in b['keys']}
         md['gone'] = {key for key in fit['gone_parts'] if key in centre and inside(centre[key]) and key not in in_whole}
         for b in whole:
@@ -5015,15 +5016,16 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         tx, tz = root[0], root[1]
         m = rec['m']
         decor, follow = set(), {}
-        if not md['cave'] and (mid in area_rules.DECOR_MAPS or os.environ.get('FR3D_DECOR_ALL')):
+        why_ = []
+        if area_rules.decor_on(md['cave']):      # OB-6: every outdoor map
             # BUG-c2364d7b (design DECOR-HOUSE-CARRY-REVIEW, pick D): Let's Go's own door-less houses that no entry's building carries (the node rule stopped the
             # Gym and the Center carrying them) stay where the model has them when they stand on FireRed's blocked cells, else follow the one own building
             # they touch (its placement, never joining its part set or its fit), else one squeeze, else are left out whole and named.
             door_keys = set().union(*[set(d_.get('parts', [])) for d_ in rec['doors']]) if rec.get('doors') else set()
             door_boxes = [tuple(p_['bbox']) for p_ in md['aparts'] if p_['key'] in door_keys]
-            why_ = []
             decor, follow = area_rules.decor_houses(md['aparts'], fm, md['gone'], taken.get(rec['name'], set()), door_boxes,
                                                     [c_ for c_ in carriers_of if c_['model'] == md['row']['model']], {tuple(e_['at']) for e_ in all_entries}, occupied, why=why_, deep=mid in area_rules.DECOR_DEEP_MAPS)
+            area_rules.house_with_its_other_kinds(md.get('whole', []), {p_['key'] for p_ in md['aparts']}, decor, follow)      # OB-7
             for w_ in why_:
                 log(f'{mid}: decor house left out ({w_[0]}): {w_[1]} part(s) at x {w_[2][0]}..{w_[2][1]} z {w_[2][2]}..{w_[2][3]} (BUG-c2364d7b)')
             if os.environ.get('FR3D_DECOR_DEBUG'):
@@ -5038,6 +5040,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 fs_ = [f_ for f_ in follow.values() if tuple(f_['entry']) == ent_]
                 log(f'{mid}: {len(fs_)} part(s) of a decor house follow the building of entry {list(ent_)}: box {fs_[0]["box"]}, moved ({fs_[0]["dx"]:+.2f}, {fs_[0]["dz"]:+.2f}), '
                     f'scale x {fs_[0]["kx"]:.2f} z {fs_[0]["kz"]:.2f}' + (f', squeezed {fs_[0]["squeeze"]}' if fs_[0]['squeeze'] else '') + ' (BUG-c2364d7b)')
+        # OB-8: every building that goes is named, in the log and in the map's scenery.json (`fit.buildings_left_out`), with the reason.
+        for lo_ in area_rules.buildings_left_out(md.get('whole', []), md['gone'] - decor - set(follow), md['aparts'], why_, PAIR_REACH):
+            report.setdefault('buildings_left_out', []).append(lo_)
+            log(f"{mid}: building x {lo_['box'][0]:.1f}..{lo_['box'][1]:.1f} z {lo_['box'][2]:.1f}..{lo_['box'][3]:.1f} ({lo_['parts']} parts, {lo_['triangles']} triangles) not drawn: {lo_['why']} (OB-8)")
         gone = (md['gone'] - decor - set(follow)) | (set() if md['cave'] else area_rules.notice_boards(md['aparts']))      # MC-4: a cave keeps its board, with its glass, on FireRed's sign
 
         if not fm['connections']:
@@ -5853,7 +5859,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         sea_edges = [d for d in ('up', 'down', 'left', 'right') if d not in {c['direction'] for c in fm['connections']}]
     entry = dict(scenes=entries_out, overlay=firered and not stand, heights='letsgo/%s_height.json' % mid, kept='letsgo/%s_kept.json' % mid,
                  fit=dict(doors=report['doors'], signs=report['signs'], unmatched_doors=report['unmatched_doors'],
-                          unmatched_tiles=report['unmatched_tiles'], buildings_without_door=report['buildings_without_door'],
+                          unmatched_tiles=report['unmatched_tiles'], buildings_without_door=report['buildings_without_door'], buildings_left_out=report.get('buildings_left_out', []),
                           standins=report['standins'], buildings=report['buildings'],
                           no_building=report.get('no_building', []), sunk_parts=report.get('sunk_parts', [])),
                  models=[dict(model=md['row']['model'], area=md['area'], root=md['row']['root'], band=md['row']['band'],

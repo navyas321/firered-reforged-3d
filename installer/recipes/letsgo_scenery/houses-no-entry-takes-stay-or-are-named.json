@@ -1,0 +1,16 @@
+{
+  "id": "houses-no-entry-takes-stay-or-are-named",
+  "areas": [
+    "fuchsia",
+    "indigo_plateau",
+    "pewter",
+    "route22",
+    "route23",
+    "saffron",
+    "saffron_connection",
+    "vermilion"
+  ],
+  "changes": "A house of Let's Go that no entry of FireRed takes was drawn only on three maps, and a building could be drawn in part (its back walls past the map's edge stayed, or its ivy was left behind). Now on every map such a house stays where the model has it when it stands only on cells FireRed blocks, a long row of columns is judged by the cells it stands on and not by the path it lines, a building is drawn whole or not at all, and each one that is not drawn is named with its reason.",
+  "gains": "the houses and colonnades Let's Go has beside Saffron's streets, Route 23 and the Indigo Plateau, Vermilion's blocked houses, and whole buildings where only their back walls were drawn (Fuchsia, Pewter, Route 22, Saffron Connection)",
+  "at": "1.3.1"
+}
