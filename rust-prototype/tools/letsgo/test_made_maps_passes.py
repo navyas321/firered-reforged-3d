@@ -24,8 +24,10 @@ class Passes:
         self.walls, self.water = [], []
 
     def __enter__(self):
-        self.saved = (f.world, f.wall_faces.write_walls, f.prop_blocks.write_blocks, f.wet_rules.apply, f.wet_rules.record_tops)
+        self.saved = (f.world, f.wall_faces.write_walls, f.prop_blocks.write_blocks, f.wet_rules.apply, f.wet_rules.record_tops, f.par.workers)
         f.world = lambda: c.made_up_world()
+        # water-pass-parallel: the passes go through the importer's pool; these stand-ins live in this process, so the pool runs its units here, one after another
+        f.par.workers = lambda units=None, memory_each=0: 1
         f.wall_faces.write_walls = self.write_walls
         f.prop_blocks.write_blocks = lambda *a, **k: None
         f.wet_rules.apply = lambda out, mid, fm, log=print, maps=None: self.water.append(mid) or False
@@ -33,7 +35,7 @@ class Passes:
         return self
 
     def __exit__(self, *a):
-        f.world, f.wall_faces.write_walls, f.prop_blocks.write_blocks, f.wet_rules.apply, f.wet_rules.record_tops = self.saved
+        f.world, f.wall_faces.write_walls, f.prop_blocks.write_blocks, f.wet_rules.apply, f.wet_rules.record_tops, f.par.workers = self.saved
 
     def write_walls(self, out, mid, entry, fm, sample, bridge):
         self.walls.append(mid)

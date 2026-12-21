@@ -5706,7 +5706,7 @@ def write_walls(out, mids=None, log=print):
         for line in lines:
             log(line)
 
-    par.run_ordered(walls_unit, units, started=started, finished=finished, memory=True)
+    par.run_ordered(walls_unit, units, started=started, finished=finished, memory=True, initializer=pool_world, initargs=(world(),))
 
 
 def walls_unit(unit):
@@ -5715,7 +5715,7 @@ def walls_unit(unit):
     lines = []
     log = lines.append
     hj = json.load(open(os.path.join(out, mid + '_height.json'), encoding='utf-8'))
-    fm = world()[mid]
+    fm = pool_maps()[mid]
     if entry.get('cave'):
         fm = area_rules.with_closed_ledges_as_wall(fm)[0]      # MC-2: the importer makes a cave's closed ledge cells wall
     cells = wall_faces.write_walls(out, mid, entry, fm, lambda x, z, hj=hj: terrain.sample(hj['res'], hj['grid'], x, z), bridge_cover)
@@ -6085,12 +6085,25 @@ def water_pass(out, log=print, mids=None):
             log(line)
         end_step_line(f'field: wet rules {unit[1]} took {result[3]:.1f} s')
 
-    for mid, _, entry, _ in par.run_ordered(wet_unit, units, started=started, finished=finished, memory=True):
+    for mid, _, entry, _ in par.run_ordered(wet_unit, units, started=started, finished=finished, memory=True, initializer=pool_world, initargs=(maps_,)):
         manifest[mid] = entry
     path = os.path.join(out, 'scenery.json')
     with open(path + '.part', 'w', encoding='utf-8') as fh:
         json.dump(manifest, fh, indent=1)
     os.replace(path + '.part', path)
+
+
+POOL_WORLD = None      # the world table a pool worker was started with (pool_world): handed over once per worker, not read again for each map
+
+
+def pool_world(maps):
+    """A pool worker's start (par.run_ordered `initializer`): the world table the parent used, so a worker reads what the parent reads."""
+    global POOL_WORLD
+    POOL_WORLD = maps
+
+
+def pool_maps():
+    return POOL_WORLD if POOL_WORLD is not None else world()
 
 
 def wet_unit(unit):
@@ -6099,7 +6112,7 @@ def wet_unit(unit):
     order the maps finish."""
     out, mid, entry = unit
     t0 = time.time()
-    maps_ = world()
+    maps_ = pool_maps()
     lines = []
     private = f'scenery-wet-{mid}.json'
     path = os.path.join(out, private)

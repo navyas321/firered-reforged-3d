@@ -112,3 +112,19 @@ def test_the_walls_of_each_map_go_through_the_pool_and_say_their_lines(tmp_path,
     assert len(lines) == 3 and all('blocked cells with a side nothing shows' in l for l in lines)
     walls = [l for l in capsys.readouterr().out.splitlines() if l.startswith('field: walls')]
     assert walls == ['field: walls a (1 of 3)', 'field: walls b (2 of 3)', 'field: walls c (3 of 3)']
+
+
+def test_two_real_worker_processes_run_the_real_wet_rules_over_made_up_maps(tmp_path, monkeypatch):
+    """The pool really spawns (no stand-ins: they cannot cross into a worker): each worker gets the parent's world table, runs wet_unit, and the entries come back."""
+    out = str(tmp_path)
+    maps = {m: dict(id=m, tiles=['..', '..'], connections=[], warps=[]) for m in ('a', 'b')}
+    json.dump({m: dict(scenes=[]) for m in maps}, open(os.path.join(out, 'scenery.json'), 'w'))
+    for m in maps:
+        json.dump(dict(res=1, grid=[[0.0, 0.0], [0.0, 0.0]], holes=['00', '00'], ponds=[]), open(os.path.join(out, m + '_height.json'), 'w'))
+    monkeypatch.setattr(imp, 'world', lambda: maps)
+    monkeypatch.setattr(imp, 'one_level_per_body', lambda *a, **k: None)
+    monkeypatch.setattr(par, 'workers', lambda units=None, memory_each=0: 2)
+    lines = []
+    imp.water_pass(out, log=lines.append)
+    assert sorted(manifest(out)) == ['a', 'b']
+    assert not [f for f in os.listdir(out) if f.startswith('scenery-wet-')]
