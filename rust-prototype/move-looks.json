@@ -137487,7 +137487,7 @@
    "start": "user.front",
    "end": "target.center",
    "motion": "plain",
-   "body": "lunge",
+   "body": "own",
    "fast": false,
    "hit": 24,
    "length": 50,
@@ -137710,7 +137710,7 @@
    "num": 894,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "c93f2ba914bb"
+   "signature": "4d30e011befd"
   },
   "MOVE_DUAL_WINGBEAT": {
    "recipe": "strike",
