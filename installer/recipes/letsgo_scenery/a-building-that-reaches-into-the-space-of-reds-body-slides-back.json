@@ -1,0 +1,17 @@
+{
+  "id": "a-building-that-reaches-into-the-space-of-reds-body-slides-back",
+  "areas": [
+    "celadon",
+    "five_island",
+    "pallet",
+    "route15",
+    "route16",
+    "route2",
+    "route8",
+    "seven_island",
+    "six_island"
+  ],
+  "changes": "A placed building (a gate, a house, a shop, a roof's eave) that reaches into the space the player's body takes over a cell FireRed walks (the middle half of the cell, from a quarter above the ground to one and six tenths) slides back along its door's axis by the least quarter cell that clears it, as a building whose deck stood on the way already did; one that already stands clear stays. Read from 1.3.0's files: the gates of Route 2, 15 and 16, the houses of Pallet and Five Island, the shops of Six and Seven Island, the huts of Route 8 and Celadon.",
+  "gains": "no wall or eave stands in RED's way beside a building's door",
+  "at": "1.3.1"
+}
