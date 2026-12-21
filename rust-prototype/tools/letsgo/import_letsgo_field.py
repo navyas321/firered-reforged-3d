@@ -1046,6 +1046,7 @@ def water_cut(tx, tz, cells, extent):
     return cut
 
 
+SEA_BED_UNDER = 0.3      # tiles: a laid sea's bed lies this far under its plane (the Sevii islands' made cliffs stand down to it)
 SEA_LEVEL = -0.5      # Let's Go's sea, in every area's sea file: the datum
 PLATEAU = 0.5      # a map whose model went up more than this takes its water up with it (the plateau rule); anything less leaves the water where Let's Go put it
 
@@ -4490,10 +4491,12 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         del gf2glb.FOLD_LINES[:]
         if gf2glb.SEATED[0]:
             log(f'{mid} {md["row"]["model"]}: C39b: {gf2glb.SEATED[0]} part(s) set down on the ground the levelling reshaped')
+    rock_cells = []      # BUG-2561de2a: the made cliff's cells, for the camera boom (heights `made_rock`)
     if stand:
         built = world_fit.building_cells(fm, world_fit.building_boxes([t for e in entries_out if e.get('building') for t in world_fit.glb_triangles(
             os.path.join(out, os.path.basename(e['path'])), materials=True)]))
         entries_out.append(sevii_ground(mid, fm, models, stand[0]['rec'], lambda x, z: terrain.sample(res, grid, x, z), out, built, log))
+        rock_cells = made_rock_cells(fm, built)
     sea_levels = []      # R1b: the flat plane of each water file written for this map
     water_written = []   # the level each area water file was given, and whether the plateau rule (or a river's bank) lifted it: `record_water_levels`
     # SF-9: water cells the models leave dry take the water files of the models' areas.
@@ -4683,6 +4686,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         log(f'{mid}: {len(bare)} dry sample(s) nothing of the map draws, drawn by the game (BUG-7fe14cbb)'
             + (f': cells {sorted({(i // res, j // res) for j, i in bare})[:12]}' if bare else ''))
     heights = dict(res=res, width=w, height=h, grid=grid, trees=kept_trees if firered else [])
+    if rock_cells:
+        heights['made_rock'] = rock_cells
     heights['ponds'] = [dict(level=p['level'], cells=[list(c) for c in sorted(p['set'])]) for p in ponds]
     if on_sea:
         heights['water'] = min(sea_levels)      # SV-8: a swimmer's water line is the sea's surface (models.rs Scenery::surface), not the bed
@@ -5068,6 +5073,12 @@ def sevii_wall_cell(fm, x, z, built=()):
     return fm['tiles'][z][x] == 'X' and (x, z) not in built and area_rules.fill_kind(fm, x, z) == 'rock'
 
 
+def made_rock_cells(fm, built=()):
+    """BUG-2561de2a: [[x, z]] of the cells sevii_ground draws as a cliff wall, written to the height file as `made_rock`: the game's camera boom stops at them (`clear_boom`),
+    as the cover the same cells carry would let it pass them as a thing that fades."""
+    return [[x, z] for z in range(len(fm['tiles'])) for x in range(len(fm['tiles'][0])) if sevii_wall_cell(fm, x, z, built)]
+
+
 def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print):
     """SV-3, SV-4 outdoors: the ground of a Sevii island map, one glb. Every cell one walks on stands on FireRed's ground (`ground`)
     in the donor's picture of the cell's class (stand_in.cell_class, stand_in.class_pictures) at the donor's own rate for it, a mesh
@@ -5111,7 +5122,8 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print):
         ways_ = area_rules.ways_in(fm)      # a door or a warp in a wall keeps its flat face: the sides facing a way in stand plain (no lean, no bend, no lip's overhang)
         plain_ = {(x, z, (dx, dz)) for z in range(h) for x in range(w) if rock(x, z) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)) if (x + dx, z + dz) in ways_}
         made_, meshes_, grid_ = cliff_mesh.mesh_faces(fm, ground, looks, rock, templates, made_faces=stand_in.made_faces, wall_runs=stand_in.wall_runs,
-                                                      grass=lambda x_, z_: stand_in.cell_class(fm, x_, z_) == 'grass', plain=plain_)      # BUG-a30905d0: only a lowest band on grass wears the green piece
+                                                      grass=lambda x_, z_: stand_in.cell_class(fm, x_, z_) == 'grass', plain=plain_,
+                                                      water=lambda x_, z_: fm['tiles'][z_][x_] == 'W', bed=SEA_LEVEL - SEA_BED_UNDER)      # BUG-6660a320: a side beside water stands down to the bed      # BUG-a30905d0: only a lowest band on grass wears the green piece
         log(f"{mid}: the walls are the donor's cliff pieces on one band grid: {grid_['n']} bands of {grid_['bh']:.3f} to the wall height, {grid_['steps']} sides between walls of two heights, {sum(len(v) for v in meshes_.values())} triangles")
     else:
         made_ = stand_in.terraced_faces(fm, ground, looks, rock)      # the donor has no cliff pieces: the hillside in terraces (made_faces' one face when it has one cliff picture)
