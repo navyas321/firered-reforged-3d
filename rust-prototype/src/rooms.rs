@@ -1094,6 +1094,30 @@ pub fn ledge_caps(drawn: &[WallBox]) -> Vec<WallBox> {
         .map(|b| WallBox { rect: Rect { lo: [b.rect.lo[0], b.rect.lo[1] - 0.02], hi: [b.rect.hi[0], b.rect.hi[1] + 0.02] }, height: LEDGE + LEDGE_CAP })
         .collect()
 }
+/// bedroom-desk-slab: the foot ledges (`LEDGE`) that stand against each run of full-height wall (`cut_runs`'s runs): for run k of `runs`, the indexes in `drawn` of the
+/// ledge boxes that touch one of the run's boxes along a side (a corner is no side). What belongs to a wall goes with it: the game cuts a run away while it stands
+/// between the eye and RED, and the ledge at its foot (with its cap, `ledge_caps`) is cut away with it, never left standing as a slab over RED's legs.
+pub fn run_ledges(drawn: &[WallBox], runs: &[(Rect, Vec<usize>)]) -> Vec<Vec<usize>> {
+    // Touching along a side: the two overlap on one axis by more than a hair and meet (or overlap by a hair, as a ledge's cap does) on the other.
+    let beside = |a: &Rect, b: &Rect| {
+        let over = |k: usize| a.hi[k].min(b.hi[k]) - a.lo[k].max(b.lo[k]);
+        let gap = |k: usize| a.lo[k].max(b.lo[k]) - a.hi[k].min(b.hi[k]);
+        (0..2).any(|k| over(1 - k) > 0.01 && gap(k) < 0.03)
+    };
+    let mut taken = vec![false; drawn.len()];
+    runs.iter()
+        .map(|(_, members)| {
+            let mut own = Vec::new();
+            for (i, b) in drawn.iter().enumerate() {
+                if b.height == LEDGE && !taken[i] && members.iter().any(|&m| beside(&b.rect, &drawn[m].rect)) {
+                    taken[i] = true;
+                    own.push(i);
+                }
+            }
+            own
+        })
+        .collect()
+}
 /// room-low-blocks (a): a stairs' first steps as one block to a run: the cells that touch along a row are one rectangle, as wide as the run, no gap.
 pub fn step_runs(cells: &[Cell]) -> Vec<Rect> {
     let mut sorted: Vec<Cell> = cells.to_vec();
@@ -4814,6 +4838,27 @@ mod tests {
         assert_eq!(runs.len(), 3, "{runs:?}");
         assert_eq!(runs[0].lo, [3.5, 2.5]);
         assert_eq!(runs[0].hi, [5.5, 3.5], "two cells side by side: one block two wide, no gap");
+    }
+
+    /// bedroom-desk-slab: a ledge that touches a run of full-height wall along a side belongs to that run; one that touches none, or only at a corner, or a run that is not
+    /// full height, owns none. (Red's room: the foot ledge of the north wall stood over RED's legs when the wall was cut away.)
+    #[test]
+    fn a_foot_ledge_against_a_full_height_wall_belongs_to_it() {
+        let boxed = |lo: [f32; 2], hi: [f32; 2], height: f32| WallBox { rect: Rect { lo, hi }, height };
+        let drawn = vec![
+            boxed([0.5, 0.3], [1.5, 0.5], WALL_HIGH),     // 0: the north wall
+            boxed([1.5, 0.3], [2.5, 0.5], WALL_HIGH),     // 1
+            boxed([0.5, 0.5], [1.5, 1.5], LEDGE),         // 2: its foot ledge, under box 0
+            boxed([1.5, 0.5], [2.5, 1.5], LEDGE),         // 3: under box 1
+            boxed([3.5, 0.5], [4.5, 1.5], LEDGE),         // 4: a ledge beyond the wall's end, touching nothing of it
+            boxed([2.5, 0.5], [3.5, 1.5], LEDGE),         // 5: touches the wall's end box only at a corner
+            boxed([0.5, 2.5], [1.5, 3.5], LEDGE),         // 6: far from the wall
+            boxed([0.5, 1.5], [1.5, 2.5], WALL_LOW),      // 7: a low box under ledge 2 is no wall run
+        ];
+        let runs = cut_runs(&drawn);
+        assert_eq!(runs.len(), 1, "{runs:?}");
+        let own = run_ledges(&drawn, &runs);
+        assert_eq!(own, vec![vec![2, 3]], "ledges 2 and 3 stand against the wall; 4, 5 and 6 do not");
     }
 
     /// Red's room, read against FireRed's own picture (research/furniture-work/rooms/PalletTown_PlayersHouse_2F.png).
