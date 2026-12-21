@@ -383,10 +383,14 @@ def test_the_timing_lines_count_each_moment_once_under_its_one_reason():
         def __init__(self, free_when_running):
             self.free_when_running = free_when_running
 
-        def may_start(self, running, held):
+        # changed on purpose (speed review rec 1): the real gate also takes the unit figures and names the peak's unit; this stand-in has no figures
+        def may_start(self, running, held, **figures):
             return running <= self.free_when_running
 
-        def measure(self, peak):
+        def figure_for(self, *names):
+            return None
+
+        def measure(self, peak, unit=None):
             pass
 
     def schedule(parts, neighbours, capacity, looks, gate):
