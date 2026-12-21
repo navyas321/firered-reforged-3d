@@ -3958,8 +3958,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                 log(f"rooms: {name}: {kind}: no piece, its cells the room's floor: {floor_rule['why']}")
                 continue
             if not found:
-                turned = sorted({f"{n} ({why})" for _, mm in [(0, own)] for n, why in mm.turned_down})[:3]
-                log(f"rooms: {name}: {kind}: none" + (f": the nearest candidates were turned down: {', '.join(turned)}" if turned else "") + f"; no piece, its cells show blocks (ROOM-PIECES K6); FA-9 wants a corrections row")
+                nearest = sorted({f"{n} ({why})" for _, mm in [(0, own)] for n, why in mm.turned_down})[:3]
+                log(f"rooms: {name}: {kind}: none" + (f": the nearest candidates were turned down: {', '.join(nearest)}" if nearest else "") + f"; no piece, its cells show blocks (ROOM-PIECES K6); FA-9 wants a corrections row")
                 continue
             mdl, bone, e, under, joins_kind, scale, place = found
             own_e = mdl.extent([bone])

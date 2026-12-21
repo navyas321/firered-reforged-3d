@@ -1940,6 +1940,60 @@ fn spawn_ponds(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, g: &models:
 fn floor_height(own_clamped: f32, beyond: Option<f32>) -> f32 {
     beyond.map_or(own_clamped, |b| b.min(own_clamped))
 }
+/// FILL-SEA-LOOK-1221: the sea past a map's edge wears the map's OWN water (the field material of its made `<map>_water.glb` sheet: waves, tint), laid on from the
+/// sheet's own picture rate so no line shows at the join. Every made sheet runs its picture at 1/6 a tile, v turned (26 of 26 files of the 1.3.0 install).
+const SEA_UV: f32 = 1. / 6.;
+/// The sheet's vertex colour (its water alpha; the same on every vertex of every sheet).
+const SEA_ALPHA: f32 = 0.898;
+/// A laid sea's bed lies this far under its plane (`SEA_BED_UNDER` of the importer): the sand the water is seen over, so the sea past the edge is as dark as beside it.
+const SEA_BED_UNDER: f32 = 0.3;
+/// The sheet's picture coordinates of a point of the map's own frame.
+fn sea_uv(x: f32, z: f32) -> [f32; 2] {
+    [x * SEA_UV, -z * SEA_UV]
+}
+/// Marks the water laid past a map's edge (the sea sheet, or the bed under it): `outer_water_look` gives it the map's own made water when that is drawn.
+#[derive(Component)]
+pub(super) struct OuterWater {
+    pub map: String,
+    pub bed: bool,
+}
+/// The sea sheet and its bed as meshes: `pos` as drawn, `local` the same points in the owner map's frame (the picture's coordinates).
+fn made_water_meshes(pos: Vec<[f32; 3]>, local: &[[f32; 2]], idx: Vec<u32>) -> (Mesh, Mesh) {
+    let n = pos.len();
+    let sea = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, local.iter().map(|p| sea_uv(p[0], p[1])).collect::<Vec<_>>())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1., 1., 1., SEA_ALPHA]; n])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos.clone())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
+        .with_inserted_indices(Indices::U32(idx.clone()));
+    let bed = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, local.to_vec())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos.iter().map(|p| [p[0], p[1] - SEA_BED_UNDER, p[2]]).collect::<Vec<_>>())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
+        .with_inserted_indices(Indices::U32(idx));
+    (sea, bed)
+}
+/// Lays the sea sheet and its bed of `map`: the sheet in the plain water colour until the map's own made water is drawn (`outer_water_look`, which
+/// swaps it; a map with none keeps the colour), the bed hidden until then.
+fn spawn_made_water(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, map: &str, (sea, bed): (Mesh, Mesh), at: Transform, parent: Option<Entity>) {
+    let mut one = |mesh: Mesh, material: Handle<StandardMaterial>, bed_: bool| {
+        let mut e = c.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), at, NotShadowCaster, OuterWater { map: map.to_string(), bed: bed_ }));
+        if parent.is_some() {
+            e.insert((Geometry, MapPiece(0)));
+        } else {
+            e.insert(geo());
+        }
+        if bed_ {
+            e.insert(Visibility::Hidden);
+        }
+        let id = e.id();
+        if let Some(p) = parent {
+            c.entity(p).add_child(id);
+        }
+    };
+    one(sea, a.colors[WATER].clone(), false);
+    one(bed, a.colors[GRASS].clone(), true);
+}
 /// Where the border fill (world_fill::FILL tiles) ends, past a map's edge, and how far the ground goes on from there.
 const OUTER_FROM: f32 = 8.0;
 const OUTER_TO: f32 = 56.5;
@@ -1957,13 +2011,8 @@ fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &
     let edge = |x: f32, z: f32| g.at(x.clamp(-0.5, w - 0.5), z.clamp(-0.5, h - 0.5));
     let OuterGround { pos, uv, idx, sea_pos, sea_idx } = outer_ground(m, &edge, beyond, sea, wet);
     if !sea_idx.is_empty() {
-        let n = sea_pos.len();
-        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, sea_pos.iter().map(|p| [p[0], p[2]]).collect::<Vec<_>>())
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, sea_pos)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
-            .with_inserted_indices(Indices::U32(sea_idx));
-        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.colors[WATER].clone()), Transform::from_translation(origin()), NotShadowCaster));
+        let local: Vec<[f32; 2]> = sea_pos.iter().map(|p| [p[0], p[2]]).collect();
+        spawn_made_water(c, a, meshes, &m.id, made_water_meshes(sea_pos, &local, sea_idx), Transform::from_translation(origin()), None);
     }
     if idx.is_empty() {
         return;
@@ -2058,8 +2107,45 @@ fn outer_ground(m: &firered_native_prototype::Map, edge: &dyn Fn(f32, f32) -> f3
         }
         x += 1.;
     }
+    // FILL-SEA-LOOK-1221: where the border is the sea and a side's sea is the import's (`sea`: no strip there), the strips of the other sides stop at the
+    // corner, and the field past the corner stayed empty (sky): that side's corner fields are sea too, from the strip's end outward and from the edge line
+    // of the side beside it, in tiles of CORNER_TILE (each left out where another map's ground begins).
+    if let Some(level) = wet {
+        for (name, side) in [("left", -1.), ("right", 1.)] {
+            if !sea.iter().any(|d| d == name) {
+                continue;
+            }
+            let line_x = if side < 0. { -0.5 } else { w - 0.5 };
+            for (z_side, line_z) in [(-1., -0.5), (1., h - 0.5)] {
+                let mut dz = 0.;
+                while dz < OUTER_TO {
+                    let mut dx = OUTER_FROM;
+                    while dx < OUTER_TO {
+                        let (x0, x1) = (line_x + side * dx, line_x + side * (dx + CORNER_TILE));
+                        let (z0, z1) = (line_z + z_side * dz, line_z + z_side * (dz + CORNER_TILE));
+                        if beyond((x0 + x1) / 2., (z0 + z1) / 2.).is_none() {
+                            let first = sea_pos.len() as u32;
+                            for (x, z) in [(x0, z0), (x1, z0), (x1, z1), (x0, z1)] {
+                                sea_pos.push([x, level, z]);
+                            }
+                            // up side to the sky whichever way the tile runs
+                            if (side > 0.) == (z_side > 0.) {
+                                sea_idx.extend([first, first + 2, first + 1, first, first + 3, first + 2]);
+                            } else {
+                                sea_idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+                            }
+                        }
+                        dx += CORNER_TILE;
+                    }
+                    dz += CORNER_TILE;
+                }
+            }
+        }
+    }
     OuterGround { pos, uv, idx, sea_pos, sea_idx }
 }
+/// The tile of a corner field of sea (`outer_ground`).
+const CORNER_TILE: f32 = 4.0;
 /// How far back up a face (tiles) the terrace's top is sampled, to hang the cliff picture from it.
 const CLIFF_BACK: f32 = 0.75;
 /// The cliff picture's v at height `y` on a face whose terrace top is `top`: one picture per ledge step (FireRed's drop, half a tile), the moss
@@ -2533,8 +2619,8 @@ fn spawn_border_fill(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, world
     };
     let kinds = if kit_on { Some((&a.kit_tree, &a.kit_trees_more[..])) } else { None };
     fill_rows(&mut fill, &cells, 0, None, world, around, scenery, preferences, kinds, trees, &mut loose);
-    if let Some(mesh) = fill.sea_mesh() {
-        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.colors[WATER].clone()), Transform::default(), NotShadowCaster));
+    for (owner, pair) in fill.sea_meshes() {
+        spawn_made_water(c, a, meshes, &owner, pair, Transform::default(), None);
     }
     if let Some(mesh) = fill.mesh() {
         let material = if kit_on { a.kit_grass.clone() } else { a.colors[GRASS].clone() };
@@ -2562,6 +2648,9 @@ struct FillMesh {
     /// BUG-5d7e1a40: the cells of the fill that are sea (FireRed's border block is water), quads at the map's sea level.
     sea_pos: Vec<[f32; 3]>,
     sea_idx: Vec<u32>,
+    /// FILL-SEA-LOOK-1221: each sea vertex in its owner map's own frame (the made sheet's picture coordinates), and the owner of each sea quad.
+    sea_local: Vec<[f32; 2]>,
+    sea_owner: Vec<String>,
 }
 /// What one cell of the border fill is made of (BUG-5d7e1a40).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -2585,21 +2674,25 @@ fn fill_kind(cell: &super::world_fill::FillCell, sea_edges: &[String], (w, h): (
     }
 }
 impl FillMesh {
-    /// The sea quads as a mesh (and empties them): their own mesh, drawn in the water material.
-    fn sea_mesh(&mut self) -> Option<Mesh> {
-        if self.sea_idx.is_empty() {
-            return None;
+    /// The sea quads (and empties them), one sheet and bed for each owner map: the owner's own water is drawn on them (`outer_water_look`).
+    fn sea_meshes(&mut self) -> Vec<(String, (Mesh, Mesh))> {
+        let (pos, local, idx, owners) = (std::mem::take(&mut self.sea_pos), std::mem::take(&mut self.sea_local), std::mem::take(&mut self.sea_idx), std::mem::take(&mut self.sea_owner));
+        let mut made: Vec<(String, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>)> = Vec::new();
+        for (q, owner) in owners.iter().enumerate() {
+            let at = match made.iter().position(|m| &m.0 == owner) {
+                Some(i) => i,
+                None => {
+                    made.push((owner.clone(), Vec::new(), Vec::new(), Vec::new()));
+                    made.len() - 1
+                }
+            };
+            let first = made[at].1.len() as u32;
+            made[at].1.extend_from_slice(&pos[q * 4..q * 4 + 4]);
+            made[at].2.extend_from_slice(&local[q * 4..q * 4 + 4]);
+            made[at].3.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
         }
-        let pos = std::mem::take(&mut self.sea_pos);
-        let idx = std::mem::take(&mut self.sea_idx);
-        let n = pos.len();
-        Some(
-            Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-                .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, pos.iter().map(|p| [p[0], p[2]]).collect::<Vec<_>>())
-                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
-                .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
-                .with_inserted_indices(Indices::U32(idx)),
-        )
+        debug_assert_eq!(idx.len(), owners.len() * 6);
+        made.into_iter().map(|(owner, p, l, i)| (owner, made_water_meshes(p, &l, i))).collect()
     }
     fn mesh(self) -> Option<Mesh> {
         if self.idx.is_empty() {
@@ -2652,7 +2745,9 @@ fn fill_rows(
                 let first = fill.sea_pos.len() as u32;
                 for (cx, cz) in [(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)] {
                     fill.sea_pos.push([x as f32 + cx, at, z as f32 + cz]);
+                    fill.sea_local.push([lx as f32 + cx, lz as f32 + cz]);
                 }
+                fill.sea_owner.push(id.to_string());
                 fill.sea_idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
                 continue;
             }
@@ -2778,9 +2873,9 @@ pub(super) fn build_ahead_border(
         if j.done {
             let place = place_of(world, &cur, &j.via);
             let mut fill = std::mem::take(&mut j.fill);
-            let sea = fill.sea_mesh();
+            let sea = fill.sea_meshes();
             let grass = fill.mesh();
-            j.ground = if grass.is_none() && sea.is_none() {
+            j.ground = if grass.is_none() && sea.is_empty() {
                 None
             } else {
                 // One entity holds the view's fill (it is shown or let go as one): the grass is its own mesh, the sea (BUG-5d7e1a40) a child in the water material.
@@ -2788,13 +2883,11 @@ pub(super) fn build_ahead_border(
                 if let Some(mesh) = grass {
                     e.insert((Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone())));
                 }
-                if let Some(mesh) = sea {
-                    let water = a.colors[WATER].clone();
-                    e.with_children(|p| {
-                        p.spawn((Geometry, MapPiece(0), Mesh3d(meshes.add(mesh)), MeshMaterial3d(water), NotShadowCaster));
-                    });
+                let parent = e.id();
+                for (owner, pair) in sea {
+                    spawn_made_water(&mut c, &a, &mut meshes, &owner, pair, Transform::default(), Some(parent));
                 }
-                Some(e.id())
+                Some(parent)
             };
         }
         (j.via.clone(), j.done)
@@ -6131,6 +6224,100 @@ pub(super) fn animate(
 /// The texture names (`<map>_ground`) of the maps whose ground picture the install holds, in map order.
 pub(super) fn ground_pictures_held<'a>(maps: impl Iterator<Item = &'a str>, installed: &dyn Fn(&str) -> bool) -> Vec<String> {
     maps.filter(|id| installed(id)).map(|id| format!("{id}_ground")).collect()
+}
+
+#[cfg(test)]
+mod fill_sea_look_tests {
+    use super::*;
+
+    fn world() -> firered_native_prototype::World {
+        firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap()
+    }
+
+    /// The picture runs on from the made sheet: u = x / 6, v = -z / 6 in the map's own frame (every made `<map>_water.glb` has that rate).
+    #[test]
+    fn the_sea_sheet_runs_its_picture_at_the_made_sheets_rate() {
+        assert_eq!(sea_uv(0., 0.), [0., 0.]);
+        assert_eq!(sea_uv(6., -6.), [1., 1.]);
+        assert_eq!(sea_uv(12., 3.), [2., -0.5]);
+    }
+
+    /// Height at the join: the sheet stays at its level; the bed lies SEA_BED_UNDER below it, in the picture's own coordinates; the colour is the sheet's.
+    #[test]
+    fn the_sea_keeps_the_sheets_height_and_a_bed_lies_under_it() {
+        let pos = vec![[0., -0.5, 0.], [1., -0.5, 0.], [1., -0.5, 1.], [0., -0.5, 1.]];
+        let local = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+        let (sea, bed) = made_water_meshes(pos, &local, vec![0, 1, 2, 0, 2, 3]);
+        let ys = |m: &Mesh| m.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap().iter().map(|p| p[1]).collect::<Vec<_>>();
+        assert!(ys(&sea).iter().all(|y| *y == -0.5));
+        assert!(ys(&bed).iter().all(|y| (*y - (-0.5 - SEA_BED_UNDER)).abs() < 1e-6));
+        assert!(sea.attribute(Mesh::ATTRIBUTE_COLOR).is_some(), "the sheet has its vertex colour");
+        assert!(bed.attribute(Mesh::ATTRIBUTE_COLOR).is_none());
+    }
+
+    /// The border fill's sea is one sheet and bed per owner map, each picture laid in its owner's frame (the cell's local place), not the world's.
+    #[test]
+    fn the_fill_sea_is_one_sheet_per_owner_in_its_owners_frame() {
+        let mut fill = FillMesh::default();
+        for (owner, wx, lx) in [("route12", 100., -1.), ("route13", 200., -2.), ("route12", 101., -2.)] {
+            let first = fill.sea_pos.len() as u32;
+            for (cx, cz) in [(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)] {
+                fill.sea_pos.push([wx + cx, -0.5, 7. + cz]);
+                fill.sea_local.push([lx + cx, 3. + cz]);
+            }
+            fill.sea_idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+            fill.sea_owner.push(owner.to_string());
+        }
+        let made = fill.sea_meshes();
+        assert_eq!(made.iter().map(|(o, _)| o.as_str()).collect::<Vec<_>>(), ["route12", "route13"]);
+        let uv = |m: &Mesh| match m.attribute(Mesh::ATTRIBUTE_UV_0).unwrap() {
+            bevy::mesh::VertexAttributeValues::Float32x2(v) => v.clone(),
+            _ => unreachable!(),
+        };
+        assert_eq!(uv(&made[0].1 .0).len(), 8, "both route12 quads in one sheet");
+        assert_eq!(uv(&made[0].1 .0)[0], sea_uv(-1.5, 2.5), "its picture runs from its own map's place, not the world's");
+        assert_eq!(uv(&made[1].1 .0)[0], sea_uv(-2.5, 2.5));
+        assert!(fill.sea_pos.is_empty() && fill.sea_owner.is_empty(), "emptied");
+    }
+
+    /// The join: the border fill's tiles end where the outer sea begins, and both are at the map's sea level.
+    #[test]
+    fn the_outer_sea_begins_where_the_fill_ends_at_the_same_height() {
+        let world = world();
+        let m = world.map("route20");
+        let flat = |_: f32, _: f32| 0.0f32;
+        let none = |_: f32, _: f32| None;
+        let sea = outer_ground(m, &flat, &none, &[], Some(-0.5));
+        assert_eq!(crate::world_fill::FILL as f32, OUTER_FROM);
+        assert!(sea.sea_pos.iter().all(|p| p[1] == -0.5));
+        assert!(sea.sea_pos.iter().any(|p| p[0] == -0.5 - OUTER_FROM), "the west strip starts at the fill's end");
+        assert_eq!(fill_kind(&crate::world_fill::FillCell { at: (0, 0), owner: 0, local: (-1, 0), tree: None, sea: true }, &[], (10, 10), Some(-0.5)), FillKind::Sea(-0.5));
+    }
+
+    /// Where the import draws a side's sea (no strip there), the field past the corner is sea too (it was sky); a land border has none, and a corner tile
+    /// leaves out where another map's ground begins.
+    #[test]
+    fn the_corner_fields_between_two_sea_edges_are_sea_too() {
+        let world = world();
+        let m = world.map("route20");
+        let (w, h) = (m.width() as f32, m.height() as f32);
+        let flat = |_: f32, _: f32| 0.0f32;
+        let none = |_: f32, _: f32| None;
+        let without = outer_ground(m, &flat, &none, &["right".to_string()], Some(-0.5));
+        let corner = |g: &OuterGround, lo: f32, hi: f32, zlo: f32, zhi: f32| g.sea_pos.iter().any(|p| p[0] > lo && p[0] < hi && p[2] > zlo && p[2] < zhi);
+        // right edge is the import's: the corners past it, above the map and under it, are sea
+        assert!(corner(&without, w - 0.5 + OUTER_FROM, w + 60., -60., -0.5), "north-east corner field");
+        assert!(corner(&without, w - 0.5 + OUTER_FROM, w + 60., h - 0.5, h + 60.), "south-east corner field");
+        assert!(without.sea_pos.iter().all(|p| p[1] == -0.5));
+        // a land border: grass strips, no sea corner
+        let land = outer_ground(m, &flat, &none, &["right".to_string()], None);
+        assert!(land.sea_idx.is_empty(), "a land edge keeps its grass");
+        // another map's ground at x > w + 20: no tile whose middle is there
+        let wall = |x: f32, _: f32| if x > w + 20. { Some(0.) } else { None };
+        let cut = outer_ground(m, &flat, &wall, &["right".to_string()], Some(-0.5));
+        assert!(!corner(&cut, w + 22., w + 60., -60., -0.5));
+        assert!(corner(&cut, w - 0.5 + OUTER_FROM, w + 20., -60., -0.5));
+    }
 }
 
 #[cfg(test)]

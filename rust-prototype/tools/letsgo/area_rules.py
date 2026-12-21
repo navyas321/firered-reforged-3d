@@ -201,6 +201,14 @@ def cave_holes(holes, res, standable):
     return [[bool(v) and standable(i // res, j // res) for i, v in enumerate(row)] for j, row in enumerate(holes)]
 
 
+def ladder_opening_holes(holes, res, ring, own):
+    """MC-3 (diglett-black-pit): of the hole samples in the cells round the ladders (`ring`: each ladder's cell and the eight round it), only those of the
+    ladders' own cells (`own`) stay Let's Go's opening, left undrawn by the game (the shaft the ladder goes down). The cells round the opening are floor like any
+    other hole: the game fills them. Where the model has no floor beside the shaft (Diglett's Cave south entrance), clearing the whole ring left a black pit
+    three cells wide. Returns a new grid."""
+    return [[bool(v) and not ((i // res, j // res) in ring and (i // res, j // res) in own) for i, v in enumerate(row)] for j, row in enumerate(holes)]
+
+
 def hole_anchors(holes, res):
     """G4 (the owner: Mt. Moon's ladder sits off the hole): the places of the openings Let's Go's own ground has, one per connected run of hole samples
     (`holes`: [row][column] of booleans, `res` samples to a tile): the middle of the run, in tiles (a sample (i, j) covers x from i / res - 0.5)."""

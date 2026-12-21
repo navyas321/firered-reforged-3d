@@ -5275,11 +5275,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             if (i // res, j // res) not in bridge_cells:
                 holes[j][i] = True
         if cave:
-            # MC-3: Let's Go's opening round a ladder stays drawn: the game does not fill it (the walking height is the ground's).
-            for j in range(h * res):
-                for i in range(w * res):
-                    if holes[j][i] and (i // res, j // res) in ladder_cells:
-                        holes[j][i] = False
+            # MC-3: the opening the ladder stands in (its own cell) stays drawn: the game does not fill it; the cells round it are floor (diglett-black-pit).
+            holes = area_rules.ladder_opening_holes(holes, res, ladder_cells, {tuple(l['warp']) for l in ladders_kept})
             # MC-1: no ground drawn by the game beyond the rock: the fill stays on cells one can stand on (never grass over the walls).
             holes = area_rules.cave_holes(holes, res, lambda x, z: area_rules.walkable(fm, x, z))
     # S-17: FireRed's water cells, one pond per group of them (four neighbours): its level is one rim below the lowest ground
