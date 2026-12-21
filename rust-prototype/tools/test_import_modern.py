@@ -20,6 +20,29 @@ MOVES = """export const Moves = {
 \t\tcategory: "Physical",
 \t\tpriority: 0,
 \t},
+\twavecrash: {
+\t\tnum: 834,
+\t\tname: "Wave Crash",
+\t\tbasePower: 120,
+\t\taccuracy: 100,
+\t\tpp: 10,
+\t\ttype: "Water",
+\t\tcategory: "Physical",
+\t\tpriority: 0,
+\t\trecoil: [33, 100],
+\t},
+\taxekick: {
+\t\tnum: 853,
+\t\tname: "Axe Kick",
+\t\tbasePower: 120,
+\t\taccuracy: 90,
+\t\tpp: 10,
+\t\ttype: "Fighting",
+\t\tcategory: "Physical",
+\t\tpriority: 0,
+\t\tonMoveFail(target, source, move) {
+\t\t},
+\t},
 \troost: {
 \t\tnum: 355,
 \t\tname: "Roost",
@@ -170,12 +193,25 @@ BD_LEARN = """export const Learnsets = {
 """
 
 
+MAIN_LEARN = """export const Learnsets = {
+\tpikachu: {
+\t\tlearnset: {
+\t\t\ttackle: ["9L1", "7L1"],
+\t\t\twavecrash: ["9L30"],
+\t\t\taxekick: ["9L40"],
+\t\t\troost: ["9M"],
+\t\t},
+\t},
+};
+"""
+
+
 def run():
     with tempfile.TemporaryDirectory() as d:
         src = pathlib.Path(d)
         files = {'data/moves.ts': MOVES, 'data/mods/gen8/moves.ts': MOD_EMPTY, 'data/mods/gen7/moves.ts': MOD_EMPTY,
                  'data/mods/gen7letsgo/moves.ts': LG_MOVES, 'data/mods/gen8bdsp/moves.ts': BD_MOVES,
-                 'data/mods/gen7letsgo/learnsets.ts': LG_LEARN, 'data/mods/gen8bdsp/learnsets.ts': BD_LEARN}
+                 'data/learnsets.ts': MAIN_LEARN, 'data/mods/gen7letsgo/learnsets.ts': LG_LEARN, 'data/mods/gen8bdsp/learnsets.ts': BD_LEARN}
         for rel, text in files.items():
             (src / rel).parent.mkdir(parents=True, exist_ok=True)
             (src / rel).write_text(text, encoding='utf-8')
@@ -188,7 +224,8 @@ def test_which_moves_and_whose():
     added = run()
     # TACKLE and METEOR MASH are FireRed's own (33, 309); RAICHU's Alolan form is not a FireRed kind; MELMETAL is not
     # 1 to 151 or 152 to 386.
-    assert sorted(added) == ['MOVE_DOUBLE_IRON_BASH', 'MOVE_MOONBLAST', 'MOVE_ROOST', 'MOVE_ZIPPY_ZAP'], sorted(added)
+    # (WAVE CRASH and AXE KICK: Scarlet/Violet's list gives them to PIKACHU at 30 and 40, D-1280; ROOST by a machine only is no level-up)
+    assert sorted(added) == ['MOVE_AXE_KICK', 'MOVE_DOUBLE_IRON_BASH', 'MOVE_MOONBLAST', 'MOVE_ROOST', 'MOVE_WAVE_CRASH', 'MOVE_ZIPPY_ZAP'], sorted(added)
     roost = added['MOVE_ROOST']
     # A way of another game does not count ("6M" for Let's Go's kind).
     assert roost['learned_by'] == [{'kind': 'SPECIES_SKARMORY', 'partner': False, 'game': 'bdsp', 'ways': ['8L28']},
@@ -198,6 +235,18 @@ def test_which_moves_and_whose():
     # D-355: a move only the partner PIKACHU or EEVEE learns is not added at all.
     assert 'MOVE_FLOATY_ZAP' not in added
     assert added['MOVE_DOUBLE_IRON_BASH']['learned_by'][0]['ways'] == ['8L40']
+
+
+def test_a_move_the_newest_level_up_list_gives_is_added_d_1280():
+    """D-1280 ("Add"): a Gen 9 level-up move of a kind numbered 1 to 386 that neither Let's Go nor Brilliant Diamond has is an added move, numbered by
+    the newest generation, whether or not the engine builds it yet (the engine's ADDED_NOT_ON_ENGINE names those, and they are owed at their levels)."""
+    added = run()
+    wc = added['MOVE_WAVE_CRASH']
+    assert (wc['num'], wc['from'], wc['power'], wc['pp'], wc['type_name']) == (834, 'gen9', 120, 10, 'WATER')
+    assert wc['learned_by'] == [{'kind': 'SPECIES_PIKACHU', 'partner': False, 'game': 'newest', 'ways': ['9L30']}]
+    assert added['MOVE_AXE_KICK']['code'] and added['MOVE_AXE_KICK']['num'] == 853
+    # a move a game's list already gave keeps that game's learn rows only (ROOST: Brilliant Diamond's and Let's Go's), no second row for the newest
+    assert all(w['game'] != 'newest' for w in added['MOVE_ROOST']['learned_by'])
 
 
 def test_newest_numbers_else_the_rule_set_that_last_had_it():

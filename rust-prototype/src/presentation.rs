@@ -2312,6 +2312,27 @@ fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map,
         block(c, a, at(0., HIGH + POST / 2., DEEP / 2.), size(wide + 2. * POST, POST, DEEP), BARK);
     }
 }
+/// vp-ledge-end (D-1273, G11): how far (in tiles) a ledge lip takes to grow from nothing to its full round at each end of a drawn stretch.
+const LIP_TAPER: f32 = 0.25;
+/// The size of the lip's round at each sample along a stretch (1.0 whole, 0.0 a point on the edge): `shown[k]` is whether the lip is drawn at sample k,
+/// samples `step` apart. A lip is a half tube with open ends; where it stops (the end of a ledge run, or where the ground no longer falls across the
+/// ledge) it was cut off square and its open round showed as a twisted flap beside the cliff's straight end (Route 1 (11,20)). Each end of a drawn
+/// stretch now ends in a point and grows to the whole round over `LIP_TAPER`.
+fn lip_taper(shown: &[bool], step: f32) -> Vec<f32> {
+    let n = shown.len();
+    (0..n)
+        .map(|k| {
+            if !shown[k] {
+                return 0.0;
+            }
+            // Samples from k to the end of its drawn stretch on each side: the array's end is itself an end (k = 0 is a point); an undrawn
+            // neighbour at j makes the sample next to it the end (the segment between them is not drawn).
+            let left = (0..k).rev().find(|&j| !shown[j]).map_or(k, |j| k - j - 1);
+            let right = (k + 1..n).find(|&j| !shown[j]).map_or(n - 1 - k, |j| j - k - 1);
+            ((left.min(right) as f32 * step) / LIP_TAPER).min(1.0)
+        })
+        .collect()
+}
 /// WR-5, WR-6, the cut's section 3 (BL-3121): a light rounded lip along every ledge's upper edge on its drop side,
 /// whichever way it drops (read from the cell's behaviour code), from the run's first cell to its last, on the high
 /// side just above the drop, so a ledge reads from above and from every side. `front`: how far toward the drop from
@@ -2346,15 +2367,22 @@ fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
         for k in 0..=n {
             let u = u0 + (u1 - u0) * k as f32 / n as f32;
             let back = at(u, edge - 0.2);
-            let y = top(back.x, back.z);
             let low = at(u, edge + 0.3);
-            shown.push(min_drop <= 0. || y - top(low.x, low.z) >= min_drop);
+            shown.push(min_drop <= 0. || top(back.x, back.z) - top(low.x, low.z) >= min_drop);
+        }
+        // vp-ledge-end: the lip is a half tube with open ends; it ends in a point where its drawn stretch ends.
+        let taper = lip_taper(&shown, (u1 - u0) / n as f32);
+        for k in 0..=n {
+            let u = u0 + (u1 - u0) * k as f32 / n as f32;
+            let back = at(u, edge - 0.2);
+            let y = top(back.x, back.z);
+            let rad = R * taper[k];
             // Half a ring from over the drop round the top to over the high ground.
             for r in 0..RING {
                 let t = std::f32::consts::PI * r as f32 / (RING - 1) as f32;
                 let (sv, sy) = (t.cos(), t.sin());
-                let q = at(u, vc + sv * R);
-                pos.push([q.x, y + sy * R * 0.8, q.z]);
+                let q = at(u, vc + sv * rad);
+                pos.push([q.x, y + sy * rad * 0.8, q.z]);
                 nrm.push((Vec3::Y * sy + d * sv).normalize().to_array());
                 uv.push([q.x, q.z]);
                 let t = tint(q.x, q.z);
@@ -8400,5 +8428,34 @@ mod exit_light_tests {
         let west = (-1., 0.);                                      // a way out to the west: the pane at x = 4.5 over an opening at x = 5
         assert!(!exit_pane_seen(Vec3::new(2., 2., 6.), Vec3::new(4.5, 0.65, 6.), west));
         assert!(exit_pane_seen(Vec3::new(9., 2., 6.), Vec3::new(4.5, 0.65, 6.), west));
+    }
+
+    /// vp-ledge-end (D-1273, G11): a ledge lip tapers to a point at each end of its drawn stretch, whole in the middle.
+    #[test]
+    fn a_ledge_lip_ends_in_a_point_at_each_end_of_its_drawn_stretch() {
+        let t = lip_taper(&[true; 9], 0.125);
+        assert_eq!(t.len(), 9);
+        assert_eq!((t[0], t[8]), (0.0, 0.0), "a point at both ends of a run");
+        assert!((t[1] - 0.5).abs() < 1e-6 && (t[7] - 0.5).abs() < 1e-6, "half the round a step in: {t:?}");
+        assert!(t[2..=6].iter().all(|v| (*v - 1.0).abs() < 1e-6), "the whole round from LIP_TAPER on: {t:?}");
+    }
+
+    /// Where the ground stops falling across the ledge the lip stops too, and its end is a point there as well (not only at the run's ends).
+    #[test]
+    fn a_ledge_lip_ends_in_a_point_where_the_ground_stops_falling_across_the_ledge() {
+        let t = lip_taper(&[true, true, true, true, true, false, false, true, true, true, true, true], 0.125);
+        assert_eq!(t[4], 0.0, "the last drawn sample before the gap is a point");
+        assert_eq!(t[7], 0.0, "the first drawn sample after the gap is a point");
+        assert!(t[3] > 0.0 && t[3] < 1.0 && t[8] > 0.0 && t[8] < 1.0);
+        assert_eq!(t[0], 0.0);
+        assert_eq!(t[11], 0.0);
+        assert_eq!(t[5], 0.0, "an undrawn sample carries no round");
+    }
+
+    /// A run too short to grow a whole round never reaches one (its middle is the highest point of the taper).
+    #[test]
+    fn a_short_ledge_lip_never_exceeds_its_taper() {
+        let t = lip_taper(&[true; 3], 0.125);
+        assert_eq!(t, vec![0.0, 0.5, 0.0]);
     }
 }
