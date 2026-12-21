@@ -826,6 +826,16 @@ def bed_wears(own):
     return scenery_kinds.kind(own) not in BED_REFUSED and not own.startswith('tenjo') and scenery_kinds.standing_piece(own) in (None, 'boulder')
 
 
+def bed_picture_first(names):
+    """one-pond-one-floor (vermilion-slivers, water-dark-patch): under a water sheet no face wears a lawn. A material's name is `own|picture`; a bed whose pick has
+    a picture of the same material that is no grass (`grass01_com_soil01_com|soil01_com_soil`, `cliff01_com_grass01_com|cliff01_com`) wears that one, its own sand,
+    soil or rock, so no lime floor shows through the water (Fuchsia's and Route 24's beds, 13 maps in all). The names in their order, the pictures that are
+    no grass first; a material with only grass pictures keeps them."""
+    def grass(n):
+        return (n or '').split('|')[-1].startswith('grass')
+    return [n for n in names if not grass(n)] + [n for n in names if grass(n)]
+
+
 NEAR_RING = 1.5     # BANK-RING K3: a pond's own bank material is the commonest steep one within this many cells of its water
 
 
@@ -885,7 +895,15 @@ def bank_material(files, top_level, bed=False, island=False, near=None, no_props
         return None
     own = seen.most_common(1)[0][0]
     j = harbour_rules._read(src[own])[0]
-    name = next((m.get('name') for m in j['materials'] if (m.get('name') or '').split('|')[0] == own), None)
+    names = [m.get('name') for m in j['materials'] if (m.get('name') or '').split('|')[0] == own]
+    if bed:
+        # the same material's other pictures of the map's other files too (the bank file holds only the one it wears)
+        for f in files:
+            names += [n for n in (m.get('name') for m in harbour_rules._read(f)[0]['materials']) if (n or '').split('|')[0] == own and n not in names]
+        names = bed_picture_first(names)
+        if names and names[0] not in [m.get('name') for m in j['materials']]:
+            src[own] = next(f for f in files if names[0] in [m.get('name') for m in harbour_rules._read(f)[0]['materials']])
+    name = names[0] if names else None
     return (src[own], name) if name else None
 
 

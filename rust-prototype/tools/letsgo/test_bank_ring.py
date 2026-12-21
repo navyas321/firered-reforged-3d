@@ -218,3 +218,20 @@ def test_10_a_faces_foot_is_the_beds_level():
     assert wet_rules.SHORE_DOWN == wet_rules.BED_DEPTH
     faces = ring(['...', '.W.', '...'])
     assert {round(f[4], 6) for f in faces} == {round(LEVEL - wet_rules.BED_DEPTH, 6)}
+
+
+# ---- one pond, one floor: no lawn under the water ---------------------------------------------------------------------------------------------------
+def test_9_a_bed_wears_its_materials_soil_or_rock_picture_never_the_lawn():
+    folder = tempfile.mkdtemp()
+    grass, soil = 'grass01_com_soil01_com|grass01_com', 'grass01_com_soil01_com|soil01_com_soil'
+    flat = os.path.join(folder, 'f_flat.glb')
+    hr.write_walk(flat, [((0, 0), grass), ((1, 0), soil)], {}, [], [[-0.9] * 8], 1)
+    p = os.path.join(folder, 'f.glb')
+    wet_rules.write_bank(p, [((0.5, 0.0), (0.5, 1.0), 0.3, 0.3, -0.9, (1, 0))], flat, grass)
+    # (a face of the map's own bank in the lawn picture only is a bank, not a bed: it keeps its picture)
+    assert wet_rules.bank_material([p], -0.5)[1] == grass, 'a bank keeps its pick'
+    assert wet_rules.bank_material([p, flat], -0.5, bed=True)[1] == soil, 'a bed wears the soil picture of the same material, not the lawn'
+    assert wet_rules.bank_material([p], -0.5, bed=True) is None or wet_rules.bank_material([p], -0.5, bed=True)[1] == grass
+    assert wet_rules.bed_picture_first(['a|grass01_com']) == ['a|grass01_com'], 'a material with only the lawn keeps it'
+    assert wet_rules.bed_picture_first(['c|grass01_com', 'c|cliff01_com']) == ['c|cliff01_com', 'c|grass01_com']
+    assert wet_rules.bed_picture_first(['n|soil01_com_soil']) == ['n|soil01_com_soil'], 'a pond with one floor is what it was'
