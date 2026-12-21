@@ -460,6 +460,12 @@ pub fn ledge_end_side(m: &Map, cx: f32, cz: f32, step: f32) -> bool {
     })
 }
 
+/// The ledge cell of `run` that the point `u` along it (tiles, in the run's frame: the cell `k` spans `k - 0.5 .. k + 0.5`) lies in.
+pub fn run_cell_at(run: &LedgeRun, u: f32) -> (i32, i32) {
+    let k = (u + 0.5).floor() as i32;
+    if run.drop.1 != 0 { (k, run.row) } else { (run.row, k) }
+}
+
 /// What the ground drawing asks for a quad centred at (`cx`, `cz`): `ledge_face_quad`, on a map whose ground says it is drawn by FireRed's cells (`walked_ground`) and
 /// for a quad inside the map (the quad on the foot side of a jump edge is in a plain cell, not in a ledge cell, and is answered here too).
 pub fn ground_quad_ledge_face(m: &Map, covered: &std::collections::HashSet<(i32, i32)>, walked_ground: bool, cx: f32, cz: f32, step: f32) -> Option<bool> {
@@ -2327,6 +2333,17 @@ mod tests {
     fn an_l_cell_that_does_not_jump_stops_with_a_named_error() {
         let m = map(&["L."], vec![1; 2]);
         ledge_face_quad(&m, 0.0, 0.0, 0.25);
+    }
+
+    #[test]
+    fn a_lip_sample_reads_the_cell_it_lies_in() {
+        let south = LedgeRun { row: 11, from: 3, to: 11, drop: Cell(0, 1) };
+        assert_eq!(run_cell_at(&south, 3.0), (3, 11));
+        assert_eq!(run_cell_at(&south, 3.49), (3, 11));
+        assert_eq!(run_cell_at(&south, 3.51), (4, 11));
+        assert_eq!(run_cell_at(&south, 2.6), (3, 11));
+        let east = LedgeRun { row: 15, from: 4, to: 6, drop: Cell(1, 0) };
+        assert_eq!(run_cell_at(&east, 5.0), (15, 5));
     }
 
     #[test]

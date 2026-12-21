@@ -275,3 +275,25 @@ def close_ledge_runs(mark, res, runs, walked):
             if lo < k < hi and not mark[j][i] and walked(int(centre(i) + 0.5), int(centre(j) + 0.5)):
                 out[j][i] = True
     return out
+
+
+def hole_soil_rows(holes, grids, res, inside):
+    """hole-picture: the picture of each hole sample, from what the model's own ground showed there. `holes` (rows of booleans, the samples the game draws),
+    `grids` (terrain.soil_weights of each model: 0 to 9 or None, in the order the models are read), `inside[k](x, z)` (the model k's ground counts at this
+    tile point: not past its seam). A hole sample takes the first model's weight that has one; a sample no model had ground at stays '.', and the game
+    draws it by FireRed's cell as before. Returns the rows as strings of '0'..'9' and '.', or None when no hole sample has a weight."""
+    rows, any_weight = [], False
+    for j, row in enumerate(holes):
+        out = []
+        for i, hole in enumerate(row):
+            ch = '.'
+            if hole:
+                x, z = (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
+                for g, ok in zip(grids, inside):
+                    if j < len(g) and i < len(g[j]) and g[j][i] is not None and ok(x, z):
+                        ch = str(g[j][i])
+                        any_weight = True
+                        break
+            out.append(ch)
+        rows.append(''.join(out))
+    return rows if any_weight else None
