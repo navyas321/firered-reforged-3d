@@ -345,7 +345,7 @@ RISER_LIMIT = 0.3    # the walk's own pop (a step it cannot climb): two walkable
 CENTRE_STEP = 0.25   # the most a walkable cell's centre may differ from the centre of the cell beside it across a border (the walk's pop is 0.3)
 
 
-def soften_edges(fm, grid, res, maps, made, cap=CENTRE_STEP, rows=3, log=print, max_step=None, skip_cells=()):
+def soften_edges(fm, grid, res, maps, made, cap=CENTRE_STEP, rows=3, log=print, max_step=None, skip_cells=(), only=None):
     """A walkable cell never rises more than the walk allows in one step where FireRed has no ledge, at a border: the
     centres of two cells either side of a border (both walkable, no ledge) differ by at most `cap`. The edge's own height
     is kept (the seam stays level, WR-7); where the centres differ more, the map's ground is eased toward the neighbour's
@@ -353,12 +353,12 @@ def soften_edges(fm, grid, res, maps, made, cap=CENTRE_STEP, rows=3, log=print, 
     Only against a neighbour already made; one rule for every border. Changes `grid`; returns the cells eased.
     `max_step`: a step over it is a drop of the ground itself (a deck, a cliff), not a seam to ease: left as it is, and the cell's own width of
     ground at that row takes none of a neighbouring row's easing either (None: every step). `skip_cells`: cells whose ground the easing never moves
-    (a ledge, stairs or water cell in the band: their levels were set by their own rules)."""
+    (a ledge, stairs or water cell in the band: their levels were set by their own rules). `only`: the neighbours' ids whose borders are eased (None: all)."""
     H, W = len(grid), len(grid[0])
     eased = 0
     for c in fm['connections']:
         nb = made.get(c['map'])
-        if nb is None or c['map'] not in maps:
+        if nb is None or c['map'] not in maps or (only is not None and c['map'] not in only):
             continue
         nm = maps[c['map']]
         fixes = []
@@ -405,6 +405,7 @@ def soften_edges(fm, grid, res, maps, made, cap=CENTRE_STEP, rows=3, log=print, 
     return eased
 
 
+SEAM_LEVEL = 0.005     # the step the border pairs settle_borders moved are eased down to (a rounding of the grid's own 0.001)
 SEAM_EASE_MAX = 1.0     # a border step over this is a drop of the ground itself (Route 24 to Route 25: 8.5), not a seam fit
 
 
@@ -437,11 +438,20 @@ def settle_borders(fm, grid, res, maps, made, cap=CENTRE_STEP, passes=8, log=pri
     tiles = fm['tiles']
     skip = {(x, z) for z, row in enumerate(tiles) for x, t in enumerate(row) if t in 'LW'} | set(stairs_cells(fm))
     first = 0
+    # The neighbours whose border stood over `cap` before: the borders this rule itself moves (a border already within `cap` is the hill's own tilt and is left).
+    over = {other for other, _, _ in borders_left(fm, grid, res, maps, made, cap)}
     for n in range(passes):
         moved = soften_edges(fm, grid, res, maps, made, cap, log=log if n == 0 else (lambda *_: None), max_step=SEAM_EASE_MAX, skip_cells=skip)
         first = first or moved
         if not moved:
             break
+    # SEAM_LEVEL: the stop at `cap` left those borders at the walk's own limit (0.25, six pairs at 0.249 to 0.251). Go on to level over the same rows, on
+    # those borders only; what holds the ground still stops it: a ledge, stairs or water cell in the band (`skip`), a drop over SEAM_EASE_MAX, and a narrow
+    # map whose two borders pull opposite ways (what the passes cannot settle stays as it is, within `cap` or named below).
+    if over:
+        for n in range(passes):
+            if not soften_edges(fm, grid, res, maps, made, SEAM_LEVEL, log=lambda *_: None, max_step=SEAM_EASE_MAX, skip_cells=skip, only=over):
+                break
     left = borders_left(fm, grid, res, maps, made, cap)
     for other, cell, step in left:
         log(f"{fm['id']}: border step left: {fm['id']} {list(cell)} to {other}: {step:+.2f} (limit {cap})")
@@ -5817,15 +5827,21 @@ def end_step_line(line):
 
 
 def walls_without_no_cube(out, mid, cells, hj):
-    """cobble-all-maps: the game zeroes the cover of every cell of <map>_walls.json (models.rs) and stands its filler (a cube, on a stone cell) there, so a cell
-    the rule gave no cube (`no_cube` of the height file: a building body FireRed has more of than Let's Go draws) must not be in the file. Rewrites it without
-    them and returns the cells left."""
-    skip = {tuple(c) for c in hj.get('no_cube', [])}
+    """cobble-all-maps, stone-row-blocks: the game zeroes the cover of every cell of <map>_walls.json (models.rs) and stands its filler (a cube, on a stone cell) there, so a
+    cell that has its stone must not be in the file: a cell the rule gave no cube (`no_cube` of the height file: a building body FireRed has more of than Let's Go draws)
+    and a cell a Let's Go rock is drawn on (a `fill` of kind rock that is `drawn`: a mound or a whole rock; its cover is 1.0 and the file put the cube back under it).
+    Rewrites the file without them and returns the cells left."""
+    skip = {tuple(c) for c in hj.get('no_cube', [])} | drawn_rock_cells(hj)
     if not skip or not ({tuple(c) for c in cells} & skip):
         return cells
     left = [c for c in cells if tuple(c) not in skip]
     json.dump({'cells': [list(c) for c in left]}, open(os.path.join(out, wall_faces.walls_name(mid)), 'w'))
     return left
+
+
+def drawn_rock_cells(hj):
+    """The cells a Let's Go rock is drawn on (the height file's `fill` entries of kind rock with `drawn`): a cell with a drawn stone has no cube under it."""
+    return {tuple(f['cell']) for f in hj.get('fill', []) if isinstance(f, dict) and f.get('kind') == 'rock' and f.get('drawn')}
 
 
 def write_walls(out, mids=None, log=print):
