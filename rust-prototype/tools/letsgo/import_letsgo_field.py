@@ -2555,6 +2555,14 @@ def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None):
         parts = [p for p in t['parts'] if p['kind'] == 'tree']
         if not parts:
             continue
+        if trim is not None:
+            # viridian-canopy (BUG-36ea3b24): a trunk that stands over its own crown (Let's Go's camera never shows the top) ends in the crown
+            tx0, tz0 = md['root'][0], md['root'][1]
+            tall = area_rules.tall_trunk_cut(t['parts'])
+            for tri in tall:
+                trim.add(area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE))
+            if tall:
+                log(f'{mid}: a tree\'s trunk stands over its crown: {len(tall)} trunk triangle(s) above the crown cut away (viridian-canopy)')
         tx, tz = (sum(p['centre'][i] for p in parts) / len(parts) for i in (0, 1))
         if area_rules.walkable(fm, round(tx), round(tz)):
             # SF-5 takes a tree whose middle stands on a cell one walks on; its crown is still cut where it hangs below head height over a

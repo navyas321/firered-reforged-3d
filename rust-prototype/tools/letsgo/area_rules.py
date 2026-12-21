@@ -1545,6 +1545,32 @@ def low_crown_cut(parts, fm, ground):
     return cut
 
 
+TRUNK_GAP = 1.0        # viridian-canopy: tiles; a trunk this far over its own crown's top (or over its crownless line) is cut
+TRUNK_INSIDE = 0.3     # tiles: the cut line lies this far inside the crown, so the cut end is hidden in its leaves
+CROWNLESS_TOP = 5.5    # tiles over the foot: where a tall trunk with no crown of its own is cut (the forest's own crowns stand at 5 to 6.7)
+
+
+def _is_trunk(p):
+    return any(m in (n or '').lower() for n, _ in p['tris'] for m in ('miki', 'wood'))
+
+
+def tall_trunk_cut(parts):
+    """viridian-canopy (BUG-36ea3b24): Let's Go's forest has 108 trunks that stand 2.3 to 5.5 tiles over their own crowns (its camera never shows the tops).
+    The trunk triangles that lie wholly above the line TRUNK_INSIDE under the crown's top (a crownless trunk: CROWNLESS_TOP over its foot) of a tree whose
+    trunk stands TRUNK_GAP or more over that line, as a list of triangles; a triangle that reaches below the line stays whole. Only the parts of a tree
+    (`kind` 'tree'); a fence or a prop is never cut."""
+    ps = [p for p in parts if p['kind'] == 'tree']
+    trunks = [p for p in ps if _is_trunk(p)]
+    if not trunks:
+        return []
+    crown = [v[1] for p in ps if not _is_trunk(p) for _, t in p['tris'] for v in t]
+    ys = [v[1] for p in trunks for _, t in p['tris'] for v in t]
+    line = (max(crown) - TRUNK_INSIDE) if crown else min(ys) + CROWNLESS_TOP
+    if max(ys) < line + TRUNK_GAP:
+        return []
+    return [t for p in trunks for _, t in p['tris'] if min(v[1] for v in t) >= line]
+
+
 CARD_TRIANGLES = 8       # BUG-70e70b97: the most triangles of one leaf card (a folded quad has four); a joined group above it is a crown surface
 
 
