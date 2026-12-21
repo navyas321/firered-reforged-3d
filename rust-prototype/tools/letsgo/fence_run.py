@@ -169,39 +169,38 @@ def to_run(path, forbidden, ground, which, step=STEP, pieces=None):
     return cut
 
 
-def outside_boxes(boxes):
-    """A `pieces` for `to_run` that cuts a triangle at the edges of the boxes (x0, x1, z0, z1, ...) seen from above, a vertical face too: the key of a piece is (1, 0) when it
-    lies inside a box, (0, 0) otherwise; the pieces of one triangle meet edge to edge."""
+def outside_samples(marked):
+    """A `pieces` for `to_run` that cuts a triangle at the importer's fine grid (world_fit.SUB samples a cell, a sample's square: ((sx) / SUB - 0.5 .. (sx + 1) / SUB - 0.5), a
+    vertical face too, and gives each piece the key (1, 0) when its sample is in `marked` ({(sx, sz)}), (0, 0) otherwise. A triangle that touches no marked sample is not cut:
+    it stays whole."""
+    sub = world_fit.SUB
+
     def pieces(corners):
-        first = tuple((c[0], c[2], w) for c, w in zip(corners, ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))))
-        rest, inside = [first], []
+        whole = [((0, 0), [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)])] if _area3(corners) > EPS else []
         xs, zs = [c[0] for c in corners], [c[2] for c in corners]
-        for b in boxes:
-            x0, x1, z0, z1 = b[0], b[1], b[2], b[3]
-            if max(xs) <= x0 or min(xs) >= x1 or max(zs) <= z0 or min(zs) >= z1:
-                continue      # no part of the triangle lies in this box: it is not cut
-            across = ((0, x0, True), (0, x1, False))
-            left = []
-            for poly in rest:
-                for bounds, into in (((0, x0, False),), False), (((0, x1, True),), False), (across + ((1, z0, False),), False), (across + ((1, z1, True),), False), (across + ((1, z0, True), (1, z1, False)), True):
-                    cut = tile_clip._clip_polygon(poly, bounds)
-                    if len(cut) >= 3:
-                        (inside if into else left).append(cut)
-            rest = left
+        ranges = (range(math.floor((min(xs) + 0.5) * sub), math.floor((max(xs) + 0.5) * sub) + 1), range(math.floor((min(zs) + 0.5) * sub), math.floor((max(zs) + 0.5) * sub) + 1))
+        if not any((sx, sz) in marked for sx in ranges[0] for sz in ranges[1]):
+            return whole
+        first = tuple((c[0], c[2], w) for c, w in zip(corners, ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))))
         out = []
-        if not inside:      # the triangle lies outside every box: whole, as it is
-            return [((0, 0), [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)])] if _area3(corners) > EPS else []
-        for key, polys in (((0, 0), rest), ((1, 0), inside)):
-            for poly in polys:
+        for sx in ranges[0]:
+            for sz in ranges[1]:
+                poly = tile_clip._clip_polygon(first, ((0, sx / sub - 0.5, True), (0, (sx + 1) / sub - 0.5, False), (1, sz / sub - 0.5, True), (1, (sz + 1) / sub - 0.5, False)))
+                if len(poly) < 3:
+                    continue
                 ws = [p[2] for p in poly]
                 pts = [tuple(sum(w[q] * corners[q][a] for q in range(3)) for a in range(3)) for w in ws]
-                if sum(_area3((pts[0], pts[k], pts[k + 1])) for k in range(1, len(pts) - 1)) > EPS:
-                    out.append((key, ws))
+                if sum(_area3((pts[0], pts[k], pts[k + 1])) for k in range(1, len(pts) - 1)) <= EPS:
+                    continue
+                mx, mz = sum(p[0] for p in pts) / len(pts), sum(p[2] for p in pts) / len(pts)
+                if (math.floor((mx + 0.5) * sub), math.floor((mz + 0.5) * sub)) != (sx, sz):
+                    continue      # a piece lying on a line between two samples belongs to the one its middle is in
+                out.append(((1, 0) if (sx, sz) in marked else (0, 0), ws))
         return out
     return pieces
 
 
-def cut_boxes(path, boxes, which):
-    """The parts of the primitives `which(own material name)` accepts that lie inside a box of `boxes` ((x0, x1, z0, z1, ...) in the file's frame) are cut away, the rest of a
-    triangle that crosses a box's edge is kept; returns the number of triangles cut or dropped. A made rock's face inside a building's box lies inside the building."""
-    return to_run(path, lambda a, b: a == 1, lambda x, z: 0.0, which, pieces=outside_boxes(boxes))
+def cut_samples(path, marked, which):
+    """The parts of the primitives `which(own material name)` accepts that lie over a marked sample ({(sx, sz)}, world_fit.SUB to a cell) are cut away, the rest kept; returns the
+    number of triangles cut or dropped. A made rock's face under a building's own plan lies inside the building."""
+    return to_run(path, lambda a, b: a == 1, lambda x, z: 0.0, which, pieces=outside_samples(marked))

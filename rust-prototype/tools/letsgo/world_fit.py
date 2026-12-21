@@ -1225,6 +1225,16 @@ def body_boxes(mats_by_scene):
     return building_boxes([t for s, ts in mats_by_scene if not s.get('mouth') for t in ts])
 
 
+def building_plan(mat_tris):
+    """The plan of the buildings drawn by an area's scenes on the fine grid: {(sx, sz)}, every sample (SUB to a cell, `tri_samples`) that a triangle of building material covers seen from above
+    (a roof, an eave, a floor: a wall seen edge on adds none). Where `building_boxes` gives a rectangle, this gives the building's own shape (an L stays an L). `mat_tris`: as `building_boxes`."""
+    out = set()
+    for _, mat, tri in mat_tris:
+        if mat and scenery_kinds.kind(mat) == 'building':
+            out |= tri_samples(tri)
+    return out
+
+
 def building_cells(fm, boxes):
     """The cells the buildings show: each whose centre a box holds, and each cell of FireRed's house and lab props that
     a box reaches into (the building stands on its own cells, WR-3). `boxes`: building_boxes' (x0, x1, z0, z1, top)."""

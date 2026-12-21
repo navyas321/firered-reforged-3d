@@ -1,44 +1,69 @@
-"""A made rock's faces inside a placed building's box are cut away (Cape Brink: the rock of cell (11, 14) held the house's roof corner). Made-up faces, no game file."""
+"""A made rock's faces under a placed building's own plan are cut away (Cape Brink: the rock of cell (11, 14) held the house's roof corner), by the importer's fine grid
+(world_fit.SUB to a cell), so the open corner of an L-shaped house keeps its rock. Made-up faces, no game file."""
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fence_run
+import world_fit
 from test_cut_over_cells import read_tris
 from test_over_neighbour import glb
 
 ROCK = 'sevii_cliff_1'
 IS_ROCK = lambda own: own.startswith('sevii_') and not own.startswith('sevii_floor')
-BOX = (10.75, 12.0, 14.25, 15.5, 2.57)      # the house's footprint and its top
+ROOF = 'bldg_roof'
 
 
 def tris(path):
     return [t for t in read_tris(path) if t[0] != t[1]]
 
 
-def inside(v, box=BOX):
-    return box[0] + 1e-6 < v[0] < box[1] - 1e-6 and box[2] + 1e-6 < v[2] < box[3] - 1e-6
+def plan_of(roof_tris):
+    """The plan world_fit.building_plan gives for roof triangles of a building material."""
+    import scenery_kinds
+    mat = next(m for m in ('roof01_area04', 'bldg_roof', 'wall01_01_area04') if scenery_kinds.kind(m) == 'building')
+    return world_fit.building_plan([('n', mat, t) for t in roof_tris])
 
 
-def test_a_rock_top_and_a_rock_wall_inside_a_building_box_are_cut_away_and_the_rest_stays():
-    # the top of cell (11, 14): x 10.5..11.5, z 13.5..14.5 at height 2.5; a cliff face along x at z 14.4 (inside the box's z), x 10.5..11.5
-    top = [((10.5, 2.5, 13.5), (11.5, 2.5, 13.5), (11.5, 2.5, 14.5)), ((10.5, 2.5, 13.5), (11.5, 2.5, 14.5), (10.5, 2.5, 14.5))]
-    wall = [((10.5, 0.9, 14.4), (11.5, 0.9, 14.4), (11.5, 2.5, 14.4)), ((10.5, 0.9, 14.4), (11.5, 2.5, 14.4), (10.5, 2.5, 14.4))]
-    path = glb(ROCK, top + wall)
-    n = fence_run.cut_boxes(path, [BOX], IS_ROCK)
+def quad(x0, x1, z0, z1, y):
+    return [((x0, y, z0), (x1, y, z0), (x1, y, z1)), ((x0, y, z0), (x1, y, z1), (x0, y, z1))]
+
+
+def over(v, marked):
+    sub = world_fit.SUB
+    return (int((v[0] + 0.5) * sub // 1), int((v[2] + 0.5) * sub // 1)) in marked
+
+
+def test_a_rock_under_a_roof_corner_is_cut_where_the_roof_lies_and_stays_elsewhere():
+    # the rock top of cell (11, 14) (x 10.5..11.5, z 13.5..14.5); a roof whose corner reaches 0.25 into it (x from 10.75, z from 14.25)
+    roof = quad(10.75, 12.0, 14.25, 15.5, 2.0)
+    marked = plan_of(roof)
+    path = glb(ROCK, quad(10.5, 11.5, 13.5, 14.5, 2.5))
+    n = fence_run.cut_samples(path, marked, IS_ROCK)
     got = tris(path)
     assert n and got
-    assert not any(inside(v) for t in got for v in t), 'no corner of what is left lies inside the building'
-    assert any(v[2] < 14.25 + 1e-6 for t in got for v in t) and any(abs(v[2] - 13.5) < 1e-6 for t in got for v in t), 'the part outside stays'
-    assert all(abs(v[1] - 2.5) < 1e-6 or abs(v[1] - 0.9) < 1e-6 or 0.9 < v[1] < 2.5 for t in got for v in t)
-    # what is left of the wall (z 14.4 is inside the box's z range for x 10.75..11.5): only x 10.5..10.75 stays
-    wall_left = [t for t in got if all(abs(v[2] - 14.4) < 1e-6 for v in t)]
-    assert wall_left and all(v[0] <= 10.75 + 1e-6 for t in wall_left for v in t)
+    cx = lambda t: (sum(v[0] for v in t) / 3, sum(v[2] for v in t) / 3)
+    assert not any(10.75 + 1e-6 < cx(t)[0] and 14.25 + 1e-6 < cx(t)[1] for t in got), 'what is left has nothing in the roof corner'
+    assert any(cx(t)[0] < 10.75 for t in got) and any(cx(t)[1] < 14.25 for t in got), 'and the rest of the cell stays'
 
 
-def test_a_rock_whose_box_only_touches_a_building_stays_whole():
-    top = [((10.5, 2.5, 13.0), (11.5, 2.5, 13.0), (11.5, 2.5, 14.25)), ((10.5, 2.5, 13.0), (11.5, 2.5, 14.25), (10.5, 2.5, 14.25))]      # ends where the box begins (z 14.25)
-    path = glb(ROCK, top)
+def test_an_l_shaped_building_over_a_rock_slab_keeps_the_slab_in_its_open_corner():
+    # an L: its plan is x 0..4, z 0..1 and x 0..1, z 0..4; its open corner is x 1..4, z 1..4. A rock slab 4 x 4 lies under it all.
+    roof = quad(0.0, 4.0, 0.0, 1.0, 2.0) + quad(0.0, 1.0, 1.0, 4.0, 2.0)
+    marked = plan_of(roof)
+    path = glb(ROCK, quad(0.0, 4.0, 0.0, 4.0, 0.5))
+    fence_run.cut_samples(path, marked, IS_ROCK)
+    got = tris(path)
+    area = lambda t: abs((t[1][0] - t[0][0]) * (t[2][2] - t[0][2]) - (t[2][0] - t[0][0]) * (t[1][2] - t[0][2])) / 2
+    left = sum(area(t) for t in got)
+    assert abs(left - 9.0) < 0.3, f'the slab keeps the open corner (3 x 3 = 9 of 16), got {left}'
+    assert all(min(v[0] for v in t) >= 1.0 - 0.3 or min(v[2] for v in t) >= 1.0 - 0.3 for t in got)
+    assert any(v[0] > 3.5 and v[2] > 3.5 for t in got for v in t), 'the far corner of the open part is still there'
+
+
+def test_a_rock_that_no_building_lies_over_stays_whole():
+    roof = quad(10.75, 12.0, 14.25, 15.5, 2.0)
+    path = glb(ROCK, quad(10.5, 11.5, 12.0, 14.25, 2.5))      # ends where the roof begins
     before = tris(path)
-    assert fence_run.cut_boxes(path, [BOX], IS_ROCK) == 0
+    assert fence_run.cut_samples(path, plan_of(roof), IS_ROCK) == 0
     assert tris(path) == before
