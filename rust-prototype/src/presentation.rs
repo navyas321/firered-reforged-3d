@@ -1924,7 +1924,7 @@ const OUTER_TO: f32 = 56.5;
 /// FILL tiles; the floor sheet under it is earth, never meant to be seen: past the fill it showed as brown striped faces and then the
 /// clear colour). Strips of grass from the fill's end outward, one quad per row or column of the edge, each at the edge's own height there
 /// (so an edge that slopes leaves no wall), each ending where another map's ground begins.
-fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, beyond: &dyn Fn(f32, f32) -> Option<f32>, sea: &[String]) {
+fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, beyond: &dyn Fn(f32, f32) -> Option<f32>, sea: &[String], wet: Option<f32>) {
     // Underground there is no lawn past the edge (a cave has no border fill either: world_fill::has_border_fill).
     if m.map_type == "MAP_TYPE_UNDERGROUND" {
         return;
@@ -1932,7 +1932,49 @@ fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &
     let _slow = Slow::new("outer_ground");
     let (w, h) = (m.width() as f32, m.height() as f32);
     let edge = |x: f32, z: f32| g.at(x.clamp(-0.5, w - 0.5), z.clamp(-0.5, h - 0.5));
+    let OuterGround { pos, uv, idx, sea_pos, sea_idx } = outer_ground(m, &edge, beyond, sea, wet);
+    if !sea_idx.is_empty() {
+        let n = sea_pos.len();
+        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, sea_pos.iter().map(|p| [p[0], p[2]]).collect::<Vec<_>>())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, sea_pos)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
+            .with_inserted_indices(Indices::U32(sea_idx));
+        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.colors[WATER].clone()), Transform::from_translation(origin()), NotShadowCaster));
+    }
+    if idx.is_empty() {
+        return;
+    }
+    let n = pos.len();
+    let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_indices(Indices::U32(idx));
+    c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone()), Transform::from_translation(origin()), NotShadowCaster));
+}
+/// BUG-5d7e1a40: the height (in the map's frame) of the sea past a map's edge where FireRed's border is water (`world_fill::border_is_water`) and
+/// the map has a sea level; else None (grass).
+fn outer_sea(world: &firered_native_prototype::World, m: &firered_native_prototype::Map, scenery: &models::Scenery, on: bool, id: &str, base: f32) -> Option<f32> {
+    if !super::world_fill::border_is_water(world, m) {
+        return None;
+    }
+    scenery.sea_level(on, id).map(|level| level - base)
+}
+/// The strips past a map's edge (`spawn_outer_ground`): the grass quads and, where the map's border is the sea (`wet`: the sea's height in the
+/// map's frame), the sea quads (BUG-5d7e1a40: the border fill's sea stopped at its 8 tiles and a lime plane went on to the horizon).
+#[derive(Default)]
+struct OuterGround {
+    pos: Vec<[f32; 3]>,
+    uv: Vec<[f32; 2]>,
+    idx: Vec<u32>,
+    sea_pos: Vec<[f32; 3]>,
+    sea_idx: Vec<u32>,
+}
+fn outer_ground(m: &firered_native_prototype::Map, edge: &dyn Fn(f32, f32) -> f32, beyond: &dyn Fn(f32, f32) -> Option<f32>, sea: &[String], wet: Option<f32>) -> OuterGround {
+    let (w, h) = (m.width() as f32, m.height() as f32);
     let (mut pos, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
+    let (mut sea_pos, mut sea_idx) = (Vec::<[f32; 3]>::new(), Vec::<u32>::new());
     // One strip: from the fill's end outward over the row or column `lo..hi` of the edge on one side.
     let mut strip = |along_x: bool, side: f32, lo: f32, hi: f32| {
         // side: -1 (west or north) or +1 (east or south): the edge line at -0.5 or the far edge at w - 0.5 / h - 0.5.
@@ -1955,11 +1997,19 @@ fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &
         if reach <= OUTER_FROM {
             return;
         }
+        // Where the border is the sea the strip is sea, at the sea's height; else grass at the edge's own height.
+        let (pos, uv, idx) = match wet {
+            Some(_) => (&mut sea_pos, None, &mut sea_idx),
+            None => (&mut pos, Some(&mut uv), &mut idx),
+        };
         let first = pos.len() as u32;
+        let mut uv = uv;
         for (d, t) in [(OUTER_FROM, lo), (OUTER_FROM, hi), (reach, hi), (reach, lo)] {
             let (x, z) = at(d, t);
-            pos.push([x, edge(x, z), z]);
-            uv.push([x, z]);
+            pos.push([x, wet.unwrap_or_else(|| edge(x, z)), z]);
+            if let Some(uv) = uv.as_mut() {
+                uv.push([x, z]);
+            }
         }
         // Wound so the up side faces the sky whichever way the strip runs (x grows with the distance on the east, z on the south).
         if along_x == (side > 0.) {
@@ -1985,16 +2035,7 @@ fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &
         }
         x += 1.;
     }
-    if idx.is_empty() {
-        return;
-    }
-    let n = pos.len();
-    let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
-        .with_inserted_indices(Indices::U32(idx));
-    c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone()), Transform::from_translation(origin()), NotShadowCaster));
+    OuterGround { pos, uv, idx, sea_pos, sea_idx }
 }
 /// How far back up a face (tiles) the terrace's top is sampled, to hang the cliff picture from it.
 const CLIFF_BACK: f32 = 0.75;
@@ -2082,7 +2123,7 @@ fn floor_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::from_translation(origin()), NotShadowCaster));
     next
 }
-fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, own: bool, beyond: &dyn Fn(f32, f32) -> Option<f32>, scenery_sea: &[String]) {
+fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, own: bool, beyond: &dyn Fn(f32, f32) -> Option<f32>, scenery_sea: &[String], wet: Option<f32>) {
     /// How far under the lowest ground of the height map the floor lies (a pond's bed is about two tiles down).
     const DEPTH: f32 = 2.5;
     /// Under ground the game draws itself: how far under its lowest corner in each tile.
@@ -2094,7 +2135,7 @@ fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered
         while row < h + WIDER_OWN {
             row = floor_rows(c, a, meshes, m, g, beyond, row, None);
         }
-        spawn_outer_ground(c, a, meshes, m, g, beyond, scenery_sea);
+        spawn_outer_ground(c, a, meshes, m, g, beyond, scenery_sea, wet);
         return;
     }
     // BUG-1a1549b5: under the map's lowest water too (`floor_level`), not its ground's alone.
@@ -3909,6 +3950,7 @@ pub(super) fn build_ahead(
             .map(|(n, _, no)| scenery.ground(preferences.letsgo_scenery, &n.id, x + o.x - no.x, z + o.z - no.z) - base)
     };
     let sea = scenery.sea_edges.get(id.as_str()).map_or(&[][..], |v| v.as_slice());
+    let wet = outer_sea(world, map, &scenery, preferences.letsgo_scenery, &id, base);
     let mut done = false;
     if !ahead.held.contains(&tag) {
         ahead.held.push(tag);
@@ -3933,9 +3975,9 @@ pub(super) fn build_ahead(
                 }
                 break;
             }
-            spawn_outer_ground(&mut c, &a, &mut meshes, map, g, &beyond, sea);
+            spawn_outer_ground(&mut c, &a, &mut meshes, map, g, &beyond, sea, wet);
         } else {
-            spawn_floor(&mut c, &a, &mut meshes, map, g, false, &beyond, sea);
+            spawn_floor(&mut c, &a, &mut meshes, map, g, false, &beyond, sea, None);
         }
         done = true;
         break;
@@ -5554,7 +5596,8 @@ pub(super) fn rebuild(
                         .filter(|(n, _, _)| n.id != *id)
                         .map(|(n, _, no)| scenery.ground(preferences.letsgo_scenery, &n.id, x + o.x - no.x, z + o.z - no.z) - base)
                 };
-                timed!(sp.terrain, spawn_floor(&mut c, &a, &mut meshes, map, g, own, &beyond, scenery.sea_edges.get(id.as_str()).map_or(&[][..], |v| v.as_slice())));
+                let wet = outer_sea(&s.world, map, &scenery, preferences.letsgo_scenery, id, base);
+                timed!(sp.terrain, spawn_floor(&mut c, &a, &mut meshes, map, g, own, &beyond, scenery.sea_edges.get(id.as_str()).map_or(&[][..], |v| v.as_slice()), wet));
             }
             // Everything else: made ahead of the border (`SceneAhead`) when it could be, else here.
             if !scenery_adopted.contains(&map_tag(id)) {
@@ -5954,6 +5997,35 @@ pub(super) fn ground_pictures_held<'a>(maps: impl Iterator<Item = &'a str>, inst
 
 #[cfg(test)]
 mod tests {
+
+    /// BUG-5d7e1a40 (lime-over-sea): Route 20's border is the sea (block 473, all water). The border fill draws it as sea for its 8 tiles; past
+    /// them the ground that goes on to the horizon was grass (a flat lime plane over the sea). Where the border is water that ground is sea too.
+    #[test]
+    fn the_ground_past_a_sea_border_is_sea_not_grass() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("route20");
+        assert!(crate::world_fill::border_is_water(&world, m), "route20's border blocks {:?} are the sea", m.border);
+        let flat = |_: f32, _: f32| 0.0f32;
+        let none = |_: f32, _: f32| None;
+        // as it was: no sea known, grass on every side
+        let grass = outer_ground(m, &flat, &none, &[], None);
+        assert!(!grass.idx.is_empty() && grass.sea_idx.is_empty());
+        // the sea's height known: every strip is sea, at that height, and no grass is left
+        let sea = outer_ground(m, &flat, &none, &[], Some(0.9));
+        assert!(sea.idx.is_empty(), "{} grass indices past a sea border", sea.idx.len());
+        assert_eq!(sea.sea_idx.len(), grass.idx.len(), "as many sea quads as there were grass quads");
+        assert!(sea.sea_pos.iter().all(|p| (p[1] - 0.9).abs() < 1e-6));
+    }
+
+    /// A land border (a map whose border blocks are trees or grass) is never sea: its ground past the edge stays grass.
+    #[test]
+    fn a_land_border_is_not_a_sea_border() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        for id in ["pallet", "route1", "viridian", "pewter"] {
+            let m = world.map(id);
+            assert!(!crate::world_fill::border_is_water(&world, m), "{id}: border {:?} is land", m.border);
+        }
+    }
     /// BUG-5d7e1a40: what a border-fill cell is made of. A harbour keeps its skip on the side the import draws the sea (Vermilion's south) and
     /// takes the sea on the side it does not (its west); a cell whose border is land stays grass; a sea cell of a map with no sea level known
     /// (the Let's Go scenery off) stays grass, as before.
@@ -6313,7 +6385,7 @@ mod tests {
             (-12..22 + 12).flat_map(|z| (-12..19 + 12).map(move |x| (x, z))).filter(|&(x, z)| own_floor_laid(19, 22, fill, under, x, z)).count()
         };
         let summit = made("MAP_TYPE_UNDERGROUND", false, vec![113; 4]);
-        let fill = super::super::world_fill::has_border_fill(&summit);
+        let fill = crate::world_fill::has_border_fill(&summit);
         assert!(!fill);
         assert_eq!(laid(fill, &none), 19 * 22, "its own cells only");
         assert!(own_floor_laid(19, 22, fill, &none, 0, 0) && own_floor_laid(19, 22, fill, &none, 18, 21));
@@ -6321,7 +6393,7 @@ mod tests {
         let west = |x: f32, _: f32| x < -0.5;
         assert_eq!(laid(fill, &west), 19 * 22 + 12 * 46, "and under the neighbour west of it, 12 columns of 46 rows");
         // A map with a border fill: every tile 12 past its edge, as before.
-        assert_eq!(laid(super::super::world_fill::has_border_fill(&route), &none), 43 * 46);
+        assert_eq!(laid(crate::world_fill::has_border_fill(&route), &none), 43 * 46);
     }
 
     /// RC-11b: one scale on all three axes, never more than a quarter up or down.
