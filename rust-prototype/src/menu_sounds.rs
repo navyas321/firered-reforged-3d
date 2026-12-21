@@ -214,4 +214,46 @@ mod tests {
         assert_eq!(lookup("menu.back"), lookup("menu.cursor"));
         assert_eq!(lookup("menu.refuse"), Some(Sound::Effect("SE_FAILURE")));
     }
+
+    /// The system itself, on an open Bag (items_menu: FireRed's ListMenuChangeSelection in item_menu.c): a row moved plays SE_BAG_CURSOR (item_menu.c:681), a pocket changed
+    /// SE_BAG_POCKET (item_menu.c:1134, :1141), not the plain SE_SELECT of the other menus.
+    #[test]
+    fn the_bags_rows_and_pockets_have_their_own_sounds() {
+        use firered_native_prototype::sound::{song_number, Request};
+        let mut app = App::new();
+        app.insert_resource(ButtonInput::<KeyCode>::default())
+            .insert_resource(Preferences::load(Default::default()))
+            .init_resource::<super::super::gamepad::Pad>()
+            .init_resource::<super::super::start_menu::StartMenu>()
+            .init_resource::<BagScreen>()
+            .init_resource::<super::super::team_screen::Team>()
+            .init_resource::<super::super::trainer_card::TrainerCard>()
+            .init_resource::<super::super::pokedex_screen::PokedexScreen>()
+            .init_resource::<super::super::boxes_screen::BoxesScreen>()
+            .init_resource::<super::super::launcher::Launcher>()
+            .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+            .init_resource::<super::super::fame_screen::FameScreen>()
+            .insert_resource(super::super::field_screen::Field::new(0))
+            .insert_resource(SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
+            .add_systems(Update, update);
+        app.world_mut().resource_mut::<BagScreen>().open_bag();
+        app.update();
+        let _ = app.world_mut().resource_mut::<SoundPlayer>().sounds.take_requests();
+        let asked = |app: &mut App| app.world_mut().resource_mut::<SoundPlayer>().sounds.take_requests();
+        let item = Some(("POTION", 5));
+        app.world_mut().resource_mut::<BagScreen>().press(Press::Down, 3, item, "");
+        app.update();
+        assert_eq!(asked(&mut app), [Request::Effect(song_number("SE_BAG_CURSOR").unwrap())], "a row moved");
+        app.world_mut().resource_mut::<BagScreen>().press(Press::Right, 3, item, "");
+        app.update();
+        assert_eq!(asked(&mut app), [Request::Effect(song_number("SE_BAG_POCKET").unwrap())], "a pocket changed");
+    }
+
+    /// The table: the two hooks are FireRed's own two sounds.
+    #[test]
+    fn the_bag_hooks_are_firered_s_two_sounds() {
+        use firered_native_prototype::sound_hooks::{lookup, Sound};
+        assert_eq!(lookup("bag.cursor"), Some(Sound::Effect("SE_BAG_CURSOR")));
+        assert_eq!(lookup("bag.pocket"), Some(Sound::Effect("SE_BAG_POCKET")));
+    }
 }
