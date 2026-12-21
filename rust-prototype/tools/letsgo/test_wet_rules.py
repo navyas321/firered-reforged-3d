@@ -1355,6 +1355,37 @@ class Wet(unittest.TestCase):
         j = wet_rules.harbour_rules._read(out)[0]
         self.assertEqual([m['name'] for m in j['materials']], ['wave_com|0123abcd'], "the model's own material, name whole")
 
+    def test_a_foam_strips_picture_runs_along_the_strip_and_across_it_like_letsgos_own_wave_pieces(self):
+        # foam-teeth: the foam picture is one band along u. The strips took their coordinates from one flat rule over the map (rate * x, rate * z), so each metre
+        # of a strip crossed the band twice (white teeth along ponds). Now u runs along the strip (0.69 a tile, one phase for collinear strips), v across
+        # it from 0.15 at the shore's edge to 0.85 at the far end (the range of Let's Go's wave pieces).
+        folder = tempfile.mkdtemp()
+        path = self.foam_file(folder, [(1.0, 5.0, 1.15, 1.45)])
+        before = wet_rules.foam_triangles([path])
+        wet_rules.take_foam(path, self.POND)
+        strips = wet_rules.shore_strips(self.POND, before, wet_rules.foam_triangles([path]))
+        out = os.path.join(folder, 'strips.glb')
+        # a hostile rate: the old rule would have used it
+        wet_rules.write_foam(out, strips, {'wave_com': ((9.0, 7.0, 5.0, 3.0), path)})
+        got = list(wet_rules.harbour_rules.triangles_uv(out))
+        self.assertTrue(got)
+        for _, tri, uv in got:
+            for (x, y, z), (u, v) in zip(tri, uv):
+                self.assertTrue(abs(v - 0.15) < 1e-6 or abs(v - 0.85) < 1e-6, "v across the strip: %s" % v)
+                self.assertAlmostEqual(u, wet_rules.FOAM_U_PER_TILE * x, places=5, msg="the strips run along x: u is 0.69 a tile of x")
+        shore = {z for _, tri, uv in got for (x, y, z), (u, v) in zip(tri, uv) if abs(v - 0.15) < 1e-6}
+        far = {z for _, tri, uv in got for (x, y, z), (u, v) in zip(tri, uv) if abs(v - 0.85) < 1e-6}
+        self.assertTrue(shore and far and max(shore) < min(far), "v 0.15 on the shore's edge (z 0.5), 0.85 at the water side: %s %s" % (shore, far))
+
+    def test_foam_uv_is_one_phase_for_collinear_strips_and_follows_the_strips_own_direction(self):
+        a = wet_rules.foam_uv(2.0, 0.5, (1.0, 0.0), False)
+        b = wet_rules.foam_uv(3.0, 0.5, (1.0, 0.0), False)
+        self.assertAlmostEqual(b[0] - a[0], wet_rules.FOAM_U_PER_TILE)
+        c = wet_rules.foam_uv(3.0, 0.5, (1.0, 0.0), True)
+        self.assertEqual((b[0], c[1]), (c[0], wet_rules.FOAM_V_FAR))
+        d = wet_rules.foam_uv(0.5, 4.0, (0.0, 1.0), False)
+        self.assertAlmostEqual(d[0], wet_rules.FOAM_U_PER_TILE * 4.0)
+
     def test_the_waters_top_on_each_water_cell_is_the_highest_body_the_files_draw_there_and_goes_in_the_height_file(self):
         # BUG-6d255100: Route 23's sea is drawn at 2.75 over a bed at 1.37, and RED surfing was drawn on the bed, 1.38 under it. The import
         # writes the water's top on each of FireRed's water cells (`water_top`); the game floats him on it (Scenery::afloat).
