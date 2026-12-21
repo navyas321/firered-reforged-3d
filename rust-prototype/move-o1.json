@@ -262,7 +262,7 @@
     "fist"
    ],
    "steps": [],
-   "settled_at": 1,
+   "settled_at": 2,
    "signature": "96080e69ea00"
   },
   "MOVE_BELLY_DRUM": {
@@ -4022,7 +4022,7 @@
    "steps": [
     "AnimTask_MonToSubstitute"
    ],
-   "settled_at": 4,
+   "settled_at": 7,
    "signature": "61d9480b349f"
   },
   "MOVE_SUNNY_DAY": {
@@ -7477,13 +7477,17 @@
    "power": 0,
    "by_damage": true,
    "forms": [
-    "fang",
-    "splat"
+    "splat",
+    "fist"
    ],
-   "steps": [],
-   "settled_at": 1,
-   "signature": "ba20002abb26",
-   "like": "MOVE_GUILLOTINE"
+   "steps": [
+    "AnimTask_TranslateMonEllipticalRespectSide",
+    "gSlideMonToOffsetSpriteTemplate",
+    "gSlideMonToOriginalPosSpriteTemplate"
+   ],
+   "settled_at": 2,
+   "signature": "4d30e011befd",
+   "like": "MOVE_COUNTER"
   },
   "MOVE_DUAL_WINGBEAT": {
    "type": "FLYING",
@@ -7624,12 +7628,14 @@
    "power": 0,
    "by_damage": false,
    "forms": [
-    "notes"
+    "glow"
    ],
-   "steps": [],
-   "settled_at": 5,
-   "signature": "28d2f3a4b1ab",
-   "like": "MOVE_SING"
+   "steps": [
+    "AnimTask_MonToSubstitute"
+   ],
+   "settled_at": 7,
+   "signature": "50101ca4b51d",
+   "like": "MOVE_SUBSTITUTE"
   },
   "MOVE_SLUDGE_WAVE": {
    "type": "POISON",

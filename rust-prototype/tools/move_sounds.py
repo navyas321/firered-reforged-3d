@@ -900,6 +900,14 @@ def distance(a, b, recipe_of=None):
 MISMATCH_NAMES = ('effect', 'category', 'contact', 'target', 'type')
 
 
+# D-1280 (design GEN9-EIGHT-MOVES question 4): the two added moves whose nearest-by-rule pairing reads wrongly (the rule gives SHED TAIL
+# SING and COMEUPPANCE GUILLOTINE) are paired by hand with the FireRed move that does the same thing on screen. Every other pairing stays the rule's.
+BY_HAND = {
+    'MOVE_SHED_TAIL': ('MOVE_SUBSTITUTE', 'by hand: SHED TAIL makes a SUBSTITUTE for the one that comes in, as SUBSTITUTE does'),
+    'MOVE_COMEUPPANCE': ('MOVE_COUNTER', 'by hand: COMEUPPANCE pays back the last hit, as COUNTER does'),
+}
+
+
 def pair_added(feats, firered_ids, recipe_of=None):
     """Each move FireRed lacks -> the nearest FireRed move that has cues. PLUG IN STEP L1 HERE: when its row generator is
     merged, pass `recipe_of` = {move id: the recipe name L1 gives that move} for all 536 moves; the recipe then decides
@@ -908,13 +916,15 @@ def pair_added(feats, firered_ids, recipe_of=None):
     for mid, f in feats.items():
         if mid in firered_ids:
             continue
-        best = min(firered_ids, key=lambda o: distance(f, feats[o], recipe_of))
+        # D-1280 (design GEN9-EIGHT-MOVES question 4): a pair named by hand wins over the rule, with its reason.
+        best = BY_HAND[mid][0] if mid in BY_HAND else min(firered_ids, key=lambda o: distance(f, feats[o], recipe_of))
         g = feats[best]
         miss = [n for n, k in zip(MISMATCH_NAMES, (f['effect'] != g['effect'], f['category'] != g['category'],
                                                    f['contact'] != g['contact'], f['target'] != g['target'],
                                                    f['type'] != g['type'])) if k]
         out[mid] = {'like': best, 'miss': miss, 'power_gap': abs(f['power'] - g['power']),
-                    'reason': f'nearest FireRed move by effect kind, category, contact, target, type, power: '
+                    'reason': BY_HAND[mid][1] if mid in BY_HAND else
+                              f'nearest FireRed move by effect kind, category, contact, target, type, power: '
                               f'{"differs in " + ", ".join(miss) if miss else "same in all five"}; '
                               f'power {f["power"]} against {g["power"]}'}
     return out
