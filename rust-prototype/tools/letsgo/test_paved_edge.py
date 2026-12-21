@@ -51,13 +51,19 @@ def test_the_importer_cuts_paved_cells_in_the_over_neighbour_pass():
     assert 'over_neighbour.paved_levels(maps_[m], maps_, paved)' in src and "('paving', 'rock')" in src
 
 
-def test_the_setup_row_names_the_outdoor_table_maps_with_a_connection():
+def test_the_setup_row_names_the_maps_the_rule_cuts_on_the_shipped_files():
+    """THE RULE THAT NAMES THE ROW'S MAPS: a map is named when, in the files 1.3.0 made, it has a stone or paving piece (scenery_kinds 'paving' or 'rock') that lies
+    over a cell past its edge on which a CONNECTED neighbour draws paving (over_neighbour.paved_cells, paved_levels, as border_unit cuts them). Read from those files
+    (every outdoor map with a connection run through wet_rules.cut_ground on a copy): cerulean, indigo_plateau, route12, route15, route22, route23, route24, route4.
+    A player's update makes every map named in a row again, so the row names only these, not the 35 outdoor maps that merely have a connection."""
     import json
     row = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
                        'a-stair-over-a-neighbours-paving-past-the-edge-goes.json')
     j = json.load(open(row, encoding='utf-8'))
     w, rows = imp.world(), imp.plan()
-    names = sorted(m for m, v in imp.MAPS.items() if not v.get('released') and m in rows and not any(r['cave'] for r in rows[m])
-                   and w[m].get('map_type') != 'MAP_TYPE_UNDERGROUND' and not w[m].get('indoor')
-                   and any(c['map'] in rows and not any(r['cave'] for r in rows[c['map']]) for c in w[m].get('connections') or ()))
-    assert j['at'] == '1.3.1' and j['areas'] == names and 'indigo_plateau' in names
+    connected = {m for m, v in imp.MAPS.items() if not v.get('released') and m in rows and not any(r['cave'] for r in rows[m])
+                 and w[m].get('map_type') != 'MAP_TYPE_UNDERGROUND' and not w[m].get('indoor')
+                 and any(c['map'] in rows and not any(r['cave'] for r in rows[c['map']]) for c in w[m].get('connections') or ())}
+    assert j['at'] == '1.3.1'
+    assert j['areas'] == ['cerulean', 'indigo_plateau', 'route12', 'route15', 'route22', 'route23', 'route24', 'route4']
+    assert set(j['areas']) <= connected, 'every named map is one the border pass reaches'
