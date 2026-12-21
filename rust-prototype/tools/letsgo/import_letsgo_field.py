@@ -7170,7 +7170,6 @@ def water_then_walls(out, mids, log=print, step=lambda name: None):
     written, so the walls are written AFTER the water pass over the same maps, in every path of the import."""
     step('water pass')
     water_pass(out, log=print, mids=mids)
-    step('late bare')
     late_bare.run(out, mids, world(), log=log)      # route12-bridge-end: the LAST pass that changes a map's files (late_bare.py); the walls read the scenes, not the holes
     step('walls')
     write_walls(out, mids, log=log)
