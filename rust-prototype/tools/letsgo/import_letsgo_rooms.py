@@ -420,30 +420,29 @@ LEFT_OUT_BELOW = 0.5
 KIT = "buildmodel"   # the field kit's own models (bin/archive/field/buildmodel.gfpak): a Strength boulder, a cut tree
 
 
-_KIT_PACKS = {}      # romfs -> (the kit pack's entries, {first bone: the entry of the first model that has it}), read once in this process
+_KIT_PACKS = {}      # romfs -> {first bone: the bytes of the first model that has it}: the kit pack's models, read once in this process
 
 
 def kit_pack(romfs):
     """The kit pack (buildmodel.gfpak, 11 MB) read ONCE per process, and each model's first bone found once (a model is parsed here and let
-    go; a room's model is parsed again from its own entry, as it edits what it parses)."""
+    go; a room's model is parsed again from its own entry, as it edits what it parses). Only the models are kept, not the pack's pictures."""
     if romfs not in _KIT_PACKS:
-        entries = list(gfpak.read(os.path.join(romfs, "bin", "archive", "field", KIT + ".gfpak")))
         first = {}
-        for i, (_, d) in enumerate(entries):
+        for _, d in gfpak.read(os.path.join(romfs, "bin", "archive", "field", KIT + ".gfpak")):
             if d[:4] == b"\x20\x00\x00\x00":
                 m = gfbmdl.load(d)
                 if m["bones"]:
-                    first.setdefault(m["bones"][0]["name"], i)
-        _KIT_PACKS[romfs] = (entries, first)
+                    first.setdefault(m["bones"][0]["name"], d)
+        _KIT_PACKS[romfs] = first
     return _KIT_PACKS[romfs]
 
 
 def kit_model(romfs, name):
     """The kit model whose first bone is `name` (import_letsgo_kit reads it the same way), loaded like a room's."""
-    entries, first = kit_pack(romfs)
+    first = kit_pack(romfs)
     if name not in first:
         raise KeyError("no kit model " + name)
-    return gfbmdl.load(entries[first[name]][1])
+    return gfbmdl.load(first[name])
 
 
 def write_piece(mdl, texdir, tris, out, centre):
@@ -456,7 +455,7 @@ def write_piece(mdl, texdir, tris, out, centre):
 
 def kit_model_names(romfs):
     """The first bone of every model of the kit pack: the names of the models whose files sit in model/anm."""
-    return set(kit_pack(romfs)[1])
+    return set(kit_pack(romfs))
 
 
 def model_anim_file(romfs, mdl):
