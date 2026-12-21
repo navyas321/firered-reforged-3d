@@ -1184,6 +1184,25 @@ def mix_vertex(tri, ws, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old):
     return i
 
 
+def square_bounds(squares):
+    """The squares (x0, x1, z0, z1; Fractions or floats) as float rows, for `squares_near`: None for none."""
+    import numpy as np
+    return np.array([[float(v) for v in sq] for sq in squares], dtype=float).reshape(-1, 4) if squares else None
+
+
+def squares_near(squares, bounds, xz):
+    """The squares whose box overlaps the box of the corners `xz` ((x, z) each, floats), in their order: `sq[0] < max x and sq[1] > min x and sq[2] < max z and
+    sq[3] > min z`, asked exactly (a Fraction against a float is exact). A float row first drops every square that cannot pass: a float is the nearest to its
+    Fraction, so `sq[0] < X` (X a float) leaves float(sq[0]) <= X and `sq[1] > X` leaves float(sq[1]) >= X; the rest are asked exactly."""
+    if bounds is None:
+        return []
+    import numpy as np
+    x0, x1 = min(c[0] for c in xz), max(c[0] for c in xz)
+    z0, z1 = min(c[1] for c in xz), max(c[1] for c in xz)
+    maybe = np.nonzero((bounds[:, 0] <= x1) & (bounds[:, 1] >= x0) & (bounds[:, 2] <= z1) & (bounds[:, 3] >= z0))[0]
+    return [squares[i] for i in maybe.tolist() if squares[i][0] < x1 and squares[i][1] > x0 and squares[i][2] < z1 and squares[i][3] > z0]
+
+
 def cut_piece_triangles(tri3, pos, squares, mix):
     """Open cut for a face the import re-cuts or re-dresses: the triangle `tri3` (vertex ids; `pos` holds their positions) minus the `squares`
     (x0, x1, z0, z1), as triangles of vertex ids; `mix(tri3, weights)` makes (or finds) the vertex at barycentric `weights`. A triangle no square
@@ -1673,6 +1692,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         opened = {}
         flag_cut = {}      # a re-dressed face's pieces after the opening is cut out of it
         if open_cut and cut_ground is not None:
+            open_bounds = square_bounds(open_cut)
             def _mix(tri, ws):
                 return mix_vertex(tri, ws, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old)
             for pi, poly in enumerate(mesh['polys']):
@@ -1685,8 +1705,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     if not cut_ground(mat_name, sum(nrm[v][1] for v in tri) / 3):
                         continue
                     xz = [(pos[v][0], pos[v][2]) for v in tri]
-                    near = [sq for sq in open_cut if sq[0] < max(c[0] for c in xz) and sq[1] > min(c[0] for c in xz)
-                            and sq[2] < max(c[1] for c in xz) and sq[3] > min(c[1] for c in xz)]
+                    near = squares_near(open_cut, open_bounds, xz)
                     if not near:
                         continue
                     pieces, changed = cut_outside_squares(xz, near)
