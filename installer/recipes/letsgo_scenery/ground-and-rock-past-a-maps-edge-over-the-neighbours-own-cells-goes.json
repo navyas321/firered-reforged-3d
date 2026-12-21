@@ -1,0 +1,18 @@
+{
+  "id": "ground-and-rock-past-a-maps-edge-over-the-neighbours-own-cells-goes",
+  "areas": [
+    "cerulean",
+    "lavender",
+    "route12",
+    "route22",
+    "route23",
+    "route3",
+    "route4",
+    "route9",
+    "saffron_connection",
+    "viridian"
+  ],
+  "changes": "Big flat brown cliff slabs and ground of one map hung over the paths and the rock of the next (Route 23's over Route 22, the Saffron connection's over Route 7), with trees standing on them. A piece of a map that lies past its edge over ground the next map draws itself, and more than half a step above it, is now cut away over that ground, the trees and boulders on it with it, and the border gets a rock face where a step is left.",
+  "gains": "no brown slabs hanging over the paths at the border of two maps",
+  "at": "1.3.0"
+}
