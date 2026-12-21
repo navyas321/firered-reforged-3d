@@ -444,10 +444,10 @@ def test_every_door_model_with_a_motion_file_reads_and_every_door_model_of_the_p
 
 def test_the_setup_row_names_maps_of_the_importer_once_each_and_says_what_a_player_gets():
     import json
-    from test_maps_have_a_row import table
+    import import_letsgo_field as f
     row = json.load(open(os.path.join(HERE, '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery', 'a-door-opens-as-lets-go-opens-it.json'), encoding='utf-8'))
     assert row['id'] == 'a-door-opens-as-lets-go-opens-it' and row['at'] == '1.2.2'
-    maps = set(table('MAPS'))
+    maps = set(f.plan()) | set(f.sevii_made(f.world()))
     assert row['areas'] == sorted(set(row['areas'])) and set(row['areas']) <= maps, 'every area is a map of the importer, named once'
     assert {'pallet', 'viridian', 'pewter', 'route2'} <= set(row['areas']), 'the maps of the Centers, Gyms and houses'
     assert 'open from the middle' in row['gains'] and 'swing' in row['gains']
