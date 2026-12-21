@@ -17,6 +17,7 @@ import tempfile
 import numpy as np
 
 import area_rules
+import glb_stage
 import gf2glb
 import scenery_kinds
 import terrain
@@ -324,7 +325,7 @@ def drop_far_land(fm, bridge_cells=()):
 
 
 def _read(path):
-    b = open(path, 'rb').read()
+    b = glb_stage.read(path)
     n = struct.unpack_from('<I', b, 12)[0]
     return json.loads(b[20:20 + n]), b, 20 + n + 8
 
