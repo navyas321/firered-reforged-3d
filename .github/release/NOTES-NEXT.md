@@ -14,12 +14,14 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **All twenty new Gen 9 moves play,** among them Raging Bull, Retaliate, Rage Fist, Axe Kick, Shed Tail, Snowscape and Chilly Reception. Under the Modern rules every Pokémon learns moves from the newest games' level-up lists.
 - **Every Pokémon Center has its real healing machine** on the counter, and its wall monitor, first-aid box and upstairs machines are Let's Go's own.
 - **Trainers look like their own class.** Bird keepers, jugglers, cue balls, super nerds, burglars, gamers, tamers, psychics, painters and engineers each wear their own Let's Go model, on the map and in battle, instead of a shared walking picture.
-- **Setup shows where it is in the Brilliant Diamond step.** Its bar and its text move as the Pokémon are made, one count after another, instead of standing still.
+- **Setup no longer looks stuck.** It counts every map as it is made and its bar never goes back; the Brilliant Diamond step counts its Pokémon the same way.
+- **Installing and updating is faster.** The maps' water step runs on several maps at once, and files are read once instead of again for each map or person.
 - **Brilliant Diamond's Pokémon are made straight from your game files.** Setup no longer unpacks them first, so the step skips about ten minutes and about 12 GB of free disk. Setup asks for exactly the room the step needs, and its log lists the Pokémon it did not add again. Brilliant Diamond's flying Pokémon roam on their own when idle.
 
 **Maps**
 
 - **The ground is level where FireRed is level, and drops where FireRed drops.** Ponds sit just under the shore you walk on, a drop falls at FireRed's wall, water or ledge, and ledges end in a point instead of a flat tan slab.
+- **After an update the ground meets where two maps join.** An update that remade some maps could leave a step in the ground at the border; the neighbours are remade too, among them Treasure Beach and the Water Labyrinth.
 - **Ground meets at the borders between maps** within a step, so the roads that cross a map border, such as Saffron City's connection roads and the Indigo Plateau, no longer end in a cliff.
 - **Fences stand whole.** A fence cell shows a fence with its rails, not a lone post, on 43 maps, and the fence is one line where FireRed has one.
 - **Water looks right at the S.S. Anne's dock and the Sevii harbours.** No foam panels with an outline over open water, no green wedge on the quay's corner, and the sea runs out to the horizon at the dock and on Route 19.
