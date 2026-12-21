@@ -2763,8 +2763,17 @@ def sources(things_by_model, kind):
     for name, ts in things_by_model:
         for t in ts:
             if t['kind'] == kind:
-                out.append((name, t))
+                # saffron-road-squares: a shadow decal is no part of a thing a fill plants (`things` joins a tree's shadow to its tree; planted, the decal's
+                # 112 small triangles drew black squares on Saffron's road), and a thing of decals alone is no thing.
+                parts = [p for p in t['parts'] if not is_decal_part(p)]
+                if parts:
+                    out.append((name, t if len(parts) == len(t['parts']) else dict(t, parts=parts)))
     return out
+
+
+def is_decal_part(p):
+    """saffron-road-squares: a part whose every triangle wears a shadow decal's material (scenery_kinds.is_shadow_decal)."""
+    return bool(p['tris']) and all(scenery_kinds.is_shadow_decal((n or '').split('|')[0].split('/')[-1]) for n, _ in p['tris'])
 
 
 FILL_WIDEST = 1.5            # R6 (0.18.0): a fill is never wider than a cell and a half: a wider one is scaled to fit its cell

@@ -1037,3 +1037,19 @@ def test_a_kindless_cell_a_line_piece_holds_or_half_covered_keeps_what_it_has():
     dry = [[0.5, 0.0], [0.0, 0.0]]
     got = area_rules.bare_kindless({(0, 0), (0, 1), (1, 1)}, dry, line_cells={(0, 1)}, building_cells=set())
     assert got == {(1, 1)}, got       # (0,0) half covered, (0,1) held by a line piece
+
+
+def test_saffron_road_squares_a_shadow_decal_is_no_part_of_a_thing_a_fill_plants():
+    # saffron-road-squares (BUG-37debd39): Saffron's connection held 64 copies of a 112-triangle shadow decal (0.08 x 0.05 triangles, blended: black squares on the road)
+    # in its fills: `things` joins a tree's shadow to its tree, and a shadow with no trunk near is a "tree" of its own, which the fill planted. A thing a fill plants
+    # carries none of the decal parts (the game draws no shadow of its own for the planted thing), and a thing of nothing else is no thing.
+    trunk = part('tree', (0, 0), ('area02_tree1_tree_miki',))
+    crown = part('tree', (0.2, 0.1), ('area02_tree1_leaf',))
+    shade = part('walk', (0.1, 0.1), ('shadow01_01_2|shadow01_01',))
+    lone = part('walk', (9, 9), ('shadow01_01_2|shadow01_01',))
+    made = [t for t in area_rules.things([trunk, crown, shade, lone]) if t['kind'] == 'tree']
+    assert any(p is lone for t in made for p in t['parts']), 'the decal alone is a thing (a tree) today'
+    pool = area_rules.sources([('m', made)], 'tree')
+    names = [n for _, t in pool for p in t['parts'] for n, _ in p['tris']]
+    assert names and not any('shadow' in n for n in names), names
+    assert len(pool) == 1 and {p['key'] for p in pool[0][1]['parts']} == {trunk['key'], crown['key']}
