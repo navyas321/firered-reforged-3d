@@ -60,6 +60,8 @@ ONLY = {n for n in os.environ.get("FR3D_ONLY_ROOMS", "").split(",") if n}
 UNIT = 100.0          # Let's Go units to a cell
 # A part of this many separate lumps or more is a heap (the Pewter Gym's rocks: 166), whose cells take lumps of it.
 MANY_LUMPS = 50
+UNIT_TOUCH = 5.0     # room-part-picks: lumps whose outlines lie within this many units are on one another's plan
+UNIT_MAX = 400       # ... and a unit of more lumps than this is a heap, never one piece
 HASH = re.compile(r"^[0-9a-f]{16,32}$")
 SURFACE = {"floor", "wall", "carpet", "light", "comlight", "base", "mat", "rug", "shadow", "ceiling", "combg", "room", "grp", "com", "obj", "trans"}
 STAIR_WORDS = ["stairs", "stair", "kaidan", "steps", "escalator"]
@@ -1003,12 +1005,12 @@ class Model:
             out.append(([min(p[0] for p in pts), max(p[0] for p in pts), min(p[2] for p in pts), max(p[2] for p in pts)], g))
         return out
 
-    def lump_groups(self, bone, want, most=12, contain=True, close=True):
+    def lump_groups(self, bone, want, most=12, contain=True, close=True, unit=False):
         """The Pewter rock ruling, as a rule for any cluster part: a piece of `want` cells takes one lump, or a small
         group of lumps side by side, of the part: its floor outline within the cells' size (a quarter more at most)
         and covering at least half of them. Returns up to `most` such groups as new objects (in self.objects), the
         fullest first (outline times height)."""
-        key = (bone, tuple(want), contain, close)
+        key = (bone, tuple(want), contain, close, unit)
         if key in self.splits:
             return self.splits[key]
         lumps = self.lumps(bone)
@@ -1103,13 +1105,22 @@ class Model:
                 b = [min(x[0] for x in cb), max(x[1] for x in cb), min(x[2] for x in cb), max(x[3] for x in cb)]
                 if b[1] - b[0] <= wmax and b[3] - b[2] <= dmax and (b[1] - b[0]) * (b[3] - b[2]) >= need / 2:
                     found.append((frozenset(own), b, [tr for k in others for tr in self.lumps(k[0])[k[1]][1]]))
+        if contain and close and unit:
+            # room-part-picks (12-21): a bookcase drawn as cut slabs with half its books. The lumps of ONE part that stand on one another's plan
+            # and touch or overlap in height (its frame's boards and side slabs, the books on them) are ONE piece: the unit is a group of its own
+            # when it fits the cells, whichever lump the nearest-first groups above started from.
+            for members in self.unit_lumps(bone):
+                cb = [boxes[m] for m in members]
+                b = [min(x[0] for x in cb), max(x[1] for x in cb), min(x[2] for x in cb), max(x[3] for x in cb)]
+                if b[1] - b[0] <= wmax and b[3] - b[2] <= dmax and (b[1] - b[0]) * (b[3] - b[2]) >= need / 2:
+                    found.append((frozenset(members), b, []))
         if not found:
             found = spare   # no closed group fits (a Mart's whole counter set): the groups as they were before the closure
         # The fullest first: outline times height (a rock, not the flat rubble at its foot).
         tops = self.lump_tops(bone)
         top = lambda members: max(tops[j] for j in members)
         ids, seen = [], set()
-        for members, b, extra in sorted(found, key=lambda f: -(f[1][1] - f[1][0]) * (f[1][3] - f[1][2]) * max(top(f[0]), 1.0)):
+        for members, b, extra in sorted(found, key=lambda f: (-(f[1][1] - f[1][0]) * (f[1][3] - f[1][2]) * max(top(f[0]), 1.0), -len(f[0]) if unit else 0)):
             if members in seen:
                 continue
             seen.add(members)
@@ -1148,6 +1159,37 @@ class Model:
                 self.grouped[n] = self.grouped[i]
         self.splits[("whole", i)] = n
         return n
+
+    def unit_lumps(self, bone):
+        """The part's lumps in units: lumps joined where their floor outlines overlap (to UNIT_TOUCH) and their heights overlap or lie within
+        15 of each other. Only a unit of two or more lumps (the cut slabs of a bookcase and its books), never a heap's many units (more than
+        UNIT_MAX lumps: a heap is cut to a rock, not taken whole)."""
+        key = ("unit", bone)
+        if key not in self.near_cache:
+            boxes = [lump[0] for lump in self.lumps(bone)]
+            ys = self.lump_ys(bone)
+            parent = list(range(len(boxes)))
+
+            def find(i):
+                while parent[i] != i:
+                    parent[i] = parent[parent[i]]
+                    i = parent[i]
+                return i
+            order = sorted(range(len(boxes)), key=lambda j: boxes[j][0])
+            for oi, i in enumerate(order):
+                bi = boxes[i]
+                for j in order[oi + 1:]:
+                    bj = boxes[j]
+                    if bj[0] > bi[1] + UNIT_TOUCH:
+                        break
+                    if (bi[2] <= bj[3] + UNIT_TOUCH and bj[2] <= bi[3] + UNIT_TOUCH
+                            and ys[i][0] <= ys[j][1] + 15 and ys[j][0] <= ys[i][1] + 15):
+                        parent[find(j)] = find(i)
+            groups = {}
+            for i in range(len(boxes)):
+                groups.setdefault(find(i), []).append(i)
+            self.near_cache[key] = [g for g in groups.values() if 2 <= len(g) <= UNIT_MAX]
+        return self.near_cache[key]
 
     def lump_stack(self, bone):
         """For each of the part's lumps, the lumps that overlap it on the floor plan and touch it from above or below."""
@@ -1531,6 +1573,64 @@ def without_tray_sheets(tris, name_of):
     return [t for t in tris if t[0] not in gone]
 
 
+FLOAT_OVER = 1.0     # room-part-picks: a lump that starts higher than this many cells over the piece's floor ...
+FLOAT_THIN = 0.3     # ... and every lump of what hangs there is thinner than this (a sheet, a wedge: a crate in the air is a crate)
+FLOAT_NEAR = 0.4     # ... with nothing of its piece within this many cells below it or beside it, and its materials no other lump's, hangs in the air
+
+
+def floating_lumps(items, other_material=True):
+    """room-part-picks (12-21): the indices of the triangles that are a lump hanging in the air. `items`: (material, three (x, y, z) points) per
+    triangle, in model units. Lumps join by shared points. A lump is left off the piece when it starts over FLOAT_OVER cells above the piece's
+    lowest point, no other lump of the piece comes within FLOAT_NEAR cells of its box, and it uses none of the materials the other lumps use (when other_material)
+    (the Cinnabar Lab machine's dark red wedge, 1.8 high over a body that ends at 1.1). A piece of one lump, or of lumps that touch, loses nothing."""
+    parent = {}
+
+    def find(v):
+        while parent.setdefault(v, v) != v:
+            parent[v] = parent[parent[v]]
+            v = parent[v]
+        return v
+    key = lambda p: (round(p[0], 2), round(p[1], 2), round(p[2], 2))
+    for _, pts in items:
+        a = find(key(pts[0]))
+        for q in pts[1:]:
+            r = find(key(q))
+            if r != a:
+                parent[r] = a
+    lumps = {}
+    for i, (m, pts) in enumerate(items):
+        lumps.setdefault(find(key(pts[0])), []).append(i)
+    if len(lumps) < 2:
+        return set()
+    info = []
+    for idx in lumps.values():
+        ps = [q for i in idx for q in items[i][1]]
+        info.append((idx, [min(q[a] for q in ps) for a in range(3)], [max(q[a] for q in ps) for a in range(3)], {items[i][0] for i in idx}))
+    floor = min(lo[1] for _, lo, _, _ in info)
+    near = FLOAT_NEAR * UNIT
+    reach = lambda p, q: all(q[1][a] - near <= p[2][a] and p[1][a] <= q[2][a] + near for a in range(3))
+    kept = [k for k, o in enumerate(info) if o[1][1] - floor <= FLOAT_OVER * UNIT]     # the lumps that stand on the floor, and what is within reach of them, and of that
+    stack = list(kept)
+    seen = set(kept)
+    while stack:
+        k = stack.pop()
+        for j, o in enumerate(info):
+            if j not in seen and reach(info[k], o):
+                seen.add(j)
+                stack.append(j)
+    gone = set()
+    for k, (idx, lo, hi, mats) in enumerate(info):
+        if k not in seen and hi[1] - lo[1] < FLOAT_THIN * UNIT and not (other_material and any(mats & o[3] for j, o in enumerate(info) if j != k)):
+            gone.update(idx)
+    return gone
+
+
+def without_floating(tris):
+    """`floating_lumps` over a piece's Model triangles (material, (a, b, c), cols, normals)."""
+    gone = floating_lumps([(t[0], [t[2][0][v] for v in t[1]]) for t in tris], other_material=False)
+    return [t for i, t in enumerate(tris) if i not in gone] if gone else tris
+
+
 def without_foreign_paper(tris, name_of):
     """G17 (vp-lab-table-paper): a sheet of paper (a material named paper...) whose room code, the name after its last underscore, is no part of any
     other material's code in the piece is another room's sheet: Oak's Lab's table piece (t001r0301) carries paper01_r025r01, a printed-paper atlas of
@@ -1586,6 +1686,44 @@ def glass_beside(mdl, bones, e):
 WALL_DEEP = 0.5       # ROOM-PIECES K3: a thing on a wall deeper than this many cells is offered as its front slice (every other wall thing today is 0.21 deep or less)
 WALL_SLICE = 0.3      # ... the slice is the 0.3 cell behind its front face
 PANE_TRIANGLES = 4    # ROOM-PIECES K4: a pane of at most this many triangles whose picture is only its animation is no piece
+
+
+COUNTER_TOP_MIN = 0.10     # room-part-picks (12-21): a counter's flat top covers at least this much of its plan, or the part is no counter
+COUNTER_TOP_BAND = 0.25    # ... "top" is the upward-facing triangles whose lowest point is within this many cells of its highest
+
+
+def top_share(tris):
+    """The share of a piece's plan (its floor outline's box) that its top covers: the projected area of the triangles that face up
+    and lie within COUNTER_TOP_BAND of the piece's highest point. `tris` are the Model's (material, (a, b, c), cols, normals)."""
+    pts = [[cols[0][v] for v in f] for _, f, cols, _ in tris]
+    if not pts:
+        return 1.0
+    top = max(p[1] for q in pts for p in q)
+    if top - min(p[1] for q in pts for p in q) < COUNTER_TOP_BAND * UNIT:
+        return 0.0      # a sheet, not a body: it has no top over anything
+    xs = [p[0] for q in pts for p in q]
+    zs = [p[2] for q in pts for p in q]
+    plan = (max(xs) - min(xs)) * (max(zs) - min(zs))
+    if plan <= 0:
+        return 1.0
+    area = 0.0
+    for a, b, c in pts:
+        ux, uy, uz = (b[i] - a[i] for i in range(3))
+        wx, wy, wz = (c[i] - a[i] for i in range(3))
+        n = (uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx)
+        ln = (n[0] ** 2 + n[1] ** 2 + n[2] ** 2) ** 0.5
+        if ln and abs(n[1]) / ln > 0.7 and min(a[1], b[1], c[1]) >= top - COUNTER_TOP_BAND * UNIT:
+            area += abs(n[1]) / 2
+    return area / plan
+
+
+def is_no_counter(mdl, bone):
+    """A part named counter whose top covers under COUNTER_TOP_MIN of its plan is no counter (the Safari rest houses' `counter` is the zone's
+    ground layers and four tilted wall panels, the Celadon restaurant's and the Warden's house's likewise): turned down, listed (K7)."""
+    if top_share(mdl.triangles([bone])) < COUNTER_TOP_MIN:
+        mdl.turned_down.append((mdl.name(bone), "K7: a counter has a flat top over most of its plan"))
+        return True
+    return False
 
 
 def front_slice(mdl, bone, e, box):
@@ -1666,6 +1804,7 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
             tris += with_glass(mdl, bones)     # G18: the glass beside the frame
             tris = without_tray_sheets(tris, lambda m: material_name(mdl, m))
             tris = without_foreign_paper(tris, lambda m: material_name(mdl, m))
+            tris = without_floating(tris)
         if TIDY[0]:
             tris = tidy(tris)
         pts = [t[2][0][v] for t in tris for v in t[1]]
@@ -1690,6 +1829,7 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
         tris += with_glass(mdl, bones)     # G18: the glass beside the frame
         tris = without_tray_sheets(tris, lambda m: material_name(mdl, m))
         tris = without_foreign_paper(tris, lambda m: material_name(mdl, m))
+        tris = without_floating(tris)
     return (tidy(tris) if TIDY[0] else tris), e, q, drop
 
 
@@ -3693,6 +3833,11 @@ def make_rooms(run, rooms, log=print, announce=None):
                             found = None
                             pin = None
                             thawed.add((name, kind))
+            if pin and found is not None and "counter" in words and info["class"] == "piece" and is_no_counter(found[0], found[1]):
+                log(f"rooms: {name}: {kind}: the pinned part {pin['source']} is no counter, its top covers under {COUNTER_TOP_MIN:.0%} of its plan (K7): chosen again by today's rules")
+                found = None
+                pin = None
+                thawed.add((name, kind))
             if pin and info.get("device") and found is not None and is_structure_part(found[0], found[1]):
                 log(f"rooms: {name}: {kind}: the pinned part {pin['source']} is mostly stair, fence, wall or floor materials, no device (D-1285): chosen again by today's rules")
                 found = None
@@ -3855,12 +4000,14 @@ def make_rooms(run, rooms, log=print, announce=None):
                             for rank0, o, _ in list(cands):
                                 part = mdl.objects[o][0] if o in mdl.objects else o
                                 for size in sizes:
-                                    cands += [(rank0, g, mdl.extent([g])) for g in mdl.lump_groups(part, size, contain=not fixed)]
+                                    cands += [(rank0, g, mdl.extent([g])) for g in mdl.lump_groups(part, size, contain=not fixed, unit="shelf" in words and not fixed)]
                                 # RC-19, a part of mirror twins: each twin is a candidate of its own (one of the Saffron gates'
                                 # two long counters stands for each of FireRed's two counter runs; the whole part, both
                                 # counters with the gate's floor between, is no counter). Not in a shipped room (RC-24).
                                 if not fixed and o not in mdl.objects:
                                     cands += [(rank0, t, mdl.extent([t])) for t in mdl.twins(o)]
+                        if "counter" in words and not kit_part and not pick and (not frozen(name) or (name, kind) in thawed):
+                            cands = [c for c in cands if not is_no_counter(mdl, c[1])]      # K7
                         for rank, bone, e in cands:
                             if info["class"] in ("piece", "cushion") and e[1][0] > 150:
                                 continue  # on the wall, not standing

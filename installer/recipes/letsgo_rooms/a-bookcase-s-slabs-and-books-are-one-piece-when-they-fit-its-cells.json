@@ -1,0 +1,9 @@
+{
+  "id": "a-bookcase-s-slabs-and-books-are-one-piece-when-they-fit-its-cells",
+  "areas": [
+    "SaffronCity_CopycatsHouse_2F"
+  ],
+  "changes": "A shelf's lumps that stand on one another's plan and touch or overlap in height (its boards and side slabs, the books on them) are one piece when they fit the cells of a run of the kind, and that piece wins over a group that holds only some of them.",
+  "gains": "Copycat's 2F bookcase stands whole, with all its books, instead of cut slabs with half the books",
+  "at": "1.3.1"
+}
