@@ -1606,6 +1606,12 @@ pub(crate) fn ledge_end_wall(end_side: bool, rise: f32) -> bool {
 }
 /// The cliff picture is tiled by height (v = -y * 2) and has a band of green moss at its top and foot, so a FLAT floor at the wrong
 /// height wore it as a green sheet (Diglett's Cave's south entrance): only a face wears it, and underground nothing is grass.
+/// cave-floor-picture: the flat WR-9 floor and the floor of FireRed's own ground lie under the ground and show through its holes (a ladder's shaft, a gap in the model's floor):
+/// underground they wear what the cave's ground wears (the path picture, `ground_kind`), never the cliff picture laid flat (brown and green stripes on the main way: Diglett's
+/// Cave round the ladder, Mt. Moon B1F, Navel Rock's path rooms). Outdoors the earth picture stays.
+pub(crate) fn floor_kind(cave: bool) -> usize {
+    if cave { 1 } else { 2 }
+}
 pub(crate) fn ground_kind(face: bool, cave: bool) -> usize {
     if face { 2 } else if cave { 1 } else { 0 }
 }
@@ -2239,7 +2245,7 @@ fn floor_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
         .with_inserted_indices(Indices::U32(idx));
-    c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::from_translation(origin()), NotShadowCaster));
+    c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d([&a.kit_grass, &a.kit_path, &a.kit_cliff][floor_kind(m.map_type == "MAP_TYPE_UNDERGROUND")].clone()), Transform::from_translation(origin()), NotShadowCaster));
     next
 }
 /// How far under the lowest ground of the height map (or its lowest water, `Heights::floor_level`) the flat WR-9 floor lies (a pond's bed is about two tiles down).
@@ -2275,7 +2281,7 @@ fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, points.iter().map(|p| [p[0], p[2]]).collect::<Vec<_>>())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points)
         .with_inserted_indices(Indices::U32(idx));
-    c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::from_translation(origin()), NotShadowCaster));
+    c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d([&a.kit_grass, &a.kit_path, &a.kit_cliff][floor_kind(m.map_type == "MAP_TYPE_UNDERGROUND")].clone()), Transform::from_translation(origin()), NotShadowCaster));
 }
 /// Tiles a map's WR-9 floor reaches past its edge: the border fill's 8, and 4 more for a slit's line of sight under it.
 const FLOOR_WIDER: i32 = 12;
@@ -6566,6 +6572,8 @@ mod tests {
     /// Diglett's Cave's south entrance: underground a flat floor is soil, never grass or the cliff picture's green band; a face stays cliff.
     #[test]
     fn an_underground_floor_is_never_grass_or_a_flat_sheet_of_cliff() {
+        assert_eq!(floor_kind(true), 1, "a cave's flat floor wears the path picture, not the cliff's stripes");
+        assert_eq!(floor_kind(false), 2, "outdoors the earth picture stays");
         assert_eq!(ground_kind(false, true), 1);
         assert_eq!(ground_kind(true, true), 2);
         assert_eq!(ground_kind(false, false), 0);
