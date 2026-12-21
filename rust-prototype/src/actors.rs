@@ -861,6 +861,15 @@ impl Actors {
             a.task = None;
         }
     }
+    /// Who still holds a movement task, for a failure line: the player (`RED`) and each person by local id, with `-` after one taken off the map.
+    pub fn task_holders(&self) -> String {
+        let mut who: Vec<String> = Vec::new();
+        if self.player.is_some() {
+            who.push("RED".into());
+        }
+        who.extend(self.actors.iter().filter(|a| a.task.is_some()).map(|a| format!("{}{}", a.object.local_id, if a.present { "" } else { "-" })));
+        who.join(",")
+    }
     pub fn busy(&self) -> bool {
         self.player.is_some() || self.actors.iter().any(|a| a.task.is_some())
     }
