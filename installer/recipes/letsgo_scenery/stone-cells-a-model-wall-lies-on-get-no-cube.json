@@ -1,0 +1,10 @@
+{
+  "id": "stone-cells-a-model-wall-lies-on-get-no-cube",
+  "areas": [
+    "celadon",
+    "viridian_forest"
+  ],
+  "changes": "A wall, roof or rock cell FireRed blocks got the game's plain stone cube in front of the area's own wall when the model's piece lay on only part of the cell (cover counts the area a piece fills): Viridian Forest's cliff walls (43 cells) and Celadon's Mansion side (21 cells) showed tan cubes. A cell a piece of the model's own wall or building lies on is now covered by it and gets no cube.",
+  "gains": "the model's own wall shows, not a cube standing in front of it",
+  "at": "1.2.2"
+}
