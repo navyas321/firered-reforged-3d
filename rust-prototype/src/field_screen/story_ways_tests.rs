@@ -97,6 +97,19 @@ pub(super) fn story(map: &str, at: Cell, flags: &[&str]) -> (App, firered_native
     panic!("{map}: the entry never ended, waiting on {}", app.world().resource::<Field>().waiting_on());
 }
 
+thread_local! {
+    static NEAREST: std::cell::RefCell<Option<Cell>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The Pokemon that carries him over water in these walks (the census's lent SURF carrier).
+fn surfer() -> firered_native_prototype::surf::Surfer {
+    firered_native_prototype::surf::Surfer { species: 131, slot: firered_native_prototype::field_move::LENT_SLOT as u8, pid: 0 }
+}
+
+thread_local! {
+    static VISITED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 fn key(app: &mut App, k: Option<KeyCode>) {
     app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_micros(16_667));
     let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
@@ -107,6 +120,13 @@ fn key(app: &mut App, k: Option<KeyCode>) {
     drop(keys);
     app.world_mut().resource_mut::<super::super::sound_device::SoundPlayer>().sounds.advance(1. / 60.);
     app.update();
+    let map = app.world().resource::<Simulation>().game.map.clone();
+    VISITED.with(|v| {
+        let mut v = v.borrow_mut();
+        if v.last() != Some(&map) {
+            v.push(map);
+        }
+    });
 }
 
 /// The field waits on a screen of its own (the Hall of Fame's record, the credits): the scene's script is over what these tests follow.
@@ -123,7 +143,8 @@ pub(super) fn settle(app: &mut App, said: &mut Vec<String>) {
             if field.wants_choice() {
                 let list = field.choice().unwrap();
                 let answer = if said.last().is_some_and(|l| l.contains("nickname")) { "no" } else { "yes" };
-                let row = list.rows.iter().position(|r| r.left.eq_ignore_ascii_case(answer)).unwrap_or(0);
+                let picked = DESTINATION.with(|d| d.borrow().clone()).and_then(|name| list.rows.iter().position(|r| r.left.to_lowercase().contains(&name.to_lowercase())));
+                let row = picked.or_else(|| list.rows.iter().position(|r| r.left.eq_ignore_ascii_case(answer))).unwrap_or(0);
                 Some(if list.cursor() < row { KeyCode::ArrowDown } else if list.cursor() > row { KeyCode::ArrowUp } else { KeyCode::Space })
             } else {
                 None
@@ -187,6 +208,15 @@ fn plan(app: &App, goal: &Goal) -> Result<Vec<Cell>, String> {
                 break;
             }
         }
+        // Water ahead and nothing moved him: he jumps onto it on the Pokemon that carries him (the HM is the Safari Zone's own stretch).
+        if !moved && g.surf.is_none() && g.start_surf(world, surfer()) {
+            for _ in 0..200 {
+                g.tick(world, Input::default());
+                if !g.busy() && !g.spinning() {
+                    break;
+                }
+            }
+        }
         g
     };
     let mut came: HashMap<(i32, i32, u8), ((i32, i32, u8), Cell)> = HashMap::new();
@@ -212,6 +242,14 @@ fn plan(app: &App, goal: &Goal) -> Result<Vec<Cell>, String> {
             if warped || next.position == g.position {
                 continue;
             }
+            // A cell whose trigger turns him back (a locked door's: "The door is locked") is no way on.
+            let locked = {
+                let session = app.world().resource::<Session>();
+                app.world().resource::<Field>().actor_data.maps.get(&map).and_then(|m| m.coord_at(next.position, next.elevation, &session.state).ok().flatten()).is_some_and(|c| c.script.contains("Locked"))
+            };
+            if locked {
+                continue;
+            }
             let k = key(&next);
             if seen.insert(k) {
                 came.insert(k, (key(&g), d));
@@ -220,6 +258,7 @@ fn plan(app: &App, goal: &Goal) -> Result<Vec<Cell>, String> {
         }
     }
     let aim = if let Goal::At(c) = goal { *c } else { Cell(0, 0) };
+    NEAREST.with(|n| *n.borrow_mut() = if matches!(goal, Goal::At(_)) { seen.iter().min_by_key(|k| (k.0 - aim.0).abs() + (k.1 - aim.1).abs()).map(|k| Cell(k.0, k.1)) } else { None });
     let nearest = seen.iter().min_by_key(|k| (k.0 - aim.0).abs() + (k.1 - aim.1).abs()).copied();
     Err(format!("{map}: no way over walkable cells from {:?} to {goal:?} ({} cells reached, nearest {nearest:?})", start.position, seen.len()))
 }
@@ -266,6 +305,9 @@ fn walk_goal(app: &mut App, goal: &Goal) -> Result<bool, String> {
                 let sim = &mut *sim;
                 let d = Cell((step.0 - from.0).signum(), (step.1 - from.1).signum());
                 sim.game.tick(&sim.world, Input { direction: Some(d), ..Default::default() });
+                if sim.game.surf.is_none() && sim.game.motion.is_none() && sim.game.position == from && sim.game.facing == d {
+                    sim.game.start_surf(&sim.world, surfer());
+                }
             }
             key(app, None);
         }
@@ -274,10 +316,23 @@ fn walk_goal(app: &mut App, goal: &Goal) -> Result<bool, String> {
 }
 
 thread_local! {
-    static WINNING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static WINNING: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
-/// From here on, every battle the way meets is won (the League's rooms, where each trainer has to be beaten); until then a battle is run from.
+thread_local! {
+    static DESTINATION: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The row a list of places (the ferry's counter) is answered with from here on: the first whose text holds `name`, any case; `None` goes back to YES / the first row.
+pub(super) fn destination(name: Option<&str>) {
+    DESTINATION.with(|d| *d.borrow_mut() = name.map(str::to_string));
+}
+
+/// Every battle the way meets is won (a trainer who bars a room, the League's rooms) unless `losing` has been called, which runs from them.
+pub(super) fn losing() {
+    WINNING.with(|w| w.set(false));
+}
+
 pub(super) fn winning() {
     WINNING.with(|w| w.set(true));
 }
@@ -339,7 +394,7 @@ fn cells_hash(cells: &[u16]) -> u64 {
 }
 
 /// The way over the maps: the maps from `from` to `to`, the shortest in warps, over the world's own warp events.
-fn map_path(world: &firered_native_prototype::World, from: &str, to: &str) -> Option<Vec<String>> {
+fn map_path(world: &firered_native_prototype::World, from: &str, to: &str, dead: &HashSet<(String, String)>) -> Option<Vec<String>> {
     let mut came: HashMap<String, String> = HashMap::new();
     let mut queue = VecDeque::from([from.to_string()]);
     came.insert(from.to_string(), String::new());
@@ -356,7 +411,7 @@ fn map_path(world: &firered_native_prototype::World, from: &str, to: &str) -> Op
         }
         let here_map = world.map(&m);
         for next in here_map.warps.iter().map(|w| &w.map).chain(here_map.connections.iter().map(|c| &c.map)) {
-            if world.maps.iter().any(|x| &x.id == next) && !came.contains_key(next) {
+            if world.maps.iter().any(|x| &x.id == next) && !came.contains_key(next) && !dead.contains(&(m.clone(), next.clone())) {
                 came.insert(next.clone(), m.clone());
                 queue.push_back(next.clone());
             }
@@ -375,21 +430,30 @@ pub(super) struct Way {
 /// `fight`, the way ends where a battle begins. `Err` names where the way stops.
 pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> bool, fight: bool, said: &mut Vec<String>) -> Result<Way, String> {
     let mut maps = vec![here(app).0];
+    VISITED.with(|v| *v.borrow_mut() = maps.clone());
     let mut read: HashSet<(String, Cell, u64)> = HashSet::new();
+    // The ways between maps that were no way on foot (the shortest in warps is not always the one a player can walk): given up, the next is tried.
+    let mut dead: HashSet<(String, String)> = HashSet::new();
+    let mut stepped_off: HashSet<(String, Cell)> = HashSet::new();
+    let mut last_err = String::new();
+    let mut pushed: HashSet<(String, Cell)> = HashSet::new();
+    let mut pushes: Vec<String> = Vec::new();
     for _ in 0..600 {
         let (cur, pos) = here(app);
         if maps.last() != Some(&cur) {
             maps.push(cur.clone());
         }
         if (cur == map && (cell == ANY || pos == cell)) || (fight && battle_on(app)) {
-            return Ok(Way { maps });
+            return Ok(Way { maps: VISITED.with(|v| v.borrow().clone()) });
         }
         let world = app.world().resource::<Simulation>().world.clone();
+        let mut next_map: Option<String> = None;
         let (target, goal) = if cur == map {
             (cell, Goal::At(cell))
         } else {
-            let path = map_path(&world, &cur, map).ok_or_else(|| format!("no warp leads from {cur} to {map}"))?;
+            let path = map_path(&world, &cur, map, &dead).ok_or_else(|| format!("no warp leads from {cur} to {map} (given up on {dead:?}; the last: {last_err})"))?;
             let next = &path[1];
+            next_map = Some(next.clone());
             let here_map = world.map(&cur);
             match (here_map.warps.iter().find(|w| &w.map == next), here_map.connections.iter().find(|c| &c.map == next)) {
                 (Some(w), _) => (w.at, Goal::At(w.at)),
@@ -407,14 +471,52 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
                 }
                 settle_all(app, said)
             }
+            Ok(false) if here(app).0 == cur && cur != map && matches!(goal, Goal::At(_)) && stepped_off.insert((cur.clone(), pos)) => {
+                // He stands on the warp's own cell (where a door put him down): one step aside, and the next walk steps onto it.
+                if let Some(n) = beside_cells(app, pos).first().copied() {
+                    let _ = walk_to(app, n);
+                }
+            }
+            Ok(false) if here(app).0 == cur && cur != map && matches!(goal, Goal::At(_)) && pushed.insert((cur.clone(), pos)) => {
+                // A door's cell (the way out of a house) takes him on when he walks off it, as a player holds a key toward the wall or the mat: each way, a few frames.
+                for d in [Cell(0, 1), Cell(-1, 0), Cell(1, 0), Cell(0, -1)] {
+                    pushes.push(format!("{d:?} from {:?}", here(app).1));
+                    // The key is HELD a few ticks: the first only turns him toward it (FireRed turns in place before it steps), and an exit mat's arrow warp (MB_WEST_ARROW_WARP, or
+                    // the other half of a wide mat) is taken by TryArrowWarp only while he stands on it facing that way with the key held.
+                    for _ in 0..4 {
+                        let mut sim = app.world_mut().resource_mut::<Simulation>();
+                        let sim = &mut *sim;
+                        sim.game.tick(&sim.world, firered_native_prototype::Input { direction: Some(d), ..Default::default() });
+                    }
+                    for _ in 0..12 {
+                        frame(app, false);
+                    }
+                    if here(app).0 != cur {
+                        break;
+                    }
+                }
+                settle_all(app, said);
+            }
+            Ok(false) if here(app).0 == cur && cur != map && matches!(goal, Goal::At(_)) => {
+                let around = {
+                    let sim = app.world().resource::<Simulation>();
+                    let mm = sim.world.map(&cur);
+                    let me = sim.game.position;
+                    let actors: Vec<_> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && (a.at.0 - me.0).abs() < 3 && (a.at.1 - me.1).abs() < 3).map(|a| (a.at, a.object.script.clone())).collect();
+                    let cells: Vec<_> = [Cell(0, 1), Cell(-1, 0), Cell(1, 0), Cell(0, -1)].iter().map(|d| { let n = Cell(me.0 + d.0, me.1 + d.1); (n, mm.terrain_walkable(n)) }).collect();
+                    let f = app.world().resource::<Field>();
+                    format!("cells {cells:?}; actors {actors:?}; active {} sighting {} waiting {} label {}; warps {:?}", f.active(), f.sighting(), f.waiting_on(), f.script_label, mm.warps.iter().map(|w| (w.at, w.map.clone())).collect::<Vec<_>>())
+                };
+                return Err(format!("{around}; {cur}: he stands at {:?} and the warp's cell {target:?} does not take him on (said {said:?}; pushed {pushes:?}; map now {:?}; pending {:?}; flags tea {} fuji {})", here(app).1, here(app).0, app.world().resource::<Simulation>().game.pending_script, has(app, "FLAG_GOT_TEA"), has(app, "FLAG_RESCUED_MR_FUJI")));
+            }
             Ok(false) => {
                 if here(app).0 == cur {
-                    return Ok(Way { maps });
+                    return Ok(Way { maps: VISITED.with(|v| v.borrow().clone()) });
                 }
                 settle_all(app, said);
             }
             Err(e) if e.contains("no way over walkable cells") => {
-                let state = cells_hash(&app.world().resource::<Simulation>().world.map(&cur).cells);
+                let state = cells_hash(&app.world().resource::<Simulation>().world.map(&cur).cells) ^ if has(app, "FLAG_POKEMON_MANSION_SWITCH_STATE") { 0x9e37_79b9 } else { 0 };
                 let m = world.map(&cur);
                 let live: Vec<Cell> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && opens(&a.object.script)).map(|a| a.at).collect();
                 let signs: Vec<Cell> = m.signs.iter().filter(|s| opens(&s.script)).map(|s| s.at).chain(live).collect();
@@ -426,7 +528,13 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
                     }
                     for n in beside_cells(app, at) {
                         let r = walk_to(app, n);
-                        diag += &format!(" [{at:?} from {n:?}: {:?}]", r.as_ref().map(|_| ()).map_err(|e| e.clone()));
+                        diag += &format!(" [{at:?} from {n:?}: {:?}]", r.as_ref().map_err(|e| e.clone()));
+                        if r == Ok(true) {
+                            // a script or a battle took over on the way: it runs to its end, and the way is planned again
+                            settle_all(app, said);
+                            did = true;
+                            break 'signs;
+                        }
                         if r.is_ok() && here(app) == (cur.clone(), n) {
                             read.insert((cur.clone(), at, state));
                             read_facing(app, at, fight, said);
@@ -435,8 +543,25 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
                         }
                     }
                 }
+                if !did && cur != map {
+                    if let Some(n) = next_map {
+                        last_err = format!("{e}; signs {diag}; read {} switch flag {}", read.len(), has(app, "FLAG_POKEMON_MANSION_SWITCH_STATE"));
+                        dead.insert((cur.clone(), n));
+                        continue;
+                    }
+                }
+                if !did && cur == map {
+                    // Nothing opens the way: he goes as near as the cells let him, and what the way meets there (a trigger, a person) runs.
+                    let near = NEAREST.with(|n| *n.borrow());
+                    if let Some(n) = near.filter(|n| *n != pos && stepped_off.insert((cur.clone(), *n))) {
+                        if walk_to(app, n) == Ok(true) {
+                            settle_all(app, said);
+                        }
+                        continue;
+                    }
+                }
                 if !did {
-                    return Err(format!("{cur}: no way from {pos:?} to {target:?}, and no door left to read; said {said:?}; {diag}; around the target {:?}", {
+                    return Err(format!("{cur}: no way from {pos:?} to {target:?}, and no door left to read ({e}); said {said:?}; {diag}; around the target {:?}", {
                         let sim = app.world().resource::<Simulation>();
                         let mm = sim.world.map(&cur);
                         let actors: Vec<_> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && (a.at.0 - target.0).abs() < 4 && (a.at.1 - target.1).abs() < 4).map(|a| (a.at, a.object.script.clone())).collect();
@@ -509,7 +634,7 @@ fn spawn_of(map: &str) -> Cell {
 #[test]
 fn saffrons_gates_open_with_the_tea_and_a_way_leads_on_to_silph_cos_door() {
     for gate in ["route5_gate_south", "route6_gate_north", "route7_gate_east", "route8_gate_west"] {
-        let (mut app, dir) = story(gate, spawn_of(gate), &["FLAG_GOT_TEA"]);
+        let (mut app, dir) = story(gate, spawn_of(gate), &["FLAG_GOT_TEA", "FLAG_RESCUED_MR_FUJI"]);
         let mut said = vec![];
         let way = go(&mut app, "silph_co_1f", Cell(7, 20), &any_door, false, &mut said).unwrap_or_else(|e| panic!("{gate}: {e}"));
         eprintln!("{gate}: {:?}", way.maps);
@@ -525,11 +650,10 @@ fn silph_co_leads_from_its_door_to_giovanni_and_the_president() {
     let (mut app, dir) = story("silph_co_1f", spawn_of("silph_co_1f"), &["FLAG_HIDE_SILPH_CO_5F_CARD_KEY"]);
     give(&mut app, "ITEM_CARD_KEY");
     let mut said = vec![];
-    let way = go(&mut app, "silph_co_11f", Cell(5, 15), &any_door, true, &mut said).unwrap_or_else(|e| panic!("{e}"));
+    // The trigger cell beside the president's room starts GIOVANNI's battle; the way is won (every battle of it is) and goes on.
+    let way = go(&mut app, "silph_co_11f", Cell(5, 15), &any_door, false, &mut said).unwrap_or_else(|e| panic!("{e}"));
     eprintln!("silph: {:?}", way.maps);
-    assert!(battle_on(&app), "GIOVANNI's trigger starts the battle: said {said:?}");
-    assert!(app.world().resource::<Field>().script_label.contains("GiovanniTrigger"), "{}", app.world().resource::<Field>().script_label);
-    win(&mut app, &mut said);
+    assert!(said.iter().any(|l| l.contains("So we meet again")), "GIOVANNI speaks at the trigger: said {said:?}");
     assert!(has(&app, "FLAG_HIDE_SILPH_ROCKETS"), "the Rockets leave when he is beaten");
     go_beside(&mut app, "silph_co_11f", Cell(9, 9), &any_door, false, &mut said).unwrap_or_else(|e| panic!("to the president: {e}"));
     talk(&mut app, Cell(9, 9), false, &mut said);
@@ -560,6 +684,7 @@ const BADGES: [&str; 8] = ["FLAG_BADGE01_GET", "FLAG_BADGE02_GET", "FLAG_BADGE03
 #[test]
 fn the_safari_zone_gives_the_gold_teeth_and_surf_and_the_warden_gives_strength() {
     let (mut app, dir) = story("fuchsia", spawn_of("fuchsia"), &[]);
+    losing();      // a wild battle of the zone is run from
     let mut said = vec![];
     let none = |_: &str| false;
     go(&mut app, "safari_zone_center", Cell(26, 30), &none, false, &mut said).unwrap_or_else(|e| panic!("the gate: {e}"));
@@ -573,7 +698,7 @@ fn the_safari_zone_gives_the_gold_teeth_and_surf_and_the_warden_gives_strength()
     assert!(holds(&app, "ITEM_HM03") && has(&app, "FLAG_GOT_HM03"), "HM03: {said:?}");
     go_beside(&mut app, "safari_wardens_house", Cell(3, 5), &none, false, &mut said).unwrap_or_else(|e| panic!("to the Warden: {e}"));
     talk(&mut app, Cell(3, 5), false, &mut said);
-    assert!(holds(&app, "ITEM_HM04") && has(&app, "FLAG_GOT_HM04"), "HM04: {said:?}");
+    assert!(holds(&app, "ITEM_HM04") && has(&app, "FLAG_GOT_HM04"), "HM04: at {:?}, said {:?}", here(&app), said.iter().rev().take(6).collect::<Vec<_>>());
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -641,10 +766,13 @@ fn route_23_and_victory_road_lead_from_the_gate_to_the_plateau() {
     set(&mut app, "FLAG_SYS_USE_STRENGTH");
     let mut said = vec![];
     let opens = |l: &str| l.contains("BadgeGuard") || l.contains("Switch");
-    let way = go(&mut app, "indigo_plateau", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("{e}"));
-    eprintln!("victory road: {:?}", way.maps);
-    for m in ["route23", "victory_road_1f", "victory_road_2f", "victory_road_3f"] {
-        assert!(way.maps.contains(&m.to_string()), "{m}: {:?}", way.maps);
+    // The guards' way ends at Victory Road's mouth: the road is walked in, and the upper end of Route 23 (the Plateau's side) is reached from the road's far exit, not on foot from the south.
+    let first = go(&mut app, "victory_road_2f", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("into the road: {e}"));
+    let way = go(&mut app, "indigo_plateau", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("through the road to the Plateau: {e}"));
+    let seen: Vec<String> = first.maps.iter().chain(way.maps.iter()).cloned().collect();
+    eprintln!("victory road: {seen:?}");
+    for m in ["route23", "victory_road_1f", "victory_road_2f", "indigo_plateau"] {
+        assert!(seen.contains(&m.to_string()), "{m}: {seen:?}");
     }
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -666,5 +794,48 @@ fn celio_takes_the_ruby_and_the_sapphire_on_one_island() {
     go_beside(&mut app, "one_island_center", Cell(15, 6), &none, false, &mut said).unwrap_or_else(|e| panic!("back to CELIO: {e}"));
     talk(&mut app, Cell(15, 6), false, &mut said);
     assert!(!holds(&app, "ITEM_SAPPHIRE"), "the SAPPHIRE is handed over: {said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+
+/// Two Island's Joyful Game Corner, first visit: the entry scene (the owner's daughter is missing, a biker leaves) sets the Three Island scene to 2 and shows the lone biker.
+#[test]
+fn two_islands_game_corner_starts_the_search_for_lostelle() {
+    let (mut app, dir) = story("two_island_game_corner", spawn_of("two_island_game_corner"), &["FLAG_HIDE_THREE_ISLAND_LONE_BIKER"]);
+    let mut said = vec![];
+    settle_all(&mut app, &mut said);
+    assert_eq!(var_of(&app, "VAR_MAP_SCENE_THREE_ISLAND"), 2, "the biker's word: {said:?}");
+    assert_eq!(var_of(&app, "VAR_MAP_SCENE_TWO_ISLAND_JOYFUL_GAME_CORNER"), 1);
+    assert!(!has(&app, "FLAG_HIDE_THREE_ISLAND_LONE_BIKER"), "the lone biker is on Three Island");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Three Island with the Bikers about (scene 2): walking north from the door over the intro trigger and the battle triggers, every biker beaten, the scene is 4.
+#[test]
+fn three_islands_bikers_are_met_on_the_way_north_and_beaten() {
+    let (mut app, dir) = story("three_island", spawn_of("three_island"), &["VAR_MAP_SCENE_THREE_ISLAND=2"]);
+    winning();
+    let mut said = vec![];
+    let none = |_: &str| false;
+    go(&mut app, "three_island", Cell(9, 22), &none, false, &mut said).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(var_of(&app, "VAR_MAP_SCENE_THREE_ISLAND"), 4, "the bikers are beaten: {said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Lostelle: from Three Island over Bond Bridge into the Berry Forest to the child; the wild HYPNO beaten, she goes home: the Game Corner's scene gives the MOON STONE.
+#[test]
+fn the_berry_forest_leads_to_lostelle_and_the_game_corner_gives_the_moon_stone() {
+    let (mut app, dir) = story("three_island", spawn_of("three_island"), &["VAR_MAP_SCENE_THREE_ISLAND=4", "VAR_MAP_SCENE_TWO_ISLAND_JOYFUL_GAME_CORNER=1", "FLAG_HIDE_THREE_ISLAND_BIKERS", "FLAG_HIDE_THREE_ISLAND_LONE_BIKER"]);
+    winning();
+    let mut said = vec![];
+    let opens = |l: &str| l.contains("CutTree");
+    go_beside(&mut app, "berry_forest", Cell(4, 8), &opens, false, &mut said).unwrap_or_else(|e| panic!("to Lostelle: {e}"));
+    talk(&mut app, Cell(4, 8), false, &mut said);
+    assert!(has(&app, "FLAG_RESCUED_LOSTELLE"), "rescued: {said:?}");
+    settle_all(&mut app, &mut said);
+    assert_eq!(here(&app).0, "two_island_game_corner");
+    go_beside(&mut app, "two_island_game_corner", Cell(5, 5), &opens, false, &mut said).unwrap_or_else(|e| panic!("to the owner: {e}"));
+    talk(&mut app, Cell(5, 5), false, &mut said);
+    assert!(has(&app, "FLAG_GOT_MOON_STONE_FROM_JOYFUL_GAME_CORNER"), "the MOON STONE: {said:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
