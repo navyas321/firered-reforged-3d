@@ -2653,7 +2653,7 @@ def fence_trim_of(md, aparts, fm, ground_final, mid, lift=None):
     behaviours = fm.get('behaviors') or []
     w = len(fm['tiles'][0])
     free = {(i % w, i // w) for i, b in enumerate(behaviours) if b in area_rules.DOOR_BEHAVIOURS}
-    parts = [p for t in area_rules.things(aparts) if t['kind'] == 'fence' for p in t['parts'] if p['kind'] == 'fence']
+    parts = area_rules.low_piece_parts(aparts)
     tx0, tz0 = md['root'][0], md['root'][1]
     return {area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE)
             for tri in area_rules.fence_cut(parts, fm, ground_final, free, lift)}
@@ -2675,7 +2675,7 @@ def scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprint
         aparts = tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, md['trim'])
     md['fence_trim'] = fence_trim_of(md, aparts, fm, ground_final, mid, lift)
     if md['fence_trim']:
-        log(f"{mid}: {len(md['fence_trim'])} fence triangle(s) over cells one walks on cut away (BUG-2601b098)")
+        log(f"{mid}: {len(md['fence_trim'])} fence and prop triangle(s) over cells one walks on cut away (BUG-2601b098)")
     return aparts
 
 
@@ -4490,8 +4490,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             cell = area_rules.cell_of(x, z)
             if kind == 'tree' and area_rules.tri_key(c[0], c[1], c[2]) in trim:
                 return True                                                  # SF-15 option A: a crown triangle below head height over a cell one walks on
-            if kind == 'fence' and area_rules.tri_key(c[0], c[1], c[2]) in fence_trim:
-                return True                                                  # BUG-2601b098: a fence triangle over a cell FireRed walks
+            if kind in area_rules.LOW_PIECE_KINDS and area_rules.tri_key(c[0], c[1], c[2]) in fence_trim:
+                return True                                                  # BUG-2601b098: a fence or prop triangle over a cell FireRed walks
             if area_rules.in_the_sky(kind, c[2] * s + md['offset'] + map_offset, sky_ground_max):
                 return True                                                  # R-15b: a ground or border triangle above the horizon band
             if scenery_kinds.is_encounter_grass(name) and (cell not in g_cells or cell in kit_grass):

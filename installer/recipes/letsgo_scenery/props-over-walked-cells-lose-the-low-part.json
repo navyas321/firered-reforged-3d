@@ -1,0 +1,15 @@
+{
+  "id": "props-over-walked-cells-lose-the-low-part",
+  "areas": [
+    "celadon",
+    "fuchsia",
+    "pewter",
+    "safari_zone_center",
+    "safari_zone_east",
+    "ssanne_exterior",
+    "vermilion"
+  ],
+  "changes": "A prop of Let's Go's whose middle stands on a cell FireRed blocks stayed whole even where its low part (Celadon's fountain rim, a bench, a harbour crate) hung over the open cells beside it, so one walked through it. The cut that takes a fence's triangles off cells FireRed lets one walk now takes a prop's the same way. Buildings are left as Let's Go draws them.",
+  "gains": "props you no longer walk through (Celadon's fountain, benches in Fuchsia and the Safari Zone, the harbour props of Vermilion and the S.S. Anne)",
+  "at": "1.3.1"
+}

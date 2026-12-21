@@ -1750,6 +1750,16 @@ def _vertex_groups(tris):
     return [find(ks[0]) for ks in keys]
 
 
+LOW_PIECE_KINDS = ('fence', 'prop')
+
+
+def low_piece_parts(aparts):
+    """BUG-2601b098: the parts `fence_cut` reads: those of the things of a kind that hangs low over the open cells beside the cell it stands on (SF-5 takes a thing
+    whose middle is on a cell one walks on and leaves one whose middle is on a cell FireRed blocks, whatever it spills onto): fences and props. A building is
+    not one (its walls are the model's own: cutting a gate house's wall opens a hole in the house), nor a tree (low_crown_cut)."""
+    return [p for t in things(aparts) if t['kind'] in LOW_PIECE_KINDS for p in t['parts'] if p['kind'] in LOW_PIECE_KINDS]
+
+
 def fence_cut(parts, fm, ground, free=(), lift=None):
     """BUG-2601b098 (the owner's word: fences only): the triangles of fence pieces that stand over a cell FireRed walks, where the census would count it: a
     cell one walks on (not a door's) under at least half of its 16 samples of fence between FireRed's 0.25 and head height, over all the fence `parts` of

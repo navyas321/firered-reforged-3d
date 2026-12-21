@@ -50,7 +50,7 @@ def test_the_importer_cuts_fences_on_every_map_that_is_not_a_cave_and_leaves_rou
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
     assert "FENCE_CUT_SKIP = ('route17',)" in src      # the Cycling Road's fence line is the owner's call
     assert "area_rules.fence_cut(" in src
-    assert "kind == 'fence' and area_rules.tri_key(c[0], c[1], c[2]) in fence_trim" in src
+    assert "kind in area_rules.LOW_PIECE_KINDS and area_rules.tri_key(c[0], c[1], c[2]) in fence_trim" in src
 
 
 def test_a_fence_is_measured_where_it_is_drawn_on_ground_the_importer_lifts():
