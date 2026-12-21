@@ -97,7 +97,7 @@ def test_a_building_taken_by_ob2_is_marked_so_place_building_asks_more_of_it():
 
 
 def test_a_part_of_another_kind_under_a_buildings_node_goes_with_the_building(monkeypatch):
-    """OB-1: the Mansion's ivy (kind ground, under the building's own node) is the building's: building_of takes it with the wall, on the maps of the row only."""
+    """OB-1: the Mansion's ivy (kind ground, under the building's own node) is the building's: building_of takes it with the wall, on every map."""
     wall = dict(key=(1, 0), kind='building', bbox=(4.0, 12.0, 0.0, 6.0), path='town009_00_obj/p_yashiki/base')
     ivy = dict(key=(2, 0), kind='ground', bbox=(5.0, 6.0, 5.5, 6.0), path='town009_00_obj/p_yashiki/kusa01')
     other = dict(key=(3, 0), kind='ground', bbox=(5.0, 6.0, 5.5, 6.0), path='town009_00_obj/town_floor/floor01')
@@ -112,4 +112,4 @@ def test_a_part_of_another_kind_under_a_buildings_node_goes_with_the_building(mo
     assert got == {(1, 0), (2, 0)}, 'the wall and the ivy under its node; the floor of another node stays out'
     rec2 = dict(name='m2', doors=[door])
     monkeypatch.setattr(imp, '_OWN_MAP', ['fuchsia'])
-    assert imp.building_of(Models(), rec2, door) == {(1, 0)}, 'a map outside the row keeps its building as it was'
+    assert imp.building_of(Models(), rec2, door) == {(1, 0), (2, 0)}, 'CHANGED (OB-7 on every map): the ivy goes with its building on every map, not on the first change\'s maps only'

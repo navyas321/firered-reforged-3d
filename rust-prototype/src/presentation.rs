@@ -1606,6 +1606,13 @@ pub(crate) fn ledge_end_wall(end_side: bool, rise: f32) -> bool {
 }
 /// The cliff picture is tiled by height (v = -y * 2) and has a band of green moss at its top and foot, so a FLAT floor at the wrong
 /// height wore it as a green sheet (Diglett's Cave's south entrance): only a face wears it, and underground nothing is grass.
+/// cave-floor-picture: the flat WR-9 floor and the floor of FireRed's own ground lie under the ground and show through its holes (a ladder's shaft, a gap in the model's floor):
+/// underground they wear what the cave's ground wears (the path picture, `ground_kind`), never the cliff picture laid flat (brown and green stripes on the main way: Diglett's
+/// Cave round the ladder, Mt. Moon B1F, Navel Rock's path rooms), nor a sea map's, whose see-through sea shows it as a striped band at the horizon (Navel Rock, Birth Island, Treasure Beach).
+/// Dry land outdoors keeps the earth picture.
+pub(crate) fn floor_kind(cave: bool, sea: bool) -> usize {
+    if cave || sea { 1 } else { 2 }
+}
 pub(crate) fn ground_kind(face: bool, cave: bool) -> usize {
     if face { 2 } else if cave { 1 } else { 0 }
 }
@@ -1904,46 +1911,78 @@ fn plain_water_line(map: &str, cells: usize, path: &str) -> Option<String> {
 /// rim below the lowest ground beside the pond), drawn with the water colour the field's blocks use; the banks are the
 /// ground's faces (spawn_ground).
 fn spawn_ponds(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, g: &models::Heights, map: &str) {
-    if let Some(line) = plain_water_line(map, g.ponds.iter().map(|(_, cells)| cells.len()).sum(), "spawn_ponds") {
+    spawn_pond_sheets(c, a, meshes, &g.ponds, map, "spawn_ponds");
+}
+/// berry-pond-flat-2: one surface per body of water, the shore line and the ripples included: the ponds of a height file (`spawn_ponds`) and the water of a map no
+/// ground was made for (`own_water_bodies`).
+fn spawn_pond_sheets(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, ponds: &[(f32, Vec<(i32, i32)>)], map: &str, path: &str) {
+    if let Some(line) = plain_water_line(map, ponds.iter().map(|(_, cells)| cells.len()).sum(), path) {
         info!("{line}");
     }
-    for (level, cells) in &g.ponds {
-        let (mut pos, mut nrm, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
-        let mut col = Vec::<[f32; 4]>::new();
-        let wet: std::collections::HashSet<(i32, i32)> = cells.iter().copied().collect();
-        for &(x, z) in cells {
-            let first = pos.len() as u32;
-            let n = WATER_CUT + 1;
-            for i in 0..n {
-                for j in 0..n {
-                    let (px, pz) = (x as f32 - 0.5 + i as f32 / WATER_CUT as f32, z as f32 - 0.5 + j as f32 / WATER_CUT as f32);
-                    pos.push([px, *level, pz]);
-                    nrm.push([0., 1., 0.]);
-                    uv.push([px, pz]);
-                    col.push(shore_tint(shore_distance(|a, b| wet.contains(&(a, b)), x, z, px, pz)));
-                }
-            }
-            for i in 0..WATER_CUT as u32 {
-                for j in 0..WATER_CUT as u32 {
-                    let a = first + i * n as u32 + j;
-                    let b = a + 1;
-                    let c = a + n as u32 + 1;
-                    let d = a + n as u32;
-                    idx.extend([a, b, c, a, c, d]);
-                }
-            }
-        }
+    for (level, cells) in ponds {
+        let (pos, local, idx) = pond_sheet_points(*level, cells);
         if idx.is_empty() {
             continue;
         }
-        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
-            .with_inserted_indices(Indices::U32(idx));
-        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.colors[WATER].clone()), Transform::from_translation(origin()), NotShadowCaster));
+        // One look for every still water: the sheet and its bed are made as the sea past a map's edge is (`made_water_meshes`, the sea's picture scale) and wear the made
+        // water of `pond_water_donor(map)` (`outer_water_look`).
+        spawn_made_water(c, a, meshes, pond_water_donor(map), made_water_meshes(pos, &local, idx), Transform::from_translation(origin()), None);
     }
+}
+/// berry-pond-flat-2: a pond's cells as a sheet at its level: two triangles a cell, the points as drawn and in the owner map's frame (what `made_water_meshes` takes).
+fn pond_sheet_points(level: f32, cells: &[(i32, i32)]) -> (Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>) {
+    let (mut pos, mut local, mut idx) = (Vec::new(), Vec::new(), Vec::new());
+    for &(x, z) in cells {
+        let first = pos.len() as u32;
+        for (dx, dz) in [(-0.5f32, -0.5f32), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)] {
+            pos.push([x as f32 + dx, level, z as f32 + dz]);
+            local.push([x as f32 + dx, z as f32 + dz]);
+        }
+        idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+    }
+    (pos, local, idx)
+}
+/// berry-pond-flat-2: the map whose made water (`<map>_water.glb` and `_bed.glb`: waves, tint, the sand under it) a pond of `map` wears. A map with a made water of its own
+/// wears it; a pond of a map with none wears the nearest made still water of its kind: a cave's pond (Seafoam B4F, Cerulean Cave B1F, the Icefall rooms, Navel Rock's
+/// base, which have no wave pictures of their own) the cave water of Seafoam B3F or Cerulean Cave 1F, an outdoor pond (Berry Forest, the Safari Zone) the river of Route 22.
+fn pond_water_donor(map: &str) -> &str {
+    match map {
+        "cerulean_cave_b1f" => "cerulean_cave_1f",
+        "seafoam_islands_b4f" | "icefall_cave_entrance" | "icefall_cave_back" | "navel_rock_base" => "seafoam_islands_b3f",
+        "berry_forest" | "safari_zone_center" | "safari_zone_east" | "safari_zone_north" | "safari_zone_west" => "route22",
+        other => other,
+    }
+}
+/// berry-pond-flat-2: the water of an outdoor map the importer made no ground for (Berry Forest: no height file, so no pond and no sea of its own): its water cells in
+/// bodies (4-joined), each one sheet level with the kit's ground blocks' top. Drawn cell by cell as thin blocks they were a flat dark square with the grid of the
+/// cells in it and no ripples. A map with ground (`terrain`) or an indoor one has none: its water is drawn by the ponds of its height file, or is a floor.
+fn own_water_bodies(m: &firered_native_prototype::Map, terrain: bool) -> Vec<(f32, Vec<(i32, i32)>)> {
+    if terrain || m.indoor {
+        return Vec::new();
+    }
+    let wet = |x: i32, z: i32| m.in_bounds(Cell(x, z)) && m.tiles[z as usize].as_bytes().get(x as usize) == Some(&b'W');
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for z in 0..m.height() as i32 {
+        for x in 0..m.width() as i32 {
+            if !wet(x, z) || !seen.insert((x, z)) {
+                continue;
+            }
+            let mut body = vec![(x, z)];
+            let mut i = 0;
+            while i < body.len() {
+                let (bx, bz) = body[i];
+                for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    if wet(bx + dx, bz + dz) && seen.insert((bx + dx, bz + dz)) {
+                        body.push((bx + dx, bz + dz));
+                    }
+                }
+                i += 1;
+            }
+            out.push((0.0, body));
+        }
+    }
+    out
 }
 /// F2: the height of the own-ground floor sheet at a point: beside a lower neighbour it never lies above that neighbour's ground
 /// (the sheet reaches past the map's edge at the edge's height; a higher map's sheet lay on top of the lower one's ground).
@@ -2239,7 +2278,7 @@ fn floor_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
         .with_inserted_indices(Indices::U32(idx));
-    c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::from_translation(origin()), NotShadowCaster));
+    c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d([&a.kit_grass, &a.kit_path, &a.kit_cliff][floor_kind(m.map_type == "MAP_TYPE_UNDERGROUND", false)].clone()), Transform::from_translation(origin()), NotShadowCaster));
     next
 }
 /// How far under the lowest ground of the height map (or its lowest water, `Heights::floor_level`) the flat WR-9 floor lies (a pond's bed is about two tiles down).
@@ -2275,7 +2314,7 @@ fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, points.iter().map(|p| [p[0], p[2]]).collect::<Vec<_>>())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points)
         .with_inserted_indices(Indices::U32(idx));
-    c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::from_translation(origin()), NotShadowCaster));
+    c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d([&a.kit_grass, &a.kit_path, &a.kit_cliff][floor_kind(m.map_type == "MAP_TYPE_UNDERGROUND", wet.is_some() || !scenery_sea.is_empty())].clone()), Transform::from_translation(origin()), NotShadowCaster));
 }
 /// Tiles a map's WR-9 floor reaches past its edge: the border fill's 8, and 4 more for a slit's line of sight under it.
 const FLOOR_WIDER: i32 = 12;
@@ -3034,6 +3073,8 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
             ],
         );
     }
+    let own_water = own_water_bodies(m, terrain);
+    spawn_pond_sheets(c, a, meshes, &own_water, &m.id, "own_water_bodies");
     for (z, row) in m.tiles.iter().enumerate() {
         for (x, tile) in row.bytes().enumerate() {
             let p = Vec3::new(x as f32, 0., z as f32);
@@ -3055,6 +3096,8 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
             };
             if terrain {
                 // Let's Go terrain already covers the ground
+            } else if !own_water.is_empty() && tile == b'W' {
+                // the water is one sheet per body (own_water_bodies), not a block a cell
             } else if kit && !inside && tile != b'W' {
                 let mat = if tile == b'p' || cave { a.kit_path.clone() } else { a.kit_grass.clone() };
                 c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(mat),
@@ -3513,6 +3556,76 @@ pub(super) fn cut_wall_view(p: Res<Preferences>, s: Res<Simulation>, camera: Que
         }
     }
 }
+/// A piece of furniture in a built room that stands higher than RED's chest takes the camera's cut as a wall run does (celadon-rooms-2: Celadon
+/// condo 3F's cupboard, 1.7 high, lay under the eye and its top filled the picture, with RED behind it): `rect` is its floor outline in the
+/// world's frame, `top` how high it stands.
+#[derive(Component, Clone, Copy)]
+pub(super) struct CutPiece {
+    rect: firered_native_prototype::rooms::Rect,
+    top: f32,
+    /// Whether it is hidden now: once hidden, it shows again only when the line is clear by `CUT_PIECE_KEEP`, so nothing blinks at the edge.
+    hidden: bool,
+}
+/// How high RED's chest is above his feet: a piece that stands higher hides him (his head is 1.15 up; the fade's `above` starts under his waist).
+pub(super) const CHEST: f32 = 0.85;
+/// How far a piece's outline is grown for the line from the eye to RED's chest to hide it: RED's half width (a shelf he walks along stands 0.5 from his middle and hides nothing).
+pub(super) const CUT_PIECE_MARGIN: f32 = 0.25;
+/// A piece that is hidden shows again only when the line is clear of its outline grown by this much (the lens sees past the edge of what is close to it).
+pub(super) const CUT_PIECE_KEEP: f32 = 0.4;
+/// Where the segment from `from` to `to` on the floor plan is inside the rectangle `r`: the first and the last share of the way (by slabs).
+pub(super) fn segment_span(r: &firered_native_prototype::rooms::Rect, from: [f32; 2], to: [f32; 2]) -> Option<(f32, f32)> {
+    let (mut lo, mut hi) = (0f32, 1f32);
+    for axis in 0..2 {
+        let d = to[axis] - from[axis];
+        if d == 0. {
+            if from[axis] < r.lo[axis] || from[axis] > r.hi[axis] {
+                return None;
+            }
+            continue;
+        }
+        let (a, b) = ((r.lo[axis] - from[axis]) / d, (r.hi[axis] - from[axis]) / d);
+        lo = lo.max(a.min(b));
+        hi = hi.min(a.max(b));
+    }
+    (lo <= hi).then_some((lo, hi))
+}
+/// Which of `pieces` (a floor outline in the world's frame and the height of its top) stand between the eye and RED's chest: the line from the eye to
+/// his chest (`head` is 1.15 up) passes through the outline grown by `CUT_PIECE_MARGIN`, and the piece's top is above the line where it leaves
+/// the outline (the line comes down toward him, so there it is lowest). A piece lower than his chest is never above that line where it
+/// matters; one the eye stands over, higher than the line, is cut. The cut's own rule for a room's furniture: the walls have `cut_walls`.
+pub(super) fn cut_pieces(pieces: &[(firered_native_prototype::rooms::Rect, f32)], was: &[bool], eye: Vec3, head: Vec3) -> Vec<bool> {
+    let chest = Vec3::new(head.x, head.y - (1.15 - CHEST), head.z);
+    pieces
+        .iter()
+        .zip(was)
+        .map(|((r, top), hidden)| {
+            let m = if *hidden { CUT_PIECE_KEEP } else { CUT_PIECE_MARGIN };
+            let grown = firered_native_prototype::rooms::Rect { lo: [r.lo[0] - m, r.lo[1] - m], hi: [r.hi[0] + m, r.hi[1] + m] };
+            segment_span(&grown, [eye.x, eye.z], [chest.x, chest.z]).is_some_and(|(_, out)| *top > CHEST && *top > eye.y + (chest.y - eye.y) * out)
+        })
+        .collect()
+}
+/// Each frame the furniture of a built room that stands between the camera and RED's chest and higher than it is hidden, the rest shown.
+pub(super) fn cut_piece_view(p: Res<Preferences>, s: Res<Simulation>, camera: Query<&GlobalTransform, With<SceneCamera>>, mut pieces: Query<(&mut CutPiece, &mut Visibility)>) {
+    let Some(eye) = camera.iter().next().map(|t| t.translation()) else { return };
+    let head = s.displayed + Vec3::Y * 1.15;
+    let rects: Vec<_> = pieces.iter().map(|(w, _)| (w.rect, w.top)).collect();
+    let was: Vec<bool> = pieces.iter().map(|(w, _)| w.hidden).collect();
+    let cut = if p.third_person { cut_pieces(&rects, &was, eye, head) } else { vec![false; rects.len()] };
+    for ((mut w, mut v), hide) in pieces.iter_mut().zip(cut) {
+        w.hidden = hide;
+        let want = if hide { Visibility::Hidden } else { Visibility::Inherited };
+        if *v != want {
+            *v = want;
+        }
+    }
+}
+/// celadon-rooms-2: which tall piece (by its outline) each of the places `at` stands inside, if any: a thing on a tall cupboard takes the cupboard's own outline and
+/// top for the cut, so it is hidden and shown with it and never floats in the air where the cupboard was. Its own top is not asked: what stands on a piece is
+/// over the piece's top, whatever it measures from the floor or from what it stands on.
+pub(super) fn ride_with(carriers: &[firered_native_prototype::rooms::Rect], at: &[[f32; 2]]) -> Vec<Option<usize>> {
+    at.iter().map(|a| carriers.iter().position(|r| a[0] > r.lo[0] && a[0] < r.hi[0] && a[1] > r.lo[1] && a[1] < r.hi[1])).collect()
+}
 /// RC-11b: one scale on all three axes, the one that fits the piece in its cells, never more than a quarter up or
 /// down (a piece the importer could find no fitting one for stays too large and is listed).
 pub(super) fn fit_scale(want_w: f32, want_d: f32, own_w: f32, own_d: f32) -> f32 {
@@ -3531,6 +3644,19 @@ pub(super) fn squeeze_scale(want_w: f32, want_d: f32, own_w: f32, own_d: f32) ->
 /// side (RC-12), at one scale (RC-11). What stands over a cell FireRed leaves open is printed (RC-11a).
 /// A cut piece with its own material animation plays it (`scene_anim::play`, the deck's player). Every drawing of a piece shares its glTF material
 /// instances, so all of them read one clock (start 0) and cannot pull a shared screen two ways.
+/// `CutPiece` for a piece of a built room standing at `centre` (the world's frame) facing `side`, `lw` wide and `ld` deep in its own frame, `top` high;
+/// None for what stands no higher than RED's chest, which the cut never takes.
+fn cut_piece_of(centre: Vec3, side: firered_native_prototype::rooms::Side, lw: f32, ld: f32, top: f32) -> Option<CutPiece> {
+    use firered_native_prototype::rooms::Side;
+    let (w, d) = if matches!(side, Side::South | Side::North) { (lw, ld) } else { (ld, lw) };
+    (top > CHEST).then(|| CutPiece { rect: footprint(centre, Vec3::new(w, 0., d)), top, hidden: false })
+}
+/// How far a thing hung on a wall may stand out of it before it counts as furniture for the camera's cut: a notice, a window, a poster is a few hundredths deep;
+/// an elevator door's car is two units, a shutter's box half a unit.
+pub(super) const WALL_PIECE_PROUD: f32 = 0.3;
+pub(super) fn stands_out_of_its_wall(depth: f32) -> bool {
+    depth > WALL_PIECE_PROUD
+}
 fn animate_piece(piece: &mut EntityCommands, art: &models::RoomPiece) {
     if let Some(d) = &art.anim {
         piece.insert(super::scene_anim::SceneAnimRoot { data: d.clone(), bound: None, clock_start: Some(0.) }).observe(super::scene_anim::ready);
@@ -3704,6 +3830,10 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         }
     }
     let mut corner_rows = Vec::new();
+    // celadon-rooms-2: the tall pieces that take the camera's cut, and the other pieces of the room (with the place they stand at): one that stands inside a
+    // tall piece's outline stands on it (a plant or a television on a cupboard) and goes with it (`ride_with`).
+    let mut carriers: Vec<CutPiece> = Vec::new();
+    let mut riders: Vec<(Entity, [f32; 2])> = Vec::new();
     for (pi, p) in plan.pieces.iter().enumerate() {
         // The Vermilion Gym's beams are drawn once, by gym_beams (they switch off with the puzzle): the room's made "electric barrier" piece would show a second, never-switching beam on the same cells.
         if p.kind == "electric barrier" && m.id == firered_native_prototype::gym_beams::MAP {
@@ -3837,6 +3967,12 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
                     let local = Vec3::new((ix as f32 + 0.5) * pw - nw as f32 * pw / 2., 0., (iz as f32 + 0.5) * pd - nd as f32 * pd / 2.);
                     let mut piece = c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(at + rotation * local + origin()).with_rotation(rotation).with_scale(scale)));
                     animate_piece(&mut piece, art);
+                    if let Some(cut) = (p.class == Class::Piece).then(|| cut_piece_of(at + rotation * local + origin(), side, pw, pd, art.bottom + art_size.y)).flatten() {
+                        carriers.push(cut);
+                        piece.insert(cut);
+                    } else if p.class == Class::Piece {
+                        riders.push((piece.id(), [at.x + origin().x, at.z + origin().z]));
+                    }
                 }
             }
             continue;
@@ -3849,12 +3985,26 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
                     let local = Vec3::new((ix as f32 + 0.5) * cw - want_w / 2., 0., (iz as f32 + 0.5) * cd - used_d / 2.);
                     let mut piece = c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(at + rotation * local + origin()).with_rotation(rotation).with_scale(scale)));
                     animate_piece(&mut piece, art);
+                    if let Some(cut) = (p.class == Class::Piece).then(|| cut_piece_of(at + rotation * local + origin(), side, cw, cd, art.bottom + art_size.y)).flatten() {
+                        carriers.push(cut);
+                        piece.insert(cut);
+                    } else if p.class == Class::Piece {
+                        riders.push((piece.id(), [at.x + origin().x, at.z + origin().z]));
+                    }
                 }
             }
             continue;
         }
         let mut piece = c.spawn((geo(), SceneRoot(scene), Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale)));
         animate_piece(&mut piece, art);
+        // elevator-door-cut: a thing hung on a wall that stands out of it (an elevator door's car, a shutter's box) is as much in the way as furniture.
+        let proud = p.class == Class::Wall && stands_out_of_its_wall(art_size.z * scale.z);
+        if let Some(cut) = ((p.class == Class::Piece || proud) && p.stairs.is_none()).then(|| cut_piece_of(at + origin(), side, art_size.x * scale.x, art_size.z * scale.z, if proud { at.y } else { 0. } + art.bottom + art_size.y)).flatten() {
+            carriers.push(cut);
+            piece.insert(cut);
+        } else if p.class == Class::Piece && p.stairs.is_none() {
+            riders.push((piece.id(), [at.x + origin().x, at.z + origin().z]));
+        }
         let id = piece.id();
         // ssanne-cabin-door: a cabin door stands in a full-height wall; the leaf goes with the run of wall it is set in while the camera cuts
         // that wall away (it stood alone between the camera and RED when he came in).
@@ -3883,6 +4033,12 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
                     super::teleporter_screen::PlacedDoor { map: m.id.clone(), base: at + origin(), scale, lo: a.min(z), hi: a.max(z) },
                 ));
             }
+        }
+    }
+    let centres: Vec<[f32; 2]> = riders.iter().map(|r| r.1).collect();
+    for (rider, on) in riders.iter().zip(ride_with(&carriers.iter().map(|k| k.rect).collect::<Vec<_>>(), &centres)) {
+        if let Some(i) = on {
+            c.entity(rider.0).insert(carriers[i]);
         }
     }
     // 0.19.0: a counter round a corner is closed (rooms::corner_bars): the counter's straight bar from a row's end to the side of the row it
@@ -5601,6 +5757,8 @@ fn within_cap(maps: Vec<String>, drawn: u64, cap: u64, weight: &dyn Fn(&str) -> 
 /// drawn when it was entered stay held (`SceneResidency::kept`, held-map-set-door-lift): going back out reads nothing, so the fade
 /// lifts when the place is built.
 pub(super) fn keep_scenes(
+    mut c: Commands,
+    mut donor_water: Local<HashMap<String, Entity>>,
     s: Res<Simulation>,
     scenery: Res<models::Scenery>,
     mut held: ResMut<models::SceneResidency>,
@@ -5625,6 +5783,7 @@ pub(super) fn keep_scenes(
             held.kept.clone()
         };
         held.keep(&now, &also, &scenery.scenes, &load);
+        hold_donor_water(&mut c, &mut donor_water, now.iter().chain(&also), &scenery.scenes, &load);
         held.for_map = s.game.map.clone();
         *last_at = None;
     }
@@ -5654,6 +5813,44 @@ pub(super) fn keep_scenes(
         // the files held ahead that this place's plan does not name, so they do not sit on top of the new drawn set. Indoors the plan is None: stays.
         if let Some((via, maps)) = files_ahead_plan(&s.world, &s.game.map, at, held.ahead_via.as_deref(), 0, drawn, cap, &weight, &|id| scenery.scenes.contains_key(id)) {
             held.keep_ahead_only(via.as_deref(), &maps);
+        }
+    }
+}
+/// berry-pond-flat-2: the made water files (sheet and bed) of the donor maps the ponds of `maps` wear (`pond_water_donor`), as `(file)` in order, none twice. A donor
+/// the install has no such file for (missing, or never imported) gives none: its ponds keep the plain colour.
+fn donor_water_files<'a>(maps: impl IntoIterator<Item = &'a String>, scenes: &HashMap<String, Vec<String>>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for id in maps {
+        let donor = pond_water_donor(id);
+        if donor == id.as_str() {
+            continue;
+        }
+        for file in scenes.get(donor).into_iter().flatten() {
+            if super::letsgo_material::water_file(file).is_some_and(|(m, _)| m == donor) && !out.contains(file) {
+                out.push(file.clone());
+            }
+        }
+    }
+    out.sort();
+    out
+}
+/// berry-pond-flat-2: holds the donor's made water files while a pond that wears them is drawn. A donor's files are scenes of ITS map, which are asked for only
+/// while that map is in view (Berry Forest, the Safari Zone and the cave floors never have Route 22's or Seafoam's), so the pond's look would never arrive. Each file
+/// is held as a hidden scene: `swap` gives its sheet the field material and `record_made_water` notes it (`MadeWater`), which `outer_water_look` gives the
+/// pond. Until it has loaded, and when it never does, the pond keeps the plain colour. A file no longer wanted is let go with its entity.
+fn hold_donor_water<'a>(c: &mut Commands, held: &mut HashMap<String, Entity>, maps: impl IntoIterator<Item = &'a String>, scenes: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>) {
+    let wanted = donor_water_files(maps, scenes);
+    held.retain(|file, entity| {
+        let keep = wanted.contains(file);
+        if !keep {
+            c.entity(*entity).despawn();
+        }
+        keep
+    });
+    for file in wanted {
+        if !held.contains_key(&file) {
+            let entity = c.spawn((SceneRoot(load(&file)), Transform::default(), Visibility::Hidden)).id();
+            held.insert(file, entity);
         }
     }
 }
@@ -6355,6 +6552,70 @@ mod fill_sea_look_tests {
 #[cfg(test)]
 mod tests {
 
+    /// berry-pond-flat-2: a pond's sheet is made as the made maps' water is: the sea's picture scale (`sea_uv`), and the made water of a map with one; the ten maps with a
+    /// pond and no made water of their own wear a donor's.
+    #[test]
+    fn a_pond_sheet_has_the_made_waters_picture_scale_and_look() {
+        let (pos, local, idx) = pond_sheet_points(-0.12, &[(18, 13), (19, 13)]);
+        assert_eq!((pos.len(), idx.len()), (8, 12));
+        let (sea, bed) = made_water_meshes(pos, &local, idx);
+        let uv: Vec<[f32; 2]> = match sea.attribute(Mesh::ATTRIBUTE_UV_0) {
+            Some(bevy::mesh::VertexAttributeValues::Float32x2(v)) => v.clone(),
+            other => panic!("the sheet's picture coordinates: {other:?}"),
+        };
+        for (u, p) in uv.iter().zip(&local) {
+            assert_eq!(*u, sea_uv(p[0], p[1]), "the sheet's picture scale is the sea's");
+        }
+        assert!(bed.attribute(Mesh::ATTRIBUTE_POSITION).is_some(), "a bed under the sheet");
+        for (map, donor) in [
+            ("berry_forest", "route22"), ("safari_zone_center", "route22"), ("safari_zone_east", "route22"), ("safari_zone_north", "route22"), ("safari_zone_west", "route22"),
+            ("seafoam_islands_b4f", "seafoam_islands_b3f"), ("cerulean_cave_b1f", "cerulean_cave_1f"), ("icefall_cave_entrance", "seafoam_islands_b3f"),
+            ("icefall_cave_back", "seafoam_islands_b3f"), ("navel_rock_base", "seafoam_islands_b3f"),
+        ] {
+            assert_eq!(pond_water_donor(map), donor, "{map}");
+        }
+        assert_eq!(pond_water_donor("route17"), "route17", "a map with made water of its own wears it");
+    }
+
+    /// berry-pond-flat-2: a pond wears its donor's made water, and the donor's files are scenes of a map that is not in view (Berry Forest is nowhere near Route 22):
+    /// they are asked for by the pond's map, only the water sheet and bed of the donor, none twice; a donor with no such files (a missing install) asks for nothing.
+    #[test]
+    fn a_pond_asks_for_its_donors_water_files_and_a_missing_one_asks_for_none() {
+        let scenes: HashMap<String, Vec<String>> = HashMap::from([
+            ("route22".to_string(), vec!["letsgo/route22_0.glb".to_string(), "letsgo/route22_water.glb".to_string(), "letsgo/route22_bed.glb".to_string(), "letsgo/route22_foam.glb".to_string()]),
+            ("route17".to_string(), vec!["letsgo/route17_water.glb".to_string()]),
+        ]);
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let want = ["letsgo/route22_bed.glb".to_string(), "letsgo/route22_water.glb".to_string()];
+        assert_eq!(donor_water_files(&ids(&["berry_forest"]), &scenes), want);
+        assert_eq!(donor_water_files(&ids(&["safari_zone_east", "berry_forest", "safari_zone_west"]), &scenes), want, "none twice");
+        assert!(donor_water_files(&ids(&["route17", "route22"]), &scenes).is_empty(), "a map with made water of its own asks for none");
+        assert!(donor_water_files(&ids(&["seafoam_islands_b4f"]), &scenes).is_empty(), "a donor whose files the install lacks: the pond keeps the plain colour");
+        assert!(donor_water_files(&ids(&["berry_forest"]), &HashMap::new()).is_empty());
+    }
+
+    /// berry-pond-flat-2: Berry Forest (no made ground, so no pond of its own) draws its water as sheets, one a body, not a block a cell; a map with ground or a room draws none here.
+    #[test]
+    fn a_map_without_made_ground_draws_its_water_as_sheets() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let berry = world.map("berry_forest");
+        let bodies = own_water_bodies(berry, false);
+        let wet = berry.tiles.iter().map(|r| r.bytes().filter(|b| *b == b'W').count()).sum::<usize>();
+        assert!(wet > 0 && !bodies.is_empty(), "Berry Forest has water: {wet} cells");
+        assert_eq!(bodies.iter().map(|(_, cells)| cells.len()).sum::<usize>(), wet, "every water cell is in a body");
+        let all: std::collections::HashSet<(i32, i32)> = bodies.iter().flat_map(|(_, cells)| cells.iter().copied()).collect();
+        for (_, cells) in &bodies {
+            for &(x, z) in cells {
+                for (dx, dz) in [(1, 0), (0, 1)] {
+                    let n = (x + dx, z + dz);
+                    assert!(!all.contains(&n) || cells.contains(&n), "a body takes every water cell beside it: {:?} and {:?}", (x, z), n);
+                }
+            }
+        }
+        assert!(own_water_bodies(berry, true).is_empty(), "a map the importer made ground for has its water from the height file");
+        assert!(own_water_bodies(world.map("cerulean_gym"), false).is_empty(), "a room has none");
+    }
+
     /// store-counters (1F): a straight bar stretched along a run lies lengthwise whichever way the room faces, for a bar that is near a square too (0.8 by 0.8):
     /// south or north for a run along x, east or west for a run along z. A whole piece keeps its fit by cost.
     #[test]
@@ -6566,6 +6827,9 @@ mod tests {
     /// Diglett's Cave's south entrance: underground a flat floor is soil, never grass or the cliff picture's green band; a face stays cliff.
     #[test]
     fn an_underground_floor_is_never_grass_or_a_flat_sheet_of_cliff() {
+        assert_eq!(floor_kind(true, false), 1, "a cave's flat floor wears the path picture, not the cliff's stripes");
+        assert_eq!(floor_kind(false, true), 1, "a sea map's floor under the see-through sea is no striped band");
+        assert_eq!(floor_kind(false, false), 2, "outdoors the earth picture stays");
         assert_eq!(ground_kind(false, true), 1);
         assert_eq!(ground_kind(true, true), 2);
         assert_eq!(ground_kind(false, false), 0);
@@ -7477,6 +7741,111 @@ mod tests {
         let walls = [wall(5., 0.), wall(6.8, 0.), wall(5., 6.), wall(5., -6.), wall(4.6, 1.), wall(9., 0.), side(3.5, -6., 6.)];
         assert_eq!(cut_walls(&walls, eye, head), vec![true, true, false, false, true, false, false]);
         assert!(6.8 - 0.5 - 5. < CUT_REACH && 9. - 0.5 - 5. > CUT_REACH);
+    }
+
+    /// celadon-rooms-2: furniture higher than RED's chest that stands between the eye and him is cut, as the walls are. Celadon condo 3F: RED at
+    /// (3, 10), the eye 2.4 behind him over a cupboard 1.7 high (cells 3,12 and 3,13); the desks at 0.65 are lower than his chest.
+    #[test]
+    fn the_cut_takes_furniture_higher_than_his_chest() {
+        use firered_native_prototype::rooms::Rect;
+        let (eye, head) = (Vec3::new(3., 1.86, 12.29), Vec3::new(3., 1.15, 10.));
+        let cupboard = Rect { lo: [2.5, 11.5], hi: [3.5, 13.5] };
+        let desk = Rect { lo: [2.5, 11.0], hi: [3.5, 12.0] };
+        let beside = Rect { lo: [6.0, 11.5], hi: [7.0, 13.5] };
+        let behind = Rect { lo: [2.5, 6.0], hi: [3.5, 7.0] };
+        let got = cut_pieces(&[(cupboard, 1.7), (desk, 0.65), (beside, 1.7), (behind, 1.7)], &[false; 4], eye, head);
+        assert_eq!(got, vec![true, false, false, false], "the cupboard under the eye, not a low desk, not one off the line, not one behind him");
+    }
+
+    /// celadon-rooms-2: how many built rooms have a piece higher than RED's chest on the camera's side of a walked cell. Over the game's own plans
+    /// (`rooms::plan`) and the heights of the pieces Setup made (rooms.json: set FIRERED_ROOMS_JSON to its path; without it the count is not made).
+    /// RED on each walked cell, the eye 2.4 behind him on each of the four sides and 1.86 up, as in Celadon condo 3F.
+    #[test]
+    fn rooms_with_a_piece_higher_than_his_chest_on_the_cameras_side_of_a_walked_cell() {
+        use firered_native_prototype::rooms::{self, Class};
+        let Some(path) = std::env::var_os("FIRERED_ROOMS_JSON") else {
+            eprintln!("FIRERED_ROOMS_JSON is not set: the rooms' piece heights are made by Setup; nothing counted");
+            return;
+        };
+        let made: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut hit: Vec<String> = Vec::new();
+        let mut rooms_seen = 0;
+        for m in world.maps.iter().filter(|m| m.indoor && rooms::built(m)) {
+            let Some(room) = made["rooms"].get(m.source.as_str()) else { continue };
+            rooms_seen += 1;
+            let plan = rooms::plan(m);
+            let top_of = |kind: &str| room["pieces"][kind]["y"][1].as_f64().unwrap_or(0.) as f32;
+            let tall: Vec<(rooms::Rect, f32)> = plan.pieces.iter().filter(|p| p.class == Class::Piece).map(|p| (p.rect, top_of(&p.kind))).filter(|(_, t)| *t > CHEST).collect();
+            if tall.is_empty() {
+                continue;
+            }
+            let blocked: Vec<Cell> = plan.pieces.iter().filter(|p| p.class == Class::Piece).flat_map(|p| p.cells.clone()).collect();
+            let walked = plan.floor.iter().filter(|c| !blocked.contains(c));
+            let mut found = false;
+            'cells: for c in walked {
+                let head = Vec3::new(c.0 as f32, 1.15, c.1 as f32);
+                for (dx, dz) in [(0., 2.4), (0., -2.4), (2.4, 0.), (-2.4, 0.)] {
+                    let eye = Vec3::new(head.x + dx, 1.86, head.z + dz);
+                    if cut_pieces(&tall, &vec![false; tall.len()], eye, head).contains(&true) {
+                        found = true;
+                        break 'cells;
+                    }
+                }
+            }
+            if found {
+                hit.push(m.id.clone());
+            }
+        }
+        eprintln!("{} of {} built rooms have such a piece: {hit:?}", hit.len(), rooms_seen);
+        assert!(hit.iter().any(|id| id == "celadon_condo_3f"), "Celadon condo 3F, the room the rule is made for");
+    }
+
+    /// elevator-door-cut: Rocket Hideout B2F, RED at (25, 16), the eye at (29.2, 3.03, 16): the elevator door's car (cells 27 to 29, 15 and 16, 2.31 high) stands
+    /// between the lens and him and is cut; a notice or a window hung on a wall (a few hundredths deep) is no piece for the cut, a shutter's box is.
+    #[test]
+    fn a_hung_thing_that_stands_out_of_its_wall_is_cut_like_a_piece() {
+        use firered_native_prototype::rooms::Rect;
+        let door = Rect { lo: [26.5, 14.5], hi: [29.5, 16.5] };
+        let (eye, head) = (Vec3::new(29.2, 3.03, 16.), Vec3::new(25., 1.15, 16.));
+        assert_eq!(cut_pieces(&[(door, 2.31)], &[false], eye, head), vec![true], "the door's car hides RED whole");
+        assert!(stands_out_of_its_wall(2.05) && stands_out_of_its_wall(0.5), "an elevator door's car and a shutter's box");
+        assert!(!stands_out_of_its_wall(0.2) && !stands_out_of_its_wall(0.03) && !stands_out_of_its_wall(0.0), "a window, a notice, a picture");
+    }
+
+    /// celadon-rooms-2: RED in an aisle between two tall shelves (their sides 0.5 from his middle), the eye 2.4 to 4.6 behind him, turned 0 to 3 degrees: neither
+    /// shelf is cut, they hide nothing; and a piece at the edge of the line does not change twice for a step of 0.05 there and back.
+    #[test]
+    fn a_shelf_beside_him_is_not_cut_and_a_piece_at_the_edge_does_not_blink() {
+        use firered_native_prototype::rooms::Rect;
+        let head = Vec3::new(5., 1.15, 5.);
+        let left = Rect { lo: [3.5, 4.0], hi: [4.5, 10.] };
+        let right = Rect { lo: [5.5, 4.0], hi: [6.5, 10.] };
+        for dist in [2.4f32, 3.5, 4.6] {
+            for deg in [0f32, 1., 2., 3.] {
+                let eye = Vec3::new(head.x + dist * deg.to_radians().sin(), 1.86, head.z + dist * deg.to_radians().cos());
+                assert_eq!(cut_pieces(&[(left, 1.7), (right, 1.7)], &[false, false], eye, head), vec![false, false], "boom {dist}, turned {deg}");
+            }
+        }
+        // a piece whose edge the line crosses: the eye is moved sideways 0.05 at a time and back; the line goes into the outline grown by 0.25 at x 5.75 and the piece stays hidden until it is clear of the outline grown by 0.4
+        let piece = Rect { lo: [6.0, 6.0], hi: [7.0, 8.0] };
+        let eye_at = |x: f32| Vec3::new(x, 1.86, 7.4);
+        let mut state = [false];
+        let mut changes = 0;
+        for x in [5.7f32, 5.78, 5.72, 5.78, 5.72, 5.7] {
+            let now = cut_pieces(&[(piece, 2.4)], &state, eye_at(x), head)[0];      // a tall unit: the line is under its top where it leaves the outline
+            changes += (now != state[0]) as usize;
+            state = [now];
+        }
+        assert!(changes == 1 && state[0], "{changes} changes for a step there and back (it goes once and stays)");
+    }
+
+    /// celadon-rooms-2: what stands inside a tall piece's outline (a plant on a cupboard) rides with it.
+    #[test]
+    fn a_thing_on_a_cupboard_goes_with_the_cupboard() {
+        use firered_native_prototype::rooms::Rect;
+        let cupboard = Rect { lo: [2.5, 11.5], hi: [3.5, 13.5] };
+        assert_eq!(ride_with(&[cupboard], &[[3.0, 12.0], [3.0, 10.0], [6.0, 12.]]), vec![Some(0), None, None]);
     }
 
     /// What a built room hides while it stands between the eye and RED, as `spawn_room` marks it (`CutWall`): each full-height wall run

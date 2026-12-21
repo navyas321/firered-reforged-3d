@@ -178,13 +178,15 @@ class Glb:
         return len(self.j['accessors']) - 1
 
     def texture(self, key, png, name, wrap):
-        """A glTF texture index for the picture `key` (png: bytes) sampled with `wrap`; one image per key, one sampler per wrap."""
+        """A glTF texture index for the picture `key` (png: bytes) sampled with `wrap`; one image per key, one sampler per wrap. The image is written as a KTX2 file
+        with its mip chain (mips.picture), the minFilter below asks for it."""
         k = (key, wrap)
         if k in self._tex:
             return self._tex[k]
         src = next((i for i, im in enumerate(self.j['images']) if im.get('_key') == key), None)
         if src is None:
-            self.j['images'].append(dict(bufferView=self.view(png), mimeType='image/png', name=name, _key=key))
+            import mips      # here, not at the top: the reader's tests that make no picture need neither numpy nor PIL
+            self.j['images'].append(dict(bufferView=self.view(mips.picture(png, name)), mimeType=mips.MIME, name=name, _key=key))      # a KTX2 file with its whole chain, as gf2glb.GLB.image writes it
             src = len(self.j['images']) - 1
         sampler = dict(wrapS=wrap[0], wrapT=wrap[1], magFilter=9729, minFilter=9987)
         if sampler not in self.j['samplers']:
