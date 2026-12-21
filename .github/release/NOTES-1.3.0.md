@@ -86,10 +86,11 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 
 **Faults we know of:**
 
+- Route 6: At the north end, from the gate to about 15 steps south, a piece of Saffron City's lawn hangs over the path and hides you. You can walk through as usual. The same happens for a few steps at Route 7's Saffron end.
 - Maps: Grass lies in flat squares and sheets with straight or stepped edges on dirt and sand, with small pits in places, in Viridian City, Pallet Town and on Routes 3, 4, 14 and 22. Some slopes end in torn, jagged edges, as at Viridian City's west exit.
 - Viridian Forest: Many tree trunks end flat against the sky, with no leaves on top.
 - Maps: White teeth stand along the edge of some pond, cave and quay water: the ponds of Viridian City, Route 6 and Route 22, Route 14's shore, Cerulean Cave and Vermilion City's quay.
-- Lavender Town: The Pokémon Tower itself is not drawn: only its entrance house stands there, with a few thin poles above it.
+- Maps: Some of Kanto's landmarks are not drawn as themselves: a plain house stands at the door of Lavender Town's Pokémon Tower, Cinnabar Island's Pokémon Lab and Bill's cottage, most of Cinnabar's Pokémon Mansion is missing, and some of Saffron City's houses are not there.
 - Maps: The end of a ledge is a torn brown wedge instead of a clean end, on Route 1 and in Pewter City.
 - Pallet Town: The bank wall beside the pond shows its stone smeared into stripes.
 - Maps: Past the edge of some maps the sea goes on as one flat blue sheet with straight edges and no waves, as seen from Routes 12, 14, 19 and 20.
@@ -114,7 +115,7 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - Maps: Route 12's pier meets Route 13 with a step in the ground.
 - Maps: Professor Oak's Lab: the round tables show a white folded slab on top.
 - Rooms: In many rooms a plain orange-brown board runs along a wall and a plain slab lies at the foot of the stairs.
-- Rooms: Some furniture is the wrong object or a cut piece: the Trainer Tower's lobby, the Route 5 Day Care, and a disc over the machines in Vermilion City's Gym. In Silph Co. 9F the floor between two low walls is an open black slot.
+- Rooms: Some furniture is the wrong object or a cut piece: the Trainer Tower's lobby, the Route 5 Day Care, and a disc over the machines in Vermilion City's Gym. In Silph Co. 9F the floor between two low walls is an open black slot, and the Pewter Museum's glass cases are empty.
 - Sevii Islands: Some banks beside water have bare straight sides, such as Two Island's canal, and thin blue gaps show in One Island's sand.
 - Vermilion City: Two plain cubes stand by the harbour's row of stones, the pier's end is a ragged deck with a hole in it, and thin lime slivers and a seam lie on the water by the quay.
 - Maps: On Route 4, Route 14 and some other routes, two fences stand along one row, and dark rails stand among white pickets. On Routes 8 and 9 some fence posts stand alone and a few pieces lean broken in the grass.
