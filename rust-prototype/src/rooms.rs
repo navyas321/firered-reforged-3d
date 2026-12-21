@@ -534,7 +534,7 @@ pub fn drawn_walls(map: &Map, plan: &Plan) -> Vec<WallBox> {
             continue;
         }
         // lavender-house-cut: the other cells of an island a piece stands on in one cell draw no box (the piece is the island's thing).
-        if held_islands.contains(&c) {
+        if held_islands.contains(&c) && !closed.contains(&c) {
             continue;
         }
         let (x, z) = (c.0 as f32, c.1 as f32);
