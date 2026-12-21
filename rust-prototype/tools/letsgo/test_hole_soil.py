@@ -73,3 +73,11 @@ def test_a_hole_sample_wears_the_first_models_weight_and_none_where_no_model_had
     rows = ground_cut.hole_soil_rows(holes, [g1, g2], 1, [lambda x, z: x > 0.9, lambda x, z: True])
     assert rows == ['13..'], rows
     assert ground_cut.hole_soil_rows([[False]], [[[9]]], 1, [lambda x, z: True]) is None
+
+
+def test_an_unmarked_sample_of_a_marked_hole_wears_its_nearest_weight_and_a_hole_alone_stays_to_the_cell():
+    import ground_cut
+    holes = [[True, True, True, True, False, True]]      # a hole of four samples, a gap, a hole of one
+    grid = [[9, None, None, 2, None, None]]
+    rows = ground_cut.hole_soil_rows(holes, [grid], 1, [lambda x, z: True])
+    assert rows == ['9922..'], rows      # the two between wear their nearer marked neighbour; the gap is no hole and the lone sample has no weight in its own hole
