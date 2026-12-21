@@ -895,3 +895,58 @@ def test_the_stone_cells_row_names_the_maps_the_rule_reaches_in_the_shipped_file
     row = json.load(open(os.path.join(root, 'stone-cells-a-model-wall-lies-on-get-no-cube.json'), encoding='utf-8'))
     assert row['at'] == '1.2.2'
     assert sorted(row['areas']) == ['celadon', 'viridian_forest'], 'read from shipped 1.2.1: celadon 21 cells, viridian_forest 43; no other map has one'
+
+
+def test_a_fence_cell_is_not_filled_by_a_lone_post():
+    # vp-small-pieces G9: a fence FILL took ONE part, and on Route 2, Pewter and Route 3 the nearest fence part is a post (16 triangles, a quarter
+    # of a cell across, no rail): 40 cells of hair-thin sticks. A fence cell takes a part a cell wide (a rail, up to a cell and a half so it is
+    # never scaled), else a wider rail, else ONLY where no model of any tier has a rail, a post (a fence cell is never left open).
+    post = part('fence', (0.0, 0.0), size=0.12)
+    post2 = part('fence', (1.0, 0.0), size=0.12)
+    rail = part('fence', (3.0, 0.0), size=0.6)         # 1.2 across
+    long_rail = part('fence', (6.0, 0.0), size=2.75)   # 5.5 across
+    thing = lambda p_: dict(kind='fence', parts=[p_], centre=p_['centre'])
+    key = lambda pool: [t['parts'][0]['key'] for _, t in pool]
+    both = [('m', [thing(post), thing(post2), thing(long_rail), thing(rail)])]
+    assert key(area_rules._pool('fence', both, [], 0.0)) == [rail['key']], 'a rail a cell wide, not a post and not a rail to scale down'
+    wide_only = [('m', [thing(post), thing(post2), thing(long_rail)])]
+    assert key(area_rules._pool('fence', wide_only, [], 0.0)) == [long_rail['key']], 'else the wider rail'
+    only_posts = [('m', [thing(post), thing(post2)])]
+    assert area_rules._pool('fence', only_posts, [], 0.0) == [] and len(area_rules._pool('fence', only_posts, [], 0.0, True)) == 2
+    assert area_rules.is_fence_sized(thing(rail)) and not area_rules.is_fence_sized(thing(post))
+    # the fill: the cell takes the rail of the area's other model when its own has only posts; with no rail anywhere, the post; never open
+    fm = made_map(['.X.'], fence_metatiles=[7], cells=[0, 7, 0])
+    out = area_rules.fill(fm, [[0.0, 0.0, 0.0]], [('own', [thing(post), thing(post2)])], [], more=lambda: ([('other', [thing(rail)])], []))
+    assert [o['source']['parts'] for o in out if o['kind'] == 'fence'] == [[list(rail['key'])]], out
+    out = area_rules.fill(fm, [[0.0, 0.0, 0.0]], [('own', [thing(post), thing(post2)])], [])
+    assert [o['source'] is not None for o in out if o['kind'] == 'fence'] == [True], 'no rail anywhere: the post, the cell is not left open'
+
+
+def test_the_fence_fill_row_names_the_maps_whose_fills_were_posts_or_cards():
+    # read from the shipped 1.2.1 fills (fixer3-runs/fence-post-fills.out): 43 maps carry a post or a flat card as a fence fill; Route 2 has 40 of 40
+    import json
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery')
+    row = json.load(open(os.path.join(root, 'a-fence-cell-is-not-filled-by-a-lone-post.json'), encoding='utf-8'))
+    assert row['at'] == '1.2.2'
+    assert len(row['areas']) == 43 and {'route2', 'pewter', 'route3'} <= set(row['areas']), row['areas']
+    assert not {'bond_bridge', 'green_path', 'two_island'} & set(row['areas']), 'maps whose fence fills are all rails do not change'
+
+
+def test_a_fence_rail_in_a_cell_never_stands_on_a_cell_one_walks_on():
+    # vp-small-pieces G9: a rail a cell and a fifth wide, centred on its cell, reaches a tenth of a cell into each neighbour; where that neighbour is
+    # walkable (a door, the way beside the run) the rail would stand on it. The fill takes the rail that fits the run's free length (one that lies
+    # along the run), and only if none fits, the post; the cell is never left open.
+    def bar(centre, along_x, long=0.6, thin=0.04):
+        x, z = centre
+        dx, dz = (long, thin) if along_x else (thin, long)
+        tri = ((x - dx, 0.0, z - dz), (x + dx, 1.0, z), (x, 1.0, z + dz))
+        return dict(kind='fence', key=(0, int(x * 100 + z + (1 if along_x else 2))), centre=centre, bbox=(x - dx, x + dx, z - dz, z + dz), tris=[('x', tri)], low=0.0, path='')
+    thing = lambda p_: dict(kind='fence', parts=[p_], centre=p_['centre'])
+    across = bar((3.0, 0.0), True)      # lies across the cell's row: a walkable cell on its left and right
+    along = bar((6.0, 0.0), False)      # lies along the column: reaches only the cells above and below, which are blocked
+    fm = made_map(['XXX', '.X.', 'XXX'], fence_metatiles=[7], cells=[0] * 4 + [7] + [0] * 4)
+    cover = [[1.0, 1.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 1.0]]
+    out = area_rules.fill(fm, cover, [('own', [thing(across), thing(along)])], [])
+    assert [o['source']['parts'] for o in out if o['cell'] == [1, 1]] == [[list(along['key'])]], out
+    only_across = area_rules.fill(fm, cover, [('own', [thing(across)])], [])
+    assert [o['source'] is not None for o in only_across if o['cell'] == [1, 1]] == [True], 'no rail fits: the cell still gets a piece, never open'
