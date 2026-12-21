@@ -20,6 +20,8 @@ required-features = ["renderer"]
 [dependencies]
 # The simulation (the package fr3d-core at the workspace root): its lib is still called firered_native_prototype, so no `use` changes.
 firered_native_prototype = { package = "fr3d-core", path = ".." }
+# The tables behind the start-up lines about the player's own game files (and Setup's recipe table).
+fr3d-import-lines = { path = "../import-lines" }
 # The types every module of the game shares (Simulation and the markers of the drawing): below all of them, moved out of main.rs (crate split step 1).
 fr3d_app_base = { package = "fr3d-app-base", path = "../app-base", optional = true }
 # Validates every shader of the game the way the game does (shader_compile.rs, feature shader-check); already in the build through wgpu.
