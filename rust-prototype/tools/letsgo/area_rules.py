@@ -12,6 +12,7 @@ import_letsgo_field.py and scenery_proof.py. Nothing here names an area: every n
 """
 import collections
 import math
+import operator
 from fractions import Fraction
 import re
 
@@ -326,16 +327,19 @@ def part_kind(p, cave):
     or ground."""
     if scenery_kinds.is_door_node(p['path']):
         return 'door'
-    if p['tris'] and all(scenery_kinds.is_statue_stone(p['path'], n) for n, _ in p['tris']):
+    # (each material is asked once, with how many triangles wear it, in the order the part's triangles first meet them: a part is a few materials over
+    # many triangles, and the kind counts below are made by the same adds in the same order as one add for each triangle)
+    names = collections.Counter(map(operator.itemgetter(0), p['tris']))
+    if p['tris'] and all(scenery_kinds.is_statue_stone(p['path'], n) for n in names):
         return 'prop'        # 0.17.1: Route 23's stone statues (the paving's own material under a statue node)
-    if cave and scenery_kinds.is_sign_node(p['path']) and not all(scenery_kinds.is_building_sign(n) for n, _ in p['tris']):
+    if cave and scenery_kinds.is_sign_node(p['path']) and not all(scenery_kinds.is_building_sign(n) for n in names):
         return 'sign'        # MC-4: a cave's sign glass (a `bldg_*` material) is the sign's; outdoors as released (MC-8); CE-6: not a building's own big sign
     count = {}
-    for name, _ in p['tris']:
+    for name, n_tris in names.items():
         k = scenery_kinds.kind(name, cave)
         if k == 'rock' and cave:
             k = 'wall'
-        count[k] = count.get(k, 0) + 1
+        count[k] = count.get(k, 0) + n_tris
     if count.get('bridge') and count['bridge'] * 2 >= len(p['tris']):
         return 'bridge'      # CE-3: a bridge (deck, rails, pillars) is never taken away and is no ground, no thing that stands
     standing = {k: n for k, n in count.items() if k in scenery_kinds.STANDING or k == 'wall'}
@@ -482,12 +486,12 @@ def raised_strips(parts):
     for p in parts:
         if p['kind'] != 'ground':
             continue
-        ys = [v[1] for _, tri in p['tris'] for v in tri]
         x0, x1, z0, z1 = p['bbox']
         if min(x1 - x0, z1 - z0) < RAISED_WIDTH:
             continue
         if any((n or '').startswith(RAISED_LAWN) for n, _ in p['tris']):
             continue  # the model's own lawn cards (Cerulean, Vermilion, Route 11, Viridian): a look question for the owner, not this rule
+        ys = [v[1] for _, tri in p['tris'] for v in tri]
         if max(ys) - min(ys) > SHEET_FLAT or (x1 - x0) * (z1 - z0) > RAISED_PLAN:
             continue
         near = []
@@ -496,6 +500,12 @@ def raised_strips(parts):
                 continue
             qx0, qx1, qz0, qz1 = q['bbox']
             if qx1 < x0 - RAISED_RING or qx0 > x1 + RAISED_RING or qz1 < z0 - RAISED_RING or qz0 > z1 + RAISED_RING:
+                continue
+            c = _tri_centres(q['tris'])
+            if c is not None:
+                # (the centre of every triangle of the part made once, then picked by the box in arrays: the same floats as the loop below makes, and `near` is only sorted and read at its middle)
+                inside = (c[0] >= x0 - RAISED_RING) & (c[0] <= x1 + RAISED_RING) & (c[1] >= z0 - RAISED_RING) & (c[1] <= z1 + RAISED_RING)
+                near.extend(c[2][inside].tolist())
                 continue
             for _, tri in q['tris']:
                 cx, cz = sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3
@@ -1092,7 +1102,28 @@ def sill_dy(parts, src_face, dst_face, k, ground, low, walk=None):
     at_door = ground(dst_face[0], dst_face[1]) - k * low
     top = at_door
     every = at_door      # R-15's lift (every foundation vertex), the most the eaves below may raise it back to
+    many = getattr(ground, 'many', None)
     for p in parts:
+        a = _tri_arrays(p['tris']) if many is not None else None
+        if a is not None:
+            # (the foundation vertices picked in arrays, in the order the loop below meets them; each one's ground from `many`, its float the one `ground` gives)
+            if not len(a[2]):
+                continue
+            W = a[2][~a[3]]
+            V = W[W[:, :, 1] - low <= SILL_BAND]
+            if not len(V):
+                continue
+            xs = dst_face[0] + k * (V[:, 0] - src_face[0])
+            zs = dst_face[1] + k * (V[:, 2] - src_face[1])
+            gs = many(xs, zs) - k * low
+            every = max(every, float(gs.max()))
+            if walk is None:
+                top = max(top, float(gs.max()))
+            else:
+                for x, z, gv in zip(xs.tolist(), zs.tolist(), gs.tolist()):
+                    if walk(x, z):
+                        top = max(top, gv)
+            continue
         for n, tri in p['tris']:
             if scenery_kinds.kind(n) == 'walk':
                 continue
@@ -1318,7 +1349,110 @@ def covered_cells(parts, src_face, dst_face, k, ground, low=None, kx=1.0, kz=1.0
     return sorted(c for c, ss in samples.items() if len(ss) >= world_fit.SUB ** 2 / 2)
 
 
+_TRI_ARRAYS = {}       # id(a part's triangle list) -> (the list, its length, vertices (N, 3, 3), 'walk' mask (N,), centres or None): a pure function of the list, held WITH it so its id cannot be reused
+_TRI_HELD = 0          # triangles held in `_TRI_ARRAYS`; past _TRI_CAP the table is emptied, so a map holds at most this many triangles' arrays (eight workers share the PC's memory)
+_TRI_CAP = 400000
+
+
+def _tri_arrays(tris):
+    """(vertices (N, 3, 3) as floats, mask of the triangles of kind 'walk') of a part's triangle list [(material, (v, v, v))], made once for the list and kept
+    (bounded): the arrays the placement is judged by. None when a coordinate is not a plain float (the caller then measures by the plain code)."""
+    global _TRI_HELD
+    e = _TRI_ARRAYS.get(id(tris))
+    if e is not None and e[0] is tris and e[1] == len(tris):
+        return e
+    import numpy as np
+    if tris and not (type(tris[0][1][0][0]) in (float, int) and type(tris[0][1][2][2]) in (float, int)):
+        return None
+    if _TRI_HELD + len(tris) > _TRI_CAP:
+        _TRI_ARRAYS.clear()
+        _TRI_HELD = 0
+    V = np.array([tri for _, tri in tris], dtype=float).reshape(len(tris), 3, 3)
+    walk = np.array([scenery_kinds.kind(n) == 'walk' for n, _ in tris], dtype=bool)
+    e = _TRI_ARRAYS[id(tris)] = (tris, len(tris), V, walk, None)
+    _TRI_HELD += len(tris)
+    return e
+
+
+def _tri_centres(tris):
+    """(x, z, y) of the centre of every triangle of a part's list, as `sum(v[i] for v in tri) / 3` makes them, in arrays (kept with the list's arrays); None
+    when the list's coordinates are no plain floats."""
+    e = _tri_arrays(tris)
+    if e is None:
+        return None
+    if e[4] is None:
+        V = e[2]
+        e = _TRI_ARRAYS[id(tris)] = e[:4] + (((V[:, 0, 0] + V[:, 1, 0] + V[:, 2, 0]) / 3, (V[:, 0, 2] + V[:, 1, 2] + V[:, 2, 2]) / 3,
+                                              (V[:, 0, 1] + V[:, 1, 1] + V[:, 2, 1]) / 3),)
+    return e[4]
+
+
 def _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz, tall=False, both=False, walk=None):
+    """The standing samples of a placed building by cell, and its dy (`placed_cells`). `tall` (SF-4e, a stand-in's measure): every
+    triangle with any part more than a quarter tile above the ground counts, its walls at any height and the whole of every roof, deck
+    and eave over the cells it spans (the Safari Zone's gatehouse stand-in had only roof and deck, 1.5 to 4.7 up, over six rows one
+    walks on and the Pokemon Center's front, and the walls between HIGH and HEAD saw none of it). Without `tall`, SF-4a's measure: what
+    stands at walking height (between HIGH and HEAD; with STRICT_PLACED, the whole of a triangle not wholly above head height). `both`:
+    the two measures in one pass, (walking height, tall, dy).
+    With a ground that answers many places at once (`ground.many`, terrain.FrozenGridGround) every triangle is placed, its centre's ground read and
+    its heights tested in arrays, the same arithmetic on each float as `_placed_samples_py`'s, and only the triangles that count anything are
+    sampled (in their order, so every set is made by the same inserts); any other ground is measured by that plain code."""
+    many = getattr(ground, 'many', None)
+    if many is None:
+        return _placed_samples_py(parts, src_face, dst_face, k, ground, low, kx, kz, tall, both, walk)
+    import numpy as np
+    arrays = [_tri_arrays(p['tris']) for p in parts]
+    if any(a is None for a in arrays):
+        return _placed_samples_py(parts, src_face, dst_face, k, ground, low, kx, kz, tall, both, walk)
+    if low is None:
+        low = min(float(a[2][:, :, 1].min()) for a in arrays if len(a[2]))
+    dy = sill_dy(parts, src_face, dst_face, k, ground, low, walk)
+    samples, over = {}, {}
+    sub, high, head, overhead = world_fit.SUB, world_fit.HIGH, world_fit.HEAD, world_fit.OVERHEAD
+    kkx, kkz = k * kx, k * kz
+    low_too = not tall or both
+    over_too = tall or both
+    for a in arrays:
+        V, is_walk = a[2], a[3]
+        if not len(V):
+            continue
+        W = V[~is_walk]
+        if not len(W):
+            continue
+        tx = dst_face[0] + kkx * (W[:, :, 0] - src_face[0])
+        ty = k * W[:, :, 1] + dy
+        tz = dst_face[1] + kkz * (W[:, :, 2] - src_face[1])
+        g = many((tx[:, 0] + tx[:, 1] + tx[:, 2]) / 3, (tz[:, 0] + tz[:, 1] + tz[:, 2]) / 3)
+        top, bottom = ty.max(axis=1) - g, ty.min(axis=1) - g
+        above = top > high
+        count = np.zeros(len(W), dtype=bool)
+        if low_too:
+            count |= above & (bottom < head)
+            if STRICT_PLACED:
+                count |= above & (bottom <= overhead)
+        if over_too:
+            count |= above
+        pick = np.nonzero(count)[0]
+        if not len(pick):
+            continue
+        txs, tys, tzs = tx[pick].tolist(), ty[pick].tolist(), tz[pick].tolist()
+        for q, gq, tq, bq in zip(range(len(pick)), g[pick].tolist(), top[pick].tolist(), bottom[pick].tolist()):
+            t = [(txs[q][0], tys[q][0], tzs[q][0]), (txs[q][1], tys[q][1], tzs[q][1]), (txs[q][2], tys[q][2], tzs[q][2])]
+            if low_too:
+                for sx, sz in world_fit.low_samples(t, gq):
+                    samples.setdefault((sx // sub, sz // sub), set()).add((sx, sz))
+                if STRICT_PLACED and tq > high and bq <= overhead:
+                    for sx, sz in world_fit.tri_samples(t):
+                        samples.setdefault((sx // sub, sz // sub), set()).add((sx, sz))
+            if over_too and tq > high:
+                for sx, sz in world_fit.tri_samples(t):
+                    over.setdefault((sx // sub, sz // sub), set()).add((sx, sz))
+    if both:
+        return samples, over, dy
+    return (over if tall else samples), dy
+
+
+def _placed_samples_py(parts, src_face, dst_face, k, ground, low, kx, kz, tall=False, both=False, walk=None):
     """The standing samples of a placed building by cell, and its dy (`placed_cells`). `tall` (SF-4e, a stand-in's measure): every
     triangle with any part more than a quarter tile above the ground counts, its walls at any height and the whole of every roof, deck
     and eave over the cells it spans (the Safari Zone's gatehouse stand-in had only roof and deck, 1.5 to 4.7 up, over six rows one

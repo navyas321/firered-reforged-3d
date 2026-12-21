@@ -602,6 +602,44 @@ def sample_lerp(res, grid, x, z):
 from ledge_rule import sample  # noqa: E402,F401  (the one bilinear sample of a height grid; the ledge rule reads the ground by it)
 
 
+class GridGround:
+    """`sample(res, grid, x, z)` as a callable of (x, z): the ground of a map that is still being made (the grid may be written between two calls, so
+    this holds nothing of it). `frozen()` is the same ground for a stretch in which the grid is only read (one building's placement), holding the grid as
+    an array so that `many` can ask for a whole array of places at once."""
+
+    def __init__(self, res, grid):
+        self.res, self.grid = res, grid
+
+    def __call__(self, x, z):
+        return sample(self.res, self.grid, x, z)
+
+    def frozen(self):
+        return FrozenGridGround(self.res, self.grid)
+
+
+class FrozenGridGround(GridGround):
+    def __init__(self, res, grid):
+        super().__init__(res, grid)
+        self.array = np.array(grid, dtype=float)
+
+    def frozen(self):
+        return self
+
+    def many(self, xs, zs):
+        """`sample` at every (xs[i], zs[i]) (float arrays): the same operations in the same order on each place, so every height is the very
+        float `sample` gives for it."""
+        H, W = self.array.shape
+        gx = np.minimum(np.maximum((xs + 0.5) * self.res - 0.5, 0.0), W - 1)
+        gz = np.minimum(np.maximum((zs + 0.5) * self.res - 0.5, 0.0), H - 1)
+        x0, z0 = gx.astype(np.int64), gz.astype(np.int64)
+        x1, z1 = np.minimum(x0 + 1, W - 1), np.minimum(z0 + 1, H - 1)
+        fx, fz = gx - x0, gz - z0
+        a = self.array
+        top = a[z0, x0] * (1 - fx) + a[z0, x1] * fx
+        bottom = a[z1, x0] * (1 - fx) + a[z1, x1] * fx
+        return top * (1 - fz) + bottom * fz
+
+
 def up_ground(files):
     """The ground triangles of scene files that face up (world places, tiles): a ground material's (scenery_kinds.is_ground), no tree's, hedge's
     or boulder's, whose normal's y is above scenery_kinds.FLOOR_NORMAL: a cliff's face is drawn ground but no place to stand. DrawnGround's."""
