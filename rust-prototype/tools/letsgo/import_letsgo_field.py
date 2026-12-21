@@ -5701,9 +5701,13 @@ def make_exterior(mid, models, out):
     print(f'{mid}: foam rings of the sea round nothing the dock draws, left out: {len(lone)}', flush=True)
     # BUG-bb4a0f42: the donor's sea is a rectangle: it ends in a straight edge with the sky beyond. The sea goes on past it on the dock's open sides.
     far_dst = os.path.join(out, wet_rules.SEA_APRON_FILE % mid)
-    far = wet_rules.write_sea_apron(far_dst, sea_dst, ['down', 'left', 'right', 'up'])
+    # BUG-2bb4ca64: the donor's sheet has rectangular holes where Let's Go drew its own things on the water (the ship's berth, a pier of Vermilion's): every water
+    # cell of the dock the sheet has no triangle on gets a quad of the sheet's own kind, so no bed shows through the sea (also where the ship has sailed).
+    holes = wet_rules.sea_holes(sea_dst, [(x, z) for z in range(h) for x in range(w) if fm['tiles'][z][x] == 'W'])
+    print(f'{mid}: water cells the donor sea sheet has no triangle on, laid with sheet: {len(holes)}', flush=True)
+    far = wet_rules.write_sea_apron(far_dst, sea_dst, ['down', 'left', 'right', 'up'], fill=holes)
     if far:
-        extra.append(dict(path='letsgo/%s' % os.path.basename(far_dst), source="the harbour sea carried on past the donor's rectangle on the dock's four open sides (BUG-bb4a0f42)",
+        extra.append(dict(path='letsgo/%s' % os.path.basename(far_dst), source="the harbour sea carried on past the donor's rectangle on the dock's four open sides, and over the water cells the donor's sheet has holes on (BUG-bb4a0f42, BUG-2bb4ca64)",
                           sha256=hashlib.sha256(open(far_dst, 'rb').read()).hexdigest(), **far))
     print(f'{mid}: the sea carried on past the donor rectangle: {bool(far)}', flush=True)
     # R2: the walkway from the pier's own pieces: every walkable cell with no ground or with water over it takes the nearest walk surface's picture.
