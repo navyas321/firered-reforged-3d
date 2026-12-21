@@ -712,13 +712,17 @@ pub(super) fn hold_textures(
     let count_ms = t_count.elapsed().as_secs_f32() * 1000.;
     let t_take = std::time::Instant::now();
     let (mut asked, mut files) = (0usize, 0usize);
+    // PAUSE-LEFT-1221 section 6.1: which part of the take holds the time (the asset server's lock is the suspect), named in the `parts` line.
+    let (mut clean_ms, mut again_ms) = (0f32, 0f32);
     *tick += 1;
+    let t_clean = std::time::Instant::now();
     if *tick % 120 == 0 {
         let live: HashSet<String> = held_files(&residency, all_roots.iter().map(|r| &r.0));
         held.files.retain(|f, _| live.contains(f));
         held.waiting.retain(|f| live.contains(f));
         held.keep_roots(&server, &HashSet::new(), Some(&live));
         held.infos.forget_failed(&live);
+        clean_ms = t_clean.elapsed().as_secs_f32() * 1000.;
     }
     for (f, file) in held.files.iter_mut() {
         if file.tex.iter().all(Option::is_some) {
@@ -745,12 +749,14 @@ pub(super) fn hold_textures(
         // GLB_TRIES.
         if file.again.take().is_none() && file.needed && file.tries < GLB_TRIES {
             file.tries += 1;
+            let t_again = std::time::Instant::now();
             file.again = Some(crate::models::load_glb(&server, f.clone().into()));
+            again_ms += t_again.elapsed().as_secs_f32() * 1000.;
         }
     }
     let total = t_count.elapsed().as_secs_f32() * 1000.;
     if total > 3. {
-        eprintln!("[SLOW] t={:.3} hold_textures parts: counting {counted} new files {count_ms:.1} ms, taking {asked} textures of {files} files {:.1} ms", super::stutter_smoke::seconds(), t_take.elapsed().as_secs_f32() * 1000.);
+        eprintln!("[SLOW] t={:.3} hold_textures parts: counting {counted} new files {count_ms:.1} ms, taking {asked} textures of {files} files {:.1} ms (lookups {:.1}, second read {again_ms:.1}, clean {clean_ms:.1})", super::stutter_smoke::seconds(), t_take.elapsed().as_secs_f32() * 1000., (t_take.elapsed().as_secs_f32() * 1000. - again_ms - clean_ms).max(0.));
     }
 }
 
