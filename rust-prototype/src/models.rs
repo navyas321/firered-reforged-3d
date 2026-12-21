@@ -9,6 +9,12 @@ use bevy::scene::SceneInstanceReady;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
+/// Whether a model stands still because a battle runs: everything of the field does, except what the battle's own picture plays (its Pokemon and
+/// people) and the wild Pokemon that roam on beside it, which keep their idle and walk clips as in the field (`roam::RoamCtx::battle`).
+pub(super) fn held_by_battle(role: Role, battle_active: bool) -> bool {
+    battle_active && !matches!(role, Role::Battle(_) | Role::Trainer(_) | Role::Wild(_))
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Role {
     Player,
@@ -3529,7 +3535,7 @@ pub(super) fn update(
             },
             Role::Battle(_) | Role::Trainer(_) | Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) | Role::Mount => (false, None),
         };
-        let moving = going && enabled && p.character_animation && !still && !battle.active;
+        let moving = going && enabled && p.character_animation && !still && !held_by_battle(root.role, battle.active);
         let (stride, edge) = catalog.0.get(&root.key).map_or(([0.; 3], [0.; 3]), |m| (m.stride, m.edge));
         let mut mover = std::mem::take(&mut root.mover);
         mover.advance_edged(time.delta_secs() * game_speed, moving, pace.map(|v| v * game_speed), stride, edge);
@@ -3622,7 +3628,7 @@ pub(super) fn update(
                 } else {
                     // Riding in the field: at the pace of the move, and still where the world stands still.
                     if let Some(active) = player.animation_mut(node) { active.set_speed(root.ride_rate); }
-                    if !p.character_animation || still || (battle.active && !matches!(root.role, Role::Battle(_) | Role::Trainer(_))) {
+                    if !p.character_animation || still || held_by_battle(root.role, battle.active) {
                         player.pause_all();
                     } else {
                         player.resume_all();
@@ -3680,7 +3686,7 @@ pub(super) fn update(
         // A clip that slides as it is plays through its curve: the cycle goes round at the rate, the clip is shown where the curve says.
         let warp = catalog.0.get(&root.key).and_then(|m| m.warp.get(playback.current)).and_then(|w| w.as_ref());
         if let (Some(w), true) = (warp, (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none()) {
-            let moving = p.character_animation && !still && !(battle.active && !matches!(root.role, Role::Battle(_) | Role::Trainer(_)));
+            let moving = p.character_animation && !still && !held_by_battle(root.role, battle.active);
             if moving {
                 playback.phase = w.advance(playback.phase, rate, time.delta_secs() * game_speed);
             }
@@ -3708,7 +3714,7 @@ pub(super) fn update(
             player.pause_all();
             continue;
         }
-        let pause = !p.character_animation || still || (battle.active && !matches!(root.role, Role::Battle(_) | Role::Trainer(_)));
+        let pause = !p.character_animation || still || held_by_battle(root.role, battle.active);
         if pause { player.pause_all(); } else { player.resume_all(); }
         if !p.character_animation {
             if let Some(active) = player.animation_mut(playback.clips[0]) { active.seek_to(0.); }
@@ -4396,6 +4402,19 @@ pub(super) fn sleep_zzz(
 
 #[cfg(test)]
 mod tests {
+    /// D-1272: a battle stops the clips of the field's people and followers and the player, never the battle's own models, and never the wild
+    /// Pokemon that roam beside it: their idle and walk clips play on.
+    #[test]
+    fn a_battle_holds_every_clip_but_the_battles_own_and_the_wild_ones() {
+        use super::{held_by_battle, Role};
+        for role in [Role::Wild(1), Role::Battle(0), Role::Trainer(1)] {
+            assert!(!held_by_battle(role, true) && !held_by_battle(role, false));
+        }
+        for role in [Role::Player, Role::Npc(3), Role::Follower, Role::Mount, Role::FieldMove] {
+            assert!(held_by_battle(role, true) && !held_by_battle(role, false));
+        }
+    }
+
     /// BUG-26f13216: the camera, the models' systems and the HUD ask a mount's model file every frame the player rides or surfs; the file system is
     /// asked once for each path, the answer kept (a missing file stays missing, as the catalog says).
     #[test]
