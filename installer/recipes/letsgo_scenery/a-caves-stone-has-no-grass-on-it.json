@@ -18,5 +18,5 @@
   ],
   "changes": "A cave's blocked cell stood a stone of the outdoor model beside it, and some of those stones are a rock with a grass top (rock01_com_grass01_com of Route 20, Route 3, Route 2, Route 10 and Route 23): a grass-topped rock stood in Seafoam's ice, Mt. Moon and Diglett's Cave. A cave's fill now takes no stone with a grass, lawn or leaf material on any part; a bare rock of the same model stays, and a cell whose every stone had grass takes the nearest bare one.",
   "gains": "no grass-topped rock in an ice or rock cave",
-  "at": "1.3.2"
+  "at": "1.3.1"
 }

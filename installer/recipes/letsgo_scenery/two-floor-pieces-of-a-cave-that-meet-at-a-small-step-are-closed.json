@@ -15,5 +15,5 @@
   ],
   "changes": "Where two floor pieces of a cave's own model meet at a step of a few hundredths, nothing closed the step and a thin dark crack showed in the floor (Victory Road 3F, on the way to the League). The higher piece now has a thin wall down to the lower one along the step.",
   "gains": "No thin dark crack where two floor pieces of a cave meet",
-  "at": "1.3.2"
+  "at": "1.3.1"
 }
