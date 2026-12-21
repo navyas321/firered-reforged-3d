@@ -2745,7 +2745,7 @@ mod test_run_tests {
 
 #[cfg(test)]
 mod gpu_preprocessing_tests {
-    use super::{Preferences, gpu_preprocessing_for_run, gpu_preprocessing_on, setting_on};
+    use super::{Preferences, display, gpu_preprocessing_for_run, gpu_preprocessing_on, option_screen, setting_on};
     use bevy::prelude::KeyCode;
 
     /// The Workhorse's review: with the setting at 1, the hidden `--no-gpu-preprocessing` wins for the run, and
@@ -2778,6 +2778,45 @@ mod gpu_preprocessing_tests {
         assert!(!gpu_preprocessing_on(true, true));
         assert!(!gpu_preprocessing_on(false, false));
         assert!(!gpu_preprocessing_on(false, true));
+    }
+
+    /// D-1271: a config.ini with no `fullscreen` line starts the game in fullscreen (a fresh copy); a saved 0 is the player's own
+    /// window and stays; the OPTION row FULLSCREEN shows what the game is in and stays in step with the F11 / Alt+Enter / hold-View
+    /// toggle both ways, which is the one that saves `fullscreen=`.
+    #[test]
+    fn a_fresh_copy_starts_fullscreen_and_the_option_row_follows_the_toggle() {
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-fullscreen-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.ini");
+        // No file at all, then a file with other lines only.
+        let mut p = Preferences::load(path.clone());
+        assert!(p.fullscreen && p.saved_fullscreen, "no config.ini: fullscreen");
+        assert_eq!(display::startup_mode(p.fullscreen), bevy::window::WindowMode::BorderlessFullscreen(bevy::window::MonitorSelection::Primary));
+        std::fs::write(&path, "[Prototype]\nmusic=1\n").unwrap();
+        assert!(Preferences::load(path.clone()).fullscreen, "no fullscreen line: fullscreen");
+        // The player's own choices.
+        std::fs::write(&path, "[Prototype]\nfullscreen=0\n").unwrap();
+        let mut p0 = Preferences::load(path.clone());
+        assert!(!p0.fullscreen && !p0.saved_fullscreen, "a saved 0 stays a window");
+        assert_eq!(display::startup_mode(p0.fullscreen), bevy::window::WindowMode::Windowed);
+        std::fs::write(&path, "[Prototype]\nfullscreen=1\n").unwrap();
+        assert!(Preferences::load(path.clone()).fullscreen);
+        // OPTION has the row, in DISPLAY, and its value is the game's own state.
+        let row = option_screen::all().find(|r| r.label == "FULLSCREEN").expect("the FULLSCREEN row");
+        assert_eq!(row.key, KeyCode::KeyF);
+        assert!(option_screen::GROUPS.iter().any(|(g, rows)| *g == "DISPLAY" && rows.iter().any(|r| r.label == "FULLSCREEN")));
+        // The row and the key toggle are one: the toggle (display::hotkeys, hold View's F12, the row) changes the row and the file.
+        std::fs::write(&path, "[Prototype]\nfullscreen=0\n").unwrap();
+        p0 = Preferences::load(path.clone());
+        assert!(!setting_on(&p0, KeyCode::KeyF));
+        p0.toggle_fullscreen();
+        assert!(setting_on(&p0, KeyCode::KeyF));
+        assert!(std::fs::read_to_string(&path).unwrap().contains("fullscreen=1\n"));
+        p0.toggle_fullscreen();
+        assert!(!setting_on(&p0, KeyCode::KeyF));
+        assert!(std::fs::read_to_string(&path).unwrap().contains("fullscreen=0\n"));
+        p.save();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("fullscreen=1\n"), "a fresh copy's first save keeps fullscreen");
     }
 
     /// BL-3098: `gpu_preprocessing=` round-trips through config.ini; a missing line is on; OPTION's row reads it.
