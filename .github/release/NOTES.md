@@ -58,28 +58,38 @@ No remake is needed for Route 19's sea: it is in the game, not in the made files
 
 **Faults we know of:**
 
-- Maps: Here and there a place is drawn wrong: Route 4 shows sky through a gap beside Mt. Moon's doorway and some of its ground shows flat patches of dirt on the grass, where the game's own ground has them; Route 24's riverbank ends in a flat tongue over the water; a few other places are still drawn wrong here and there.
+- Maps: Flat squares of lime grass lie on dirt paths, with small pits cut into the path, in Viridian City, Route 3 and Route 4. Some slopes end in torn, jagged edges, as at Viridian City's west exit.
+- Viridian Forest: Many tree trunks end flat against the sky, with no leaves on top.
+- Maps: White teeth stand along the edge of some pond, cave and quay water: the ponds of Viridian City, Route 6 and Route 22, Cerulean Cave and Vermilion City's quay.
+- Caves: Flat grey slabs and torn sheets lie on the floor of Victory Road 1F and 3F and of Rock Tunnel.
+- Caves: A cave wall's flat top can hide you, in the Altering Cave and at both ends of Diglett's Cave. At Diglett's Cave's south end a black pit also lies at your feet.
+- Maps: A cave gate's doors lean out as flat planks, at Route 4's Mt. Moon gate and at both ends of Diglett's Cave.
+- Route 4: Pale slivers of sky show under the floor of the Mt. Moon gate, and the ground beside it is torn into wedges.
+- Route 24: The riverbank ends in a flat tongue of grass over the water, with a striped brown sheet under it.
+- Fuchsia City: A dug pen has a black floor and no water, a strip of raised grass lies on the paving beside a wood-walled pit, and a dark patch lies in a pond.
+- Cerulean Cave: On 1F a black void lies behind the water, and the grey floor is flat sheets with straight edges.
+- Cape Brink: A row of fence that FireRed has is not drawn.
+- Maps: Route 5 beside Saffron City's connection road has a wood-striped step and a loose wooden frame, and Route 23 meets the Indigo Plateau's gate with a stone lip and a ramp: neither runs level.
 - Game: In play-test runs, two long checks did not finish in time: the one that plays every move's look in battle, and the controller check through the team screen and the boxes.
 - Game: The game can still pause for a moment as you cross from one map into the next: it is meant to be shorter now, but that has not been measured on this version, and a short one can still show.
 - Story: The Icefall Cave's ice puzzle has not been walked through by a test run.
 - Story: Some of what comes after the credits has not been played through yet: the second League run, the Trainer Tower, ARTICUNO, Navel Rock and Birth Island, the Master Trainers and MELTAN.
-- Maps: Where some maps meet there is still a small step in the ground, at most a quarter of a tile: Route 14 to Route 15, Route 12 to Route 13, and Routes 5, 7 and 8 and Lavender beside the Saffron City connection.
+- Maps: Where some maps meet there is still a small step in the ground, at most a quarter of a tile: Route 14 to Route 15, Route 12 to Route 13, and Routes 7 and 8 and Lavender beside the Saffron City connection.
 - Maps: In the Safari Zone you can step slightly into one fence base.
 - Maps: In the Safari Zone, two or three cells block you with nothing drawn there.
 - Maps: Seafoam Islands B3F: the fall to the floor below is drawn as a smooth steep slope, the floor is plates with ragged edges, and a flat blue slab floats over the stairs.
-- Maps: Rock Tunnel: some of the floor shows flat grey plates.
 - Maps: The S.S. Anne: the sea beside the gangway shows see-through sheets with a jagged edge, and ends in a straight line.
-- Maps: Celadon City: the condo's back door and the Safari Zone's entrance are drawn as plain blocks.
+- Maps: Celadon City: the condo's back door and the Safari Zone's entrance are drawn as plain blocks, and two plain cubes fill a fountain's basin.
 - Maps: Saffron City's connection road: thin black outline squares lie on the grass beside the road.
-- Maps: Some benches, lamps and the rim of a fountain stand on cells you can walk on, so you walk through them.
+- Maps: Some benches, lamps, a curved roof and the rim of a fountain stand over cells you can walk on, so you walk through them, as in Celadon City and Fuchsia City.
 - Maps: Route 12's pier meets Route 13 with a step in the ground.
-- Maps: Professor Oak's Lab: the round tables show a white folded slab on top.
+- Maps: Professor Oak's Lab: the machine's glass tubes are solid white, and the round tables show a white folded slab on top.
 - Rooms: In many rooms a plain orange-brown board runs along a wall and a plain slab lies at the foot of the stairs.
 - Rooms: Some furniture is the wrong object or a cut piece: the Trainer Tower's lobby, the Route 5 Day Care, and a disc over the machines in Vermilion City's Gym.
 - Sevii Islands: Some banks beside water have bare straight sides, such as Two Island's canal.
-- Vermilion City: Two plain cubes stand by the harbour's row of stones.
-- Maps: On Route 4 and some other routes, two fences stand along one row.
-- Cerulean City: The ledge bank by the Pokémon Center ends in a torn corner.
+- Vermilion City: Two plain cubes stand by the harbour's row of stones, the pier's end is a ragged deck with a hole in it, and thin lime slivers and a seam lie on the water by the quay.
+- Maps: On Route 4 and some other routes, two fences stand along one row, and dark rails lie slanted across white pickets.
+- Cerulean City: The ledge bank by the Pokémon Center is a flat slab with no drop and ends in a torn corner.
 
 **Not built yet:**
 

@@ -8,7 +8,8 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 
 **New**
 
-- **Scenery no longer goes missing.** Parts of a place, such as a path, a cliff face, tree crowns or a building, could vanish until you left the map and came back; this was in 1.2.1 too, and it is mended.
+- **Scenery no longer goes missing.** Parts of a place, such as a path, a cliff face, tree crowns or a building, could vanish until you left the map and came back, and whole files of a map could vanish while you walked from one map to the next; this was in 1.2.1 too, and it is mended.
+- **Pictures are the right way up.** Writing on signs, notice boards and town maps, the pictures on house fronts, roofs and windows, and benches, street lamps, pine trees, crystals, shelves and most room furniture were upside down, outdoors and in rooms. They are the right way up now.
 - **The game starts fullscreen.** F11 or Alt+Enter switches it, and the Fullscreen row under Display in the options follows. Setup's box for it is ticked.
 - **A wild Pokémon beside a battle keeps living.** It no longer freezes where it stands.
 - **Doors open as Let's Go's own do, with their sound.** A Pokémon Center's and a Gym's two leaves swing apart and a Mart's panel slides, as you walk in and as you leave.
@@ -24,38 +25,35 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 
 **Maps**
 
-- **The ground is level where FireRed is level, and drops where FireRed drops.** Ponds sit just under the shore you walk on, a drop falls at FireRed's wall, water or ledge, and ledges end in a point instead of a flat tan slab.
+- **The ground is level where FireRed is level, and drops where FireRed drops.** A drop falls at FireRed's wall, water or ledge.
 - **After an update the ground meets where two maps join.** An update that remade some maps could leave a step in the ground at the border; the neighbours are remade too, among them Treasure Beach and the Water Labyrinth.
-- **Ground meets at the borders between maps** within a step, so the roads that cross a map border, such as Saffron City's connection roads and the Indigo Plateau, no longer end in a cliff. Where the rule moved a border, the ground is levelled right across it.
-- **Fences stand whole.** A fence cell shows a fence with its rails, not a lone post, on 43 maps, and the fence is one line where FireRed has one. No lone posts are left where a cell has no rail, and no fence is drawn across a cell you can walk on beside a gate or a house.
+- **Ground meets at the borders between maps.** Roads that cross a map border no longer end in a cliff. Where the rule moved a border, the ground is levelled right across it, and the way from Viridian City to Route 22 is level.
+- **Nothing of the next map lies over your path.** Big brown slabs hung over Route 22's paths; they are gone, and so is the same fault on nine other maps.
+- **Fences stand whole.** A fence cell shows a whole fence with its rails, and no single rod lies in the grass, on Route 2, Pewter City and 43 more maps. The fence is one line where FireRed has one, and no fence is drawn across a cell you can walk on beside a gate or a house.
 - **You can no longer walk through fences on lifted ground.** On Routes 8, 10, 15, 16 and 18 a fence that stands on raised ground now blocks you where it is drawn.
-- **Viridian Forest's trees keep their leaves over their trunks.** Trunks no longer stand bare above the crowns and end flat against the sky.
-- **No sky through open cliff edges.** A wall now runs down from a shelf of ground whose edge was open, so the patch of sky beside Route 4's cave gate, and the same gap on other maps, is closed.
+- **No sky through open cliff edges.** A wall now runs down from a shelf of ground whose edge was open, so the gap of sky beside a cave gate is closed on other maps.
 - **The Sevii islands' cliffs stand in the sea, and the camera stays out of their rock.** The cliff side beside water goes down to the sea bed, the islands have a sloped shore and a sea bed in their own rock, and Mount Ember's summit is drawn with the same cliff.
-- **Shores and river beds are drawn right.** A river, pond or Sevii sea bed wears the flat ground or the island's own sand or rock under the water, not a cliff's brown stripes. Route 24's river is one height, with no step or grey slabs in it.
+- **Shores and river beds are drawn right.** A river or a Sevii sea bed wears the flat ground or the island's own sand or rock under the water, not a cliff's brown stripes. Route 24's river is one height, with no step or grey slabs in it.
 - **Water looks right at the S.S. Anne's dock.** No foam panels with an outline over open water and no green wedge on the quay's corner, and Route 19's sea runs out to the horizon.
 - **The S.S. Anne's jetty and gangway have their planks.** Most of them were missing and ended in ragged cuts; the whole bridge is drawn now.
-- **Oak's Lab is the lab.** Its computer is a computer, its machine and window are the lab's own, and the hole in the outer wall beside the machine is closed, and the glass of its machine is see-through (so is Silph Co. 9F's). The Pewter Museum's stairs, counter and chair are in place.
+- **Oak's Lab has its own computer, window and bookshelves,** and the hole in the outer wall beside the machine is closed. The Pewter Museum's stairs, counter and chair are in place.
 - **Shores, ledges and hedges are drawn right.** The ground beside a pond wears the ground next to it and joins it, a ledge is one piece, a row of ledge cells in town is built whole, and hedges show their leaves.
 - **Paving and steps stay whole.** The Pewter Museum's steps and the paving of 37 maps are no longer cut into and covered with grass.
-- **Pond banks are drawn whole.** A bank runs right round its pond, its picture follows its length, and foam lies on every edge.
 - **No green plane over the sea.** Where a map's edge is water, the far ground past the border is sea too, not a flat lime-green sheet.
-- **Rock Tunnel's floor has no grey plates** lying on the sand.
-- **The Pewter Museum's display cases have their glass,** and so do the glass cases of machines in other rooms.
+- **The Pewter Museum's display cases have their glass.**
 - **Route 8's fence leaves no low rail or post feet lying on the grass** where you can walk.
 - **Walked grass keeps no hump and dip of an old bank.** The west way out of Viridian City and its border with Route 22, and 25 more maps, no longer have a ridge or a sink in the ground you walk on.
-- **Ledges end cleanly.** No sharp pieces of grass stick out at the end of a ledge, as on Route 1.
-- **No thin line of sky along a cliff's lip** by cave gates such as Route 4's, on 19 maps.
+- **Most ledges end cleanly.** No sharp pieces of grass stick out at the end of a ledge, as on Route 1.
+- **No thin line of sky along a cliff's lip** by cave gates, on other maps.
 - **Stones stand on the ground.** A stone has no plain block under it any more, on 37 maps.
-- **Diglett's Cave's gate stands in the rock wall,** so you no longer walk through it, and the floor in front of the way out is as wide as it should be.
-- **Route 2's south gate house is Let's Go's gate house,** and no block of plain stone stands where a building's wall is, on Route 2 and across Kanto; the ground is drawn there instead.
+- **Route 2's south gate house is Let's Go's gate house,** with no block of plain stone where its wall is.
 
 **Setup: what your Update remakes**
 
 Your saves and settings are kept. Click **Update** in the new setup; these changes are in the made files, so Setup remakes what they touch from your own game files (an update that finds none has nothing to remake):
 
-- Maps: the ground, ledges, ponds, fences, stone, trees, water and map borders named above.
-- Rooms: the Pokémon Centers, Professor Oak's Lab, Silph Co. 9F and the Pewter Museum.
+- Maps: the ground, ledges, fences, stone, trees, water, signs, roofs and map borders named above.
+- Rooms: the Pokémon Centers, Professor Oak's Lab, Silph Co. 9F and the Pewter Museum, and the furniture of most rooms.
 - People: the models of the trainers named above.
 - Pokémon: the fire Pokémon's flames, and the Brilliant Diamond models, once you have chosen your Brilliant Diamond files.
 
@@ -88,28 +86,38 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 
 **Faults we know of:**
 
-- Maps: Here and there a place is drawn wrong: Route 4 shows sky through a gap beside Mt. Moon's doorway and some of its ground shows flat patches of dirt on the grass, where the game's own ground has them; Route 24's riverbank ends in a flat tongue over the water; a few other places are still drawn wrong here and there.
+- Maps: Flat squares of lime grass lie on dirt paths, with small pits cut into the path, in Viridian City, Route 3 and Route 4. Some slopes end in torn, jagged edges, as at Viridian City's west exit.
+- Viridian Forest: Many tree trunks end flat against the sky, with no leaves on top.
+- Maps: White teeth stand along the edge of some pond, cave and quay water: the ponds of Viridian City, Route 6 and Route 22, Cerulean Cave and Vermilion City's quay.
+- Caves: Flat grey slabs and torn sheets lie on the floor of Victory Road 1F and 3F and of Rock Tunnel.
+- Caves: A cave wall's flat top can hide you, in the Altering Cave and at both ends of Diglett's Cave. At Diglett's Cave's south end a black pit also lies at your feet.
+- Maps: A cave gate's doors lean out as flat planks, at Route 4's Mt. Moon gate and at both ends of Diglett's Cave.
+- Route 4: Pale slivers of sky show under the floor of the Mt. Moon gate, and the ground beside it is torn into wedges.
+- Route 24: The riverbank ends in a flat tongue of grass over the water, with a striped brown sheet under it.
+- Fuchsia City: A dug pen has a black floor and no water, a strip of raised grass lies on the paving beside a wood-walled pit, and a dark patch lies in a pond.
+- Cerulean Cave: On 1F a black void lies behind the water, and the grey floor is flat sheets with straight edges.
+- Cape Brink: A row of fence that FireRed has is not drawn.
+- Maps: Route 5 beside Saffron City's connection road has a wood-striped step and a loose wooden frame, and Route 23 meets the Indigo Plateau's gate with a stone lip and a ramp: neither runs level.
 - Game: In play-test runs, two long checks did not finish in time: the one that plays every move's look in battle, and the controller check through the team screen and the boxes.
 - Game: The game can still pause for a moment as you cross from one map into the next: it is meant to be shorter now, but that has not been measured on this version, and a short one can still show.
 - Story: The Icefall Cave's ice puzzle has not been walked through by a test run.
 - Story: Some of what comes after the credits has not been played through yet: the second League run, the Trainer Tower, ARTICUNO, Navel Rock and Birth Island, the Master Trainers and MELTAN.
-- Maps: Where some maps meet there is still a small step in the ground, at most a quarter of a tile: Route 14 to Route 15, Route 12 to Route 13, and Routes 5, 7 and 8 and Lavender beside the Saffron City connection.
+- Maps: Where some maps meet there is still a small step in the ground, at most a quarter of a tile: Route 14 to Route 15, Route 12 to Route 13, and Routes 7 and 8 and Lavender beside the Saffron City connection.
 - Maps: In the Safari Zone you can step slightly into one fence base.
 - Maps: In the Safari Zone, two or three cells block you with nothing drawn there.
 - Maps: Seafoam Islands B3F: the fall to the floor below is drawn as a smooth steep slope, the floor is plates with ragged edges, and a flat blue slab floats over the stairs.
-- Maps: Rock Tunnel: some of the floor shows flat grey plates.
 - Maps: The S.S. Anne: the sea beside the gangway shows see-through sheets with a jagged edge, and ends in a straight line.
-- Maps: Celadon City: the condo's back door and the Safari Zone's entrance are drawn as plain blocks.
+- Maps: Celadon City: the condo's back door and the Safari Zone's entrance are drawn as plain blocks, and two plain cubes fill a fountain's basin.
 - Maps: Saffron City's connection road: thin black outline squares lie on the grass beside the road.
-- Maps: Some benches, lamps and the rim of a fountain stand on cells you can walk on, so you walk through them.
+- Maps: Some benches, lamps, a curved roof and the rim of a fountain stand over cells you can walk on, so you walk through them, as in Celadon City and Fuchsia City.
 - Maps: Route 12's pier meets Route 13 with a step in the ground.
-- Maps: Professor Oak's Lab: the round tables show a white folded slab on top.
+- Maps: Professor Oak's Lab: the machine's glass tubes are solid white, and the round tables show a white folded slab on top.
 - Rooms: In many rooms a plain orange-brown board runs along a wall and a plain slab lies at the foot of the stairs.
 - Rooms: Some furniture is the wrong object or a cut piece: the Trainer Tower's lobby, the Route 5 Day Care, and a disc over the machines in Vermilion City's Gym.
 - Sevii Islands: Some banks beside water have bare straight sides, such as Two Island's canal.
-- Vermilion City: Two plain cubes stand by the harbour's row of stones.
-- Maps: On Route 4 and some other routes, two fences stand along one row.
-- Cerulean City: The ledge bank by the Pokémon Center ends in a torn corner.
+- Vermilion City: Two plain cubes stand by the harbour's row of stones, the pier's end is a ragged deck with a hole in it, and thin lime slivers and a seam lie on the water by the quay.
+- Maps: On Route 4 and some other routes, two fences stand along one row, and dark rails lie slanted across white pickets.
+- Cerulean City: The ledge bank by the Pokémon Center is a flat slab with no drop and ends in a torn corner.
 
 **Not built yet:**
 
