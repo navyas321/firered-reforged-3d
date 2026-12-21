@@ -7437,7 +7437,8 @@ def water_pass(out, log=print, mids=None):
             log(line)
         end_step_line(f'field: wet rules {unit[1]} took {result[3]:.1f} s')
 
-    for mid, _, entry, _ in par.run_ordered(wet_unit, units, started=started, finished=finished, memory=True, gate='wet', initializer=pool_world, initargs=(maps_,), longest_first=lambda unit: water_pass_size(out, unit[2])):
+    for mid, _, entry, _ in par.run_ordered(wet_unit, units, started=started, finished=finished, memory=True, gate='wet', initializer=pool_world, initargs=(maps_,), longest_first=lambda unit: water_pass_size(out, unit[2]),
+                                              unit_key=lambda unit: 'wet:' + unit[1], fresh=True):      # speed review rec 2: each map's own peak, in a process of its own
         manifest[mid] = entry
     path = os.path.join(out, 'scenery.json')
     with open(path + '.part', 'w', encoding='utf-8') as fh:
