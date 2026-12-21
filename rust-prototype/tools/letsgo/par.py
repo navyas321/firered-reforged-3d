@@ -271,7 +271,7 @@ def _measured(func, unit):
     return func(unit), peak_memory()
 
 
-def run_ordered(func, units, n=None, started=None, finished=None, initializer=None, initargs=(), memory=False):
+def run_ordered(func, units, n=None, started=None, finished=None, initializer=None, initargs=(), memory=False, longest_first=None):
     """[func(unit) for unit in units], the units done by `n` processes (default `workers(len(units))`), the results in the
     units' own order. `func` must be a function a module defines at its top (a worker process imports it by name) and
     its units and results must be picklable. One process (n = 1, or one unit) runs the units here, one after another (after
@@ -282,8 +282,18 @@ def run_ordered(func, units, n=None, started=None, finished=None, initializer=No
     result)` as its result comes back (in the order they finish). An error in a unit stops the run and is raised here; a worker process
     that ends while units are left (the executor's BrokenProcessPool) stops it with `WorkerDied`, naming each process and its exit code.
     Python 3.12 (Setup's embedded Python, make_payload.py; CI) raises that by itself. Python 3.10's executor can wait for ever instead
-    when a large unit is queued (terminate_broken joins a feeder blocked on its pipe; fixed in 3.12): run the importers with 3.12."""
+    when a large unit is queued (terminate_broken joins a feeder blocked on its pipe; fixed in 3.12): run the importers with 3.12.
+    `longest_first(unit)`: a figure for how long a unit will take (a size of what it reads: nothing measured in this run); the units are handed to the
+    workers by it, the largest first (equal figures in the units' own order), so a long unit does not begin last and end the run alone. The results are
+    still returned in the units' own order; `started` and `finished` are given the unit's place in the order it was handed out."""
     units = list(units)
+    if longest_first is not None and len(units) > 1:
+        order = sorted(range(len(units)), key=lambda i: -longest_first(units[i]))      # (sorted is stable: equal figures keep the units' order)
+        got = run_ordered(func, [units[i] for i in order], n, started, finished, initializer, initargs, memory)
+        results = [None] * len(units)
+        for place, i in enumerate(order):
+            results[i] = got[place]
+        return results
     n = workers(len(units)) if n is None else min(n, max(1, len(units)))
     results = [None] * len(units)
     if n <= 1:

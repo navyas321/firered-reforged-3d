@@ -6208,12 +6208,28 @@ def water_pass(out, log=print, mids=None):
             log(line)
         end_step_line(f'field: wet rules {unit[1]} took {result[3]:.1f} s')
 
-    for mid, _, entry, _ in par.run_ordered(wet_unit, units, started=started, finished=finished, memory=True, initializer=pool_world, initargs=(maps_,)):
+    for mid, _, entry, _ in par.run_ordered(wet_unit, units, started=started, finished=finished, memory=True, initializer=pool_world, initargs=(maps_,), longest_first=lambda unit: water_pass_size(out, unit[2])):
         manifest[mid] = entry
     path = os.path.join(out, 'scenery.json')
     with open(path + '.part', 'w', encoding='utf-8') as fh:
         json.dump(manifest, fh, indent=1)
     os.replace(path + '.part', path)
+
+
+def water_pass_size(out, entry):
+    """How much a map's wet rules have to read, for the order the maps are handed to the pool (par.run_ordered `longest_first`): the bytes of the files its
+    scenery entry names that the rules read (its ground, its water and the rest of its scenes), not the ones the rules write themselves (bed, bank, foam,
+    skirt). Nothing measured in the run; a file that is not there counts nothing."""
+    total = 0
+    for scene in entry.get('scenes', []):
+        name = os.path.basename(scene['path'])
+        if name.endswith(('_bed.glb', '_bank.glb', '_foam.glb', '_skirt.glb')):
+            continue
+        try:
+            total += os.path.getsize(os.path.join(out, name))
+        except OSError:
+            pass
+    return total
 
 
 POOL_WORLD = None      # the world table a pool worker was started with (pool_world): handed over once per worker, not read again for each map

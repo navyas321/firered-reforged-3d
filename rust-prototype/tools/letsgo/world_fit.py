@@ -700,8 +700,9 @@ def glb_triangles(path, materials=False, pictures=False):
             del cache[k]                      # an older state of the same file
         while cache and sum(len(v) for v in cache.values()) + len(got) > CACHE_MAX:
             del cache[next(iter(cache))]
-        if len(got) <= CACHE_MAX:
-            cache[key] = got
+        if len(got) > CACHE_MAX:
+            return got                        # too big to keep (a map's fills: 758,000 triangles): nobody else holds this list, so it is handed out as it is, not copied
+        cache[key] = got
     if materials:
         return [(n, m, list(t)) for n, m, t in got]
     return [(n, list(t)) for n, t in got]
