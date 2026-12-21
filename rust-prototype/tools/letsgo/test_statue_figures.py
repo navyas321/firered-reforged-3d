@@ -85,3 +85,18 @@ def test_the_champion_rooms_statue_is_the_whole_figure(tmp_path):
     j = json.loads(b[20:20 + n])
     tris = sum(j['accessors'][p['indices']]['count'] // 3 for me in j['meshes'] for p in me['primitives'])
     assert tris == 1140, tris   # the figure's 996 triangles and its pedestal's 144 (it was 588)
+
+
+@needs_files
+def test_a_gym_with_no_figure_of_its_own_takes_the_league_statue():
+    """The Saffron Gym's statue_set stands on the room's stage and the Cinnabar Gym has none: the gym statue is the League's figure on its pedestal, not a bare pedestal."""
+    import tempfile
+    rows = [r for r in json.load(open(os.path.join(PROTO, 'rooms.json')))['rooms'] if r['map'] in ('SaffronCity_Gym', 'CinnabarIsland_Gym', 'SaffronCity_Dojo')]
+    tmp = tempfile.mkdtemp()
+    run = rooms.RoomRun(ROMFS, tmp + '/out', PROTO, tmp + '/work')
+    made = rooms.make_rooms(run, rows, log=lambda *a: None)['rooms']
+    for m in ('SaffronCity_Gym', 'CinnabarIsland_Gym'):
+        p = made[m]['pieces']['gym statue']
+        assert p['source'].startswith('t010champ/t010champ01_00:statue_set#outline'), (m, p['source'])
+        assert p['size'][1] > 2.0, (m, p['size'])
+    assert made['SaffronCity_Dojo']['pieces']['statue']['source'].endswith('bm_statue01_2')     # the Dojo's own plaque pedestals stay
