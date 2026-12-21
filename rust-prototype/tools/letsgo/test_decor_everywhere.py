@@ -82,3 +82,20 @@ def test_ob8_a_building_that_goes_is_named_with_its_parts_and_why():
     assert got == [dict(box=[0, 4, 0, 4], parts=2, triangles=4, why=why[0][0])], 'the house (3, 0) is not in gone: it stays, it is not named'
     got = area_rules.buildings_left_out(whole, {(3, 0)}, parts, [], 8.0)
     assert got[0]['why'] == 'no entry within 8' and got[0]['triangles'] == 2
+
+
+def test_one_long_triangle_across_a_walked_cell_between_the_columns_refuses_the_cluster_and_names_that_cell():
+    """A triangle more than 8 cells long (a floor slab or a long wall) lies across the path between two columns: it is measured by the cells it covers, not by ten points
+    of it (which miss cell (5, 5) here), so the one walked cell it covers is named."""
+    parts, tiles = colonnade(())
+    parts.append(dict(key=(99, 0), kind='building', bbox=(0.0, 12.0, 4.0, 8.0), path='n/slab', centre=(6.0, 6.0),
+                      tris=[('slab', ((0.0, 0.5, 4.0), (12.0, 0.5, 4.0), (12.0, 0.5, 8.0)))]))
+    tiles = ['X' * len(r) for r in tiles]      # everything is blocked but the one walked cell
+    tiles[5] = tiles[5][:5] + '.' + tiles[5][6:]
+    cells = area_rules.standing_cells(parts, (0.0, 12.0, 0.0, 12.0))
+    assert (5, 5) in cells, f'the long triangle covers the cell it crosses: {cells}'
+    fm = map_of(tiles)
+    why = []
+    stay, follow = area_rules.decor_houses(parts, fm, {p['key'] for p in parts}, set(), [], [], set(), set(), why=why)
+    assert stay == set() and not follow
+    assert why and 'FireRed walks' in why[0][0] and '(5, 5)' in why[0][0], why

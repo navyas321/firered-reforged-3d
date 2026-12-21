@@ -759,23 +759,23 @@ def _walls_box(cl, box):
 
 
 def standing_cells(cl, box):
-    """OB-6: the cells a long cluster of parts stands on, by its standing triangles: each triangle of the cluster that starts below head height over its lowest point is
-    sampled (its corners, its edges' middles and its middle), and a cell holding any sample is stood on. A colonnade's box holds the path between its columns; its samples
-    do not. The cluster's box cells (`footprint_cells`) when its parts carry no triangles."""
+    """OB-6: the cells a long cluster of parts stands on, by the placement's own dense measure (`covered_cells`): every triangle of the cluster is sampled at
+    `world_fit.SUB` per cell where it lies between HIGH and head height over the cluster's lowest point (`world_fit.low_samples`, the lattice is cut by the triangle's
+    size, so a triangle many cells long reaches every cell it crosses), and a cell with half of its samples or more is stood on. A colonnade's box holds the path between its
+    columns; its samples do not. The cluster's box cells (`footprint_cells`) when its parts carry no triangles."""
     ys = [v[1] for p in cl for _, tri in (p.get('tris') or ()) for v in tri]
     if not ys:
         return footprint_cells(box)
-    limit = min(ys) + world_fit.HEAD
-    out = set()
+    low = min(ys)
+    seen = set()
     for p in cl:
         for _, tri in (p.get('tris') or ()):
-            if min(v[1] for v in tri) > limit:
-                continue
-            (ax, _, az), (bx, _, bz), (cx, _, cz) = tri
-            for u, v in ((1, 0), (0, 1), (0, 0), (.5, .5), (.5, 0), (0, .5), (1 / 3, 1 / 3), (.25, .25), (.75, .25), (.25, .75)):
-                w = 1 - u - v
-                out.add(cell_of(u * ax + v * bx + w * cx, u * az + v * bz + w * cz))
-    return sorted(out)
+            seen |= world_fit.low_samples(tri, low)
+    count = {}
+    for sx, sz in seen:
+        c = (sx // world_fit.SUB, sz // world_fit.SUB)
+        count[c] = count.get(c, 0) + 1
+    return sorted(c for c, n in count.items() if n >= world_fit.SUB ** 2 / 2)
 
 
 def house_with_its_other_kinds(whole, present, decor, follow):
