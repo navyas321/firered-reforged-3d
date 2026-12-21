@@ -6,29 +6,72 @@ use std::path::{Path, PathBuf};
 
 /// A megabyte: how much of each end of a file is hashed.
 pub const END: u64 = 1 << 20;
+/// The folder in the install that holds what is kept (Setup's own: uninstall removes it with the rest).
+pub const FOLDER: &str = ".setup-cache";
 
 pub struct Cache {
     root: PathBuf,
 }
 
-/// The fingerprint of the files the unpacked folder comes from (the game's, then its update's when it has one).
-pub fn fingerprint(_files: &[&Path]) -> std::io::Result<String> {
-    Ok(String::new())
+/// The fingerprint of the files the unpacked folder comes from (the game's, then its update's when it has one): one line each, with the file's size, its
+/// modified time (seconds), and the SHA-1 of its first and of its last megabyte (the whole file when it is shorter).
+pub fn fingerprint(files: &[&Path]) -> std::io::Result<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut lines = Vec::new();
+    for path in files {
+        let meta = std::fs::metadata(path)?;
+        let size = meta.len();
+        let mtime = meta.modified()?.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let mut f = std::fs::File::open(path)?;
+        let mut hash_at = |from: u64| -> std::io::Result<String> {
+            f.seek(SeekFrom::Start(from))?;
+            let mut buf = Vec::new();
+            (&mut f).take(END).read_to_end(&mut buf)?;
+            Ok(sha1_smol::Sha1::from(&buf).digest().to_string())
+        };
+        let head = hash_at(0)?;
+        let tail = hash_at(size.saturating_sub(END))?;
+        lines.push(format!("size={size} mtime={mtime} head={head} tail={tail}"));
+    }
+    Ok(lines.join("\n"))
 }
 
 impl Cache {
     pub fn new(install: &Path) -> Self {
-        Self { root: install.join(".setup-cache").join("letsgo-romfs") }
+        Self { root: install.join(FOLDER).join("letsgo-romfs") }
     }
 
-    /// The kept unpacked folder when it was made from files with this fingerprint and is whole; else None, with what is kept removed.
-    pub fn lookup(&self, _fingerprint: &str) -> Option<PathBuf> {
+    fn fingerprint_file(&self) -> PathBuf {
+        self.root.join("fingerprint.txt")
+    }
+
+    /// The kept unpacked folder when it was made from files with this fingerprint and is whole; else None, with what is kept removed
+    /// (a copy that does not match is never kept beside the new one: it is 6 GB).
+    pub fn lookup(&self, fingerprint: &str) -> Option<PathBuf> {
+        let romfs = self.root.join("romfs");
+        let kept = std::fs::read_to_string(self.fingerprint_file()).ok();
+        if kept.as_deref() == Some(fingerprint) && !fingerprint.is_empty() && romfs.join("bin/archive").is_dir() {
+            return Some(romfs);
+        }
+        if self.root.exists() {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
         None
     }
 
-    /// Keeps `unpacked` (the folder Setup just unpacked, whole) under this fingerprint and returns where it now is.
-    pub fn store(&self, _fingerprint: &str, unpacked: &Path) -> Result<PathBuf, String> {
-        Ok(unpacked.to_path_buf())
+    /// Keeps `unpacked` (the folder Setup just unpacked, whole) under this fingerprint and returns where it now is. The folder is moved (same drive: nothing is
+    /// copied; else copied and the original removed); the fingerprint is written LAST, so a run that stops halfway leaves a folder no lookup accepts.
+    pub fn store(&self, fingerprint: &str, unpacked: &Path) -> Result<PathBuf, String> {
+        let _ = std::fs::remove_dir_all(&self.root);
+        std::fs::create_dir_all(&self.root).map_err(|e| e.to_string())?;
+        let romfs = self.root.join("romfs");
+        if std::fs::rename(unpacked, &romfs).is_err() {
+            crate::system::copy_dir(unpacked, &romfs).map_err(|e| e.to_string())?;
+            let _ = std::fs::remove_dir_all(unpacked);
+        }
+        let tmp = self.root.join("fingerprint.tmp");
+        std::fs::write(&tmp, fingerprint).and_then(|()| std::fs::rename(&tmp, self.fingerprint_file())).map_err(|e| e.to_string())?;
+        Ok(romfs)
     }
 }
 
