@@ -405,6 +405,45 @@ pub fn ledge_face_quad(m: &Map, cx: f32, cz: f32, step: f32) -> Option<bool> {
     None
 }
 
+/// Kind (b) of `edge_quad`: a walked cell's quads against a blocked cell (X). One switch, so the kind can be taken out in one line if the tour shows brown skirts where they do not belong.
+pub const EDGE_AGAINST_BLOCKED: bool = true;
+
+/// Whether the ground quad of side `step` centred at map-local (`cx`, `cz`) lies on an EDGE of FireRed's cells, within one quad of the border between (a) a ledge run's END cell and the
+/// walked cell beside it along the run, on either side of that border, or (b) a walked cell and a blocked cell (X), on the walked side (the blocked side is `cell_is_face`'s already).
+/// Read from FireRed's own cells and behaviour codes alone, so it holds for a map with no `walked_ground` too. A ledge's jump edge (`ledge_face_quad` says `Some(true)`) is not an edge here:
+/// the ledge rule owns it. The game turns such a quad into a face when it also rises over `FACE_SLOPE` of its width (`presentation::edge_face`).
+pub fn edge_quad(m: &Map, cx: f32, cz: f32, step: f32) -> bool {
+    let (x, z) = (cx.round() as i32, cz.round() as i32);
+    if !m.in_bounds(Cell(x, z)) || ledge_face_quad(m, cx, cz, step) == Some(true) {
+        return false;
+    }
+    let own = tile(m, x, z);
+    let own_drop = ledge_drop(m, x, z);
+    let walked = !matches!(own, b'X' | b'W' | b'L');
+    for d in [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)] {
+        let along = (cx - x as f32) * d.0 as f32 + (cz - z as f32) * d.1 as f32;
+        if along <= 0.5 - step + 1e-4 {
+            continue;
+        }
+        let n = (x + d.0, z + d.1);
+        if walked {
+            if EDGE_AGAINST_BLOCKED && tile(m, n.0, n.1) == b'X' {
+                return true;
+            }
+            if let Some(q) = ledge_drop(m, n.0, n.1) {
+                if q.0 * d.0 + q.1 * d.1 == 0 {
+                    return true;
+                }
+            }
+        } else if let Some(q) = own_drop {
+            if q.0 * d.0 + q.1 * d.1 == 0 && !matches!(tile(m, n.0, n.1), b'X' | b'W' | b'L') {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// What the ground drawing asks for a quad centred at (`cx`, `cz`): `ledge_face_quad`, on a map whose ground says it is drawn by FireRed's cells (`walked_ground`) and
 /// for a quad inside the map (the quad on the foot side of a jump edge is in a plain cell, not in a ledge cell, and is answered here too).
 pub fn ground_quad_ledge_face(m: &Map, covered: &std::collections::HashSet<(i32, i32)>, walked_ground: bool, cx: f32, cz: f32, step: f32) -> Option<bool> {
@@ -2027,6 +2066,35 @@ mod tests {
         let most = world.maps.iter().filter(|m| !m.indoor && !m.connections.is_empty()).map(|m| (in_view(&world, &m.id).0.len(), neighbourhood(&world, &m.id, 2).len(), m.id.clone())).max().unwrap();
         println!("{}\nD-347: {total} differing pieces over {} pairs of adjoining outdoor maps; at most {} maps drawn at once ({}: {} by connections alone)", report.join("\n"), pairs.len(), most.0, most.2, most.1);
         assert_eq!(total, 0, "pieces that change with the current map:\n{}", report.join("\n"));
+    }
+
+    #[test]
+    fn an_edge_quad_is_at_a_ledge_runs_end_or_where_a_walked_cell_meets_a_blocked_one() {
+        // Route 1's row 20 (south ledges, 0x3b): XXLL.LLLL..LLL; rows 19 and 21 plain ground.
+        let mut m = map(&["..............", "XXLL.LLLL..LLL", ".............."], vec![1; 42]);
+        let row: Vec<u16> = m.tiles[1].bytes().map(|c| if c == b'L' { MB_JUMP_SOUTH } else { 0 }).collect();
+        m.behaviors = [vec![0; 14], row, vec![0; 14]].concat();
+        let s = 0.125;
+        // columns here: the run 5..8 ends at x 8 against the way round at x 9, row 1 stands for Route 1's row 20 (z 1)
+        assert!(edge_quad(&m, 8.4375, 1.0625, s), "the ledge cell at its run's end");
+        assert!(edge_quad(&m, 8.5625, 1.0625, s), "the walked side");
+        assert!(!edge_quad(&m, 8.6875, 1.0625, s), "the second quad in");
+        assert!(!edge_quad(&m, 9.0625, 1.0625, s));
+        assert!(!edge_quad(&m, 8.0625, 1.4375, s), "the jump edge is the ledge rule's");
+        assert!(!edge_quad(&m, 8.0625, 0.5625, s), "the back of the ledge");
+        assert!(!edge_quad(&m, 7.5625, 1.0625, s), "between two cells of one run");
+        assert!(!edge_quad(&m, 1.5625, 1.0625, s), "a run's end against X is not a walked side");
+    }
+
+    #[test]
+    fn a_walked_cell_s_last_quad_against_a_blocked_cell_is_an_edge_but_not_against_water_or_on_the_blocked_side() {
+        let s = 0.25;
+        let m = map(&["...", ".X.", "..."], vec![1; 9]);
+        assert!(edge_quad(&m, 1.0, 0.625, s), "the walked cell above the X, its last quad");
+        assert!(!edge_quad(&m, 1.0, 0.375, s), "one quad further in");
+        assert!(!edge_quad(&m, 1.0, 1.375, s), "the blocked side is cell_is_face's");
+        let w = map(&["...", ".W.", "..."], vec![1; 9]);
+        assert!(!edge_quad(&w, 1.0, 0.625, s), "water borders are the shore's");
     }
 
     #[test]
