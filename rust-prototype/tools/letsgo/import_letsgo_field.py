@@ -543,6 +543,7 @@ def hole_never(md, fm, w, h, res, cut_mark, walk_holes):
 def uncut_near_holes(md, fm, w, h, res, grid, offset, cut_mark, walk_holes, log, mid):
     """ground-holes-uncut: `cut_mark` less the holes `ground_cut.near_holes` frees (terrain.stand_off reads the model's ground under each sample)."""
     off = terrain.stand_off(md['rec']['m'], md['root'], w, h, res, grid, offset)
+    md['stand_over'] = [[None if v is None else v[1] for v in row] for row in off]      # pits: how far the model's highest ground stands over the walked height (hole_rim reads it)
     freed = ground_cut.near_holes(cut_mark, off, hole_never(md, fm, w, h, res, cut_mark, walk_holes))
     n = sum(map(sum, freed))
     if n:
@@ -3307,6 +3308,7 @@ def footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints=None, en
             bf = area_rules.block_fit(cluster, fm, ground_final, free, lift)
             if bf is not None:
                 tx, tz = md['root'][0], md['root'][1]
+                md.setdefault('block_cells', []).extend(bf['group'])
                 for p in cluster:
                     if p['kind'] not in ('ground', 'walk'):
                         moved[p['key']] = area_rules.moved_part(p, bf)
@@ -5404,6 +5406,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         if cut_mark is not None:
             tile_squares = ground_cut.Squares(ground_cut.mark_squares(cut_mark, res))
             walls_gone = terrain.wall_keys_that_go(md['rec']['m'], md['root'], False, lambda tri, sq=tile_squares: ground_cut.fully_cut(tri, sq))
+        # seam-gap-closed (Route 18's teeth): a ground triangle past this model's seam that no other model's ground covers is in no file: it stays here
+        seam_orphans = set()
+        if md['seam'] and not md['cave'] and len(md_list) > 1:
+            seam_orphans = terrain.seam_orphans(terrain.ground_tris_of(md['rec']['m'], md['root'], False),
+                                                [t for o in md_list if o is not md for _, t in terrain.ground_tris_of(o['rec']['m'], o['root'], o['cave'])], md['seam'])
         # route21-shards: the donor's islets stand in FireRed water; a piece of their block or cliff whose foot rings water goes whole (the bank skirt closes the edge)
         def near_water(x, z, fm=fm):
             return any(0 <= cz < len(fm['tiles']) and 0 <= cx < len(fm['tiles'][cz]) and fm['tiles'][cz][cx] == 'W'
@@ -5413,12 +5420,12 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         def tree_clip(name, c, clip_line=clip_line):
             # viridian-canopy: a trunk triangle over the crown's line that starts under it is cut there (gf2glb.clip_below), not dropped
             return clip_line.get(area_rules.tri_key(c[0], c[1], c[2])) if clip_line and scenery_kinds.kind(name, md['cave']) == 'tree' else None
-        def drop(name, c, seam=md['seam'], tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes, trim=trim, fence_trim=fence_trim, prop_trim=prop_trim):
+        def drop(name, c, seam=md['seam'], seam_orphans=seam_orphans, tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes, trim=trim, fence_trim=fence_trim, prop_trim=prop_trim):
             x, z = c[0] * s + tx, c[1] * s + tz
             # C39 (Q1, 12-08): a tree, hedge or boulder is judged at a seam by its foot (gf2glb.tri_info's last): the model on the foot's side
             # draws it whole, the other none; anything else by the triangle's middle.
             sx, sz = (c[4][0] * s + tx, c[4][1] * s + tz) if c[4] is not None else (x, z)
-            if area_rules.seam_cuts(scenery_kinds.kind(name, cave), area_rules.beyond(seam, sx, sz)):
+            if area_rules.seam_cuts(scenery_kinds.kind(name, cave), area_rules.beyond(seam, sx, sz)) and not (c[4] is None and area_rules.tri_key(c[0], c[1], c[2]) in seam_orphans and terrain.is_ground(name, cave)):
                 return True
             kind = scenery_kinds.kind(name, cave)
             cell = area_rules.cell_of(x, z)
@@ -5744,6 +5751,17 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             soil_rows = ground_cut.hole_soil_rows(holes, [terrain.soil_weights(md['rec']['m'], md['root'], w, h, res, md['cave']) for md in md_list], res,
                                                   [lambda x, z, md=md: not area_rules.beyond(md['seam'], x, z) for md in md_list])
             soil_rows = gate_opening.dirt_rows(soil_rows, gate_laid, w * res, h * res)
+            # pits: where the model's ground stands over the walked height round a hole's cut, the drawn ground meets it and eases down to the walked height
+            overs = [md['stand_over'] for md in md_list if md.get('stand_over')]
+            if overs and not firered:
+                over_first = [[next((o[j][i] for o in overs if o[j][i] is not None), None) for i in range(len(holes[0]))] for j in range(len(holes))]
+                rim_never = set()
+                for md_n in md_list:
+                    rim_never |= hole_never(md_n, fm, w, h, res, holes, walk_holes) | terrain.rim_blockers(md_n['rec']['m'], md_n['root'], w, h, res)
+                rim_rows = ground_cut.hole_rim_rows(holes, over_first, rim_never, res, lambda c: area_rules.walkable(fm, c[0], c[1]))
+                if rim_rows is not None:
+                    heights['hole_rim'] = rim_rows
+                    log(mid, 'hole samples drawn at the model\'s edge height, easing down:', sum(1 for r in rim_rows for ch in r if ch != '.'))
             if soil_rows is not None:
                 heights['hole_soil'] = soil_rows
                 log(mid, 'hole samples with the model\'s own soil weight:', sum(1 for r in soil_rows for ch in r if ch != '.'))
@@ -5764,6 +5782,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     g = heights
     heights['cover'] = world_fit.cover([t for p, t in node_tris if not world_fit.walk_through(p)],
                                        lambda x, z, g=g: terrain.sample(g['res'], g['grid'], x, z), w, h)
+    area_rules.block_cover(md_list, heights['cover'])
     mats_by_scene = [(e, world_fit.glb_triangles(os.path.join(out, os.path.basename(e['path'])), materials=True)) for e in entries_out]
     mat_tris = [t for _, ts in mats_by_scene for t in ts]
     heights['buildings'] = world_fit.building_boxes(mat_tris)
@@ -6152,6 +6171,18 @@ def sea_beyond_edge(fm, maps=None):
     return lambda x, z: True if sea(x, z) else (cliff_mesh.LAND if (x, z) in walked else False)
 
 
+def grass_beside(fm, maps=None):
+    """`grass(x, z)` for cliff_mesh.mesh_faces: whether the cell a rock's side looks at is grass, so that its foot wears the green piece. A cell past the border is asked of the map that lies
+    there (area_rules.beyond_cells, FireRed's own cells, as sea_beyond_edge); with no walked cell there, or without `maps`, it is no grass."""
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    beyond = area_rules.beyond_cells(fm, maps, 1) if maps else {}
+
+    def grass(x, z):
+        whose = (fm, x, z) if 0 <= x < w and 0 <= z < h else beyond.get((x, z))
+        return whose is not None and stand_in.cell_class(*whose) == 'grass'
+    return grass
+
+
 def made_rock_cells(fm, built=()):
     """BUG-2561de2a: [[x, z]] of the cells sevii_ground draws as a cliff wall, written to the height file as `made_rock`: the game's camera boom stops at them (`clear_boom`),
     as the cover the same cells carry would let it pass them as a thing that fades."""
@@ -6201,7 +6232,7 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=No
         ways_ = area_rules.ways_in(fm)      # a door or a warp in a wall keeps its flat face: the sides facing a way in stand plain (no lean, no bend, no lip's overhang)
         plain_ = {(x, z, (dx, dz)) for z in range(h) for x in range(w) if rock(x, z) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)) if (x + dx, z + dz) in ways_}
         made_, meshes_, grid_ = cliff_mesh.mesh_faces(fm, ground, looks, rock, templates, made_faces=stand_in.made_faces, wall_runs=stand_in.wall_runs,
-                                                      grass=lambda x_, z_: stand_in.cell_class(fm, x_, z_) == 'grass', plain=plain_,
+                                                      grass=grass_beside(fm, maps), plain=plain_,
                                                       water=lambda x_, z_: fm['tiles'][z_][x_] == 'W', bed=SEA_LEVEL - SEA_BED_UNDER, outside=sea_beyond_edge(fm, maps))      # BUG-6660a320: a side beside water stands down to the bed      # BUG-a30905d0: only a lowest band on grass wears the green piece
         log(f"{mid}: the walls are the donor's cliff pieces on one band grid: {grid_['n']} bands of {grid_['bh']:.3f} to the wall height, {grid_['steps']} sides between walls of two heights, {sum(len(v) for v in meshes_.values())} triangles")
     else:
@@ -6613,9 +6644,9 @@ def make_exterior(mid, models, out):
     far_dst = os.path.join(out, wet_rules.SEA_APRON_FILE % mid)
     # BUG-2bb4ca64: the donor's sheet has rectangular holes where Let's Go drew its own things on the water (the ship's berth, a pier of Vermilion's): every water
     # cell of the dock the sheet has no triangle on gets a quad of the sheet's own kind, so no bed shows through the sea (also where the ship has sailed).
-    holes = wet_rules.sea_holes(sea_dst, [(x, z) for z in range(h) for x in range(w) if fm['tiles'][z][x] == 'W'])
-    print(f'{mid}: water cells the donor sea sheet has no triangle on, laid with sheet: {len(holes)}', flush=True)
-    far = wet_rules.write_sea_apron(far_dst, sea_dst, ['down', 'left', 'right', 'up'], fill=holes)
+    sea_gaps = wet_rules.sea_holes(sea_dst, [(x, z) for z in range(h) for x in range(w) if fm['tiles'][z][x] == 'W'])
+    print(f'{mid}: water cells the donor sea sheet has no triangle on, laid with sheet: {len(sea_gaps)}', flush=True)
+    far = wet_rules.write_sea_apron(far_dst, sea_dst, ['down', 'left', 'right', 'up'], fill=sea_gaps)
     if far:
         extra.append(dict(path='letsgo/%s' % os.path.basename(far_dst), source="the harbour sea carried on past the donor's rectangle on the dock's four open sides, and over the water cells the donor's sheet has holes on (BUG-bb4a0f42, BUG-2bb4ca64)",
                           sha256=hashlib.sha256(open(far_dst, 'rb').read()).hexdigest(), **far))

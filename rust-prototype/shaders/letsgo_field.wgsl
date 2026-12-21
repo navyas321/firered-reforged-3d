@@ -633,8 +633,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // C41 (cutaway.rs holds the same rule): a building thins only where it is in RED's way (a narrower strip round the line) and never
         // past 60 percent, so it is see-through, not opened: the inside of a house is never shown through a hole.
         let building = (lg.flags & F_BUILDING) != 0u;
-        let radius = select(fade_data.b.w, fade_data.b.w * 0.45, building);
-        let most = select(fade_data.f.x, 0.6, building);
+        // A map closed over (fade_data.f.x is 1, a cave) has no house: its marked pieces are the cave's gate, thinned like the rock round it (cutaway::house_strip).
+        let house = building && fade_data.f.x < 1.0;
+        let radius = select(fade_data.b.w, fade_data.b.w * 0.45, house);
+        let most = select(fade_data.f.x, 0.6, house);
         let near = 1.0 - smoothstep(0.6 * radius, radius, off);
         let between = smoothstep(0.02, 0.1, t) * (1.0 - smoothstep(0.85, 0.95, t));
         var amount = fade_data.a.w * above * near * between * most;
