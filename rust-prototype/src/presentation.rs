@@ -5005,6 +5005,10 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
         // D-1146 (owner: "Keep it behind RED"): the building whose door the player last came out of is no wall for the boom (the X cells FireRed
         // blocks still are).
         let came = over.as_ref().is_some_and(|(id, i, _)| came_out.as_ref().is_some_and(|(cm, ci)| cm == id && ci == i));
+        // The eye of an arrival out of a door stands in the building's shell, not in its walls or roof: where the boom would reach within
+        // CAME_MARGIN of the roof or of the wall it is heading into (or through them), it ends there, never under MIN_BOOM (a lift over the
+        // roof is what the exemption is there to avoid). Viridian Forest's south gate: the eye was 0.2 under its roof and 0.6 from its far wall.
+        let came_box = if came { over.as_ref().and_then(|(id, i, top)| scenery.heights.get(id.as_str()).and_then(|h| h.buildings.get(*i)).map(|b| (*b, *top))) } else { None };
         let boxed = over.is_some() && !came;
         let own_open = over.as_ref().is_some_and(|(id, i, _)| Some((id.clone(), *i)) == own) && m.in_bounds(cell) && (m.tiles[cell.1 as usize].as_bytes()[cell.0 as usize] != b'X' || m.warps.iter().any(|w| w.at == cell));
         let eaves = boxed && (under_eaves(m, cell) || own_open);
@@ -5013,12 +5017,31 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
             distance = (eaves_from.unwrap_or(t) - 0.25).max(0.25);
             break;
         }
+        if t - 0.25 >= MIN_BOOM && came_box.is_some_and(|(b, top)| came_squeezed(&b, top, px, pz, point.y, direction)) {
+            distance = (t - 0.25).max(MIN_BOOM).min(longest);
+            break;
+        }
         eaves_from = if eaves { eaves_from.or(Some(t)) } else { None };
         if step == last {
             distance = eaves_from.map_or(longest, |e| (e - 0.25).max(0.25));
         }
     }
     distance
+}
+
+/// How far the eye of an arrival out of a door keeps from the building's roof and from the wall the boom is heading into.
+pub(super) const CAME_MARGIN: f32 = 0.8;
+
+/// Whether the boom's point (map-local `px`, `pz`, height `y`) is within CAME_MARGIN of the roof `top` or of the wall of the box `b` (x0, x1, z0, z1) that
+/// `direction` heads into, on an axis the boom runs along at all.
+pub(super) fn came_squeezed(b: &[f32; 4], top: f32, px: f32, pz: f32, y: f32, direction: Vec3) -> bool {
+    let inside = px >= b[0] && px <= b[1] && pz >= b[2] && pz <= b[3] && y < top;
+    inside
+        && (y > top - CAME_MARGIN
+            || (direction.x > 1e-3 && px > b[1] - CAME_MARGIN)
+            || (direction.x < -1e-3 && px < b[0] + CAME_MARGIN)
+            || (direction.z > 1e-3 && pz > b[3] - CAME_MARGIN)
+            || (direction.z < -1e-3 && pz < b[2] + CAME_MARGIN))
 }
 
 /// D-1146: the building the player has just come out of (`Scenery::came_out`) holds the camera's eye, under its roof: the fade then clears its
@@ -6527,6 +6550,101 @@ mod tests {
         assert!(eye_inside_came_out(&scenery, "route23", Vec3::new(8., 2.7, 156.6)));
         assert!(!eye_inside_came_out(&scenery, "route23", Vec3::new(8., 2.7, 150.)) && !eye_inside_came_out(&scenery, "route23", Vec3::new(8., 4., 156.6)));
         assert!(!eye_inside_came_out(&scenery, "pallet", Vec3::new(8., 2.7, 156.6)));
+    }
+
+    /// The camera as `animate` leaves it for a player at `head`: the eased view, its boom kept clear along the lifted way, the eye (over a flat ground at 0).
+    fn arrival_eye(world: &firered_native_prototype::World, map: &str, scenery: &models::Scenery, head: Vec3, angle: f32) -> (f32, f32, Vec3) {
+        let longest = firered_native_prototype::riding::CAMERA_BOOM;
+        let (lifted, boom) = eased_view(world, map, scenery, true, head, angle, 0.42, longest);
+        let direction = boom_direction(angle, lifted);
+        let boom = boom.min(clear_boom_up_to(world, map, scenery, true, head, direction, longest).max(MIN_BOOM));
+        (lifted, boom, eye_of(head, direction, boom, |_, _| 0.))
+    }
+
+    /// Viridian Forest's south gate, the figures of its shipped height file (box x 25.39 to 32.61, z 61.683 to 66.813, roof 3.233): the player comes out
+    /// of its door onto the warp cell (29, 62) and walks one step north to (29, 61); the camera is behind him, to the south, in the gate. The boom
+    /// (4.6) ended with the eye at y 3.03, 0.2 under the roof and 0.6 from the far wall, and every wall and the roof near it faded to a sheet
+    /// (the tour's two pictures of the Forest's entry). The eye of an arrival out of a door stands CAME_MARGIN inside the roof and the wall the
+    /// boom heads into, at his own pitch, the boom never under MIN_BOOM.
+    #[test]
+    fn the_eye_of_an_arrival_out_of_the_forests_gate_stands_inside_it_clear_of_its_roof_and_far_wall() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("viridian_forest");
+        let (w, h) = (m.width() as usize, m.height() as usize);
+        let gate = [25.39, 32.61, 61.683, 66.813];
+        let top = 3.233;
+        let mut heights = models::Heights::new(1, w, h, vec![0.; w * h]);
+        heights.cover = vec![1.; w * h];
+        heights.buildings = vec![gate];
+        heights.tops = vec![top];
+        let mut scenery = models::Scenery::default();
+        scenery.scenes.insert("viridian_forest".into(), vec!["letsgo/viridian_forest_0.glb".into()]);
+        scenery.heights.insert("viridian_forest".into(), heights);
+        assert_eq!(came_out_of(&world, &scenery, "viridian_forest", Cell(29, 62)), Some(("viridian_forest".to_string(), 0)), "the warp cell of the arrival");
+        *scenery.came_out.lock().unwrap() = Some(("viridian_forest".to_string(), 0));
+        for z in [62., 61.] {
+            let (pitch, boom, eye) = arrival_eye(&world, "viridian_forest", &scenery, Vec3::new(29., 1.15, z), 0.);
+            assert_eq!(pitch, 0.42, "(29, {z}): his own pitch, not lifted over the roof");
+            assert!(boom >= MIN_BOOM, "(29, {z}): boom {boom}");
+            assert!(eye.y <= top - CAME_MARGIN + 1e-4, "(29, {z}): the eye {eye:?} is within {CAME_MARGIN} of the roof {top}");
+            assert!(eye.z <= gate[3] - CAME_MARGIN + 1e-4 && eye.z >= gate[2] && eye.x >= gate[0] && eye.x <= gate[1], "(29, {z}): the eye {eye:?} is not inside the gate with room before its far wall");
+        }
+        // The unlimited boom is what put the eye there: 4.6 at 0.42 from (29, 1.15, 62) is (29, 3.03, 66.2), 0.2 under the roof.
+        let far = Vec3::new(29., 1.15, 62.) + boom_direction(0., 0.42) * firered_native_prototype::riding::CAMERA_BOOM;
+        assert!(far.y > top - CAME_MARGIN, "{far:?}");
+    }
+
+    /// The gate's box is in its OWN map's frame (`building_over` takes the map's offset off the point): the player has just stepped over the border
+    /// into Viridian and the camera, behind him to the north, is still in the gate on Route 2's south edge. The rule reads the box with the
+    /// point in the gate's frame, so the eye keeps CAME_MARGIN of the gate's far wall there too (read in Viridian's frame it never held).
+    #[test]
+    fn the_eye_still_keeps_its_margin_in_a_gate_on_the_next_map_the_player_just_crossed_into() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut scenery = models::Scenery::default();
+        for id in ["viridian", "route2"] {
+            let m = world.map(id);
+            let (w, h) = (m.width() as usize, m.height() as usize);
+            let mut heights = models::Heights::new(1, w, h, vec![0.; w * h]);
+            heights.cover = vec![1.; w * h];
+            if id == "route2" {
+                heights.buildings = vec![[10.0, 14.0, 76.8, 79.5]];
+                heights.tops = vec![5.0];
+            }
+            scenery.scenes.insert(id.into(), vec![format!("{id}.glb")]);
+            scenery.heights.insert(id.into(), heights);
+        }
+        *scenery.came_out.lock().unwrap() = Some(("route2".to_string(), 0));
+        // Route 2's origin in Viridian's frame is (12, -80): the gate's far (north) wall at Route 2 z 76.8 is Viridian z -3.2; he stands at Viridian (24, 1).
+        let head = Vec3::new(24., 1.15, 1.);
+        let (_, boom, eye) = arrival_eye(&world, "viridian", &scenery, head, std::f32::consts::PI);
+        assert!(boom >= MIN_BOOM && boom < firered_native_prototype::riding::CAMERA_BOOM, "the boom is shortened inside the gate: {boom}");
+        assert!(eye.z >= -3.2 + CAME_MARGIN - 1e-4, "the eye {eye:?} is within {CAME_MARGIN} of the gate's far wall");
+    }
+
+    /// A town door that stays as it is: Viridian City's Center door (26, 26), RED arriving out of it with the camera to the south, away from the building
+    /// (the default look): the boom never meets the Center, so the building he came out of changes nothing and the view is the one a player standing there
+    /// with no building known has.
+    #[test]
+    fn a_town_door_with_the_camera_outside_is_the_view_it_was() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("viridian");
+        let (w, h) = (m.width() as usize, m.height() as usize);
+        let mut heights = models::Heights::new(1, w, h, vec![0.; w * h]);
+        heights.cover = vec![1.; w * h];
+        heights.buildings = vec![[23.5, 28.5, 22.5, 26.5]];
+        heights.tops = vec![3.0];
+        let mut scenery = models::Scenery::default();
+        scenery.scenes.insert("viridian".into(), vec!["viridian.glb".into()]);
+        scenery.heights.insert("viridian".into(), heights);
+        let head = Vec3::new(26., 1.15, 26.);
+        let without = arrival_eye(&world, "viridian", &scenery, head, 0.);
+        assert_eq!(came_out_of(&world, &scenery, "viridian", Cell(26, 26)), Some(("viridian".to_string(), 0)));
+        *scenery.came_out.lock().unwrap() = Some(("viridian".to_string(), 0));
+        assert_eq!(arrival_eye(&world, "viridian", &scenery, head, 0.), without, "the door he came out of, the camera outside: nothing changes");
+        // and the Forest's rule does not reach a boom that meets no building at all
+        let (pitch, boom, _) = without;
+        assert_eq!(pitch, 0.42);
+        assert_eq!(boom, firered_native_prototype::riding::CAMERA_BOOM);
     }
 
     /// D-1146: the building he came out of ends when the boom at his pitch no longer meets it (turned the other way), and `came_out_of` takes

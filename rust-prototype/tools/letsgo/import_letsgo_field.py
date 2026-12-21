@@ -59,7 +59,7 @@ import tile_clip  # noqa: E402
 import door_table_file  # noqa: E402
 import step_clock  # noqa: E402
 import import_cache  # noqa: E402
-from ledge_rule import CLIFF_MATERIAL, LEDGE_DROPS, ledge_edge_falls, ledge_step_off_the_face, ledge_stepped, model_steps, spanning_ledge_cells, town  # noqa: E402  (R24: the one ledge rule, shared with tools/world_gaps_report.py)
+from ledge_rule import CLIFF_MATERIAL, LEDGE_DROPS, TOWN_NO_STEP, ledge_edge_falls, ledge_step_off_the_face, ledge_stepped, model_steps, spanning_ledge_cells, town  # noqa: E402  (R24: the one ledge rule, shared with tools/world_gaps_report.py)
 
 def scene_convert(*args, **kwargs):
     """gf2glb.convert for a map's scenes (args: the model, its textures, the file to write)."""
@@ -807,12 +807,13 @@ def ledge_ground(fm, grid, res, log=print):
     # R24 (F2): the one rule, whole jump, every map; BUG-247379e8: and the ground falls across the jump edge where the face is drawn (not in a
     # town: its ledge is the kit's raised ledge, built only where the model has no step of its own, #755); part 2 (a): and a whole step of the ground
     # lies outside the face quads (the fall across them is under LIP_MIN_DROP, the game draws no lip there)
-    todo = [(x, z, d) for x, z, d in ledge_cells(fm) if not ledge_stepped(res, grid, x, z, d) or (not town(fm) and (not ledge_edge_falls(res, grid, x, z, d) or ledge_step_off_the_face(res, grid, x, z, d, LIP_MIN_DROP)))]
+    least = TOWN_NO_STEP if town(fm) else 0.0      # a fall under it across a town ledge's jump is flat ground, no step of the model's own (Fuchsia's wedge)
+    todo = [(x, z, d) for x, z, d in ledge_cells(fm) if not ledge_stepped(res, grid, x, z, d, least) or (not town(fm) and (not ledge_edge_falls(res, grid, x, z, d) or ledge_step_off_the_face(res, grid, x, z, d, LIP_MIN_DROP)))]
     if not todo:
         return 0
     old = [row[:] for row in grid]
     if town(fm):
-        own =[(x, z) for x, z, d in todo if model_steps(old, res, x, z, d)]
+        own =[(x, z) for x, z, d in todo if model_steps(old, res, x, z, d, least)]
         todo = [(x, z, d) for x, z, d in todo if (x, z) not in own]
         # A run is the built cells of one drop side by side: a neighbour that is the model's own step keeps the model's ground, so a built
         # cell beside it ends there as at an open end (sloping down over RIDGE_END), not at full height (a sheer half-tile face).
