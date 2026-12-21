@@ -87,6 +87,9 @@ pub(super) struct Shot {
     pub lead: Option<(&'static str, u8)>,
     /// How a battle take ends: at the lead's first hit, at the first faint, or when the battle is won.
     pub end: End,
+    /// The camera's angle (radians round the player, 0 behind him looking north) and pitch (0.05 low to 1.2 high; the game's own 0.42) the take is filmed from;
+    /// None keeps the game's own. Set once with the take's preferences (`set_prefs`).
+    pub camera: Option<(f32, f32)>,
     /// Frames the event may take (the chase, the battle's opening, the trade's scene): counted in the take's bound.
     pub event_frames: u32,
     /// A battle's shot (a wild one, a gym's): the reel's Gym Leader theme starts on the cut into the first of them.
@@ -119,6 +122,7 @@ pub(super) const SHOTS: [Shot; 9] = [
         moves: &[],
         lead: None,
         end: End::Hit,
+        camera: None,
         event_frames: 0,
         battle: false,
         hold: 0,
@@ -140,6 +144,7 @@ pub(super) const SHOTS: [Shot; 9] = [
         moves: &[],
         lead: None,
         end: End::Hit,
+        camera: None,
         event_frames: 0,
         battle: false,
         hold: 0,
@@ -163,6 +168,7 @@ pub(super) const SHOTS: [Shot; 9] = [
         moves: &[],
         lead: None,
         end: End::Hit,
+        camera: None,
         event_frames: 0,
         battle: false,
         hold: 0,
@@ -187,6 +193,7 @@ pub(super) const SHOTS: [Shot; 9] = [
         moves: &[],
         lead: None,
         end: End::Hit,
+        camera: None,
         event_frames: 0,
         battle: false,
         hold: 0,
@@ -210,6 +217,7 @@ pub(super) const SHOTS: [Shot; 9] = [
         moves: &[],
         lead: None,
         end: End::Hit,
+        camera: None,
         event_frames: 2400,
         battle: false,
         hold: 0,
@@ -233,6 +241,7 @@ pub(super) const SHOTS: [Shot; 9] = [
         moves: &[],
         lead: None,
         end: End::Hit,
+        camera: None,
         event_frames: 1800,
         battle: true,
         hold: 0,
@@ -256,6 +265,7 @@ pub(super) const SHOTS: [Shot; 9] = [
         moves: &["MOVE_WATER_GUN"],
         lead: None,
         end: End::Hit,
+        camera: None,
         event_frames: 2400,
         battle: true,
         hold: 0,
@@ -282,6 +292,7 @@ pub(super) const SHOTS: [Shot; 9] = [
         moves: &[],
         lead: None,
         end: End::Hit,
+        camera: None,
         event_frames: 0,
         battle: false,
         hold: 0,
@@ -306,6 +317,7 @@ pub(super) const SHOTS: [Shot; 9] = [
         moves: &[],
         lead: None,
         end: End::Hit,
+        camera: None,
         event_frames: 0,
         battle: false,
         hold: 0,
@@ -318,6 +330,8 @@ pub(super) const SHOTS: [Shot; 9] = [
 /// bill_smoke's own mode).
 #[cfg(test)]
 const OTHER_SECONDS: u32 = 3 + 12;
+/// The pitch the pond takes are filmed at: low, so the water fills the picture (the game's own is 0.42, its lowest 0.05).
+pub(super) const POND_PITCH: f32 = 0.16;
 /// Frames a second of the reel (the film's `--fps`). Not test-only: `planned_frames` and `shot_problems` use it in the game.
 const REEL_FPS: u32 = 30;
 
@@ -422,7 +436,7 @@ pub(super) fn join_frames(frames: u32, fps: u32, bar: f64) -> u32 {
 /// The release tour's two scripted takes (promo/next/tour-takes.md): not reel shots (no cut, no card), filmed by name with `--reel` like them.
 /// door-open-anim: from two cells south of the Viridian Center's door (26,26) in, to the cell inside two rows above its exit warps (6..8,8), and back out
 /// to the cell south of the door. battle-wild-freeze: Route 1's battle (as route1-battle) with the battle screen held up 240 frames before the first move.
-pub(super) const TAKES: [Shot; 12] = [
+pub(super) const TAKES: [Shot; 15] = [
     Shot {
         name: "door-open-anim",
         start: ("viridian", Cell(26, 28)),
@@ -439,6 +453,7 @@ pub(super) const TAKES: [Shot; 12] = [
         moves: &[],
         lead: None,
         end: End::Hit,
+        camera: None,
         event_frames: 0,
         battle: false,
         hold: 0,
@@ -460,6 +475,7 @@ pub(super) const TAKES: [Shot; 12] = [
         moves: &[],
         lead: None,
         end: End::Hit,
+        camera: None,
         event_frames: 1800,
         battle: true,
         hold: 240,
@@ -483,6 +499,7 @@ pub(super) const TAKES: [Shot; 12] = [
         moves: &[],
         lead: None,
         end: End::Hit,
+        camera: None,
         event_frames: 0,
         battle: false,
         hold: 0,
@@ -507,6 +524,7 @@ pub(super) const TAKES: [Shot; 12] = [
         moves: &[],
         lead: None,
         end: End::Hit,
+        camera: None,
         event_frames: 0,
         battle: false,
         hold: 0,
@@ -531,6 +549,7 @@ pub(super) const TAKES: [Shot; 12] = [
         moves: &[],
         lead: None,
         end: End::Hit,
+        camera: None,
         event_frames: 2400,
         battle: true,
         hold: 0,
@@ -555,6 +574,7 @@ pub(super) const TAKES: [Shot; 12] = [
         moves: &["MOVE_THUNDERBOLT"],
         lead: None,
         end: End::Hit,
+        camera: None,
         event_frames: 2400,
         battle: true,
         hold: 0,
@@ -580,6 +600,7 @@ pub(super) const TAKES: [Shot; 12] = [
         moves: &["MOVE_THUNDERBOLT", "MOVE_IRON_TAIL", "MOVE_THUNDER"],
         lead: None,
         end: End::Won,
+        camera: None,
         event_frames: 9000,
         battle: true,
         hold: 0,
@@ -602,6 +623,7 @@ pub(super) const TAKES: [Shot; 12] = [
         moves: &["MOVE_FLAMETHROWER"],
         lead: Some(("CHARIZARD", 40)),
         end: End::Faint,
+        camera: None,
         event_frames: 1800,
         battle: true,
         hold: 0,
@@ -624,6 +646,7 @@ pub(super) const TAKES: [Shot; 12] = [
         moves: &["MOVE_HYPER_BEAM"],
         lead: Some(("DRAGONITE", 55)),
         end: End::Faint,
+        camera: None,
         event_frames: 1800,
         battle: true,
         hold: 0,
@@ -646,6 +669,7 @@ pub(super) const TAKES: [Shot; 12] = [
         moves: &["MOVE_HYDRO_PUMP"],
         lead: Some(("BLASTOISE", 40)),
         end: End::Hit,
+        camera: None,
         event_frames: 2400,
         battle: true,
         hold: 0,
@@ -668,6 +692,7 @@ pub(super) const TAKES: [Shot; 12] = [
         moves: &[],
         lead: None,
         end: End::Hit,
+        camera: None,
         event_frames: 0,
         battle: false,
         hold: 0,
@@ -690,6 +715,79 @@ pub(super) const TAKES: [Shot; 12] = [
         moves: &[],
         lead: None,
         end: End::Hit,
+        camera: None,
+        event_frames: 0,
+        battle: false,
+        hold: 0,
+        max_frames: 4000,
+    },
+    // README slot 1 / reel 2 W1 (pictures agent): pallet-pond's camera shows houses with the pond a sliver at the bottom. The same walk with the camera LOWERED
+    // (pitch POND_PITCH, the game's own is 0.42) and turned onto the pond so the water fills most of the picture; three turns, the pictures agent picks by eye:
+    // half a turn (looking south over the pond from the north bank), and a quarter either way (looking west or east along it).
+    // pallet-pond-low: the camera turned half a turn.
+    Shot {
+        name: "pallet-pond-low",
+        start: ("pallet", Cell(12, 18)),
+        waypoints: &[("pallet", Cell(8, 15)), ("pallet", Cell(5, 17)), ("pallet", Cell(3, 15)), ("pallet", Cell(11, 15))],
+        hour: 8.,
+        follower: Some("SPECIES_PIKACHU"),
+        roaming: false,
+        turn: None,
+        tail: 30,
+        cut_seconds: 6,
+        sound: Sound::Effects,
+        event: Event::None,
+        party_extra: None,
+        moves: &[],
+        lead: None,
+        end: End::Hit,
+        camera: Some((std::f32::consts::PI, POND_PITCH)),
+        event_frames: 0,
+        battle: false,
+        hold: 0,
+        max_frames: 4000,
+    },
+    // pallet-pond-low-e: the camera turned a quarter (the E key's way).
+    Shot {
+        name: "pallet-pond-low-e",
+        start: ("pallet", Cell(12, 18)),
+        waypoints: &[("pallet", Cell(8, 15)), ("pallet", Cell(5, 17)), ("pallet", Cell(3, 15)), ("pallet", Cell(11, 15))],
+        hour: 8.,
+        follower: Some("SPECIES_PIKACHU"),
+        roaming: false,
+        turn: None,
+        tail: 30,
+        cut_seconds: 6,
+        sound: Sound::Effects,
+        event: Event::None,
+        party_extra: None,
+        moves: &[],
+        lead: None,
+        end: End::Hit,
+        camera: Some((std::f32::consts::FRAC_PI_2, POND_PITCH)),
+        event_frames: 0,
+        battle: false,
+        hold: 0,
+        max_frames: 4000,
+    },
+    // pallet-pond-low-w: the camera turned a quarter the other way (the Q key's way).
+    Shot {
+        name: "pallet-pond-low-w",
+        start: ("pallet", Cell(12, 18)),
+        waypoints: &[("pallet", Cell(8, 15)), ("pallet", Cell(5, 17)), ("pallet", Cell(3, 15)), ("pallet", Cell(11, 15))],
+        hour: 8.,
+        follower: Some("SPECIES_PIKACHU"),
+        roaming: false,
+        turn: None,
+        tail: 30,
+        cut_seconds: 6,
+        sound: Sound::Effects,
+        event: Event::None,
+        party_extra: None,
+        moves: &[],
+        lead: None,
+        end: End::Hit,
+        camera: Some((-std::f32::consts::FRAC_PI_2, POND_PITCH)),
         event_frames: 0,
         battle: false,
         hold: 0,
@@ -741,6 +839,9 @@ pub(super) fn set_prefs(prefs: &mut super::Preferences, shot: &Shot) {
     (prefs.free_move, prefs.menu, prefs.quick_start) = (false, false, false);
     prefs.third_person = true;
     prefs.letsgo_scenery = true;
+    if let Some((angle, pitch)) = shot.camera {
+        (prefs.angle, prefs.pitch) = (angle, pitch.clamp(0.05, 1.2));
+    }
     prefs.roaming = shot.roaming;
     // Roaming runs only with wild encounters on (roaming.rs); no wild battle starts but by touching a roaming Pokemon.
     prefs.wild_encounters = shot.roaming;
@@ -2278,7 +2379,7 @@ mod tests {
     #[test]
     fn the_tour_takes_are_found_by_name_and_their_rows_hold() {
         let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        for name in ["door-open-anim", "battle-wild-freeze", "nugget-bridge", "nugget-bridge-bolt", "gym-misty", "route1-flame", "route1-beam", "nugget-pump", "cerulean-night", "sevii-dusk"] {
+        for name in ["door-open-anim", "battle-wild-freeze", "nugget-bridge", "nugget-bridge-bolt", "gym-misty", "route1-flame", "route1-beam", "nugget-pump", "cerulean-night", "sevii-dusk", "pallet-pond-low", "pallet-pond-low-e", "pallet-pond-low-w"] {
             assert!(SHOTS.iter().all(|s| s.name != name) && TAKES.iter().any(|s| s.name == name), "{name}");
             let take = shot_named(name).unwrap();
             assert_eq!(shot_problems(&world, take), Vec::<String>::new(), "{name}");
@@ -2374,6 +2475,26 @@ mod tests {
         assert!(!battle_over(End::Won, 3, 2, false) && battle_over(End::Won, 0, 0, true));
         assert!(plays_the_asked_song((278, true), 278) && !plays_the_asked_song((296, true), 278), "another tune");
         assert!(!plays_the_asked_song((278, false), 278), "the map's own song, not asked for");
+    }
+
+    /// reel 2 W1: the pond takes walk pallet-pond's way with the camera lowered and turned; their preferences carry it, and the other takes leave the camera alone.
+    #[test]
+    fn the_pond_takes_lower_and_turn_the_camera_and_the_others_leave_it() {
+        let pond = shot_named("pallet-pond").unwrap();
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-reel-pond-test-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["pallet-pond-low", "pallet-pond-low-e", "pallet-pond-low-w"] {
+            let take = shot_named(name).unwrap();
+            assert_eq!((take.start, take.waypoints, take.hour), (pond.start, pond.waypoints, pond.hour), "{name}: the same walk");
+            let mut prefs = super::super::Preferences::load(dir.join("config.ini"));
+            set_prefs(&mut prefs, take);
+            let (angle, _) = take.camera.unwrap();
+            assert!(prefs.pitch == POND_PITCH && prefs.pitch < 0.42 && prefs.angle == angle && angle != 0., "{name}");
+        }
+        let mut prefs = super::super::Preferences::load(dir.join("config.ini"));
+        let own = (prefs.angle, prefs.pitch);
+        set_prefs(&mut prefs, pond);
+        assert_eq!((prefs.angle, prefs.pitch), own, "a take with no camera keeps the game's own");
     }
 
     /// The Nugget Bridge take: RED is set down and walks to his stand without any trainer but ETHAN being able to see him (a trainer sees
