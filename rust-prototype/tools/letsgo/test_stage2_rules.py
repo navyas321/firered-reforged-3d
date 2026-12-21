@@ -247,7 +247,10 @@ def test_s4_a_building_is_never_drawn_under_three_quarters_a_landmark_keeps_its_
     area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, walked_only=True: ([(0, 0), (1, 0)] if k >= 0.7 else [], 0.0)
     try:
         gate = dict(kind='gate', at=(1, 1), cells=[(1, 1)], map='gate')
-        assert imp.place_building(Models(), [(rec, door, 'own')], gate, {}, lambda x, z: 0.0, log=lambda *x: None) is None
+        # vp-cobble-blocks (D-1278): was `is None` (a gate whose own building keeps two cells at every scale was not drawn: Route 2's south gate house went to
+        # no_building and stood as FireRed's kit body on cobble cubes). The own building is drawn at its best fit, its cells listed, as D-617 has it for every map.
+        got = imp.place_building(Models(), [(rec, door, 'own')], gate, {}, lambda x, z: 0.0, log=lambda *x: None)
+        assert got is not None and got['cells'] == [(0, 0), (1, 0)] and got['scale'] >= 0.75
         # S-23: the building paired with the way in by its door that edges ONE cell is kept over the kind's stand-in
         area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, walked_only=True: ([(0, 0)] if k >= 0.7 else [], 0.0)
         got = imp.place_building(Models(), [(rec, door, 'own')], gate, {}, lambda x, z: 0.0, log=lambda *x: None)
