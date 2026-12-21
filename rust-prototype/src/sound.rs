@@ -53,6 +53,11 @@ pub const FANFARES: [(&str, u32); 14] = [
     ("MUS_OBTAIN_KEY_ITEM", 170),
     ("MUS_DEX_RATING", 196),
 ];
+/// MUS_OBTAIN_BADGE's song number (260): the fanfare of the certificate (diploma.c 158). Not its length, 340, which is the table's other column (sound.c 56).
+pub fn obtain_badge_song() -> u16 {
+    song_number("MUS_OBTAIN_BADGE").unwrap_or(260)
+}
+
 /// The fanfare a song is, as `PlayFanfare` finds it: by the song's number; one that is not in the table plays the
 /// first (sound.c 243 to 245).
 pub fn fanfare_of(song: u16) -> (u16, u32) {
@@ -850,6 +855,15 @@ impl Sounds {
 
 #[cfg(test)]
 mod tests {
+    /// Audio census must-fix 16: the certificate's fanfare is MUS_OBTAIN_BADGE by its number (260), never its length in the table (340), which is the level-up
+    /// fanfare's number.
+    #[test]
+    fn the_certificates_fanfare_is_the_badge_fanfare_by_number_not_by_length() {
+        assert_eq!(obtain_badge_song(), 260);
+        assert_eq!(fanfare_of(obtain_badge_song()), (260, 340), "the badge fanfare, waiting its 340 sixtieths");
+        assert_ne!(fanfare_of(340).0, 260, "the length as a number plays another song");
+    }
+
     use super::*;
 
     fn clip(frames: usize, rate: u32) -> Arc<Clip> {

@@ -6079,9 +6079,7 @@ pub(super) fn update(
                             // BATTLE_TYPE_LEGENDARY with B_TRANSITION_BLUR and MUS_VS_LEGEND (battle_blur.rs, music.rs LEGEND_SONG).
                             battle.battle.legendary = true;
                             // MEWTWO's battle has its own song (battle_setup.c StartLegendaryBattle: MUS_VS_MEWTWO, 340).
-                            if session.data.ids.get("SPECIES_MEWTWO") == Some(&species) {
-                                battle.battle.legendary_song = 340;
-                            }
+                            battle.battle.legendary_song = super::music::legendary_song_of(&|n: &str| session.data.ids.get(n).copied(), species);
                             return Ok(());
                         }
                         // ForcePlayerToStartSurfing (field_specials.c 1513): the avatar is SURFING (SetPlayerAvatarTransitionFlags) with FH-17's
@@ -6331,7 +6329,7 @@ pub(super) fn update(
                             if super::diploma_screen::has_pictures() {
                                 // diploma.c: the certificate's picture, its fanfare (FANFARE_OBTAIN_BADGE), the words over it; A closes it.
                                 field.diploma = Some(all);
-                                sound.sounds.fanfare(340);
+                                sound.sounds.fanfare(firered_native_prototype::sound::obtain_badge_song());
                             } else {
                                 // The player's file has no picture of it (made before the pictures were): the words in the box.
                                 let pages = firered_native_prototype::diploma::pages(session.state.player_name(), all);

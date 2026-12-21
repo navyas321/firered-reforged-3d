@@ -140,6 +140,20 @@ pub(super) const MAP_SONGS: [(u16, &str); 45] = [
     (340, "song-340"),
 ];
 
+/// The file a song number is rendered to, whatever the number: `song-<n>`, but for Pallet Town's and Route 1's, which keep the names Setup has always used. A script's
+/// or the save's song is looked up by this (every rendered file by number), not only in `MAP_SONGS` (audio census, rule 1). The names are made once and kept.
+pub(super) fn song_file(song: u16) -> &'static str {
+    static NAMES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u16, &'static str>>> = std::sync::OnceLock::new();
+    match song {
+        300 => "pallet",
+        291 => "route1",
+        n => {
+            let mut names = NAMES.get_or_init(Default::default).lock().unwrap();
+            names.entry(n).or_insert_with(|| Box::leak(format!("song-{n}").into_boxed_str()))
+        }
+    }
+}
+
 /// MUS_NONE: a map that has no song (Birth Island's outside and harbour); the game is silent there until a script asks for one.
 pub const MUS_NONE: u16 = 0xFFFF;
 
@@ -191,9 +205,41 @@ pub(super) const LEGEND_SONG: &str = "song-341";
 pub(super) const MEWTWO_SONG: &str = "song-340";
 pub(super) const MEWTWO_SONG_NUMBER: u16 = 340;
 
-/// The song of a legendary battle: MEWTWO's own, or MUS_VS_LEGEND's.
+/// MUS_VS_DEOXYS (339): the song StartLegendaryBattle plays for DEOXYS (battle_setup.c 362-363).
+pub(super) const DEOXYS_SONG: &str = "song-339";
+pub(super) const DEOXYS_SONG_NUMBER: u16 = 339;
+
+/// The song of a legendary battle: MEWTWO's own, DEOXYS's own, or MUS_VS_LEGEND's (StartLegendaryBattle's switch on the kind).
 fn legendary_theme(battle: &firered_native_prototype::battle::Battle) -> &'static str {
-    if battle.legendary_song == MEWTWO_SONG_NUMBER { MEWTWO_SONG } else { LEGEND_SONG }
+    match battle.legendary_song {
+        MEWTWO_SONG_NUMBER => MEWTWO_SONG,
+        DEOXYS_SONG_NUMBER => DEOXYS_SONG,
+        _ => LEGEND_SONG,
+    }
+}
+
+/// The song number StartLegendaryBattle records for a kind (`Battle::legendary_song`): 340 for MEWTWO, 339 for DEOXYS, 0 (MUS_VS_LEGEND) for the rest.
+/// `id_of` finds a species' number by its FireRed name.
+pub(super) fn legendary_song_of(id_of: &dyn Fn(&str) -> Option<u16>, species: u16) -> u16 {
+    if id_of("SPECIES_MEWTWO") == Some(species) {
+        MEWTWO_SONG_NUMBER
+    } else if id_of("SPECIES_DEOXYS") == Some(species) {
+        DEOXYS_SONG_NUMBER
+    } else {
+        0
+    }
+}
+
+/// MUS_TITLE (278): the title screen's song (title_screen.c 389); `exists` finds a rendered file. None where it is not rendered (the title keeps what it had).
+pub(super) fn title_theme(title: bool, exists: &dyn Fn(&str) -> bool) -> Option<&'static str> {
+    let file = song_file(278);
+    (title && exists(file)).then_some(file)
+}
+
+/// A song a script or the save asked for: its rendered file by number, or None where no file is installed.
+pub(super) fn script_song_file(song: u16, exists: &dyn Fn(&str) -> bool) -> Option<&'static str> {
+    let file = song_file(song);
+    exists(file).then_some(file)
 }
 
 /// MUS_VS_GYM_LEADER (296): the battle song against a Gym Leader or one of the Elite Four (pokemon.c GetBattleBGM, by trainer class). Setup's music group
@@ -338,6 +384,10 @@ pub(super) fn update(
     if theme == MEWTWO_SONG && !music.base.join("music").join(format!("{MEWTWO_SONG}.wav")).exists() {
         theme = LEGEND_SONG;
     }
+    // The same for DEOXYS's (339).
+    if theme == DEOXYS_SONG && !music.base.join("music").join(format!("{DEOXYS_SONG}.wav")).exists() {
+        theme = LEGEND_SONG;
+    }
     // An install whose music group has not rendered the legendary battle's song yet: the wild battle's own.
     if theme == LEGEND_SONG && !music.base.join("music").join(format!("{LEGEND_SONG}.wav")).exists() {
         theme = "battle_wild";
@@ -352,16 +402,22 @@ pub(super) fn update(
     // A song a script asked for: through the same file names every song has; a song with no file in the installed set is
     // silence, with one line in the log and a count (never Pallet Town's song in its place, never a panic).
     if !battle.active && from_script {
-        let file = MAP_SONGS.iter().find(|(n, _)| *n == song).map(|(_, f)| *f);
+        let file = script_song_file(song, &|f: &str| music.base.join("music").join(format!("{f}.wav")).exists());
         theme = match file {
-            Some(f) if music.base.join("music").join(format!("{f}.wav")).exists() => f,
-            _ => {
+            Some(f) => f,
+            None => {
                 if song != super::script_music::NO_SONG {
                     script.note_unrendered(song);
                 }
                 NO_SONG
             }
         };
+    }
+    // The title screen: FireRed's title song, not the save's map song behind it (title_screen.c 389).
+    if p.title {
+        if let Some(t) = title_theme(true, &|f: &str| music.base.join("music").join(format!("{f}.wav")).exists()) {
+            theme = t;
+        }
     }
     // The battle's song fades out after the battle (FadeOutMapMusic(5)) before the map's starts from the top; the volume is the
     // script music's (the fade's steps).
@@ -524,7 +580,52 @@ pub(super) fn update(
 
 #[cfg(test)]
 mod tests {
-    use super::{CHAMPION_SONG, FoeRank, GYM_LEADER_SONG, GYM_LEADER_VICTORY_SONG, LEGEND_SONG, MEWTWO_SONG, NO_SONG, SoundGate, read_song, theme, without_file};
+    use super::{CHAMPION_SONG, DEOXYS_SONG, FoeRank, GYM_LEADER_SONG, GYM_LEADER_VICTORY_SONG, LEGEND_SONG, MEWTWO_SONG, NO_SONG, SoundGate, legendary_song_of, read_song, script_song_file, song_file, theme, title_theme, without_file};
+
+    /// Audio census rule 1: a script's or the save's song is found by its number among every rendered file, not only the maps' songs: the Champion's room's victory
+    /// song (312) and the bikers' (285) are in none of the map lists.
+    #[test]
+    fn a_script_song_is_found_by_its_number_among_every_rendered_file() {
+        let all = |f: &str| matches!(f, "song-312" | "song-285" | "song-278" | "pallet");
+        assert_eq!(script_song_file(312, &all), Some("song-312"), "the Champion's victory song stays on in the room");
+        assert_eq!(script_song_file(285, &all), Some("song-285"), "Three Island's bikers and Two Island's scene");
+        assert_eq!(script_song_file(300, &all), Some("pallet"), "Pallet's keeps its old name");
+        assert_eq!(script_song_file(291, &|f: &str| f == "route1"), Some("route1"));
+        assert_eq!(script_song_file(340, &all), None, "no file installed: no song");
+        assert_eq!(song_file(339), "song-339");
+    }
+
+    /// Audio census must-fix 2: DEOXYS's battle has its own song; MEWTWO's too; the others MUS_VS_LEGEND.
+    #[test]
+    fn a_legendary_battle_has_the_song_of_its_kind() {
+        let ids = |n: &str| match n {
+            "SPECIES_MEWTWO" => Some(150),
+            "SPECIES_DEOXYS" => Some(386),
+            "SPECIES_ARTICUNO" => Some(144),
+            _ => None,
+        };
+        assert_eq!(legendary_song_of(&ids, 150), 340);
+        assert_eq!(legendary_song_of(&ids, 386), 339);
+        assert_eq!(legendary_song_of(&ids, 144), 0);
+        let data = firered_native_prototype::core::Data::source();
+        let mut b = firered_native_prototype::battle::Battle::new(&data, 1);
+        b.is_wild = true;
+        b.legendary = true;
+        b.legendary_song = 339;
+        assert_eq!(theme(291, true, &b, false, true, false), DEOXYS_SONG);
+        b.legendary_song = 340;
+        assert_eq!(theme(291, true, &b, false, true, false), MEWTWO_SONG);
+        b.legendary_song = 0;
+        assert_eq!(theme(291, true, &b, false, true, false), LEGEND_SONG);
+    }
+
+    /// Audio census must-fix 8: the title plays MUS_TITLE where it is rendered, nothing of its own where it is not.
+    #[test]
+    fn the_title_plays_its_own_song_where_it_is_rendered() {
+        assert_eq!(title_theme(true, &|f: &str| f == "song-278"), Some("song-278"));
+        assert_eq!(title_theme(false, &|f: &str| f == "song-278"), None, "off the title: the map's");
+        assert_eq!(title_theme(true, &|_: &str| false), None, "not rendered: the title keeps what it had");
+    }
 
     /// A two-channel, 16-bit file of `frames` frames at 32768 a second, as Setup records them.
     fn wav(frames: usize) -> Vec<u8> {
