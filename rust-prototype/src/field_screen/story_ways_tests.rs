@@ -1302,3 +1302,97 @@ fn the_dotted_hole_leads_down_the_brailles_exits_to_the_sapphire_and_the_thief()
     assert!(has(&app, "FLAG_LEARNED_YES_NAH_CHANSEY"), "the thief's word is heard: {said:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Ruin Valley with CUT (the scientist who stood before the door has gone, Icefall Cave's Rockets beaten): from (24, 25) facing north, CUT on the dotted door opens it
+/// (field_move::cuts_the_dotted_hole_door asks the place and the facing; open_dotted_hole_door sets its metatile and FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE), and the way goes on
+/// through the door into the Dotted Hole's 1F.
+#[test]
+fn ruin_valleys_door_opens_by_cut_and_leads_into_the_dotted_hole() {
+    use firered_native_prototype::field_move as fm;
+    let (mut app, dir) = story("ruin_valley", spawn_of("ruin_valley"), &[&BADGES[..6][..], &["FLAG_HIDE_RUIN_VALLEY_SCIENTIST"][..]].concat());
+    winning();
+    let mut said = vec![];
+    let none = |_: &str| false;
+    go(&mut app, "ruin_valley", Cell(24, 25), &none, false, &mut said).unwrap_or_else(|e| panic!("to the door: {e}"));
+    {
+        let mut sim = app.world_mut().resource_mut::<Simulation>();
+        let sim = &mut *sim;
+        sim.game.tick(&sim.world, Input { direction: Some(firered_native_prototype::NORTH), ..Default::default() });
+    }
+    for _ in 0..8 {
+        frame(&mut app, false);
+    }
+    {
+        let state = app.world().resource::<Session>().state.clone();
+        let sim = app.world().resource::<Simulation>();
+        assert!(fm::cuts_the_dotted_hole_door(&state, "SixIsland_RuinValley", sim.game.position, sim.game.facing), "CUT is for the door from here: {:?} facing {:?}", sim.game.position, sim.game.facing);
+    }
+    {
+        let mut session_state = app.world().resource::<Session>().state.clone();
+        let mut sim = app.world_mut().resource_mut::<Simulation>();
+        let here = sim.game.map.clone();
+        let map = sim.world.maps.iter_mut().find(|m| m.id == here).unwrap();
+        fm::open_dotted_hole_door(map, &mut session_state).unwrap();
+        drop(sim);
+        app.world_mut().resource_mut::<Session>().state = session_state;
+    }
+    assert!(has(&app, "FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE"));
+    go(&mut app, "dotted_hole_1f", ANY, &none, false, &mut said).unwrap_or_else(|e| panic!("through the door: {e}"));
+    assert_eq!(here(&app).0, "dotted_hole_1f");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A Tanoby chamber (Monean's): from the ruins' door into the chamber, the cells where its Unown live (the cave floor's encounter cells) are reached on foot and walked over
+/// back and forth until a wild battle begins.
+#[test]
+fn a_tanoby_chambers_unown_are_met_on_its_floor() {
+    let (mut app, dir) = story("tanoby_ruins_monean_chamber", spawn_of("tanoby_ruins_monean_chamber"), &BADGES[..6]);
+    let mut said = vec![];
+    let none = |_: &str| false;
+    let (a, b) = {
+        let sim = app.world().resource::<Simulation>();
+        let m = sim.world.map(&sim.game.map);
+        let cells: Vec<Cell> = (0..m.height() as i32).flat_map(|y| (0..m.width() as i32).map(move |x| Cell(x, y))).filter(|c| m.terrain_walkable(*c) && m.encounter_type(*c) != 0).collect();
+        let a = *cells.first().expect("the chamber has cells where wild Pokemon live");
+        let b = *cells.iter().find(|c| (c.0 - a.0).abs() + (c.1 - a.1).abs() == 1).expect("two cells side by side");
+        (a, b)
+    };
+    go(&mut app, "tanoby_ruins_monean_chamber", a, &none, false, &mut said).unwrap_or_else(|e| panic!("to the Unown's floor: {e}"));
+    let mut met = false;
+    for _ in 0..800 {
+        if walk_to(&mut app, b) == Ok(true) || walk_to(&mut app, a) == Ok(true) || battle_on(&app) {
+            met = true;
+            break;
+        }
+    }
+    assert!(met && battle_on(&app), "a wild UNOWN battle begins on the chamber's floor: said {said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The Memorial Pillar (Five Island) with a LEMONADE: the memorial at (9, 43) read from beside it, the offering placed (YES), the man gives TM42 (FLAG_GOT_TM42_AT_MEMORIAL_PILLAR).
+#[test]
+fn the_memorial_pillar_takes_a_lemonade_and_gives_tm42() {
+    let (mut app, dir) = story("memorial_pillar", spawn_of("memorial_pillar"), &BADGES[..6]);
+    give(&mut app, "ITEM_LEMONADE");
+    let mut said = vec![];
+    let none = |_: &str| false;
+    go_beside(&mut app, "memorial_pillar", Cell(9, 43), &none, false, &mut said).unwrap_or_else(|e| panic!("to the memorial: {e}"));
+    talk(&mut app, Cell(9, 43), false, &mut said);
+    assert!(has(&app, "FLAG_GOT_TM42_AT_MEMORIAL_PILLAR"), "the offering is placed and the man gives TM42: {said:?}");
+    assert!(holds(&app, "ITEM_TM42"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Six Island's Water Path to the Green Path and the Pattern Bush with SURF (the Soul Badge's flag, BADGE05; the island itself is reached by the ferry with the RAINBOW PASS,
+/// VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F at 5 or more): over the water and the paths on foot, the maps are met in order.
+#[test]
+fn six_islands_water_path_leads_over_the_green_path_to_the_pattern_bush() {
+    let (mut app, dir) = story("water_path", spawn_of("water_path"), &BADGES[..6]);
+    winning();
+    let mut said = vec![];
+    let none = |_: &str| false;
+    let way = go(&mut app, "pattern_bush", ANY, &none, false, &mut said).unwrap_or_else(|e| panic!("to the Pattern Bush: {e}"));
+    eprintln!("water path: {:?}", way.maps);
+    assert!(way.maps.contains(&"green_path".to_string()), "through the Green Path: {:?}", way.maps);
+    let _ = std::fs::remove_dir_all(dir);
+}
