@@ -366,41 +366,42 @@ pub(crate) mod tests {
         d.use_modern_numbers(true);
         let air = d.ids["MOVE_AIR_SLASH"];
         assert!(claimed(&d, true)(air), "the engine claims AIR SLASH under Modern");
-        let mut p = mon(&d, "SPECIES_PIDGEY", 26);
+        // D-1277: PIDGEY's newest list teaches AIR SLASH at 49 (Let's Go's list had it at 27).
+        let mut p = mon(&d, "SPECIES_PIDGEY", 48);
         p.moves[3] = 0;
-        p.level = 27;
-        let steps = learn::level_up(&d, &mut p, 26, claimed(&d, true)).unwrap();
+        p.level = 49;
+        let steps = learn::level_up(&d, &mut p, 48, claimed(&d, true)).unwrap();
         assert!(steps.contains(&Step::Learned { move_id: air, slot: 3 }), "{steps:?}");
         assert_eq!((p.moves[3], p.pp[3]), (air, 15), "AIR SLASH with its 15 PP");
         // FireRed's rules: FireRed's list, no added move.
         crate::engine::set_modern(false);
         let fire = Data::source();
-        let mut q = mon(&fire, "SPECIES_PIDGEY", 26);
+        let mut q = mon(&fire, "SPECIES_PIDGEY", 48);
         q.moves[3] = 0;
-        q.level = 27;
-        let steps = learn::level_up(&fire, &mut q, 26, claimed(&fire, false)).unwrap();
+        q.level = 49;
+        let steps = learn::level_up(&fire, &mut q, 48, claimed(&fire, false)).unwrap();
         assert!(steps.iter().all(|s| !matches!(s, Step::Learned { move_id, .. } | Step::Ask { move_id } | Step::Owed { move_id, .. } if *move_id > FIRERED_LAST)), "{steps:?}");
     }
 
     /// MA-W point 7 (E-1c's gate): an added move the engine does not claim yet is owed at its level, never learned,
-    /// and offered at a later level-up once claimed; one it claims is learned. ROOST (PIDGEY at 17) either way.
+    /// and offered at a later level-up once claimed; one it claims is learned. ROOST (PIDGEY at 37, the newest list's, D-1277) either way.
     #[test]
     fn an_unclaimed_added_move_is_owed() {
         engine(true);
         let mut d = Data::source();
         d.use_modern_numbers(true);
         let roost = d.ids["MOVE_ROOST"];
-        let mut p = mon(&d, "SPECIES_PIDGEY", 16);
+        let mut p = mon(&d, "SPECIES_PIDGEY", 36);
         p.moves[3] = 0;
-        p.level = 17;
+        p.level = 37;
         // A gate that does not claim it: owed, said once.
         let without = |m: u16| m != roost && claimed(&d, true)(m);
-        let steps = learn::level_up(&d, &mut p, 16, without).unwrap();
+        let steps = learn::level_up(&d, &mut p, 36, without).unwrap();
         assert!(steps.contains(&Step::Owed { move_id: roost, first: true }), "{steps:?}");
-        assert!(!p.moves.contains(&roost) && p.owed_moves.iter().any(|&[m, l]| m == roost && l == 17));
+        assert!(!p.moves.contains(&roost) && p.owed_moves.iter().any(|&[m, l]| m == roost && l == 37));
         // The engine's own answer today decides the next level-up.
-        p.level = 18;
-        let steps = learn::level_up(&d, &mut p, 17, claimed(&d, true)).unwrap();
+        p.level = 38;
+        let steps = learn::level_up(&d, &mut p, 37, claimed(&d, true)).unwrap();
         if claimed(&d, true)(roost) {
             assert!(steps.contains(&Step::Learned { move_id: roost, slot: 3 }), "{steps:?}");
         } else {
@@ -408,16 +409,16 @@ pub(crate) mod tests {
         }
     }
 
-    /// MA-W section 4: REMEMBER MOVES offers a Modern move due at a level already passed (PIDGEY 30: AIR SLASH at 27),
+    /// MA-W section 4: REMEMBER MOVES offers a Modern move due at a level already passed (PIDGEY 50: AIR SLASH at 49, the newest list's, D-1277),
     /// under MODERN BATTLES only.
     #[test]
     fn remember_moves_offers_an_added_move() {
         let mut d = Data::source();
         let air = d.ids["MOVE_AIR_SLASH"];
-        let p = mon(&d, "SPECIES_PIDGEY", 30);
+        let p = mon(&d, "SPECIES_PIDGEY", 50);
         assert!(!learn::rememberable(&d, &p).contains(&air), "FireRed's rules: FireRed's list");
         d.use_modern_numbers(true);
-        let mut q = mon(&d, "SPECIES_PIDGEY", 30);
+        let mut q = mon(&d, "SPECIES_PIDGEY", 50);
         q.moves = [d.ids["MOVE_TACKLE"], 0, 0, 0];
         let list = learn::rememberable(&d, &q);
         assert!(list.contains(&air), "{list:?}");
@@ -506,7 +507,7 @@ pub(crate) mod tests {
         assert!(modern.level_up_moves(pidgey).contains(&[5, modern.ids["MOVE_SAND_ATTACK"]]) && !modern.level_up_moves(pidgey).contains(&[3, modern.ids["MOVE_SAND_ATTACK"]]), "not Let's Go's list (SAND ATTACK at 3)");
     }
 
-    /// MA-W point 2: wild and trainers' Pokemon without set moves take Let's Go's list under MODERN BATTLES (through
+    /// MA-W point 2: wild and trainers' Pokemon without set moves take the newest games' list under MODERN BATTLES (through
     /// the gate), and never an added move under FireRed's rules.
     #[test]
     pub(crate) fn wild_moves_follow_the_rules_list() {
@@ -514,10 +515,10 @@ pub(crate) mod tests {
         let mut d = Data::source();
         d.use_modern_numbers(true);
         let air = d.ids["MOVE_AIR_SLASH"];
-        let mut wild = mon(&d, "SPECIES_PIDGEOTTO", 40);
+        let mut wild = mon(&d, "SPECIES_PIDGEOTTO", 60);
         crate::encounter::owe_unclaimed_moves(&d, &mut wild, true);
         assert!(wild.moves.contains(&air), "{:?}", wild.moves);
-        assert!(d.initial_moves_where(d.ids["SPECIES_PIDGEOTTO"], 40, claimed(&d, true)).contains(&air));
+        assert!(d.initial_moves_where(d.ids["SPECIES_PIDGEOTTO"], 60, claimed(&d, true)).contains(&air));
         crate::engine::set_modern(false);
         let fire = Data::source();
         // FireRed's own kinds (MELTAN and MELMETAL, numbered past them, have only Let's Go's list: FireRed has none for them).
