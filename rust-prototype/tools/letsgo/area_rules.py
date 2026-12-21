@@ -2312,7 +2312,10 @@ def is_fence_sized(t, widest=FILL_WIDEST + 0.05):
     """vp-small-pieces G9: a fence FireRed blocks a cell with is drawn by a piece a cell wide, a rail (1.0 to FILL_WIDEST across: it is never scaled
     down). The fence fill took ONE part, the nearest, and on Route 2 (40 cells), Pewter and Route 3 that part was a lone post (16 triangles, a quarter of a
     cell across, no rail): a row of bare sticks. `widest` None-like large: any rail, wider ones scaled to fit their cell by cell_fit."""
-    side = max(max(p['bbox'][1] - p['bbox'][0], p['bbox'][3] - p['bbox'][2]) for p in t['parts'])
+    boxes = [p['bbox'] for p in t['parts'] if 'bbox' in p] or ([t['bbox']] if 'bbox' in t else [])
+    if not boxes:
+        return True
+    side = max(max(b[1] - b[0], b[3] - b[2]) for b in boxes)
     return FENCE_MIN <= side <= widest
 
 
