@@ -53,6 +53,7 @@ import drop_ground  # noqa: E402
 import walk_ground  # noqa: E402
 import ground_cut  # noqa: E402
 import decal_ground  # noqa: E402
+import decal_late  # noqa: E402
 import ground_pictures  # noqa: E402
 import cliff_mesh  # noqa: E402
 import glb_stage  # noqa: E402 (below the path line: Setup's Python is isolated)
@@ -2625,13 +2626,16 @@ BODY_SLIDE_MAX = 0.5      # low-pieces-left: a building slides back for RED's bo
 SLIDE_STEP, SLIDE_MAX = 0.25, 2.0      # OB-4 (ii): a building slides back along its door's axis in quarter cells, at most two cells (SF-14's FIT_SHIFTS)
 
 
-def slide_back(parts, keep, src, dst, k, ground, fm, free, door, walked_only=True, exits=(), body=False, kx=1.0, kz=1.0, slide_max=None):
+def slide_back(parts, keep, src, dst, k, ground, fm, free, door, walked_only=True, exits=(), body=False, kx=1.0, kz=1.0, slide_max=None, front_only=True, reach=None, taken=()):
     """OB-4 (ii) (OWN-BUILDINGS-1221): a building whose only cells left on a cell one walks on are covered by parts that lie wholly in front of its door
     (`beyond_door`: Bill's Sea Cottage's deck, 1.5 to 1.8 cells before the door) slides back along the door's axis, away from the entry, by the least
     quarter cells (at most SLIDE_MAX) that leave none, none of the way out's cells (`exits`) under it and, OB-5, no water cell. Returns (dst', dy, cells
     moved by) or None. `parts`: the kept parts (as placed_cells reads them); the door stays as the model has it, so the door stands that far behind its warp.
     `body` (low-pieces-left): the cells to clear are those whose body box the building reaches into (area_rules.placed_box_cells: eaves, a gate's wall 0.04 to 0.24 over
-    a cell's edge), whatever part of it does; the slide is the same."""
+    a cell's edge), whatever part of it does; the slide is the same.
+    `front_only=False` (GATE-SLIDE-1221, the entry's own building whose walls, not a deck, stand on the way out: Route 12's gate): any parts may be the ones on a
+    walked cell, and the slide must keep the building AT its entry (`reach(cover)`: it still covers the entry's face cell, so the door is not slid off its
+    warp) and off the cells of the buildings already placed (`taken`); the least slide that does all of this, as above."""
     kept = [p for p in parts if p['key'] in keep]
     low = min((v[1] for p in kept for _, tri in p['tris'] for v in tri), default=0.0)      # (every judgement on the whole building's lowest point, as porch_off's)
     cells_of = (lambda d_: area_rules.placed_box_cells(kept, src, d_, k, ground, fm, free, low=low, kx=kx, kz=kz, walked_only=walked_only)) if body else \
@@ -2642,8 +2646,10 @@ def slide_back(parts, keep, src, dst, k, ground, fm, free, door, walked_only=Tru
     if not body:
         front = [p for p in kept if beyond_door(p, door)]
         covered = set(area_rules.placed_cells(front, src, dst, k, ground, fm, free, low=low, walked_only=walked_only)[0]) if front else set()
-        if not set(cells) <= covered:
+        if front_only and not set(cells) <= covered:
             return None      # something else than the parts in front of the door is on a cell one walks on: no slide mends it
+    if door.get('opening') not in OUTWARD:
+        return None      # a door with no way out to slide along (a record without an opening) is not slid
     ox, oz = OUTWARD[door['opening']]
     steps = int(round((SLIDE_MAX if slide_max is None else slide_max) / SLIDE_STEP))
     for n in range(1, steps + 1):
@@ -2651,6 +2657,10 @@ def slide_back(parts, keep, src, dst, k, ground, fm, free, door, walked_only=Tru
         dst_s = (dst[0] - ox * s_, dst[1] - oz * s_)
         cells_s, dy_s = cells_of(dst_s)
         if not cells_s and not set(exits) & set(area_rules.covered_cells(kept, src, dst_s, k, ground, kx=kx, kz=kz, fm=fm)) and not on_water(kept, src, dst_s, k, ground, fm, kx, kz):
+            if not front_only:
+                cover_s = set(area_rules.covered_cells(kept, src, dst_s, k, ground, kx=kx, kz=kz, tall=True, fm=fm))
+                if (reach is not None and not reach(cover_s)) or cover_s & set(map(tuple, taken)):
+                    continue
             return dst_s, dy_s, s_
     return None
 
@@ -2659,6 +2669,25 @@ def on_water(parts, src, dst, k, ground, fm, kx=1.0, kz=1.0):
     """OB-5: whether any of a placed building stands on a water cell of the map (`W`)."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     return any(0 <= c[0] < w and 0 <= c[1] < h and fm['tiles'][c[1]][c[0]] == 'W' for c in area_rules.covered_cells(parts, src, dst, k, ground, kx=kx, kz=kz))
+
+
+def second_copy(models, cands, entry, fm, ground, taken=(), pinned=False):
+    """GATE-SLIDE-1221: a door of a building that another entry's copy of it stands at, and that copy stops short of this entry (Route 12's gate: one model gate,
+    two doors, FireRed's two warps six cells apart): the model's own building drawn once more from this door, when its own door's candidate (`cands[0]`) is
+    placed clean by place_building (no cell one walks on under it, slid back where its walls stood on them), still stands at this entry (`reaches`) and covers
+    no cell of `taken`, the buildings placed. Else None: the stand-in of today."""
+    if not cands or cands[0][2:3] != ('own',):
+        return None
+    quiet = lambda *a_, **k_: None
+    pl = place_building(models, cands[:1], entry, fm, ground, quiet, pinned=pinned, taken=taken)
+    if pl is None or pl['rec'] is not cands[0][0] or pl['door'] is not cands[0][1] or pl['cells'] or pl.get('cut'):
+        return None
+    parts = [p for p in building_parts(models, pl['rec'], pl['door']) if p['key'] in pl['keep']]
+    kx, kz = pl.get('axis') or (1.0, 1.0)
+    cover = set(area_rules.covered_cells(parts, pl['src'], pl['dst'], pl['scale'], ground, kx=kx, kz=kz, tall=True, fm=fm))
+    if not reaches(fm, entry, cover) or cover & set(map(tuple, taken)):
+        return None
+    return pl
 
 
 def porch_off(parts, keep, src, dst, k, ground, fm, free, door, walked_only=True):
@@ -2861,6 +2890,23 @@ def _place_building(models, cands, entry, fm, ground, log=print, pinned=False, t
         parts_f = [p for p in building_parts(models, item['rec'], item['door']) if p['key'] in item['keep']]
         return (order_i, set(area_rules.covered_cells(parts_f, item['src'], item['dst'], item['scale'], ground, kx=k_axes[0], kz=k_axes[1], fm=None if r15 else fm)), item)
 
+    def slid_own(rec, d, parts, keep, src, dst):
+        """OB-4 (ii), then GATE-SLIDE-1221: the entry's own building, which stands on a cell one walks on at every scale, slides back along its door's axis
+        (slide_back): first as before (only a deck in front of the door is on a walked cell), then whatever parts it is, kept at its entry and off the
+        buildings placed. The scales are tried from the largest: the slide comes after the scales (a building that fits by a smaller scale is placed as it was),
+        and the least slide at the largest scale it clears at wins."""
+        for front_only in (True, False):
+            for k in area_rules.BUILDING_SCALES:
+                keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'], walked_only=not r15)
+                slid = slide_back(parts, keep_k, src, dst, k, ground, fm, entry['cells'], d, walked_only=not r15, exits=way_out, front_only=front_only,
+                                  reach=lambda cv: reaches(fm, entry0, cv), taken=taken)
+                if slid:
+                    log(f'entry {entry["at"]} ({entry["kind"]}): building of {rec["name"]} {d["node"]} slides back {slid[2]} cell(s) along its door (scale {k}, OB-4 ii'
+                        f'{"" if front_only else ", GATE-SLIDE: its walls stood on cells one walks on, it still stands at its entry"}): '
+                        f'{"its deck" if front_only else "its walls"} stood on cells one walks on')
+                    return dict(rec=rec, door=d, keep=keep_k, scale=k, dy=slid[1], src=src, dst=slid[0], cells=[], shrunk=False)
+        return None
+
     for order_i, cand in enumerate(order()):
         rec, d = cand[0], cand[1]
         if side and not (own and cand is cands[0]) and d.get('opening') != side:
@@ -2959,16 +3005,17 @@ def _place_building(models, cands, entry, fm, ground, log=print, pinned=False, t
                         f'{pin_best["axis"]}) CUT by pieces over {pin_best["cells"]} (D-1152)')
                     return dict(pin_best, cells=[], cut=tuple(sorted(tuple(c) for c in pin_best['cells'])))      # (its own building, first: no choice)
             if own and cand is cands[0] and not base and not force:
-                # OB-4 (ii): its own building's deck in front of its door is the only thing on a walked cell: the building slides back (Bill's Sea Cottage)
-                for k in area_rules.BUILDING_SCALES:
-                    keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'], walked_only=not r15)
-                    slid = slide_back(parts, keep_k, src, dst, k, ground, fm, entry['cells'], d, walked_only=not r15, exits=way_out)
-                    if slid:
-                        log(f'entry {entry["at"]} ({entry["kind"]}): building of {rec["name"]} {d["node"]} slides back {slid[2]} cell(s) along its door (scale {k}, OB-4 ii): its deck stood on cells one walks on')
-                        return dict(rec=rec, door=d, keep=keep_k, scale=k, dy=slid[1], src=src, dst=slid[0], cells=[], shrunk=False)
+                # OB-4 (ii) and GATE-SLIDE-1221: its own building slides back along its door (Bill's Sea Cottage's deck; Route 12's gate's walls)
+                slid_fit = slid_own(rec, d, parts, keep, src, dst)
+                if slid_fit:
+                    return slid_fit
             log(f'entry {entry["at"]} ({entry["kind"]}): building of {rec["name"]} {d["node"]} covers {len((pin_best or best or {}).get("cells", [])) or "cells"} cell(s) one walks on after every uniform and pinned fit: STAND-IN for this building (D-595)'
                 f'{" " + str((pin_best or {}).get("cells", [])[:6]) if pin_best else ""}')
             continue
+        if own and cand is cands[0] and not base and not force:
+            slid_fit = slid_own(rec, d, parts, keep, src, dst)      # (GATE-SLIDE-1221: the same slide where the map is not pinned: no scale clears, the building slides back)
+            if slid_fit:
+                return slid_fit
         if own and cand is cands[0] and best is not None:
             log(f'entry {entry["at"]} ({entry["kind"]}): its own building keeps {len(best["cells"])} cell(s) one walks on under its walls at best scale {best["scale"]}: {best["cells"][:8]}')
         if best is not None and len(best['cells']) <= 1 and not landmark(entry):
@@ -4700,6 +4747,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         join_tried.add(t)
         return None
 
+    def second_copy_at(e, own):
+        if not md_list or not usable_door(fm, e):
+            return None
+        return second_copy(models, candidates(models, md_list, e, own, fm, owned_doors), e, fm, ground_final, occupied, north)
+
     def place_entry(e, final=False):
         own = next((md['own_doors'][tuple(e['at'])] for md in md_list if tuple(e['at']) in md['own_doors']), None)
         jp = join_plan(e) if own is not None else None      # BUG-70e70b97: this entry is half of a mirror join
@@ -4719,7 +4771,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # one, with its own door slab beside the first's) stands over it. SF-4f: when that building stands at the door; one that stops
         # short of a door one can go in by (Route 16's gates, three cells and one cell short of their east doors) leaves the door a
         # stand-in that stands at it, else the game's own pieces (BL-3283), and never a second copy.
-        mine_door, bound = own, False
+        mine_door, bound, second = own, False, None
         if own is not None and jp is None:
             theirs = building_of(models, *own)
             at_p = next((tile_p for rec_p, keep_p, tile_p in placed_buildings if rec_p is own[0] and theirs & keep_p), None)
@@ -4732,11 +4784,16 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     report['buildings'].append(dict(tile=list(e['at']), kind=e['kind'], model=own[0]['name'], door=own[1]['node'], scale=None, own=True,
                                                     shared=True, moved=None, shrunk=False, walls_on_walkable=[]))
                     return None
-                log(f'{mid}: entry {e["at"]} ({e["kind"]}): its door {own[1]["node"]} is on the building of entry {at_p}, which stops short of it: '
-                    f'a stand-in that stands at it, else as on next/0.17.0 (SF-4f)')
-                mine_door = None
+                second = second_copy_at(e, own)
+                if second is None:
+                    log(f'{mid}: entry {e["at"]} ({e["kind"]}): its door {own[1]["node"]} is on the building of entry {at_p}, which stops short of it: '
+                        f'a stand-in that stands at it, else as on next/0.17.0 (SF-4f)')
+                    mine_door = None
+                else:
+                    log(f'{mid}: entry {e["at"]} ({e["kind"]}): its door {own[1]["node"]} is on the building of entry {at_p}, which stops short of it: '
+                        f'a second copy of its own building stands at this door (GATE-SLIDE-1221)')
         cands = candidates(models, md_list or stand, e, mine_door, fm, owned_doors)
-        pl = dict(jp['pl']) if jp else (place_building(models, cands, e, fm, ground_final, log, pinned=north, taken=occupied) if cands else None)
+        pl = dict(jp['pl']) if jp else (second or (place_building(models, cands, e, fm, ground_final, log, pinned=north, taken=occupied) if cands else None))
         if pl is None and mine_door is not None:
             # SF-4c: nothing fits for a door of its own: drawn by a stand-in already drawn for another door of its building (Route 23's
             # (9, 154): its own gate fits only with walls on (9, 153), the way out; the gate stand-in of (8, 153) draws it)
@@ -7471,6 +7528,7 @@ def wet_unit_made(unit):
         wet_rules.record_tops(out, mid, maps_[mid], log=lines.append)
         riser_skirt.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # BUG-566bf2ad: the skirt under an open rim, the map's own files only
         cave_mouth.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # BUG-3d511dda: a cave mouth over the floor of an underground room is set into the wall
+        decal_late.apply(out, mid, log=lines.append)      # saffron-strips: the scenes' shadow decals lie on the ground the passes left (a vertex under it or over no ground made thin black lines)
         entry = json.load(open(path, encoding='utf-8'))[mid]
     finally:
         wet_rules.MANIFEST = 'scenery.json'
