@@ -188,3 +188,17 @@ def test_the_released_step_records_pallets_cells_for_the_walls_file_too():
     json.dump(dict(res=4, cover=[[0.25] * len(ms['route1']['tiles'][0]) for _ in ms['route1']['tiles']]), open(os.path.join(out, 'route1_height.json'), 'w'))
     f.released_body_cover(out, ms, log=lambda *_: None)
     assert {tuple(c) for c in json.load(open(os.path.join(out, 'pallet_height.json')))['no_cube']} == LAB_EAST
+
+
+def test_a_cell_with_a_drawn_stone_is_left_out_of_the_walls_file_so_the_game_stands_no_cube_under_it():
+    """stone-row-blocks: the game zeroes the cover of every cell of <map>_walls.json and stands its kit cube on a stone cell it has no cover for; a cell a
+    Let's Go rock (a mound) is drawn on has its stone, so no cube under it. A drawn piece of another kind, an undrawn fill and a cell with no fill stay."""
+    import tempfile
+    out = tempfile.mkdtemp()
+    cells = [(5, 19), (6, 19), (7, 19), (8, 19), (9, 19)]
+    json.dump({'cells': [list(c) for c in cells]}, open(os.path.join(out, 'route22_walls.json'), 'w'))
+    hj = {'fill': [dict(cell=[5, 19], kind='rock', drawn=True, mound=True), dict(cell=[6, 19], kind='rock', drawn=True),
+                   dict(cell=[7, 19], kind='rock', dropped=True), dict(cell=[8, 19], kind='fence', drawn=True)]}
+    left = f.walls_without_no_cube(out, 'route22', cells, hj)
+    assert left == [(7, 19), (8, 19), (9, 19)]
+    assert json.load(open(os.path.join(out, 'route22_walls.json'))) == {'cells': [[7, 19], [8, 19], [9, 19]]}
