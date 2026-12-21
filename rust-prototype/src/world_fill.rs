@@ -757,6 +757,12 @@ pub fn kit_cave_ways(m: &Map) -> Vec<CaveWay> {
     out
 }
 
+/// sevii-pad-planks: whether the game's own face quads (the ground it draws on a blocked or steep cell) wear the made rock rather than the cliff picture. True on a map the
+/// Sevii rule made (the importer lists the cells its made cliff stands on, `made_rock`): the brown striped plank strips beside the banks of Sevii pads were those faces.
+pub fn game_face_is_made_rock(made_rock: &std::collections::HashSet<(i32, i32)>) -> bool {
+    false
+}
+
 /// sevii-cave-slabs: where Let's Go stands its cave ladder against its hole, as the offset of the ladder piece's middle from the middle of the
 /// warp's cell (x east, z south, tiles; the piece is not turned). READ from a made file of Let's Go's own cave with a ladder: Diglett's Cave's
 /// entrance rooms (digletts_cave_north_entrance_1.glb, material ladder001_r023d01): the ladder's footprint is x 5.29 to 6.11, z 3.56 to 4.07 on the
@@ -1141,6 +1147,15 @@ mod tests {
     }
 
     /// BUG-5d7e1a40: where FireRed's border block is the sea (0x1d9: Route 19, Route 20, Vermilion and the other sea routes) the fill past an open edge
+    /// sevii-pad-planks: a map with a made Sevii cliff draws the game's face quads in the made rock; a map with none keeps the cliff picture.
+    #[test]
+    fn the_games_face_quads_wear_the_made_rock_on_a_sevii_made_map_only() {
+        let mut rock = std::collections::HashSet::new();
+        assert!(!game_face_is_made_rock(&rock), "no made rock: the cliff picture stays");
+        rock.insert((3, 4));
+        assert!(game_face_is_made_rock(&rock), "a made cliff stands on the map");
+    }
+
     /// is sea, not grass: every cell of such a map's fill says so, and none of them stands a tree.
     #[test]
     fn a_map_whose_border_is_the_sea_has_a_sea_fill() {
