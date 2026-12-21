@@ -123,6 +123,8 @@ pub struct Room {
     pub bare: Vec<Cell>,
     /// The room is drawn as one whole Let's Go scene (the S.S. Anne's deck): `scene_stands` says whether the import's census leaves no walkable cell of it without ground.
     pub scene: bool,
+    /// room-low-blocks (c): a room with no ceiling and no back wall (a roof): every wall cell is a parapet, never a full-height wall.
+    pub roof: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -148,7 +150,7 @@ fn parse_rooms(text: &str) -> Rooms {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|r| Room { map: s(&r["map"]), letsgo: s(&r["letsgo"]), building: s(&r["building"]), status: s(&r["status"]), released: r["released"].as_bool().unwrap_or(false), turned: r["turned"].as_bool().unwrap_or(false), scene: r["scene"].as_bool().unwrap_or(false), bare: r["bare"].as_array().into_iter().flatten().map(|c| Cell(c[0].as_i64().unwrap_or(-1) as i32, c[1].as_i64().unwrap_or(-1) as i32)).collect() })
+        .map(|r| Room { map: s(&r["map"]), letsgo: s(&r["letsgo"]), building: s(&r["building"]), status: s(&r["status"]), released: r["released"].as_bool().unwrap_or(false), turned: r["turned"].as_bool().unwrap_or(false), scene: r["scene"].as_bool().unwrap_or(false), roof: r["roof"].as_bool().unwrap_or(false), bare: r["bare"].as_array().into_iter().flatten().map(|c| Cell(c[0].as_i64().unwrap_or(-1) as i32, c[1].as_i64().unwrap_or(-1) as i32)).collect() })
         .collect();
     let corrections = v["corrections"]
         .as_array()
@@ -874,6 +876,34 @@ pub fn fitted_index(runs: &[[f32; 2]], want_w: f32, want_d: f32) -> Option<usize
     runs.iter().position(|r| (r[0] - want_w).abs() < FIT_MATCH && (r[1] - want_d).abs() < FIT_MATCH)
 }
 
+/// room-low-blocks (a): the cap of a ledge box in a built room, in the wall's own picture (never the plain WOOD colour): the box's rectangle a
+/// hair deeper, `LEDGE_CAP` higher, as a sill of the wall.
+pub const LEDGE_CAP: f32 = 0.04;
+pub fn ledge_caps(drawn: &[WallBox]) -> Vec<WallBox> {
+    drawn
+        .iter()
+        .filter(|b| b.height == LEDGE)
+        .map(|b| WallBox { rect: Rect { lo: [b.rect.lo[0], b.rect.lo[1] - 0.02], hi: [b.rect.hi[0], b.rect.hi[1] + 0.02] }, height: LEDGE + LEDGE_CAP })
+        .collect()
+}
+/// room-low-blocks (a): a stairs' first steps as one block to a run: the cells that touch along a row are one rectangle, as wide as the run, no gap.
+pub fn step_runs(cells: &[Cell]) -> Vec<Rect> {
+    let mut sorted: Vec<Cell> = cells.to_vec();
+    sorted.sort_by_key(|c| (c.1, c.0));
+    sorted.dedup();
+    let mut out: Vec<Rect> = Vec::new();
+    let mut i = 0;
+    while i < sorted.len() {
+        let mut j = i;
+        while j + 1 < sorted.len() && sorted[j + 1].1 == sorted[i].1 && sorted[j + 1].0 == sorted[j].0 + 1 {
+            j += 1;
+        }
+        let (a, b) = (sorted[i], sorted[j]);
+        out.push(Rect { lo: [a.0 as f32 - 0.5, a.1 as f32 - 0.5], hi: [b.0 as f32 + 0.5, b.1 as f32 + 0.5] });
+        i = j + 1;
+    }
+    out
+}
 /// The height of a solid cell's top in a room drawn as FireRed's blocks (a low cutaway block of `BLOCK_HIGH` and its 0.08 thick cap at
 /// 0.03 above it, presentation.rs): what a thing lying on a counter or a machine of such a room rests on.
 pub const BLOCK_HIGH: f32 = 0.55;
@@ -997,6 +1027,27 @@ pub fn stairs_warps_of<'a>(map: &'a Map, cells: &[Cell]) -> Vec<&'a Warp> {
 
 /// `plan` stops with a named error only for a stairs whose FireRed warps say both up and down (no room of FireRed's has one: the census test
 /// runs `plan` over every indoor map); a stairs with no such warp is set dressing.
+/// room-low-blocks (b): the foot-row cells that lie in a whole straight run: a maximal run of `foot` cells along a row that is bounded at both
+/// ends by a wall cell that is not itself a foot cell (the corner), with no doorway among them. `cells` are the cells considered.
+fn whole_foot_runs(cells: &[Cell], foot: &dyn Fn(Cell) -> bool, band: &dyn Fn(Cell) -> bool, opening: &dyn Fn(Cell) -> bool, in_bounds: &dyn Fn(Cell) -> bool) -> HashSet<Cell> {
+    let mut out = HashSet::new();
+    let feet: HashSet<Cell> = cells.iter().copied().filter(|c| band(*c) && foot(*c)).collect();
+    for &c in &feet {
+        if feet.contains(&Cell(c.0 - 1, c.1)) {
+            continue;
+        }
+        let mut run = vec![c];
+        while feet.contains(&Cell(run.last().unwrap().0 + 1, c.1)) {
+            run.push(Cell(run.last().unwrap().0 + 1, c.1));
+        }
+        let (before, after) = (Cell(c.0 - 1, c.1), Cell(run.last().unwrap().0 + 1, c.1));
+        let end = |e: Cell| in_bounds(e) && band(e) && !foot(e) && !opening(e);
+        if run.len() >= 2 && end(before) && end(after) && !run.iter().any(|r| opening(*r)) {
+            out.extend(run);
+        }
+    }
+    out
+}
 pub fn plan(map: &Map) -> Plan {
     let k = kinds();
     let w = map.width() as i32;
@@ -1116,6 +1167,11 @@ pub fn plan(map: &Map) -> Plan {
     let height = |c: Cell| {
         if (0..c.1.min(h)).any(|z| map.in_bounds(Cell(c.0, z)) && !band(Cell(c.0, z))) { WALL_LOW } else { WALL_HIGH }
     };
+    // room-low-blocks (b): a foot row's run of ledge cells that runs whole from one wall to the next with no piece, no doorway and no room cell in it
+    // (the League rooms, the Trainer Tower, the tunnel) is a straight wall: it stands forward as the wall it is, no ledge is left. A run with a piece or
+    // a gap in it keeps its flat wall and its ledge.
+    let roof = room(map).is_some_and(|r| r.roof);
+    let straight: HashSet<Cell> = whole_foot_runs(&cells, &foot, &band, &|c| name(c) == Some("exit opening"), &|c| map.in_bounds(c));
     for &c in &cells {
         if !band(c) {
             continue;
@@ -1124,7 +1180,8 @@ pub fn plan(map: &Map) -> Plan {
             out.openings.push(c);
             continue;
         }
-        let h = if foot(c) { LEDGE } else { height(c) };
+        let h = if foot(c) && !straight.contains(&c) { LEDGE } else { height(c) };
+        let h = if roof { WALL_LOW } else { h };
         out.walls.push(WallBox { rect: Rect::of_cell(c), height: h });
     }
     // RC-16: one mat per doorway, across the row inside its opening.
@@ -1433,6 +1490,12 @@ pub fn plan(map: &Map) -> Plan {
             out.door_cells.push(c);
             out.door_mats.push(vec![mat]);
             out.doors.push(Door { row: vec![c], mat: vec![mat], toward, framed: false });
+        }
+    }
+    // room-low-blocks (c): a roof's wall of any kind (the ring at the map's edge too) is a parapet.
+    if roof {
+        for b in out.walls.iter_mut() {
+            b.height = b.height.min(WALL_LOW);
         }
     }
     out
@@ -4217,6 +4280,54 @@ mod tests {
             }
         }
         assert_eq!(with_cupboard, 10, "the released rooms that have a cupboard");
+    }
+
+    /// room-low-blocks (c): a roof is no room of walls: every wall cell of the Trainer Tower's and the Celadon roofs is a parapet, none is full height or a ledge.
+    #[test]
+    fn a_roof_has_parapets_only() {
+        let w = world();
+        for source in ["TrainerTower_Roof", "CeladonCity_DepartmentStore_Roof", "CeladonCity_Condominiums_Roof"] {
+            let m = w.maps.iter().find(|m| m.source == source).unwrap_or_else(|| panic!("no {source}"));
+            assert!(room(m).is_some_and(|r| r.roof), "{source} is flagged a roof");
+            let p = plan(m);
+            assert!(!p.walls.is_empty());
+            assert!(p.walls.iter().all(|b| b.height <= WALL_LOW + 1e-6), "{source}: {:?}", p.walls.iter().map(|b| b.height).fold(0f32, f32::max));
+        }
+        let other = w.maps.iter().find(|m| m.source == "PalletTown_PlayersHouse_2F").unwrap();
+        assert!(!room(other).unwrap().roof && plan(other).walls.iter().any(|b| b.height == WALL_HIGH), "an ordinary room keeps its full walls");
+    }
+    /// room-low-blocks (b): a foot row's run of ledge cells that goes whole from one wall to the next, with no piece, no doorway and no gap, stands
+    /// forward as a wall (no ledge); a run with a gap (a piece's cell) or a doorway in it, or one that ends on the room, keeps its ledge.
+    #[test]
+    fn a_whole_straight_run_of_the_foot_row_has_no_ledge_and_a_run_with_a_piece_in_it_keeps_it() {
+        // row 1: x 0 and 9 are the corners (walls under walls: not foot); 1..=8 are foot cells; the cell at `gap` is a piece's (not band).
+        let foot_cells = |gap: Option<i32>, door: Option<i32>| {
+            let cells: Vec<Cell> = (0..10).map(|x| Cell(x, 1)).collect();
+            let foot = move |c: Cell| c.1 == 1 && (1..=8).contains(&c.0);
+            let band = move |c: Cell| c.1 == 1 && Some(c.0) != gap;
+            let opening = move |c: Cell| Some(c.0) == door && c.1 == 1;
+            let in_bounds = |c: Cell| (0..10).contains(&c.0) && (0..4).contains(&c.1);
+            whole_foot_runs(&cells, &foot, &band, &opening, &in_bounds)
+        };
+        assert_eq!(foot_cells(None, None).len(), 8, "corner to corner with nothing in it: all eight cells stand forward");
+        assert!(foot_cells(Some(4), None).is_empty(), "a piece in the run: its two halves keep the ledge (a piece ends each of them)");
+        assert!(foot_cells(None, Some(4)).is_empty(), "a doorway in the run");
+    }
+    /// room-low-blocks (a): the cap of a ledge is a block in the wall's own picture, never the plain WOOD colour: one per ledge box, a hair deeper.
+    #[test]
+    fn a_ledge_has_a_cap_in_the_walls_picture_and_a_full_wall_has_none() {
+        let boxes = [WallBox { rect: Rect::of_cell(Cell(3, 1)), height: LEDGE }, WallBox { rect: Rect::of_cell(Cell(4, 1)), height: WALL_HIGH }];
+        let caps = ledge_caps(&boxes);
+        assert_eq!(caps.len(), 1);
+        assert!((caps[0].height - (LEDGE + LEDGE_CAP)).abs() < 1e-6 && caps[0].rect.size()[1] > 1.03 && caps[0].rect.covers(Cell(3, 1)) > 0.99);
+    }
+    /// room-low-blocks (a): the first steps of a stairs are one block to a run, as wide as the run.
+    #[test]
+    fn the_first_steps_are_one_block_to_a_run() {
+        let runs = step_runs(&[Cell(5, 3), Cell(4, 3), Cell(9, 3), Cell(4, 5)]);
+        assert_eq!(runs.len(), 3, "{runs:?}");
+        assert_eq!(runs[0].lo, [3.5, 2.5]);
+        assert_eq!(runs[0].hi, [5.5, 3.5], "two cells side by side: one block two wide, no gap");
     }
 
     /// Red's room, read against FireRed's own picture (research/furniture-work/rooms/PalletTown_PlayersHouse_2F.png).
