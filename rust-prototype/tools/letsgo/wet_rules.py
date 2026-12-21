@@ -901,7 +901,7 @@ def bed_picture_first(names):
 NEAR_RING = 1.5     # BANK-RING K3: a pond's own bank material is the commonest steep one within this many cells of its water
 
 
-ISLAND_FLOORS = ('sevii_floor_sand', 'sevii_floor_rock', 'sevii_floor_path', 'sevii_floor_grass')     # island-flat-bank: the order a cliffless made island's bank and bed take their picture
+ISLAND_FLOORS = ('sevii_floor_sand', 'sevii_floor_rock', 'sevii_floor_path')     # island-flat-bank: the order a cliffless made island's bank and bed take their picture (never grass: an island of grass alone keeps none, test_sevii_bank)
 
 
 def bank_material(files, top_level, bed=False, island=False, near=None, no_props=False):
@@ -954,7 +954,7 @@ def bank_material(files, top_level, bed=False, island=False, near=None, no_props
     if not seen and island:
         seen, src = island_seen, island_src
     if not seen and island and own_flat:
-        # island-flat-bank (Water Labyrinth): a made island with no cliff piece has no steep triangle at all: its own flat floor is the picture, sand, else rock, else path, else grass
+        # island-flat-bank (Water Labyrinth): a made island with no cliff piece has no steep triangle at all: its own flat floor is the picture, sand, else rock, else path (never grass)
         pick = next(m for m in ISLAND_FLOORS if m in own_flat)
         seen, src = collections.Counter({pick: 1}), own_flat
     cliffy = bool(seen) and seen.most_common(1)[0][0].startswith(('cliff', 'sevii_cliff'))
