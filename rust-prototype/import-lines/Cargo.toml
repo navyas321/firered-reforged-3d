@@ -1,0 +1,10 @@
+[package]
+name = "fr3d-import-lines"
+version.workspace = true
+edition = "2024"
+# The tables behind the game's start-up lines about the player's own game files (Setup's recipe rows and what an install holds). Small on purpose: its
+# tests compile in seconds, not with the game's graphics (a Python-only pull request that adds a Setup row runs `cargo test -p fr3d-import-lines`).
+build = "build.rs"
+
+[dependencies]
+serde_json = "1"
