@@ -372,6 +372,14 @@ def WATER_SHEET(own):
     return scenery_kinds.kind(own) == 'water'
 
 
+def cut_water_over(files, cells):
+    """sea-past-edge: a map's own water sheet (and its waves) past its edge goes over every cell of `cells` (the cells a neighbour draws itself, over_neighbour.levels),
+    whatever the heights: two maps' files are in their own frames, and a height test left Route 19's sea (a Let's Go sheet that runs 17 tiles past the map's north
+    edge) over Fuchsia's plaza as a see-through blue sheet. A rock named for the sea and every other piece stay (`kinds`). Returns the number of triangles dropped or cut."""
+    over = {c: float('-inf') for c in cells}
+    return sum(cut_ground(f, over, WATER_SHEET, kinds={gf2glb.KIND_WATER, gf2glb.KIND_WAVE}) for f in files) if over else 0
+
+
 def drawn_past(files, w, h):
     """The cells past the edge of a w x h map on which its files draw anything but water (a triangle's middle)."""
     out = set()
