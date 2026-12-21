@@ -455,6 +455,9 @@
    "class": "piece",
    "letsgo": [
     "machine"
+   ],
+   "kit": [
+    "buildmodel/pc_machine:machine"
    ]
   },
   "records machine": {
