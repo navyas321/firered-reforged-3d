@@ -306,7 +306,6 @@
   {"map": "PokemonLeague_LancesRoom", "at": [2, 5], "piece": "t010champ/t010champ05_00:champ05_pole00", "why": "0.17.1: the room's own pole stands for the dragon statues"},
   {"map": "PokemonLeague_ChampionsRoom", "at": [4, 15], "piece": "t010champ/t010champ06_00:stage_pillar_00", "why": "0.17.1: the whole pillar part (the lump was flat)"},
   {"map": "IndigoPlateau_PokemonCenter_1F", "at": [17, 9], "piece": "r025r01/r025r0101_00:pc01_1", "why": "0.17.1: the Center's PC is a real computer with its desk, as the Cerulean Center's"},
-  {"map": "IndigoPlateau_PokemonCenter_2F", "at": [12, 3], "piece": "t007r06/t007r0601_00:machine#0", "why": "0.17.1: the upper floor's records machine is what Viridian's upper floor has"},
   {"map": "ViridianCity_PokemonCenter_1F", "at": [11, 1], "piece": "r025r01/r025r0101_00:pc01_1", "why": "0.17.2: the Center's PC is the Cerulean Center's: the real computer with its desk (the owner called it great), in every Center"},
   {"map": "PewterCity_PokemonCenter_1F", "at": [11, 1], "piece": "r025r01/r025r0101_00:pc01_1", "why": "0.17.2: the Center's PC is the Cerulean Center's: the real computer with its desk (the owner called it great), in every Center"},
   {"map": "Route4_PokemonCenter_1F", "at": [11, 1], "piece": "r025r01/r025r0101_00:pc01_1", "why": "0.17.2: the Center's PC is the Cerulean Center's: the real computer with its desk (the owner called it great), in every Center"},
