@@ -185,9 +185,19 @@ def placed(entry, plan_piece, kind_class, glb_dir, cache, world_map=None, plan_p
     tx, tz = (x0 + x1) / 2, (z0 + z1) / 2
     tiles = None
     if art.get("repeat") and kind_class == "piece":
-        nw, nd = max(1, round(want_w / max(size[0], 0.01))), max(1, round(want_d / max(size[2], 0.01)))
-        sx, sz = min(1.0, want_w / nw / max(size[0], 0.01)), min(1.0, want_d / nd / max(size[2], 0.01))
-        tiles = (nw, nd, want_w, want_d, size)
+        # ROOM-PIECES K5 (rooms.rs run_layout): whole pieces at true size along the run, centred; the older slot layout where not one whole piece fits.
+        along_x = want_w >= want_d
+        la, lb, pa, pb = (want_w, want_d, size[0], size[2]) if along_x else (want_d, want_w, size[2], size[0])
+        na = int((la + 0.02) // max(pa, 0.01))
+        if na >= 1:
+            nb = max(1, round(lb / max(pb, 0.01)))
+            sb = min(1.0, lb / nb / max(pb, 0.01))
+            (nw, nd, sx, sz) = (na, nb, 1.0, sb) if along_x else (nb, na, sb, 1.0)
+            tiles = (nw, nd, want_w, want_d, size, True)
+        else:
+            nw, nd = max(1, round(want_w / max(size[0], 0.01))), max(1, round(want_d / max(size[2], 0.01)))
+            sx, sz = min(1.0, want_w / nw / max(size[0], 0.01)), min(1.0, want_d / nd / max(size[2], 0.01))
+            tiles = (nw, nd, want_w, want_d, size, False)
     else:
         sx, sz = min(1.0, want_w / max(size[0], 0.01)), min(1.0, want_d / max(size[2], 0.01))
     if plan_piece.get("against_wall"):
@@ -212,8 +222,10 @@ def piece_cover(entry, plan_piece, kind_class, glb_dir, cache, blocked, world_ma
         return {}
     if tiles is None:
         return footprint(tris, tx, tz, rot, sx, sz, cells)
-    nw, nd, want_w, want_d, size = tiles
-    cw, cd = want_w / nw, size[2] * sz
+    nw, nd, want_w, want_d, size, exact = tiles
+    cw, cd = (size[0] * sx, size[2] * sz) if exact else (want_w / nw, size[2] * sz)
+    if exact:
+        want_w = nw * cw          # K5: whole pieces centred on the run (rooms.rs: `local` = (i + 0.5) * piece - n * piece / 2)
     cs, sn = math.cos(rot), math.sin(rot)
     out = {c: 0.0 for c in cells}
     used_d = nd * cd

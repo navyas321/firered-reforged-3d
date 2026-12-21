@@ -1,0 +1,10 @@
+{
+  "id": "a-model-fence-along-a-fence-row-is-its-only-fence",
+  "areas": [
+    "celadon", "cerulean", "fuchsia", "pallet", "route10", "route11", "route12", "route13", "route14", "route15", "route16", "route18", "route2",
+    "route22", "route23", "route24", "route25", "route3", "route4", "route5", "route6", "route8", "route9", "safari_zone_east", "saffron", "vermilion", "viridian"
+  ],
+  "changes": "Where Let's Go's own fence runs along FireRed's fence row (within a cell of it, beside most of its length), that row's cells are covered by it: the importer's cross boards and the game's own white pickets are no longer laid beside it, so one fence stands there (Route 4's sloped rails no longer cross a second, stepped fence).",
+  "gains": "one fence, Let's Go's own, along each fence row it runs beside, with no second line of pickets across it",
+  "at": "1.3.1"
+}

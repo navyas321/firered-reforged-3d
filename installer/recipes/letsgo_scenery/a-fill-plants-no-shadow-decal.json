@@ -1,0 +1,9 @@
+{
+  "id": "a-fill-plants-no-shadow-decal",
+  "areas": [
+    "saffron_connection", "saffron", "viridian_forest"
+  ],
+  "changes": "A tree's ground shadow was joined to its tree, and a shadow with no trunk near was planted as a tree of its own: about sixty small shadow pictures, each of a hundred small triangles, lay in the fill beside Saffron's road and drew black squares and a dotted line. A thing a fill plants carries no shadow picture now.",
+  "gains": "no black squares on Saffron connection's road, and no dotted edge of the big shadow there",
+  "at": "1.3.1"
+}

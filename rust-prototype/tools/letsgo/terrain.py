@@ -111,11 +111,13 @@ STAND_TOL = 0.05      # a tile: how far the model's own surface may stand off th
 STAND_NORMAL = 0.5    # the y of a unit normal from which a face is stood on (a ramp), not a wall
 
 
-def stood_on(m, root, width, height, res, grid, offset=0.0, tol=STAND_TOL, cave=False):
+def stood_on(m, root, width, height, res, grid, offset=0.0, tol=STAND_TOL, cave=False, soil=None):
     """holes-paving: the samples (a boolean grid, rows of the map's sample grid) that a model's own up-facing ground surface (what `heightmap` is made of: ground,
     paving, rock outside a cave; never a roof, a prop's top or a deck) covers at the height the game walks on there: `grid` (the game's height of each sample)
     within `tol` of the surface's height + `offset` (the model's move onto the map). Such a sample is no hole: the model's surface stays and the game lays no
-    ground (no grass, no terrace face) over it. A prop's fill is no ground (SF-5c). Not for a cave (its floor is bent or levelled by its own rules)."""
+    ground (no grass, no terrace face) over it. A prop's fill is no ground (SF-5c). Not for a cave (its floor is bent or levelled by its own rules).
+    route4-ground: `soil(x, z)` (ground_pictures.path_weight of the map) over 0 is where the game lays a path's dirt: a lawn (scenery_kinds.is_grass) there covers
+    nothing, so the sample stays the game's (FireRed's cell decides the picture, D-1007); paving and stone cover whatever the cell."""
     tx, tz, s = root
     W, H = width * res, height * res
     out = [[False] * W for _ in range(H)]
@@ -129,6 +131,7 @@ def stood_on(m, root, width, height, res, grid, offset=0.0, tol=STAND_TOL, cave=
             name = m['materials'][poly['material']]['name'] or ''
             if not is_ground(name, cave) or _statue(m, grp, name):
                 continue
+            lawn = soil is not None and scenery_kinds.is_grass(name.split('|')[0])
             f = poly['faces']
             for t in range(0, len(f) - 2, 3):
                 if f[t] in fill:
@@ -137,6 +140,8 @@ def stood_on(m, root, width, height, res, grid, offset=0.0, tol=STAND_TOL, cave=
                 if signed_normal_y((a, b, c)) < STAND_NORMAL:
                     continue
                 for j, i, y in cover(a, b, c, res, W, H):
+                    if lawn and soil(((i + 0.5) / res) - 0.5, ((j + 0.5) / res) - 0.5) > 0.0:
+                        continue
                     if abs(grid[j][i] - (y + offset)) <= tol:
                         out[j][i] = True
     return out
@@ -452,6 +457,23 @@ def wall_cells(m, root, cells):
                 for c in want - out:
                     if _holds(tri, c[0], c[1]):
                         out.add(c)
+    return out
+
+
+def cliff_triangles(m, root, prefix):
+    """ledge-face-seen: the triangles ((x, y, z) points, in tiles) of the model `m` (at `root`) whose material is named `prefix`... (Let's Go's cliff pieces), as the
+    scene written from it will hold them: the ledge cells a piece covers are known before the ground is shaped (`ledge_rule.spanning_ledge_cells`)."""
+    tx, tz, s = root
+    out = []
+    for grp in m['groups']:
+        mesh = m['meshes'][grp['mesh']]
+        n, cols = decode_vertices(mesh)
+        for poly in mesh['polys']:
+            if not (m['materials'][poly['material']]['name'] or '').startswith(prefix):
+                continue
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                out.append([(cols[0][v][0] * s + tx, cols[0][v][1] * s, cols[0][v][2] * s + tz) for v in f[t:t + 3]])
     return out
 
 

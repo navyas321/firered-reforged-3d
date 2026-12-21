@@ -860,16 +860,24 @@ class Rules(unittest.TestCase):
         self.assertNotIn("shelf", t["display case"]["letsgo"])
 
     def test_rc19_a_repeated_kind_is_whole_pieces_none_squeezed_below_half(self):
-        # RC-19 (i), numbers worked by hand. A bookcase 1.5 wide, 0.65 deep (a 150 x 65 footprint), on 2.92 x 0.92 cells:
-        # 2.92 / 1.5 = 1.95 -> 2 pieces across, 0.92 / 0.65 = 1.4 -> 1 row; across, 2 x 1.5 = 3.0 on 2.92 squeezes each to
-        # 2.92 / 3.0 = 0.973; deep, 0.65 fits (1.0).
+        # RC-19 (i), numbers worked by hand, as changed by ROOM-PIECES K5 (decided 12-21): the reason of this test stands (no piece is squeezed under half), and
+        # the new rule keeps more of it: along the run no piece is squeezed at all. N = floor(run / piece) whole pieces at true size, centred; what is left of the
+        # run is the plan's bare cells (the kind's bar or the wall picture's block). Only where not one whole piece fits along the run the old rule stays.
+        # A bookcase 1.5 wide, 0.65 deep (a 150 x 65 footprint), on 2.92 x 0.92 cells: 2.92 / 1.5 = 1.95 -> ONE piece at 1.0 (the old rule laid two
+        # squeezed to 0.973), 0.92 / 0.65 = 1.4 -> 1 row, which fits (1.0).
         R = self.R
         sx, sz, fits, nw, nd = R.repeat_squeeze(([0, 150], [0, 100], [0, 65]), 0, (2.92, 0.92))
-        self.assertEqual((round(sx, 3), sz, fits, nw, nd), (0.973, 1.0, True, 2, 1))
+        self.assertEqual((sx, sz, fits, nw, nd), (1.0, 1.0, True, 1, 1))
         # The same piece as Let's Go made it turned a quarter (65 along x, 150 along z): the quarter turn swaps its sides first.
         sx, sz, fits, nw, nd = R.repeat_squeeze(([0, 65], [0, 100], [0, 150]), 1, (2.92, 0.92))
-        self.assertEqual((round(sx, 3), sz, fits, nw, nd), (0.973, 1.0, True, 2, 1))
-        # A 3.8 wide case on one 0.92 cell: one piece, squeezed to 0.92 / 3.8 = 0.242: not a fit (it is passed over).
+        self.assertEqual((sx, sz, fits, nw, nd), (1.0, 1.0, True, 1, 1))
+        # A run of 6.92 x 0.92 on a 1.82 x 0.92 piece (K5's test 7): three pieces, none squeezed; the 1.46 left is bare cells.
+        sx, sz, fits, nw, nd = R.repeat_squeeze(([0, 182], [0, 100], [0, 92]), 0, (6.92, 0.92))
+        self.assertEqual((sx, sz, fits, nw, nd), (1.0, 1.0, True, 3, 1))
+        # Across the run RC-11j's squeeze stays: 1.16 deep on 0.92 is 0.793.
+        sx, sz, fits, nw, nd = R.repeat_squeeze(([0, 182], [0, 100], [0, 116]), 0, (6.92, 0.92))
+        self.assertEqual((sx, round(sz, 3), fits, nw, nd), (1.0, 0.793, True, 3, 1))
+        # A 3.8 wide case on one 0.92 cell: not one whole piece fits, so the old rule: one piece squeezed to 0.92 / 3.8 = 0.242: not a fit (it is passed over).
         sx, sz, fits, nw, nd = R.repeat_squeeze(([0, 380], [0, 100], [0, 90]), 0, (0.92, 0.92))
         self.assertEqual((round(sx, 3), fits, nw, nd), (0.242, False, 1, 1))
 
@@ -939,11 +947,13 @@ class Rules(unittest.TestCase):
         dead = [(c["map"], c["at"], self.R.fr_kind_at(world[c["map"]], table, c["at"], corrections, c["map"])) for c in rows
                 if self.R.fr_kind_at(world[c["map"]], table, c["at"], corrections, c["map"]) not in {p["kind"] for p in plans.get(c["map"], [])}]
         self.assertEqual(dead, [], "hand rows whose cell's kind the room's plan does not lay: never read")
-        # D-1285: 86 -> 68: the 18 rows that copied a lab rack in as every Center's healing machine are gone (the field kit's machine is the rule's pick).
-        # (+1: Oak's Lab's own machine by hand over its pin, D-1285; +1: its own window by hand over its pin, D-1290.)
-        # D-1288: 70 -> 69: Indigo Plateau's Center 2F's row that copied a lab rack in as its records machine is gone (the PC on its desk is the rule's pick).
-        # G22 (the Pewter Museum): 69 -> 71: its stairs up by hand (the building's own flight) and its chair by hand (a quarter turn); its counter row was already one.
-        self.assertEqual(len(rows), 71)
+        # What the census guarded was never the number: each hand row names a room that is built (a room of rooms.json with no status) and a cell of
+        # its map, once (two rows on one cell fight), and its kind is laid by the plan (the check above). A new row needs no count changed.
+        built = {r["map"] for r in load("rooms.json")["rooms"] if not r.get("status")}
+        self.assertEqual([c["map"] for c in rows if c["map"] not in built], [], "a hand row of a room that is not built is never read")
+        seen = [(c["map"], tuple(c["at"])) for c in rows]
+        self.assertEqual(sorted(k for k in set(seen) if seen.count(k) > 1), [], "two piece rows on one cell")
+        self.assertEqual([c["at"] for c in rows if not (0 <= c["at"][0] < len(world[c["map"]]["tiles"][0]) and 0 <= c["at"][1] < len(world[c["map"]]["tiles"]))], [], "a row off its map")
         self.assertNotIn(("SSAnne_1F_Corridor", [1, 7]), [(c["map"], c["at"]) for c in rows])
 
     def test_the_ss_anne_kitchens_counter_fits_each_of_its_counters_at_half_or_more(self):

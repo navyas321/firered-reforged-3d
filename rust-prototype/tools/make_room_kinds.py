@@ -55,7 +55,7 @@ PIECE = {
     "cupboard": ["shelf"], "kitchen": ["kitchen", "kitchenset"], "shelf": ["shelf"],
     "statue": ["statue"], "wireless monitor": ["machine", "pc"], "display case": ["showcase"],
     "gym statue": ["statue"], "computer": ["pc", "machine"], "desk": ["desk", "table"],
-    "first-aid box": ["box"], "healing machine": ["machine"], "records machine": ["machine", "pc"],
+    "first-aid box": [], "healing machine": ["machine"], "records machine": ["machine", "pc"],
     "drinks fridge": ["vendingmachine", "icebox"], "bed": ["bed", "pokebed"], "chair": ["chair", "sofa"],
     "dresser": ["shelf", "box"], "game console": ["switch"], "lab machine": ["machine", "machinery"],
     "space shuttle": ["spaceshuttle", "shuttle"], "fridge": ["icebox"], "sofa": ["sofa"], "bin": ["dustbox", "trash"],
@@ -99,6 +99,9 @@ KIT = {"rock": ["buildmodel/kairiki_rock"], "healing machine": ["buildmodel/pc_m
 # Let's Go has no first-aid box of its own (nothing by that name in a Center or Mart model; the kit's names are hashed): nothing is drawn on its counter cell;
 # the records machine and the wireless monitor are the PC on its desk the 1F PC is (the part of Bill's PC that the owner called great).
 PC_ON_DESK = "r025r01/r025r0101_00:pc01_1+bm_desk02_1"
+# ROOM-PIECES K7: the one piece a kind is named for, searched right after the room's own model and the kit's: the Centers' computer on its desk, for a room with none of its own.
+# (The first-aid box has no word above: Let's Go draws none outside a Center, so nothing is drawn.)
+NAMED = {"PC": [PC_ON_DESK], "computer": [PC_ON_DESK]}
 SCOPED = {"monitor": {"PokemonCenter": {"kit": ["buildmodel/pc_machine:com_pc_display"]}},
           "first-aid box": {"PokemonCenter": {"none": True}},
           "records machine": {"PokemonCenter": {"piece": PC_ON_DESK}},
@@ -255,6 +258,8 @@ def make(names, root):
         kinds[kind]["plain"] = rooms
     for kind, pieces in KIT.items():
         kinds[kind]["kit"] = pieces
+    for kind, pieces in NAMED.items():
+        kinds[kind]["named"] = pieces      # ROOM-PIECES K7
     for kind, rooms in SCOPED.items():
         kinds[kind]["in"] = rooms
     for kind in REPEAT:

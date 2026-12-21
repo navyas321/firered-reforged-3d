@@ -67,6 +67,9 @@ const F_HEDGE: u32 = 268435456;
 /// The material is drawn with its picture read from the bottom (`picture_turn`, v -> 1 - v): Rust only, the shader never reads it; the scene
 /// animation (scene_anim.rs) reads it so a moving picture keeps its turn.
 const F_V_TURNED: u32 = 536870912;
+/// The importer's made rock worn as the plain glTF material wore it (`fade_made_rock`): the camera-line fade reaches it and nothing else of the field look does,
+/// not F_ON's gain and rim, not SWEET SCENT's red, not the weather's shade, and `toggle` leaves it alone.
+const F_PLAIN: u32 = 1 << 30;
 /// Whether a Let's Go shader is the hedge's (FieldTreeShader01). A broadleaf tree (04, 05), a conifer (02) and the grass cards are not.
 fn is_hedge(shader: &str) -> bool {
     shader == "FieldTreeShader01"
@@ -709,13 +712,17 @@ pub(super) fn hold_textures(
     let count_ms = t_count.elapsed().as_secs_f32() * 1000.;
     let t_take = std::time::Instant::now();
     let (mut asked, mut files) = (0usize, 0usize);
+    // PAUSE-LEFT-1221 section 6.1: which part of the take holds the time (the asset server's lock is the suspect), named in the `parts` line.
+    let (mut clean_ms, mut again_ms) = (0f32, 0f32);
     *tick += 1;
+    let t_clean = std::time::Instant::now();
     if *tick % 120 == 0 {
         let live: HashSet<String> = held_files(&residency, all_roots.iter().map(|r| &r.0));
         held.files.retain(|f, _| live.contains(f));
         held.waiting.retain(|f| live.contains(f));
         held.keep_roots(&server, &HashSet::new(), Some(&live));
         held.infos.forget_failed(&live);
+        clean_ms = t_clean.elapsed().as_secs_f32() * 1000.;
     }
     for (f, file) in held.files.iter_mut() {
         if file.tex.iter().all(Option::is_some) {
@@ -742,12 +749,14 @@ pub(super) fn hold_textures(
         // GLB_TRIES.
         if file.again.take().is_none() && file.needed && file.tries < GLB_TRIES {
             file.tries += 1;
+            let t_again = std::time::Instant::now();
             file.again = Some(crate::models::load_glb(&server, f.clone().into()));
+            again_ms += t_again.elapsed().as_secs_f32() * 1000.;
         }
     }
     let total = t_count.elapsed().as_secs_f32() * 1000.;
     if total > 3. {
-        eprintln!("[SLOW] t={:.3} hold_textures parts: counting {counted} new files {count_ms:.1} ms, taking {asked} textures of {files} files {:.1} ms", super::stutter_smoke::seconds(), t_take.elapsed().as_secs_f32() * 1000.);
+        eprintln!("[SLOW] t={:.3} hold_textures parts: counting {counted} new files {count_ms:.1} ms, taking {asked} textures of {files} files {:.1} ms (lookups {:.1}, second read {again_ms:.1}, clean {clean_ms:.1})", super::stutter_smoke::seconds(), t_take.elapsed().as_secs_f32() * 1000., (t_take.elapsed().as_secs_f32() * 1000. - again_ms - clean_ms).max(0.));
     }
 }
 
@@ -1089,6 +1098,138 @@ pub(super) fn swap(
         }
         if flame_masked(kind, flags) {
             c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+        }
+    }
+}
+
+/// The importer's own made rock (stand_in.py: the Sevii islands' and the caves' wall, its flat top, a ledge, a cliff side): glTF materials with NO
+/// extras.lg, so `swap` never sees them and the camera-line fade never reached them. A cave wall's flat top lay whole between the camera and RED
+/// (BUG cave-wall-top-hides-you: Altering Cave (5,3), Diglett's Cave (6,3) (6,4)). The floors (`sevii_floor*`) are never between them and stay plain.
+pub(super) fn is_made_rock(material: &str) -> bool {
+    matches!(material, "sevii_wall" | "sevii_wall2" | "sevii_top" | "sevii_ledge") || material.strip_prefix("sevii_cliff_").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The made rock takes a field material of kind 0 with the flag F_PLAIN and nothing else, over its own StandardMaterial unchanged (colour, roughness, normal, UV
+/// transform, sidedness, alpha mode): lit by the same `apply_pbr_lighting`, with no rim, gain, scent or weather shade, so it draws as it did, and the fade (S-12) thins it like any wall.
+pub(super) fn fade_made_rock(
+    mut c: Commands,
+    meshes: Query<(Entity, &MeshMaterial3d<StandardMaterial>, &bevy::gltf::GltfMaterialName), (Without<GltfMaterialExtras>, Without<LgSeen>, Without<LgUnswappable>)>,
+    standard: Res<Assets<StandardMaterial>>,
+    mut field: ResMut<Assets<FieldMaterial>>,
+    fade_buffer: Res<FadeBuffer>,
+    mut cache: Local<HashMap<AssetId<StandardMaterial>, Handle<FieldMaterial>>>,
+) {
+    for (entity, material, name) in &meshes {
+        if !is_made_rock(&name.0) {
+            continue;
+        }
+        let handle = match cache.get(&material.0.id()) {
+            Some(h) => h.clone(),
+            None => {
+                let Some(base) = standard.get(&material.0) else { continue };
+                let handle = field.add(FieldMaterial {
+                    base: base.clone(),
+                    extension: LgExt {
+                        p: LgParams {
+                            kind: 0,
+                            flags: F_PLAIN,
+                            discard: 0.,
+                            light_ref: LIGHT_REF,
+                            shadow: Vec4::ONE,
+                            rim_color: Vec4::ONE,
+                            rim: Vec4::ZERO,
+                            base: Vec4::ONE,
+                            deep: Vec4::new(0., 0., 0., 1.),
+                            scroll_a: Vec4::ZERO,
+                            scroll_b: Vec4::ZERO,
+                            tune: TUNE,
+                            white: Vec4::ZERO,
+                            stripe: Vec4::ZERO,
+                            stripe_field: Vec4::ZERO,
+                            stripe_edge: Vec4::ZERO,
+                            stripe_middle: Vec4::ZERO,
+                        },
+                        fade: fade_buffer.0.clone(),
+                        ..default()
+                    },
+                });
+                cache.insert(material.0.id(), handle.clone());
+                handle
+            }
+        };
+        c.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle), LgSeen));
+    }
+}
+
+/// FILL-SEA-LOOK-1221: the water each map's own made files draw, by map: the field material of its sea sheet (`<map>_water.glb`: waves and tint) and the plain
+/// material of its sea bed (`<map>_bed.glb`: the sand the water is seen over). The sea laid past a map's edge (`presentation::OuterWater`) wears these, so it is the
+/// map's own water, not a plain colour; a map whose made water is not drawn (scenery off, or no such file) has none here and keeps the colour.
+#[derive(Resource, Default)]
+pub(super) struct MadeWater {
+    sea: HashMap<String, Handle<FieldMaterial>>,
+    bed: HashMap<String, Handle<StandardMaterial>>,
+}
+impl MadeWater {
+    pub(super) fn sea_of(&self, map: &str) -> Option<&Handle<FieldMaterial>> {
+        self.sea.get(map)
+    }
+    pub(super) fn bed_of(&self, map: &str) -> Option<&Handle<StandardMaterial>> {
+        self.bed.get(map)
+    }
+}
+/// The map and the kind of a made water file: `letsgo/route20_water.glb` is the sea sheet of `route20` (false), `..._bed.glb` its bed (true).
+pub(super) fn water_file(path: &str) -> Option<(&str, bool)> {
+    let name = path.rsplit(['/', '\\']).next()?.strip_suffix(".glb")?;
+    name.strip_suffix("_water").map(|m| (m, false)).or_else(|| name.strip_suffix("_bed").map(|m| (m, true)))
+}
+/// Notes the material of each made sea sheet and bed as `swap` gives it (first one of a map's file wins).
+pub(super) fn record_made_water(
+    new: Query<(Entity, Option<&MeshMaterial3d<FieldMaterial>>, Option<&MeshMaterial3d<StandardMaterial>>), Added<LgSeen>>,
+    parents: Query<&ChildOf>,
+    roots: Query<&SceneRoot>,
+    mut made: ResMut<MadeWater>,
+) {
+    for (entity, field, standard) in &new {
+        let mut at = entity;
+        let mut path = None;
+        for _ in 0..64 {
+            if let Ok(root) = roots.get(at) {
+                path = root.0.path().map(|p| p.without_label().to_string());
+                break;
+            }
+            match parents.get(at) {
+                Ok(parent) => at = parent.parent(),
+                Err(_) => break,
+            }
+        }
+        let Some(path) = path else { continue };
+        match (water_file(&path), field, standard) {
+            (Some((map, false)), Some(h), _) => {
+                made.sea.entry(map.to_string()).or_insert_with(|| h.0.clone());
+            }
+            (Some((map, true)), _, Some(h)) => {
+                made.bed.entry(map.to_string()).or_insert_with(|| h.0.clone());
+            }
+            _ => {}
+        }
+    }
+}
+/// Gives the water laid past a map's edge its map's own made water once that is drawn: the sheet the sea's field material (as the map's own sea), the bed the map's
+/// sand and shown. Until then (and for good where the map has none) the plain colour stays.
+pub(super) fn outer_water_look(
+    mut c: Commands,
+    laid: Query<(Entity, &super::presentation::OuterWater), Without<LgSeen>>,
+    made: Res<MadeWater>,
+) {
+    for (entity, water) in &laid {
+        if water.bed {
+            if let Some(h) = made.bed_of(&water.map) {
+                c.entity(entity).insert((MeshMaterial3d(h.clone()), Visibility::Inherited, LgSeen));
+            }
+        } else if let Some(h) = made.sea_of(&water.map) {
+            c.entity(entity)
+                .remove::<MeshMaterial3d<StandardMaterial>>()
+                .insert((MeshMaterial3d(h.clone()), LgSeen, bevy::light::NotShadowReceiver));
         }
     }
 }
@@ -1445,6 +1586,9 @@ pub(super) fn toggle(p: Res<Preferences>, mut field: ResMut<Assets<FieldMaterial
         return;
     }
     for (_, m) in field.iter_mut() {
+        if m.extension.p.flags & F_PLAIN != 0 {
+            continue;
+        }
         if p.letsgo_shading { m.extension.p.flags |= F_ON; } else { m.extension.p.flags &= !F_ON; }
     }
 }
@@ -3414,5 +3558,86 @@ mod flame_mask_tests {
     fn the_shader_holds_f_t4_with_rusts_value() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         assert!(shader.contains(&format!("const F_T4: u32 = {}u;", F_T4)));
+    }
+}
+
+#[cfg(test)]
+mod made_rock_tests {
+    use super::*;
+
+    /// BUG cave-wall-top-hides-you: the importer's made rock (a wall, its flat top, a ledge, a cliff side) has no extras.lg, so `swap` never took it and
+    /// the camera-line fade never reached it. `fade_made_rock` gives it a field material of kind 0 with its own picture; floors stay as they are.
+    #[test]
+    fn the_made_rock_is_taken_by_the_fade_and_the_floor_is_not() {
+        use bevy::gltf::GltfMaterialName;
+        for rock in ["sevii_wall", "sevii_wall2", "sevii_top", "sevii_ledge", "sevii_cliff_0", "sevii_cliff_12"] {
+            assert!(super::is_made_rock(rock), "{rock}");
+        }
+        for other in ["sevii_floor", "sevii_floor_sand", "sevii_cliff_", "sevii_cliffs", "rock01_com", "sevii_cliff_x", ""] {
+            assert!(!super::is_made_rock(other), "{other:?}");
+        }
+        let mut app = App::new();
+        app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FieldMaterial>>().insert_resource(FadeBuffer(Handle::default()));
+        let picture: Handle<Image> = Handle::default();
+        let top = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial { base_color_texture: Some(picture.clone()), ..default() });
+        let floor = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
+        let a = app.world_mut().spawn((MeshMaterial3d(top.clone()), GltfMaterialName("sevii_top".into()))).id();
+        let b = app.world_mut().spawn((MeshMaterial3d(top.clone()), GltfMaterialName("sevii_top".into()))).id();
+        let f = app.world_mut().spawn((MeshMaterial3d(floor), GltfMaterialName("sevii_floor".into()))).id();
+        app.add_systems(Update, super::fade_made_rock);
+        app.update();
+        let w = app.world();
+        let (fa, fb) = (w.get::<MeshMaterial3d<FieldMaterial>>(a).expect("the top takes a field material"), w.get::<MeshMaterial3d<FieldMaterial>>(b).unwrap());
+        assert_eq!(fa.0, fb.0, "one material for one source material");
+        assert!(w.get::<MeshMaterial3d<StandardMaterial>>(a).is_none() && w.get::<LgSeen>(a).is_some());
+        let made = w.resource::<Assets<FieldMaterial>>().get(&fa.0).unwrap();
+        assert_eq!((made.extension.p.kind, made.extension.p.flags), (0, F_PLAIN), "kind 0 and the plain flag, no F_ON gain or rim");
+        let base = app.world().resource::<Assets<StandardMaterial>>().get(&top).unwrap();
+        assert_eq!((made.base.base_color_texture.clone(), made.base.perceptual_roughness, made.base.double_sided, made.base.uv_transform), (base.base_color_texture.clone(), base.perceptual_roughness, base.double_sided, base.uv_transform), "the plain material's own values");
+        assert!(w.get::<MeshMaterial3d<StandardMaterial>>(f).is_some() && w.get::<MeshMaterial3d<FieldMaterial>>(f).is_none(), "the floor stays plain");
+    }
+
+    /// The Options row for Let's Go shading turns F_ON on every field material; the made rock is not drawn the Let's Go way, so it keeps its plain look.
+    #[test]
+    fn the_shading_row_leaves_the_made_rock_plain_and_the_shader_holds_the_flag() {
+        let mut ext = LgExt::default();
+        ext.p.flags = F_PLAIN;
+        let src = include_str!("letsgo_material.rs");
+        assert!(src.contains("if m.extension.p.flags & F_PLAIN != 0 {"), "toggle skips the plain flag");
+        assert_eq!(ext.p.flags & F_ON, 0);
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains(&format!("const F_PLAIN: u32 = {}u;", F_PLAIN)));
+        assert!(shader.contains("(lg.flags & (F_SCENT_KEEP | F_PLAIN)) == 0u"), "no SWEET SCENT red on it");
+        assert!(shader.contains("select(fade_data.shade.x, fade_data.shade.y, lg.kind == KIND_CHAR) * select(1.0, 0.0, (lg.flags & F_PLAIN) != 0u)"), "no weather shade on it");
+    }
+}
+
+#[cfg(test)]
+mod made_water_tests {
+    use super::*;
+
+    /// FILL-SEA-LOOK-1221: which file is a map's made sea sheet or bed.
+    #[test]
+    fn a_made_water_file_names_its_map_and_kind() {
+        assert_eq!(water_file("letsgo/route20_water.glb"), Some(("route20", false)));
+        assert_eq!(water_file("letsgo\\route21_north_bed.glb"), Some(("route21_north", true)));
+        assert_eq!(water_file("letsgo/route20_0.glb"), None);
+        assert_eq!(water_file("letsgo/route20_foam.glb"), None);
+        assert_eq!(water_file("route20_water.png"), None);
+    }
+
+    /// The material choice: the map's own made water when it is drawn, nothing (the plain colour stays) for a map without it, and never another map's.
+    #[test]
+    fn the_sea_past_an_edge_takes_its_own_maps_water_or_keeps_the_colour() {
+        let mut made = MadeWater::default();
+        assert!(made.sea_of("route12").is_none() && made.bed_of("route12").is_none(), "scenery off or no made water: the colour stays");
+        let assets = Assets::<FieldMaterial>::default();
+        let (a, b) = (assets.reserve_handle(), assets.reserve_handle());
+        made.sea.insert("route12".into(), a.clone());
+        made.sea.insert("route13".into(), b.clone());
+        assert_eq!(made.sea_of("route12"), Some(&a));
+        assert_eq!(made.sea_of("route13"), Some(&b));
+        assert!(made.sea_of("route14").is_none());
+        assert!(made.bed_of("route12").is_none(), "a sheet is not a bed");
     }
 }

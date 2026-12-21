@@ -1,0 +1,12 @@
+{
+  "id": "a-bridge-keeps-its-height-across-a-border",
+  "areas": [
+    "cerulean",
+    "route12",
+    "route13",
+    "route24"
+  ],
+  "changes": "Route 12's long pier was lifted nearly a whole tile for the sake of two land cells at its north end, and its join with Route 13's bridge fell from the pier's height to the bridge's over four cells of planks. The importer now holds a bridge's deck at the same height on both sides of a border; the land at the ends of the route takes the difference (Route 12's ramp up to Lavender is a little longer), and the pier stands as high over the sea as Let's Go's. Nugget Bridge and the bridge at Route 13's border are levelled by the same rule.",
+  "gains": "a pier and a bridge that meet at one height, with no sagging join",
+  "at": "1.3.1"
+}

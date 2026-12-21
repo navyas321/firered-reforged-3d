@@ -144,6 +144,28 @@ class BridgeWhole(unittest.TestCase):
         not_a_bridge = self.piece(3, ['obj01_area09|obj01'], 34.2, 44.8)
         self.assertEqual(hr.bridge_pieces_off([over_water, over_land, not_a_bridge], dry), {(1, 0)})
 
+    def deck(self, group, x0, x1, z0, z1, y=0.0):
+        """A plank piece as the town's glb holds it: the four deck corners and the sides' lower corners."""
+        vs = [(x0, y, z0), (x1, y, z0), (x0, y, z1), (x1, y, z1), (x0, y - 0.2, z0), (x1, y - 0.2, z1)]
+        return dict(group=group, first=0, mats=['roadbrige01_area09'], verts=vs)
+
+    def test_a_plank_over_water_with_one_end_on_the_jetty_cells_edge_goes_with_the_water(self):
+        """BUG-85f4b3db (the jetty's stray planks, S.S. Anne's dock): the jetty's dry cells begin at x 46 (their edge 45.5). The made town kept pieces whose
+        deck lay over the water cells 43..45 with the end vertices at x 46.0 (counted as lying over the dry cell 46), seen as boards standing out
+        over the sea at the jetty's end."""
+        dry = {(x, z) for x in range(46, 55) for z in (2, 3, 4)} | {(x, z) for x in range(31, 34) for z in range(5, 15)}
+        long_plank = self.deck(1, 43.0, 46.0, 2.0, 5.0)           # three cells over water, the end vertices on x 46.0
+        side_plank = self.deck(2, 44.5, 45.97, 1.53, 1.97)         # a board standing out west of the jetty
+        flat_sliver = self.deck(3, 45.55, 45.85, 1.0, 2.0)         # half over the dry cell (46, 2), half over water: a tie goes
+        jetty = self.deck(4, 46.0, 55.0, 2.0, 5.0)
+        gangway = self.deck(5, 30.03, 32.97, 5.03, 5.47)
+        self.assertEqual(hr.bridge_pieces_off([long_plank, side_plank, flat_sliver, jetty, gangway], dry), {(1, 0), (2, 0), (3, 0)})
+
+    def test_deck_dry_share_is_the_share_of_the_decks_box_over_dry_cells(self):
+        dry = {(0, 0), (1, 0)}
+        self.assertAlmostEqual(hr.deck_dry_share([(-0.5, 0, -0.5), (1.5, 0, 0.4)], dry), 1.0)
+        self.assertAlmostEqual(hr.deck_dry_share([(-0.5, 0, -0.5), (2.5, 0, 0.4)], dry), 2 / 3)
+
     def test_a_triangle_of_a_bridge_piece_the_dock_keeps_is_never_dropped_by_its_cell(self):
         """BUG-85f4b3db (jetty): a piece bridge_pieces_off keeps is drawn whole; the town's dry-cell test (a triangle's middle and corners over dry cells the pier
         leaves bare) is for the town's ground and took 1040 of 1316 triangles of the jetty's planks (276 stayed)."""

@@ -21,13 +21,15 @@ def world_path():
     return game_data.data_file('world.json', ROOT)
 
 
-def row(map_id, letsgo, building, rule, turned, status=''):
+def row(map_id, letsgo, building, rule, turned, status='', roof=False):
     r = {'map': map_id, 'letsgo': letsgo, 'building': building}
     if turned:
         r['turned'] = True
     if status:
         r['status'] = status
     r['rule'] = rule
+    if roof:
+        r['roof'] = True      # a roof has parapets only (rooms.rs `plan`), named by its rule's `roof` list
     return r
 
 
@@ -65,7 +67,7 @@ def generate(maps, hand_rows, rules):
                 letsgo = rule['by_name'].get(src)
                 if letsgo is None:
                     continue
-                made = row(src, letsgo, rule['building'], rule['id'], rule.get('turned'))
+                made = row(src, letsgo, rule['building'], rule['id'], rule.get('turned'), roof=src in rule.get('roof', ()))
             if made:
                 break
         if made is None:

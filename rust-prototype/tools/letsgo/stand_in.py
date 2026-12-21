@@ -180,25 +180,12 @@ POND_RIM = 0.12      # a pond lies one rim under the lowest ground beside it (ar
 
 
 def cave_water(fm):
-    """SV-11: the cells of a Sevii cave FireRed draws water on: its water tiles ('W': pond, fast, deep and ocean water), its hot springs
-    (MB_HOT_SPRINGS, the pools one walks into and the ones one cannot: the Ember Spa's), and a waterfall's foot where no wall stands
-    (MB_WATERFALL on a cell one is not blocked on: the spa's falls end in their pools there, Icefall Cave's is climbed from its pool), and a
-    sea current (MB_CURRENTS: Seafoam B4F's, on tiles that read as floor; no Sevii cave has one).
-    A waterfall's cells in a wall stay wall. A cell of a warp is never water (its way is drawn, SV-6)."""
-    w, h = len(fm['tiles'][0]), len(fm['tiles'])
-    behaviours = fm.get('behaviors') or []
-    if len(behaviours) != w * h:
-        raise SeviiError(f"{fm.get('id')}: {len(behaviours)} metatile behaviours for {w * h} cells (world.json): its water cannot be read")
-    warps = {tuple(wp['at']) for wp in fm.get('warps', [])}
-    out = set()
-    for z in range(h):
-        for x in range(w):
-            ch, b = fm['tiles'][z][x], behaviours[z * w + x]
-            if (x, z) in warps:
-                continue
-            if ch == 'W' or b == MB_HOT_SPRINGS or b in MB_CURRENTS or (b == MB_WATERFALL and ch != 'X'):
-                out.add((x, z))
-    return out
+    """SV-11: the cells of a cave FireRed draws water on: area_rules.cave_water (one definition for every cave, CAVE-FALLS-STAIRS part W)."""
+    import area_rules
+    try:
+        return area_rules.cave_water(fm)
+    except ValueError as e:
+        raise SeviiError(str(e))
 
 
 def cave_ponds(fm, ground, water):
@@ -779,6 +766,8 @@ def rock_faces(cells, open_sides, ground, height, least):
     quads = []
     for x, z in sorted(cells):
         sides = sorted(open_sides.get((x, z), ()))
+        # VR-BOXES: a top only where a neighbouring box shares it; a lone box is its bare sides, never a flat plate on the floor
+        shares = any((x + dx, z + dz) in cells for dx, dz in ((0, -1), (0, 1), (-1, 0), (1, 0)))
         feet = {}
         for sx, sz in sides:
             # the side's two corners, seen from the cell it meets (counter-clockwise from outside), as made_faces lays them
@@ -787,7 +776,8 @@ def rock_faces(cells, open_sides, ground, height, least):
             feet[(sx, sz)] = [(p, ground(p[0] + sx * .25, p[1] + sz * .25)) for p in (a, b)]
         base = max((y for f in feet.values() for _, y in f), default=ground(x, z))
         top = max(base + height, least(x, z))
-        quads.append([(x + dx, top, z + dz) for dx, dz in ((-.5, -.5), (-.5, .5), (.5, .5), (.5, -.5))])     # facing up
+        if shares:
+            quads.append([(x + dx, top, z + dz) for dx, dz in ((-.5, -.5), (-.5, .5), (.5, .5), (.5, -.5))])     # facing up
         for (sx, sz), ((a, ya), (b, yb)) in sorted(feet.items()):
             quads.append([(a[0], ya, a[1]), (b[0], yb, b[1]), (b[0], top, b[1]), (a[0], top, a[1])])
     return dict(wall=quads)

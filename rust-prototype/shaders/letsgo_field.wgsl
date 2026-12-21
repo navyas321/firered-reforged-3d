@@ -162,6 +162,8 @@ const F_GRASS: u32 = 524288u;
 const F_BUILDING: u32 = 1048576u;
 // The player's own materials (letsgo_material.rs F_SCENT_KEEP): SWEET SCENT's red leaves out exactly his sprite's palette.
 const F_SCENT_KEEP: u32 = 2097152u;
+// The importer's made rock worn as the plain material wore it (letsgo_material.rs F_PLAIN): neither SWEET SCENT's red nor the weather's shade.
+const F_PLAIN: u32 = 1073741824u;
 // A person's or Pokemon's material drawn with a plain material (letsgo_material.rs F_SCENT_OBJECT): SWEET SCENT reddens it as an object.
 const F_SCENT_OBJECT: u32 = 4194304u;
 // Leaves (letsgo_material.rs F_LEAVES, D-862): a tree, hedge or potted plant, cleared whole in front of the lens at any height.
@@ -733,7 +735,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // background's (palette.c 411-437): their value is e.y, the world's e.x.
     let object = lg.kind == KIND_CHAR || (lg.flags & F_SCENT_OBJECT) != 0u;
     let scent = select(fade_data.e.x, fade_data.e.y, object);
-    if (scent > 0.0 && (lg.flags & F_SCENT_KEEP) == 0u) {
+    if (scent > 0.0 && (lg.flags & (F_SCENT_KEEP | F_PLAIN)) == 0u) {
         // BlendPalette (palette.c): each channel moves toward the colour by y/16, on the palette's own (sRGB) values, with the exact transfer.
         let encoded = srgb_encode(max(out.color.rgb, vec3<f32>(0.0)));
         let blended = mix(encoded, vec3<f32>(1.0, 0.0, 0.0), clamp(scent, 0.0, 1.0));
@@ -743,7 +745,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // The weather's shade is a gamma shift of the palette (field_weather.c 442-475), so it is done per material, last, on the colour as the display
     // shows it (no more than full: a palette colour is never past it): an object event's palette (a person or a Pokemon, KIND_CHAR) takes the alt
     // table, which leaves the first three steps alone; everything else the map's palettes make takes the normal one.
-    let shade = 1.0 - select(fade_data.shade.x, fade_data.shade.y, lg.kind == KIND_CHAR);
+    let shade = 1.0 - select(fade_data.shade.x, fade_data.shade.y, lg.kind == KIND_CHAR) * select(1.0, 0.0, (lg.flags & F_PLAIN) != 0u);
     if (shade < 1.0) {
         out.color = vec4<f32>(srgb_decode(min(srgb_encode(out.color.rgb), vec3<f32>(1.0)) * shade), out.color.a);
     }

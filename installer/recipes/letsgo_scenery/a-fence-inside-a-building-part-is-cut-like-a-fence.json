@@ -1,0 +1,17 @@
+{
+  "id": "a-fence-inside-a-building-part-is-cut-like-a-fence",
+  "areas": [
+    "cerulean",
+    "route15",
+    "route16",
+    "route2",
+    "route5",
+    "route9",
+    "safari_zone_west",
+    "saffron",
+    "viridian"
+  ],
+  "changes": "A fence the model builds into a gate or a house piece was never cut where it stood over a cell FireRed walks, because only separate fence pieces were. Its fence triangles are now cut like any fence.",
+  "gains": "no fence standing over a cell you walk on beside a gate or a house",
+  "at": "1.3.1"
+}

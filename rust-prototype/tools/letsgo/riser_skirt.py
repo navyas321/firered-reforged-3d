@@ -389,6 +389,36 @@ def lip_sheet(m, pc, tri):
     return (a, b, top, top, y, n, s0, s1, tri)
 
 
+def _joint(p, n1, n2):
+    """route4-gate-sky: the one point two faces share at a bend of the rim `p` whose pieces look along `n1` and `n2`: the mitre of the two insets, so the faces meet
+    (each piece stood INSET inside the rim along its own normal, which left a crack between the faces at a bend: 0.012 wide on Route 4's gate, a notch at a corner). A
+    bend sharper than 150 degrees (normals nearly opposed) takes the middle of the two insets."""
+    k = 1.0 + n1[0] * n2[0] + n1[1] * n2[1]
+    if k < 0.2:
+        return (p[0] - (n1[0] + n2[0]) / 2 * INSET, p[1] - (n1[1] + n2[1]) / 2 * INSET)
+    return (p[0] - (n1[0] + n2[0]) / k * INSET, p[1] - (n1[1] + n2[1]) / k * INSET)
+
+
+def join_bends(faces):
+    """route4-gate-sky: where two skirt faces end at the same point of the rim (within a chain or across two) and look different ways, both ends move to `_joint`'s one
+    point. A rim point with ends of more than two faces, or of faces looking the same way, is left as it is. -> the faces, in the same order."""
+    ends = collections.defaultdict(list)
+    for i, f in enumerate(faces):
+        for k in (0, 1):
+            ends[(round(f[k][0] + f[5][0] * INSET, 4), round(f[k][1] + f[5][1] * INSET, 4))].append((i, k))
+    out = [list(f) for f in faces]
+    for p, at in ends.items():
+        if len(at) != 2 or at[0][0] == at[1][0]:
+            continue
+        (i, ki), (j, kj) = at
+        n1, n2 = faces[i][5], faces[j][5]
+        if max(abs(n1[0] - n2[0]), abs(n1[1] - n2[1])) < 1e-6:
+            continue
+        q = _joint(p, n1, n2)
+        out[i][ki], out[j][kj] = q, q
+    return [tuple(f) for f in out]
+
+
 def plan(m, log=lambda s: None):
     """[(a, b, top_a, top_b, bottom, n, s0, s1, plate tri)]: the skirt faces of a map; `a`, `b` the xz ends 0.03 inside the rim. Behind a skirted run, where a lip band
     stands over it (and LIP_MARGIN past its ends), the back sheet of each piece comes after the run's skirt faces (lip_sheet)."""
@@ -427,7 +457,7 @@ def plan(m, log=lambda s: None):
                     sheets.append(sh)
     if faces:
         log('%d face(s), %d back sheet(s); stopped pieces %s' % (len(faces), len(sheets), dict(stopped)))
-    return faces + sheets
+    return join_bends(faces) + sheets
 
 
 BORDER_FOOT = 0.05      # a border face's foot goes this far under the lower ground
@@ -436,13 +466,25 @@ BORDER_INTERIOR = 0.1   # a standing piece this far inside the face's height spa
 _OUTWARD = {'up': (0.0, -1.0), 'down': (0.0, 1.0), 'left': (-1.0, 0.0), 'right': (1.0, 0.0)}
 
 
-def border_faces(fm, grid, res, maps, made, standing=None):
+def _is_hole(holes, x, z, res):
+    """Whether the sample at (x, z) (tiles) is a hole: `holes` a set of (i, j) or rows of '0'/'1' strings or booleans; None or empty: no."""
+    if not holes:
+        return False
+    i, j = int(math.floor((x + 0.5) * res)), int(math.floor((z + 0.5) * res))
+    if isinstance(holes, (set, frozenset)):
+        return (i, j) in holes
+    return 0 <= j < len(holes) and 0 <= i < len(holes[j]) and holes[j][i] in (True, '1', 1)
+
+
+def border_faces(fm, grid, res, maps, made, standing=None, holes=()):
     """HOLE-STRIP-1221 (card saffron-strip): the face of a step where two maps meet over cells nobody walks. Along every border of `fm` with a MADE neighbour
     (`made`: {map id: its height file's res and grid}: only the maps made before `fm`, so a pair's face is written once, by the later map), for each sample
     (`seam_blend.along_samples`, 4 a cell) of a cell pair that is NOT open on both sides, neither a water or ledge cell, whose two edge heights stand more than
     CENTRE_STEP and at most MAX_DROP apart: one vertical quad on the border line from the higher height to BORDER_FOOT under the lower, looking toward the lower
     ground. A run shorter than MIN_RUN (tiles) gets none. `standing(x, z, lo, hi)`: whether something of the models already stands there between those heights
-    (the face is left out then). Walked pairs are `blend_edges`' and `settle_borders`'. Returns faces as `plan` does (a, b, top_a, top_b, bottom, n, s0, s1, None)."""
+    (the face is left out then). `holes`: this map's hole samples {(i, j)}; the neighbour's are `made[id]['holes']` (rows of '0'/'1' or booleans). Where either edge
+    sample is a hole the game draws the ground there and its quad reaches 0.25 past the edge down or up to the neighbour's ground (presentation::spawn_ground_rows,
+    `SKIRT` and `drawn_height`'s `beyond`): the game closes the step itself, no face (design section 9, read in the game's code). Walked pairs are `blend_edges`' and `settle_borders`'. Returns faces as `plan` does (a, b, top_a, top_b, bottom, n, s0, s1, None)."""
     import seam_blend
     faces = []
     for c in fm['connections']:
@@ -478,6 +520,9 @@ def border_faces(fm, grid, res, maps, made, standing=None):
                     close()
                     continue
                 hi, lo = max(own, theirs), min(own, theirs)
+                if _is_hole(holes, ax + ia[0] + ux, az + ia[1] + uz, res) or _is_hole(nb.get('holes'), bx + ib[0] + ux, bz + ib[1] + uz, nb['res']):
+                    close()
+                    continue
                 if standing is not None and standing(x0, z0, lo, hi):
                     close()
                     continue
@@ -505,7 +550,7 @@ def write_skirt(path, groups):
             quad = [(a[0], bot, a[1]), (c[0], bot, c[1]), (c[0], tc, c[1]), (a[0], ta, a[1])]
             e1 = [quad[1][k] - quad[0][k] for k in range(3)]
             e2 = [quad[2][k] - quad[0][k] for k in range(3)]
-            nrm = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2])
+            nrm = (e1[1] * e2[2] - e1[2] * e2[1], e1[0] * e2[1] - e1[1] * e2[0])      # the cross product x and z (cerulean-cave-1f: its y was read)
             flip = (nrm[0] * n[0] + nrm[1] * n[1]) < 0
             for (x, y, z), s in zip(quad, (s0, s1, s1, s0)):
                 pos.append((x, y, z))
@@ -628,13 +673,13 @@ def _border_faces_of(out, mid, fm, m, maps, log):
         path = os.path.join(out, nid + '_height.json')
         if nid in maps and order.index(nid) < order.index(mid) and nid not in made and os.path.exists(path):
             h = json.load(open(path, encoding='utf-8'))
-            made[nid] = dict(res=h['res'], grid=h['grid'])
+            made[nid] = dict(res=h['res'], grid=h['grid'], holes=h.get('holes'))
     if not made:
         return []
 
     def standing(x, z, lo, hi):
         return any(lo + BORDER_INTERIOR < h < hi - BORDER_INTERIOR for t in m.solid.at(x, z) for h in [_height_at(t, x, z)] if h is not None)
-    faces = border_faces(fm, m.grid, m.res, maps, made, standing)
+    faces = border_faces(fm, m.grid, m.res, maps, made, standing, getattr(m, 'holes', ()))
     if faces:
         log('%s: %d border face(s) over cells nobody walks' % (mid, len(faces)))
     return faces
@@ -653,6 +698,7 @@ def apply(out, mid, fm, log=print, maps=None):
         return False
     m, looks, files = read
     got = plan(m, log=lambda s: log('%s: %s' % (mid, s)))
+    got = got + _border_faces_of(out, mid, fm, m, maps, log)
     if not got:
         return False
     fallback = lambda face: wet_rules.bank_material(files, face[4])

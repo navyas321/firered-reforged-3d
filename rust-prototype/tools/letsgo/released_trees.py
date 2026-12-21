@@ -13,6 +13,13 @@ def released_ids(maps):
 def cut_triangles(glb, doomed):
     """`glb` (bytes of a binary glTF) with every triangle of a FieldTreeShader04/05/02 material's primitive removed for which `doomed(((x, y, z) x3))` is true.
     Returns the new bytes; `glb` itself when nothing is cut."""
+    return cut_by_primitive(glb, lambda tris: [doomed(t) for t in tris])
+
+
+def cut_by_primitive(glb, decide):
+    """`cut_triangles` with the decision made per primitive: `decide(tris)` gets a tree primitive's triangles (file units, in index order) and returns one flag
+    per triangle, true for the ones to take out. The released maps' tree cut (1.3.1) decides on the FILE's own triangles by the rule, never by finding the model's
+    triangle again: the released importer lifts and fits each tree on its own, so the model's place is not the file's."""
     n = struct.unpack_from('<I', glb, 12)[0]
     j = json.loads(glb[20:20 + n])
     size = struct.unpack_from('<I', glb, 20 + n)[0]
@@ -38,11 +45,12 @@ def cut_triangles(glb, doomed):
             pview = j['bufferViews'][pacc['bufferView']]
             pat = pview.get('byteOffset', 0) + pacc.get('byteOffset', 0)
             pos = struct.unpack_from('<%df' % (3 * pacc['count']), binary, pat)
+            tris = [tuple(tuple(pos[3 * i:3 * i + 3]) for i in idx[t:t + 3]) for t in range(0, len(idx) - 2, 3)]
+            flags = decide(tris)
             keep = []
-            for t in range(0, len(idx) - 2, 3):
-                tri = tuple(tuple(pos[3 * i:3 * i + 3]) for i in idx[t:t + 3])
-                if not doomed(tri):
-                    keep += idx[t:t + 3]
+            for k, gone in enumerate(flags):
+                if not gone:
+                    keep += idx[3 * k:3 * k + 3]
             if len(keep) == len(idx):
                 continue
             struct.pack_into('<%d%s' % (len(keep), fmt), binary, at, *keep)

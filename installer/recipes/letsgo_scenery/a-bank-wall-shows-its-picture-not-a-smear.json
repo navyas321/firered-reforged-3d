@@ -1,0 +1,24 @@
+{
+  "id": "a-bank-wall-shows-its-picture-not-a-smear",
+  "areas": [
+    "cinnabar_island",
+    "pallet",
+    "route10",
+    "route11",
+    "route17",
+    "route18",
+    "route20",
+    "route21_north",
+    "route21_south",
+    "route22",
+    "route24",
+    "route25",
+    "route4",
+    "seafoam_islands_b3f",
+    "ssanne_exterior",
+    "vermilion"
+  ],
+  "changes": "The upright wall round a pond or river showed the same strip of its picture from top to bottom, grey and beige stripes (Pallet's canals, sixteen maps). The wall now wears Let's Go's own side picture at its own scale: about one picture per tile along it and up it.",
+  "gains": "the walls beside the water show a stone or soil picture instead of stripes, on sixteen maps",
+  "at": "1.3.1"
+}
