@@ -1426,6 +1426,22 @@ def placed_cells(parts, src_face, dst_face, k, ground, fm, free=(), low=None, kx
     return sorted(cells), dy
 
 
+def placed_box_cells(parts, src_face, dst_face, k, ground, fm, free=(), low=None, kx=1.0, kz=1.0, walked_only=True):
+    """low-pieces-left (1.3.1): the cells one walks on whose body box (`body_box_cells`: the middle half of the cell, BODY_LOW to BODY_HIGH over the ground) a placed
+    building reaches into, placed as `placed_cells` places it (door face on `dst_face`, scaled by k, standing on `ground`). A roof's eave or a gate's wall that reaches 0.04 to 0.24
+    over the edge of a cell stands in a player's way. Returns (cells, dy)."""
+    if low is None:
+        low = min(v[1] for p in parts for _, tri in p['tris'] for v in tri)
+    dy = sill_dy(parts, src_face, dst_face, k, ground, low, walked(fm) if walked_only else None)
+    placed = []
+    for p in parts:
+        for n, tri in p['tris']:
+            if scenery_kinds.kind(n) == 'walk':
+                continue
+            placed.append([(dst_face[0] + k * kx * (v[0] - src_face[0]), k * v[1] + dy, dst_face[1] + k * kz * (v[2] - src_face[1])) for v in tri])
+    return sorted(body_box_cells(placed, ground, 0.0, fm, free)), dy
+
+
 def walled_in(samples, cells=None):
     """SF-4d: the cells a placed building's standing samples (`_placed_samples`: {cell: {(sample x, sample z)}}) close round: from outside
     the box of every sample, a walk from sample to sample (four ways) that never crosses a standing sample; a cell half or more of whose
