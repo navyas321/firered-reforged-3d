@@ -22,6 +22,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **One fence along a fence row.** Let's Go's own fence is the only fence there, on Route 4 and 26 more maps: no second line and no slanted dark rails across the white pickets.
 - **A loose fence end is no longer drawn across a gap in the fence line,** on Route 5, Fuchsia City and Saffron City's connection road: a short rail lying across the line takes no cell's place, and the cell keeps the fence of the line.
 - **You can no longer step into a fence base.** A fence that reached a little into a cell you walk on moves a quarter tile off it, on 31 maps.
+- **A fence left standing in the open way is cut away.** A fence line or post that holds a sliver of a cell whose four sides you walk, with no blocked cell beside it, is taken out, on 26 maps: Route 16's rail down the middle of the way and across the north field's dirt.
 - **Benches, railings, flower beds and fences stand off the cells you walk on.** A prop over a walked cell is moved, cut or taken; a fountain takes the block FireRed blocks; a gate house or house loses a porch that stood over a walked cell or slides into its block.
 - **A building that reaches into RED's space slides back,** by the least quarter of a cell, on nine maps: the gates of Routes 2, 15 and 16, a Five Island house, Six Island's shop, Pallet's houses, and eaves on Routes 8, Six and Seven Island and Celadon.
 - **Cells FireRed blocks beside a building's front show a rock mound** instead of bare ground, 40 cells on 17 maps.
@@ -71,6 +72,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 - **No rock with grass on its top stands in a cave.** Seafoam's ice, Mt. Moon and Diglett's Cave took stones from the outdoor model, some grass-topped; a cave now takes bare rock only, on fourteen maps.
 - **No dark crack where two floor pieces of a cave meet.** The higher piece has a thin wall down to the lower one, on eleven caves, as on Victory Road 3F on the way to the League.
 - **A gap in the ground one walks on runs from the path to the hill.** Where Let's Go has no ground under a stretch of walked cells the game draws its own, and it no longer takes one flat height that could stand a step over the path: the flat brown sheets over grass, pond and slope on Route 22 and the like are gone, on 26 maps.
+- **A hut no longer stands over an open pit.** Where the ground under a building's walls and in front of its door lay lower than its floor by a step of up to 0.6, it is raised to meet the building from below, on the 30 maps that place buildings: Route 7's Underground Path hut no longer stands over a pit.
 - **Mt. Ember's plateau fades with the camera** when its flat top lies over RED's head, so it no longer hides him whole.
 - **The pond in Fuchsia City has no dark patch.** The ground under a pond or the sea takes no shadow of a building beside it.
 - **Rocket Hideout B2F's elevator door** is cut away when its car stands between the camera and RED, as furniture is.
@@ -120,7 +122,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole
 Your saves and settings are kept. Click **Update** in the new setup; these changes are in the made files, so Setup remakes what they touch from your own game files:
 
 - **Adding Brilliant Diamond now works as 1.3.0 said.** Setup reads the game file directly, as it does Let's Go's, and no longer unpacks the whole game first. In 1.3.0 this did not work and Setup took the slow way.
-- Maps: cave floors and stones, cave floor cracks, Sevii rock under houses, blocked cells, shore banks, gaps in the ground the game draws, gate doorways, seam steps and border walls, ground drawn once, dirt paths, ledges, fences, trees and props over paths, back doors, the Tower, the Lab, Bill's cottage and the huts of Routes 5 to 8, caves' water, falls, stairs and ladders, Sevii banks, the S.S. Anne's dock, Route 12's pier, the floor under ponds, holes in the ground, gaps in the ground, sea beds and banks, foam, sea sheets, ledge rows, cave gates, soil edges, Nugget Bridge.
+- Maps: cave floors and stones, cave floor cracks, Sevii rock under houses, blocked cells, shore banks, gaps in the ground the game draws, ground under buildings, gate doorways, seam steps and border walls, ground drawn once, dirt paths, ledges, fences, trees and props over paths, back doors, the Tower, the Lab, Bill's cottage and the huts of Routes 5 to 8, caves' water, falls, stairs and ladders, Sevii banks, the S.S. Anne's dock, Route 12's pier, the floor under ponds, holes in the ground, gaps in the ground, sea beds and banks, foam, sea sheets, ledge rows, cave gates, soil edges, Nugget Bridge.
 - Rooms: statues, free-standing machines, the Pokémon Centers' stairs and most rooms' back walls, stairs and roofs, the Route 5 Day Care, computers, wall things and windows, counters and shelves, Vermilion's Gym, Professor Oak's Lab, five houses' kitchens.
 
 ### What you get
@@ -153,7 +155,7 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 **Faults we know of:**
 
 - Maps: Grass lies in flat squares and sheets with straight or stepped edges on dirt and sand, with small pits in places, in Viridian City, Pallet Town and on Routes 3, 4, 14 and 22. Some slopes end in torn, jagged edges, as at Viridian City's west exit.
-- Maps: Some of Kanto's landmarks are not drawn as themselves: most of Cinnabar's Pokémon Mansion is missing, and some of Saffron City's houses and gate houses are not there or stand as plain houses.
+- Maps: Some of Kanto's landmarks are not drawn as themselves: most of Cinnabar's Pokémon Mansion is missing, and some of Saffron City's gate houses are not there or stand as plain houses.
 - Maps: The end of a ledge is a torn brown wedge instead of a clean end, on Route 1 and in Pewter City.
 - Pallet Town: The bank wall beside the pond shows its stone smeared into stripes.
 - Maps: Past the edge of some maps the sea goes on as one flat blue sheet with straight edges and no waves, as seen from Routes 12, 14, 19 and 20.
@@ -167,6 +169,10 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - Maps: Seafoam Islands B3F: the fall to the floor below is drawn as a smooth steep slope, the floor is plates with ragged edges, a flat blue slab floats over the stairs, and by the water a rock slab hangs over the way at head height, with planks and bushes in the ice.
 - Maps: Celadon City: the condo's back door is drawn as a plain block, and two plain cubes fill a fountain's basin.
 - Maps: Saffron City's connection road: a flat sheet of grass slants up over the hedges beside the road, thin black lines lie on the grass, and see-through sheets hang over the road.
+- Maps: Route 21: torn wedges of sand lie at the edges of the ground slabs.
+- Maps: Pewter City: rocks stand in front of the museum's door.
+- Maps: Saffron City: the row of houses south of the road is drawn as plain stand-in houses.
+- Maps: Route 8: at the west entrance a flat lawn lies over the ground and hides RED's feet.
 - Rooms: Some furniture is the wrong object or a cut piece: the Trainer Tower's lobby, the Route 5 Day Care, and a disc over the machines in Vermilion City's Gym. In Silph Co. 9F the floor between two low walls is an open black slot, and the Pewter Museum's glass cases are empty.
 
 **Not built yet:**

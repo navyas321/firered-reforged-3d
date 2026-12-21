@@ -87,7 +87,7 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 **Faults we know of:**
 
 - Maps: Grass lies in flat squares and sheets with straight or stepped edges on dirt and sand, with small pits in places, in Viridian City, Pallet Town and on Routes 3, 4, 14 and 22. Some slopes end in torn, jagged edges, as at Viridian City's west exit.
-- Maps: Some of Kanto's landmarks are not drawn as themselves: most of Cinnabar's Pokémon Mansion is missing, and some of Saffron City's houses and gate houses are not there or stand as plain houses.
+- Maps: Some of Kanto's landmarks are not drawn as themselves: most of Cinnabar's Pokémon Mansion is missing, and some of Saffron City's gate houses are not there or stand as plain houses.
 - Maps: The end of a ledge is a torn brown wedge instead of a clean end, on Route 1 and in Pewter City.
 - Pallet Town: The bank wall beside the pond shows its stone smeared into stripes.
 - Maps: Past the edge of some maps the sea goes on as one flat blue sheet with straight edges and no waves, as seen from Routes 12, 14, 19 and 20.
@@ -101,6 +101,10 @@ Your saves and settings are kept. Click **Update** in the new setup; these chang
 - Maps: Seafoam Islands B3F: the fall to the floor below is drawn as a smooth steep slope, the floor is plates with ragged edges, a flat blue slab floats over the stairs, and by the water a rock slab hangs over the way at head height, with planks and bushes in the ice.
 - Maps: Celadon City: the condo's back door is drawn as a plain block, and two plain cubes fill a fountain's basin.
 - Maps: Saffron City's connection road: a flat sheet of grass slants up over the hedges beside the road, thin black lines lie on the grass, and see-through sheets hang over the road.
+- Maps: Route 21: torn wedges of sand lie at the edges of the ground slabs.
+- Maps: Pewter City: rocks stand in front of the museum's door.
+- Maps: Saffron City: the row of houses south of the road is drawn as plain stand-in houses.
+- Maps: Route 8: at the west entrance a flat lawn lies over the ground and hides RED's feet.
 - Rooms: Some furniture is the wrong object or a cut piece: the Trainer Tower's lobby, the Route 5 Day Care, and a disc over the machines in Vermilion City's Gym. In Silph Co. 9F the floor between two low walls is an open black slot, and the Pewter Museum's glass cases are empty.
 
 **Not built yet:**
