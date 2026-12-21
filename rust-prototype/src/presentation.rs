@@ -3393,7 +3393,7 @@ fn animate_piece(piece: &mut EntityCommands, art: &models::RoomPiece) {
     }
 }
 fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, look: &models::RoomLook, plan: &firered_native_prototype::rooms::Plan) {
-    use firered_native_prototype::rooms::{Class, Rect, Side, WALL_HIGH};
+    use firered_native_prototype::rooms::{Class, Rect, Run, Side, WALL_HIGH};
     let mut floor = Quads::default();
     for cell in &plan.floor {
         floor.floor(Rect::of_cell(*cell), 0., look.floor.1);
@@ -3586,7 +3586,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         // A piece on its own cells is laid by rooms::lay_piece (repeat, squeeze, against the wall, clear of open cells): the one function the
         // room tests lay it with too.
         let laid = (whole.is_none() && partner.is_none() && p.class == Class::Piece && p.stairs.is_none())
-            .then(|| firered_native_prototype::rooms::lay_piece(m, plan, p, side, [art_size.x, art_size.z], art_base_back, art.repeat));
+            .then(|| firered_native_prototype::rooms::lay_piece(m, plan, p, side, [art_size.x, art_size.z], art_base_back, art.repeat, art.run.is_some()));
         let repeat = laid.and_then(|(_, _, r)| r);
         let mut scale = if let Some((_, [sx, sz], _)) = laid {
             Vec3::new(sx, 1., sz)
@@ -3614,7 +3614,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         } else if p.against_wall && p.stairs.is_none() && laid.is_none() {
             // Its back against the wall it stands at: by what touches the floor, not by the box round all of it (RC-17); a
             // repeated piece's rows together stand against it.
-            let rows = repeat.map_or(1, |(_, nd)| nd);
+            let rows = repeat.map_or(1, |r| r.n.1);
             let [x, z] = firered_native_prototype::rooms::against_wall_at([at.x, at.z], side, want_d, rows, art_size.z * scale.z, art_base_back * scale.z);
             (at.x, at.z) = (x, z);
         }
@@ -3648,7 +3648,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         // long side: a deep piece's bar was turned a quarter to make it) along the piece's long side, turned with the piece.
         if let (Some(_), Some((run, run_size))) = (p.group, art.run.as_ref()) {
             if whole.is_none() && partner.is_none() && p.stairs.is_none() && p.class == Class::Piece {
-                let row = firered_native_prototype::rooms::laid_row(pi, [at.x, at.z], side, [art_size.x, art_size.z], [scale.x, scale.z], repeat, want_w);
+                let row = firered_native_prototype::rooms::laid_row(pi, [at.x, at.z], side, [art_size.x, art_size.z], [scale.x, scale.z], repeat, want_w, want_d);
                 let deep = art_size.z > art_size.x;
                 let turn = if deep { Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2) } else { Quat::IDENTITY };
                 // The world axis the piece's long side lies along: facing south or north a deep piece's depth lies along z, else along x.
@@ -3669,7 +3669,36 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
                 block(c, a, at, size, DARK);
             }
         }
-        if let Some((nw, nd)) = repeat {
+        if let Some(run) = repeat.filter(|r| r.exact) {
+            // K5: N whole pieces at true size from the low end of the run, then the kind's straight bar over what is left (never squeezed along the run).
+            let (pw, pd) = (art_size.x * scale.x, art_size.z * scale.z);
+            let (nw, nd) = run.n;
+            let (la, lb, pa, pb) = if run.along_x { (want_w, nd as f32 * pd, pw, pd) } else { (want_d, nw as f32 * pw, pd, pw) };
+            let n_along = if run.along_x { nw } else { nd };
+            let n_across = if run.along_x { nd } else { nw };
+            let local = |a: f32, b: f32| if run.along_x { Vec3::new(a, 0., b) } else { Vec3::new(b, 0., a) };
+            for ia in 0..n_along {
+                for ib in 0..n_across {
+                    let l = local(-la / 2. + (ia as f32 + 0.5) * pa, -lb / 2. + (ib as f32 + 0.5) * pb);
+                    let mut piece = c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(at + rotation * l + origin()).with_rotation(rotation).with_scale(scale)));
+                    animate_piece(&mut piece, art);
+                }
+            }
+            if let (true, Some((bar, bar_size))) = (run.rest > 0., art.run.as_ref()) {
+                // The bar's own x lies along the piece's long side (`deep` pieces were made turned a quarter); a run along the other axis turns it a quarter more.
+                let deep = art_size.z > art_size.x;
+                let turn = if deep { Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2) } else { Quat::IDENTITY };
+                let piece_long_is_run = deep != run.along_x;
+                let bar_rot = if piece_long_is_run { rotation * turn } else { rotation * turn * Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) };
+                let s = Vec3::new(run.rest / bar_size.x, 1., pb / bar_size.z);
+                for ib in 0..n_across {
+                    let l = local(-la / 2. + n_along as f32 * pa + run.rest / 2., -lb / 2. + (ib as f32 + 0.5) * pb);
+                    c.spawn((geo(), SceneRoot(bar.clone()), Transform::from_translation(at + rotation * l + origin()).with_rotation(bar_rot).with_scale(s)));
+                }
+            }
+            continue;
+        }
+        if let Some(Run { n: (nw, nd), .. }) = repeat {
             let (cw, cd) = (want_w / nw as f32, art_size.z * scale.z);
             let used_d = nd as f32 * cd;
             for ix in 0..nw {
