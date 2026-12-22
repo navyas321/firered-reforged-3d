@@ -1445,6 +1445,11 @@ pub(crate) fn fill_scale(ww: f32, dd: f32, size: Vec3, bar: bool) -> Vec3 {
     let fit = |v: f32| v.clamp(FILL_SCALE.0, FILL_SCALE.1);
     Vec3::new(if bar { sx } else { fit(sx) }, 1., fit(sz))
 }
+/// silph-7f-arrival-hidden: a fill piece stands in the camera's way as its kind's own piece does, so it takes the same cut: the box it is drawn in
+/// (`size` scaled, turned to `side`, at `at`), its height the model's.
+fn fill_cut(at: Vec3, side: firered_native_prototype::rooms::Side, size: Vec3, scale: Vec3) -> Option<CutPiece> {
+    cut_piece_of(at, side, size.x * scale.x, size.z * scale.z, size.y)
+}
 /// 0.17.2: the pieces that cover the blocking cells their kind's piece leaves open (RoomLook::fill): see spawn_room.
 fn spawn_fill(c: &mut Commands, _a: &Art, walls: &mut Quads, m: &firered_native_prototype::Map, plan: &firered_native_prototype::rooms::Plan, look: &models::RoomLook) {
     use firered_native_prototype::rooms::{Class, Rect, Side};
@@ -1510,7 +1515,10 @@ fn spawn_fill(c: &mut Commands, _a: &Art, walls: &mut Quads, m: &firered_native_
                 // The counter's run is one stretched bar; a single cell is one piece squeezed to it. Height kept.
                 let Some((scene, size)) = bar.clone().or_else(|| whole.clone()) else { continue };
                 let scale = fill_scale(ww, dd, size, bar.is_some());
-                c.spawn((geo(), SceneRoot(scene), Transform::from_translation(Vec3::new(cx, 0., cz) + origin()).with_rotation(rotation).with_scale(scale)));
+                let mut piece = c.spawn((geo(), SceneRoot(scene), Transform::from_translation(Vec3::new(cx, 0., cz) + origin()).with_rotation(rotation).with_scale(scale)));
+                if let Some(cut) = fill_cut(Vec3::new(cx, 0., cz) + origin(), side, size, scale) {
+                    piece.insert(cut);
+                }
             }
         }
     }
@@ -8465,6 +8473,20 @@ mod tests {
         let walls = [wall(5., 0.), wall(6.8, 0.), wall(5., 6.), wall(5., -6.), wall(4.6, 1.), wall(9., 0.), side(3.5, -6., 6.)];
         assert_eq!(cut_walls(&walls, eye, head), vec![true, true, false, false, true, false, false]);
         assert!(6.8 - 0.5 - 5. < CUT_REACH && 9. - 0.5 - 5. > CUT_REACH);
+    }
+
+    /// silph-7f-arrival-hidden: Silph Co. 7F, RED at (5,8), the eye behind him to the south. The machine drawn in front of him is the fill's, at (5,10)
+    /// and (5,11); it had no cut box at all (the only box in the log was the machine's own piece, cells 1 to 3, beside the line).
+    #[test]
+    fn a_fill_piece_between_the_eye_and_red_is_cut() {
+        use firered_native_prototype::rooms::Side;
+        let (eye, head) = (Vec3::new(5., 3.36, 12.04), Vec3::new(5., 1.15, 8.));
+        let size = Vec3::new(3.1, 1.94, 2.56);
+        let scale = fill_scale(0.92, 0.92, size, false);
+        let cuts: Vec<_> = [10., 11.].iter().filter_map(|&z| fill_cut(Vec3::new(5., 0., z), Side::East, size, scale)).collect();
+        let boxes: Vec<_> = cuts.iter().map(|c| (c.rect, c.top)).collect();
+        assert_eq!(cut_pieces(&boxes, &[false; 2], eye, head), vec![true, true]);
+        assert!(fill_cut(Vec3::new(5., 0., 10.), Side::East, Vec3::new(1., 0.65, 1.), Vec3::ONE).is_none(), "a counter lower than his chest stays");
     }
 
     /// celadon-rooms-2: furniture higher than RED's chest that stands between the eye and him is cut, as the walls are. Celadon condo 3F: RED at
