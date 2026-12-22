@@ -351,3 +351,26 @@ def test_a_block_cell_the_model_does_not_cover_takes_no_rock(tmp_path):
     src = inspect.getsource(F)
     taken = src.index('doorless |= blocked')
     assert taken < src.index("heights['cover'][z][x] = 1.0      # doorless-houses", taken) < src.index("heights['fill'] = area_rules.fill(", taken)
+
+
+def test_a_gate_house_south_of_a_three_cell_way_out_fills_its_block_and_is_open_at_all_three(tmp_path):
+    """safari-center-tan-sheet, safari-door-rec-133 (BUG-bab8a30e, BUG-da09eb6a): the Safari gate house, turned past its way out (area_rules.past_the_warp),
+    stands on the eight by five cells FireRed roofs there; its doorway is cut over all three cells of the way out, and its dark is seen only from the north."""
+    fm = _map(['..........'] * 2 + ['.XXXXXXXX.'] * 5 + ['..........'], {(x, 1): 0x65 for x in (4, 5, 6)})
+    path = _glb(tmp_path / 'gate.glb', _house(2.0, 8.0, 1.6, 5.4))
+    way_out = _entry([(4, 1), (5, 1), (6, 1)])
+    face, side, width = block_fit.faces(fm, way_out)
+    assert (face, side, width) == ((5.0, 1.5), (0, 1), 3)
+    cells, _ = block_fit.run('made_up', fm, [dict(path=path, entries=[way_out], doors=[])], log=lambda *a: None)
+    assert {(x, z) for x in range(1, 9) for z in range(2, 7)} <= cells
+    box = block_fit.door_box(face, side, width)
+    tris = block_fit.read_tris(path)
+    dark = _named(path, 'dark_inside')
+    xs = [v[0] for t in dark for v in t]
+    assert abs(min(xs) - 3.5) < 0.01 and abs(max(xs) - 6.5) < 0.01, 'dark behind all three cells and no wider'
+    j, _ = scene_ground._read(path)
+    assert not next(m for m in j['materials'] if m['name'] == 'dark_inside').get('doubleSided'), 'seen only from the side one goes in by, never from the camera behind it'
+    frame_and_pocket = [t for n in ('dark_inside', 'door_frame') for t in _named(path, n)]
+    assert not _in_box([t for t in tris if t not in frame_and_pocket], box), 'nothing of the house stands in any of the three cells'
+    w = _walls(path)
+    assert abs(w[0] - 0.5) < 0.2 and abs(w[1] - 8.5) < 0.2 and abs(w[2] - 1.5) < 0.2 and abs(w[3] - 6.5) < 0.2, w
