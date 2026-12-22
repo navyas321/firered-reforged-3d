@@ -195,6 +195,27 @@ class Wet(unittest.TestCase):
         got = self.pen(self.WALLED, -1.0)
         self.assertEqual(got['raised'], [((2, 2), 0.0, 'grass01_com')], "the pocket takes the walked land across its wall, in that land's ground")
 
+    def test_a_pen_partly_under_a_water_sheet_is_still_one_walled_pocket(self):
+        # Fuchsia's Kangaskhan pen: two cells walled in, a water sheet of Let's Go's over one of them, the other dry: both take the land's level
+        folder = tempfile.mkdtemp()
+        tiles = ['......', '.XXXX.', '.X..X.', '.XXXX.', '......']
+        grid = [[0.0] * 6 for _ in range(5)]
+        grid[2][2] = grid[2][3] = -1.0
+        path = os.path.join(folder, 'ground.glb')
+        hr.write_walk(path, [((x, z), 'grass01_com') for z in range(5) for x in range(6)], {}, [], grid, 1)
+        g = gf2glb.GLB()
+        mi = g.material('sea_com', None, False, True, color=(0.35, 0.5, 0.95, 1.0), extras=SHADER)
+        pos = [(1.5, -0.5, 1.5), (2.5, -0.5, 1.5), (2.5, -0.5, 2.5), (1.5, -0.5, 2.5)]
+        prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * 4, 'VEC3'), TEXCOORD_0=g.acc([(p[0], p[2]) for p in pos], 'VEC2')),
+                    indices=g.acc([0, 2, 1, 0, 3, 2], 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
+        g.j['meshes'].append(dict(primitives=[prim]))
+        g.j['nodes'].append(dict(name='water', mesh=0))
+        g.j['scenes'][0]['nodes'].append(0)
+        water = os.path.join(folder, 'water.glb')
+        g.save(water)
+        got = wet_rules.plan(fm_of(tiles), [path, water], grid, 1)
+        self.assertEqual(sorted((c, y) for c, y, _ in got['raised']), [((2, 2), 0.0), ((3, 2), 0.0)])
+
     def test_a_walled_pocket_that_is_not_under_the_land_beyond_is_left_alone(self):
         self.assertEqual(self.pen(self.WALLED, 0.05)['raised'], [])
         self.assertEqual(self.pen(self.WALLED, -0.05)['raised'], [], "a hair under the land: not a pit")

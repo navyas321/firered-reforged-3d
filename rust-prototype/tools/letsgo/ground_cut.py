@@ -388,7 +388,33 @@ def hole_soil_rows(holes, grids, res, inside):
     for j, row in enumerate(holes):
         beside = lambda i: any(0 <= y < len(holes) and 0 <= x < len(holes[y]) and holes[y][x] for y in (j - 1, j, j + 1) for x in (i - 1, i, i + 1))
         rows[j] = ''.join(rows[j][i] if hole or not beside(i) else weight(i, j) for i, hole in enumerate(row))
+    rows = blend_hole_soil(holes, rows, res)
     return rows if any(ch != '.' for row in rows for ch in row) else None
+
+
+def blend_hole_soil(holes, rows, res):
+    """h02 173 (Route 16's x=10 join): the hole samples within a tile of kept ground take that ground's soil weight at the touch and their own a tile in, evenly
+    between: the hole sheet of one of Let's Go's roads wore its sandy weight up to a straight line against the other's lawn. A sample `d` steps from the kept
+    sample wears `d / res` of its own weight; `res` steps in and further it is its own."""
+    grid = [list(r) for r in rows]
+    H = len(grid)
+    front = {(j, i): int(grid[j][i]) for j in range(H) for i in range(len(grid[j])) if not holes[j][i] and grid[j][i] != '.'}
+    seen = set(front)
+    for d in range(1, res):
+        nxt = {}
+        for (j, i), touch in sorted(front.items()):
+            for dj in (-1, 0, 1):
+                for di in (-1, 0, 1):
+                    y, x = j + dj, i + di
+                    if 0 <= y < H and 0 <= x < len(grid[y]) and holes[y][x] and rows[y][x] != '.' and (y, x) not in seen:
+                        nxt.setdefault((y, x), []).append(touch)
+        front = {}
+        for (y, x), touches in nxt.items():
+            touch = sum(touches) / len(touches)
+            grid[y][x] = str(int(touch + (int(rows[y][x]) - touch) * d / res + 0.5))
+            front[(y, x)] = touch
+            seen.add((y, x))
+    return [''.join(r) for r in grid]
 
 
 def fill_hole_soil(holes, rows):
