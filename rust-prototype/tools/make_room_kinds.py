@@ -52,6 +52,7 @@ WALL = {"window": ["window"], "picture": ["picture"], "town map": ["map", "pictu
         # indoor-wall-details: the small things FireRed draws on a wall.
         "window end": ["window"], "framed panel": ["frame"], "button panel": ["button"], "lamp rail": ["handrail"], "gym crest": ["emblem", "crest"]}
 PIECE = {
+    "stair panel": [],
     "plant": ["plant", "plant01", "flower"], "counter": ["counter"], "table": ["table", "desk"],
     "rock": ["rock"], "bookshelf": ["bookshelf", "shelf", "books", "book"], "PC": ["pc"], "TV": ["tv"],
     "cupboard": ["shelf"], "kitchen": ["kitchen", "kitchenset"], "shelf": ["shelf"],
