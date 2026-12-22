@@ -8485,7 +8485,7 @@ mod tests {
         let scale = fill_scale(0.92, 0.92, size, false);
         let cuts: Vec<_> = [10., 11.].iter().filter_map(|&z| fill_cut(Vec3::new(5., 0., z), Side::East, size, scale)).collect();
         let boxes: Vec<_> = cuts.iter().map(|c| (c.rect, c.top)).collect();
-        assert_eq!(cut_pieces(&boxes, &[false; 2], eye, head), vec![true, true]);
+        assert_eq!(cut_pieces(&boxes, &[false; 2], eye, head), vec![true, false], "the near one hides him; the line passes over the far one");
         assert!(fill_cut(Vec3::new(5., 0., 10.), Side::East, Vec3::new(1., 0.65, 1.), Vec3::ONE).is_none(), "a counter lower than his chest stays");
     }
 
