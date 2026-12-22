@@ -3749,7 +3749,14 @@ mod tests {
             open.len() == 1 && inner(c.offset(Cell(-open[0].0, -open[0].1)))
         }).count();
         let solid_ship = if m.source.starts_with("SSAnne_") { nothing + backing } else { 0 };
-        (whole_left, held, solid_ship, nothing)
+        // room-back-wall-slot (BUG-4cb5a46b): a partition's end in the back wall's lower row is drawn whole (Viridian Gym (4, 1)): no piece holds it.
+        let high: std::collections::HashSet<Cell> = p.walls.iter().filter(|b| b.height != LEDGE).map(|b| Cell(b.rect.centre()[0].round() as i32, b.rect.centre()[1].round() as i32)).collect();
+        let low: std::collections::HashSet<Cell> = p.walls.iter().filter(|b| b.height == LEDGE).map(|b| Cell(b.rect.centre()[0].round() as i32, b.rect.centre()[1].round() as i32)).collect();
+        let ends = high.iter().filter(|c| {
+            let north = c.offset(Cell(0, -1));
+            m.in_bounds(**c) && !(m.in_bounds(north) && !high.contains(&north)) && [Cell(-1, 0), Cell(1, 0)].iter().any(|d| low.contains(&c.offset(*d)))
+        }).count();
+        (whole_left, held + ends, solid_ship, nothing)
     }
 
     /// D-1290 (Oak's Lab, G19): a wall cell that juts into the room with room on three sides (the Lab's west picture cell (0, 3)) draws its three
