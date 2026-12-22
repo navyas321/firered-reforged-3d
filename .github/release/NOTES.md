@@ -228,7 +228,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Caves: In Mt. Moon B2F a long pale pole stands across the cave, and a rock sits through a lying ladder.
 - Maps: On Route 5 a stone arch and a blue roof stick out of a brown striped surface.
 - Maps: In the Vermilion Fan Club the Seel lies through an armchair.
-- Maps: On Route 10 a thin green blade floats across the way at waist height.
 - Maps: At the Indigo Plateau stacks of planks stand on top of the pillars.
 - Maps: In Viridian City's Pokémon Center the ends of the desk are thin red flaps with gaps.
 - Maps: In the Viridian City Mart blue see-through slabs stand along both side walls, and a gap splits the counter.
