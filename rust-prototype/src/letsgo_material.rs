@@ -684,6 +684,12 @@ fn register(file: &mut HeldFile, lg: &mut LgImages) {
     }
 }
 
+/// Whether a held file's texture slots are looked up this frame: not while the server is still reading the file (nothing of it has landed; the lookups only take the
+/// asset server's lock, which a crossing's loads hold, and find nothing).
+pub(super) fn slots_are_looked_up(file_is_being_read: bool) -> bool {
+    !file_is_being_read
+}
+
 /// How many more reads of a file may be made to take a texture that was let go before it was taken.
 const GLB_TRIES: u8 = 1;
 
@@ -790,6 +796,13 @@ pub(super) fn hold_textures(
             continue;
         }
         files += 1;
+        // PAUSE-LEFT-1221 section 6.1: a file the server is still reading has none of its textures to take (they land with it), so its slots are not looked up
+        // (three takings of the server's one lock each) frame after frame while the read runs: the read is asked about once, and the slots when it has landed.
+        let reading = |p: bevy::asset::AssetPath<'static>| server.get_path_ids(p).into_iter().any(|id| matches!(server.get_load_state(id), Some(bevy::asset::LoadState::Loading)));
+        let busy = reading(f.clone().into()) || reading(GltfAssetLabel::Scene(0).from_asset(f.clone()));
+        if !slots_are_looked_up(busy) {
+            continue;
+        }
         let lost_now = file.lost.clone();
         let mut failed_now = Vec::new();
         for (i, slot) in file.tex.iter_mut().enumerate().filter(|(i, s)| s.is_none() && !lost_now.contains(i)) {
@@ -807,10 +820,6 @@ pub(super) fn hold_textures(
         if file.settled() {
             file.again = None;
             register(file, &mut lg_images);
-            continue;
-        }
-        let reading = |p: bevy::asset::AssetPath<'static>| server.get_path_ids(p).into_iter().any(|id| matches!(server.get_load_state(id), Some(bevy::asset::LoadState::Loading)));
-        if reading(f.clone().into()) || reading(GltfAssetLabel::Scene(0).from_asset(f.clone())) {
             continue;
         }
         // Nothing reads the file now and a texture a material waits for was let go before it was taken: read the file once
@@ -3975,6 +3984,18 @@ mod soil_edge_tests {
         let ha = app.world().entity(a).get::<MeshMaterial3d<FieldMaterial>>().unwrap().0.id();
         let hc = app.world().entity(c).get::<MeshMaterial3d<FieldMaterial>>().unwrap().0.id();
         assert_eq!(ha, hc, "one edged material for both lawn layers");
+    }
+}
+
+#[cfg(test)]
+mod crossing_lookup_tests {
+    use super::*;
+
+    /// A file still being read has its slots left alone (the crossing frame, with the next map's files in flight, takes no lookup of its own for them); a file whose read has landed is looked up.
+    #[test]
+    fn a_file_being_read_is_not_looked_up_and_a_landed_one_is() {
+        assert!(!slots_are_looked_up(true));
+        assert!(slots_are_looked_up(false));
     }
 }
 
