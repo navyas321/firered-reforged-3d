@@ -453,7 +453,7 @@ def test_the_ground_and_the_cut_read_a_fitted_building_where_it_stands():
     assert [c[1] for c in left] == ['/o/a_1.glb']
 
 
-def test_a_house_too_wide_for_its_box_gives_way_to_a_narrower_one_or_is_left(tmp_path):
+def test_a_house_too_wide_for_its_box_gives_way_to_a_narrower_one_or_is_cut_down(tmp_path):
     """Three Island and Safari Zone, measured: walls 11.4 and 12.6 wide on blocks of 4 and 6 cells: at 0.66 they stood on walked cells."""
     fm = _map(['............', '....XXXX....', '....XXXX....', '....XXXX....', '............'])
     path = _glb(tmp_path / 'h.glb', _house(0.0, 11.4, 0.5, 3.5))
@@ -463,7 +463,11 @@ def test_a_house_too_wide_for_its_box_gives_way_to_a_narrower_one_or_is_left(tmp
     before = open(path, 'rb').read()
     block_fit.run('m', fm, [dict(path=path, entries=[entry], doors=[])], log=said.append)
     assert any('REPORT' in s and 'h.glb is wider than its box' in s for s in said), said
-    assert _walls(path)[1] - _walls(path)[0] > 11.0, 'left as placed, never squeezed over the walked cells'
+    have = _walls(path)
+    assert 3.4 <= have[0] and have[1] <= 8.6, ('cut down to its block, never hanging over the walked cells', have)
+    tris = block_fit.read_tris(path)
+    assert min(block_fit.end_walled(tris, x, block_fit.walls_box(tris), 1.0) for x in have[:2]) >= block_fit.END_SHARE, 'both end walls stay'
+    assert any('cut out of its middle along x' in s for s in said), said
     open(path, 'wb').write(before)
 
     def narrower(h, box):

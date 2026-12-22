@@ -210,6 +210,38 @@ def too_wide(path, box):
     return (over_x > OVER_BOX and not bay_of(tris)) or over_z > OVER_BOX
 
 
+KEEP_END = 1.0       # what a split house keeps at each end along x, and behind its back wall and before its front along z (half of it)
+
+
+def split(path, axis, much, doors=()):
+    """A house no other fits takes its box by losing a slice out of its middle, along x (axis 0) or z (2): both outer walls stay, so it has its four sides, and what
+    lay past the slice moves up against what lay before it. The slice keeps clear of the model's own doorways (`doors`: (x, z)) where it can."""
+    x0, x1, z0, z1 = walls_box(read_tris(path))
+    lo, hi = (x0 + KEEP_END, x1 - KEEP_END) if axis == 0 else (z0 + KEEP_END / 2, z1 - KEEP_END)
+    much = min(much, hi - lo)
+    if much <= 0:
+        return 0.0
+    ats = [d[0 if axis == 0 else 1] for d in doors]
+    steps = [lo + i * 0.25 for i in range(int((hi - lo - much) / 0.25) + 1)]
+    a = min(steps, key=lambda s: (sum(s - 0.6 < d < s + much + 0.6 for d in ats), abs(s + much / 2 - (lo + hi) / 2)))
+    b = a + much
+
+    def cut(tri):
+        out = []
+        before, rest = scene_fit._split(tri, axis, a)
+        if before:
+            out.append(before)
+        if rest:
+            _, after = scene_fit._split(rest, axis, b)
+            if after:
+                for v in after:
+                    v[axis] -= much
+                out.append(after)
+        return out
+    rewrite(path, cut)
+    return much
+
+
 def _normal(t):
     (ax, ay, az), (bx, by, bz), (cx, cy, cz) = [v[:3] for v in t]
     n = ((by - ay) * (cz - az) - (bz - az) * (cy - ay), (bz - az) * (cx - ax) - (bx - ax) * (cz - az), (bx - ax) * (cy - ay) - (by - ay) * (cx - ax))
@@ -664,12 +696,19 @@ def run(mid, fm, houses, log=print, ours=None, unhoused=(), ground=None, narrowe
             name = f'{mid}: building of entry {h["entries"][0]["cells"][0]}'
             ways = [faces(fm, e) for e in h['entries']]
             floor = min(floor_at(w) for w in ways)
-            wide = target is not None and too_wide(h['path'], target)
+            wide = target is not None and target[1] - target[0] >= 1 and target[3] - target[2] >= 1 and too_wide(h['path'], target)
             if wide:      # no wall on a cell one walks on: a narrower house of the town takes the box, else this one is left where it is
                 log(f'{name}: REPORT: {os.path.basename(h["path"])} is wider than its box {target} at the narrowest the rule allows')
                 if narrower and narrower(h, target):
                     wide = False
                     log(f'{name}: a narrower house of the town takes its place')
+                else:
+                    have = walls_box(read_tris(h['path']))
+                    for axis, size, room in ((0, have[1] - have[0], target[1] - target[0]), (2, have[3] - have[2], target[3] - target[2])):
+                        if size * SCALE_MIN - room > OVER_BOX:
+                            gone = split(h['path'], axis, size - room, h.get('doors', ()))
+                            log(f'{name}: no house of the town fits: {gone:.2f} cut out of its middle along {"x" if axis == 0 else "z"}')
+                    wide = too_wide(h['path'], target)
             if target is None or wide or target[1] - target[0] < 1 or target[3] - target[2] < 1:
                 log(f'{name}: no fit keeps it on its block with its way in on the edge: not fitted, it stands as placed, its way in is opened')
                 have = walls_box(read_tris(h['path']))
