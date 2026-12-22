@@ -2377,13 +2377,8 @@ def building_parts(models, rec, door):
 WALL_KINDS = (('bldg_pc_', 'pc'), ('bldg_shop_', 'shop'), ('bldg_gym_', 'gym'))     # a landmark's walls are drawn from its own materials
 
 
-def wall_kind(door, parts):
-    """The kind of a drawn door: its node's name says (doorway_01_shop), and where the name says only 'house' (every door of Viridian's
-    model is town002_00_doorway) the walls the door is set in say: a Mart's, a Center's or a Gym's own materials. Never a house for them,
-    never a Mart or Center for a house: a stand-in is chosen by this kind (Bill's Sea Cottage was drawn as Viridian's Mart)."""
-    kind = door['kind']
-    if kind not in (None, 'house'):
-        return kind
+def walls_kind(door, parts):
+    """The landmark kind the walls a door is set in are made for ('pc', 'shop', 'gym': their own materials, WALL_KINDS), None when they are no landmark's."""
     x0, x1, z0, z1 = door['bbox']
     seen = set(door.get('parts', []))
     for p in parts:
@@ -2393,7 +2388,39 @@ def wall_kind(door, parts):
                 for prefix, k in WALL_KINDS:
                     if (name or '').lower().startswith(prefix):
                         return k
-    return kind
+    return None
+
+
+def wall_kind(door, parts):
+    """The kind of a drawn door: its node's name says (doorway_01_shop), and where the name says only 'house' (every door of Viridian's
+    model is town002_00_doorway) the walls the door is set in say: a Mart's, a Center's or a Gym's own materials. Never a house for them,
+    never a Mart or Center for a house: a stand-in is chosen by this kind (Bill's Sea Cottage was drawn as Viridian's Mart)."""
+    kind = door['kind']
+    if kind not in (None, 'house'):
+        return kind
+    return walls_kind(door, parts) or kind
+
+
+# landmark-own-kind (BUG-b1b82934): the buildings Let's Go draws once that FireRed has a second time, by the room a way in leads to:
+# Celadon's Game Corner building, and for the Trainer Tower (Let's Go has none) Lavender's tower. Each: (model, door node, the door's x, z).
+LANDMARK_DOORS = (('game_corner', ('town007_00', 'doorway', 33.5, 21.1)), ('trainer_tower', ('town005_00', 'tower005_00_018', 18.8, 1.1)))
+
+
+def landmark_door(entry):
+    """LANDMARK_DOORS' building for this way in, or None."""
+    return next((v for k, v in LANDMARK_DOORS if k in (entry.get('map') or '')), None)
+
+
+def of_its_kind(rec, door, entry):
+    """Whether a building is of the entry's own kind (landmark-own-kind): the Game Corner's and the Tower's are LANDMARK_DOORS'; a Center, Mart or Gym is one
+    whose walls are a Center's, Mart's or Gym's (Route 5's Day Care calls its door a shop's and stood as Fuchsia's Mart); any other entry takes its kind as before."""
+    want = landmark_door(entry)
+    if want:
+        model, node, x, z = want
+        return rec['name'] == model and door['node'] == node and math.hypot(door['centre'][0] - x, door['centre'][1] - z) < 1.0
+    if entry['kind'] in ('pc', 'shop', 'gym'):
+        return door.get('walls', door['kind']) == entry['kind']
+    return True
 
 
 def mislabelled(buildings):
@@ -2512,7 +2539,7 @@ class Models:
         """A model whose doors are all called alike (Viridian's town002_00_doorway: Gym, Mart, Center and houses) is read by its walls."""
         parts = self.aparts(rec, trees=False) if rec['doors'] else None   # made once, without the trees a door does not read (candidates' start-up cost)
         for d in rec['doors']:
-            d['kind'] = wall_kind(d, parts)
+            d['walls'], d['kind'] = walls_kind(d, parts), wall_kind(d, parts)
 
     def doors_of(self, area, name, root):
         """What `get` then `lighten` leave of a model for a stand-in candidate, made without keeping the model, its file or its pictures:
@@ -2610,26 +2637,28 @@ def candidates(models, row_models, entry, own=None, fm=None, owned=()):
     in any model of the table; nearest first within each. [(model record, door)]."""
     # (#11: the Underground Path's hut is a small house of its own: a house's door, never a gate's.)
     kind = 'house' if entry['kind'] == 'hut' else entry['kind']
+    wanted = lambda rec, d: d['kind'] == kind or bool(landmark_door(entry)) and of_its_kind(rec, d, entry)
     near = lambda c: sorted(c, key=lambda rd: math.hypot(rd[1]['centre'][0] - entry['at'][0], rd[1]['centre'][1] - entry['at'][1]))
     out = [(own[0], own[1], 'own')] if own else []
-    out += near([(md['rec'], d) for md in row_models for d in md['fit']['unmatched_door_list'] if d['kind'] == kind])
+    out += near([(md['rec'], d) for md in row_models for d in md['fit']['unmatched_door_list'] if wanted(md['rec'], d)])
     # (A door another entry is paired with is that entry's building: no stand-in takes it, or the entry it belongs to is left with
     # "no second copy" and its building is drawn on the wrong door: Cerulean's second house door took the next house's building.)
-    out += near([(md['rec'], d) for md in row_models for d in md['rec']['doors'] if d['kind'] == kind and door_key(md['rec'], d) not in owned])
+    out += near([(md['rec'], d) for md in row_models for d in md['rec']['doors'] if wanted(md['rec'], d) and door_key(md['rec'], d) not in owned])
     areas = {md['area'] for md in row_models}
     mine = {md['row']['model'] for md in row_models}
     # (V-1: the models of the maps this piece adds are no stand-ins for an older map's entries: the maps made before keep their files.)
     here = {md['row']['map'] for md in row_models}
     # (S45: the same for the maps of stretches 4 and 5: they may borrow from every map made before them, none borrows from them or from its sisters.)
     gen = max(map_generation(m) for m in here)
-    table = [r for rows in plan().values() for r in rows if r['model'] not in mine and (r['map'] in here or map_generation(r['map']) < gen or map_generation(r['map']) == 0)]
+    table = [r for rows in plan().values() for r in rows if r['model'] not in mine and (r['map'] in here or map_generation(r['map']) < gen or map_generation(r['map']) == 0
+                                                                       or r['model'] == (landmark_door(entry) or ('',))[0])]      # (the one Game Corner or tower: whatever its generation)
     for same in (True, False):
         for r in table:
             if (r['area'] in areas) == same:
                 ckey = (r['area'], r['model'], (r['root'][0], r['root'][1], SCALE))
                 fresh = ckey not in models.cache
                 rec = models.stand_in(*ckey)
-                out += [(rec, d) for d in rec['doors'] if d['kind'] == kind and door_key(rec, d) not in owned]
+                out += [(rec, d) for d in rec['doors'] if wanted(rec, d) and door_key(rec, d) not in owned]
                 if fresh:
                     # (A model of the table read here only for its doors: its vertices are let go and read again if it is drawn. Every
                     # model of the table held whole was most of Route 23's 6.7 GiB.)
@@ -2646,7 +2675,9 @@ def candidates(models, row_models, entry, own=None, fm=None, owned=()):
         # S-20: a building stands on the far side of its entry from the ground one walks on: a door that opens towards that
         # ground first (a walk-through gate has one of each; the one facing away put the building over the path).
         res = res[:1 if own else 0] + sorted(res[1 if own else 0:], key=lambda c: c[1].get('opening') != want)
-    return res
+    # landmark-own-kind: the entry's own kind first, whichever town (within each, the order above: own map, own area, any).
+    head = 1 if own else 0
+    return res[:head] + sorted(res[head:], key=lambda c: not of_its_kind(c[0], c[1], entry))
 
 
 def opening_wanted(fm, entry):
@@ -3406,6 +3437,10 @@ def _place_building(models, cands, entry, fm, ground, log=print, pinned=False, t
         # Every candidate that fits is judged by its cover against the cells FireRed blocks, not met first (D-966 follow-up, row
         # door-candidates-by-cover-match): the same pick alone or with other maps, whatever the order the candidates came in.
         blocked = {(x, z) for z in range(len(fm['tiles'])) for x in range(len(fm['tiles'][0])) if not area_rules.walkable(fm, x, z)}
+        its_own = [f for f in fits if of_its_kind(f[2]['rec'], f[2]['door'], entry)]      # landmark-own-kind: another kind's only when none of its own fits
+        if not its_own:
+            log(f'entry {entry["at"]} ({entry["kind"]}): no building of its own kind fits: one of another kind stands in')
+        fits = its_own or fits
         chosen = choose_by_cover(fits, blocked)
         if len(fits) > 1:
             log(f'entry {entry["at"]} ({entry["kind"]}): {len(fits)} building(s) fit; the cover that leaves the fewest blocked cells bare: {chosen["rec"]["name"]} {chosen["door"]["node"]}')
@@ -5029,7 +5064,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                                       spare=instance_doors(models, mid, rec, log), own_buildings=OWN_BUILDINGS and not cave)
         md['fit'] = fit
         for d_ in list(fit['unmatched_door_list']) + [d for d, _ in fit['paired']]:
-            d_['kind'] = wall_kind(d_, models.aparts(rec))      # these are doors read afresh by fit_moves
+            d_['walls'], d_['kind'] = walls_kind(d_, models.aparts(rec)), wall_kind(d_, models.aparts(rec))      # these are doors read afresh by fit_moves
         md['shift'] = {}
         for p in rec['wparts']:
             dx, dz = fn(p)
