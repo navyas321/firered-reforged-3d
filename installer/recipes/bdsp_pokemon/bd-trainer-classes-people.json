@@ -1,6 +1,6 @@
 {
   "id": "bd-trainer-classes-people",
-  "areas": "all",
+  "areas": ["152"],
   "changes": "Setup now also makes eleven trainer classes Let's Go has no person for from Brilliant Diamond's own trainers: each one's body, its colours, its battle poses (stand, pose, throw, lose) and a walk and a stand for the map, which are the walk and stand of Let's Go's own person laid onto the Brilliant Diamond body by bone name with the hips' travel scaled to its legs. Their models are tied to FireRed's trainer pictures for these classes and are drawn on the map and in a battle in place of the Let's Go stand-ins; without the Brilliant Diamond files the stand-ins are drawn as before.",
   "gains": "Brilliant Diamond's own people for more kinds of Trainer",
   "at": "1.3.2"
