@@ -26,6 +26,7 @@
     {"match": "^look\\|vermilion-far-land-sky-strip$", "entry": "vermilion-far-land-sky-strip"},
     {"match": "^look\\|ssanne-jetty-torn$", "entry": "ssanne-jetty-torn"},
     {"match": "^look\\|cave-stones-grass-tops$", "entry": "cave-stones-grass-tops"},
+    {"match": "^look\\|digletts-cave-north-rocks-floor$", "entry": "digletts-cave-north-rocks-floor"},
     {"match": "^look\\|wooden-posts-missing$", "entry": "outdoor-things-missing"},
     {"match": "^look\\|memorial-pillar-missing$", "entry": "outdoor-things-missing"},
     {"match": "^look\\|outdoor-stone-pillars-missing$", "entry": "outdoor-things-missing"},
