@@ -178,6 +178,8 @@ def drop_file(path, carrier=False, stays=frozenset()):
 def apply(out, entry, fm, maps, log=print, mid=''):
     """The step over one map's written scene files; `entry` is its scenery.json entry (hashes set). Writes the height file's `sea` and takes that sea's
     water out of the files. Returns how many triangles went."""
+    if not is_sea_map(maps, fm, entry) and not joined_water(maps, fm):
+        return 0      # no sea reaches the map: nothing of it is read
     hpath = os.path.join(out, os.path.basename(entry['heights'])) if entry.get('heights') else None
     heights = {}
     if hpath and os.path.exists(hpath):
