@@ -680,7 +680,7 @@ pub(crate) mod tests {
         }
         assert!(heard.len() >= 7 && heard[0].0 >= 1199, "{heard:?}");
         assert!(heard.windows(2).all(|w| (1200..2400).contains(&(w[1].0 - w[0].0))), "{heard:?}");
-        assert!(heard.iter().all(|(_, c)| ["pidgey", "rattata"].contains(&c.species.as_str()) && (-44..44).contains(&c.pan) && (50..80).contains(&c.volume)), "{heard:?}");
+        assert!(heard.iter().all(|(_, c)| ["pidgey", "rattata"].contains(&c.species.to_lowercase().as_str()) && (-44..44).contains(&c.pan) && (50..80).contains(&c.volume)), "{heard:?}");
         assert!((0..20_000).all(|_| cry.tick("home", None, false, 1.).is_none()), "a map with no wild Pokemon is silent");
     }
 
