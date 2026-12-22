@@ -1503,6 +1503,14 @@ def border_sea_cells(fm, maps, open_edge=False):
     return sea
 
 
+def sea_to_stand_over(laid, stand, wet, files, firered_ground):
+    """SF-9h: the sea a map's land must stand over, or None. A Sevii stand-in keeps its own; a map lying on a LAID sea (Route 19) takes the rule too (BUG-5d7e1a40:
+    its beach lay 1.3 under the sea, and the game's ground stood as dark plates and black slits at the water's edge)."""
+    if stand or not wet or not (laid or files):
+        return None
+    return dict(level=SEA_LEVEL, firered=firered_ground)
+
+
 def level_with_sea(fm, grid, res, maps, made, log, later, sea, decks=None):
     """edge_level, then SF-9h's flood_lift: no level is measured on water, and a map whose levelled land would stand under the sea has its
     level changed (land up, never the sea down) and the edges measured again against it. `sea`: None (no area sea on this map) or
@@ -5138,10 +5146,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 md['sea_root'] = sea_root
             log(f'{mid}: no sea in its own model: it lies on the sea {sea[0]}/{sea[1]} laid at ({sea_root[0]:g}, {sea_root[1]:g}) (SV-8)')
     def sea_rule(firered_ground):
-        """SF-9h: the sea the map's land must stand over (None where the map draws no area sea, a laid sea or a Sevii stand-in keeps its own)."""
-        if laid_sea or stand or not area_rules.cells_of(fm, 'W') or not any(water_files(models.field, md['area']) for md in md_list):
-            return None
-        return dict(level=SEA_LEVEL, firered=firered_ground)
+        return sea_to_stand_over(bool(laid_sea), bool(stand), bool(area_rules.cells_of(fm, 'W')),
+                                 any(water_files(models.field, md['area']) for md in md_list), firered_ground)
     cave = any(md['cave'] for md in md_list)
     closed = set()
     if cave:
