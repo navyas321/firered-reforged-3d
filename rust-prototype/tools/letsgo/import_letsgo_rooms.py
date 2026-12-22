@@ -1626,6 +1626,16 @@ def open_back_of(mdl, bone, under, q, e):
     return room_cover.open_backed([tuple(tuple(x / UNIT for x in t[2][0][v][:3]) for v in t[1]) for t in tris])
 
 
+BODIED_KINDS = ("machine", "kitchen")      # the kinds whose part stands on a body of its own, or the piece is made
+
+
+def bodied(mdl, bone, under, q, e):
+    """Whether the candidate `bone` (with its support `under`), turned as the room lays it, is a whole piece with a body (room_cover.has_body)."""
+    centre = ((e[0][0] + e[0][1]) / 2, (e[2][0] + e[2][1]) / 2)
+    tris = turned(mdl.triangles([bone] + ([under] if under is not None else [])), q, centre)
+    return room_cover.has_body([tuple(tuple(t[2][0][v][:3]) for v in t[1]) for t in tris])
+
+
 COVER_WORDS = {"cloth", "tablecloth", "futon", "quilt", "blanket", "bed", "mat", "sofa", "cushion"}
 CHIP = 20.0      # a loose bit lying on the floor under this high and under this wide (units) is a chip, not the piece
 BIT = 8.0        # a part whose lowest point is this far above the floor, with nothing of its piece under it, floats
@@ -4250,7 +4260,7 @@ def made_when_unbound(info, kind, stairs, released):
 
 
 COLOURED = ("stair_panel", "office_desk", "armchair", "settee", "lounger", "register", "stool", "telephone", "low_bed", "machine", "statue", "firstaid", "barrel", "crate", "block", "elevator", "pc", "table", "counter", "monitor", "fridge", "panel", "pillar", "vent", "cable", "escalator_up", "escalator_down", "stairs_up",
-            "plant", "shutter", "binoculars", "rubble", "food", "sign", "lamp_rail", "cabinet", "stairs_down")      # the makers that take FireRed's tile colour (the S1 door and porthole, and the beam, keep their own)
+            "plant", "shutter", "binoculars", "rubble", "food", "sign", "lamp_rail", "cabinet", "stairs_down", "stove")      # the makers that take FireRed's tile colour (the S1 door and porthole, and the beam, keep their own)
 
 FLAT_WALL = ("panel", "lamp_rail")      # indoor-wall-details: the makers of a thing flat on a wall
 
@@ -4331,7 +4341,23 @@ def made_how_for(kind):
         return "monitor"
     if k == "computer":
         return "pc"
+    if k == "kitchen":
+        return "stove"
     return "block"
+
+
+def stove_piece(out, w, d, colour=None):
+    """A stove made by rule, where no part of a kitchen has a body: a cupboard body to the floor on FireRed's cells, a steel top on it and a dark ring for each cell."""
+    hx, hz = max(w - 0.08, 0.3) / 2, max(d - 0.08, 0.3) / 2
+    body = [((-hx, 0.0, -hz), (hx, 0.62, hz))]
+    top = [((-hx, 0.62, -hz), (hx, 0.7, hz))]
+    cells = max(1, round(w))
+    rings = []
+    for i in range(cells):
+        x = -hx + (2 * hx) * (i + 0.5) / cells
+        r = min(hx / cells, hz) * 0.55
+        rings.append(((x - r, 0.7, -r), (x + r, 0.74, r)))
+    return _made_parts(out, [("body", tone(colour, (0.78, 0.78, 0.76, 1.0)), body), ("top", (0.62, 0.64, 0.66, 1.0), top), ("rings", (0.12, 0.12, 0.13, 1.0), rings)])
 
 
 def statue_piece(out, w, d, colour=None):
@@ -6244,6 +6270,9 @@ def make_rooms(run, rooms, log=print, announce=None):
                             if ext_m is None:
                                 continue
                             way_ok = True
+                            if kind in BODIED_KINDS and info["class"] == "piece" and not frozen(name) and not kit_part and not pick and not bodied(mdl, bone, under, q, e):
+                                mdl.turned_down.append((mdl.name(bone), "a machine or a stove is a whole piece with a body: this one has none under it, so it is made"))
+                                continue
                             if closed_wanted and not kit_part and not pick and open_back_of(mdl, bone, under, q, e):
                                 way_ok = False      # loose-room-pieces: an open back with no wall behind it: only when no place has a closed one (the fallback)
                             if stairs and not kind.endswith("down") and not kind.startswith("escalator"):
@@ -7079,7 +7108,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     return manifest
 
 
-MAKERS.update({"stairs_down": stairs_down_piece, "cabinet": cabinet_piece, "lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
+MAKERS.update({"stove": stove_piece, "stairs_down": stairs_down_piece, "cabinet": cabinet_piece, "lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
                "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
                "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece,
                "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "food": food_piece, "sign": sign_piece, "office_desk": office_desk_piece, "pool": pool_piece, "shelf": shelf_piece, "wall_lamp": wall_lamp_piece, "lamp_post": lamp_post_piece, "stair_panel": stair_panel_piece, "lift_house": lift_house_piece})
