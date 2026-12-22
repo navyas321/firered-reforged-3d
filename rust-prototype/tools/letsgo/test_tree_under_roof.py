@@ -97,3 +97,23 @@ def test_the_part_of_a_crown_inside_a_house_is_cut_though_the_trunk_stands_at_it
     crown['centre'] = (2.0, 6.0)
     F.tree_fits(md, [trunk, crown, STORE], fm, lambda x, z: 0.0, lambda s: None, 'route8', lambda t: 0.0, trim)
     assert trim == {area_rules.tri_key(4.0 / F.SCALE, 6.0 / F.SCALE, 3.0 / F.SCALE)}
+
+
+def test_a_city_of_roofs_gives_the_leaves_the_rule_names():
+    """Saffron: a tree's leaves are asked against the building triangles over them only, and every leaf gets the answer of the rule told plainly: its middle
+    and the four points round it each lie under a building triangle higher than the leaf."""
+    import random
+    r = random.Random(7)
+
+    def tri(x, y, z, size):
+        return tuple((x + r.uniform(-size, size), y + r.uniform(-size, size) / 4, z + r.uniform(-size, size)) for _ in range(3))
+    city = [_part('h%d' % k, 'building', 'house', [tri(r.uniform(0, 40), r.uniform(1, 5), r.uniform(0, 40), 2.5) for _ in range(150)]) for k in range(4)]
+    far = _part('far', 'building', 'house', _quad(300.0, 340.0, 9.0, 300.0, 340.0) * 20000)
+    crown = _part('c', 'tree', 'newsha', [tri(r.uniform(5, 30), r.uniform(0, 5), r.uniform(5, 30), 0.3) for _ in range(300)] + [((2.0, 1.0, 2.0),) * 3])
+    crowded = _part('d', 'tree', 'newsha', [tri(20.0 + r.uniform(-2, 2), 1.0, 20.0 + r.uniform(-2, 2), 0.2) for _ in range(700)])
+    roofs = [(min(v[1] for v in t), t) for p in city for _, t in p['tris']]
+    plain = [t for p in (crown, crowded) for _, t in p['tris'] if area_rules._well_under(
+        [u for low, u in roofs if low > max(v[1] for v in t)], sum(v[0] for v in t) / 3, sum(v[2] for v in t) / 3, area_rules.ROOF_REACH)]
+    assert 50 < len(plain) < 950, 'the made town has leaves of both kinds'
+    assert area_rules.crown_inside([crown, crowded], city + [far]) == plain
+    assert area_rules.crown_inside([crown], []) == [] and area_rules.crown_inside([], city) == []
