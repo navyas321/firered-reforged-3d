@@ -791,6 +791,10 @@ impl Pokemon {
     /// AdjustFriendship (pokemon.c 5440-5506) for `event`: the band's number from the table, then `add_friendship`.
     /// (The events that need a condition, WALKING's coin and the LEAGUE BATTLE's trainer, are the caller's to check first.)
     pub fn adjust_friendship(&mut self, data: &Data, event: FriendshipEvent) {
+        // pokemon.c 5458: an egg is left alone; its friendship is its cycles left.
+        if self.is_egg {
+            return;
+        }
         let band = if self.friendship >= 200 { 2 } else if self.friendship >= 100 { 1 } else { 0 };
         self.add_friendship(data, event.deltas()[band]);
     }
@@ -3500,6 +3504,47 @@ pub(crate) mod repel_tests {
         assert_eq!(back.bag.pockets[0].len(), 43);
         assert!(!back.bag.unlimited, "the flag is the session's, not saved");
         back.validate(&data).unwrap();
+    }
+
+    /// Every event that changes a friendship goes through AdjustFriendship, which leaves an egg alone (pokemon.c 5458): the level up and the faint at a battle's end,
+    /// the league battle, a TM, a massage, walking and the faint on the field, whatever the egg's cycles. A hatched Pokemon is changed by the same events.
+    #[test]
+    fn an_egg_is_left_alone_by_every_friendship_event() {
+        use super::FriendshipEvent::*;
+        let data = Data::source();
+        let mut state = State::new(&data, 42, 1234);
+        for cycles in [0u8, 5, 120, 230] {
+            for event in [GrowLevel, Vitamin, BattleItem, LeagueBattle, LearnTmhm, Walking, Massage, FaintSmall, FaintOutsideBattle, FaintLarge] {
+                let mut egg = Pokemon::create(&data, &mut state.rng, data.ids["SPECIES_PIDGEY"], 5, 15, Some(0x2222), OtId::Player, 1).unwrap();
+                egg.is_egg = true;
+                egg.set_friendship(cycles);
+                egg.adjust_friendship(&data, event);
+                assert_eq!(egg.friendship, cycles, "{event:?} at {cycles}");
+            }
+        }
+        let mut mon = Pokemon::create(&data, &mut state.rng, data.ids["SPECIES_PIDGEY"], 5, 15, Some(0x2222), OtId::Player, 1).unwrap();
+        mon.set_friendship(0);
+        mon.adjust_friendship(&data, GrowLevel);
+        assert_eq!(mon.friendship, 5, "a hatched Pokemon is pleased by a level up");
+    }
+
+    /// An egg keeps its cycles in its friendship (CreateEgg) and AdjustFriendship leaves an egg alone (pokemon.c 5458: species and not SPECIES_EGG), so the happiness
+    /// steps never add a cycle to it; a hatched Pokemon is still pleased by walking.
+    #[test]
+    fn walking_adds_no_cycle_to_an_egg_and_still_pleases_a_hatched_pokemon() {
+        let data = Data::source();
+        let mut state = State::new(&data, 42, 1234);
+        let mut egg = Pokemon::create(&data, &mut state.rng, data.ids["SPECIES_PIDGEY"], 5, 15, Some(0x2222), OtId::Player, 1).unwrap();
+        egg.is_egg = true;
+        egg.set_friendship(0);
+        let mut mon = Pokemon::create(&data, &mut state.rng, data.ids["SPECIES_CHARMANDER"], 5, 15, Some(0x3333), OtId::Player, 1).unwrap();
+        mon.set_friendship(0);
+        state.party = vec![egg, mon];
+        for _ in 0..128 * 40 {
+            state.happiness_step(&data).unwrap();
+        }
+        assert_eq!(state.party[0].friendship, 0, "the egg's cycles are not changed by walking");
+        assert!(state.party[1].friendship > 0, "a hatched Pokemon is pleased");
     }
 
     #[test]
