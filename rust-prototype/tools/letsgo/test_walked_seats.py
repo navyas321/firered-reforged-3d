@@ -151,8 +151,8 @@ def test_a_released_room_chooses_what_it_did_not_ship_with_and_keeps_the_rest_pi
     assert not bad, bad
 
 
-def test_the_importer_makes_every_walked_kind_the_plan_lays():
-    """The plan and the importer read FireRed's cells each for itself: a walked piece in the plan the importer did not make stood nowhere (the Hotel's sofa)."""
+def test_the_importer_makes_every_kind_the_plan_lays():
+    """The plan and the importer read FireRed's cells each for itself: a piece in the plan the importer did not make stood nowhere (the Hotel's sofa, a cabin door of the S.S. Anne)."""
     base = os.environ.get("FR3D_GAME_DATA", "")
     path = next((p for p in (os.path.join(base, "data", "world.json"), os.path.join(base, "world.json")) if os.path.isfile(p)), None)
     if path is None:
@@ -168,6 +168,6 @@ def test_the_importer_makes_every_walked_kind_the_plan_lays():
             continue
         kinds, _ = rooms.room_kinds(world[name], table, fixes)
         rooms.stairs_kinds_from_plan(kinds, rooms.room_kinds.groups, rooms.room_kinds.with_tops, plans[name])
-        rooms.walked_kinds_from_plan(kinds, rooms.room_kinds.groups, rooms.room_kinds.with_tops, plans[name])
-        bad += [(name, k) for k in sorted({p["kind"] for p in plans[name] if p["kind"].startswith(rooms.WALKED)}) if k not in kinds]
+        rooms.kinds_from_plan(kinds, rooms.room_kinds.groups, rooms.room_kinds.with_tops, plans[name])
+        bad += [(name, k) for k in sorted({p["kind"] for p in plans[name]}) if k not in kinds]
     assert not bad, (len(bad), bad[:30])

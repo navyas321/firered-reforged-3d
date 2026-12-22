@@ -156,18 +156,19 @@ def stairs_kinds_from_plan(kinds, groups, with_tops, laid):
 MB_COUNTER = 0x80
 
 
-def walked_kinds_from_plan(kinds, groups, with_tops, laid):
-    """walkable-furniture (owner 12-21): furniture on a cell one walks on is named by rooms.rs (walked_kind: "walked sofa", ...) and laid in the plan; room_kinds
-    reads FireRed's cells for itself and passes a walked cell over, so those pieces had no art. Each walked kind of the plan becomes a kind here, its groups and
-    size the plan's own; the plain kind room_kinds read on the same cells (the Rocket warehouse's sofa on a cell with a behaviour) goes. Changed in place."""
-    for k in sorted({p["kind"] for p in laid if p["kind"].startswith(WALKED) and p["kind"] not in kinds}):
+def kinds_from_plan(kinds, groups, with_tops, laid):
+    """walkable-furniture (owner 12-21): every piece rooms.rs lays in the plan is one the importer makes. room_kinds reads FireRed's cells for itself and passed
+    some over: furniture on a cell one walks on ("walked sofa", ...), and the cabin door on a cell it calls an exit mat. Each kind of the plan it has not
+    read becomes a kind here, its groups and size the plan's own; for a walked kind, the plain kind it read on the same cells (the Rocket warehouse's sofa on a
+    cell with a behaviour) goes. Changed in place."""
+    for k in sorted({p["kind"] for p in laid if p["kind"] not in kinds}):
         mine = [p for p in laid if p["kind"] == k]
         groups[k] = [{tuple(c) for c in p["cells"]} for p in mine]
         cells = set().union(*groups[k])
         with_tops[k] = cells
         w, d = max((p["size"] for p in mine), key=lambda z: z[0] * z[1])
         kinds[k] = (w, d, False)
-        plain = k[len(WALKED):]
+        plain = k[len(WALKED):] if k.startswith(WALKED) else None
         if plain in kinds and not any(p["kind"] == plain for p in laid) and set().union(*groups.get(plain, [set()])) <= cells:
             del kinds[plain]
             groups.pop(plain, None)
@@ -4352,7 +4353,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         if name not in plans:
             raise ValueError(f"rooms: {name}: no plan in room-plans.json (rooms.rs plans_json lays every room of rooms.json)")
         stairs_kinds_from_plan(kinds, room_kinds.groups, room_kinds.with_tops, plans[name])
-        walked_kinds_from_plan(kinds, room_kinds.groups, room_kinds.with_tops, plans[name])
+        kinds_from_plan(kinds, room_kinds.groups, room_kinds.with_tops, plans[name])
         # RC-11n: each kind's cells as the game lays them (rooms.rs plans_json): width and depth in the frame of the
         # side the piece faces, the largest piece of the kind; and a cut group's whole box.
         laid = plans[name]
