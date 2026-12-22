@@ -374,6 +374,26 @@ pub fn doll_scale(foot: Option<[f32; 3]>, height: f32) -> f32 {
     let largest = (2. * half).max(behind + ahead).max(height);
     if largest > DOLL_SIZE { DOLL_SIZE / largest } else { 1. }
 }
+/// seel-in-armchair: how large a Pokemon on a seat is drawn: its largest measure on the floor fits SEAT_SHARE of the seat piece's
+/// width, between its arms. The Fan Club's SEEL stood through the chair at its full size.
+pub const SEAT_SHARE: f32 = 0.8;
+pub fn seat_scale(foot: Option<[f32; 3]>, width: f32) -> f32 {
+    let [half, behind, ahead] = foot.unwrap_or([0., 0., 0.]);
+    let largest = (2. * half).max(behind + ahead);
+    if largest > SEAT_SHARE * width { SEAT_SHARE * width / largest } else { 1. }
+}
+#[cfg(test)]
+mod seat_tests {
+    #[test]
+    fn a_big_pokemon_is_drawn_between_the_seats_arms_and_a_small_one_as_it_is() {
+        let t = super::table();
+        let seel = t.row("OBJ_EVENT_GFX_SEEL").and_then(|r| r.foot);
+        let s = super::seat_scale(seel, 0.871);
+        assert!(s < 1. && (seel.map_or(0., |[h, b, a]| (2. * h).max(b + a)) * s - super::SEAT_SHARE * 0.871).abs() < 1e-4, "{s}");
+        assert_eq!(super::seat_scale(Some([0.2, 0.2, 0.2]), 0.871), 1.);
+    }
+}
+
 /// How a thing or a Pokemon placed as an object is drawn: the decision, apart from the drawing (presentation.rs carries it out).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Plan {
