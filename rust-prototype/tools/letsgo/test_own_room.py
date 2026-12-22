@@ -76,3 +76,37 @@ def test_the_wall_is_measured_on_the_storey_one_stands_in(tmp_path, monkeypatch)
     assert R.wall_texture(lab, str(tmp_path))[0] == "lower", "not the gallery's, though it is higher and larger"
     trim = R.wall_trim(lab, str(tmp_path))
     assert [(t["texture"], t["band"], t["post"]) for t in trim] == [("frame", [0.0, 0.83], 0)]
+
+
+def test_a_room_fits_its_model_by_both_scales():
+    def fits(sx, sz):
+        return R.own_room.fit(((0.0, 10 * U), (0.0, 10 * U)), ((0.0, 10 * sx), (0.0, 10 * sz)), U) is not None
+    assert fits(1.30, 1.09) and fits(1.07, 0.88) and fits(1.33, 0.94), "D-1364: RED's ground floor fits"
+    assert not fits(0.65, 0.80) and not fits(1.4, 0.8)
+    (sx, sz), lay = R.own_room.fit(((0.99 * U, 11.0 * U), (1.0 * U, 12.0 * U)), ((0.0, 13.0), (1.0, 13.0)), U)
+    assert lay(11.0 * U, 1.0 * U) == (13.0, 1.0)
+
+
+def test_a_thing_has_its_materials_word():
+    assert "table" in R.own_room.words(R.tokens("balltables"), "table01_t001r0301")
+    assert "counter" in R.own_room.words(R.tokens("fb2558c0"), "counter02_t002pc01")
+
+
+def test_the_twin_is_by_word_place_and_size_over_the_whole_room():
+    def run(kind, words, *cells):
+        return {"kind": kind, "words": words, "class": "piece", "cells": list(cells)}
+
+    def thing(words, x0, x1, z0, z1):
+        return {"words": words, "class": "piece", "box": ((x0, x1), (z0, z1))}
+    runs = [run("computer", ["pc"], (0, 1), (1, 1), (2, 1), (3, 1)), run("desk", ["desk"], (4, 1), (5, 1)),
+            run("lab machine", ["machine"], (1, 4), (2, 4), (1, 5), (2, 5)), run("table", ["table"], (8, 4), (9, 4), (10, 4))]
+    # the ball machine is a `machine` by name and material, at its place; the monitor is the one `pc`; the tea table stands far off.
+    things = [thing({"machine"}, 1.2, 3.0, 4.0, 5.8), thing({"desk"}, 4.0, 6.0, 1.0, 1.7), thing({"pc"}, 11.0, 12.7, 6.0, 6.6),
+              thing({"table"}, 8.2, 10.5, 4.0, 5.0), thing({"table"}, 1.0, 2.0, 11.0, 12.0)]
+
+    def cost(t, r):
+        (x0, x1), _ = t["box"]
+        return abs((x1 - x0) - len({c for c, _ in r["cells"]}))
+    assert R.own_room.twins(runs, things, cost) == {0: 2, 1: 1, 2: 0, 3: 3}
+    both = [run("plant", ["plant"], (0, 12)), run("plant", ["plant"], (12, 12)), run("statue", ["plant"], (6, 6))]
+    assert R.own_room.twins(both, [thing({"plant"}, 0.0, 1.0, 12.0, 13.0)], cost) == {0: 0, 1: 0}, "one kind's runs share a thing; another kind does not get it"

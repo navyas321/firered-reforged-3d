@@ -38,3 +38,49 @@ def floor_box(parts):
         return None
     return ((min(e[0][0] for _, e in parts), max(e[0][1] for _, e in parts)),
             (min(e[2][0] for _, e in parts), max(e[2][1] for _, e in parts)))
+
+
+# O3 (with D-1364's change): a room fits its model when both scales lie in SCALE and within ALIKE of each other.
+SCALE, ALIKE = (0.75, 1.40), 1.45
+
+
+def fit(model_box, firered_box, unit):
+    """O3: the model's floor box (model units) laid onto FireRed's floor box (cells): ((sx, sz), lay), or None where the room does not fit.
+    `lay(x, z)` is a model point's place in FireRed's cells. Both boxes are ((x0, x1), (z0, z1))."""
+    (mx0, mx1), (mz0, mz1) = model_box
+    (fx0, fx1), (fz0, fz1) = firered_box
+    sx, sz = (fx1 - fx0) / ((mx1 - mx0) / unit), (fz1 - fz0) / ((mz1 - mz0) / unit)
+    if not (SCALE[0] - 1e-9 <= sx <= SCALE[1] + 1e-9 and SCALE[0] - 1e-9 <= sz <= SCALE[1] + 1e-9) or max(sx, sz) / min(sx, sz) > ALIKE + 1e-9:
+        return None
+    return (sx, sz), lambda x, z: (fx0 + (x - mx0) / unit * sx, fz0 + (z - mz0) / unit * sz)
+
+
+def words(name_words, material):
+    """O4a: a thing's words: its name's (K1) and the first word of the material most of its triangles wear (a hash-named counter in `counter02_x`)."""
+    first = next((w for w in material.lower().replace("-", "_").split("_") if w), "")
+    return set(name_words) | {first.rstrip("0123456789")} - {""}
+
+
+def at_place(box, cells):
+    """O4c: whether a thing's laid outline ((x0, x1), (z0, z1), in cells) meets the run's cells grown by one cell."""
+    (x0, x1), (z0, z1) = box
+    return any(x0 < c + 2 and x1 > c - 1 and z0 < r + 2 and z1 > r - 1 for c, r in cells)
+
+
+def twins(runs, things, cost):
+    """O4c: one thing for each run. A run: {"kind", "words", "class", "cells": [(x, y)]}; a thing: {"words", "class", "box": its laid outline}.
+    Every (run, thing) pair with a word of the run's kind and of its class is ranked, at its place first, then `cost(thing, run)`, then the way
+    between them; pairs are taken best first over the whole room, a thing to one kind only (it may serve several runs of it).
+    Returns {run's number: thing's number}."""
+    def away(t, r):
+        (x0, x1), (z0, z1) = things[t]["box"]
+        cx = sum(c for c, _ in runs[r]["cells"]) / len(runs[r]["cells"]) + 0.5
+        cz = sum(z for _, z in runs[r]["cells"]) / len(runs[r]["cells"]) + 0.5
+        return (((x0 + x1) / 2 - cx) ** 2 + ((z0 + z1) / 2 - cz) ** 2) ** 0.5
+    pairs = sorted((not at_place(t["box"], r["cells"]), cost(t, r), away(j, i), i, j)
+                   for i, r in enumerate(runs) for j, t in enumerate(things) if t["class"] == r["class"] and set(r["words"]) & set(t["words"]))
+    got, kind_of = {}, {}
+    for *_, i, j in pairs:
+        if i not in got and kind_of.get(j, runs[i]["kind"]) == runs[i]["kind"]:
+            got[i], kind_of[j] = j, runs[i]["kind"]
+    return got
