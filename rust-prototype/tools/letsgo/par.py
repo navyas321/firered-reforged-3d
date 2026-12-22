@@ -235,7 +235,8 @@ def write_figure(path, figure):
 class MemoryGate:
     """Whether one more unit of work may start now, from memory measured in this run, never from a figure set by hand.
     `measure(peak)` is told the most a worker process held by the end of a unit (a room, a map): the figure is the largest of
-    those and of the peaks the workers have reached so far. Until one unit has been measured, one unit runs alone, unless a figure kept from an earlier run (below) stands in. Then another
+    those and of the peaks the workers have reached so far. Until one unit has been measured, one unit runs alone, unless a figure kept from an earlier run (below) or shipped with the importer
+    (field_peaks.py, the field parts) stands in. Then another
     starts only when the commit free now (free_commit), less what the running workers may still take (each up to the figure, from
     what it holds now), leaves the figure for it; and, when FR3D_IMPORT_MEMORY gives this importer a share of the PC (import_all.py
     runs stages at once), only when what the workers hold, may still take and the new one's figure stay within that share.
@@ -254,6 +255,12 @@ class MemoryGate:
         self.kept_file = gate_file(os.environ.get(FIGURE_FILE_ENV) or None, gate)
         self.kept = read_figure(self.kept_file)
         self.own = read_units(self.kept_file)      # each unit's own peak in an earlier run, by name (a part of the field, a map of the wet rules)
+        # A first install has measured nothing: the field parts start from the last whole import's peak of each map (field_peaks.py), so a map not yet made is
+        # never taken for a small one. What this PC measures stands before it, and only that is kept.
+        self.shipped = {}
+        if gate == 'field-parts':
+            import field_peaks
+            self.shipped = field_peaks.PEAKS
 
     def measure(self, peak, unit=None):
         """A unit's peak. `unit` (a name): the unit's own peak is kept by name too (read_units), so the next run reserves each unit's own figure."""
@@ -268,7 +275,9 @@ class MemoryGate:
     def figure_for(self, *names):
         """The figure to reserve for a unit made of the units `names` (a part of several maps): the largest own peak among them plus MARGIN, or None
         when any of them has none (then the largest figure of any unit stands, as it always did)."""
-        got = [self.own.get(n) for n in names]
+        got = [self.own.get(n) or self.shipped.get(n) for n in names]
+        if self.shipped and self.measured:      # a map the shipped figures do not know (one added since): the largest of them, never the small one just measured
+            got = [g or max(self.shipped.values()) for g in got]
         if not got or not all(got):
             return None
         return int(max(got) * MARGIN)
@@ -471,6 +480,8 @@ def _run_gated(func, units, n, started, finished, initializer, initargs, results
                         i = futures.pop(fut)
                         results[i], peak = fut.result()
                         gate.measure(peak, unit=None if unit_key is None else unit_key(units[i]))
+                        if unit_key is not None:      # the log keeps each unit's own peak: what start figures are taken from (field_peaks.py)
+                            print('unit memory: %s %d bytes at most' % (unit_key(units[i]), peak), flush=True)
                         if finished:
                             finished(i, units[i], results[i])
             except concurrent.futures.process.BrokenProcessPool as e:
