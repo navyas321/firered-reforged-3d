@@ -249,6 +249,10 @@ _AREA_GROUND = {}
 def area_ground_sums(area, models):
     """0.17.1: the ground faces of every model the table puts in `area` (caves apart), as world_fit.ground_sums adds them; made once per area."""
     if area not in _AREA_GROUND:
+        got = shared_things(('ground', area))
+        if got is not None:
+            _AREA_GROUND[area] = got
+            return got
         acc, total = [0.0, 0.0, 0.0], 0.0
         for rows in plan().values():
             for r in rows:
@@ -259,6 +263,7 @@ def area_ground_sums(area, models):
                 acc = [x + y for x, y in zip(acc, a)]
                 total += t
         _AREA_GROUND[area] = (acc, total)
+        share_things(('ground', area), _AREA_GROUND[area])
     return _AREA_GROUND[area]
 
 
@@ -2139,6 +2144,7 @@ def forget_buildings(rec):
         del _BUILDINGS[k]
 
 
+@step_clock.tally('split buildings')
 def join_split_buildings(models, pairs, fits, log=print):
     """BUG-268a6413 (D-1125): a building the node rule splits off (building_of: a building node of its own) that fits at its entry at no scale
     stays with the building that carried it before the node rule. `pairs`: [(entry, model record, door)], every entry of the map with a door
@@ -2414,11 +2420,25 @@ class Models:
     def texdir(self, area):
         d = os.path.join(self.work, 'tex', area)
         if not os.path.isdir(d):
+            # setup-speed: decoded once a run; each part takes a copy of its own (it writes derived pictures beside them)
+            run = os.environ.get(AREA_THINGS_ENV)
+            shared = os.path.join(run, 'tex', area) if run else None
+            if shared and os.path.isdir(shared):
+                shutil.copytree(shared, d)
+                return d
             for _, data in gfpak.read(os.path.join(self.field, area + '.gfpak')):
                 if data[:4] == b'BNTX':
                     bntx.export(data, d)
+            if shared and os.path.isdir(d):
+                mine = '%s.%d' % (shared, os.getpid())
+                shutil.copytree(d, mine)
+                try:
+                    os.rename(mine, shared)      # whole or not at all
+                except OSError:      # another part was first
+                    shutil.rmtree(mine, ignore_errors=True)
         return d
 
+    @step_clock.tally('model get')
     def get(self, area, name, root, lane=None, log=print):
         """`lane` (R17): the FireRed map a lane map's model is fitted to (lane_fit): the model is loaded as always, then moved onto that map's
         rails and rows (in `load`, so a model read again after it was lightened is fitted the same), and every reader of its positions sees the moved ones."""
@@ -3410,6 +3430,7 @@ def tree_fit_maps(maps, rows_by_map):
     return sorted(m for m, v in maps.items() if not v.get('released') and not v.get('north') and m in rows_by_map and not any(r['cave'] for r in rows_by_map[m]))
 
 
+@step_clock.tally('scene fits')
 def scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprints, entry_cells, thing_dy, north, lift=None, maps=None):
     """The two fits of a map's scene, in the order they always ran: buildings to their footprints, then trees (md['trim'] carries the cut)."""
     cave = md['cave']
@@ -4441,6 +4462,7 @@ def map_seams(mid, fm, rows):
     return seams
 
 
+@step_clock.tally('paired doors')
 def paired_doors(models, maps, mid):
     """The own building of each entry of an outdoor map, from the world table, the plan and Let's Go's files alone: {entry tile: (the plan row, the node of the door
     Let's Go draws for it)}, by the fit import_map makes for that map (world_fit.fit_moves over each row's model, the entries of that row's band). No other
@@ -5100,6 +5122,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             return None
         return second_copy(models, candidates(models, md_list, e, own, fm, owned_doors), e, fm, ground_final, occupied, north)
 
+    @step_clock.tally('place entry')
     def place_entry(e, final=False):
         if tuple(e['at']) in row_claimed:
             return None      # the row's own house is drawn here (row_claimed, above): no stand-in, nothing listed as left without a building
@@ -6597,6 +6620,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         f'of their kind to fill them')
     clock.finish()
     log(clock.line(mid))      # the step seconds of this map and its clock times (step_clock.py)
+    log(step_clock.calls_line(mid))
     return entry
 
 
@@ -6768,6 +6792,7 @@ def sevii_ceiling_lids(faces_out, pictures, rates, ceiling, donor_glb, faces, de
         rates['top'] = stand_in.picture_rate(faces, ceiling)
 
 
+@step_clock.tally('sevii ground')
 def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=None, plan=()):
     """SV-3, SV-4 outdoors: the ground of a Sevii island map, one glb. Every cell one walks on stands on FireRed's ground (`ground`)
     in the donor's picture of the cell's class (stand_in.cell_class, stand_in.class_pictures) at the donor's own rate for it, a mesh

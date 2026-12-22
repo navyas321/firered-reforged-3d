@@ -59,3 +59,39 @@ def test_a_run_starts_with_an_empty_folder_and_without_one_nothing_is_written(tm
     imp.area_things(models, ROW)
     assert models.reads == 1 and os.listdir(folder) == []
     imp._AREA_THINGS.clear()
+
+
+def test_an_areas_pictures_are_decoded_once_a_run_and_each_part_has_its_own_copy(tmp_path, monkeypatch):
+    """The part processes decoded each area's pictures again, into their own work folders: 889 exports and 1889 s summed over the 1.3.2 run."""
+    decoded = []
+
+    def export(data, folder):
+        decoded.append(folder)
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, 'a.png'), 'wb') as f:
+            f.write(data)
+    monkeypatch.setattr(imp.gfpak, 'read', lambda path: [('x', b'BNTXpicture')])
+    monkeypatch.setattr(imp.bntx, 'export', export)
+    monkeypatch.setenv(imp.AREA_THINGS_ENV, imp.area_things_folder(str(tmp_path)))
+    one = imp.Models(str(tmp_path), str(tmp_path / 'one')).texdir('area01')
+    with open(os.path.join(one, 'derived.png'), 'wb') as f:      # what a part writes beside the pictures stays its own
+        f.write(b'mine')
+    two = imp.Models(str(tmp_path), str(tmp_path / 'two')).texdir('area01')
+    assert len(decoded) == 1 and one != two
+    assert sorted(os.listdir(two)) == ['a.png'] and open(os.path.join(two, 'a.png'), 'rb').read() == b'BNTXpicture'
+
+
+def test_an_areas_ground_colour_is_measured_once_a_run(tmp_path, monkeypatch):
+    measured = []
+    monkeypatch.setattr(imp, 'plan', lambda: {'m': [{'area': 'area01', 'model': 'road001_00', 'root': [1.0, 2.0], 'cave': False}]})
+    monkeypatch.setattr(imp.world_fit, 'ground_sums', lambda *a, **k: (measured.append(1), ([1.0, 2.0, 3.0], 4.0))[1])
+    monkeypatch.setenv(imp.AREA_THINGS_ENV, imp.area_things_folder(str(tmp_path)))
+
+    class Read:
+        def get(self, *key):
+            return {'m': None, 'texdir': None}
+    imp._AREA_GROUND.clear()
+    first = imp.area_ground_sums('area01', Read())
+    imp._AREA_GROUND.clear()
+    assert imp.area_ground_sums('area01', Read()) == first and len(measured) == 1
+    imp._AREA_GROUND.clear()

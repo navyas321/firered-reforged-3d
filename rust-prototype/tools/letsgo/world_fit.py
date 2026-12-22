@@ -10,6 +10,7 @@ WORLD-reads-as-it-plays WR-7, WR-10). Pure Python (no numpy), shared by the fiel
 
 Positions are FireRed tiles unless named model units (100 per tile). An area model's root is (tx, tz, scale).
 """
+import step_clock
 import json
 import math
 import os
@@ -983,6 +984,7 @@ def glb_triangles(path, materials=False, pictures=False):
     return [(n, list(t)) for n, t in got]
 
 
+@step_clock.tally('glb read')
 def _read_triangles(path, materials=False, pictures=False):
     """The parse itself (see glb_triangles)."""
     global PARSES
