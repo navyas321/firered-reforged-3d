@@ -1551,6 +1551,30 @@ def card_cut(xz, squares, middle=None):
     return [[(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]], False
 
 
+def piece_box(poly, fxz):
+    """(x0, x1, z0, z1) in floats of a piece (weights over the corners `fxz`), widened past the float error."""
+    px = [sum(float(w) * c[0] for w, c in zip(ws, fxz)) for ws in poly]
+    pz = [sum(float(w) * c[1] for w, c in zip(ws, fxz)) for ws in poly]
+    slack = 1e-6 * (1.0 + max(abs(v) for c in fxz for v in c))
+    return (min(px) - slack, max(px) + slack, min(pz) - slack, max(pz) + slack)
+
+
+def box_apart(box, sq):
+    """The piece's widened box and the square `sq` (floats) have no area in common: the exact cut would keep the piece as it is."""
+    return box[1] <= sq[0] or box[0] >= sq[1] or box[3] <= sq[2] or box[2] >= sq[3]
+
+
+def inside_one(xz, squares):
+    """A triangle of some area whose box lies in one of the disjoint `squares`: it is its own one piece inside, no line cuts it."""
+    from fractions import Fraction as F
+    x0, x1 = min(c[0] for c in xz), max(c[0] for c in xz)
+    z0, z1 = min(c[1] for c in xz), max(c[1] for c in xz)
+    if not any(sq[0] <= x0 and x1 <= sq[1] and sq[2] <= z0 and z1 <= sq[3] for sq in squares):
+        return False
+    (ax, az), (bx, bz), (cx, cz) = [(F(x), F(z)) for x, z in xz]
+    return (bx - ax) * (cz - az) != (cx - ax) * (bz - az)
+
+
 def cut_outside_squares(xz, squares):
     """Open cut (cave-ladder-openings-move-with-the-ladder): the triangle with corners `xz` ((x, z) each) minus the shape that is the union of
     `squares` ((x0, x1, z0, z1) each), exactly: the arithmetic is rational (every float is the exact fraction it stands for), so a square
@@ -1569,13 +1593,20 @@ def cut_outside_squares(xz, squares):
     squares = [tuple(F(v) for v in sq) for sq in squares]
     one, zero = F(1), F(0)
     pieces = [[(one, zero, zero), (zero, one, zero), (zero, zero, one)]]
+    boxes = [piece_box(pieces[0], fxz)]      # a piece's box, in floats: a square it lies clear of is not asked (every piece was, by every square)
     changed = False
     for x0, x1, z0, z1 in squares:
-        nxt = []
-        for poly in pieces:
+        nxt, nxt_boxes = [], []
+        flat = (float(x0), float(x1), float(z0), float(z1))
+        for poly, box in zip(pieces, boxes):
+            if box_apart(box, flat):
+                nxt.append(poly)
+                nxt_boxes.append(box)
+                continue
             inside = _keep_side(_keep_side(_keep_side(_keep_side(poly, xz, lambda x, z: x - x0), xz, lambda x, z: x1 - x), xz, lambda x, z: z - z0), xz, lambda x, z: z1 - z)
             if len(inside) < 3 or _poly_area(inside, xz) == 0:
                 nxt.append(poly)
+                nxt_boxes.append(box)
                 continue
             changed = True
             rest = poly
@@ -1584,10 +1615,11 @@ def cut_outside_squares(xz, squares):
                 part = _keep_side(rest, xz, out_f)
                 if len(part) >= 3 and _poly_area(part, xz) > 0:
                     nxt.append(part)
+                    nxt_boxes.append(piece_box(part, fxz))
                 rest = _keep_side(rest, xz, in_f)
                 if len(rest) < 3:
                     break
-        pieces = nxt
+        pieces, boxes = nxt, nxt_boxes
     if not changed:
         return [[(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]], False
     return [[tuple(float(w) for w in ws) for ws in poly] for poly in pieces], True
@@ -1600,6 +1632,8 @@ def split_by_squares(xz, squares):
     from fractions import Fraction as F
     fxz = [(float(x), float(z)) for x, z in xz]
     squares = [sq for sq in squares if not square_misses(fxz, sq)]
+    if inside_one(xz, squares):
+        return [[(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]], []
     outside, changed = cut_outside_squares(xz, squares) if squares else ([[(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]], False)
     if not changed:
         return [], outside
