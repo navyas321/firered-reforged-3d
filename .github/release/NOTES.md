@@ -215,7 +215,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: In Celadon City some house fronts and balconies have pieces missing, so that sky and street show through.
 - Maps: Pokémon Tower's outside stairs have gaps between the steps.
 - Caves: On Victory Road 2F and 3F the rock walls stand as rows of the same grey drums, blocks and pillars.
-- Maps: In the Pokémon Mansion rows of blank grey curved sheets stand on the floor.
 - Sevii Islands: Stones stand in the way in of the gate at Three Isle Port and before Two Island's harbour house.
 - Maps: In the Celadon Department Store some counters are plain grey-violet boxes.
 - Maps: In Viridian Gym and the Rocket Warehouse the walls are plain dark blocks.
