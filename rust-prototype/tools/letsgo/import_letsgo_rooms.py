@@ -3516,7 +3516,7 @@ def _made_parts(out, parts):
     g = gf2glb.GLB()
     prims = []
     allpos = []
-    for key, rgba, solids in parts:
+    for key, rgba, solids, *picture in parts:      # (a fourth entry: the picture laid over the solids, one to a cell; the colour then only tints it)
         pos, nr, idx = [], [], []
         for solid in solids:
             if solid[0] == "disc":
@@ -3575,10 +3575,12 @@ def _made_parts(out, parts):
                 nr += [tuple(n)] * 4
                 order = (0, 1, 2, 0, 2, 3) if sign > 0 else (0, 2, 1, 0, 3, 2)
                 idx += [base + i for i in order]
-        mid = g.material(key, None, False, True, rgba)
+        mid = g.material(key, picture[0] if picture else None, False, True, rgba)
+        attributes = dict(POSITION=g.acc(pos, "VEC3", minmax=True), NORMAL=g.acc(nr, "VEC3"))
+        if picture:      # laid flat on each face: the two axes the face does not look along
+            attributes["TEXCOORD_0"] = g.acc([tuple(q[i] for i in range(3) if i != max(range(3), key=lambda a: abs(m[a]))) for q, m in zip(pos, nr)], "VEC2")
         g.j["meshes"].append(dict(name=os.path.basename(out)[:-4] + "_" + key, primitives=[dict(
-            attributes=dict(POSITION=g.acc(pos, "VEC3", minmax=True), NORMAL=g.acc(nr, "VEC3")),
-            indices=g.acc(idx, "SCALAR", comp=5125, target=34963), material=mid)]))
+            attributes=attributes, indices=g.acc(idx, "SCALAR", comp=5125, target=34963), material=mid)]))
         g.j["nodes"].append(dict(name=os.path.basename(out)[:-4] + "_" + key, mesh=len(g.j["meshes"]) - 1))
         allpos += pos
     g.j["scenes"][0]["nodes"] = list(range(len(g.j["nodes"])))
@@ -4120,6 +4122,34 @@ def statue_piece(out, w, d, colour=None):
 
 
 HEDGE_GREEN = (0.28, 0.52, 0.20, 1.0)      # the kit hedge's green (the map's hedge bush when no colour is given)
+LEAF_GREENS = ((52, 108, 40), (84, 148, 52), (118, 182, 66), (150, 206, 84))      # the leaf picture's greens, dark gaps to lit leaf
+
+
+def leaf_picture(folder, side=64):
+    """BUG-b8ba6bc4: a picture of small leaves that tiles, the same every run, written into `folder`: the made hedge and bush were flat dark blocks."""
+    import random
+    from PIL import Image
+    rng = random.Random(5)
+    px = [[LEAF_GREENS[0]] * side for _ in range(side)]
+    for shade, count in ((1, 90), (2, 70), (3, 30)):
+        for _ in range(count):
+            cx, cy, turn = rng.randrange(side), rng.randrange(side), rng.choice((-1, 1))
+            for dy in range(-4, 5):
+                for dx in range(-4, 5):
+                    if (dx + turn * dy) ** 2 / 32.0 + (dx - turn * dy) ** 2 / 10.0 <= 1.0:      # a pointed oval, on one slant or the other
+                        px[(cy + dy) % side][(cx + dx) % side] = LEAF_GREENS[shade]
+    im = Image.new("RGB", (side, side))
+    im.putdata([c for row in px for c in row])
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, "made_leaves.png")
+    im.save(path)
+    return path
+
+
+def leaves(out, key, colour, boxes):
+    """A part of leaves: the leaf picture, tinted only when the map gives its own colour (tone against HEDGE_GREEN)."""
+    tint = tuple(min(1.0, c / g) for c, g in zip(colour, HEDGE_GREEN)) if colour else (1.0, 1.0, 1.0, 1.0)
+    return (key, tint, boxes, leaf_picture(os.path.dirname(os.path.abspath(out))))
 
 
 def hedge_piece(out, w, d, colour=None):
@@ -4127,7 +4157,7 @@ def hedge_piece(out, w, d, colour=None):
     cell's size (a metre square, 0.45 high, its top a little narrower than its foot: a clipped hedge), in the hedge's green."""
     lo, hi = (-0.5, 0.0, -0.5), (0.5, 0.30, 0.5)
     top_lo, top_hi = (-0.45, 0.30, -0.45), (0.45, 0.45, 0.45)
-    return _made_parts(out, [("hedge", tuple(colour) if colour else HEDGE_GREEN, [(lo, hi), (top_lo, top_hi)])])
+    return _made_parts(out, [leaves(out, "hedge", colour, [(lo, hi), (top_lo, top_hi)])])
 
 
 def sea_rock_piece(out, w, d, colour=None):
@@ -4245,7 +4275,7 @@ def bush_piece(out, w, d, colour=None):
     """BUG-a03647f9: FireRed's round bush made by rule: a clipped dome, 0.64 high, in four eight-cornered layers (two crossed boxes each), in the hedge's green."""
     layers = ((0.0, 0.14, 0.38), (0.14, 0.40, 0.47), (0.40, 0.54, 0.38), (0.54, 0.64, 0.24))
     boxes = [box for y0, y1, r in layers for box in (((-r, y0, -r * 0.55), (r, y1, r * 0.55)), ((-r * 0.55, y0, -r), (r * 0.55, y1, r)), ((-r * 0.82, y0, -r * 0.82), (r * 0.82, y1 - 0.005, r * 0.82)))]
-    return _made_parts(out, [("bush", tuple(colour) if colour else HEDGE_GREEN, boxes)])
+    return _made_parts(out, [leaves(out, "bush", colour, boxes)])
 
 
 def glb_box(path):
