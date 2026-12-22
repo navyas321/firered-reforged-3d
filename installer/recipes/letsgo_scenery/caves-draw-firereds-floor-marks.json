@@ -1,0 +1,21 @@
+{
+ "id": "caves-draw-firereds-floor-marks",
+ "areas": [
+  "dotted_hole_1f",
+  "dotted_hole_b1f",
+  "dotted_hole_b2f",
+  "dotted_hole_b3f",
+  "dotted_hole_b4f",
+  "dotted_hole_sapphire_room",
+  "kindle_road_ember_spa",
+  "lost_cave_room11",
+  "lost_cave_room12",
+  "lost_cave_room13",
+  "lost_cave_room14",
+  "mt_ember_ruby_path_b4f",
+  "mt_ember_ruby_path_b5f"
+ ],
+ "changes": "Caves made by rule draw FireRed's braille plates, pale and yellow floor patches and grey floor dents.",
+ "gains": "The braille puzzle signs stand where one reads them.",
+ "at": "1.4.0"
+}

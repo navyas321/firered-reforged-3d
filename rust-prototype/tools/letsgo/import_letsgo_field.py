@@ -52,6 +52,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tree_tops
 import ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, hill_mound, hung_layers, doorless_houses, low_over_walked, one_sea_files, rock_tips, lip_close, glow_decals, block_fit, tower_back, flat_caps, tile_colour, pylons  # noqa: E402
 import stand_in  # noqa: E402
+import cave_marks
 import cave_plan  # noqa: E402
 import drop_ground  # noqa: E402
 import walk_ground  # noqa: E402
@@ -7993,6 +7994,11 @@ def cave_stone_piece(work, size, cell, fm):
     """The file of one rock FireRed draws on a cave cell (sevii-cave-things), in the cell's own colour."""
     import import_letsgo_rooms as rooms
     import tile_colour
+    if size == 'plate':       # cave-floor-marks: a braille plate, the same everywhere
+        dst = os.path.join(work, 'cave_plate.glb')
+        if not os.path.exists(dst):
+            cave_marks.plate_piece(dst)
+        return dst
     colour = tile_colour.cell_rgb(rooms.PROTO, fm, cell)
     dst = os.path.join(work, 'cave_%s_%s.glb' % (size, fm['cells'][cell[1] * len(fm['tiles'][0]) + cell[0]] & 0x3ff))
     if not os.path.exists(dst):
