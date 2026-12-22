@@ -1,0 +1,21 @@
+{
+ "id": "a-tree-of-the-originals-is-never-a-hedge",
+ "areas": [
+  "viridian",
+  "route2",
+  "pewter",
+  "cerulean",
+  "route11",
+  "celadon",
+  "route7",
+  "route8",
+  "route16",
+  "route12",
+  "route15",
+  "fuchsia",
+  "saffron"
+ ],
+ "changes": "Rows of trees stood as flat clipped hedges, as north of the fence on Route 16",
+ "gains": "round tree crowns where the original has trees",
+ "at": "1.4.0"
+}

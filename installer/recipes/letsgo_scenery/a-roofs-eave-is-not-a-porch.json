@@ -1,0 +1,23 @@
+{
+ "id": "a-roofs-eave-is-not-a-porch",
+ "areas": [
+  "viridian",
+  "pewter",
+  "cerulean",
+  "vermilion",
+  "lavender",
+  "celadon",
+  "fuchsia",
+  "saffron",
+  "cinnabar_island",
+  "one_island",
+  "three_island",
+  "four_island",
+  "five_island",
+  "six_island",
+  "seven_island"
+ ],
+ "changes": "From outside, a Mart's roof could stand over its walls with a gap all round. The eave under the roof is drawn now",
+ "gains": "roofs that sit on their walls",
+ "at": "1.4.0"
+}

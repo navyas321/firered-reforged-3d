@@ -1,0 +1,9 @@
+{
+ "id": "no-house-wall-among-the-trees",
+ "areas": [
+  "saffron"
+ ],
+ "changes": "A free-standing piece of house wall stood among the trees",
+ "gains": "trees only, as in the original",
+ "at": "1.4.0"
+}
