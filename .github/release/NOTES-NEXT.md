@@ -65,6 +65,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - No fence is drawn across open ground you walk through.
 - The Copycat girl's house in Saffron City looks like the other houses of its row.
 - Past the edges of Routes 12, 13, 19, 20 and 21 the sea runs on to the horizon as one sheet.
+- Route 7 has no flat sheet of lawn hanging over its path.
 
 **Rooms**
 
