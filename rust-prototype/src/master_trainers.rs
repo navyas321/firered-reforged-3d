@@ -297,12 +297,14 @@ mod tests {
         for b in &m.battlers {
             assert!((65..=80).contains(&b.level), "{}: level {}", b.species, b.level);
             assert!((1..=4).contains(&b.moves.len()), "{}: moves", b.species);
-            assert!(b.pending || b.at.is_some(), "{}: no cell and not pending", b.species);
+            assert!(!b.pending && b.at.is_some(), "{}: no cell (Route 23 and Victory Road are in the world, so every master stands on one)", b.species);
         }
         let mut kinds: Vec<u16> = m.battlers.iter().map(|b| b.kind).collect();
         kinds.sort();
         kinds.dedup();
         assert_eq!(kinds.len(), 145, "a kind twice");
+        // The eight show-me trainers stand on a cell too, or the 153 titles of the GRAND MASTER could never all be won.
+        assert!(m.show_me.iter().all(|s| !s.pending && s.at.is_some()), "a show-me trainer with no cell");
     }
 
     #[test]
@@ -418,7 +420,7 @@ mod tests {
         assert!(here(&state), "Modern, after the Hall of Fame");
         state.rules = Some(crate::core::Rules::firered());
         assert!(!here(&state), "FireRed original has none");
-        assert_eq!(people.iter().filter(|p| p.id.starts_with("MASTER_") || p.id.starts_with("SHOWME_")).count(), 138 + 7 + 1, "the placed ones and the title woman");
+        assert_eq!(people.iter().filter(|p| p.id.starts_with("MASTER_") || p.id.starts_with("SHOWME_")).count(), 145 + 8 + 1, "the placed ones and the title woman");
     }
 
     /// Runs `script` as the field's runner does until it asks the host for a choice or a battle; the messages said on the way are returned
@@ -472,6 +474,23 @@ mod tests {
         assert_eq!((said.last(), state.masters.won.contains_key(&144)), (Some(&field.label("OwnScene_Text_ShowMeYes").unwrap()), true));
         let (said, _) = run(&field, &core, &mut state, "OwnScene_ShowMe_144", 1);
         assert_eq!(said.last(), Some(&field.label("OwnScene_Text_ShowMeAlready").unwrap()));
+    }
+
+    /// The GRAND MASTER is the last of 153 wins, and every one of the 153 stands somewhere (the eight of Route 23 and Victory Road were never placed, so it could not be won):
+    /// all but the last win do not give it, the last one does, and each has a cell.
+    #[test]
+    fn the_last_of_the_153_wins_gives_the_grand_master_and_each_stands_somewhere() {
+        let core = Data::source();
+        let m = master();
+        let kinds: Vec<u16> = m.battlers.iter().map(|b| b.kind).chain(m.show_me.iter().map(|s| s.kind)).collect();
+        assert_eq!(kinds.len(), ALL);
+        assert!(m.battlers.iter().all(|b| b.at.is_some() && !b.pending) && m.show_me.iter().all(|s| s.at.is_some() && !s.pending), "a master with no cell");
+        let mut state = State::new(&core, 7, 1234);
+        for (n, kind) in kinds.iter().enumerate() {
+            assert!(!state.masters.grand(), "the title before the last win (win {n})");
+            record_win(&mut state, *kind, 3);
+        }
+        assert!(state.masters.grand(), "the 153rd win gives the GRAND MASTER");
     }
 
     /// MT-7: a win gives the title, the Trainer Card shows it, the woman's pick changes it, and all 153 give the GRAND MASTER.
