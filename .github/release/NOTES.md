@@ -186,7 +186,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Caves: Torn, folded pale sheets lie on Victory Road 1F's floor, and loose tan sheets on Mt. Moon B1F and B2F.
 - Cerulean Cave: 1F's grey floor shows flat straight-edged sheets.
 - Game: A short pause can still show as you cross between maps; it is meant to be shorter now, but that has not been measured on this version.
-- Maps: Route 8: at the west entrance a flat lawn hides RED's feet. Flat lawn sheets can hang over a few other paths (Route 7).
+- Maps: Route 8: at the west entrance a flat lawn hides RED's feet.
 - Rooms: Pewter Museum 1F: a counter has a torn edge and one glass case is a dark lump.
 - Rooms: The Celadon Hotel's stairs, armchairs and sofa, and the S.S. ANNE's deck chairs, are not drawn.
 - Maps: Route 20: grey wedge sheets stand at the sea's horizon.

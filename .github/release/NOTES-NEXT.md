@@ -85,7 +85,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Maps: edges, water and shores**
 
 - Route 18's halves meet at one height, and stairs and paving no longer float past a map's edge (22 maps).
-- Flat lawn hangs over paths in fewer places where two maps meet (Route 8's west entrance still does).
+- Flat lawn hangs over paths in fewer places where two maps meet, Route 7 among them (Route 8's west entrance still does).
 - No sky or far world shows under cliff edges, and land past a map's edge has a wall down to the sea (Route 4 and 23 more maps).
 - The sea past a map's edge is one sheet running to the horizon, with no see-through layers (Routes 12, 13, 14, 19, 20, 21 and more).
 - Route 19's sea floor is rock, and Fuchsia City's Kangaskhan pen is level ground, not a black pit.
@@ -129,7 +129,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Caves: Torn, folded pale sheets lie on Victory Road 1F's floor, and loose tan sheets on Mt. Moon B1F and B2F.
 - Cerulean Cave: 1F's grey floor shows flat straight-edged sheets.
 - Game: A short pause can still show as you cross between maps; it is meant to be shorter now, but that has not been measured on this version.
-- Maps: Route 8: at the west entrance a flat lawn hides RED's feet. Flat lawn sheets can hang over a few other paths (Route 7).
+- Maps: Route 8: at the west entrance a flat lawn hides RED's feet.
 - Rooms: Pewter Museum 1F: a counter has a torn edge and one glass case is a dark lump.
 - Rooms: The Celadon Hotel's stairs, armchairs and sofa, and the S.S. ANNE's deck chairs, are not drawn.
 - Maps: Route 20: grey wedge sheets stand at the sea's horizon.
