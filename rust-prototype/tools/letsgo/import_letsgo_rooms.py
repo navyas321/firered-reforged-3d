@@ -6274,6 +6274,14 @@ def seat_words(kind):
     return set()
 
 
+def seats_offered(plan, pieces, own_key, frozen, building):
+    """D-1403 (a): {kind: [run cells]} of FireRed's seats, tables and plants the room's own model may give. A released room keeps what shipped, except
+    what did not ship (a seat on a walked cell) and, in a Pokemon Center, its seats and table: one rule for every Center, Let's Go's own where its
+    Center has them."""
+    return {k: [p["cells"] for p in plan if p["kind"] == k] for k, v in pieces.items()
+            if seat_words(k) and (not frozen or k.startswith(WALKED) or building == "center") and not str(v.get("source", "")).startswith(own_key + ":")}
+
+
 def walked_things(mdl, loose, outline, fr_box, walkable, held, seats, written, extras, dropped, heights=None):
     """D-1403: Let's Go's things that do not stand where it has them (`loose`: [(part, side)]): (a) where FireRed has a seat, table or plant on or beside,
     Let's Go's own is taken for it (`seats` {kind: [run cells]}); (b) another slides to the nearest blocked, empty cells within one; (c) a flat or hung one
@@ -7440,8 +7448,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             surfaces = {tuple(c): entry["pieces"]["counter"]["size"][1] for p in plans[name] if p["kind"] == "counter" for c in p["cells"]
                         } if str(entry["pieces"].get("counter", {}).get("source", "")).startswith("made:") else {}
             # D-1403 (a): the seats, tables and plants FireRed has that the room's own model did not already give
-            seats = {k: [p["cells"] for p in plans[name] if p["kind"] == k] for k, v in entry["pieces"].items()
-                     if seat_words(k) and not frozen(name) and not str(v.get("source", "")).startswith(own.key + ":")}
+            seats = seats_offered(plans[name], entry["pieces"], own.key, frozen(name), room.get("building"))
             dropped = []
             shell, extras = (None, []) if room.get("rule") == "lift" else shell_and_extras(own, texdir, name, plans[name], table["kinds"], fr_box, set(room_kinds.walkable), {tuple(w["at"]) for w in fr.get("warps", [])},
                                              taken, cell_kinds, dest, stem,

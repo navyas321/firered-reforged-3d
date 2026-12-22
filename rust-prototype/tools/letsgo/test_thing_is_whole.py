@@ -73,3 +73,12 @@ def test_a_made_computer_is_no_bar_no_run_is_cut_from_it(tmp_path):
     R.counter_bars("Lab", [{"kind": "computer", "cells": [(0, 1), (1, 1), (2, 1), (3, 1)]}], entry, {"computer"}, str(tmp_path), False)
     assert "run" not in entry["pieces"]["computer"]
     assert not (tmp_path / "lab_computer_run.glb").exists()
+
+
+def test_every_center_is_offered_its_own_seats_and_table_released_or_not():
+    plan = [{"kind": "walked blue stool", "cells": [(3, 5)]}, {"kind": "table", "cells": [(1, 6)]}, {"kind": "plant", "cells": [(0, 1)]}]
+    pieces = {"walked blue stool": {"source": "made:stool"}, "table": {"source": "t004r03/t004r0301_00:bm_table02"}, "plant": {"source": "t002pc01/x:plant"}}
+    for frozen in (False, True):
+        got = R.seats_offered(plan, pieces, "t002pc01/x", frozen, "center")
+        assert set(got) == {"walked blue stool", "table"}, (frozen, got)
+    assert set(R.seats_offered(plan, pieces, "t002pc01/x", True, "other")) == {"walked blue stool"}, "a released house keeps its table"
