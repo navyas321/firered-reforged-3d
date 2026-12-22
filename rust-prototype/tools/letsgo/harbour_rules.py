@@ -631,8 +631,7 @@ def drop_gate_foot(path, door, foot, over=0.3, head=2.0):
         text = json.dumps(j, separators=(',', ':')).encode()
         text += b' ' * (-len(text) % 4)
         body = bytes(raw[20 + n:])
-        with open(path, 'wb') as f:
-            f.write(struct.pack('<4sII', b'glTF', 2, 20 + len(text) + len(body)) + struct.pack('<I4s', len(text), b'JSON') + text + body)
+        glb_stage.put(path, struct.pack('<4sII', b'glTF', 2, 20 + len(text) + len(body)) + struct.pack('<I4s', len(text), b'JSON') + text + body)
     return moved
 
 

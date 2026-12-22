@@ -10,6 +10,7 @@ a quarter tile of rail and post lay over the walked cell beside the run (Route 8
     (a step, not a lean: the piece is split at the cell edge, each part level).
 A placement that touches no forbidden cell and no step is left exactly as it was. A mesh several placements draw is copied for the placement that changes. The new corners
 take their place, normal, pictures and colour from the triangle's own (wet_rules._mix). Returns the number of triangles cut or dropped."""
+import glb_stage
 import json
 import math
 import struct
@@ -165,7 +166,7 @@ def to_run(path, forbidden, ground, which, step=STEP, pieces=None):
         binary = bytes(b[start:])
         head = struct.pack('<II', len(js), 0x4E4F534A) + js
         total = 12 + len(head) + 8 + len(binary)
-        open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+        glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
     return cut
 
 
