@@ -1532,6 +1532,25 @@ pub fn accuracy_and_critical(
     (true, critical_roll(mv, flags, defender, rng))
 }
 
+/// The reel's takes (the promo film): while a take names the lead's moves, the player's Pokemon (battler 0) never misses, so the film shows the move and not
+/// "its attack missed!". Off in every game a player plays.
+static REEL_LEAD_LANDS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Switches the reel's sure hit on or off (the reel's take sets it up; nothing else calls it).
+pub fn set_reel_lead_lands(on: bool) {
+    REEL_LEAD_LANDS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether the battler `actor`'s move lands without an accuracy roll because a reel take asks for it.
+pub fn reel_lead_lands(actor: usize) -> bool {
+    lead_lands_when(REEL_LEAD_LANDS.load(std::sync::atomic::Ordering::Relaxed), actor)
+}
+
+/// The rule alone: with the reel's switch on, the player's battler lands its move and no other does.
+fn lead_lands_when(on: bool, actor: usize) -> bool {
+    on && actor == 0 /*RED*/
+}
+
 /// Cmd_accuracycheck: whether the move hits (one draw, when the move checks accuracy at all).
 pub fn accuracy_roll(
     mv: &Move,
@@ -6632,6 +6651,15 @@ impl Battle {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    /// The reel's takes (the promo film) show a move land, never "its attack missed!": with the reel's switch on the player's battler lands its move and the foe's
+    /// still rolls; with it off (every game a player plays) nobody is helped.
+    #[test]
+    fn the_reel_makes_only_the_players_lead_land() {
+        assert!(super::lead_lands_when(true, 0) && !super::lead_lands_when(true, 1) && !super::lead_lands_when(true, 2));
+        assert!(!super::lead_lands_when(false, 0), "off: the player's move rolls like any other");
+        assert!(!super::reel_lead_lands(0), "nothing switches it on in a test run");
+    }
+
     use super::*;
 
     /// WS-7: a foe beaten gives the gained line, then the bar's fill; a level gained ends that fill full, then its

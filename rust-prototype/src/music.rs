@@ -102,6 +102,12 @@ impl Music {
 /// Proof that a sound may start now; only `check` makes one.
 pub(super) struct SoundGate(());
 
+/// The gate for the music: `SoundGate::check`, except that a take with `--sound` (reel.rs) hears itself: its mixer is rendered into a file by the
+/// take's own step and no device is opened (sound_device::output), so a hidden test window is no reason for silence there.
+pub(super) fn music_gate(silent: bool, visible: bool, focused: bool, capturing: bool) -> Option<SoundGate> {
+    SoundGate::check(silent && !capturing, visible || capturing, focused || capturing)
+}
+
 impl SoundGate {
     /// Sound may start only in a run that is not a test run (`silent`), while the window is visible and
     /// has focus. A hidden window is silent even when its run is missing from the test-run list.
@@ -113,7 +119,7 @@ impl SoundGate {
 /// The songs today's maps play, by their number in FireRed's song table, and the file each is rendered to
 /// (U1, MUSIC-U0-what-the-file-holds.md): always by number, never by FireRed's name for a song. Pallet Town's
 /// and Route 1's keep the names Setup has always used.
-pub(super) const MAP_SONGS: [(u16, &str); 45] = [
+pub(super) const MAP_SONGS: [(u16, &str); 47] = [
     (300, "pallet"), (291, "route1"), (264, "song-264"), (273, "song-273"), (274, "song-274"), (275, "song-275"),
     (280, "song-280"), (287, "song-287"), (288, "song-288"), (289, "song-289"), (292, "song-292"), (293, "song-293"),
     (294, "song-294"), (301, "song-301"), (303, "song-303"), (304, "song-304"), (306, "song-306"), (308, "song-308"),
@@ -138,6 +144,8 @@ pub(super) const MAP_SONGS: [(u16, &str); 45] = [
     (290, "song-290"),
     // 0.24.0 (recipe 13): MUS_VS_MEWTWO, the song of the battle with MEWTWO in Cerulean Cave.
     (340, "song-340"),
+    // The promo reel's two tunes (reel.rs, D-1266): MUS_TITLE and MUS_VS_GYM_LEADER, asked for by number by the film mode's music take; no map plays them.
+    (278, "song-278"), (296, "song-296"),
 ];
 
 /// The file a song number is rendered to, whatever the number: `song-<n>`, but for Pallet Town's and Route 1's, which keep the names Setup has always used. A script's
@@ -352,6 +360,7 @@ pub(super) fn update(
     mut told: Local<bool>,
     mut script: ResMut<super::script_music::ScriptMusic>,
     gate: Option<Res<super::title_gate::TitleGate>>,
+    capture: Option<Res<super::reel::SoundCapture>>,
 ) {
     // The song is read while the title's cover is up and played at the lift, not before (title_gate.rs, ST-4).
     let held = !super::title_gate::allows(gate.as_deref());
@@ -521,7 +530,7 @@ pub(super) fn update(
         }
         return;
     }
-    let Some(_gate) = SoundGate::check(music.silent, window.visible, window.focused).filter(|_| p.music) else {
+    let Some(_gate) = music_gate(music.silent, window.visible, window.focused, capture.as_ref().is_some_and(|c| c.active())).filter(|_| p.music) else {
         // Music switched off, or a test run: silence. The window hidden or behind another: the song is kept where
         // it is (the sound device is closed, so nothing of it is played), to go on from there when the player
         // comes back; any other song is dropped.
@@ -580,7 +589,7 @@ pub(super) fn update(
 
 #[cfg(test)]
 mod tests {
-    use super::{CHAMPION_SONG, DEOXYS_SONG, FoeRank, GYM_LEADER_SONG, GYM_LEADER_VICTORY_SONG, LEGEND_SONG, MEWTWO_SONG, NO_SONG, SoundGate, legendary_song_of, read_song, script_song_file, song_file, theme, title_theme, without_file};
+    use super::{CHAMPION_SONG, DEOXYS_SONG, FoeRank, GYM_LEADER_SONG, GYM_LEADER_VICTORY_SONG, LEGEND_SONG, MEWTWO_SONG, NO_SONG, SoundGate, legendary_song_of, music_gate, read_song, script_song_file, song_file, theme, title_theme, without_file};
 
     /// Audio census rule 1: a script's or the save's song is found by its number among every rendered file, not only the maps' songs: the Champion's room's victory
     /// song (312) and the bikers' (285) are in none of the map lists.
@@ -697,6 +706,16 @@ mod tests {
         assert!(SoundGate::check(false, true, false).is_none());
         // A player's window in front.
         assert!(SoundGate::check(false, true, true).is_some());
+    }
+    /// A take with `--sound` hears its music (it goes into the file, no device is opened); a test run without it, a hidden window and a
+    /// window behind another stay silent, as before.
+    #[test]
+    fn a_take_with_sound_hears_its_music_and_nothing_else_changes() {
+        assert!(music_gate(true, false, false, true).is_some());
+        assert!(music_gate(true, true, true, false).is_none());
+        assert!(music_gate(false, false, true, false).is_none());
+        assert!(music_gate(false, true, false, false).is_none());
+        assert!(music_gate(false, true, true, false).is_some());
     }
     use firered_native_prototype::battle::{Battle, Data};
 

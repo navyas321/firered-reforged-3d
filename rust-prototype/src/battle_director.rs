@@ -1381,6 +1381,8 @@ pub(super) struct Player {
     /// saying it is still playing it, `taken` the ask it has seen.
     pub act: Option<Act>,
     pub act_serial: u32,
+    /// Faints SHOWN so far, by side (the reel marks them; the core has them a turn ahead).
+    pub faints_shown: [u32; 2],
     pub acting: bool,
     /// The move's look being played now (None between looks): the stage draws it from these, every frame (move_look.rs).
     pub look: Option<Look>,
@@ -2013,6 +2015,7 @@ impl Player {
                         self.last_hit = *side;
                     }
                     Act::Faint { side } => {
+                        self.faints_shown[*side] += 1;
                         self.view = Some(View::Main);
                         self.held_gone[*side] = false;
                         // MO-22: wide and a little low; no hold. No ring under it as it falls: its marks are cleared.

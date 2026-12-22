@@ -1748,7 +1748,7 @@ pub(super) fn camera(
     heads: Res<Heads>,
     mut latched: Local<(Option<super::battle_director::View>, [Option<f32>; 3])>,
     mut big: Local<(f32, Vec3, Vec3)>,
-    mut flags: Local<Option<(bool, Option<f32>)>>,
+    mut flags: Local<Option<(bool, Option<f32>, bool)>>,
     mut log: Local<Option<Option<std::io::BufWriter<std::fs::File>>>>,
     time: Res<Time>,
     mut camera: Single<(&mut Transform, &mut Projection, Option<&mut DistanceFog>), With<SceneCamera>>,
@@ -1821,9 +1821,9 @@ pub(super) fn camera(
     let cards = layout.double.then(|| card_columns_for(window_size().0, window_size().1));
     // The wide view is one slow arc to the player's right (BC-1 to BC-6): its table of distances is made when the battlers change, its clock
     // runs while the wide view is the whole view and holds still in the pictures (BC-7).
-    let (holds, pin) = *flags.get_or_insert_with(|| {
+    let (holds, pin, keep_wide) = *flags.get_or_insert_with(|| {
         let args: Vec<String> = std::env::args().collect();
-        (battle_camera::holds_at_home(&args), battle_camera::pinned(&args))
+        (battle_camera::holds_at_home(&args), battle_camera::pinned(&args), battle_camera::keeps_wide(&args))
     });
     // BATTLE CAMERA STATIC (BC-24): no arc, no paths; the camera stands at home as it did before the arc.
     let holds = holds || !director.player.battle_camera;
@@ -1846,7 +1846,7 @@ pub(super) fn camera(
     state.arc.t += dt * state.arc.speed * rate_up;
     let far = state.arc.table.far;
     let degrees = match pin {
-        Some(d) => d.min(far),
+        Some(d) => battle_camera::pinned_place(d, far),
         None if holds => 0.,
         None => battle_camera::arc_degrees(state.arc.t, far),
     };
@@ -1872,7 +1872,8 @@ pub(super) fn camera(
     // The three views (WS-4): the main one, the attacker's side while its clip plays, and back for the hit. The camera
     // moves only as the director's events change the view, and eases there.
     let (want_side, side) = match director.player.view {
-        Some(super::battle_director::View::Side(s)) => (1., s),
+        // The reel's battle takes (--battle-keep-wide) stay in the wide view: the side view from behind the attacker shows RED's back.
+        Some(super::battle_director::View::Side(s)) => (if keep_wide { 0. } else { 1. }, s),
         _ => (0., state.side),
     };
     // The side view looks from behind the attacker towards what it aims at: the look's own target while one plays, else the foe
