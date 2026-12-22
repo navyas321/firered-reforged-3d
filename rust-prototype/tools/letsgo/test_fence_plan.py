@@ -135,3 +135,18 @@ def test_the_row_names_a_map_only_where_the_plan_changes_what_it_shows():
     assert M.changes(fm, served, {(2, 1)}) == ['cell in the walls file']
     assert M.changes(fm, [], set()) == ['made run']
     assert M.changes(fm_of(['XXXX', 'XXXX']), [], set()) == []
+
+
+def test_a_span_placed_by_its_scale_and_turn_ends_on_the_next_post():
+    def turned(q, v):
+        x, y, z, w = q
+        t = (2 * (y * v[2] - z * v[1]), 2 * (z * v[0] - x * v[2]), 2 * (x * v[1] - y * v[0]))
+        return (v[0] + w * t[0] + y * t[2] - z * t[1], v[1] + w * t[1] + z * t[0] - x * t[2], v[2] + w * t[2] + x * t[1] - y * t[0])
+    for end in ((3.0, 0.0, 2.0), (2.0, 0.5, 3.0), (1.0, -0.5, 2.0), (2.0, 0.0, 1.0), (2.8, 0.3, 2.6)):
+        run = dict(posts=[(2.0, 0.0, 2.0), end], spans=[(0, 1, 1.0)])
+        posts, spans = F.placements(run, 1.2)
+        x, y, z, k, q = spans[0]
+        got = turned(q, (1.2 * k[0], 0.0, 0.0))
+        assert all(abs(o + g - e) < 1e-9 for o, g, e in zip((x, y, z), got, end)), (end, got)
+        assert abs(turned(q, (0.0, 0.0, 1.0))[1]) < 1e-9, 'the rail is not rolled onto its side'
+        assert posts == run['posts']

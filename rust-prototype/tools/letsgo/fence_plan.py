@@ -333,3 +333,17 @@ def donor_from(tris, post_max=area_rules.FENCE_RAIL_MIN):
     across = mid(posts[0], b)
     span = [piece for t in rails for piece in _between(turned(t, first, across), 0.0, second - first)]      # cut at the posts' middles, where the cut is hidden
     return dict(post=[turned(t, first, across) for t in posts[0]], span=span, length=second - first)
+
+
+def placements(run, length):
+    """A made run as glb_merge points: (the donor post's, the donor span's). The post stands unscaled on each planned post; the span (along +x from its post, `length`
+    long) is stretched along, then tipped to the next post's foot height and turned onto its line: (x, y, z, (stretch, 1, 1), quaternion)."""
+    posts = [(x, y, z) for x, y, z in run['posts']]
+    spans = []
+    for a, b, _ in run['spans']:
+        (x0, y0, z0), (x1, y1, z1) = run['posts'][a], run['posts'][b]
+        flat, rise = math.hypot(x1 - x0, z1 - z0), y1 - y0
+        yaw, pitch = math.atan2(-(z1 - z0), x1 - x0), math.atan2(rise, flat)
+        cy, sy, cp, sp = math.cos(yaw / 2), math.sin(yaw / 2), math.cos(pitch / 2), math.sin(pitch / 2)
+        spans.append((x0, y0, z0, (math.hypot(flat, rise) / length, 1.0, 1.0), (sy * sp, sy * cp, cy * sp, cy * cp)))      # about y after about z
+    return posts, spans
