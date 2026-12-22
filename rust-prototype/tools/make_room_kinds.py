@@ -362,6 +362,12 @@ def make(names, root):
             if r["tileset"] == tileset and r["kind"] == "doorway":
                 r["ids"] = [i for i in r["ids"] if i not in ids]
         rows.append({"tileset": tileset, "ids": ids, "kind": "back doorway", "note": "back-doorway-not-drawn: a doorway with no way through, drawn on its wall"})
+    # fan-club-table-dark-block: the Fan Club's long table is three cells wide; its middle column (29e, 2a6) was named wall by the shared wall row.
+    for r in rows:
+        if r["tileset"] == "secondary/fan_club_daycare" and r["kind"] == "wall":
+            r["ids"] = [i for i in r["ids"] if i not in ("29e", "2a6")]
+        if r["tileset"] == "secondary/fan_club_daycare" and r["kind"] == "table" and "29d" in r["ids"]:
+            r["ids"] = r["ids"] + ["29e", "2a6"]
     rows.append({"tileset": "secondary/ss_anne", "ids": ["2ad", "3bf"], "kind": "cabin door",
                  "note": "S1: the wall cell a cabin door is set in (the corridor's wall beside the 395 warp cell; the cabin's and the ship's own door frame above the 281 warp cell): a door is hung on it"})
     missing = sorted({r["kind"] for r in rows} - set(kinds))

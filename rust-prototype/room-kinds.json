@@ -4817,8 +4817,6 @@
     "28c",
     "286",
     "28e",
-    "29e",
-    "2a6",
     "2b2",
     "2b3",
     "2ba",
@@ -4856,7 +4854,9 @@
     "29d",
     "29f",
     "2a5",
-    "2a7"
+    "2a7",
+    "29e",
+    "2a6"
    ],
    "kind": "table",
    "note": "2x2 low table with its four cushions (the Day Cares, the Fan Clubs): FireRed's picture of these four metatiles, not the wall these ids name in other tilesets"
