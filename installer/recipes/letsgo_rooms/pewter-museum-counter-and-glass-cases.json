@@ -1,0 +1,7 @@
+{
+  "id": "pewter-museum-counter-and-glass-cases",
+  "areas": ["PewterCity_Museum_1F"],
+  "changes": "The Pewter Museum's ground floor is made with its reception counter as one piece again, and its two glass cases lying along their cells",
+  "gains": "a counter that is not torn and glass cases at their own length",
+  "at": "1.3.3"
+}

@@ -4350,6 +4350,10 @@ def make_rooms(run, rooms, log=print, announce=None):
             if pin and any(c.get("over_pin") for c in hand):
                 # D-1285: a hand row that says `over_pin` takes a released room's piece by hand over the pin (Oak's Lab's own machine).
                 log(f"rooms: {name}: {kind}: the pinned part {pin['source']} is let go for the hand row's piece (over_pin, D-1285)")
+                if "whole" in pin and any(c["piece"] == pin["source"] for c in hand):
+                    # the row takes the pinned part itself (to make it again, not to lay it otherwise): it stays one piece over its group, else the whole
+                    # counter is laid as a row in each rectangle and squeezed into each (the Pewter Museum's counter came out torn)
+                    whole[(name, kind)] = tuple(pin["whole"])
                 pin = None
                 thawed.add((name, kind))
             if frozen(name) and not pin and (name, kind) not in thawed:
