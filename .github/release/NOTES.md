@@ -187,7 +187,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Cerulean Cave: 1F's grey floor shows flat straight-edged sheets.
 - Maps: Route 8: at the west entrance a flat lawn hides RED's feet.
 - Maps: Route 20: grey wedge sheets stand at the sea's horizon.
-- Maps: Vermilion City's two harbour posts are not drawn.
 - Maps: Fuchsia City's POKé MART looks like a Day Care house and Seven Island's Trainer Tower like a cottage.
 - Maps: Rock mounds stand beside walls in Pewter City, Viridian City and at Indigo Plateau.
 - Rooms: A few plants, shutters, binoculars and other small things in rooms are plain blocks.
