@@ -53,6 +53,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Game**
 
 - Scientists wear Let's Go's researcher model.
+- With Brilliant Diamond's files given to Setup, eleven more trainer classes wear Brilliant Diamond's own people: Aroma Lady, Crush Girl, Lady, Pokémon Breeder, both Rangers, Psychic (female), Ruin Maniac, both Tubers and Twins.
 - The help system is in: choose HELP in the START menu, or press F (RT on a controller), to read FireRed's own questions and answers for the place you stand in.
 - Songs the game asks for by number play (the Champion's victory song, the bikers' song and the like), DEOXYS's battle has its own song, and the title screen and the Hall of Fame play theirs, once Setup has made the song files.
 - A masked flame, Charmander's tail first, is a whole flame, not a shard.
@@ -64,6 +65,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - A rare graphics-driver fault while the screen is covered no longer loses the display.
 - Sounds as FireRed plays them in the Bag, the Summary and the POKéDEX, and the Pokémon that comes out for a field move cries; a level from a RARE CANDY plays the level-up fanfare.
 - A crash when crossing between maps, or when the Cerulean gym fight began, is fixed.
+- Sevii dusk keeps its colour: a lilac and rose sky, warm light on the ground, and no black skylights on roofs.
 
 **Maps: ground and paths**
 
@@ -74,6 +76,8 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - The lawn right of Cerulean City's Pokémon Center is smooth grass again, not stripes of lime and orange.
 - A grass hill FireRed draws is a grass mound, on Fuchsia City's small hill and the four Safari Zone areas; stone mountains keep their rocks.
 - Route 21's ground slabs have no sand wedges at their edges.
+- A small lawn ringed by dirt reads as dirt, not a flat lime square (Route 4, Viridian City, Routes 22, 24, 3 and 14, Nugget Bridge).
+- A drop inside one cell you walk on is spread into two small steps: the trench before Fuchsia City's Pokémon Center is gone.
 
 **Maps: ledges and banks**
 
@@ -99,6 +103,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 - Cinnabar's Pokémon Mansion is drawn whole at its door.
 - Saffron City's gate houses and its houses are their own buildings, with walls and doors, not plain boxes.
+- Saffron City's door in the row of houses south of the road keeps the row's own house.
 - Route 12's gate has both doors.
 - Diglett's Cave's gate fades like the rock around it, not like a house.
 - Route 16's standing slab no longer shows a black hollow, and no dark doorway stands alone in front of nothing.
@@ -109,6 +114,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 - The sea past a map's edge is one sheet, with no layered see-through sheets (Route 14 and 42 more maps).
 - Fuchsia City's Kangaskhan pen is level with the land, not a black pit.
+- Route 19's sea floor is rock, not flat lime squares.
 
 **Maps: piers, bridges and harbours**
 
