@@ -410,7 +410,7 @@ impl Flow {
     /// B (or A on a draw) in the middle of a lesson: the TV is back at once on its list at that lesson, with no last text (teachy_tv.c
     /// SetTeachyTvControllerModeToResume, item_menu.c Task_BButtonInterruptTeachyTv, TeachyTvRestorePlayerPartyCallback with B_OUTCOME_DREW).
     pub fn interrupted(&mut self) {
-        if let Step::Lesson(l) = self.step {
+        if let Step::Intro(l) | Step::Lesson(l) | Step::Outro(l) = self.step {
             self.cursor = rows(self.has_tm_case).iter().position(|r| r.lesson == Some(l)).unwrap_or(0);
             self.step = Step::List;
         }

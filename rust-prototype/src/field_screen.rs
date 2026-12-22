@@ -3317,6 +3317,20 @@ fn tv_open(field: &mut Field, simulation: &mut Simulation, session: &Session) {
     tv_show(field, simulation);
 }
 
+/// teachy_tv.c TeachyTvRenderMsgAndSwitchClusterFuncs: B in a lesson ends it: the host and his grass are put away, the list's song starts, the static fills the
+/// screen 64 frames (TTVcmd_End), then the list is back on this lesson.
+fn tv_stop_lesson(field: &mut Field, simulation: &mut Simulation, mut tv: TvPlay) -> bool {
+    tv.flow.interrupted();
+    simulation.game.dialogue = None;
+    tv.settling = true;
+    tv.choreo = firered_native_prototype::teachy_tv_host::Choreo::settling(firered_native_prototype::teachy_tv_art::Art::source().grass_pattern());
+    field.tv_song = Some(super::teachy_tv::MUS_TEACHY_TV_MENU);
+    field.tv_hooks.push("menu.back");
+    field.tv = Some(tv);
+    tv_show(field, simulation);
+    true
+}
+
 /// One frame of the TEACHY TV. True while it holds the field (its list or text is up); false while a lesson's battle plays (the battle's own
 /// systems run) or when it is not on. A lesson's battle is a wild battle on the lesson's party, and RED's whole state is put back after it.
 fn tv_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session, battle: &mut super::battle_screen::Screen, keys: &ButtonInput<KeyCode>, printing: bool) -> bool {
@@ -3325,6 +3339,11 @@ fn tv_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session
         tv_open(field, simulation, session);
     }
     let Some(mut tv) = field.tv.take() else { return false };
+    // B on any frame the host moves (walking in, into the grass, home) ends the lesson as B in its words does
+    if (tv.arriving || tv.walking || tv.leaving) && keys.any_just_pressed([KeyCode::Escape, KeyCode::Backspace, KeyCode::KeyX]) {
+        (tv.arriving, tv.walking, tv.leaving) = (false, false, false);
+        return tv_stop_lesson(field, simulation, tv);
+    }
     if tv.arriving || tv.leaving {
         // teachy_tv.c TTVcmd_TransitionRender... to NpcMoveAndSetupTextPrinter: the title, then he walks in; DudeTurnLeft and DudeMoveLeft: he walks home
         use firered_native_prototype::teachy_tv_host::{Choreo, Step};
@@ -3511,17 +3530,7 @@ fn tv_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session
         tv.words_said = false;
     }
     if matches!(tv.flow.out(), Out::Say(_)) && tv.flow.in_lesson() && keys.any_just_pressed([KeyCode::Escape, KeyCode::Backspace, KeyCode::KeyX]) {
-        // teachy_tv.c TeachyTvRenderMsgAndSwitchClusterFuncs: B in a lesson's words ends it: the host and his grass are put away, the list's song starts, the static
-        // fills the screen 64 frames (TTVcmd_End), then the list is back on this lesson
-        tv.flow.interrupted();
-        simulation.game.dialogue = None;
-        tv.settling = true;
-        tv.choreo = firered_native_prototype::teachy_tv_host::Choreo::settling(firered_native_prototype::teachy_tv_art::Art::source().grass_pattern());
-        field.tv_song = Some(super::teachy_tv::MUS_TEACHY_TV_MENU);
-        field.tv_hooks.push("menu.back");
-        field.tv = Some(tv);
-        tv_show(field, simulation);
-        return true;
+        return tv_stop_lesson(field, simulation, tv);
     }
     if tv.choreo.noisy() {
         tv.choreo.noise_tick();      // TeachyTvOptionListController: the list's static is drawn again every frame
