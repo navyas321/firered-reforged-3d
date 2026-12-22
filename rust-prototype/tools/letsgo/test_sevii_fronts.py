@@ -31,6 +31,17 @@ def test_the_warehouse_takes_the_block_firered_draws_its_door_on_the_warp(tmp_pa
     assert sorted(os.listdir(tmp_path)) == ['made_warehouse.glb']
 
 
+def test_the_placing_call_takes_each_way_in_as_firered_has_it(tmp_path):
+    """The placing step hands `warehouse_block` a way's `at`, the mean of its warp cells: a fraction of floats even on one warp, and the middle between
+    two cells on a wider way (Four and Five Island stopped there)."""
+    fm = dict(made_fm(), id='made', connections=[], warps=[dict(at=[5, 4], map='inside'), dict(at=[1, 6], map='wide'), dict(at=[2, 6], map='wide')])
+    one, two = world_fit.entries(fm, dict(inside=dict(indoor=True, tilesets=[]), wide=dict(indoor=True, tilesets=[])))
+    assert two['at'] == (1.5, 6.0) and sevii_fronts.warehouse_block(fm, two['at']) is None
+    block = sevii_fronts.warehouse_block(fm, one['at'])
+    assert block == (3, 6, 2, 4) and all(type(v) is int for v in block)
+    assert sevii_fronts.warehouse(str(tmp_path), 'made', block, one['at'], lambda x, z: 0.5)['building']
+
+
 def test_a_house_of_another_tileset_or_another_picture_is_no_warehouse():
     fm = made_fm()
     assert sevii_fronts.warehouse_block(dict(fm, tilesets=['primary/general', 'secondary/sevii_islands_67']), (5, 4)) is None
