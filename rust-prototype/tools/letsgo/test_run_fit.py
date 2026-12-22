@@ -76,3 +76,31 @@ def test_a_cupboard_or_a_bookshelf_is_a_cabinet_not_a_plain_case(tmp_path):
     tris = [t for _, t in world_fit.glb_triangles(out)]
     assert size[0] >= 1.8 and max(v[1] for t in tris for v in t) >= 1.4 and not open_edges(tris)
     assert sum(1 for t in tris if all(v[2] > size[2] / 2 - 0.02 for v in t)) >= 4, 'doors on its front'
+
+
+def test_a_way_down_is_a_flight_that_sinks_no_more_than_its_run(tmp_path):
+    assert rooms.made_how_for('stairs down') == 'stairs_down' and rooms.MAKERS['stairs_down'] is rooms.stairs_down_piece and 'stairs_down' in rooms.COLOURED
+    for w, d in ((1.0, 1.0), (1.0, 2.0)):
+        out = str(tmp_path / f'down{int(d)}.glb')
+        rooms.stairs_down_piece(out, w, d)
+        tris = [t for _, t in world_fit.glb_triangles(out)]
+        ys = [v[1] for t in tris for v in t]
+        zs = [v[2] for t in tris for v in t]
+        assert min(ys) < -0.5 and -d - 0.2 <= min(ys) and max(ys) <= 1.0 and not open_edges(tris)
+        assert -d / 2 - 0.05 <= min(zs) and max(zs) <= d / 2 + 0.05
+
+
+def test_a_way_down_has_whole_sides_and_solid_steps(tmp_path):
+    """Thin slabs hung in the air read as a ladder: every step stands on the flight's bottom and each side is one panel from the bottom to over the steps."""
+    out = str(tmp_path / 'down.glb')
+    rooms.stairs_down_piece(out, 1.0, 2.0)
+    tris = [t for _, t in world_fit.glb_triangles(out)]
+    low = min(v[1] for t in tris for v in t)
+    half = max(v[0] for t in tris for v in t)
+    side = [t for t in tris if all(abs(v[0] - half) < 1e-3 for v in t)]
+    assert min(v[1] for t in side for v in t) <= low + 1e-3 and max(v[2] for t in side for v in t) - min(v[2] for t in side for v in t) >= 1.9, 'a side panel the whole run'
+    tops = {round(v[1], 3) for t in tris for v in t if all(abs(w[1] - v[1]) < 1e-4 for w in t) and abs(v[0]) < half - 0.05}
+    assert len([y for y in tops if low + 0.01 < y < 0]) >= 3, 'steps'
+    for t in tris:      # no floating slab: every upright face of a step reaches the flight's bottom
+        if all(abs(v[0]) < half - 0.05 for v in t) and max(v[1] for v in t) - min(v[1] for v in t) > 1e-4:
+            assert min(v[1] for v in t) <= low + 1e-3, t
