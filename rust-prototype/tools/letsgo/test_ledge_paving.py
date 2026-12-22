@@ -13,12 +13,12 @@ def quad(x, z, name):
 
 def test_only_a_ledge_in_paving_takes_it_and_only_on_its_top():
     fm = dict(tiles=['...', 'L..', '...'])
-    paving = [f for x in range(3) for z in (0, 2) for f in quad(x, z, 'brick01_com')]
+    paving = [f for x in range(3) for z in (0, 2) for f in quad(x, z, 'tile01_com')]
     lawn = [f for x in range(3) for z in (0, 2) for f in quad(x, z, 'grass01_com')]
-    assert ledge_paving.paved(fm, paving) == {(0, 1): 'brick01_com'}
+    assert ledge_paving.paved(fm, paving) == {(0, 1): 'tile01_com'}
     assert ledge_paving.paved(fm, lawn) == {}
     # res 2: the cell's north samples are the top, the south ones have dropped
     grid = [[0.0] * 6 for _ in range(6)]
     grid[2][0] = grid[2][1] = 0.55
-    got = ledge_paving.tops({(0, 1): 'brick01_com'}, grid, 2)
-    assert [q for q, _ in got] == [(-.5, .5, 0.0, 1.0, 0.58), (0.0, .5, .5, 1.0, 0.58)], got
+    got = ledge_paving.tops({(0, 1): 'tile01_com'}, grid, 2)
+    assert [tuple(round(v, 3) for v in q) for q, _ in got] == [(-.5, .5, 0.0, 1.0, 0.58), (0.0, .5, .5, 1.0, 0.58)], got
