@@ -562,10 +562,10 @@ def lay(out, mid, fm, p, looks, rock=None, made=False, walls=()):
             pictures[k] = patch_picture(os.path.join(out, '%s_floor_patch.png' % mid), fm, pictures[k])
         if k.endswith('_crack'):
             pictures[k] = os.path.join(out, 'ice_crack.png')
-            Image.new('RGB', (4, 4), CRACK_DARK).save(pictures[k])
+            stand_in.save_picture(Image.new('RGB', (4, 4), CRACK_DARK), pictures[k])
         if k.endswith('_shaft'):
             pictures[k] = os.path.join(out, 'shaft_dark.png')
-            Image.new('RGB', (4, 4), SHAFT_DARK).save(pictures[k])
+            stand_in.save_picture(Image.new('RGB', (4, 4), SHAFT_DARK), pictures[k])
     path = os.path.join(out, '%s_floor.glb' % mid)
     grid = grid_of(fm, p)
     on = filled(grid)
@@ -593,8 +593,8 @@ def patch_picture(path, fm, floor):
     usual = lambda cs: statistics.mode([fm['cells'][z * w + x] & 0x3ff for x, z in cs])
     rgb = [tile_colour.metatile_rgb(rooms.PROTO, fm['tilesets'], usual(cs)) if cs else None for cs in (patch, plain)]
     tint = [a / max(b, 1e-3) for a, b in zip(*rgb)] if all(rgb) else (0.75, 0.66, 0.5)
-    img = Image.open(floor).convert('RGB')
-    Image.merge('RGB', [band.point(lambda v, t=t: min(255, round(v * t))) for band, t in zip(img.split(), tint)]).save(path)
+    img = stand_in.picture_rgba(floor).convert('RGB')
+    stand_in.save_picture(Image.merge('RGB', [band.point(lambda v, t=t: min(255, round(v * t))) for band, t in zip(img.split(), tint)]), path)
     return path
 
 

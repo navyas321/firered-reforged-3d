@@ -122,7 +122,7 @@ def test_the_row_names_every_room_that_gained_a_walked_piece_a_till_or_a_way_up(
         assert json.load(f)["areas"] == want
 
 
-def test_no_seat_cuts_through_red():
+def test_no_seat_cuts_through_red(tmp_path):
     """RED stands on the seat (the piece's `stand`: its highest point over its middle), and the camera looks from the south: a seat facing north has its back before him."""
     plans = load("room-plans.json")["rooms"]
     north, other = plans["SSAnne_2F_Room1"], plans["CeladonCity_Hotel"]
@@ -130,7 +130,7 @@ def test_no_seat_cuts_through_red():
     assert rooms.cuts_red("walked chair", 1.2, north) and not rooms.cuts_red("walked chair", 0.8, north)
     assert not rooms.cuts_red("walked chair", 1.2, other)
     for how in ("armchair", "settee", "lounger"):      # the made ones: their backs stay under his waist, whichever way they face
-        _, ys = rooms.MAKERS[how](os.devnull, 1, 1)
+        _, ys = rooms.MAKERS[how](str(tmp_path / 'seat.glb'), 1, 1)
         assert ys[1] - 0.12 <= rooms.RED_WAIST, (how, ys)
 
 

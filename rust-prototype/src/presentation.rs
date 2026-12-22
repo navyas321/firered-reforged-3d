@@ -4301,6 +4301,8 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     // edges (in the floor's own picture) going down to it.
     if !plan.water.is_empty() {
         const DEPTH: f32 = 0.3;
+        // D-1389: a harbour names its quay's block for them; else the floor's and the walls' pictures.
+        let quay = look.water.as_ref().and_then(|w| w.bed.clone());
         // The pool's floor and the sides down to it, seen through the water.
         const BED: f32 = 0.9;
         let mut surface = Quads::default();
@@ -4336,14 +4338,14 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             let (a0, a1) = if d.0 != 0 { (lo.z, hi.z) } else { (lo.x, hi.x) };
             skirt.quad([lo, hi, hi + up, lo + up], n, [[a0 / per, BED / rise], [a1 / per, BED / rise], [a1 / per, 0.], [a0 / per, 0.]]);
         }
-        skirt.spawn(c, meshes, look.wall.0.clone());
+        skirt.spawn(c, meshes, quay.clone().unwrap_or_else(|| look.wall.0.clone()));
         // stills10-cerulean-gym-no-pool: the room's own water (Let's Go's pool); a room made before the import gave it one (Setup not run again)
         // has no `water` in its rooms.json and keeps the field's water colour.
         if let Some(e) = surface.spawn(c, meshes, look.water.as_ref().map_or_else(|| a.colors[WATER].clone(), |w| w.body.clone())) {
             c.entity(e).insert(PoolWater);
         }
-        bed.spawn(c, meshes, look.floor.0.clone());
-        edges.spawn(c, meshes, look.floor.0.clone());
+        bed.spawn(c, meshes, quay.clone().unwrap_or_else(|| look.floor.0.clone()));
+        edges.spawn(c, meshes, quay.clone().unwrap_or_else(|| look.floor.0.clone()));
     }
     // A floor cell whose behaviour the player must see: FireRed's own picture of that cell on the room's floor.
     // Where Let's Go's room has panels for the spin and stop tiles, each tile is one of them, laid on its own cell, its arrow
