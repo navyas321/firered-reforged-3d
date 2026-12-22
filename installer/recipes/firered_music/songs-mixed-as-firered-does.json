@@ -2,6 +2,6 @@
   "id": "songs-mixed-as-firered-does",
   "areas": "all",
   "changes": "Every song is mixed the way FireRed's own sound engine mixes it: the instruments at the sound chip's own rate and grain, only five of them at a time, the square and noise voices clean, the wave voice stepped, and the loudness of the cartridge",
-  "gains": "songs that sound like the cartridge (brighter, grittier, louder)",
+  "gains": "music that sounds like the cartridge",
   "at": "1.3.2"
 }

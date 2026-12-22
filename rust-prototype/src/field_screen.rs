@@ -3223,8 +3223,18 @@ pub(super) struct TvPlay {
     bag_done: bool,
     /// The TMs lesson's TM CASE (teachy_tv_bag.rs `TmCase`) after its BAG, whether B ended it, and whether its two texts were said over it (the lesson's words then go straight on).
     tm: Option<super::teachy_tv_bag::TmCase>,
-    tm_interrupted: bool,
     words_said: bool,
+    /// The fades round the demonstration (teachy_tv_bag.rs `Curtain`) and what comes when the screen has gone black (`fade_to`).
+    curtain: Option<super::teachy_tv_bag::Curtain>,
+    fade_to: Option<DemoNext>,
+}
+
+/// What follows the demonstration's fade to black: the BAG's end goes to the TM CASE (TMs) or to the lesson's words, B back to the list.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum DemoNext {
+    Words,
+    TmCase,
+    List,
 }
 
 impl Field {
@@ -3237,11 +3247,23 @@ impl Field {
     /// The BAG the TEACHY TV's demonstration shows now, if it runs (bag_screen.rs `demo_sync` sets the screen from it).
     pub(super) fn tv_bag_view(&self) -> Option<super::teachy_tv_bag::Shown> {
         let tv = self.tv.as_ref()?;
+        if tv.curtain.as_ref().is_some_and(|c| !c.shows_bag()) {
+            return None;      // the TV is still fading out
+        }
         match (&tv.tm, &tv.bag) {
-            (Some(tm), _) => Some(super::teachy_tv_bag::Shown::TmCase { cursor: tm.cursor }),
+            (Some(tm), _) => Some(super::teachy_tv_bag::Shown::TmCase { cursor: tm.cursor, shaded: tm.shaded() }),
             (None, Some(d)) => Some(super::teachy_tv_bag::Shown::Bag(d.view().clone())),
             _ => None,
         }
+    }
+    /// The part of a lesson where the host moves and no words are up (for the rig's tests).
+    #[cfg(test)]
+    pub(super) fn tv_moving(&self) -> Option<&'static str> {
+        self.tv.as_ref().and_then(|tv| if tv.arriving { Some("arriving") } else if tv.walking { Some("walking") } else if tv.leaving { Some("leaving") } else { None })
+    }
+    /// How black the fade over the TV and the BAG is now (0 clear, 1 black), while a demonstration's curtain is up.
+    pub(super) fn tv_fade(&self) -> Option<f32> {
+        self.tv.as_ref().and_then(|tv| tv.curtain.as_ref()).map(|c| c.black()).filter(|b| *b > 0.)
     }
     pub(super) fn tv_scene(&self) -> Option<(Vec<firered_native_prototype::teachy_tv_host::Draw>, bool)> {
         self.tv.as_ref().map(|tv| (tv.choreo.draws(), tv.choreo.step == firered_native_prototype::teachy_tv_host::Step::TitleShown))
@@ -3288,11 +3310,25 @@ fn tv_show(field: &mut Field, simulation: &mut Simulation) {
 fn tv_open(field: &mut Field, simulation: &mut Simulation, session: &Session) {
     let has_case = session.data.ids.get("ITEM_TM_CASE").is_some_and(|id| session.state.bag.has(&session.data, *id, 1));
     let choreo = firered_native_prototype::teachy_tv_host::Choreo::new(firered_native_prototype::teachy_tv_art::Art::source().grass_pattern());
-    field.tv = Some(TvPlay { flow: super::teachy_tv::Flow::new(has_case), saved: None, battling: false, quit: false, choreo, arriving: false, walking: false, leaving: false, settling: false, from_bag: std::mem::take(&mut field.tv_from_bag), bag: None, bag_done: false, tm: None, tm_interrupted: false, words_said: false });
+    field.tv = Some(TvPlay { flow: super::teachy_tv::Flow::new(has_case), saved: None, battling: false, quit: false, choreo, arriving: false, walking: false, leaving: false, settling: false, from_bag: std::mem::take(&mut field.tv_from_bag), bag: None, bag_done: false, tm: None, words_said: false, curtain: None, fade_to: None });
     simulation.game.script_locked = true;
     // PlayNewMapMusic(MUS_TEACHY_TV_MENU) as the list comes up (teachy_tv.c TeachyTvMainCallback, mode 0)
     field.tv_song = Some(super::teachy_tv::MUS_TEACHY_TV_MENU);
     tv_show(field, simulation);
+}
+
+/// teachy_tv.c TeachyTvRenderMsgAndSwitchClusterFuncs: B in a lesson ends it: the host and his grass are put away, the list's song starts, the static fills the
+/// screen 64 frames (TTVcmd_End), then the list is back on this lesson.
+fn tv_stop_lesson(field: &mut Field, simulation: &mut Simulation, mut tv: TvPlay) -> bool {
+    tv.flow.interrupted();
+    simulation.game.dialogue = None;
+    tv.settling = true;
+    tv.choreo = firered_native_prototype::teachy_tv_host::Choreo::settling(firered_native_prototype::teachy_tv_art::Art::source().grass_pattern());
+    field.tv_song = Some(super::teachy_tv::MUS_TEACHY_TV_MENU);
+    field.tv_hooks.push("menu.back");
+    field.tv = Some(tv);
+    tv_show(field, simulation);
+    true
 }
 
 /// One frame of the TEACHY TV. True while it holds the field (its list or text is up); false while a lesson's battle plays (the battle's own
@@ -3303,6 +3339,11 @@ fn tv_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session
         tv_open(field, simulation, session);
     }
     let Some(mut tv) = field.tv.take() else { return false };
+    // B on any frame the host moves (walking in, into the grass, home) ends the lesson as B in its words does
+    if (tv.arriving || tv.walking || tv.leaving) && keys.any_just_pressed([KeyCode::Escape, KeyCode::Backspace, KeyCode::KeyX]) {
+        (tv.arriving, tv.walking, tv.leaving) = (false, false, false);
+        return tv_stop_lesson(field, simulation, tv);
+    }
     if tv.arriving || tv.leaving {
         // teachy_tv.c TTVcmd_TransitionRender... to NpcMoveAndSetupTextPrinter: the title, then he walks in; DudeTurnLeft and DudeMoveLeft: he walks home
         use firered_native_prototype::teachy_tv_host::{Choreo, Step};
@@ -3384,84 +3425,102 @@ fn tv_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session
         return true;
     }
     if let Out::Demo(lesson) = tv.flow.out() {
-        // item_menu.c Task_Bag_TeachyTv*: the BAG runs its script (the player's own bag is never touched: bag_screen.rs show_demo); B in it leaves to the list
-        // (Task_BButtonInterruptTeachyTv); at the script's end the lesson's words go on
+        // item_menu.c Task_Bag_TeachyTv*: the BAG runs its script (the player's own bag is never touched: bag_screen.rs show_demo), the TV fading out before it
+        // and the screen fading to black after it; B leaves to the list through the same fade (Task_BButtonInterruptTeachyTv)
         if tv.bag.is_none() && tv.tm.is_none() && !tv.bag_done {
             tv.bag = super::teachy_tv_bag::Demo::new(lesson);
             tv.bag_done = tv.bag.is_none();
+            tv.curtain = tv.bag.as_ref().map(|_| super::teachy_tv_bag::Curtain::from_tv());
+            tv.fade_to = None;
             simulation.game.dialogue = None;
         }
-        if let Some(tm) = tv.tm.as_mut() {
-            // tm_case.c Task_Pokedude_Run: the TM CASE moves its cursor, the POKe DUDE speaks over it twice (A or B turns each page); B ends it (to the list)
-            if keys.any_just_pressed([KeyCode::Escape, KeyCode::Backspace, KeyCode::KeyX]) && !tm.done() {
-                tm.interrupt();
-                tv.tm_interrupted = true;
+        if tv.bag.is_some() || tv.tm.is_some() {
+            use super::teachy_tv_bag::{Curtain, TmEvent};
+            let curtain = tv.curtain.get_or_insert_with(Curtain::fading_in);
+            curtain.tick();
+            if tv.fade_to.is_none() && keys.any_just_pressed([KeyCode::Escape, KeyCode::Backspace, KeyCode::KeyX]) {
+                // the TV is back on its list at this lesson (SetTeachyTvControllerModeToResume), after the fade
+                tv.fade_to = Some(DemoNext::List);
+                curtain.leave();
                 simulation.game.dialogue = None;
                 field.tv_hooks.push("menu.back");
             }
-            let key = !printing && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
-            if let Some((_, pages, index)) = simulation.game.dialogue.as_mut() {
-                if key {
-                    if *index + 1 < pages.len() {
-                        *index += 1;
-                    } else {
-                        simulation.game.dialogue = None;
-                        tm.ack();
+            if let Some(next) = tv.fade_to {
+                if tv.curtain.as_ref().is_some_and(Curtain::gone) {
+                    let from_tm_case = tv.tm.is_some();
+                    tv.bag = None;
+                    tv.fade_to = None;
+                    match next {
+                        DemoNext::TmCase => {
+                            tv.tm = Some(super::teachy_tv_bag::TmCase::new());      // item_menu.c exitCB = Pokedude_InitTMCase
+                            tv.curtain = Some(Curtain::fading_in());
+                        }
+                        DemoNext::List => {
+                            tv.tm = None;
+                            tv.curtain = None;
+                            tv.bag_done = false;
+                            tv.flow.interrupted();
+                            tv.choreo = firered_native_prototype::teachy_tv_host::Choreo::new(firered_native_prototype::teachy_tv_art::Art::source().grass_pattern());
+                            field.tv = Some(tv);
+                            tv_show(field, simulation);
+                            return true;
+                        }
+                        DemoNext::Words => {
+                            tv.tm = None;
+                            tv.curtain = None;
+                            tv.bag_done = true;
+                            tv.words_said = from_tm_case;
+                            field.tv = Some(tv);
+                            tv_show(field, simulation);
+                            return true;
+                        }
                     }
                 }
                 field.tv = Some(tv);
                 return true;
             }
-            match tm.tick() {
-                super::teachy_tv_bag::TmEvent::Moved => field.tv_hooks.push("menu.cursor"),
-                super::teachy_tv_bag::TmEvent::Say(n) => {
-                    let text = if n == 1 { super::teachy_tv::TEXT_T_M_TYPES } else { super::teachy_tv::TEXT_READ_T_M_DESCRIPTION };
-                    simulation.game.dialogue = Some(("POK\u{e9} DUDE".into(), super::teachy_tv::pages(text), 0));
-                }
-                super::teachy_tv_bag::TmEvent::Done => {
-                    tv.tm = None;
-                    if std::mem::take(&mut tv.tm_interrupted) {
-                        // SetTeachyTvControllerModeToResume: the TV is back on its list at this lesson
-                        tv.bag_done = false;
-                        tv.flow.interrupted();
-                        tv.choreo = firered_native_prototype::teachy_tv_host::Choreo::new(firered_native_prototype::teachy_tv_art::Art::source().grass_pattern());
-                    } else {
-                        tv.bag_done = true;
-                        tv.words_said = true;
+            let running = tv.curtain.as_ref().is_some_and(Curtain::running);
+            let mut finished = false;
+            let mut to_tm_case = false;
+            if let Some(tm) = tv.tm.as_mut() {
+                // tm_case.c Task_Pokedude_Run: the TM CASE moves its cursor, the POKe DUDE speaks over it twice (A or B turns each page)
+                let key = !printing && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
+                if let Some((_, pages, index)) = simulation.game.dialogue.as_mut() {
+                    if key {
+                        if *index + 1 < pages.len() {
+                            *index += 1;
+                        } else {
+                            simulation.game.dialogue = None;
+                            tm.ack();
+                        }
                     }
-                    field.tv = Some(tv);
-                    tv_show(field, simulation);
-                    return true;
+                } else if running {
+                    match tm.tick() {
+                        TmEvent::Moved => field.tv_hooks.push("menu.cursor"),
+                        TmEvent::Say(n) => {
+                            let text = if n == 1 { super::teachy_tv::TEXT_T_M_TYPES } else { super::teachy_tv::TEXT_READ_T_M_DESCRIPTION };
+                            simulation.game.dialogue = Some(("POK\u{e9} DUDE".into(), super::teachy_tv::pages(text), 0));
+                        }
+                        TmEvent::Done => finished = true,
+                        TmEvent::None => {}
+                    }
                 }
-                super::teachy_tv_bag::TmEvent::None => {}
-            }
-            field.tv = Some(tv);
-            return true;
-        }
-        if let Some(demo) = tv.bag.as_mut() {
-            if keys.any_just_pressed([KeyCode::Escape, KeyCode::Backspace, KeyCode::KeyX]) {
-                tv.bag = None;
-                tv.bag_done = false;
-                tv.flow.interrupted();
-                tv.choreo = firered_native_prototype::teachy_tv_host::Choreo::new(firered_native_prototype::teachy_tv_art::Art::source().grass_pattern());
-                field.tv_hooks.push("menu.back");
-                field.tv = Some(tv);
-                tv_show(field, simulation);
-                return true;
-            }
-            demo.tick();
-            if demo.done() {
-                let to_tm_case = demo.view().tm_case;
-                tv.bag = None;
-                if to_tm_case {
-                    tv.tm = Some(super::teachy_tv_bag::TmCase::new());      // item_menu.c exitCB = Pokedude_InitTMCase
-                    field.tv = Some(tv);
-                    return true;
+            } else if let Some(demo) = tv.bag.as_mut() {
+                if running {
+                    if let Some(hook) = demo.tick() {
+                        field.tv_hooks.push(hook);      // the script's own sound (item_menu.c Task_Bag_TeachyTv*: SE_BAG_POCKET, SE_BAG_CURSOR, SE_SELECT)
+                    }
+                    if demo.done() {
+                        finished = true;
+                        to_tm_case = demo.view().tm_case;
+                    }
                 }
-                tv.bag_done = true;
-                field.tv = Some(tv);
-                tv_show(field, simulation);
-                return true;
+            }
+            if finished {
+                tv.fade_to = Some(if to_tm_case { DemoNext::TmCase } else { DemoNext::Words });
+                if let Some(c) = tv.curtain.as_mut() {
+                    c.leave();
+                }
             }
             field.tv = Some(tv);
             return true;
@@ -3469,6 +3528,9 @@ fn tv_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session
     } else {
         tv.bag_done = false;
         tv.words_said = false;
+    }
+    if matches!(tv.flow.out(), Out::Say(_)) && tv.flow.in_lesson() && keys.any_just_pressed([KeyCode::Escape, KeyCode::Backspace, KeyCode::KeyX]) {
+        return tv_stop_lesson(field, simulation, tv);
     }
     if tv.choreo.noisy() {
         tv.choreo.noise_tick();      // TeachyTvOptionListController: the list's static is drawn again every frame
@@ -4629,6 +4691,10 @@ pub(super) fn update(
             firered_native_prototype::door_anim::DoorSound::Normal => "SE_DOOR",
             firered_native_prototype::door_anim::DoorSound::Sliding => "SE_SLIDING_DOOR",
         });
+    }
+    // EscalatorWarpEffect_2: PlaySE(SE_ESCALATOR) as the ride starts.
+    if std::mem::take(&mut simulation.game.escalator) {
+        sound.sounds.effect("SE_ESCALATOR");
     }
     // PlayerJumpLedge's SE_LEDGE and PlayCollisionSoundIfNotFacingWarp's SE_WALL_HIT, asked for by the walk (Game::step_sounds).
     for hook in std::mem::take(&mut simulation.game.step_sounds) {

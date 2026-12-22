@@ -2,6 +2,6 @@
   "id": "a-cave-floor-quad-keeps-to-its-cells-height-and-wears-the-floor",
   "areas": ["victory_road_1f", "victory_road_2f", "victory_road_3f", "seafoam_islands_b3f", "mt_moon_b1f"],
   "changes": "A cave floor the model left a hole in is laid cell by cell, and each cell's piece no longer climbs more than a third of a step inside its one cell (it lies at the height one walks at there), and wears the floor's own picture where the cave has one, not a cliff's. The grey slabs and steep sheets on those floors are gone.",
-  "gains": "Victory Road 1F, 2F and 3F, Seafoam Islands B3F and Mt. Moon B1F: no flat grey slabs or steep plates lying on the cave floor",
+  "gains": "cleaner caves",
   "at": "1.3.2"
 }

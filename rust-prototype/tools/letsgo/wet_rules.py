@@ -23,6 +23,7 @@ W3  BUG-3a792f3a: past the map's edge, on a cell a connected map holds as FireRe
     the nearest sample of its water as for W2, else none (all of it is cut). The connected map draws its own water there.
 
 Standard library and the importer's own readers (harbour_rules.classes / write_walk)."""
+import contextlib
 import hashlib
 import json
 import math
@@ -2330,13 +2331,31 @@ def bare_quarters(tiles, ponds, foam):
 FOAM_HAD = 1.5     # cells: foam this near the middle of a shore edge before W5 means the edge had foam
 
 
+SAME_SHORE_REACH = 4.0      # sea-foam-gap: foam of the same shore this near the middle of a sea edge that had none within FOAM_HAD still gives it a strip
+SAME_SHORE_OUT = 0.75       # and no further out than this on the edge's water side (further out it is another line's)
+
+
+def same_shore_foam(tiles, cell, d, foam):
+    """sea-foam-gap: the foam a sea edge of `cell` toward `d` takes a strip from when none lies within FOAM_HAD of it: the nearest, within SAME_SHORE_REACH, that is
+    of the same shore: it stands on the map, its own nearest FireRed shore edge faces the way this one does, and it is no more than SAME_SHORE_OUT out on the water
+    side of this one. None where the nearest foam there is is another bank's, round a corner, past the map edge or out on the sea."""
+    w, h = len(tiles[0]), len(tiles)
+    mx, mz = cell[0] + d[0] * 0.5, cell[1] + d[1] * 0.5
+    near = min((t for t in foam if math.hypot(t[0] - mx, t[1] - mz) <= SAME_SHORE_REACH), key=lambda t: math.hypot(t[0] - mx, t[1] - mz), default=None)
+    if near is None or not (-0.5 <= near[0] < w - 0.5 and -0.5 <= near[1] < h - 0.5) or (near[0] - mx) * d[0] + (near[1] - mz) * d[1] < -SAME_SHORE_OUT:
+        return None
+    water = {(x, z) for z, row in enumerate(tiles) for x, c in enumerate(row) if c == 'W'}
+    _, facing = min(pond_edges(tiles, water), key=lambda e: math.hypot(e[0][0] + e[1][0] * 0.5 - near[0], e[0][1] + e[1][1] * 0.5 - near[1]))
+    return near if facing == d else None
+
+
 def shore_strips(tiles, before, after, ponds=(), donor=None):
     """W6 (D-1150): the FireRed shore edges (a water cell and a cell of the map that is not water side by side) that had foam within FOAM_HAD of
     their middle before W5 and have none reaching into their shore half after it each get a strip along the edge on the water side, laid in the material and
     at the height of the nearest foam there was: [(x0, z0, x1, z1, depth, low y, high y, material name, file)] with (x0, z0)-(x1, z1) the edge's
     line (the strip is on the water side of it, `depth` out from it).
     `donor` (lawn-water-notches): a foam row (foam_triangles') to take the picture, depth and heights from where a pond edge has no foam of its own near it: a made
-    Sevii island has none of Let's Go's, so its water edges take Kanto's (`sevii_foam_donor`)."""
+    Sevii map's water edges take Kanto's (`sevii_foam_donor`). A pond's edge is served by the foam `after` W5 only (sevii-foam-nine)."""
     w, h = len(tiles[0]), len(tiles)
     out = []
     ponds = frozenset(ponds)
@@ -2351,10 +2370,12 @@ def shore_strips(tiles, before, after, ponds=(), donor=None):
                 mx, mz = x + dx * 0.5, z + dz * 0.5
                 if (x, z) in ponds:
                     # BANK-RING K4: a pond's edge Let's Go's foam does not serve gets a strip on its line whether or not W5 took foam there; a served edge keeps the model's foam
-                    pool = [t for t in before if abs(t[0] - x) <= POND_FOAM_NEAR + 1 and abs(t[1] - z) <= POND_FOAM_NEAR + 1]
+                    # whether the edge is served is judged by the foam W5 left (a piece taken off as open water serves nothing); whether the pond had foam at all, and
+                    # the picture to lay, by the foam there was (with a donor, a made Sevii map: by what is left, else the donor's)
+                    pool = [t for t in (after if donor is not None else before) if abs(t[0] - x) <= POND_FOAM_NEAR + 1 and abs(t[1] - z) <= POND_FOAM_NEAR + 1]
                     if not pool and donor is not None:
                         pool = [donor]
-                    if not pool or edge_served((x, z), (dx, dz), before):
+                    if not pool or edge_served((x, z), (dx, dz), after):
                         continue
                     near = min(pool, key=lambda t: math.hypot(t[0] - mx, t[1] - mz))
                     depth = min(max(near[4], 0.15), 0.5)
@@ -2375,7 +2396,10 @@ def shore_strips(tiles, before, after, ponds=(), donor=None):
                     continue
                 had = [t for t in before if math.hypot(t[0] - mx, t[1] - mz) <= FOAM_HAD]
                 if not had:
-                    continue
+                    same = same_shore_foam(tiles, (x, z), (dx, dz), before)
+                    if same is None:
+                        continue
+                    had = [same]
                 # the shore half of the edge, on the water side: a foam triangle whose box reaches into it serves the edge
                 rx0, rx1 = sorted((mx, mx - dx * 0.5)) if dx else (mx - 0.5, mx + 0.5)
                 rz0, rz1 = sorted((mz, mz - dz * 0.5)) if dz else (mz - 0.5, mz + 0.5)
@@ -3057,7 +3081,9 @@ def _reads_kept(fn):
 
     @functools.wraps(fn)
     def run(*a, **k):
-        with world_fit.kept_parses():
+        # wet-ground-once: the steps of one map each ask the ground of the same files (GroundAt); a file whose bytes have not changed is binned once a map
+        # (held per file by its digest, as the border pass holds it); a file a step rewrote is read again.
+        with world_fit.kept_parses(), (holding_ground() if _HOLD_GROUND is None else contextlib.nullcontext()):
             try:
                 return fn(*a, **k)
             finally:
@@ -3082,11 +3108,11 @@ def shore_tail(out, mid, fm, files, entry, heights, res, got, log, maps, ponds, 
 
 
 def land_beside_pond(raised, ponds):
-    """pond-bank-smear (BUG-7740782b): of the walkable cells the model's water covers (`raised`: [(cell, level, material)]) those side by side with a water cell of a
+    """pond-bank-smear (BUG-7740782b): of the walkable cells the model's water covers (`raised`: [(cell, level, material)]) those beside (corners too: the corner cell's quad stayed a step under the level ground round it) a water cell of a
     pond (`ponds`, FireRed's own). Their quads fell from the land's level into the bank's face (Pallet's pond: a lime sheet sloping 0.23 down at the bank's foot over
     land FireRed walks on); they are not written, so the last pass (late_bare) marks their samples as holes and the game draws its own ground there, level."""
     pond = frozenset(ponds or ())
-    return {tuple(c) for c, _, _ in raised if any((c[0] + dx, c[1] + dz) in pond for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))}
+    return {tuple(c) for c, _, _ in raised if any((c[0] + dx, c[1] + dz) in pond for dx in (-1, 0, 1) for dz in (-1, 0, 1) if dx or dz)}
 
 
 @_reads_kept
@@ -3121,9 +3147,16 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     bare = bare_quarters(fm['tiles'], pond_cells, foam_before) if pond_cells and foam_before else frozenset()      # BANK-RING K4
     foam = [0 if sea else take_foam(f, fm['tiles'], foam_beside_things(f, files, level) if level is not None else None, beyond, bare, level)[0] for f in files]
     sliv = [take_slivers(f, fm['tiles'], beyond) if any('W' in row for row in fm['tiles']) else 0 for f in files]
-    # lawn-water-notches: a made Sevii island has no foam of Let's Go's: its water edges take Kanto's (the donor), as a Kanto pond's edge does.
-    donor = sevii_foam_donor(out) if entry.get('sevii') and not foam_before else None
-    strips = [] if sea else shore_strips(fm['tiles'], foam_before, foam_triangles(files), island_ponds(fm['tiles']) if donor else pond_cells, donor)
+    # lawn-water-notches, sevii-foam-nine: a made Sevii map's water edges take Kanto's foam (the donor), as a Kanto pond's edge does, wherever Let's Go's own foam
+    # does not stand once W5 has taken off what floats in open water: an edge is judged by the foam that is left.
+    donor = sevii_foam_donor(out) if entry.get('sevii') else None
+    strip_ponds = island_ponds(fm['tiles']) if donor else pond_cells
+    # an edge the foam left does not serve gets a strip on its line: what is left of the model's beside it goes too, so the two never lie over each other
+    if strip_ponds and foam_before:
+        more = bare_quarters(fm['tiles'], strip_ponds, foam_triangles(files))
+        if more - bare:
+            foam = [n + take_foam(f, fm['tiles'], foam_beside_things(f, files, level) if level is not None else None, beyond, bare | more, level)[0] for n, f in zip(foam, files)]
+    strips = [] if sea else shore_strips(fm['tiles'], foam_before, foam_triangles(files), strip_ponds, donor)
     if any(foam) or any(sliv) or strips:
         for e, f, n in zip(entry['scenes'], files, [a + b for a, b in zip(foam, sliv)]):
             if n:

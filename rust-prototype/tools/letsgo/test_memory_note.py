@@ -62,6 +62,8 @@ REAL_PEAKS = [
     ("digletts_cave_south_entrance", 2328539136),
     ("route3", 2324217856),
 ]
+# The largest map of the whole run of 1.3.2 (runs/line-1.3.2/log.txt), the line FIELD_LARGEST_PEAK stands for.
+LARGEST_LINE = 'field memory: route23 6148087808 bytes at most'
 
 
 def load(name):
@@ -83,16 +85,18 @@ class Held:
 
 def test_the_biggest_map_figure_is_the_largest_real_peak():
     assert len(REAL_PEAKS) == 44
-    assert max(p for _, p in REAL_PEAKS) == par.FIELD_LARGEST_PEAK
-    assert dict(REAL_PEAKS)['safari_zone_center'] == par.FIELD_LARGEST_PEAK
+    # changed 12-21: the figure was the largest of these (safari_zone_center, 5.73 GB); the run of 1.3.2 measured more, so it is read from that run's own line
+    name, peak = field_parts.MEMORY_LINE.match(LARGEST_LINE).groups()
+    assert (name, int(peak)) == ('route23', par.FIELD_LARGEST_PEAK)
+    assert max(p for _, p in REAL_PEAKS) < par.FIELD_LARGEST_PEAK
 
 
 def test_setup_says_so_when_the_share_of_free_memory_is_under_the_biggest_map():
     share = 0.65
-    # 8 GB free: 5.2 GB of it is the share, under the 5.34 GB the biggest map needs: the note says how much is free, what it needs and what to do
+    # 8 GB free: 5.2 GB of it is the share, under the 5.73 GiB the biggest map needs: the note says how much is free, what it needs and what to do
     note = par.memory_note(8 * GB, share)
     assert note is not None and note.startswith('memory: ')
-    assert '8.0 GB of memory free' in note and 'about 5.3 GB at its peak' in note and 'Close other programs' in note and 'Setup goes on' in note
+    assert '8.0 GB of memory free' in note and 'about 5.7 GB at its peak' in note and 'Close other programs' in note and 'Setup goes on' in note
     # 3 GB free (an 8 GB PC in use): said too
     assert par.memory_note(3 * GB, share) is not None
     # 10 GB free: 6.5 GB is enough for the biggest map: nothing is said; 64 GB too; and memory that could not be read (0) says nothing

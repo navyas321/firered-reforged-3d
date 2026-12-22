@@ -17,6 +17,8 @@ pub struct Art {
     title: Vec<String>,
     /// The static's tile, 8 rows of 8 characters of `alphabet` ('.' clear).
     noise: Vec<String>,
+    /// sBg1EndGraphic: 16 rows of 64 characters of `alphabet` ('.' clear).
+    end_card: Vec<String>,
     route1: Route1,
     sprites: Sprites,
 }
@@ -149,6 +151,23 @@ impl Art {
         rgba
     }
 
+    /// The end card as RGBA (64 x 16).
+    pub fn end_card(&self) -> (u32, u32, Vec<u8>) {
+        assert_eq!(self.end_card.len(), 16, "the imported end card is 16 rows");
+        let mut rgba = vec![0u8; 64 * 16 * 4];
+        for (y, row) in self.end_card.iter().enumerate() {
+            for (x, c) in row.chars().enumerate() {
+                if c == '.' {
+                    continue;
+                }
+                let n = self.alphabet.find(c).unwrap_or_else(|| panic!("Teachy TV pixel {c:?} is no colour of the alphabet"));
+                let [r, g, b] = self.colors[n];
+                rgba[(y * 64 + x) * 4..][..4].copy_from_slice(&[r, g, b, 255]);
+            }
+        }
+        (64, 16, rgba)
+    }
+
     /// sGrassAnimArray's cells.
     pub fn grass_pattern(&self) -> Vec<u8> {
         self.sprites.grass_pattern.clone()
@@ -160,6 +179,9 @@ impl Art {
         let mut out = vec![0u8; (WIDTH * HEIGHT * 4) as usize];
         out.chunks_mut(4).for_each(|p| p[3] = 255);
         for d in draws {
+            if d.piece == Piece::EndCard {
+                continue;      // BG1: drawn over the frame, below
+            }
             if let Piece::Noise { seed } = d.piece {
                 for i in 0..NOISE_COLUMNS * NOISE_ROWS {
                     let (hflip, vflip) = noise_flips(seed, i);
@@ -176,7 +198,7 @@ impl Art {
                 continue;
             }
             let ((w, h, rgba), rows, x, y) = match d.piece {
-                Piece::Noise { .. } => unreachable!("drawn above"),
+                Piece::Noise { .. } | Piece::EndCard => unreachable!("drawn above"),
                 Piece::Route => (self.route1(), (0, self.route1.height), d.x, d.y),
                 Piece::Host { frame, hflip } => (self.host_frame(frame, hflip), (0, 32), d.x, d.y),
                 Piece::Grass { frame, rows } => (self.grass_frame(frame), rows, d.x, d.y),
@@ -204,6 +226,21 @@ impl Art {
             }
         }
         let mut over = vec![self.frame().2];
+        if let Some(card) = draws.iter().find(|d| d.piece == Piece::EndCard) {
+            let (w, h, rgba) = self.end_card();
+            let mut layer = vec![0u8; (WIDTH * HEIGHT * 4) as usize];
+            for y in 0..h as i32 {
+                for x in 0..w as i32 {
+                    let (px, py) = (card.x + x, card.y + y);
+                    let src = ((y as u32 * w + x as u32) * 4) as usize;
+                    if rgba[src + 3] == 255 && (0..WIDTH as i32).contains(&px) && (0..HEIGHT as i32).contains(&py) {
+                        let dst = ((py as u32 * WIDTH + px as u32) * 4) as usize;
+                        layer[dst..dst + 4].copy_from_slice(&rgba[src..src + 4]);
+                    }
+                }
+            }
+            over.push(layer);
+        }
         if title {
             over.push(self.title().2);
         }
@@ -294,6 +331,22 @@ mod tests {
         let pattern = art.grass_pattern();
         assert_eq!(pattern.len(), 144);
         assert!(pattern.iter().all(|&c| c <= 1));
+    }
+
+    #[test]
+    fn the_end_card_is_64_by_16_and_is_drawn_over_the_frame_at_tile_20_10() {
+        let art = Art::source();
+        let (w, h, rgba) = art.end_card();
+        assert_eq!((w, h, rgba.len()), (64, 16, 64 * 16 * 4));
+        assert!(rgba.chunks(4).any(|p| p[3] == 255), "it draws something");
+        let none = art.scene(&[], false);
+        let card = art.scene(&[Draw { piece: Piece::EndCard, x: 160, y: 80 }], false);
+        let inside = |i: usize| {
+            let (x, y) = ((i % WIDTH as usize) as i32, (i / WIDTH as usize) as i32);
+            (160..224).contains(&x) && (80..96).contains(&y)
+        };
+        assert!(none.chunks(4).zip(card.chunks(4)).enumerate().all(|(i, (p, q))| p == q || inside(i)), "only the card's 64 x 16 box changes");
+        assert!(none != card, "and it does change");
     }
 
     #[test]

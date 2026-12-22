@@ -99,7 +99,8 @@ def test_6_the_files_put_back_are_not_copied_a_link_holds_them():
         seen.append(os.stat(os.path.join(unit[0], unit[1] + '_0.glb')).st_nlink)
         return unit[1], []
 
-    par.run_ordered(stopped.Guard('wet rules', look), [(out, 'alpha')], n=1)
+    with stopped.keeping(out):
+        par.run_ordered(stopped.Guard('wet rules', look), [(out, 'alpha')], n=1)
     assert seen == [2], 'the file has a second name (a hard link), no second copy of its bytes'
     assert not os.path.exists(os.path.join(out, stopped.KEEP))
 

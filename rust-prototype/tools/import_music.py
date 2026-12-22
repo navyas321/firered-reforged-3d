@@ -14,10 +14,11 @@ library=TOOL/'src/gba_audio/_native-local.pyd';stamp=library.with_name('_native-
 # built from another patch (or none) is rebuilt when a compiler is here; Setup's own payload carries one built and stamped by installer/make_payload.py.
 _stale=library.exists() and (not stamp.exists() or stamp.read_text().strip()!=music_patch.patch_id())
 if not library.exists() or (_stale and os.path.exists('C:/msys64/mingw64/bin/gcc.exe')):
-    core=music_patch.patch_core(TOOL/'core',pathlib.Path(tempfile.mkdtemp(prefix='gba-audio-core-'))/'core');env=os.environ.copy();env['PATH']='C:/msys64/mingw64/bin;'+env.get('PATH','')
-    sources=['extractor/extractor.c','extractor/extractor_mp2k.c','extractor/extractor_webfoot.c','mp2k/mp2k.c','webfoot/webfoot.c']
-    subprocess.run(['C:/msys64/mingw64/bin/gcc.exe','-shared','-O2','-DGBA_AUDIO_BUILD_SHARED','-I'+str(core),*[str(core/s) for s in sources],'-o',str(library)],env=env,check=True)
-    stamp.write_text(music_patch.patch_id())
+    with tempfile.TemporaryDirectory(prefix='gba-audio-core-') as work:  # the copy goes when the build ends (temp-leftovers)
+        core=music_patch.patch_core(TOOL/'core',pathlib.Path(work)/'core');env=os.environ.copy();env['PATH']='C:/msys64/mingw64/bin;'+env.get('PATH','')
+        sources=['extractor/extractor.c','extractor/extractor_mp2k.c','extractor/extractor_webfoot.c','mp2k/mp2k.c','webfoot/webfoot.c']
+        subprocess.run(['C:/msys64/mingw64/bin/gcc.exe','-shared','-O2','-DGBA_AUDIO_BUILD_SHARED','-I'+str(core),*[str(core/s) for s in sources],'-o',str(library)],env=env,check=True)
+        stamp.write_text(music_patch.patch_id())
 sys.path.insert(0,str(TOOL/'src'))
 from gba_audio.native import extract_songs, FMT_MP2K, Mp2kRenderer, MP2K_SAMPLE_RATE
 CHUNK=2048
@@ -109,10 +110,12 @@ MAP_SONGS+=[296,299,312]
 # Recipe 16 (1.3.2, row "every-song-firered-can-reach"): the four songs FireRed reaches that none of the lists above render: MUS_SCHOOL (267, the Sevault Canyon house's
 # scripts), MUS_TITLE (278, the title screen), MUS_HALL_OF_FAME (286) and MUS_VS_DEOXYS (339, DEOXYS's battle song). Each is a whole song; any length over 10 s is believable.
 MAP_SONGS+=[267,278,286,339]
+# Recipe 17 (1.3.2, row "the-teachy-tvs-song"): MUS_TEACHY_TV_MENU (346), the song of the Teachy TV's list of lessons (teachy_tv.c; teachy_tv.rs). Its own length (below).
+MAP_SONGS+=[346]
 # Recipe 8's scene songs include jingles shorter than a map's loop (MUS_JIGGLYPUFF is a few seconds): any length over a
 # second is believable for them; 10 s stopped Setup's music on the player's own file (0.11.0). script_songs.py reads the
 # MAP_SONGS lines above as written, so they stay plain lists.
-SCENE_SONGS={272,276,302,305,315,316,342,282}
+SCENE_SONGS={272,276,302,305,315,316,342,282,346}
 SONGS+=[(n,f'song-{n}',None,1 if n in SCENE_SONGS else 10) for n in MAP_SONGS]
 for index,name,symbol,shortest in SONGS:
     if symbol is not None:
