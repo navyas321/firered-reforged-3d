@@ -58,6 +58,10 @@ pub struct Kinds {
     pub tilesets: HashMap<String, (u16, u16)>,
     pub by_metatile: HashMap<(String, u16), String>,
     pub kinds: HashMap<String, KindInfo>,
+    /// walkable-furniture: metatiles that are a part of a thing (its top, foot or side): no piece of their own on a walked cell.
+    pub parts: HashSet<(String, u16)>,
+    /// The upper metatile of a thing two cells high ("things"): on a walked cell the chair below draws it.
+    pub tops: HashSet<(String, u16)>,
 }
 
 fn parse_kinds(text: &str) -> Kinds {
@@ -93,7 +97,13 @@ fn parse_kinds(text: &str) -> Kinds {
             (k.clone(), KindInfo { class, stand: i["stand"].as_bool().unwrap_or(false), repeat: i["repeat"].as_bool().unwrap_or(false), letsgo })
         })
         .collect();
-    Kinds { tilesets, by_metatile, kinds }
+    let ids = |ts: &serde_json::Value, ids: &serde_json::Value| -> Vec<(String, u16)> {
+        let ts = ts.as_str().unwrap_or_default();
+        ids.as_array().into_iter().flatten().filter_map(|i| i.as_str()).map(|i| (ts.to_string(), u16::from_str_radix(i, 16).unwrap_or(u16::MAX))).collect()
+    };
+    let parts = v["parts"].as_array().into_iter().flatten().flat_map(|p| ids(&p["tileset"], &p["ids"])).collect();
+    let tops = v["things"].as_array().into_iter().flatten().filter(|t| t["ids"].as_array().is_some_and(|r| r.len() == 2)).flat_map(|t| ids(&t["tileset"], &t["ids"][0])).collect();
+    Kinds { tilesets, by_metatile, kinds, parts, tops }
 }
 
 pub fn kinds() -> &'static Kinds {
@@ -215,6 +225,24 @@ pub fn kind_now(map: &Map, c: Cell) -> Option<String> {
     kinds().by_metatile.get(&(ts, mid)).cloned()
 }
 
+pub const WALKED: &str = "walked ";
+/// The kinds that are a thing standing in the room wherever FireRed draws them, on a blocked cell or a walked one.
+pub const WALKED_FURNITURE: [&str; 15] = ["telephone", "chair", "stool", "sofa", "deck chair", "bed", "desk", "display case", "register", "network machine", "plant", "boxes", "game console", "machine", "bicycle parts"];
+
+/// walkable-furniture (owner 12-21): furniture one walks on is furniture all the same, under its own kind name ("walked chair"), so no piece a room
+/// shipped changes. A walked cell over a blocked cell of the same kind is that piece's top: the piece's own height draws it.
+fn walked_kind(map: &Map, c: Cell) -> Option<String> {
+    let named = |c: Cell| kinds().by_metatile.get(&metatile(map, c)).map(String::as_str);
+    let below = Cell(c.0, c.1 + 1);
+    let n = named(c).filter(|n| WALKED_FURNITURE.contains(n))?;
+    let key = metatile(map, c);
+    if kinds().parts.contains(&key) || (n == "chair" && kinds().tops.contains(&key)) {
+        return None;
+    }
+    let top = map.in_bounds(below) && !map.shipped_walkable(below) && named(below) == Some(n);
+    (!top).then(|| format!("{WALKED}{n}"))
+}
+
 pub fn cell_kind(map: &Map, c: Cell) -> CellKind {
     if !is_fixture(map, c) {
         // RC-15: a rug or a chair at a table is a plain cell in FireRed's data, named by its metatile.
@@ -222,7 +250,10 @@ pub fn cell_kind(map: &Map, c: Cell) -> CellKind {
             .by_metatile
             .get(&metatile(map, c))
             .filter(|k| kinds().kinds.get(*k).is_some_and(|i| matches!(i.class, Class::Cover | Class::Cushion)));
-        return walk_on.map_or(CellKind::Plain, |k| CellKind::Kind(k.clone()));
+        if let Some(k) = walk_on {
+            return CellKind::Kind(k.clone());
+        }
+        return walked_kind(map, c).map_or(CellKind::Plain, CellKind::Kind);
     }
     if let Some(k) = rooms().corrections.iter().find(|k| k.map == map.source && k.at == c).and_then(|k| k.kind.clone()) {
         return CellKind::Kind(k);
@@ -235,6 +266,13 @@ pub fn cell_kind(map: &Map, c: Cell) -> CellKind {
         return CellKind::Kind("counter".to_string());
     }
     let key = metatile(map, c);
+    // A walked cell FireRed gives a behaviour of its own (a sofa one walks on from the front) is walked furniture too. A kind one stands on already
+    // takes its walked cells (FA-8), so it keeps its own name and no shipped plan changes.
+    if map.shipped_walkable(c) && !kinds().by_metatile.get(&key).and_then(|k| kinds().kinds.get(k)).is_some_and(|i| i.stand) {
+        if let Some(k) = walked_kind(map, c) {
+            return CellKind::Kind(k);
+        }
+    }
     match kinds().by_metatile.get(&key) {
         Some(k) => CellKind::Kind(k.clone()),
         None => CellKind::Missing(key.1),
@@ -1311,6 +1349,15 @@ fn whole_foot_runs(cells: &[Cell], foot: &dyn Fn(Cell) -> bool, band: &dyn Fn(Ce
     }
     out
 }
+/// Which way a walked chair faces (walkable-furniture): toward the table or desk beside it, else south (its back at the cell's far edge).
+fn seat_front(kind: &str, c: Cell, table: &dyn Fn(Cell) -> bool) -> Side {
+    let sides = [Side::East, Side::West, Side::South, Side::North];
+    match kind {
+        "walked chair" | "armchair" => sides.into_iter().find(|s| table(c.offset(s.step()))).unwrap_or(Side::South),
+        _ => Side::South,
+    }
+}
+
 pub fn plan(map: &Map) -> Plan {
     let k = kinds();
     let w = map.width() as i32;
@@ -1518,7 +1565,9 @@ pub fn plan(map: &Map) -> Plan {
             // RC-15a: a flat cushion on its own cell; one walks over it.
             let r = Rect::of_cell(c);
             let rect = Rect { lo: [r.lo[0] + INSET * 2., r.lo[1] + INSET * 2.], hi: [r.hi[0] - INSET * 2., r.hi[1] - INSET * 2.] };
-            out.pieces.push(Piece { kind: n.to_string(), class: Class::Cushion, cells: vec![c], rect, front: Side::South, stand: true, against_wall: false, group: None, stairs: None });
+            // walkable-furniture: a walked chair faces the table beside it.
+            let front = seat_front(n, c, &|o| map.in_bounds(o) && matches!(name(o), Some("table" | "desk")));
+            out.pieces.push(Piece { kind: n.to_string(), class: Class::Cushion, cells: vec![c], rect, front, stand: true, against_wall: false, group: None, stairs: None });
             continue;
         }
         if seen.contains(&c) || !(hung || stairs || matches!(info.class, Class::Piece | Class::Cover)) || (!hung && band(c)) {
@@ -1550,7 +1599,7 @@ pub fn plan(map: &Map) -> Plan {
         // (a released room keeps its plan as shipped, RC-24: no rule changes it)
         let kept = rooms().rooms.iter().any(|r| r.map == map.source && r.released);
         let escalator = n.starts_with("escalator") && !kept;
-        let all_feet: Vec<Cell> = group.iter().copied().filter(|&c| blocked(c) || info.stand || escalator).collect();
+        let all_feet: Vec<Cell> = group.iter().copied().filter(|&c| blocked(c) || info.stand || escalator || n.starts_with(WALKED)).collect();
         if all_feet.is_empty() {
             continue;
         }
@@ -3512,7 +3561,8 @@ mod tests {
             for z in 0..m.height() as i32 {
                 for x in 0..m.width() as i32 {
                     let c = Cell(x, z);
-                    let on: f32 = p.pieces.iter().filter(|q| !q.stand && q.class == Class::Piece).map(|q| q.cells.iter().map(|f| Rect::of_cell(*f).covers(c)).sum::<f32>()).sum::<f32>()
+                    // (12-22, changed: furniture FireRed draws on a walked cell stands on it, walking stays FireRed's; the floor check below holds that.)
+                    let on: f32 = p.pieces.iter().filter(|q| !q.stand && q.class == Class::Piece && !q.kind.starts_with(WALKED)).map(|q| q.cells.iter().map(|f| Rect::of_cell(*f).covers(c)).sum::<f32>()).sum::<f32>()
                         + p.walls.iter().map(|b| b.rect.covers(c)).sum::<f32>();
                     let free = (p.floor.contains(&c) || p.water.contains(&c)) && on <= 0.5;
                     // S7: a ship's open cell that no way through reaches is wall mass, not room.
@@ -4061,7 +4111,10 @@ mod tests {
         let released: Vec<&str> = rooms().rooms.iter().filter(|r| r.released).map(|r| r.map.as_str()).collect();
         assert_eq!(shipped["rooms"].as_object().unwrap().len(), released.len(), "the pinned file names exactly the released rooms");
         for m in released {
-            assert_eq!(now["rooms"][m], shipped["rooms"][m]["plan"], "{m}: a new rule changed the plan of a released room");
+            // (12-22, changed: the owner wants the walked furniture in every room. What shipped stays as it shipped; only "walked ..." pieces are added.)
+            let had: HashSet<&str> = shipped["rooms"][m]["plan"].as_array().unwrap().iter().filter_map(|p| p["kind"].as_str()).collect();
+            let kept: Vec<_> = now["rooms"][m].as_array().unwrap().iter().filter(|p| had.contains(p["kind"].as_str().unwrap())).cloned().collect();
+            assert_eq!(serde_json::Value::Array(kept), shipped["rooms"][m]["plan"], "{m}: a new rule changed the plan of a released room");
         }
     }
 
@@ -4657,7 +4710,10 @@ mod tests {
         for m in released {
             assert!(plans["rooms"][m].is_array(), "{m}: the plan has the released room");
             assert!(shipped["rooms"][m]["plan"].is_array(), "{m}: room-plans-released.json has the released room's plan");
-            assert_eq!(plans["rooms"][m], shipped["rooms"][m]["plan"], "{m}: a released room keeps its plan as shipped");
+            // (12-21, changed: the owner wants the walked furniture in every room. What shipped stays as it shipped; only "walked ..." pieces are added.)
+            let had: HashSet<&str> = shipped["rooms"][m]["plan"].as_array().unwrap().iter().filter_map(|p| p["kind"].as_str()).collect();
+            let kept: Vec<_> = plans["rooms"][m].as_array().unwrap().iter().filter(|p| had.contains(p["kind"].as_str().unwrap())).cloned().collect();
+            assert_eq!(serde_json::Value::Array(kept), shipped["rooms"][m]["plan"], "{m}: a released room keeps its plan as shipped");
         }
     }
 
@@ -4716,7 +4772,8 @@ mod tests {
         assert_eq!((ways, others, free), (0, 0, 0), "only a piece of class Piece, no way between floors, that stands at a wall");
         assert_eq!(in_released, 0, "a released room keeps its plan as shipped (RC-24): no piece of it gets the key");
         assert_eq!(missed, 0, "every other piece of class Piece, no way between floors, that stands at a wall gets the key");
-        assert_eq!(dressing, 7, "the stairs pieces of no way: the Pokemon Mansion 1F's six and the Celadon Hotel's");
+        // (12-22: the Mansion 1F's six were columns, not steps)
+        assert_eq!(dressing, 1, "the stairs piece of no way: the Celadon Hotel's");
         assert_eq!(behind, Vec::<(String, String)>::new(), "a piece at a wall with a stairs of no way behind it");
     }
 
@@ -5247,16 +5304,9 @@ mod tests {
         eprintln!("stairs census: {decided} planned stairs have a FireRed stairs warp (up or down), {} have none, {} disagree", undecided.len(), bad.len());
         // The stairs the census cannot judge, each with its reason (the warps are pokefirered data/maps/<map>/map.json):
         // - CeladonCity_Hotel: the hotel's warps are its three exits to Celadon City ((3,10), (4,9), (5,10)); it has no way to another floor, its staircase is set dressing.
-        // - PokemonMansion_1F, the six at x 5 and 11, y 21, 26, 31: no stairs warp of the mansion leads onto them; they are scenery, not ways between floors.
         // (Silph Co.'s one cell of metatile 0x271 between its stair warps on every floor is no stairs: it is the wall under the floor sign, D-1107.)
         let expected: Vec<&str> = vec![
             "CeladonCity_Hotel stairs up at [Cell(0, 2), Cell(1, 2)]: no FireRed stairs warp leads onto it",
-            "PokemonMansion_1F stairs at [Cell(5, 21)]: no FireRed stairs warp leads onto it",
-            "PokemonMansion_1F stairs at [Cell(11, 21)]: no FireRed stairs warp leads onto it",
-            "PokemonMansion_1F stairs at [Cell(5, 26)]: no FireRed stairs warp leads onto it",
-            "PokemonMansion_1F stairs at [Cell(11, 26)]: no FireRed stairs warp leads onto it",
-            "PokemonMansion_1F stairs at [Cell(5, 31)]: no FireRed stairs warp leads onto it",
-            "PokemonMansion_1F stairs at [Cell(11, 31)]: no FireRed stairs warp leads onto it",
         ];
         assert_eq!(undecided, expected, "the stairs the census cannot judge ({decided} have a FireRed stairs warp)");
         assert!(bad.is_empty(), "{bad:#?}");
