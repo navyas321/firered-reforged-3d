@@ -1,9 +1,0 @@
-{
-  "id": "route-16-no-door-frame-stands-without-its-wall",
-  "areas": [
-    "route16"
-  ],
-  "changes": "Two black door panels stood on the grass of Route 16 with no building round them. A way out is now only drawn where its wall stands.",
-  "gains": "no loose black panel beside Route 16's gate house",
-  "at": "1.3.3"
-}

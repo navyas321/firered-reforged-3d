@@ -102,8 +102,8 @@ def ground_cells(path, low=-5.0, high=75.0):
     return cells, floor
 
 
-def well_covered(path, cells, low=-5.0, high=75.0):
-    """The cells of `cells` (the scene's own, UNIT raw units to a cell) half or more of which the scene's up-facing ground covers (16 samples a cell). `ground_cells`
+def well_covered(path, cells, low=-5.0, high=75.0, need=8):
+    """The cells of `cells` (the scene's own, UNIT raw units to a cell) `need` of 16 samples of which (half, unless asked) the scene's up-facing ground covers (16 samples a cell). `ground_cells`
     counts a cell one corner of a plank touches: beside the S.S. Anne's deck that left walkable cells with no ground under them, and a sailor walking on air."""
     j, blob = _glb(path)
     drawn = {nd["mesh"] for nd in j["nodes"] if "mesh" in nd}
@@ -125,7 +125,7 @@ def well_covered(path, cells, low=-5.0, high=75.0):
         near = [t for t in tris if min(p[0] for p in t) < (x + 0.5) * UNIT and max(p[0] for p in t) > (x - 0.5) * UNIT
                 and min(p[1] for p in t) < (z + 0.5) * UNIT and max(p[1] for p in t) > (z - 0.5) * UNIT]
         n = sum(any(inside(((x - 0.375 + 0.25 * i) * UNIT, (z - 0.375 + 0.25 * k) * UNIT), t) for t in near) for i in range(4) for k in range(4))
-        if n >= 8:
+        if n >= need:
             out.add((x, z))
     return out
 

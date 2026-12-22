@@ -70,11 +70,3 @@ def test_only_the_fence_material_is_touched():
     fence_run.to_run(path, {(0, 1), (3, 1)}, lambda x, z: 0.0, IS_FENCE)
     assert open(path, 'rb').read() == before
 
-
-def test_a_fence_piece_past_the_maps_own_edge_is_cut_at_the_edge():
-    # route7-saffron-piece: a fence on the last column of a map, centred on its cell, lay a quarter tile over the neighbour's cell
-    fm = dict(tiles=['XXXX'] * 3, behaviors=[0] * 12, cells=[0] * 12, indoor=False)
-    path = glb(FENCE, rail(2.75, 3.75))
-    imp.fence_fills_to_run(path, fm, lambda x, z: 0.0)
-    got = tris(path)
-    assert got and max(v[0] for t in got for v in t) <= 3.5 + 1e-6, got

@@ -18,7 +18,7 @@ BLOCKS = {
 
 
 def house_of(models, imp, world_fit, maps, mid):
-    """The town's house as the import finds it: its row house nearest the block, else its nearest own house (doorless_houses.source)."""
+    """The town's house as the import finds it: its nearest own house (doorless_houses.source)."""
     fm = maps[mid]
     entries = world_fit.entries(fm, maps)
     own = {}
@@ -27,7 +27,7 @@ def house_of(models, imp, world_fit, maps, mid):
         _, fit = world_fit.fit_moves(rec['wparts'], fm, maps, mid, lambda *a: None, entry_list=entries, limit=imp.PAIR_REACH,
                                      spare=imp.instance_doors(models, mid, rec, lambda *a: None), own_buildings=imp.OWN_BUILDINGS)
         own.update({tuple(t): (rec, d) for d, t in fit['paired']})
-    return fm, lambda box: doorless_houses.source(doorless_houses.entry_of(box), entries, own, imp.row_house_copy)
+    return fm, lambda box: doorless_houses.source(doorless_houses.entry_of(box), entries, own)
 
 
 def test_every_block_takes_the_towns_house_inside_it_on_no_walked_cell(tmp_path):

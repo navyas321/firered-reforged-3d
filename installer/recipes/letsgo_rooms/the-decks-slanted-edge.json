@@ -1,0 +1,9 @@
+{
+ "id": "the-decks-slanted-edge",
+ "areas": [
+  "SSAnne_Deck"
+ ],
+ "changes": "On the west side of the S.S. Anne's deck the ship's old rim still lay slanted across the planks, with the sea showing through beside it. The planks now run whole to the rail there",
+ "gains": "a whole deck to the rail",
+ "at": "1.4.0"
+}
