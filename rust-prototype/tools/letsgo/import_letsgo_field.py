@@ -2916,6 +2916,13 @@ def one_building(fm, a, b):
     return False
 
 
+def turned_away(fm, entry, door):
+    """harbour-houses-no-door: whether the house placed for a way in shows it no door. Let's Go's houses open south and a ferry house's way out is north, so
+    harbour_copy stands it with its back to the way in: that back takes the opening a back way in takes (doorway frame, the wall cut, a dark inside)."""
+    side = way_out_side(fm, entry)
+    return harbour_entry(fm, entry) and side is not None and door.get('opening') != side
+
+
 def back_opening_door(cands, side):
     """BUG-2071c0c1: the doorway frame (record, door) a back way in takes, of the candidates that have parts: the frame of the opening opposite
     the side its arrow points to, else the frame of that side's own opening (a frame is the same from either side; the building sets its rear
@@ -5895,10 +5902,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     back_cells = []
     for e_o in all_entries:
         o_ = back_opening(fm, e_o) if e_o['kind'] != 'cave' else None
-        if o_ is None or tuple(e_o['at']) in glb_of:
+        if o_ is None:
             continue
-        host_o = next((h_ for h_ in all_entries if h_ is not e_o and tuple(h_['at']) in glb_of and one_building(fm, h_, e_o)
-                       and building_backs.spans(glb_of[tuple(h_['at'])], o_['face'], o_['side'])), None)
+        drawn_ = tuple(e_o['at']) in glb_of
+        if drawn_ and not turned_away(fm, e_o, pl_of[tuple(e_o['at'])][2]):
+            continue
+        host_o = e_o if drawn_ else next((h_ for h_ in all_entries if h_ is not e_o and tuple(h_['at']) in glb_of and one_building(fm, h_, e_o)
+                                          and building_backs.spans(glb_of[tuple(h_['at'])], o_['face'], o_['side'])), None)
         donor_glb = None
         if host_o is None:
             donor_glb = make_donor_of(e_o, o_)      # BUILDING-BACKS-1221 B4: the building of the room's other way in, from the other map
