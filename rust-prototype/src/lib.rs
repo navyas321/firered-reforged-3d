@@ -191,6 +191,7 @@ pub mod own_words;
 pub mod people_models;
 pub mod pokerus;
 pub mod quest_log;
+pub mod quest_log_record;
 pub mod rules_rows;
 pub mod ma0;
 pub mod answers;
