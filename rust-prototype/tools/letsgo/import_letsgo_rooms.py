@@ -4792,6 +4792,60 @@ def phone_stand_piece(out, colour=None):
                              ("phone", tone(colour, (0.30, 0.32, 0.36, 1.0), 0.7), phone + handset)])
 
 
+def screen_in_frame(path, colour=(0.08, 0.08, 0.14, 1.0)):
+    """nurse-dark-frame (BUG-a6e672b4): the Center's monitor is Let's Go's frame alone, so the wall was seen through it. Where nothing of the piece lies across
+    its middle, a screen in FireRed's dark blue is set at the frame's back. Returns whether it was."""
+    with open(path, "rb") as f:
+        raw = f.read()
+    n = struct.unpack_from("<I", raw, 12)[0]
+    j, blob = json.loads(raw[20:20 + n]), bytearray(raw[28 + n:])
+
+    def values(i):
+        a = j["accessors"][i]
+        view = j["bufferViews"][a["bufferView"]]
+        kind = {5121: "B", 5123: "H", 5125: "I", 5126: "f"}[a["componentType"]]
+        wide = {"SCALAR": 1, "VEC3": 3}[a["type"]]
+        step = view.get("byteStride") or wide * struct.calcsize(kind)
+        at = view.get("byteOffset", 0) + a.get("byteOffset", 0)
+        return [struct.unpack_from("<%d%s" % (wide, kind), blob, at + k * step) for k in range(a["count"])]
+
+    tris = []
+    for mesh in j["meshes"]:
+        for prim in mesh["primitives"]:
+            pos = values(prim["attributes"]["POSITION"])
+            idx = [v[0] for v in values(prim["indices"])]
+            tris += [[pos[i] for i in idx[t:t + 3]] for t in range(0, len(idx), 3)]
+    lo = [min(p[i] for t in tris for p in t) for i in range(3)]
+    hi = [max(p[i] for t in tris for p in t) for i in range(3)]
+    mx, my = (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2
+    for a, b, c in tris:
+        side = [(q[0] - p[0]) * (my - p[1]) - (q[1] - p[1]) * (mx - p[0]) for p, q in ((a, b), (b, c), (c, a))]
+        area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        if abs(area) > 1e-6 and (all(v >= 0 for v in side) or all(v <= 0 for v in side)):
+            return False
+    inset, z = 0.08, lo[2] + 0.005
+    corners = [(lo[0] + inset, lo[1] + inset, z), (hi[0] - inset, lo[1] + inset, z), (hi[0] - inset, hi[1] - inset, z), (lo[0] + inset, hi[1] - inset, z)]
+    data = [(struct.pack("<12f", *[v for p in corners for v in p]), 5126, 4, "VEC3"), (struct.pack("<12f", *[0.0, 0.0, 1.0] * 4), 5126, 4, "VEC3"),
+            (struct.pack("<6H", 0, 1, 2, 0, 2, 3), 5123, 6, "SCALAR")]
+    made = []
+    for bytes_, comp, count, kind in data:
+        j["bufferViews"].append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(bytes_)})
+        blob += bytes_ + b"\0" * (-len(bytes_) % 4)
+        acc = {"bufferView": len(j["bufferViews"]) - 1, "componentType": comp, "count": count, "type": kind}
+        if not made:
+            acc.update(min=[min(p[i] for p in corners) for i in range(3)], max=[max(p[i] for p in corners) for i in range(3)])
+        j["accessors"].append(acc)
+        made.append(len(j["accessors"]) - 1)
+    j["materials"].append({"name": "screen", "pbrMetallicRoughness": {"baseColorFactor": list(colour), "metallicFactor": 0.0, "roughnessFactor": 1.0}})
+    j["meshes"][0]["primitives"].append({"attributes": {"POSITION": made[0], "NORMAL": made[1]}, "indices": made[2], "material": len(j["materials"]) - 1})
+    j["buffers"][0]["byteLength"] = len(blob)
+    head = json.dumps(j, separators=(",", ":")).encode()
+    head += b" " * (-len(head) % 4)
+    with open(path, "wb") as f:
+        f.write(struct.pack("<3I", 0x46546C67, 2, 28 + len(head) + len(blob)) + struct.pack("<2I", len(head), 0x4E4F534A) + head + struct.pack("<2I", len(blob), 0x004E4942) + bytes(blob))
+    return True
+
+
 def phones_on_stands(name, laid, entry, bare, dest, log, colour=None):
     """A telephone is a hand's size. One that leaves cells of FireRed's telephones bare gets no bar (the game stretched it to each run: telephones as wide as
     a counter): each cell takes a stand with a telephone on it. Returns whether the art changed."""
@@ -5985,6 +6039,9 @@ def make_rooms(run, rooms, log=print, announce=None):
         bare = {c: v for c, v in bare.items() if v[0] not in room_cover.NOT_FILLED}
         # A counter with cells to cover, or drawn round a corner, gets its straight bar (counter_bars).
         counter_bars(name, laid, entry, {k for c, (k, share) in bare.items()}, dest, frozen(name), colour=counter_tone)
+        screen = entry["pieces"].get("monitor", {})
+        if "com_pc_display" in screen.get("source", "") and screen_in_frame(os.path.join(dest, os.path.basename(screen["path"]))):
+            log(f"rooms: {name}: monitor: the kit's frame is empty: a dark screen set in it")
         off = counter_off_its_cells(name, laid, entry, bare, dest, log)
         off = phones_on_stands(name, laid, entry, bare, dest, log) or off
         if counter_in_one_bar(name, entry, dest, log, colour=counter_tone) or off:      # what the new art covers is measured again
