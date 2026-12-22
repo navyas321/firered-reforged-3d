@@ -20,6 +20,7 @@ listed one that is gone (the list stays true).
 usage: python -I tools/test_script_coverage.py   (needs data/field.json and reference/pokefirered)
        python -I tools/test_script_coverage.py --table   (prints every command and special the scripts reach, its status, and the maps that reach it)
 """
+import functools
 import json
 import os
 import re
@@ -310,11 +311,25 @@ def decoder_actions():
     return out
 
 
+def _load(name):
+    """A game data file parsed from the open file (no second copy of its text in memory)."""
+    with open(game_data.data_file(name, ROOT), encoding='utf-8') as f:
+        return json.load(f)
+
+
+@functools.lru_cache(maxsize=1)
+def _archive():
+    """data/field.json, read once per process (coverage and reach_table both walk it; a busy PC ran out of memory reading it again and again)."""
+    return _load('field.json')
+
+
+@functools.lru_cache(maxsize=1)
 def game_events():
     """source map name -> the script labels the game's own imported data gives its objects, signs, triggers and hidden items
-    (data/world.json, with data/actors.json's objects and triggers), and whether the map is in the game."""
-    world = json.loads(Path(game_data.data_file('world.json', ROOT)).read_text(encoding='utf-8'))['maps']
-    actors = json.loads(Path(game_data.data_file('actors.json', ROOT)).read_text(encoding='utf-8'))['maps']
+    (data/world.json, with data/actors.json's objects and triggers), and whether the map is in the game. Built once per process: world.json is
+    15 MB of text and several times that parsed, and only these script names are kept (the parsed file is dropped at the return)."""
+    world = _load('world.json')['maps']
+    actors = _load('actors.json')['maps']
     out = {}
     for m in world:
         scripts = {e.get('script') for group in ('npcs', 'signs', 'coords') for e in m.get(group, [])}
@@ -463,7 +478,7 @@ def coverage(pattern_list=(ALL_MAPS,)):
     patterns that are not in the game), starts, gaps (commands, specials, movement), uses (stand-ins reached: dofieldeffect),
     reached (every command and special reached), seen, labels, missing (events naming a label the archive lacks), engine
     (the engine's labels not in the archive)."""
-    archive = json.loads(Path(game_data.data_file('field.json', ROOT)).read_text(encoding='utf-8'))
+    archive = _archive()
     code, labels = archive['bytes'], archive['labels']
 
     def u(at, n):
@@ -506,7 +521,7 @@ def reach_table(c):
     `dofieldeffect FLDEFF_X`, so a stand-in effect shows as one): (name, status, the maps that reach it). Each map is walked on
     its own (the walk of `coverage` follows each script once, so it credits a shared script to the first map only); the engine's own
     scripts are the map `(the engine)`."""
-    archive = json.loads(Path(game_data.data_file('field.json', ROOT)).read_text(encoding='utf-8'))
+    archive = _archive()
     by_map = {}
     for start in c['starts']:
         by_map.setdefault(start[0], []).append(start)

@@ -71,6 +71,7 @@ def test_census_every_border_of_world_json_meets_sample_by_sample():
         print('skipped:', e)
         return
     checked = 0
+    rippled = {}        # a neighbour's made grid is built once (several borders share it): the census once built a fresh 120 x 480 list of lists per border
     for mid in sorted(maps):
         fm = maps[mid]
         if fm['indoor'] or not fm['connections']:
@@ -82,7 +83,9 @@ def test_census_every_border_of_world_json_meets_sample_by_sample():
                 continue
             hb, wb = len(nb['tiles']), len(nb['tiles'][0])
             ripple = lambda j, i: 3.0 + 0.4 * math.sin(j * 1.7 + i * 0.9) + 0.002 * i
-            made = {c['map']: dict(res=RES, width=wb, height=hb, grid=[[ripple(j, i) for i in range(wb * RES)] for j in range(hb * RES)])}
+            if c['map'] not in rippled:
+                rippled[c['map']] = dict(res=RES, width=wb, height=hb, grid=[[ripple(j, i) for i in range(wb * RES)] for j in range(hb * RES)])
+            made = {c['map']: rippled[c['map']]}
             grid = [[0.0] * (w * RES) for _ in range(h * RES)]
             one = dict(fm, connections=[c])
             offset, residuals = imp.edge_level(one, grid, RES, maps, made, log=lambda *x: None)
@@ -112,7 +115,10 @@ def test_the_frozen_importer_levels_by_the_live_seam_blend():
     code = ("import sys; sys.path.insert(0, %r); import import_letsgo_field as f, terrain; "
             "print(f.edge_level.__module__, f.blend_edges.__module__, terrain.__file__)" % released)
     env = {k: v for k, v in os.environ.items() if k != 'PYTHONPATH'}
-    out = subprocess.run([sys.executable, '-I', '-c', code], capture_output=True, text=True, env=env, cwd=released, timeout=120)
+    for attempt in range(2):
+        out = subprocess.run([sys.executable, '-I', '-c', code], capture_output=True, text=True, env=env, cwd=released, timeout=120)
+        if out.returncode == 0 or out.stdout or out.stderr:
+            break       # a child that ends with exit 1 and no word at all could not start under memory pressure: it is started once more, never a second time after it spoke
     # The message names the exit code and both streams: a child that ends with exit 1 and nothing printed (a process that could not start or load
     # under memory pressure) once failed this test with an empty message and nothing to read.
     assert out.returncode == 0, f"exit {out.returncode}; stdout {out.stdout[-300:]!r}; stderr {out.stderr[-600:]!r}"
