@@ -3230,8 +3230,10 @@ def fence_leftover_trim(md, kept, fm, mid, already=()):
     tx0, tz0 = md['root'][0], md['root'][1]
     key = lambda tri: area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE)
     tris = [tri for t in kept if t['kind'] == 'fence' for p in t['parts'] if p['kind'] == 'fence' for _, tri in p['tris'] if key(tri) not in already]
-    _, loose = area_rules.whole_fence_cells(fm, [tuple((v[0], v[2]) for v in tri) for tri in tris])
-    return {key(tris[i]) for i in loose}
+    xz = [tuple((v[0], v[2]) for v in tri) for tri in tris]
+    _, loose = area_rules.whole_fence_cells(fm, xz)
+    # fence-doubles: a post with no rail beside it stands alone wherever it stands, on a fence cell or not (Route 8's row of six at z 8.75)
+    return {key(tris[i]) for i in loose} | {key(tris[i]) for i in area_rules.lone_post_triangles(xz)}
 
 
 def tree_fit_maps(maps, rows_by_map):
