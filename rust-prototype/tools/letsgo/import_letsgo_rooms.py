@@ -4615,7 +4615,8 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
         # Rule 4 (BUG-53dbaa31): what stands lower than the player's clearance (world_fit.CLEARANCE) over a walkable cell is cut out of the scene
         # (the player never walks through a drawn wall; the cabin wall over the door cells opens); the census below reads the file back.
         blocked = {(x, z) for z, row in enumerate(fr["tiles"]) for x, ch in enumerate(row) if ch == "X"}
-        cut, closed = scene_ground.cut_walk_band(dst, walk, blocked, turn, (round(at[0]), round(at[2])), floor_y, scene_ground.DECK_BAND_LOW, world_fit.CLEARANCE)
+        niche = niche_cells(pieces, walk)
+        cut, closed = scene_ground.cut_walk_band(dst, walk | niche, blocked - niche, turn, (round(at[0]), round(at[2])), floor_y, scene_ground.DECK_BAND_LOW, world_fit.CLEARANCE)
         for part, n in sorted(cut.items()):
             log(f"rooms: {room['map']}: CUT: {n} piece(s) of {part} stood lower than {world_fit.CLEARANCE} cells over a walkable cell"
                 f"{f', closed against rock with {closed[part]} quad(s)' if part in closed else ''}")
@@ -4693,7 +4694,29 @@ def rail_points(glb_path, meshes, scale):
 
 
 RAIL_STEP = 0.25   # cells: the spacing of the samples along the model's own rail (RAIL_ON is 0.6: a gap never lets an edge through)
+RAIL_OUT = 2     # cells past a walkable edge the planks may run to the model's own rail
 RAIL_ON = 0.6    # cells: an edge whose middle is this near a part of the model's rail has the model's rail on it (D-699: where the outline is concave)
+
+
+def _railed_further_out(cell, step, own_rail, floored):
+    """Whether the model's planks run on past the side `step` of `cell` to a rail of the model's own, at most RAIL_OUT cells further: a rail of ours
+    there stood loose across the planks, a second rail inside the deck's own (BUG-eb16ea34)."""
+    x, z = cell
+    dx, dz = step
+    for k in range(1, RAIL_OUT + 1):
+        if (x + dx * k, z + dz * k) not in floored:
+            return False
+        mid = (x + dx * (k + 0.5), z + dz * (k + 0.5))
+        if any(math.hypot(px - mid[0], pz - mid[1]) < RAIL_ON for px, pz in own_rail):
+            return True
+    return False
+
+
+def niche_cells(pieces, walk):
+    """The cells of the made barrels and crates of a deck that stand beside a walked cell: the scene is cut over them as over a walked one, or the
+    cabin it draws there stands over the piece and hides it (the S.S. Anne's barrel, BUG-eb16ea34)."""
+    return {(c[0], c[1]) for e in pieces if e["part"] in ("made:barrel", "made:crate") for c in e["cells"]
+            if any((c[0] + dx, c[1] + dz) in walk for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))}
 
 
 def rail_edges(walk, pieces, kind_at, own_rail, filled=frozenset(), floored=frozenset()):
@@ -4711,6 +4734,8 @@ def rail_edges(walk, pieces, kind_at, own_rail, filled=frozenset(), floored=froz
                 continue
             mid = (x + dx / 2, z + dz / 2)
             if any(math.hypot(px - mid[0], pz - mid[1]) < RAIL_ON for px, pz in own_rail):
+                continue
+            if _railed_further_out((x, z), (dx, dz), own_rail, floored):
                 continue
             edges.append([x, z, side])
     return edges
