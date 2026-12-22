@@ -74,10 +74,24 @@ def maps_with(want):
 
 
 def sevii_thing(m, x, z):
-    return m["tilesets"][1].startswith("secondary/sevii") and area_rules.line_kind(m, x, z) not in (None,) + area_rules.POSTS
+    return m["tilesets"][1].startswith("secondary/sevii") and area_rules.line_kind(m, x, z) not in (None, "fence") + area_rules.POSTS
 
 
-@pytest.mark.parametrize("row,want", [("the-pillars-and-the-stall-of-the-sevii-islands", sevii_thing),
+def rails(m, x, z):
+    v = m["cells"][z * len(m["tiles"][0]) + x] & 0x3ff
+    return (m["tilesets"][0 if v < 640 else 1], v) in area_rules.LATER_RAILS
+
+
+@pytest.mark.parametrize("secondary,metatile", sorted((t.split("/")[1], m) for t, m in area_rules.LATER_RAILS if t != GENERAL))
+def test_a_white_railing_takes_the_fence_and_no_mound(secondary, metatile):
+    fm = one(secondary, metatile)
+    assert area_rules.line_kind(fm, 1, 1) == "fence" and (1, 1) not in area_rules.mound_cells(fm)
+    fill, _ = plan(fm)
+    assert [f["kind"] for f in fill] == ["fence"]
+
+
+@pytest.mark.parametrize("row,want", [("the-white-railings-stand", rails),
+                                      ("the-pillars-and-the-stall-of-the-sevii-islands", sevii_thing),
                                       ("the-wooden-posts-stand", lambda m, x, z: area_rules.line_kind(m, x, z) in area_rules.POSTS)])
 def test_the_rows_name_the_maps_by_the_rule(row, want):
     path = os.path.join(ROWS, row + ".json")

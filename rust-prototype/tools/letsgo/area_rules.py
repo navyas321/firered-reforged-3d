@@ -3284,7 +3284,7 @@ def fence_cells_a_fill_piece_touches(fm, cover, fill_boxes):
 _LINES = {
     ('secondary/saffron_city', 'fence'): (0x319, 0x31A, 0x31C, 0x31D, 0x31E, 0x320, 0x322, 0x323, 0x325, 0x326, 0x328, 0x329, 0x32A, 0x32D, 0x32E, 0x30D,
                                           0x318, 0x344, 0x345, 0x346, 0x347),      # the blue rail
-    ('secondary/fuchsia_city', 'fence'): (0x33F,),                                        # white posts round a pond
+    ('secondary/fuchsia_city', 'fence'): (0x2AC, 0x2AF, 0x337, 0x33F),                                        # white posts round a pond
     ('secondary/fuchsia_city', 'hedge'): (0x293, 0x294, 0x295, 0x29B, 0x29C),             # the pens' hedge walls
     ('secondary/fuchsia_city', 'kerb'): (0x338,),                                         # a low grey stone wall
     ('primary/general', 'hedge'): (0x005, 0x13D, 0x13E, 0x13F, 0x146, 0x14D, 0x157),                           # round clipped bushes and the flat hedge rows
@@ -3311,12 +3311,27 @@ _LINES = {
     ('secondary/sevii_islands_123', 'pot'): (0x2B9, 0x2BC),
     ('secondary/sevii_islands_123', 'basket'): (0x2BB,),
     # the brown wooden posts, two a cell: a row along the cell (`post`) or down it (`post column`)
-    ('primary/general', 'post'): (0x0E6, 0x0F9),
-    ('primary/general', 'post column'): (0x0EA, 0x0F1, 0x0F2, 0x0F3),
+    ('primary/general', 'post'): (0x0E6, 0x0E8, 0x0F8, 0x0F9),
+    ('primary/general', 'post column'): (0x0EA, 0x0EB, 0x0F1, 0x0F2, 0x0F3),
+    # the posts of Four Island and of Three Island's roof lines
+    ('secondary/sevii_islands_45', 'post'): (0x2BF,),
+    ('secondary/sevii_islands_123', 'post'): (0x31C, 0x31D, 0x31E, 0x31F),
+    # white railings FireRed draws beside a gate or a pond, or behind a roof's top: the map's fence run
+    ('primary/general', 'fence'): (0x227,),
+    ('secondary/celadon_city', 'fence'): (0x2B0, 0x2B1, 0x2B2, 0x32E, 0x32F, 0x336),
+    ('secondary/cerulean_city', 'fence'): (0x2AC,),
+    ('secondary/sevii_islands_45', 'fence'): (0x2FD, 0x2FE, 0x2FF),
+    ('secondary/sevii_islands_123', 'fence'): (0x324, 0x327, 0x32A, 0x32C),
     ('secondary/fuchsia_city', 'post'): (0x308, 0x309, 0x30A),
     ('secondary/viridian_forest', 'post column'): (0x28B, 0x28D, 0x2A6, 0x2A7),
 }
 POSTS = ('post', 'post column')
+# the white railings added for the release after 1.3.2 (their own row, the-white-railings-stand)
+LATER_RAILS = frozenset([('primary/general', 0x227), ('secondary/cerulean_city', 0x2AC), ('secondary/fuchsia_city', 0x2AC), ('secondary/fuchsia_city', 0x2AF),
+                         ('secondary/fuchsia_city', 0x337)]
+                        + [('secondary/celadon_city', m) for m in (0x2B0, 0x2B1, 0x2B2, 0x32E, 0x32F, 0x336)]
+                        + [('secondary/sevii_islands_123', m) for m in (0x324, 0x327, 0x32A, 0x32C)]
+                        + [('secondary/sevii_islands_45', m) for m in (0x2FD, 0x2FE, 0x2FF)])
 # the kinds a piece is made or cut for; a fence takes the map's fence run, `bare` takes nothing
 MADE_LINES = ('hedge', 'kerb', 'statue', 'pillar', 'obelisk', 'memorial', 'awning', 'pole', 'crate', 'pot', 'basket') + POSTS
 

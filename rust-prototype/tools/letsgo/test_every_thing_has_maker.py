@@ -37,12 +37,6 @@ THINGS = {
 
 # Outdoor things no rule makes today, (thing, tileset): the metatiles. No decision leaves one of these out: each is open work (card every-thing-has-maker).
 OUTDOOR_OPEN = {
-    ('fence', 'primary/general'): '232 235 248 551',
-    ('fence', 'secondary/celadon_city'): '688-690 814-815 822',
-    ('fence', 'secondary/cerulean_city'): '684',
-    ('fence', 'secondary/fuchsia_city'): '684 687 823',
-    ('fence', 'secondary/sevii_islands_123'): '796-799 804 807 810 812',
-    ('fence', 'secondary/sevii_islands_45'): '703 765-767',
     ('fountain', 'secondary/celadon_city'): '720-725',
     ('handrail', 'secondary/saffron_city'): '786-787 799',
     ('mailbox', 'secondary/saffron_city'): '815',

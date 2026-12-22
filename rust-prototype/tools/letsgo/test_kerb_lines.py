@@ -111,7 +111,7 @@ def test_the_row_names_every_town_with_such_a_line():
             continue
         # the League road's things, Sevii's things and the wooden posts have their own rows
         towns = {key: kind for key, kind in area_rules.LINE_METATILES.items() if key[0] != "secondary/indigo_plateau" and not key[0].startswith("secondary/sevii")
-                 and kind not in area_rules.POSTS}
+                 and kind not in area_rules.POSTS and key not in area_rules.LATER_RAILS}
         if any(c == "X" and area_rules.line_kind(fm, x, z) and (fm["tilesets"][0 if fm["cells"][z * len(row) + x] & 0x3ff < 640 else 1], fm["cells"][z * len(row) + x] & 0x3ff) in towns
                for z, row in enumerate(fm["tiles"]) for x, c in enumerate(row)):
             want.append(mid)
