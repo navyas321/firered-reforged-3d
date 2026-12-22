@@ -331,7 +331,7 @@ mod tests {
             assert_eq!(c.tick(), TmEvent::None, "nothing moves while the first text waits on A or B");
         }
         c.interrupt();
-        assert_eq!(c.tick(), TmEvent::Done, "B: the player's TMs are put back at once");
+        assert_eq!(c.tick(), TmEvent::Done, "B: the bag of the player, TMs and all, is restored at once");
         assert!(c.done());
         let mut d = TmCase::new();
         d.tick();
