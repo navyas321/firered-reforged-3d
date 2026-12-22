@@ -10,6 +10,7 @@ import_letsgo_field.py and scenery_proof.py. Nothing here names an area: every n
 - fill(): what each blocking cell left uncovered is filled with (SF-6).
 - placed_cells(): the walkable cells a building placed on its entry would stand on (SF-4a).
 """
+import contextlib
 import collections
 import math
 import operator
@@ -1415,6 +1416,7 @@ def sill_dy(parts, src_face, dst_face, k, ground, low, walk=None):
             # (the foundation vertices picked in arrays, in the order the loop below meets them; each one's ground from `many`, its float the one `ground` gives)
             if not len(a[2]):
                 continue
+            import numpy as np
             W = a[2][~a[3]]
             V = W[W[:, :, 1] - low <= SILL_BAND]
             if not len(V):
@@ -1426,9 +1428,12 @@ def sill_dy(parts, src_face, dst_face, k, ground, low, walk=None):
             if walk is None:
                 top = max(top, float(gs.max()))
             else:
-                for x, z, gv in zip(xs.tolist(), zs.tolist(), gs.tolist()):
-                    if walk(x, z):
-                        top = max(top, gv)
+                # setup-speed: only a ground above the lift so far can raise it, and the highest walked one is the answer: ask `walk` from the top down, until one is
+                higher = np.nonzero(gs > top)[0]
+                for i in higher[np.argsort(-gs[higher], kind='stable')].tolist():
+                    if walk(float(xs[i]), float(zs[i])):
+                        top = float(gs[i])
+                        break
             continue
         for n, tri in p['tris']:
             if scenery_kinds.kind(n) == 'walk':
@@ -1445,6 +1450,24 @@ def sill_dy(parts, src_face, dst_face, k, ground, low, walk=None):
         # over such a cell that R-15a's lift leaves within EAVE_BAND under head height raises the lift, only as far as clears it by a hair, and
         # never past R-15's lift (the ground behind it still does not float the building).
         need = top
+        arrays = [_tri_arrays(p['tris']) for p in parts] if many is not None else [None]
+        if all(a is not None for a in arrays):
+            # setup-speed: the same vertices judged in arrays; `walk` is asked only of those whose height over the ground is in the eave's band
+            import numpy as np
+            for a in arrays:
+                if not len(a[2]):
+                    continue
+                V = a[2][~a[3]].reshape(-1, 3)
+                if not len(V):
+                    continue
+                xs = dst_face[0] + k * (V[:, 0] - src_face[0])
+                zs = dst_face[1] + k * (V[:, 2] - src_face[1])
+                gs = many(xs, zs)
+                h = k * V[:, 1] + top - gs
+                for i in np.nonzero((world_fit.HEAD - EAVE_BAND < h) & (h < world_fit.HEAD))[0].tolist():
+                    if walk(float(xs[i]), float(zs[i])):
+                        need = max(need, world_fit.HEAD + 0.02 - (k * float(V[i, 1]) - float(gs[i])))
+            return min(need, every, at_door + SILL_LIFT_MAX)
         for p in parts:
             for n, tri in p['tris']:
                 if scenery_kinds.kind(n) == 'walk':
@@ -1597,6 +1620,22 @@ def sunk_parts(parts, src_face, dst_face, k, dy, ground, kx=1.0, kz=1.0):
     return sorted(worst.items(), key=lambda kv: -kv[1])
 
 
+STOP_EVERY = 512      # setup-speed: the triangles sampled between two looks at whether a cell is covered already (`first_only`)
+_FIRST_ONLY = False
+
+
+@contextlib.contextmanager
+def first_only(on=True):
+    """setup-speed: inside, `placed_cells` answers a caller that only asks WHETHER a placement covers a cell (it throws a covering one away whole): it stops
+    sampling at the first covered cell. A context, not an argument: the tests that stand a made-up measure in for `placed_cells` keep its arguments."""
+    global _FIRST_ONLY
+    was, _FIRST_ONLY = _FIRST_ONLY, on
+    try:
+        yield
+    finally:
+        _FIRST_ONLY = was
+
+
 def placed_cells(parts, src_face, dst_face, k, ground, fm, free=(), low=None, kx=1.0, kz=1.0, closed=(), tall=False, taken=(), apron=(), walked_only=True):
     """SF-4a: the cells one walks on (other than `free`, the entry's own) that a building covers half or more of with
     its standing triangles, placed so its door's face `src_face` lands on `dst_face` and scaled by k on all axes
@@ -1608,16 +1647,22 @@ def placed_cells(parts, src_face, dst_face, k, ground, fm, free=(), low=None, kx
     ground under the cells one walks on; False, R-15's, the ground under every foundation vertex (next/0.17.0's rule, for the bound:
     `import_letsgo_field.place_building` base). Returns (cells, dy: the height to add after scaling)."""
     walk = walked(fm) if walked_only else None
-    if tall:
-        samples, over, dy = _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz, both=True, walk=walk)
-    else:
-        samples, dy = _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz, walk=walk)
-        over = samples
     free, taken, apron = set(free), set(taken), set(apron)
     half = world_fit.SUB ** 2 / 2
-    cells = {c for c in set(samples) | set(over) if c not in free and (walkable(fm, *c) or c in taken)
-             and len((samples if c in apron else over).get(c, ())) >= half}
-    if closed:
+
+    def covered(samples, over):
+        return {c for c in set(samples) | set(over) if c not in free and (walkable(fm, *c) or c in taken)
+                and len((samples if c in apron else over).get(c, ())) >= half}
+    # setup-speed (inside `first_only`): for a caller that throws a covering placement away whole. Samples only add up, so a cell covered by the triangles so far is covered by
+    # all of them: the cells then returned are some of the cells, never none where there are some, and none only after every triangle was sampled.
+    stop = (lambda samples, over: bool(covered(samples, over))) if _FIRST_ONLY else None
+    if tall:
+        samples, over, dy = _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz, both=True, walk=walk, stop=stop)
+    else:
+        samples, dy = _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz, walk=walk, stop=(lambda s_, o_: stop(s_, s_)) if stop else None)
+        over = samples
+    cells = covered(samples, over)
+    if closed and not (_FIRST_ONLY and cells):
         cells |= {c for c in walled_in(samples, closed) if c not in free and walkable(fm, *c)}
     return sorted(cells), dy
 
@@ -1728,7 +1773,7 @@ def _tri_centres(tris):
     return e[4]
 
 
-def _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz, tall=False, both=False, walk=None):
+def _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz, tall=False, both=False, walk=None, stop=None):
     """The standing samples of a placed building by cell, and its dy (`placed_cells`). `tall` (SF-4e, a stand-in's measure): every
     triangle with any part more than a quarter tile above the ground counts, its walls at any height and the whole of every roof, deck
     and eave over the cells it spans (the Safari Zone's gatehouse stand-in had only roof and deck, 1.5 to 4.7 up, over six rows one
@@ -1773,33 +1818,35 @@ def _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz, tall=Fals
                 count |= above & (bottom <= overhead)
         if over_too:
             count |= above
-        pick = np.nonzero(count)[0]
-        if not len(pick):
-            continue
-        if low_too:
-            # the triangles low_samples samples at all (it passes over one wholly at head height or above): every point of them in arrays, the same points
-            # (world_fit.low_samples_many); a cell's samples are a set, so the order they are put in does not matter to anything that reads them
-            band = pick[(above & (bottom < head))[pick]]
-            if len(band):
-                tri_xyz = np.stack([tx[band], ty[band], tz[band]], axis=2)
-                sx, sz = world_fit.low_samples_many(tri_xyz, g[band])
-                if len(sx):
-                    lo_x, lo_z = int(sx.min()), int(sz.min())
-                    width = int(sz.max()) - lo_z + 1
-                    for code in np.unique((sx - lo_x) * width + (sz - lo_z)).tolist():
-                        x, z = lo_x + code // width, lo_z + code % width
-                        samples.setdefault((x // sub, z // sub), set()).add((x, z))
-        txs, tys, tzs = tx[pick].tolist(), ty[pick].tolist(), tz[pick].tolist()
-        for q, tq, bq in zip(range(len(pick)), top[pick].tolist(), bottom[pick].tolist()):
-            if not ((low_too and STRICT_PLACED and tq > high and bq <= overhead) or (over_too and tq > high)):
-                continue
-            t = [(txs[q][0], tys[q][0], tzs[q][0]), (txs[q][1], tys[q][1], tzs[q][1]), (txs[q][2], tys[q][2], tzs[q][2])]
-            if low_too and STRICT_PLACED and tq > high and bq <= overhead:
-                for sx, sz in world_fit.tri_samples(t):
-                    samples.setdefault((sx // sub, sz // sub), set()).add((sx, sz))
-            if over_too and tq > high:
-                for sx, sz in world_fit.tri_samples(t):
-                    over.setdefault((sx // sub, sz // sub), set()).add((sx, sz))
+        picked = np.nonzero(count)[0]
+        for first in range(0, len(picked), STOP_EVERY if stop else max(1, len(picked))):
+            pick = picked[first:first + STOP_EVERY] if stop else picked
+            if low_too:
+                # the triangles low_samples samples at all (it passes over one wholly at head height or above): every point of them in arrays, the same points
+                # (world_fit.low_samples_many); a cell's samples are a set, so the order they are put in does not matter to anything that reads them
+                band = pick[(above & (bottom < head))[pick]]
+                if len(band):
+                    tri_xyz = np.stack([tx[band], ty[band], tz[band]], axis=2)
+                    sx, sz = world_fit.low_samples_many(tri_xyz, g[band])
+                    if len(sx):
+                        lo_x, lo_z = int(sx.min()), int(sz.min())
+                        width = int(sz.max()) - lo_z + 1
+                        for code in np.unique((sx - lo_x) * width + (sz - lo_z)).tolist():
+                            x, z = lo_x + code // width, lo_z + code % width
+                            samples.setdefault((x // sub, z // sub), set()).add((x, z))
+            txs, tys, tzs = tx[pick].tolist(), ty[pick].tolist(), tz[pick].tolist()
+            for q, tq, bq in zip(range(len(pick)), top[pick].tolist(), bottom[pick].tolist()):
+                if not ((low_too and STRICT_PLACED and tq > high and bq <= overhead) or (over_too and tq > high)):
+                    continue
+                t = [(txs[q][0], tys[q][0], tzs[q][0]), (txs[q][1], tys[q][1], tzs[q][1]), (txs[q][2], tys[q][2], tzs[q][2])]
+                if low_too and STRICT_PLACED and tq > high and bq <= overhead:
+                    for sx, sz in world_fit.tri_samples(t):
+                        samples.setdefault((sx // sub, sz // sub), set()).add((sx, sz))
+                if over_too and tq > high:
+                    for sx, sz in world_fit.tri_samples(t):
+                        over.setdefault((sx // sub, sz // sub), set()).add((sx, sz))
+            if stop and stop(samples, over):
+                return (samples, over, dy) if both else ((over if tall else samples), dy)
     if both:
         return samples, over, dy
     return (over if tall else samples), dy
