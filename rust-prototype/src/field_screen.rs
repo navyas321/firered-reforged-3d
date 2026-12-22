@@ -630,6 +630,11 @@ impl Field {
     pub(super) fn card(&self) -> Option<f32> {
         self.card
     }
+    /// The reel's closing-card take (reel.rs, harness only: no player's game calls it): the card on screen at `seconds` of its own clock. The script
+    /// runner ticks that clock and runs only while a script does, so the take sets it by the frames it has asked.
+    pub(super) fn show_card(&mut self, seconds: f32) {
+        self.card = Some(seconds);
+    }
     pub fn active(&self) -> bool {
         self.vm.is_some()
     }

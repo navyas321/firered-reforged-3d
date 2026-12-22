@@ -1,7 +1,7 @@
-//! A tour still's `pick` (shots.json `"pick": [[px, py], ...]`, pixels of the picture, 0,0 its top left): the ray of each pixel from the scene camera
+//! A tour still's `name_at` (or `pick`; shots.json `"name_at": [[px, py], ...]`, pixels of the picture, 0,0 its top left): the ray of each pixel from the scene camera
 //! against every mesh drawn in the scene, the hits nearest first, written into the still's `<name>.camera.json` as `"picks"`. Each hit names the piece:
 //! the scene file (the `LetsGoScene` its entity stands under), the node's own name and the names above it, the mesh and material assets, the triangle's
-//! number in the mesh and the distance along the ray. Two pieces that fight for a pixel (a decal laid on the ground) are the first two hits, a
+//! number in the mesh and the distance along the ray; for a piece the game draws itself, the line of the code that spawned it (`made_at`). The run's log gets one line a hit. Two pieces that fight for a pixel (a decal laid on the ground) are the first two hits, a
 //! hair apart. A tool for naming what draws a faulty pixel (BUG-37debd39): it changes nothing the game draws. Only tour runs ask for it.
 use super::*;
 use std::path::Path;
@@ -64,8 +64,9 @@ fn hits_of(world: &mut bevy::ecs::world::World, origin: Vec3, dir: Vec3, limit: 
         for (tri, t) in ray_hits(o, d, mesh) {
             // `d` is not unit when the mesh is scaled, and t is then the same parameter along the unit world direction.
             let material = world.get::<MeshMaterial3d<StandardMaterial>>(entity).map(|m| format!("{:?}", m.0.id()));
-            let (names, scene) = lineage(world, entity);
+            let (names, scene, made_at) = lineage(world, entity);
             found.push((t, serde_json::json!({
+                "made_at": made_at,
                 "distance": t, "visible": visible, "triangle": tri, "node": names.first(), "above": names.iter().skip(1).collect::<Vec<_>>(),
                 "scene": scene, "mesh": format!("{:?}", handle.id()), "material": material,
                 "point": (origin + dir * t).to_array(),
@@ -76,9 +77,11 @@ fn hits_of(world: &mut bevy::ecs::world::World, origin: Vec3, dir: Vec3, limit: 
     found.into_iter().take(limit).map(|(_, v)| v).collect()
 }
 
-/// The entity's own name and its ancestors' (nearest first), and the scene file of the `LetsGoScene` above it.
-fn lineage(world: &bevy::ecs::world::World, entity: Entity) -> (Vec<String>, Option<String>) {
+/// The entity's own name and its ancestors' (nearest first), the scene file of the `LetsGoScene` above it, and the line that spawned it (`SpawnedAt`,
+/// its own or the nearest ancestor's).
+fn lineage(world: &bevy::ecs::world::World, entity: Entity) -> (Vec<String>, Option<String>, Option<String>) {
     let (mut names, mut scene, mut at) = (Vec::new(), None, Some(entity));
+    let mut made = None;
     while let Some(e) = at {
         if let Some(n) = world.get::<Name>(e) {
             names.push(n.as_str().to_string());
@@ -86,9 +89,23 @@ fn lineage(world: &bevy::ecs::world::World, entity: Entity) -> (Vec<String>, Opt
         if scene.is_none() {
             scene = world.get::<super::presentation::LetsGoScene>(e).map(|s| s.0.clone());
         }
+        if made.is_none() {
+            made = world.get::<super::presentation::SpawnedAt>(e).map(|s| format!("{}:{}", s.0.file().replace('\\', "/"), s.0.line()));
+        }
         at = world.get::<ChildOf>(e).map(|c| c.parent());
     }
-    (names, scene)
+    (names, scene, made)
+}
+
+/// The log's line of one hit.
+fn hit_line(file: &Path, pixel: [f32; 2], n: usize, hit: &serde_json::Value) -> String {
+    let s = |k: &str| hit[k].as_str().unwrap_or("-");
+    let shot = file.file_name().map_or_else(String::new, |f| f.to_string_lossy().replace(".camera.json", ""));
+    format!(
+        "name_at: {shot} ({}, {}) #{n}: {:.2} away, name {}, scene {}, made at {}, mesh {}, material {}{}",
+        pixel[0], pixel[1], hit["distance"].as_f64().unwrap_or(0.), s("node"), s("scene"), s("made_at"), s("mesh"), s("material"),
+        if hit["visible"] == false { ", hidden" } else { "" }
+    )
 }
 
 /// Adds `"picks"` to the still's camera line `file` (`<name>.camera.json`, already written): for each pixel, the hits of its ray, nearest first.
@@ -105,6 +122,9 @@ pub(super) fn append(world: &mut bevy::ecs::world::World, file: &Path, pixels: &
             Some((o, d)) => hits_of(world, o, d, 12),
             None => Vec::new(),
         };
+        for (n, h) in hits.iter().enumerate() {
+            eprintln!("{}", hit_line(file, [*px, *py], n, h));
+        }
         picks.push(serde_json::json!({ "pixel": [px, py], "hits": hits }));
     }
     record["picks"] = serde_json::Value::Array(picks);
@@ -161,6 +181,10 @@ mod tests {
         w.spawn((Mesh3d(ground), at(0.), Name::new("ground_1"), ChildOf(scene)));
         w.spawn((Mesh3d(decal), at(0.), Name::new("shadow_1"), ChildOf(scene)));
         w.spawn((Mesh3d(aside), at(10.), Name::new("far_away"), ChildOf(scene)));
+        // a piece the game draws itself: no name, no scene file, only where it was spawned
+        let own = w.resource_mut::<Assets<Mesh>>().add(quad(-0.5));
+        let here = std::panic::Location::caller();
+        w.spawn((Mesh3d(own), at(0.), super::super::presentation::SpawnedAt(here)));
         let camera = Camera { viewport: Some(Viewport { physical_size: UVec2::new(100, 100), ..default() }), ..default() };
         let projection = Projection::Perspective(PerspectiveProjection { fov: std::f32::consts::FRAC_PI_2, aspect_ratio: 1.0, near: 0.05, far: 100., ..default() });
         w.spawn((camera, projection, GlobalTransform::from(Transform::from_xyz(0., 5., 0.).looking_at(Vec3::ZERO, Vec3::NEG_Z)), SceneCamera));
@@ -172,7 +196,12 @@ mod tests {
         let got: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         assert_eq!(got["shot"], "a", "the line's own record stays");
         let hits = got["picks"][0]["hits"].as_array().unwrap();
-        assert_eq!(hits.len(), 2, "the decal and the ground, nothing else: {hits:?}");
+        assert_eq!(hits.len(), 3, "the decal, the ground and the game's own piece, nothing else: {hits:?}");
+        let made = hits[2]["made_at"].as_str().unwrap();
+        assert!(made.ends_with(&format!("pick.rs:{}", here.line())) && hits[2]["node"].is_null() && hits[2]["scene"].is_null(), "{made}");
+        assert!(hits[0]["made_at"].is_null(), "a scene file's piece was not spawned by a line of the game's");
+        let line = hit_line(&file, [49., 49.], 2, &hits[2]);
+        assert!(line.starts_with("name_at: a (49, 49) #2: ") && line.contains(made), "{line}");
         assert_eq!((hits[0]["node"].as_str(), hits[1]["node"].as_str()), (Some("shadow_1"), Some("ground_1")));
         assert_eq!(hits[0]["scene"], "saffron_connection_fills.glb");
         assert_eq!(hits[0]["above"][0], "scene root");
