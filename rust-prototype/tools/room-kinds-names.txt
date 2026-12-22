@@ -242,11 +242,14 @@ SSAnne | 309 311 329 331 | bed | 1x2 single bed (cabins)
 SSAnne | 313 333 32b | plant | potted plant
 SSAnne | 338 339 340 341 348 349 | table | 2x3 cabin table with a cup, on a green rug
 SSAnne | 342 343 344 34a 34b 34c | table | 3x2 table with a vase and cup (cabins)
-SSAnne | 351 352 359 35a 370 371 379 358 360 368 369 36a 372 35b 35c 35d 36d 36e 375 376 37d 37e 380 385 388 389 38a 390 391 392 398 399 3ae 3b0 3b1 3b2 3b3 3b4 | ship hull | the ship's hull, rails and the sea beside it (deck)
+SSAnne | 351 352 359 35a 370 371 379 358 360 368 369 36a 372 35b 35c 35d 36d 36e 375 376 37d 388 389 38a 390 391 392 398 399 3ae 3b0 3b1 3b2 3b3 3b4 | ship hull | the ship's hull, rails and the sea beside it (deck)
 SSAnne | 377 | unclear | white dome on a stand (deck): a capstan or a vent
 SSAnne | 37f | railing | deck railing
-SSAnne | 38f 397 | crates | wooden crates
-SSAnne | 396 | barrel | wooden barrel
+SSAnne | 37e | railing | the plank strip's west end
+SSAnne | 3c5 3c6 3c7 | pier | the harbour's pier beside the ship (deck)
+SSAnne | 380 385 | floor | the doorway's planks (warp)
+SSAnne | 38f | crates | wooden crates
+SSAnne | 396 | crates | a cargo stack, drawn as 38f beside it
 SSAnne | 3a5 | floor | wooden deck floor cell with a behaviour
 Condominiums | 288 289 28c 290 291 294 29c 2a8 2b0 2de 2d6 2cd 2d5 2dd 2cf 2d7 2df 305 319 31a 31b 31d 31e 31f 320 321 322 325 326 327 329 32a 32b 32e 32f 337 33f 350 356 | wall | walls, wall foot, slanted roof walls, roof parapets
 Condominiums | 28b 293 | telephone | 1x2 phone on a stand
@@ -548,6 +551,7 @@ Building | 03d 0ba 11a | TV | walkable-furniture: the top, foot or side of a TV 
 Building | 039 03a 0e8 0e9 148 149 | kitchen | walkable-furniture: the top, foot or side of a kitchen beside it, never a piece of its own
 RestaurantHotel | 281 | plant | walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own
 SSAnne | 30b | plant | walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own
+SSAnne | 397 | crates | a crate, drawn as 38f beside it (seen beside FireRed's drawing)
 Condominiums | 2c8 2c9 340 341 342 343 | plant | walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own
 GenericBuilding1 | 28b 28d | bed | walkable-furniture: the top, foot or side of a bed beside it, never a piece of its own
 GenericBuilding2 | 2c8 2c9 | binoculars | walkable-furniture: the top, foot or side of a binoculars beside it, never a piece of its own
