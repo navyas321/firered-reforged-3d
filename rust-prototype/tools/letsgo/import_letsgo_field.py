@@ -41,6 +41,7 @@ import json
 import math
 from fractions import Fraction
 import os
+import pickle
 import re
 import shutil
 import sys
@@ -3816,6 +3817,45 @@ def read_kept(out, mid, models):
 
 
 _AREA_THINGS = {}
+# setup-speed: the run's folder of area_things answers, shared by its part processes (run_parts). In the run of 1.3.2 the parts read the other models of their
+# areas 66 times over: 2450 of the fill step's 2456 seconds. Unset (one process, a lone map): nothing is written or read.
+AREA_THINGS_ENV = 'FR3D_AREA_THINGS_DIR'
+
+
+def area_things_folder(work):
+    """The run's folder, made empty: an answer of a run before (other code, other game files) is never read."""
+    folder = os.path.join(work, 'area-things')
+    shutil.rmtree(folder, ignore_errors=True)
+    os.makedirs(folder, exist_ok=True)
+    return folder
+
+
+def _shared_things_path(key):
+    folder = os.environ.get(AREA_THINGS_ENV)
+    return os.path.join(folder, hashlib.sha256(repr(key).encode('utf-8')).hexdigest()[:32] + '.pickle') if folder else None
+
+
+def shared_things(key):
+    """What another process of this run read for `key`, or None."""
+    path = _shared_things_path(key)
+    if not path or not os.path.exists(path):
+        return None
+    with open(path, 'rb') as f:
+        return pickle.load(f)
+
+
+def share_things(key, got):
+    """Written whole under a name of this process's own, then moved in: a reader never sees a part of it."""
+    path = _shared_things_path(key)
+    if not path:
+        return
+    mine = '%s.%d' % (path, os.getpid())
+    with open(mine, 'wb') as f:
+        pickle.dump(got, f, protocol=pickle.HIGHEST_PROTOCOL)
+    try:
+        os.replace(mine, path)
+    except OSError:      # another process wrote the same answer and is being read
+        os.remove(mine)
 
 
 def area_things(models, row):
@@ -3824,6 +3864,10 @@ def area_things(models, row):
     from the game's file and the table alone, so it is the same whichever maps a run makes. Read once per process and model."""
     key = (row['area'], row['model'], (row['root'][0], row['root'][1]))
     if key not in _AREA_THINGS:
+        got = shared_things(key)
+        if got is not None:
+            _AREA_THINGS[key] = got
+            return got
         ckey = (row['area'], row['model'], (row['root'][0], row['root'][1], SCALE), None)   # the cache key's last place is the lane (none here)
         fresh = ckey not in models.cache
         light = not fresh and models.light(models.cache[ckey])
@@ -3835,6 +3879,7 @@ def area_things(models, row):
             del models.cache[ckey]      # only its fill things are kept: a model read for this alone is not held (the run's memory)
         elif light:
             models.lighten(models.cache[ckey])      # a stand-in candidate's model (candidates) stays light
+        share_things(key, _AREA_THINGS[key])
     return _AREA_THINGS[key]
 
 
@@ -8529,8 +8574,10 @@ def main(romfs, out, work, only=None, log=print):
         write_walls(out, (sorted(m for m, v in MAPS.items() if v.get('released')) if released_ran else []) if named else None, log=log)
         timeline.to('the parts')      # a named run's other maps keep the walls the folder holds
 
+        area_things_dir = area_things_folder(work)
+
         def launch(index, part, part_out, part_work, base):
-            env = dict(os.environ, FR3D_LETSGO_FIELD_BASE=str(base), FR3D_LETSGO_FIELD_TOTAL=str(len(order)), FR3D_LETSGO_WORK=part_work)
+            env = dict(os.environ, FR3D_LETSGO_FIELD_BASE=str(base), FR3D_LETSGO_FIELD_TOTAL=str(len(order)), FR3D_LETSGO_WORK=part_work, **{AREA_THINGS_ENV: area_things_dir})
             return subprocess.Popen([sys.executable, '-I', '-u', os.path.abspath(__file__), romfs, part_out] + part, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                     text=True, encoding='utf-8', errors='replace', bufsize=1, env=env)
         maps_ = world()
