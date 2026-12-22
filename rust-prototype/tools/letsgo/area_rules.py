@@ -1356,7 +1356,27 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
     overhead = overhead_decals(parts, ground)
     if overhead:
         log(f"{fm['id']}: {len(overhead)} shadow decal(s) standing over {OVERHEAD_DECAL} tile(s) above the ground are not drawn (BUG-36ea3b24)")
-    return {p['key'] for t in gone for p in t['parts']} | overhead, kept, len(gone)
+    hung = hung_flowers([p for p in parts if p['key'] not in keep], fm, ground, lift)
+    if hung:
+        log(f"{fm['id']}: {len(hung)} flower card(s) hanging over a walked cell are not drawn (BUG-e99fce33)")
+    return {p['key'] for t in gone for p in t['parts']} | overhead | hung, kept, len(gone)
+
+
+FLOWER_HUNG = 0.3      # tiles; BUG-e99fce33: a flower card's foot this far over the ground of a walked cell hangs in the air
+
+
+def hung_flowers(parts, fm, ground, lift=None):
+    """The keys of the flower cards (a part every material of which is a flower's, never a flower bed's) that hang over a cell one walks on: the bed they stood
+    in was taken or lies lower (Safari Center (10,17) to (11,19), flowers in the air over the walk). `lift` as in standing_samples_of."""
+    out = set()
+    for p in parts:
+        names = [(n or '').lower() for n, _ in p['tris']]
+        if not names or not all('flower' in n and 'flowerbed' not in n for n in names) or not walkable(fm, *cell_of(*p['centre'])):
+            continue
+        up = lift(*p['centre']) if lift else 0.0
+        if min(v[1] for _, tri in p['tris'] for v in tri) + up - ground(*p['centre']) > FLOWER_HUNG:
+            out.add(p['key'])
+    return out
 
 
 OVERHEAD_DECAL = 1.0     # tiles; BUG-36ea3b24: a shadow decal this far over the drawn ground has no ground to lie on

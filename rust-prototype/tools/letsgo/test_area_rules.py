@@ -154,6 +154,24 @@ def test_a_lamp_post_is_taken_away_whole_or_stays_whole_and_stands_on_the_ground
     assert len(gone) == 3 and kept == []
 
 
+def test_a_flower_card_that_hangs_over_a_walked_cell_is_not_drawn():
+    """BUG-e99fce33 (Safari Center (10,17) to (11,19)): Let's Go's flower cards of a raised bed stayed in the air over the walk when the bed's ground was taken."""
+    fm = made_map(['XX..', '....'])
+    hung = part('walk', (2, 0), mats=('flower01_com2',), low=0.55)
+    stands = part('walk', (3, 0), mats=('flower01_com1',), low=0.05)
+    on_cliff = part('walk', (0, 0), mats=('flower01_com',), low=1.0)
+    bed = part('walk', (2, 1), mats=('flowerbed01_com',), low=0.55)
+    mown = part('walk', (3, 1), mats=('grass_s01',), low=0.55)
+    for k, p in enumerate((hung, stands, on_cliff, bed, mown)):
+        p['key'] = (0, k)
+    gone = area_rules.cull([hung, stands, on_cliff, bed, mown], fm, lambda x, z: 0.0)[0]
+    assert gone == {(0, 0)}
+    # a placed building's own window box stays with it
+    assert area_rules.cull([hung], fm, lambda x, z: 0.0, keep={(0, 0)})[0] == set()
+    # and where the importer lifts the model's part onto the walk, it is measured there
+    assert area_rules.cull([hung], fm, lambda x, z: 0.0, lift=lambda x, z: -0.5)[0] == set()
+
+
 def test_a_cave_fill_takes_no_crystal_that_stands_on_its_point():
     """BUG-0b7aa320's Cerulean rows: the cave's hanging crystals were stood on floor cells, point down."""
     def cone(x, foot, top):
