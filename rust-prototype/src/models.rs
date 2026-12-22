@@ -1153,7 +1153,11 @@ impl Scenery {
         let cell = (x.round() as i32, z.round() as i32);
         let level = match h.ponds.iter().find(|(_, cells)| cells.contains(&cell)) {
             Some((pond, _)) => *pond,
-            None => [h.water_top.get(&cell).map(|top| top + h.moved_at(x, z)), h.water].into_iter().flatten().reduce(f32::max)?,
+            // one-sea (BUG-18d92d0a): on a cell the one sheet lies on, its level and no other: a swimmer and the player's SURF are on it.
+            None => match h.sea.as_ref().filter(|s| s.cells.contains(&cell)) {
+                Some(sea) => sea.level,
+                None => [h.water_top.get(&cell).map(|top| top + h.moved_at(x, z)), h.water].into_iter().flatten().reduce(f32::max)?,
+            },
         };
         Some(level + self.scene_level(map))
     }
