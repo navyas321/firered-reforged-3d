@@ -8000,7 +8000,8 @@ def sevii_fall_sheet(out, mid, models, area, falls, work):
             if not os.path.exists(src):
                 rec = models.get(where, name, (0.0, 0.0, SCALE))
                 gf2glb.convert(rec['tmp'], rec['texdir'], src, root=(0.0, 0.0, SCALE))
-            material = next((m['name'] for m in glb_merge.read(src)[0].get('materials', []) if scenery_kinds.is_water(m.get('name', '').split('|')[0])), None)
+            material = next((m['name'] for m in glb_merge.read(src)[0].get('materials', [])
+                             if scenery_kinds.is_water(m.get('name', '').split('|')[0]) and not m.get('name', '').startswith('wave')), None)      # the sheet; the foam is the wave
             if material:
                 dst = os.path.join(out, wet_rules.FALL_FILE % mid)
                 info = wet_rules.write_fall(dst, falls, {material: ((0.25, 0.0, 0.0, 0.25), src)}, material)

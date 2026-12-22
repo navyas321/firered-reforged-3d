@@ -3602,6 +3602,43 @@ def record_tops(out, mid, fm, log=print):
 FALL_FILE = '%s_fall.glb'
 
 
+FALL_FOOT_BAND = (0.35, 0.45)      # FireRed's white band at a fall's foot: this far up the sheet's foot and out on the lower water, cells
+FALL_CREST_BAND = (0.05, 0.25)     # and its bright edge at the crest: this far back on the upper water and down the sheet
+FALL_FOAM_OVER = 0.03              # the foam lies this far over the sheet and the water
+
+
+def _fall_foam(out, plans, src):
+    """Let's Go's own foam sheet (the wave material of the water file `src`, FieldWaterShader02: the game scrolls it) as a band at every fall's foot and a bright
+    edge at its crest (BUG-323b9b2b, FireRed's rows of the fall). Returns how many meshes were added (0: the file has no wave material)."""
+    j, b = glb_merge.read(src)
+    mi = next((k for k, m in enumerate(j['materials']) if (m.get('name') or '').startswith('wave')), None)
+    if mi is None:
+        return 0
+    material = _copy_material(out, j, b, mi)
+    pos, uvs, nrm, idx = [], [], [], []
+    for p in plans:
+        xs = [c[0] for c in p['cells']]
+        x0, x1 = min(xs) - 0.5, max(xs) + 0.5
+        slope = (p['foot'] - p['head']) / (p['south'] - p['north'])
+        line = lambda z: p['head'] + slope * (min(max(z, p['north']), p['south']) - p['north'])
+        foot, crest = p['south'], p['north']
+        # (where the band's middle edge is, its far edge): from the edge (FOAM_V_SHORE) out (FOAM_V_FAR)
+        for a, c in ((foot, foot - FALL_FOOT_BAND[0]), (foot, foot + FALL_FOOT_BAND[1]), (crest, crest - FALL_CREST_BAND[0]), (crest, crest + FALL_CREST_BAND[1])):
+            base = len(pos)
+            z0, z1 = min(a, c), max(a, c)
+            for x, z in ((x0, z0), (x1, z0), (x1, z1), (x0, z1)):
+                pos.append((x, line(z) + area_rules.FALL_SHEET_OVER + FALL_FOAM_OVER, z))
+                nrm.append((0.0, 1.0, 0.0))
+                uvs.append((FOAM_U_PER_TILE * x, FOAM_V_SHORE if z == a else FOAM_V_FAR))
+            idx += [base, base + 2, base + 1, base, base + 3, base + 2]
+    out.j['meshes'].append(dict(name='wet_fall_foam', primitives=[dict(attributes=dict(POSITION=_acc(out, pos, 'VEC3', 5126, 34962, True), NORMAL=_acc(out, nrm, 'VEC3', 5126, 34962),
+                                                                                       TEXCOORD_0=_acc(out, uvs, 'VEC2', 5126, 34962)),
+                                                                      indices=_acc(out, [(k,) for k in idx], 'SCALAR', 5125, 34963), material=material, mode=4)]))
+    out.j['nodes'].append(dict(name='wet_fall_foam', mesh=len(out.j['meshes']) - 1))
+    out.j['scenes'][0]['nodes'].append(len(out.j['nodes']) - 1)
+    return 1
+
+
 def write_fall(path, plans, rates, name):
     """`<map>_fall.glb` (CAVE-FALLS-STAIRS part F): the sheets of a cave's falls, one strip a column from the fall's north edge (the head) to its south edge
     (the foot), FALL_SHEET_OVER over the line, cut on the cell lines, in the water material `name` of the file `rates[name]` = (rate, src) was taken from; its
@@ -3626,5 +3663,6 @@ def write_fall(path, plans, rates, name):
                                                                  indices=_acc(out, [(k,) for k in idx], 'SCALAR', 5125, 34963), material=material, mode=4)]))
     out.j['nodes'].append(dict(name='wet_fall', mesh=0))
     out.j['scenes'][0]['nodes'].append(0)
+    meshes = 1 + _fall_foam(out, plans, src)
     out.save(path)
-    return dict(meshes=1, materials=len(out.j['materials']), images=len(out.j.get('images', [])), skipped=[])
+    return dict(meshes=meshes, materials=len(out.j['materials']), images=len(out.j.get('images', [])), skipped=[])

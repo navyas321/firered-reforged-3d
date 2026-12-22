@@ -1,4 +1,9 @@
+import json
+import struct
+
 import cave_plan
+import glb_merge
+import wet_rules
 
 
 def cave():
@@ -27,3 +32,21 @@ def test_a_fall_one_walks_round_raises_nothing():
     fm = cave()
     fm['tiles'] = ['.' * 7] * 10
     assert cave_plan.falls(fm) == []
+
+
+def test_every_fall_has_lets_gos_foam_at_its_foot_and_a_bright_edge_at_its_crest(tmp_path):
+    """FireRed draws a white band at a fall's foot and a bright edge at its crest (Icefall Cave)."""
+    o = glb_merge.Out()
+    o.j['materials'] += [{'name': 'sea_com|x'}, {'name': 'wave_com|y'}]
+    src = str(tmp_path / 'src.glb')
+    o.save(src)
+    path = str(tmp_path / 'f.glb')
+    plan = dict(cells={(2, 3), (3, 3), (4, 3), (2, 6)}, north=2.5, south=6.5, head=2.0, foot=0.0)
+    info = wet_rules.write_fall(path, [plan], {'sea_com|x': ((1.0, 0.0, 0.0, 1.0), src)}, 'sea_com|x')
+    raw = open(path, 'rb').read()
+    j = json.loads(raw[20:20 + struct.unpack_from('<I', raw, 12)[0]])
+    assert info['meshes'] == 2 and [n['name'] for n in j['nodes']] == ['wet_fall', 'wet_fall_foam']
+    foam = [t for _, m, t in wet_rules.world_fit.glb_triangles(path, materials=True) if m.startswith('wave')]
+    pts = [v for t in foam for v in t]
+    assert len(foam) == 8 and {round(min(v[0] for v in pts), 2), round(max(v[0] for v in pts), 2)} == {1.5, 4.5}
+    assert max(v[2] for v in pts) > 6.5 and min(v[2] for v in pts) < 2.5 and max(v[1] for v in pts) > 2.0 and min(v[1] for v in pts) < 0.1
