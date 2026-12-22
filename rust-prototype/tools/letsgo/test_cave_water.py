@@ -319,3 +319,22 @@ def test_a_head_pool_lifted_from_under_rock_banks_lies_over_the_foot():
     plan = area_rules.cave_fall_plan(fm, pools, {}, lambda x, z: -3.0)[0]
     assert (plan['head'], plan['foot']) == (round(-3.0 + area_rules.FALL_RISE, 3), -3.0)
     assert [p['level'] for p in pools if (2, 2) in p['set']] == [plan['head']], 'the water drawn there is the lifted one'
+
+
+def test_a_fall_into_the_rock_has_its_foot_at_its_own_bottom():
+    """Seafoam B3F again (the run of 12-22): the water step reads the walked grid, where the cell below the fall is rock at 1.0 and the fall's own cells
+    run down to -3.3. With Let's Go's water over the head pool at -0.5 the foot read 1.0 and the map stopped. The bottom is the fall's own, never the rock
+    beyond it: the plan runs to its end."""
+    import area_rules
+    rows = ['XXXXX', 'XWWWX', 'XWWWX', 'XXFXX', 'XXFXX', 'XXXXX']
+    w, h = len(rows[0]), len(rows)
+    fm = dict(id='made_up_fall', tiles=[''.join({'W': 'W', 'F': '.'}.get(c, 'X') for c in r) for r in rows],
+              behaviors=[0x13 if c == 'F' else 0 for r in rows for c in r], cells=[3 << 12] * (w * h), warps=[], tilesets=['primary/general', 'secondary/cave'])
+    ground = lambda x, z: -3.3 if 1.5 < x < 2.5 and 2.5 <= z < 4.5 else 1.0
+    pools = area_rules.cave_pools(fm, {(x, z): -0.5 for x in (1, 2, 3) for z in (1, 2)}, ground)
+    plans = area_rules.cave_fall_plan(fm, pools, {}, ground)
+    assert [(p['head'], p['foot']) for p in plans] == [(-0.5, -3.3)], plans
+    res = 4
+    out = area_rules.fall_grid([[0.0] * (w * res) for _ in range(h * res)], res, plans)
+    ys = [out[j][2 * res + 1] for j in range(h * res) if 2.5 <= (j + 0.5) / res - 0.5 < 4.5]
+    assert all(a > b for a, b in zip(ys, ys[1:])) and ys[0] < -0.5 and ys[-1] > -3.3, ys

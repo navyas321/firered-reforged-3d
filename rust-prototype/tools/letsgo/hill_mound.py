@@ -6,6 +6,7 @@ all four cells round it belong to the group) is a hill. Every TOP corner stands 
 that touch a TOP corner are drawn as quads between them in the picture of the ground beside the hill (top cells flat, edge cells sloping down to the sheet). The cells so
 drawn leave the fill (no rock there) and the cube (`hill` of the height file); a group cell no TOP corner touches (a thin arm) keeps its rock.
 Standard library and the importer's own readers (harbour_rules, wet_rules, gf2glb)."""
+import glb_stage
 import hashlib
 import json
 import os
@@ -153,6 +154,6 @@ def apply(out, mid, fm, log=print, maps=None):
                                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
     with open(mpath + '.part', 'w', encoding='utf-8') as fh:
         json.dump(manifest, fh, indent=1)
-    os.replace(mpath + '.part', mpath)
+    glb_stage.again(os.replace, mpath + '.part', mpath)
     log('%s: hill mound: %d cell(s) in %s (%s)' % (mid, len(drawn), FILE % mid, material))
     return True

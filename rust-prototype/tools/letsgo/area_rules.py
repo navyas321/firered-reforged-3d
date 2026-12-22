@@ -1356,7 +1356,27 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
     overhead = overhead_decals(parts, ground)
     if overhead:
         log(f"{fm['id']}: {len(overhead)} shadow decal(s) standing over {OVERHEAD_DECAL} tile(s) above the ground are not drawn (BUG-36ea3b24)")
-    return {p['key'] for t in gone for p in t['parts']} | overhead, kept, len(gone)
+    hung = hung_flowers([p for p in parts if p['key'] not in keep], fm, ground, lift)
+    if hung:
+        log(f"{fm['id']}: {len(hung)} flower card(s) hanging over a walked cell are not drawn (BUG-e99fce33)")
+    return {p['key'] for t in gone for p in t['parts']} | overhead | hung, kept, len(gone)
+
+
+FLOWER_HUNG = 0.3      # tiles; BUG-e99fce33: a flower card's foot this far over the ground of a walked cell hangs in the air
+
+
+def hung_flowers(parts, fm, ground, lift=None):
+    """The keys of the flower cards (a part every material of which is a flower's, never a flower bed's) that hang over a cell one walks on: the bed they stood
+    in was taken or lies lower (Safari Center (10,17) to (11,19), flowers in the air over the walk). `lift` as in standing_samples_of."""
+    out = set()
+    for p in parts:
+        names = [(n or '').lower() for n, _ in p['tris']]
+        if not names or not all('flower' in n and 'flowerbed' not in n for n in names) or not walkable(fm, *cell_of(*p['centre'])):
+            continue
+        up = lift(*p['centre']) if lift else 0.0
+        if min(v[1] for _, tri in p['tris'] for v in tri) + up - ground(*p['centre']) > FLOWER_HUNG:
+            out.add(p['key'])
+    return out
 
 
 OVERHEAD_DECAL = 1.0     # tiles; BUG-36ea3b24: a shadow decal this far over the drawn ground has no ground to lie on
@@ -2311,7 +2331,11 @@ def tree_under_roof(parts, houses, reach=ROOF_REACH):
     tz = sum(p['centre'][1] for p in trunks) / len(trunks)
     top = max(v[1] for p in trunks for _, tri in p['tris'] for v in tri)
     roof = [tri for p in houses for _, tri in p['tris'] if min(v[1] for v in tri) > top]
+    return _well_under(roof, tx, tz, reach)
 
+
+def _well_under(roof, tx, tz, reach):
+    """Whether triangles of `roof` lie over (tx, tz) and over the four points `reach` tiles round it."""
     def over(x, z):
         for a, b, c in roof:
             d = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2])
@@ -2324,6 +2348,26 @@ def tree_under_roof(parts, houses, reach=ROOF_REACH):
         return False
 
     return all(over(tx + dx, tz + dz) for dx, dz in ((0, 0), (reach, 0), (-reach, 0), (0, reach), (0, -reach)))
+
+
+def crown_inside(parts, houses, reach=ROOF_REACH):
+    """leaves-in-gate-doorway: the triangles of a tree that lie inside a building though its trunk does not stand wholly in it (Route 8's gate: the trunk at its
+    west wall, the leaves in the doorway): the middle well under a building triangle higher than the leaf itself (tree_under_roof's reach, so what hangs
+    outside the wall or under an eave stays)."""
+    built = [(min(v[1] for v in tri), tri) for p in houses for _, tri in p['tris']]
+    if not built:
+        return []
+    x0, x1 = min(v[0] for _, t in built for v in t), max(v[0] for _, t in built for v in t)
+    z0, z1 = min(v[2] for _, t in built for v in t), max(v[2] for _, t in built for v in t)
+    out = []
+    for p in parts:
+        for _, tri in p['tris']:
+            cx, cz = (sum(v[i] for v in tri) / 3 for i in (0, 2))
+            if x0 <= cx <= x1 and z0 <= cz <= z1:
+                top = max(v[1] for v in tri)
+                if _well_under([t for low, t in built if low > top], cx, cz, reach):
+                    out.append(tri)
+    return out
 
 
 def tree_fit(parts, fm, ground, free=(), strict=False):
@@ -4752,7 +4796,8 @@ def cave_fall_plan(fm, pools, tops, ground):
         level_at = lambda cells: next((p['level'] for p in pools if any(c in p['set'] for c in cells)), None)
         foot = level_at([(x, z1 + 1) for x in xs])
         if foot is None:
-            foot = round(min(ground(x, z1 + 1.0) for x in xs), 3)
+            # no pool under it: its bottom, the lower of the ground beyond and its own last ground (the rock a fall runs into stands higher than the fall)
+            foot = round(min(min(ground(x, z1 + 1.0), ground(x, z1 + 0.375)) for x in xs), 3)
         upper = next((p for p in pools if any((x, z0 - 1) in p['set'] for x in xs)), None)
         if upper and not upper['drawn'] and upper['level'] < foot:
             upper['level'] = round(foot + FALL_RISE, 3)

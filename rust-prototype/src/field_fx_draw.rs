@@ -93,10 +93,10 @@ pub(super) fn update(
                 if let Some(m) = materials.get_mut(&material.0) {
                     m.base_color = Color::srgba(p.colour[0], p.colour[1], p.colour[2], p.alpha);
                 }
-                c.entity(entity).insert(Visibility::Visible);
+                c.entity(entity).try_insert(Visibility::Visible);
             }
             None => {
-                c.entity(entity).insert(Visibility::Hidden);
+                c.entity(entity).try_insert(Visibility::Hidden);
             }
         }
     }

@@ -76,6 +76,21 @@ def fit(model_box, firered_box, unit):
     return (sx, sz), lambda x, z: (fx0 + (x - mx0) / unit * sx, fz0 + (z - mz0) / unit * sz)
 
 
+# Cause 3: how far a room's own walls are stretched along FireRed's where the floors do not fit.
+STRETCH = (0.5, 2.0)
+
+
+def along_walls(model_box, firered_box, unit):
+    """(x, z) of the model -> its place in FireRed's cells with the model's floor box stretched onto FireRed's, for the walls of a room that does not
+    fit; None where one way is stretched past STRETCH."""
+    (mx0, mx1), (mz0, mz1) = model_box
+    (fx0, fx1), (fz0, fz1) = firered_box
+    sx, sz = (fx1 - fx0) / ((mx1 - mx0) / unit), (fz1 - fz0) / ((mz1 - mz0) / unit)
+    if not all(STRETCH[0] - 1e-9 <= s <= STRETCH[1] + 1e-9 for s in (sx, sz)):
+        return None
+    return lambda x, z: (fx0 + (x - mx0) / unit * sx, fz0 + (z - mz0) / unit * sz)
+
+
 def outlines(model_box, firered_box, unit):
     """O3 and N3: (lay((x0, x1), (z0, z1)) -> a thing's outline in FireRed's cells, whether the room fits). A room that does not fit is laid by its
     corners: the thing keeps its own size and its distance to the nearer wall each way, and in the middle third of a side its share along it."""
@@ -337,6 +352,12 @@ def slide_to_blocked(box, blocked, held):
         if stands_on_blocked(((x0 + dx, x1 + dx), (z0 + dz, z1 + dz)), blocked, held):
             return dx, dz
     return None
+
+
+def like_apart(a, b, unit):
+    """Whether extents `a` and `b` ((x0, x1), (y0, y1), (z0, z1)) are two like things standing apart: of one size, and clear of each other."""
+    same = all(abs((a[i][1] - a[i][0]) - (b[i][1] - b[i][0])) <= 0.1 * unit for i in range(3))
+    return same and any(a[i][0] > b[i][1] + APART * unit or b[i][0] > a[i][1] + APART * unit for i in (0, 2))
 
 
 def takes(runs, things, words):

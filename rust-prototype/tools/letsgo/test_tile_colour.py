@@ -104,7 +104,7 @@ def test_every_colour_taking_maker_is_given_the_tile_colour_by_the_importer():
         maker = {"stair_panel": R.stair_panel_piece, "machine": R.machine_piece, "statue": R.statue_piece, "firstaid": R.firstaid_piece, "barrel": R.barrel_piece, "crate": R.crate_piece,
                  "block": R.block_piece, "elevator": R.elevator_door_piece, "lift_house": R.lift_house_piece, "pc": R.pc_piece, "table": R.table_piece, "fridge": R.fridge_piece, "panel": R.panel_piece,
                  "pillar": R.pillar_piece, "vent": R.vent_piece, "cable": R.cable_piece, "escalator_up": R.escalator_up_piece, "escalator_down": R.escalator_down_piece,
-                 "counter": R.counter_piece, "monitor": R.monitor_piece, "stairs_up": R.stairs_up_piece,
+                 "counter": R.counter_piece, "monitor": R.monitor_piece, "stairs_up": R.stairs_up_piece, "stairs_down": R.stairs_down_piece,
                  "armchair": R.armchair_piece, "settee": R.settee_piece, "lounger": R.lounger_piece, "register": R.register_piece,
                  "stool": R.stool_piece, "telephone": R.telephone_piece, "low_bed": R.low_bed_piece,
                  "plant": R.plant_piece, "shutter": R.shutter_piece, "binoculars": R.binoculars_piece, "rubble": R.rubble_piece, "food": R.food_piece,
@@ -161,6 +161,7 @@ def test_the_committed_table_is_what_the_decomp_gives_for_every_cell_of_the_indo
     committed = json.loads((PROTO / T.TABLE).read_text(encoding='utf-8'))
     made = maker.table(str(DECOMP), maker.maps_with_rooms(world))
     maker.add_kerbs(made, str(DECOMP), world['maps'])
+    made['foot'] = maker.feet(str(DECOMP), maker.maps_with_rooms(world))
     lost = {k: sorted(set(made[k]) - set(committed.get(k, {})))[:5] for k in made if set(made[k]) - set(committed.get(k, {}))}
     assert not lost, f'run tools/make_tile_colours.py: cells with no colour in the table: {lost}'
     assert {k: {m: committed[k][m] for m in made[k]} for k in made} == made

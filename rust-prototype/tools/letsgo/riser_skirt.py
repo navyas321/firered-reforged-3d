@@ -8,6 +8,7 @@ A PLATE is the ground triangles that face up (normal y 0.9 or more) joined at th
 height (within CONT_TOL). The FOOT of a rim piece (a quarter tile) is the highest ground under the point 0.5 outside it. A rim piece is OPEN when it stands more than
 CENTRE_STEP and at most MAX_DROP over its foot, no plate lies over its outer side within OVER_REACH, a level probe at some height between foot and rim meets no
 triangle, and a walkable cell lies on its outer side. Water, a way under, a door, a ledge and the ground the game draws stop it. See design RISER-SKIRT-1221."""
+import glb_stage
 import collections
 import hashlib
 import json
@@ -828,6 +829,6 @@ def apply(out, mid, fm, log=print, maps=None):
                                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
     with open(mpath + '.part', 'w', encoding='utf-8') as fh:
         json.dump(manifest, fh, indent=1)
-    os.replace(mpath + '.part', mpath)
+    glb_stage.again(os.replace, mpath + '.part', mpath)
     log('%s: riser skirt: %d face(s) in %s' % (mid, sum(len(fs) for _, fs, _ in parts), SKIRT_FILE % mid))
     return True

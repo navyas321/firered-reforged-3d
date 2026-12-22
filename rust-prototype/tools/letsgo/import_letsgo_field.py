@@ -50,7 +50,9 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tree_tops, ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, hill_mound, hung_layers, doorless_houses, low_over_walked, one_sea_files, rock_tips, lip_close, glow_decals, block_fit, tower_back, flat_caps, tile_colour, pylons  # noqa: E402
+import sevii_fronts
 import stand_in  # noqa: E402
+import cave_marks
 import cave_plan  # noqa: E402
 import drop_ground  # noqa: E402
 import walk_ground  # noqa: E402
@@ -60,12 +62,14 @@ import decal_late  # noqa: E402
 import ground_pictures  # noqa: E402
 import cliff_mesh  # noqa: E402
 import glb_stage  # noqa: E402 (below the path line: Setup's Python is isolated)
+import far_reach  # noqa: E402
 import late_bare  # noqa: E402
 import stopped  # noqa: E402
 import over_neighbour
 import fence_apply
 import fence_glb
 import fence_run
+import road_lamps
 import scene_ground  # noqa: E402
 import tile_clip  # noqa: E402
 import door_table_file  # noqa: E402
@@ -2590,7 +2594,7 @@ def roof_tinted(rec, rgb, work):
             out = Image.merge('RGB', [g.point(lambda v, c=c: min(255, round(c * v / max(1.0, mean)))) for c in want])
             out.putalpha(p.getchannel('A'))
             out.save(os.path.join(dst + '.tmp', n))
-        os.replace(dst + '.tmp', dst)
+        glb_stage.again(os.replace, dst + '.tmp', dst)
     return dict(rec, texdir=dst)
 
 
@@ -3827,13 +3831,17 @@ def placed_roofs(files):
     return [dict(tris=[('placed', tri) for tri in scene_ground.world_tris(f)]) for f in files]
 
 
+def parts_at(parts, dy):
+    """`parts` drawn `dy` higher than the model has them."""
+    return [dict(p, tris=[(n, tuple((v[0], v[1] + dy, v[2]) for v in t)) for n, t in p['tris']]) for p in parts]
+
+
 def under_placed(parts, roofs, dy):
     """leaves-in-gate-doorway: whether the tree of `parts`, drawn `dy` higher than its model has it, stands inside a building as it is placed (Route 8's hut stands
     off the model's own: the model's house list did not reach the trunk under it, and the crown hung in the doorway)."""
     if not roofs:
         return False
-    moved = [dict(p, tris=[(n, tuple((v[0], v[1] + dy, v[2]) for v in t)) for n, t in p['tris']]) for p in parts]
-    return area_rules.tree_under_roof(moved, roofs)
+    return area_rules.tree_under_roof(parts_at(parts, dy), roofs)
 
 
 def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None, placed_files=()):
@@ -3859,6 +3867,15 @@ def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None, place
                 trim.add(area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE))
             log(f'{mid}: a tree stands inside a building (its trunk under the roof): all {len(tris)} triangle(s) of it cut away (BUG-2601b098)')
             continue
+        if trim is not None and (houses or roofs):      # BUG-79e5141d: the trunk stands outside, the leaves inside
+            dy = thing_dy(t) if thing_dy else 0.0
+            tx0, tz0 = md['root'][0], md['root'][1]
+            # (placed buildings stand where the tree is drawn, `dy` up; the model's own houses where the model has it: the key is the model's own triangle)
+            inside = [tuple((v[0], v[1] - dy, v[2]) for v in tri) for tri in area_rules.crown_inside(parts_at(t['parts'], dy), roofs)] + area_rules.crown_inside(t['parts'], houses)
+            for tri in inside:
+                trim.add(area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE))
+            if inside:
+                log(f'{mid}: a tree beside a building: {len(inside)} triangle(s) of it inside the building cut away (BUG-79e5141d)')
         tx, tz = (sum(p['centre'][i] for p in parts) / len(parts) for i in (0, 1))
         if area_rules.walkable(fm, round(tx), round(tz)):
             # SF-5 takes a tree whose middle stands on a cell one walks on; its crown is still cut where it hangs below head height over a
@@ -4305,7 +4322,7 @@ def write_edge(out, mid, heights):
     path, marker = edge_paths(out, mid)
     with open(path + '.part', 'w') as f:
         json.dump(doc, f)
-    os.replace(path + '.part', path)
+    glb_stage.again(os.replace, path + '.part', path)
     open(marker, 'w').close()
 
 
@@ -4396,7 +4413,7 @@ def share_things(key, got):
     try:
         with open(mine, 'wb') as f:
             pickle.dump(got, f, protocol=pickle.HIGHEST_PROTOCOL)
-        os.replace(mine, path)
+        glb_stage.again(os.replace, mine, path)
     except OSError:      # disk full, a held file, another process's same answer being read: not shared, nothing left
         try:
             os.remove(mine)
@@ -4886,6 +4903,19 @@ def released_bank_end(out, log=print):
     if new != old:
         glb_stage.put(path, new)
         log('pallet_0.glb: the bank end piece matched to the lip and its toe squared')
+
+
+def released_shared_rock(out, fms, log=print):
+    """kanto-steps: Pallet Town and Route 1 are made by the released importer, so the one height for a shared border (`level_shared_rock`) is given to
+    Route 1's height file after it: its blocked border cells take Pallet's. Nothing else of the released files changes."""
+    paths = [os.path.join(out, mid + '_height.json') for mid in ('route1', 'pallet')]
+    if not all(os.path.exists(p) for p in paths):
+        return
+    mine, theirs = (json.load(open(p, encoding='utf-8')) for p in paths)
+    if level_shared_rock(fms['route1'], mine['grid'], mine['res'], fms, {'pallet': theirs}, log=log):
+        with open(paths[0] + '.part', 'w', encoding='utf-8') as f:
+            json.dump(mine, f)
+        glb_stage.again(os.replace, paths[0] + '.part', paths[0])
 
 
 def released_tree_cut_in_workers(out, romfs, work, fms, log=print):
@@ -5495,7 +5525,6 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         log(f'{mid}: sea kept under {len(under_bridge)} bridge cell(s) (CE-3): {json.dumps(sorted(list(c) for c in under_bridge))}')
     drawn_wet = lambda a, b, c: (water_on_tiles([a, b, c], wet)
                                  or area_rules.cell_of((a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3) in under_bridge)
-    harbour_drop = harbour_rules.drop_far_land(fm, bridge_cells) if mid in HARBOUR_MAPS and not firered else None
     harbour_walk = harbour_rules.walk_cells(fm) if mid in HARBOUR_MAPS and not firered else None     # vermilion-pier-end: a block face between two walked cells is not drawn
     pond_cells = set()
     if dry and not cave and not firered:
@@ -5649,6 +5678,17 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
 
     @step_clock.tally('place entry')
     def place_entry(e, final=False):
+        block = sevii_fronts.warehouse_block(fm, e['at'])
+        if block:      # the Rocket Warehouse: made by rule on FireRed's own cells, no house stands in for it
+            entries_out.append(sevii_fronts.warehouse(out, mid, block, e['at'], lambda x, z: terrain.sample(res, grid, x, z)))
+            cover = {(x, z) for x in range(block[0], block[1] + 1) for z in range(block[2], block[3] + 1)}
+            covers[tuple(e['at'])] = cover
+            occupied.update(cover)
+            drawn.append((e, 'made:warehouse', 'warehouse', False, cover))
+            footprints['buildings'].append(dict(entry=list(e['at']), model='made:warehouse', door='warehouse', cells=sorted(map(list, cover))))
+            report['buildings'].append(dict(tile=list(e['at']), kind=e['kind'], model='made:warehouse', door='warehouse', scale=1.0, own=False, shared=True,
+                                            moved=None, shrunk=False, walls_on_walkable=[]))
+            return None
         own = next((md['own_doors'][tuple(e['at'])] for md in md_list if tuple(e['at']) in md['own_doors']), None)
         host = door_host(fm, e, own, all_entries, own_tiles, drawn) if own is None and not e.get('doorless') else None
         if host is not None:
@@ -6338,12 +6378,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                                                                              # material, rock01_com_grass01_com, goes or stays whole by its foot)
             if firered and terrain.is_ground(name, cave):
                 return True                                                  # FireRed's ground (D-184)
-            if harbour_drop is not None and harbour_drop(name, cell):
-                return True                                                  # R3: land ends where walking ends
             if area_rules.tri_key(c[0], c[1], c[2]) in islet_gone:
                 return True                                                  # route21-shards: an islet's side or slope in the sea goes whole
-            if len(c) > 3 and harbour_rules.skirt_over_water(name, [(k[0] * s + tx, k[1] * s + tz) for k in c[3]], fm['tiles'], harbour_walk, lambda q: terrain.sample(res, grid, q[0], q[1])):
-                return True                                                  # BUG-1aadb31e: the harbour block's side over FireRed water (a lime bar)
             if cave and kind == 'rock' and cell in exit_cut and (round(c[0], 3), round(c[1], 3), round(c[2], 3)) not in floor_keys:
                 return True                                                  # stills10: a wall over a way out FireRed draws open is cut
             return False
@@ -6755,7 +6791,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     if mid in tree_tops.MAPS:      # rule T (BUG-fe5e733b): every tree of the written scenes ends in leaves, after all cuts and before the fill
         for e in entries_out:
             made_path = os.path.join(out, os.path.basename(e['path']))
-            if tree_tops.apply_glb(made_path, fm, lambda x, z: terrain.sample(res, grid, x, z), log):
+            if tree_tops.apply_glb(made_path, fm, lambda x, z: terrain.sample(res, grid, x, z), log) + tree_tops.recolour(made_path, mid):
                 e['sha256'] = hashlib.sha256(open(made_path, 'rb').read()).hexdigest()
     # SF-6 and SF-8: what the game stands on the cells Let's Go leaves bare.
     areas = {md['area'] for md in md_list or stand}
@@ -6925,11 +6961,14 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             fence_run.to_run(tmp, lambda x_, z_: (x_, z_) != (0, 0), lambda x_, z_: 0.0, lambda own: scenery_kinds.kind(own) == 'fence')
         if mid in tree_tops.MAPS:
             tree_tops.apply_glb(tmp, dict(id=mid, tiles=['']), lambda x, z: 0.0, lambda *_: None)      # the fill's copy ends in leaves too
+            tree_tops.recolour(tmp, mid)
         glb_merge.trim(tmp)      # setup-speed: the thing without the vertices of its model it does not use (the merged scene is the same)
         made_things[key] = tmp
         return tmp
 
     def place_fills(skip_cells):
+        import deck      # rule e: nothing is planted on a deck but a fence
+        skip_cells = set(skip_cells) | deck.fills_off(heights['fill'], fm)
         placed_at, sources = {}, []
         for f in heights['fill']:
             f.pop('drawn', None)
@@ -7118,6 +7157,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         extra, ship = make_ship(mid, rows, models, out, models.work, wet=wet)
         entries_out.extend(extra + [ship])
     entries_out.extend(harbour_post_scenes(out, mid, fm, models))
+    if road_lamps.lamp_cells(fm):      # route17-lamps: Let's Go's road light at each foot FireRed draws
+        row = next(r for rs in plan().values() for r in rs if r['model'] == road_lamps.MODEL)
+        lamp = road_lamps.lets_go_road_lamp(models, row, SCALE, models.work)
+        entries_out.extend(road_lamps.scenes(out, mid, fm, lambda x, z: terrain.sample(res, grid, x, z), lamp))
+    entries_out.extend(sevii_fronts.stone_doors(out, mid, fm, lambda x, z: terrain.sample(res, grid, x, z)))
     entries_out.extend(awning_scenes(out, mid, fm, lambda x, z: terrain.sample(res, grid, x, z)))
     sea_edges = SHIPS[mid]['sea_edges'] if mid in SHIPS else []
     if stand:
@@ -7311,13 +7355,17 @@ def sevii_wall_pictures(made_, meshes_, looks, measured, faces, work, tag, faces
         rates['wall'] = stand_in.picture_rate(faces, looks['wall'])
     if (walls or meshes_) and tops:
         faces_out['top'] = tops
-        pictures['top'] = stand_in.material_picture(measured, looks['top'], os.path.join(work, '%s_cliff_top.png' % tag))
-        rates['top'] = stand_in.picture_rate(faces, looks['top'])
+        pictures['top'], mat_ = stand_in.up_picture(measured, faces, looks, 'top', os.path.join(work, '%s_cliff_top.png' % tag))
+        rates['top'] = stand_in.picture_rate(faces, mat_)
     if walls and 'band_height' in looks:
         for kind, mat_ in (('wall2', looks['wall2']), ('ledge', looks['ledge']), ('lip', looks.get('top', looks['wall']))):
             if made_.get(kind):
                 faces_out[kind] = made_[kind]
-                pictures[kind] = stand_in.material_picture(measured, mat_, os.path.join(work, '%s_%s.png' % (tag, kind)))
+                dest_ = os.path.join(work, '%s_%s.png' % (tag, kind))
+                if kind == 'ledge':      # it looks up (top-strip)
+                    pictures[kind], mat_ = stand_in.up_picture(measured, faces, looks, kind, dest_)
+                else:
+                    pictures[kind] = stand_in.material_picture(measured, mat_, dest_)
                 rates[kind] = stand_in.picture_rate(faces, mat_)
     if made_.get('rim'):      # ember-spa-rim: the pool's rim in FireRed's own colour, not the wall's
         faces_out['rim'] = made_['rim']
@@ -7330,7 +7378,10 @@ def sevii_ceiling_lids(faces_out, pictures, rates, ceiling, donor_glb, faces, de
     """Q2 (BUG-2cf6cddb): the lids of a Sevii cave's blocked cells (`faces_out['top']`) wear the donor's own cave ceiling (`ceiling`: stand_in.ceiling_material) at its rate,
     where it has one; the cliff top stays on the lips. `faces`: glb_faces of `donor_glb`."""
     if ceiling and faces_out.get('top'):
-        pictures['top'] = stand_in.material_picture(donor_glb, ceiling, dest)
+        path = stand_in.material_picture(donor_glb, ceiling, dest)
+        if path and os.path.exists(path) and stand_in.is_strip(path):
+            return      # the lids look up: they keep the cliff top's picture (top-strip)
+        pictures['top'] = path
         rates['top'] = stand_in.picture_rate(faces, ceiling)
 
 
@@ -7556,20 +7607,10 @@ def make_ship(mid, rows, models, out, work, wet=None):
     pier_dst = os.path.join(out, '%s_pier.glb' % mid)
     # R4 (0.18.0): the pier's own truck (nodes truck_main, truck_glass) is not drawn: the one truck of the dock is FireRed's, on FireRed's
     # own truck cells (55..57, 1..3 of the dock), drawn by the game (truck_draw.rs) where STRENGTH moves it (D-570(1)).
-    # R3: the pier's walk surfaces end where walking ends (the dock's water cells within two of a walkable one).
-    pier_far = harbour_rules.drop_far_land(world()[mid])
-    pier_tiles = world()[mid]['tiles']
     pier_shift, pier_gone, pier_trim = pier_props(mid, pier, root)      # rule P (OVER-WALKED-CELLS-1221): the pier's props over cells FireRed walks
-    # BUG-1aadb31e: the block's side faces over FireRed water (a lime bar on the water) are not drawn.
-    # The dock's pier is cut to FireRed's cells after it is written (wet_rules.cut_pier_past_walk); a town's pier loses its walk surfaces near the walk here.
-    if mid in HARBOURS:
-        pier_far = lambda name, cell: False
     gf2glb.convert(pier['tmp'], pier['texdir'], pier_dst, root=root, shift=pier_shift or None, skip_parts=pier_gone or None,
-                   drop=lambda n, c, tx=root[0], tz=root[1]: 'truck' in n.lower() or pier_far(n, area_rules.cell_of(c[0] * SCALE + tx, c[1] * SCALE + tz))
-                   or harbour_rules.skirt_over_water(n, [(k[0] * SCALE + tx, k[1] * SCALE + tz) for k in c[3]], pier_tiles)
+                   drop=lambda n, c, tx=root[0], tz=root[1]: 'truck' in n.lower()
                    or (scenery_kinds.kind(n) in ('prop', 'sign') and area_rules.tri_key(c[0], c[1], c[2]) in pier_trim))
-    if mid in HARBOURS:
-        wet_rules.cut_pier_past_walk(pier_dst, world()[mid])
     sea = models.get(spec['sea'][0], spec['sea'][1], root)
     sea_dst = os.path.join(out, '%s_sea.glb' % mid)
     gf2glb.convert(sea['tmp'], sea['texdir'], sea_dst, root=root,
@@ -7726,6 +7767,7 @@ def level_dock(fm, m, root, grid, res):
 
 
 def make_exterior(mid, models, out):
+    import deck
     spec = dict(HARBOURS[mid])
     spec['shift'] = tuple(float(v) for v in harbour_rules.place_from_warps(world()[mid], spec['like']))
     nwarps = sum(1 for wp in world()[mid]['warps'] if wp['map'] == spec['like'])
@@ -7787,17 +7829,14 @@ def make_exterior(mid, models, out):
     rocks = harbour_rules.sea_rocks(town['wparts'], sea_names, sea_y)
     dry = harbour_rules.dry_cells(fm)
     rocks_off = harbour_rules.pieces_on(town['wparts'], rocks, dry)
-    # BUG-85f4b3db: the town's bridge goes or stays whole by its deck cells, never cut triangle by triangle (its deck over the water went and its
-    # planks' edges stayed: spikes).
-    bridge_off = harbour_rules.bridge_pieces_off(town['wparts'], dry)
-    print(f"{mid}: bridge pieces of the town left out whole (deck over FireRed water): {len(bridge_off)}", flush=True)
-
     def town_drop(name, c):
         if scenery_kinds.kind(name) == 'water':
             if harbour_rules.drops_town_water(name, area_rules.cell_of(c[0] * s + root[0], c[1] * s + root[1]), rocks, dry):
                 return True
             census['rocks'] += 1
             return False
+        if deck.deck_piece(name):
+            return False      # the deck step (rule c) reads Let's Go's pieces whole and alone decides what of them stays
         # Q1 (BUG-85342e11): a tree, hedge or boulder goes or stays whole, by its foot (gf2glb.tri_info's last): judged by each triangle's
         # middle, a trunk on a cell one walks went and its crown stayed (ssanne_exterior_town.glb: a crown no drawn trunk holds). A triangle
         # of one it keeps marks the cells it covers as any triangle the town draws does.
@@ -7821,16 +7860,9 @@ def make_exterior(mid, models, out):
                                    if dry_cell(*cell))
             return False
         mx, mz = area_rules.cell_of(c[0] * s + root[0], c[1] * s + root[1])
-        if harbour_rules.skirt_over_water(name, [(k[0] * s + root[0], k[1] * s + root[1]) for k in c[3]], tiles, walking, lambda q: terrain.sample(res, grid, q[0], q[1])):
-            return True                                                      # BUG-1aadb31e: the block's side over FireRed water
         if harbour_rules.stands_on_walk(name, (mx, mz), walking):
             census['off_walk'] += 1
             return True
-        if harbour_rules.bridge_stays_whole(name):
-            # BUG-85f4b3db: a bridge piece bridge_pieces_off kept is drawn whole (the dry-cell test below is for the town's ground)
-            drawn_cells.update(cell for cell in (area_rules.cell_of(px * s + root[0], pz * s + root[1]) for px, pz in
-                                                 [(c[0], c[1])] + [(k[0], k[1]) for k in c[3]]) if dry_cell(*cell))
-            return False
         if backdrop(mx, mz):
             census['kept'] += 1
             drawn_cells.add((mx, mz))
@@ -7853,15 +7885,7 @@ def make_exterior(mid, models, out):
     def heights_holes_at(j, i2):
         return pier_holes[j][i2] if 0 <= j < len(pier_holes) and 0 <= i2 < len(pier_holes[0]) else False
     town_dst = os.path.join(out, '%s_town.glb' % mid)
-    gf2glb.convert(town['tmp'], town['texdir'], town_dst, root=root, drop=town_drop, skip_parts=(rocks_off | bridge_off) or None)
-    # BUG-85f4b3db census: pieces of which more than a third but not all of the triangles were dropped (the model whole against as drawn).
-    whole_dst = os.path.join(out, '%s_town_whole.tmp.glb' % mid)
-    gf2glb.convert(town['tmp'], town['texdir'], whole_dst, root=root)
-    cut = harbour_rules.partly_cut(harbour_rules.node_triangles(whole_dst), harbour_rules.node_triangles(town_dst))
-    os.remove(whole_dst)
-    planks = harbour_rules.planks_onto_deck(town_dst, dry)
-    print(f"{mid}: {planks} vertex(es) of the town's jetty hung past the deck and stand on its edge", flush=True)
-    print(f"{mid}: town pieces cut by more than a third but not all (must be 0): {len(cut)} {cut[:12]}", flush=True)
+    gf2glb.convert(town['tmp'], town['texdir'], town_dst, root=root, drop=town_drop, skip_parts=rocks_off or None)
     extra.append(dict(path='letsgo/%s' % os.path.basename(town_dst), source='bin/archive/field/%s/%s.gfpak (the town the harbour is the south edge of, only where the pier has no ground)' % (town_row['area'], town_row['model']),
                       sha256=hashlib.sha256(open(town_dst, 'rb').read()).hexdigest()))
     # E6 (BUG-f1e51c63): the harbour sea's foam rings are drawn only round what the dock draws in the water (its rocks, its posts, the quay): the
@@ -8101,6 +8125,11 @@ def cave_stone_piece(work, size, cell, fm):
     """The file of one rock FireRed draws on a cave cell (sevii-cave-things), in the cell's own colour."""
     import import_letsgo_rooms as rooms
     import tile_colour
+    if size == 'plate':       # cave-floor-marks: a braille plate, the same everywhere
+        dst = os.path.join(work, 'cave_plate.glb')
+        if not os.path.exists(dst):
+            cave_marks.plate_piece(dst)
+        return dst
     colour = tile_colour.cell_rgb(rooms.PROTO, fm, cell)
     dst = os.path.join(work, 'cave_%s_%s.glb' % (size, fm['cells'][cell[1] * len(fm['tiles'][0]) + cell[0]] & 0x3ff))
     if not os.path.exists(dst):
@@ -8673,7 +8702,7 @@ class Cascade:
         for m in self.named + self.readers + sorted(self.released_made):
             for name in (m + '_height.json', m + '_kept.json'):
                 if os.path.exists(os.path.join(self.out, name)):
-                    shutil.copy2(os.path.join(self.out, name), os.path.join(self.before, name))
+                    glb_stage.again(shutil.copy2, os.path.join(self.out, name), os.path.join(self.before, name))
             entry = held.get(m)
             self.wet[m] = isinstance(entry, dict) and any(os.path.basename(s.get('path', '')) == m + '_wet.glb' for s in entry.get('scenes', []))
 
@@ -8921,7 +8950,8 @@ def write_keys(out, romfs, maps_, remade=()):
                 entries[m] = map_keys.entry(map_sources(m, rows[m], maps_), ['*reach'], global_digest=g, reach=r)
             except map_keys.Uncomputable as e:
                 print(f'field: no key for {m}: {e}', flush=True)
-    map_keys.save(out, {m: e for m, e in entries.items() if m in covered})
+    broke = {m for m, _, _ in stopped.STOPPED}      # a stopped map is not whole: it holds no key, so the next run makes it again
+    map_keys.save(out, {m: e for m, e in entries.items() if m in covered and m not in broke})
     map_keys.set_unpassed(out, [])
 
 
@@ -9004,7 +9034,7 @@ def one_level_per_body(out, manifest, maps_, log=print):
         h['lake_levels'] = lakes
         with open(os.path.join(out, m + '_height.json') + '.part', 'w', encoding='utf-8') as f:
             json.dump(h, f)
-        os.replace(os.path.join(out, m + '_height.json') + '.part', os.path.join(out, m + '_height.json'))
+        glb_stage.again(os.replace, os.path.join(out, m + '_height.json') + '.part', os.path.join(out, m + '_height.json'))
 
 
 def over_neighbour_pass(out, manifest, maps_, mids, log=print):
@@ -9176,9 +9206,9 @@ def water_then_walls(out, mids, log=print, step=lambda name: None):
         step('water pass')
         water_pass(out, log=print, mids=mids)
         late_bare.run(out, mids, world(), log=log)      # route12-bridge-end: the LAST pass that changes a map's files (late_bare.py); the walls read the scenes, not the holes
+        far_reach.run(out, mids, world(), log=log)      # F4 (BUG-7ea60fd9): how far the model's land goes past each edge, into the height file
         step('walls')
         write_walls(out, mids, log=log)
-    finish_stopped(log)
 
 
 def water_pass(out, log=print, mids=None):
@@ -9231,7 +9261,7 @@ def water_pass(out, log=print, mids=None):
     def save():
         with open(path + '.part', 'w', encoding='utf-8') as fh:
             json.dump(manifest, fh, indent=1)
-        os.replace(path + '.part', path)
+        glb_stage.again(os.replace, path + '.part', path)
     save()      # ahead of the last step: its error never costs the list of the maps the run made
 
     def towns(unit):
@@ -9358,7 +9388,7 @@ def in_whole_order(out, order):
     ordered.update({k: held[k] for k in order if k in held})
     with open(path + '.order', 'w', encoding='utf-8') as fh:      # written whole, then put in place: a stop here never cuts the list short
         json.dump(ordered, fh, indent=1)
-    os.replace(path + '.order', path)
+    glb_stage.again(os.replace, path + '.order', path)
 
 
 def keep_entries(base, made):
@@ -9380,6 +9410,29 @@ def map_files(out, mid):
         if named and os.path.exists(os.path.join(out, os.path.basename(named))):
             found.add(os.path.basename(named))
     return sorted(found)
+
+
+def hold_maps(out, held, mids):
+    """The files of `mids` kept in `held` before they are cleared, for a map whose part stops (`put_back_stopped`)."""
+    shutil.rmtree(held, ignore_errors=True)
+    for mid in mids:
+        os.makedirs(os.path.join(held, mid))
+        for f in stopped.owned(out, mid, MAPS):      # every file of the map, its water, bank and foam too
+            glb_stage.again(shutil.copy2, os.path.join(out, f), os.path.join(held, mid, f))
+
+
+def put_back_stopped(out, held, mids, log=print):
+    """A map of `mids` (its part stopped) stays as it was: its files were cleared before the parts while its scenery.json entry went on naming them, and Setup
+    copies `out` into the game after a run that only stopped maps (exit 3). What the stopped part left of it goes, the held files come back."""
+    for mid in mids:
+        kept = os.path.join(held, mid)
+        if not os.path.isdir(kept):
+            continue
+        for f in stopped.owned(out, mid, MAPS):
+            remove_when_free(os.path.join(out, f))
+        for f in os.listdir(kept):
+            glb_stage.again(shutil.copy2, os.path.join(kept, f), os.path.join(out, f))
+        log(f'field: {mid} stopped: its files are as they were before this run')
 
 
 def remove_when_free(path, tries=120, pause=0.25):
@@ -9421,7 +9474,7 @@ def add_roof_heights(out, mid):
     heights['buildings'] = [list(b) for b in boxes]
     with open(path + '.part', 'w') as f:
         json.dump(heights, f)
-    os.replace(path + '.part', path)
+    glb_stage.again(os.replace, path + '.part', path)
 
 
 def cover_model_walls_and_bodies(mid, fm, maps, heights, mat_tris, cave, log=print):
@@ -9470,7 +9523,7 @@ def released_body_cover(out, fms, log=print):
             heights['cover'][z][x] = 1.0
         with open(path + '.part', 'w') as fh:
             json.dump(heights, fh)
-        os.replace(path + '.part', path)
+        glb_stage.again(os.replace, path + '.part', path)
         log(f'{mid}: {len(cells)} blocked stone cell(s) of a building body FireRed has more of than Let\'s Go draws get no cube: {cells}')
 
 
@@ -9662,6 +9715,9 @@ def main(romfs, out, work, only=None, log=print):
                     water_then_walls(out, left, log=log, step=timeline.to)
                     in_whole_order(out, whole)
                 finish_keys(out, romfs, maps_)
+                if stopped.STOPPED:      # the report and exit 3 are behind the keys: left ahead of them, the passes stayed marked unended and the next run made every map again
+                    timeline.end()
+                    finish_stopped(log)
                 timeline.end()
                 return
             named, readers = update_plan(out, named, whole, maps_)
@@ -9700,6 +9756,7 @@ def main(romfs, out, work, only=None, log=print):
                 released_cut_cards(out, Models(romfs, work), log=lambda *a: print(*a, flush=True))
                 released_tree_cut_in_workers(out, romfs, work, world(), log=lambda *a: print(*a, flush=True))
                 released_bank_end(out, log=lambda *a: print(*a, flush=True))      # pallet-bank-end
+                released_shared_rock(out, world(), log=lambda *a: print(*a, flush=True))      # kanto-steps
                 # The released importer writes its pictures as PNG with no chain: they are written again with their chains and ramps clamped, as
                 # every other picture of the game (mips.py, row scenery-textures-decoded); nothing else of the released files changes.
                 for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
@@ -9727,7 +9784,9 @@ def main(romfs, out, work, only=None, log=print):
         if named:
             # The maps made here start empty as in a whole run, after the released importer's hashing (which reads every file the manifest names).
             # A reader's files are held instead (Cascade.hold) and cleared only when it is made.
-            for f in clear_maps(out, [m for m in (cascade.named if cascade else named) if not MAPS.get(m, {}).get('released')]):
+            clearing = [m for m in (cascade.named if cascade else named) if not MAPS.get(m, {}).get('released')]
+            hold_maps(out, os.path.join(work, 'held-maps'), clearing)
+            for f in clear_maps(out, clearing):
                 print(f'field: {f} is made again', flush=True)
             map_keys.forget(out, cascade.named if cascade else named)      # a map made again never keeps the key of its old files, whatever stops the run
         # Each part in a process of its own: the run's memory grew with every map and went over 6 GB once Vermilion's three routes
@@ -9759,6 +9818,7 @@ def main(romfs, out, work, only=None, log=print):
             if cascade:
                 cascade.finish()
             field_parts.finish_collecting(lambda mid, text: stopped.STOPPED.append((mid, 'parts', text)))      # the maps a part stopped: said with the others' at the end, exit 3
+            put_back_stopped(out, os.path.join(work, 'held-maps'), [m for m, step, _ in stopped.STOPPED if step == 'parts'])
             made = made_maps(named, cascade, released_ran)
             water_then_walls(out, passes_over(out, made), log=log, step=timeline.to)      # the maps made here: the others' walls are the folder's (made_maps); walls after the wet rules
             if cascade:
@@ -9767,6 +9827,9 @@ def main(romfs, out, work, only=None, log=print):
             if whole:
                 in_whole_order(out, whole)
             finish_keys(out, romfs, maps_, made)      # the one-part run keys its maps as the several-part run does
+            if stopped.STOPPED:      # the report and exit 3 are behind the keys: left ahead of them, the passes stayed marked unended and the next run made every map again
+                timeline.end()
+                finish_stopped(log)
             timeline.end()
             return
         # Several parts at once (0.17.2): see field_parts.py. The released maps' walls first; each part writes the walls of its own maps.
@@ -9793,6 +9856,7 @@ def main(romfs, out, work, only=None, log=print):
         if cascade:
             cascade.finish()
         field_parts.finish_collecting(lambda mid, text: stopped.STOPPED.append((mid, 'parts', text)))      # the maps a part stopped: said with the others' at the end, exit 3
+        put_back_stopped(out, os.path.join(work, 'held-maps'), [m for m, step, _ in stopped.STOPPED if step == 'parts'])
         # each part wrote the walls of its own maps before this water pass: written again over the maps made, now that the wet rules have edited their scenes
         water_then_walls(out, passes_over(out, made_maps(named, cascade, released_ran)), log=log, step=timeline.to)
         if cascade:
@@ -9801,6 +9865,9 @@ def main(romfs, out, work, only=None, log=print):
         if whole:
             in_whole_order(out, whole)
         finish_keys(out, romfs, maps_, made_maps(named, cascade, released_ran))
+        if stopped.STOPPED:      # the report and exit 3 are behind the keys: left ahead of them, the passes stayed marked unended and the next run made every map again
+            timeline.end()
+            finish_stopped(log)
         timeline.end()
         return
     maps = world()

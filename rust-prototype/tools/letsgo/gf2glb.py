@@ -1618,6 +1618,12 @@ def split_by_squares(xz, squares):
     return inside, outside
 
 
+def lay_skips(gi, own, gone, flagged, cuts, opened):
+    """The faces of group `gi` the laid ground leaves alone (`lay_ground_faces`' `skip`): every face of a building's group (`own`, `building_groups`: a
+    flight of steps is never ground, to the cut or to the laying, which drops what lies over it), and a face that is gone or already re-cut."""
+    return lambda pi, t, tri: gi in own or tri[0] in gone or (pi, t) in flagged or (pi, t) in cuts or (pi, t) in opened
+
+
 def lay_ground_faces(polys, names, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old, lay, skip):
     """paving-holes-laid: a paving or stone face (material `lay['ground'](name)`, normal y of at least `lay['up']`, not `skip(poly index, first index, corners)`)
     that lies over laid ground (`lay['squares']`, model units) is cut at every laid sample's lines, all its pieces kept; a vertex strictly inside the laid ground
@@ -1625,12 +1631,12 @@ def lay_ground_faces(polys, names, pos, nrm, colr, uv_ext, col_ext, src_cols, n_
     index): [triangles of vertex ids]}; `pos` gets the new vertices (and the moved heights)."""
     bounds = square_bounds(lay['squares'])
     ground_v, other_v = set(), set()
-    for poly, name in zip(polys, names):
-        (ground_v if lay['ground'](name) else other_v).update(poly['faces'])
+    for poly in polys:      # `names` are the model's materials, in their own order: a face list names its own by its number
+        (ground_v if lay['ground'](names[poly['material']]) else other_v).update(poly['faces'])
     touched, opened = set(), {}
     layer = lay.get('layer')      # G2: (x, z) -> the height of the face that is the ground there; only it is laid, what lies over it goes
-    for pi, (poly, name) in enumerate(zip(polys, names)):
-        if not lay['ground'](name):
+    for pi, poly in enumerate(polys):
+        if not lay['ground'](names[poly['material']]):
             continue
         f = poly['faces']
         for t in range(0, len(f) - 2, 3):
@@ -1671,6 +1677,19 @@ def lay_ground_faces(polys, names, pos, nrm, colr, uv_ext, col_ext, src_cols, n_
         if y is not None:
             pos[v] = (pos[v][0], y, pos[v][2])
     return opened
+
+
+def cut_owners(owner, polys, n_old, opened, face_cuts, cuts):
+    """`owner` (crown_owners) with the corners the cuts added to a crown's faces: each hangs from the trunk its face's old corners hang from."""
+    out = dict(owner)
+    for faces in (opened, face_cuts, cuts):
+        for (pi, t), tris in faces.items():
+            trunk = next((owner[v] for v in polys[pi]['faces'][t:t + 3] if v in owner), None)
+            if trunk is None:
+                continue
+            for tri in tris:
+                out.update((v, trunk) for v in (tri[0] if faces is cuts else tri) if v >= n_old)
+    return out
 
 
 def clip_below(ys, line):
@@ -1894,7 +1913,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         else:
             g.j['nodes'][b['parent']].setdefault('children', []).append(i)
     skipped = set()
-    own = building_groups(bones, m['groups'], m['meshes'], m['materials']) if (open_cut or card_over) else set()
+    own = building_groups(bones, m['groups'], m['meshes'], m['materials']) if (open_cut or card_over or lay) else set()
     for gi, grp in enumerate(m['groups']):
         bone = bones[grp['bone']] if grp['bone'] < len(bones) else None
         if bone and not sky and bone['name'].startswith('sky'):
@@ -2312,7 +2331,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         if lay is not None and lay['squares']:
             # paving-holes-laid (lay_ground_faces): the paving over laid ground is cut at every laid sample's lines and laid on the walked height
             opened.update(lay_ground_faces(mesh['polys'], [mt['name'] or '' for mt in m['materials']], pos, nrm, colr, uv_ext, col_ext, src_cols, n_old, lay,
-                                           lambda pi, t, tri: tri[0] in gone or (pi, t) in flagged or (pi, t) in cuts or (pi, t) in opened))
+                                           lay_skips(gi, own, gone, flagged, cuts, opened)))
         if stones is not None:
             # maps-one-by-one-ground (hole_lay.stone_lay): the road's stepping stones stay over the ground the game redraws
             opened.update(lay_ground_faces(mesh['polys'], [mt['name'] or '' for mt in m['materials']], pos, nrm, colr, uv_ext, col_ext, src_cols, n_old, stones,
@@ -2477,6 +2496,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         # `crowns` False (a battle arena): no fill and no census reads this file's trees, and an arena's trees are not laid out as a field's batched
         # forest is (btl_N_grass mesh 18 has crown parts with no trunk of their class): asking would stop the import for nothing.
         owner = crown_owners(m, mesh, f'{os.path.basename(mdl_path)} mesh {grp["mesh"]}') if crowns else {}
+        if owner:
+            owner = cut_owners(owner, mesh['polys'], n_old, opened, face_cuts, cuts)
         if owner or (source is not None and source['owner']):      # (the whole mesh's crowns are named even where the kept parts hold none)
             # standing_glb reads the owners back (a fill's seat, the census): the POSITION accessor every primitive shares keeps the file's
             # vertex numbers.

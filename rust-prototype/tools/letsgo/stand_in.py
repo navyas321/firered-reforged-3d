@@ -9,6 +9,7 @@ import os
 import re
 import statistics
 
+import cave_marks
 import hole_outline
 
 # SV-1: FireRed's own list of the Sevii map sections (pret/pokefirered src/region_map.c:527, sSeviiMapsecs: the three Sevii region
@@ -210,16 +211,33 @@ def rock_thing(fm, x, z):
 # are the plain floor of Rock Tunnel and Diglett's entrances.
 PATCHES = {'altering_cave': (755, 756, 757, 760, 761, 763, 764, 765, 768, 771, 772, 773),
            'tanoby_key': (647, 702, 703, 706, 763, 765, 768, 769, 772)}
+# cave-floor-marks: the pale square and ring floors of the Dotted Hole and Ruby Path and Lost Cave's yellow sand, the same numbers in three tile sets
+PATCH_TILES = frozenset((755, 756, 757, 760, 761, 763, 764, 765, 768, 769, 771, 772, 773))
+PATCH_SETS = ('secondary/navel_rock', 'secondary/mt_ember', 'secondary/cave')
+PATCH_MIDDLE = 764       # the tile of such a patch that is all patch: its colour is the patch's
 
 
 def floor_patch(fm, x, z):
-    """Whether the walked cell is a floor patch."""
-    metatile = fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff
-    return fm['tiles'][z][x] != 'X' and metatile >= 640 and metatile in PATCHES.get(fm.get('id'), ())
+    """Whether the walked cell is a floor patch: one of the maps of PATCHES, or a patch tile of a tile set of PATCH_SETS where such tiles are the smaller part of
+    the floor (a patch is laid on a floor; where they cover most of it they are the floor)."""
+    w = len(fm['tiles'][0])
+    metatile = fm['cells'][z * w + x] & 0x3ff
+    if fm['tiles'][z][x] == 'X' or metatile < 640:
+        return False
+    if metatile in PATCHES.get(fm.get('id'), ()):
+        return True
+    # a Sevii cave: Mt. Moon and Victory Road draw these numbers too, and their floors are Let's Go's own
+    if fm.get('id') in PATCHES or not is_sevii(fm) or metatile not in PATCH_TILES or (fm.get('tilesets') or [None, None])[1] not in PATCH_SETS:
+        return False
+    walked = [fm['cells'][j * w + i] & 0x3ff for j, row in enumerate(fm['tiles']) for i, ch in enumerate(row) if ch != 'X']
+    return 2 * sum(m in PATCH_TILES for m in walked) < len(walked)
 
 
 def made_rock(fm, x, z):
-    """The stone a made cave stands on a blocked cell: FireRed's boulder or rubble, or a boulder for a rock that stands free (no blocked cell beside it), or None."""
+    """The stone a made cave stands on a blocked cell: FireRed's braille plate, its boulder or rubble, or a boulder for a rock that stands free (no blocked cell
+    beside it), or None."""
+    if fm['tiles'][z][x] == 'X' and (x, z) in cave_marks.braille_cells(fm):
+        return 'plate'
     free = fm.get('lone_rocks') and fm['tiles'][z][x] == 'X' and all(
         0 <= z + dz < len(fm['tiles']) and 0 <= x + dx < len(fm['tiles'][0]) and fm['tiles'][z + dz][x + dx] != 'X' for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))
     return rock_thing(fm, x, z) or ('boulder' if free else None)
@@ -338,7 +356,7 @@ def spring_rim_picture(dst):
         for x in range(64):
             if y % 32 < 2 or (x + 16 * (y // 32)) % 32 < 2:
                 out.putpixel((x, y), joint)
-    out.save(dst)
+    save_picture(out, dst)
     return dst
 
 
@@ -1165,6 +1183,33 @@ def picture_size(path):
         return im.size
 
 
+def is_strip(path):
+    """Rule P's strip: a picture three or more times wider than high (a cliff's side picture)."""
+    wide, high = picture_size(path)
+    return wide >= 3 * high
+
+
+def up_picture(measured, faces, looks, kind, dest):
+    """top-strip: the picture for a face that looks up (`kind`: 'top' or 'ledge') of a made cliff, written to `dest`, and the material it is of. `looks[kind]`'s
+    where that is no strip; else the donor's soil band, else its floor, the first that is no strip (Road007's cliff top is 512 by 128, and route7 stopped on it);
+    where every one is a strip, a square cut out of the middle of the first."""
+    first = None
+    for material in (looks[kind], looks.get('ledge'), looks.get('floor')):
+        path = material and material_picture(measured, material, dest)
+        if not path:
+            continue
+        if not os.path.exists(path) or not is_strip(path):      # (rule P reads the files that are there)
+            return path, material
+        first = first or material
+    if first is None:
+        return None, looks[kind]
+    path = material_picture(measured, first, dest)
+    wide, high = picture_size(path)
+    left = (wide - high) // 2
+    save_picture(picture_rgba(path).crop((left, 0, left + high, high)), dest)
+    return dest, first
+
+
 def write_steps(out, fm, ground, colour=None):
     """BUG-9f535b9a on Let's Go's own maps: the treads of `rock_steps` as stone blocks down to the ground, one glb at `out`; how many (none: no file)."""
     treads, _ = rock_steps(fm, ground)
@@ -1282,7 +1327,7 @@ def step_faces(fm, ground, rock, rate, work):
         faces.update(floor_greystep=treads, greyfront=fronts, floor_nose=noses)
         for kind, rgb in (('floor_greystep', STEP_GREY), ('greyfront', STEP_GREY), ('floor_nose', STEP_WHITE)):
             png = os.path.join(work, 'step_%s.png' % kind)
-            Image.new('RGB', (16, 16), rgb).save(png)
+            save_picture(Image.new('RGB', (16, 16), rgb), png)
             pictures[kind], rates[kind] = png, 1.0
     return faces, pictures, rates
 

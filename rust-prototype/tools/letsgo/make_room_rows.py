@@ -68,6 +68,8 @@ def generate(maps, hand_rows, rules):
                 if letsgo is None:
                     continue
                 made = row(src, letsgo, rule['building'], rule['id'], rule.get('turned'), roof=src in rule.get('roof', ()))
+                if src in rule.get('wall_tint', {}):
+                    made['wall_tint'] = rule['wall_tint'][src]     # FireRed's colour of the wall, over the model's picture
             if made:
                 break
         if made is None:

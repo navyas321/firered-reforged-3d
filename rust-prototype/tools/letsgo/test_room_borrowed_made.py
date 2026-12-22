@@ -219,7 +219,7 @@ def test_a_flight_has_smooth_sides_not_a_saw_tooth(tmp_path):
         off = max(abs(y - (ya + (yb - ya) * (z - za) / (zb - za))) for z, y in top.items())
         assert off < 1e-3, (maker.__name__, off, sorted(top.items()))
         tone = {m["name"]: sum(m["pbrMetallicRoughness"]["baseColorFactor"][:3]) for m in j["materials"]}
-        assert tone["treads"] > tone["sides"] + 0.3, tone
+        assert tone["treads"] > tone["glass" if "glass" in tone else "sides"] + 0.3, tone      # (an escalator's sides are glass, rooms rule 1)
 
 
 def test_the_ss_anne_kitchens_counter_is_a_closed_cabinet_not_a_loose_top(tmp_path):
@@ -237,12 +237,12 @@ def test_the_ss_anne_kitchens_counter_is_a_closed_cabinet_not_a_loose_top(tmp_pa
     assert lo[1] == 0.0 and hi[1] > 0.6 and hi[0] - lo[0] > 0.9 and hi[2] - lo[2] > 0.7, (lo, hi)
 
 
-def test_every_gate_flight_is_the_one_plan_the_piece_is_made_for_and_the_table_makes_it():
+def test_every_gate_flight_is_the_one_plan_and_takes_the_rooms_own_flight():
     t = table()
     plans = json.load(open(os.path.join(PROTO, "room-plans.json"), encoding="utf-8"))
     plans = plans.get("rooms", plans)
     for room in GATES:
-        assert rooms.made_how(t, room, "stairs up") == "stairs_up", room
+        assert rooms.made_how(t, room, "stairs up") is None and "stairs up" in rooms.STAIRS_CUT[room], (room, "its own flight, no made row")
         here = [p for p in plans[room] if p["kind"] == "stairs up"]
         assert len(here) == 1 and here[0]["side"] == "west" and here[0]["size"] == [3.0, 5.0] and len(here[0]["cells"]) == 6, (room, here)
 

@@ -477,10 +477,10 @@ fn ride_step(
                     return;
                 };
                 let model = models::spawn(c, catalog, &key, models::Role::Sheet, ORIGIN);
-                c.entity(model).insert(Transform::from_translation(ORIGIN).with_scale(Vec3::splat(mount)));
+                c.entity(model).try_insert(Transform::from_translation(ORIGIN).with_scale(Vec3::splat(mount)));
                 sheet.model = Some(model);
                 let red = models::spawn(c, catalog, "red", models::Role::Sheet, ORIGIN);
-                c.entity(red).insert(Transform::from_translation(ORIGIN + Vec3::Y * lift));
+                c.entity(red).try_insert(Transform::from_translation(ORIGIN + Vec3::Y * lift));
                 sheet.rider = Some(red);
                 sheet.log.push(format!("{key}: mount at {mount:.3} of its drawn size, rider at 1, raised {lift:.3} m"));
                 sheet.since = 0.;

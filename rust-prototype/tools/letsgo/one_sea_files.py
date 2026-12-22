@@ -8,9 +8,11 @@ files' own water and no sheet."""
 import collections
 import hashlib
 import json
+import math
 import os
 import struct
 
+import gf2glb
 import glb_stage
 import harbour_rules
 import low_over_walked
@@ -117,6 +119,87 @@ def _sea_water(material):
     return scenery_kinds.kind(material) == 'water' and not scenery_kinds.is_sea_rock(material)
 
 
+SHORE_TOP = 0.06      # the highest a shore's ground in the bank's material stands: the land is walked at 0
+
+
+def _put(path, j, b, start):
+    b.extend(b'\0' * ((4 - (len(b) - start) % 4) % 4))
+    j['buffers'][0]['byteLength'] = len(b) - start
+    js = json.dumps(j, separators=(',', ':')).encode()
+    js += b' ' * ((4 - len(js) % 4) % 4)
+    binary = bytes(b[start:])
+    head = struct.pack('<II', len(js), 0x4E4F534A) + js
+    glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, 12 + len(head) + 8 + len(binary)) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+
+
+def _rows(j, b, start, i):
+    """Any accessor's rows (colours are four wide, which `harbour_rules._accessor` does not read)."""
+    a = j['accessors'][i]
+    v = j['bufferViews'][a['bufferView']]
+    comp = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[a['type']]
+    fmt = '<%d%s' % (comp, {5126: 'f', 5125: 'I', 5123: 'H', 5121: 'B', 5122: 'h', 5120: 'b'}[a['componentType']])
+    size = struct.calcsize(fmt)
+    off = start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
+    return [struct.unpack_from(fmt, b, off + k * v.get('byteStride', size)) for k in range(a['count'])]
+
+
+def trim_shore(path, wet, banks):
+    """BUG-2c5fff1e: the land ends where its bank stands. A model's ground in one of the bank's own materials (`banks`) reaches past the land over
+    the sea cells `wet` and hangs there as flat wedges: the part over them is cut away, exactly on the cell lines (the sides, which stand, stay).
+    How many triangles were cut."""
+    j, b, start = harbour_rules._read(path)
+    b = bytearray(b)
+    cut = 0
+    for i, m in list(low_over_walked._nodes(j)):
+        mesh = j['meshes'][j['nodes'][i]['mesh']]
+        for p in mesh['primitives']:
+            mat = j['materials'][p['material']].get('name', '').split('|')[0] if 'material' in p else ''
+            if mat not in banks or 'indices' not in p:
+                continue
+            data = bytes(b)
+            attrs = {k: _rows(j, data, start, a) for k, a in p['attributes'].items()}
+            pos = attrs['POSITION']
+            idx = [k[0] for k in _rows(j, data, start, p['indices'])]
+            at = [[r[0] * q[0] + r[1] * q[1] + r[2] * q[2] + r[3] for r in (m[0], m[1], m[2])] for q in pos]
+            new = {k: list(v) for k, v in attrs.items()}
+            out, here = [], 0
+            for t in range(0, len(idx) - 2, 3):
+                ks = idx[t:t + 3]
+                tri = [at[k] for k in ks]
+                u, v = [[tri[n][a] - tri[0][a] for a in range(3)] for n in (1, 2)]
+                normal = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+                flat = abs(normal[1]) >= 0.5 * math.sqrt(sum(c * c for c in normal)) > 0
+                near = []
+                if flat and all(SEA + NEAR < q[1] <= SHORE_TOP for q in tri):
+                    xs, zs = [q[0] for q in tri], [q[2] for q in tri]
+                    near = [(x - 0.5, x + 0.5, z - 0.5, z + 0.5) for x in range(math.floor(min(xs) + 0.5), math.floor(max(xs) + 0.5) + 1)
+                            for z in range(math.floor(min(zs) + 0.5), math.floor(max(zs) + 0.5) + 1) if (x, z) in wet]
+                pieces, changed = gf2glb.cut_outside_squares([(q[0], q[2]) for q in tri], near) if near else (None, False)
+                if not changed:
+                    out += ks
+                    continue
+                here += 1
+                for part in pieces:
+                    first = len(new['POSITION'])
+                    for ws in part:
+                        ws = [float(w) for w in ws]
+                        for name, rows in attrs.items():
+                            floats = j['accessors'][p['attributes'][name]]['componentType'] == 5126
+                            new[name].append(wet_rules._mix(rows, ks, ws, normal=name == 'NORMAL', floats=floats))
+                    for n in range(1, len(part) - 1):
+                        out += [first, first + n, first + n + 1]
+            if not here:
+                continue
+            cut += here
+            p['attributes'] = {k: wet_rules._append(j, b, start, v, p['attributes'][k]) for k, v in new.items()}
+            if not out:
+                out = [0, 0, 0]
+            p['indices'] = wet_rules._append(j, b, start, [(k,) for k in out], None, indices=True)
+    if cut:
+        _put(path, j, b, start)
+    return cut
+
+
 def drop_file(path, carrier=False, stays=frozenset()):
     """Takes the sea's water triangles out of one glb (`carrier`: one of them stays with no area, for the look; `stays`: the cells whose water is not
     the sea); how many went."""
@@ -165,14 +248,27 @@ def drop_file(path, carrier=False, stays=frozenset()):
         else:
             j['meshes'][nd['mesh']] = mesh
     if gone:
-        b.extend(b'\0' * ((4 - (len(b) - start) % 4) % 4))
-        j['buffers'][0]['byteLength'] = len(b) - start
-        js = json.dumps(j, separators=(',', ':')).encode()
-        js += b' ' * ((4 - len(js) % 4) % 4)
-        binary = bytes(b[start:])
-        head = struct.pack('<II', len(js), 0x4E4F534A) + js
-        glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, 12 + len(head) + 8 + len(binary)) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+        _put(path, j, b, start)
     return gone
+
+
+def _trim_shores(entry, out, fm, sea):
+    paths = {os.path.join(out, os.path.basename(e['path'])): e for e in entry.get('scenes', [])}
+    bank = next((f for f in paths if f.endswith('_bank.glb') and os.path.exists(f)), None)
+    if not bank:
+        return 0
+    banks = {m.split('|')[0] for m in harbour_rules.material_names(bank)}
+    wet = {tuple(c) for c in sea['cells']} & {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'W'}
+    total = 0
+    for f, e in paths.items():
+        if not f.endswith('.glb') or f.endswith(('_bank.glb', '_bed.glb', '_foam.glb', '_water.glb')) or not os.path.exists(f):
+            continue
+        n = trim_shore(f, wet, banks)
+        if n:
+            total += n
+            with open(f, 'rb') as fh:
+                e['sha256'] = hashlib.sha256(fh.read()).hexdigest()
+    return total
 
 
 def apply(out, entry, fm, maps, log=print, mid=''):
@@ -195,7 +291,7 @@ def apply(out, entry, fm, maps, log=print, mid=''):
             heights.pop('sea', None)
         with open(hpath + '.part', 'w', encoding='utf-8') as fh:
             json.dump(heights, fh)
-        os.replace(hpath + '.part', hpath)
+        glb_stage.again(os.replace, hpath + '.part', hpath)
     if not got:
         return 0
     total = 0
@@ -208,6 +304,9 @@ def apply(out, entry, fm, maps, log=print, mid=''):
             total += n
             with open(f, 'rb') as fh:
                 e['sha256'] = hashlib.sha256(fh.read()).hexdigest()
+    trimmed = _trim_shores(entry, out, fm, got[0])
+    if trimmed:
+        log('%s: shore: %d ground triangle(s) in the bank\'s material end at the bank' % (mid, trimmed))
     if total:
         log('%s: one sea: %d sea triangle(s) left to the game\'s one sheet' % (mid, total))
     return total

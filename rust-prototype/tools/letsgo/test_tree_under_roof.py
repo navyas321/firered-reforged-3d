@@ -82,3 +82,18 @@ def test_a_crown_is_cut_with_its_trunk_whatever_way_its_middle_rounds():
     other = (raw[0][0], raw[0][1], (9, 10, 11))
     scenery_kinds.standing_pieces(drawn + [other], lambda v: cols[0][v], {3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0})      # the step that stopped the import
     assert drawn == [], 'the crown goes with its trunk'
+
+
+def test_the_part_of_a_crown_inside_a_house_is_cut_though_the_trunk_stands_at_its_wall():
+    """BUG-79e5141d, third round: Route 8's tree (11.3, 2.0) stands at the gate's west wall, so it is not wholly under the roof, and its leaves hung inside the
+    doorway. The triangles under the roof and well inside its edge go; those outside the wall, under the eave or above the roof stay."""
+    fm = {'tiles': ['X' * 12] * 12, 'behaviors': [0] * 144}
+    md = {'shift': {}, 'root': [0.0, 0.0]}
+    trim = set()
+    inside, outside = ((4.0, 3.0, 6.0), (4.4, 2.0, 6.0), (3.6, 2.0, 6.0)), ((0.8, 3.0, 6.0), (1.2, 2.0, 6.0), (0.4, 2.0, 6.0))
+    eave, above = ((2.1, 3.0, 6.0), (2.2, 2.0, 6.0), (2.0, 2.0, 6.0)), ((4.0, 9.0, 6.0), (4.4, 8.0, 6.0), (3.6, 8.0, 6.0))
+    trunk = _part('t', 'tree', 'tree_miki', [((2.0, 0.0, 6.0), (2.2, 1.5, 6.0), (1.8, 1.5, 6.0))])
+    crown = _part('c', 'tree', 'tree001_newsha1', [inside, outside, eave, above])
+    crown['centre'] = (2.0, 6.0)
+    F.tree_fits(md, [trunk, crown, STORE], fm, lambda x, z: 0.0, lambda s: None, 'route8', lambda t: 0.0, trim)
+    assert trim == {area_rules.tri_key(4.0 / F.SCALE, 6.0 / F.SCALE, 3.0 / F.SCALE)}

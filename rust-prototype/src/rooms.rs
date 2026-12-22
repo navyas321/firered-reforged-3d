@@ -135,6 +135,8 @@ pub struct Room {
     pub scene: bool,
     /// room-low-blocks (c): a room with no ceiling and no back wall (a roof): every wall cell is a parapet, never a full-height wall.
     pub roof: bool,
+    /// trainer-tower-roof-block (BUG-2f7c85f3): what the walls' picture is multiplied by (linear), where FireRed draws them another colour than Let's Go's.
+    pub wall_tint: Option<[f32; 3]>,
 }
 
 #[derive(Clone, Debug)]
@@ -160,7 +162,7 @@ fn parse_rooms(text: &str) -> Rooms {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|r| Room { map: s(&r["map"]), letsgo: s(&r["letsgo"]), building: s(&r["building"]), status: s(&r["status"]), released: r["released"].as_bool().unwrap_or(false), turned: r["turned"].as_bool().unwrap_or(false), scene: r["scene"].as_bool().unwrap_or(false), roof: r["roof"].as_bool().unwrap_or(false), bare: r["bare"].as_array().into_iter().flatten().map(|c| Cell(c[0].as_i64().unwrap_or(-1) as i32, c[1].as_i64().unwrap_or(-1) as i32)).collect() })
+        .map(|r| Room { map: s(&r["map"]), letsgo: s(&r["letsgo"]), building: s(&r["building"]), status: s(&r["status"]), released: r["released"].as_bool().unwrap_or(false), turned: r["turned"].as_bool().unwrap_or(false), scene: r["scene"].as_bool().unwrap_or(false), roof: r["roof"].as_bool().unwrap_or(false), wall_tint: r["wall_tint"].as_array().map(|c| [0, 1, 2].map(|i| c.get(i).and_then(|v| v.as_f64()).unwrap_or(1.) as f32)), bare: r["bare"].as_array().into_iter().flatten().map(|c| Cell(c[0].as_i64().unwrap_or(-1) as i32, c[1].as_i64().unwrap_or(-1) as i32)).collect() })
         .collect();
     let corrections = v["corrections"]
         .as_array()
@@ -571,6 +573,57 @@ fn island_groups(map: &Map, plan: &Plan, lines: bool) -> Vec<(Vec<Cell>, bool)> 
         }
     }
     out
+}
+
+/// silph-fountains (BUG-2969836b): how wide a fountain pool's rim is, in cells.
+pub const POOL_RIM: f32 = 0.2;
+
+/// The cells of a room's fountain pools: every cell of its `fountain` pieces. They are drawn as one basin (water and one rim), not as a
+/// piece on each run.
+pub fn basin_cells(plan: &Plan) -> Vec<Cell> {
+    let mut seen = HashSet::new();
+    plan.pieces.iter().filter(|p| p.kind == "fountain").flat_map(|p| p.cells.iter().copied()).filter(|&c| seen.insert(c)).collect()
+}
+
+/// One rim round the whole pool: a strip `POOL_RIM` wide inside every side of a pool cell that has no pool cell beyond it, and a square in
+/// the corner of a cell whose two neighbours are pool and whose diagonal is not (the inner corner of a step). Cells side by side have
+/// nothing between them, and no two rects overlap.
+pub fn basin_rim(cells: &[Cell]) -> Vec<Rect> {
+    let set: HashSet<Cell> = cells.iter().copied().collect();
+    let mut out = Vec::new();
+    for &c in cells {
+        let r = Rect::of_cell(c);
+        let open = |x: i32, z: i32| !set.contains(&c.offset(Cell(x, z)));
+        let (north, south) = (open(0, -1), open(0, 1));
+        if north {
+            out.push(Rect { lo: r.lo, hi: [r.hi[0], r.lo[1] + POOL_RIM] });
+        }
+        if south {
+            out.push(Rect { lo: [r.lo[0], r.hi[1] - POOL_RIM], hi: r.hi });
+        }
+        // The sides along z end where the strips along x begin, so no two rects overlap.
+        let z0 = if north { r.lo[1] + POOL_RIM } else { r.lo[1] };
+        let z1 = if south { r.hi[1] - POOL_RIM } else { r.hi[1] };
+        for (x, x0, x1) in [(-1, r.lo[0], r.lo[0] + POOL_RIM), (1, r.hi[0] - POOL_RIM, r.hi[0])] {
+            if open(x, 0) {
+                out.push(Rect { lo: [x0, z0], hi: [x1, z1] });
+            }
+            for z in [-1, 1] {
+                if !open(x, 0) && !open(0, z) && open(x, z) {
+                    let (y0, y1) = if z < 0 { (r.lo[1], r.lo[1] + POOL_RIM) } else { (r.hi[1] - POOL_RIM, r.hi[1]) };
+                    out.push(Rect { lo: [x0, y0], hi: [x1, y1] });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The cells of a fountain pool where FireRed draws a spouting jet's foot (Silph Co's metatile 0x3DF).
+pub fn basin_jets(map: &Map, cells: &[Cell]) -> Vec<Cell> {
+    let mut feet: Vec<Cell> = cells.iter().copied().filter(|&c| metatile(map, c) == ("secondary/silph_co".to_string(), 991)).collect();
+    feet.sort_by_key(|c| (c.0, c.1));
+    feet
 }
 
 /// harbor-rooms (2): where a room's water meets a wall. The water's sheet lies below the floor and the floor's cells step down to it
@@ -1734,6 +1787,8 @@ pub fn plan(map: &Map) -> Plan {
         // (0.18.0: a top is a blocked cell: the Hideout's spin arrows are open cells of one kind in two rows under a wall.)
         blocked(c)
             && !stacked(c)
+            // (FiveIsland's orange units stand under the wall: their upper row is the unit, not a top drawn on the wall)
+            && name(c) != Some("conveyor unit")
             && name(c).is_some_and(|n| name(below) == Some(n) && matches!(class(c), Some(Class::Piece | Class::Structure)))
             // S5: a stairs cell beside a warp is a step of the flight, never a top.
             && !(map.source.starts_with("SSAnne_") && name(c).is_some_and(|n| STAIRS.contains(&n)) && map.warps.iter().any(|w| w.source_index != LANE && (w.at.0 - c.0).abs() + (w.at.1 - c.1).abs() <= 1))
@@ -2222,6 +2277,16 @@ pub fn stands_free(drawn: &[WallBox], front: Side, rect: Rect) -> bool {
         let face = if way > 0. { b.rect.hi[axis] } else { b.rect.lo[axis] };
         b.height == WALL_HIGH && b.rect.lo[along] < rect.hi[along] - 0.01 && b.rect.hi[along] > rect.lo[along] + 0.01 && (face - rect.lo[axis]).abs() < 0.05
     })
+}
+
+/// BUG-c0f42b3f (the Rocket Hideout B3F): a thing hung flat where the only wall is a low block, hanging wholly above the block's top, hung in the air (the vent at
+/// 2.2 over a block 0.55 high). How far it comes down so that its top is the block's; 0 on a full wall, or where some of it is at the block's own height.
+pub fn hung_drop(drawn: &[WallBox], front: Side, rect: Rect, bottom: f32, top: f32) -> f32 {
+    if bottom > BLOCK_HIGH && stands_free(drawn, front, rect) {
+        top - BLOCK_HIGH
+    } else {
+        0.
+    }
 }
 
 /// A thing hung on the edge between the wall cell `wall` and the floor cell `room` beside it, facing the room.
@@ -2836,6 +2901,38 @@ mod tests {
         w.maps.iter().filter(|m| built(m)).collect()
     }
 
+    /// silph-fountains (BUG-2969836b): the Silph lobby's pool is one basin over all of FireRed's fountain cells, with one rim round it.
+    #[test]
+    fn the_silph_lobby_pool_is_one_basin_with_one_rim_round_it() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "SilphCo_1F").unwrap();
+        let p = plan(m);
+        let cells = basin_cells(&p);
+        assert!(cells.len() > 80, "the lobby's pool: {} cells", cells.len());
+        let set: HashSet<Cell> = cells.iter().copied().collect();
+        assert_eq!(set.len(), cells.len(), "each cell once");
+        // FireRed's two spouting jets (metatile 991 is a jet's foot): both stand in the pool.
+        assert_eq!(basin_jets(m, &cells), vec![Cell(14, 11), Cell(21, 11)]);
+        let rim = basin_rim(&cells);
+        let inside = |x: f32, z: f32| rim.iter().filter(|r| x > r.lo[0] && x < r.hi[0] && z > r.lo[1] && z < r.hi[1]).count();
+        for c in &cells {
+            let r = Rect::of_cell(*c);
+            let (mx, mz) = ((r.lo[0] + r.hi[0]) / 2., (r.lo[1] + r.hi[1]) / 2.);
+            assert_eq!(inside(mx, mz), 0, "no rim across the water at {c:?}");
+            for d in [Cell(1, 0), Cell(-1, 0), Cell(0, 1), Cell(0, -1)] {
+                // just inside the side: rim on an outer side, water on a side shared with another pool cell (no step per square)
+                let at = inside(mx + d.0 as f32 * (0.5 - POOL_RIM / 2.), mz + d.1 as f32 * (0.5 - POOL_RIM / 2.));
+                assert_eq!(at, usize::from(!set.contains(&c.offset(d))), "cell {c:?} side {d:?}");
+            }
+            for d in [Cell(1, 1), Cell(-1, 1), Cell(1, -1), Cell(-1, -1)] {
+                // the corner: rim where a side or the diagonal is open, once
+                let open = !set.contains(&c.offset(d)) || !set.contains(&c.offset(Cell(d.0, 0))) || !set.contains(&c.offset(Cell(0, d.1)));
+                let at = inside(mx + d.0 as f32 * (0.5 - POOL_RIM / 2.), mz + d.1 as f32 * (0.5 - POOL_RIM / 2.));
+                assert_eq!(at, usize::from(open), "cell {c:?} corner {d:?}");
+            }
+        }
+    }
+
     /// back-doorway-not-drawn (BUG-ea96b250): every back doorway stands on the face of its wall, and no ledge stands in that row before it or at its sides.
     #[test]
     fn every_back_doorway_reaches_the_floor_with_no_ledge_before_it() {
@@ -2897,6 +2994,8 @@ mod tests {
 
     #[test]
     fn a_roof_stands_on_its_tower() {
+        let tinted: Vec<&str> = rooms().rooms.iter().filter(|r| r.wall_tint.is_some()).map(|r| r.map.as_str()).collect();
+        assert_eq!(tinted, ["TrainerTower_Roof"], "FireRed's roof walls are olive");
         let w = world();
         let m = w.maps.iter().find(|m| m.source == "TrainerTower_Roof").expect("the roof");
         let p = plan(m);
@@ -2963,7 +3062,7 @@ mod tests {
     fn the_orange_units_and_the_fish_tanks_are_what_firered_draws() {
         let w = world();
         for (source, kind, cells) in [
-            ("FiveIsland_RocketWarehouse", "conveyor unit", &[(3, 4), (4, 3), (7, 2), (8, 2)][..]),
+            ("FiveIsland_RocketWarehouse", "conveyor unit", &[(3, 4), (4, 3), (7, 1), (7, 2), (8, 2)][..]),
             ("SilphCo_9F", "conveyor unit", &[(21, 15), (22, 16), (21, 17)]),
             ("VermilionCity_PokemonFanClub", "fish tank", &[(11, 5), (11, 8), (0, 6)]),
             ("Route5_PokemonDayCare", "fish tank", &[(0, 5)]),
@@ -3944,10 +4043,11 @@ mod tests {
             let (walls, raised) = standing_walls(m, drawn_walls(m, &p));
             (p, walls, raised)
         };
-        let (_, warehouse, _) = stood("FiveIsland_RocketWarehouse");
+        let (plan_of, warehouse, _) = stood("FiveIsland_RocketWarehouse");
         for x in 8..=13 {
-            // (the last cell is a thin upright, so its box is narrower than the cell)
-            let here: Vec<f32> = warehouse.iter().filter(|b| (b.rect.centre()[0] - x as f32).abs() < 0.5 && (b.rect.centre()[1] - 1.).abs() < 0.1).map(|b| b.height).collect();
+            // (where an orange unit stands on the lower row the wall is the row behind it; the last cell is a thin upright, so its box is narrower than the cell)
+            let row = if plan_of.pieces.iter().any(|q| q.kind == "conveyor unit" && q.cells.contains(&Cell(x, 1))) { 0.4 } else { 1. };
+            let here: Vec<f32> = warehouse.iter().filter(|b| (b.rect.centre()[0] - x as f32).abs() < 0.5 && (b.rect.centre()[1] - row).abs() < 0.1).map(|b| b.height).collect();
             assert!(!here.is_empty() && here.iter().all(|h| *h == WALL_HIGH), "cell ({x}, 1) beside the telephone is a low block: {here:?}");
         }
         for source in ["FourIsland_PokemonDayCare", "TwoIsland_JoyfulGameCorner"] {
@@ -6953,5 +7053,21 @@ mod rail_tests {
             }
         }
         assert_eq!(shut, 38);
+    }
+}
+
+#[cfg(test)]
+mod hung_drop_tests {
+    use super::*;
+
+    /// BUG-c0f42b3f: the Rocket Hideout's vent, hung at 2.2 where the wall behind it is a low block, came to stand in the air.
+    #[test]
+    fn a_thing_hung_over_a_low_block_comes_down_onto_it_and_one_on_a_full_wall_stays() {
+        let line = Rect { lo: [2.0, 6.5], hi: [3.0, 6.5] };
+        let wall = |height: f32| vec![WallBox { rect: Rect { lo: [2.0, 5.5], hi: [3.0, 6.5] }, height }];
+        let drop = hung_drop(&wall(BLOCK_HIGH), Side::South, line, 2.245, 2.795);
+        assert!((2.795 - drop - BLOCK_HIGH).abs() < 1e-5, "its top is the block's: {drop}");
+        assert_eq!(hung_drop(&wall(WALL_HIGH), Side::South, line, 2.245, 2.795), 0.0, "on a full wall it stays up");
+        assert_eq!(hung_drop(&wall(BLOCK_HIGH), Side::South, line, 0.3, 1.0), 0.0, "what reaches the block is not in the air");
     }
 }
