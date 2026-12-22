@@ -34,6 +34,7 @@ import glb_stage
 import gf2glb
 import glb_merge
 import harbour_rules
+import hole_outline
 import scenery_kinds
 import standing_glb
 import terrain
@@ -187,6 +188,42 @@ def pocket_cells(fm, level, walk):
     return out
 
 
+STEP_LIMIT = 0.3      # walked-steps-one-level: a step inside one walked cell's own ground, over this, is a fault where FireRed has no ledge or stair
+STEP_LONGEST = 0.7    # ... a drop bigger than this inside a cell is a wall or a pit FireRed built, kept
+STEP_SIDE = 0.15      # ... a walked neighbour lies on a side's level when its ground is within this of that side's
+
+
+def drop_cells(fm, samples, level, walk):
+    """walked-steps-one-level (Fuchsia's trench in front of the Center): a walked cell of plain ground whose own samples split in two groups with a gap of more than STEP_LIMIT
+    (and at most STEP_LONGEST) between them, with a walked neighbour on the high group's level and another on the low group's, takes the level halfway between them: the drop
+    is spread over the cell and the two borders it makes with its neighbours, each half as big (under STEP_LIMIT), where it was one step of the whole gap inside the cell.
+    A cave has none, and a cell with a behaviour of its own (stairs, a slope, a ledge) is kept. `samples` is {cell: its ground samples}, `level` {cell: their mean}.
+    -> {cell: (the halfway level, the walked neighbour on the high side)}"""
+    if fm.get('map_type') == 'MAP_TYPE_UNDERGROUND':
+        return {}
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    beh = fm.get('behaviors') or []
+    near = lambda c: ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1))
+    out = {}
+    for c in sorted(walk):
+        if c not in samples or (len(beh) == w * h and beh[c[1] * w + c[0]] not in PLAIN_BEHAVIOURS):
+            continue
+        q = sorted(samples[c])
+        if len(q) < 2:      # a cell with one ground sample has no drop inside it
+            continue
+        gap, at = max((b - a, i) for i, (a, b) in enumerate(zip(q, q[1:])))
+        if not STEP_LIMIT < gap <= STEP_LONGEST:
+            continue
+        low, high = q[:at + 1], q[at + 1:]
+        lo, hi = sum(low) / len(low), sum(high) / len(high)
+        side = [n for n in near(c) if n in walk and n in level]
+        up = [n for n in side if abs(level[n] - hi) <= STEP_SIDE]
+        down = [n for n in side if abs(level[n] - lo) <= STEP_SIDE]
+        if up and down:
+            out[c] = ((lo + hi) / 2, up[0])
+    return out
+
+
 def plan(fm, files, grid, res, lakes=()):
     """-> dict(raised=[((x, z), level, material)], dry={(x, z)}, water=[((x, z), level, material)], rates, layers): see the module text. A walkable cell under
     water with no dry walkable cell to take its level from stops with its name."""
@@ -216,6 +253,8 @@ def plan(fm, files, grid, res, lakes=()):
     dug = dug_cells(fm, ground_of, walkable, wet)
     wet |= dug
     pocket = pocket_cells(fm, ground_of, walkable - wet)
+    wet |= set(pocket)
+    pocket.update(drop_cells(fm, {c: [grid[j][i] for j, i in _cell_samples(c[0], c[1], res)] for c in walkable - wet}, ground_of, walkable - wet))      # walked-steps-one-level: a drop inside one cell is spread over the cell
     wet |= set(pocket)
     # W1: outward from the dry walkable cells: a wet cell takes the lowest level of the cells with ground round it and the ground material of the first of them.
     level, material = {}, {}
@@ -703,7 +742,7 @@ def shift_water(path, old, dy, reach=0.3):
         binary = bytes(b[start:])
         head = struct.pack('<II', len(js), 0x4E4F534A) + js
         total = 12 + len(head) + 8 + len(binary)
-        open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+        glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
     return len(moves)
 
 
@@ -972,7 +1011,7 @@ def lift_fade(path, tiles, beyond):
         binary = bytes(b[start:])
         head = struct.pack('<II', len(js), 0x4E4F534A) + js
         total = 12 + len(head) + 8 + len(binary)
-        open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+        glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
     return done
 
 
@@ -1223,7 +1262,12 @@ def own_side_closes(index, ends, d, level):
     return ('over', foot, max(back, 0.0))
 
 
-def bank_faces(tiles, levels, ground, sides=None, ponds=frozenset(), closes=None, decked=None):
+def eased_of(entry, tiles, cells):
+    """sevii-lawn-holes: the eased corners of the water cells `cells` on a made Sevii lawn (its lid is class_quads' floor: a cave's is made_faces', with no easing), else None."""
+    return hole_outline.eased_corners(tiles, cells) if entry.get('sevii') and not entry.get('cave') else None
+
+
+def bank_faces(tiles, levels, ground, sides=None, ponds=frozenset(), closes=None, decked=None, deck_over=None, eased=None):
     """W8 (BUG-c3924eae, v3, count 4): [(a, b, top_a, top_b, bottom, (dx, dz))]: for each land cell beside a FireRed water cell whose drawn ground stands over
     the water, a vertical face on the cells' shared line from the ground's edge down to SHORE_DOWN under the water. `levels`: {(x, z): the water's level}
     of the map's water cells; `ground`: GroundAt.at. The face looks toward the water. `sides(ends, (dx, dz))`: how low the land's own side reaches there
@@ -1235,7 +1279,12 @@ def bank_faces(tiles, levels, ground, sides=None, ponds=frozenset(), closes=None
     behind its line gets a RETURN face, from its end straight into the land to that side: same top and foot, the same normal.
     BANK-UNDER-DECK: `decked(x, z)`: a pier's deck stands over the land at that place and no ground is drawn there. A face stands at the edge of land the files draw; an edge whose land
     beside it (the middle and both ends, a little in) is all decked has none: the face stood under the deck, half a tile in from its edge, and showed below it as a torn wedge
-    (Vermilion's pier front)."""
+    (Vermilion's pier front).
+    sevii-lawn-holes: `eased` ({water cell: its eased corners}, hole_outline): a face on a side of such a cell ends EASE short of the eased corner, and a face stands on the
+    diagonal between the two cut points (its direction (sx, sz) is that of the corner), from the lid's triangle down to the same foot.
+    BANK-ENDS-AT-THE-DECK (bank-loose-parts): `deck_over(x, z)`: a pier's deck stands over that place, ground drawn there or not. A face whose line, middle and both ends, is under
+    the deck on BOTH sides (the land's and the water's, a little in) stands wholly under it: it is not drawn. Its upper edge lay half a tile in from the deck's edge and showed
+    in the gap between the deck and the water as a torn wedge, also where the pier's own white tiles are ground (Vermilion's pier front, the first rule's cell with ground)."""
     w, h = len(tiles[0]), len(tiles)
     out = []
     kept = {}      # a closed edge of a pond's ring: (the line's end point) -> [(direction into the land, how far behind)]
@@ -1247,6 +1296,8 @@ def bank_faces(tiles, levels, ground, sides=None, ponds=frozenset(), closes=None
                 continue
             bx, bz = cx + dx * 0.5, cz + dz * 0.5
             ends = [(bx - 0.5 * abs(dz), bz - 0.5 * abs(dx)), (bx + 0.5 * abs(dz), bz + 0.5 * abs(dx))]
+            if eased and (cx, cz) in eased:
+                ends = [hole_outline.eased_end(e, (bx, bz), (cx, cz), eased[(cx, cz)]) for e in ends]
             tops = []
             for ex, ez in ends:
                 ys = ground(ex + dx * 0.05 + 0.02 * abs(dz) * (1 if ex < bx else -1), ez + dz * 0.05 + 0.02 * abs(dx) * (1 if ez < bz else -1))
@@ -1254,6 +1305,8 @@ def bank_faces(tiles, levels, ground, sides=None, ponds=frozenset(), closes=None
             if all(t is None for t in tops):
                 continue
             if decked is not None and all(decked(px + dx * 0.05, pz + dz * 0.05) for px, pz in ends + [(bx, bz)]):
+                continue
+            if deck_over is not None and all(deck_over(px + sd * dx * 0.05, pz + sd * dz * 0.05) for px, pz in ends + [(bx, bz)] for sd in (1, -1)):
                 continue
             tops = [lv if t is None else t for t in tops]
             pond = (cx, cz) in ponds and closes is not None
@@ -1275,6 +1328,22 @@ def bank_faces(tiles, levels, ground, sides=None, ponds=frozenset(), closes=None
             out.append((ends[0], ends[1], tops[0], tops[1], lv - SHORE_DOWN, (dx, dz)))
             if pond:
                 returns.append((ends, tops, lv - SHORE_DOWN, (dx, dz)))
+    for (cx, cz), corners in sorted((eased or {}).items()):
+        lv = levels.get((cx, cz))
+        if lv is None:
+            continue
+        for corner in corners:
+            k, p, q = hole_outline.cut_points((cx, cz), corner)
+            tops = []
+            for e in (p, q):
+                ys = ground(e[0] + (k[0] - e[0]) * 0.1, e[1] + (k[1] - e[1]) * 0.1)
+                tops.append(max(ys) if ys else None)
+            if all(t is None for t in tops):
+                continue
+            tops = [lv if t is None else t for t in tops]
+            if max(tops) <= lv + 0.05:
+                continue
+            out.append((p, q, tops[0], tops[1], lv - SHORE_DOWN, corner))
     for ends, tops, bottom, (dx, dz) in returns:
         for e, top in zip(ends, tops):
             for (kx, kz), back in kept.get((round(e[0], 3), round(e[1], 3)), []):
@@ -1313,7 +1382,8 @@ def write_banks(path, groups):
             idx += ([base, base + 2, base + 1, base, base + 3, base + 2] if flip else [base, base + 1, base + 2, base, base + 2, base + 3])
         normals = []
         for (a, c, ta, tc, bot, (dx, dz)) in faces:
-            normals += [(float(-dx), 0.0, float(-dz))] * 4
+            ln = math.hypot(dx, dz)
+            normals += [(-dx / ln, 0.0, -dz / ln)] * 4
         prims.append(dict(attributes=dict(POSITION=_acc(out, pos, 'VEC3', 5126, 34962, True), NORMAL=_acc(out, normals, 'VEC3', 5126, 34962),
                                           TEXCOORD_0=_acc(out, uvs, 'VEC2', 5126, 34962)),
                           indices=_acc(out, [(k,) for k in idx], 'SCALAR', 5125, 34963), material=material, mode=4))
@@ -1685,7 +1755,7 @@ def cut_ground(path, level_of, which=GROUND, edges=None, deep=None, above=None, 
         binary = bytes(b[start:])
         head = struct.pack('<II', len(js), 0x4E4F534A) + js
         total = 12 + len(head) + 8 + len(binary)
-        open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+        glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
     return dropped
 
 
@@ -1748,7 +1818,7 @@ def cut_submerged(path, deep):
         binary = bytes(b[start:])
         head = struct.pack('<II', len(js), 0x4E4F534A) + js
         total = 12 + len(head) + 8 + len(binary)
-        open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+        glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
     return dropped
 
 
@@ -1845,7 +1915,7 @@ def cut_stray_land(path, wet, level, pier=frozenset()):
         binary = bytes(b[start:])
         head = struct.pack('<II', len(js), 0x4E4F534A) + js
         total = 12 + len(head) + 8 + len(binary)
-        open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+        glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
     return dropped
 
 
@@ -2057,7 +2127,7 @@ def take_slivers(path, tiles, beyond=frozenset()):
         binary = bytes(b[start:])
         head = struct.pack('<II', len(js), 0x4E4F534A) + js
         total = 12 + len(head) + 8 + len(binary)
-        open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+        glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
     return dropped
 
 
@@ -2175,7 +2245,7 @@ def take_foam(path, tiles, beside=None, beyond=frozenset(), bare=frozenset(), le
         binary = bytes(b[start:])
         head = struct.pack('<II', len(js), 0x4E4F534A) + js
         total = 12 + len(head) + 8 + len(binary)
-        open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+        glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
     return dropped, taken
 
 
@@ -2260,11 +2330,13 @@ def bare_quarters(tiles, ponds, foam):
 FOAM_HAD = 1.5     # cells: foam this near the middle of a shore edge before W5 means the edge had foam
 
 
-def shore_strips(tiles, before, after, ponds=()):
+def shore_strips(tiles, before, after, ponds=(), donor=None):
     """W6 (D-1150): the FireRed shore edges (a water cell and a cell of the map that is not water side by side) that had foam within FOAM_HAD of
     their middle before W5 and have none reaching into their shore half after it each get a strip along the edge on the water side, laid in the material and
     at the height of the nearest foam there was: [(x0, z0, x1, z1, depth, low y, high y, material name, file)] with (x0, z0)-(x1, z1) the edge's
-    line (the strip is on the water side of it, `depth` out from it)."""
+    line (the strip is on the water side of it, `depth` out from it).
+    `donor` (lawn-water-notches): a foam row (foam_triangles') to take the picture, depth and heights from where a pond edge has no foam of its own near it: a made
+    Sevii island has none of Let's Go's, so its water edges take Kanto's (`sevii_foam_donor`)."""
     w, h = len(tiles[0]), len(tiles)
     out = []
     ponds = frozenset(ponds)
@@ -2280,6 +2352,8 @@ def shore_strips(tiles, before, after, ponds=()):
                 if (x, z) in ponds:
                     # BANK-RING K4: a pond's edge Let's Go's foam does not serve gets a strip on its line whether or not W5 took foam there; a served edge keeps the model's foam
                     pool = [t for t in before if abs(t[0] - x) <= POND_FOAM_NEAR + 1 and abs(t[1] - z) <= POND_FOAM_NEAR + 1]
+                    if not pool and donor is not None:
+                        pool = [donor]
                     if not pool or edge_served((x, z), (dx, dz), before):
                         continue
                     near = min(pool, key=lambda t: math.hypot(t[0] - mx, t[1] - mz))
@@ -2321,6 +2395,54 @@ def shore_strips(tiles, before, after, ponds=()):
 
 
 FOAM_FILE = '%s_foam.glb'
+
+SEVII_FOAM_SOURCES = ('pallet_1.glb', 'pallet_foam.glb')      # lawn-water-notches: Let's Go's own wave pieces of Pallet's sea as the parts step made them (sea_00, before any wet rule), else the strips Pallet's own wet rules laid from them
+SEVII_FOAM_DONOR = '_donor-sevii-foam.glb'      # the donor frozen once before the wet pass: one strip of the first row, so no map's wet rules read Pallet's files while Pallet's own are being rewritten
+
+
+def _donor_row(out, which=None):
+    """The first (by position, so the pick never moves) foam row of the first of SEVII_FOAM_SOURCES in `out` that has one; None when none has. `which`: a list
+    that receives the name of the file the row came from."""
+    for name in SEVII_FOAM_SOURCES:
+        rows = foam_triangles([os.path.join(out, name)])
+        if rows:
+            if which is not None:
+                which.append(name)
+            return min(rows, key=lambda t: (t[0], t[1]))
+    return None
+
+
+def freeze_sevii_donor(out, log=print):
+    """lawn-water-notches: called once by the parent before the wet rules run on any map (import_letsgo_field.water_pass), so the donor never depends on the order the
+    maps are made in or on a worker reading Pallet's files while Pallet's own worker rewrites them. Freezes the first row of Pallet's sea as Let's Go's own model left it
+    into `SEVII_FOAM_DONOR` (one strip, the row's picture, heights and depth). A file already frozen stays when Pallet's sea has no wave piece left (a run that makes
+    only some maps). Returns the path, or None when there is no donor at all."""
+    path = os.path.join(out, SEVII_FOAM_DONOR)
+    which = []
+    row = _donor_row(out, which)
+    if row is None:
+        kept = os.path.exists(path)
+        log("sevii foam donor: no wave piece in %s: %s" % (' or '.join(SEVII_FOAM_SOURCES), 'the one frozen earlier stays' if kept else 'none found, the Sevii islands keep their bare water edges'))
+        return path if kept else None
+    depth = min(max(row[4], 0.15), 0.5)
+    write_foam(path, [(0.0, 0.0, 1.0, 0.0, depth, row[2], row[3], row[5], row[6], (0, 1))], {})
+    log("sevii foam donor: frozen from %s (heights %.2f to %.2f, depth %.2f)" % (which[0], row[2], row[3], depth))
+    return path
+
+
+def sevii_foam_donor(out):
+    """lawn-water-notches: the one foam row a made Sevii island's water edges take their strip's picture, depth and heights from. The frozen donor of this run
+    (`freeze_sevii_donor`), else the row of Pallet's sea as it stands. None when Pallet has none (the island then keeps its bare edge)."""
+    rows = foam_triangles([os.path.join(out, SEVII_FOAM_DONOR)])
+    if rows:
+        return min(rows, key=lambda t: (t[0], t[1]))
+    return _donor_row(out)
+
+
+def island_ponds(tiles):
+    """lawn-water-notches: every water cell of a made Sevii island: its water is one laid sea (sevii_sea), which `area_rules.pond_groups` counts as sea, so no cell is a
+    pond there; the strip rule treats each water edge of the island as a pond's."""
+    return frozenset((x, z) for z, row in enumerate(tiles) for x, c in enumerate(row) if c == 'W')
 
 
 FOAM_U_PER_TILE = 0.69     # foam-teeth: Let's Go's own wave pieces run u along the shore by this much a tile (cerulean_cave_1f_1: the median of 45 edges, 0.27 to 0.79 over a bend)
@@ -2403,6 +2525,14 @@ def sea_rectangle(sea_path):
     name, tris = sheet
     vs = [v for t in tris for v in t]
     return (min(v[0] for v in vs), max(v[0] for v in vs), min(v[2] for v in vs), max(v[2] for v in vs), vs[0][1], name)
+
+
+def sheet_carries_sea(rect, datum, edge_cells, tol=0.05):
+    """route20-horizon-wedges: whether the donor sheet `rect` (`sea_rectangle`'s box) is the sea the apron carries on: it lies at the sea's level `datum` (Route 25's lake at 8.46 and the
+    lakes of Routes 16 and 17 at 0.0 are no sea), and it reaches every water cell of the open edges `edge_cells` [(x, z)] (a strip of another water body that stops short of an open edge, as
+    Cinnabar's north channel or a strip of Route 18's south, is not the sheet that edge's sea is)."""
+    x0, x1, z0, z1, y = rect[:5]
+    return abs(y - datum) <= tol and bool(edge_cells) and all(x0 - 0.5 <= x <= x1 + 0.5 and z0 - 0.5 <= z <= z1 + 0.5 for x, z in edge_cells)
 
 
 def sea_holes(sea_path, cells):
@@ -2701,6 +2831,20 @@ def _cells_of(t):
             for cz in range(math.floor(min(v[2] for v in t) + 0.5), math.floor(max(v[2] for v in t) + 0.5) + 1)]
 
 
+def bed_not_lawn(name, files):
+    """route19-bed-lime (a sea route with no ground of its own under the water): a bed laid in the nearest land's ground picture wears that picture's own lawn, a flat lime
+    floor seen through the sea. The same material's picture that is no grass (`rock01_com_grass01_com|rock01_com`) is its sand or rock: -> (file, that name), or None when `name`
+    is no grass picture or the material has no other (a material of grass alone keeps it, as `bed_picture_first`)."""
+    own = (name or '').split('|')[0]
+    if not (name or '').split('|')[-1].startswith('grass'):
+        return None
+    for f in files:
+        for n in (m.get('name') for m in harbour_rules._read(f)[0]['materials']):
+            if (n or '').split('|')[0] == own and n != name and bed_picture_first([name, n])[0] == n:
+                return f, n
+    return None
+
+
 def bed_step(out, mid, fm, files, entry, heights, res, got, cells, log, rim=()):
     """W7e / W7f: a flat bed under each of `cells` ({(x, z): the water's level}), in the shore's ground, BED_DEPTH under the water. True when a file was added."""
     if not cells:
@@ -2729,7 +2873,13 @@ def bed_step(out, mid, fm, files, entry, heights, res, got, cells, log, rim=()):
         if not own_bed and not near:
             break
         k = min(sorted(near), key=lambda q: (math.hypot(q[0] - c[0], q[1] - c[1]), q)) if near else None
-        quads.append((c, own_bed[1] if own_bed else land[k]))
+        pick = own_bed[1] if own_bed else land[k]
+        if not own_bed:
+            floor = bed_not_lawn(pick, files)      # route19-bed-lime: the land's ground, in its sand or rock picture, not its lawn
+            if floor:
+                pick = floor[1]
+                rates_bed.setdefault(pick, ((1.0, 0.0, 0.0, 1.0), floor[0]))
+        quads.append((c, pick))
         flat[c] = round(bed_levels[c] - BED_DEPTH, 3)
     raise_to_feet(flat, bed_levels, files)
     dst = os.path.join(out, BED_FILE % mid)
@@ -2737,7 +2887,8 @@ def bed_step(out, mid, fm, files, entry, heights, res, got, cells, log, rim=()):
     # bed ends on its border where the map beside has its own: the sea showed through those edges as thin slits. Each step gets its face, each border cell a skirt down to the deepest bed.
     sevii = bool(entry.get('sevii'))
     deep = round(min(bed_levels.values()) - BED_DEPTH, 3) if bed_levels else None
-    info = harbour_rules.write_walk(dst, quads, rates_bed, files, heights['grid'], res, flat=flat, risers=sevii, size=(len(fm['tiles'][0]), len(fm['tiles'])) if sevii else None, deep=deep if sevii else None)
+    info = harbour_rules.write_walk(dst, quads, rates_bed, files, heights['grid'], res, flat=flat, risers=sevii, size=(len(fm['tiles'][0]), len(fm['tiles'])) if sevii else None, deep=deep if sevii else None,
+                                   cuts=eased_of(entry, fm['tiles'], flat))
     if info:
         entry['scenes'].append(dict(path='letsgo/%s' % (BED_FILE % mid),
                                     source="the wet rules (W7e): a flat bed under every cell of a pond, in the shore's ground, so the cut-out water shows one tone",
@@ -2827,8 +2978,10 @@ def bank_step(out, mid, fm, files, entry, heights, res, water, log, skip_present
     # BANK-UNDER-DECK: a pier's deck over land with no ground of its own gets no face under it (Vermilion's pier front)
     decks = GroundAt(files, decks=True)
     decked = lambda x, z: bool(decks.at(x, z)) and not drawn.at(x, z)
+    deck_over = lambda x, z: bool(decks.at(x, z))      # BANK-ENDS-AT-THE-DECK: the deck over both sides of a face, ground or not
     faces = bank_faces(fm['tiles'], levels, top_at, lambda ends, d: own_side_foot(own, ends, d), ponds=ponds,
-                       closes=lambda ends, d, lv: own_side_closes(own, ends, d, lv), decked=decked) if (material or pond_materials) else []
+                       closes=lambda ends, d, lv: own_side_closes(own, ends, d, lv), decked=decked, deck_over=deck_over,
+                       eased=eased_of(entry, fm['tiles'], levels)) if (material or pond_materials) else []
     asked = len(faces)
     if faces and skip_present:
         walls = []
@@ -2912,6 +3065,30 @@ def _reads_kept(fn):
     return run
 
 
+def shore_tail(out, mid, fm, files, entry, heights, res, got, log, maps, ponds, mpath, manifest):
+    """C2 (the Sevii map, M2): what a map that drew no water, raised no cell and cut nothing still gets at its shore, ONE function on both of `apply`'s short
+    ways (nothing to do at all; nothing drawn above the level): W8's bank where a land edge stands beside FireRed water, then the bed near the shore
+    (W7f), then the sheet's fade: the plain short way's own order, kept exactly (its made output must not change). The manifest is written when any of them added a file. True when something changed. (The long way ends in the same three steps inline, fade first.)"""
+    # water-edge: Let's Go's sheet covers every water cell, yet a land edge at the shore still has no face down to the water: W8 lays it.
+    added = BANK_ON and any('W' in row for row in fm['tiles']) and bank_step(out, mid, fm, files, entry, heights, res, [], log, skip_present=True, ponds=ponds)
+    # water-bedless: no ground under a sheet near the shore: the bed the pond rule lays (W7f) also here.
+    added = bool(BANK_ON and bed_step(out, mid, fm, files, entry, heights, res, got, {**bedless_near(fm, files), **got['deep']}, log)) or bool(added)
+    faded = fade_step(mid, fm, files, entry, maps)
+    if added or faded:
+        with open(mpath + '.part', 'w', encoding='utf-8') as fh:
+            json.dump(manifest, fh, indent=1)
+        os.replace(mpath + '.part', mpath)
+    return bool(added) or bool(faded)
+
+
+def land_beside_pond(raised, ponds):
+    """pond-bank-smear (BUG-7740782b): of the walkable cells the model's water covers (`raised`: [(cell, level, material)]) those side by side with a water cell of a
+    pond (`ponds`, FireRed's own). Their quads fell from the land's level into the bank's face (Pallet's pond: a lime sheet sloping 0.23 down at the bank's foot over
+    land FireRed walks on); they are not written, so the last pass (late_bare) marks their samples as holes and the game draws its own ground there, level."""
+    pond = frozenset(ponds or ())
+    return {tuple(c) for c, _, _ in raised if any((c[0] + dx, c[1] + dz) in pond for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))}
+
+
 @_reads_kept
 def apply(out, mid, fm, log=print, maps=None, ponds=None):
     """The step on one map of `out`: the raised cells' samples set in its height file and their ground written as `<map>_wet.glb`; the water cells
@@ -2944,7 +3121,9 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     bare = bare_quarters(fm['tiles'], pond_cells, foam_before) if pond_cells and foam_before else frozenset()      # BANK-RING K4
     foam = [0 if sea else take_foam(f, fm['tiles'], foam_beside_things(f, files, level) if level is not None else None, beyond, bare, level)[0] for f in files]
     sliv = [take_slivers(f, fm['tiles'], beyond) if any('W' in row for row in fm['tiles']) else 0 for f in files]
-    strips = [] if sea else shore_strips(fm['tiles'], foam_before, foam_triangles(files), pond_cells)
+    # lawn-water-notches: a made Sevii island has no foam of Let's Go's: its water edges take Kanto's (the donor), as a Kanto pond's edge does.
+    donor = sevii_foam_donor(out) if entry.get('sevii') and not foam_before else None
+    strips = [] if sea else shore_strips(fm['tiles'], foam_before, foam_triangles(files), island_ponds(fm['tiles']) if donor else pond_cells, donor)
     if any(foam) or any(sliv) or strips:
         for e, f, n in zip(entry['scenes'], files, [a + b for a, b in zip(foam, sliv)]):
             if n:
@@ -2962,16 +3141,8 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     bed = got['deep']
     if not got['raised'] and not water and not past and not bed:
         log("%s: no walkable cell under water, no water cell to draw, nothing past the edge on a connected map's water (wet rules)" % mid)
-        # water-edge: Let's Go's sheet covers every water cell, yet a land edge at the shore still has no face down to the water: W8 lays it.
-        added = BANK_ON and any('W' in row for row in fm['tiles']) and bank_step(out, mid, fm, files, entry, heights, res, water, log, skip_present=True, ponds=ponds)
-        # water-bedless: no ground under a sheet near the shore: the bed the pond rule lays (W7f) also here.
-        added = bool(BANK_ON and bed_step(out, mid, fm, files, entry, heights, res, got, bedless_near(fm, files), log)) or bool(added)
-        faded = fade_step(mid, fm, files, entry, maps)
-        if added or faded:
-            with open(mpath + '.part', 'w', encoding='utf-8') as fh:
-                json.dump(manifest, fh, indent=1)
-            os.replace(mpath + '.part', mpath)
-        return any(foam) or any(sliv) or bool(strips) or bool(added) or faded
+        changed_tail = shore_tail(out, mid, fm, files, entry, heights, res, got, log, maps, ponds, mpath, manifest)
+        return any(foam) or any(sliv) or bool(strips) or changed_tail
     before = [row[:] for row in heights['grid']]
     # The fills (scenery.json `fills`) stand on the ground as the import seated them (standing_glb.seat_fill): on a map that keeps its own
     # ground, outdoors, the ground the game draws (terrain.DrawnGround), read here before this step cuts it; elsewhere the grid.
@@ -3092,17 +3263,17 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
                 past_gone += gone
     if not got['raised'] and not water and not any(changed):
         log("%s: wet rules W3: %d cell(s) past the edge on a connected map's water, nothing drawn above the level" % (mid, len(past)))
-        if fade_step(mid, fm, files, entry, maps):
-            with open(mpath + '.part', 'w', encoding='utf-8') as fh:
-                json.dump(manifest, fh, indent=1)
-            os.replace(mpath + '.part', mpath)
-            return True
-        return any(foam) or any(sliv) or bool(strips)
+        # C2: no way out of here skips the shore: the same tail as the short way (the fade, the bank, the bed).
+        changed_tail = shore_tail(out, mid, fm, files, entry, heights, res, got, log, maps, ponds, mpath, manifest)
+        return any(foam) or any(sliv) or bool(strips) or changed_tail
     for e, f, ch in zip(entry['scenes'], files, changed):
         if ch:
             e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
     def filled(dst):
-        info = harbour_rules.write_walk(dst, [(c, m) for c, _, m in got['raised']], got['rates'], files, heights['grid'], res)
+        shore = land_beside_pond(got['raised'], ponds)      # pond-bank-smear
+        info = harbour_rules.write_walk(dst, [(c, m) for c, _, m in got['raised'] if tuple(c) not in shore], got['rates'], files, heights['grid'], res)
+        if shore:
+            log('%s: wet rules: %d land cell(s) beside a pond take no filled quad, the game draws its own ground there (pond-bank-smear)' % (mid, len(shore)))
         if info:
             # shore-ground: the filled quads wear the ground beside them, close to its edge, and are not written over ground that is there
             import shore_ground
