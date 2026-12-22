@@ -171,9 +171,9 @@ def fit_to_cells(size, cells, lumps):
 
 def bar_on(cells, lumps, outline):
     """The bar of a part that holds a room's counters standing on the run `cells`: the box ((x0, x1), (z0, z1), as the lumps are given) round the lumps whose
-    middle, laid by `outline(xs, zs)`, is on the run or within half a cell of it. None: no lump is."""
-    x0, x1 = min(c for c, _ in cells) - 0.5, max(c for c, _ in cells) + 1.5
-    z0, z1 = min(r for _, r in cells) - 0.5, max(r for _, r in cells) + 1.5
+    middle, laid by `outline(xs, zs)`, is on the run or within a cell of it. None: no lump is."""
+    x0, x1 = min(c for c, _ in cells) - 1, max(c for c, _ in cells) + 2      # (the run grown by a cell, as `at_place` reads it)
+    z0, z1 = min(r for _, r in cells) - 1, max(r for _, r in cells) + 2
     mine = []
     for a, b, c, d, _ in lumps:
         (p, q), (r, s) = outline((a, b), (c, d))
