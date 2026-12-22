@@ -4977,7 +4977,8 @@ def finish_ground(fm, md_list, w, h, res, grid, map_offset, held, reshaped, own_
         low = area_rules.lay_low_patches(fm, blank(), grid, res)
         if low:
             log(f"{fm['id']}: walked cells of one level lying low: {len(low)} sample(s) take the level's commonest height, the low ground beside them with them")
-        mouths_laid = area_rules.lay_cave_mouths(fm, blank(), grid, res)
+        arch = [[any(md['holes'][j][i] for md in md_list if md.get('holes')) for i in range(len(grid[0]))] for j in range(len(grid))]
+        mouths_laid = area_rules.lay_cave_mouths(fm, blank(), grid, res, holes=arch)
         if mouths_laid:
             log(f"{fm['id']}: the way into a cave is one flat floor: {len(mouths_laid)} sample(s) take the level one leaves it from")
         wrote = forced | trench | pits | low | mouths_laid      # their samples are no hole: they are reshaped, and the model's ground is laid there

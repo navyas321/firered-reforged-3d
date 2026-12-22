@@ -1689,7 +1689,7 @@ def lay_trenches(fm, mark, grid, res):
 PIT_CELLS = 24      # a closed pit of blocked cells no larger than this is a fault of the model's, not land
 
 
-def lay_cave_mouths(fm, mark, grid, res):
+def lay_cave_mouths(fm, mark, grid, res, holes=None):
     """BUG-2ade1ce1 (route10-mouth-torn): the way into a cave from outdoors is one flat floor, the plan's rule for a way out: it lies at the level one leaves it
     from. For every MB_CAVE_DOOR warp: the door cell, the cell before it and the walked cells beside the two take the commonest height of the walked ground up to
     three steps out from the door. A way up stairs is left alone. Changed samples join `mark`. Returns them."""
@@ -1724,7 +1724,20 @@ def lay_cave_mouths(fm, mark, grid, res):
                     grid[j][i] = usual
                     mark[j][i] = True
                     laid.add((i, j))
+        # the arch's own cells beside the door: the game draws their holed samples at the grid's height, a block of ground behind whatever stands there
+        # (Route 10's tan block behind the sign). Up to a small step they come down with the floor; a cliff's height stays.
+        for c in ((x + side[0], z + side[1]), (x - side[0], z - side[1])):
+            if holes is None or not (0 <= c[0] < w and 0 <= c[1] < h) or flat(c):
+                continue
+            for i, j in at(c):
+                if holes[j][i] and 0 < grid[j][i] - usual <= ARCH_STEP:
+                    grid[j][i] = usual
+                    mark[j][i] = True
+                    laid.add((i, j))
     return laid
+
+
+ARCH_STEP = 0.6      # tiles
 
 
 PATCH_REACH = 4      # cells: how far the low blocked ground beside a lifted patch goes with it

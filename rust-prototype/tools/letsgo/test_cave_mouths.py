@@ -33,3 +33,16 @@ def test_every_outdoor_cave_mouth_gets_one_flat_floor():
                 seen.append((fm['id'], x, z))
     assert {('route10', 8, 19), ('route10', 8, 57)} <= set(seen), seen
     assert len(seen) >= 30, len(seen)
+
+
+def test_the_holed_ground_in_the_arch_beside_the_door_comes_down_with_the_mouth():
+    """BUG-7641b5a8 (Route 10's tan block behind the sign): the game draws the holed samples of the arch cell beside the door at the grid's height, 0.5 over the floor."""
+    fm = dict(id='made_up', tiles=['XX.XX', '.....', '.....'], behaviors=[0, 0, 0x60, 0, 0] + [0] * 10, warps=[dict(at=[2, 0])])
+    grid = [[0.0] * 10 for _ in range(6)]
+    holes = [[False] * 10 for _ in range(6)]
+    grid[0][2] = grid[0][3] = 0.5
+    holes[0][2] = True
+    grid[0][6], holes[0][6] = 1.0, True      # a cliff's height: it stays
+    laid = area_rules.lay_cave_mouths(fm, [[False] * 10 for _ in range(6)], grid, RES, holes=holes)
+    assert grid[0][2] == 0.0 and (2, 0) in laid, grid[0]
+    assert grid[0][3] == 0.5 and grid[0][6] == 1.0, 'ground the model draws, and a cliff, keep their heights: %s' % grid[0]
