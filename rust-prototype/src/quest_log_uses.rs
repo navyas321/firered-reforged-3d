@@ -369,7 +369,7 @@ mod tests {
         assert_eq!(d.location, 35, "the Game Corner does not replace the hideout under it");
         let word = d.arrive("celadon_game_corner", 0, 0, sec).expect("told");
         assert_eq!(word >> 8, 35);
-        assert_eq!(d, Departure { location: 32, departed: true }, "and the corner is what is left next");
+        assert_eq!(d, Departure { location: 32, departed: true, ..Departure::default() }, "and the corner is what is left next");
         assert_eq!(d.arrive("celadon", 0, 0, sec).map(|w| w >> 8), Some(32));
     }
 }
