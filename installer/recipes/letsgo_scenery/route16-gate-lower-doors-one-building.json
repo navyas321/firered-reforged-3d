@@ -1,9 +1,0 @@
-{
-  "id": "route16-gate-lower-doors-one-building",
-  "areas": [
-    "route16"
-  ],
-  "changes": "Route 16's lower gate is Let's Go's own lower gate of Route 16 at its west door, in place of a gate of Route 2 whose walls stood round the cells one steps out onto. Its east door, which Let's Go's lower gate stops three cells short of, gets no building: no stand-in fits there clear of the gate beside it and the cells one walks on, and the gate of Route 2 that stood there before, its walls round the cells one steps out onto too, is not kept. The upper gate's east door is drawn by the upper gate, as before",
-  "gains": "Route 16's own lower gate at its west door, open ways out of its lower doors",
-  "at": "0.20.4"
-}

@@ -135,25 +135,19 @@ def test_door_host_one_building_drawn_once_and_let_s_go_s_own_that_fit_stay():
     assert imp.door_host(fm, b, own_tiles[(2, 3)], [other, b], own_tiles, [(other, 'stand_in', 'door_s', True, set())], placed=stand_in) is None
 
 
-def test_a_door_one_goes_in_by_is_drawn_by_its_host_only_where_the_host_stands_at_it():
-    # SF-4f (Route 16's east doors): b is a warp door now; its host draws it only when the host's footprint holds b's face cell (b itself)
+def test_a_door_is_drawn_by_its_buildings_host_even_where_the_host_stops_short_of_it():
+    # D-1366 (Route 16's east doors): the block step fits the host to FireRed's block and opens it, so no stand-in stands beside it
     fm = made_map(['....', 'X.XX', 'XXXX', 'XX.X'])
     fm['behaviors'][3 * 4 + 2] = 0x69
     a = dict(at=(1, 1), cells=[(1, 1)], kind='gate', map='g')
     b = dict(at=(2, 3), cells=[(2, 3)], kind='gate', map='g')
     own_tiles = {(1, 1): (dict(name='own_a'), dict(node='door_a'))}
-    assert imp.usable_door(fm, b) and imp.face_cells(fm, b) == [(2, 3)]
-    short, whole = {(1, 2), (2, 2)}, {(1, 2), (2, 2), (2, 3)}
-    assert imp.door_host(fm, b, None, [a, b], own_tiles, [(a, 'own_a', 'door_a', False, whole)]) == (a, 'own_a', 'door_a')
-    assert imp.door_host(fm, b, None, [a, b], own_tiles, [(a, 'own_a', 'door_a', False, short)]) is None
-    # its host with a door of its own not placed yet: WAIT, and none at the last
-    assert imp.door_host(fm, b, None, [a, b], own_tiles, []) == imp.WAIT
-    assert imp.door_host(fm, b, None, [a, b], own_tiles, [], final=True) is None
-    # a stand-in host stopping short does not draw a door of its own either
-    own_b = (dict(name='own_b'), dict(node='door_b'))
-    placed = dict(rec=dict(name='x'), door=dict(node='y'), cells=[])
-    assert imp.door_host(fm, b, own_b, [a, b], own_tiles, [(a, 'stand_in', 'door_s', True, short)], placed=placed) is None
-    assert imp.door_host(fm, b, own_b, [a, b], own_tiles, [(a, 'stand_in', 'door_s', True, whole)], placed=placed) == (a, 'stand_in', 'door_s')
+    short = {(1, 2), (2, 2)}
+    assert imp.door_host(fm, b, None, [a, b], own_tiles, [(a, 'own_a', 'door_a', False, short)]) == (a, 'own_a', 'door_a')
+    assert imp.door_host(fm, b, None, [a, b], own_tiles, []) == (a, 'own_a', 'door_a'), 'a host not placed yet is its host all the same'
+    for gone in ('mirrored_parts', 'gate_join'):
+        assert not hasattr(imp, gone), gone
+
 
 
 def test_firered_s_ways_in_their_faces_and_the_side_one_comes_out_on():
@@ -437,3 +431,27 @@ def test_the_opening_of_a_back_way_in_is_the_wall_face_its_arrow_walks_into():
     # a front door (a door cell, no arrow) has no such opening: it has its own doorway
     fm, es = entries('cerulean')
     assert imp.back_opening(fm, entry_at(es, (30.0, 11.0))) is None
+
+
+GATE_ROWS = ['....X.........', '.XXXXXXXXXXX..', '...X....X.....', '.XXXXXXXXXXX..', '..............']
+
+
+def _gate_entry(cell, kind='gate'):
+    return dict(map='m', kind=kind, cells=[cell])
+
+
+def test_two_doors_on_one_row_are_one_building_when_the_blocked_cells_above_and_below_the_open_row_join_them():
+    # BUG-70e70b97, the real cause (the route16 one-map log: the pair (20,13)/(27,13) is dropped at one_building=False): both entries are on one row, so the
+    # box their cells span is that row alone, and Route 16's lower gate has an open (sealed) row between its two end walls (X....X): the walk over blocked
+    # cells never reaches the other door. The blocked rows of the gatehouse above and below join them. FireRed's gatehouse is 6 wide and 4 deep.
+    import import_letsgo_field as ilf
+    fm = dict(tiles=GATE_ROWS)
+    a, b = _gate_entry((2, 2)), _gate_entry((9, 2))
+    assert ilf.one_building(fm, a, b), 'the gatehouse rows above and below the open row make it one building'
+    open_ground = dict(tiles=['..............', '..............', '...X....X.....', '..............', '..............'])
+    assert not ilf.one_building(open_ground, a, b), 'two end walls with open ground round them are not one building'
+    solid_row = dict(tiles=['..............', '..............', '..XXXXXXXX....', '..............', '..............'])
+    assert ilf.one_building(solid_row, a, b), 'a row of blocked cells between the doors still joins them (as before)'
+    assert not ilf.one_building(fm, a, dict(_gate_entry((9, 2)), map='other')), 'another map: never'
+    far = dict(tiles=['XXXXXXXXXXXXXX', 'X............X', 'X..X....X....X', 'X............X', 'XXXXXXXXXXXXXX'])
+    assert not ilf.one_building(far, a, b), 'a wall two rows away is another building: only the row beside the doors counts'

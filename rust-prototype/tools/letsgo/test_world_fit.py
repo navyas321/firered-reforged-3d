@@ -127,14 +127,14 @@ def test_a_gate_entry_takes_the_gate_house_of_its_own_model_and_no_other_buildin
     assert not rep2['own_buildings'] and rep2['unmatched_tiles'] == [[8, 27]], 'a house is no gate house'
 
 
-def test_an_entry_in_a_row_of_houses_that_is_one_big_group_takes_the_house_row_with_its_door_at_the_entry():
+def test_an_entry_in_a_row_of_houses_that_is_one_big_group_takes_the_house_row():
     """Saffron's (27, 21): every house of the town is three groups, so the groups are no building; the cluster of parts (four houses touching, 24 long) is."""
     row = [part(7, 'town011_00_obj/area07_minka/h%d' % i, (6.0 * i, 6.0 * i + 6.0, 20.0, 23.0), first=i) for i in range(4)]
     far = part(7, 'town011_00_obj/area07_minka/far', (40.0, 46.0, 40.0, 44.0), first=9)      # another house of the same group, far off: makes the group a town
     shift, rep = fit(row + [far], [entry((9, 21))])
     taken = [o for o in rep['own_buildings'] if o['tile'] == [9, 21]]
     assert taken, rep['own_buildings']
-    assert abs(taken[0]['at'][0] - 9.0) <= 1.0, 'the door is at the entry\'s own house, not the row\'s middle (12): %s' % (taken[0]['at'],)
+    assert abs(taken[0]['at'][0] - 12.0) <= 1.0, 'the made door is the row\'s middle: the block step opens the way in at the entry (D-1366): %s' % (taken[0]['at'],)
     assert taken[0]['groups'] == [] and str(taken[0]['door']).startswith('own_building:row'), taken[0]
 
 
