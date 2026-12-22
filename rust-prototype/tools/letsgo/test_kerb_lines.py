@@ -10,7 +10,9 @@ import area_rules  # noqa: E402
 
 PRIMARY, SECONDARY = "primary/general", "secondary/fuchsia_city"
 CASES = [("fence", "secondary/saffron_city", 0x320), ("fence", "secondary/fuchsia_city", 0x33F), ("hedge", SECONDARY, 0x294), ("hedge", PRIMARY, 0x13E),
-         ("hedge", PRIMARY, 0x5), ("kerb", SECONDARY, 0x338)]
+         ("hedge", PRIMARY, 0x5), ("kerb", SECONDARY, 0x338), ("bare", "secondary/vermilion_city", 0x2D5), ("bare", PRIMARY, 0x1C1),
+         ("fence", "secondary/saffron_city", 0x318), ("fence", "secondary/saffron_city", 0x347), ("hedge", "secondary/viridian_city", 0x28D),
+         ("hedge", "secondary/lavender_town", 0x2E0), ("hedge", PRIMARY, 0x157)]
 
 
 def town(secondary, metatile):
@@ -25,7 +27,11 @@ def test_a_line_takes_its_own_kind_and_no_mound(kind, tileset, metatile):
     fm = town(tileset if tileset != PRIMARY else SECONDARY, metatile)
     assert area_rules.line_kind(fm, 1, 1) == kind
     assert (1, 1) not in area_rules.mound_cells(fm)
-    fill = area_rules.fill(fm, [[0.0] * 3 for _ in range(3)], [], [], mound=area_rules.mound_cells(fm))
+    cover = [[0.0] * 3 for _ in range(3)]
+    fill = area_rules.fill(fm, cover, [], [], mound=area_rules.mound_cells(fm))
+    if kind == "bare":
+        assert fill == [] and cover[1][1] == 1.0      # the floor FireRed draws: nothing stands there
+        return
     assert len(fill) == 1 and fill[0]["cell"] == [1, 1]
     if kind == "fence":
         assert fill[0]["kind"] == "fence" and fill[0]["source"] is None      # no fence in the models read: the game's filler fence, never a rock
