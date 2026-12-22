@@ -135,7 +135,8 @@ class FakeBundles:
         return []
 
     def typetree(self, o):
-        return dict(name=o.name)
+        # `m_Name` is what read_kind takes the clips' names from before it decodes any (only the picked ones are decoded).
+        return dict(name=o.name, m_Name=o.name)
 
     def missing_cabs(self):
         return set()
@@ -189,6 +190,15 @@ def test_the_shiny_of_a_real_reader_takes_the_clips_and_skeleton_of_its_normal(t
     assert n['meshes'] == 2, 'its meshes and materials are read again; the vertices are shared inside read_meshes'
     c = bu.read_kind('romfs', dict(MonsNo=152, AssetBundleName='pm0152_00_01'))     # no shared dict: today's path reads whole
     assert n['clips'] == 2 and c[0] is not a[0]
+
+
+def test_only_the_clips_a_role_picks_are_decoded(tmp_path, monkeypatch):
+    n = stand(monkeypatch, tmp_path, lambda: {1: dict(name='Origin')})
+    monkeypatch.setattr(FakeBundles, 'of_type', lambda self, name: [Obj('cab-battle', 1, 'Animator')] if name == 'Animator' else [
+        Obj('cab-clips', 7, 'AnimationClip', 'fi20_walk01'), Obj('cab-clips', 8, 'AnimationClip', 'ba99_other'), Obj('cab-clips', 9, 'AnimationClip', 'ba98_another')])
+    a = bu.read_kind('romfs', dict(MonsNo=152, AssetBundleName='pm0152_00_00'))
+    assert n['clips'] == 1, 'three clips are named, one is picked and decoded: %s' % n
+    assert a[3]['Idle'][0] == 'fi20_walk01' and a[3]['Idle'][1].name == 'fi20_walk01'
 
 
 def test_a_look_with_other_transforms_is_read_whole(tmp_path, monkeypatch):
