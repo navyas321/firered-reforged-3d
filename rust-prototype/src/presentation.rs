@@ -2377,7 +2377,7 @@ fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &
     let _slow = Slow::new("outer_ground");
     let (w, h) = (m.width() as f32, m.height() as f32);
     let edge = |x: f32, z: f32| g.at(x.clamp(-0.5, w - 0.5), z.clamp(-0.5, h - 0.5));
-    let OuterGround { pos, uv, idx } = outer_ground(m, &edge, beyond, sea, wet);
+    let OuterGround { pos, uv, idx, .. } = outer_ground(m, &edge, beyond, sea, wet, &|_, _| None);
     if idx.is_empty() {
         return;
     }
@@ -2396,8 +2396,13 @@ struct OuterGround {
     pos: Vec<[f32; 3]>,
     uv: Vec<[f32; 2]>,
     idx: Vec<u32>,
+    walls: Vec<([[f32; 3]; 4], [f32; 3])>,
 }
-fn outer_ground(m: &firered_native_prototype::Map, edge: &dyn Fn(f32, f32) -> f32, beyond: &dyn Fn(f32, f32) -> Option<f32>, sea: &[String], wet: bool) -> OuterGround {
+/// Stub: see the next commit.
+fn past_a_sea(_maps: &[([f32; 4], &[String], f32)], _x: f32, _z: f32) -> Option<f32> {
+    None
+}
+fn outer_ground(m: &firered_native_prototype::Map, edge: &dyn Fn(f32, f32) -> f32, beyond: &dyn Fn(f32, f32) -> Option<f32>, sea: &[String], wet: bool, _past: &dyn Fn(f32, f32) -> Option<f32>) -> OuterGround {
     let (w, h) = (m.width() as f32, m.height() as f32);
     let (mut pos, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
     if wet {
@@ -2456,7 +2461,7 @@ fn outer_ground(m: &firered_native_prototype::Map, edge: &dyn Fn(f32, f32) -> f3
         }
         x += 1.;
     }
-    OuterGround { pos, uv, idx }
+    OuterGround { pos, uv, idx, walls: Vec::new() }
 }
 /// How far back up a face (tiles) the terrace's top is sampled, to hang the cliff picture from it.
 const CLIFF_BACK: f32 = 0.75;
@@ -7134,7 +7139,7 @@ mod tests {
         let m = world.map("route1");
         let high = |_: f32, _: f32| 1.0f32;
         let beside = |x: f32, z: f32| (x > 3.5 && z < -0.5).then_some(0.0f32);
-        let got = outer_ground(m, &high, &beside, &[], false);
+        let got = outer_ground(m, &high, &beside, &[], false, &|_, _| None);
         assert!(!got.idx.is_empty());
         for quad in got.pos.chunks(4) {
             let most = |i: usize| quad.iter().map(|p| p[i]).fold(f32::MIN, f32::max);
@@ -7142,6 +7147,48 @@ mod tests {
             assert!(!(most(0) > 3.5 && least(2) < -0.5), "over the map beside it: x {}..{} z {}..{}", least(0), most(0), least(2), most(2));
         }
     }
+    /// land-ends-at-the-sea (Bond Bridge, 12-22): Three Island's strips past its west edge ran 56 tiles beside the bridge, over its sea: a flat
+    /// lime plain to the horizon, its side standing in the air. No strip lies past a sea side of the map nearest the point, and a strip beside
+    /// that sea has a face down to the water.
+    #[test]
+    fn the_ground_past_the_edge_ends_at_a_neighbours_sea() {
+        let sea = vec!["up".to_string(), "down".to_string()];
+        let none: Vec<String> = vec![];
+        // a map 24 x 40 with land on its west side, and a 96 x 20 bridge west of it whose sea lies north and south
+        let maps = [([-0.5, 23.5, -0.5, 39.5], &none[..], 0.0), ([-96.5, -0.5, -0.5, 19.5], &sea[..], -2.0)];
+        assert_eq!(past_a_sea(&maps, -40.0, -30.0), Some(-2.0), "north of the bridge");
+        assert_eq!(past_a_sea(&maps, -40.0, 45.0), Some(-2.0), "south of the bridge");
+        assert_eq!(past_a_sea(&maps, 10.0, -30.0), None, "north of the land map");
+        assert_eq!(past_a_sea(&maps, -40.0, 10.0), None, "on the bridge");
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("route1");
+        let high = |_: f32, _: f32| 1.0f32;
+        let nobody = |_: f32, _: f32| None;
+        // the sea lies north of the row z = -0.5, west of the map
+        let past = |x: f32, z: f32| (x < -0.5 && z < -0.5).then_some(-2.0f32);
+        let got = outer_ground(m, &high, &nobody, &[], false, &past);
+        for quad in got.pos.chunks(4) {
+            let most = |i: usize| quad.iter().map(|p| p[i]).fold(f32::MIN, f32::max);
+            assert!(!(most(0) < -0.5 && most(2) <= -0.5), "a strip over the sea: {quad:?}");
+        }
+        let shore = got.walls.iter().filter(|(q, _)| q.iter().all(|p| p[2] == -0.5 && p[0] < -0.5)).collect::<Vec<_>>();
+        assert!(!shore.is_empty(), "a face down to the water along the land's edge");
+        for (q, normal) in shore {
+            assert_eq!(q.iter().map(|p| p[1]).fold(f32::MAX, f32::min), -2.0);
+            assert_eq!(q.iter().map(|p| p[1]).fold(f32::MIN, f32::max), 1.0);
+            assert_eq!(*normal, [0.0, 0.0, -1.0], "turned to the sea");
+        }
+        assert!(outer_ground(m, &high, &nobody, &[], false, &nobody).walls.is_empty(), "no sea, no face");
+    }
+    /// BUG-2cf6cddb (Five Island beside RED): the floor under a map's own ground wears what the game's other floor wears, so a made
+    /// island's hollow blocks seen through the faded wall show no brown planks.
+    #[test]
+    fn the_floor_under_a_maps_own_ground_takes_the_floors_picture_rule() {
+        let src = include_str!("presentation.rs").replace('\r', "");
+        let body = src.split("\nfn floor_rows(").nth(1).and_then(|s| s.split("\n}\n").next()).expect("floor_rows");
+        assert!(body.contains("floor_picture(") && !body.contains("floor_kind("), "floor_rows picks its picture as spawn_floor does");
+    }
+
     /// BUG-5d7e1a40 (lime-over-sea): Route 20's border is the sea (block 473, all water). The border fill draws it as sea for its 8 tiles; past
     /// them the ground that goes on to the horizon was grass (a flat lime plane over the sea). Where the border is water that ground is sea too.
     #[test]
@@ -7152,10 +7199,10 @@ mod tests {
         let flat = |_: f32, _: f32| 0.0f32;
         let none = |_: f32, _: f32| None;
         // as it was: no sea known, grass on every side
-        let grass = outer_ground(m, &flat, &none, &[], false);
+        let grass = outer_ground(m, &flat, &none, &[], false, &none);
         assert!(!grass.idx.is_empty());
         // the sea's height known: no grass past the edge (the view's one sheet lies there)
-        assert!(outer_ground(m, &flat, &none, &[], true).idx.is_empty());
+        assert!(outer_ground(m, &flat, &none, &[], true, &none).idx.is_empty());
     }
 
     /// A land border (a map whose border blocks are trees or grass) is never sea: its ground past the edge stays grass.
