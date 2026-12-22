@@ -126,6 +126,7 @@ struct FadeData {
     e: vec4<f32>, // x how far everything is faded toward red (SWEET SCENT: BeginNormalPaletteFade), 0 to 1
     shade: vec4<f32>, // the field weather's shade (field_weather.c ApplyGammaShift): x taken off by the normal gamma table (the world), y by the alt table (object events)
     f: vec4<f32>, // x how far a solid thing on the line may be thinned: 0.85 under an open sky, 1 in a map with no sky (letsgo_material::fade_most)
+    others: array<vec4<f32>, 4>, // people and items near RED that are looked at as he is (cutaway::others): xyz the point, w 1 when used
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(115) var<storage, read> fade_data: FadeData;
 
@@ -640,6 +641,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let near = 1.0 - smoothstep(0.6 * radius, radius, off);
         let between = smoothstep(0.02, 0.1, t) * (1.0 - smoothstep(0.85, 0.95, t));
         var amount = fade_data.a.w * above * near * between * most;
+        // What stands between the camera and a person or an item near RED gives way as for him (cutaway::amount_all); never flat ground or paving.
+        for (var i = 0u; i < 4u; i++) {
+            let other = fade_data.others[i];
+            if (other.w > 0.0 && (lg.flags & F_FLAT) == 0u) {
+                let ray = other.xyz - eye;
+                let along = dot(in.world_position.xyz - eye, ray) / max(dot(ray, ray), 1e-4);
+                let aside = length(in.world_position.xyz - (eye + ray * clamp(along, 0.0, 1.0)));
+                let high = smoothstep(other.y - 1.2, other.y - 0.6, in.world_position.y);
+                let within = smoothstep(0.02, 0.1, along) * (1.0 - smoothstep(0.85, 0.95, along));
+                amount = max(amount, fade_data.a.w * high * (1.0 - smoothstep(0.6 * radius, radius, aside)) * within * most);
+            }
+        }
         // Scenery level with or above the camera that stands in it or right in front of it (a bush drawn over the lens, the camera inside a crown) is cleared whole,
         // wherever it is on the line: the picture never becomes a wall of leaves. Its edge fades over 1.6 to 3.2 metres from the eye.
         // D-862 (#828): leaves (F_LEAVES) are cleared so at any height: a hedge row or plant below the eye still fills the lens as the camera nears it.

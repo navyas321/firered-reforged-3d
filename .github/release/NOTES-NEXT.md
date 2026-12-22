@@ -46,7 +46,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Game**
 
-- The quest log is in: CONTINUE first shows what you did last, as FireRed does.
 - A person or an item near you no longer stays hidden behind a building or a tree.
 
 **Maps**
@@ -68,6 +67,8 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 - The small things on the walls are there: the harbors' windows, the lifts' buttons, lamps and rail, the Museum's panels and the Gyms' emblems.
 - Shutters in the Pokémon Mansion and the Rocket Hideout, and the sign in the Cinnabar lab's entrance, have their own shapes, not plain blocks.
+- Plants, binoculars, fallen rubble and food in rooms have their own shapes too, and a counter is one whole counter.
+- The S.S. ANNE's portholes and other things hung on a wall hang on its face, not inside it.
 
 ### Known problems
 

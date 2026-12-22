@@ -196,8 +196,25 @@ def _top(ground, cell):
     return max(ground(cell[0] + dx / 4, cell[1] + dz / 4) for dx in range(-4, 5) for dz in range(-4, 5)) + world_fit.HEAD + EDGE
 
 
-def cut_file(path, cells, ground):
-    """The file with nothing standing under head height over `cells`; the number of triangles cut, moved or taken."""
+def _under(tri, cells):
+    """The cells of `cells` the triangle's box reaches into."""
+    x0, x1, z0, z1 = min(v[0] for v in tri), max(v[0] for v in tri), min(v[2] for v in tri), max(v[2] for v in tri)
+    return sorted(c for c in cells if x0 < c[0] + 0.5 and x1 > c[0] - 0.5 and z0 < c[1] + 0.5 and z1 > c[1] - 0.5)
+
+
+def clear_floor(path, fm, log=print):
+    """BUG-18d92d0a: nothing of the building at a cave's way out stands over a cell one walks on, at any height: the camera looks down, and the cave gate of
+    Let's Go (a gatehouse of the outdoors, four cells deep) laid its flat top over the floor in front of the exit. The part in the wall's row stays: its arch.
+    Returns the number of triangles cut or taken."""
+    walked = {(x, z) for z in range(len(fm['tiles'])) for x in range(len(fm['tiles'][0])) if area_rules.walkable(fm, x, z)}
+    n = cut_file(path, walked, None, whole=True)
+    if n:
+        log('%s: the way out\'s building: %d triangle(s) over walked cells cut at any height (BUG-18d92d0a)' % (os.path.basename(path), n))
+    return n
+
+
+def cut_file(path, cells, ground, whole=False):
+    """The file with nothing standing under head height over `cells` (`whole`: at any height); the number of triangles cut, moved or taken."""
     j, b, start = harbour_rules._read(path)
     b = bytearray(b)
     uses = collections.Counter(nd['mesh'] for nd in j['nodes'] if 'mesh' in nd)
@@ -235,14 +252,14 @@ def cut_file(path, cells, ground):
                         keep += [vertex(ks, ONES[q], local) for q in range(3)]
                     continue
                 tri = [pos[k] for k in ks]
-                over = sorted(c for c in _cells_of(tri, ground) if c in cells)
+                over = _under(tri, cells) if whole else sorted(c for c in _cells_of(tri, ground) if c in cells)
                 if not over:
                     keep += ks
                     continue
                 cut += 1
                 polys = [list(ONES)]
                 for c in over:
-                    polys = take_cell(polys, tri, c, _top(ground, c))
+                    polys = take_cell(polys, tri, c, math.inf if whole else _top(ground, c))
                 for poly in polys:
                     ids = [vertex(ks, w) for w in poly]
                     for k in range(1, len(ids) - 1):

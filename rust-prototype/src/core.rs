@@ -1870,6 +1870,10 @@ pub struct State {
     /// effect of FireRed's postgame flags this game has. Absent in a save made before it: off.
     #[serde(default, skip_serializing_if = "is_false")]
     pub champion_save_warp: bool,
+    /// The quest log's kept scenes (quest_log.c's `questLog[4]`, quest_log_book.rs): what the recap plays on Continue. Absent in a save made before it, and
+    /// for a game that recorded nothing: none.
+    #[serde(default, skip_serializing_if = "crate::quest_log_book::QuestLogBook::is_unused")]
+    pub quest_log: crate::quest_log_book::QuestLogBook,
 }
 /// struct DaycareMon (global.h) of the Route 5 Day Care, without the mail slot (no Pokemon holds mail in this game): the
 /// Pokemon as it went in (a box Pokemon: its level and stats are worked out when it comes out) and `steps`, one for every
@@ -2883,6 +2887,7 @@ impl State {
             lati: Default::default(),
             masters: Default::default(),
             duel_team: None,
+            quest_log: Default::default(),
         }
     }
     /// IsOtherTrainer for one of the player's Pokemon: its original trainer's number or name is not the save's.

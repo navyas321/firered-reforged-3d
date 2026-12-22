@@ -1,0 +1,11 @@
+{
+  "id": "saffrons-handrails-mailbox-and-sign-boards-stand",
+  "areas": [
+    "fuchsia",
+    "saffron",
+    "saffron_connection"
+  ],
+  "at": "1.3.3",
+  "changes": "Saffron City's handrails, its mailbox and the sign boards beside the roads stand where FireRed draws them, and the placard by Fuchsia City's pen",
+  "gains": "handrails, a mailbox and sign boards"
+}

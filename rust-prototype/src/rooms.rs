@@ -1607,7 +1607,9 @@ pub fn plan(map: &Map) -> Plan {
         group.sort_by_key(|c| (c.1, c.0));
         let inside = |c: Cell| map.in_bounds(c) && !band(c);
         if hung {
-            out.pieces.push(hung_piece(n, group, &inside, &foot));
+            // ssanne-3f-doors: a foot run that stands forward as the wall it is (`straight`) has its face on the cells' own room side: a thing hung there
+            // goes on that face, never on the plane above a ledge that is not drawn (the S.S. Anne 3F's portholes stood inside the wall).
+            out.pieces.push(hung_piece(n, group, &inside, &|c| foot(c) && !straight.contains(&c)));
             continue;
         }
         // The cells it stands on: the blocked ones, and the open ones where one stands on it (FA-8). The open
@@ -4018,6 +4020,25 @@ mod tests {
         assert!(bad.is_empty(), "{bad:#?}");
     }
 
+    /// A thing hung over a full-height wall cell with the room south of it hangs on that wall's face, never a cell behind it, inside the wall (the S.S. Anne
+    /// 3F corridor's portholes: RED looked at a bare wall).
+    #[test]
+    fn a_hung_thing_is_on_the_face_of_its_wall_never_inside_it() {
+        let w = world();
+        let mut bad = Vec::new();
+        for r in &rooms().rooms {
+            let Some(m) = w.maps.iter().find(|m| m.source == r.map) else { continue };
+            let p = plan(m);
+            for q in p.pieces.iter().filter(|q| q.class == Class::Wall && q.front == Side::South) {
+                let foot = q.cells.iter().copied().max_by_key(|c| c.1).unwrap();
+                if p.walls.iter().any(|b| b.rect == Rect::of_cell(foot) && b.height > LEDGE + 0.01) && q.rect.lo[1] < foot.1 as f32 + 0.49 {
+                    bad.push((r.map.clone(), q.kind.clone(), foot));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{} hung things stand inside their wall: {:?}", bad.len(), &bad[..bad.len().min(16)]);
+    }
+
     /// S4: a porthole hangs only on the hull: none stands within reach of a door on the same wall; the count kept is printed.
     #[test]
     fn a_porthole_is_never_on_a_wall_that_holds_a_door() {
@@ -4113,6 +4134,16 @@ mod tests {
         assert!(inside.is_empty(), "{inside:#?}");
     }
 
+    /// indoor-wall-details: a released room may gain the wall things it never showed; nothing it shipped with moves or goes. Its plan without them.
+    fn without_added_wall_things(plan: &serde_json::Value) -> serde_json::Value {
+        const ADDED: [&str; 3] = ["window end", "framed panel", "gym crest"];
+        let mut kept = plan.clone();
+        if let Some(pieces) = kept.as_array_mut() {
+            pieces.retain(|p| !p["kind"].as_str().is_some_and(|k| ADDED.contains(&k)));
+        }
+        kept
+    }
+
     /// RC-24: no new rule changes a room the newest release shipped as built: its plan is the one that shipped (the pinned
     /// file holds the rooms shipped through 0.10.11; it is replaced when a release ships more).
     #[test]
@@ -4130,7 +4161,7 @@ mod tests {
         for m in released {
             // (12-22, changed: the owner wants the walked furniture in every room. What shipped stays as it shipped; only "walked ..." pieces are added.)
             let had: HashSet<&str> = shipped["rooms"][m]["plan"].as_array().unwrap().iter().filter_map(|p| p["kind"].as_str()).collect();
-            let kept: Vec<_> = now["rooms"][m].as_array().unwrap().iter().filter(|p| had.contains(p["kind"].as_str().unwrap())).cloned().collect();
+            let kept: Vec<_> = without_added_wall_things(&now["rooms"][m]).as_array().unwrap().iter().filter(|p| had.contains(p["kind"].as_str().unwrap())).cloned().collect();
             assert_eq!(serde_json::Value::Array(kept), shipped["rooms"][m]["plan"], "{m}: a new rule changed the plan of a released room");
         }
     }
@@ -4729,7 +4760,7 @@ mod tests {
             assert!(shipped["rooms"][m]["plan"].is_array(), "{m}: room-plans-released.json has the released room's plan");
             // (12-21, changed: the owner wants the walked furniture in every room. What shipped stays as it shipped; only "walked ..." pieces are added.)
             let had: HashSet<&str> = shipped["rooms"][m]["plan"].as_array().unwrap().iter().filter_map(|p| p["kind"].as_str()).collect();
-            let kept: Vec<_> = plans["rooms"][m].as_array().unwrap().iter().filter(|p| had.contains(p["kind"].as_str().unwrap())).cloned().collect();
+            let kept: Vec<_> = without_added_wall_things(&plans["rooms"][m]).as_array().unwrap().iter().filter(|p| had.contains(p["kind"].as_str().unwrap())).cloned().collect();
             assert_eq!(serde_json::Value::Array(kept), shipped["rooms"][m]["plan"], "{m}: a released room keeps its plan as shipped");
         }
     }

@@ -3288,8 +3288,10 @@ def fence_cells_a_fill_piece_touches(fm, cover, fill_boxes):
 # hedges and rails by their grey and dark pixels. So a blocked cell of these was a rock: a mound.
 _LINES = {
     ('secondary/saffron_city', 'fence'): (0x319, 0x31A, 0x31C, 0x31D, 0x31E, 0x320, 0x322, 0x323, 0x325, 0x326, 0x328, 0x329, 0x32A, 0x32D, 0x32E, 0x30D,
-                                          0x318, 0x344, 0x345, 0x346, 0x347),      # the blue rail
-    ('secondary/fuchsia_city', 'fence'): (0x33F,),                                        # white posts round a pond
+                                          0x318, 0x344, 0x345, 0x346, 0x347,      # the blue rail
+                                          0x312, 0x313, 0x31F),      # its handrails (every-thing-has-maker)
+    ('secondary/saffron_city', 'mailbox'): (0x32F,),      # the one mailbox: Let's Go has none, it is made in the tile's colour
+    ('secondary/fuchsia_city', 'fence'): (0x2AC, 0x2AF, 0x337, 0x33F),                                        # white posts round a pond
     ('secondary/fuchsia_city', 'hedge'): (0x293, 0x294, 0x295, 0x29B, 0x29C),             # the pens' hedge walls
     ('secondary/fuchsia_city', 'kerb'): (0x338,),                                         # a low grey stone wall
     ('primary/general', 'hedge'): (0x005, 0x13D, 0x13E, 0x13F, 0x146, 0x14D, 0x157),                           # round clipped bushes and the flat hedge rows
@@ -3299,12 +3301,60 @@ _LINES = {
     # Vermilion's gangway to the S.S. ANNE (x 23, z 35..39): its striped awning, the paving under it and plain pier paving. No post, no rail: nothing stands there.
     ('secondary/vermilion_city', 'bare'): (0x2D5, 0x2DD),
     ('primary/general', 'bare'): (0x1C1,),
+    # outdoor-things (12-22), the road to the League (Route 23's gates, the Indigo Plateau's walk): a Pokemon statue on its plinth (the cell with the plaque),
+    # its head in the cell above (no thing of its own), and the short white round pillars.
+    ('secondary/indigo_plateau', 'statue'): (0x29F, 0x2EF, 0x324, 0x2E0, 0x31C),
+    ('secondary/indigo_plateau', 'bare'): (0x297, 0x2B7, 0x2D8, 0x307),
+    ('secondary/indigo_plateau', 'pillar'): (0x2C6, 0x2C7, 0x2E8, 0x2E9, 0x2EA, 0x2EB),
+    # outdoor-things: Ruin Valley's two tall pillars beside its sealed door (their tops; the feet are walked)
+    ('secondary/sevii_islands_67', 'obelisk'): (0x32E, 0x367),
+    # the Memorial Pillar, two cells by three: one thing stood from its middle left cell, the other five take nothing
+    ('secondary/sevii_islands_45', 'memorial'): (0x2D0,),
+    ('secondary/sevii_islands_45', 'bare'): (0x2C8, 0x2C9, 0x2D1, 0x2D8, 0x2D9),
+    # Two Island's market stall: the awning, its two poles, the goods on stands, crates, pots and baskets
+    ('secondary/sevii_islands_123', 'awning'): (0x2A8, 0x2A9, 0x2AA, 0x2B0, 0x2B2),
+    ('secondary/sevii_islands_123', 'pole'): (0x2B8, 0x2BA),
+    ('secondary/sevii_islands_123', 'crate'): (0x2A0, 0x2A1, 0x2A3, 0x2AB, 0x2B3),
+    ('secondary/sevii_islands_123', 'pot'): (0x2B9, 0x2BC),
+    ('secondary/sevii_islands_123', 'basket'): (0x2BB,),
+    # the brown wooden posts, two a cell: a row along the cell (`post`) or down it (`post column`)
+    ('primary/general', 'post'): (0x0E6, 0x0E8, 0x0F8, 0x0F9),
+    ('primary/general', 'post column'): (0x0EA, 0x0EB, 0x0F1, 0x0F2, 0x0F3),
+    # the posts of Four Island and of Three Island's roof lines
+    ('secondary/sevii_islands_45', 'post'): (0x2BF,),
+    ('secondary/sevii_islands_123', 'post'): (0x31C, 0x31D, 0x31E, 0x31F),
+    # white railings FireRed draws beside a gate or a pond, or behind a roof's top: the map's fence run
+    ('primary/general', 'fence'): (0x227,),
+    ('secondary/celadon_city', 'fence'): (0x2B0, 0x2B1, 0x2B2, 0x32E, 0x32F, 0x336),
+    ('secondary/cerulean_city', 'fence'): (0x2AC,),
+    ('secondary/sevii_islands_45', 'fence'): (0x2FD, 0x2FE, 0x2FF),
+    ('secondary/sevii_islands_123', 'fence'): (0x324, 0x327, 0x32A, 0x32C),
+    ('secondary/fuchsia_city', 'post'): (0x308, 0x309, 0x30A),
+    ('secondary/viridian_forest', 'post column'): (0x28B, 0x28D, 0x2A6, 0x2A7),
 }
+POSTS = ('post', 'post column')
+# the white railings added for the release after 1.3.2 (their own row, the-white-railings-stand)
+LATER_RAILS = frozenset([('primary/general', 0x227), ('secondary/cerulean_city', 0x2AC), ('secondary/fuchsia_city', 0x2AC), ('secondary/fuchsia_city', 0x2AF),
+                         ('secondary/fuchsia_city', 0x337)]
+                        + [('secondary/celadon_city', m) for m in (0x2B0, 0x2B1, 0x2B2, 0x32E, 0x32F, 0x336)]
+                        + [('secondary/sevii_islands_123', m) for m in (0x324, 0x327, 0x32A, 0x32C)]
+                        + [('secondary/sevii_islands_45', m) for m in (0x2FD, 0x2FE, 0x2FF)])
+# the kinds a piece is made or cut for; a fence takes the map's fence run, `bare` takes nothing
+MADE_LINES = ('hedge', 'kerb', 'statue', 'pillar', 'obelisk', 'memorial', 'awning', 'pole', 'crate', 'pot', 'basket', 'mailbox') + POSTS
+
+
+def post_stands(fm, x, z, covered):
+    """outdoor-things: whether a post cell takes the made posts. Where the fill would put the map's own fence it still does; the posts are made where nothing
+    would show them: a cell FireRed's other rules call no fence, or one held covered (a tree's crown, a roof's edge) with no fence and no building drawn on it
+    (`fm['line_cells']`, the import's own; without it a covered cell is left as it is)."""
+    if covered:
+        return 'line_cells' in fm and (x, z) not in fm['line_cells']
+    return fill_kind(fm, x, z) != 'fence'
 LINE_METATILES = {(tileset, m): kind for (tileset, kind), ids in _LINES.items() for m in ids}
 
 
 def line_kind(fm, x, z):
-    """'fence', 'hedge', 'kerb' or 'bare' (nothing stands there) for a blocked cell of `_LINES`, else None."""
+    """'fence', 'hedge', 'kerb', 'mailbox' or 'bare' (nothing stands there) for a blocked cell of `_LINES`, else None."""
     metatile = fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff
     tilesets = fm.get('tilesets') or []
     index = 0 if metatile < 640 else 1
@@ -3371,6 +3421,22 @@ def sea_rock_source(fm, level, path, lets_go=None):
     return path, [(x, level, z, 1.0) for x, z in at]
 
 
+# every-thing-has-maker: the sign boards FireRed draws with no sign event of its own, so their cells took a mound or nothing: they take a Let's Go sign.
+SIGN_METATILES = {('primary/general', 0x002), ('primary/general', 0x003), ('secondary/saffron_city', 0x30C), ('secondary/saffron_city', 0x33C)}
+
+
+def sign_tile(fm, metatile):
+    tilesets, index = fm.get('tilesets') or [], 0 if metatile < 640 else 1
+    return len(tilesets) > index and (tilesets[index], metatile) in SIGN_METATILES
+
+
+def signs_under_water(fm, cover, dry):
+    """The blocked cells with a sign of FireRed's that only a water sheet holds covered (`cover` half or more, `dry`, the cover without water, under half): the water pass
+    trims the sheet to the water's own cells later, and no sign stood there (the placard by Fuchsia's pen, (11, 10))."""
+    return sorted((x, z) for x, z in (tuple(s['at']) for s in fm.get('signs', []) if s.get('at'))
+                  if 0 <= z < len(fm['tiles']) and 0 <= x < len(fm['tiles'][0]) and fm['tiles'][z][x] == 'X' and cover[z][x] >= 0.5 and dry[z][x] < 0.5)
+
+
 def fill_kind(fm, x, z):
     """The kind of thing a blocking cell shows by FireRed's own tile (SF-6): a tree, a sign, a fence, else rock;
     a building's bare cells take a tree. R6: a blocked cell on a water's edge (a quay, a pier's side) takes a fence, never a boulder."""
@@ -3380,7 +3446,7 @@ def fill_kind(fm, x, z):
     metatile = fm['cells'][z * w + x] & 0x3ff
     if metatile in set(fm.get('tree_metatiles') or []):
         return 'tree'
-    if any(tuple(s.get('at', ())) == (x, z) for s in fm.get('signs', [])) or any(
+    if sign_tile(fm, metatile) or any(tuple(s.get('at', ())) == (x, z) for s in fm.get('signs', [])) or any(
             p.get('kind') == 'sign' and tuple(p['at']) == (x, z) for p in fm.get('props', [])):
         return 'sign'
     if metatile in world_fit.FENCES or metatile in set(fm.get('fence_metatiles') or []) or (x, z) in (fm.get('rails') or ()) or line_kind(fm, x, z) == 'fence':
@@ -3451,7 +3517,8 @@ def mound_cells(fm, lowered=()):
     stone = set(fm.get('stone_metatiles') or [])
     cells = {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row)
              if ch == 'X' and (fm['cells'][z * w + x] & 0x3ff) in stone and (x, z) not in lowered}
-    return {c for c in cells | kindless_beside_walk(fm) if not line_kind(fm, *c)}      # kerb-mounds: a line is never a mound
+    return {c for c in cells | kindless_beside_walk(fm)
+            if not line_kind(fm, *c) and not sign_tile(fm, fm['cells'][c[1] * w + c[0]] & 0x3ff)}      # kerb-mounds: a line is never a mound, nor is a sign board
 
 
 def turn_thing(t, quarters):
@@ -3839,17 +3906,27 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
 
     for z, row in enumerate(fm['tiles']):
         for x, ch in enumerate(row):
-            if ch != 'X' or cover[z][x] >= 0.5:
+            if ch != 'X':
+                continue
+            made = line_kind(fm, x, z)
+            if made in POSTS:
+                if not post_stands(fm, x, z, cover[z][x] >= 0.5):
+                    if cover[z][x] >= 0.5:
+                        continue
+                    made = None      # the map's own fence stands for them, as it did
+            elif cover[z][x] >= 0.5:
                 continue
             kind = fill_kind(fm, x, z)
-            made = line_kind(fm, x, z)
+            if made is None and kind == 'rock' and (x, z) in (fm.get('wall_cells') or ()):
+                cover[z][x] = 1.0      # mounds-in-buildings: FireRed draws its building here; no rock stands for a wall
+                continue
             if made == 'bare':
                 cover[z][x] = 1.0      # FireRed draws the floor there: no fill, and the game draws no block of its own
                 continue
-            if made in ('hedge', 'kerb'):
+            if made in MADE_LINES:
                 out.append(dict(cell=[x, z], kind=kind, scale=1.0, shrunk=False, intrudes=0, low=True, source=dict(
-                    # one file a colour: a kerb is the stone of its own metatile, so the metatile is in the model's name
-                    model='made:kerb:%d' % (fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff) if made == 'kerb' else 'made:hedge',
+                    # one file a colour: a stone thing is the colour of its own metatile, so the metatile is in the model's name (a hedge is one green)
+                    model='made:hedge' if made == 'hedge' else 'made:%s:%d' % (made.replace(' ', '_'), fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff),
                     made=made, group=0, first=0, at=[0.0, 0.0], parts=[[0, 0]], low=0.0)))
                 continue
             if (x, z) in ways:

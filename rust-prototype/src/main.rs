@@ -2325,13 +2325,30 @@ fn input(
     s.game.allow_diagonal = p.diagonal && diagonal_steps_apply(p.third_person, free_walk_active(p.free_move, p.third_person));
     s.controls.run = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
 }
+/// What one game tick looked like from outside, for the quest log's recording hook (quest_log_hook.rs).
+fn quest_observed(s: &Simulation) -> firered_native_prototype::quest_log_hook::Observed {
+    use firered_native_prototype::quest_log_hook::{dir_of, Observed};
+    let g = &s.game;
+    Observed {
+        map: g.map.clone(),
+        x: g.position.0,
+        y: g.position.1,
+        facing: dir_of(g.facing.0, g.facing.1),
+        moving: g.motion.is_some(),
+        held: s.controls.direction.and_then(|d| dir_of(d.0, d.1)),
+        run: s.controls.run,
+        bike: g.mount.is_some(),
+        pressed_a: s.controls.interact,
+        locked: g.script_locked,
+    }
+}
 /// Runs the game ticks the clock holds (`advance`). On the tick a step ended, `step_events` runs at once, before the next tick moves anyone
 /// (FireRed runs the step's events on the tick it ends: field_control_avatar.c 137-142: the coord trigger, the encounter roll, the step
 /// counters, on the cell he stands on). It returns true when it started something that takes the frame (a script, a dialogue, a battle, or
 /// an error): the frame's ticks stop there, and the ticks still due wait for the next frame. A frame that ran on into the tick that begins
 /// the next step (a held key does, on the very next tick) therefore passes no cell without its events, and nothing else stops a frame: the
 /// ticks due in a frame all run, whatever the game's speed.
-fn run_ticks<S: std::ops::DerefMut<Target = Simulation>>(s: &mut S, mut step_events: impl FnMut(&mut S) -> bool) {
+fn run_ticks<S: std::ops::DerefMut<Target = Simulation>>(s: &mut S, mut step_events: impl FnMut(&mut S) -> bool, mut each_tick: impl FnMut(&Simulation)) {
     while s.accumulator >= 1. / TICK_HZ {
         s.accumulator -= 1. / TICK_HZ;
         s.ticks += 1;
@@ -2349,6 +2366,7 @@ fn run_ticks<S: std::ops::DerefMut<Target = Simulation>>(s: &mut S, mut step_eve
         } else {
             game.tick(world, controls);
         }
+        each_tick(&**s);
         s.controls.interact = false;
         if s.game.map != before {
             s.dirty = true;
@@ -2424,10 +2442,18 @@ fn advance(
     // ends: the cell changes), a placement (a warp, a door, a load: the cell is new on the frame `update` sees it), and a frame whose
     // ticks stopped on a started script (its events end with the script).
     let mut started = false;
+    // The quest log (slice 5b): what each tick looked like from outside, fed to the recording hook once the frame's ticks have run.
+    let mut seen: Vec<firered_native_prototype::quest_log_hook::Observed> = Vec::new();
     run_ticks(&mut s, |s| {
         started = field_screen::step_events(&mut field, s, &mut session, &p, &field_replay, &mut battle, &roamers, &mut sound, started);
         started
-    });
+    }, |s| seen.push(quest_observed(s)));
+    {
+        let persistence::Session { quest, state, .. } = &mut *session;
+        for o in &seen {
+            quest.observe(&mut state.quest_log, o);
+        }
+    }
     // The game advances in 59.7 Hz ticks, but the screen refreshes at 60-240 Hz. Drawing the last
     // tick's position showed the player standing still for 1-3 frames and then jumping, against a
     // camera that eases every frame: seen as doubled edges (BL-2867). Draw between the last two
@@ -3228,7 +3254,7 @@ mod tick_frame_tests {
         run_ticks(&mut s, |s| {
             calls.push(Call { at: s.game.position, ticks: s.game.ticks, step_ended_at: s.game.step_ended_at, moving: s.game.motion.is_some() });
             stops
-        });
+        }, |_| {});
         let ran = s.game.ticks - before;
         (s, to, calls, ran)
     }

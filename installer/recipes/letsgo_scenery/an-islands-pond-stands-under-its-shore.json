@@ -1,0 +1,12 @@
+{
+  "id": "an-islands-pond-stands-under-its-shore",
+  "areas": [
+    "berry_forest",
+    "cape_brink",
+    "four_island",
+    "ruin_valley"
+  ],
+  "changes": "The ponds inland on the Sevii Islands stand just under their shores, not down at the sea's level",
+  "gains": "the islands' ponds level with their banks",
+  "at": "1.3.3"
+}
