@@ -2389,8 +2389,11 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             # paving-holes-laid (lay_ground_faces): the paving over laid ground is cut at every laid sample's lines and laid on the walked height
             # a face re-dressed as ground is laid with the rest (its triangles, as the open cut left them)
             redressed = {k: flag_cut.get(k, [v[0]]) for k, v in flagged.items() if scenery_kinds.standing_piece(m['materials'][mesh['polys'][k[0]]['material']]['name'] or '') is None}
+            # so is a ground face the cut has opened: what the cut left of it lies over the laid samples beside its outline, and left out there the game's
+            # sheet was given those samples and drawn in the same place (Route 9: 732 of them)
+            trimmed = {k: v for k, v in opened.items() if lay['ground'](m['materials'][mesh['polys'][k[0]]['material']]['name'] or '')}
             laid = lay_ground_faces(mesh['polys'], [mt['name'] or '' for mt in m['materials']], pos, nrm, colr, uv_ext, col_ext, src_cols, n_old, lay,
-                                    lay_skips(gi, own, gone, {}, cuts, opened), redressed, [v[1] for v in cols[0]],
+                                    lay_skips(gi, own, gone, {}, cuts, {}), {**trimmed, **redressed}, [v[1] for v in cols[0]],
                                     lambda pi, t: drop is None or not drop(m['materials'][mesh['polys'][pi]['material']]['name'] or '',
                                                                            tri_info(cols, tuple(mesh['polys'][pi]['faces'][t:t + 3]), whole_at.get((pi, t)))))
             flag_cut.update((k, laid.pop(k)) for k in redressed.keys() & laid.keys())
