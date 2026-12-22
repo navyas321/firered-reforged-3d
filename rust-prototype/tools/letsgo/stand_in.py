@@ -868,6 +868,9 @@ def rock_least(ground, x, z):
     return max(ground(x + dx, z + dz) for dx, dz in pts) + 2 * world_fit.HIGH
 
 
+LID_STEP = 0.02      # cave-rock-lids: a step between two neighbouring boxes' tops over this is closed by a face
+
+
 def rock_faces(cells, open_sides, ground, height, least):
     """BUG-eb1fffef: the cave's own rock on the blocked cells its scenes leave bare, as the Sevii caves' rock walls are made
     (SV-4: a top and the sides one meets, in the cave's cliff picture). `cells`: the cells; `open_sides`: {cell: [(dx, dz)]}, the
@@ -875,12 +878,11 @@ def rock_faces(cells, open_sides, ground, height, least):
     (`ground(x, z)`, sampled a quarter of a tile into that cell, so a cell whose own ground is the rock's top never lifts it) up to
     the cell's top; the top covers the whole cell, `height` over the highest ground its sides stand on (its own ground when it has
     no such side), and never under `least(x, z)` (how high the cell must be drawn to show: its own ground's highest sample plus the
-    importer's cover threshold, so what is made counts as drawn). Returns {'wall': [quad]} as made_faces does."""
+    importer's cover threshold, so what is made counts as drawn). Where two neighbouring boxes' tops differ, the higher one has a face down to the lower top on that side (cave-rock-lids). Returns {'wall': [quad]} as made_faces does."""
     quads = []
+    plan = {}
     for x, z in sorted(cells):
         sides = sorted(open_sides.get((x, z), ()))
-        # VR-BOXES: a top only where a neighbouring box shares it; a lone box is its bare sides, never a flat plate on the floor
-        shares = any((x + dx, z + dz) in cells for dx, dz in ((0, -1), (0, 1), (-1, 0), (1, 0)))
         feet = {}
         for sx, sz in sides:
             # the side's two corners, seen from the cell it meets (counter-clockwise from outside), as made_faces lays them
@@ -888,11 +890,23 @@ def rock_faces(cells, open_sides, ground, height, least):
             b = (x + sx * .5 + sz * .5, z + sz * .5 - sx * .5)
             feet[(sx, sz)] = [(p, ground(p[0] + sx * .25, p[1] + sz * .25)) for p in (a, b)]
         base = max((y for f in feet.values() for _, y in f), default=ground(x, z))
-        top = max(base + height, least(x, z))
+        plan[(x, z)] = (feet, max(base + height, least(x, z)))
+    for x, z in sorted(cells):
+        feet, top = plan[(x, z)]
+        # VR-BOXES: a top only where a neighbouring box shares it; a lone box is its bare sides, never a flat plate on the floor
+        shares = any((x + dx, z + dz) in cells for dx, dz in ((0, -1), (0, 1), (-1, 0), (1, 0)))
         if shares:
             quads.append([(x + dx, top, z + dz) for dx, dz in ((-.5, -.5), (-.5, .5), (.5, .5), (.5, -.5))])     # facing up
         for (sx, sz), ((a, ya), (b, yb)) in sorted(feet.items()):
             quads.append([(a[0], ya, a[1]), (b[0], yb, b[1]), (b[0], top, b[1]), (a[0], top, a[1])])
+        # cave-rock-lids: where a neighbouring box's top is lower, this box's side toward it stands from that top up to this one, so no gap is left between two lids
+        for sx, sz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            n = (x + sx, z + sz)
+            if n in plan and top - plan[n][1] > LID_STEP and (sx, sz) not in feet:
+                low = plan[n][1]
+                a = (x + sx * .5 - sz * .5, z + sz * .5 + sx * .5)
+                b = (x + sx * .5 + sz * .5, z + sz * .5 - sx * .5)
+                quads.append([(a[0], low, a[1]), (b[0], low, b[1]), (b[0], top, b[1]), (a[0], top, a[1])])
     return dict(wall=quads)
 
 
