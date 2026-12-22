@@ -799,6 +799,8 @@ pub(super) struct Scenery {
     pub came_out: std::sync::Mutex<Option<(String, usize)>>,
     /// The scenes of a map that sail with her (the dock's made door: the manifest's `rides_ship`), by map id and scene number.
     pub rides_ship: HashMap<String, Vec<usize>>,
+    /// The scenes drawn only while a cell has its metatile (the manifest's `while_shut`: a door a script opens), by map id and scene number.
+    pub while_shut: HashMap<(String, usize), (firered_native_prototype::Cell, u16)>,
     /// V-1: the edges of a map ("up", "down", "left", "right") past which the import draws the sea and a pier: no grass is laid there.
     pub sea_edges: HashMap<String, Vec<String>>,
     /// sea-edge-overlap: the cells past an edge that the map's own sea sheet covers (the manifest's `sea_reach`: side, first and last cell along the edge, tiles of reach),
@@ -1616,6 +1618,10 @@ impl Scenery {
     /// Whether map `map`'s own scenery draws the S.S. ANNE at her berth (a scene that is gone with her object).
     pub fn berths_ship(&self, map: &str) -> bool {
         self.gone_with.keys().any(|(m, _)| m == map)
+    }
+    /// Whether scene `i` of map `id` stands for a thing a script has since opened: `while_shut` names a cell and the metatile it has while shut.
+    pub fn opened(&self, id: &str, i: usize, map: &firered_native_prototype::Map) -> bool {
+        self.while_shut.get(&(id.to_string(), i)).is_some_and(|&(at, metatile)| map.cell(at) & 0x3ff != metatile)
     }
     /// SV-10: whether scene `i` of map `id` is made for another layout than the one the map shows now (`showing`: Map::layout_showing, None
     /// while it shows its first): such a scene is not drawn. A scene made for no layout in particular is drawn in every one.
@@ -2649,6 +2655,9 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
                 }
                 if let Some(l) = e["layout"].as_str() {
                     out.layouts.insert((map.clone(), i), l.to_string());
+                }
+                if let (Some(x), Some(z), Some(metatile)) = (e["while_shut"]["at"][0].as_i64(), e["while_shut"]["at"][1].as_i64(), e["while_shut"]["metatile"].as_u64()) {
+                    out.while_shut.insert((map.clone(), i), (firered_native_prototype::Cell(x as i32, z as i32), metatile as u16));
                 }
                 if e["rides_ship"].as_bool() == Some(true) {
                     out.rides_ship.entry(map.clone()).or_default().push(i);
@@ -5668,6 +5677,30 @@ mod tests {
         assert_eq!(drawn(Some("dug_out")), vec![2, 3], "the dug-out tunnel: its own");
         assert!(!sc.off_layout("cave", 0, None) && !sc.off_layout("cave", 0, Some("dug_out")), "a scene of no layout is drawn in every one");
         assert!(!super::Scenery::default().off_layout("tunnel", 0, Some("dug_out")), "no manifest: nothing is held back");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// stone-door: a scene with `while_shut` is drawn only while its cell has that metatile (the Dotted Hole's door, opened by CUT).
+    #[test]
+    fn a_shut_doors_scene_goes_when_its_cell_is_opened() {
+        use super::scenery_from;
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-shut-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        let manifest = serde_json::json!({"valley": {"scenes": [{"path": "letsgo/ground.glb"}, {"path": "letsgo/door.glb", "while_shut": {"at": [1, 0], "metatile": 855}}]}});
+        for f in ["ground", "door"] {
+            std::fs::write(dir.join(format!("letsgo/{f}.glb")), b"glb").unwrap();
+        }
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"));
+        let mut map: firered_native_prototype::Map = serde_json::from_value(serde_json::json!({
+            "id": "valley", "name": "valley", "spawn": [0, 0], "tiles": [".."], "cells": [0, 855], "behaviors": [0, 0], "encounter_types": [0, 0],
+            "indoor": false, "allow_running": true, "props": [], "npcs": [], "signs": [], "warps": [], "connections": [], "source": "Valley",
+            "door_metatiles": [], "bush_metatiles": [], "fence_metatiles": [], "stone_metatiles": []
+        }))
+        .unwrap();
+        assert!(!sc.opened("valley", 1, &map) && !sc.opened("valley", 0, &map), "shut: the door's scene is drawn");
+        map.set_metatile(firered_native_prototype::Cell(1, 0), 0x15a, false);
+        assert!(sc.opened("valley", 1, &map) && !sc.opened("valley", 0, &map), "open: only the door's scene goes");
         std::fs::remove_dir_all(&dir).ok();
     }
 
