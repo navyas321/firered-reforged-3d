@@ -1349,6 +1349,19 @@ def body_boxes(mats_by_scene):
     return building_boxes([t for s, ts in mats_by_scene if not s.get('mouth') for t in ts])
 
 
+MOUTH_REACH = 0.25      # BUG-39d0632d: a way-in's drawn gate that reaches this far into a cell, both ways, stands on it
+
+
+def mouth_door_cells(fm, mats_by_scene):
+    """BUG-39d0632d: the cells of a warp's own row that the gate drawn at a way in (a scene with `mouth`) stands on. The gate draws its own walls there, so no
+    stone is planted under it: a stone there stood out of the gate, in front of the door. {(x, z)}. The rock FireRed draws round the door in other rows stays
+    (CM-1)."""
+    boxes = building_boxes([t for s, ts in mats_by_scene if s.get('mouth') for t in ts])
+    rows = {w['at'][1] for w in fm.get('warps', [])}
+    return {(x, z) for z in rows for x in range(len(fm['tiles'][0])) for x0, x1, z0, z1, _top in boxes
+            if min(x1, x + 0.5) - max(x0, x - 0.5) > MOUTH_REACH and min(z1, z + 0.5) - max(z0, z - 0.5) > MOUTH_REACH}
+
+
 def tri_sample_lows(tri):
     """The fine-grid samples a triangle covers seen from above, each with the triangle's height at the sample's middle: {(sx, sz): y}. A wall seen edge on covers no sample from above: its
     footprint's samples (along the line it stands on) get the wall's lowest corner, its foot."""
