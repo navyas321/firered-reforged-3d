@@ -17,7 +17,6 @@
     {"id": "landmarks-as-another-building", "area": "Maps", "sees": "Fuchsia City's POKé MART looks like a Day Care house and Seven Island's Trainer Tower like a cottage.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "mounds-inside-buildings", "area": "Maps", "sees": "Rock mounds stand beside walls in Pewter City, Viridian City and at Indigo Plateau.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "room-kinds-plain-block", "area": "Rooms", "sees": "A few plants, shutters, binoculars and other small things in rooms are plain blocks.", "since": "1.3.2", "kind": "fault", "in_readme": false},
-    {"id": "people-hidden-from-camera", "area": "Maps", "sees": "Some people and items stand hidden behind a building or a tree until you are beside them, as the Rocket grunt in Cerulean City.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "outdoor-things-missing", "area": "Maps", "sees": "Some of FireRed's outdoor things are not drawn yet: statues and white pillars at Route 23 and Indigo Plateau, the Memorial Pillar, Two Island's stall, some wooden posts, Saffron's handrails, some signs near it, a mailbox.", "since": "1.3.0", "kind": "fault", "in_readme": false}
   ]
 }
