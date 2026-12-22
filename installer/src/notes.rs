@@ -546,7 +546,7 @@ pub const NO_AREAS: &str = "none";
 /// Setup runs the refresh for it and makes no kind again. Kept in the areas `to_make` returns, after the kinds.
 pub const REFRESH_AREAS: &str = "numbers";
 /// What a row's `areas` may name besides maps: the scenery's other stages, which this version makes whole.
-const STAGE_AREAS: [&str; 3] = ["kit", "battle", "spawns"];
+pub const STAGE_AREAS: [&str; 3] = ["kit", "battle", "spawns"];
 
 /// SETUP-MAP-CACHE: of the areas the rows the note lacks name, the ones every such row that names them wrote keyed (sorted, no repeats). A map named by
 /// a row that is not keyed is not here: that row is a floor, and the map is made again.
@@ -562,7 +562,7 @@ fn keyed_areas_of(r: &Recipe, notes: &[Note], given: &[(u64, String)], key: &dyn
 
 /// The areas a group is made for, or None for the whole group: the note exists, was made from these same files, no file of it is missing,
 /// the player did not ask for it all again, the note holds no row the table lacks, and every row the note lacks names its areas (never "all",
-/// never a stage of the group).
+/// never a stage of another group; the scenery's own stages are named in its areas and made whole beside its maps).
 fn areas_to_make(r: &Recipe, notes: &[Note], dir: &Path, given: &[(u64, String)], again: bool, key: &dyn Fn(&[Source]) -> Vec<(u64, String)>) -> Option<Vec<String>> {
     let Some(&(_, listing)) = AREA_GROUPS.iter().find(|(group, _)| *group == r.group) else { return None };
     if again || files_missing(dir, r) {
@@ -595,7 +595,10 @@ fn areas_to_make(r: &Recipe, notes: &[Note], dir: &Path, given: &[(u64, String)]
         if r.group == "bdsp_pokemon" && row.areas.iter().any(|a| a.is_empty() || !a.bytes().all(|b| b.is_ascii_digit())) {
             return None;
         }
-        if row.areas.is_empty() || row.areas.iter().any(|a| a == "all" || STAGE_AREAS.contains(&a.as_str())) {
+        // setup-remake-named: the scenery's stages a row names (kit, battle, spawns) are made whole beside the maps it names, never the whole scenery for them
+        // (1.3.1's tufts row named "battle" and remade all 156 maps): the stage names stay in the areas, `letsgo_plan` runs their scripts.
+        let stages_ok = r.group == "letsgo_scenery";
+        if row.areas.is_empty() || row.areas.iter().any(|a| a == "all" || (!stages_ok && STAGE_AREAS.contains(&a.as_str()))) {
             return None;
         }
         areas.extend(row.areas.iter().cloned());
@@ -1122,7 +1125,7 @@ mod tests {
         assert_eq!(areas(table(&[row("fix-two", serde_json::json!(["351", "282"])), row("fix-three", serde_json::json!(["282"]))]), false), Some(Some(vec!["282".to_string(), "351".to_string()])));
         // A row for all, a word that is no kind, or no areas: the whole group. The player asked for it again: the whole group.
         assert_eq!(areas(table(&[row("fix-all", serde_json::json!("all"))]), false), Some(None));
-        assert_eq!(areas(table(&[row("fix-word", serde_json::json!(["kit"]))]), false), Some(None));
+        assert_eq!(areas(table(&[row("fix-word", serde_json::json!(["kit"]))]), false), Some(None), "Brilliant Diamond: a stage word is no kind, the whole group");
         assert_eq!(areas(table(&[row("fix-none-named", serde_json::json!([]))]), false), Some(None));
         assert_eq!(areas(current.clone(), true), Some(None));
         // The models list gone, or a model file gone: the whole group.
@@ -1214,7 +1217,7 @@ mod tests {
         std::fs::write(&manifest, b"{}").unwrap();
         assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3", "route24"])), ("row-b", serde_json::json!(["pewter", "route24"]))]), "letsgo_scenery"), Some(Some(vec!["pewter".to_string(), "route24".to_string(), "route3".to_string()])), "the areas of every missing row, sorted, once each");
         assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3"])), ("row-b", serde_json::json!("all"))]), "letsgo_scenery"), Some(None), "one row for all areas: the whole group");
-        assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3", "kit"]))]), "letsgo_scenery"), Some(None), "a row that names a stage of the group: the whole group");
+        assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3", "kit"]))]), "letsgo_scenery"), Some(Some(vec!["kit".to_string(), "route3".to_string()])), "setup-remake-named: a row that names a stage of the scenery makes that stage whole and its maps by area, not the whole scenery");
         // SETUP-SPEED-REVIEW 10: the people read only the kit's piece list, so a scenery made for some maps pulls them in no more; a scenery made whole (a row that names the kit, all) still does.
         assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3"]))]), "letsgo_people"), None, "a scenery row that names maps does not make the people");
         assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3", "kit"]))]), "letsgo_people"), Some(None), "a scenery row that names the kit makes the people whole");
