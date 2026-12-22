@@ -1,0 +1,10 @@
+{
+  "id": "a-long-upright-face-is-cut-cell-by-cell",
+  "areas": [
+    "vermilion",
+    "ssanne_exterior"
+  ],
+  "changes": "An upright face longer than a cell (a kerb over the harbour) is cut along its length, cell by cell, as the ground is",
+  "gains": "no dark rail or lines on the sea past Vermilion's pier",
+  "at": "1.3.3"
+}
