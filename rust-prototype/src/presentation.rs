@@ -4495,15 +4495,12 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         if p.stairs.is_some_and(|(up, _)| !up) {
             // A stairwell: its shaft's sides and bottom dark, the floor below.
             let (x0, z0, x1, z1) = (p.rect.lo[0], p.rect.lo[1], p.rect.hi[0], p.rect.hi[1]);
-            block(c, a, Vec3::new(cx, -1.35, cz), Vec3::new(w, 0.1, d), DARK);
-            for (at, size) in [
-                (Vec3::new(cx, -0.65, z0), Vec3::new(w, 1.3, 0.02)),
-                (Vec3::new(cx, -0.65, z1), Vec3::new(w, 1.3, 0.02)),
-                (Vec3::new(x0, -0.65, cz), Vec3::new(0.02, 1.3, d)),
-                (Vec3::new(x1, -0.65, cz), Vec3::new(0.02, 1.3, d)),
-            ] {
-                block(c, a, at, size, DARK);
+            // stairwell-box: the shaft is its inside only: faces that look into it, so from outside (a stairs at the room's near edge) nothing is drawn.
+            let mut shaft = Quads::default();
+            for (corners, normal) in shaft_faces([x0, z0], [x1, z1]) {
+                shaft.quad(corners, normal, [[0., 0.]; 4]);
             }
+            shaft.spawn(c, meshes, a.colors[DARK].clone());
         }
         if let Some(run) = repeat.filter(|r| r.exact) {
             // K5: N whole pieces at true size, centred on the run; what is left of the run is the fill's (the bare cells the import lists).
@@ -4629,6 +4626,19 @@ fn spawn_model_beds(c: &mut Commands, flower: &Handle<Scene>, map: &firered_nati
 }
 /// The height of a stairs' first step, in cells (Let's Go's stairs rise about this much a step).
 const STEP_RISE: f32 = 0.18;
+/// The faces of a stairwell's shaft over the floor rectangle `lo`..`hi`, 1.3 deep: its four sides and its bottom, each one face that looks inward.
+fn shaft_faces(lo: [f32; 2], hi: [f32; 2]) -> [([Vec3; 4], Vec3); 5] {
+    const DEEP: f32 = -1.3;
+    let at = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
+    let side = |a: [f32; 2], b: [f32; 2], n: Vec3| ([at(a[0], 0., a[1]), at(b[0], 0., b[1]), at(b[0], DEEP, b[1]), at(a[0], DEEP, a[1])], n);
+    [
+        side(lo, [hi[0], lo[1]], Vec3::Z),
+        side([lo[0], hi[1]], hi, Vec3::NEG_Z),
+        side(lo, [lo[0], hi[1]], Vec3::X),
+        side([hi[0], lo[1]], hi, Vec3::NEG_X),
+        ([at(lo[0], DEEP, lo[1]), at(hi[0], DEEP, lo[1]), at(hi[0], DEEP, hi[1]), at(lo[0], DEEP, hi[1])], Vec3::Y),
+    ]
+}
 /// R8 (ROOM-LOW-BLOCKS-1221): the first steps of a room's stairs as one block to a run, in the material of the stairs piece the step belongs to
 /// (`skins`, by kind). A step of a kind the room has no stairs piece of gets no block.
 fn step_blocks<M: Clone>(up: &[(Cell, &str)], skins: &std::collections::HashMap<String, M>) -> Vec<(M, Vec<firered_native_prototype::rooms::Rect>)> {
@@ -7497,6 +7507,18 @@ mod tests {
         assert_eq!(got[0].0, "tread", "the stairs piece's own material, not the wall's picture");
         assert_eq!(got[0].1.len(), 1, "one block to a run");
         assert!((got[0].1[0].size()[0] - 2.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_stairwell_is_drawn_from_inside_only() {
+        use bevy::prelude::*;
+        let faces = super::shaft_faces([1., 2.], [3., 4.]);
+        let middle = Vec3::new(2., -0.65, 3.);
+        for (corners, normal) in faces {
+            let centre = corners.iter().sum::<Vec3>() / 4.;
+            assert!((middle - centre).dot(normal) > 0., "a face at {centre} looks out of the shaft");
+            assert!(corners.iter().all(|c| c.y <= 0.), "nothing of it stands over the floor");
+        }
     }
 
     #[test]
