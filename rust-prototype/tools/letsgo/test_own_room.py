@@ -654,3 +654,26 @@ def test_the_row_of_the_lump_names_every_room_it_stood_in():
     assert len(centers) == 38 and areas == centers | {"CeladonCity_Hotel", "FuchsiaCity_WardensHouse", "PokemonMansion_2F"}
     takes = lambda k: k.startswith("walked ") or k in ("table", "plant")
     assert all(any(takes(p["kind"]) for p in plans[r]) for r in areas), "only a room with a seat, table or plant could have had one taken"
+
+
+def test_a_sheet_in_the_air_is_not_left_floating_over_walked_floor(monkeypatch):
+    """The Safari Zone's rest houses (12-22): a counter's flat top and its glass stayed where Let's Go has them, half a cell up, over floor RED walks on,
+    with no counter under them. Only what lies on the floor lies where it is."""
+    U = 100.0
+    def sheet(x, z, high):
+        a, b, c, d = x * U + 5, x * U + 95, z * U + 5, z * U + 95
+        y = R.FLOOR_Y + high * U
+        return [(0, (0, 1, 2), {0: [(a, y, c), (b, y, c), (b, y, d)]}, None), (0, (0, 1, 2), {0: [(a, y, c), (b, y, d), (a, y, d)]}, None)]
+    class Sheets(Named):
+        def triangles(self, bones):
+            return [t for i in bones for t in self.parts[i][1]]
+        def lumps(self, i):
+            return [(None, self.parts[i][1])]
+    mdl = Sheets([("glass01", sheet(3, 3, 0.6)), ("mat01", sheet(5, 5, 0.0))])
+    monkeypatch.setattr(R, "UNIT", U)
+    monkeypatch.setattr(R, "material_words", lambda m, i, t: {m.name(i).rstrip("0123456789")})
+    walkable = {(x, z) for x in range(8) for z in range(2, 8)}
+    extras, dropped = [], []
+    R.walked_things(mdl, [(0, None), (1, None)], lambda xs, zs: ((xs[0] / U, xs[1] / U), (zs[0] / U, zs[1] / U)), ((0, 8), (2, 8)), walkable, set(), {},
+                    lambda tris, suffix, centre: suffix, extras, dropped)
+    assert [e["source"].split(":")[1] for e in extras] == ["mat01"] and dropped == ["r000/made:glass01"], (extras, dropped)
