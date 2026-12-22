@@ -201,6 +201,24 @@ def test_a_walked_cell_under_water_is_raised_before_the_cut():
     assert min(got['grid'][j][i] for j in range(3 * res) for i in range(2 * res, 4 * res)) >= -0.01
 
 
+def test_a_route_whose_model_lacks_the_ledges_keeps_its_models_ground_and_the_drop_is_made():
+    """G3: most of this route's ledges are not stepped by its model (Routes 1, 2, 5, 8, 19 were turned to FireRed's flat terraces for it). The model's
+    ground stays, ledge_ground gives the drop and the ground is laid on it."""
+    fm = dict(firered(['......', '......', 'LLLLLL', '......', '......']), map_type='MAP_TYPE_ROUTE')
+    quads = [flat(-0.5, 5.5, 0.0, 5)]
+    m = model(quads)
+    res, grid, _ = terrain.heightmap(m, ROOT, 6, 5, holes=True)
+    flat_ledges, ledges = ilf.ledges_unstepped(fm, res, grid)
+    assert ledges and flat_ledges * 2 > ledges, 'the route the old rule turned over'
+    assert not ilf.stands_on_firered([dict(rec=dict(m=m))]) and ilf.stands_on_firered([])
+    got = run(fm, quads)
+    at = lambda cz: got['grid'][int((cz + 0.5) * res)][3 * res]
+    assert at(0) - at(4) > 0.25, 'the ledge has its drop'
+    md = got['md']
+    assert md['lay'] is not None
+    assert not any(md['cut_mark'][j][i] for j in range(0, res) for i in range(6 * res)), 'the ground over the ledge is the model\'s, laid, no hole'
+
+
 PIECES = dict(bank=lawn_with_a_bank, stairs=model_stairs, pond=pond, ledge=ledge_the_model_lacks, seam=seam_to_a_higher_neighbour)
 
 

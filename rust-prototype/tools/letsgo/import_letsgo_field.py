@@ -1437,31 +1437,6 @@ def deck_surface(parts, fm, res, skip=None):
     return top
 
 
-def deck_shift(fm, model_grid, mres, grid, res):
-    """CE-3: on a map with FireRed's own ground (a different frame of heights from the model's), how far FireRed's ground stands above the model's
-    where the rock stairs meet the ground at their low end: the deck and the bridge move up by it (the deck stands as far above the
-    ground it rises from as it does in Let's Go). The mean over the runs of stairs; 0 with no stairs."""
-    stairs = stairs_cells(fm)
-    shifts = []
-    for group in area_rules.patches(stairs):
-        for axis in (1, 0):
-            runs = _stair_runs(group, axis)
-            if runs is None:
-                continue
-            at = lambda k, v, axis=axis: (k, v) if axis == 1 else (v, k)
-            for k, a, b in runs:
-                ends = [at(k, a - 1), at(k, b + 1)]
-                if not all(area_rules.walkable(fm, *c) and c not in stairs for c in ends):
-                    continue
-                low = min(ends, key=lambda c: terrain.sample(mres, model_grid, *c))
-                shifts.append(terrain.sample(res, grid, *low) - terrain.sample(mres, model_grid, *low))
-            break
-    return sum(shifts) / len(shifts) if shifts else 0.0
-
-
-DECK_SHOWN = 0.5   # CE-3b: a blocked cell shows the bridge when at least this share of its samples lies under the bridge's deck
-
-
 def deck_cover(fm, decks, ground, head=world_fit.HIGH, res=world_fit.SUB):
     """CE-3b (BUG-3f7749a1): the blocking cells a bridge's deck lies over, whatever ground lies under the deck: DECK_SHOWN or more of the cell's
     samples (`res` to a tile) under an up-facing triangle of the deck (DECK_UP, the walking surface deck_surface reads) that is drawn there, no more
@@ -4886,6 +4861,12 @@ def paired_doors(models, maps, mid):
     return found
 
 
+def stands_on_firered(md_list):
+    """G3 (design family G): a map stands on FireRed's ground only where it has no model to draw it (SV-3). A route whose model does not step at FireRed's
+    ledges wears the model's ground as a town does, and ledge_ground gives each ledge its drop (D-740)."""
+    return not md_list
+
+
 def walk_of_map(fm, mid, maps, made, models, md_list, w, h, res, own_grid, cave, firered, north, sea_rule, later, log):
     """The walked height of a map (design family G, step 1; import_map's chain as it was): seam blend, soften, rules W and F, the levellings, ledges, borders,
     risers, stairs, sign beds, and which samples differ from the model's own ground (`reshaped`). Returns those values by name; `set_ground_down` then sets
@@ -4904,22 +4885,8 @@ def walk_of_map(fm, mid, maps, made, models, md_list, w, h, res, own_grid, cave,
     bridge_o = 0.0      # CE-3: how far the bridge's geometry moves (tiles): the map's offset, never the ground's per-sample change (CE-3c: but what the seams did to the walk, on a model-ground map)
     if firered:
         res, new = terrain.firered_ground(fm['tiles'], 0.0, 8, south=({z for x, z, d in ledge_cells(fm) if d == (0, 1)} if north else None))  # 8 per tile: steep terrace faces
-        dshift = 0.0
-        decks = {}
-        for md in md_list:
-            decks.update(deck_surface(models.aparts(md['bridge_rec']), fm, res, md['bridge_skip']))
-        if decks:
-            dshift = deck_shift(fm, md_list[0]['grid'], md_list[0]['res'], new, res)
-            for (j, i), y in decks.items():
-                # R24: a deck's own steps dive under the terrain at a bridge's end (Route 24's north end: 0.6 below the ground, a pit one walked
-                # into): the walking surface is the deck where it is above FireRed's ground there, else the ground.
-                new[j][i] = max(new[j][i], round(y + dshift, 3)) if north else round(y + dshift, 3)
-        deck_y = {k: new[k[0]][k[1]] for k in decks}
-        offset, residuals = level_with_sea(fm, new, res, maps, made, log, later, sea_rule(True), decks=deck_y)
-        deck_drawn = {k: round(y + offset, 3) for k, y in deck_y.items()}
-        deck_rows = {d: deck_level.deck_rows(fm, res, deck_y, d) for d in {c['direction'] for c, _, _, _ in deck_level.deck_pairs(fm, res, deck_y, maps, made)}}
-        deck_skip = deck_level.deck_cells(fm, res, deck_y, maps, made)
-        bridge_o = offset + dshift
+        offset, residuals = level_with_sea(fm, new, res, maps, made, log, later, sea_rule(True))      # no model, no deck
+        bridge_o = offset
         new = [[round(v + offset, 3) for v in row] for row in new]
         blend_edges(fm, new, res, residuals, deck_rows=deck_rows)
         soften_edges(fm, new, res, maps, made, log=log)
@@ -5230,13 +5197,12 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         for md in md_list:
             md['own_sea'] = draws_sea(md)
         own_grid = join_heights(md_list, res, w, h)
-        flat, n_ledges = ledges_unstepped(fm, res, own_grid)
-        # MC-2: a cave's floor is always the model's own; D-740: so is a town's (its ledges are raised ledges, ledge_ground)
-        firered = n_ledges > 0 and flat * 2 > n_ledges and not cave and not town(fm) and not MAPS.get(mid, {}).get('own_ground')
+        flat, n_ledges = ledges_unstepped(fm, res, own_grid)      # for the log: ledge_ground gives each of them its drop
+        firered = stands_on_firered(md_list)
     else:
         # SV-3: a map with no model of its own stands on FireRed's ground
         flat, n_ledges = 0, len(area_rules.cells_of(fm, 'L'))
-        firered = True
+        firered = stands_on_firered(md_list)
     log(f'{mid}: {len(md_list)} model(s); ledge cells {n_ledges}, of them {flat} the model does not step at -> '
         f'{"FireRed" if firered else "the model"}\'s ground')
     clock.mark('models')
