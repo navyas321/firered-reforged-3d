@@ -1,0 +1,9 @@
+{
+  "id": "no-sheet-of-ours-over-the-models-stairs",
+  "areas": [
+    "cerulean"
+  ],
+  "changes": "Where the model has stairs of its own in a cell, the model is not cut there and the game lays no sheet or walked quad of ours over it",
+  "gains": "Cerulean's steps by the water are whole, with no torn sheet of dirt over them",
+  "at": "1.3.3"
+}

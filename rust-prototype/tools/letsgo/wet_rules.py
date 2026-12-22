@@ -194,6 +194,11 @@ STEP_LONGEST = 0.7    # ... a drop bigger than this inside a cell is a wall or a
 STEP_SIDE = 0.15      # ... a walked neighbour lies on a side's level when its ground is within this of that side's
 
 
+def stair_layer_cells(layers, res):
+    """The cells a drawn stair of the model's lies in (`layers` as harbour_rules.classes reads them): no walked quad of ours is laid on one."""
+    return {(i // res, j // res) for (j, i), here in layers.items() if any('stair' in t[2].split('|')[0].lower() for t in here)}
+
+
 def drop_cells(fm, samples, level, walk):
     """walked-steps-one-level (Fuchsia's trench in front of the Center): a walked cell of plain ground whose own samples split in two groups with a gap of more than STEP_LIMIT
     (and at most STEP_LONGEST) between them, with a walked neighbour on the high group's level and another on the low group's, takes the level halfway between them: the drop
@@ -255,7 +260,7 @@ def plan(fm, files, grid, res, lakes=()):
     wet |= dug
     pocket = pocket_cells(fm, ground_of, walkable - wet)
     wet |= set(pocket)
-    drops = drop_cells(fm, {c: [grid[j][i] for j, i in _cell_samples(c[0], c[1], res)] for c in walkable - wet}, ground_of, walkable - wet)      # walked-steps-one-level: a drop inside one cell is spread over the cell
+    drops = drop_cells(fm, {c: [grid[j][i] for j, i in _cell_samples(c[0], c[1], res)] for c in walkable - wet}, ground_of, walkable - wet - stair_layer_cells(layers, res))      # walked-steps-one-level: a drop inside one cell is spread over the cell
     pocket.update(drops)
     wet |= set(pocket)
     # W1: outward from the dry walkable cells: a wet cell takes the lowest level of the cells with ground round it and the ground material of the first of them.
