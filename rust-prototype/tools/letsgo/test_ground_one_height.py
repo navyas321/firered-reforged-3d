@@ -216,7 +216,7 @@ def test_a_route_whose_model_lacks_the_ledges_keeps_its_models_ground_and_the_dr
     assert not ilf.stands_on_firered([dict(rec=dict(m=m))]) and ilf.stands_on_firered([])
     got = run(fm, quads)
     at = lambda cz: got['grid'][int((cz + 0.5) * res)][3 * res]
-    assert at(0) - at(4) > 0.25, 'the ledge has its drop'
+    assert at(0) - at(3) > 0.25, 'the ledge has its drop, at its foot (ledge_ground blends it out by the far edge of that cell)'
     md = got['md']
     assert md['lay'] is not None
     assert not any(md['cut_mark'][j][i] for j in range(0, res) for i in range(6 * res)), 'the ground over the ledge is the model\'s, laid, no hole'
