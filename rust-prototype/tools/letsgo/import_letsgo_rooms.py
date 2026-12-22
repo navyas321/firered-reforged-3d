@@ -2765,7 +2765,7 @@ def without_door_frame(tris, materials, run, floor):
     far higher than they do. A cut flight keeps the side walls and loses the frame: where the wall-named triangles that reach above two cells all lie in one thin slab of
     the run (0.25 cell), every wall-named triangle wholly inside that slab is left out. `run`: the axis of the run (0 x, 2 z); `floor`: the flight's lowest height."""
     def walled(t):
-        return 'wall' in (materials[t[0]].get('name') or '').lower()
+        return t[0] < len(materials) and 'wall' in (materials[t[0]].get('name') or '').lower()
 
     def along(t):
         return [t[2][0][v][run] for v in t[1]]
@@ -2808,7 +2808,7 @@ def cut_to_cells(own, name, kind, laid, words):
     kept, clipped, capped = clip_to_window(tris, window)
     if not kept:
         raise SystemExit(f"rooms: {name}: {kind}: {own.name(flight)} keeps no triangle in its cells' window {window} (D-1104)")
-    kept = without_door_frame(kept, own.m["materials"], run, e[1][0])
+    kept = without_door_frame(kept, own.m.get("materials", ()), run, e[1][0])
     bone, _, k = own.objects[flight] if flight in own.objects else (flight, None, None)
     obj = len(own.m["bones"]) + len(own.objects)
     own.objects[obj] = (bone, kept, "cut" if k is None else f"{k}cut")
