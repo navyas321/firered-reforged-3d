@@ -125,6 +125,8 @@ pub struct Status {
     /// One of the player's files is being read: the window's button is Stop, which goes on without that file (`skip`).
     pub reading: bool,
     pub skip: bool,
+    /// What an update could not add again from the remembered files, for the window's last page (`start_remembering`).
+    pub not_added: Vec<String>,
 }
 
 pub type Shared = Arc<Mutex<Status>>;
@@ -215,21 +217,50 @@ fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
 
 /// Starts the work on a background thread. `repaint` wakes the window.
 pub fn start(plan: Plan, repaint: impl Fn() + Send + 'static) -> Job {
-    let status = Arc::new(Mutex::new(Status {
-        parts: plan
-            .part_titles()
-            .into_iter()
-            .map(|title| Part { title, state: State::Waiting, message: String::new(), cause: String::new() })
-            .collect(),
-        ..Default::default()
-    }));
+    start_job(plan, false, repaint)
+}
+
+/// The window's update: what was added before is added again from the remembered files (choices::add_remembered). Their reading is the job's, not the
+/// window's: a file that does not answer is named, and Stop goes on without it.
+pub fn start_remembering(plan: Plan, repaint: impl Fn() + Send + 'static) -> Job {
+    start_job(plan, true, repaint)
+}
+
+fn waiting_parts(plan: &Plan) -> Vec<Part> {
+    plan.part_titles().into_iter().map(|title| Part { title, state: State::Waiting, message: String::new(), cause: String::new() }).collect()
+}
+
+/// A player's file read as the job reads it: named in the trail and the window, ended by Stop, with no time limit.
+struct Watching<'a, 'b>(&'a mut Ctx<'b>);
+
+impl crate::choices::Reader for Watching<'_, '_> {
+    fn read<T: Send + 'static>(&mut self, path: &Path, read: impl FnOnce(&Path, &std::sync::atomic::AtomicU64) -> Result<T, String> + Send + 'static) -> Option<T> {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        self.0.mark(&format!("reading {name}, used before"));
+        let file = path.to_path_buf();
+        let watched = crate::watched::Watched::start(move |come| read(&file, come));
+        follow(self.0, &name, watched, crate::watched::QUIET).ok()?.ok()
+    }
+}
+
+fn start_job(mut plan: Plan, remember: bool, repaint: impl Fn() + Send + 'static) -> Job {
+    let status = Arc::new(Mutex::new(Status { parts: waiting_parts(&plan), ..Default::default() }));
     let cancel = Arc::new(AtomicBool::new(false));
     let (st, stop) = (status.clone(), cancel.clone());
     std::thread::spawn(move || {
         // A panic here used to leave the job unfinished for ever: the window stuck on its step, and a
         // window-less run waiting at no CPU with nothing in any log (BL-2936). Now the running part
         // fails with a plain message, the rest are skipped, and the job finishes.
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&plan, &st, &stop, &repaint)));
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if remember {
+                let mut cx = Ctx { st: &st, cancel: &stop, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
+                cx.activity("Looking for the files used before", None);
+                let missing = crate::choices::add_remembered(&mut plan, &mut Watching(&mut cx));
+                let mut s = st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                (s.parts, s.not_added) = (waiting_parts(&plan), missing);
+            }
+            run(&plan, &st, &stop, &repaint)
+        }));
         let mut s = st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Err(panic) = outcome {
             let detail = panic_text(&*panic);
