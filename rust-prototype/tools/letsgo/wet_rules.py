@@ -3194,6 +3194,18 @@ def shore_bank_mode(water, bed, tiles):
     return 'edge' if any('W' in row for row in tiles) else None
 
 
+def under_the_cliff(face, walls):
+    """BUG-48d7ae15: where a cliff already stands on a bank face's edge and reaches its top, the flat face ran up through the cliff's relief (Navel Rock: a slit down
+    the wall, grey wedges beside RED): it ends just over the cliff's foot. `walls`: (x, z, low y, high y) of the files' steep triangles. The face, capped or as it was."""
+    (ax, az), (bx, bz), ta, tb, bottom, (dx, dz) = face[:6]
+    mx, mz, top = (ax + bx) / 2, (az + bz) / 2, max(ta, tb)
+    near = [(lo, hi) for wx, wz, lo, hi in walls if abs(wx - mx) <= 0.3 and abs(wz - mz) <= 0.3 and hi > bottom]
+    if not near or max(hi for _, hi in near) < top - 0.15 or top - bottom < 1.5:
+        return face
+    cap = min(lo for lo, _ in near) + 0.1
+    return (face[0], face[1], min(ta, cap), min(tb, cap)) + tuple(face[4:]) if cap < top else face
+
+
 def bank_step(out, mid, fm, files, entry, heights, res, water, log, skip_present=False, ponds=None):
     """W8 (v3, count 4): a face under every land edge at FireRed's shore, down to under the water: the map's own bank material, a file of its own. Run on
     every map with water cells the files draw a sheet over (`skip_present`: not on an edge that already has a steep face, the way the EDGE count reads one), also when the step has no water to draw and no bed to keep (water-edge). True when a file was added."""
@@ -3249,6 +3261,7 @@ def bank_step(out, mid, fm, files, entry, heights, res, water, log, skip_present
             return any(abs(wx - mx) <= 0.2 and abs(wz - mz) <= 0.2 + (0.5 if dz != 0 else 0) and lo <= bottom + SHORE_DOWN + 0.15 and hi >= top - 0.15 for wx, wz, lo, hi in walls)
         # (a face on a pond's edge is not asked: the ring is whole round a pond, BANK-RING rule 1)
         faces = [fc for fc in faces if _water_cell_of(fc) in ponds or not present(fc)]
+        faces = [under_the_cliff(fc, walls) for fc in faces]
     if faces:
         dst = os.path.join(out, BANK_FILE % mid)
         by = {}
