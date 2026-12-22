@@ -4687,6 +4687,12 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             riders.push((piece.id(), [at.x + origin().x, at.z + origin().z]));
         }
         let id = piece.id();
+        // bedroom-notice-floats (BUG-75f15f3f): a thing hung flat on a full-height wall goes with that wall while the camera cuts it away (RED's notice stood in the air).
+        if p.class == Class::Wall && !proud && p.kind != "cabin door" {
+            if let Some(run) = firered_native_prototype::rooms::hung_cut_run(&drawn, p.front, rect) {
+                c.entity(id).insert(CutWall { rect: in_world(run) });
+            }
+        }
         // ssanne-cabin-door: a cabin door stands in a full-height wall; the leaf goes with the run of wall it is set in while the camera cuts
         // that wall away (it stood alone between the camera and RED when he came in).
         if p.kind == "cabin door" {

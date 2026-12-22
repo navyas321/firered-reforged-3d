@@ -803,6 +803,24 @@ pub fn door_cut_run(drawn: &[WallBox], wall: Cell) -> Option<Rect> {
     cut_runs(drawn).into_iter().find(|(run, boxes)| touches(run) && boxes.iter().any(|&i| touches(&drawn[i].rect))).map(|(run, _)| run)
 }
 
+/// bedroom-notice-floats (BUG-75f15f3f): the run of full-height wall a thing hangs on, `line` being where it hangs (after `on_wall_face`): the thing is cut away with that
+/// wall, never left standing where the camera has cut it. None where no full-height wall has its face there (the thing stands free, `stands_free`).
+pub fn hung_cut_run(drawn: &[WallBox], front: Side, line: Rect) -> Option<Rect> {
+    let step = front.step();
+    let (axis, way) = if step.0 != 0 { (0, step.0 as f32) } else { (1, step.1 as f32) };
+    let along = 1 - axis;
+    cut_runs(drawn)
+        .into_iter()
+        .find(|(_, boxes)| {
+            boxes.iter().any(|&i| {
+                let r = drawn[i].rect;
+                let face = if way > 0. { r.hi[axis] } else { r.lo[axis] };
+                r.lo[along] < line.hi[along] - 0.01 && r.hi[along] > line.lo[along] + 0.01 && (face - line.lo[axis]).abs() < 0.05
+            })
+        })
+        .map(|(run, _)| run)
+}
+
 /// Whether the cell `c` of a wall (a way out's opening) stands in a full-height wall: none of the room's floor is north of it in its
 /// column (the rule `plan` gives a wall its height by: the near wall, with the room north of it, is cut low).
 pub fn in_full_height_wall(plan: &Plan, c: Cell) -> bool {
@@ -3834,6 +3852,28 @@ mod tests {
         let covered = |x: f32, z: f32| drawn.iter().any(|b| b.rect.lo[0] <= x && b.rect.hi[0] >= x && b.rect.lo[1] <= z && b.rect.hi[1] >= z);
         let bare: Vec<i32> = (1..m.width() as i32 - 1).filter(|x| !covered(*x as f32, 6.0) || !covered(*x as f32, 6.4)).collect();
         assert!(bare.is_empty(), "row 6 is bare at columns {bare:?}");
+    }
+
+    /// bedroom-notice-floats (BUG-75f15f3f): RED's notice hangs on the back wall, and the camera that cuts that wall takes the notice with it; so does every hung thing
+    /// that has a full-height wall behind it, and one that stands free has none.
+    #[test]
+    fn a_hung_thing_is_cut_with_the_wall_it_hangs_on() {
+        let w = world();
+        let mut seen = 0;
+        for m in w.maps.iter().filter(|m| thin_walls(m)) {
+            let p = plan(m);
+            let (drawn, raised) = standing_walls(m, drawn_walls(m, &p));
+            for piece in p.pieces.iter().filter(|p| p.class == Class::Wall) {
+                let line = on_wall_face(&drawn, piece.front, on_raised_face(&raised, piece.front, piece.rect));
+                let run = hung_cut_run(&drawn, piece.front, line);
+                assert_eq!(run.is_none(), stands_free(&drawn, piece.front, line), "{} {} {:?}", m.source, piece.kind, piece.cells[0]);
+                if m.source == "PalletTown_PlayersHouse_2F" && piece.kind == "notice" {
+                    assert!(run.is_some(), "the notice has its wall");
+                    seen += 1;
+                }
+            }
+        }
+        assert_eq!(seen, 1);
     }
 
     /// posters-mid-floor (BUG-e3da9bed, R15), bedroom-notice-floats (BUG-75f15f3f): a thing FireRed hangs on one column of wall (the bedroom's notice is two cells high) is on a wall: the line it hangs on (`on_wall_face`) is the face of a
