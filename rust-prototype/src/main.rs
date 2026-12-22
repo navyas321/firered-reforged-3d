@@ -87,6 +87,7 @@ mod party_balls;
 mod title_gate;
 mod battle_blur;
 mod battle_wipes;
+mod teachy_tv_screen;
 mod story_smoke;
 mod story_order;
 mod state_maker;
@@ -1476,6 +1477,8 @@ fn main() {
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<battle_wipes::SliceMaterial>::default())
         .add_systems(Startup, battle_wipes::setup)
         .add_systems(Update, battle_wipes::update)
+        // The TEACHY TV's frame behind its list (teachy_tv_screen.rs).
+        .add_systems(Update, teachy_tv_screen::update)
         .add_systems(Update, script_music::draw.after(field_screen::update))
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))

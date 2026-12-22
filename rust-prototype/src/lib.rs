@@ -63,6 +63,7 @@ pub mod seagallop;
 pub mod easy_chat;
 pub mod easy_chat_flow;
 pub mod braille;
+pub mod teachy_tv_art;
 pub mod easy_chat_gfx;
 pub mod joypad;
 pub mod palette_fade;

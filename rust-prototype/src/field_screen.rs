@@ -3204,6 +3204,13 @@ pub(super) struct TvPlay {
     quit: bool,
 }
 
+impl Field {
+    /// The TEACHY TV is on (its list, a lesson's text or its battle): its screen is drawn (teachy_tv_screen.rs).
+    pub(super) fn tv_on(&self) -> bool {
+        self.tv.is_some()
+    }
+}
+
 /// Puts up what the TEACHY TV's flow asks now: the POKe DUDE's pages in the text box, or the list of lessons.
 fn tv_show(field: &mut Field, simulation: &mut Simulation) {
     use super::teachy_tv::Out;
@@ -3238,6 +3245,8 @@ fn tv_open(field: &mut Field, simulation: &mut Simulation, session: &Session) {
     let has_case = session.data.ids.get("ITEM_TM_CASE").is_some_and(|id| session.state.bag.has(&session.data, *id, 1));
     field.tv = Some(TvPlay { flow: super::teachy_tv::Flow::new(has_case), saved: None, battling: false, quit: false });
     simulation.game.script_locked = true;
+    // PlayNewMapMusic(MUS_TEACHY_TV_MENU) as the list comes up (teachy_tv.c TeachyTvMainCallback, mode 0)
+    field.tv_song = Some(super::teachy_tv::MUS_TEACHY_TV_MENU);
     tv_show(field, simulation);
 }
 
@@ -3280,6 +3289,8 @@ fn tv_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session
             field.waiting = None;
             simulation.game.dialogue = None;
             simulation.game.script_locked = false;
+            // The field is back: the map's own song again (the TV's tune was a new map song, PlayNewMapMusic).
+            field.tv_song = Some(simulation.world.map(&simulation.game.map).music);
             return true;
         }
         Out::Say(_) | Out::Demo(_) => match simulation.game.dialogue.as_mut() {

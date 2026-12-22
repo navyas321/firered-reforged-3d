@@ -284,6 +284,9 @@ pub enum DemoAct {
 /// MUS_FOLLOW_ME (songs.h 272, the POKe DUDE's tune): the song the map gets back after a lesson's battle that ran to its end (teachy_tv.c
 /// TeachyTvRestorePlayerPartyCallback: PlayNewMapMusic unless the outcome was a draw, the quit).
 pub const MUS_FOLLOW_ME: u16 = 272;
+/// MUS_TEACHY_TV_MENU (songs.h 346, MUS_TVNOIZE): the song of the list (teachy_tv.c TeachyTvMainCallback: PlayNewMapMusic as the list comes up). Setup's music
+/// rows render the songs the scripts name; without `song-346` the lookup finds no file and the map's song goes on (script_song_file).
+pub const MUS_TEACHY_TV_MENU: u16 = 346;
 pub fn after_lesson_song(drew: bool) -> Option<u16> {
     (!drew).then_some(MUS_FOLLOW_ME)
 }
@@ -605,6 +608,12 @@ mod tests {
         }
         assert_eq!(after_lesson_song(false), Some(272));
         assert_eq!(after_lesson_song(true), None);
+    }
+
+    #[test]
+    fn the_lists_song_is_the_tv_noise() {
+        assert_eq!(MUS_TEACHY_TV_MENU, 346);
+        assert_ne!(MUS_TEACHY_TV_MENU, MUS_FOLLOW_ME);
     }
 
     #[test]
