@@ -3195,6 +3195,14 @@ def taken_bases(chosen):
     return frozenset((c["mdl"].key, c["mdl"].name(c["under"])) for c in chosen.values() if c.get("under") is not None)
 
 
+SHEET = 0.05      # a standing thing's part under this deep (metres) is a flat sheet: no furniture
+
+
+def stands_as_a_sheet(info, stairs, extent):
+    """Whether the pick for a standing kind is a sheet with no depth (the Celadon Department Store 2F's counter part, 1.194 x 0.65 x 0.016): it is not taken."""
+    return info["class"] == "piece" and not stairs and bool(extent) and min(extent[0][1] - extent[0][0], extent[2][1] - extent[2][0]) / UNIT < SHEET
+
+
 def draws_a_part_twice(mdl, under, chosen):
     """RC-13a: whether a pick standing on `under` of `mdl` would draw a part twice: an earlier pick of the room already is that part, or stands on it."""
     if under is None:
@@ -5154,6 +5162,10 @@ def make_rooms(run, rooms, log=print, announce=None):
                 # 0.17.2: a way up stands on the floor by its lowest step: a staircase cut from a house between two floors has its
                 # bottom step below the model's origin (the t009r02 flight: -2.13 to 1.12) and would show only the part above it.
                 lowered = lowest
+            if not frozen(name) and stands_as_a_sheet(info, stairs, e_c) and made_how_for(kind):
+                log(f"rooms: {name}: {kind}: {mdl.key}:{mdl.name(bone)} is a sheet with no depth, no {kind}: made by rule on FireRed's cells")
+                made_here[kind], made_by_how[kind] = want, made_how_for(kind)
+                continue
             # (a kind that IS one named piece, D-1288: the Centers' two 2F machines are the PC on its desk whatever stands before them)
             if not frozen(name) and not info.get("piece") and draws_a_part_twice(mdl, under, chosen) and made_how_for(kind):
                 log(f"rooms: {name}: {kind}: its base is a part the room already draws (RC-13a): made by rule on FireRed's cells")
