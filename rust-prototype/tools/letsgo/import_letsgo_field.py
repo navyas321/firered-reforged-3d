@@ -6751,7 +6751,7 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=No
     def measured_of(rec_):
         """The glb of a model's parts that wear a class's or a cliff's picture, made once, and its faces."""
         names_ = sorted(f[:-4] for f in os.listdir(rec_['texdir']) if f.endswith('.png'))
-        pats = [re.compile(pat) for _, pat in stand_in.class_patterns(rec_['area'])]      # sevii-berry-pattern: the forest donor's own floor picture
+        pats = [re.compile(pat) for _, pat in stand_in.CLASS_PICTURES]
         keep = {(p['group'], p['first']) for p in rec_['wparts'] if any(pat.match(n) for m_ in p['mats'] for n in stand_in.pictures_in(m_, names_) for pat in pats)}
         path = os.path.join(work, '%s_%s_ground_and_cliffs.glb' % (rec_['area'], rec_['name']))
         if not os.path.exists(path):
@@ -6768,7 +6768,7 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=No
     for source in sorted({stand_in.CLASS_DONORS.get(c) for c in wanted}, key=lambda s_: s_ or ('', '')):
         rec_ = rec if source is None else models.get(source[0], source[1], (0.0, 0.0, SCALE))
         _, faces_, picture_of_ = (measured, faces, picture_of) if source is None else measured_of(rec_)
-        got = stand_in.class_pictures([(m_, t) for m_, t, _ in faces_], picture_of_, mid, [c for c in wanted if stand_in.CLASS_DONORS.get(c) == source], donor_area=rec_['area'])
+        got = stand_in.class_pictures([(m_, t) for m_, t, _ in faces_], picture_of_, mid, [c for c in wanted if stand_in.CLASS_DONORS.get(c) == source])
         pics.update(got)
         pictures.update({'floor_' + c: os.path.join(rec_['texdir'], pic + '.png') for c, (pic, _) in got.items()})
         rates.update({'floor_' + c: stand_in.picture_rate(faces_, m_) for c, (_, m_) in got.items()})

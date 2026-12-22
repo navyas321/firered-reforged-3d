@@ -634,25 +634,19 @@ def test_a_ground_picture_a_donors_cliffs_wear_on_their_sides_is_still_the_islan
     assert got['grass'][0] == 'grass01_com' and got['rock'][0] == 'rock01_com'
 
 
-def test_the_forest_donors_floor_is_its_flat_blend_picture_not_the_grass_picture_that_lies_on_no_flat_face():
-    # Berry Forest and Pattern Bush (card sevii-berry-pattern): the forest donor's grass06_com stands on steep faces only (0 flat, 226 steep on the 1.3.1 Viridian Forest files);
-    # the floor one walks on is greenblend01_com (4934 flat). The islands' pattern `grass\d+` takes none of them for the floor, so the forest's own table (class_patterns('forest'))
-    # names the blend, and a donor of the islands' area keeps the islands' table.
+def test_the_forest_donors_floor_counts_for_the_grass_picture_it_shows_not_for_the_blend_it_is_named_after():
+    # Card sevii-forest-import-stops: the forest model's floor is greenblend01_com|grass01_com (and |soil01_com): it SHOWS grass01_com. greenblend01_com is
+    # the blend's grey map, so a pattern naming it takes no picture and the import stopped. (This test said the grass class takes greenblend01_com, from a
+    # count by material name; on the real donor the step could not run. test_sevii_forest_step.py runs it.) The islands' table reads the forest donor.
     up = ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0))
     side = ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0))
-    names = ['grass06_com', 'greenblend01_com', 'cliff01_com']
-    of = stand_in.shown_picture_of({}, names)
-    faces = [('greenblend01_com', up), ('greenblend01_com', up), ('grass06_com', side), ('cliff01_com', side), ('cliff01_com', up)]
-    got = stand_in.class_pictures(faces, of, 'pattern_bush', ['grass'], donor_area='forest')
-    assert got['grass'][0] == 'greenblend01_com', got
-    try:
-        stand_in.class_pictures(faces, of, 'pattern_bush', ['grass'])
-    except stand_in.SeviiError as e:
-        assert 'grass' in str(e)
-    else:
-        raise AssertionError('the islands\' table finds no flat grass picture on the forest donor')
-    assert dict(stand_in.class_patterns('area02')) == dict(stand_in.CLASS_PICTURES), 'an island donor keeps the islands\' table'
-    assert dict(stand_in.class_patterns('forest'))['grass'] != dict(stand_in.CLASS_PICTURES)['grass']
+    names = ['grass01_com', 'grass06_com', 'greenblend01_com', 'soil01_com', 'cliff01_com']
+    of = stand_in.shown_picture_of({'greenblend01_com': 'soil01_com_soil', 'cliff01_com': 'grass01_com'}, names)
+    faces = [('greenblend01_com', up), ('greenblend01_com', up), ('grass06_com', side), ('cliff01_com', up), ('cliff01_com', side)]
+    got = stand_in.class_pictures(faces, of, 'pattern_bush', ['grass'])
+    assert got['grass'][0] == 'grass01_com', got
+    assert stand_in.donor({'id': 'berry_forest', 'tilesets': ['primary/general', 'secondary/berry_forest']})[0] == 'forest'
+    assert stand_in.SEAS['berry_forest'] == ('area02', 'sea_00'), "the forest's area holds no sea"
 
 
 def test_berry_forest_and_pattern_bush_are_made_by_the_island_rule_after_the_islands_and_viridian_forest_is_not():
