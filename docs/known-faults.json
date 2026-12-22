@@ -99,7 +99,6 @@
     {"id": "tower-stairs-with-gaps", "area": "Maps", "sees": "Pokémon Tower's outside stairs have gaps between the steps.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "victory-road-walls-as-rows-of-drums", "area": "Caves", "sees": "On Victory Road 2F and 3F the rock walls stand as rows of the same grey drums, blocks and pillars.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "mansion-blank-grey-sheets", "area": "Maps", "sees": "In the Pokémon Mansion rows of blank grey curved sheets stand on the floor.", "since": "1.3.2", "kind": "fault", "in_readme": false},
-    {"id": "feet-in-the-bridge-floor", "area": "Maps", "sees": "On Nugget Bridge feet and shins sink into the bridge floor.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "stones-in-front-of-a-door", "area": "Sevii Islands", "sees": "Stones stand in the way in of the gate at Three Isle Port and before Two Island's harbour house.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "counters-as-plain-coloured-boxes", "area": "Maps", "sees": "In the Celadon Department Store some counters are plain grey-violet boxes.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "stairs-first-step-in-wall-picture", "area": "Maps", "sees": "In the Celadon Department Store a white slab lies on the floor beside the stairs.", "since": "1.3.2", "kind": "fault", "in_readme": false},
