@@ -65,6 +65,8 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Rooms**
 
+- The small things on the walls are there: the harbors' windows, the lifts' buttons, lamps and rail, the Museum's panels and the Gyms' emblems.
+
 ### Known problems
 
 **Faults we know of:**
