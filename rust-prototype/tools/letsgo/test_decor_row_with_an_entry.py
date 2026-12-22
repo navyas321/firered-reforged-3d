@@ -69,3 +69,72 @@ def test_saffron_is_the_one_map_that_slides_and_its_row_names_it():
     row = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
                                       'saffron-houses-south-of-the-road-keep-their-walls.json'), encoding='utf-8'))
     assert row['areas'] == list(area_rules.DECOR_SLIDE_MAPS) and row['at'] == '1.3.2'
+
+
+# --- a cell no Let's Go door pairs with: the row's own house stands there (the entry has no stand-in) ---------------------------------------
+# On the 1.3.1 tour Saffron's (27, 21) showed a generic tan stand-in where the row has a house of its own. An entry of the map with no door of the
+# model paired to it and a row house over its cell is CLAIMED by the row: the house stays (no part of the row is taken out for it) and the importer
+# draws no stand-in there (the entry is skipped in the buildings pass).
+
+def open_scene(**kw):
+    """The terrace of scene(), with the entry's own cell open ('.') as a door's cell is on FireRed's map."""
+    fm, row = scene(**kw)
+    fm['tiles'][21] = fm['tiles'][21][:27] + '.' + fm['tiles'][21][28:]
+    return fm, row
+
+
+def test_a_claimed_entry_keeps_the_house_of_the_row_over_it():
+    fm, row = open_scene()
+    gone = {p['key'] for p in row}
+    stay, follow = area_rules.decor_houses(row, fm, gone, set(), [], [], set(), set(), claimed={(27, 21)})
+    assert stay == {(0, 0), (1, 0), (2, 0), (3, 0)} and follow == {}, (stay, follow)
+
+
+def test_an_entry_not_claimed_still_takes_its_house_out():
+    fm, row = open_scene()
+    gone = {p['key'] for p in row}
+    stay, follow = area_rules.decor_houses(row, fm, gone, set(), [], [], {(27, 21)}, set())
+    assert (1, 0) not in stay, 'unchanged: the stand-in of an entry nobody claims takes the house'
+
+
+def test_a_claimed_entry_keeps_its_house_when_the_row_is_slid_too():
+    fm, row = deep_scene()
+    fm['tiles'][21] = fm['tiles'][21][:27] + '.' + fm['tiles'][21][28:]
+    gone = {p['key'] for p in row}
+    stay, follow = area_rules.decor_houses(row, fm, gone, set(), [], [], set(), set(), slide=True, claimed={(27, 21)})
+    assert stay == set() and set(follow) == {(0, 0), (1, 0), (2, 0), (3, 0)}, (stay, follow)
+    assert {f['dz'] for f in follow.values()} == {-1.75}
+
+
+def test_row_claims_names_the_entries_with_no_door_under_a_long_row_house():
+    fm, row = open_scene()
+    gone = {p['key'] for p in row}
+    got = area_rules.row_claims(row, gone, [], {(27, 21), (3, 3)})
+    assert got == {(27, 21)}, got      # (3, 3) is under no house
+    assert area_rules.row_claims(row, gone, [], set()) == set()
+    assert area_rules.row_claims(row, set(), [], {(27, 21)}) == set(), 'parts SF-4 kept for a building are no decor house'
+    _, one = open_scene(xs=((24, 30),))
+    assert area_rules.row_claims(one, {(0, 0)}, [], {(27, 21)}) == set(), 'a short cluster is one house: out whole, as before'
+
+
+def test_row_claims_leaves_a_row_with_a_door_part_or_a_door_beside_it_alone():
+    fm, row = open_scene()
+    gone = {p['key'] for p in row}
+    row[1]['kind'] = 'door'
+    assert area_rules.row_claims(row, gone, [], {(27, 21)}) == set()
+    fm, row = open_scene()
+    assert area_rules.row_claims(row, gone, [(27.0, 28.0, 21.9, 22.4)], {(27, 21)}) == set()
+
+
+def test_the_importer_skips_a_claimed_entry_and_hands_decor_the_claim():
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
+    assert 'area_rules.row_claims(' in src and 'claimed=' in src
+    i = src.index('def place_entry(e, final=False):')
+    assert 'row_claimed' in src[i:i + 900], 'place_entry draws no stand-in for an entry the row claims'
+
+
+def test_the_claimed_door_has_its_setup_row():
+    import json
+    row = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
+                                      'saffron-door-in-the-row-has-the-rows-own-house.json'), encoding='utf-8'))
+    assert row['areas'] == ['saffron'] and row['at'] == '1.3.2'
