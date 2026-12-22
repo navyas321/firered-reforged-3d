@@ -546,6 +546,24 @@ def tex_name(m, mat, sampler):
             return m['textures'][i]
     return None
 
+def building_groups(bones, groups, meshes, materials):
+    """BUG-16feee5f: the groups that belong to a building: every group of an object (the node right under an `..._obj` node) any of whose meshes wears a
+    building's material. The ground cut leaves them alone, whatever their other materials are called (the Tower's treads are block01, which counts as ground)."""
+    def object_of(i):
+        seen = set()
+        while 0 <= i < len(bones) and i not in seen:
+            seen.add(i)
+            parent = bones[i]['parent']
+            if 0 <= parent < len(bones) and bones[parent]['name'].endswith('_obj'):
+                return i
+            i = parent
+        return None
+    of = [object_of(g['bone']) for g in groups]
+    built = {of[k] for k, g in enumerate(groups)
+             if of[k] is not None and any(scenery_kinds.kind(materials[p['material']]['name'] or '') == 'building' for p in meshes[g['mesh']]['polys'])}
+    return {k for k in range(len(groups)) if of[k] in built}
+
+
 class GLB:
     """A .glb being made. Its binary chunk is kept as the list of its pieces (each view's bytes and the zero bytes that pad the next
     view to 4), never joined into one buffer: a piece is held once, as it was given or packed, and save writes the pieces one after
@@ -1863,6 +1881,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         else:
             g.j['nodes'][b['parent']].setdefault('children', []).append(i)
     skipped = set()
+    own = building_groups(bones, m['groups'], m['meshes'], m['materials']) if (open_cut or card_bare) else set()
     for gi, grp in enumerate(m['groups']):
         bone = bones[grp['bone']] if grp['bone'] < len(bones) else None
         if bone and not sky and bone['name'].startswith('sky'):
@@ -2176,7 +2195,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         opened = {}
         flag_cut = {}      # a re-dressed face's pieces after the opening is cut out of it
         # safari-exits-red-sunk: a card also hangs where no model has ground under it (`card_bare`, the game draws its own there).
-        if (open_cut or card_bare) and cut_ground is not None:
+        if (open_cut or card_bare) and cut_ground is not None and gi not in own:      # BUG-16feee5f: never a building's own mesh
             open_cut = list(open_cut or [])
             open_bounds = square_bounds(open_cut) if open_cut else None
             def _mix(tri, ws):

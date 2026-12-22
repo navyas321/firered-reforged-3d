@@ -1,0 +1,10 @@
+{
+ "id": "statues-stand-before-the-gates",
+ "areas": [
+  "indigo_plateau",
+  "route23"
+ ],
+ "changes": "A statue FireRed draws beside a gate house was not drawn where the gate reaches into its cell (Route 23, on the way to the Indigo Plateau). It stands on its cell now",
+ "gains": "the statues beside the gates",
+ "at": "1.3.3"
+}

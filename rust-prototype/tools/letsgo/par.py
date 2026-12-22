@@ -232,6 +232,12 @@ def write_figure(path, figure):
         pass
 
 
+def reserve():
+    """Bytes of the commit free now that the gate leaves for other programs beside each unit it starts: FR3D_IMPORT_RESERVE_GB, set by the line's own import
+    (games and compiles run beside it); unset, as on a player's PC, nothing is held back."""
+    return int(float(os.environ.get('FR3D_IMPORT_RESERVE_GB') or 0) * (1 << 30))
+
+
 class MemoryGate:
     """Whether one more unit of work may start now, from memory measured in this run, never from a figure set by hand.
     `measure(peak)` is told the most a worker process held by the end of a unit (a room, a map): the figure is the largest of
@@ -322,7 +328,7 @@ class MemoryGate:
             else:
                 still = max(0, sum(each) - sum(now for now, _ in held))
             still += begin * max(0, running - len(each)) if len(each) < running else 0
-        if (free_commit() if free is None else free) - still < begin:
+        if (free_commit() if free is None else free) - still < begin + reserve():
             return False
         if share is not None and sum(now for now, _ in held) + still + begin > share:
             return False

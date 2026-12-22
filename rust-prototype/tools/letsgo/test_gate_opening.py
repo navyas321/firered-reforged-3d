@@ -152,16 +152,18 @@ def test_the_hill_that_goes_is_no_floor_so_the_samples_under_it_get_the_door_cel
     assert all(mark[j][i] and grid[j][i] == floor for i, j in hill)
 
 
-def test_a_gate_without_a_dark_piece_gets_a_sheet_post_to_post_and_floor_to_lintel_and_one_with_it_gets_none():
+def test_the_black_doorway_stands_just_behind_the_arch():
     op = go.opening_of(gate_down(), (8.0, 19.0), 'down')
     top = 7.5
-    sheet = go.dark_sheet(op, 5.0, top, [])
-    assert sheet is not None
+    sheet = go.dark_sheet(op, 5.0, top, (8.0, 19.0))
     xs = sorted(p[0] for p in (sheet['a'], sheet['b']))
     assert xs == [op['lat'][0], op['lat'][1]]      # post to post
-    assert sheet['a'][1] == sheet['b'][1] == op['depth'][0]      # the front of the kept back tile (a door facing down: the back is the low z)
+    assert sheet['a'][1] == sheet['b'][1] == 18.5      # the door cell's inner edge (a door facing down), not the back of the gate
     assert (sheet['y0'], sheet['y1']) == (5.0, top)      # floor to lintel
-    assert go.dark_sheet(op, 5.0, top, ['cavegate01_01_com|x', 'dark_inside']) is None
+    far = go.dark_sheet(op, 5.0, top, (8.0, 40.0))
+    assert far['a'][1] == op['depth'][1], 'never outside the gate'
+    side = dict(op, axis=0, sign=-1, depth=(2.0, 6.0), lat=(3.0, 5.0))
+    assert go.dark_sheet(side, 0.0, 2.0, (4.0, 4.0))['a'] == (4.5, 3.0), 'a door that faces left: the sheet runs along z'
 
 
 def test_the_dark_sheet_is_written_into_the_gates_file_as_one_dark_material():
@@ -176,7 +178,6 @@ def test_the_dark_sheet_is_written_into_the_gates_file_as_one_dark_material():
     assert [m['name'] for m in j2['materials']] == ['dark_inside'] and j2['materials'][0]['pbrMetallicRoughness']['baseColorFactor'][:3] == [0.02, 0.02, 0.02]
     pos = j2['accessors'][j2['meshes'][0]['primitives'][0]['attributes']['POSITION']]
     assert pos['count'] == 4 and abs(pos['min'][0] - 7.1) < 1e-5 and abs(pos['max'][0] - 8.9) < 1e-5 and pos['min'][1] == 5.0 and pos['max'][1] == 7.5
-    assert go.dark_sheet(go.opening_of(gate_down(), (8.0, 19.0), 'down'), 5.0, 7.5, [m['name'] for m in j2['materials']]) is None
 
 
 def test_the_dark_sheet_ends_under_the_lintels_underside_or_a_little_under_the_top():
@@ -202,5 +203,5 @@ def test_a_gate_high_on_its_hill_has_its_black_mouth_above_the_floor():
     tris = go.placed(gate_down(), (0.0, 0.0), (0.0, 0.0), 1.0, 9.54)
     op = go.opening_of(tris, (8.0, 19.0), 'down')
     top = go.roof_underside(tris, op, 9.54, max(v[1] for t in tris for v in t))
-    sheet = go.dark_sheet(op, 9.54, top, [])
+    sheet = go.dark_sheet(op, 9.54, top, (8.0, 19.0))
     assert sheet['y1'] > sheet['y0'] + 0.5, sheet
