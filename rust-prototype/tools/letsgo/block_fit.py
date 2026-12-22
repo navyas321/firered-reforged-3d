@@ -194,7 +194,25 @@ def target_box(block, ways):
     if not found:
         return None
     best = max(found, key=lambda b: (sum(_on_edge(b, f, s) for f, s, _ in ways), (b[1] - b[0]) * (b[3] - b[2])))
-    return best if all(_on_edge(best, f, s) for f, s, _ in ways) else None
+    if all(_on_edge(best, f, s) for f, s, _ in ways):
+        return best
+    return between_doors(block, ways)
+
+
+def between_doors(block, ways):
+    """A house one walks through north to south, a door of it standing a row in (Route 12's gate): the box takes the rows from the one door to the
+    other, one at each end, and the width of the rows behind them, so the house stands in the middle. None for any other house."""
+    north = [f[1] for f, s, _ in ways if s == (0, 1)]
+    south = [f[1] for f, s, _ in ways if s == (0, -1)]
+    if not north or not south:
+        return None
+    z0, z1 = min(north), max(south)
+    rows = [sorted(x for x, z in block if z == row) for row in range(int(z0 + 0.5), int(z1 + 0.5))]
+    if len(rows) < 2 or not all(rows):
+        return None
+    xs = max(rows, key=len)
+    box = (xs[0] - 0.5, xs[-1] + 0.5, z0, z1)
+    return box if all(_on_edge(box, f, s) for f, s, _ in ways) else None
 
 
 OVER_BOX = 0.25      # a wall this far past its box stands on the walked cell beside it

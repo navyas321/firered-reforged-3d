@@ -1,13 +1,16 @@
 """Every FireRed thing outdoors has a piece of its own kind, and no loose piece stands where FireRed has nothing.
 usage: python -m pytest test_every_thing.py; FR3D_MADE_FILES=<folders of assets/letsgo, `;` between> runs the census over an import's files."""
+import glob
 import json
 import os
 
 import pytest
 
 import area_rules
+import block_fit
 import doorless_houses
 import game_data
+import loose_things
 import pylons
 import thing_census
 import world_fit
@@ -67,3 +70,70 @@ def test_the_two_houses_of_bug_1db723fc_are_whole_blocks_of_firereds():
     for mid, block in (('saffron', (25, 28, 11, 14)), ('cerulean', (38, 43, 8, 10))):
         got = doorless_houses.blocks(maps[mid], [e for e in world_fit.entries(maps[mid], maps) if e['kind'] != 'cave'])
         assert block in [tuple(b) for b in got], (mid, got)
+
+
+# the places the pictures saw something of the model's on ground FireRed leaves open (BUG-0cf67da5), by map and cells x0, z0, x1, z1
+LOOSE_SPOTS = [('lavender', (13, 7, 15, 10)),            # boulders
+               ('safari_zone_center', (8, 15, 10, 20)),  # mossy rocks, bench, lamp
+               ('safari_zone_east', (8, 16, 12, 20)),    # the same
+               ('cerulean', (39, 10, 39, 10)), ('cerulean', (39, 26, 39, 26)),      # flat blocks or boards
+               ('saffron', (30, 11, 34, 13)), ('saffron', (20, 22, 26, 25)), ('saffron', (30, 14, 32, 16))]      # planters and stone blocks
+
+
+@pytest.mark.parametrize('mid,spot', LOOSE_SPOTS)
+def test_nothing_of_the_models_stands_on_the_open_ground_of_a_place_seen(mid, spot):
+    made = [d for d in os.environ.get('FR3D_MADE_FILES', '').split(';') if d and os.path.exists(os.path.join(d, mid + '_height.json'))]
+    path = game_data.data_file('world.json', os.path.join(HERE, '..', '..'))
+    if not made or not os.path.exists(path):
+        pytest.skip('no made files of this map named')
+    fm = next(m for m in json.load(open(path, encoding='utf-8'))['maps'] if m['id'] == mid)
+    x0, z0, x1, z1 = spot
+    free = {c for c in loose_things.free_cells(fm) if x0 <= c[0] <= x1 and z0 <= c[1] <= z1}
+    stands = {}
+    for f in glob.glob(os.path.join(made[0], mid + '_*.glb')):
+        name = os.path.basename(f)[len(mid) + 1:]
+        if not (name.split('.')[0].isdigit() or name in ('things.glb', 'fills.glb')):
+            continue
+        by = {}
+        for node, mat, tri in world_fit.glb_triangles(f, materials=True):
+            if loose_things.may_go(mat) or 'flowerbed' in str(mat).lower():
+                by.setdefault((node, str(mat)), []).extend(tri)
+        for (_, mat), pos in by.items():
+            for t in range(0, len(pos) - 2, 3):
+                tri = pos[t:t + 3]
+                cell = area_rules.cell_of(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
+                if cell in free and max(v[1] for v in tri) - min(v[1] for v in tri) > loose_things.UP:
+                    stands.setdefault(mat, set()).add(cell)
+    assert not stands, {m: sorted(c)[:4] for m, c in stands.items()}
+
+
+def test_a_gate_with_a_door_a_row_in_takes_the_rows_between_its_doors_and_the_width_behind_them():
+    # Route 12's gate: three cells wide at the north door's row, five behind it, the south door a row in between its wings
+    block = {(x, z) for z in range(17, 21) for x in range(12, 17)} | {(x, 16) for x in range(13, 16)} | {(x, 21) for x in (12, 13, 15, 16)}
+    ways = [((14.0, 15.5), (0, 1), 1), ((14.0, 20.5), (0, -1), 1)]
+    assert block_fit.target_box(block, ways) == (11.5, 16.5, 15.5, 20.5)
+
+
+def test_every_gate_house_of_fire_reds_has_a_box():
+    path = game_data.data_file('world.json', os.path.join(HERE, '..', '..'))
+    if not os.path.exists(path):
+        pytest.skip('no world.json made here')
+    maps = {m['id']: m for m in json.load(open(path, encoding='utf-8'))['maps']}
+    ours, without, seen = block_fit.building_metatiles(maps), [], 0
+    for mid, fm in maps.items():
+        if fm.get('indoor'):
+            continue
+        entries = world_fit.entries(fm, maps)
+        gates = {}
+        for e in entries:
+            if e['kind'] == 'gate':
+                block = block_fit.building_block(fm, e, entries, ours)
+                if block:
+                    gates.setdefault(frozenset(block), []).append(block_fit.faces(fm, e))
+        for block, ways in gates.items():
+            north, south = [f[1] for f, side, _ in ways if side == (0, 1)], [f[1] for f, side, _ in ways if side == (0, -1)]
+            if north and south and max(south) - min(north) >= 3:      # a gate one walks through north to south (Route 23's two ways in lie on one row or two)
+                seen += 1
+                if block_fit.target_box(set(block), ways) is None:
+                    without.append((mid, block_fit.outline(set(block))))
+    assert seen and not without, without
