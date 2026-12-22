@@ -7863,7 +7863,7 @@ def make_sevii(mid, fm, models, out, log=print):
         rec = models.get(area, name, (0.0, 0.0, SCALE))
         gf2glb.convert(rec['tmp'], rec['texdir'], donor_glb, root=(0.0, 0.0, SCALE))
     faces = stand_in.glb_faces(donor_glb)
-    looks = stand_in.outdoor_looks([(m_, t) for m_, t, _ in faces])     # BUG-9880a27e (D-1136): the wall is the donor's cliff, not its columns; BUG-2cf6cddb (C4): with its cliff pieces and relief, as an island's
+    looks = stand_in.outdoor_looks([(m_, t) for m_, t, _ in faces], own=area)     # donors-own-floor; BUG-9880a27e (D-1136): the wall is the donor's cliff, not its columns; BUG-2cf6cddb (C4): with its cliff pieces and relief, as an island's
     ceiling = stand_in.ceiling_material([(m_, t) for m_, t, _ in faces])      # Q2: the lids of blocked cells wear it where the donor has one
     pictures, rates = {}, {}
     for kind in [k for k in ('floor', 'wall', 'top') if k in looks]:

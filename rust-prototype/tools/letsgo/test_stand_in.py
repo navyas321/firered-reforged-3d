@@ -450,6 +450,17 @@ def test_a_stand_in_caves_wall_height_is_the_donors_ninetieth_percentile_run_cla
     assert stand_in.donor_looks(tris)['wall_height'] == statistics_median([2.0] * 5 + [2.8] * 5), 'the outdoor reading is the median still'
 
 
+def test_the_floor_is_the_stand_ins_own_floor_not_a_shared_blend_sheet():
+    """donors-own-floor: all 67 made caves wore greenblend01_com, the sheet with the most area."""
+    big = [((0, 0, 0), (0, 0, 9), (9, 0, 0)), ((9, 0, 0), (0, 0, 9), (9, 0, 9))]
+    small = [((x, 0, 0), (x, 0, .5), (x + .5, 0, 0)) for x in range(40)]
+    wall = [((0, 0, 3), (1, 0, 3), (1, 2.0, 3)), ((0, 0, 3), (1, 2.0, 3), (0, 2.0, 3))]
+    tris = [('greenblend01_com', t) for t in big] + [('grd007_01_r010d01', t) for t in small] + [('cliff001_01_r010d01', t) for t in wall]
+    for looks in (stand_in.donor_looks(tris, cliffs=True, own='r010d01'), stand_in.outdoor_looks(tris, own='r010d01')):
+        assert looks['floor'] == 'grd007_01_r010d01'
+    assert stand_in.donor_looks(tris, cliffs=True, own='r023d01')['floor'] == 'greenblend01_com', 'no floor of its own: the sheet, as before'
+
+
 def statistics_median(v):
     import statistics
     return statistics.median(v)

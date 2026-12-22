@@ -591,7 +591,7 @@ def raised_wall_height(runs):
     return min(CAVE_WALL_MAX, max(CAVE_WALL_MIN, p90))
 
 
-def donor_looks(mat_tris, cliffs=False):
+def donor_looks(mat_tris, cliffs=False, own=None):
     """SV-3, SV-4: from the donor's triangles [(material, triangle)] (tiles): its floor material (the one covering the most
     up-facing area), its wall material (the most steep area) and its wall height (the median, over the cells its steep faces
     stand on, of how high they reach above the lowest of them in that cell; for `cliffs`, D-1159: the 90th percentile of each cell's stacked steep run, from
@@ -615,6 +615,9 @@ def donor_looks(mat_tris, cliffs=False):
             lo, hi = cells.get(c, (math.inf, -math.inf))
             cells[c] = (min(lo, min(v[1] for v in t)), max(hi, max(v[1] for v in t)))
             spans.setdefault(c, []).append((min(v[1] for v in t), max(v[1] for v in t)))
+    if own:      # donors-own-floor: the floor (and top) named for the donor's own pack, where it has one, before a shared sheet of more area
+        floor = {m: a for m, a in floor.items() if m and '_' + own in m} or floor
+        top = {m: a for m, a in top.items() if '_' + own in m} or top
     if not floor or not wall:
         raise SeviiError(f"the donor has no {'floor' if not floor else 'cliff wall' if cliffs else 'wall'} faces")
     looks = dict(floor=max(floor, key=floor.get), wall=max(wall, key=wall.get),
@@ -635,14 +638,14 @@ def ceiling_material(mat_tris):
     return max(area, key=area.get) if area else None
 
 
-def outdoor_looks(mat_tris):
+def outdoor_looks(mat_tris, own=None):
     """BUG-a30905d0 (as BUG-9880a27e for the caves): a Sevii island map's walls are the donor's cliff, as its caves' are: the wall is the donor's largest steep
     cliff material, its top the largest up-facing cliff material (not the wall's side picture laid flat), the height D-1159's. A donor that draws no cliff
     keeps `donor_looks`' outdoor reading (its largest steep material, the median height): no map stops for it."""
     try:
-        looks = donor_looks(mat_tris, cliffs=True)
+        looks = donor_looks(mat_tris, cliffs=True, own=own)
     except SeviiError:
-        return donor_looks(mat_tris)
+        return donor_looks(mat_tris, own=own)
     looks.update(terrace_looks(mat_tris, looks))
     return looks
 
