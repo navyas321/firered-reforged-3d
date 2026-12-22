@@ -1684,6 +1684,72 @@ pub(crate) fn ground_kind(face: bool, cave: bool) -> usize {
 fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, only: Option<&[bool]>, rock: bool, down: f32, tint: &dyn Fn(f32, f32) -> [f32; 3], beyond: &dyn Fn(f32, f32) -> Option<f32>) {
     spawn_ground_rows(c, a, meshes, m, g, only, rock, down, tint, beyond, 0, None);
 }
+/// The cell the middle of the ground lattice's quad (i, j) lies in.
+fn quad_cell(g: &models::Heights, i: usize, j: usize) -> Cell {
+    Cell(((lattice(g, i) + lattice(g, i + 1)) / 2.).round() as i32, ((lattice(g, j) + lattice(g, j + 1)) / 2.).round() as i32)
+}
+/// The corners ((x0,z0), (x0,z1), (x1,z1), (x1,z0)) of the drawn ground's quad (i, j), as `spawn_ground_rows` draws it: `hole` for the game's ground over a
+/// model's holes, `down` how far under the walked height the sheet lies.
+pub(crate) fn ground_corners(m: &firered_native_prototype::Map, g: &models::Heights, beyond: &dyn Fn(f32, f32) -> Option<f32>, i: usize, j: usize, hole: bool, down: f32) -> [Vec3; 4] {
+    let (w, h) = (m.width() as f32, m.height() as f32);
+    let (nx, nz) = ((w * g.res()).round() as usize, (h * g.res()).round() as usize);
+    // Each corner from its own index, so a quad's right edge is its neighbour's left edge to the last bit
+    // (x0 + step drifted from the next quad's x0 and left hairline cracks at a grazing look, M2).
+    let (mut x0, mut z0) = (lattice(g, i), lattice(g, j));
+    let (mut x1, mut z1) = (lattice(g, i + 1), lattice(g, j + 1));
+    if hole {
+        // Ground drawn for a model's holes reaches a little past the map's edge, under the neighbour's
+        // ground (a hair lower), so no crack of sky shows along the seam.
+        const SKIRT: f32 = 0.25;
+        if i == 0 { x0 -= SKIRT }
+        if j == 0 { z0 -= SKIRT }
+        if i + 1 == nx { x1 += SKIRT }
+        if j + 1 == nz { z1 += SKIRT }
+    }
+    // Past the map's edge a corner takes the neighbour's ground there (WR-9): the ground drawn for a model's
+    // holes comes down to meet it, leaving no slit under a raised edge.
+    let height = |x: f32, z: f32| drawn_height(m, g, beyond, x, z);
+    // BUG-247379e8: the quads of a covered ledge are set back behind Let's Go's cliff piece, which lies on the same step.
+    let set_back = super::world_fill::ledge_quad_set_back(m, &g.ledge_covered, g.walked_ground, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res());
+    // battle-lawn-slab: a ledge row (on a `walked_ground` map too: ledge-ends-torn)'s face ends square at the run's last cell: its corners on the gap side take the height of the face's own
+    // side (one quad inward), not of the ramp that eases down in the gap beside it.
+    let end_dir = super::world_fill::ledge_end_dir_drawn(m, g.walked_ground, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res());
+    let (ex, ez) = (((x0 + x1) / 2.).round(), ((z0 + z1) / 2.).round());
+    let corner_height = |x: f32, z: f32| match super::world_fill::on_end_edge(end_dir, ex, ez, x, z) {
+        Some(d) => height(x - d.0 as f32 / g.res(), z - d.1 as f32 / g.res()),
+        None => height(x, z),
+    };
+    // pits: where the model's own ground stands over the walked height round a hole's cut, the hole's rim is drawn at that height and eases down (the import's hole_rim);
+    // the height grid, the walk and the collision are not changed.
+    let rim = |ci: usize, cj: usize| if hole { hole_rim_corner(&g.hole_rim, &g.holes, nx, nz, ci as i32, cj as i32) } else { 0. };
+    let at = [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)];
+    let mut corner_at = 0;
+    let mut corners = [(x0, z0), (x0, z1), (x1, z1), (x1, z0)].map(|(x, z)| {
+        let (ci, cj) = at[corner_at];
+        corner_at += 1;
+        Vec3::new(x, corner_height(x, z) - down - set_back + rim(ci, cj), z)
+    });
+    // S-16: only a face wears the cliff picture: a quad over a cell one walks on (a ledge cell is a face) is ground,
+    // whatever its slope; the cliff picture is tiled by world height and width below (u along, v by height).
+    let (mx, mz) = (((x0 + x1) / 2.).round() as i32, ((z0 + z1) / 2.).round() as i32);
+    if hole && g.walked_ground && m.in_bounds(Cell(mx, mz)) && !matches!(m.tiles[mz as usize].as_bytes()[mx as usize], b'X' | b'W' | b'L') {
+        let flat = super::world_fill::walked_hole_heights(corners.map(|p| p.y));
+        for (p, y) in corners.iter_mut().zip(flat) {
+            p.y = y;
+        }
+    }
+    corners
+}
+/// The faces that close the steps between a quad and the quads drawn before it: `left` shares its x0 edge, `up` its z0 edge. A shared edge whose two corner
+/// heights agree on both sides needs none.
+pub(crate) fn step_walls(q: &[Vec3; 4], left: Option<&[Vec3; 4]>, up: Option<&[Vec3; 4]>) -> Vec<[Vec3; 4]> {
+    const OPEN: f32 = 0.005;
+    // (mine, theirs): the two corners of the shared edge, the same places in the plane
+    let edges = [left.map(|l| ([q[0], q[1]], [l[3], l[2]])), up.map(|u| ([q[0], q[3]], [u[1], u[2]]))];
+    edges.into_iter().flatten().filter(|(mine, theirs)| (0..2).any(|n| (mine[n].y - theirs[n].y).abs() > OPEN))
+        .map(|(mine, theirs)| [theirs[0], theirs[1], Vec3::new(theirs[1].x, mine[1].y, theirs[1].z), Vec3::new(theirs[0].x, mine[0].y, theirs[0].z)])
+        .collect()
+}
 /// Where the drawn ground lattice's line `i` lies, map-local (along x or z): `i` steps of a sample from the map's edge (`spawn_ground_rows`).
 /// Each corner from its own index, so a quad's right edge is its neighbour's left edge to the last bit.
 pub(crate) fn lattice(g: &models::Heights, i: usize) -> f32 {
@@ -1818,52 +1884,34 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
                     continue;
                 }
             }
-            // Each corner from its own index, so a quad's right edge is its neighbour's left edge to the last bit
-            // (x0 + step drifted from the next quad's x0 and left hairline cracks at a grazing look, M2).
-            let (mut x0, mut z0) = (lattice(g, i) - BEYOND, lattice(g, j));
-            let (mut x1, mut z1) = (lattice(g, i + 1) - BEYOND, lattice(g, j + 1));
-            if only.is_some() {
-                // Ground drawn for a model's holes reaches a little past the map's edge, under the neighbour's
-                // ground (a hair lower), so no crack of sky shows along the seam.
-                const SKIRT: f32 = 0.25;
-                if i == 0 { x0 -= SKIRT }
-                if j == 0 { z0 -= SKIRT }
-                if i + 1 == nx { x1 += SKIRT }
-                if j + 1 == nz { z1 += SKIRT }
-            }
-            // Past the map's edge a corner takes the neighbour's ground there (WR-9): the ground drawn for a model's
-            // holes comes down to meet it, leaving no slit under a raised edge.
             let height = |x: f32, z: f32| drawn_height(m, g, beyond, x, z);
-            // BUG-247379e8: the quads of a covered ledge are set back behind Let's Go's cliff piece, which lies on the same step.
-            let set_back = super::world_fill::ledge_quad_set_back(m, &g.ledge_covered, g.walked_ground, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res());
-            // battle-lawn-slab: a ledge row (on a `walked_ground` map too: ledge-ends-torn)'s face ends square at the run's last cell: its corners on the gap side take the height of the face's own
-            // side (one quad inward), not of the ramp that eases down in the gap beside it.
-            let end_dir = super::world_fill::ledge_end_dir_drawn(m, g.walked_ground, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res());
-            let (ex, ez) = (((x0 + x1) / 2.).round(), ((z0 + z1) / 2.).round());
-            let corner_height = |x: f32, z: f32| match super::world_fill::on_end_edge(end_dir, ex, ez, x, z) {
-                Some(d) => height(x - d.0 as f32 / g.res(), z - d.1 as f32 / g.res()),
-                None => height(x, z),
-            };
-            // pits: where the model's own ground stands over the walked height round a hole's cut, the hole's rim is drawn at that height and eases down (the import's hole_rim);
-            // the height grid, the walk and the collision are not changed.
-            let rim = |ci: usize, cj: usize| if only.is_some() { hole_rim_corner(&g.hole_rim, &g.holes, nx, nz, ci as i32, cj as i32) } else { 0. };
+            let corners = ground_corners(m, g, beyond, i, j, only.is_some(), down);
+            let (x0, z0, x1, z1) = (corners[0].x, corners[0].z, corners[2].x, corners[2].z);
             let at = [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)];
-            let mut corner_at = 0;
-            let mut corners = [(x0, z0), (x0, z1), (x1, z1), (x1, z0)].map(|(x, z)| {
-                let (ci, cj) = at[corner_at];
-                corner_at += 1;
-                Vec3::new(x, corner_height(x, z) - down - set_back + rim(ci, cj), z)
-            });
-            // S-16: only a face wears the cliff picture: a quad over a cell one walks on (a ledge cell is a face) is ground,
-            // whatever its slope; the cliff picture is tiled by world height and width below (u along, v by height).
+            // route24-sky-hole: two quads that share an edge share both corner heights, or a face closes the step (a ledge's end squared, a walked square laid
+            // flat, a ledge's quads set back: each moves one quad's corners and left the sheet open there).
+            let drawn = |i: usize, j: usize| {
+                only.is_none_or(|o| o.get(j * nx + i).copied().unwrap_or(false))
+                    && (only.is_some() || ladder_cells.is_empty() || super::world_fill::ground_drawn(&ladder_cells, quad_cell(g, i, j)))
+            };
+            for wall in step_walls(&corners, (i > 0 && drawn(i - 1, j)).then(|| ground_corners(m, g, beyond, i - 1, j, only.is_some(), down)).as_ref(),
+                (j > 0 && drawn(i, j - 1)).then(|| ground_corners(m, g, beyond, i, j - 1, only.is_some(), down)).as_ref())
+            {
+                let part = &mut parts[2];
+                let first = part.0.len() as u32;
+                let top = wall.iter().fold(f32::MIN, |a, p| a.max(p.y));
+                let normal = (wall[1] - wall[0]).cross(wall[3] - wall[0]).try_normalize().or_else(|| (wall[1] - wall[0]).cross(wall[2] - wall[0]).try_normalize()).unwrap_or(Vec3::Y);
+                for p in wall {
+                    part.0.push(p.to_array());
+                    part.1.push(normal.to_array());
+                    part.2.push([p.x + p.z, cliff_v(top, p.y)]);
+                    part.4.push([1., 1., 1., 1.]);
+                }
+                // both sides: which one is seen depends on which quad is the higher
+                part.3.extend([0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2].map(|n| first + n));
+            }
             let (mx, mz) = (((x0 + x1) / 2.).round() as i32, ((z0 + z1) / 2.).round() as i32);
             let walked = g.walked_ground && m.in_bounds(Cell(mx, mz)) && !matches!(m.tiles[mz as usize].as_bytes()[mx as usize], b'X' | b'W' | b'L');
-            if only.is_some() && walked {
-                let flat = super::world_fill::walked_hole_heights(corners.map(|p| p.y));
-                for (p, y) in corners.iter_mut().zip(flat) {
-                    p.y = y;
-                }
-            }
             let ys = corners.map(|p| p.y);
             let rise = ys.iter().cloned().fold(f32::MIN, f32::max) - ys.iter().cloned().fold(f32::MAX, f32::min);
             // A ledge's drop face is FireRed's own: the quads either side of its jump edge (the ledge cell's behaviour code gives the cell and the way it drops), whatever the drawn ground's rise
@@ -11116,5 +11164,63 @@ mod floor_picture_tests {
         assert_eq!(floor_picture(false, false, false), floor_kind(false, false));
         assert_eq!(floor_picture(true, false, true), 1);
         assert_eq!(floor_picture(false, true, true), 1);
+    }
+}
+
+#[cfg(test)]
+mod open_edge_tests {
+    use super::*;
+
+    /// route24-sky-hole: a face closes every step between two quads that share an edge, and none is made where they agree.
+    #[test]
+    fn a_step_between_two_quads_is_closed_by_a_face() {
+        let quad = |x: f32, y: f32| [Vec3::new(x, y, 0.), Vec3::new(x, y, 1.), Vec3::new(x + 1., y, 1.), Vec3::new(x + 1., y, 0.)];
+        assert!(step_walls(&quad(1., 0.), Some(&quad(0., 0.)), None).is_empty());
+        let walls = step_walls(&quad(1., 0.5), Some(&quad(0., 0.)), None);
+        assert_eq!(walls.len(), 1);
+        assert_eq!(walls[0].map(|p| (p.x, p.y, p.z)), [(1., 0., 0.), (1., 0., 1.), (1., 0.5, 1.), (1., 0.5, 0.)]);
+        let above = [Vec3::new(0., 1., -1.), Vec3::new(0., 0.3, 0.), Vec3::new(1., 0.3, 0.), Vec3::new(1., 1., -1.)];
+        assert_eq!(step_walls(&quad(0., 0.), None, Some(&above)).len(), 1);
+    }
+
+    /// Every map's made height file (FIRERED_MADE = an import's assets folder): lists the edges the hole ground leaves open before the faces, the list
+    /// Route 24's cause is read from. Without the folder there is nothing to read and the test passes.
+    #[test]
+    fn the_open_edges_of_every_made_map_are_listed() {
+        let Some(made) = std::env::var_os("FIRERED_MADE").map(std::path::PathBuf::from) else { return };
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let manifest: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(made.join("letsgo/scenery.json")).unwrap()).unwrap();
+        let mut maps = 0;
+        for (id, entry) in manifest.as_object().unwrap() {
+            let (Some(m), Some(g)) = (world.maps.iter().find(|m| &m.id == id), models::heights_of(id, &made, entry)) else { continue };
+            if g.holes.is_empty() {
+                continue;
+            }
+            maps += 1;
+            let cols = g.columns();
+            let rows = g.holes.len() / cols.max(1);
+            let mut fill = super::super::world_fill::hole_fill(&g.holes, cols, rows);
+            super::super::world_fill::flat_ring(&mut fill, &g.holes, cols, &|i, j| {
+                let at = |a: usize, b: usize| drawn_height(m, &g, &|_, _| None, lattice(&g, a), lattice(&g, b));
+                let y = [at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1)];
+                y.iter().fold(f32::MIN, |a, b| a.max(*b)) - y.iter().fold(f32::MAX, |a, b| a.min(*b))
+            });
+            let none = |_: f32, _: f32| None;
+            let quad = |i: usize, j: usize| fill[j * cols + i].then(|| ground_corners(m, &g, &none, i, j, true, 0.012));
+            let mut open = Vec::new();
+            for j in 0..rows {
+                for i in 0..cols {
+                    let Some(q) = quad(i, j) else { continue };
+                    for wall in step_walls(&q, (i > 0).then(|| quad(i - 1, j)).flatten().as_ref(), (j > 0).then(|| quad(i, j - 1)).flatten().as_ref()) {
+                        let rise = (0..2).map(|n| (wall[n].y - wall[3 - n].y).abs()).fold(0., f32::max);
+                        open.push((wall[0].x, wall[0].z, wall[1].x, wall[1].z, rise));
+                    }
+                }
+            }
+            if !open.is_empty() {
+                println!("{id}: {} open edge(s), the highest {:.2}: {:?}", open.len(), open.iter().fold(0f32, |a, e| a.max(e.4)), &open[..open.len().min(12)]);
+            }
+        }
+        assert!(maps > 0, "no made map with a hole was read");
     }
 }

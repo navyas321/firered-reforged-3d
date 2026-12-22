@@ -2411,7 +2411,7 @@ fn load_scenery() -> Scenery {
     scenery_from(&path)
 }
 /// One map's height file (and its walls file beside it) read and parsed: the part of `scenery_from` that `parse_heights` runs on worker threads.
-fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::Value) -> Option<Heights> {
+pub(crate) fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::Value) -> Option<Heights> {
     let heights = entry["heights"].as_str().and_then(|p| std::fs::read_to_string(root.join(p)).ok())
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
     if let Some(h) = heights {
