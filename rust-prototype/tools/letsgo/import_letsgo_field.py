@@ -3988,13 +3988,14 @@ def share_things(key, got):
             pass
 
 
-_SEA_ROCK = {}      # Let's Go's sea rock, cut once a process
+_SEA_ROCK = {}      # Let's Go's sea rock, cut once a work folder (the cut file lies in it)
 
 
 def lets_go_sea_rock(models, work):
     """BUG-9f8873ae: Let's Go's own sea rock, cut from the dock town's model (Vermilion's town006_00) as one thing with its foot at height 0: (file, width, height), or
     None when the model read has no such part (the made rock is used then)."""
-    if 'rock' not in _SEA_ROCK:
+    cut = _SEA_ROCK.get(work)
+    if work not in _SEA_ROCK or (cut and not os.path.exists(cut[0])):
         row = next((r for rows_ in plan().values() for r in rows_ if r['model'] == 'town006_00'), None)
         got = None
         if row is not None:
@@ -4010,8 +4011,8 @@ def lets_go_sea_rock(models, work):
                 gf2glb.convert(rec['tmp'], rec['texdir'], out, root=froot, skip_parts=skip, lift=lambda x, z: -low / SCALE, stand=lambda x, z: 0.0,
                                soft=scenery_kinds.soft_of(False), authored=lambda x, z: low / SCALE)
                 got = (out, max(max(xs) - min(xs), max(zs) - min(zs)), max(ys) - low)
-        _SEA_ROCK['rock'] = got
-    return _SEA_ROCK['rock']
+        _SEA_ROCK[work] = got
+    return _SEA_ROCK[work]
 
 
 def area_things(models, row):
