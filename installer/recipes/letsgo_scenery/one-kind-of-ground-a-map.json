@@ -1,0 +1,12 @@
+{
+  "id": "one-kind-of-ground-a-map",
+  "areas": [
+    "route19",
+    "route2",
+    "route5",
+    "route8"
+  ],
+  "changes": "Routes 2, 5, 8 and 19 wear Let's Go's own ground, their ledges' drops made on it, in place of flat terraces",
+  "gains": "these routes look like the routes beside them",
+  "at": "1.3.4"
+}

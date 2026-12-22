@@ -1707,7 +1707,7 @@ def lay_trenches(fm, mark, grid, res):
         if not plain((x, z)) or (len(beh) == w * h and beh[z * w + x]):
             continue
         for a, b in (((x - 1, z), (x + 1, z)), ((x, z - 1), (x, z + 1))):
-            if not (a in level and b in level and (plain(a) or plain(b))) or 'W' in (fm['tiles'][a[1]][a[0]], fm['tiles'][b[1]][b[0]]):
+            if not (a in level and b in level and (plain(a) or plain(b))) or {'W', 'L'} & {fm['tiles'][a[1]][a[0]], fm['tiles'][b[1]][b[0]]}:      # a ledge's foot is its drop, no trench
                 continue
             low = min(level[a], level[b])
             if abs(level[a] - level[b]) < 0.1 and low - level[(x, z)] > TRENCH:
@@ -2374,167 +2374,9 @@ def over_walked(parts, fm, ground, free=(), lift=None):
     return {c: {keys[i]: n for i, n in by.items()} for c, by in named.items()}
 
 
-def fence_cut(parts, fm, ground, free=(), lift=None, others=()):
-    """BUG-2601b098 (the owner's word: fences only): the triangles of fence pieces that stand over a cell FireRed walks, where the census would count it: a
-    cell one walks on (not a door's) under at least half of its 16 samples of fence between FireRed's 0.25 and head height, over all the fence `parts` of
-    the map together (world_fit.low_samples, as the census counts). Every fence triangle with a sample in such a cell is taken away; a fence that
-    only spills a sliver onto an open cell beside the cell FireRed blocks keeps it. `ground(x, z)`: where the fence is drawn (tiles). `lift(x, z)`: how far the importer moves a part up whose middle is there (as
-    `standing_samples_of` reads it), so a part is measured where it is drawn; none: not moved. `others`: the parts of every other low piece (a gate's or house's wall, a tree, a prop): their samples
-    count toward a cell's half as the census counts them (a fence of 1 to 6 samples beside a gate's wall of 7 stands in a cell the census names, and the
-    fence's own samples alone never reach half), and none of their triangles is returned. Returns the triangles."""
-    parts, others = list(parts), list(others)
-    dys = lambda p: lift(*p['centre']) if lift else 0.0
-    # the cells the census names, over the fence and every other low piece together (over_walked, the one copy of the measure); a cell counts for a
-    # fence when the fence stands in it above the census line (the fence's own samples alone never reach half, a gate's wall beside them does)
-    named = _over_cells([standing_samples(p, ground, dys(p)) for p in parts + others], fm, free)
-    cells = {c for c, by in named.items() if any(i < len(parts) for i in by)}
-    owner = []
-    for p in parts:
-        dy = dys(p)
-        for n, tri in p['tris']:
-            g = ground(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
-            own = world_fit.low_samples(tri, g - dy)
-            # a triangle is taken away by any sample it has over a cut cell, at any height up to head: a rail or a post's foot under the census line (0.25) is
-            # part of the same fence (tour-05 Route 8: the lower rail lay on the grass). The cells themselves are still named by the samples above the line.
-            owner.append((tri, own | world_fit.low_samples(tri, g - dy, high=-1e9)))
-    return [tri for tri, own in owner if any((sx // world_fit.SUB, sz // world_fit.SUB) in cells for sx, sz in own)]
-
-
 RUN_GAP = 0.3            # safari-cells part 2: parts of one fence run lie within this of each other (tiles)
 RUN_WIDTH = 0.8          # a run is a line: its box is at most this across and twice as long as it is across
-RUN_SLIDES = [(i * 0.0625) * sgn for i in range(1, 5) for sgn in (1, -1)]      # at most a quarter tile, smallest first
 SLIVER_MAX = world_fit.SUB * world_fit.SUB // 2 - 1      # 7 of a cell's 16 samples
-
-
-def fence_runs(parts):
-    """safari-cells part 2: the fence parts joined into runs: parts whose boxes lie within RUN_GAP of each other are one run. [[parts]] in the parts' order."""
-    n = len(parts)
-    parent = list(range(n))
-
-    def find(i):
-        while parent[i] != i:
-            parent[i] = parent[parent[i]]
-            i = parent[i]
-        return i
-    for i in range(n):
-        a = parts[i]['bbox']
-        for j in range(i + 1, n):
-            b = parts[j]['bbox']
-            if a[0] - RUN_GAP <= b[1] and b[0] - RUN_GAP <= a[1] and a[2] - RUN_GAP <= b[3] and b[2] - RUN_GAP <= a[3]:
-                parent[find(i)] = find(j)
-    groups = {}
-    for i in range(n):
-        groups.setdefault(find(i), []).append(parts[i])
-    return list(groups.values())
-
-
-def leans_on_blocked(fm, c, samples):
-    """True where the `samples` of cell `c` lie, taken together, toward a side of the cell that FireRed blocks (their middle is past the cell's middle that way): a fence
-    there stands along something one cannot walk into. A rail at the other side of the cell, or down its middle, stands in open ground (Route 16's north field)."""
-    mid = (world_fit.SUB - 1) / 2
-    return any(not walkable(fm, c[0] + di, c[1] + dj) and sum((sx % world_fit.SUB - mid) * di + (sz % world_fit.SUB - mid) * dj for sx, sz in samples) > 0
-               for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)))
-
-
-def fence_run_moves(parts, fm, ground, free=(), lift=None, others=(), keep_cells=()):
-    """safari-cells part 2 (decided 12-21): a fence RUN (`fence_runs`: all its posts and rails in one line) that holds a SLIVER, 1 to 7 of the 16 samples of a cell one walks on
-    (not a door's, `free`) that the census does not name, moves as one piece at right angles to its line by at most a quarter tile (RUN_SLIDES, smallest first) when that leaves
-    it no sample in any such cell, names no cell the census did not name before, keeps its base on the ground and stays inside the map. A run that cannot be cleared this way
-    stays as it is (one line in `notes`); no sliver is cut off and no single post is moved out of its line (a run needs a box at most RUN_WIDTH across and twice as long as
-    across). A run with a sample in `keep_cells` is left. `others`: the parts of every other low piece, whose samples count toward a cell's half as the census counts them.
-    A run (or a lone post) that stays and holds a sliver of a cell that does not lean toward a blocked side of it (`leans_on_blocked`) stands in the open (a rail down
-    the middle of a way, rails across a field: BUG route16-rails, route16): its triangles with a sample in such a cell are taken away (`cut`), as the sliver triangles of a fence
-    are (the design of 12-21); a sliver toward a blocked cell stays as it was.
-    Returns dict(moved={part key: fit for moved_part}, cut=[triangles], notes=[one line each]))."""
-    res = dict(moved={}, cut=[], notes=[])
-    free, keep_cells = set(free), set(keep_cells)
-    parts, others = list(parts), list(others)
-    h, w = len(fm['tiles']), len(fm['tiles'][0])
-    dys = lambda p: lift(*p['centre']) if lift else 0.0
-    cell = lambda s: (s[0] // world_fit.SUB, s[1] // world_fit.SUB)
-    now = {id(p): p for p in parts}
-    memo = {}
-
-    def open_cut(cur, found, where):
-        """The triangles of the run `cur` with a sample in a sliver cell of `found` that has no blocked side, noted."""
-        opened = {c for c, ss in found.items() if not leans_on_blocked(fm, c, ss)}
-        if not opened:
-            return
-        taken = []
-        for p in cur:
-            dy = dys(p)
-            for n, tri in p['tris']:
-                g = ground(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
-                own = world_fit.low_samples(tri, g - dy) | world_fit.low_samples(tri, g - dy, high=-1e9)
-                if any(cell(s) in opened for s in own):
-                    taken.append(tri)
-        res['cut'] += taken
-        res['notes'].append(f"fence at {where}: {len(taken)} triangle(s) over {len(opened)} cell(s) one walks on, away from any blocked side, cut away (open sliver)")
-
-    def own(p):
-        if id(p) not in memo:
-            memo[id(p)] = standing_samples(p, ground, dys(p))
-        return memo[id(p)]
-    other_sets = []
-    for run in fence_runs(parts):
-        cur = [now[id(p)] for p in run]
-        sets = lambda ps: [own(p) for p in ps]
-        # only the cells round the run matter: its box and one cell more each way
-        bx0, bx1 = min(p['bbox'][0] for p in cur), max(p['bbox'][1] for p in cur)
-        bz0, bz1 = min(p['bbox'][2] for p in cur), max(p['bbox'][3] for p in cur)
-        near = lambda s: bx0 - 1.5 <= (s[0] + 0.5) / world_fit.SUB <= bx1 + 1.5 and bz0 - 1.5 <= (s[1] + 0.5) / world_fit.SUB <= bz1 + 1.5
-        ss_run = set().union(*sets(cur)) if cur else set()
-        if not any(walkable(fm, *cell(s)) and cell(s) not in free for s in ss_run):
-            continue
-        if others and not other_sets:
-            other_sets = [standing_samples(p, ground, dys(p)) for p in others]
-        curids = {id(p) for p in cur}
-        base = [{s for s in own(p) if near(s)} for p in now.values() if id(p) not in curids] + [{s for s in ss if near(s)} for ss in other_sets]
-        named_before = set(_over_cells(sets(cur) + base, fm, free))
-
-        def slivers(ps):
-            cells = {}
-            for s in set().union(*sets(ps)):
-                c = cell(s)
-                if walkable(fm, *c) and c not in free:
-                    cells.setdefault(c, set()).add(s)
-            return {c: v for c, v in cells.items() if 0 < len(v) <= SLIVER_MAX and c not in named_before}
-        found = slivers(cur)
-        if not found:
-            continue
-        if any(cell(s) in keep_cells for s in ss_run):
-            continue
-        x0, x1 = min(p['bbox'][0] for p in cur), max(p['bbox'][1] for p in cur)
-        z0, z1 = min(p['bbox'][2] for p in cur), max(p['bbox'][3] for p in cur)
-        where = f"x {x0:.1f}..{x1:.1f} z {z0:.1f}..{z1:.1f}"
-        across = min(x1 - x0, z1 - z0)
-        if len(cur) < 2 or across > RUN_WIDTH or max(x1 - x0, z1 - z0) < 2 * across:
-            res['notes'].append(f"fence at {where} holds a sliver of {len(found)} cell(s) one walks on and is not a run (one post or no line): stays (safari-cells)")
-            open_cut(cur, found, where)
-            continue
-        along_x = (x1 - x0) >= (z1 - z0)
-        centre = ((x0 + x1) / 2, (z0 + z1) / 2)
-        for d in RUN_SLIDES:
-            dx, dz = (0.0, d) if along_x else (d, 0.0)
-            if x0 + dx < -0.5 or x1 + dx > w - 0.5 or z0 + dz < -0.5 or z1 + dz > h - 0.5:
-                continue
-            fit = dict(cx=centre[0], cz=centre[1], kx=1.0, kz=1.0, dx=dx, dz=dz)
-            moved = [moved_part(p, fit) for p in cur]
-            if any(abs((q['low'] + dys(q) - ground(*q['centre'])) - (p['low'] + dys(p) - ground(*p['centre']))) > PROP_ON_GROUND for p, q in zip(cur, moved)):
-                continue
-            if slivers(moved):
-                continue
-            if set(_over_cells(sets(moved) + base, fm, free)) - named_before:
-                continue
-            for p, q in zip(cur, moved):
-                res['moved'][p['key']] = fit
-                now[id(p)] = q
-            res['notes'].append(f"fence run at {where} held a sliver of {len(found)} cell(s) one walks on: moved as one piece ({dx:+.4f}, {dz:+.4f}) (safari-cells)")
-            break
-        else:
-            res['notes'].append(f"fence run at {where} holds a sliver of {len(found)} cell(s) one walks on that a slide of a quarter tile does not clear: stays (safari-cells)")
-            open_cut(cur, found, where)
-    return res
 
 
 def moved_part(p, f):
@@ -3353,18 +3195,6 @@ def whole_fence_cells(fm, fence_tris, want=None):
 
 POST_SIDE = 0.35       # fence-doubles (Route 8's posts at z 8.75): a fence piece no wider than this either way is a post
 POST_BESIDE = 0.25     # a post with a whole piece (a rail) this near, or less, is a fence's post
-
-
-def lone_post_triangles(fence_tris):
-    """fence-doubles: the indices of the triangles of every LONE POST among `fence_tris` (xz triangles ((x, z) x3), as `fence_pieces` reads them): a piece no wider
-    than POST_SIDE either way (a post, or the side of one) with no WHOLE piece (a rail, FENCE_RAIL_MIN long) within POST_BESIDE of its box. The cut that took a row's
-    rails left its posts standing alone in the grass (Route 8's six at z 8.75); a post is nothing without the rail it holds, so it goes (tour group M, decided 12-21)."""
-    which, boxes = fence_pieces(fence_tris)
-    whole = [b for b in boxes.values() if max(b[1] - b[0], b[3] - b[2]) >= FENCE_RAIL_MIN]
-    lone = {g for g, (x0, x1, z0, z1) in boxes.items()
-            if max(x1 - x0, z1 - z0) < FENCE_RAIL_MIN and x1 - x0 <= POST_SIDE and z1 - z0 <= POST_SIDE
-            and not any(b[0] - POST_BESIDE <= x1 and x0 <= b[1] + POST_BESIDE and b[2] - POST_BESIDE <= z1 and z0 <= b[3] + POST_BESIDE for b in whole)}
-    return [i for i, g in enumerate(which) if g in lone]
 
 
 def fence_cells_a_model_fence_stands_on(fm, cover, fence_tris):
