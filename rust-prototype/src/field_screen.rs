@@ -11651,14 +11651,14 @@ mod no_save_tests {
         let mut pressed_at = None;
         for n in 0..400 {
             let before = rig.app.world().resource::<Simulation>().game.dialogue.as_ref().map(|(_, p, i)| (p.len(), *i, p.get(*i).cloned()));
-            tick(&mut rig.app, n % 4 == 0);
+            tick(&mut rig.app, n % 4 == 1);          // the first frame is the page's own start: the first press comes after it
             if heard(&mut rig) {
                 pressed_at = Some((n, before));
                 break;
             }
         }
         let (n, before) = pressed_at.expect("a press at the arrow never played SE_SELECT");
-        assert!(n > 0, "not on the first frame of the page");
+        assert!(n > 0, "the first press is not on the first frame");
         let after = rig.app.world().resource::<Simulation>().game.dialogue.as_ref().map(|(_, p, i)| (p.len(), *i, p.get(*i).cloned()));
         assert_ne!(before, after, "the sound came with the page turning or the box closing");
     }

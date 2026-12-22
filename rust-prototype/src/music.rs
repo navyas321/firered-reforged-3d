@@ -603,6 +603,7 @@ mod tests {
         let number = firered_native_prototype::sound_names::SONG_NAMES.iter().position(|n| *n == "MUS_ENCOUNTER_BOY").unwrap() as u16;
         assert_eq!(number, 285, "the name the script carries is song 285");
         let mut script = ScriptMusic::new();
+        script.sync("three_island", 300, false, script.saved());
         script.command(Cmd::Play { song: number, save: false }, 300);
         let (song, from_script) = script.field_song(300);
         assert_eq!((song, from_script), (285, true), "the script's song is the one asked for, not the map's");
