@@ -215,7 +215,7 @@ mod tests {
     }
 
     /// What one lesson showed, played through the field's own list, the battle screen and the director frame by frame with no window.
-    struct Played { saw_battle: bool, voice: Vec<String>, ended: bool, diffs: Vec<String>, said: Vec<Vec<String>> }
+    struct Played { saw_battle: bool, voice: Vec<String>, ended: bool, diffs: Vec<String>, said: Vec<Vec<String>>, fades: Vec<f32> }
 
     fn json_diff(path: &str, a: &serde_json::Value, b: &serde_json::Value, out: &mut Vec<String>) {
         if out.len() >= 10 || a == b {
@@ -296,7 +296,7 @@ mod tests {
         .init_resource::<super::super::field_hud::BoxPrinter>()
         .insert_resource(super::super::models::Catalog::empty(server))
         .add_systems(Update, (super::super::sound_device::advance, field_screen::update, super::super::battle_screen::controls, field_screen::send_in, drive, super::super::battle_director::run).chain());
-        let mut played = Played { saw_battle: false, voice: Vec::new(), ended: false, diffs: Vec::new(), said: Vec::new() };
+        let mut played = Played { saw_battle: false, voice: Vec::new(), ended: false, diffs: Vec::new(), said: Vec::new(), fades: Vec::new() };
         let mut lists = 0;
         let mut was_list = false;
         for frame in 0..60_000u32 {
@@ -332,6 +332,9 @@ mod tests {
                 }
             }
             let field = app.world().resource::<field_screen::Field>();
+            if let Some(level) = field.tv_fade() {
+                played.fades.push(level);
+            }
             if lists >= 2 && field.tv.is_none() && !screen.active {
                 played.ended = true;
                 break;
@@ -373,6 +376,11 @@ mod tests {
         let outro = teachy_tv::pages(teachy_tv::texts(lesson).1);
         assert_eq!(p.said.first(), Some(&intro), "{lesson:?}: the greeting and the first text come first");
         assert_eq!(p.said.last(), Some(&outro), "{lesson:?}: the last text comes last");
+        // The fades (BeginNormalPaletteFade to black and back): a text lesson's BAG comes after the TV fades out and goes before the next thing fades in; each time the
+        // screen is black the fade reaches 1 and a run of black frames is one boundary. TMs: TV to BAG, BAG to TM CASE, TM CASE to the words; REGISTER: TV to BAG, BAG to words.
+        let boundaries = p.fades.windows(2).filter(|w| w[1] == 1. && w[0] != 1.).count() + usize::from(p.fades.first() == Some(&1.));
+        assert_eq!(boundaries, match lesson { Lesson::Tms => 3, Lesson::Register => 2, _ => 0 }, "{lesson:?}: the fades' black frames: {:?}", p.fades);
+        assert!(p.fades.iter().all(|f| (0. ..=1.).contains(f)) && (!battle == p.fades.iter().any(|f| *f > 0. && *f < 1.)), "{lesson:?}: a text lesson fades in steps, a battle lesson not at all");
         if battle {
             assert!(!p.voice.is_empty(), "{lesson:?}: the POKe DUDE's voice-over was shown in the battle");
         }

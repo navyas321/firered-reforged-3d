@@ -13,6 +13,17 @@ use firered_native_prototype::teachy_tv_host::Draw;
 pub struct TvFrame;
 #[derive(Component)]
 pub struct TvBackdrop;
+/// The black of the fades between the TV and the BAG (BeginNormalPaletteFade to black and back): over the whole window, above the BAG and the text.
+#[derive(Component)]
+pub struct TvFade;
+
+/// The overlay's z: above the BAG (`ui_tokens::MENU_Z`) and the POKe DUDE's text.
+pub const FADE_Z: i32 = super::ui_tokens::MENU_Z + 100;
+
+/// The overlay's colour for a fade level (0 clear, 1 black).
+pub fn fade_colour(level: f32) -> Color {
+    Color::srgba(0., 0., 0., level.clamp(0., 1.))
+}
 
 /// Behind the list and the text (the HUD is above), over the field's scene (-100) and its mosaic (-99).
 pub const BACKDROP_Z: i32 = -98;
@@ -27,7 +38,17 @@ pub(super) fn update(
     mut drawn: Local<Option<(Vec<Draw>, bool)>>,
     shown: Query<Entity, Or<(With<TvFrame>, With<TvBackdrop>)>>,
     mut frame: Query<&mut Node, With<TvFrame>>,
+    mut fade: Query<(Entity, &mut BackgroundColor), With<TvFade>>,
 ) {
+    // the fade over the TV and the BAG
+    match (field.tv_fade(), fade.single_mut()) {
+        (Some(level), Ok((_, mut colour))) => colour.0 = fade_colour(level),
+        (Some(level), Err(_)) => {
+            c.spawn((TvFade, Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() }, BackgroundColor(fade_colour(level)), GlobalZIndex(FADE_Z)));
+        }
+        (None, Ok((e, _))) => c.entity(e).despawn(),
+        (None, Err(_)) => {}
+    }
     let Some(scene) = field.tv_scene() else {
         for e in &shown {
             c.entity(e).despawn();
