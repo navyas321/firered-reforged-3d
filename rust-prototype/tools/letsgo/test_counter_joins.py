@@ -68,3 +68,22 @@ def test_a_counter_that_joins_and_a_whole_one_keep_their_part(tmp_path):
     e = entry(u, hollow_run, (5.0, 0.65, 2.6), whole=True)
     assert rooms.counter_in_one_bar("SilphCo_7F", e, str(tmp_path), lambda s: None)
     assert e["pieces"]["counter"]["path"] == u and joins(tmp_path, hollow_run)
+
+
+def test_the_museums_counter_that_its_whole_piece_leaves_bare_is_laid_as_its_bar(tmp_path):
+    """PewterCity_Museum_1F (BUG-ef153623): FireRed's counter is a column, a step and a column; one whole U stood over 4 of its 10 cells, the bars of
+    the other 6 drawn across it (a torn top, open sides, a second piece by the entrance)."""
+    cells = [(15, z) for z in range(2, 8)] + [(16, 7), (17, 7), (17, 8), (17, 9)]
+    laid = [dict(kind="counter", cells=[list(c) for c in cells])]
+    bare = {c: ("counter", 0.0) for c in [(15, 2), (15, 4), (15, 5), (15, 6), (15, 7), (17, 9)]}
+    u = piece(tmp_path, "w.glb", BOX)
+    run = piece(tmp_path, "w_run.glb", BOX)
+    e = entry(u, run, (2.846, 0.65, 5.0), whole=True, squeeze=[0.679, 1.0])
+    assert rooms.counter_off_its_cells("PewterCity_Museum_1F", laid, e, bare, str(tmp_path), lambda s: None)
+    art = e["pieces"]["counter"]
+    assert art["path"] == run and art["repeat"] and "whole" not in art and "squeeze" not in art
+    assert not (tmp_path / "w.glb").exists()
+    # a Center's counter, its two corner cells the bar's: the whole piece stays
+    e = entry(piece(tmp_path, "p.glb", BOX), piece(tmp_path, "p_run.glb", BOX), (6.85, 0.69, 4.2), whole=True, squeeze=[1.0, 0.695])
+    assert not rooms.counter_off_its_cells("ViridianCity_PokemonCenter_1F", laid, e, {c: ("counter", 0.0) for c in cells[:2]}, str(tmp_path), lambda s: None)
+    assert e["pieces"]["counter"]["whole"]

@@ -4518,6 +4518,23 @@ def bars_for_crushed_counters(name, laid, entry, wants_of, dest, released, log, 
 MADE_BAR_LONG = 0.46
 
 
+def counter_off_its_cells(name, laid, entry, bare, dest, log):
+    """A whole counter that leaves half its own cells or more bare is not that counter's shape (the Pewter Museum's U over FireRed's column, step and column):
+    its bars would be drawn across it, so the counter is laid as its bar, row by row. Returns whether the counter's art changed."""
+    art = entry["pieces"].get("counter", {})
+    run = art.get("run")
+    cells = {tuple(c) for p in laid if p["kind"] == "counter" for c in p["cells"]}
+    open_cells = [c for c, v in bare.items() if v[0] == "counter" and c in cells]
+    if not art.get("whole") or not run or art["path"] == run["path"] or 2 * len(open_cells) < len(cells):
+        return False
+    log(f"rooms: {name}: counter: the whole piece leaves {len(open_cells)} of its {len(cells)} cells bare: laid as its bar, {run['size']}")
+    os.remove(os.path.join(dest, os.path.basename(art["path"])))
+    art.update(path=run["path"], size=list(run["size"]), repeat=True, counted=[1.0, 1.0], worst=1.0)
+    for k in ("tops", "base_back", "unbound", "fitted", "anim", "whole", "grouping", "squeeze"):
+        art.pop(k, None)
+    return True
+
+
 def counter_in_one_bar(name, entry, dest, log, colour=None):
     """The counter rule (owner 12-22): a counter whose Let's Go part does not join into one bar (room_cover.bar_joins) is made by rule. A counter laid as copies of
     its part takes the bar cut from the part's middle where that joins, else one made by rule; a whole piece over its group stays, and only its bar (corners,
@@ -5615,7 +5632,8 @@ def make_rooms(run, rooms, log=print, announce=None):
         bare = {c: v for c, v in bare.items() if v[0] not in room_cover.NOT_FILLED}
         # A counter with cells to cover, or drawn round a corner, gets its straight bar (counter_bars).
         counter_bars(name, laid, entry, {k for c, (k, share) in bare.items()}, dest, frozen(name), colour=counter_tone)
-        if counter_in_one_bar(name, entry, dest, log, colour=counter_tone):      # what the new art covers is measured again
+        off = counter_off_its_cells(name, laid, entry, bare, dest, log)
+        if counter_in_one_bar(name, entry, dest, log, colour=counter_tone) or off:      # what the new art covers is measured again
             bare = room_cover.bare_cells(fr, laid, entry, table["kinds"], dest, frozen(name))
             bare = {c: v for c, v in bare.items() if v[0] not in room_cover.NOT_FILLED}
         entry["fill"] = [{"at": [c[0], c[1]], "kind": k, "h": round(min(entry["pieces"].get(k, {}).get("size", [0, 0.9])[1], 0.9), 3)} for c, (k, share) in sorted(bare.items())]
