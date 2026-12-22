@@ -3309,7 +3309,8 @@ def sea_rocks(fm):
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     mid = lambda x, z: fm['cells'][z * w + x] & 0x3ff
     return [(x + 0.5, z + 0.5) for z in range(h - 1) for x in range(w - 1)
-            if fm['tiles'][z][x] == 'W' and (mid(x, z), mid(x + 1, z), mid(x, z + 1), mid(x + 1, z + 1)) in SEA_ROCKS]
+            if fm['tiles'][z][x] == 'W' and (mid(x, z), mid(x + 1, z), mid(x, z + 1), mid(x + 1, z + 1)) in SEA_ROCKS
+            and all(fm['cells'][(z + j) * w + x + i] & 0xc00 for i in (0, 1) for j in (0, 1))]      # never where one surfs
 
 
 SEA_ROCK_SIZE = 2.0      # cells: FireRed's sea rock is pictured over two cells by two

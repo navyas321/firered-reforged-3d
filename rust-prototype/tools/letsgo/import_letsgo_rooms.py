@@ -3791,11 +3791,12 @@ def hedge_piece(out, w, d, colour=None):
 
 
 def sea_rock_piece(out, w, d, colour=None):
-    """BUG-9f8873ae: a rock in the sea: a grey boulder of three lumps, its foot 0.4 under the water's surface (y 0) and its top over it."""
+    """BUG-9f8873ae: a rock in the sea: a grey boulder of three lumps, its foot 0.4 under the water's surface (y 0) and its top over it. Its materials
+    are named as Let's Go names a sea rock's (the water kind): a name read as rock is ground to the wet step, which cut it off above the water."""
     low = [((-0.38, -0.4, -0.3), (0.3, 0.14, 0.3))]
     high = [((-0.22, 0.14, -0.2), (0.14, 0.34, 0.16))]
     side = [((0.14, -0.4, -0.18), (0.42, 0.08, 0.22))]
-    return _made_parts(out, [("rock", tuple(colour) if colour else (0.60, 0.63, 0.68, 1.0), low + side), ("top", (0.74, 0.77, 0.82, 1.0), high)])
+    return _made_parts(out, [("sea_rock", tuple(colour) if colour else (0.60, 0.63, 0.68, 1.0), low + side), ("sea_rock_top", (0.74, 0.77, 0.82, 1.0), high)])
 
 
 def kerb_piece(out, w, d, colour=None):
