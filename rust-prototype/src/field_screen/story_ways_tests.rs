@@ -350,6 +350,20 @@ pub(super) fn winning() {
 
 /// What the game does at the end of a walk that a script or a battle cut short: the script runs to its end (A on the messages), a battle is run from, or won when
 /// `winning` was called.
+/// Ticks a key is held in a push: a turn in place takes 7 ticks (`Game::control`: `turn_ticks`) and the key must still be down after it for the step (or an arrow
+/// warp's TryArrowWarp) to begin. Held 4, as it was, a key that is not the way he already faces only turned him and was let go: the three warp cells that
+/// "did not fire after a script" (Pokemon Tower 2F (4,10), Route 8's west gate (1,4), S.S. Anne 2F (30,2)) were never pushed at all.
+const PUSH_TICKS: usize = 12;
+
+/// The grid's key `d` held for `ticks` ticks.
+fn hold_key(app: &mut App, d: Cell, ticks: usize) {
+    for _ in 0..ticks {
+        let mut sim = app.world_mut().resource_mut::<Simulation>();
+        let sim = &mut *sim;
+        sim.game.tick(&sim.world, firered_native_prototype::Input { direction: Some(d), ..Default::default() });
+    }
+}
+
 fn settle_all(app: &mut App, said: &mut Vec<String>) {
     for _ in 0..40 {
         if battle_on(app) {
@@ -620,11 +634,7 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
                     pushes.push(format!("{d:?} from {:?}", here(app).1));
                     // The key is HELD a few ticks: the first only turns him toward it (FireRed turns in place before it steps), and an exit mat's arrow warp (MB_WEST_ARROW_WARP, or
                     // the other half of a wide mat) is taken by TryArrowWarp only while he stands on it facing that way with the key held.
-                    for _ in 0..4 {
-                        let mut sim = app.world_mut().resource_mut::<Simulation>();
-                        let sim = &mut *sim;
-                        sim.game.tick(&sim.world, firered_native_prototype::Input { direction: Some(d), ..Default::default() });
-                    }
+                    hold_key(app, d, PUSH_TICKS);
                     for _ in 0..12 {
                         frame(app, false);
                     }
@@ -1568,4 +1578,16 @@ fn two_islands_way_leads_to_cape_brinks_house_and_its_tutor() {
         assert!(session.state.party[0].moves.contains(&session.data.ids["MOVE_FRENZY_PLANT"]), "FRENZY PLANT is among the lead's moves");
     }
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_key_held_through_the_turn_takes_the_arrow_warp_a_short_press_never_did() {
+    // Route 8's west gate (1, 4): the exit mat's arrow warp is taken while he stands on it facing west with the key held; he stands on it facing north.
+    let (mut app, _path) = story("route8_gate_west", Cell(1, 4), &[]);
+    app.world_mut().resource_mut::<Simulation>().game.facing = Cell(0, -1);
+    hold_key(&mut app, Cell(-1, 0), PUSH_TICKS);
+    for _ in 0..12 {
+        frame(&mut app, false);
+    }
+    assert_eq!(here(&app).0, "saffron", "a key held through the turn takes the mat's warp");
 }
