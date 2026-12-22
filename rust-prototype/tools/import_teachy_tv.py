@@ -9,7 +9,8 @@ Output: `colors` the 64 colours (palette * 16 + index); `screen` and `title` eac
 behind the frame (teachy_tv.c TeachyTvLoadBg3Map: Route1_Layout's blocks, columns 8 to 23 of rows 6 to 14, each block drawn from its metatile of the General
 and Pallet Town tilesets, bottom layer then top layer): `width` x `height` pixels (256 x 144), `colors` its colours and `rows` one string a row of two hex
 digits a pixel (the colour's number; clear pixels are the backdrop's black, colour 0), `scroll` the BG's offset as the C sets it (ChangeBgX(3, 0x1000, 2) and
-ChangeBgY(3, 0x2800, 1): x taken away, y added, in pixels). The sprites (the POKe DUDE host, the tall grass) are not in this file."""
+ChangeBgY(3, 0x2800, 1): x taken away, y added, in pixels). `sprites` holds the POKe DUDE host's sheet (teachy_tv_host.png, 9 frames of 16 x 32, the npc_white palette), the tall grass's (tall_grass.png, 5 frames of
+16 x 16, general_1.pal): `colors` the 16 colours, `rows` a hex digit a pixel ('.' clear), and `grass_pattern` sGrassAnimArray's 144 cells."""
 import hashlib
 import json
 from pathlib import Path
@@ -99,6 +100,28 @@ def route1_piece(blocks, width, primary, secondary):
     return [list(c) for c in colors], [''.join(r) for r in rows]
 
 
+HEX = '0123456789abcdef'
+
+
+def sprite_sheet(pixel, width, height, palette):
+    """A sprite sheet as the game's `sprites` hold it: `pixel(x, y)` the PNG's value (its low 4 bits are the palette index), `palette` the 16 colours the sprite's
+    palette file gives. -> dict(colors, rows): `rows` are `height` strings of `width` characters, one hex digit of the palette index each, '.' where it is 0 (clear)."""
+    assert len(palette) == 16, len(palette)
+    rows = []
+    for y in range(height):
+        rows.append(''.join('.' if pixel(x, y) & 15 == 0 else HEX[pixel(x, y) & 15] for x in range(width)))
+    return dict(colors=[list(c) for c in palette], rows=rows)
+
+
+def grass_pattern(c_source):
+    """sGrassAnimArray of teachy_tv.c: the 0 / 1 of each of its cells in order (8 to a line)."""
+    import re
+    body = re.search(r'sGrassAnimArray\[\]\s*=\s*\{(.*?)\};', c_source, re.S)
+    assert body, 'sGrassAnimArray not found'
+    return [int(v) for v in re.findall(r'\b[01]\b', body.group(1))]
+
+
+
 def main():
     from PIL import Image
     sources = {}
@@ -126,7 +149,7 @@ def main():
         return Tileset(lambda t, x, y: png.getpixel(((t % cols) * 8 + x, (t // cols) * 8 + y)) if (t // cols) * 8 + y < png.height else 0, lambda n: pals[n], lambda n: mt[n])
 
     layouts = json.loads(raw('data/layouts/layouts.json').decode('utf-8'))['layouts']
-    layout = next(l for l in layouts if l['id'] == 'LAYOUT_ROUTE1')
+    layout = next(l for l in layouts if l.get('id') == 'LAYOUT_ROUTE1')
     assert layout['primary_tileset'] == 'gTileset_General' and layout['secondary_tileset'] == 'gTileset_PalletTown', layout
     map_bin = raw(layout['blockdata_filepath'])
     blocks = [v for (v,) in struct.iter_unpack('<H', map_bin)]
@@ -137,9 +160,20 @@ def main():
     by = re.search(r'ChangeBgY\(3, (0x[0-9A-Fa-f]+), (\d)\)', c_src)
     assert bx and by and bx.group(2) == '2' and by.group(2) == '1', (bx, by)      # op 2 takes away, op 1 adds (bg.c ChangeBgX / ChangeBgY)
     scroll = [-(int(bx.group(1), 16) >> 8), int(by.group(1), 16) >> 8]
+    def sheet(path, pal_path, w, h):
+        png = Image.open(REF / path)
+        sources[path] = hashlib.sha256((REF / path).read_bytes()).hexdigest()
+        assert png.mode == 'P' and png.size == (w, h), (path, png.mode, png.size)
+        pal = read_palettes(raw(pal_path).decode('ascii'))
+        return sprite_sheet(lambda x, y: png.getpixel((x, y)), w, h, pal)
+    host = sheet('graphics/object_events/pics/people/teachy_tv_host.png', 'graphics/object_events/palettes/npc_white.pal', 144, 32)
+    grass = sheet('graphics/field_effects/pics/tall_grass.png', 'graphics/field_effects/palettes/general_1.pal', 16, 80)
+    pattern = grass_pattern(c_src)
+    assert len(pattern) == 144, len(pattern)
+    sprites = dict(host=dict(frame_width=16, frame_height=32, **host), grass=dict(frame_width=16, frame_height=16, **grass), grass_pattern=pattern)
     out = dict(revision=REV, alphabet=ALPHABET, colors=colors, screen=compose(raw('graphics/teachy_tv/screen.bin'), pixel),
                title=compose(raw('graphics/teachy_tv/title.bin'), pixel),
-               route1=dict(width=16 * BLOCKS_WIDE, height=16 * BLOCKS_HIGH, scroll=scroll, colors=r_colors, rows=r_rows))
+               route1=dict(width=16 * BLOCKS_WIDE, height=16 * BLOCKS_HIGH, scroll=scroll, colors=r_colors, rows=r_rows), sprites=sprites)
     (ROOT / 'data/teachy_tv.json').write_text(json.dumps(out, indent=1) + '\n', encoding='utf-8')
     (ROOT / 'data/teachy_tv-provenance.json').write_text(json.dumps(dict(revision=REV, sources=sources), indent=2) + '\n', encoding='utf-8')
     print('Teachy TV: frame and title composed,', sum(c != '.' for r in out['screen'] for c in r), 'frame pixels')

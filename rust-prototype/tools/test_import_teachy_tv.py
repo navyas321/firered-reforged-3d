@@ -144,9 +144,28 @@ def test_the_reference_route1_piece_is_256_by_144_and_the_scroll_is_the_cs():
         mt = list(struct.iter_unpack('<8H', (t.REF / path / 'metatiles.bin').read_bytes()))
         cols = png.width // 8
         return t.Tileset(lambda tid, x, y: png.getpixel(((tid % cols) * 8 + x, (tid // cols) * 8 + y)) if (tid // cols) * 8 + y < png.height else 0, lambda n: pals[n], lambda n: mt[n])
-    layout = next(l for l in json.loads((t.REF / 'data/layouts/layouts.json').read_text())['layouts'] if l['id'] == 'LAYOUT_ROUTE1')
+    layout = next(l for l in json.loads((t.REF / 'data/layouts/layouts.json').read_text())['layouts'] if l.get('id') == 'LAYOUT_ROUTE1')
     blocks = [v for (v,) in struct.iter_unpack('<H', (t.REF / layout['blockdata_filepath']).read_bytes())]
     colors, rows = t.route1_piece(blocks, layout['width'], tileset('data/tilesets/primary/general'), tileset('data/tilesets/secondary/pallet_town'))
     assert len(rows) == 144 and len(rows[0]) == 512 and 4 < len(colors) <= 256, len(colors)
     src = (t.REF / 'src/teachy_tv.c').read_text()
     assert 'ChangeBgX(3, 0x1000, 2)' in src and 'ChangeBgY(3, 0x2800, 1)' in src
+
+
+def test_a_sprite_sheet_is_a_hex_digit_a_pixel_and_clear_where_its_index_is_zero():
+    pal = [(i, i, i) for i in range(16)]
+    pix = {(0, 0): 5, (1, 0): 0, (0, 1): 0x2F}       # a PNG may keep more than the index in the high bits: the low four are the index
+    out = t.sprite_sheet(lambda x, y: pix.get((x, y), 0), 2, 2, pal)
+    assert out['rows'] == ['5.', 'f.'] and out['colors'][5] == [5, 5, 5] and len(out['colors']) == 16
+
+
+def test_the_grass_pattern_is_read_from_the_c_arrays_cells():
+    src = 'static const u8 sGrassAnimArray[] = \n{\n    0, 0, 1, 1,\n    1, 0, 0, 1,\n};\n'
+    assert t.grass_pattern(src) == [0, 0, 1, 1, 1, 0, 0, 1]
+
+
+@pytest.mark.skipif(not (t.REF / 'src/teachy_tv.c').exists(), reason='needs the pinned reference checkout')
+def test_the_reference_grass_pattern_is_18_lines_of_8_cells():
+    pattern = t.grass_pattern((t.REF / 'src/teachy_tv.c').read_text())
+    assert len(pattern) == 144 and set(pattern) == {0, 1}
+    assert pattern[:8] == [0, 0, 1, 1, 1, 1, 1, 1] and pattern[-8:] == [1, 1, 1, 1, 1, 1, 0, 0]
