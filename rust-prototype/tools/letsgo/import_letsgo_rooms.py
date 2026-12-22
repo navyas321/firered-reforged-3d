@@ -5824,8 +5824,8 @@ def own_things(mdl, wanted, sizes):
         if not e or e[1][0] > 150:
             continue          # on the wall, not standing
         words = material_words(mdl, bone, tokens(mdl.name(bone)))
-        if "floorlight" in words:
-            continue          # a light's glow on the floor is no thing
+        if "floorlight" in words and e[1][1] - e[1][0] <= 0.1 * UNIT:
+            continue          # a light's glow on the floor is no thing (a table that bakes the light's picture stands, and is one)
         out.append((bone, e, words))
         for size in sizes if bone not in mdl.objects else ():
             out += [(g, mdl.extent([g]), words) for g in mdl.lump_groups(bone, size)]
@@ -5874,8 +5874,11 @@ def own_picks(mdl, plan, kinds, fr_box, name):
             names = {k: [mdl.name(k)] + [mdl.m["materials"][mi].get("name", "") for mi, *_ in mdl.triangles([k])] for k in extents}
             mine = sorted(own_room.parts_named(names, r["parts"]), key=lambda k: -area(extents[k]))
             if mine and mine[0] not in carried:
-                found.append((mine[0], extents[mine[0]], set(r["words"])))
-                carried[mine[0]] = mine[1:]
+                # a like unit standing apart is a thing of its own (the galley's two cookers); the rest go with the largest
+                units = [mine[0]] + [k for k in mine[1:] if own_room.like_apart(extents[mine[0]], extents[k], UNIT)]
+                for k in units:
+                    found.append((k, extents[k], set(r["words"])))
+                    carried[k] = [] if k != mine[0] else [j for j in mine[1:] if j not in units]
                 for k in mine:
                     standing.pop(k, None)
         elif not any(r["words"] & words and own_room.at_place(outline(e), r["cells"]) for _, e, words in found):

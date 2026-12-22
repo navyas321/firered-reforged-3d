@@ -354,6 +354,12 @@ def slide_to_blocked(box, blocked, held):
     return None
 
 
+def like_apart(a, b, unit):
+    """Whether extents `a` and `b` ((x0, x1), (y0, y1), (z0, z1)) are two like things standing apart: of one size, and clear of each other."""
+    same = all(abs((a[i][1] - a[i][0]) - (b[i][1] - b[i][0])) <= 0.1 * unit for i in range(3))
+    return same and any(a[i][0] > b[i][1] + APART * unit or b[i][0] > a[i][1] + APART * unit for i in (0, 2))
+
+
 def takes(runs, things, words):
     """(a): for each run of FireRed's cells, Let's Go's thing of one of `words`: the nearest on or beside it (`at_place`) that no run has yet; a run
     with none gets a copy of the nearest another run of the kind took (Let's Go seats two where FireRed seats four). None where no run finds one."""
