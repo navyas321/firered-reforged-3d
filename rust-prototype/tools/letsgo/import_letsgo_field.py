@@ -6707,7 +6707,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     log(f'{mid}: blocked cells with a side nothing shows (D-260): {len(lowered)} more get a thing of the area own')
     if mid in tree_tops.MAPS:      # rule T (BUG-fe5e733b): every tree of the written scenes ends in leaves, after all cuts and before the fill
         for e in entries_out:
-            tree_tops.apply_glb(os.path.join(out, os.path.basename(e['path'])), fm, lambda x, z: terrain.sample(res, grid, x, z), log)
+            made_path = os.path.join(out, os.path.basename(e['path']))
+            if tree_tops.apply_glb(made_path, fm, lambda x, z: terrain.sample(res, grid, x, z), log):
+                e['sha256'] = hashlib.sha256(open(made_path, 'rb').read()).hexdigest()
     # SF-6 and SF-8: what the game stands on the cells Let's Go leaves bare.
     areas = {md['area'] for md in md_list or stand}
     mine = {md['row']['model'] for md in md_list}

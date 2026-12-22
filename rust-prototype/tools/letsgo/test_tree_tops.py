@@ -62,7 +62,7 @@ def test_every_open_tree_is_cut_and_closed_and_a_closed_one_is_left():
 
 
 def test_no_made_leaf_hangs_low_over_a_walked_cell():
-    low = [dict(trunk=box_trunk(0, 0, 1.5), leaves=side_fan(0, 0, 1.0))]
+    low = [dict(trunk=box_trunk(0, 0, 2.1), leaves=side_fan(0, 0, 1.0))]
     p = tree_tops.plan(low, FM, GROUND)[0]
     walked = [v for fan in p['crown'] for t in fan for v in t if tree_tops.area_rules.walkable(FM, *tree_tops.area_rules.cell_of(v[0], v[2]))]
     assert walked and min(v[1] for v in walked) >= tree_tops.WALKED_CLEAR - 1e-9
@@ -135,3 +135,29 @@ def test_the_importer_runs_the_tree_step_on_the_maps_scenes_and_on_each_fills_co
     """From test_fill_trunks: the copy a fill plants ends as the map's own trees do."""
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
     assert 'tree_tops.apply_glb(tmp, ' in src and "for e in entries_out:\n            tree_tops.apply_glb(" in src
+
+
+def test_a_forests_grass_cards_fence_and_plants_are_no_trunk_and_no_leaf():
+    """Review of #1702, 3: the scene's names are "material|picture"; the material half `shadowtable` made trunks of grass and crowns of fence."""
+    for name in ('shadowtable02_t1|grass08_1_com', 'shadowtable01_t6|roadfence02_com', 'shadowtable01_t1|plant01_forest', 'shadowtable01_t4|plant11_forest'):
+        assert tree_tops.part(name) is None, name
+    for name in ('shadowtable01_t|wood01_forest', 'shadowtable01_t2|miki01_com', 'shadowtable02_t|floor01_forest'):
+        assert tree_tops.part(name) == 'trunk', name
+    for name in ('shadowtable01_t3|leaf02_forest', 'shadowtable01_t5|tree08_com'):
+        assert tree_tops.part(name) == 'leaf', name
+
+
+def test_nothing_under_a_persons_height_is_cut_or_crowned():
+    low = [dict(trunk=box_trunk(0, 0, 0.82), leaves=side_fan(0, 0, 0.6)), dict(trunk=box_trunk(3, 3, 9.0), leaves=side_fan(3, 3, 3.0))]
+    plan = tree_tops.plan(low, FM, GROUND)
+    assert plan[0] is None and plan[1] and plan[1]['cut'] > tree_tops.LEAST_HEIGHT, plan
+
+
+def test_a_scene_of_thousands_of_crown_triangles_reads_each_list_once(tmp_path, monkeypatch):
+    """Review of #1702, 7: every list was read again for every triangle of every crown copy (15 minutes on the forest without ending)."""
+    path = str(tmp_path / 'f.glb')
+    write_forest(path, forest())
+    real, seen = tree_tops.glb_merge.accessor_values, []
+    monkeypatch.setattr(tree_tops.glb_merge, 'accessor_values', lambda j, b, i: seen.append(i) or real(j, b, i))
+    assert tree_tops.apply_glb(path, FM, GROUND, log=lambda *a: None)
+    assert len(seen) == len(set(seen)), '%d reads of %d lists' % (len(seen), len(set(seen)))

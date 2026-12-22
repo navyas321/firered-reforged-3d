@@ -20,6 +20,18 @@ ROOT_UNDER_CUT = 0.3
 TILT = math.radians(10)    # each fan of the ring leans its outer end down by this
 RING = 6
 WALKED_CLEAR = 2.0     # no made leaf lies lower than this over a walked cell
+LEAST_HEIGHT = 2.0     # a trunk that ends lower than this over its foot is no tree's: nothing under a person's height is cut or crowned
+
+
+def part(name):
+    """'trunk', 'leaf' or None for a scene material "material|picture": by the picture, never by the shade table the material half names (a forest's
+    grass cards, road fence and undergrowth all lie on a `shadowtable` material). The thick trunk wears the floor's picture and goes by both."""
+    material, _, picture = (name or '').lower().rpartition('|')
+    if 'wood' in picture or 'miki' in picture or (material == 'shadowtable02_t' and picture == 'floor01_forest'):
+        return 'trunk'
+    if any(w in picture for w in ('grass', 'plant', 'fence', 'floor')):
+        return None
+    return 'leaf' if 'leaf' in picture or 'tree' in picture else None
 
 
 def axis_of(trunk):
@@ -121,14 +133,15 @@ def plan(trees, fm, ground):
     """`trees`: [dict(trunk=[triangle], leaves=[triangle])] as they stand after every cut (D-1165's cut of low leaves runs first). For each, in order:
     None where its leaves already close it (nothing changes), else dict(cut=height the trunk ends at, crown=[fan copy], fan_of=index of the tree whose
     fan was taken). A tree with no leaf of its own takes the fan of the nearest tree that has one; None for every open tree of a map with no leaf at all."""
-    shut = [bool(t['trunk']) and closed(t['trunk'], t['leaves']) for t in trees]
+    tall = [bool(t['trunk']) and top_of(t['trunk']) - min(v[1] for tri in t['trunk'] for v in tri) >= LEAST_HEIGHT for t in trees]
+    shut = [s and closed(t['trunk'], t['leaves']) for t, s in zip(trees, tall)]
     tops = [top_of(t['trunk']) for t, s in zip(trees, shut) if s]
     usual = statistics.median(tops) if tops else None
     # (an open tree's leaves are side fans; a closed tree's crown is one piece, taken only where no open tree has a fan)
     with_leaves = [i for i, t in enumerate(trees) if t['leaves'] and t['trunk'] and not shut[i]] or [i for i, t in enumerate(trees) if t['leaves'] and t['trunk']]
     out = []
     for i, t in enumerate(trees):
-        if not t['trunk'] or shut[i] or not with_leaves:
+        if not tall[i] or shut[i] or not with_leaves:
             out.append(None)
             continue
         axis = axis_of(t['trunk'])
@@ -189,14 +202,21 @@ def apply_glb(path, fm, ground, log=print):
     j, b = glb_merge.read(path)
     b = bytearray(b)
     faces, source, trunk_vertices = [], {}, {}
+    read = {}
+
+    def corners(i):      # each list is read once
+        if i not in read:
+            read[i] = _corners(j, b, i)
+        return read[i]
     for nd, m in _walk(j):
         for prim in j['meshes'][nd['mesh']]['primitives']:
             name = j['materials'][prim['material']].get('name', '') if 'material' in prim else ''
-            if scenery_kinds.kind(name, False) != 'tree' or 'indices' not in prim:
+            what = part(name)
+            if what is None or scenery_kinds.kind(name, False) != 'tree' or 'indices' not in prim:
                 continue
-            pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in _corners(j, b, prim['attributes']['POSITION'])]
-            idx = [v[0] for v in _corners(j, b, prim['indices'])]
-            trunk = area_rules.is_trunk_material(name)
+            pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in corners(prim['attributes']['POSITION'])]
+            idx = [v[0] for v in corners(prim['indices'])]
+            trunk = what == 'trunk'
             for t in range(0, len(idx) - 2, 3):
                 tri = (pos[idx[t]], pos[idx[t + 1]], pos[idx[t + 2]])
                 faces.append((tri, trunk))
@@ -231,7 +251,7 @@ def apply_glb(path, fm, ground, log=print):
                 out['POSITION'] += moved
                 for key, accessor in prim['attributes'].items():
                     if key != 'POSITION':
-                        values = _corners(j, b, accessor)
+                        values = corners(accessor)
                         out['others'].setdefault(key, (j['accessors'][accessor], []))[1].extend(values[v] for v in ids)
     if not done:
         return 0
