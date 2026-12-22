@@ -132,8 +132,8 @@ def drop_file(path, carrier=False, stays=frozenset()):
             if 'indices' not in p or not _sea_water(mat):
                 prims.append(p)
                 continue
-            pos = harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])
-            idx = [k[0] for k in harbour_rules._accessor(j, bytes(b), start, p['indices'])]
+            pos = harbour_rules._accessor(j, b, start, p['attributes']['POSITION'])
+            idx = [k[0] for k in harbour_rules._accessor(j, b, start, p['indices'])]
             keep, out = [], 0
             for t in range(0, len(idx) - 2, 3):
                 ks = idx[t:t + 3]

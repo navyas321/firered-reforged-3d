@@ -132,8 +132,8 @@ def vines_file(path, pairs):
 
     def read(i, p):
         m = matrix[i]
-        pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])]
-        return pos, [k[0] for k in harbour_rules._accessor(j, bytes(b), start, p['indices'])]
+        pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, b, start, p['attributes']['POSITION'])]
+        return pos, [k[0] for k in harbour_rules._accessor(j, b, start, p['indices'])]
     taken = 0
     for walls, leaves in pairs:
         held, mine = set(), []
@@ -178,8 +178,8 @@ def drop_file(path, free, plants=frozenset()):
     nodes = list(low_over_walked._nodes(j))
 
     def read(m, p):
-        pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])]
-        return pos, [k[0] for k in harbour_rules._accessor(j, bytes(b), start, p['indices'])]
+        pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, b, start, p['attributes']['POSITION'])]
+        return pos, [k[0] for k in harbour_rules._accessor(j, b, start, p['indices'])]
 
     def name(p):
         return j['materials'][p['material']].get('name', '') if 'material' in p else ''

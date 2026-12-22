@@ -207,7 +207,7 @@ def _wander(post, g, salt, values):
     return values[_pick(2 * post['key'][0], 2 * post['key'][1], (0, 0), g + salt, 3)]
 
 
-def _posts(ranges, plain, narrow=frozenset()):
+def _posts(ranges, plain, narrow=frozenset(), jambs=frozenset()):
     """{(2 cx, 2 cz): post} for each grid corner where a wall side ends. kind: 'straight' (one normal, or a side's end at the map's edge), 'outer' (two sides of one
     cell), 'inner' (two sides of two cells). A post is PLAIN (every offset 0: today's flat shape) when the sides at it differ in (first band, past the last), when one
     is a side toward a lower wall, when a side's faced cell is in `plain` (a way in), or when its sides are none of the three kinds."""
@@ -229,7 +229,9 @@ def _posts(ranges, plain, narrow=frozenset()):
             kind, flat = 'plain', True
         normals = sorted(set(sides))
         lo, up = ranges[ends[0]][:2]
-        out[key] = dict(key=key, C=(key[0] / 2, key[1] / 2), kind=kind, plain=flat, narrow=any(e in narrow for e in ends), lo=lo, up=up, dirv=(sum(n[0] for n in normals), sum(n[1] for n in normals)))
+        # inset: plain only for a gateway's jamb: its faces stay on the plane, and the lid steps in by the bevel so the grass edge runs on (navel-rock-exterior-133)
+        inset = kind in ('straight', 'outer') and len(rows) == 1 and all(ranges[e][2] for e in ends) and any(e in jambs for e in ends) and not any(e in plain and e not in jambs for e in ends)
+        out[key] = dict(key=key, C=(key[0] / 2, key[1] / 2), kind=kind, plain=flat, inset=inset, narrow=any(e in narrow for e in ends), lo=lo, up=up, dirv=(sum(n[0] for n in normals), sum(n[1] for n in normals)))
     return out
 
 
@@ -242,7 +244,7 @@ def _end(x, z, side, sign):
 def _row_offset(post, lo, up, r):
     """The row's offset into the wall at a post (tiles; negative = outside the cell). r: a joint's number 0..m-1, 'lid' or 'lip'."""
     if post['plain']:
-        return 0.0
+        return LIP if post['inset'] and r == 'lid' else 0.0
     if r in ('lid', 'lip'):
         o = LID_IN      # BUG-48d7ae15: the grass edge runs straight along the wall's top; wandering posts tore it into points
         return o - LIP if r == 'lip' else o
@@ -315,36 +317,33 @@ def _knots(posts, ranges, cell, bh, r):
 
 
 def _lip_knots(posts, ranges, cell, bh):
-    """The lip row's 7 points (x, y, z): straight parts are the lid row's moved 0.12 out along the side's normal and 0.12 lower, so the bevel is 0.12 high and 0.12
-    deep (normal y 0.71). At a plain post's end, and over an outer corner's rounding (the end knot and the two next to it), the lip row IS the lid row: the rounding
-    is only 0.08 to 0.16 long, shorter than the bevel is deep, and a bevel squeezed into it would be steeper than FLOOR_NORMAL (write_faces would then write
-    it as a wall face and its picture would smear). So no bevel is made there: the wall's top band reaches the lid."""
+    """The lip row's 7 points (x, y, z): the lid row's moved 0.12 out and 0.12 lower, so the bevel is 0.12 high and 0.12 deep (normal y 0.71). Over an outer
+    corner's rounding each knot goes out along the miter of its two segments' normals, so the bevel is that deep across each of the short segments too (it was
+    left out there, and the rock ran up into the grass edge: navel-rock-exterior-133). At a plain post's end the lip row IS the lid row."""
     x, z, side = cell
     lo, up, _ = ranges[cell]
     sx, sz = side
     lid = _knots(posts, ranges, cell, bh, 'lid')
     move = [(LIP * sx, LIP * sz)] * len(lid)
-    flat = set()
+    flat, rounded = set(), set()
     for i, sign in ((0, -1), (len(lid) - 1, 1)):
         cx, cz = _end(x, z, side, sign)
         post = posts[(round(2 * cx), round(2 * cz))]
-        if post['plain']:
+        if post['plain'] and not post['inset']:
             flat.add(i)
-        elif post['kind'] == 'outer':
-            flat.update((i, 1, 2) if i == 0 else (i, 5, 4))
-        else:
-            move[i] = (LIP * post['dirv'][0], LIP * post['dirv'][1])
-    if 2 in flat or 4 in flat:
-        # next to a rounding the lid row can jog (its offsets differ from the middle's): the middle knot goes out along the miter of its two segments' normals, so the
-        # bevel is 0.12 deep across each of them
+            continue
+        move[i] = (LIP * post['dirv'][0], LIP * post['dirv'][1])
+        if post['kind'] == 'outer' and not post['plain']:
+            rounded.update((1, 2, 3) if i == 0 else (3, 4, 5))
+    for k in sorted(rounded):
         ns = []
-        for a, b in ((2, 3), (3, 4)):
+        for a, b in ((k - 1, k), (k, k + 1)):
             dx, dz = lid[b][0] - lid[a][0], lid[b][2] - lid[a][2]
             ln = math.hypot(dx, dz) or 1.0
             nx, nz = dz / ln, -dx / ln
             ns.append((nx, nz) if nx * sx + nz * sz >= 0 else (-nx, -nz))
         d = 1 + ns[0][0] * ns[1][0] + ns[0][1] * ns[1][1]
-        move[3] = (LIP * (ns[0][0] + ns[1][0]) / d, LIP * (ns[0][1] + ns[1][1]) / d)
+        move[k] = (LIP * (ns[0][0] + ns[1][0]) / d, LIP * (ns[0][1] + ns[1][1]) / d)
     return [(p[0] + (0.0 if k in flat else mx), up * bh - (0.0 if k in flat else LIP), p[2] + (0.0 if k in flat else mz)) for k, (p, (mx, mz)) in enumerate(zip(lid, move))]
 
 
@@ -446,7 +445,8 @@ def mesh_faces(fm, ground, looks, is_wall, templates, holes=(), beds=(), shafts=
     # a side whose walked cell has a wall side on its opposite edge too (a way one cell wide): the foot stands little outside and the foot band's relief is halved,
     # so the hero does not brush rock on both sides
     narrow = {(x, z, side) for (x, z, side), (_, _, grounded) in ranges.items() if grounded and 0 <= x + 2 * side[0] < w and 0 <= z + 2 * side[1] < h and is_wall(x + 2 * side[0], z + 2 * side[1])}
-    posts = _posts(ranges, set(plain) | gateway_jambs(w, h, is_wall), narrow)
+    jambs = gateway_jambs(w, h, is_wall)
+    posts = _posts(ranges, set(plain) | jambs, narrow, jambs)
     meshes = {}
     # the lids: a cell's lid is a fan of quads round its middle over a ring of 24 points: each of its 4 edges has 6 segments, the lid row's knots on an open side, else
     # evenly spaced between the edge's two corner points (a corner is the lid row's point of the post there, else the grid corner)
