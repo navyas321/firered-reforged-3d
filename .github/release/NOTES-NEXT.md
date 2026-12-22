@@ -83,6 +83,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Maps: ledges and banks**
 
 - Ledge ends are square on every map, with no torn brown wedge (Route 1, Pewter City and more).
+- A one-way ledge shows its drop face on every map, not a flat tan slab (Route 4 west of the Pokémon Center).
 - The end of the low bank in Pallet Town's north-west is square to the lip.
 
 **Maps: where two maps meet**
@@ -116,6 +117,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - The sea past a map's edge is one sheet, with no layered see-through sheets (Route 14 and 42 more maps).
 - Fuchsia City's Kangaskhan pen is level with the land, not a black pit.
 - Route 19's sea floor is rock, not flat lime squares.
+- Route 20's sea has one sheet where a second model's twin lay over it, and the sea runs on past it.
 - The islands of the Sevii Islands have Kanto's foam strip where the water meets the lawn.
 - Pallet Town's pond bank has no sloping lime strip beside it, and the Ember Spa's hot springs are drawn in cave water, not a flat sheet.
 
@@ -129,18 +131,21 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 - Cave floors FireRed makes level lie level, with no steep ragged plates (Seafoam Islands B3F, Cerulean Cave and more), and the stairs in eight caves wear the floor's picture, not plain white.
 - A cave's gate is dark inside, with no planks of daylight in the arch.
+- Cave floors keep each hole cell's floor piece inside its cell and in the floor's own picture, and the rock lids over two cave heights meet with no gap between them.
 
 **Maps: Sevii Islands**
 
 - The landing pads and their banks are made of rock, not plank slabs with lawn holes or brown striped strips.
 - The islands' sand, rock bed and path ground wear flat ground pictures, never a cliff's brown stripes (28 maps).
 - Water holes in the lawns have eased corners.
+- Stones and ports on the Sevii islands are no cliff, and their caves are built with the islands' own wall maker, so the walls match.
 - Berry Forest and Pattern Bush are made like the other Sevii islands: Let's Go's forest floor, cliff walls from the forest's own pieces and its own trees.
 
 **Rooms**
 
 - The Day Cares (Route 5, Four Island) have a computer top, a cushioned table, framed windows, pot plants and a whole counter; the same table stands in both Fan Clubs and the Lavender Volunteer house.
 - Furniture a room asks for is never left out, and furniture laid along a run of cells keeps its own size.
+- A piece of furniture no Let's Go model has is made for its room, not borrowed from another room's.
 - Elevator doors in Silph Co., the Celadon Department Store, the Rocket Hideout and the Trainer Tower face into the room, not a flat wall (21 rooms).
 
 ### Known problems
@@ -155,7 +160,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Caves: Torn, folded pale sheets lie on Victory Road 1F's floor, and loose tan sheets on Mt. Moon B1F and B2F.
 - Route 4: Torn brown and lime sheets patch the ground beside the Mt. Moon gate.
 - Fuchsia City: A sunken trench with a dark striped face crosses the paving before the Pokémon Center, and a dark square pit with bare wood sides lies beside a pen.
-- Cerulean Cave: 1F's grey floor shows flat straight-edged sheets, and some stairs are plain white.
+- Cerulean Cave: 1F's grey floor shows flat straight-edged sheets.
 - Game: A short pause can still show as you cross between maps; it is meant to be shorter now, but that has not been measured on this version.
 - Caves: Seafoam Islands B3F: parts of the floor are steep, ragged plates.
 - Celadon City: At the fountain a large tan slab lies over the way and hides RED, and flat slabs fill the basin.

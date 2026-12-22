@@ -188,7 +188,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Caves: Torn, folded pale sheets lie on Victory Road 1F's floor, and loose tan sheets on Mt. Moon B1F and B2F.
 - Route 4: Torn brown and lime sheets patch the ground beside the Mt. Moon gate.
 - Fuchsia City: A sunken trench with a dark striped face crosses the paving before the Pokémon Center, and a dark square pit with bare wood sides lies beside a pen.
-- Cerulean Cave: 1F's grey floor shows flat straight-edged sheets, and some stairs are plain white.
+- Cerulean Cave: 1F's grey floor shows flat straight-edged sheets.
 - Game: A short pause can still show as you cross between maps; it is meant to be shorter now, but that has not been measured on this version.
 - Caves: Seafoam Islands B3F: parts of the floor are steep, ragged plates.
 - Celadon City: At the fountain a large tan slab lies over the way and hides RED, and flat slabs fill the basin.
