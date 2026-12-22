@@ -25,9 +25,13 @@ pub(super) fn map_tag(id: &str) -> u64 {
     id.hash(&mut h);
     h.finish() | 1
 }
+/// Where a piece the game draws itself was made (file and line of the spawn): a picture's `name_at` point names it (pick.rs).
+#[derive(Component, Clone, Copy)]
+pub(super) struct SpawnedAt(pub &'static std::panic::Location<'static>);
 /// Geometry, with the map whose pieces are being made (`TAG`).
-fn geo() -> (Geometry, MapPiece) {
-    (Geometry, MapPiece(TAG.with(|t| t.get())))
+#[track_caller]
+fn geo() -> (Geometry, MapPiece, SpawnedAt) {
+    (Geometry, MapPiece(TAG.with(|t| t.get())), SpawnedAt(std::panic::Location::caller()))
 }
 /// The player's emote marks (a script's "!" over the player), beside its PlayerPart offset.
 #[derive(Component)]
@@ -2333,7 +2337,10 @@ fn made_water_meshes(pos: Vec<[f32; 3]>, local: &[[f32; 2]], idx: Vec<u32>) -> (
 }
 /// Lays the sea sheet and its bed of `map`: the sheet in the plain water colour until the map's own made water is drawn (`outer_water_look`, which
 /// swaps it; a map with none keeps the colour), the bed hidden until then.
+#[track_caller]
 fn spawn_made_water(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, map: &str, (sea, bed): (Mesh, Mesh), at: Transform, parent: Option<Entity>) {
+    // the caller's line, not this helper's: it says which water this is
+    let from = SpawnedAt(std::panic::Location::caller());
     let mut one = |mesh: Mesh, material: Handle<StandardMaterial>, bed_: bool| {
         let mut e = c.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), at, NotShadowCaster, OuterWater { map: map.to_string(), bed: bed_ }));
         if parent.is_some() {
@@ -2344,6 +2351,7 @@ fn spawn_made_water(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, map: &
         if bed_ {
             e.insert(Visibility::Hidden);
         }
+        e.insert(from);
         let id = e.id();
         if let Some(p) = parent {
             c.entity(p).add_child(id);
