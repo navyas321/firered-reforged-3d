@@ -4223,6 +4223,11 @@ def pool_piece(out, w, d, colour=None):
                              ("water", (0.38, 0.62, 0.82, 1.0), [((-hx, 0.24, -hz), (hx, 0.27, hz))])])
 
 
+def made_by_run(how):
+    """Whether a made kind takes a file for each size of run the room lays (BUG-c0f42b3f: one machine stretched or shrunk over another run read as loose panels)."""
+    return how in ("pool", "office_desk", "rail", "conveyor", "machine")
+
+
 def made_runs_of(entry, plan, kind, maker, dest, stem, **colour):
     """A made kind laid as runs of several sizes takes a file for each (`fitted`, the game lays the one of the run), in place of its one file."""
     runs = sorted({(round(p["size"][0], 3), round(p["size"][1], 3)) for p in plan if p["kind"] == kind}, key=lambda r: (-r[0] * r[1], r))
@@ -7113,7 +7118,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 runs = [p["size"] for p in plans[name] if p["kind"] == kind]
                 if runs:
                     entry["pieces"][kind]["fitted"] = counter_runs(dest, file[:-4], runs, tint)
-            if how in ("pool", "office_desk", "rail", "conveyor") and any(p["kind"] == kind for p in plans[name]):
+            if made_by_run(how) and (how != "machine" or not frozen(name)) and any(p["kind"] == kind for p in plans[name]):
                 # (a work table is made for each run it stands on, as a counter is: one file laid on every run was a slab or a stub)
                 made_runs_of(entry["pieces"][kind], plans[name], kind, maker, dest, file[:-4], **({"colour": tint} if how in COLOURED else {}))
             if kind == "counter" and recounts(room, frozen(name)):
