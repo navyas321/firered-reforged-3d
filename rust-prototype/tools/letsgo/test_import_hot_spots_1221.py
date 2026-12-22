@@ -43,7 +43,7 @@ def old_water_on_tiles(tri, wet):
     return old_wet_hit(tri, wet)
 
 
-def old_low_samples(tri, g, head=world_fit.HEAD, step=0.1):
+def old_low_samples(tri, g, head=world_fit.WALK_TOP, step=0.1):
     HIGH = world_fit.HIGH
     ys = [v[1] - g for v in tri]
     if max(ys) <= HIGH or min(ys) >= head:

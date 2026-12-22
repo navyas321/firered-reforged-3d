@@ -1,21 +1,22 @@
-## FireRed Reforged 3D 1.3.1 for Windows
+## FireRed Reforged 3D 1.3.2 for Windows
 
-Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.x is the whole story: Pallet Town to the Hall of Fame, then the Sevii Islands and MEWTWO. Rooms and scenery are still being fitted, so some places draw plain blocks where Let's Go's scenery is not in yet.
+Pokémon FireRed, remade from scratch as a 3D game for your PC: FireRed's own rules and story, Let's Go's look, battles right where you stand. 1.x is the whole story: Pallet Town to the Hall of Fame, then the Sevii Islands and MEWTWO. Rooms and scenery are still being fitted, so some places draw plain blocks where Let's Go's scenery is not in yet.
 
 ### Install
 
 1. Download **FireRed-Reforged-3D-Setup.exe** below and open it.
-2. If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate.
-3. Choose a folder, point Setup at your own files if you have them, and click **Install**, then **Play now**.
+2. If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
+3. Setup walks you through it: choose a folder, point it at your own files if you have them, and click **Install**, then **Play now**.
 
 ### What you need
 
 - A Windows PC.
-- Your own files, all optional. No game files are included, asked for or shared here.
-  - **Pokémon FireRed** (USA, original or Rev 1, a .gba file made from a cartridge you own): the battle sprites, the music and the sounds.
-  - **Pokémon: Let's Go, Pikachu! or Eevee!** (made from a game you own, with its update 1.0.2 and the keys file from the same Switch): the 3D characters, the scenery and the Poké Balls.
-  - **Pokémon Brilliant Diamond** (with its update 1.3.0 and the same keys file): 3D models for the Pokémon from number 152 on and the seven Poké Balls Let's Go lacks.
-- With none of them the game plays with simpler 3D characters and textures, and no battle sprites, music or sounds.
+- Your own files, all optional:
+  - **Pokémon FireRed:** a copy you made from a cartridge you own (USA, original or Rev 1, a .gba file). Adds the battle sprites, the music and the sounds.
+  - **Pokémon: Let's Go, Pikachu! or Eevee!:** a copy you made from a game you own, with its update 1.0.2 and the keys file from the same Switch. Adds the 3D characters, the scenery and the Poké Balls.
+  - **Pokémon Brilliant Diamond** (with its update 1.3.0 and the same keys file): adds 3D models for the Pokémon from number 152 on, people for eleven trainer classes and the seven Poké Balls Let's Go lacks.
+- Without any of them the game plays with simpler 3D characters and textures, and no battle sprites, music or sounds.
+- No game files are included in this download, and none are asked for or shared here.
 
 ### Update
 
@@ -23,174 +24,124 @@ Open the new setup and click **Update**. Your saves and settings are kept. Setup
 
 ### Report a problem
 
-Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture and the details a fix needs. Open **New issue** on the project's Issues page, choose **Report a problem**, and paste it. [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
+Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. Then open **New issue** on the project's Issues page, choose **Report a problem**, and paste the report. [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
 ### What you get
 
-- The whole of FireRed's story, under FireRed's own rules or Modern ones, in Let's Go's look.
-- Battles right where you stand, against wild Pokémon you can see in the grass.
-- Every town, route, cave, gym and building of Kanto, and the Sevii Islands, on foot from your bedroom.
-- The README on the project's front page lists every feature and says how far each area is done.
+- **The whole of FireRed's story.** Name yourself and your rival, choose your first Pokémon, win the eight badges, beat the Elite Four and your rival, enter the Hall of Fame, then go on to the Sevii Islands. Every town, route, cave, gym and building of Kanto opens and can be walked on foot from your bedroom.
+- **FireRed's own rules.** The same people, wild Pokémon, odds, catch and damage numbers, and all 354 moves in FireRed's own battle scripts, with double battles as FireRed plays them. One setting switches the whole game between Modern rules and FireRed original.
+- **Battles right where you stand.** No cut to a battle screen: a wild Pokémon or a trainer takes you on in the world, and you walk on from the same spot. Every move has its own look, and FireRed's sound cues.
+- **Wild Pokémon live in the world.** They walk and fly in the grass where you can see them, and you walk into one to battle it.
+- **Let's Go's look.** All 151 Pokémon as animated 3D models, Let's Go's own model of every person, and Let's Go's scenery and furniture across Kanto and the Sevii Islands, made from your own copy of the game. Rooms are built from Let's Go's furniture on FireRed's floor plans.
+- **Caves with real rock.** Caves wear their own rock. The Sevii Islands' caves, Seafoam Islands B4F and Cerulean Cave B1F, which Let's Go does not draw as FireRed has them, are made from a cave's floor and rock walls two to three tiles high.
+- **A Pokémon that follows you**, riding, fishing, the BICYCLE, and CUT, FLASH and FLY with no Pokémon that knows them (Modern rules; the badge and its HM are still needed).
+- **A camera you control.** Third person, turned with the mouse or the right stick. It rises over a wall behind you and fades a tree so you still see yourself. Coming out of a door, it keeps behind RED instead of dropping inside the building he left.
+- **Doors, screens and ships.** Let's Go's doors open as RED walks in, two leaves at a Center or a Gym and a sliding panel at a Mart; every FireRed door of a drawn building has one. Monitors, signs and lights glow and animate. The Eon Ticket and the other tickets open their ships (the Hall of Fame's and Celio's), as in FireRed.
+- **A start screen, three saves and an autosave.** CONTINUE plays on from your newest save.
+- **Made for a controller, sharp on any screen.** Xbox and PlayStation controllers work with no setup; borderless fullscreen draws at your screen's resolution up to 4K.
+- **One file to install, and fast updates.** Download one file and open it; Setup builds the Let's Go pieces from your own games (none are included). An update rebuilds only the maps and rooms the new version changes, and keeps your saves and settings.
+- **An automatic play test** plays the story, photographs the maps and writes down faults; if the game ever closes by itself, the next start says so and offers to report it.
 
-### What's new in 1.3.1
+### What's new in 1.3.2
 
 **Setup**
 
-- Adding Brilliant Diamond now works as 1.3.0 said: Setup reads the game file directly instead of unpacking the whole game first.
-- Pictures made from your Brilliant Diamond files take less memory.
+- Updates are faster: Setup remakes only what changed and reuses what it unpacked from your game files.
+- One map that cannot be made no longer stops Setup: every other map is made, and Update tries it again.
+- An update or a change of files no longer stands still on a file that does not answer: Setup names it, and Stop goes on without it.
+
+**Game**
+
+- The help system is in: press F (RT on a controller), or choose HELP in the START menu, for FireRed's own answers about the place you stand in.
+- TEACHY TV plays the POKé DUDE's BATTLE, STATUS, MATCHUPS and CATCHING lessons on its own screen, with its own music, from the bag or SELECT.
+- The GRAND MASTER title can be won: the eight Master Trainers missing from Route 23 and Victory Road stand there now.
+- Crashes are fixed: when crossing between maps, when the Cerulean gym fight began, and a rare graphics fault while the screen is covered.
+- Eggs hatch as they should: walking no longer sets them back.
+- FireRed's sounds are back in many places: ledge jumps, wall bumps, doors out, saving, menus, the Bag, the Summary, the POKéDEX, field moves, the Elite Four's and Champion's mugshots, the party balls, ball bounces, the escalator, the Trainer Card and OAK's welcome.
+- Songs are mixed as on the cartridge and are no longer quiet; more songs play, among them the title screen, the Hall of Fame and DEOXYS's battle.
+- Scientists wear Let's Go's researcher model; with Brilliant Diamond's files, eleven more trainer classes wear its own people (Aroma Lady, Lady, the Rangers, the Tubers, Twins and more).
+- A trainer who walks up to talk to you stands in view beside RED.
+- Walking from one map into the next pauses for less, most of all at Route 7.
+- Pound, Double Slap, Mirror Move and Power Trip have their own look.
+- Seven Poké Balls (Safari, Net, Dive, Nest, Repeat, Timer, Luxury) have their own colours without Brilliant Diamond.
+- Charmander's tail flame is a whole flame, not a shard.
+- Sevii dusk keeps its colour, with no black skylights on roofs.
 
 **Maps: ground and paths**
 
-- Saffron City's connection road: no dashes and black squares, and no shadow planted as a tree.
-- Routes 3 and 4: dirt paths show dirt, with no flat lime sheets on them.
-- Lawns lose their faint brown wash, and a dirt path's edge is an uneven natural line.
-- Route 5's way into Saffron City's connection road and Route 23's way up to the Indigo Plateau run level: no stairs, flower beds or low walls in the ground, and the stairs with a landing are one straight slope.
-- Holes in Let's Go's ground show the dirt or lawn that was there, on 46 maps.
-- No torn strip in the paving before Fuchsia City's Pokémon Center, and no small patches cut out of Route 4's lawn.
-- Paving over a hole lies at the height you walk on: Saffron City's borders, Celadon City, the Safari Zone, Route 22.
-- No cell you walk on is left without ground, as under Route 12's pier gate, on 12 maps.
-- No flat brown sheets over grass, pond and slope, on Route 22 and 25 more maps.
-- Route 10: no flat pale sheets with straight sides below the cave.
-- Routes 10 and 23: grass runs up the gentle hill beside the stone gates instead of turning cliff brown.
-- Fuchsia City, Routes 15 and 17, Kindle Road, Ruin Valley: no dry basin dug in land you walk on.
-- A blocked cell with nothing on it shows a low rock, fence or bush, not a grey stone cube.
-- The Safari Zone Center's way out has no slab hiding RED to the chest.
-- Route 17's filler scenery sits on the ground with the rest of its map.
+- Dirt paths lose their torn wedges, holes and pits, and show fewer flat lime squares and square-step edges (Routes 3, 4, 9, 14, 22 and 24, Pewter City, Viridian City, Pallet Town, Nugget Bridge).
+- The corner of Pallet Town's pond is level.
+- The trench before Fuchsia City's Pokémon Center is gone, and trenches beside paths look the same on both sides.
+- Lawns right of Cerulean City's Pokémon Center are smooth grass, not stripes of lime and orange.
+- Ledge ends are square and every one-way ledge shows its drop face, with no torn wedges or flat tan slabs.
+- Grass hills are grass mounds (Fuchsia City, the Safari Zone); rock mounds no longer stand in front of doors.
+- Saffron City and its connection road lose their thin black lines.
+- Route 14's entrance paving is whole, with no torn pieces or cracks (and the like on other maps).
+- Signs stand on level ground: no square dirt pits at the north end of Route 23 or in Viridian City, and no brown block beside Celadon City's Gym sign.
+- The flower beds have their flowers.
 
-**Maps: ledges and banks**
+**Maps: edges, water and shores**
 
-- Town ledges end cleanly: Cerulean City's bank by the Pokémon Center, parts of Fuchsia City and Viridian City.
-- A ledge row has one bank, with no striped face and green lip beside it.
-- A ledge row's face ends square at its last cell, as on Route 1.
-- Route 1's ledge ends have an end wall.
-- Route 4's Mt. Moon gate: the rim's two faces meet at the bend.
-- Bank walls wear Let's Go's side picture at its own scale, on 16 maps.
+- Route 18's halves meet at one height, and stairs and paving no longer float past a map's edge (22 maps).
+- Flat lawn hangs over paths in fewer places where two maps meet, Route 7 among them (Route 8's west entrance still does).
+- No sky or far world shows under cliff edges, and land past a map's edge has a wall down to the sea (Route 4 and 23 more maps).
+- The sea past a map's edge is one sheet running to the horizon, with no see-through layers (Routes 12, 13, 14, 19, 20, 21 and more).
+- Route 19's sea floor is rock, and Fuchsia City's Kangaskhan pen is level ground, not a black pit.
+- The Sevii Islands have foam where water meets lawn.
+- Berry Forest's pond and the Ember Spa's hot springs are water, not flat sheets.
+- Vermilion City's pier and quay, Route 12's pier and the S.S. ANNE's dock have no torn orange wedges, gaps or double paving.
+- Past a map's edge, a step in the land wears the cliff's picture, not green stripes (seen on Route 24).
+- Rocks stand in the sea where FireRed has them.
 
-**Maps: where two maps meet**
+**Maps: trees, fences, buildings and caves**
 
-- Ground meets between maps within a twentieth of a tile, at borders such as Routes 14 and 15, Routes 12 and 13, Route 8 and the Saffron City connection, Three Island and Bond Bridge, Water Path and Green Path, Route 24 and Cerulean City, Route 3 and Pewter City.
-- A step between two maps over ground you cannot walk gets a wall on the border, on 24 maps.
-- Land past a map's edge has a bank at each step, so no sky shows through.
-- Far land past a map's edge reaches down to the sea at Water Path, Bond Bridge and Route 18.
-- Route 6's north end: Saffron City's connection road no longer lies over the way. The same holds on eleven maps drawn beside one they do not join.
-- Routes 6 and 7 are open sky at their Saffron end: Route 6's lawn no longer hides you on Route 7.
-- Route 22 and five more maps: no long thin pieces of ground and rock reaching over the next map.
-- Crossing between maps: the next maps load a little each frame, nearest first, and stay hidden until ready.
-
-**Maps: fences, props and trees**
-
-- One fence along a fence row, on Route 4 and 26 more maps: no second line, no slanted dark rails across the white pickets.
-- No loose fence end across a gap in the fence line: Route 5, Fuchsia City, Saffron City's connection road.
-- You can no longer step into a fence base, on 31 maps.
-- No fence left standing in the open way, on 26 maps: Route 16's rail down the middle of the way and across the north field's dirt is gone.
-- Fences end where their row ends and step with the ground, on 35 maps, Routes 8 and 9 among them.
-- A fence at a map's edge stops at the edge, on 24 maps, among them Saffron City's connection road beside Route 7.
-- Route 17's fence is a fence, not a thin flat rail.
-- Benches, railings, flower beds, fences, fountains and porches stand off the cells you walk on.
-- Trees hang no low leaves over paths, on 25 maps; no trees or fences stand over water you surf on, on 8 maps.
-- Viridian Forest: a tall bare trunk over cells you cannot walk is replaced by the game's own tree.
-
-**Maps: buildings, doors and gates**
-
-- Lavender's Tower, Cinnabar's Pokémon Lab, Bill's cottage and the huts of Routes 5 to 8 are their own buildings, not a plain house. Cinnabar's Pokémon Mansion is not yet.
-- Lavender Town: the Pokémon Tower's own doorway is at FireRed's door.
-- Cinnabar Island's Pokémon Mansion: no door panel hangs on its front wall, where Let's Go's model has no doorway.
-- Houses Let's Go draws that FireRed has no door for stay in place, and a building is drawn whole or not at all.
-- A building that reached into RED's space slides back, on nine maps: the gates of Routes 2, 15 and 16, a Five Island house, Six Island's shop, Pallet's houses, and eaves on Routes 8, Six and Seven Island and Celadon.
-- Blocked cells beside a building's front show a rock mound, not bare ground: 40 cells on 17 maps.
-- No hut stands over an open pit, as Route 7's Underground Path hut did, on 30 maps.
-- Back doors stand in the building's own back wall: Celadon's mansion, the gates on Routes 12 and 16, and the Safari Zone's way out, which is now Fuchsia's Safari building.
-- A gate house's doorway is no longer a black block in front of the wall: Viridian Forest's gate, the gates of Routes 2, 5, 6, 7, 8, 11, 12, 15, 16 and 18, and Saffron City's.
-- Cave gates are open, with a floor: Route 10's north entrance to Rock Tunnel and Route 23's door of Victory Road.
-- Statues wear their figure in the Pokémon Mansion's four floors, the Trainer Tower's lobby, the Route 22 gate and Viridian City's Gym.
-- Rocket Hideout B2F: the elevator door is cut away when it stands between the camera and RED.
-- Silph Co. 9F: thick walls have floor between their two partitions.
-
-**Maps: water, sea and shores**
-
-- Every shore has a bank down to the water: Water Labyrinth, One Island, Treasure Beach, Sevault Canyon.
-- No white teeth of foam along ponds, cave water and quays: the ponds of Viridian City, Route 6 and Route 22, Route 14's shore, Cerulean Cave, Vermilion City's quay.
-- A map's sea no longer lies over the next map's land, on twelve maps, among them Route 19, Route 21 north, Cinnabar Island and the Seven Island group.
-- The sea past a map's edge wears the map's own water.
-- Route 19: the sea past its edge has waves and tint, not one flat blue sheet.
-- Route 19's north shore has no flower-dotted plates.
-- The floor under a pond or river is soil or rock, not a lime lawn, on 13 maps.
-- No brown and green stripes under caves and the sea: the ladder shafts of Diglett's Cave and Mt. Ember's Ruby Path, the gaps in Mt. Moon's floor, the horizon of the sea maps.
-- Vermilion City and ponds: no block of land stands in the water or under a pier.
-- Fuchsia City's pond has no dark patch: water takes no building's shadow.
-- Berry Forest's water is one sheet, not a dark square per cell, and every pond wears the same water.
-
-**Maps: piers, bridges and harbours**
-
-- The S.S. Anne's dock: no holes in its sea, no stray planks at the jetty's end.
-- Harbour waves run out at sea level, on 11 maps: no jagged, floating foam at the S.S. Anne's gangway.
-- Vermilion City's harbour: no plain cubes beside the row of stones.
-- Vermilion City's quay: no lime line under your feet at the end of the deck.
-- No bank face under a pier's deck, as at Vermilion City's harbour.
-- Route 12's pier keeps its height into Route 13.
-- Nugget Bridge's two halves meet level, with no dark hairline.
-
-**Maps: caves**
-
-- Rock stairs are a straight slope with steps you can see, in the terraced caves of eight maps.
-- Water in caves is water: the falls of Seafoam Islands B3F, Icefall Cave and the Ember Spa run top to foot. In Seafoam B3F and B4F the currents are water, each pool has one level and a floor, and the warps lie in water.
-- Seafoam Islands 1F to B3F: rock is the cave's rock, not ceiling slabs.
-- Cave floors, and the S.S. Anne's dock, lie at their own height: Victory Road 1F's sand is no longer torn into folded sheets with holes.
-- No gap in a cave's floor, on eleven maps, Mt. Moon 1F among them.
-- No dark crack where two floor pieces meet, on eleven caves, as on Victory Road 3F.
-- No grass-topped rock in caves, on fourteen maps: Seafoam's ice, Mt. Moon, Diglett's Cave.
-- A cave wall's flat top fades with the camera.
-- Ladders stand in an open shaft in the caves made by rule (Lost Cave, Navel Rock, Mt. Ember, Icefall Cave and the rest).
-- The step between rock walls of different height has a face, as on Icefall Cave 1F's terraces.
-- Diglett's Cave: the ground round a ladder is floor.
-- Cerulean Cave 1F: banks face the water, and the pool has its rim and a bed.
+- Viridian Forest has no bare trunks, and no lone fence post or grass tuft stands by itself.
+- Blocked cells hold one hedge, not loose green cubes.
+- Cinnabar's Pokémon Mansion is a whole building, not a plain box; Route 12's gate has both doors.
+- No black hollow or lone dark doorway on Route 16; Celadon City's fountain has no stone in it; the Safari Zone's way out has both its doorways.
+- Cave floors lie flatter, with fewer ragged plates and gaps; cave stairs wear the floor's picture, cave gates are dark inside, and cave walls have no black gaps at their foot.
+- No fences or walls to walk through, and no fence drawn across open ground.
+- The Copycat girl's house in Saffron City looks like the other houses of its row.
+- Houses FireRed draws with no door are houses, not rock mounds.
+- Seen from the routes beside it, Saffron City shows its own houses, not rock mounds.
+- The towns' rails, hedges and low stone walls are drawn as such, not as rock mounds.
 
 **Maps: Sevii Islands**
 
-- Banks meet the island's grass at Two Island's canal and One Island's bank; on 13 maps the rock at a sea edge reaches the sea bed.
-- No strip of wall or gap under the islands' sand and lawn edge, on 24 maps.
-- One Island: the sea bed has its steps, and the rock has its side over the next map's land.
-- A rock on the border of two Sevii maps has a side toward the next map's land.
-- Water Labyrinth has a bank and a bed; its island is no longer a thin sheet over the sea.
-- No rock comes through a house's roof, on 19 islands, Cape Brink's house among them.
-- Mt. Ember's plateau fades when it is over RED's head.
+- Landing pads and banks are rock, not planks or stripes; water holes in the lawns have round corners (28 maps).
+- The islands' stones, ports and caves wear matching walls.
+- Berry Forest and Pattern Bush are made like the other islands, with Let's Go's forest floor, cliff walls and trees.
+- The ferry harbours on the Sevii Islands are buildings.
 
 **Rooms**
 
-- The plain board along a back wall and the slabs at the foot of stairs are gone from nearly every room.
-- Vermilion's and Cerulean's Pokémon Centers have the same railed stairs as the others.
-- Things on walls are flat and windows have frames, in 30 rooms.
-- No grey glass reflection on walls, floors or skirting bands, in 14 rooms: Lorelei's house, the Safari Zone's entrance, office and rest houses, the 2F of five route gates.
-- Your bedroom: no orange slab across the bottom of the screen cutting RED's legs.
-- Tall furniture is cut away when it stands between the camera and RED, like Celadon Mansion's cupboard.
-- Counters, shelves, cupboards and tables along a wall are whole pieces at true size, in 27 rooms.
-- Counters are roofed from end to end, as in Celadon Department Store 3F, and a free-standing shelf has a back.
-- No shelf or kitchen unit is cut through its middle: Copycat's bookcase and five houses' kitchens are whole.
-- No kitchen drawn as two black door fronts: Mr. Psychic's house, Saffron City's house, Copycat's house 1F, Celadon City's first house, the Route 16 house.
-- A computer is a computer in eight rooms, among them the Trainer Tower's lobby and Two Island's Game Corner.
-- A free-standing machine or computer is closed at its back, in 8 rooms.
-- A statue stands whole on its pedestal, in six rooms; a gym with none of its own takes the League's.
-- The Route 5 Day Care has framed windows, pot plants, a computer with its top and a table.
-- Vermilion City's Gym: no disc floating over its machines, no dark slabs on its walls. The same machine is mended in Five Island's Rocket Warehouse and Rocket Hideout B1F and B3F.
-- Professor Oak's Lab's round tables show no white folded slab.
-- Lavender's volunteer house has no box beside the desk.
-- Harbour rooms: blocks and posts are whole boxes, and the water walls have no black strip round them.
+- The Day Cares, the Fan Clubs and the Lavender Volunteer house have their own tables, computers, windows and plants.
+- Furniture is made for its room and stands on floor you walk over too (armchairs and chairs, sofas, deck chairs, stools, beds, shop tills).
+- Elevator doors in Silph Co., the Rocket Hideout and the Trainer Tower face into the room.
+- Pokémon Center counters have one flat top each, and the Indigo Plateau Center's is drawn once.
+- The glass cases in Pewter Museum 1F are no longer dark lumps.
 
 ### Known problems
 
 **Faults we know of:**
 
+- Maps: At Celadon City's fountain a house's see-through roof fills much of the view.
+- Maps: At Viridian City's west exit the cliff's edge is torn into jagged steps, and green slivers stand up out of the path.
+- Maps: Where Route 7 meets the road into Saffron City, torn brown slabs and strips lie by the way.
+- Maps: On nine islands the harbour house has a blank wall where its door should be, as on One Island and Six Island.
+- Maps: At the Safari Zone's exits RED stands knee-deep in a flat dark green ground.
+- Maps: In Lavender Town's volunteer house a black slit and a low block stand at the wall between the two rooms.
 - Maps: In Icefall Cave and Altering Cave thin see-through slabs stand beside the walls.
 - Maps: Icefall Cave's waterfalls are flat panels with brown gaps between them.
 - Maps: At the Lost Cave's entrance a ladder is drawn over RED's legs.
-- Maps: On Route 8 short posts and loose rails stand on the ground.
+- Maps: Some fences are doubled or broken into lone posts and loose rails, as on Routes 2, 4, 8, 17, 18 and 25 and in the Safari Zone.
 - Maps: On some Sevii islands torn pieces of cliff and lawn hang over the ground.
 - Maps: In Fuchsia City a brown step lies across the paving in front of the Pokémon Center, with torn strips of dirt beside it.
 - Maps: On the Sevii Islands brown plank-striped surfaces lie beside cliffs, on lawns and along the far sea.
 - Maps: On Route 20 the far sea lies in layers with straight edges, some of them see-through.
 - Maps: Past some maps' edges the sea is a flat sheet with straight edges, as on Route 14.
 - Maps: At the gate houses of Routes 12 and 15 the roof and walls hang over RED.
-- Maps: On Route 12 pier planks lie tilted at the border with Route 13, and a strip of lawn hangs past the pier's end.
+- Maps: On Route 12 pier planks lie tilted at the border with Route 13, there are holes and loose slivers at the deck, and a strip of lawn hangs past the pier's end.
 - Maps: In Fuchsia City's zoo pens the ground is a black pit.
 - Maps: At Route 14's west end torn sheets of dirt and holes lie in the path, on into Route 15.
 - Maps: In the middle of Route 18 torn pieces of dirt lie in the path.
@@ -245,21 +196,23 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: In Saffron City a tower's glass front stands where a house should be, and a yellow beam crosses the view.
 - Maps: The Ember Spa's hot springs are flat blue sheets with no rim between tall flat walls.
 - Maps: On Treasure Beach a thin black slot runs along the sand's edge at the water.
-- Maps: Past Bond Bridge's edge a flat lime plain lies far out to the horizon.
+- Maps: Past Bond Bridge, Water Path, Tanoby and Kindle Road far land can lie flat to the horizon, with no wall down to the sea.
 - Maps: Beside the Route 23 gate torn brown wedges lie on the ground.
 - Maps: In the caves made for the Sevii Islands and Seafoam B4F the walls show black slits, and thin slabs cross in front of RED.
-- Maps: On Route 2 two pieces of fence lie on the lawn by the house, and on Route 25 the fence by the Sea Cottage stands three deep.
-- Maps: In Pewter City a flat dark green plate lies by the museum's side door.
+- Maps: Flat dark sheets lie or hang on the way in places, as on Route 7 and by the side door of Pewter's museum.
 - Maps: On Cinnabar Island loose leaves float in the air by the Pokémon Center.
 - Maps: In Berry Forest and Pattern Bush, tall trunks stand with no crowns.
+- Maps: Some Sevii lawns float on the sea with no bank, as in the Water Labyrinth.
+- Maps: Outside Navel Rock grey wedges show beside RED, the grass edges are jagged and a dark slit stands in a wall.
 - Maps: In the Safari Zone a dark block stands in the building's doorway, and rails lie across one way out.
 - Maps: In Viridian Forest, tall trunks end flat against the sky, with no crowns.
 - Maps: At the gate house's door into Viridian Forest, a black slab stands between the camera and RED.
 - Maps: Silph Co.'s desks on 2F to 8F and the two grey tables on 10F are drawn as plain white blocks.
-- Maps: Grass lies in flat squares and sheets with straight or stepped edges on dirt and sand, in Viridian City and on Routes 3, 4, 14, 16, 19 and 22. Some slopes end in torn edges, as at Viridian City's west exit.
+- Maps: Grass lies in flat squares and sheets with straight or stepped edges on dirt and sand, in Viridian City and on Routes 3, 4, 14, 16, 19, 22 and 24. Some slopes end in torn edges, as at Viridian City's west exit.
 - Pallet Town: The pond's bank wall is two flat tones, with a flat lime slab at its foot.
 - Maps: Past Vermilion City's harbour the sea ends in a hard straight line.
 - Caves: Torn, folded pale sheets lie on Victory Road 1F's floor, and loose tan sheets on Mt. Moon B1F and B2F.
+- Game: A short pause can still show as you cross between maps.
 - Maps: Route 8: at the west entrance a flat lawn hides RED's feet.
 - Maps: Route 20: grey wedge sheets stand at the sea's horizon.
 
