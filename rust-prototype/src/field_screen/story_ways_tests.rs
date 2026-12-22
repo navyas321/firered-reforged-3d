@@ -615,6 +615,87 @@ fn map_path(world: &firered_native_prototype::World, from: &str, to: &str, dead:
     None
 }
 
+/// A part of a map (the cells joined on foot): (map, the part's number; `ANY_PART` where he may be anywhere on it).
+type Part = (String, usize);
+const ANY_PART: usize = usize::MAX;
+
+/// The part of `map` that `at` belongs to: the cells joined to it over walkable terrain (a warp's cell that is not walkable takes its neighbour's), numbered by
+/// the part's first cell. `ANY_PART` when neither it nor a neighbour is walkable.
+fn part_of(m: &firered_native_prototype::Map, at: Cell) -> usize {
+    let beside = [at, Cell(at.0, at.1 + 1), Cell(at.0, at.1 - 1), Cell(at.0 + 1, at.1), Cell(at.0 - 1, at.1)];
+    let Some(start) = beside.into_iter().find(|c| m.in_bounds(*c) && m.terrain_walkable(*c)) else { return ANY_PART };
+    let mut seen: HashSet<Cell> = HashSet::from([start]);
+    let mut queue = VecDeque::from([start]);
+    let mut first = (start.1, start.0);
+    while let Some(c) = queue.pop_front() {
+        first = first.min((c.1, c.0));
+        for n in [Cell(c.0, c.1 - 1), Cell(c.0, c.1 + 1), Cell(c.0 + 1, c.1), Cell(c.0 - 1, c.1)] {
+            if m.in_bounds(n) && m.terrain_walkable(n) && seen.insert(n) {
+                queue.push_back(n);
+            }
+        }
+    }
+    (first.0 as usize) << 16 | first.1 as usize
+}
+
+/// The shortest way in warps from the part `from` to any part of `to`, as the maps on it: `exits` names the parts a part's own warps lead to. A floor whose one
+/// part cannot reach the warp down is left through the part that can (Seafoam's B2F). A link given up is given up for the part it was tried from only.
+fn part_path(from: Part, to: &str, exits: &dyn Fn(&Part) -> Vec<Part>, dead: &HashSet<(Part, String)>) -> Option<Vec<String>> {
+    let mut came: HashMap<Part, Option<Part>> = HashMap::from([(from.clone(), None)]);
+    let mut queue = VecDeque::from([from]);
+    while let Some(part) = queue.pop_front() {
+        if part.0 == to {
+            let mut path = vec![part.0.clone()];
+            let mut at = part;
+            while let Some(Some(p)) = came.get(&at) {
+                if path.last() != Some(&p.0) {
+                    path.push(p.0.clone());
+                }
+                at = p.clone();
+            }
+            path.reverse();
+            return Some(path);
+        }
+        for next in exits(&part) {
+            if !came.contains_key(&next) && !dead.contains(&(part.clone(), next.0.clone())) {
+                came.insert(next.clone(), Some(part.clone()));
+                queue.push_back(next);
+            }
+        }
+    }
+    None
+}
+
+/// `part_path`'s `exits` over the world: each warp that takes him and lies in the part, to the part it lands in; a connection to any part of its map.
+fn part_exits(world: &firered_native_prototype::World, part: &Part) -> Vec<Part> {
+    let m = world.map(&part.0);
+    let known = |id: &str| world.maps.iter().any(|x| x.id == id);
+    let mut out: Vec<Part> = m
+        .warps
+        .iter()
+        .filter(|w| takes_him(m, w.at) && known(&w.map) && (part.1 == ANY_PART || part_of(m, w.at) == part.1))
+        .map(|w| (w.map.clone(), part_of(world.map(&w.map), w.to)))
+        .collect();
+    out.extend(m.connections.iter().filter(|c| known(&c.map)).map(|c| (c.map.clone(), ANY_PART)));
+    out
+}
+
+#[test]
+fn a_floor_link_is_kept_for_each_part_of_the_floor() {
+    // Floor "two" has two parts: from one (where the stairs from "one" land) the way down is not reached, from the other it is; a hole in "one" lands in it.
+    let part = |m: &str, n: usize| (m.to_string(), n);
+    let exits = |p: &Part| match (p.0.as_str(), p.1) {
+        ("one", 0) => vec![part("two", 0), part("two", 1)],
+        ("two", 1) => vec![part("three", 0)],
+        _ => vec![],
+    };
+    let mut dead: HashSet<(Part, String)> = HashSet::new();
+    assert_eq!(part_path(part("one", 0), "three", &exits, &dead), Some(vec!["one".to_string(), "two".to_string(), "three".to_string()]));
+    assert_eq!(part_path(part("two", 0), "three", &exits, &dead), None, "that part has no way down");
+    dead.insert((part("two", 0), "three".to_string()));
+    assert!(part_path(part("one", 0), "three", &exits, &dead).is_some(), "given up for that part only, not for the floor");
+}
+
 /// What a way over the maps came to: the maps he was on, in order.
 pub(super) struct Way {
     pub maps: Vec<String>,
@@ -808,6 +889,7 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
     let mut read: HashSet<(String, Cell, u64)> = HashSet::new();
     // The ways between maps that were no way on foot (the shortest in warps is not always the one a player can walk): given up, the next is tried.
     let mut dead: HashSet<(String, String)> = HashSet::new();
+    let mut dead_parts: HashSet<(Part, String)> = HashSet::new();
     let mut failed_warps: HashSet<(String, Cell)> = HashSet::new();
     let mut detours: HashSet<(String, Cell)> = HashSet::new();
     let mut detoured_from: HashSet<String> = HashSet::new();
@@ -845,7 +927,9 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
         let (target, goal) = if cur == map {
             (cell, Goal::At(cell))
         } else {
-            let path = match map_path(&world, &cur, map, &dead) {
+            // By the parts of the maps first; where water or a ledge parts a map that is walked all the same, by the maps alone.
+            let by_part = part_path((cur.clone(), part_of(world.map(&cur), pos)), map, &|p| part_exits(&world, p), &dead_parts);
+                    let path = match by_part.or_else(|| map_path(&world, &cur, map, &dead)) {
                 Some(p) => p,
                 None => {
                     // No way on from here by the maps: out through a door that has one back, and in again by another, then the way is planned anew.
@@ -985,6 +1069,13 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
                             false
                         };
                         if !more {
+                            let here_map = world.map(&cur);
+                            let part = part_of(here_map, pos);
+                            dead_parts.insert(((cur.clone(), part), n.clone()));
+                            // The whole floor gives the link up only when no way over the other parts is left.
+                            if part_path((cur.clone(), part), map, &|p| part_exits(&world, p), &dead_parts).is_some() {
+                                continue;
+                            }
                             dead.insert((cur.clone(), n));
                         }
                         continue;
@@ -1788,6 +1879,32 @@ fn icefall_caves_thin_ice_and_sliding_floor_lead_to_the_hm07_ball() {
     talk(&mut app, Cell(12, 16), false, &mut said);
     assert!(holds(&app, "ITEM_HM07"), "HM07 is picked up: {said:?}");
     go(&mut app, "four_island", ANY, &none, false, &mut said).unwrap_or_else(|e| panic!("out to Four Island: {e}"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Icefall Cave's puzzle alone (BUG-c622cc18): from B1F, under the thin ice of 1F, the ice is slid across, the ladder climbed, and the HM07 ball at 1F (12,16) is picked up.
+#[test]
+fn icefalls_sliding_floor_from_below_the_thin_ice_leads_to_the_hm07_ball() {
+    let (mut app, dir) = story("icefall_cave_b1f", Cell(8, 14), &BADGES[..7]);
+    winning();
+    let mut said = vec![];
+    let none = |_: &str| false;
+    assert!(!holds(&app, "ITEM_HM07"), "the bag starts without it");
+    go_beside(&mut app, "icefall_cave_1f", Cell(12, 16), &none, false, &mut said).unwrap_or_else(|e| panic!("to the HM07 ball: {e}"));
+    talk(&mut app, Cell(12, 16), false, &mut said);
+    assert!(holds(&app, "ITEM_HM07"), "HM07 is picked up: {said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Route 23 and Victory Road's puzzle alone (BUG-c622cc18): from 1F's door, STRENGTH on, one boulder pushed onto the floor switch at (20,16) takes the rock barrier away.
+#[test]
+fn victory_roads_first_switch_is_pressed_from_the_floors_door() {
+    let (mut app, dir) = story("victory_road_1f", spawn_of("victory_road_1f"), &BADGES);
+    let mut said = vec![];
+    use_strength(&mut app, &mut said);
+    assert!(push_onto(&mut app, Cell(20, 16), &[]).unwrap_or_else(|e| panic!("1F: {e}")), "a boulder reaches the switch");
+    settle_all(&mut app, &mut said);
+    assert_eq!(var_of(&app, "VAR_MAP_SCENE_VICTORY_ROAD_1F"), 100, "the switch is pressed: {said:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
 
