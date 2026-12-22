@@ -281,6 +281,7 @@ pub(super) struct Field {
     /// random facing (VsSeekerResetObjectMovementAfterChargeComplete).
     seeker_waved: Vec<u16>,
     encounters: firered_native_prototype::encounter::EncounterState,
+    cries: firered_native_prototype::encounter::AmbientCry,
     wild_mon: Option<firered_native_prototype::core::Pokemon>,
     wild_party_slot: usize,
     /// Team slots that fought the current wild foe, as a bit set (D-42 shared experience).
@@ -559,6 +560,7 @@ impl Field {
             poison_fx: false,
             seeker_waved: Vec::new(),
             encounters: firered_native_prototype::encounter::EncounterState::seeded(seed),
+            cries: Default::default(),
             wild_mon: None,
             wild_party_slot: 0,
             participants: 0,
@@ -4701,6 +4703,18 @@ pub(super) fn update(
         });
     }
     escalator_sound(&mut simulation.game.escalator, &mut sound.sounds);
+    // BUG-11adf03a: the map's wild Pokemon call now and then (overworld.c UpdateAmbientCry).
+    if !battle.active {
+        let map = simulation.game.map.clone();
+        let surfing = firered_native_prototype::surfable_behavior(simulation.world.map(&map).behavior(simulation.game.position));
+        let field = &mut *field;
+        let tables = field.encounter_data.encounters.get(&map).map(|m| m.chosen(0));
+        if let Some(call) = field.cries.tick(&map, tables, surfing, time.delta_secs() * 60.) {
+            if let Some(kind) = session.data.ids.get(&format!("SPECIES_{}", call.species.to_ascii_uppercase())) {
+                sound.sounds.cry_ambient(*kind, call.pan, call.volume);
+            }
+        }
+    }
     // PlayerJumpLedge's SE_LEDGE and PlayCollisionSoundIfNotFacingWarp's SE_WALL_HIT, asked for by the walk (Game::step_sounds).
     for hook in std::mem::take(&mut simulation.game.step_sounds) {
         sound.sounds.hook(hook);
