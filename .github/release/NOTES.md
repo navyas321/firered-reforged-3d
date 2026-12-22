@@ -26,22 +26,6 @@ Open the new setup and click **Update**. Your saves and settings are kept. Setup
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. Then open **New issue** on the project's Issues page, choose **Report a problem**, and paste the report. [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What you get
-
-- **The whole of FireRed's story.** Name yourself and your rival, choose your first Pokémon, win the eight badges, beat the Elite Four and your rival, enter the Hall of Fame, then go on to the Sevii Islands. Every town, route, cave, gym and building of Kanto opens and can be walked on foot from your bedroom.
-- **FireRed's own rules.** The same people, wild Pokémon, odds, catch and damage numbers, and all 354 moves in FireRed's own battle scripts, with double battles as FireRed plays them. One setting switches the whole game between Modern rules and FireRed original.
-- **Battles right where you stand.** No cut to a battle screen: a wild Pokémon or a trainer takes you on in the world, and you walk on from the same spot. Every move has its own look, and FireRed's sound cues.
-- **Wild Pokémon live in the world.** They walk and fly in the grass where you can see them, and you walk into one to battle it.
-- **Let's Go's look.** All 151 Pokémon as animated 3D models, Let's Go's own model of every person, and Let's Go's scenery and furniture across Kanto and the Sevii Islands, made from your own copy of the game. Rooms are built from Let's Go's furniture on FireRed's floor plans.
-- **Caves with real rock.** Caves wear their own rock. The Sevii Islands' caves, Seafoam Islands B4F and Cerulean Cave B1F, which Let's Go does not draw as FireRed has them, are made from a cave's floor and rock walls two to three tiles high.
-- **A Pokémon that follows you**, riding, fishing, the BICYCLE, and CUT, FLASH and FLY with no Pokémon that knows them (Modern rules; the badge and its HM are still needed).
-- **A camera you control.** Third person, turned with the mouse or the right stick. It rises over a wall behind you and fades a tree so you still see yourself. Coming out of a door, it keeps behind RED instead of dropping inside the building he left.
-- **Doors, screens and ships.** Let's Go's doors open as RED walks in, two leaves at a Center or a Gym and a sliding panel at a Mart; every FireRed door of a drawn building has one. Monitors, signs and lights glow and animate. The Eon Ticket and the other tickets open their ships (the Hall of Fame's and Celio's), as in FireRed.
-- **A start screen, three saves and an autosave.** CONTINUE plays on from your newest save.
-- **Made for a controller, sharp on any screen.** Xbox and PlayStation controllers work with no setup; borderless fullscreen draws at your screen's resolution up to 4K.
-- **One file to install, and fast updates.** Download one file and open it; Setup builds the Let's Go pieces from your own games (none are included). An update rebuilds only the maps and rooms the new version changes, and keeps your saves and settings.
-- **An automatic play test** plays the story, photographs the maps and writes down faults; if the game ever closes by itself, the next start says so and offers to report it.
-
 ### What's new in 1.3.2
 
 **Setup**
@@ -121,6 +105,22 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Pokémon Center counters have one flat top each, and the Indigo Plateau Center's is drawn once.
 - The glass cases in Pewter Museum 1F are no longer dark lumps.
 
+### What you get
+
+- **The whole of FireRed's story.** Name yourself and your rival, choose your first Pokémon, win the eight badges, beat the Elite Four and your rival, enter the Hall of Fame, then go on to the Sevii Islands. Every town, route, cave, gym and building of Kanto opens and can be walked on foot from your bedroom.
+- **FireRed's own rules.** The same people, wild Pokémon, odds, catch and damage numbers, and all 354 moves in FireRed's own battle scripts, with double battles as FireRed plays them. One setting switches the whole game between Modern rules and FireRed original.
+- **Battles right where you stand.** No cut to a battle screen: a wild Pokémon or a trainer takes you on in the world, and you walk on from the same spot. Every move has its own look, and FireRed's sound cues.
+- **Wild Pokémon live in the world.** They walk and fly in the grass where you can see them, and you walk into one to battle it.
+- **Let's Go's look.** All 151 Pokémon as animated 3D models, Let's Go's own model of every person, and Let's Go's scenery and furniture across Kanto and the Sevii Islands, made from your own copy of the game. Rooms are built from Let's Go's furniture on FireRed's floor plans.
+- **Caves with real rock.** Caves wear their own rock. The Sevii Islands' caves, Seafoam Islands B4F and Cerulean Cave B1F, which Let's Go does not draw as FireRed has them, are made from a cave's floor and rock walls two to three tiles high.
+- **A Pokémon that follows you**, riding, fishing, the BICYCLE, and CUT, FLASH and FLY with no Pokémon that knows them (Modern rules; the badge and its HM are still needed).
+- **A camera you control.** Third person, turned with the mouse or the right stick. It rises over a wall behind you and fades a tree so you still see yourself. Coming out of a door, it keeps behind RED instead of dropping inside the building he left.
+- **Doors, screens and ships.** Let's Go's doors open as RED walks in, two leaves at a Center or a Gym and a sliding panel at a Mart; every FireRed door of a drawn building has one. Monitors, signs and lights glow and animate. The Eon Ticket and the other tickets open their ships (the Hall of Fame's and Celio's), as in FireRed.
+- **A start screen, three saves and an autosave.** CONTINUE plays on from your newest save.
+- **Made for a controller, sharp on any screen.** Xbox and PlayStation controllers work with no setup; borderless fullscreen draws at your screen's resolution up to 4K.
+- **One file to install, and fast updates.** Download one file and open it; Setup builds the Let's Go pieces from your own games (none are included). An update rebuilds only the maps and rooms the new version changes, and keeps your saves and settings.
+- **An automatic play test** plays the story, photographs the maps and writes down faults; if the game ever closes by itself, the next start says so and offers to report it.
+
 ### Known problems
 
 **Faults we know of:**
@@ -152,21 +152,14 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: In the Pewter Museum the blue counter has a torn patch in its top and open sides.
 - Maps: In the Route 5 Day Care the wooden counter by the left wall ends in loose wedges.
 - Maps: On the S.S. ANNE's deck a dark panel stands in the sky, the sea ends in flat plates and the walls round the door stand as loose panels.
-- Maps: On the S.S. ANNE's deck only the feet of the two tables are drawn, and a sailor walks in the air beside the deck.
-- Maps: On the first floor of the Celadon Department Store telephones as wide as a counter stand by the right wall.
-- Maps: On the first floor of the Celadon Department Store there is no elevator door behind the red mat.
 - Maps: Many counters are drawn as separate pieces with gaps, as in the Celadon Department Store, the Game Corner, Silph Co. 1F and the gate houses of Routes 11 and 12.
-- Maps: The stairs in the Celadon Hotel stand as a steep grey ladder, taller than the wall.
-- Maps: There is a black hole in the floor of the Celadon Hotel.
 - Maps: On arriving on Silph Co. 7F, machines hide RED's legs.
 - Maps: People on furniture stand at the wrong height: one sinks into a stool in the Pokémon Centers, one stands on the counter in Pewter's museum.
-- Maps: On the S.S. ANNE's third floor the portholes are missing from the corridor wall.
 - Maps: Some rooms have a black slot in the back wall, as in the Celadon Hotel and the volunteer house in Lavender Town.
-- Maps: Some stairs in rooms are bare grey blocks with saw-tooth edges, as in Vermilion City's Pokémon Center and the Rocket Hideout.
+- Maps: Some stairs in rooms are bare grey blocks with saw-tooth edges, as in Vermilion City's Pokémon Center and the Rocket Hideout, where a grey wedge also stands through the side of a flight.
 - Maps: In the S.S. ANNE's kitchen some stove tops hang off the tables as loose sheets.
 - Maps: Some large machines are drawn as loose panels, as in OAK's lab, on Silph Co. 2F and 9F and in the Rocket Warehouse.
 - Maps: On Silph Co. 1F the lobby's fountains are drawn as rows of white seats.
-- Maps: On Silph Co. 4F a row of potted plants is drawn as a strip of grass.
 - Maps: In Saffron City some houses are drawn as bigger buildings with no door, Mr. Psychic's among them.
 - Maps: In Celadon City a tree by the north buildings hangs its leaves through RED.
 - Maps: In Celadon City the flower beds round the fountain are missing.
@@ -176,7 +169,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: On Route 10 the round bushes beside the Pokémon Center are drawn as flat green blocks.
 - Maps: In Diglett's Cave rocks with grass on top stand on the walls, and the floor is torn round the ladder.
 - Maps: In Mt. Moon B2F the stones wear grass tops.
-- Maps: The S.S. ANNE's jetty is torn halfway along, with a gap and green pieces, and the sea there lies in sheets with straight edges.
+- Maps: The S.S. ANNE's jetty is torn halfway along, with a gap and green pieces, a yellow rock sits on its planks, and the sea there lies in sheets with straight edges.
 - Maps: Past Vermilion City's west edge the sky shows in a strip between two steps of land.
 - Maps: At Vermilion City's pier a piece of walk stands out in the water on its own.
 - Maps: At Vermilion City's quay white and orange tile bars lie over the planks.
@@ -202,7 +195,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: Flat dark sheets lie or hang on the way in places, as on Route 7 and by the side door of Pewter's museum.
 - Maps: On Cinnabar Island loose leaves float in the air by the Pokémon Center.
 - Maps: In Berry Forest and Pattern Bush, tall trunks stand with no crowns.
-- Maps: Some Sevii lawns float on the sea with no bank, as in the Water Labyrinth.
 - Maps: Outside Navel Rock grey wedges show beside RED, the grass edges are jagged and a dark slit stands in a wall.
 - Maps: In the Safari Zone a dark block stands in the building's doorway, and rails lie across one way out.
 - Maps: In Viridian Forest, tall trunks end flat against the sky, with no crowns.
@@ -215,6 +207,45 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Game: A short pause can still show as you cross between maps.
 - Maps: Route 8: at the west entrance a flat lawn hides RED's feet.
 - Maps: Route 20: grey wedge sheets stand at the sea's horizon.
+- Maps: In two cabins of the S.S. ANNE's first floor a girl stands in or on the back wall.
+- Maps: In some Pokémon Centers a flat grey slab lies on the floor beside the table, and you can stand on it.
+- Maps: On Routes 3 and 4 a thin light blue line runs across the lawn and rocks.
+- Maps: In the Celadon Department Store 3F and Rocket Hideout B1F posters stand upright in the middle of the floor.
+- Maps: In rooms with stairs down at the near edge, as in the gate houses upstairs, the stairwell shows as a flat navy box under the floor.
+- Caves: At both entrances of Diglett's Cave the ladder stands through you as you arrive.
+- Sevii Islands: On Three Island a grey house stands inside the cliff, with only its roof and one corner out.
+- Maps: Some doors stand as loose black slabs in front of the wall, as in Cerulean, Celadon and Saffron.
+- Maps: In Celadon City some house fronts and balconies have pieces missing, so that sky and street show through.
+- Maps: Pokémon Tower's outside stairs have gaps between the steps.
+- Caves: On Victory Road 2F and 3F the rock walls stand as rows of the same grey drums, blocks and pillars.
+- Maps: In the Pokémon Mansion rows of blank grey curved sheets stand on the floor.
+- Maps: On Nugget Bridge feet and shins sink into the bridge floor.
+- Sevii Islands: Stones stand in the way in of the gate at Three Isle Port and before Two Island's harbour house.
+- Maps: In the Celadon Department Store some counters are plain grey-violet boxes.
+- Maps: In the Celadon Department Store a white slab lies on the floor beside the stairs.
+- Maps: In Viridian Gym and the Rocket Warehouse the walls are plain dark blocks.
+- Maps: In the Underground Path plain black blocks stand along the back.
+- Maps: On the Trainer Tower's roof plain grey blocks and a floor hang in black.
+- Caves: The way out of a cave looks wrong: in Mt. Moon the gate's left foot is torn to a point, and in Cerulean Cave it is a grey brick box with a black side.
+- Caves: In Cerulean Cave a flat pink splash lies on the floor.
+- Maps: In the Pewter Museum's upper floor a plain beige block stands by the stairs.
+- Maps: On Route 3 a flat stone slab sits on a block like a loose lid.
+- Caves: In Mt. Moon B2F a long pale pole stands across the cave, and a rock sits through a lying ladder.
+- Maps: On Route 5 a stone arch and a blue roof stick out of a brown striped surface.
+- Maps: In the Vermilion Fan Club the Seel lies through an armchair.
+- Maps: On Route 10 a thin green blade floats across the way at waist height.
+- Maps: At the Indigo Plateau stacks of planks stand on top of the pillars.
+- Maps: In Viridian City's Pokémon Center the ends of the desk are thin red flaps with gaps.
+- Maps: In the Viridian City Mart blue see-through slabs stand along both side walls, and a gap splits the counter.
+- Maps: On the Rocket Hideout's B3F the machines are plain grey boxes.
+- Maps: In the Safari Zone office a long white block runs down the middle of the room.
+- Maps: In the Safari Zone office a black slit cuts the far wall from floor to top.
+- Maps: Loose black pieces lie on the water, as off Route 16, Routes 17 and 18 and Route 12's piers.
+- Maps: On Route 8 a tree's leaves hang inside the gate's doorway.
+- Maps: In your bedroom the notice on the wall floats in front of it.
+- Maps: On Route 24, past Nugget Bridge, there is a sky-blue hole in the path.
+- Maps: Dark green blocks stand like hedges with no leaves, as beside Nugget Bridge, in Pewter City, in Fuchsia City and on Green Path.
+- Maps: In Bill's cottage a bright green card floats above each of the two machines.
 
 **Not built yet:**
 

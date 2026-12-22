@@ -370,6 +370,33 @@ def _cross_y(a, b, c):
 LAND = 'land'      # what `outside` answers for a cell past the border that the map beside lets one walk on (mesh_faces)
 
 
+JAMB_GAP = 3      # an opening this wide or less through a wall one cell thick is a gateway
+
+
+def gateway_jambs(w, h, is_wall):
+    """BUG-48d7ae15 (Navel Rock): the sides that stand at the two ends of a wall one cell thick, facing each other over an opening of `JAMB_GAP` cells or less: a
+    gateway's jambs. With the rock's lean and rounded corner they stood beside RED as grey wedges once the camera had faded the wall; they stand plain, as a way
+    in's do. {(x, z, side)}."""
+    out = set()
+    for z in range(h):
+        for x in range(w):
+            if not is_wall(x, z):
+                continue
+            for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                tx, tz = abs(dz), abs(dx)
+                if not (0 <= x - tx and x + tx < w and 0 <= z - tz and z + tz < h) or is_wall(x - tx, z - tz) or is_wall(x + tx, z + tz):
+                    continue
+                for n in range(1, JAMB_GAP + 2):
+                    cx, cz = x + dx * n, z + dz * n
+                    if not (0 <= cx < w and 0 <= cz < h):
+                        break
+                    if is_wall(cx, cz):
+                        if n > 1 and not is_wall(cx - tx, cz - tz) and not is_wall(cx + tx, cz + tz):
+                            out.add((x, z, (dx, dz)))
+                        break
+    return out
+
+
 def mesh_faces(fm, ground, looks, is_wall, templates, holes=(), beds=(), shafts=(), made_faces=None, wall_runs=None, grass=None, plain=(), water=None, bed=None, outside=None):
     """(made, meshes, grid): `made` = made_faces' floors with the walls' lids (`top`, or `wall` when the donor has no cliff top) and the lips on them; `meshes` =
     {material: [(three world vertices, three uvs)]}: every wall side as the templates tiled on the map's one band grid (band g stands between g * bh and
@@ -419,7 +446,7 @@ def mesh_faces(fm, ground, looks, is_wall, templates, holes=(), beds=(), shafts=
     # a side whose walked cell has a wall side on its opposite edge too (a way one cell wide): the foot stands little outside and the foot band's relief is halved,
     # so the hero does not brush rock on both sides
     narrow = {(x, z, side) for (x, z, side), (_, _, grounded) in ranges.items() if grounded and 0 <= x + 2 * side[0] < w and 0 <= z + 2 * side[1] < h and is_wall(x + 2 * side[0], z + 2 * side[1])}
-    posts = _posts(ranges, set(plain), narrow)
+    posts = _posts(ranges, set(plain) | gateway_jambs(w, h, is_wall), narrow)
     meshes = {}
     # the lids: a cell's lid is a fan of quads round its middle over a ring of 24 points: each of its 4 edges has 6 segments, the lid row's knots on an open side, else
     # evenly spaced between the edge's two corner points (a corner is the lid row's point of the post there, else the grid corner)

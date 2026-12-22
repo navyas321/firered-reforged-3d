@@ -34,6 +34,42 @@ fn walk(app: &mut App, n: u32) {
     }
 }
 
+/// BUG-49dc8ade (C04 at Four Island): the egg came due and EventScript_EggHatch's "Huh?" waited for A while the play test's walk pressed only its arrows, for
+/// 40000 frames. With the walk's own key choice, from its own counter, the script goes past the message to the hatch scene.
+#[test]
+fn the_play_tests_walk_to_the_hatching_answers_the_message_that_holds_the_player() {
+    use crate::ride_smoke::{hatch_walk_key, EGG_COUNTER_AT_START, EGG_STEPS_LEFT};
+    let mut app = app_in("Route5_PokemonDayCare", &[("PIDGEY", 5)], &[], &[]);
+    let pidgey = session(&app).data.ids["SPECIES_PIDGEY"];
+    {
+        let Session { data, state, .. } = &mut *app.world_mut().resource_mut::<Session>();
+        let mut egg = firered_native_prototype::core::Pokemon::create_form(data, &mut state.rng, pidgey, 0, 5, 32, Some(0x1234_0777), firered_native_prototype::core::OtId::Player, state.trainer_id).unwrap();
+        egg.is_egg = true;
+        egg.hp = 0;
+        egg.friendship = 0;
+        state.party.push(egg);
+        state.day_care.step_counter = EGG_COUNTER_AT_START;
+    }
+    walk(&mut app, u32::from(EGG_STEPS_LEFT));
+    app.update();      // the script asked for on the last step is started on the next frame
+    assert_eq!(app.world().resource::<Field>().script_label, "EventScript_EggHatch", "the walk started the hatch script");
+    for t in 1..1200 {
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
+        let game = &app.world().resource::<Simulation>().game;
+        let held = game.dialogue.is_some() || game.script_locked || game.pending_script.is_some();
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.reset_all();
+        if let Some(key) = hatch_walk_key(t, held) {
+            keys.press(key);
+        }
+        app.update();
+        if app.world().resource::<Evolution>().hatch.is_some() {
+            break;
+        }
+    }
+    assert!(app.world().resource::<Evolution>().hatch.is_some(), "the hatch scene was started");
+}
+
 /// Route 5's Day Care (daycare.c, data/scripts/day_care.inc): the player leaves one of two POKéMON by the man's script and the
 /// chooser, walks, and takes it back. FireRed's rules: one point of experience for every step (ShouldEggHatch's first line), the
 /// cost 100 and 100 for every level gained (GetDaycareCostForSelectedMon), the moves of the levels passed learned (ApplyDaycare-

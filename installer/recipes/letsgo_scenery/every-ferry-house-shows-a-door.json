@@ -1,0 +1,17 @@
+{
+  "id": "every-ferry-house-shows-a-door",
+  "areas": [
+    "one_island",
+    "two_island",
+    "three_isle_port",
+    "four_island",
+    "five_island",
+    "six_island",
+    "seven_island",
+    "birth_island_exterior",
+    "navel_rock_exterior"
+  ],
+  "changes": "The Sevii ferry houses showed the player a blank wall where FireRed has their door; the wall on the way in has a doorway",
+  "gains": "A doorway on the ferry house where you walk in",
+  "at": "1.3.3"
+}
