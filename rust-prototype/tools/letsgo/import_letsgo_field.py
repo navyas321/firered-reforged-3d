@@ -6437,7 +6437,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     rock_cells = []      # BUG-2561de2a: the made cliff's cells, for the camera boom (heights `made_rock`)
     if stand:
         building_tris = [t for e in entries_out if e.get('building') for t in world_fit.glb_triangles(os.path.join(out, os.path.basename(e['path'])), materials=True)]
-        built = world_fit.building_cells(fm, world_fit.building_boxes(building_tris))
+        built = sevii_built(fm, world_fit.building_boxes(building_tris), gate_cells)
         entries_out.append(sevii_ground(mid, fm, models, stand[0]['rec'], lambda x, z: terrain.sample(res, grid, x, z), out, built, log, maps, world_fit.building_plan(building_tris)))
         rock_cells = made_rock_cells(fm, built)
     sea_levels = []      # R1b: the flat plane of each water file written for this map
@@ -7252,6 +7252,12 @@ def sevii_sea(mid, fm, models, area):
 
 STONE_GROUP = 2      # BUG-2cf6cddb: a group of blocked rock cells this small is a stone FireRed draws, not a cliff
 PORT_GROUP = 15      # BUG-2cf6cddb: the biggest group an arrow warp opens into that is still a building (FireRed's port: 5 x 3 cells under each pier)
+
+
+def sevii_built(fm, boxes, gate_cells):
+    """The cells of a made map where no made cliff stands: what the buildings show, and what a cave gate covers (gate_opening.covered_cells).
+    A wall on a gate's own cell stood as a black torn sheet of cliff through its doorway and over its roof (Sevault Canyon's way into the Tanoby Key)."""
+    return world_fit.building_cells(fm, boxes) | set(gate_cells)
 
 
 def sevii_spared(fm, built=()):

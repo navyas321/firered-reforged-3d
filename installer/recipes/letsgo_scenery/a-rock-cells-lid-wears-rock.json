@@ -25,7 +25,7 @@
     "two_island",
     "water_path"
   ],
-  "changes": "On the Sevii Islands the tops of the rock mounds are bare rock, as in FireRed, not one sheet of lawn with the paths sunk in it as dark pits (before the Trainer Tower)",
-  "gains": "the islands look like FireRed's",
+  "changes": "On the Sevii Islands the tops of the rock mounds are bare rock, as in FireRed, not one sheet of lawn with the paths sunk in it as dark pits (before the Trainer Tower) No made cliff stands on the cells a cave gate covers either: a torn black sheet of it stood through Sevault Canyon's gate.",
+  "gains": "the islands look like FireRed's; the gate into the Tanoby Key stands whole",
   "at": "1.4.0"
 }
