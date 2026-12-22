@@ -1,0 +1,7 @@
+{
+ "id": "no-leaves-inside-a-building",
+ "areas": ["celadon", "cinnabar_island", "route20", "route8", "safari_zone_west", "saffron"],
+ "changes": "A tree standing at a wall of a house kept the leaves that reach inside it, so they hung in the doorway",
+ "gains": "no leaves inside a gate house's doorway",
+ "at": "1.4.0"
+}

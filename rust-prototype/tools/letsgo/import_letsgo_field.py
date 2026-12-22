@@ -3829,13 +3829,17 @@ def placed_roofs(files):
     return [dict(tris=[('placed', tri) for tri in scene_ground.world_tris(f)]) for f in files]
 
 
+def lifted(parts, dy):
+    """`parts` drawn `dy` higher than the model has them."""
+    return [dict(p, tris=[(n, tuple((v[0], v[1] + dy, v[2]) for v in t)) for n, t in p['tris']]) for p in parts]
+
+
 def under_placed(parts, roofs, dy):
     """leaves-in-gate-doorway: whether the tree of `parts`, drawn `dy` higher than its model has it, stands inside a building as it is placed (Route 8's hut stands
     off the model's own: the model's house list did not reach the trunk under it, and the crown hung in the doorway)."""
     if not roofs:
         return False
-    moved = [dict(p, tris=[(n, tuple((v[0], v[1] + dy, v[2]) for v in t)) for n, t in p['tris']]) for p in parts]
-    return area_rules.tree_under_roof(moved, roofs)
+    return area_rules.tree_under_roof(lifted(parts, dy), roofs)
 
 
 def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None, placed_files=()):
@@ -3861,6 +3865,15 @@ def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None, place
                 trim.add(area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE))
             log(f'{mid}: a tree stands inside a building (its trunk under the roof): all {len(tris)} triangle(s) of it cut away (BUG-2601b098)')
             continue
+        if trim is not None and (houses or roofs):      # BUG-79e5141d: the trunk stands outside, the leaves inside
+            dy = thing_dy(t) if thing_dy else 0.0
+            tx0, tz0 = md['root'][0], md['root'][1]
+            # (placed buildings stand where the tree is drawn, `dy` up; the model's own houses where the model has it: the key is the model's own triangle)
+            inside = [tuple((v[0], v[1] - dy, v[2]) for v in tri) for tri in area_rules.crown_inside(lifted(t['parts'], dy), roofs)] + area_rules.crown_inside(t['parts'], houses)
+            for tri in inside:
+                trim.add(area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE))
+            if inside:
+                log(f'{mid}: a tree beside a building: {len(inside)} triangle(s) of it inside the building cut away (BUG-79e5141d)')
         tx, tz = (sum(p['centre'][i] for p in parts) / len(parts) for i in (0, 1))
         if area_rules.walkable(fm, round(tx), round(tz)):
             # SF-5 takes a tree whose middle stands on a cell one walks on; its crown is still cut where it hangs below head height over a
