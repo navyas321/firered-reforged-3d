@@ -219,7 +219,67 @@ def test_a_route_whose_model_lacks_the_ledges_keeps_its_models_ground_and_the_dr
     assert not any(md['cut_mark'][j][i] for j in range(0, res) for i in range(6 * res)), 'the ground over the ledge is the model\'s, laid, no hole'
 
 
-PIECES = dict(bank=lawn_with_a_bank, stairs=model_stairs, pond=pond, ledge=ledge_the_model_lacks, seam=seam_to_a_higher_neighbour)
+def lay_on(fm, quads, grid, walk_holes, res=4):
+    """`cut_of_model` alone over a given walked height: (the md it left, the walk holes left)."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    md = dict(rec=dict(m=model(quads)), root=ROOT, cave=False, res=res, offset=0.0, holes=[[False] * (w * res) for _ in range(h * res)])
+    holes = set(walk_holes)
+    reshaped = [[True] * (w * res) for _ in range(h * res)]
+    ilf.cut_of_model(fm, fm['id'], md, w, h, res, grid, 0.0, reshaped, None, holes, False, [], set(), [], lambda line: None)
+    return md, holes
+
+
+# What the replaced rules' tests held, each one still wanted (design family G).
+def test_a_walk_hole_with_model_ground_is_no_hole_and_one_without_stays():
+    """one_drawer's: one drawer a sample. Rule W's walk hole over the model's ground is laid and leaves the set; one over nothing stays the game's."""
+    md, left = lay_on(firered(['...']), [flat(-0.5, 1.5, -0.3, 1)], [[0.0] * 12 for _ in range(4)], {(1, 1), (10, 1)})
+    assert left == {(10, 1)}
+    assert not md['cut_mark'][1][1] and md['cut_mark'][1][10]
+
+
+def test_water_a_ledge_and_stairs_keep_their_holes_over_model_ground():
+    """near_holes' and lay_holes' `never`: the model's ground under Let's Go's water, on a ledge or on a stairs cell is not laid."""
+    fm = firered(['.L..'])
+    fm['behaviors'] = [0, 0, ilf.STAIRS, 0]
+    md, _ = lay_on(fm, [flat(-0.5, 3.5, -0.2, 1), flat(2.5, 3.5, 0.1, 1, WATER)], [[0.0] * 16 for _ in range(4)], ())
+    marked = {i // 4 for i in range(16) if md['cut_mark'][1][i]}
+    assert marked >= {1, 2, 3} and 0 not in marked
+
+
+def test_a_wall_a_down_face_and_a_roof_are_no_ground_to_lay():
+    """stand_off's and stood_on's: only an up-facing face of ground counts."""
+    wall = model([('grass01_com', 0.0, 0.01, -0.5, 0.5, 0.0, 2.0)])
+    down = model([flat(-0.5, 1.5, 0.0, 1)])
+    down['meshes'][0]['polys'][0]['faces'] = [0, 2, 1, 2, 3, 1]
+    roof = model([flat(-0.5, 1.5, 0.0, 1, 'roof01')])
+    for m in (wall, down, roof):
+        assert ilf.hole_lay.ModelGround(m, ROOT, 4, [[0.0] * 8 for _ in range(4)]).at(0.0, 0.0) is None
+
+
+def test_of_two_layers_the_one_at_the_walk_is_laid_and_the_one_over_it_goes():
+    """lay_holes' one layer: a lip over the laid ground is cut away, a face under it stays where it is, hidden."""
+    quads = [flat(-0.5, 0.5, 0.05, 1, PAVE), flat(-0.5, 0.5, 0.6, 1, PAVE), flat(-0.5, 0.5, -0.6, 1, PAVE)]
+    md, _ = lay_on(firered(['.']), quads, [[0.0] * 4 for _ in range(4)], ())
+    lay = md['lay']
+    assert abs(lay['layer'](0.0, 0.0) - 0.05) < 1e-6
+    m = model(quads)
+    mesh, names = m['meshes'][0], [mt['name'] for mt in m['materials']]
+    pos = list(terrain.decode_vertices(mesh)[1][0])
+    n = len(pos)
+    opened = ilf.gf2glb.lay_ground_faces(mesh['polys'], names, pos, [(0.0, 1.0, 0.0)] * n, [0.0] * n, {}, [], {7: None, 3: None}, n, lay,
+                                         lambda pi, t, tri: False)
+    heights = lambda pi: {round(float(pos[v][1]), 2) for t in (0, 3) for tri in opened.get((pi, t), []) for v in tri}
+    assert 0.0 in heights(0), 'the ground at the walk is laid on it'
+    assert not heights(1), 'the lip over it goes'
+    assert heights(2) == {-0.6}, 'the face under it stays'
+
+
+def half_a_cell_high():
+    """The lone-drop rule's place (Route 4 (8,8)): half of one walked cell stands 0.5 over its neighbours."""
+    return run(firered(['.....'] * 3), [flat(-0.5, 1.5, 0.0, 3), flat(1.5, 2.0, 0.5, 3), flat(2.0, 4.5, 0.0, 3)])
+
+
+PIECES = dict(bank=lawn_with_a_bank, stairs=model_stairs, pond=pond, ledge=ledge_the_model_lacks, seam=seam_to_a_higher_neighbour, lone=half_a_cell_high)
 
 
 @pytest.mark.parametrize('piece', sorted(PIECES))
