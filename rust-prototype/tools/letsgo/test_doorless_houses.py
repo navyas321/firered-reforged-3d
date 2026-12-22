@@ -123,6 +123,7 @@ def test_the_import_runs_the_step_and_puts_nothing_on_its_cells():
         src = f.read()
     assert 'doorless = doorless_houses.build(mid, fm, all_entries, occupied, place_doorless, log=log)' in src
     assert 'mound_cells -= doorless' in src and "heights['cover'][z][x] = 1.0      # doorless-houses" in src
+    assert 'second = row_copy = doorless_copy(models, src, e, fm, ground_final)' in src      # (doorless-fit: its own test reads the game's files)
 
 
 def test_a_house_that_leads_nowhere_is_no_landmark_and_asks_no_room_its_name():

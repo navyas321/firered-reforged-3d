@@ -940,6 +940,15 @@ def riser_cells(fm, grid, level, res, cap=CENTRE_STEP, tol=terrain.STAND_TOL, sk
     return found
 
 
+def straighten_cave_floor(fm, grid, level, res, log=print, skip=(), made=None):
+    """A cave's floor holds no step inside a walked cell (straighten_risers, every cell). Returns the ground as it stood before: what the models' solid parts move
+    with (area_rules.wants_thing_lift). A crevice filled inside a walked cell is no ground moving under a cliff: moved with it, Victory Road 1F's floor pieces
+    stood a third of a tile over the floor."""
+    before = [list(row) for row in grid]
+    straighten_risers(fm, grid, level, res, log=log, skip=skip, made=made, every=True)
+    return before
+
+
 def straighten_risers(fm, grid, level, res, cap=CENTRE_STEP, log=print, skip=(), keep=None, made=None, every=False):
     """GRID-EDGES-1221 part 2: every sample of a `riser_cells` cell takes the straight line between the cell centres (MC-10's `terrace_ground`: a ramp between centres, toward a
     blocked cell the cell's own level), so a cell the levelling moved holds no step inside: no hump and dip across a cell one walks on. The centres stay (the line passes through
@@ -3017,6 +3026,38 @@ def harbour_copy(models, cands, entry, fm, ground):
     return None
 
 
+NARROWEST_AXIS = 0.6      # a doorless block's house: no axis under this share of the other (a squeezed house is worse than a small one)
+
+
+def doorless_copy(models, src_door, entry, fm, ground):
+    """doorless-fit (1.3.2): the town's house (`src_door`, (model record, door)) where the plain copy does not fit its doorless block (`entry['doorless']`), as
+    harbour_copy sizes a harbour: made the size of the block's cells, each axis on its own, never larger than it is, neither axis under NARROWEST_AXIS of the other
+    (the narrower takes the smaller house, not a stretched one); the middle of its box on the block's middle from side to side and its front on the block's front
+    row (the street, south); smaller by tenths while it stands on a cell one walks on. None when none stands, or its door does not face south."""
+    rec, d = src_door[0], src_door[1]
+    x0, x1, z0, z1 = entry['doorless']
+    if d.get('opening') != 'down':
+        return None
+    keep = building_of(models, rec, d)
+    parts = building_parts(models, rec, d)
+    vs = [v for p in parts if p['key'] in keep for n, tri in p['tris'] if scenery_kinds.kind(n) != 'walk' for v in tri]
+    if not vs:
+        return None
+    src = world_fit.door_face(d)
+    (lx, hx), (lz, hz) = ((min(v[i] for v in vs), max(v[i] for v in vs)) for i in (0, 2))
+    kx = min(1.0, (x1 - x0 + 1) / max(hx - lx, 1e-6))
+    kz = min(1.0, (z1 - z0 + 1) / max(hz - lz, 1e-6))
+    kx, kz = min(kx, kz / NARROWEST_AXIS), min(kz, kx / NARROWEST_AXIS)
+    for shrink in (1.0, 0.9, 0.8, 0.7, 0.6, 0.5):
+        ax, az = kx * shrink, kz * shrink
+        # (cell x spans x - 0.5 .. x + 0.5; a hair inside, so that a wall on the block's own edge is not read as standing on the next cell)
+        dst = ((x0 + x1) / 2 - ax * ((lx + hx) / 2 - src[0]), z1 + 0.49 - az * (hz - src[1]))
+        cells, dy = area_rules.placed_cells([p for p in parts if p['key'] in keep], src, dst, 1.0, ground, fm, entry['cells'], kx=ax, kz=az, walked_only=True)
+        if not cells:
+            return dict(rec=rec, door=d, keep=keep, scale=1.0, dy=dy, src=src, dst=dst, cells=[], shrunk=True, axis=(ax, az))
+    return None
+
+
 def row_house_copy(entry, entries, own_doors):
     """A house entry that no door and no building of its map pairs with (Saffron's Copycat house, (22, 14): Let's Go's town has no door within eight cells of it) takes a
     copy of the map's own row house: the (model record, door) of the nearest house entry whose building was made from a row of houses, else None."""
@@ -4788,6 +4829,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         f'{"FireRed" if firered else "the model"}\'s ground')
     clock.mark('models')
     terrace = None      # MC-10: a terraced map's walking height function and its weight (terrace_ground)
+    things_grid = None      # (a cave with one floor level: the ground before its walked cells were straightened, straighten_cave_floor)
     bent = False        # MC-10: a cave's floor levelled: its own triangles are bent to the new ground, never taken away
     reshaped = None     # the samples where the ground the game stands on differs from the model's own, bar one level
     band_residuals = None      # D-1016 (b): the blend of the model's own ground, which its ground pieces in the band take too
@@ -4902,7 +4944,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 level_walkable(fm, grid, res, log=log, skip=lost)      # the inner rows follow the eased border
             if cave:
                 # cave-floor-slabs: a walked cell of a cave holds no step of the model's crevices or cliff lines inside, moved by the levelling or not
-                straighten_risers(fm, grid, level, res, log=log, skip=lost, made=made, every=True)
+                things_grid = straighten_cave_floor(fm, grid, level, res, log=log, skip=lost, made=made)
         if not cave:
             # GRID-EDGES-1221 part 2: a walked cell the levelling moved holds no step of the model's old bank inside it (a ramp, not a hump)
             straighten_risers(fm, grid, level, res, log=log, skip=lost, keep=(lambda i, j, decks=decks: (i, j) in decks) if decks else None, made=made)
@@ -5367,6 +5409,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             second = row_copy = second_copy_at(e, src)
             if second is not None:
                 log(f'{mid}: entry {e["at"]} ({e["kind"]}): no building of the map stands at it: a copy of its own row house {src[1]["node"]} stands at this door (1.3.3)')
+        if e.get('doorless') and second is None and src is not None:
+            second = row_copy = doorless_copy(models, src, e, fm, ground_final)
+            if second is not None:
+                log(f'{mid}: doorless house at {e["doorless"]}: the town\'s house {src[1]["node"]} sized to its block, {second["axis"][0]:.2f} wide {second["axis"][1]:.2f} deep')
         if e.get('doorless') and second is None:
             log(f'{mid}: doorless house at {e["doorless"]}: no house of the town fits its cells: its cells are left to the ground')
             return None
@@ -5932,7 +5978,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 return 0.0 if target is None else t[1](xt, zt) * (target - terrain.sample(mres, old, xt, zt) - o) / s
         elif area_rules.wants_thing_lift(firered, reshaped, bent):
             thing_lift = lambda x, z, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset: (
-                terrain.sample(res, grid, x * s + tx, z * s + tz) - terrain.sample(mres, old, x * s + tx, z * s + tz) - o) / s
+                terrain.sample(res, things_grid or grid, x * s + tx, z * s + tz) - terrain.sample(mres, old, x * s + tx, z * s + tz) - o) / s
         # Q1 (BUG-85342e11): a tree, hedge or boulder moves whole, by its foot: the move of each of its parts is the one of the part that holds the foot
         # (gf2glb: the seat on FireRed's ground, else the lift at that part's middle). SF-5 and SF-15 measure what stands below head height where it is
         # drawn, so they read that one move for the whole thing (a crown measured by its own part's lift stood higher than it is drawn).
@@ -6013,6 +6059,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         kept_trees += [[round(t['centre'][0], 2), round(t['centre'][1], 2)] for t in kept if t['kind'] == 'tree']
         skip = gone | culled | placed
         floor_keys = terrain.floor_face_keys(m, md['root'], md['floor']) if md['cave'] else set()
+        level_keys = terrain.floor_face_keys(m, md['root'], normal=area_rules.LEVEL_TOP) if md['cave'] else set()      # with floor_keys out: the cliff tops
         bend_fn = None
         if bent and terrace is not None:
             def bend_fn(x, z, y, floor, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset, t=terrace):
@@ -6110,7 +6157,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         def tree_clip(name, c, clip_line=clip_line):
             # viridian-canopy: a trunk triangle over the crown's line that starts under it is cut there (gf2glb.clip_below), not dropped
             return clip_line.get(area_rules.tri_key(c[0], c[1], c[2])) if clip_line and scenery_kinds.kind(name, md['cave']) == 'tree' else None
-        def drop(name, c, seam=md['seam'], seam_orphans=seam_orphans, tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes, trim=trim, fence_trim=fence_trim, prop_trim=prop_trim):
+        def drop(name, c, seam=md['seam'], seam_orphans=seam_orphans, tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes, trim=trim, fence_trim=fence_trim, prop_trim=prop_trim, level_keys=level_keys):
             x, z = c[0] * s + tx, c[1] * s + tz
             # C39 (Q1, 12-08): a tree, hedge or boulder is judged at a seam by its foot (gf2glb.tri_info's last): the model on the foot's side
             # draws it whole, the other none; anything else by the triangle's middle.
@@ -6159,7 +6206,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 return True                                                  # BUG-1aadb31e: the harbour block's side over FireRed water (a lime bar)
             if cave and kind == 'rock' and cell in exit_cut and (round(c[0], 3), round(c[1], 3), round(c[2], 3)) not in floor_keys:
                 return True                                                  # stills10: a wall over a way out FireRed draws open is cut
-            if cave and kind == 'rock' and area_rules.wall_on_floor_goes(fm, cell, c, floor_keys, s, tx, tz):
+            if cave and kind == 'rock' and area_rules.wall_on_floor_goes(fm, cell, c, floor_keys, s, tx, tz, level_keys):
                 return True                                                  # SF-10: a wall on a walkable cell goes; an up-facing face is its floor (MC-2)
             return False
         def flat(name, c, tn, tx=tx, tz=tz):
@@ -8427,6 +8474,8 @@ def wet_map(mid, fm):
     (make_sevii: stand_in.cave_ponds), so the wet rules read it as it is: one sheet a cell, never two."""
     if fm.get('map_type') == 'MAP_TYPE_UNDERGROUND' and MAPS.get(mid, {}).get('terraced') and mid in plan():
         return area_rules.cave_wet(fm)
+    if MAPS.get(mid, {}).get('released'):
+        return dict(fm, steps_kept=True)      # its files are the released importer's: a step inside a walked cell stays (Pallet's west edge)
     return fm
 
 
