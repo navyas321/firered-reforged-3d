@@ -48,6 +48,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 - Updates are faster: Setup remakes only what changed and reuses what it unpacked from your game files.
 - One map that cannot be made no longer stops Setup: every other map is made, and Update tries it again.
+- An update or a change of files no longer stands still on a file that does not answer: Setup names it, and Stop goes on without it.
 
 **Game**
 
@@ -123,7 +124,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Game: A short pause can still show as you cross between maps; it is meant to be shorter now, but that has not been measured on this version.
 - Maps: Route 8: at the west entrance a flat lawn hides RED's feet. Flat lawn sheets can hang over a few other paths (Route 7).
 - Rooms: Pewter Museum 1F: a counter has a torn edge and one glass case is a dark lump. Counters in Celadon Department Store 3F and the Indigo Plateau's Center are stacked thin sheets.
-- Setup: In rare cases an update can stand still and show no error.
 - Rooms: A cabin door in the S.S. ANNE's 3F corridor is left out.
 - Maps: Route 20: grey wedge sheets stand at the sea's horizon.
 - Route 14: The ground at the entrance is torn.
