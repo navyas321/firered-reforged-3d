@@ -252,6 +252,8 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: In Pewter City a flat dark green plate lies by the museum's side door.
 - Maps: On Cinnabar Island loose leaves float in the air by the Pokémon Center.
 - Maps: In Berry Forest and Pattern Bush, tall trunks stand with no crowns.
+- Maps: Some Sevii lawns float on the sea with no bank, as in the Water Labyrinth.
+- Maps: Outside Navel Rock grey wedges show beside RED, the grass edges are jagged and a dark slit stands in a wall.
 - Maps: In the Safari Zone a dark block stands in the building's doorway, and rails lie across one way out.
 - Maps: In Viridian Forest, tall trunks end flat against the sky, with no crowns.
 - Maps: At the gate house's door into Viridian Forest, a black slab stands between the camera and RED.
@@ -260,6 +262,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Pallet Town: The pond's bank wall is two flat tones, with a flat lime slab at its foot.
 - Maps: Past Vermilion City's harbour the sea ends in a hard straight line.
 - Caves: Torn, folded pale sheets lie on Victory Road 1F's floor, and loose tan sheets on Mt. Moon B1F and B2F.
+- Game: A short pause can still show as you cross between maps.
 - Maps: Route 8: at the west entrance a flat lawn hides RED's feet.
 - Maps: Route 20: grey wedge sheets stand at the sea's horizon.
 
