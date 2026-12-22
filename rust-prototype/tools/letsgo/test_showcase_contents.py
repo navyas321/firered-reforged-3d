@@ -68,7 +68,8 @@ def test_the_rooms_the_rule_can_reach_are_the_rooms_with_a_display_case():
     rows = json.load(open(os.path.join(proto, 'rooms.json'), encoding='utf-8'))
     world = {m['source']: m for m in json.load(open(world_file, encoding='utf-8'))['maps']}
     show = [k for k, v in table['kinds'].items() if 'showcase' in v.get('letsgo', ())]
-    assert show == ['display case']
+    # walkable-furniture added `walked display case` (a case's cells that RED walks on), with the same Let's Go word: the rule acts on both kinds.
+    assert show == ['display case', 'walked display case']
     have = sorted(r['map'] for r in rows['rooms'] if r['map'] in world and set(show) & set(rooms.room_kinds(world[r['map']], table, rows['corrections'])[0]))
     for room in ('PewterCity_Museum_1F', 'PewterCity_Museum_2F', 'CeladonCity_DepartmentStore_3F'):
         assert room in have
