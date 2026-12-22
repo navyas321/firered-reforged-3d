@@ -776,21 +776,71 @@ pub fn letsgo_space(lg: &LetsGo) -> u64 {
 
 /// `existing`: the folder already held files (an update, a repair, or a kept save). Its copy step
 /// can't be cancelled: stopping halfway would leave new and old game files mixed.
-fn install_game(plan: &Plan, cx: &mut Ctx, existing: bool) -> Result<(), String> {
-    let dir = &plan.dir;
-    trail("checking the install folder");
-    if system::in_use(&dir.join(GAME_EXE)) {
-        return Err(format!("{APP_NAME} is running. Close the game and try again."));
+/// How many times, and how far apart, Setup tries to open the game's exe for writing before it says the game is running (a program that just ran it, or a scanner, may hold it
+/// for a moment; C11 12-21: an update waited with no line in its log between writing its marker and recreating the log).
+const IN_USE_TRIES: u32 = 5;
+const IN_USE_GAP: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// One line, in the log when it is open and kept for it when it is not yet (and always in the trail).
+fn say(cx: &mut Ctx, early: &mut Vec<String>, text: &str) {
+    if cx.log.is_some() {
+        cx.log(text);
+    } else {
+        trail(text);
+        early.push(text.to_string());
     }
+}
+
+/// Everything `install_game` does before its log is recreated, each step with a line in the setup log first: the check of the game's exe (tried `tries` times, `gap` apart, each
+/// failure saying what the system answered), the check of the folder, the folder's creation. An install folder that is already ours (it holds the game or Setup's marker) gets its log
+/// before the first step, so a step that waits is the last line of a log that exists; any other folder gets it once its checks have passed (Setup writes nothing into a
+/// folder that is someone else's). `setup-log.txt` is the log; the lines said before it exists are written to its head.
+fn prepare_folder(dir: &Path, cx: &mut Ctx, tries: u32, gap: std::time::Duration) -> Result<(), String> {
+    let log_path = dir.join("setup-log.txt");
+    let mut early: Vec<String> = Vec::new();
+    if dir.join(GAME_EXE).exists() || dir.join(system::MARKER).exists() {
+        cx.log = File::create(&log_path).ok();
+        cx.st.lock().unwrap().log_path = Some(log_path.clone());
+    }
+    say(cx, &mut early, "checking the install folder");
+    say(cx, &mut early, "checking that the game's exe is not running");
+    let exe = dir.join(GAME_EXE);
+    for attempt in 1..=tries {
+        match system::exe_held(&exe) {
+            None => break,
+            Some(why) if attempt < tries => {
+                say(cx, &mut early, &format!("the game's exe cannot be opened for writing ({why}); a program that ran it a moment ago or a scanner may still hold it; trying again (try {attempt} of {tries})"));
+                std::thread::sleep(gap);
+            }
+            Some(why) => {
+                say(cx, &mut early, &format!("the game's exe still cannot be opened for writing after {tries} tries ({why})"));
+                return Err(format!("{APP_NAME} is running. Close the game and try again."));
+            }
+        }
+    }
+    say(cx, &mut early, "checking that the folder holds only this game's or Setup's files");
     // The same check the window makes before Next, so an unattended run can't fill someone
     // else's folder either.
     if !system::folder_is_ours_or_empty(dir) {
         return Err(format!("{} already has other files in it. Choose an empty or new folder.", dir.display()));
     }
+    say(cx, &mut early, "making the install folder if it is not there");
     std::fs::create_dir_all(dir).map_err(|_| format!("Setup can't create the folder {}. Choose another folder.", dir.display()))?;
-    let log_path = dir.join("setup-log.txt");
-    cx.log = File::create(&log_path).ok();
-    cx.st.lock().unwrap().log_path = Some(log_path);
+    if cx.log.is_none() {
+        cx.log = File::create(&log_path).ok();
+        cx.st.lock().unwrap().log_path = Some(log_path);
+        for line in &early {
+            if let Some(f) = cx.log.as_mut() {
+                let _ = writeln!(f, "{line}");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn install_game(plan: &Plan, cx: &mut Ctx, existing: bool) -> Result<(), String> {
+    let dir = &plan.dir;
+    prepare_folder(dir, cx, IN_USE_TRIES, IN_USE_GAP)?;
     cx.log(&format!("{APP_NAME} setup log. Install folder: {}", dir.display()));
     // What the update could not add again from remembered files (BUG-6d8abaac): in the log, not only in the window.
     for line in crate::choices::not_added_log(&plan.not_added_again) {
@@ -1606,16 +1656,7 @@ fn replace_dir_with(from: &Path, to: &Path, free: Option<u64>, copy_file: &dyn F
         return Err(format!("expected output missing: {}", from.display()));
     }
     let (new, old) = (beside(to, ".new"), beside(to, ".old"));
-    if new.exists() {
-        std::fs::remove_dir_all(&new).map_err(|e| format!("Something went wrong while clearing a half copy of an earlier run ({}: {e}). Close any program that uses it and try again.", new.display()))?;
-    }
-    if old.exists() {
-        if to.exists() {
-            std::fs::remove_dir_all(&old).map_err(|e| format!("Something went wrong while clearing the old copy of an earlier run ({}: {e}). Close any program that uses it and try again.", old.display()))?;
-        } else {
-            std::fs::rename(&old, to).map_err(|e| format!("Something went wrong while putting your earlier files back ({}: {e}).", old.display()))?;
-        }
-    }
+    clear_earlier(to, &new, &old)?;
     let need = tree_bytes(from).map_err(|e| format!("Something went wrong while reading the imported files ({}: {e}).", from.display()))?;
     if let Some(free) = free.filter(|free| *free < need) {
         return Err(format!(
@@ -1635,15 +1676,34 @@ fn replace_dir_with(from: &Path, to: &Path, free: Option<u64>, copy_file: &dyn F
             "Something went wrong while copying the imported files ({e}). Your earlier files are still in place; close any program that uses that file, make sure the disk isn't full, and try again.{left}"
         ));
     }
+    swap_in(&new, to, &old)
+}
+
+fn clear_earlier(to: &Path, new: &Path, old: &Path) -> Result<(), String> {
+    if new.exists() {
+        std::fs::remove_dir_all(new).map_err(|e| format!("Something went wrong while clearing a half copy of an earlier run ({}: {e}). Close any program that uses it and try again.", new.display()))?;
+    }
+    if old.exists() {
+        if to.exists() {
+            std::fs::remove_dir_all(old).map_err(|e| format!("Something went wrong while clearing the old copy of an earlier run ({}: {e}). Close any program that uses it and try again.", old.display()))?;
+        } else {
+            std::fs::rename(old, to).map_err(|e| format!("Something went wrong while putting your earlier files back ({}: {e}).", old.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// The new files `new` (beside `to`) replace `to`: `to` is renamed to `old`, `new` renamed in, `old` deleted last (see replace_dir_with).
+fn swap_in(new: &Path, to: &Path, old: &Path) -> Result<(), String> {
     let had = to.exists();
     if had {
-        if let Err(e) = std::fs::rename(to, &old) {
-            let left = std::fs::remove_dir_all(&new).err().map(|r| format!(" The new copy {} could not be deleted either ({r}); Setup deletes it at the next run.", new.display())).unwrap_or_default();
+        if let Err(e) = std::fs::rename(to, old) {
+            let left = std::fs::remove_dir_all(new).err().map(|r| format!(" The new copy {} could not be deleted either ({r}); Setup deletes it at the next run.", new.display())).unwrap_or_default();
             return Err(format!("Something went wrong while swapping in the imported files ({}: {e}). Your earlier files are still in place; close any program that uses them and try again.{left}", to.display()));
         }
     }
-    if let Err(e) = std::fs::rename(&new, to) {
-        let back = if had { std::fs::rename(&old, to).err() } else { None };
+    if let Err(e) = std::fs::rename(new, to) {
+        let back = if had { std::fs::rename(old, to).err() } else { None };
         return Err(match back {
             None => format!("Something went wrong while swapping in the imported files ({}: {e}). {}try again.", new.display(), if had { "Your earlier files are still in place; " } else { "" }),
             Some(r) => format!("Something went wrong while swapping in the imported files ({}: {e}), and your earlier files could not be restored ({}: {r}). They are in {}; Setup puts them back at the next run.", new.display(), old.display(), old.display()),
@@ -1653,13 +1713,39 @@ fn replace_dir_with(from: &Path, to: &Path, free: Option<u64>, copy_file: &dyn F
     // delete). A copy another program still holds is left for the next run, which deletes `<to>.old` before it does anything; it never fails
     // an import whose files are already in the game.
     if had {
-        let _ = std::fs::remove_dir_all(&old);
+        let _ = std::fs::remove_dir_all(old);
     }
     Ok(())
 }
 
+/// The made folder `from` goes in place of `to` by RENAME, not by copy (speed review rec 7: the copy of the made files took about 2.5 minutes of an update): the work folder is
+/// renamed to `<to>.new` (it works only on one drive, and when no program holds the folder) and swapped in as a copy would be. Returns None when the rename is not possible
+/// (another drive, a folder in use, `from` missing): nothing was changed, and the caller copies as before.
+fn move_into_place(from: &Path, to: &Path, rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>) -> Option<Result<(), String>> {
+    if !from.is_dir() {
+        return None;
+    }
+    let (new, old) = (beside(to, ".new"), beside(to, ".old"));
+    if let Err(e) = clear_earlier(to, &new, &old) {
+        return Some(Err(e));
+    }
+    if let Some(parent) = to.parent() {
+        let _ = std::fs::create_dir_all(parent);      // a first install has no assets folder yet (the copy makes it too)
+    }
+    // A folder that cannot be renamed (another drive, in use) is left exactly where it was: the copy takes over.
+    rename(from, &new).ok()?;
+    Some(swap_in(&new, to, &old))
+}
+
+fn replace_dir_using(from: &Path, to: &Path, free: Option<u64>, rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>, copy_file: &dyn Fn(&Path, &Path) -> std::io::Result<u64>) -> Result<(), String> {
+    match move_into_place(from, to, rename) {
+        Some(done) => done,
+        None => replace_dir_with(from, to, free, copy_file),
+    }
+}
+
 fn replace_dir(from: &Path, to: &Path) -> Result<(), String> {
-    replace_dir_with(from, to, system::free_space(to), &|a, b| std::fs::copy(a, b))
+    replace_dir_using(from, to, system::free_space(to), &|a, b| std::fs::rename(a, b), &|a, b| std::fs::copy(a, b))
 }
 
 /// `groups`: the FireRed groups to make (notes::to_make); a group's scripts run and its folder is replaced, the
@@ -2055,6 +2141,10 @@ fn letsgo_import_cmd(work: &Path, romfs: &Path, scripts: &[&str], whole: bool, p
         Some(maps) => cmd.env("FR3D_LETSGO_FIELD_MAPS", maps),
         None => cmd.env_remove("FR3D_LETSGO_FIELD_MAPS"),
     };
+    match plan.keyed_maps.as_deref() {
+        Some(maps) => cmd.env("FR3D_LETSGO_KEYED_MAPS", maps),
+        None => cmd.env_remove("FR3D_LETSGO_KEYED_MAPS"),
+    };
     // The rooms the same way (D-1108): the rooms importer makes these over the rooms the game has and keeps every other room as it is.
     match plan.rooms.as_deref() {
         Some(rooms) => cmd.env("FR3D_LETSGO_ROOMS", rooms),
@@ -2071,6 +2161,8 @@ struct LetsGoPlan {
     field_maps: Option<String>,
     /// The rooms made for some rooms only (`FR3D_LETSGO_ROOMS`, rooms.json's room names, comma between), D-1108.
     rooms: Option<String>,
+    /// Of `field_maps`, the maps named only by keyed rows (`FR3D_LETSGO_KEYED_MAPS`): the importer skips one whose key stands (SETUP-MAP-CACHE).
+    keyed_maps: Option<String>,
 }
 
 /// The scripts to run for these groups and, when the scenery is made for some maps only (`Recipe::areas`), the maps the field importer
@@ -2081,7 +2173,7 @@ fn letsgo_plan(groups: &[crate::notes::Recipe]) -> LetsGoPlan {
     let scripts = crate::notes::stages_of(groups, &LETSGO_SCRIPTS);
     let areas = |group: &str| groups.iter().find(|g| g.group == group).and_then(|g| g.areas.as_ref()).map(|a| a.join(","));
     let rooms = areas("letsgo_rooms");
-    let Some(named) = groups.iter().find(|g| g.group == "letsgo_scenery").and_then(|g| g.areas.as_ref()) else { return LetsGoPlan { scripts, field_maps: None, rooms } };
+    let Some(named) = groups.iter().find(|g| g.group == "letsgo_scenery").and_then(|g| g.areas.as_ref()) else { return LetsGoPlan { scripts, field_maps: None, rooms, keyed_maps: None } };
     // setup-remake-named: a stage a row names (kit, battle, spawns) is made whole and its script runs; the maps it names are made by area; the field script runs only when a map is named.
     let stage_script = |a: &str| match a {
         "kit" => Some(LETSGO_SCRIPTS[1]),
@@ -2093,7 +2185,10 @@ fn letsgo_plan(groups: &[crate::notes::Recipe]) -> LetsGoPlan {
     let stages: Vec<&str> = named.iter().filter_map(|a| stage_script(a)).collect();
     let scenery = &groups.iter().find(|g| g.group == "letsgo_scenery").expect("found above").stages;
     let scripts = scripts.into_iter().filter(|s| if *s == LETSGO_SCRIPTS[0] { !maps.is_empty() } else { !scenery.iter().any(|x| x == s) || stages.contains(s) }).collect();
-    LetsGoPlan { scripts, field_maps: (!maps.is_empty()).then(|| maps.iter().map(|m| m.as_str()).collect::<Vec<_>>().join(",")), rooms }
+    // The maps named only by keyed rows (SETUP-MAP-CACHE): those of the maps made by area; a stage name is never a map.
+    let keyed_all = &groups.iter().find(|g| g.group == "letsgo_scenery").expect("found above").keyed_areas;
+    let keyed = maps.iter().filter(|m| keyed_all.contains(**m)).map(|m| m.as_str()).collect::<Vec<_>>().join(",");
+    LetsGoPlan { scripts, field_maps: (!maps.is_empty()).then(|| maps.iter().map(|m| m.as_str()).collect::<Vec<_>>().join(",")), rooms, keyed_maps: Some(keyed).filter(|k| !k.is_empty()) }
 }
 
 /// The scripts alone, in that order (recipes.json names each group's).
@@ -2673,6 +2768,73 @@ mod tests {
         assert_eq!(std::fs::read_to_string(to.join("keep.txt")).unwrap(), "old keep", "the earlier files were restored");
     }
 
+    /// Rec 7: on one drive the made folder is renamed into place, not copied: the files are the new ones, the work folder is gone (nothing was written twice), and
+    /// neither `.new` nor `.old` is left; the old folder's own files are gone.
+    #[test]
+    fn a_made_folder_on_the_games_drive_is_renamed_into_place_and_not_copied() {
+        let guard = crate::testdir::TestDir::new("replace-rename");
+        let root = guard.path().to_path_buf();
+        let (from, to) = (root.join("made"), root.join("game/assets/letsgo"));
+        put(&from.join("a.txt"), "new a");
+        put(&from.join("sub/b.txt"), "new b");
+        put(&to.join("gone.txt"), "old");
+        let copies = std::cell::Cell::new(0);
+        super::replace_dir_using(&from, &to, None, &|a, b| std::fs::rename(a, b), &|a, b| { copies.set(copies.get() + 1); std::fs::copy(a, b) }).unwrap();
+        assert_eq!(copies.get(), 0, "no file was copied");
+        assert_eq!(std::fs::read_to_string(to.join("sub/b.txt")).unwrap(), "new b");
+        assert!(!to.join("gone.txt").exists(), "the old folder is replaced whole");
+        assert!(!from.exists(), "the work folder was moved, not left beside a second copy");
+        assert!(!super::beside(&to, ".new").exists() && !super::beside(&to, ".old").exists());
+    }
+
+    /// A drive too short for a COPY is no reason to refuse a rename: nothing new is written.
+    #[test]
+    fn a_rename_needs_no_free_space() {
+        let guard = crate::testdir::TestDir::new("replace-rename-free");
+        let root = guard.path().to_path_buf();
+        let (from, to) = (root.join("made"), root.join("game/assets/models"));
+        put(&from.join("big.bin"), &"x".repeat(3 << 20));
+        super::replace_dir_using(&from, &to, Some(1), &|a, b| std::fs::rename(a, b), &|a, b| std::fs::copy(a, b)).unwrap();
+        assert!(to.join("big.bin").is_file());
+    }
+
+    /// Another drive (or a folder a program holds): the rename fails, nothing was changed, and the copy runs as it always did.
+    #[test]
+    fn a_rename_that_cannot_be_done_falls_back_to_the_copy_with_the_old_folder_untouched() {
+        let guard = crate::testdir::TestDir::new("replace-rename-fallback");
+        let root = guard.path().to_path_buf();
+        let (from, to) = (root.join("made"), root.join("game/assets/items"));
+        put(&from.join("a.txt"), "new a");
+        put(&to.join("keep.txt"), "old keep");
+        let copies = std::cell::Cell::new(0);
+        let cross_drive = |_: &Path, _: &Path| Err(std::io::Error::other("not the same drive"));
+        super::replace_dir_using(&from, &to, Some(u64::MAX), &cross_drive, &|a, b| { copies.set(copies.get() + 1); std::fs::copy(a, b) }).unwrap();
+        assert_eq!(copies.get(), 1, "the copy ran");
+        assert_eq!(std::fs::read_to_string(to.join("a.txt")).unwrap(), "new a");
+        assert!(from.join("a.txt").is_file(), "a copy leaves the work folder as it was");
+        // and a copy that fails after a failed rename still leaves the old folder exactly as it was
+        let to2 = root.join("game/assets/music");
+        put(&to2.join("keep.txt"), "old keep 2");
+        let err = super::replace_dir_using(&from, &to2, None, &cross_drive, &|_, _| Err(std::io::Error::other("locked"))).unwrap_err();
+        assert!(err.contains("locked"), "{err}");
+        assert_eq!(std::fs::read_to_string(to2.join("keep.txt")).unwrap(), "old keep 2");
+    }
+
+    /// An earlier run stopped between the two renames: `<to>.old` and no `<to>`; the rename path puts it back first, as the copy path does.
+    #[test]
+    fn an_earlier_stop_between_the_renames_is_put_back_before_a_rename_too() {
+        let guard = crate::testdir::TestDir::new("replace-rename-leftover");
+        let root = guard.path().to_path_buf();
+        let (from, to) = (root.join("made"), root.join("game/assets/letsgo"));
+        put(&from.join("a.txt"), "new a");
+        put(&super::beside(&to, ".old").join("keep.txt"), "old keep");
+        // the rename of the made folder into `.new` fails: the old folder must be back in place, not left as `.old`
+        let err_rename = |_: &Path, _: &Path| Err(std::io::Error::other("held"));
+        let err = super::replace_dir_using(&from, &to, None, &err_rename, &|_, _| Err(std::io::Error::other("locked"))).unwrap_err();
+        assert!(err.contains("locked"), "{err}");
+        assert_eq!(std::fs::read_to_string(to.join("keep.txt")).unwrap(), "old keep");
+    }
+
     /// The setup log shows an importer's progress as it prints it (a stage, each scenery area as it begins and as it is made, each Pokemon kind), each with the seconds since
     /// setup began; its other lines are not progress. A real helper prints six lines and ends; the log has the four progress lines in order.
     #[test]
@@ -2903,7 +3065,7 @@ mod tests {
         assert!(super::clears_whole_scenery(true, None, &super::letsgo_plan(&[group("letsgo_scenery", None)]).scripts), "the whole scenery still empties them");
         // No scenery in the plan: no map list, the scripts of the groups made.
         let plan = super::letsgo_plan(&[group("letsgo_rooms", None)]);
-        assert_eq!(plan, super::LetsGoPlan { scripts: vec!["import_letsgo_rooms.py"], field_maps: None, rooms: None });
+        assert_eq!(plan, super::LetsGoPlan { scripts: vec!["import_letsgo_rooms.py"], field_maps: None, rooms: None, keyed_maps: None });
         // D-1108: the rooms for two rooms, with the scenery for one map: each list goes to its own importer.
         let plan = super::letsgo_plan(&[group("letsgo_scenery", Some(vec!["pewter"])), group("letsgo_rooms", Some(vec!["SSAnne_2F_Corridor", "SilphCo_3F"]))]);
         assert_eq!((plan.field_maps.as_deref(), plan.rooms.as_deref()), (Some("pewter"), Some("SSAnne_2F_Corridor,SilphCo_3F")));
@@ -2954,7 +3116,7 @@ mod tests {
         let env = |cmd: &std::process::Command, name: &str| cmd.get_envs().find(|(k, _)| *k == name).map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()));
         let env_of = |cmd: &std::process::Command| env(cmd, "FR3D_LETSGO_FIELD_MAPS");
         let rooms_of = |cmd: &std::process::Command| env(cmd, "FR3D_LETSGO_ROOMS");
-        let plan = |field_maps: Option<&str>, rooms: Option<&str>| super::LetsGoPlan { scripts: vec![], field_maps: field_maps.map(String::from), rooms: rooms.map(String::from) };
+        let plan = |field_maps: Option<&str>, rooms: Option<&str>| super::LetsGoPlan { scripts: vec![], field_maps: field_maps.map(String::from), rooms: rooms.map(String::from), keyed_maps: None };
         let work = Path::new("work");
         let romfs = Path::new("romfs");
         let all = &LETSGO_SCRIPTS[..];
@@ -2967,6 +3129,35 @@ mod tests {
         assert_eq!(env_of(&other), Some(None), "an update of other groups removes it too");
         let rooms = super::letsgo_import_cmd(work, romfs, &["import_letsgo_rooms.py"], false, &plan(None, Some("SSAnne_2F_Corridor,SilphCo_3F")));
         assert_eq!(rooms_of(&rooms), Some(Some("SSAnne_2F_Corridor,SilphCo_3F".to_string())), "D-1108: an update of named rooms passes exactly those rooms");
+        // SETUP-MAP-CACHE: the maps named only by keyed rows are passed too, and removed from every other run.
+        let keyed_of = |cmd: &std::process::Command| env(cmd, "FR3D_LETSGO_KEYED_MAPS");
+        let with_keys = super::LetsGoPlan { scripts: vec![], field_maps: Some("pewter,route24".into()), rooms: None, keyed_maps: Some("route24".into()) };
+        let keyed = super::letsgo_import_cmd(work, romfs, &["import_letsgo_field.py"], false, &with_keys);
+        assert_eq!(keyed_of(&keyed), Some(Some("route24".to_string())), "the keyed maps of an update are passed");
+        assert_eq!(keyed_of(&some), Some(None), "an update with no keyed rows removes the variable");
+        assert_eq!(keyed_of(&whole), Some(None), "a whole import removes it too");
+    }
+
+    /// SETUP-MAP-CACHE: the maps passed as keyed are the ones every named row wrote keyed; a map a row that is not keyed names is a floor.
+    #[test]
+    fn the_scenery_plan_passes_the_maps_only_keyed_rows_name() {
+        let row = |id: &str, areas: &[&str], keyed: bool| crate::notes::Row { id: id.into(), was: None, areas: areas.iter().map(|a| a.to_string()).collect(), changes: None, gains: None, keyed };
+        let mut scenery = crate::notes::Recipe { group: "letsgo_scenery".into(), folder: String::new(), from: String::new(), recipe: 1, stages: vec![], needs: vec![], rows: vec![
+            row("old", &["pewter", "route24"], false), row("new", &["route24", "cerulean"], true)], areas: Some(vec!["cerulean".into(), "pewter".into(), "route24".into()]), keyed_areas: vec!["cerulean".into()] };
+        assert_eq!(super::letsgo_plan(&[scenery.clone()]).keyed_maps.as_deref(), Some("cerulean"), "route24 is named by an old row too: a floor");
+        scenery.keyed_areas.clear();
+        // With a stage a row names beside the maps: the stage runs whole, the maps by area, and only a map (never the stage name) goes to the key.
+        scenery.stages = [0, 1, 3, 4].iter().map(|i| super::LETSGO_SCRIPTS[*i].to_string()).collect();
+        scenery.areas = Some(vec!["battle".into(), "cerulean".into(), "pewter".into()]);
+        scenery.keyed_areas = vec!["battle".into(), "cerulean".into()];
+        let plan = super::letsgo_plan(&[scenery.clone()]);
+        assert_eq!((plan.field_maps.as_deref(), plan.keyed_maps.as_deref(), plan.scripts.clone()), (Some("cerulean,pewter"), Some("cerulean"), vec!["import_letsgo_field.py", "import_letsgo_battle.py"]));
+        scenery.areas = Some(vec!["battle".into()]);
+        scenery.keyed_areas = vec!["battle".into()];
+        let plan = super::letsgo_plan(&[scenery.clone()]);
+        assert_eq!((plan.field_maps, plan.keyed_maps, plan.scripts), (None, None, vec!["import_letsgo_battle.py"]), "a stage alone: no maps, no key");
+        scenery.keyed_areas.clear();
+        assert_eq!(super::letsgo_plan(&[scenery.clone()]).keyed_maps, None, "no keyed map: nothing is passed");
     }
 
     #[test]
@@ -3031,6 +3222,59 @@ mod tests {
         let table = &table[..table.find("\n]").expect("the table's end")];
         let theirs: Vec<&str> = table.lines().filter_map(|l| l.trim().strip_prefix("('")?.split('\'').next()).collect();
         assert_eq!(theirs, super::LETSGO_SCRIPTS);
+    }
+
+    /// C11 12-21 (an update that waited with no line in its log): every step before the log is recreated says so in the log first, in order; an install folder that is already ours has
+    /// its log before the first step, a new folder gets the lines at the head of the log it makes once its checks pass.
+    #[test]
+    fn each_step_before_the_log_is_recreated_has_its_line_in_the_log() {
+        let st: super::Shared = Default::default();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let repaint = || {};
+        let steps = ["checking the install folder", "checking that the game's exe is not running", "checking that the folder holds only this game's or Setup's files", "making the install folder if it is not there"];
+        for (name, ours) in [("ours", true), ("fresh", false)] {
+            let dir = std::env::temp_dir().join("fr3d-setup-test").join(format!("prepare-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            if ours {
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(dir.join(super::GAME_EXE), b"exe").unwrap();
+                std::fs::write(dir.join("setup-log.txt"), "the older log").unwrap();
+            }
+            let mut cx = super::Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
+            super::prepare_folder(&dir, &mut cx, 2, std::time::Duration::from_millis(5)).unwrap();
+            drop(cx);
+            let log = std::fs::read_to_string(dir.join("setup-log.txt")).unwrap();
+            let mut at = 0;
+            for step in steps {
+                let found = log[at..].find(step).unwrap_or_else(|| panic!("{name}: no line '{step}' (in order) in the log: {log}"));
+                at += found + step.len();
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// The check of the game's exe tries again and says what the system answered each time instead of waiting silently; a held exe ends as "running" after the last try.
+    #[test]
+    fn a_held_game_exe_is_tried_again_with_a_line_each_time_and_then_reported() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let st: super::Shared = Default::default();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let repaint = || {};
+        let dir = std::env::temp_dir().join("fr3d-setup-test").join(format!("held-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join(super::GAME_EXE);
+        std::fs::write(&exe, b"exe").unwrap();
+        let _holder = std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(&exe).unwrap();
+        let mut cx = super::Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
+        let err = super::prepare_folder(&dir, &mut cx, 3, std::time::Duration::from_millis(5)).unwrap_err();
+        drop(cx);
+        assert!(err.contains("is running"), "{err}");
+        let log = std::fs::read_to_string(dir.join("setup-log.txt")).unwrap();
+        assert!(log.contains("trying again (try 1 of 3)") && log.contains("trying again (try 2 of 3)"), "a line for each try: {log}");
+        assert!(log.contains("still cannot be opened for writing after 3 tries"), "{log}");
+        drop(_holder);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// BL-3107: the marker is in the folder while the work runs and gone once it ends (after a panic too: see

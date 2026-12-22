@@ -55,7 +55,9 @@ class BossMusic(unittest.TestCase):
         music = [g for g in table['recipes'] if g['group'] == 'firered_music']
         self.assertEqual(len(music), 1)
         self.assertIn('boss-battle-songs', [r['id'] for r in music[0]['rows']])
-        self.assertEqual(music[0]['rows'][-1]['id'], 'boss-battle-songs', 'the newest version is the last row of the group')
+        ids = [r['id'] for r in music[0]['rows']]
+        self.assertEqual(ids[-1], 'every-song-firered-can-reach', 'the newest version is the last row of the group')
+        self.assertEqual(ids[-2], 'boss-battle-songs', 'the boss songs row is the one before it')
 
 
 if __name__ == '__main__':

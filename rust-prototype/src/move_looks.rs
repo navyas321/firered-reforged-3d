@@ -1002,20 +1002,20 @@ mod tests {
         // (FireRed's scripts for them draw only the hit splat) and MIRROR MOVE (FireRed runs POUND's script for it); PURSUIT, DEFOG and DOUBLE HIT
         // have a look of their own since D-1164 (tools/build_move_parts.py OWN_FORMS), and so do CURSE, EXTRASENSORY, IRON DEFENSE and MAGNITUDE since D-1170 (PSYSHOCK follows them out of a shared look), and CONFUSION, FAKE OUT, FLASH, GROWTH, HARDEN, HAZE and PSYCHIC since the seven-move fix (FAKE OUT shares a look). Every other move draws a picture of its own
         // kind or plays a screen task, never the `glow` stand-in. Every move not in these two lists shares a family look.
-        let generic_today = [
-            "DOUBLE_SLAP", "MIRROR_MOVE", "POUND", "POWER_TRIP",
-        ];
+        // BUG-08145ec0 (generic-move-looks): POUND, DOUBLE SLAP, MIRROR MOVE and POWER TRIP take a look by their type and category (tools/build_move_parts.py OWN_FORMS):
+        // POUND shares the fist look of ten moves (family); the other three are their own.
+        let generic_today: [&str; 0] = [];
         let own_today = [
             "AEROBLAST", "AROMATHERAPY", "ASSIST", "AXE_KICK", "BELCH", "BIND", "BLAST_BURN", "BLIZZARD", "BODY_SLAM", "BOOMBURST", "BOUNCE",
             "BRAVE_BIRD", "BRICK_BREAK", "BURN_UP", "CAMOUFLAGE", "CIRCLE_THROW", "CLOSE_COMBAT", "CONFUSION", "CRABHAMMER", "CROSS_CHOP", "CURSE",
-            "DEFOG", "DIVE", "DOOM_DESIRE", "DOUBLE_EDGE", "DOUBLE_HIT", "DRACO_METEOR", "DRAGON_ASCENT", "DRAGON_RUSH", "DREAM_EATER",
+            "DEFOG", "DIVE", "DOOM_DESIRE", "DOUBLE_EDGE", "DOUBLE_HIT", "DOUBLE_SLAP", "DRACO_METEOR", "DRAGON_ASCENT", "DRAGON_RUSH", "DREAM_EATER",
             "DYNAMIC_PUNCH", "EARTHQUAKE", "EGG_BOMB", "ENCORE", "ERUPTION", "EXPLOSION", "EXTRASENSORY", "EXTREME_SPEED", "FAINT_ATTACK", "FAKE_OUT",
             "FEATHER_DANCE", "FIRE_BLAST", "FIRE_PUNCH", "FIRE_SPIN", "FISSURE", "FLAIL", "FLARE_BLITZ", "FLASH", "FOCUS_BLAST", "FOCUS_PUNCH",
             "FOLLOW_ME", "FRENZY_PLANT", "FUTURE_SIGHT", "GIGA_IMPACT", "GROWTH", "GUILLOTINE", "GUNK_SHOT", "HAMMER_ARM", "HARDEN", "HAZE",
             "HEADLONG_RUSH", "HEAD_SMASH", "HEAL_BELL", "HI_JUMP_KICK", "HORN_DRILL", "HURRICANE", "HYDRO_CANNON", "HYDRO_PUMP", "HYPER_BEAM",
             "HYPER_DRILL", "ICE_BEAM", "INFERNO", "INGRAIN", "IRON_DEFENSE", "IRON_TAIL", "JUMP_KICK", "KINESIS", "LAST_RESORT", "LEAF_STORM",
             "LOVELY_KISS", "LUSTER_PURGE", "MAGNITUDE", "MEDITATE", "MEGAHORN", "MEGA_KICK", "MEMENTO", "METEOR_MASH", "METRONOME", "MIND_READER",
-            "MINIMIZE", "MIST_BALL", "ODOR_SLEUTH", "ORIGIN_PULSE", "OUTRAGE", "OVERHEAT", "PETAL_DANCE", "PLAY_ROUGH", "POWDER_SNOW", "POWER_WHIP",
+            "MINIMIZE", "MIRROR_MOVE", "MIST_BALL", "ODOR_SLEUTH", "ORIGIN_PULSE", "OUTRAGE", "OVERHEAT", "PETAL_DANCE", "PLAY_ROUGH", "POWDER_SNOW", "POWER_TRIP", "POWER_WHIP",
             "PRECIPICE_BLADES", "PRESENT", "PSYCHIC", "PSYCHO_BOOST", "PSYCH_UP", "PSYSHOCK", "PSYSTRIKE", "PURSUIT", "QUICK_ATTACK", "RAIN_DANCE",
             "RAPID_SPIN", "REFRESH", "RETURN", "REVERSAL", "ROCK_SMASH", "SACRED_FIRE", "SEISMIC_TOSS", "SELF_DESTRUCT", "SHEER_COLD", "SILVER_WIND",
             "SKULL_BASH", "SKY_ATTACK", "SMELLING_SALT", "SNATCH", "SOLAR_BEAM", "SPIT_UP", "SPLASH", "STONE_EDGE", "STRENGTH", "SUBMISSION",
@@ -1026,6 +1026,6 @@ mod tests {
         assert_eq!(generic, generic_today, "the moves that fall to the generic hit");
         // D-1280 (Q4): SHED TAIL is paired with SUBSTITUTE by hand, so the two share one look: SUBSTITUTE is a family move now.
         assert_eq!(own, own_today, "the moves with a look of their own");
-        assert_eq!((own.len(), family.len(), generic.len()), (150, 402, 4));
+        assert_eq!((own.len(), family.len(), generic.len()), (153, 403, 0));
     }
 }
