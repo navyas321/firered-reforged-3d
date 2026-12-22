@@ -615,6 +615,7 @@
    ]
   },
   "vending machine": {
+   "repeat": true,
    "class": "piece",
    "letsgo": [
     "vendingmachine"

@@ -87,7 +87,8 @@ PLAIN = {"table": ["house"]}
 # hedge (t007gym01 tree05) gives no one-cell bush (its lumps are about 1.25 by 1.64 cells), so a repeating tree took another
 # building's potted plant on its shelf and laid rows of shelves (the 12-09 read).
 # A cupboard too (BUG-66a5e4aa): it wears the shelf's Let's Go parts, so a run of up to eight cells is laid as whole pieces as a shelf is.
-REPEAT = {"bookshelf", "counter", "cupboard", "display case", "shelf", "table", "gravestone", "rock"}
+# The roof's drinks machines stand three wide in FireRed and one of Let's Go's covers under half of that: they repeat too.
+REPEAT = {"vending machine", "bookshelf", "counter", "cupboard", "display case", "shelf", "table", "gravestone", "rock"}
 # rooms-kanto-rest: a kind's piece in the field kit's own models (bin/archive/field/buildmodel.gfpak), offered right after the
 # room's own model: the rock is the Strength boulder.
 # D-1285: a kit entry "model:part" names the thing itself: a Pokemon Center's healing machine is the kit's `pc_machine` (its `machine` part), which
