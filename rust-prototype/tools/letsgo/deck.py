@@ -91,3 +91,15 @@ def _height_in(t, x, z):
     v = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d
     w = 1 - u - v
     return u * ay + v * by + w * cy if min(u, v, w) >= -1e-9 else None
+
+
+def zone(run, water):
+    return set()
+
+
+def cut(tris, cells_off):
+    return []
+
+
+def stays(foot, cells_off):
+    return True

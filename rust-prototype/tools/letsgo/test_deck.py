@@ -73,3 +73,24 @@ def test_no_walked_crossing_over_water_is_left_unnamed():
             if got:
                 left[mid] = sorted({hex(m['cells'][z * len(m['tiles'][0]) + x] & 0x3FF) for x, z in got})
     assert not left, left
+
+
+def area(tris):
+    return sum(abs((b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2])) / 2 for a, b, c in tris)
+
+
+def test_a_models_deck_pieces_are_cut_on_the_outline():
+    """Rule c: a deck that is made takes every deck-kind triangle off the cells within one cell of it and off every water cell; what lies farther stays,
+    cut exactly on the cells' edges."""
+    run = {(2, 1), (2, 2)}
+    water = {(x, 6) for x in range(0, 9)}
+    zone = deck.zone(run, water)
+    assert (1, 0) in zone and (3, 3) in zone and (4, 1) not in zone and (5, 6) in zone
+    kept = deck.cut(quad(0.5, 6.5, 0.5, 1.5), zone)      # along row 1, from the cell beside the deck on
+    assert abs(area(kept) - 3.0) < 1e-6 and min(v[0] for t in kept for v in t) == 3.5, kept
+    assert deck.cut(quad(2.0, 2.4, 1.0, 1.4), zone) == [] and area(deck.cut(quad(5.0, 6.0, 3.0, 4.0), zone)) == area(quad(5.0, 6.0, 3.0, 4.0))
+
+
+def test_a_standing_thing_goes_or_stays_whole_by_its_foot():
+    zone = deck.zone({(2, 2)}, set())
+    assert not deck.stays((2.4, 2.0), zone) and deck.stays((6.0, 2.0), zone)
