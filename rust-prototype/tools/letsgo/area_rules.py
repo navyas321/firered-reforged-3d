@@ -2311,7 +2311,11 @@ def tree_under_roof(parts, houses, reach=ROOF_REACH):
     tz = sum(p['centre'][1] for p in trunks) / len(trunks)
     top = max(v[1] for p in trunks for _, tri in p['tris'] for v in tri)
     roof = [tri for p in houses for _, tri in p['tris'] if min(v[1] for v in tri) > top]
+    return _well_under(roof, tx, tz, reach)
 
+
+def _well_under(roof, tx, tz, reach):
+    """Whether triangles of `roof` lie over (tx, tz) and over the four points `reach` tiles round it."""
     def over(x, z):
         for a, b, c in roof:
             d = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2])
@@ -2324,6 +2328,26 @@ def tree_under_roof(parts, houses, reach=ROOF_REACH):
         return False
 
     return all(over(tx + dx, tz + dz) for dx, dz in ((0, 0), (reach, 0), (-reach, 0), (0, reach), (0, -reach)))
+
+
+def crown_inside(parts, houses, reach=ROOF_REACH):
+    """leaves-in-gate-doorway: the triangles of a tree that lie inside a building though its trunk does not stand wholly in it (Route 8's gate: the trunk at its
+    west wall, the leaves in the doorway): the middle well under a building triangle higher than the leaf itself (tree_under_roof's reach, so what hangs
+    outside the wall or under an eave stays)."""
+    built = [(min(v[1] for v in tri), tri) for p in houses for _, tri in p['tris']]
+    if not built:
+        return []
+    x0, x1 = min(v[0] for _, t in built for v in t), max(v[0] for _, t in built for v in t)
+    z0, z1 = min(v[2] for _, t in built for v in t), max(v[2] for _, t in built for v in t)
+    out = []
+    for p in parts:
+        for _, tri in p['tris']:
+            cx, cz = (sum(v[i] for v in tri) / 3 for i in (0, 2))
+            if x0 <= cx <= x1 and z0 <= cz <= z1:
+                top = max(v[1] for v in tri)
+                if _well_under([t for low, t in built if low > top], cx, cz, reach):
+                    out.append(tri)
+    return out
 
 
 def tree_fit(parts, fm, ground, free=(), strict=False):
