@@ -92,6 +92,10 @@ class Fitted(unittest.TestCase):
             else:
                 self.assertTrue(phone["found"].startswith("own building, fitted"), phone["found"])
                 self.assertTrue(phone["source"].startswith("t011r04/t011r0409_00:"), phone["source"])
+            if room == "SilphCo_2F":      # its cuts are a hand's size: a stand of its own on each cell, no run cut
+                self.assertTrue(phone.get("repeat") and "fitted" not in phone, phone)
+                self.assertTrue(os.path.exists(os.path.join(tmp, "out", phone["path"][len("letsgo/"):])), phone["path"])
+                continue
             self.assertEqual({tuple(v["want"]) for v in phone["fitted"]}, runs, room)
             for v in phone["fitted"]:
                 self.assertTrue(os.path.exists(os.path.join(tmp, "out", v["path"][len("letsgo/"):])), v["path"])
