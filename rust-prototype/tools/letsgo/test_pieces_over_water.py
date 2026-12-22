@@ -34,3 +34,19 @@ def test_a_boat_or_a_pier_prop_over_water_is_not_touched():
     body = body[:body.index('\ndef ', 10)]
     assert "'tree'" in body and "'fence'" in body and "'prop'" not in body and "'building'" not in body
 
+
+
+def test_a_tree_cut_by_pieces_over_water_loses_its_crown_pieces_where_drop_reads_a_trees(monkeypatch):
+    """The water rule's "cut by pieces" of a tree went to `prop_trim`, which `drop` reads for a prop or a sign only, so the piece stayed drawn over the water. It goes to
+    `trim`, the crown's triangles alone: a trunk stays, so no crown is left without one."""
+    import import_letsgo_field as F
+    trunk = ((3.0, 8.4, 1.4), (3.2, 9.0, 1.4), (2.8, 9.0, 1.4))
+    card = ((4.4, 8.6, 1.4), (4.8, 9.2, 1.4), (4.2, 9.2, 1.4))
+    tree = part_of((0, 0), [('tree2_tree_miki', trunk), ('tree001_newsha1', card)], 'tree')
+    sea = part_of((1, 0), [('water01', ((2.0, 8.4, 1.0), (6.0, 8.4, 1.0), (6.0, 8.4, 2.0)))], 'water')
+    monkeypatch.setattr(area_rules, 'over_walked_props', lambda *a, **k: dict(moved={}, cut=[trunk, card], gone=set(), notes=[]))
+    md = dict(cave=False, root=[0.0, 0.0], shift={}, trim=set())
+    F.water_fits(md, [tree, sea], dict(tiles=['XXXXXXX', 'X.WWWWX', 'XXXXXXX']), lambda line: None, 'made_up')
+    key = lambda t: area_rules.tri_key(sum(v[0] for v in t) / 3 / F.SCALE, sum(v[2] for v in t) / 3 / F.SCALE, max(v[1] for v in t) / F.SCALE)
+    assert key(card) in md['trim'], 'the crown piece is cut where drop reads a tree'
+    assert key(trunk) not in md['trim'], 'the trunk stays'

@@ -3978,8 +3978,11 @@ def water_fits(md, aparts, fm, log, mid):
     tx0, tz0 = md['root'][0], md['root'][1]
     for key, f in r['moved'].items():
         md['shift'][key] = (f['dx'] / SCALE, f['dz'] / SCALE, f['kx'], f['kz'], (f['cx'] - tx0) / SCALE, (f['cz'] - tz0) / SCALE)
+    # A tree cut by pieces loses them through `trim`, which `drop` reads for a tree (`prop_trim` is read for a prop or a sign only): its crown's triangles
+    # alone, as low_crown_cut takes them; a trunk (`miki`) stays, so no crown card is left without the trunk it hangs from (tree_crowns).
     cut = set(r['cut'])
-    md['prop_trim'] = set(md.get('prop_trim') or ()) | {area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE) for tri in cut}
+    crown = [tri for p in plants if p['kind'] == 'tree' for n, tri in p['tris'] if tri in cut and 'miki' not in (n or '').lower()]
+    md['trim'] = set(md.get('trim') or ()) | {area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE) for tri in crown}
     md['over_gone'] = set(md.get('over_gone') or ()) | set(r['gone'])
     out = []
     for p in aparts:
