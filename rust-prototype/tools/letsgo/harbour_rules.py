@@ -8,6 +8,7 @@ R3  Land ends where walking ends: `drop_far_land` is the importer's `drop` claus
 
 Standard library, numpy (through terrain) and the importer's own readers.
 """
+import collections
 import json
 import math
 import os
