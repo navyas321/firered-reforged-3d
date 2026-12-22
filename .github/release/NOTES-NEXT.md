@@ -104,6 +104,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Cave floors lie level with no ragged plates or gaps, cave stairs wear the floor's picture, and cave gates are dark inside.
 - Cave walls have no black gaps at their foot.
 - No fence is drawn across open ground you walk through.
+- The Copycat girl's house in Saffron City looks like the other houses of its row.
 
 **Maps: Sevii Islands**
 
