@@ -1849,17 +1849,23 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             let rim = |ci: usize, cj: usize| if only.is_some() { hole_rim_corner(&g.hole_rim, &g.holes, nx, nz, ci as i32, cj as i32) } else { 0. };
             let at = [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)];
             let mut corner_at = 0;
-            let corners = [(x0, z0), (x0, z1), (x1, z1), (x1, z0)].map(|(x, z)| {
+            let mut corners = [(x0, z0), (x0, z1), (x1, z1), (x1, z0)].map(|(x, z)| {
                 let (ci, cj) = at[corner_at];
                 corner_at += 1;
                 Vec3::new(x, corner_height(x, z) - down - set_back + rim(ci, cj), z)
             });
-            let ys = corners.map(|p| p.y);
-            let rise = ys.iter().cloned().fold(f32::MIN, f32::max) - ys.iter().cloned().fold(f32::MAX, f32::min);
             // S-16: only a face wears the cliff picture: a quad over a cell one walks on (a ledge cell is a face) is ground,
             // whatever its slope; the cliff picture is tiled by world height and width below (u along, v by height).
             let (mx, mz) = (((x0 + x1) / 2.).round() as i32, ((z0 + z1) / 2.).round() as i32);
             let walked = g.walked_ground && m.in_bounds(Cell(mx, mz)) && !matches!(m.tiles[mz as usize].as_bytes()[mx as usize], b'X' | b'W' | b'L');
+            if only.is_some() && walked {
+                let flat = super::world_fill::walked_hole_heights(corners.map(|p| p.y));
+                for (p, y) in corners.iter_mut().zip(flat) {
+                    p.y = y;
+                }
+            }
+            let ys = corners.map(|p| p.y);
+            let rise = ys.iter().cloned().fold(f32::MIN, f32::max) - ys.iter().cloned().fold(f32::MAX, f32::min);
             // A ledge's drop face is FireRed's own: the quads either side of its jump edge (the ledge cell's behaviour code gives the cell and the way it drops), whatever the drawn ground's rise
             // there (a measured rise left the face's ends, where the ground eases back to level, as grass on a slope). The quad on the foot side of the edge is in a plain cell and is the face too;
             // a quad that is neither in a ledge cell nor on its jump edge keeps the line's rule below.
