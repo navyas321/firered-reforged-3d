@@ -1198,9 +1198,75 @@ def log_ledges(fm, before, after, log=print):
             log(f"{fm['id']}: LEDGE {c[0]} {c[1]} before {before[c][0] - before[c][1]:.3f} after {after[c][0] - after[c][1]:.3f}")
 
 
+BANK_LOW, BANK_HIGH = 0.15, 1.0      # tiles over the walked ground: a town's bank between these, with no ledge, may be laid flat
+
+
+BANK_TOWNS = ('celadon', 'fuchsia')      # D-1365: the towns decided. Viridian's faces stay as they are.
+
+
 def level_town_banks(fm, grid, res, tris, log=print):
-    """Stub: see the next commit."""
-    return 0
+    """Celadon (35,6), D-1365: in a town of BANK_TOWNS, a run of blocked ground that would show a riser face to a walked cell where FireRed has no ledge lies at
+    the walked height, and what stands on it comes down with it (one height where FireRed has no step). Whether a face would show is the riser skirt's
+    own reader's word (`tris` [(material, triangle)], the area's placed model triangles): a run the model closes with a wall of its own stays, as do a
+    run somebody walks on at its own height, one by a ledge or by water and one whose walked sides differ in level. Returns the cells laid."""
+    if fm.get('id') not in BANK_TOWNS:
+        return 0
+    tiles = fm['tiles']
+    w, h = len(tiles[0]), len(tiles)
+    mid = lambda x, z: terrain.sample(res, grid, x, z)
+    beside = lambda x, z: [(a, b) for a, b in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)) if 0 <= a < w and 0 <= b < h]
+    seen, runs = set(), []
+    for z in range(h):
+        for x in range(w):
+            if tiles[z][x] != 'X' or (x, z) in seen:
+                continue
+            low = [mid(a, b) for a, b in beside(x, z) if area_rules.walkable(fm, a, b) and BANK_LOW < mid(x, z) - mid(a, b) <= BANK_HIGH]
+            if not low:
+                continue
+            level = min(low)
+            raised = lambda a, b: tiles[b][a] == 'X' and BANK_LOW < mid(a, b) - level <= BANK_HIGH
+            run, todo, stays = set(), [(x, z)], False
+            while todo:
+                c = todo.pop()
+                if c in run:
+                    continue
+                run.add(c)
+                for a, b in beside(*c):
+                    if raised(a, b):
+                        todo.append((a, b))
+                    elif tiles[b][a] in 'LW' or (area_rules.walkable(fm, a, b) and abs(mid(a, b) - level) > BANK_LOW):
+                        stays = True
+            seen |= run
+            if not stays:
+                runs.append((level, run))
+    if not runs:
+        return 0
+    plate, solid = [], []
+    for name, t in tris:
+        own = name.split('|')[0]
+        if scenery_kinds.kind(own) in ('water', 'tree') or scenery_kinds.standing_piece(own) is not None:
+            continue
+        solid.append(t)
+        if scenery_kinds.is_ground(own) and riser_skirt._normal_y(t) >= 0.9:
+            plate.append(t)
+    faces = riser_skirt.plan(riser_skirt.Map(fm, plate, solid, grid, res))
+    shown = set()      # the cells inside a face that stands against a walked cell: a face over a blocked neighbour is in nobody's way
+    for f in faces:
+        x, z, n = (f[0][0] + f[1][0]) / 2, (f[0][1] + f[1][1]) / 2, f[5]
+        if area_rules.walkable(fm, *area_rules.cell_of(x + n[0] * 0.5, z + n[1] * 0.5)):
+            shown.add(area_rules.cell_of(x - n[0] * 0.25, z - n[1] * 0.25))
+    laid = 0
+    for level, run in runs:
+        if not shown & run:
+            continue
+        for cx, cz in run:
+            for j in range(cz * res, (cz + 1) * res):
+                for i in range(cx * res, (cx + 1) * res):
+                    grid[j][i] = min(grid[j][i], round(level, 3))
+        laid += len(run)
+    if laid:
+        log(f"{fm['id']}: {laid} cell(s) of a town bank FireRed has no ledge at laid at the walked height")
+    return laid
 
 
 def firered_levels(fm, grid, res, log=print):
@@ -5113,6 +5179,8 @@ def walk_of_map(fm, mid, maps, made, models, md_list, w, h, res, own_grid, cave,
             deck_drawn = {(j, i): round(y + map_offset + (seam_walk((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5) if seam_walk else 0.0), 3) for (j, i), y in deck_y.items()}
         if not cave:
             sign_beds(fm, grid, res, log=lambda line: log(f'{mid}: {line}'))      # before `diff`: the model's own bed goes with the step (S-1)
+        if not cave and not firered and fm.get('id') in BANK_TOWNS:      # D-1365: before `diff`, so the model's raised ground is bent down with it
+            level_town_banks(fm, grid, res, [t for md in md_list for t in terrain.placed_triangles(md['rec']['m'], md['root'])], log=log)
         diff = [[abs(a - b) > 0.004 or (i, j) in walk_changed for i, (a, b) in enumerate(zip(ra, rb))] for j, (ra, rb) in enumerate(zip(grid, level))]      # rule W's change is a reshaping too
         if any(any(r) for r in diff) and cave and MAPS.get(mid, {}).get('terraced'):
             # MC-10: a cave's levelled floor is the model's own floor bent to it (convert's `bend`): its triangles and its walls' feet follow the
