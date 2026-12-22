@@ -1,0 +1,22 @@
+{
+  "id": "decks-one-plan",
+  "areas": [
+    "vermilion",
+    "route12",
+    "route13",
+    "route19",
+    "route20",
+    "route21_north",
+    "route21_south",
+    "route23",
+    "kindle_road",
+    "treasure_beach",
+    "memorial_pillar",
+    "resort_gorgeous",
+    "green_path",
+    "tanoby_ruins"
+  ],
+  "changes": "The sea and its bed lie under every cell FireRed draws as a pier, quay or plank bridge, and no longer under a sand bar",
+  "gains": "no hole under a deck, and sand bars are shore",
+  "at": "1.3.4"
+}

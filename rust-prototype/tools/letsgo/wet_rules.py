@@ -3330,7 +3330,9 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     deck_sea = []
     if heights.get('water') is None and got['sea']:
         have = {c for c, _, _ in water}
-        for c in pier_sea_cells(fm['tiles']):
+        import deck      # (deck reads this module's pier_sea_cells)
+        under, unnamed = deck.sea_cells(fm)
+        for c in under:
             if c in have:
                 continue
             near = min(sorted(got['sea']), key=lambda k: (math.hypot(k[0] - c[0], k[1] - c[1]), k))
@@ -3340,7 +3342,9 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
                 continue
             deck_sea.append((c, y, name))
         if deck_sea:
-            log('%s: wet rules pier-sea: %d walkable cell(s) between water on two sides (a pier and its arm) get sea and bed under them' % (mid, len(deck_sea)))
+            log('%s: wet rules pier-sea: %d deck cell(s) of %d deck(s) get sea and bed under them' % (mid, len(deck_sea), len(deck.runs(deck.cells(fm)))))
+        if unnamed:
+            log('%s: wet rules pier-sea: walked cell(s) between water the deck table does not name: %s' % (mid, unnamed[:12]))
     if water:
         whole_counts = [cut_ground(f, {c: float('-inf') for c, _, _ in water}, WATER_SHEET, edges=edges, kinds={gf2glb.KIND_WATER}) for f in files]
         past_counts = [a + b for a, b in zip(past_counts, whole_counts)]
