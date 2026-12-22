@@ -166,12 +166,13 @@ def add_caves(made, decomp, maps):
                         got.append(seen[key])
             if got:
                 row[part] = [round(sum(c[i] for c in got) / len(got), 4) for i in range(3)]
-        add_patch(row, pictures, m)
+        add_patch(made, pictures, m)
         made['cave:' + m['id']] = row
 
 
-def add_patch(row, pictures, m):
-    """cave-floor-marks: where a cave's floor has a patch (stand_in.floor_patch), the colour of the patch's middle tile (`patch`) and of the floor round it (`plain`)."""
+def add_patch(made, pictures, m):
+    """cave-floor-marks: where a cave's floor has a patch (stand_in.floor_patch), the colour of the patch's middle tile (`patch`) and of the floor round it (`plain`),
+    under 'patch:<id>'."""
     sys.path.insert(0, str(PROTO / 'tools' / 'letsgo'))
     import stand_in
     wide = len(m['tiles'][0])
@@ -181,8 +182,7 @@ def add_patch(row, pictures, m):
     plain = [pictures.rgb(m['tilesets'], m['cells'][z * wide + x] & 0x3FF) for x, z in cells if (x, z) not in patch]
     plain = [c for c in plain if c]
     if middle and plain:
-        row['patch'] = [round(v, 4) for v in middle]
-        row['plain'] = [round(sum(c[i] for c in plain) / len(plain), 4) for i in range(3)]
+        made['patch:' + m['id']] = dict(patch=[round(v, 4) for v in middle], plain=[round(sum(c[i] for c in plain) / len(plain), 4) for i in range(3)])
 
 
 def main():

@@ -598,9 +598,9 @@ def patch_picture(path, fm, floor):
     patch = [c for c in cells if stand_in.floor_patch(fm, *c)]
     plain = [c for c in cells if not stand_in.floor_patch(fm, *c)]
     usual = lambda cs: statistics.mode([fm['cells'][z * w + x] & 0x3ff for x, z in cs])
-    table = tile_colour.cave_rgb(rooms.PROTO, fm.get('id', ''))
-    if 'patch' in table and 'plain' in table:      # cave-floor-marks: the colours of the patch's middle tile and of the floor round it
-        rgb = [tuple(v / 255 for v in table[k]) for k in ('patch', 'plain')]
+    table = tile_colour.patch_rgb(rooms.PROTO, fm.get('id', ''))
+    if table:      # cave-floor-marks: the colours of the patch's middle tile and of the floor round it
+        rgb = [table['patch'], table['plain']]
     else:
         rgb = [tile_colour.metatile_rgb(rooms.PROTO, fm['tilesets'], usual(cs)) if cs else None for cs in (patch, plain)]
     tint = [a / max(b, 1e-3) for a, b in zip(*rgb)] if all(rgb) else (0.75, 0.66, 0.5)
