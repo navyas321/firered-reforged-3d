@@ -565,6 +565,11 @@ pub fn basin_rim(cells: &[Cell]) -> Vec<Rect> {
     out
 }
 
+/// The cells of a fountain pool where FireRed draws a spouting jet's foot (Silph Co's metatile 0x3DF).
+pub fn basin_jets(_map: &Map, _cells: &[Cell]) -> Vec<Cell> {
+    Vec::new()
+}
+
 /// harbor-rooms (2): where a room's water meets a wall. The water's sheet lies below the floor and the floor's cells step down to it
 /// (`edges`); a water cell's side that is neither floor nor water is a wall's (or the map's edge): there was nothing from the wall's
 /// foot down to the water, a black strip all round the sheet (the nine harbours, the Cerulean Gym's pool). Each such side: (the water cell,
@@ -2557,6 +2562,8 @@ mod tests {
         assert!(cells.len() > 80, "the lobby's pool: {} cells", cells.len());
         let set: HashSet<Cell> = cells.iter().copied().collect();
         assert_eq!(set.len(), cells.len(), "each cell once");
+        // FireRed's two spouting jets (metatile 991 is a jet's foot): both stand in the pool.
+        assert_eq!(basin_jets(m, &cells), vec![Cell(14, 11), Cell(21, 11)]);
         let rim = basin_rim(&cells);
         let inside = |x: f32, z: f32| rim.iter().filter(|r| x > r.lo[0] && x < r.hi[0] && z > r.lo[1] && z < r.hi[1]).count();
         for c in &cells {
