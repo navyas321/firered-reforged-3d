@@ -1,0 +1,10 @@
+{
+ "id": "no-glow-paint-in-a-cave",
+ "areas": [
+  "cerulean_cave_1f",
+  "cerulean_cave_2f"
+ ],
+ "changes": "No flat coloured splash lies on the floor of Cerulean Cave.",
+ "gains": "A clean cave floor.",
+ "at": "1.4.0"
+}

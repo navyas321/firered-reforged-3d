@@ -50,7 +50,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tree_tops
-import ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, hill_mound, hung_layers, doorless_houses, low_over_walked, one_sea_files, low_over_walked, rock_tips, lip_close  # noqa: E402
+import ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, hill_mound, hung_layers, doorless_houses, low_over_walked, one_sea_files, low_over_walked, rock_tips, lip_close, glow_decals  # noqa: E402
 import stand_in  # noqa: E402
 import cave_plan  # noqa: E402
 import drop_ground  # noqa: E402
@@ -8975,6 +8975,9 @@ def wet_unit_made(unit):
         wet_rules.record_tops(out, mid, maps_[mid], log=lines.append)
         with open(path, encoding='utf-8') as fh:
             left = json.load(fh)
+        if left[mid].get('cave') and glow_decals.apply(out, mid, left[mid], log=lines.append):      # BUG-2ade1ce1
+            with open(path, 'w', encoding='utf-8') as fh:
+                json.dump(left, fh, indent=1)
         if not (MAPS.get(mid) or {}).get('released') and not left[mid].get('cave') and rock_tips.apply(out, mid, maps_[mid], left[mid], log=lines.append):      # BUG-d0f4ae90
             with open(path, 'w', encoding='utf-8') as fh:
                 json.dump(left, fh, indent=1)
