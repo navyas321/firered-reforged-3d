@@ -4496,12 +4496,47 @@ def fridge_piece(out, w, d, colour=None):
                              ("handle", tone(colour, (0.35, 0.35, 0.38, 1.0), 0.5), bar), ("cap", tone(colour, (0.62, 0.66, 0.68, 1.0), 0.8), cap)])
 
 
-def crest_piece(out, w, d, colour=None):
-    """A gym's badge sign (BUG-6804e1f8): a round badge on the wall in a darker ring, in its tile's colour, where the room's own model has no emblem."""
+# BUG-6804e1f8: the badge on each gym's crest, drawn here pixel by pixel after the one FireRed draws there (9 x 9; a letter per colour, '.' the plaque).
+GYM_BADGES = {
+    'PewterCity_Gym': ({'a': (0.45, 0.47, 0.52), 'b': (0.70, 0.72, 0.77)},      # Boulder: a grey octagon
+                       ('..aaaaa..', '.abbbbba.', 'abbbbbbba', 'abbbbbbba', 'abbbbbbba', 'abbbbbbba', 'abbbbbbba', '.abbbbba.', '..aaaaa..')),
+    'CeruleanCity_Gym': ({'a': (0.22, 0.45, 0.85), 'b': (0.62, 0.82, 0.98)},      # Cascade: a blue drop
+                         ('....a....', '....a....', '...aaa...', '..aaaaa..', '.aabaaaa.', '.abbaaaa.', '.aabaaaa.', '..aaaaa..', '...aaa...')),
+    'VermilionCity_Gym': ({'a': (0.98, 0.80, 0.20), 'b': (0.93, 0.48, 0.16)},      # Thunder: a sun's points round an orange heart
+                          ('....a....', '.a..a..a.', '..aaaaa..', '..abbba..', 'aaabbbaaa', '..abbba..', '..aaaaa..', '.a..a..a.', '....a....')),
+    'CeladonCity_Gym': ({'a': (0.90, 0.30, 0.32), 'b': (0.95, 0.66, 0.22), 'c': (0.35, 0.72, 0.38), 'd': (0.30, 0.55, 0.90), 'e': (0.98, 0.92, 0.45)},      # Rainbow: a flower
+                        ('...aaa...', '...aaa...', 'bb.aaa.cc', 'bbbeeeccc', 'bbbeeeccc', '.bbeeecc.', '..dd.dd..', '.ddd.ddd.', '.dd...dd.')),
+    'FuchsiaCity_Gym': ({'a': (0.93, 0.36, 0.62), 'b': (0.99, 0.70, 0.84)},      # Soul: a pink heart
+                        ('.........', '.aa...aa.', 'abbaaaaaa', 'abaaaaaaa', 'aaaaaaaaa', '.aaaaaaa.', '..aaaaa..', '...aaa...', '....a....')),
+    'SaffronCity_Gym': ({'a': (0.90, 0.68, 0.16), 'b': (0.99, 0.87, 0.36)},      # Marsh: a gold ring round a gold dot
+                        ('..aaaaa..', '.a.....a.', 'a..bbb..a', 'a.bbbbb.a', 'a.bbbbb.a', 'a.bbbbb.a', 'a..bbb..a', '.a.....a.', '..aaaaa..')),
+    'CinnabarIsland_Gym': ({'a': (0.90, 0.28, 0.12), 'b': (0.99, 0.62, 0.15), 'c': (0.99, 0.88, 0.35)},      # Volcano: a flame
+                           ('....a....', '...aa....', '...aaa.a.', '.a.abaaa.', '.aaabbaa.', 'aaabcbbaa', 'aabbccbaa', '.abbccba.', '..aaaaa..')),
+    'ViridianCity_Gym': ({'a': (0.10, 0.52, 0.46), 'b': (0.40, 0.82, 0.62)},      # Earth: a teal leaf
+                         ('......aaa', '....aabba', '...abbbaa', '..abbbab.', '.abbbabba', '.abbabbba', '.abaabba.', '.aabbaa..', 'aaaaa....')),
+}
+BADGE_PIXEL = 0.044
+
+
+def crest_piece(out, w, d, colour=None, badge=None):
+    """A gym's badge sign (BUG-6804e1f8): a round plaque on the wall in a darker ring, in its tile's colour, with the gym's own badge (`badge`, a map of GYM_BADGES)
+    raised on it pixel by pixel in the badge's colours; with none, a plain boss."""
     cy, back = 1.45, -max(d, 0.1) / 2
-    return _made_parts(out, [("ring", tone(colour, (0.55, 0.57, 0.60, 1.0), 0.7), [("disc", 0.0, cy, back + 0.02, 0.36, 0.04, 24)]),
-                             ("face", tone(colour, (0.82, 0.84, 0.86, 1.0), 1.2), [("disc", 0.0, cy, back + 0.035, 0.28, 0.07, 24)]),
-                             ("boss", tone(colour, (0.95, 0.96, 0.97, 1.0), 1.4), [("disc", 0.0, cy, back + 0.05, 0.13, 0.10, 24)])])
+    parts = [("ring", tone(colour, (0.55, 0.57, 0.60, 1.0), 0.7), [("disc", 0.0, cy, back + 0.02, 0.36, 0.04, 24)]),
+             ("face", tone(colour, (0.82, 0.84, 0.86, 1.0), 1.2), [("disc", 0.0, cy, back + 0.035, 0.28, 0.07, 24)])]
+    if badge not in GYM_BADGES:
+        parts.append(("boss", tone(colour, (0.95, 0.96, 0.97, 1.0), 1.4), [("disc", 0.0, cy, back + 0.05, 0.13, 0.10, 24)]))
+        return _made_parts(out, parts)
+    colours, rows = GYM_BADGES[badge]
+    for n, (letter, rgb) in enumerate(sorted(colours.items())):
+        boxes = []
+        for r, row in enumerate(rows):
+            for c, got in enumerate(row):
+                if got == letter:
+                    x, y = (c - len(row) / 2) * BADGE_PIXEL, cy + (len(rows) / 2 - r - 1) * BADGE_PIXEL
+                    boxes.append(((round(x, 4), round(y, 4), back + 0.07), (round(x + BADGE_PIXEL, 4), round(y + BADGE_PIXEL, 4), back + 0.095)))
+        parts.append((f"emblem{n}", rgb + (1.0,), boxes))
+    return _made_parts(out, parts)
 
 
 def orb_lamp_piece(out, w, d, colour=None):
@@ -7340,7 +7375,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             if how == "stool":
                 tint = seat_colour(kind, tint)
             worn = flight_picture(how, entry, copies, dest)
-            size, ys = maker(os.path.join(dest, file), bw, bd, **({"colour": tint} if how in COLOURED else {}), **({"picture": worn} if worn else {}))
+            size, ys = maker(os.path.join(dest, file), bw, bd, **({"colour": tint} if how in COLOURED else {}), **({"picture": worn} if worn else {}), **({"badge": name} if how == "crest" else {}))
             entry["pieces"][kind] = {"path": "letsgo/rooms/" + file, "source": "made:" + how,
                                      "found": ("made by rule (silph-fountains): the Silph lobby's pool, a basin and its water on each run of FireRed's cells" if how == "pool" else
                                                "made by rule (silph-desks-blocks): no room of Silph's has a desk to fill FireRed's table" if how == "office_desk" else
