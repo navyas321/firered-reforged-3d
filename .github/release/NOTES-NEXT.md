@@ -57,6 +57,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Statues and short white pillars stand on Route 23 and at the Indigo Plateau, where rock mounds stood.
 - The Memorial Pillar, Ruin Valley's pillars and Two Island's stall stand as themselves, not as blocks of rock.
 - FireRed's wooden posts stand in the Safari Zone, Viridian Forest and on the routes.
+- White railings beside gates, ponds and roofs are railings, not rock mounds.
 
 **Rooms**
 
