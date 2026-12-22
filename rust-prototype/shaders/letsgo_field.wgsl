@@ -649,6 +649,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let from_eye = length(in.world_position.xyz - eye);
             amount = max(amount, fade_data.a.w * (1.0 - smoothstep(1.6, 3.2, from_eye)));
         }
+        // BUG-45096817: the building just left is taken whole between the eye and him (cutaway.rs LENS_HALF_WIDTH).
+        if (building && fade_data.f.y > 0.5) {
+            let rel = in.world_position.xyz - eye;
+            let flat_len = max(dot(line.xz, line.xz), 1e-4);
+            let along = dot(rel.xz, line.xz) / flat_len;
+            let aside = abs(rel.x * line.z - rel.z * line.x) / sqrt(flat_len);
+            if (along > 0.0 && along < 0.9 && aside <= 2.0) {
+                amount = max(amount, fade_data.a.w);
+            }
+        }
         let noise = fract(52.9829189 * fract(dot(in.position.xy, vec2<f32>(0.06711056, 0.00583715))));
         if (noise < amount) {
             discard;

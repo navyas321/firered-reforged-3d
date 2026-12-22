@@ -432,6 +432,20 @@ fn partition_floor_parts(map: &Map, plan: &Plan) -> (Vec<Cell>, usize) {
             out.push(c);
         }
     }
+    // hotel-floor-hole (BUG-261262a8): a wall cell between floor and floor on two opposite sides has floor under it, whatever it draws: a full wall is cut
+    // away while it stands between the camera and RED, its foot ledge with it, and a box of edges (a divider's end) leaves its middle bare: the Celadon
+    // Hotel's divider showed a black hole, about 4 by 2 cells.
+    for b in &plan.walls {
+        let [x, z] = b.rect.centre();
+        let c = Cell(x.round() as i32, z.round() as i32);
+        if b.rect != Rect::of_cell(c) || out.contains(&c) || floor.contains(&c) {
+            continue;
+        }
+        let between = |d: Cell| floor.contains(&c.offset(d)) && floor.contains(&c.offset(Cell(-d.0, -d.1)));
+        if between(Cell(1, 0)) || between(Cell(0, 1)) {
+            out.push(c);
+        }
+    }
     (out, thin)
 }
 
@@ -2540,6 +2554,35 @@ mod tests {
     /// harbor-rooms (1): a block standing in the floor is drawn whole (a box with its top), never as a ring of partitions: in every building the builder makes each cell of
     /// `closed_blocks` has one drawn box that covers the whole cell; the harbour's posts and rails at the walkway are in it; the near wall's own row (floor on its north only) is not.
     #[test]
+    fn a_wall_the_camera_cuts_away_leaves_floor_between_floor_and_floor() {
+        // BUG-261262a8: the Celadon Hotel's divider (x 9) stands between floor and floor; cut away between the camera and RED, the cells (9,4) (three
+        // edges) and (9,5) (its foot ledge) showed a black hole, about 4 by 2 cells with the run's thickness.
+        let w = world();
+        let mut bare = Vec::new();
+        for m in w.maps.iter().filter(|m| built(m) && thin_walls(m)) {
+            let p = plan(m);
+            let under: HashSet<Cell> = p.floor.iter().copied().chain(partition_floor(m, &p)).chain(p.water.iter().copied()).collect();
+            let floor: HashSet<Cell> = p.floor.iter().copied().collect();
+            for b in &p.walls {
+                if b.rect != Rect::of_cell(Cell(b.rect.centre()[0].round() as i32, b.rect.centre()[1].round() as i32)) {
+                    continue;
+                }
+                let c = Cell(b.rect.centre()[0].round() as i32, b.rect.centre()[1].round() as i32);
+                let between = |d: Cell| floor.contains(&c.offset(d)) && floor.contains(&c.offset(Cell(-d.0, -d.1)));
+                if (between(Cell(1, 0)) || between(Cell(0, 1))) && !under.contains(&c) {
+                    bare.push((m.source.clone(), c));
+                }
+            }
+            if m.source == "CeladonCity_Hotel" {
+                for c in [Cell(9, 4), Cell(9, 5)] {
+                    assert!(under.contains(&c), "the hotel's divider cell {c:?} has floor under it");
+                }
+            }
+        }
+        assert!(bare.is_empty(), "{} wall cells between floor and floor have nothing under them: {bare:?}", bare.len());
+    }
+
+    #[test]
     fn a_block_standing_in_the_floor_is_drawn_whole() {
         let w = world();
         let mut total = 0;
@@ -4260,7 +4303,11 @@ mod tests {
         };
         let want: Vec<Cell> = column.iter().copied().filter(|c| across(*c)).collect();
         assert_eq!(want, (3..=6).map(|z| Cell(4, z)).collect::<Vec<_>>(), "the cells drawn as one partition across the cell: the column but for its two ends");
-        assert_eq!(partition_floor(m, &p), want, "exactly those cells get floor under the rest of the cell");
+        // hotel-floor-hole (BUG-261262a8): the column's two ends stand between floor and floor too, drawn as edges with a bare middle: floor under
+        // them as well, so the six cells of the column, each once.
+        let mut got = partition_floor(m, &p);
+        got.sort_by_key(|c| (c.1, c.0));
+        assert_eq!(got, column, "exactly those cells get floor under the rest of the cell");
         // A cell that is already floor or not a wall is never returned: floor does not double up.
         p.floor.push(Cell(4, 3));
         p.walls.retain(|b| b.rect != Rect::of_cell(Cell(4, 3)));

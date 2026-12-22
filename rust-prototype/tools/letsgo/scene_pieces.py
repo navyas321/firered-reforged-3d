@@ -36,10 +36,121 @@ def subtree_meshes(j, i):
     return out
 
 
+# A named part may be a whole GROUP of like things in one mesh (the deck's `ship_table_group`: four tables over 7.5 x 11.8 cells; laid on one
+# table cell it was eight white feet, BUG-4c6bdbff). Its things are the triangles that touch, joined while their boxes overlap in plan; each is
+# offered as a part of its own, "<name>#<k>".
+THING = "#"
+
+
+def _values(j, blob, i):
+    """The elements of accessor `i`: (tuples, size in bytes of one)."""
+    import struct
+    a = j["accessors"][i]
+    v = j["bufferViews"][a["bufferView"]]
+    k = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}[a["type"]]
+    f = "<%d%s" % (k, {5126: "f", 5125: "I", 5123: "H", 5121: "B"}[a["componentType"]])
+    size = struct.calcsize(f)
+    off, stride = v.get("byteOffset", 0) + a.get("byteOffset", 0), v.get("byteStride", size)
+    return [struct.unpack_from(f, blob, off + stride * t) for t in range(a["count"])], size
+
+
+def things(j, blob, meshes):
+    """The separate things the mesh nodes `meshes` draw, in the order of their lowest corner (x, then z): each a list of (primitive, [vertex
+    indices of its triangles])."""
+    parent = {}
+
+    def find(x):
+        while parent.setdefault(x, x) != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    tris = []
+    for m in meshes:
+        for pr in j["meshes"][j["nodes"][m]["mesh"]]["primitives"]:
+            if "indices" not in pr:
+                return []
+            pos = _values(j, blob, pr["attributes"]["POSITION"])[0]
+            idx = [x[0] for x in _values(j, blob, pr["indices"])[0]]
+            key = [tuple(round(c, 1) for c in p) for p in pos]
+            for t in range(0, len(idx), 3):
+                tri = idx[t:t + 3]
+                for q in tri[1:]:
+                    parent[find(key[q])] = find(key[tri[0]])
+                tris.append((pr, tri, [pos[q] for q in tri], key[tri[0]]))
+    groups = {}
+    for pr, tri, pts, at in tris:
+        g = groups.setdefault(find(at), dict(lo=[1e18, 1e18], hi=[-1e18, -1e18], tris=[]))
+        g["tris"].append((pr, tri))
+        for p in pts:
+            g["lo"] = [min(g["lo"][0], p[0]), min(g["lo"][1], p[2])]
+            g["hi"] = [max(g["hi"][0], p[0]), max(g["hi"][1], p[2])]
+    out = list(groups.values())
+    joined = True
+    while joined:
+        joined = False
+        for i, a in enumerate(out):
+            for b in out[i + 1:]:
+                if all(a["lo"][k] <= b["hi"][k] and b["lo"][k] <= a["hi"][k] for k in (0, 1)):
+                    a["lo"] = [min(x, y) for x, y in zip(a["lo"], b["lo"])]
+                    a["hi"] = [max(x, y) for x, y in zip(a["hi"], b["hi"])]
+                    a["tris"] += b["tris"]
+                    out.remove(b)
+                    joined = True
+                    break
+            if joined:
+                break
+    res = []
+    for g in sorted(out, key=lambda g: g["lo"]):
+        prims = {}
+        for pr, tri in g["tris"]:
+            prims.setdefault(id(pr), (pr, []))[1].extend(tri)
+        res.append(list(prims.values()))
+    return res
+
+
+def _thing_nodes(j, blob, part):
+    """For a part "<name>#<k>": (mesh nodes, blob) with that one thing's own vertices and triangles appended to the scene in memory, so the cut
+    below reads it like any part."""
+    import struct
+    name, k = part.rsplit(THING, 1)
+    meshes = [m for i, n in enumerate(j["nodes"]) if n.get("name") == name for m in subtree_meshes(j, i)]
+    blob = bytearray(blob)
+
+    def add(data, accessor):
+        while len(blob) % 4:
+            blob.append(0)
+        j["bufferViews"].append(dict(buffer=0, byteOffset=len(blob), byteLength=len(data)))
+        blob.extend(data)
+        a = dict(accessor, bufferView=len(j["bufferViews"]) - 1, byteOffset=0)
+        j["accessors"].append(a)
+        return len(j["accessors"]) - 1
+
+    prims = []
+    for pr, idx in things(j, bytes(blob), meshes)[int(k)]:
+        used = sorted(set(idx))
+        new = {q: n for n, q in enumerate(used)}
+        attributes = {}
+        for key, i in pr["attributes"].items():
+            values, _ = _values(j, bytes(blob), i)
+            a = dict(j["accessors"][i])
+            picked = [values[q] for q in used]
+            f = "<%d%s" % (len(picked[0]), {5126: "f", 5125: "I", 5123: "H", 5121: "B"}[a["componentType"]])
+            a["count"] = len(picked)
+            if "min" in a:
+                a["min"] = [min(v[c] for v in picked) for c in range(len(picked[0]))]
+                a["max"] = [max(v[c] for v in picked) for c in range(len(picked[0]))]
+            attributes[key] = add(b"".join(struct.pack(f, *v) for v in picked), a)
+        indices = add(struct.pack("<%dI" % len(idx), *[new[q] for q in idx]), dict(componentType=5125, count=len(idx), type="SCALAR"))
+        prims.append(dict(pr, attributes=attributes, indices=indices))
+    j["meshes"].append(dict(name=part, primitives=prims))
+    return [dict(mesh=len(j["meshes"]) - 1)], bytes(blob)
+
+
 def node_boxes(path):
     """{node name: (min, max)} of every NAMED node of the glb that has a mesh at or under it, the box of those meshes' positions in cells (raw units
     over UNIT; the importer's scenes carry no node transform below the root). A name held by two nodes: the box that holds both."""
-    j, _ = scene_fit._glb(path)
+    j, blob = _read_glb(path)
     check_untransformed(j)
     out = {}
     for i, nd in enumerate(j["nodes"]):
@@ -58,6 +169,14 @@ def node_boxes(path):
             a_, b_ = out[name]
             lo, hi = [min(x, y) for x, y in zip(a_, lo)], [max(x, y) for x, y in zip(b_, hi)]
         out[name] = (lo, hi)
+        separate = things(j, blob, meshes) if name != WRAPPER else []
+        if len(separate) > 1:
+            for k, thing in enumerate(separate):
+                pts = []
+                for pr, idx in thing:
+                    pos = _values(j, blob, pr["attributes"]["POSITION"])[0]
+                    pts += [pos[q] for q in idx]
+                out[f"{name}{THING}{k}"] = ([min(p[c] for p in pts) / UNIT for c in range(3)], [max(p[c] for p in pts) / UNIT for c in range(3)])
     return out
 
 
@@ -152,6 +271,8 @@ def cut_part(src, part, dst):
     j, blob = _read_glb(src)
     check_untransformed(j)
     nodes = [j["nodes"][m] for i, n in enumerate(j["nodes"]) if n.get("name") == part for m in subtree_meshes(j, i)]
+    if not nodes and THING in part:
+        nodes, blob = _thing_nodes(j, blob, part)
     if not nodes:
         raise SystemExit(f"scene_pieces: the scene holds no part named {part}")
     new = dict(asset=j["asset"], scene=0, scenes=[dict(nodes=[0])], nodes=[], meshes=[], accessors=[], bufferViews=[], materials=[], textures=[],

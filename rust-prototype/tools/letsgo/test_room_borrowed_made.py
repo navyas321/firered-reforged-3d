@@ -194,6 +194,49 @@ def test_a_gates_stairs_are_a_flight_that_starts_where_one_steps_on_and_reaches_
         assert b[0][2] >= -2.5 - 1e-9 and b[1][2] <= 2.5 + 1e-9 and b[0][0] >= -1.5 and b[1][0] <= 1.5, "every step lies on the flight's cells"
 
 
+def test_a_flight_on_one_cell_of_run_is_stairs_not_a_ladder(monkeypatch):
+    """BUG-d147ac5c: the Celadon Hotel's flight is 2 cells wide and 1 deep (room-plans.json); raised to the full 2.6 in that one cell it stood as a ladder,
+    taller than the wall. A flight rises no more than its run: 45 degrees at the steepest."""
+    treads = _treads(rooms.stairs_up_piece, 2.0, 1.0, monkeypatch)
+    top = max(b[1][1] for b in treads)
+    assert len(treads) >= 3 and 0.5 <= top <= 1.0 + 1e-9, top
+
+
+def test_a_flight_has_smooth_sides_not_a_saw_tooth(tmp_path):
+    """BUG-1f1cbd9d: the made flight's side was a stack of blocks, one a tread, with a rail block over each: a bare grey saw tooth in the Centers and the
+    gates. Its outer sides are one straight slope, and its treads are a lighter tone than the sides."""
+    for maker, w, d in ((rooms.escalator_up_piece, 0.8, 2.0), (rooms.stairs_up_piece, 3.0, 5.0)):
+        out = str(tmp_path / (maker.__name__ + '.glb'))
+        maker(out, w, d)
+        j, blob = rooms.scene_pieces._read_glb(out)
+        edge, top = max(abs(v) for a in j["accessors"] if a["type"] == "VEC3" and "max" in a for v in (a["min"][0], a["max"][0])), {}
+        for mesh in j["meshes"]:
+            for v in rooms.scene_pieces._values(j, blob, mesh["primitives"][0]["attributes"]["POSITION"])[0]:
+                if abs(abs(v[0]) - edge) < 1e-6:
+                    z = round(v[2], 3)
+                    top[z] = max(top.get(z, -9.0), v[1])
+        (za, ya), (zb, yb) = min(top.items()), max(top.items())
+        off = max(abs(y - (ya + (yb - ya) * (z - za) / (zb - za))) for z, y in top.items())
+        assert off < 1e-3, (maker.__name__, off, sorted(top.items()))
+        tone = {m["name"]: sum(m["pbrMetallicRoughness"]["baseColorFactor"][:3]) for m in j["materials"]}
+        assert tone["treads"] > tone["sides"] + 0.3, tone
+
+
+def test_the_ss_anne_kitchens_counter_is_a_closed_cabinet_not_a_loose_top(tmp_path):
+    """BUG-76f6efa9: the galley's hand row took `bm_kitchen01#lumps0`, one lump of a house's kitchen unit: its top and one side, with no cabinet under
+    them, so the stove tops hung loose over the floor. No model of the galley has a counter one cell wide that is whole: it is made by rule."""
+    with open(os.path.join(PROTO, "rooms.json"), encoding="utf-8") as f:
+        data = json.load(f)
+    assert rooms.made_how(data, "SSAnne_Kitchen", "counter") == "counter"
+    assert not [c for c in data["corrections"] if c["map"] == "SSAnne_Kitchen" and "lumps0" in c.get("piece", "")], "no hand row puts the shell back"
+    out = str(tmp_path / "counter.glb")
+    rooms.MAKERS["counter"](out, 1.0, 1.0)
+    j, blob = rooms.scene_pieces._read_glb(out)
+    body = [v for m in j["meshes"] if m["name"].endswith("_body") for v in rooms.scene_pieces._values(j, blob, m["primitives"][0]["attributes"]["POSITION"])[0]]
+    lo, hi = [min(v[k] for v in body) for k in range(3)], [max(v[k] for v in body) for k in range(3)]
+    assert lo[1] == 0.0 and hi[1] > 0.6 and hi[0] - lo[0] > 0.9 and hi[2] - lo[2] > 0.7, (lo, hi)
+
+
 def test_every_gate_flight_is_the_one_plan_the_piece_is_made_for_and_the_table_makes_it():
     t = table()
     plans = json.load(open(os.path.join(PROTO, "room-plans.json"), encoding="utf-8"))
