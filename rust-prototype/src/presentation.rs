@@ -6273,7 +6273,7 @@ pub(super) fn keep_scenes(
         }
     }
 }
-/// berry-pond-flat-2: the made water files (sheet and bed) of the donor maps the ponds of `maps` wear (`pond_water_donor`), as `(file)` in order, none twice. A donor
+/// berry-pond-flat-2: the made water files (sheet, bed and foam) of the donor maps the ponds of `maps` wear (`pond_water_donor`), as `(file)` in order, none twice. A donor
 /// the install has no such file for (missing, or never imported) gives none: its ponds keep the plain colour.
 fn donor_water_files<'a>(maps: impl IntoIterator<Item = &'a String>, scenes: &HashMap<String, Vec<String>>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -7060,7 +7060,7 @@ mod tests {
     }
 
     /// berry-pond-flat-2: a pond wears its donor's made water, and the donor's files are scenes of a map that is not in view (Berry Forest is nowhere near Route 22):
-    /// they are asked for by the pond's map, only the water sheet and bed of the donor, none twice; a donor with no such files (a missing install) asks for nothing.
+    /// they are asked for by the pond's map, only the water sheet, bed and foam file of the donor, none twice; a donor with no such files (a missing install) asks for nothing.
     #[test]
     fn a_pond_asks_for_its_donors_water_files_and_a_missing_one_asks_for_none() {
         let scenes: HashMap<String, Vec<String>> = HashMap::from([
@@ -7068,12 +7068,15 @@ mod tests {
             ("route17".to_string(), vec!["letsgo/route17_water.glb".to_string()]),
         ]);
         let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let want = ["letsgo/route22_bed.glb".to_string(), "letsgo/route22_water.glb".to_string()];
+        // The foam file is held too since a pond without made ground has a foam ring that wears the donor's foam material: without the file the ring never gets its look.
+        let want = ["letsgo/route22_bed.glb".to_string(), "letsgo/route22_foam.glb".to_string(), "letsgo/route22_water.glb".to_string()];
         assert_eq!(donor_water_files(&ids(&["berry_forest"]), &scenes), want);
         assert_eq!(donor_water_files(&ids(&["safari_zone_east", "berry_forest", "safari_zone_west"]), &scenes), want, "none twice");
         assert!(donor_water_files(&ids(&["route17", "route22"]), &scenes).is_empty(), "a map with made water of its own asks for none");
         assert!(donor_water_files(&ids(&["seafoam_islands_b4f"]), &scenes).is_empty(), "a donor whose files the install lacks: the pond keeps the plain colour");
         assert!(donor_water_files(&ids(&["berry_forest"]), &HashMap::new()).is_empty());
+        let no_foam = HashMap::from([("route22".to_string(), ids(&["letsgo/route22_water.glb", "letsgo/route22_bed.glb"]))]);
+        assert_eq!(donor_water_files(&ids(&["berry_forest"]), &no_foam), ids(&["letsgo/route22_bed.glb", "letsgo/route22_water.glb"]), "a donor with no foam file asks for none");
     }
 
     /// berry-pond-flat-2: Berry Forest (no made ground, so no pond of its own) draws its water as sheets, one a body, not a block a cell; a map with ground or a room draws none here.
