@@ -148,6 +148,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: On the first floor of the Celadon Department Store there is no elevator door behind the red mat.
 - Maps: The Celadon Department Store's front desk is drawn as separate bars with gaps between them, not as one counter.
 - Maps: The stairs in the Celadon Hotel stand as a steep grey ladder, taller than the wall.
+- Maps: There is a black hole in the floor of the Celadon Hotel.
 - Maps: Some of FireRed's outdoor things are not drawn yet: statues and white pillars at Route 23 and Indigo Plateau, the Memorial Pillar, Two Island's stall, some wooden posts, Saffron's handrails, some signs near it, a mailbox.
 
 **Not built yet:**

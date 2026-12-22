@@ -29,6 +29,7 @@
     {"id": "elevator-door-not-drawn", "area": "Maps", "sees": "On the first floor of the Celadon Department Store there is no elevator door behind the red mat.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "two-deep-counter-drawn-as-separate-bars", "area": "Maps", "sees": "The Celadon Department Store's front desk is drawn as separate bars with gaps between them, not as one counter.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "hotel-stairs-as-a-ladder", "area": "Maps", "sees": "The stairs in the Celadon Hotel stand as a steep grey ladder, taller than the wall.", "since": "1.3.2", "kind": "fault", "in_readme": false},
+    {"id": "hotel-floor-hole", "area": "Maps", "sees": "There is a black hole in the floor of the Celadon Hotel.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "outdoor-things-missing", "area": "Maps", "sees": "Some of FireRed's outdoor things are not drawn yet: statues and white pillars at Route 23 and Indigo Plateau, the Memorial Pillar, Two Island's stall, some wooden posts, Saffron's handrails, some signs near it, a mailbox.", "since": "1.3.0", "kind": "fault", "in_readme": false}
   ]
 }
