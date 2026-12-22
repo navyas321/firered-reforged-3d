@@ -56,7 +56,9 @@ pub(super) fn solve(floor: &Floor, start: Cell, boulders: &[Cell], want: Want, b
             let n = Cell(p.0 + d.0, p.1 + d.1);
             let next: State = if let Some(i) = b.iter().position(|c| *c == n) {
                 let to = Cell(n.0 + d.0, n.1 + d.1);
-                if !(floor.open)(to) || (floor.door)(to) || b.contains(&to) {
+                // A hole is a cell a boulder is pushed onto though no one may stand on it: the story walks' `open` leaves out every warp's cell (the holes of the Seafoam Islands are fall
+                // warps), which let no boulder fall on any floor ("0 boulders fell"). The player's own step onto `n` still asks `open`.
+                if !((floor.open)(to) || (floor.hole)(to)) || (floor.door)(to) || b.contains(&to) {
                     continue;
                 }
                 let mut nb = b.clone();
@@ -212,6 +214,17 @@ mod tests {
         let (hole, door) = (|c: Cell| r.at(c) == 'H', |_: Cell| false);
         let floor = Floor { open: &open, hole: &hole, door: &door, thin: &|_: Cell| false };
         assert!(replay(&floor, r.find('@')[0], &r.find('o'), &keys).last().unwrap().1.is_empty(), "it fell");
+    }
+
+    /// A hole that is a warp's cell (the Seafoam Islands' holes are fall warps) is no place to stand, yet a boulder is pushed onto it and falls: `open` leaves it out, `hole` has it.
+    #[test]
+    fn a_boulder_is_pushed_onto_a_hole_that_is_no_place_to_stand() {
+        let r = Room::new(&["@oH#"]);
+        let open = |c: Cell| r.at(c) != '#' && r.at(c) != 'H';
+        let (hole, door) = (|c: Cell| r.at(c) == 'H', |_: Cell| false);
+        let floor = Floor { open: &open, hole: &hole, door: &door, thin: &|_: Cell| false };
+        let keys = solve(&floor, r.find('@')[0], &r.find('o'), Want::Fall, 1000).expect("the boulder falls");
+        assert_eq!(keys, vec![Cell(1, 0)], "one push east");
     }
 
     /// A floor switch is pressed by a boulder resting on it, found by pushing it round the room (a turn needs the other side: here down, then along).
