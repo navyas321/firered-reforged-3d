@@ -3026,6 +3026,13 @@ def wall_rates(faces):
     return span, up
 
 
+def repeating(faces):
+    """`faces` without the pictures that have no repeat up the wall (a backdrop's one stretched row: Route 22's gate, bm_combg01): no wall to lay."""
+    up = wall_rates(faces)[1]
+    flat = {t for t, rates in up.items() if not sorted(rates)[len(rates) // 2] > 0.0}
+    return [f for f in faces if f.picture not in flat]
+
+
 def wall_measure(model, texdir):
     """What wall_texture reads of the model's wall: the area of each material, the picture's rate along an edge, the band each material's faces cover
     (lowest and highest vertex, in the model's units), and the rates up the wall (the fourth), each face's own, read exactly (face_rates). O2: the wall
@@ -3034,11 +3041,12 @@ def wall_measure(model, texdir):
     faces = wall_faces(model, texdir)
     lengths = side_lengths(model) if faces else {}
     low, top = room_shell.storey([f for f in faces if f.side and not f.thing], FLOOR_Y, UNIT)
-    kept = room_shell.along_the_side(low, lengths)
+    kept = repeating(room_shell.along_the_side(low, lengths))
     if not kept:
         tallest = max((f.high for f in faces), default=0.0)
         kept, top = [f for f in faces if f.high >= 0.8 * tallest], tallest
         kept = [f for f in kept if not f.thing] or kept      # a thing is no wall here either
+        kept = repeating(kept) or kept
     area, band = {}, {}
     for f in kept:
         area[f.picture] = area.get(f.picture, 0.0) + f.area

@@ -209,3 +209,17 @@ def test_a_tall_body_rides_on_its_low_platform():
     base = ((96, 305), (1, 51), (99, 508))
     others = {"body": ((110, 287), (49, 271), (155, 508)), "beside": ((299, 383), (0, 34), (343, 467)), "hung": ((110, 150), (120, 150), (155, 200))}
     assert R.own_room.riders(base, others, U) == ["body"]
+
+
+def test_a_picture_with_no_repeat_up_the_wall_is_no_wall(tmp_path, monkeypatch):
+    # Route 22's gate: a backdrop mapped as one stretched row ran the side and won the wall, and the room's import stopped on it.
+    real = R.wall_rates
+
+    def rates(faces):
+        span, up = real(faces)
+        if any(f.picture == "paint" for f in faces):
+            up["paint"] = [0.0]
+        return span, up
+    monkeypatch.setattr(R, "wall_rates", rates)
+    wall, _ = measured(tmp_path, monkeypatch, [("wall1", shell(0.0, 3.0, 0)), ("wall2", shell(0.0, 3.0, 6)), ("wall3", shell(0.0, 3.0, 6, back=0.1))])
+    assert wall == "lower"
