@@ -3415,6 +3415,21 @@ def land_beside_pond(raised, ponds):
     return {tuple(c) for c, _, _ in raised if any((c[0] + dx, c[1] + dz) in pond for dx in (-1, 0, 1) for dz in (-1, 0, 1) if dx or dz)}
 
 
+def basin_cells(files):
+    """BUG-079e801d (Celadon's fountain was dry): the cells under a fountain's own model, {(x, z)}. The water in its basin is its own: FireRed
+    calls those cells blocked land, not water, and the cuts that keep a pond's sheet and foam on FireRed's water cells leave these."""
+    got = set()
+    for path in files:
+        if not os.path.exists(path) or not any(scenery_kinds.is_fountain(m.get('name', '')) for m in harbour_rules._read(path)[0].get('materials', [])):
+            continue
+        pts = [v for _, mat, t in world_fit.glb_triangles(path, materials=True) if scenery_kinds.is_fountain((mat or '').split('|')[0]) for v in t]
+        if pts:
+            xs, zs = [v[0] for v in pts], [v[2] for v in pts]
+            got |= {(x, z) for x in range(math.floor(min(xs)), math.ceil(max(xs)) + 1) for z in range(math.floor(min(zs)), math.ceil(max(zs)) + 1)
+                    if min(xs) <= x <= max(xs) and min(zs) <= z <= max(zs)}
+    return got
+
+
 @_reads_kept
 def apply(out, mid, fm, log=print, maps=None, ponds=None):
     """The step on one map of `out`: the raised cells' samples set in its height file and their ground written as `<map>_wet.glb`; the water cells
@@ -3461,10 +3476,21 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     foam_before = [] if sea else foam_triangles(files)
     beyond = past_water(fm, maps) if maps is not None else set()
     level = heights.get('water')     # a harbour's sea level: its foam that rings a drawn thing stays (the dock's own test), the rest follows the shore half
+    basins = basin_cells(files)
+    ring = None
+    if level is not None:
+        ring = lambda f: foam_beside_things(f, files, level)
+    in_basin = lambda t: (round(sum(v[0] for v in t) / 3), round(sum(v[2] for v in t) / 3)) in basins
+
+    def beside(f):
+        own = ring(f) if ring else None
+        if not basins:
+            return own
+        return lambda t: in_basin(t) or bool(own and own(t))
     pond_cells = frozenset(ponds or ())
     land_cut = bool(got['deep'])      # W3c cuts the waves to the water cells on such a map: foam on the land side serves no edge (BUG-82ee5a9a)
     bare = bare_quarters(fm['tiles'], pond_cells, foam_before, land_cut) if pond_cells and foam_before else frozenset()      # BANK-RING K4
-    foam = [0 if sea else take_foam(f, fm['tiles'], foam_beside_things(f, files, level) if level is not None else None, beyond, bare, level)[0] for f in files]
+    foam = [0 if sea else take_foam(f, fm['tiles'], beside(f), beyond, bare, level)[0] for f in files]
     sliv = [take_slivers(f, fm['tiles'], beyond) if any('W' in row for row in fm['tiles']) else 0 for f in files]
     # lawn-water-notches, sevii-foam-nine: a made Sevii map's water edges take Kanto's foam (the donor), as a Kanto pond's edge does, wherever Let's Go's own foam
     # does not stand once W5 has taken off what floats in open water: an edge is judged by the foam that is left.
@@ -3474,7 +3500,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     if strip_ponds and foam_before:
         more = bare_quarters(fm['tiles'], strip_ponds, foam_triangles(files), land_cut)
         if more - bare:
-            foam = [n + take_foam(f, fm['tiles'], foam_beside_things(f, files, level) if level is not None else None, beyond, bare | more, level)[0] for n, f in zip(foam, files)]
+            foam = [n + take_foam(f, fm['tiles'], beside(f), beyond, bare | more, level)[0] for n, f in zip(foam, files)]
     strips = [] if sea else shore_strips(fm['tiles'], foam_before, foam_triangles(files), strip_ponds, donor, island_pond_levels(heights), land_cut)
     if any(foam) or any(sliv) or strips:
         for e, f, n in zip(entry['scenes'], files, [a + b for a, b in zip(foam, sliv)]):
@@ -3541,6 +3567,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
         wh, ww = len(fm['tiles']), len(fm['tiles'][0])
         # No distance bound: the sheet of a kept-pond map lies over no cell that is not water, however far from the pond it overran (the importer's count NONWETALL says so).
         rim = {(x, z) for z in range(wh) for x in range(ww) if fm['tiles'][z][x] != 'W'}
+        rim -= basins      # BUG-079e801d: nor the water in a fountain's basin
         rim -= set(rim_pit)      # cerulean-cave-1f: the sheet over the pool's pit beside FireRed's water cells is the pool, not an overrun over land
     rim_counts = [cut_ground(f, {c: float('-inf') for c in rim}, WATER_SHEET, edges=edges, kinds={gf2glb.KIND_WATER, gf2glb.KIND_WAVE}) if rim else 0 for f in files]
     past_counts = [a + b for a, b in zip(past_counts, rim_counts)]
