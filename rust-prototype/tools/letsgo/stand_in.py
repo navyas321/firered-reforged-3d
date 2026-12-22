@@ -548,6 +548,16 @@ def donor_looks(mat_tris, cliffs=False):
     return looks
 
 
+def ceiling_material(mat_tris):
+    """Q2 (BUG-2cf6cddb): the donor's own cave ceiling, the largest of its `tenjo*` materials (Let's Go's cave ceiling pieces) by area, or None when it draws none. A Sevii cave
+    has no ceiling over the cells one walks on; the lids of its blocked cells wear this picture where the donor has one."""
+    area = {}
+    for mat, t in mat_tris:
+        if (mat or '').startswith('tenjo'):
+            area[mat] = area.get(mat, 0.0) + _area(t)
+    return max(area, key=area.get) if area else None
+
+
 def outdoor_looks(mat_tris):
     """BUG-a30905d0 (as BUG-9880a27e for the caves): a Sevii island map's walls are the donor's cliff, as its caves' are: the wall is the donor's largest steep
     cliff material, its top the largest up-facing cliff material (not the wall's side picture laid flat), the height D-1159's. A donor that draws no cliff

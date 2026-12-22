@@ -4668,7 +4668,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # Entries: each to the model whose band holds it.
     # R5 (0.18.0): an entry whose target map is drawn outdoors (a harbour: HARBOURS) is no building, so no building stands for it (the dock's
     # warp at Vermilion's pier got a Pallet house on the pier).
-    all_entries = [e for e in world_fit.entries(fm, maps) if e['map'] not in HARBOURS]
+    all_entries = [e for e in world_fit.entries(fm, maps, ports=bool(stand)) if e['map'] not in HARBOURS]      # BUG-2cf6cddb (Q4): a Sevii island's port is a building
     # stills10-diglett-entrances-sealed: a cave's way out (the wall cell an arrow warp leads into, FireRed's exit tiles) is an entry of kind 'cave'
     # as an outdoor cave mouth is (SF-4): the model's own cave door if it has one there, else the cave mouth of another model. No fill stands on it
     # (area_rules.ways_in) and a wall of the model over it is cut (the Diglett's Cave entrances: Let's Go's room has its way in as a light shaft,
@@ -6709,6 +6709,14 @@ def sevii_wall_pictures(made_, meshes_, looks, measured, faces, work, tag, faces
     return {m_: stand_in.named_picture(measured, m_, os.path.join(work, '%s_mesh%d.png' % (tag, n_))) for n_, m_ in enumerate(sorted(meshes_))}
 
 
+def sevii_ceiling_lids(faces_out, pictures, rates, ceiling, donor_glb, faces, dest):
+    """Q2 (BUG-2cf6cddb): the lids of a Sevii cave's blocked cells (`faces_out['top']`) wear the donor's own cave ceiling (`ceiling`: stand_in.ceiling_material) at its rate,
+    where it has one; the cliff top stays on the lips. `faces`: glb_faces of `donor_glb`."""
+    if ceiling and faces_out.get('top'):
+        pictures['top'] = stand_in.material_picture(donor_glb, ceiling, dest)
+        rates['top'] = stand_in.picture_rate(faces, ceiling)
+
+
 def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=None, plan=()):
     """SV-3, SV-4 outdoors: the ground of a Sevii island map, one glb. Every cell one walks on stands on FireRed's ground (`ground`)
     in the donor's picture of the cell's class (stand_in.cell_class, stand_in.class_pictures) at the donor's own rate for it, a mesh
@@ -7268,6 +7276,7 @@ def make_sevii(mid, fm, models, out, log=print):
         gf2glb.convert(rec['tmp'], rec['texdir'], donor_glb, root=(0.0, 0.0, SCALE))
     faces = stand_in.glb_faces(donor_glb)
     looks = stand_in.outdoor_looks([(m_, t) for m_, t, _ in faces])     # BUG-9880a27e (D-1136): the wall is the donor's cliff, not its columns; BUG-2cf6cddb (C4): with its cliff pieces and relief, as an island's
+    ceiling = stand_in.ceiling_material([(m_, t) for m_, t, _ in faces])      # Q2: the lids of blocked cells wear it where the donor has one
     pictures, rates = {}, {}
     for kind in [k for k in ('floor', 'wall', 'top') if k in looks]:
         pictures[kind] = stand_in.material_picture(donor_glb, looks[kind], os.path.join(work, '%s_%s_%s.png' % (area, name, kind)))
@@ -7326,6 +7335,7 @@ def make_sevii(mid, fm, models, out, log=print):
         made_, meshes_ = sevii_wall_faces(mid, lfm, ground, looks, is_wall, donor_glb, log, None, holes, water, set(ladders))
         faces_out, pics_, rates_ = {'floor': made_['floor']}, dict(pictures), dict(rates)
         mesh_pics = sevii_wall_pictures(made_, meshes_, looks, donor_glb, faces, work, '%s_%s' % (area, name), faces_out, pics_, rates_)
+        sevii_ceiling_lids(faces_out, pics_, rates_, ceiling, donor_glb, faces, os.path.join(work, '%s_%s_ceiling.png' % (area, name)))
         stand_in.write_faces(dst, faces_out, pics_, rates_, meshes_, mesh_pics)
         mine = [dict(path='letsgo/%s' % os.path.basename(dst), source='made by rule (SV-3, SV-4) from bin/archive/field/%s/%s.gfpak' % (area, name),
                      sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())]

@@ -1186,3 +1186,16 @@ def test_rock_is_what_firered_draws_as_rock_a_stone_and_a_port_are_no_cliff():
     big = made_map(['X' * 20] * 3 + ['.' * 20], behaviors=[0] * 80)
     big['behaviors'][0] = 0
     assert f.sevii_wall_cell(big, 3, 1), 'a cliff far over the port size is a wall though a warp opens into it'
+
+
+def test_a_lone_stone_the_cliff_rule_spares_is_drawn_by_the_stone_fill_as_a_low_mound():
+    # BUG-2cf6cddb (Q1): a lone stone FireRed draws is no cliff (sevii_spared), so no cliff cover stands on it and the stone fill takes it: a mound MOUND_HIGH (half a head) high,
+    # never a 2.55 pillar. The cliff's own cells are not among the mound cells.
+    import import_letsgo_field as f
+    rows = ['....X....', '.........', '..XXXXX..', '..XXXXX..', '..XXXXX..']
+    fm = made_map(rows, stone_metatiles=[5])
+    fm['cells'] = [5 if (x, z) == (4, 0) else 0 for z in range(len(rows)) for x in range(9)]
+    spared, walls = f.sevii_spared(fm), set(f.made_rock_cells(fm) and [tuple(c) for c in f.made_rock_cells(fm)])
+    assert (4, 0) in spared and (4, 0) not in walls
+    assert (4, 0) in area_rules.mound_cells(fm)
+    assert area_rules.MOUND_HIGH < 1.0, 'a low stone: under head height'
