@@ -67,3 +67,43 @@ def test_the_centers_first_aid_box_is_made_by_rule_not_left_undrawn(tmp_path):
 def test_the_trainer_tower_lobbys_first_aid_box_is_made_too():
     kinds = json.load(open(os.path.join(PROTO, "room-kinds.json"), encoding="utf-8"))["kinds"]
     assert rooms.scoped(kinds["first-aid box"], "TrainerTower_Lobby").get("made") == "firstaid"
+
+
+def test_a_furniture_kind_that_stays_unbound_is_made_by_rule_except_where_the_rule_keeps_it():
+    """furn-made-by-rule slice 2: the piece the game drops (RC-19 unbound) is not left to show a block."""
+    piece = {"class": "piece"}
+    assert rooms.made_when_unbound(piece, "machine", False, False)
+    assert not rooms.made_when_unbound(piece, "machine", False, True), "a released room keeps what it shipped with"
+    assert not rooms.made_when_unbound(piece, "counter", False, False), "the counter's own straight bar draws it"
+    assert not rooms.made_when_unbound(piece, "stairs up", True, False), "a way up is never made"
+    assert not rooms.made_when_unbound({"class": "wall"}, "poster", False, False)
+
+
+def test_the_unbound_branch_asks_the_rule_before_it_marks_the_kind_unbound():
+    src = open(os.path.join(HERE, "import_letsgo_rooms.py"), encoding="utf-8").read()
+    ask = src.index("elif made_when_unbound(info, kind, stairs, frozen(name)):")
+    mark = src.index("unbound[(name, kind)] = whole_s")
+    assert ask < mark
+
+
+def test_the_day_cares_computer_and_table_are_made_by_rule_not_cut_from_another_house():
+    """rooms-wrong-furniture: the Day Care's PC was Cerulean's computer cut with that house's desk, its table Pewter's house table."""
+    t = table()
+    for room in ("Route5_PokemonDayCare", "FourIsland_PokemonDayCare"):
+        assert rooms.made_how(t, room, "PC") == "pc", room
+    assert rooms.made_how(t, "Route5_PokemonDayCare", "table") == "table"
+    assert rooms.made_how(t, "FourIsland_PokemonDayCare", "machine") == "machine", "BUG-00b2c402: not Trainer Tower's machine"
+    assert rooms.made_how(t, "PokemonCenter_1F", "PC") is None, "the Centers keep their own"
+    assert rooms.made_how_for("PC") == "pc" and rooms.made_how_for("table") == "table"
+
+
+def test_a_computer_and_a_table_are_made_to_the_cells_they_are_given(tmp_path):
+    for how, maker in (("pc", rooms.pc_piece), ("table", rooms.table_piece)):
+        assert how in rooms.COLOURED
+        for w, d in ((1.0, 1.0), (2.0, 2.0)):
+            size, _ = maker(str(tmp_path / f"{how}{w}{d}.glb"), w, d)
+            x, y, z = _glb_box(str(tmp_path / f"{how}{w}{d}.glb"))
+            assert x <= w + 1e-6 and z <= d + 1e-6, (how, w, d, x, z)
+            assert 0.3 < y < 1.3, (how, y)
+    pc = _glb_box(str(tmp_path / "pc1.01.0.glb"))
+    assert pc[0] <= 1.0 and pc[2] <= 1.0, "the computer stands on its cell, with no desk to the sides"

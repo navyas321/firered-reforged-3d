@@ -1,102 +1,79 @@
-"""furn-made-by-rule: the tile-colour helper reads a FireRed metatile's mean colour."""
+"""furn-made-by-rule (owner pick 12-21 16:29): a piece made by rule takes FireRed's own colour, the mean of the metatile picture on its cell. A made-up tileset (no game files)."""
+import json
 import os
 import struct
 import sys
 import tempfile
-import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import tile_colour as T
-
-
-class MetatileColour(unittest.TestCase):
-    def test_the_mean_of_the_opaque_pixels_with_the_upper_layer_over_the_lower(self):
-        flat = lambda v: [v] * 64
-        pal = lambda p: [(0, 0, 0), (200, 0, 0), (0, 0, 100)]
-        # lower layer: four tiles of index 1 (red); upper layer: tile 1 (blue) over the first quarter, three clear tiles
-        entries = [0, 0, 0, 0, 1, 2, 2, 2]
-        tiles = lambda n: flat({0: 1, 1: 2, 2: 0}[n])
-        got = T.metatile_colour(entries, tiles, pal)
-        self.assertEqual(got, (150, 0, 25))   # a quarter blue over three quarters red
-
-    def test_a_flipped_tile_reads_its_pixels_mirrored_and_a_clear_metatile_has_no_colour(self):
-        pal = lambda p: [(0, 0, 0), (100, 100, 100)]
-        left = [1 if x < 4 else 0 for y in range(8) for x in range(8)]
-        right = [0 if x < 4 else 1 for y in range(8) for x in range(8)]
-        tiles = lambda n: left if n == 0 else right
-        self.assertEqual(T.metatile_colour([0x0400] + [0] * 3 + [2] * 4, tiles, pal), (100, 100, 100))
-        self.assertIsNone(T.metatile_colour([2] * 8, lambda n: [0] * 64, pal))
-
-    def test_a_metatile_is_read_from_the_decomp_tree(self):
-        from PIL import Image
-        root = tempfile.mkdtemp()
-        for t, pals in (("primary/general", range(7)), ("secondary/x", range(7, 13))):
-            d = os.path.join(root, "data", "tilesets", t)
-            os.makedirs(os.path.join(d, "palettes"))
-            for p in pals:
-                open(os.path.join(d, "palettes", "%02d.pal" % p), "w", encoding="ascii").write("JASC-PAL\n0100\n16\n" + "0 0 0\n" + "10 20 30\n" * 15)
-            img = Image.new("P", (16, 8), 1)
-            img.putpalette([0] * 768)
-            img.save(os.path.join(d, "tiles.png"))
-            open(os.path.join(d, "metatiles.bin"), "wb").write(struct.pack("<8H", *([0] * 4 + [0x1000 | 1] * 4)) * 1)
-        self.assertEqual(T.tile_colour(root, ["primary/general", "secondary/x"], 0), (10, 20, 30))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import import_letsgo_rooms as R  # noqa: E402
+import tile_colour as T  # noqa: E402
+from PIL import Image  # noqa: E402
 
 
-def _tree():
-    from PIL import Image
-    root = tempfile.mkdtemp()
-    for t, pals in (("primary/general", range(7)), ("secondary/x", range(7, 13))):
-        d = os.path.join(root, "data", "tilesets", t)
-        os.makedirs(os.path.join(d, "palettes"))
-        for p in pals:
-            open(os.path.join(d, "palettes", "%02d.pal" % p), "w", encoding="ascii").write("JASC-PAL\n0100\n16\n" + "0 0 0\n" + "200 100 50\n" * 15)
-        img = Image.new("P", (16, 8), 1)
-        img.putpalette([0] * 768)
-        img.save(os.path.join(d, "tiles.png"))
-        open(os.path.join(d, "metatiles.bin"), "wb").write(struct.pack("<8H", *([0] * 4 + [0x1000 | 1] * 4)) * 4)
-    return root
+def tileset(proto, name, pixels, palette, metatiles, palno=0):
+    """`pixels`: {tile number: palette index its 8x8 is filled with}; `palette`: [(r, g, b)] of palette 00; `metatiles`: [[8 (tile, palette) pairs]]."""
+    d = os.path.join(proto, "reference", "pokefirered", "data", "tilesets", *name.split("/"))
+    os.makedirs(os.path.join(d, "palettes"))
+    img = Image.new("P", (128, 128), 0)
+    img.putpalette([c for rgb in palette + [(0, 0, 0)] * (256 - len(palette)) for c in rgb])
+    for tile, idx in pixels.items():
+        ox, oy = (tile % 16) * 8, (tile // 16) * 8
+        for y in range(8):
+            for x in range(8):
+                img.putpixel((ox + x, oy + y), idx)
+    img.save(os.path.join(d, "tiles.png"))
+    with open(os.path.join(d, "palettes", "%02d.pal" % palno), "w") as f:
+        f.write("JASC-PAL\r\n0100\r\n16\r\n" + "".join("%d %d %d\r\n" % c for c in palette + [(0, 0, 0)] * (16 - len(palette))))
+    with open(os.path.join(d, "metatiles.bin"), "wb") as f:
+        for m in metatiles:
+            f.write(struct.pack("<8H", *[(pal << 12) | tile for tile, pal in m]))
 
 
-class MadePiecesTakeFireRedsColours(unittest.TestCase):
-    """furn-made-by-rule: a piece made by rule is the colour of FireRed's own tile on its cells, not a fixed one."""
-
-    def test_the_tint_of_a_piece_s_cells_is_the_mean_of_their_metatiles_as_0_to_1_and_none_without_the_tree(self):
-        fr = {"tilesets": ["primary/general", "secondary/x"], "cells": [0, 1, 2], "tiles": ["..."]}
-        got = T.cell_tint(_tree(), fr, [(0, 0), (1, 0)])
-        self.assertEqual([round(v, 3) for v in got], [0.784, 0.392, 0.196])
-        self.assertIsNone(T.cell_tint(os.path.join(tempfile.mkdtemp(), "none"), fr, [(0, 0)]), "no FireRed tree: the maker's own colours")
-        self.assertIsNone(T.cell_tint(_tree(), fr, []))
-
-    def test_a_maker_given_a_tint_draws_its_main_material_in_it_and_keeps_its_accents(self):
-        import json
-        import import_letsgo_rooms as R
-
-        def colours(fn, tint):
-            out = os.path.join(tempfile.mkdtemp(), "m.glb")
-            fn(out, 1.0, 1.0, tint=tint) if tint else fn(out, 1.0, 1.0)
-            raw = open(out, "rb").read()
-            n = struct.unpack("<I", raw[12:16])[0]
-            return {m["name"]: m["pbrMetallicRoughness"]["baseColorFactor"][:3] for m in json.loads(raw[20:20 + n])["materials"]}
-        tint = (0.2, 0.4, 0.6)
-        for fn, main, accent in ((R.machine_piece, "body", "strip"), (R.statue_piece, "plinth", "figure"), (R.crate_piece, "plank", "batten"),
-                                 (R.barrel_piece, "wood", "hoop"), (R.flight_piece, "step", None), (R.door_piece, "leaf", "brass")):
-            plain, tinted = colours(fn, None), colours(fn, tint)
-            self.assertEqual([round(v, 2) for v in tinted[main]], list(tint), fn.__name__)
-            self.assertNotEqual(plain[main], tinted[main], fn.__name__)
-            if accent:
-                self.assertEqual(plain[accent], tinted[accent], fn.__name__ + ": the accents keep their own")
-
-    def test_the_importer_asks_only_the_makers_that_take_a_tint_and_only_where_the_tree_is(self):
-        import import_letsgo_rooms as R
-        proto = tempfile.mkdtemp()
-        fr = {"tilesets": ["primary/general", "secondary/x"], "cells": [0], "tiles": ["."]}
-        self.assertEqual(R.tint_of("machine", proto, fr, [(0, 0)]), {}, "no FireRed tree under the prototype: the maker's own colours")
-        import shutil
-        shutil.copytree(_tree(), os.path.join(proto, "reference", "pokefirered"))
-        self.assertEqual(sorted(R.tint_of("machine", proto, fr, [(0, 0)])), ["tint"])
-        self.assertEqual(R.tint_of("firstaid", proto, fr, [(0, 0)]), {}, "a maker with no tinted material is not asked")
-        self.assertEqual(R.tint_of("statue", proto, None, [(0, 0)]), {})
+def made_up(proto):
+    tileset(proto, "primary/p", {0: 0}, [(0, 0, 0)], [[(0, 0)] * 8])
+    tileset(proto, "secondary/s", {1: 1}, [(0, 0, 0), (200, 100, 50)], [[(1 + 640, 7)] * 8], palno=7)
+    return ["primary/p", "secondary/s"]
 
 
-if __name__ == "__main__":
-    unittest.main()
+def colour_of_glb(path):
+    data = open(path, "rb").read()
+    j = json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]])
+    return [m["pbrMetallicRoughness"]["baseColorFactor"][:3] for m in j["materials"]]
+
+
+def test_a_metatiles_colour_is_the_mean_of_its_drawn_pixels():
+    with tempfile.TemporaryDirectory() as proto:
+        sets = made_up(proto)
+        got = T.metatile_rgb(proto, sets, 640)          # the secondary tileset's first metatile
+        assert got is not None and all(abs(a - b) < 0.01 for a, b in zip(got, (200 / 255, 100 / 255, 50 / 255))), got
+        assert T.metatile_rgb(proto, sets, 0) is None, "a picture of nothing but clear pixels has no colour"
+
+
+def test_a_made_piece_takes_the_colour_of_its_cells_tile_and_not_its_own_palette():
+    with tempfile.TemporaryDirectory() as proto, tempfile.TemporaryDirectory() as out:
+        sets = made_up(proto)
+        fr = {"tiles": ["..", ".."], "cells": [640, 0, 640, 0], "tilesets": sets}
+        tint = R.cell_tone(proto, fr, [[0, 0]])
+        assert tint is not None and abs(tint[0] - 200 / 255) < 0.01
+        plain, tinted = os.path.join(out, "plain.glb"), os.path.join(out, "tinted.glb")
+        R.barrel_piece(plain, 1.0, 1.0)
+        R.barrel_piece(tinted, 1.0, 1.0, colour=tint)
+        base = colour_of_glb(tinted)[0]
+        assert all(abs(a - b) < 0.02 for a, b in zip(base, tint)), (base, tint)
+        assert base != colour_of_glb(plain)[0], "the maker's own palette is only the fallback"
+        other = os.path.join(out, "other.glb")
+        R.barrel_piece(other, 1.0, 1.0, colour=R.cell_tone(proto, fr, [[1, 0]]))
+        assert colour_of_glb(other)[0] == colour_of_glb(plain)[0], "a cell whose tile has no colour falls back to the maker's palette"
+
+
+def test_every_colour_taking_maker_is_given_the_tile_colour_by_the_importer():
+    src = open(os.path.join(HERE, "import_letsgo_rooms.py"), encoding="utf-8").read()
+    assert "tint = cell_tone(proto, world.get(name)" in src and "colour_of=(lambda cells: cell_tone(proto, fr, cells))" in src
+    for how in R.COLOURED:
+        maker = {"machine": R.machine_piece, "statue": R.statue_piece, "firstaid": R.firstaid_piece, "barrel": R.barrel_piece, "crate": R.crate_piece,
+                 "block": R.block_piece, "elevator": R.elevator_door_piece, "pc": R.pc_piece, "table": R.table_piece, "fridge": R.fridge_piece, "panel": R.panel_piece,
+                 "pillar": R.pillar_piece, "vent": R.vent_piece, "cable": R.cable_piece, "escalator_up": R.escalator_up_piece, "escalator_down": R.escalator_down_piece,
+                 "counter": R.counter_piece, "monitor": R.monitor_piece, "stairs_up": R.stairs_up_piece}[how]
+        assert "colour" in maker.__code__.co_varnames[:maker.__code__.co_argcount], how

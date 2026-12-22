@@ -4228,6 +4228,9 @@ pub(super) fn update(
     } else {
         time.delta_secs_f64().min(0.25) * f64::from(prefs.game_speed)
     };
+    // The help system stops every clock under it (FireRed's field task does not run while the help's task owns the screen): a script that
+    // waits on a delay, a fade, a walk or a line of words resumes exactly where it stood when the help closes.
+    let delta = if start_menu.as_ref().is_some_and(|m| m.help_showing) { 0. } else { delta };
     // C26: a menu or screen holds the people (no one walks under the BAG or the start menu); the script's own clocks go on.
     if !up.is_some_and(|u| u.0) {
         field.actor_time += delta;
@@ -4308,8 +4311,15 @@ pub(super) fn update(
             if let Some(fx) = field.fx.as_mut().filter(|fx| fx.flying) {
                 // FLY: out and standing; the escape scene ends it (escape_scene.rs).
                 fx.frames = (fx.frames + 1).min(firered_native_prototype::field_move::BACK_AT - 1);
+                // The picture is in its place: the Pokemon cries (SpriteCB_FieldMoveMonSlideOnscreen, field_effect.c 2938-2942).
+                if fx.frames == firered_native_prototype::field_move::OUT {
+                    sound.sounds.cry(fx.species, firered_native_prototype::sound::CryMode::Normal, 0);
+                }
             } else if let Some(fx) = field.fx.as_mut() {
                 fx.frames += 1;
+                if fx.frames == firered_native_prototype::field_move::OUT {
+                    sound.sounds.cry(fx.species, firered_native_prototype::sound::CryMode::Normal, 0);
+                }
                 if !fx.released && firered_native_prototype::field_move::released(fx.frames) {
                     // FieldMoveCallback_CutTree: PlaySE(SE_M_CUT), then the script goes on. (FLASH's own sound is below.)
                     fx.released = true;
@@ -4378,6 +4388,10 @@ pub(super) fn update(
             firered_native_prototype::door_anim::DoorSound::Normal => "SE_DOOR",
             firered_native_prototype::door_anim::DoorSound::Sliding => "SE_SLIDING_DOOR",
         });
+    }
+    // PlayerJumpLedge's SE_LEDGE and PlayCollisionSoundIfNotFacingWarp's SE_WALL_HIT, asked for by the walk (Game::step_sounds).
+    for hook in std::mem::take(&mut simulation.game.step_sounds) {
+        sound.sounds.hook(hook);
     }
     // PlaySpinSound: each step the spinner floor carries him.
     if std::mem::take(&mut simulation.game.spun) {
@@ -4564,6 +4578,7 @@ pub(super) fn update(
             field.card = None;
         }
         if let Some(wait) = field.waiting.clone() {
+            let message_wait = matches!(wait, Host::WaitMessage);
             match wait {
                 Host::WaitMovement { id, map } => {
                     field.target(map)?;
@@ -4574,6 +4589,10 @@ pub(super) fn update(
                 Host::WaitMessage | Host::WaitButton => {
                     if !advance {
                         return Ok(());
+                    }
+                    // text.c TextPrinterWaitWithDownArrow / TextPrinterWait: the press that turns a page (or closes the box) plays SE_SELECT.
+                    if message_wait {
+                        sound.sounds.hook("menu.confirm");
                     }
                     if let Some((_, pages, index)) = &mut simulation.game.dialogue {
                         if *index + 1 < pages.len() {
@@ -4746,8 +4765,8 @@ pub(super) fn update(
                     battle.demo = None;
                 }
                 // `waitfanfare`: the table's length of the fanfare, on the sound player's clock (Z-3).
-                Host::WaitSound(_) => {
-                    if sound.sounds.fanfare_waiting() {
+                Host::WaitSound(fanfare) => {
+                    if (fanfare && sound.sounds.fanfare_waiting()) || (!fanfare && sound.sounds.effect_waiting()) {
                         return Ok(());
                     }
                 }
@@ -5022,7 +5041,7 @@ pub(super) fn update(
                     // UnfreezeObjectEvents: everyone moves again from this command on.
                     Host::Release(_) => field.hold.released = true,
                     // The scripts' sounds (W-3, Z3): FireRed's own number, played by the sound player. A fanfare holds
-                    // the music and is waited for by `waitfanfare`; `waitse` does not wait (Z-7).
+                    // the music and is waited for by `waitfanfare`; `waitse` waits for the effect to end (ScrCmd_waitse: IsSEPlaying).
                     Host::Sound(song, fanfare) => {
                         if fanfare {
                             sound.sounds.fanfare(song);
@@ -5031,7 +5050,7 @@ pub(super) fn update(
                         }
                     }
                     Host::WaitSound(fanfare) => {
-                        if fanfare && sound.sounds.fanfare_waiting() {
+                        if (fanfare && sound.sounds.fanfare_waiting()) || (!fanfare && sound.sounds.effect_waiting()) {
                             field.waiting = Some(Host::WaitSound(true));
                             return Ok(());
                         }
@@ -5316,6 +5335,10 @@ pub(super) fn update(
                             field.warp_then = Some((number, x, y, Some(facing)));
                             field.waiting = Some(Host::WaitWarpFx);
                             return Ok(());
+                        }
+                        // ScrCmd_warp is DoWarp, which plays SE_EXIT as the screen fades; warpsilent is DoDiveWarp, which does not.
+                        if how.plays_exit() {
+                            sound.sounds.hook("exit");
                         }
                         warp_by_script(&mut field, &mut simulation, &mut session, number, x, y)?;
                         if how == WarpHow::SpinEnter {
@@ -6079,9 +6102,7 @@ pub(super) fn update(
                             // BATTLE_TYPE_LEGENDARY with B_TRANSITION_BLUR and MUS_VS_LEGEND (battle_blur.rs, music.rs LEGEND_SONG).
                             battle.battle.legendary = true;
                             // MEWTWO's battle has its own song (battle_setup.c StartLegendaryBattle: MUS_VS_MEWTWO, 340).
-                            if session.data.ids.get("SPECIES_MEWTWO") == Some(&species) {
-                                battle.battle.legendary_song = 340;
-                            }
+                            battle.battle.legendary_song = super::music::legendary_song_of(&|n: &str| session.data.ids.get(n).copied(), species);
                             return Ok(());
                         }
                         // ForcePlayerToStartSurfing (field_specials.c 1513): the avatar is SURFING (SetPlayerAvatarTransitionFlags) with FH-17's
@@ -6331,7 +6352,7 @@ pub(super) fn update(
                             if super::diploma_screen::has_pictures() {
                                 // diploma.c: the certificate's picture, its fanfare (FANFARE_OBTAIN_BADGE), the words over it; A closes it.
                                 field.diploma = Some(all);
-                                sound.sounds.fanfare(340);
+                                sound.sounds.fanfare(firered_native_prototype::sound::obtain_badge_song());
                             } else {
                                 // The player's file has no picture of it (made before the pictures were): the words in the box.
                                 let pages = firered_native_prototype::diploma::pages(session.state.player_name(), all);
@@ -11638,10 +11659,51 @@ mod no_save_tests {
         }
     }
 
+    /// Audio census must-fix 3: the press that turns a page of a script's message plays SE_SELECT (text.c:560-563); a press while the page still prints does not.
+    #[test]
+    fn the_press_that_turns_a_page_plays_the_select_sound() {
+        let mut rig = waiting(Case::Message);
+        let select = firered_native_prototype::sound::song_number("SE_SELECT").unwrap();
+        let heard = |rig: &mut Rig| rig.app.world_mut().resource_mut::<super::super::sound_device::SoundPlayer>().sounds.take_requests().contains(&firered_native_prototype::sound::Request::Effect(select));
+        let _ = heard(&mut rig);
+        let mut pressed_at = None;
+        for n in 0..400 {
+            let before = rig.app.world().resource::<Simulation>().game.dialogue.as_ref().map(|(_, p, i)| (p.len(), *i, p.get(*i).cloned()));
+            tick(&mut rig.app, n % 4 == 1);          // the first frame is the page's own start: the first press comes after it
+            if heard(&mut rig) {
+                pressed_at = Some((n, before));
+                break;
+            }
+        }
+        let (n, before) = pressed_at.expect("a press at the arrow never played SE_SELECT");
+        assert!(n > 0, "the first press is not on the first frame");
+        let after = rig.app.world().resource::<Simulation>().game.dialogue.as_ref().map(|(_, p, i)| (p.len(), *i, p.get(*i).cloned()));
+        assert_ne!(before, after, "the sound came with the page turning or the box closing");
+    }
+
     /// Nothing the game writes is written while a script waits (field_control_avatar.c: input is not processed while a script's context
     /// is enabled; saving is the start menu's or a script's own): with saving ON and a real file, F5, the start menu's key and the
     /// team's key leave the file's bytes as they were; RETURN TO TITLE's save (YES) leaves them; the autosave and the save on exit
     /// write nothing until the script ends, and the autosave writes then.
+    /// The help over a script's wait: the clocks stop while the help is up and the script resumes exactly where it stood.
+    #[test]
+    fn a_script_waiting_on_a_delay_resumes_exactly_where_it_was_after_the_help() {
+        let mut rig = waiting(Case::Delay);
+        let left = |rig: &Rig| rig.app.world().resource::<Field>().remaining;
+        let before = left(&rig);
+        assert!(before > 0., "the delay has time left");
+        rig.app.world_mut().resource_mut::<super::super::start_menu::StartMenu>().help_showing = true;
+        for _ in 0..20 {
+            tick(&mut rig.app, false);
+        }
+        assert_eq!(left(&rig), before, "under the help the delay does not run down");
+        assert!(matches!(rig.app.world().resource::<Field>().waiting, Some(Host::Delay(_))), "and the script still waits");
+        rig.app.world_mut().resource_mut::<super::super::start_menu::StartMenu>().help_showing = false;
+        tick(&mut rig.app, false);
+        let after = left(&rig);
+        assert!(after < before || !matches!(rig.app.world().resource::<Field>().waiting, Some(Host::Delay(_))), "after the help the delay runs on from where it was");
+    }
+
     #[test]
     fn nothing_saves_while_a_script_waits_and_the_autosave_writes_when_it_ends() {
         for case in [Case::Message, Case::Delay, Case::Chooser] {
@@ -12928,6 +12990,8 @@ mod day_care_tests;
 mod pad_chooser_tests;
 #[cfg(test)]
 mod tower_floor_tests;
+#[cfg(test)]
+mod field_move_cry_tests;
 
 #[cfg(test)]
 mod safari_tests;
@@ -13941,9 +14005,11 @@ mod standing_pokemon_tests {
             if screen.battle.legendary != legendary {
                 failures.push(format!("{script}: legendary battle is {}, FireRed's is {legendary}", screen.battle.legendary));
             }
-            let song = if kind == "MEWTWO" { 340 } else { 0 };
+            // StartLegendaryBattle (battle_setup.c 360 and 363): MEWTWO has MUS_VS_MEWTWO (340), DEOXYS MUS_VS_DEOXYS (339), the rest MUS_VS_LEGEND (0 here).
+            // The test knew only MEWTWO's: the Deoxys song landed on the stack after it was written.
+            let song = match kind { "MEWTWO" => 340, "DEOXYS" => 339, _ => 0 };
             if legendary && screen.battle.legendary_song != song {
-                failures.push(format!("{script}: the song is {}, FireRed's is {}", screen.battle.legendary_song, if song == 340 { "MUS_VS_MEWTWO" } else { "MUS_VS_LEGEND" }));
+                failures.push(format!("{script}: the song is {}, FireRed's is {}", screen.battle.legendary_song, match song { 340 => "MUS_VS_MEWTWO", 339 => "MUS_VS_DEOXYS", _ => "MUS_VS_LEGEND" }));
             }
         }
         assert!(failures.is_empty(), "{failures:#?}");

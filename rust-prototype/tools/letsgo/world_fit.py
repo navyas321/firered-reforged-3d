@@ -206,18 +206,21 @@ def is_gangway(to):
     return ISLAND_HARBOR_TILESET in to['tilesets']
 
 
-def entries(fm, maps):
+def entries(fm, maps, ports=False):
     """FireRed's ways in on this map (SF-4): the warps into a building (an indoor map), and on a map joined to others
     by connections the warps into a map joined to none (a cave mouth). Warp cells side by side into the same map
-    are one entry (a gate's two cells). Each: dict(at (x, z), cells, map, kind)."""
+    are one entry (a gate's two cells). Each: dict(at (x, z), cells, map, kind).
+    `ports` (BUG-2cf6cddb, Q4): a Sevii island's pier ends in an arrow warp into the ferry harbour; FireRed draws a port there (the block of metatiles the warp opens into),
+    which the island has as a Let's Go building by the rule of its houses: with `ports` that warp is an entry of kind 'house' like a door's, facing the arrow's side."""
     out = []
     behaviours = fm.get('behaviors') or []
     width = len(fm['tiles'][0])
     for w in fm['warps']:
         to = maps.get(w['map'], {})
-        if is_gangway(to):
+        port = ports and is_gangway(to) and (behaviours[w['at'][1] * width + w['at'][0]] if behaviours else None) in ARROW_WARPS
+        if is_gangway(to) and not port:
             continue
-        if not (to.get('indoor') or (fm['connections'] and to and not to.get('connections') and w['map'] != fm['id'])):
+        if not (port or to.get('indoor') or (fm['connections'] and to and not to.get('connections') and w['map'] != fm['id'])):
             continue
         x, z = w['at']
         e = next((e for e in out if e['map'] == w['map'] and any(abs(x - a) + abs(z - b) == 1 for a, b in e['cells'])), None)
@@ -227,7 +230,7 @@ def entries(fm, maps):
             e['cells'].append((x, z))
     for e in out:
         e['at'] = (sum(c[0] for c in e['cells']) / len(e['cells']), sum(c[1] for c in e['cells']) / len(e['cells']))
-        e['kind'] = scenery_kinds.door_kind(e['map']) or ('house' if maps.get(e['map'], {}).get('indoor') else 'cave')
+        e['kind'] = scenery_kinds.door_kind(e['map']) or ('house' if maps.get(e['map'], {}).get('indoor') or is_gangway(maps.get(e['map'], {'tilesets': []})) else 'cave')
         # An entry of arrow warps (every cell the same arrow): the side its arrow points to (`entry_face`); None for any other way in.
         arrows = {ARROW_WARPS.get(behaviours[z * width + x]) if behaviours else None for x, z in e['cells']}
         e['arrow'] = arrows.pop() if len(arrows) == 1 else None

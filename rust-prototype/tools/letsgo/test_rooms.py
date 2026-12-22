@@ -508,14 +508,13 @@ class Rules(unittest.TestCase):
         world_map = {"source": "T", "tiles": [[0]], "cells": [mid], "behaviors": [0], "tilesets": ["primary/general", "secondary/ss_anne"]}
         self.assertEqual(self.R.room_kinds(world_map, table, []), ({"cabin door": (1, 1, False)}, []))
 
-    def test_a_flight_made_by_rule_reaches_the_height_a_way_up_leads_to_and_only_a_way_up_is_made(self):
+    def test_only_a_way_up_is_made_as_a_flight_where_the_rule_finds_none(self):
         import tempfile
         R = self.R
         out = os.path.join(tempfile.mkdtemp(), "f.glb")
-        size, ys = R.flight_piece(out, 2.0, 3.0)
-        self.assertAlmostEqual(size[0], 2.0, 2)
-        self.assertAlmostEqual(size[2], 3.0, 2)
-        self.assertAlmostEqual(ys[1], R.STAIRS_REACH / R.UNIT, 2)
+        size, ys = R.stairs_up_piece(out, 2.0, 3.0)      # the flight borrowed-furn-b makes: the rule here only chooses it
+        self.assertGreater(size[0], 1.5)
+        self.assertGreater(size[2], 2.5)
         self.assertTrue(R.flight_instead_of_floor("stairs up") and R.flight_instead_of_floor("stairs"))
         self.assertFalse(R.flight_instead_of_floor("stairs down") or R.flight_instead_of_floor("escalator up"))
 

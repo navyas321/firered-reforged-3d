@@ -678,6 +678,34 @@ def stacked(props):
 TRUNK_REACH = 2.0  # a tree's crown parts lie within 200 units of its trunk (terrain.tree_filter)
 
 
+def open_sea_sides(fm):
+    """route20-horizon-wedges (BUG-18d92d0a, BUG-bb4a0f42): the sides of a map the sea goes on past, FireRed's names (up = -z): a side that meets no connected map and whose
+    edge row (or column) is half water or more (a canyon's one pool is not a sea: the half rule of import_letsgo_field.sea_beyond_edge). The donor's sea sheet is a rectangle
+    that ends inside the picture; on these sides wet_rules.write_sea_apron carries it on to the horizon, as it does for the harbours."""
+    tiles = fm['tiles']
+    h, w = len(tiles), len(tiles[0])
+    joined = {c['direction'] for c in fm['connections']}
+    edges = {'up': tiles[0], 'down': tiles[h - 1], 'left': [tiles[z][0] for z in range(h)], 'right': [tiles[z][w - 1] for z in range(h)]}
+    return [d for d in ('up', 'down', 'left', 'right') if d not in joined and 2 * sum(1 for c in edges[d] if c == 'W') >= len(edges[d])]
+
+
+def open_edge_water(fm, sides):
+    """The water cells (x, z) on the edge row or column of each of `sides` (`open_sea_sides`)."""
+    tiles = fm['tiles']
+    h, w = len(tiles), len(tiles[0])
+    on = {'up': lambda x, z: z == 0, 'down': lambda x, z: z == h - 1, 'left': lambda x, z: x == 0, 'right': lambda x, z: x == w - 1}
+    return sorted((x, z) for z in range(h) for x in range(w) if tiles[z][x] == 'W' and any(on[d](x, z) for d in sides))
+
+
+def water_twin(seen, who, corners, height):
+    """route20-horizon-wedges (BUG-18d92d0a item 3, two sheets of one file): whether a water triangle (its three corners (x, z) and its height, world units)
+    was already kept by another model of the map. Route 20's two area models (route20_4 and route20_5) each carry the donor's whole sea, the same
+    sheets at the same places, so every sheet was drawn twice, lying on itself. `seen` is {key: model}, filled here: the first model to keep a sheet owns it,
+    the same model meeting it again (one sheet cut in two draws) is no twin."""
+    key = (tuple(sorted((round(x, 2), round(z, 2)) for x, z in corners)), round(height, 2))
+    return seen.setdefault(key, who) != who
+
+
 def seam_cuts(kind, beyond_seam):
     """CE-10: whether a triangle past the seam between two models of one frame is left to the other model: a bridge's piece never is
     (Let's Go's Nugget Bridge is two models' pieces that join at 31.25, the seam between their bands is at 30: the deck had a gap)."""
@@ -856,7 +884,7 @@ def slide_row(cl, entry_cells, cell_ok):
     return None
 
 
-def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occupied, why=None, deep=False, slide=False):
+def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occupied, why=None, deep=False, slide=False, claimed=()):
     """BUG-c2364d7b (design DECOR-HOUSE-CARRY-REVIEW, pick D): the decorative houses Let's Go draws beside the buildings of a town. A decor house is a
     CLUSTER (building_clusters: boxes within a quarter tile) of the building parts SF-4 left out (`gone`) that no placed building took (`placed`), with
     no part of a door, no door of the model (`door_boxes`) within DECOR_DOOR_REACH of its box and no entry cell (`entry_cells`) in its box: judged
@@ -868,12 +896,16 @@ def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occ
        carrier's own cover excepted).
     3. Else one squeeze (SQUEEZES: one axis, 0.95, 0.9, 0.85, x before z, pinned at the face that touches the carrier): the first that lands wins.
     4. Else left out whole (no touching carrier, two, a stand-in: out too), and named in `why`.
+    `claimed`: the entry cells the row's own house keeps (row_claims: an entry no door of the model pairs with, under a long row's house): they are no entry
+    to this judgement (`entry_cells` holds the others) and a cell of theirs lands as a blocked one, the house stands over it and no stand-in is drawn.
     Returns (stay: {keys}, follow: {key: f}) with f the fit moved_part takes ({cx, cz, kx, kz, dx, dz}, which is the carrier's placement and the squeeze
     in one move)."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     cand = [p for p in parts if p['kind'] in ('building', 'door') and p['key'] in gone and p['key'] not in placed]
     stay, follow = set(), {}
-    lands = lambda box, free: [(x, z) for x, z in footprint_cells(box) if not (0 <= x < w and 0 <= z < h and fm['tiles'][z][x] == 'X' and (x, z) not in entry_cells and ((x, z) not in occupied or (x, z) in free))] if footprint_cells(box) else None
+    claimed = set(map(tuple, claimed))
+    blocked = lambda x, z: fm['tiles'][z][x] == 'X' or (x, z) in claimed
+    lands = lambda box, free: [(x, z) for x, z in footprint_cells(box) if not (0 <= x < w and 0 <= z < h and blocked(x, z) and (x, z) not in entry_cells and ((x, z) not in occupied or (x, z) in free))] if footprint_cells(box) else None
     work = [(cl, False, cl) for cl in building_clusters(cand)]
     while work:
         cl, pruned, whole = work.pop(0)
@@ -906,7 +938,7 @@ def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occ
             stay |= {p['key'] for p in cl}
             continue
         if wcells:
-            unfit = [(x, z) for x, z in wcells if not (0 <= x < w and 0 <= z < h and fm['tiles'][z][x] == 'X' and (x, z) not in entry_cells)]
+            unfit = [(x, z) for x, z in wcells if not (0 <= x < w and 0 <= z < h and blocked(x, z) and (x, z) not in entry_cells)]
             if unfit:
                 inplace_why = f'stands on cells FireRed walks or leaves open, e.g. {unfit[:3]}; '      # OB-8: the reason is named
             if not unfit and 2 * sum(1 for c_ in wcells if c_ in occupied) <= len(wcells):
@@ -917,7 +949,7 @@ def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occ
         if not touching and slide and max(whole_box(whole)[1] - whole_box(whole)[0], whole_box(whole)[3] - whole_box(whole)[2]) > DECOR_LONG:
             # SLIDE (a map named in DECOR_SLIDE_MAPS): a long row that touches no building of its own is slid along z (the least move, 0.25 steps, to 2.5) to where its
             # cells are all FireRed's blocked ones; the parts that stand over an entry's cell THERE go (the entry's stand-in takes their place).
-            slid = slide_row(whole, entry_cells, lambda x, z: 0 <= x < w and 0 <= z < h and fm['tiles'][z][x] == 'X' and (x, z) not in entry_cells and (x, z) not in occupied)
+            slid = slide_row(whole, entry_cells, lambda x, z: 0 <= x < w and 0 <= z < h and blocked(x, z) and (x, z) not in entry_cells and (x, z) not in occupied)
             if slid is not None:
                 dz, kept_, mbox = slid
                 for p in kept_:
@@ -966,6 +998,25 @@ def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occ
         else:
             named(f'follows {list(c["entry"])} but stands on cells that refuse it, even squeezed 15%: {bad[:4] if bad else "none"}')
     return stay, follow
+
+
+def row_claims(parts, gone, door_boxes, entries):
+    """Of `entries` (the cells of the map's entries that no door of the model pairs with), those a LONG row of decor houses (a cluster of the building parts SF-4
+    left out, longer than DECOR_LONG, with no door part and no door of the model within DECOR_DOOR_REACH of its box: decor_houses' own test) has a house over
+    (a part within DECOR_ENTRY_PAD of the cell): the row's house is the game's picture of that door (Saffron's (27, 21) wore the generic stand-in where the row
+    has a house of its own). A short cluster is one house, left out whole as ever, and claims nothing. -> {cell}"""
+    out = set()
+    cand = [p for p in parts if p['kind'] in ('building', 'door') and p['key'] in gone]
+    for cl in building_clusters(cand):
+        box = whole_box(cl)
+        if max(box[1] - box[0], box[3] - box[2]) <= DECOR_LONG:
+            continue
+        if any(p['kind'] == 'door' for p in cl) or any(_box_gap(box, d) <= DECOR_DOOR_REACH for d in door_boxes):
+            continue
+        for x, z in entries:
+            if any(p['bbox'][0] - DECOR_ENTRY_PAD <= x <= p['bbox'][1] + DECOR_ENTRY_PAD and p['bbox'][2] - DECOR_ENTRY_PAD <= z <= p['bbox'][3] + DECOR_ENTRY_PAD for p in cl):
+                out.add((x, z))
+    return out
 
 
 def parts_beyond(parts, inside):
@@ -2060,8 +2111,12 @@ def bare_trunk(t, fm, ground, lift=None, thing_dy=None):
 CARD_TRIANGLES = 8       # BUG-70e70b97: the most triangles of one leaf card (a folded quad has four); a joined group above it is a crown surface
 
 
+WELD = 0.01      # metres
+
+
 def _vertex_groups(tris):
-    """For each triangle (tiles) the index of its vertex-joined group: triangles that share a corner (to a tenth of a millimetre) are one group."""
+    """For each triangle (tiles) the index of its vertex-joined group: triangles that share a corner (to WELD, a centimetre: an exporter's open weld
+    leaves faces a few millimetres apart, and a cut by group must not tear such a piece at its rim) are one group."""
     parent = {}
 
     def find(a):
@@ -2069,10 +2124,20 @@ def _vertex_groups(tris):
             parent[a] = parent[parent[a]]
             a = parent[a]
         return a
-    keys = [[(round(v[0], 4), round(v[1], 4), round(v[2], 4)) for v in tri] for tri in tris]
+    keys = [[(round(v[0] / WELD), round(v[1] / WELD), round(v[2] / WELD)) for v in tri] for tri in tris]
+    seen = set()
     for ks in keys:
         for k in ks[1:]:
             parent[find(k)] = find(ks[0])
+        for k in ks:
+            if k in seen:
+                continue
+            seen.add(k)
+            for dx in (-1, 0, 1):          # a corner on the edge of a bin joins the neighbour bin's
+                for dy in (-1, 0, 1):
+                    for dz in (-1, 0, 1):
+                        if (dx or dy or dz) and (k[0] + dx, k[1] + dy, k[2] + dz) in parent:
+                            parent[find(k)] = find((k[0] + dx, k[1] + dy, k[2] + dz))
     return [find(ks[0]) for ks in keys]
 
 
@@ -3020,6 +3085,22 @@ def whole_fence_cells(fm, fence_tris, want=None):
     return cells, loose
 
 
+POST_SIDE = 0.35       # fence-doubles (Route 8's posts at z 8.75): a fence piece no wider than this either way is a post
+POST_BESIDE = 0.25     # a post with a whole piece (a rail) this near, or less, is a fence's post
+
+
+def lone_post_triangles(fence_tris):
+    """fence-doubles: the indices of the triangles of every LONE POST among `fence_tris` (xz triangles ((x, z) x3), as `fence_pieces` reads them): a piece no wider
+    than POST_SIDE either way (a post, or the side of one) with no WHOLE piece (a rail, FENCE_RAIL_MIN long) within POST_BESIDE of its box. The cut that took a row's
+    rails left its posts standing alone in the grass (Route 8's six at z 8.75); a post is nothing without the rail it holds, so it goes (tour group M, decided 12-21)."""
+    which, boxes = fence_pieces(fence_tris)
+    whole = [b for b in boxes.values() if max(b[1] - b[0], b[3] - b[2]) >= FENCE_RAIL_MIN]
+    lone = {g for g, (x0, x1, z0, z1) in boxes.items()
+            if max(x1 - x0, z1 - z0) < FENCE_RAIL_MIN and x1 - x0 <= POST_SIDE and z1 - z0 <= POST_SIDE
+            and not any(b[0] - POST_BESIDE <= x1 and x0 <= b[1] + POST_BESIDE and b[2] - POST_BESIDE <= z1 and z0 <= b[3] + POST_BESIDE for b in whole)}
+    return [i for i, g in enumerate(which) if g in lone]
+
+
 def fence_cells_a_model_fence_stands_on(fm, cover, fence_tris):
     """vp-fence-doubled (D-1273, G9): the blocked cells FireRed gives a fence (fill_kind) with a cover under 0.5 that the model's OWN fence
     stands on or borders, as [(x, z)]. `fence_tris`: the xz triangles ((x, z) x3) of the fence nodes of the map's scenes. Let's Go's fence is
@@ -3165,6 +3246,26 @@ def mound_cells(fm, lowered=()):
     return cells | kindless_beside_walk(fm)
 
 
+def turn_thing(t, quarters):
+    """D-1282 (stone-rows-turn): the thing turned `quarters` quarter-turns about the vertical through its middle (`centre`), as gf2glb.convert's `place` turns the
+    file (x' = x cos + z sin, z' = -x sin + z cos): its triangles and every part's box. Its middle, foot and height stay; a quarter-turn swaps the sides of a box."""
+    quarters %= 4
+    if quarters == 0:
+        return t
+    c, s = (1, 0, -1, 0)[quarters], (0, 1, 0, -1)[quarters]
+    cx, cz = t['centre']
+
+    def at(v):
+        dx, dz = v[0] - cx, v[2] - cz
+        return (cx + dx * c + dz * s, v[1], cz - dx * s + dz * c)
+    parts = []
+    for p in t['parts']:
+        x0, x1, z0, z1 = p['bbox']
+        xs, zs = zip(*[at((x, 0.0, z))[::2] for x in (x0, x1) for z in (z0, z1)])
+        parts.append(dict(p, tris=[(n, tuple(at(v) for v in tri)) for n, tri in p['tris']], bbox=(min(xs), max(xs), min(zs), max(zs))))
+    return dict(t, parts=parts, _foot={})
+
+
 def cell_fit(t):
     """R6: the scale that makes a thing at most FILL_WIDEST cells across (1.0 when it already is): the widest side of its parts' boxes."""
     side = max(max(p['bbox'][1] - p['bbox'][0], p['bbox'][3] - p['bbox'][2]) for p in t['parts'])
@@ -3181,6 +3282,9 @@ def sources(things_by_model, kind):
                 # saffron-road-squares: a shadow decal is no part of a thing a fill plants (`things` joins a tree's shadow to its tree; planted, the decal's
                 # 112 small triangles drew black squares on Saffron's road), and a thing of decals alone is no thing.
                 parts = [p for p in t['parts'] if not is_decal_part(p)]
+                # vforest-crownless-trunks: a tree thing of trunk parts alone (its crown is another piece of the model) is no tree a fill plants: bare poles on the blocked cells
+                if kind == 'tree' and parts and all(_is_trunk(p) for p in parts):
+                    continue
                 if parts:
                     out.append((name, t if len(parts) == len(t['parts']) else dict(t, parts=parts)))
     return out
@@ -3453,6 +3557,7 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
         return any(walkable(fm, x + a, z + b) for a in (-1, 0, 1) for b in (-1, 0, 1) if a or b)
 
     mound_key = {}      # cell -> the source rock (its first part's key) of the mound stood on it
+    mound_turn = {}      # cell -> the quarter-turns of the mound stood on it (D-1282)
 
     def round_(x, z, edge_only=False):
         """The source rocks of the mounds already stood on the cells round (x, z): the 8 cells, or the 4 that share an edge."""
@@ -3510,7 +3615,18 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                         ky = kyv
                         break
                 mound_key[(x, z)] = key
-                return n, t, k, ky
+                # D-1282 (stone-rows-turn): and the turn: a quarter-turn about its middle, by the cell's hash, that no cell sharing an edge has (two of the four are placed before
+                # a cell: one is always free), the next of the four where the turned rock would stand on a cell one walks on
+                lent = [mound_turn[c_] for c_ in ((x - 1, z), (x + 1, z), (x, z - 1), (x, z + 1)) if c_ in mound_turn]
+                first = (cell_hash(x, z) * 2654435761 >> 15) % 4
+                quarter, turned = 0, t
+                for q_ in sorted((q_ for q_ in range(4) if q_ not in lent), key=lambda q_: (q_ - first) % 4):
+                    cand = turn_thing(t, q_)
+                    if q_ == 0 or not blocks_walk(fm, cand, x, z, k, ground, taken, ways, ky):
+                        quarter, turned = q_, cand
+                        break
+                mound_turn[(x, z)] = quarter
+                return n, turned, k, ky, quarter
         return None
 
     for z, row in enumerate(fm['tiles']):
@@ -3527,11 +3643,11 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
             if (x, z) in mound and kind == 'rock':
                 mounded = place_mound(x, z)
                 if mounded is not None:
-                    name, t, k, ky = mounded
+                    name, t, k, ky, quarter = mounded
                     add_taken(fm, t, x, z, k, ground, taken, ways, ky)
                     p = t['parts'][0]
                     out.append(dict(cell=[x, z], kind=kind, scale=k, stretch=round(ky, 3), mound=True, shrunk=False, intrudes=0, source=dict(
-                        model=name, group=p['key'][0], first=p['key'][1], at=[round(t['centre'][0], 2), round(t['centre'][1], 2)],
+                        model=name, group=p['key'][0], first=p['key'][1], at=[round(t['centre'][0], 2), round(t['centre'][1], 2)], turn=quarter * 90,
                         parts=[list(q['key']) for q in t['parts']],
                         low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3))))
                     continue
@@ -3602,6 +3718,11 @@ def has_a_body(p):
 
 
 LOW_HIGH = 0.5      # plain-blocks: a low thing is at most this high (tiles) at the scale it stands at
+TOY_SCALE = 0.5      # a low thing shrunk below this to fit its cell is a toy: the cell takes the made-by-rule hedge instead
+MADE_HEDGE = 'made:hedge'      # the `source.model` of that hedge
+RUN_HIGH = 1.0      # a thing taken once across a run of blocked cells keeps its own size: a hedge may be this high
+RUN_SLACK = 0.25      # a thing may stand this much (cells) longer than its run, over the run's end cells' edges
+RUN_MIN = 3      # the shortest run (an odd number of cells in a line) a whole thing is taken across
 LOW_CHOICES = 4      # plain-blocks: the nearest low things that fit; the cell's place in its 2 x 2 block names one (as the mounds do)
 
 
@@ -3676,12 +3797,55 @@ class LowFills:
             if pick[3] in near:
                 pick = next((f for f in fits if f[3] not in near), pick)
             n, t, k, key = pick
+            if k < TOY_SCALE:
+                # R15 (D-1313): a cell whose bush would be shrunk to a toy takes the made-by-rule hedge instead: a block of the cell's size (import_letsgo_rooms.hedge_piece)
+                self.keyed[(x, z)] = key
+                return dict(cell=[x, z], kind=kind, scale=1.0, shrunk=False, intrudes=0, low=True, source=dict(
+                    model=MADE_HEDGE, made='hedge', group=0, first=0, at=[0.0, 0.0], parts=[[0, 0]], low=0.0))
             self.keyed[(x, z)] = key
             p = t['parts'][0]
             return dict(cell=[x, z], kind=kind, scale=k, shrunk=False, intrudes=0, low=True, source=dict(
                 model=n, group=p['key'][0], first=p['key'][1], at=[round(t['centre'][0], 2), round(t['centre'][1], 2)],
                 parts=[list(q['key']) for q in t['parts']],
                 low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3), **({'slice': True} if t.get('slice') else {})))
+        return None
+
+    def pick_run(self, cells, kind):
+        """vermilion-quay-wedge (R15, D-1313): a run of neighbouring blocked cells in a line (`cells`, ordered along it, `axis` the same x or the same z) takes a thing of the
+        map's own ONCE across the whole run at its own size (never one shrunk copy a cell). The longest odd window of the run (at least RUN_MIN cells) that holds a
+        thing at scale 1, at most RUN_HIGH high, whose length lies along the run and whose width fits one cell, standing on no cell one walks on: the fill record of the
+        window's middle cell, and the window's cells. None when none fits."""
+        fm = self.fm
+        n = len(cells)
+        if n < RUN_MIN:
+            return None
+        along = 0 if cells[0][1] == cells[-1][1] else 1
+        for length in range(n if n % 2 else n - 1, RUN_MIN - 1, -2):
+            for start in range(0, n - length + 1):
+                window = cells[start:start + length]
+                x, z = window[length // 2]
+                for pool in self._tiers():
+                    order = {}
+                    for nm, _ in pool:
+                        order.setdefault(nm, len(order))
+                    first = 'fence' if kind == 'fence' else 'rock'
+                    ranked = sorted(pool, key=lambda s: (s[1]['kind'] != first, order[s[0]], math.hypot(s[1]['centre'][0] - x, s[1]['centre'][1] - z)))
+                    for nm, t in ranked:
+                        xs = [v for q in t['parts'] for v in (q['bbox'][0], q['bbox'][1])]
+                        zs = [v for q in t['parts'] for v in (q['bbox'][2], q['bbox'][3])]
+                        wx, wz = max(xs) - min(xs), max(zs) - min(zs)
+                        long_side, short_side = (wx, wz) if along == 0 else (wz, wx)
+                        high = _thing_high(t, 1.0)
+                        if long_side <= 1.0 + 1e-9 or long_side > length + RUN_SLACK or short_side > 1.0 + RUN_SLACK or high <= 0 or high > RUN_HIGH + 1e-9:
+                            continue
+                        if blocks_walk(fm, t, x, z, 1.0, self.ground, {}, self.ways, 1.0, 1):
+                            continue
+                        p = t['parts'][0]
+                        self.keyed[(x, z)] = p['key']
+                        return window, dict(cell=[x, z], kind=kind, scale=1.0, shrunk=False, intrudes=0, low=True, source=dict(
+                            model=nm, group=p['key'][0], first=p['key'][1], at=[round(t['centre'][0], 2), round(t['centre'][1], 2)],
+                            parts=[list(q['key']) for q in t['parts']],
+                            low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3), **({'slice': True} if t.get('slice') else {})))
         return None
 
 

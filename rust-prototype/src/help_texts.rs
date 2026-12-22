@@ -7,7 +7,6 @@ pub const HELP_TEXT_ABOUT_THIS_GAME: &str = r#"About this game"#;
 pub const HELP_TEXT_TYPE_MATCHUP_LIST: &str = r#"Type Matchup List"#;
 pub const HELP_TEXT_EXIT: &str = r#"EXIT"#;
 pub const HELP_TEXT_CANCEL: &str = r#"CANCEL"#;
-pub const HELP_TEXT_TRY_DOING_IT_ON_YOUR_OWN: &str = r#"じぶんの ちからで やってみよう！"#;
 pub const HELP_TEXT_DESC_WHAT_SHOULD_I_DO: &str = r#"Select to obtain hints for getting\nover challenging situations."#;
 pub const HELP_TEXT_DESC_HOW_DO_I_DO_THIS: &str = r#"Detailed instructions are given for\nvarious operations."#;
 pub const HELP_TEXT_DESC_WHAT_DOES_THIS_TERM_MEAN: &str = r#"Detailed descriptions are given for\nterms that appear in the game."#;

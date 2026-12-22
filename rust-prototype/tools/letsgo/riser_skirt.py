@@ -245,6 +245,10 @@ class Map:
     def ground(self, x, z):
         return terrain.sample(self.res, self.grid, x, z)
 
+    def on_map(self, x, z):
+        cx, cz = area_rules.cell_of(x, z)
+        return 0 <= cz < len(self.tiles) and 0 <= cx < len(self.tiles[0])
+
     def tile(self, x, z):
         cx, cz = area_rules.cell_of(x, z)
         if 0 <= cz < len(self.tiles) and 0 <= cx < len(self.tiles[0]):
@@ -259,14 +263,16 @@ class Map:
         return (int(math.floor((x + 0.5) * self.res)), int(math.floor((z + 0.5) * self.res))) in self.holes
 
     def foot(self, x, z, below):
-        """The highest ground under (x, z) that is under `below`: a plate's, else the height grid's; None when neither is."""
+        """The highest ground under (x, z) that is under `below`: a plate's, else the height grid's; None when neither is. Where a plate lies under it, the grid
+        counts only over a cell the game fills itself: on a cliff the grid is the walked slope, which no sheet draws (Route 4: it stood 0.1 under a rim whose
+        drawn foot is 1.5 lower, the rim read as a small step, got no skirt and the sky showed between the sheets)."""
         best = None
         for t in self.index.at(x, z):
             h = _height_at(t, x, z)
             if h is not None and h <= below and (best is None or h > best):
                 best = h
         g = self.ground(x, z)
-        if g <= below and (best is None or g > best):
+        if g <= below and (best is None or (g > best and (self.is_hole(x, z) or not self.on_map(x, z)))):
             best = g
         return best
 
@@ -313,7 +319,12 @@ class Map:
             if bx0 - 0.1 <= p[0] <= bx1 + 0.1 and bz0 - 0.1 <= p[1] <= bz1 + 0.1:
                 return 'door', foot
         if self.is_hole(*p) or self.is_hole(p[0] + n[0] * HOLE_NEAR, p[1] + n[1] * HOLE_NEAR):
-            return 'game ground', foot
+            # The game draws its own ground here, at the height grid. A rim a step or less over it needs no wall; one that stands more over it (Route 4's shelves
+            # beside the cave gate: up to a tile) leaves a gap between rim and fill that a ray passes through under the plate, so it is open down to the fill.
+            fill = self.ground(p[0] + n[0] * HOLE_NEAR, p[1] + n[1] * HOLE_NEAR)
+            if y - fill <= CENTRE_STEP or y - fill > MAX_DROP:
+                return 'game ground', foot
+            foot = fill
         inner = (p[0] - n[0] * 0.5, p[1] - n[1] * 0.5)
         if area_rules.cell_of(*inner) in self.warps or (self.walkable(*inner) and self.ground(*inner) <= y - WAY_UNDER):
             return 'way under', foot

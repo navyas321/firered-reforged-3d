@@ -2350,11 +2350,25 @@ impl Player {
                 let shown = (f64::from(*amount) * f64::from(prize_count_share(self.t / PRIZE_COUNT_SECS))).round() as u32;
                 self.prize_line = format!("{before}{}{after}", firered_native_prototype::money(shown).trim_start_matches(POKE_DOLLAR));
                 let counted = self.t >= PRIZE_COUNT_SECS;
-                if *waits { a_or_b && counted } else { counted && self.printed() }
+                if *waits {
+                    // TextPrinterWaitWithDownArrow: the press that passes the page plays SE_SELECT (text.c 560-563).
+                    if a_or_b && counted {
+                        self.sounds.push(Ask::Hook("menu.confirm"));
+                    }
+                    a_or_b && counted
+                } else {
+                    counted && self.printed()
+                }
             }
             // A page FireRed's text waits on: only a NEW press passes it, one page a press (FireRed's text printer waits for
             // JOY_NEW(A_BUTTON | B_BUTTON), text.c TextPrinterWaitWithDownArrow: a held button passes nothing).
-            Beat::Page(..) => a_or_b,
+            Beat::Page(..) => {
+                // The press that passes a page plays SE_SELECT (text.c 560-563, 578-581).
+                if a_or_b && self.printed() {
+                    self.sounds.push(Ask::Hook("menu.confirm"));
+                }
+                a_or_b
+            }
             // Cmd_drawlvlupbox states 6 and 8: a new press draws page 2, the next closes the window (SE_SELECT each).
             Beat::LevelUp { .. } => {
                 if confirm {
@@ -3106,6 +3120,31 @@ pub(crate) mod tests {
         assert!(firered_native_prototype::sound_hooks::lookup("level.full").is_some());
     }
 
+    /// AUDIO-CENSUS must-fix 3 in battle (text.c 560-581): the press that passes a page plays SE_SELECT, once; a press while the page still
+    /// prints (it only speeds it up) and a held button play none.
+    #[test]
+    fn the_press_that_passes_a_page_plays_the_select_sound_once() {
+        let mut p = Player::default();
+        p.text_speed = Some(1);
+        p.begin(vec![Beat::Page("PIKACHU used GROWL!".into(), true), Beat::Page("The foe's ATTACK fell!".into(), false)]);
+        let select = |p: &mut Player| std::mem::take(&mut p.sounds).into_iter().filter(|a| *a == Ask::Hook("menu.confirm")).count();
+        p.step(1. / 60., true, false);
+        assert_eq!(select(&mut p), 0, "a press while the page prints only speeds it up");
+        for _ in 0..600 {
+            if p.printed() {
+                break;
+            }
+            p.step(1. / 60., false, false);
+        }
+        assert!(p.printed());
+        for _ in 0..30 {
+            p.step(1. / 60., false, true);
+        }
+        assert_eq!(select(&mut p), 0, "a held button passes nothing and plays nothing");
+        p.step(1. / 60., true, false);
+        assert_eq!(select(&mut p), 1, "the press that passes the page");
+    }
+
     /// Cmd_drawlvlupbox: a level gained puts the window up with the gains, each new press turns it to the new stats and then closes it,
     /// and the turn goes on only after the second press (a held button passes none).
     #[test]
@@ -3169,6 +3208,8 @@ fainted!".into(), id: None },
             asked.extend(std::mem::take(&mut p.sounds));
         }
         assert!(p.choosing(), "the turn played to its end");
+        // the helper presses every button the player would: the pages it passes play SE_SELECT (their own test), not what these tests are about
+        asked.retain(|a| *a != Ask::Hook("menu.confirm"));
         asked
     }
     /// The sounds an opening asks for, played to its buttons.
@@ -3182,6 +3223,8 @@ fainted!".into(), id: None },
             asked.extend(std::mem::take(&mut p.sounds));
         }
         assert!(p.choosing());
+        // the helper presses every button the player would: the pages it passes play SE_SELECT (their own test), not what these tests are about
+        asked.retain(|a| *a != Ask::Hook("menu.confirm"));
         asked
     }
 

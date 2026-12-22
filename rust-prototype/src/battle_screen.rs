@@ -68,6 +68,9 @@ pub(super) struct Screen {
     auto_turn: Option<u32>,
     /// B-2 (R-2 D-7): a double battle's choices of the turn, in the order FireRed asks them (battle_main.c 3097-3390).
     pub double_pick: Option<DoublePick>,
+    /// The sounds the player's own presses made since the sound system last took them (FireRed's SE_SELECT on every cursor move and choice of the
+    /// battle's menus, battle_controller_player.c 227-788; the BAG's own cursor and pocket sounds, item_menu.c): hooks of sound_hooks.rs.
+    pub sounds: Vec<&'static str>,
 }
 
 /// A double battle's choices for one turn: battler 0 first, then battler 2 (who may go back to 0 with B), each a move and, for a
@@ -384,6 +387,7 @@ impl Screen {
             baton_turn: None,
             auto_turn: None,
             double_pick: None,
+            sounds: Vec::new(),
             team: None,
             summary_of: None,
             switch_to: None,
@@ -1049,6 +1053,49 @@ impl Screen {
             }
             Ok(()) => {}
         }
+    }
+    /// Which of the battle's menus are open, and what each has selected, as two texts: the shape (which menus), and the cursors. The BAG's
+    /// pocket is told apart, for it has its own sound (item_menu.c: SE_BAG_POCKET against SE_BAG_CURSOR).
+    pub(super) fn selection(&self) -> (String, String, usize) {
+        let shape = format!(
+            "{}{}{}{}{}{}",
+            u8::from(self.use_next.is_some()),
+            u8::from(self.learn.front().is_some_and(|a| a.confirm.is_some())),
+            u8::from(!self.learn.is_empty()),
+            u8::from(self.item_move.is_some()),
+            u8::from(self.team.is_some()),
+            u8::from(self.bag.is_some())
+        );
+        let cursors = format!(
+            "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
+            self.use_next.as_ref().map(|u| u.cursor),
+            self.learn.front().map(|a| (a.cursor, a.confirm)),
+            self.item_move.as_ref().map(|m| m.cursor),
+            self.team.as_ref().map(|t| t.cursor),
+            self.bag.as_ref().map(|b| b.cursors),
+            self.double_pick.as_ref().and_then(|p| p.aiming.as_ref()).map(|(_, c, _)| *c)
+        );
+        (shape, cursors, self.bag.as_ref().map_or(0, |b| b.pocket))
+    }
+    /// The sounds the battle's menus owe this frame: the player's choices (`asked`) and, while the same menus are open, a moved cursor (SE_SELECT) or
+    /// a changed pocket of the BAG (SE_BAG_POCKET) or row (SE_BAG_CURSOR). `seen` is what the last frame had.
+    pub(super) fn heard(&mut self, seen: &mut (String, String, usize)) -> Vec<&'static str> {
+        let mut out = std::mem::take(&mut self.sounds);
+        let now = self.selection();
+        if now.0 == seen.0 {
+            if self.bag.is_some() && now.2 != seen.2 {
+                out.push("bag.pocket");
+            } else if now.1 != seen.1 {
+                out.push(if self.bag.is_some() { "bag.cursor" } else { "menu.cursor" });
+            }
+        }
+        *seen = now;
+        out
+    }
+    /// The player's own press of a button or key: the choice is heard (SE_SELECT), then the action is taken. Automatic actions (a locked move) use `act`.
+    pub(super) fn asked(&mut self, action: Action, session: &mut super::persistence::Session) {
+        self.sounds.push("menu.confirm");
+        self.act(action, session);
     }
     pub(super) fn act(&mut self, action: Action, session: &mut super::persistence::Session) {
         self.error.clear();
@@ -1969,7 +2016,7 @@ pub(super) fn controls(
             }
         }
         if let Some(yes) = chosen {
-            screen.act(Action::UseNext(yes), &mut session);
+            screen.asked(Action::UseNext(yes), &mut session);
         }
     } else if screen.learn.front().is_some_and(|a| a.confirm.is_some()) {
         // "Forget <MOVE>?": 1 YES, 2 NO; left and right with Space (D-pad and A); Shift or Esc (B) is NO.
@@ -1991,7 +2038,7 @@ pub(super) fn controls(
             }
         }
         if let Some(yes) = chosen {
-            screen.act(Action::UseNext(yes), &mut session);
+            screen.asked(Action::UseNext(yes), &mut session);
         }
     } else if !screen.learn.is_empty() {
         const DIGITS: [KeyCode; 5] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5];
@@ -2016,7 +2063,7 @@ pub(super) fn controls(
             }
         }
         if let Some(choice) = chosen {
-            screen.act(Action::Forget(choice), &mut session);
+            screen.asked(Action::Forget(choice), &mut session);
         }
     } else if let Some(pick) = screen.item_move.clone() {
         // A PP item's move (0.10.0 S-7): 1-4 choose it, 5 or Shift cancels; or arrows and Space.
@@ -2035,7 +2082,7 @@ pub(super) fn controls(
         }
         let _ = pick;
         if let Some(choice) = chosen {
-            screen.act(Action::Forget(choice), &mut session);
+            screen.asked(Action::Forget(choice), &mut session);
         }
     } else if let Some(team) = screen.team.clone() {
         let len = session.state.party.len().max(1);
@@ -2075,7 +2122,7 @@ pub(super) fn controls(
             return;
         }
         if let Some(slot) = chosen {
-            screen.act(Action::Slot(slot), &mut session);
+            screen.asked(Action::Slot(slot), &mut session);
         }
     } else if screen.bag.is_some() {
         // The BAG (CH-1): 1-6 use the item on that row of the page, up and down move through the pocket's list, left and
@@ -2107,9 +2154,9 @@ pub(super) fn controls(
             }
         }
         if keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::ShiftLeft) {
-            screen.act(Action::BagBack, &mut session);
+            screen.asked(Action::BagBack, &mut session);
         } else if let Some(i) = chosen {
-            screen.act(Action::BagItem(i), &mut session);
+            screen.asked(Action::BagItem(i), &mut session);
         }
         if let Some(b) = screen.bag.as_ref() {
             screen.bag_memory = b.remembered();
@@ -2125,7 +2172,7 @@ pub(super) fn controls(
             battle_key(&keys, &screen)
         };
         if let Some(a) = action {
-            screen.act(a, &mut session);
+            screen.asked(a, &mut session);
         }
     }
     for (interaction, action, mut color) in &mut interactions {
@@ -2135,7 +2182,7 @@ pub(super) fn controls(
             _ => super::ui_tokens::BATTLE_BUTTON,
         };
         if *interaction == Interaction::Pressed {
-            screen.act(*action, &mut session);
+            screen.asked(*action, &mut session);
         }
     }
 }
@@ -3976,6 +4023,32 @@ mod tests {
 
     /// A new game's session (nothing on disk) with the quick start's starter `choice` (0 BULBASAUR, 1 CHARMANDER, 2
     /// SQUIRTLE), or none.
+    /// AUDIO-CENSUS must-fix 4 and 11: FireRed plays SE_SELECT on every choice and cursor move of the battle's menus, and the BAG its own
+    /// SE_BAG_CURSOR and SE_BAG_POCKET (item_menu.c 681, 1134). A menu opening or closing is not a move.
+    #[test]
+    fn the_battles_menus_sound_a_choice_and_a_moved_cursor_and_the_bag_its_own() {
+        use super::*;
+        let mut s = session(Some(0));
+        let mut screen = Screen::practice(&s).unwrap();
+        let mut seen = screen.selection();
+        assert!(screen.heard(&mut seen).is_empty(), "nothing pressed, nothing heard");
+        screen.asked(Action::Move(0), &mut s);
+        assert_eq!(screen.heard(&mut seen), ["menu.confirm"], "a choice");
+        assert!(screen.heard(&mut seen).is_empty(), "heard once");
+        screen.bag = Some(BagPick::default());
+        assert!(screen.heard(&mut seen).is_empty(), "the bag opening is not a cursor move");
+        screen.bag.as_mut().unwrap().cursors[0] = 1;
+        assert_eq!(screen.heard(&mut seen), ["bag.cursor"]);
+        screen.bag.as_mut().unwrap().pocket = 2;
+        assert_eq!(screen.heard(&mut seen), ["bag.pocket"]);
+        screen.bag = None;
+        assert!(screen.heard(&mut seen).is_empty(), "the bag closing");
+        screen.team = Some(TeamPick { forced: false, cursor: 0, note: None, baton: None, item: None });
+        assert!(screen.heard(&mut seen).is_empty());
+        screen.team.as_mut().unwrap().cursor = 1;
+        assert_eq!(screen.heard(&mut seen), ["menu.cursor"], "the party chooser's cursor");
+    }
+
     fn session(choice: Option<usize>) -> super::super::persistence::Session {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "pallet");

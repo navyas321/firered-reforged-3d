@@ -17,8 +17,29 @@ def paving_kind(name, cave=False):
     return scenery_kinds.is_ground(name, cave) and scenery_kinds.kind(name, cave) in ('paving', 'rock')
 
 
-def layers(m, root, width, height, res, offset=0.0, cave=False):
-    """Per sample (a grid of rows) None, or (lowest, highest, paving only): the heights (+ `offset`) of the up-facing ground faces of the model over the
+def lawn_kind(name, cave=False):
+    """lawn-holes-laid (D-1313's Cerulean rule): a ground material that is lawn or a path's soil (the blended grass-and-soil ground), never paving or rock."""
+    return scenery_kinds.is_ground(name, cave) and scenery_kinds.kind(name, cave) == 'ground'
+
+
+def either_kind(name, cave=False):
+    """Paving, stone, lawn or soil: what a laid hole may lay."""
+    return paving_kind(name, cave) or lawn_kind(name, cave)
+
+
+def merge_lays(*lays):
+    """The `lay` of gf2glb.convert for several laid kinds at once (None for none): their squares together, a face of any of their kinds, the first height that is not None."""
+    lays = [l for l in lays if l]
+    if not lays:
+        return None
+    if len(lays) == 1:
+        return lays[0]
+    return dict(squares=[q for l in lays for q in l['squares']], ground=lambda name: any(l['ground'](name) for l in lays), up=lays[0]['up'],
+                y=lambda x, z: next((v for v in (l['y'](x, z) for l in lays) if v is not None), None))
+
+
+def layers(m, root, width, height, res, offset=0.0, cave=False, kind=None):
+    """Per sample (a grid of rows) None, or (lowest, highest, `kind` only, paving by default): the heights (+ `offset`) of the up-facing ground faces of the model over the
     sample (the faces `terrain.stood_on` reads) and whether every one of them is paving or stone."""
     tx, tz, s = root
     W, H = width * res, height * res
@@ -35,7 +56,7 @@ def layers(m, root, width, height, res, offset=0.0, cave=False):
             name = m['materials'][poly['material']]['name'] or ''
             if not terrain.is_ground(name, cave) or terrain._statue(m, grp, name):
                 continue
-            kind_ok = paving_kind(name, cave)
+            kind_ok = (kind or paving_kind)(name, cave)
             f = poly['faces']
             for t in range(0, len(f) - 2, 3):
                 if f[t] in fill:
