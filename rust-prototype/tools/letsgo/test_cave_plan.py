@@ -92,7 +92,10 @@ def test_the_laid_floor_has_one_face_a_sample_and_every_step_is_closed(tmp_path)
             if y is not None and p['kind'][(i // 4, j // 4)] != 'shaft':
                 assert len(over(x, z)) == 1 and abs(next(iter(over(x, z))) - y) <= 0.004, (i, j, y, over(x, z))
     for c in bottoms:
-        assert over(c[0] + 0.02, c[1] + 0.01) == {round(p['height'][p['level'][c]] - 0.9, 3)}, 'a shaft and a pit have a bottom and no top'
+        level = p['height'][p['level'][c]]
+        assert over(c[0] + 0.02, c[1] - 0.31) == {round(level - 0.9, 3)}, 'a shaft and a pit have a bottom and no top there'
+        if p['kind'][c] == 'shaft':
+            assert level in {round(y, 3) for y in over(c[0] + 0.02, c[1] + 0.07)}, 'the floor goes on under the feet of one who stands on the ladder cell'
     edge = lambda a, b: tuple(sorted((tuple(round(v, 3) for v in a), tuple(round(v, 3) for v in b))))
     count = {}
     for mat, t_ in tris:
@@ -107,10 +110,27 @@ def test_the_laid_floor_has_one_face_a_sample_and_every_step_is_closed(tmp_path)
             x0, z0 = i / 4 - 0.5, j / 4 - 0.5
             for side, a, b in (((0, -1), (x0, z0), (x0 + .25, z0)), ((0, 1), (x0, z0 + .25), (x0 + .25, z0 + .25)),
                                ((-1, 0), (x0, z0), (x0, z0 + .25)), ((1, 0), (x0 + .25, z0), (x0 + .25, z0 + .25))):
+                if p['kind'].get(((i + side[0]) // 4, (j + side[1]) // 4)) == 'shaft':
+                    continue      # the shaft's opening splits these sides at its own line
                 if count.get(edge((a[0], y, a[1]), (b[0], y, b[1])), 0) < 2 and ((i // 4, j // 4), side) not in wet:
                     loose.append((i, j, side))
     assert not loose, loose[:8]
     assert {mat for mat, t_ in tris if up(t_) and mat.startswith('sevii_floor')} and {mat for mat, t_ in tris if not up(t_)} == {'sevii_wall'}
+
+
+def test_a_ladder_never_stands_where_one_stands():
+    """D-1353: RED's body, a box 0.5 wide round the ladder cell's middle and 1.6 high, meets no part of the ladder, and there is floor under his feet."""
+    fm = made_up()
+    p = cave_plan.plan(fm)
+    cell = p['ladders'][0]
+    width, depth = 0.83, 0.51      # stand_in.LADDER_SIZE
+    x, z = cave_plan.ladder_place(cell, depth)
+    assert z <= cell[1] - 0.5, 'on the north edge'
+    assert z + depth / 2 < cell[1] - 0.25, 'clear of the body'
+    assert abs(x - cell[0]) < 1e-9 and width < 1.0
+    going_up = cave_plan.plan(fm, up=[cell])
+    assert going_up['kind'][cell] == 'floor' and cell in going_up['top'], 'a ladder that only goes up has no opening'
+    assert cave_plan.ladder_place(cell, depth) == (x, z)
 
 
 def test_no_order_of_flights_and_ledges_contradicts_itself_in_fireReds_caves():

@@ -15,6 +15,8 @@ FLIGHT_CLIMB, FLIGHT_SET = 0.5, 1.0      # a flight's north level stands this fa
 LEDGE_CLIMB, LEDGE_SET = 0.25, 0.5       # the same for a ledge's upper side
 KEPT_SHARE, KEPT_TOL = 0.9, 0.05         # a level this share of whose cells Let's Go draws whole this near its height keeps that floor there
 SIDES = ((0, -1), (1, 0), (0, 1), (-1, 0))
+OPENING_END = -0.1        # D-1353: a ladder's opening is the north part of its cell and ends this far north of the cell's middle
+BODY_HALF = 0.25          # half the width of the body standing on a ladder's cell, which the ladder never meets
 
 
 class CavePlanError(Exception):
@@ -147,11 +149,20 @@ def heights(fm, level, count, asked, hint=None):
     raise CavePlanError(f"{fm.get('id')}: the flights and ledges ask for a level above itself: {asked}")
 
 
-def plan(fm, hint=None, own=None):
+def ladder_place(cell, depth):
+    """(x, z) of the middle of a ladder `depth` deep on `cell`: on the north edge of the cell (of its opening), and north of the body that stands there (D-1353)."""
+    return float(cell[0]), round(min(cell[1] - 0.5, cell[1] - BODY_HALF - 0.01 - depth / 2), 3)
+
+
+def plan(fm, hint=None, own=None, up=()):
     """The floor of one cave: dict(kind, level, height, top, kept). `hint(x, z)`: the model's floor height at a cell's middle, or None. `own(x, z, y)`:
     whether the model draws that cell whole within KEPT_TOL of y. `top`: {cell: (the height at its north edge, at its south edge)} for every cell that
     has a top (rock, water, a shaft and a pit have none). `kept`: the cells that keep the model's floor, on the cell lines."""
     kind = kinds(fm)
+    ladders = sorted(c for c, k in kind.items() if k == 'shaft')
+    for c in ladders:      # a ladder that only goes up has no opening: its cell is floor
+        if c in set(up):
+            kind[c] = 'floor'
     level, count = levels(fm, kind)
     height = heights(fm, level, count, order(fm, kind, level), hint)
     top = {c: (height[n], height[n]) for c, n in level.items() if kind[c] not in ('shaft', 'pit')}
@@ -184,7 +195,7 @@ def plan(fm, hint=None, own=None):
             whole = [c for c in flat if own(c[0], c[1], height[n])]
             if flat and len(whole) >= KEPT_SHARE * len(flat):
                 kept |= set(whole)
-    return dict(kind=kind, level=level, height=height, top=top, kept=kept)
+    return dict(kind=kind, level=level, height=height, top=top, kept=kept, ladders=ladders)
 
 
 def row_maps(world):
@@ -253,7 +264,9 @@ def faces(fm, p, rock=None, made=False):
         if k in ('shaft', 'pit', 'thin ice') and c in p['level']:
             bottom[c] = round(p['height'][p['level'][c]] - stand_in.SHAFT_DEPTH, 3)
     for c, y in sorted(bottom.items()):
-        add('floor' if kind[c] == 'shaft' else 'wall2', [(c[0] + dx, y, c[1] + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
+        if kind[c] == 'shaft':
+            continue
+        add('wall2', [(c[0] + dx, y, c[1] + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
     for j in range(h * RES):
         for i in range(w * RES):
             y, c = grid[j][i], (i // RES, j // RES)
@@ -265,7 +278,11 @@ def faces(fm, p, rock=None, made=False):
                 n = (i + dx, j + dz)
                 q = (n[0] // RES, n[1] // RES)
                 ny = at(*n)
-                if ny is not None:
+                if kind.get(q) == 'shaft' and q in p['level']:      # the shaft's own faces close its opening; over its floor the two meet
+                    level_y = p['height'][p['level'][q]]
+                    if y - level_y > 1e-6:
+                        upright('wall', i, j, side, level_y, y)
+                elif ny is not None:
                     if y - ny > 1e-6 or (q in p['kept'] and ny - y > 1e-6):
                         upright('wall', i, j, side, ny, y)
                 elif q in bottom:
@@ -280,6 +297,21 @@ def faces(fm, p, rock=None, made=False):
                         flat('floor', i + dx * s_, j + dz * s_, y)
                     over = rock(c[0], c[1], side) if rock else None
                     upright('wall', i, j, side, y, over if over is not None and over > y else y + wall_height, out_by=FOOT_REACH)
+    for c, low in sorted(bottom.items()):
+        if kind[c] != 'shaft':
+            continue
+        cx, cz = c
+        y, end = p['height'][p['level'][c]], round(cz + OPENING_END, 3)
+        xs = [cx - 0.5 + k / RES for k in range(RES + 1)]
+        for x0, x1 in zip(xs, xs[1:]):
+            for z0, z1 in ((end, cz), (cz, cz + 0.25), (cz + 0.25, cz + 0.5)):       # the floor goes on over the south part
+                add('floor', [(x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1)])
+            add('floor', [(x0, low, cz - 0.5), (x1, low, cz - 0.5), (x1, low, end), (x0, low, end)])       # the opening's bottom
+            add('wall', [(x1, low, cz - 0.5), (x0, low, cz - 0.5), (x0, y, cz - 0.5), (x1, y, cz - 0.5)])      # its north side, facing south
+            add('wall', [(x0, low, end), (x1, low, end), (x1, y, end), (x0, y, end)])                          # its south side, under the floor's edge
+        for z0, z1 in ((cz - 0.5, cz - 0.25), (cz - 0.25, end)):
+            add('wall', [(cx - 0.5, low, z0), (cx - 0.5, low, z1), (cx - 0.5, y, z1), (cx - 0.5, y, z0)])
+            add('wall', [(cx + 0.5, low, z1), (cx + 0.5, low, z0), (cx + 0.5, y, z0), (cx + 0.5, y, z1)])
     lowest = min([v for row in grid for v in row if v is not None] + list(bottom.values()) + [0.0])
     add('top', [(-0.5, round(lowest - UNDER, 3), -0.5), (-0.5, round(lowest - UNDER, 3), h - 0.5), (w - 0.5, round(lowest - UNDER, 3), h - 0.5),
                 (w - 0.5, round(lowest - UNDER, 3), -0.5)])
