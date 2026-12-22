@@ -6568,7 +6568,31 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
                 out[along] = p[along] + shift
                 return tuple(out)
             return laid_tris(got, carry)
-        tris = [t for i, got in of_part.items() for t in placed(i, got)]
+        def clear(got, side=side, cell_edge=cell_edge):
+            """rooms-people: a thing of a side that reaches into the cell where FireRed's person stands goes back to that cell's edge (narrower), never the
+            person: the Centers' shelf behind the receptionist, a bed under a man, a house's shelf through a woman."""
+            axis, deep = (2, 1) if side == "N" else (0, 0)
+            pts = [t[2][0][v] for t in got for v in t[1]]
+            lo, hi = [min(q[k] for q in pts) / UNIT for k in range(3)], [max(q[k] for q in pts) / UNIT for k in range(3)]
+            floor = FLOOR_Y / UNIT
+            for who in people:
+                off = cell_edge - 1 - who[deep] if side == "E" else who[deep] - cell_edge
+                along = who[1 - deep]
+                limit = who[deep] + (0.8 if side == "E" else 0.2)
+                if not (0 <= off <= 1 and lo[2 - axis] < along + 0.8 and hi[2 - axis] > along + 0.2 and lo[1] < floor + 1.5 and hi[1] > floor + 0.2):
+                    continue
+                if (lo[axis] >= limit) if side == "E" else (hi[axis] <= limit):
+                    continue
+                keep = max if side == "E" else min
+
+                def back(q, axis=axis, keep=keep, limit=limit):
+                    out = list(q)
+                    out[axis] = keep(q[axis], limit * UNIT)
+                    return tuple(out)
+                got = laid_tris(got, back)
+                lo[axis], hi[axis] = (max(lo[axis], limit), hi[axis]) if side == "E" else (lo[axis], min(hi[axis], limit))
+            return got
+        tris = [t for i, got in of_part.items() for t in (clear(placed(i, got)) if got else [])]
         if side == "N":
             length, ways = fx1 - fx0, [(x - fx0, x + 1 - fx0) for x, z in warps if z == fz0]
         else:
@@ -6907,6 +6931,31 @@ def walked_things(mdl, loose, outline, fr_box, walkable, held, seats, written, e
         placed.append((t["model"], shift))
         held = held | {(x, z) for x in range(int(x0 + shift[0] + 1e-6), int(x1 + shift[0] - 1e-6) + 1) for z in range(int(z0 + shift[1] + 1e-6), int(z1 + shift[1] - 1e-6) + 1)}
     return drawn
+
+
+def shut_door(mdl, texdir, dest, stem):
+    """rooms-shut-doors: one door of the room's own shutter (Silph Co.'s CARD KEY doors: a sheet between two posts), for the game to stand where a script
+    shuts a doorway: {"path", "along": the file's long floor axis, "width" along it, in cells}; None for a model with no shutter."""
+    lumps = []
+    for i, bone in enumerate(mdl.m["bones"]):
+        if bone["name"].startswith("shutter_"):
+            lumps += [lt for _, lt in (mdl.lumps(i) if hasattr(mdl, "lumps") else [(None, mdl.triangles([i]))])]
+    boxes = []
+    for tris in lumps:
+        pts = [t[2][0][v] for t in tris for v in t[1]]
+        boxes.append(([min(q[k] for q in pts) for k in range(3)], [max(q[k] for q in pts) for k in range(3)]))
+    sheets = [(lo, hi, k) for k, (lo, hi) in enumerate(boxes) if min(hi[0] - lo[0], hi[2] - lo[2]) <= 0.02 * UNIT and max(hi[0] - lo[0], hi[2] - lo[2]) >= 0.4 * UNIT]
+    if not sheets:
+        return None
+    lo, hi, _ = min(sheets, key=lambda s: (s[0][2], s[0][0]))
+    near = 0.3 * UNIT
+    door = [k for k, (a, b) in enumerate(boxes) if all(a[j] <= hi[j] + near and lo[j] <= b[j] + near for j in (0, 2))]
+    a = [min(boxes[k][0][j] for k in door) for j in range(3)]
+    b = [max(boxes[k][1][j] for k in door) for j in range(3)]
+    file = f"{stem}_shut.glb"
+    write_piece(mdl, texdir, [t for k in door for t in lumps[k]], os.path.join(dest, file), ((a[0] + b[0]) / 2, FLOOR_Y, (a[2] + b[2]) / 2))
+    along = "x" if b[0] - a[0] >= b[2] - a[2] else "z"
+    return {"path": "letsgo/rooms/" + file, "along": along, "width": round(max(b[0] - a[0], b[2] - a[2]) / UNIT, 3)}
 
 
 def make_rooms(run, rooms, log=print, announce=None):
@@ -8098,6 +8147,11 @@ def make_rooms(run, rooms, log=print, announce=None):
             if "quay" not in cache_quay:
                 cache_quay["quay"] = quay_room.sources(sys.modules[__name__], romfs, work, pier=room["quay"])
             quay_room.dress(entry, fr, plans[name], cache_quay["quay"], dest, name, log=log)
+        if own_room_named(name) and name.startswith("SilphCo_"):
+            door = shut_door(own, texdir, dest, stem)
+            if door:
+                entry["shut_door"] = door
+                log(f"rooms: {name}: the room's own shutter for the doorways a script shuts")
         ways = doorway_ways(fr, table, rooms_data["corrections"], name, dest, stem) if fr and not room.get("quay") else []      # (a quay hall draws its own way out)
         if ways:
             entry["extras"] = entry.get("extras", []) + ways

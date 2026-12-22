@@ -4152,6 +4152,8 @@ fn animate_piece(piece: &mut EntityCommands, art: &models::RoomPiece) {
 }
 fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, look: &models::RoomLook, plan: &firered_native_prototype::rooms::Plan) {
     use firered_native_prototype::rooms::{Class, Rect, Run, Side, WALL_HIGH};
+    // rooms-shut-doors: what a switch has opened is not drawn any longer.
+    let plan = &firered_native_prototype::gym_gates::as_opened(m, plan);
     let mut floor = Quads::default();
     // Design own rooms (O6, O7): the room's own floor and sides in place of the tiles and strips they cover, and its own things FireRed has no cell
     // for. FireRed's floor signs are drawn after the floor, over everything (the import makes no shell floor for a room that has them).
@@ -4170,6 +4172,22 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         };
         if let Some(cut) = cut_piece_of(at + origin(), Side::South, w, d, WALL_HIGH) {
             e.insert(cut);
+        }
+    }
+    // rooms-shut-doors: a doorway a script has shut across walked floor (Silph Co. before the CARD KEY): the room's own shutter, one to a cell across
+    // the way; a steel panel where the room has none (the League's doors).
+    for ([w, n, e, s], across_x) in firered_native_prototype::gym_gates::shut_doors(m) {
+        let (cells, mid) = if across_x { (w..=e, (n + s) as f32 / 2.) } else { (n..=s, (w + e) as f32 / 2.) };
+        for k in cells {
+            let at = if across_x { Vec3::new(k as f32, 0., mid) } else { Vec3::new(mid, 0., k as f32) };
+            if let (Some(scene), Some((_, along_x, width))) = (&look.shut_door, &look.shell.shut) {
+                let turn = Quat::from_rotation_y(if across_x == *along_x { 0. } else { std::f32::consts::FRAC_PI_2 });
+                let stretch = if *along_x { Vec3::new(1. / width, 1., 1.) } else { Vec3::new(1., 1., 1. / width) };
+                c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(at + origin()).with_rotation(turn).with_scale(stretch)));
+            } else {
+                let size = if across_x { Vec3::new(0.96, 1.2, 0.3) } else { Vec3::new(0.3, 1.2, 0.96) };
+                block(c, a, at + Vec3::Y * 0.6, size, STONE);
+            }
         }
     }
     for (scene, (_, at, turn, scale)) in look.extras.iter().zip(&look.shell.extras) {
@@ -5443,10 +5461,6 @@ fn spawn_scenery(
     // The Cinnabar Gym's quiz gates, from the map's cells now: a low red panel on each cell FireRed still blocks, floor once opened.
     for cell in firered_native_prototype::gym_gates::shut(map) {
         block(c, a, Vec3::new(cell.0 as f32, 0.3, cell.1 as f32), Vec3::new(0.96, 0.6, 0.96), RED);
-    }
-    // rooms-shut-doors: a door a script has shut across walked floor (Silph Co. before the CARD KEY), a steel panel until it opens.
-    for cell in firered_native_prototype::gym_gates::script_shut(map) {
-        block(c, a, Vec3::new(cell.0 as f32, 0.6, cell.1 as f32), Vec3::new(0.96, 1.2, 0.96), STONE);
     }
 
 }
@@ -7581,6 +7595,7 @@ mod tests {
             shell_floor: None,
             shell_sides: Vec::new(),
             extras: Vec::new(),
+            shut_door: None,
             pieces: HashMap::new(),
             panels: HashMap::new(),
             water: None,

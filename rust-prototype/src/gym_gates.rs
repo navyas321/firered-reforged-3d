@@ -43,9 +43,64 @@ pub fn script_shut(map: &Map) -> Vec<Cell> {
     cells.filter(|&c| map.shipped_walkable(c) && !map.terrain_walkable(c)).collect()
 }
 
+/// The shut cells as doors: each connected block is one, (west, north, east, south) and whether it stands across x (it bars the way north and south)
+/// rather than across z.
+pub fn shut_doors(map: &Map) -> Vec<([i32; 4], bool)> {
+    let mut left = script_shut(map);
+    let mut out = Vec::new();
+    while let Some(first) = left.pop() {
+        let mut block = vec![first];
+        let mut k = 0;
+        while k < block.len() {
+            let c = block[k];
+            let (near, far): (Vec<Cell>, Vec<Cell>) = left.iter().partition(|d| (d.0 - c.0).abs() + (d.1 - c.1).abs() == 1);
+            block.extend(near);
+            left = far;
+            k += 1;
+        }
+        let [w, n, e, s] = [block.iter().map(|c| c.0).min(), block.iter().map(|c| c.1).min(), block.iter().map(|c| c.0).max(), block.iter().map(|c| c.1).max()].map(Option::unwrap_or_default);
+        let open = |x: i32, z: i32| usize::from(map.terrain_walkable(Cell(x, z)));
+        let ns: usize = (w..=e).map(|x| open(x, n - 1) + open(x, s + 1)).sum();
+        let we: usize = (n..=s).map(|z| open(w - 1, z) + open(e + 1, z)).sum();
+        out.push(([w, n, e, s], ns >= we));
+    }
+    out
+}
+
+/// rooms-shut-doors: `plan` without what stood on cells FireRed ships shut and a switch has opened since (the Mansion's shutters and their shelves,
+/// the walls beside them): the plan reads the map as shipped, so they stayed drawn and were walked through. Stairs stay.
+pub fn as_opened(map: &Map, plan: &crate::rooms::Plan) -> crate::rooms::Plan {
+    let opened = |c: Cell| map.in_bounds(c) && !map.shipped_walkable(c) && map.terrain_walkable(c);
+    let mut out = plan.clone();
+    out.pieces.retain(|p| p.stairs.is_some() || p.cells.is_empty() || !p.cells.iter().all(|&c| opened(c)));
+    out.walls.retain(|b| {
+        let [x, z] = b.rect.centre();
+        !opened(Cell(x.round() as i32, z.round() as i32))
+    });
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The Pokemon Mansion's switch opens shutters that ship shut: nothing of the plan stays drawn on the cells it opens.
+    #[test]
+    fn nothing_stays_drawn_where_a_switch_has_opened() {
+        let world = crate::World::load(&crate::game_data("world.json")).unwrap();
+        let mut map = world.map("pokemon_mansion_1f").clone();
+        let plan = crate::rooms::plan(&map);
+        let over = |p: &crate::rooms::Plan, c: Cell| {
+            p.pieces.iter().any(|q| q.cells.contains(&c)) || p.walls.iter().any(|b| b.rect.covers(c) > 0.5)
+        };
+        let cells: Vec<Cell> = (22..=24).flat_map(|x| [Cell(x, 10), Cell(x, 11)]).collect();
+        assert!(cells.iter().all(|&c| over(&as_opened(&map, &plan), c)), "shut as shipped");
+        for &c in &cells {
+            map.set_metatile(c, 0x281, false);
+        }
+        let now = as_opened(&map, &plan);
+        assert!(cells.iter().all(|&c| !over(&now, c)), "the shutter and its shelf are gone");
+    }
 
     /// A Silph Co. door the map's own OnLoad shuts (no CARD KEY yet) is a cell the game must draw: the floor was walked and nothing showed there.
     #[test]
@@ -66,6 +121,8 @@ mod tests {
         }
         let shut = script_shut(&map);
         assert!(shut.contains(&Cell(5, 9)) && shut.contains(&Cell(6, 9)), "door 1 is shut and drawn: {shut:?}");
+        let doors = shut_doors(&map);
+        assert!(doors.contains(&([5, 8, 6, 9], true)) && doors.len() == 2, "two doors, each across the way north: {doors:?}");
     }
 
     /// At entry every gate is shut: the 16 gate cells of the map, exactly (each quiz's two cells in a row of the wall, BLAINE's door
