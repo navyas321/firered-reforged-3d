@@ -192,6 +192,8 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Rooms: A cabin door in the S.S. ANNE's 3F corridor is left out.
 - Maps: Route 20: grey wedge sheets stand at the sea's horizon.
 - Route 14: The ground at the entrance is torn.
+- Maps: On a few paths a fence rail, a gate house's edge or a bench hangs over where RED walks (Routes 15 and 17, the Safari Zone).
+- Celadon City: Along the north and south edges a flat lawn can hang over the walked ground.
 
 **Not built yet:**
 
