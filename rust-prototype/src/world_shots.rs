@@ -480,14 +480,14 @@ pub(super) fn drive(
     mut hour: ResMut<super::daynight_scene::HourPin>,
     mut view: ResMut<ViewOverride>,
     mut follow: ResMut<super::follow_field::Follow>,
-    mut card: ResMut<super::trainer_card::TrainerCard>,
+    // the two together: a system takes sixteen parameters at most
+    (mut card, scenery): (ResMut<super::trainer_card::TrainerCard>, Option<Res<super::models::Scenery>>),
     target: Res<display::SceneTarget>,
     time: Res<Time<Real>>,
     mut exit: MessageWriter<AppExit>,
     mut clear: ResMut<ClearColor>,
     fade: Res<super::fade::Fade>,
     loaded: Res<super::scenery_loaded::SceneryLoaded>,
-    scenery: Option<Res<super::models::Scenery>>,
     people: Query<(&super::models::Character, &GlobalTransform)>,
 ) {
     let w = &mut *w;
