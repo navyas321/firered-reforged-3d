@@ -1,0 +1,26 @@
+{
+ "id": "no-boulder-at-a-walls-corner",
+ "areas": [
+  "viridian",
+  "route5",
+  "pallet",
+  "pewter",
+  "cerulean",
+  "vermilion",
+  "lavender",
+  "celadon",
+  "fuchsia",
+  "saffron",
+  "cinnabar_island",
+  "route4",
+  "route6",
+  "route7",
+  "route8",
+  "route11",
+  "route12",
+  "route16"
+ ],
+ "changes": "A boulder or a mound stood at the corner of a building where the drawn building is narrower than the original's, as at Viridian's Mart",
+ "gains": "clear corners at buildings",
+ "at": "1.4.0"
+}
