@@ -4,6 +4,7 @@
 //! reads as empty (THE RULE in persistence.rs). Nothing here plays or draws.
 use crate::quest_log::{Script, SCENE_COUNT, SCRIPT_WORDS};
 use crate::quest_log_record::{Recorder, Scene};
+use crate::quest_log_snapshot::Snapshot;
 use serde::{Deserialize, Serialize};
 
 /// One kept scene, as a save writes it (the script as a list of words: a save is JSON).
@@ -19,6 +20,9 @@ pub struct SavedScene {
     /// The map the scene began on (by the game's own name for it; empty in a scene whose map was not told).
     #[serde(default)]
     pub map: String,
+    /// The story's flags and vars when the scene began (slice 6a); nothing in a scene recorded before it, and then a save writes nothing of it.
+    #[serde(default, skip_serializing_if = "Snapshot::is_empty")]
+    pub snapshot: Snapshot,
 }
 
 impl SavedScene {
@@ -32,6 +36,7 @@ impl SavedScene {
             y: scene.y,
             script: scene.script.words.to_vec(),
             map: String::new(),
+            snapshot: Snapshot::default(),
         }
     }
 
@@ -83,6 +88,13 @@ impl QuestLogBook {
     pub fn set_last_map(&mut self, map: &str) {
         if let Some(last) = self.scenes.last_mut() {
             last.map = map.to_string();
+        }
+    }
+
+    /// Keeps the story's state as the newest kept scene began it.
+    pub fn set_last_snapshot(&mut self, snapshot: Snapshot) {
+        if let Some(last) = self.scenes.last_mut() {
+            last.snapshot = snapshot;
         }
     }
 
@@ -140,6 +152,21 @@ mod tests {
         assert_eq!(book.maps(), ["".to_string(), "pallet".to_string()]);
         let back: QuestLogBook = serde_json::from_str(&serde_json::to_string(&book).unwrap()).unwrap();
         assert_eq!(back.maps(), book.maps());
+    }
+
+    #[test]
+    fn a_scene_keeps_the_story_as_it_began_and_an_old_scene_has_none() {
+        let mut book = QuestLogBook::default();
+        book.keep(&scene(1, 5));
+        let json = serde_json::to_string(&book).unwrap();
+        assert!(!json.contains("snapshot"), "a scene with no snapshot writes none");
+        book.set_last_snapshot(Snapshot { flags: vec![0x20], vars: vec![(0x4000, 2)], named: vec!["met_oak".to_string()] });
+        let back: QuestLogBook = serde_json::from_str(&serde_json::to_string(&book).unwrap()).unwrap();
+        assert_eq!(back.scenes[0].snapshot.flags, vec![0x20]);
+        assert_eq!(back.scenes[0].snapshot.vars, vec![(0x4000, 2)]);
+        assert_eq!(back.scenes[0].snapshot.named, ["met_oak"]);
+        let old: QuestLogBook = serde_json::from_str(&json).unwrap();
+        assert!(old.scenes[0].snapshot.is_empty());
     }
 
     #[test]

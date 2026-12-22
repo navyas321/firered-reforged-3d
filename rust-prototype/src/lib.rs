@@ -197,6 +197,7 @@ pub mod quest_log_sentences;
 pub mod quest_log_more;
 pub mod quest_log_recap;
 pub mod quest_log_book;
+pub mod quest_log_snapshot;
 pub mod quest_log_tap;
 pub mod quest_log_hook;
 pub mod quest_log_continue;
