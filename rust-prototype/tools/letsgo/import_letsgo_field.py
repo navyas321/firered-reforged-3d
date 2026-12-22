@@ -5794,8 +5794,6 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         sk = SCALE * k
         dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
         info = convert_pl(dict(pl, dy=jp['mid']) if jp else pl, rec, dst)
-        if cave and e.get('warp') is not None:      # a cave's way out (world_fit.cave_exits): its building keeps off the floor
-            low_over_walked.clear_floor(dst, fm, log=log)
         if jp and jp.get('mirror'):      # the same door used from its other end: the building of the first entry, mirrored in the plane
             scene_ground.mirror_glb(dst, jp['axis'], jp['plane'])
         if jp:      # the floor follows the ground between the doors; G4: this half ends at the plane, its twin is the closure

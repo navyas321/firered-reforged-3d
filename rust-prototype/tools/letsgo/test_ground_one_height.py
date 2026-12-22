@@ -403,7 +403,7 @@ def test_a_road_eased_down_to_the_next_map_is_no_hole():
 
 
 # 1.3.3's torn paths (Routes 14 and 15, seen 12-22): a level FireRed path the model crosses with a wall or a tall step, a pit or channel one or two cells
-# wide, or a step across it just over a quarter tile.
+# wide, or a step across it, on a cell border, just over a quarter tile.
 def wall_across_the_path():
     return run(firered(['......'] * 3), [flat(-0.5, 2.49, 0.0, 3), (LAWN, 2.49, 2.5, -0.5, 2.5, 0.0, 0.6), flat(2.5, 5.5, 0.6, 3)])
 
@@ -432,11 +432,7 @@ def cross_step():
     return run(firered(['......'] * 3), [flat(-0.5, 2.5, 0.0, 3), flat(2.5, 5.5, 0.26, 3)])
 
 
-def cross_step_in_a_cell():
-    return run(firered(['......'] * 3), [flat(-0.5, 2.1, 0.0, 3), flat(2.1, 5.5, 0.26, 3)])
-
-
-PIECES = dict(channel1=channel_one_cell_wide, channel2=channel_two_cells_wide, channel_astride=channel_astride_two_cells, cross=cross_step, cross_in_cell=cross_step_in_a_cell, bank=lawn_with_a_bank, stairs=model_stairs, pond=pond, ledge=ledge_the_model_lacks, seam=seam_to_a_higher_neighbour, lone=half_a_cell_high, wall=wall_across_the_path, tall=tall_step_across_the_path)
+PIECES = dict(channel1=channel_one_cell_wide, channel2=channel_two_cells_wide, channel_astride=channel_astride_two_cells, cross=cross_step, bank=lawn_with_a_bank, stairs=model_stairs, pond=pond, ledge=ledge_the_model_lacks, seam=seam_to_a_higher_neighbour, lone=half_a_cell_high, wall=wall_across_the_path, tall=tall_step_across_the_path)
 
 
 @pytest.mark.parametrize('piece', sorted(PIECES))

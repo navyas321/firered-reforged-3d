@@ -162,7 +162,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: People on furniture stand at the wrong height: one sinks into a stool in the Pokémon Centers, one stands on the counter in Pewter's museum.
 - Maps: On the S.S. ANNE's third floor the portholes are missing from the corridor wall.
 - Maps: Some rooms have a black slot in the back wall, as in the Celadon Hotel and the volunteer house in Lavender Town.
-- Maps: Some stairs in rooms are bare grey blocks with saw-tooth edges, as in Vermilion City's Pokémon Center and the Rocket Hideout.
+- Maps: Some stairs in rooms are bare grey blocks with saw-tooth edges, as in Vermilion City's Pokémon Center and the Rocket Hideout, where a grey wedge also stands through the side of a flight.
 - Maps: In the S.S. ANNE's kitchen some stove tops hang off the tables as loose sheets.
 - Maps: Some large machines are drawn as loose panels, as in OAK's lab, on Silph Co. 2F and 9F and in the Rocket Warehouse.
 - Maps: On Silph Co. 1F the lobby's fountains are drawn as rows of white seats.
@@ -176,7 +176,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: On Route 10 the round bushes beside the Pokémon Center are drawn as flat green blocks.
 - Maps: In Diglett's Cave rocks with grass on top stand on the walls, and the floor is torn round the ladder.
 - Maps: In Mt. Moon B2F the stones wear grass tops.
-- Maps: The S.S. ANNE's jetty is torn halfway along, with a gap and green pieces, and the sea there lies in sheets with straight edges.
+- Maps: The S.S. ANNE's jetty is torn halfway along, with a gap and green pieces, a yellow rock sits on its planks, and the sea there lies in sheets with straight edges.
 - Maps: Past Vermilion City's west edge the sky shows in a strip between two steps of land.
 - Maps: At Vermilion City's pier a piece of walk stands out in the water on its own.
 - Maps: At Vermilion City's quay white and orange tile bars lie over the planks.
@@ -231,6 +231,29 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Sevii Islands: Stones stand in the way in of the gate at Three Isle Port and before Two Island's harbour house.
 - Maps: In the Celadon Department Store some counters are plain grey-violet boxes.
 - Maps: In the Celadon Department Store a white slab lies on the floor beside the stairs.
+- Maps: In Viridian Gym and the Rocket Warehouse the walls are plain dark blocks.
+- Maps: In the Underground Path plain black blocks stand along the back.
+- Maps: On the Trainer Tower's roof plain grey blocks and a floor hang in black.
+- Caves: The way out of a cave looks wrong: in Mt. Moon the gate's left foot is torn to a point, and in Cerulean Cave it is a grey brick box with a black side.
+- Caves: In Cerulean Cave a flat pink splash lies on the floor.
+- Maps: In the Pewter Museum's upper floor a plain beige block stands by the stairs.
+- Maps: On Route 3 a flat stone slab sits on a block like a loose lid.
+- Caves: In Mt. Moon B2F a long pale pole stands across the cave, and a rock sits through a lying ladder.
+- Maps: On Route 5 a stone arch and a blue roof stick out of a brown striped surface.
+- Maps: In the Vermilion Fan Club the Seel lies through an armchair.
+- Maps: On Route 10 a thin green blade floats across the way at waist height.
+- Maps: At the Indigo Plateau stacks of planks stand on top of the pillars.
+- Maps: In Viridian City's Pokémon Center the ends of the desk are thin red flaps with gaps.
+- Maps: In the Viridian City Mart blue see-through slabs stand along both side walls, and a gap splits the counter.
+- Maps: On the Rocket Hideout's B3F the machines are plain grey boxes.
+- Maps: In the Safari Zone office a long white block runs down the middle of the room.
+- Maps: In the Safari Zone office a black slit cuts the far wall from floor to top.
+- Maps: Loose black pieces lie on the water, as off Route 16, Routes 17 and 18 and Route 12's piers.
+- Maps: On Route 8 a tree's leaves hang inside the gate's doorway.
+- Maps: In your bedroom the notice on the wall floats in front of it.
+- Maps: On Route 24, past Nugget Bridge, there is a sky-blue hole in the path.
+- Maps: Dark green blocks stand like hedges with no leaves, as beside Nugget Bridge, in Pewter City, in Fuchsia City and on Green Path.
+- Maps: In Bill's cottage a bright green card floats above each of the two machines.
 
 **Not built yet:**
 
