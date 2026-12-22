@@ -4052,7 +4052,7 @@ def counter_bars(name, laid, entry, bare_kinds, dest, released):
                 and not left_out(entry["pieces"].get(p["kind"], {}), released)}
     for k in sorted(set(bare_kinds) | cornered):
         art = entry["pieces"].get(k, {})
-        if art.get("path") and "joined_into" not in art and not art.get("scene") and (k == "counter" or k in bare_kinds):      # furn-fill-true-size: every kind with cells to cover has its bar, not only the counter
+        if art.get("path") and art.get("run", {}).get("path") != art["path"] and "joined_into" not in art and not art.get("scene") and (k == "counter" or k in bare_kinds):      # furn-fill-true-size: every kind with cells to cover has its bar, not only the counter
             src = os.path.join(dest, os.path.basename(art["path"]))
             run_file = os.path.basename(art["path"])[:-4] + "_run.glb"
             size = room_cover.straight_run(src, os.path.join(dest, run_file))
@@ -4063,6 +4063,37 @@ def counter_bars(name, laid, entry, bare_kinds, dest, released):
                     os.remove(os.path.join(dest, run_file))
                 if k in cornered:
                     raise SystemExit(f"rooms: {name}: the counter round a corner has no straight bar (room_cover.straight_run cut none from {os.path.basename(src)}): its corner would stay open")
+
+
+def runs_of(want, wants):
+    """The sizes a kind's runs are made at, its largest first: `want` (width, depth) and each of `wants`, each once, none with no size."""
+    return [r for r in dict.fromkeys([tuple(want[:2])] + [tuple(w) for w in wants]) if min(r) > 0]
+
+
+def stands_across(e, quarter, want):
+    """A part turned `quarter` turns stands across `want`: drawn under half its length there, and not under half turned once more."""
+    return min(squeeze(e, quarter, want)[:2]) < 0.5 <= min(squeeze(e, quarter + 1, want)[:2])
+
+
+def bars_for_crushed_counters(name, laid, entry, wants_of, dest, released, log):
+    """A counter that is not one piece over its group and would be drawn under half its length in a run (a U or a frame squeezed into each arm: the torn
+    counters) is laid as its own straight bar at true size, run by run (counter_bars cuts the bar; the game repeats it, as every counter)."""
+    art = entry["pieces"].get("counter", {})
+    if not art.get("path") or art.get("whole") or art.get("scene") or "joined_into" in art or art.get("worst", 1.0) >= 0.5:
+        return
+    counter_bars(name, laid, entry, {"counter"}, dest, released)
+    run = art.get("run")
+    if not run:
+        raise SystemExit(f"rooms: {name}: the counter is drawn at {art['worst']} of its length and no straight bar is cut from it: it would be torn")
+    w, _, d = run["size"]
+    bar = [(0.0, w * UNIT), (0.0, 0.0), (0.0, d * UNIT)]
+    wants = [p["size"] for p in laid if p["kind"] == "counter"] or [art["want"]]
+    worst = round(min(min(repeat_squeeze(bar, 0, r)[:2]) for r in wants), 3)
+    log(f"rooms: {name}: counter: drawn at {art['worst']} of its length in a run, so laid as its own straight bar, {w} x {d}, at {worst}")
+    os.remove(os.path.join(dest, os.path.basename(art["path"])))
+    art.update(path=run["path"], size=list(run["size"]), repeat=True, counted=[1.0, 1.0], worst=worst)
+    for k in ("tops", "base_back", "unbound", "fitted", "anim"):
+        art.pop(k, None)
 
 
 def kit_piece(entry):
@@ -4781,6 +4812,15 @@ def make_rooms(run, rooms, log=print, announce=None):
                 log(f"rooms: {name}: {kind}: none" + (f": the nearest candidates were turned down: {', '.join(nearest)}" if nearest else "") + f"; no piece, its cells show blocks (ROOM-PIECES K6); FA-9 wants a corrections row")
                 continue
             mdl, bone, e, under, joins_kind, scale, place = found
+            if info["class"] == "piece" and not stairs and not joins_kind and kind != "counter" and kind not in fitted and max(len(p["cells"]) for p in laid if p["kind"] == kind) > 1:
+                # A piece stood across its cells is turned to lie along them: the glass cases faced east over four cells in a row, so a case 3 long was drawn
+                # into one cell (0.29 of its length). Turned only where that draws it under half and the quarter turn does not (RC-19's bound).
+                _, e_t, q_t, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
+                if e_t and stands_across(e_t, q_t, want):
+                    QUARTER[(name, mdl.key, mdl.name(bone))] = (q_t + 1) % 4
+                    mdl.made_cache.clear()
+                    thawed.add((name, kind))       # (a released room's piece changes its size by this rule, as by D-505)
+                    log(f"rooms: {name}: {kind}: {mdl.name(bone)} stands across its cells, turned a quarter to lie along them")
             own_e = mdl.extent([bone])
             # The squeeze the selection counted, in the plan's frame, kept for the manifest (the test reads it).
             _, e_c, q_c, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
@@ -5017,7 +5057,9 @@ def make_rooms(run, rooms, log=print, announce=None):
             elif (name, kind) in unbound and info["class"] == "piece" and not frozen(name) and not item.get("joins") and not item.get("whole") and not item.get("scene"):
                 # furn-never-left-out (B): a kind with several runs that no one piece fits within the bound: each run takes the piece scaled whole to ITS size (one file each, the
                 # manifest's `fitted` as the game reads it), never one piece for all of them; `unbound` stays listed as a fault, and the game draws every run.
-                run_sizes = list(dict.fromkeys([tuple(want[:2])] + [tuple(w) for w in wants_of.get(kind, [])]))
+                # (`ch["want"]`, this kind's own cells: the loop read `want`, left over from the selection loop, so a counter was scaled to another kind's cells, an
+                # elevator door's 3 x 0, and came out with no size)
+                run_sizes = runs_of(ch["want"], wants_of.get(kind, []))
                 if len(run_sizes) > 1:
                     src_file = os.path.join(dest, file)
                     made_runs = room_cover.run_pieces(src_file, dest, file[:-4], run_sizes)
@@ -5039,6 +5081,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         # 0.17.2: a cell that blocks the player is never drawn as open floor. Where a piece's own geometry leaves a blocking cell of
         # its cells open (a counter shorter than its group, a sparse desk), the game stands the room's own piece of that kind over that cell (a counter's run lengthened with its own mesh); a way up that still leaves one is a fault, said here.
         # (A piece the game leaves out, RC-19 `unbound`, covers none of its cells: they are covered with blocks, as its own log says.)
+        bars_for_crushed_counters(name, laid, entry, wants_of, dest, frozen(name), log)
         bare = room_cover.bare_cells(fr, laid, entry, table["kinds"], dest, frozen(name))
         bare = {c: v for c, v in bare.items() if v[0] not in room_cover.NOT_FILLED}
         # A counter with cells to cover, or drawn round a corner, gets its straight bar (counter_bars).
