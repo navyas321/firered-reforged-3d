@@ -1,0 +1,11 @@
+{
+  "id": "a-planted-tree-ends-in-its-crown",
+  "areas": [
+    "berry_forest",
+    "pattern_bush",
+    "viridian_forest"
+  ],
+  "changes": "A tree planted on a blocked cell was a copy of one of the model's trees with its whole trunk, which stood far above its own leaves and ended flat against the sky; the copy's trunk is now cut at its crown, as the model's own trees are",
+  "gains": "forest trees that end in their leaves",
+  "at": "1.3.3"
+}
