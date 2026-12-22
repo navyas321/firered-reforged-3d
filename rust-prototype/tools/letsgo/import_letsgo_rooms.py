@@ -6218,6 +6218,9 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
                     held["W"].append((z - fz0, z + 1 - fz0))
                 elif x >= fx1 - 1:
                     held["E"].append((z - fz0, z + 1 - fz0))
+    if name.endswith("_Mart"):
+        counter = {tuple(c) for p in plan if p["kind"] == "counter" for c in p["cells"]}
+        used |= counter_things(mdl, tops, extents, taken_under, counter, walkable, pieces, fr_box, written, extras)
     stood, loose = set(), []      # D-1403: the cells the extras stand on; the parts that do not stand where Let's Go has them
     for i in tops:
         e = extents.get(i)
@@ -6271,6 +6274,69 @@ def seat_words(kind):
         if word in kind:
             return words
     return set()
+
+
+def counter_things(mdl, tops, extents, taken, counter, walkable, pieces, fr_box, written, extras):
+    """The Mart's till, the counter's standing signs and the clerk's back desk (owner's photo, 12-22): laid by LET'S GO'S COUNTER, not by the room's box.
+    A thing on the counter keeps its place along it and goes to the nearest of FireRed's counter cells; what stands inside the counter's L goes, with
+    what stands on it, to blocked free cells behind FireRed's counter. Returns the parts laid."""
+    words = lambda i: tokens(mdl.name(i))
+    hosts = [i for i, e in extents.items() if i in tops and words(i) & {"counter", "showcase"} and e[1][0] <= FLOOR_Y + 0.1 * UNIT and e[1][1] <= FLOOR_Y + 0.75 * UNIT]
+    if not hosts or not counter:
+        return set()
+    lx0, lx1 = min(extents[i][0][0] for i in hosts), max(extents[i][0][1] for i in hosts)
+    lz0, lz1 = min(extents[i][2][0] for i in hosts), max(extents[i][2][1] for i in hosts)
+    cx0, cx1 = min(x for x, _ in counter), max(x for x, _ in counter) + 1
+    cz0, cz1 = min(z for _, z in counter), max(z for _, z in counter) + 1
+    lay = lambda x, z: (cx0 + (x - lx0) / (lx1 - lx0) * (cx1 - cx0), cz0 + (z - lz0) / (lz1 - lz0) * (cz1 - cz0))
+    middle = lambda e: ((e[0][0] + e[0][1]) / 2, (e[2][0] + e[2][1]) / 2)
+    within = lambda p, e: e[0][0] <= p[0] <= e[0][1] and e[2][0] <= p[1] <= e[2][1]
+    free = [i for i, e in extents.items() if i in tops and i not in taken and i not in hosts and within(middle(e), ((lx0, lx1), None, (lz0, lz1)))]
+    riders = [i for i in free if FLOOR_Y + 0.55 * UNIT <= extents[i][1][0] <= FLOOR_Y + 0.8 * UNIT]
+    stands = [i for i in free if extents[i][1][0] <= FLOOR_Y + 0.1 * UNIT and extents[i][1][1] - extents[i][1][0] > 0.3 * UNIT]
+
+    def groups(parts, near):
+        lumps = []
+        for i in parts:
+            for _, tris in (mdl.lumps(i) if hasattr(mdl, "lumps") else [(None, mdl.triangles([i]))]):
+                pts = [t[2][0][v] for t in tris for v in t[1]]
+                if pts:
+                    box = (min(q[0] for q in pts), max(q[0] for q in pts), min(q[2] for q in pts), max(q[2] for q in pts))
+                    lumps.append((box, (0, UNIT), [(i, t) for t in tris]))      # (one height for all: a till's flat keys are no rug of their own)
+        return own_room.things_apart(lumps, near)
+
+    def put(t, at, scale=1.0):
+        x0, x1, z0, z1 = t["box"]
+        tris = [tri for _, tri in t["tris"]]
+        extras.append({"path": written(tris, f"extra_{len(extras)}", ((x0 + x1) / 2, FLOOR_Y, (z0 + z1) / 2)), "at": [round(at[0], 3), round(at[1], 3)],
+                       "turn": 0, "scale": round(scale, 3), "source": mdl.key + ":" + "+".join(mdl.name(i) for i in sorted({i for i, _ in t["tris"]}))})
+
+    on_top = set()
+    for t in groups(riders, 0):      # (by lump, and only what touches: the two cash trays are one part over both arms)
+        x0, x1, z0, z1 = t["box"]
+        if not any(within(((x0 + x1) / 2, (z0 + z1) / 2), extents[h]) for h in hosts):
+            continue
+        on_top |= {i for i, _ in t["tris"]}
+        px, pz = lay((x0 + x1) / 2, (z0 + z1) / 2)
+        x, z = min(counter, key=lambda c: (c[0] + 0.5 - px) ** 2 + (c[1] + 0.5 - pz) ** 2)
+        inside = lambda v, low, half: low + 0.5 if half >= 0.5 else min(max(v, low + half), low + 1 - half)
+        put(t, (inside(px, x, (x1 - x0) / UNIT / 2), inside(pz, z, (z1 - z0) / UNIT / 2)))
+    on_them = [i for i in free if i not in on_top and i not in stands and extents[i][1][0] > FLOOR_Y + 0.55 * UNIT and any(within(middle(extents[i]), extents[s]) for s in stands)]
+    (fx0, fx1), (fz0, fz1) = fr_box
+    open_ = {(x, z) for x in range(cx0, cx1) for z in range(int(fz0), cz1 - 1) if (x, z) not in walkable and (x, z) not in pieces and (x, z) not in counter}
+    for t in groups(stands + on_them, UNIT):
+        x0, x1, z0, z1 = t["box"]
+        px, pz = lay((x0 + x1) / 2, (z0 + z1) / 2)
+        wide, deep = (x1 - x0) / UNIT, (z1 - z0) / UNIT
+        for n in range(max(1, round(wide)), 0, -1):
+            runs = [(x, z) for x, z in open_ if all((x + k, z) in open_ for k in range(n))]
+            if runs:
+                x, z = min(runs, key=lambda c: ((c[0] + n / 2 - px) ** 2 + (c[1] + 0.5 - pz) ** 2, c[1], c[0]))
+                scale = min(1.0, n / wide)
+                put(t, (x + n / 2, z + min(deep * scale, 1.0) / 2), scale)      # against the back of its cell
+                open_ -= {(x + k, z) for k in range(n)}
+                break
+    return on_top | set(stands + on_them)
 
 
 def walked_things(mdl, loose, outline, fr_box, walkable, held, seats, written, extras, dropped, heights=None):
