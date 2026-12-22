@@ -27,7 +27,7 @@ class NoModel:
         return None
 
 
-def made_room(tmp_path, monkeypatch, plan, walked=False):
+def made_room(tmp_path, monkeypatch, plan, walked=False, pinned=None, **room):
     """The rooms step's entry for a made-up room of `plan` whose Let's Go model has no part at all."""
     monkeypatch.setattr(R, "TRIM", [False])      # make_rooms leaves its flags as the last kind set them
     monkeypatch.setattr(R, "TIDY", [False])
@@ -47,9 +47,9 @@ def made_room(tmp_path, monkeypatch, plan, walked=False):
     tiles = ["".join("X" if (x, z) in cells else "." for x in range(12)) for z in range(10)]
     world = {"source": NAME, "tiles": tiles, "cells": [0] * 120, "behaviors": [0] * 120, "metatiles": [0] * 120,
              "tilesets": ["gTileset_Building", "gTileset_GenericBuilding1"], "warps": []}
-    stub = types.SimpleNamespace(romfs=str(tmp_path / "romfs"), proto=PROTO, rooms_data=rooms_data, plans={NAME: plan}, pinned={}, table=table, world={NAME: world},
+    stub = types.SimpleNamespace(romfs=str(tmp_path / "romfs"), proto=PROTO, rooms_data=rooms_data, plans={NAME: plan}, pinned=pinned or {}, table=table, world={NAME: world},
                                  work=str(tmp_path / "work"), dest=str(tmp_path / "out" / "rooms"), folders=[], cache={})
-    return R.make_rooms(stub, [{"map": NAME, "building": "mart", "letsgo": "r000/room"}], log=lambda *_: None)["rooms"][NAME]
+    return R.make_rooms(stub, [{"map": NAME, "building": "mart", "letsgo": "r000/room", **room}], log=lambda *_: None)["rooms"][NAME]
 
 
 def test_every_counter_run_takes_the_counters_own_ends_and_middle(tmp_path, monkeypatch):
@@ -93,3 +93,15 @@ def test_a_counter_no_bar_cuts_from_is_still_drawn_as_one_bar(tmp_path, monkeypa
     drawn = [f["path"] for f in art.get("fitted", [])] or [art["path"]] + ([art["run"]["path"]] if "run" in art else [])
     for path in drawn:
         assert room_cover.bar_joins(str(tmp_path / "out" / "rooms" / os.path.basename(path))), (path, art)
+
+
+def test_a_released_room_seen_wrong_takes_the_counter_rule(tmp_path, monkeypatch):
+    """A room that keeps what it shipped keeps its counters too, unless it was seen wrong (rooms.json `recount`): then they are cut as every counter is."""
+    monkeypatch.setattr(R, "made_how", lambda data, name, kind: "counter" if kind == "counter" else None)
+    monkeypatch.setitem(R.MAKERS, "counter", made_up_counter)
+    plan = [{"kind": "counter", "cells": [[x, 1] for x in range(1, 6)], "size": [4.92, 0.92], "side": "south"}]
+    pinned = {NAME: {"plan": plan, "pieces": {"counter": {"source": "made:counter"}}}}
+    kept = made_room(tmp_path / "kept", monkeypatch, plan, pinned=pinned)["pieces"]["counter"]
+    assert not kept.get("fitted"), "a released room keeps its counters"
+    again = made_room(tmp_path / "again", monkeypatch, plan, pinned=pinned, recount=True)["pieces"]["counter"]
+    assert [f["want"] for f in again["fitted"]] == [[4.92, 0.92]]

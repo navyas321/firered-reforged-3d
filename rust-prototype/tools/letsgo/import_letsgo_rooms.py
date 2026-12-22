@@ -4852,6 +4852,12 @@ def stands_across(e, quarter, want):
     return min(squeeze(e, quarter, want)[:2]) < 0.5 <= min(squeeze(e, quarter + 1, want)[:2])
 
 
+def recounts(room, released):
+    """Whether a room's counters are cut by the counter rule: every room not released, and a released one seen wrong (rooms.json `recount`: a room seen
+    wrong does not keep what it shipped)."""
+    return not released or bool(room.get("recount"))
+
+
 def counter_bodies(plan, src, dest, stem):
     """counters-as-plain-coloured-boxes: a body of the counter `src` for each run of the room's counters (room_cover.counter_body: its own ends, its middle
     repeated, an L one run each way, two cells deep one body), in the manifest's `fitted` as the game reads it. [] where the part is no bar to cut."""
@@ -5842,7 +5848,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 entry["pieces"][kind]["repeat"] = True
             if how == "pool":
                 made_runs_of(entry["pieces"][kind], plans[name], kind, maker, dest, file[:-4])
-            if kind == "counter" and not frozen(name):
+            if kind == "counter" and recounts(room, frozen(name)):
                 counters = counter_bodies(plans[name], os.path.join(dest, os.path.basename(entry["pieces"][kind]["path"])), dest, file[:-4])
             stood_on(entry["pieces"][kind], table["kinds"][kind], room_cover.read_glb(os.path.join(dest, file)))
             log(f"rooms: {name}: {kind} <- made:{how} ({bw} x {bd} cells)")
@@ -5979,7 +5985,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 if extras.get("lamp_material"):
                     ltris = turned(mdl.half(pod_bone, extras["half"], cut, only=(extras["lamp_material"],)), q, centre)
                     item["lamp"] = {"material": extras["lamp_material"], **framed(ltris)}
-            if kind == "counter" and not frozen(name) and not item.get("whole") and not item.get("joins") and not item.get("scene"):
+            if kind == "counter" and recounts(room, frozen(name)) and not item.get("whole") and not item.get("joins") and not item.get("scene"):
                 counters = counter_bodies(plans[name], os.path.join(dest, file), dest, file[:-4])
             if (name, kind) in alts_of:
                 # furn-never-left-out (B): a file for each run, the piece that fits that run (the manifest's `fitted`, as the game reads it)

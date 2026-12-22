@@ -1,0 +1,10 @@
+{
+  "id": "the-viridian-shops-counters-take-the-counter-rule",
+  "areas": [
+    "ViridianCity_Mart",
+    "ViridianCity_PokemonCenter_1F"
+  ],
+  "changes": "The Viridian Mart's counter had a gap in it, and the Center's desk ended in thin red flaps over hollow frames. Their counters are cut as every counter is: two ends and a middle",
+  "gains": "Whole counters in Viridian's Mart and Center",
+  "at": "1.3.4"
+}
