@@ -140,6 +140,7 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("main.rs", "open and close OPTION", &[K::Tab], Key(Ctx::Menu, b(B::East))),
     ("main.rs", "the volume rows of OPTION, SOUND", &[K::F21, K::F22], Option(b(B::South))),
     ("main.rs", "hide or show the text box", &[K::F1], Key(FIELD, b(B::LeftTrigger2))),
+    ("main.rs", "open the help system", &[K::KeyF], Key(FIELD, b(B::RightTrigger2))),
     ("main.rs", "close OPTION; leave the practice battle", &[K::Escape], Key(FIGHT, b(B::Select))),
     ("main.rs", "game speed", &[K::KeyZ], Gesture("hold L3")),
     ("main.rs", "the practice battle (hidden runs only: battle_slice is off in a player's game)", &[K::KeyB], Key(FIELD, b(B::North))),

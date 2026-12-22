@@ -23,6 +23,7 @@ impl Battle {
             winner: _,
             last_ai: _,
             foe_decided: _,
+            script_foe: _,
             is_wild: _,
             smart_ai: _,
             seen: _,
