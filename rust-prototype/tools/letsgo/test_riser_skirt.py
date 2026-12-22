@@ -272,6 +272,36 @@ class LipSheet(unittest.TestCase):
         self.assertTrue(west and {f[4] for f in west} == {1.0})
         self.assertEqual(map_of(hill(), [], grid=grid).foot(-3.0, 4.0, 1.9), 1.0, "past the map's edge the edge's own height (the game's border ground)")
 
+    def test_10a_the_height_grid_is_no_foot_where_a_drawn_sheet_lies_far_under_it_and_no_hole_is_filled(self):
+        """Route 4 (card route4-ground): the game's height grid climbs a cliff as a slope (here 1.9, a hand's breadth under the rim) where the model's own sheet lies 1.5 lower
+        and nothing is drawn between. The grid was taken for the foot, the rim read as a step of 0.1 ('low') and got no skirt: the sky shows between the two sheets."""
+        grid = [[0.0] * N for _ in range(N)]
+        for z in range(N):
+            for x in range(0, 8):
+                grid[z][x] = 1.9                            # the walked slope west of the plate, not drawn
+        low = quad(3.5, 7.5, 7.4, 11.5, 0.5)                # the model's own sheet down there
+        m = map_of(hill() + low, [], grid=grid)
+        self.assertEqual(m.foot(7.0, 9.0, 1.98), 0.5, 'the drawn sheet is the foot, not the grid over it')
+        west = [f for f in rs.plan(m) if f[5] == (-1, 0)]
+        self.assertTrue(west and {f[4] for f in west} == {0.5}, 'the west rim gets a skirt down to the drawn sheet')
+        filled = map_of(hill() + low, [], grid=grid, holes=[[x < 8 for x in range(N)] for _ in range(N)])
+        self.assertEqual(filled.foot(7.0, 9.0, 1.98), 1.9, 'where the game fills the ground the grid is still the foot')
+
+    def test_10b_a_rim_over_ground_the_game_fills_gets_a_skirt_when_the_fill_lies_lower_than_a_step(self):
+        """Route 4 (card route4-ground): the game draws its own ground over the model's holes, at the height grid; a rim that stands a step or less over it needs no wall,
+        but one that stands more over it (1.0 here) was skipped as 'game ground' too, and a ray between the rim and the fill went on under the plate to the sky."""
+        holes = [[x < 8 for x in range(N)] for _ in range(N)]
+        for drop, expect in ((1.0, True), (0.2, False)):
+            grid = [[0.0] * N for _ in range(N)]
+            for z in range(N):
+                for x in range(0, 8):
+                    grid[z][x] = 2.0 - drop
+            west = [f for f in rs.plan(map_of(hill(), [], grid=grid, holes=holes)) if f[5] == (-1, 0)]
+            if expect:
+                self.assertTrue(west and {f[4] for f in west} == {0.75}, 'a rim 1.0 over the fill gets a skirt down to the grid under it (0.75 a quarter tile out, the grid is interpolated)')
+            else:
+                self.assertFalse(west, 'a rim 0.2 over the fill (a step) gets none')
+
     def test_a_rim_longer_than_half_a_tile_only(self):
         small = quad(7.5, 7.5, 8.5, 8.5, 2.0)               # a 1 tile plate: kept (MIN_PLATE), its sides 1 tile each
         self.assertTrue(rs.plan(map_of(small, [])))
@@ -419,6 +449,16 @@ class SkirtRow(unittest.TestCase):
         self.assertEqual(row['areas'], ['cerulean', 'cinnabar_island', 'fuchsia', 'lavender', 'pallet', 'route10', 'route15', 'route16', 'route17', 'route22', 'route23', 'route24',
                                         'route25', 'route3', 'route4', 'route9', 'safari_zone_center', 'safari_zone_east', 'safari_zone_north', 'saffron', 'saffron_connection',
                                         'ssanne_exterior', 'vermilion'])
+
+
+class SlopeRow(unittest.TestCase):
+    def test_the_setup_row_names_the_maps_where_the_grid_foot_and_the_fill_rule_change_the_skirt_in_the_1_3_1_files(self):
+        # measured with riser_skirt.read_map + plan, the old foot and fill rules against the new, over the 1.3.1 made files of every outdoor map (read only)
+        row = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
+                                          'a-cliff-edge-over-a-slope-or-the-games-ground-gets-its-wall.json'), encoding='utf-8'))
+        self.assertEqual(row['at'], '1.3.2')
+        self.assertEqual(len(row['areas']), 24)
+        self.assertIn('route4', row['areas'])
 
 
 class LipRow(unittest.TestCase):
