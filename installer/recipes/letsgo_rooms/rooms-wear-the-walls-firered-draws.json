@@ -1,0 +1,7 @@
+{
+  "id": "rooms-wear-the-walls-firered-draws",
+  "areas": "all",
+  "changes": "A room with no Let's Go room of its own stands in one FireRed draws the same way, and the walls get the skirting FireRed draws at their foot",
+  "gains": "Rooms nearer to FireRed's walls and floors",
+  "at": "1.4.0"
+}

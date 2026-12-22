@@ -3293,6 +3293,39 @@ def fr_wall_tone(proto, fr, plan):
     return tuple(255 * sum(t[i] for t in tones) / len(tones) for i in range(3)) if tones else None      # (cell_tone is 0..1, a picture 0..255)
 
 
+def fr_skirting(proto, fr, plan):
+    """The skirting FireRed draws on a room's walls: the one most of its wall faces wear (fr_wall_tone's cells), [r, g, b, pixel rows], or None."""
+    if not fr:
+        return None
+    w, h = len(fr["tiles"][0]), len(fr["tiles"])
+    held = {tuple(c) for p in plan for c in p["cells"]}
+    solid = lambda x, z: fr["cells"][z * w + x] >> 10 & 3
+    faces = [tile_colour.foot_of(proto, fr["tilesets"], fr["cells"][z * w + x] & 0x3FF) for z in range(h - 1) for x in range(w)
+             if solid(x, z) and not solid(x, z + 1) and (x, z) not in held]
+    got = collections.Counter(tuple(f) for f in faces if f).most_common(1)
+    return list(got[0][0]) if got and 2 * sum(f is not None for f in faces) > len(faces) else None
+
+
+def with_skirting(trim, band):
+    """A room's wall bands with FireRed's skirting `band` under them, where none of Let's Go's own stands at the wall's foot."""
+    if band is None or any(one["band"][0] <= 0.05 for one in trim or ()):
+        return trim
+    return [band] + list(trim or ())
+
+
+def skirting_band(foot, texdir, dest, copies):
+    """The band record of FireRed's skirting `foot` [r, g, b, pixel rows of a cell's sixteen], its flat picture written and listed to be copied."""
+    if foot is None:
+        return None
+    from PIL import Image
+    rgb = tuple(round(v * 255) for v in foot[:3])
+    file = "made_skirting_%02x%02x%02x.png" % rgb
+    os.makedirs(texdir, exist_ok=True)
+    Image.new("RGB", (4, 4), rgb).save(os.path.join(texdir, file))
+    copies.append((os.path.join(texdir, file), os.path.join(dest, file)))
+    return {"texture": "letsgo/rooms/" + file, "cells": 1.0, "share": 0.0, "band": [0.0, round(foot[3] / 16.0, 3)], "post": 0}
+
+
 def textures_for(romfs, folder, work):
     texdir = os.path.join(work, "tex", "rooms_" + folder)
     pack = os.path.join(romfs, "bin", "archive", "field", folder + ".gfpak")
@@ -6307,6 +6340,11 @@ def make_rooms(run, rooms, log=print, announce=None):
                     copies.append((os.path.join(texdir, one["texture"] + ".png"), os.path.join(dest, file)))
                     entry["wall"]["trim"].append({**one, "texture": "letsgo/rooms/" + file})
                     log(f"rooms: {name}: wall band {file} {one['share']:.0%}, {one['band']}")
+            if not frozen(name):
+                foot = skirting_band(fr_skirting(proto, world.get(name), plans.get(name, [])), texdir, dest, copies)
+                bands = with_skirting(entry["wall"].get("trim"), foot)
+                if bands:
+                    entry["wall"]["trim"] = bands
             walls.append((name, t, before))
         else:
             log(f"rooms: {name}: the model has no upright faces at its bounds: no wall picture (stop and ask)")
