@@ -3277,7 +3277,7 @@ pub(super) fn update(
     shift: Res<presentation::WorldShift>,
     scenery: Res<Scenery>,
     stages: Res<battle_stage::Stages>,
-    (roamers, mut director, team, close, replay, lift, follow, held, printer): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>, Res<super::follow_field::Follow>, Query<(), With<presentation::AheadPerson>>, Res<super::field_hud::BoxPrinter>),
+    (roamers, mut director, team, close, replay, lift, follow, held, printer, gltfs): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>, Res<super::follow_field::Follow>, Query<(), With<presentation::AheadPerson>>, Res<super::field_hud::BoxPrinter>, Res<Assets<bevy::gltf::Gltf>>),
     mut cue: Local<BattleCue>,
 ) {
     let stage = battle_stage::enabled(&p, &stages);
@@ -3968,6 +3968,7 @@ pub(super) fn ride_clock(roots: Query<&Character>, mut playback: Query<(&mut Ani
 mod ride_clock_tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
+    use bevy::ecs::world::World;
 
     /// A model of this role playing its riding clip `at` seconds in.
     fn playing(world: &mut World, role: Role, at: f32) -> Entity {
@@ -3975,7 +3976,7 @@ mod ride_clock_tests {
         let node = AnimationNodeIndex::new(1);
         let mut player = AnimationPlayer::default();
         player.play(node).repeat().seek_to(at);
-        let playback = Playback { owner, clips: [node; 14], current: 0, named: vec![("RideIdle".to_owned(), node)], riding: Some("RideIdle".to_owned()), phase: 0. };
+        let playback = Playback { owner, clips: [node; 15], current: 0, named: vec![("RideIdle".to_owned(), node)], riding: Some("RideIdle".to_owned()), phase: 0. };
         world.spawn((player, playback)).id()
     }
 
