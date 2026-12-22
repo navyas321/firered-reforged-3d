@@ -6,6 +6,8 @@ import os
 import shutil
 import struct
 
+import glb_stage
+
 # FireRed's island harbour (LAYOUT_ISLAND_HARBOR): the metatiles and the tones of its picture (0..255), read from the drawn tiles (tools/frdraw.py).
 TILESET = 'secondary/island_harbor'
 FLOOR_IDS, WALK_IDS, GANGWAY_ID = (0x281, 0x2C9), (0x282, 0x2CC, 0x2CE), 0x2AD
@@ -46,10 +48,7 @@ def _write(path, j, binary):
     text = json.dumps(j, separators=(',', ':')).encode()
     text += b' ' * (-len(text) % 4)
     binary = bytes(binary) + b'\0' * (-len(binary) % 4)
-    with open(path, 'wb') as f:
-        f.write(struct.pack('<4sII', b'glTF', 2, 12 + 8 + len(text) + 8 + len(binary)))
-        f.write(struct.pack('<I4s', len(text), b'JSON') + text)
-        f.write(struct.pack('<I4s', len(binary), b'BIN\0') + binary)
+    glb_stage.put(path, struct.pack('<4sII', b'glTF', 2, 12 + 8 + len(text) + 8 + len(binary)) + struct.pack('<I4s', len(text), b'JSON') + text + struct.pack('<I4s', len(binary), b'BIN\0') + binary)
 
 
 def placed(out, parts):

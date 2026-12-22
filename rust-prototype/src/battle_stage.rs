@@ -528,7 +528,7 @@ pub(super) fn ball_model(
             model.lid_closed = children.iter_descendants(entity).find_map(|e| bones.get(e).ok().filter(|(n, ..)| n.as_str() == "UpperParts").map(|(_, t, _, _)| t.rotation));
             for e in children.iter_descendants(entity) {
                 if players.get(e).is_ok() {
-                    c.entity(e).insert((AnimationGraphHandle(graph.clone()), BallClips { key: model.key, slot, nodes: std::array::from_fn(|i| indices[i]), lengths, current: None, bind: bind.clone() }));
+                    c.entity(e).try_insert((AnimationGraphHandle(graph.clone()), BallClips { key: model.key, slot, nodes: std::array::from_fn(|i| indices[i]), lengths, current: None, bind: bind.clone() }));
                     model.ready = true;
                     ball_log(&format!("ready: model {} player {e:?}", model.key));
                 }
@@ -668,10 +668,10 @@ pub(super) fn shade_ball(
                         copy.base_color = shaded(copy.base_color, shade);
                         copy.emissive = dimmed(copy.emissive, shade);
                         let copy = std_assets.add(copy);
-                        c.entity(e).insert((Shaded { standard: Some((m.0.clone(), copy.clone())), field: None }, MeshMaterial3d(copy)));
+                        c.entity(e).try_insert((Shaded { standard: Some((m.0.clone(), copy.clone())), field: None }, MeshMaterial3d(copy)));
                     }
                     (false, Some((original, copy))) => {
-                        c.entity(e).insert(MeshMaterial3d(original)).remove::<Shaded>();
+                        c.entity(e).try_insert(MeshMaterial3d(original)).remove::<Shaded>();
                         std_assets.remove(&copy);
                     }
                     (false, None) => {}
@@ -691,10 +691,10 @@ pub(super) fn shade_ball(
                         copy.base.base_color = shaded(copy.base.base_color, shade);
                         copy.base.emissive = dimmed(copy.base.emissive, shade);
                         let copy = field_assets.add(copy);
-                        c.entity(e).insert((Shaded { standard: None, field: Some((m.0.clone(), copy.clone())) }, MeshMaterial3d(copy)));
+                        c.entity(e).try_insert((Shaded { standard: None, field: Some((m.0.clone(), copy.clone())) }, MeshMaterial3d(copy)));
                     }
                     (false, Some((original, copy))) => {
-                        c.entity(e).insert(MeshMaterial3d(original)).remove::<Shaded>();
+                        c.entity(e).try_insert(MeshMaterial3d(original)).remove::<Shaded>();
                         field_assets.remove(&copy);
                     }
                     (false, None) => {}
@@ -2550,7 +2550,7 @@ pub(super) fn clear_strip(
             (rel - along * u).length() < STRIP_CLEAR_NEAR - (STRIP_CLEAR_NEAR - STRIP_CLEAR_HALF_WIDTH) * u
         });
         if clear {
-            c.entity(e).insert(Visibility::Hidden);
+            c.entity(e).try_insert(Visibility::Hidden);
             hidden.push(e);
         }
     }
@@ -2591,7 +2591,7 @@ pub(super) fn clear_strip(
             continue;
         }
         if scene_part(e, &drawn, &people, &parents) {
-            c.entity(e).insert(Visibility::Hidden);
+            c.entity(e).try_insert(Visibility::Hidden);
             hidden.push(e);
         }
     }
@@ -2664,7 +2664,7 @@ pub(super) fn hud_style(
         *cards_hidden = (cut, lesson);
         for (image, parent) in &cards {
             let hide = cut || (lesson && image.0 == 0);
-            c.entity(parent.parent()).insert(if hide { Visibility::Hidden } else { Visibility::Inherited });
+            c.entity(parent.parent()).try_insert(if hide { Visibility::Hidden } else { Visibility::Inherited });
         }
     }
     let on = enabled(&p, &stages);
@@ -2674,7 +2674,7 @@ pub(super) fn hud_style(
     if hide != *hud_hidden {
         *hud_hidden = hide;
         for parent in &field_hud {
-            c.entity(parent.parent()).insert(if hide { Visibility::Hidden } else { Visibility::Inherited });
+            c.entity(parent.parent()).try_insert(if hide { Visibility::Hidden } else { Visibility::Inherited });
         }
     }
     if on && screen.active {

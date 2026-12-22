@@ -597,7 +597,7 @@ const WARM_SCALE: f32 = 0.02;
 pub(super) fn spawn_warm(c: &mut Commands, catalog: &Catalog, key: &str, at: Vec3) -> Entity {
     let spot = at - Vec3::Y;
     let e = spawn(c, catalog, key, Role::Warm, spot);
-    c.entity(e).insert(Transform::from_translation(spot).with_scale(Vec3::splat(WARM_SCALE)));
+    c.entity(e).try_insert(Transform::from_translation(spot).with_scale(Vec3::splat(WARM_SCALE)));
     e
 }
 
@@ -799,6 +799,8 @@ pub(super) struct Scenery {
     pub came_out: std::sync::Mutex<Option<(String, usize)>>,
     /// The scenes of a map that sail with her (the dock's made door: the manifest's `rides_ship`), by map id and scene number.
     pub rides_ship: HashMap<String, Vec<usize>>,
+    /// The scenes drawn only while a cell has its metatile (the manifest's `while_shut`: a door a script opens), by map id and scene number.
+    pub while_shut: HashMap<(String, usize), (firered_native_prototype::Cell, u16)>,
     /// V-1: the edges of a map ("up", "down", "left", "right") past which the import draws the sea and a pier: no grass is laid there.
     pub sea_edges: HashMap<String, Vec<String>>,
     /// sea-edge-overlap: the cells past an edge that the map's own sea sheet covers (the manifest's `sea_reach`: side, first and last cell along the edge, tiles of reach),
@@ -867,6 +869,10 @@ pub(super) struct Heights {
     /// BUG-2561de2a: the cells a Sevii island's made cliff stands on (the importer's `made_rock`). The camera boom stops at them: their cover would let it pass as a
     /// thing that fades, and the made cliff is no such thing. Empty on every other map.
     pub made_rock: std::collections::HashSet<(i32, i32)>,
+    /// BUG-7ea60fd9 (F3, F4 of one far ground; the import's `far_reach`): the lawn the map's model wears (its asset label, how often it runs in a tile), and how
+    /// far the model's land goes past each edge ('w', 'e', 'n', 's': for each row or column, tiles and the height there in the file's frame). None, empty: none.
+    pub far_lawn: Option<(String, f32)>,
+    pub land_reach: Vec<(char, Vec<(f32, f32)>)>,
     /// S-17: FireRed's water cells the game draws itself, one entry per pond: its water level and its cells.
     pub ponds: Vec<(f32, Vec<(i32, i32)>)>,
     /// BUG-6d255100: the top of the water the map's own files draw on each of FireRed's water cells (the import's `water_top`, wet_rules.record_tops),
@@ -896,7 +902,7 @@ impl Heights {
     /// A height map from its parts (tests).
     #[cfg(test)]
     pub fn new(res: usize, width: usize, height: usize, grid: Vec<f32>) -> Self {
-        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], hole_soil: vec![], hole_rim: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, water_floor: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ledge_covered: Default::default(), ledge_paved: Default::default(), made_rock: Default::default(), ponds: vec![], water_top: HashMap::new(), sea: None, walked_ground: false, lift: 0., moved: vec![], tops: vec![], fences_planned: false }
+        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], hole_soil: vec![], hole_rim: vec![], cover: vec![], far_lawn: None, land_reach: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, water_floor: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ledge_covered: Default::default(), ledge_paved: Default::default(), made_rock: Default::default(), ponds: vec![], water_top: HashMap::new(), sea: None, walked_ground: false, lift: 0., moved: vec![], tops: vec![], fences_planned: false }
     }
     /// Samples along z (the grid's rows).
     pub fn rows(&self) -> usize {
@@ -1220,6 +1226,15 @@ impl Scenery {
         }
         self.sea_reach.get(map).into_iter().flatten().filter(|&&(s, a, b, _)| s == c && (a..=b).contains(&cell)).map(|r| r.3).max().unwrap_or(0) as f32
     }
+    /// The lawn a map's far ground wears, where its height file names one.
+    pub fn far_lawn(&self, enabled: bool, map: &str) -> Option<&(String, f32)> {
+        self.heights.get(map).filter(|_| enabled).and_then(|h| h.far_lawn.as_ref())
+    }
+    /// How far the map's model has land of its own past each edge (`Heights::land_reach`), and the lift of its heights.
+    pub fn land_reach(&self, enabled: bool, map: &str) -> (&[(char, Vec<(f32, f32)>)], f32) {
+        (self.heights.get(map).filter(|_| enabled).map_or(&[][..], |h| &h.land_reach), self.level(map))
+    }
+
     fn stood_at(&self, map: &str, x: f32, z: f32) -> f32 {
         self.stands.get(map).and_then(|v| v.iter().find(|(r, _)| x >= r[0] && x <= r[2] && z >= r[1] && z <= r[3])).map_or(0., |s| s.1)
     }
@@ -1603,6 +1618,10 @@ impl Scenery {
     /// Whether map `map`'s own scenery draws the S.S. ANNE at her berth (a scene that is gone with her object).
     pub fn berths_ship(&self, map: &str) -> bool {
         self.gone_with.keys().any(|(m, _)| m == map)
+    }
+    /// Whether scene `i` of map `id` stands for a thing a script has since opened: `while_shut` names a cell and the metatile it has while shut.
+    pub fn opened(&self, id: &str, i: usize, map: &firered_native_prototype::Map) -> bool {
+        self.while_shut.get(&(id.to_string(), i)).is_some_and(|&(at, metatile)| map.cell(at) & 0x3ff != metatile)
     }
     /// SV-10: whether scene `i` of map `id` is made for another layout than the one the map shows now (`showing`: Map::layout_showing, None
     /// while it shows its first): such a scene is not drawn. A scene made for no layout in particular is drawn in every one.
@@ -2567,6 +2586,11 @@ pub(crate) fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::
                 grass_missing,
                 fences_planned: h["fence"].is_array(),
                 made_rock: h["made_rock"].as_array().map(|a| a.iter().filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect()).unwrap_or_default(),
+                far_lawn: h["lawn"]["file"].as_str().zip(h["lawn"]["index"].as_u64()).map(|(file, i)| (format!("letsgo/{file}#Material{i}"), h["lawn"]["rate"].as_f64().unwrap_or(1.0) as f32)),
+                land_reach: [('w', "west"), ('e', "east"), ('n', "north"), ('s', "south")]
+                    .into_iter()
+                    .filter_map(|(side, key)| Some((side, h["land_reach"][key].as_array()?.iter().map(|r| (r[0].as_f64().unwrap_or(0.0) as f32, r[1].as_f64().unwrap_or(0.0) as f32)).collect())))
+                    .collect(),
                 ledge_covered: h["ledge_covered"].as_array().map(|a| a.iter().filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect()).unwrap_or_default(),
                 ledge_paved: h["ledge_paved"].as_array().map(|a| a.iter().filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect()).unwrap_or_default(),
                 ponds,
@@ -2631,6 +2655,9 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
                 }
                 if let Some(l) = e["layout"].as_str() {
                     out.layouts.insert((map.clone(), i), l.to_string());
+                }
+                if let (Some(x), Some(z), Some(metatile)) = (e["while_shut"]["at"][0].as_i64(), e["while_shut"]["at"][1].as_i64(), e["while_shut"]["metatile"].as_u64()) {
+                    out.while_shut.insert((map.clone(), i), (firered_native_prototype::Cell(x as i32, z as i32), metatile as u16));
                 }
                 if e["rides_ship"].as_bool() == Some(true) {
                     out.rides_ship.entry(map.clone()).or_default().push(i);
@@ -3152,14 +3179,14 @@ fn scene_ready(
     };
     let field_swimmer = !matches!(root.role, Role::Battle(_) | Role::Sheet | Role::SheetField | Role::Portrait(_));
     for child in children.iter_descendants(event.entity) {
-        c.entity(child).insert(layers.clone());
+        c.entity(child).try_insert(layers.clone());
         // A swimmer or tuber on the field casts no shadow: it would lie on the sea bed seen through the water (owner 12-17).
         if field_swimmer && firered_native_prototype::swim::lies(&root.key) {
-            c.entity(child).insert(bevy::light::NotShadowCaster);
+            c.entity(child).try_insert(bevy::light::NotShadowCaster);
         }
         // Parts Let's Go shows only in special moves (the importer marks them, D-36) start hidden.
         if extras.get(child).is_ok_and(|x| x.value.contains("lg_hidden")) {
-            c.entity(child).insert(Visibility::Hidden);
+            c.entity(child).try_insert(Visibility::Hidden);
         }
     }
     let mode = idle_mode(root.role, &root.key, &catalog);
@@ -3248,7 +3275,7 @@ fn attach_clips(
         if let Ok(mut player) = players.get_mut(child) {
             let mut transitions = AnimationTransitions::new();
             transitions.play(&mut player, clips[0], Duration::ZERO).repeat();
-            c.entity(child).insert((AnimationGraphHandle(graph.clone()), transitions, Playback { owner, clips, current: 0, named: named.clone(), riding: None, phase: 0. }));
+            c.entity(child).try_insert((AnimationGraphHandle(graph.clone()), transitions, Playback { owner, clips, current: 0, named: named.clone(), riding: None, phase: 0. }));
         }
     }
     true
@@ -4025,7 +4052,7 @@ pub(super) fn ride_mount(
     }
     if let (false, Some(r), Some((at, _, _, _, lift))) = (found, wanted, player) {
         let e = spawn(&mut c, &catalog, &r.key, Role::Mount, at.translation - Vec3::Y * lift);
-        c.entity(e).insert(Transform::from_translation(at.translation - Vec3::Y * lift).with_rotation(at.rotation).with_scale(Vec3::splat(r.scale)));
+        c.entity(e).try_insert(Transform::from_translation(at.translation - Vec3::Y * lift).with_rotation(at.rotation).with_scale(Vec3::splat(r.scale)));
     }
 }
 /// The pair moves on one clock (BUG-63a0ecd6): RED's riding clip and the mount's are one take of Let's Go's, the same length, and
@@ -4295,7 +4322,7 @@ pub(super) fn follower_ball(
             let mut found = false;
             for e in children.iter_descendants(entity) {
                 if players.get(e).is_ok() {
-                    c.entity(e).insert(AnimationGraphHandle(handle.clone()));
+                    c.entity(e).try_insert(AnimationGraphHandle(handle.clone()));
                     found = true;
                 }
             }
@@ -4602,10 +4629,10 @@ pub(super) fn eye_scan(mut c: Commands, parts: Query<(Entity, &bevy::gltf::GltfM
     for (e, extras, mesh) in &parts {
         match extras.value.contains("eye_closed").then(|| eye_closed_of(&extras.value)).flatten() {
             Some(by) => {
-                c.entity(e).insert(EyeStep::new(by, mesh.0.clone()));
+                c.entity(e).try_insert(EyeStep::new(by, mesh.0.clone()));
             }
             None => {
-                c.entity(e).insert(EyeScanned);
+                c.entity(e).try_insert(EyeScanned);
             }
         }
     }
@@ -5650,6 +5677,30 @@ mod tests {
         assert_eq!(drawn(Some("dug_out")), vec![2, 3], "the dug-out tunnel: its own");
         assert!(!sc.off_layout("cave", 0, None) && !sc.off_layout("cave", 0, Some("dug_out")), "a scene of no layout is drawn in every one");
         assert!(!super::Scenery::default().off_layout("tunnel", 0, Some("dug_out")), "no manifest: nothing is held back");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// stone-door: a scene with `while_shut` is drawn only while its cell has that metatile (the Dotted Hole's door, opened by CUT).
+    #[test]
+    fn a_shut_doors_scene_goes_when_its_cell_is_opened() {
+        use super::scenery_from;
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-shut-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        let manifest = serde_json::json!({"valley": {"scenes": [{"path": "letsgo/ground.glb"}, {"path": "letsgo/door.glb", "while_shut": {"at": [1, 0], "metatile": 855}}]}});
+        for f in ["ground", "door"] {
+            std::fs::write(dir.join(format!("letsgo/{f}.glb")), b"glb").unwrap();
+        }
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"));
+        let mut map: firered_native_prototype::Map = serde_json::from_value(serde_json::json!({
+            "id": "valley", "name": "valley", "spawn": [0, 0], "tiles": [".."], "cells": [0, 855], "behaviors": [0, 0], "encounter_types": [0, 0],
+            "indoor": false, "allow_running": true, "props": [], "npcs": [], "signs": [], "warps": [], "connections": [], "source": "Valley",
+            "door_metatiles": [], "bush_metatiles": [], "fence_metatiles": [], "stone_metatiles": []
+        }))
+        .unwrap();
+        assert!(!sc.opened("valley", 1, &map) && !sc.opened("valley", 0, &map), "shut: the door's scene is drawn");
+        map.set_metatile(firered_native_prototype::Cell(1, 0), 0x15a, false);
+        assert!(sc.opened("valley", 1, &map) && !sc.opened("valley", 0, &map), "open: only the door's scene goes");
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -6863,7 +6914,7 @@ fn set_shadows(c: &mut Commands, surfing: bool, roots: &Query<(Entity, &Characte
         let casts = casts_shadow(&root.role, &root.key, surfing);
         for child in children.iter_descendants(entity) {
             match (casts, marked.contains(child)) {
-                (false, false) => { c.entity(child).insert(bevy::light::NotShadowCaster); }
+                (false, false) => { c.entity(child).try_insert(bevy::light::NotShadowCaster); }
                 (true, true) => { c.entity(child).remove::<bevy::light::NotShadowCaster>(); }
                 _ => {}
             }

@@ -37,3 +37,12 @@ def test_every_mesh_of_a_building_is_left_out_of_the_ground_cut_and_the_lawn_is_
                ("root/town005_00_terrain/floor005_01/x", "flagstones01_area08")])
     own = gf2glb.building_groups(m["bones"], m["groups"], m["meshes"], m["materials"])
     assert own == {0, 1, 2, 3}, own
+
+
+def test_a_buildings_steps_are_not_laid_on_the_ground_either():
+    # the laid ground (paving over a hole) drops what lies over it: the Tower's treads, over the door's paving, went with it
+    skip = gf2glb.lay_skips(10, {10}, set(), {}, {}, {})
+    assert skip(0, 0, (1, 2, 3)), "a building's face"
+    lawn = gf2glb.lay_skips(40, {10}, {1}, {(0, 3): 0}, {(0, 6): 0}, {(0, 9): 0})
+    assert not lawn(0, 0, (7, 8, 9)), "a lawn face is laid"
+    assert [lawn(0, 0, (1, 2, 3)), lawn(0, 3, (7, 8, 9)), lawn(0, 6, (7, 8, 9)), lawn(0, 9, (7, 8, 9))] == [True] * 4, "a face that is gone or already re-cut is left"

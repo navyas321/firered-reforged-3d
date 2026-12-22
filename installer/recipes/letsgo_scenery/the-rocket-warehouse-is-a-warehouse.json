@@ -1,0 +1,9 @@
+{
+  "id": "the-rocket-warehouse-is-a-warehouse",
+  "areas": [
+    "five_isle_meadow"
+  ],
+  "changes": "The Rocket Warehouse stood as a town house",
+  "gains": "It stands as FireRed draws it: a long store with a ribbed orange roof",
+  "at": "1.4.0"
+}
