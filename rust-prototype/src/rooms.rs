@@ -2879,7 +2879,9 @@ mod tests {
             let p = plan(m);
             let (walls, _) = standing_walls(m, drawn_walls(m, &p));
             let framed = |c: Cell| m.in_bounds(c) && matches!(cell_kind(m, c), CellKind::Kind(ref k) if k == "doorway" || k == "back doorway");
-            for warp in m.warps.iter().filter(|x| framed(x.at) && (m.shipped_cell(x.at) >> 10) & 3 == 0) {
+            // (a broken wall is its own hole, not a door; a warp with open floor behind it, as the Champion's arch at the head of its steps, stands in no wall)
+            let in_a_wall = |c: Cell| !is_broken_wall(m, c) && (m.shipped_cell(Cell(c.0, c.1 - 1)) >> 10) & 3 != 0;
+            for warp in m.warps.iter().filter(|x| framed(x.at) && in_a_wall(x.at) && (m.shipped_cell(x.at) >> 10) & 3 == 0) {
                 seen += 1;
                 let door = p.doors.iter().any(|d| d.row.contains(&warp.at));
                 let ledge = (-1..=1).map(|dx| Cell(warp.at.0 + dx, warp.at.1)).any(|c| framed(c) && walls.iter().any(|b| b.height == LEDGE && b.rect.covers(c) > 0.5));
