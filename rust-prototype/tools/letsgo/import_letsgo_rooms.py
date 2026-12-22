@@ -4175,6 +4175,26 @@ def obelisk_piece(out, w, d, colour=None):
                              ("ends", tone(colour, (0.60, 0.62, 0.68, 1.0), 0.85), [((-0.4, 0.0, -0.4), (0.4, 0.15, 0.4)), ((-0.26, 2.0, -0.26), (0.26, 2.15, 0.26))])])
 
 
+def speckle_picture(folder, name, tones, side=64):
+    """A picture of fine grain that tiles, the same every run: `tones[0]` with specks of the others."""
+    import random
+    from PIL import Image
+    rng = random.Random(7)
+    px = [[tones[0]] * side for _ in range(side)]
+    for k in range(700):
+        cx, cy, shade, r = rng.randrange(side), rng.randrange(side), tones[1 + k % (len(tones) - 1)], rng.choice((0, 1, 1, 2))
+        for dy in range(-r, r + 1):
+            for dx in range(-r, r + 1):
+                if dx * dx + dy * dy <= r * r:
+                    px[(cy + dy) % side][(cx + dx) % side] = shade
+    im = Image.new("RGB", (side, side))
+    im.putdata([c for row in px for c in row])
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, "made_%s.png" % name)
+    im.save(path)
+    return path
+
+
 def memorial_piece(out, w, d, colour=None):
     """outdoor-things: the Memorial Pillar of Five Isle: a stepped stone cone over two cells by three, its origin the middle left cell's middle."""
     steps = [(0.95, 1.45, 0.0, 0.5), (0.75, 1.15, 0.5, 1.1), (0.55, 0.85, 1.1, 1.7), (0.38, 0.55, 1.7, 2.3), (0.2, 0.3, 2.3, 2.9)]

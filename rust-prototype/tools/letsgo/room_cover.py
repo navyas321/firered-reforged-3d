@@ -1084,6 +1084,41 @@ def scaled_piece(src, dst, scale):
 HEAP_STONE, HEAP_HIGH, HEAP_STEP = 0.72, (0.32, 0.78), 0.38
 
 
+STONE_GREYS = ((150, 144, 134), (164, 158, 148), (132, 126, 118), (176, 171, 162))      # broken stone, no grain far from the others
+
+
+def _write_stones(dst, tris, source_normals):
+    """BUG-05ef721b, first miss: the stones' faces in ONE stone picture, each face with its own normal. The rock's own normals are shared across its hard
+    edges (a face ran from white to near black, like crumpled paper) and its picture is a wall's; they only say which side of a face is outside."""
+    import gf2glb
+    import tempfile
+    import import_letsgo_rooms as rooms
+    pos, nrm, uv = [], [], []
+    for tri, was in zip(tris, source_normals):
+        (a, b, c) = tri = [tuple(v) for v in tri]
+        u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+        n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+        length = math.sqrt(sum(x * x for x in n))
+        if length < 1e-12:
+            continue
+        n = [x / length for x in n]
+        if was and sum(n[i] * sum(m[i] for m in was) for i in range(3)) < 0:
+            tri, n = [tri[0], tri[2], tri[1]], [-x for x in n]
+        drop = max(range(3), key=lambda i: abs(n[i]))
+        pos += tri
+        nrm += [tuple(n)] * 3
+        uv += [tuple(q[i] for i in range(3) if i != drop) for q in tri]
+    g = gf2glb.GLB()
+    name = os.path.splitext(os.path.basename(dst))[0]
+    with tempfile.TemporaryDirectory() as folder:      # (the picture goes into the file; no loose one is left in the rooms' folder)
+        mat = g.material("rubble_stone", rooms.speckle_picture(folder, "rubble_stone", STONE_GREYS), False, True, (1.0, 1.0, 1.0, 1.0))
+    g.j["meshes"].append(dict(name=name, primitives=[dict(attributes=dict(POSITION=g.acc(pos, "VEC3", minmax=True), NORMAL=g.acc(nrm, "VEC3"), TEXCOORD_0=g.acc(uv, "VEC2")),
+                                                          indices=g.acc(list(range(len(pos))), "SCALAR", comp=5125, target=34963), material=mat)]))
+    g.j["nodes"].append(dict(name=name, mesh=0))
+    g.j["scenes"][0]["nodes"] = [0]
+    g.save(dst)
+
+
 def heap_piece(src, dst, want):
     """mansion-rubble (BUG-05ef721b): the run `want` (width, depth) as a heap: copies of the piece `src` (the rubble's one tall slab) made into stones, each
     turned, tipped and as high as its place says (lower at the run's edge), laid over all of the run's cells and none past them. The same run gives the same
@@ -1138,7 +1173,7 @@ def heap_piece(src, dst, want):
                         v[o:o + 3] = [a / length for a in n]
                     tri.append(tuple(v))
                 made.append(tuple(tri))
-    _write_glb(dst, j, binary, out, os.path.splitext(os.path.basename(dst))[0])
+    _write_stones(dst, [[v[:3] for v in t] for _, _, _, tris in out for t in tris], [[v[3:6] for v in t] if "NORMAL" in names else None for _, names, _, tris in out for t in tris])
     all_pts = [v for _, _, _, tris in out for t in tris for v in t]
     return [round(max(v[0] for v in all_pts) - min(v[0] for v in all_pts), 3), round(max(v[1] for v in all_pts), 3), round(max(v[2] for v in all_pts) - min(v[2] for v in all_pts), 3)]
 
