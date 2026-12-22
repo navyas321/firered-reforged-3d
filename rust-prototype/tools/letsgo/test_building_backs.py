@@ -194,3 +194,12 @@ def test_the_donors_building_is_the_same_whatever_scenery_json_holds(tmp_path, m
         got.append(imp.paired_doors(Models(), maps, 'fuchsia'))
     assert got[0] == {(3.0, 2.0): (row, 'safari_door')}
     assert got[0] == got[1] == got[2]
+
+
+def test_a_dark_pocket_never_stands_in_front_of_a_host_that_stops_short_and_got_no_back():
+    """standing-slabs (Route 16's east gate (27,13)): the host's wall is 1.30 off the face, the back could not be made (walked cells under it): the frame and the dark
+    pocket would stand alone in front of nothing, a black slab on the way. With a back made, or a host at the face, the pocket stands."""
+    path_gap = 1.3
+    assert B.opening_wanted(path_gap, back_made=False) is False
+    assert B.opening_wanted(path_gap, back_made=True) is True
+    assert B.opening_wanted(0.04, back_made=False) is True
