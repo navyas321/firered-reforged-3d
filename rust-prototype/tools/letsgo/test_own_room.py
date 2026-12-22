@@ -640,3 +640,17 @@ def test_a_wall_thing_the_rooms_own_side_shows_is_accounted_for():
     plan = [dict(kind='window', cells=[[3, 0]]), dict(kind='table', cells=[[1, 1]]), dict(kind='poster', cells=[[2, 0]])]
     entry = dict(pieces={'table': {}}, shell_shows=['window'])
     assert R.unaccounted(plan, entry) == [('poster', [[2, 0]])]
+
+
+def test_the_row_of_the_lump_names_every_room_it_stood_in():
+    """41 rooms drew a lump of their own walls as a speck (read in the made rooms, 12-22): every Pokemon Center FireRed's plans have, and three more.
+    A player's update makes each again."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "..", "..", "room-plans.json"), encoding="utf-8") as f:
+        plans = json.load(f)["rooms"]
+    with open(os.path.join(here, "..", "..", "..", "installer", "recipes", "letsgo_rooms", "a-lump-of-the-room-is-no-table.json"), encoding="utf-8") as f:
+        areas = set(json.load(f)["areas"])
+    centers = {r for r in plans if "PokemonCenter" in r}
+    assert len(centers) == 38 and areas == centers | {"CeladonCity_Hotel", "FuchsiaCity_WardensHouse", "PokemonMansion_2F"}
+    takes = lambda k: k.startswith("walked ") or k in ("table", "plant")
+    assert all(any(takes(p["kind"]) for p in plans[r]) for r in areas), "only a room with a seat, table or plant could have had one taken"
