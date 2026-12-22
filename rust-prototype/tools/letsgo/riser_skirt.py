@@ -480,6 +480,58 @@ def plan(m, log=lambda s: None):
     return join_bends(faces) + sheets
 
 
+RETURN_REACH = 0.75     # a cut cliff face stands at most this far before its skirt for the two to be joined
+RETURN_SIDE = 0.15      # ...and its cut edge at most this far past the skirt face's own ends
+RETURN_GAP = 0.05       # nearer than this the two already meet
+
+
+def cut_returns(cliffs, faces):
+    """A cliff face cut on a vertical line gets a side face back to its skirt (BUG-566bf2ad, Route 4's sky slit right of the cave gate: the face ends at x 22.25,
+    the skirt stands 0.5 behind it, and between the two one saw out of the model). `cliffs`: the cliff triangles of the map's files; `faces`: the skirt's (plan).
+    A cut edge is an upright edge only one cliff triangle has, on a face that looks the way the skirt behind it does. Returns faces in plan's own form."""
+    key = lambda v: (round(v[0] * 100), round(v[1] * 100), round(v[2] * 100))
+    edges = collections.defaultdict(list)
+    for t in cliffs:
+        for k in range(3):
+            a, b = t[k], t[(k + 1) % 3]
+            if key(a) != key(b):
+                edges[frozenset((key(a), key(b)))].append((a, b, t[(k + 2) % 3], t))
+    out = []
+    for got in edges.values():
+        if len(got) != 1:
+            continue
+        a, b, third, t = got[0]
+        if abs(b[1] - a[1]) < max(0.05, 0.5 * math.hypot(b[0] - a[0], b[2] - a[2])):
+            continue
+        u = [t[1][k] - t[0][k] for k in range(3)]
+        v = [t[2][k] - t[0][k] for k in range(3)]
+        nx, nz = u[1] * v[2] - u[2] * v[1], u[0] * v[1] - u[1] * v[0]
+        size = math.hypot(nx, nz)
+        if size < 1e-9:
+            continue
+        mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2)
+        best = None
+        for (p, q, ta, tb, bottom, n, *_) in faces:
+            length = math.dist(p, q)
+            if length < 1e-6 or abs(nx * n[0] + nz * n[1]) / size < 0.7 or not bottom - 0.05 <= mid[1] <= max(ta, tb) + 0.05:
+                continue
+            along = ((mid[0] - p[0]) * (q[0] - p[0]) + (mid[2] - p[1]) * (q[1] - p[1])) / length
+            back = (p[0] - mid[0]) * n[0] + (p[1] - mid[2]) * n[1]      # < 0: the skirt is behind the face
+            if -RETURN_SIDE <= along <= length + RETURN_SIDE and -RETURN_REACH <= back < -RETURN_GAP and (best is None or back > best[0]):
+                best = (back, n)
+        if best is None:
+            continue
+        back, n = best
+        side = (-n[1], n[0])      # along the face; turned to look away from the face that is left, into the gap
+        if (third[0] - mid[0]) * side[0] + (third[2] - mid[2]) * side[1] > 0:
+            side = (-side[0], -side[1])
+        low, high = (a, b) if a[1] <= b[1] else (b, a)
+        start = (mid[0], mid[2])
+        end = (mid[0] + back * n[0], mid[2] + back * n[1])
+        out.append((start, end, high[1], high[1], low[1], side, 0.0, -back, None))
+    return out
+
+
 BORDER_FOOT = 0.05      # a border face's foot goes this far under the lower ground
 BORDER_INTERIOR = 0.1   # a standing piece this far inside the face's height span is something that already stands there
 
@@ -683,7 +735,7 @@ def read_map(out, mid, entry, fm):
     if (left_alone(entry, fm) and not cave) or not os.path.exists(hpath):
         return None
     heights = json.load(open(hpath, encoding='utf-8'))
-    faces_of, meta, plate_tris, solid, lips = {}, {}, [], [], []
+    faces_of, meta, plate_tris, solid, lips, cliffs = {}, {}, [], [], [], []
     for e in entry['scenes']:
         f = os.path.join(out, os.path.basename(e['path']))
         base = os.path.basename(f)
@@ -699,6 +751,8 @@ def read_map(out, mid, entry, fm):
             if scenery_kinds.kind(own) in ('water', 'tree') or scenery_kinds.standing_piece(own) is not None:
                 continue
             solid.append(t)
+            if is_area and own.startswith('cliff') and _normal_y(t) < LIP_MAX_NY:
+                cliffs.append(t)
             if is_area and 0 <= _normal_y(t) < LIP_MAX_NY:
                 lips.append(t)
             if is_area and scenery_kinds.is_ground(own) and _normal_y(t) >= 0.9:
@@ -708,6 +762,7 @@ def read_map(out, mid, entry, fm):
             faces_of[f] = faces
     m = Map(fm, plate_tris, solid, heights['grid'], heights['res'], heights.get('holes'), [tuple(b[:5]) for b in heights.get('buildings', [])], lips)
     m.seams_only = cave
+    m.cliffs = cliffs
     return m, Looks(faces_of, meta), list(faces_of)
 
 
@@ -747,7 +802,10 @@ def apply(out, mid, fm, log=print, maps=None):
         return False
     m, looks, files = read
     got = plan(m, log=lambda s: log('%s: %s' % (mid, s)))
-    got = got + _border_faces_of(out, mid, fm, m, maps, log)
+    returns = [] if m.seams_only else cut_returns(m.cliffs, got)
+    if returns:
+        log('%s: %d side face(s) from a cut cliff back to its skirt' % (mid, len(returns)))
+    got = got + returns + _border_faces_of(out, mid, fm, m, maps, log)
     if not got:
         return False
     fallback = bank_pick_by_level(files, os.path.join(out, wet_rules.BANK_FILE % mid))      # import clock 1.3.1: the map's bank material is read from every file once for a level, not once for every face
