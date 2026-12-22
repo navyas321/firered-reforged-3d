@@ -1147,6 +1147,11 @@ impl Scenery {
             _ => lz < 0 && -lz <= r && (a..=b).contains(&lx),
         })
     }
+    /// How many tiles past the edge `side` ("left", "right", "up", "down") of `map` its own sea sheet covers at the cell `cell` along that edge (`sea_reach`; 0 where it does not).
+    pub fn sea_sheet_reach(&self, map: &str, side: &str, cell: i32) -> f32 {
+        let c = side.chars().next().unwrap_or(' ');
+        self.sea_reach.get(map).into_iter().flatten().filter(|&&(s, a, b, _)| s == c && (a..=b).contains(&cell)).map(|r| r.3).max().unwrap_or(0) as f32
+    }
     pub fn ground(&self, enabled: bool, map: &str, x: f32, z: f32) -> f32 {
         if !enabled { return 0. }
         let stand = self.stands.get(map).and_then(|v| v.iter().find(|(r, _)| x >= r[0] && x <= r[2] && z >= r[1] && z <= r[3])).map_or(0., |s| s.1);

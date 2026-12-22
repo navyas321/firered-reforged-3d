@@ -6067,10 +6067,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         + (f' (first {ramps[:8]})' if ramps else ''))
     if cave and MAPS.get(mid, {}).get('terraced'):
         cave_treads(mid, fm, grid, res, out, entries_out, log)      # CAVE-FALLS-STAIRS part S: before the walking height is read off the drawn floor (MC-10)
-    if not cave and not stand and mid not in HARBOUR_MAPS and area_rules.open_sea_sides(fm):
+    if not cave and not stand and mid not in HARBOUR_MAPS and area_rules.sea_apron_sides(fm, maps):
         # route20-horizon-wedges: the sea of the models' own is a donor rectangle that ends inside the picture; on the sides that open on the sea (no connected map, a sea edge)
         # it is carried on as the harbours' is (wet_rules.write_sea_apron), from the first scene file that holds a flat sea sheet
-        sides_ = area_rules.open_sea_sides(fm)
+        sides_ = area_rules.sea_apron_sides(fm, maps)
         far_dst = os.path.join(out, wet_rules.SEA_APRON_FILE % mid)
         for e_ in list(entries_out):
             if e_.get('building'):

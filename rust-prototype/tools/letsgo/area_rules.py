@@ -679,6 +679,32 @@ def stacked(props):
 TRUNK_REACH = 2.0  # a tree's crown parts lie within 200 units of its trunk (terrain.tree_filter)
 
 
+def border_is_water(fm, maps):
+    """world_fill.rs border_is_water: all four blocks of the map's border are water, so what the game lays past its edges is sea. A block is water when every cell that
+    shows it, on this map (else on the other maps of the same primary tileset), is a water cell."""
+    border = fm.get('border') or []
+    if len(border) != 4:
+        return False
+
+    def judge(m, block):
+        seen = {ch == 'W' for c, ch in zip(m.get('cells') or [], ''.join(m['tiles'])) if c & 0x3ff == block}
+        return (seen == {True}) if seen else None
+
+    for block in (b & 0x3ff for b in border):
+        own = judge(fm, block)
+        if own is None and block < 0x280:      # (the numbers below 0x280 are shared by the primary tileset's maps)
+            others = [j for m in maps.values() if not m.get('indoor') and (m.get('tilesets') or [None])[0] == fm['tilesets'][0] for j in [judge(m, block)] if j is not None]
+            own = bool(others) and all(others)
+        if not own:
+            return False
+    return True
+
+
+def sea_apron_sides(fm, maps):
+    """The sides the import carries its own sea on past (the apron): the map's open sea sides, and none where the border is water (the game lays the sea there)."""
+    return [] if border_is_water(fm, maps) else open_sea_sides(fm)
+
+
 def open_sea_sides(fm):
     """route20-horizon-wedges (BUG-18d92d0a, BUG-bb4a0f42): the sides of a map the sea goes on past, FireRed's names (up = -z): a side that meets no connected map and whose
     edge row (or column) is half water or more (a canyon's one pool is not a sea: the half rule of import_letsgo_field.sea_beyond_edge). The donor's sea sheet is a rectangle
