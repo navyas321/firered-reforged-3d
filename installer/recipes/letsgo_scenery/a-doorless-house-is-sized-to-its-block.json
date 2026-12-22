@@ -1,0 +1,10 @@
+{
+  "id": "a-doorless-house-is-sized-to-its-block",
+  "areas": [
+    "celadon",
+    "saffron"
+  ],
+  "changes": "A house with no door that the town's house does not fit at its own size is the town's house made the size of its block, front to the street",
+  "gains": "a house on each of FireRed's doorless blocks in Saffron and Celadon, not only on a few of them",
+  "at": "1.3.2"
+}
