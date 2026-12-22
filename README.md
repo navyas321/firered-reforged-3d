@@ -53,7 +53,7 @@ No game files are included. Setup only reads your own copies. Please don't ask f
 - **Pokémon: Let's Go game** (.nsp): Let's Go, Pikachu! or Let's Go, Eevee!, copied from your Switch. Adds the 3D characters, scenery, rooms' furniture, battle arenas and the Poké Balls. Cartridge copies (.xci) don't work yet.
 - **Let's Go update** (.nsp): update 1.0.2 (v131072), the version setup was tested with. Others may work.
 - **Keys** (prod.keys): the keys file from your own Switch, needed to open the Let's Go files.
-- **Pokémon Brilliant Diamond** (.nsp, optional): Takes your own Pokémon Brilliant Diamond game (.nsp), its update 1.3.0 (v393216) and the same keys file as Let's Go. Adds animated 3D models of the Pokémon beyond the first 151 (Chikorita to Deoxys) in battle and in the world, in their shiny colours, with Unown's letters and Castform's and Deoxys's forms, and Brilliant Diamond's own models of the seven balls Let's Go has none of. Without it the Pokémon beyond the first 151 are drawn with FireRed's own pictures. Tested with Brilliant Diamond only; Shining Pearl has not been tried.
+- **Pokémon Brilliant Diamond** (.nsp, optional): Takes your own Pokémon Brilliant Diamond game (.nsp), its update 1.3.0 (v393216) and the same keys file as Let's Go. Adds animated 3D models of the Pokémon beyond the first 151 (Chikorita to Deoxys) in battle and in the world, in their shiny colours, with Unown's letters and Castform's and Deoxys's forms, Brilliant Diamond's own people for eleven trainer classes (Aroma Lady, Lady, the Rangers, the Tubers, Twins and more), and Brilliant Diamond's own models of the seven balls Let's Go has none of. Without it the Pokémon beyond the first 151 are drawn with FireRed's own pictures. Tested with Brilliant Diamond only; Shining Pearl has not been tried.
 
 With none of them you can still play, with simpler 3D characters and textures and no battle sprites, music or sounds.
 
@@ -75,6 +75,7 @@ With none of them you can still play, with simpler 3D characters and textures an
 | Run | Hold Shift | Hold B |
 | Look around | Mouse (click the game first; Esc frees the mouse), Q / E | Right stick, LB / RB |
 | Settings | Tab, or OPTION in the start menu | OPTION in the start menu |
+| Help | F, or HELP in the start menu | RT, or HELP in the start menu |
 | Team: see your Pokémon, change their order | T | X |
 | Ride your Pokémon, or get off | X | Y |
 | Save | F5, or SAVE in the start menu | SAVE in the start menu |
@@ -100,6 +101,7 @@ On a PlayStation controller, Cross, Circle, Square and Triangle stand for A, B, 
 - **Saving:** F5 writes the save you last used; **SAVE** in the start menu lets you choose one of your three saves.
 - **Start screen:** **NEW GAME** starts the story, **CONTINUE** plays your newest save, **LOAD GAME** shows your three saves and the autosave. Delete (X on a controller) deletes a save there after one question, for good.
 - **Autosave:** on with the Modern rules. The game keeps its own copy after each battle, heal and new area and never touches your three saves. Turn it off under OPTION, RULES.
+- **Help:** press F (RT on a controller), or choose HELP in the start menu, for FireRed's own questions and answers for the place you stand in.
 - **Fullscreen:** F12, or hold View. If Steam takes F12, use F11. The game remembers it; setup's last page has a *Play in fullscreen* tick too.
 - **Stuck and can't move:** open Settings (Tab, or OPTION in the start menu) and choose **I'm stuck** (U). You go back to the last place you healed, at no cost.
 - **Report a problem:** press F8 (hold both sticks in for a second), or OPTION, HELP, **REPORT A PROBLEM**. The game saves a folder under `reports` with a picture, the details and the game's state, and asks what kind of problem it is. **SEND IT** opens this project's report page with the text on the clipboard: paste it, drag the picture in, and submit (you need a GitHub account). **OPEN THE FOLDER** shows the files. Nothing leaves your PC until you submit, and your Windows user name and PC name are left out.
@@ -112,7 +114,7 @@ On a PlayStation controller, Cross, Circle, Square and Triangle stand for A, B, 
 - **FireRed's real rules.** The same maps, people, wild Pokémon, odds, and catch and damage numbers, checked against the original game's code.
 - **FireRed's own battles.** An engine plays FireRed's battle scripts for all 354 moves, double battles included (SPIKES, PERISH SONG, SNATCH, MAGIC COAT, METRONOME and the rest). A move it cannot fully play yet fails cleanly ("But it failed!").
 - **FireRed's story.** From Professor Oak's welcome, your name, your rival's and your first Pokémon to the eight badges, the League, the Hall of Fame, the Sevii Islands and MEWTWO, with each scene's music and fades. Teleport pads, spin tiles, holes and lifts work as in FireRed, and the legendary Pokémon in the world start their battles.
-- **Scenes where FireRed has them.** The Center's machine takes your team's balls one by one, an evolution gathers its lights and bursts, the old man catches his WEEDLE, people face you and gesture as they speak, and the Pewter Museum shows its fossils close up. The two starters you did not choose are given to you later, in Cerulean City and on Route 24.
+- **Scenes where FireRed has them.** The Center's machine takes your team's balls one by one, an evolution gathers its lights and bursts, the old man catches his WEEDLE, people face you and gesture as they speak, and the Pewter Museum shows its fossils close up. TEACHY TV plays the POKé DUDE's four lessons on its own screen. The two starters you did not choose are given to you later, in Cerulean City and on Route 24.
 - **Made from scratch.** A new game written for today's PCs: not a ROM hack, not an emulator.
 - **Modern rules or FireRed's original.** One setting switches the whole game; each rule can also be set alone. FireRed original plays as the 2004 game did. Modern has:
   - today's battle rules, the type chart with FAIRY, and today's numbers;

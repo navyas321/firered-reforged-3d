@@ -14,7 +14,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC: FireRed's own ru
 - Your own files, all optional:
   - **Pokémon FireRed:** a copy you made from a cartridge you own (USA, original or Rev 1, a .gba file). Adds the battle sprites, the music and the sounds.
   - **Pokémon: Let's Go, Pikachu! or Eevee!:** a copy you made from a game you own, with its update 1.0.2 and the keys file from the same Switch. Adds the 3D characters, the scenery and the Poké Balls.
-  - **Pokémon Brilliant Diamond** (with its update 1.3.0 and the same keys file): adds 3D models for the Pokémon from number 152 on and the seven Poké Balls Let's Go lacks.
+  - **Pokémon Brilliant Diamond** (with its update 1.3.0 and the same keys file): adds 3D models for the Pokémon from number 152 on, people for eleven trainer classes and the seven Poké Balls Let's Go lacks.
 - Without any of them the game plays with simpler 3D characters and textures, and no battle sprites, music or sounds.
 - No game files are included in this download, and none are asked for or shared here.
 
@@ -46,115 +46,66 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Setup**
 
-- One map that cannot be made no longer stops Setup: it is named, every other map is made, and Update tries it again.
-- Updates are faster: Setup keeps what it unpacked from your game files and reuses it, and puts the made maps in place without copying them again.
-- Setup says each step in its log before it takes it, and tries a game exe that is held again a few times instead of waiting silently.
+- Updates are faster: Setup remakes only what changed and reuses what it unpacked from your game files.
+- One map that cannot be made no longer stops Setup: every other map is made, and Update tries it again.
 
 **Game**
 
-- Scientists wear Let's Go's researcher model.
-- With Brilliant Diamond's files given to Setup, eleven more trainer classes wear Brilliant Diamond's own people: Aroma Lady, Crush Girl, Lady, Pokémon Breeder, both Rangers, Psychic (female), Ruin Maniac, both Tubers and Twins.
-- The help system is in: choose HELP in the START menu, or press F (RT on a controller), to read FireRed's own questions and answers for the place you stand in.
-- Songs the game asks for by number play (the Champion's victory song, the bikers' song and the like), DEOXYS's battle has its own song, and the title screen and the Hall of Fame play theirs, once Setup has made the song files.
-- Songs sound as they do on the cartridge, and are no longer quiet against everything else.
-- A masked flame, Charmander's tail first, is a whole flame, not a shard.
-- A trainer who walks up to talk to you stands in view beside RED, not hidden behind him.
-- Sounds as FireRed plays them: the ledge jump, a bump against a wall, leaving a place, saving, turning a page and the battle menus.
-- Seven Poké Balls (Safari, Net, Dive, Nest, Repeat, Timer, Luxury) have their own colours without Brilliant Diamond.
-- Pound, Double Slap, Mirror Move and Power Trip have their own look.
-- TEACHY TV opens from the bag or from SELECT and plays the BATTLE, STATUS, MATCHUPS and CATCHING lessons with the POKé DUDE's voice-over.
-- TEACHY TV has its own screen: the POKé DUDE and his lessons are drawn on the TV, as in FireRed.
-- Crossing between maps has a smaller bump, on foot and on the bicycle, most of all at Route 7.
-- A rare graphics-driver fault while the screen is covered no longer loses the display.
-- Sounds as FireRed plays them in the Bag, the Summary and the POKéDEX, and the Pokémon that comes out for a field move cries; a level from a RARE CANDY plays the level-up fanfare.
-- More of FireRed's sounds: the Elite Four's and the Champion's mugshot, the party balls, a foe's item, the ball's bounces, the escalator, the Trainer Card and OAK's welcome.
-- A crash when crossing between maps, or when the Cerulean gym fight began, is fixed.
+- The help system is in: press F (RT on a controller), or choose HELP in the START menu, for FireRed's own answers about the place you stand in.
+- TEACHY TV plays the POKé DUDE's BATTLE, STATUS, MATCHUPS and CATCHING lessons on its own screen, from the bag or SELECT.
+- Songs are mixed as on the cartridge and are no longer quiet; more songs play, among them the title screen, the Hall of Fame and DEOXYS's battle.
+- FireRed's sounds are back in many places: ledge jumps, wall bumps, doors out, saving, menus, the Bag, the Summary, the POKéDEX and field moves.
+- Two crashes are fixed: when crossing between maps, and when the Cerulean gym fight began.
 - Eggs hatch as they should: walking no longer sets them back.
-- The eight Master Trainers of Route 23 and Victory Road who stood nowhere are there now, so their titles and the GRAND MASTER title can be won.
-- Sevii dusk keeps its colour: a lilac and rose sky, warm light on the ground, and no black skylights on roofs.
+- The GRAND MASTER title can be won: the eight Master Trainers missing from Route 23 and Victory Road stand there now.
+- A trainer who walks up to talk to you stands in view beside RED.
+- Crossing between maps has a smaller bump, most of all at Route 7.
+- Scientists wear Let's Go's researcher model; with Brilliant Diamond's files, eleven more trainer classes wear its own people (Aroma Lady, Lady, the Rangers, the Tubers, Twins and more).
+- Pound, Double Slap, Mirror Move and Power Trip have their own look.
+- Seven Poké Balls (Safari, Net, Dive, Nest, Repeat, Timer, Luxury) have their own colours without Brilliant Diamond.
+- Charmander's tail flame is a whole flame, not a shard.
+- Sevii dusk keeps its colour, with no black skylights on roofs.
+- A rare graphics fault while the screen is covered no longer loses the display.
 
 **Maps: ground and paths**
 
-- Dirt paths on Routes 3, 4, 9 and 22 and in Pewter City lose their torn brown wedges and holes; Viridian City's west exit and Pallet Town lose their pits.
-
-- Trenches beside paths look the same on both sides.
-- Rock mounds in a row are turned to differ and no longer stand in front of a door (Pewter City's museum among them).
+- Dirt paths on Routes 3, 4, 9 and 22 and in Pewter City, Viridian City and Pallet Town lose their torn wedges, holes and pits.
+- A small lawn ringed by dirt reads as dirt, not a flat lime square (Routes 3, 4, 14, 22 and 24, Viridian City, Nugget Bridge).
+- The trench before Fuchsia City's Pokémon Center is gone, and trenches beside paths look the same on both sides.
+- Lawns right of Cerulean City's Pokémon Center are smooth grass, not stripes of lime and orange.
+- Ledge ends are square and every one-way ledge shows its drop face, with no torn wedges or flat tan slabs.
+- Grass hills are grass mounds (Fuchsia City, the Safari Zone); rock mounds no longer stand in front of doors.
 - Saffron City and its connection road lose their thin black lines.
-- The lawn right of Cerulean City's Pokémon Center is smooth grass again, not stripes of lime and orange.
-- A grass hill FireRed draws is a grass mound, on Fuchsia City's small hill and the four Safari Zone areas; stone mountains keep their rocks.
-- Route 21's ground slabs have no sand wedges at their edges.
-- A small lawn ringed by dirt reads as dirt, not a flat lime square (Route 4, Viridian City, Routes 22, 24, 3 and 14, Nugget Bridge).
-- A drop inside one cell you walk on is spread into two small steps: the trench before Fuchsia City's Pokémon Center is gone.
 
-**Maps: ledges and banks**
+**Maps: edges, water and shores**
 
-- Ledge ends are square on every map, with no torn brown wedge (Route 1, Pewter City and more).
-- A one-way ledge shows its drop face on every map, not a flat tan slab (Route 4 west of the Pokémon Center).
-- The end of the low bank in Pallet Town's north-west is square to the lip.
+- Route 18's halves meet at one height, and stairs and paving no longer float past a map's edge (22 maps).
+- Flat lawn hangs over paths in fewer places where two maps meet (Route 8's west entrance still does).
+- No sky or far world shows under cliff edges, and land past a map's edge has a wall down to the sea (Route 4 and 23 more maps).
+- The sea past a map's edge is one sheet, with no see-through layers (Route 14, Route 20 and 42 more maps).
+- Route 19's sea floor is rock, and Fuchsia City's Kangaskhan pen is level ground, not a black pit.
+- The Sevii Islands have foam where water meets lawn.
+- Berry Forest's pond and the Ember Spa's hot springs are water, not flat sheets, and Pallet Town's pond bank loses its lime strip.
+- Vermilion City's pier and quay, Route 12's pier and the S.S. ANNE's dock have no torn orange wedges, gaps or double paving.
 
-**Maps: where two maps meet**
+**Maps: trees, fences, buildings and caves**
 
-- Route 18's two halves meet at one height.
-- Stairs, paving and stone no longer float past a map's edge (22 maps, among them the way up to the Pokémon League and Route 5).
-- The ground where one map meets the next is blended on every map that had a gap there, so less flat lawn hangs over paths (Route 8's west entrance still does).
-- Land past a map's edge has a wall down to the sea where a sea cell is skipped, so no flat plain stands in the sky.
-- Route 4's shelves beside the Mt. Moon gate, and cliff edges like them on 23 other maps, show no sky or far world between a shelf's edge and the ground below.
-
-**Maps: fences, props and trees**
-
-- Viridian Forest has no bare trunks: every tree has its crown.
-- No loose grass tuft beside Route 16's hedge.
-- No single fence post stands alone in the grass any more (six on Route 8, 195 on 21 maps).
-- A long hedge in a run of blocked cells is one hedge across the run (Vermilion City's gangway), and a single cell takes a hedge block in the hedge's green, never loose green cubes.
-
-**Maps: buildings, doors and gates**
-
-- Cinnabar's Pokémon Mansion is drawn whole at its door.
-- Saffron City's gate houses and its houses are their own buildings, with walls and doors, not plain boxes.
-- Saffron City's door in the row of houses south of the road keeps the row's own house.
-- Route 12's gate has both doors.
-- Diglett's Cave's gate fades like the rock around it, not like a house.
-- Route 16's standing slab no longer shows a black hollow, and no dark doorway stands alone in front of nothing.
-- Celadon City's fountain has no stone in its basin.
-- The Safari Zone's way out has a doorway frame on both cells.
-
-**Maps: water, sea and shores**
-
-- The sea past a map's edge is one sheet, with no layered see-through sheets (Route 14 and 42 more maps).
-- Fuchsia City's Kangaskhan pen is level with the land, not a black pit.
-- Route 19's sea floor is rock, not flat lime squares.
-- Route 20's sea has one sheet where a second model's twin lay over it, and the sea runs on past it.
-- The islands of the Sevii Islands have Kanto's foam strip where the water meets the lawn.
-- Pallet Town's pond bank has no sloping lime strip beside it, and the Ember Spa's hot springs are drawn in cave water, not a flat sheet.
-- A pond that has no water of its own is drawn in the water of a map that has, with its bed: Berry Forest's pond, not a flat sheet.
-- Berry Forest's pond lies sunk in its ground, with a bank, a bed and foam at its shore.
-
-**Maps: piers, bridges and harbours**
-
-- Vermilion City's pier, Route 12's pier and the S.S. Anne's dock end on their own decks, with no torn orange wedges.
-- Route 12's pier stands over the sea, with no gap under the planks.
-- Vermilion's quay is paved once, not twice.
-
-**Maps: caves**
-
-- Cave floors FireRed makes level lie level, with no steep ragged plates (Seafoam Islands B3F, Cerulean Cave and more), and the stairs in eight caves wear the floor's picture, not plain white.
-- A cave's gate is dark inside, with no planks of daylight in the arch.
-- Cave floors keep each hole cell's floor piece inside its cell and in the floor's own picture, and the rock lids over two cave heights meet with no gap between them.
+- Viridian Forest has no bare trunks, and no lone fence post or grass tuft stands by itself.
+- Blocked cells hold one hedge, not loose green cubes.
+- Cinnabar's Pokémon Mansion and Saffron City's houses and gate houses are whole buildings, not plain boxes; Route 12's gate has both doors.
+- No black hollow or lone dark doorway on Route 16; Celadon City's fountain has no stone in it; the Safari Zone's way out has both its doorways.
+- Cave floors lie level with no ragged plates or gaps, cave stairs wear the floor's picture, and cave gates are dark inside.
 
 **Maps: Sevii Islands**
 
-- The landing pads and their banks are made of rock, not plank slabs with lawn holes or brown striped strips.
-- The islands' sand, rock bed and path ground wear flat ground pictures, never a cliff's brown stripes (28 maps).
-- Water holes in the lawns have eased corners.
-- Stones and ports on the Sevii islands are no cliff, and their caves are built with the islands' own wall maker, so the walls match.
-- Berry Forest and Pattern Bush are made like the other Sevii islands: Let's Go's forest floor, cliff walls from the forest's own pieces and its own trees.
+- Landing pads and banks are rock, not planks or stripes; water holes in the lawns have round corners (28 maps).
+- The islands' stones, ports and caves wear matching walls.
 
 **Rooms**
 
-- The Day Cares (Route 5, Four Island) have a computer top, a cushioned table, framed windows, pot plants and a whole counter; the same table stands in both Fan Clubs and the Lavender Volunteer house.
-- Furniture a room asks for is never left out, and furniture laid along a run of cells keeps its own size.
-- A piece of furniture no Let's Go model has is made for its room, not borrowed from another room's.
-- Elevator doors in Silph Co., the Celadon Department Store, the Rocket Hideout and the Trainer Tower face into the room, not a flat wall (21 rooms).
+- The Day Cares, the Fan Clubs and the Lavender Volunteer house have their own tables, computers, windows and plants.
+- Furniture a room asks for is made for that room, at its own size, not left out or borrowed.
+- Elevator doors in Silph Co., the Celadon Department Store, the Rocket Hideout and the Trainer Tower face into the room.
 
 ### Known problems
 
