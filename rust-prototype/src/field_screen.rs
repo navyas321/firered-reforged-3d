@@ -114,9 +114,9 @@ pub(super) struct Field {
     /// The scripted battle `special StartOldManTutorialBattle` plays (the old man's lesson unless a test names another row).
     pub(super) lesson_row: Option<&'static super::scripted_battle::Row>,
     /// The list a script asked for (choice_list.rs, LP-12), open or suspended; drawn by choice_screen.rs.
-    choice: Option<ChoiceList>,
+    pub(super) choice: Option<ChoiceList>,
     /// The answer the player gave it this frame (choice_screen::controls): the value and whether the list closes.
-    choice_answer: Option<(u16, bool)>,
+    pub(super) choice_answer: Option<(u16, bool)>,
     /// The real buttons of the device in use, by the Game Boy name a table line's {BUTTON:X} mark uses (own_words.rs, OW-3).
     buttons: std::collections::HashMap<String, String>,
     remaining: f64,
@@ -229,6 +229,12 @@ pub(super) struct Field {
     pub(super) ended_because: String,
     /// The song a shown text ends with ({PLAY_BGM}{MUS_x}): played when its last page is on the screen (`note_text_song`).
     text_song: Option<u16>,
+    /// The song the map gets back after a TEACHY TV lesson's battle (MUS_FOLLOW_ME): asked for in `update`, where the music is.
+    tv_song: Option<u16>,
+    /// The TEACHY TV was opened from the BAG (USE on it): SELECT does not leave its list then (TeachyTvOptionListController: callback != CB2_BagMenuFromStartMenu).
+    pub(super) tv_from_bag: bool,
+    /// Sound hooks the TEACHY TV asks for this frame (sound_hooks.rs), played where the field's sounds are.
+    tv_hooks: Vec<&'static str>,
     /// The money box is up (showmoneybox until hidemoneybox); S-6's shop draws it.
     pub(super) money_box: bool,
     /// The frames the lift's ride has left (special AnimateElevator, then waitstate): the script goes on when they are over.
@@ -317,6 +323,9 @@ pub(super) struct Field {
     pub(super) pc: firered_native_prototype::pc_menu::Screen,
     /// The player's PC's item storage while its script waits for it (item_pc.rs): the lists it asks are the field's own.
     pub(super) item_pc: Option<firered_native_prototype::item_pc::Flow>,
+    /// The TEACHY TV while it is on (teachy_tv.rs's flow: its list and texts are the field's own list and text box), and the key item's request to open it.
+    pub(super) tv: Option<TvPlay>,
+    pub(super) tv_open: bool,
     /// How many messages the field has shown (each script `Host::Message`, each new thing the item PC says): the box's printer starts a new
     /// message when this has moved, even when the pages are the same ones again (AddTextPrinter is called for each).
     pub(super) messages: u64,
@@ -501,6 +510,9 @@ impl Field {
             script_label: String::new(),
             ended_because: String::new(),
             text_song: None,
+            tv_song: None,
+            tv_from_bag: false,
+            tv_hooks: Vec::new(),
             money_box: false,
             elevator_frames: 0,
             ferry_frames: 0,
@@ -569,6 +581,8 @@ impl Field {
             double_fill: None,
             pc: Default::default(),
             item_pc: None,
+            tv: None,
+            tv_open: false,
             messages: 0,
             item_pc_was_asking: false,
             easy_chat: None,
@@ -3187,6 +3201,365 @@ fn easy_chat_step(field: &mut Field, session: &mut Session, keys: &ButtonInput<K
     Ok(false)
 }
 
+/// The TEACHY TV while it plays: its flow, the state put aside for a lesson's battle, and whether that battle is on.
+pub(super) struct TvPlay {
+    flow: super::teachy_tv::Flow,
+    saved: Option<super::teachy_tv_battle::Saved>,
+    battling: bool,
+    /// B was held in the lesson's battle (battle_main.c 1454): the battle was quit, the outcome a draw.
+    quit: bool,
+    /// The POKe DUDE's walk and his grass on the TV's screen (teachy_tv_host.rs), and which of its steps the flow waits for: he walks in before he speaks (`arriving`),
+    /// walks into the grass before the battle (`walking`), and walks home after the lesson's last words (`leaving`).
+    choreo: firered_native_prototype::teachy_tv_host::Choreo,
+    arriving: bool,
+    walking: bool,
+    leaving: bool,
+    /// TTVcmd_End after a lesson: the static for 64 frames before the list.
+    settling: bool,
+    /// Opened from the BAG: SELECT does not quit the list.
+    from_bag: bool,
+    /// A text lesson's BAG demonstration while it runs (teachy_tv_bag.rs), and whether it has been shown (its words come after it).
+    bag: Option<super::teachy_tv_bag::Demo>,
+    bag_done: bool,
+    /// The TMs lesson's TM CASE (teachy_tv_bag.rs `TmCase`) after its BAG, whether B ended it, and whether its two texts were said over it (the lesson's words then go straight on).
+    tm: Option<super::teachy_tv_bag::TmCase>,
+    tm_interrupted: bool,
+    words_said: bool,
+}
+
+impl Field {
+    /// The TEACHY TV is on (its list, a lesson's text or its battle): its screen is drawn (teachy_tv_screen.rs).
+    pub(super) fn tv_on(&self) -> bool {
+        self.tv.is_some()
+    }
+
+    /// What the TV's screen draws now behind its frame (`Choreo::draws`), and whether the title's picture is over it (the 134 frames after the first 64 of a lesson's start).
+    /// The BAG the TEACHY TV's demonstration shows now, if it runs (bag_screen.rs `demo_sync` sets the screen from it).
+    pub(super) fn tv_bag_view(&self) -> Option<super::teachy_tv_bag::Shown> {
+        let tv = self.tv.as_ref()?;
+        match (&tv.tm, &tv.bag) {
+            (Some(tm), _) => Some(super::teachy_tv_bag::Shown::TmCase { cursor: tm.cursor }),
+            (None, Some(d)) => Some(super::teachy_tv_bag::Shown::Bag(d.view().clone())),
+            _ => None,
+        }
+    }
+    pub(super) fn tv_scene(&self) -> Option<(Vec<firered_native_prototype::teachy_tv_host::Draw>, bool)> {
+        self.tv.as_ref().map(|tv| (tv.choreo.draws(), tv.choreo.step == firered_native_prototype::teachy_tv_host::Step::TitleShown))
+    }
+}
+
+/// Puts up what the TEACHY TV's flow asks now: the POKe DUDE's pages in the text box, or the list of lessons.
+fn tv_show(field: &mut Field, simulation: &mut Simulation) {
+    use super::teachy_tv::Out;
+    let Some(tv) = field.tv.as_ref() else { return };
+    field.messages += 1;
+    if tv.arriving || tv.leaving || tv.settling {
+        return;      // (the host walks in before he speaks, and home after his last words: tv_step shows the next thing when he is there)
+    }
+    match tv.flow.out() {
+        Out::Say(pages) => {
+            field.choice = None;
+            field.waiting = None;
+            simulation.game.dialogue = Some(("POK\u{e9} DUDE".into(), pages, 0));
+        }
+        Out::List { lines, cursor } => {
+            let rows = lines.iter().map(|l| firered_native_prototype::choice_list::Row { left: (*l).to_string(), right: String::new() }).collect();
+            field.choice = Some(ChoiceList::from_rows(rows, cursor, Some(firered_native_prototype::choice_list::SCR_MENU_CANCEL), (1, 1)));
+            field.choice_answer = None;
+            simulation.game.dialogue = None;
+            field.waiting = Some(Host::Choice(Request::PcMenu));
+        }
+        // (the BAG demonstration of a text lesson: its screen is not drawn yet; its own words are said as the TV's text, then the lesson goes on)
+        Out::Demo(lesson) => {
+            field.choice = None;
+            field.waiting = None;
+            if !tv.bag_done {
+                simulation.game.dialogue = None;      // the BAG runs first (tv_step); its words come after it
+                return;
+            }
+            let pages = if tv.words_said { Vec::new() } else { super::teachy_tv::demo_pages(lesson) };
+            simulation.game.dialogue = (!pages.is_empty()).then(|| ("POK\u{e9} DUDE".into(), pages, 0));      // (REGISTER says nothing over its bag)
+        }
+        Out::Battle(_) | Out::Done => {}
+    }
+}
+
+/// The TEACHY TV is asked for (the key item): its list comes up and the field holds.
+fn tv_open(field: &mut Field, simulation: &mut Simulation, session: &Session) {
+    let has_case = session.data.ids.get("ITEM_TM_CASE").is_some_and(|id| session.state.bag.has(&session.data, *id, 1));
+    let choreo = firered_native_prototype::teachy_tv_host::Choreo::new(firered_native_prototype::teachy_tv_art::Art::source().grass_pattern());
+    field.tv = Some(TvPlay { flow: super::teachy_tv::Flow::new(has_case), saved: None, battling: false, quit: false, choreo, arriving: false, walking: false, leaving: false, settling: false, from_bag: std::mem::take(&mut field.tv_from_bag), bag: None, bag_done: false, tm: None, tm_interrupted: false, words_said: false });
+    simulation.game.script_locked = true;
+    // PlayNewMapMusic(MUS_TEACHY_TV_MENU) as the list comes up (teachy_tv.c TeachyTvMainCallback, mode 0)
+    field.tv_song = Some(super::teachy_tv::MUS_TEACHY_TV_MENU);
+    tv_show(field, simulation);
+}
+
+/// One frame of the TEACHY TV. True while it holds the field (its list or text is up); false while a lesson's battle plays (the battle's own
+/// systems run) or when it is not on. A lesson's battle is a wild battle on the lesson's party, and RED's whole state is put back after it.
+fn tv_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session, battle: &mut super::battle_screen::Screen, keys: &ButtonInput<KeyCode>, printing: bool) -> bool {
+    use super::teachy_tv::Out;
+    if std::mem::take(&mut field.tv_open) && field.tv.is_none() {
+        tv_open(field, simulation, session);
+    }
+    let Some(mut tv) = field.tv.take() else { return false };
+    if tv.arriving || tv.leaving {
+        // teachy_tv.c TTVcmd_TransitionRender... to NpcMoveAndSetupTextPrinter: the title, then he walks in; DudeTurnLeft and DudeMoveLeft: he walks home
+        use firered_native_prototype::teachy_tv_host::{Choreo, Step};
+        tv.choreo.tick();
+        if tv.arriving && tv.choreo.step == Step::Talk {
+            tv.arriving = false;
+            field.tv = Some(tv);
+            tv_show(field, simulation);
+            return true;
+        }
+        if tv.leaving && tv.choreo.step == Step::End {
+            tv.leaving = false;
+            tv.flow.said();
+            // TTVcmd_End: the song of the list starts, the static fills the screen for 64 frames, then the list
+            tv.settling = matches!(tv.flow.out(), Out::List { .. });
+            tv.choreo = if tv.settling {
+                field.tv_song = Some(super::teachy_tv::MUS_TEACHY_TV_MENU);
+                Choreo::settling(firered_native_prototype::teachy_tv_art::Art::source().grass_pattern())
+            } else {
+                Choreo::new(firered_native_prototype::teachy_tv_art::Art::source().grass_pattern())
+            };
+            field.tv = Some(tv);
+            tv_show(field, simulation);
+            return true;
+        }
+        field.tv = Some(tv);
+        return true;
+    }
+    if tv.settling {
+        tv.choreo.tick();
+        if tv.choreo.step == firered_native_prototype::teachy_tv_host::Step::Title {
+            tv.settling = false;
+            field.tv = Some(tv);
+            tv_show(field, simulation);
+            return true;
+        }
+        field.tv = Some(tv);
+        return true;
+    }
+    if tv.walking {
+        tv.choreo.tick();
+        if tv.choreo.step == firered_native_prototype::teachy_tv_host::Step::Battle {
+            tv.walking = false;
+        }
+        field.tv = Some(tv);
+        return true;
+    }
+    if tv.battling {
+        // BATTLE_TYPE_POKEDUDE: B held in the lesson's battle quits it (battle_main.c 1454); the party is put back as after any lesson.
+        if battle.active && keys.any_pressed([KeyCode::Escape, KeyCode::Backspace, KeyCode::ShiftLeft, KeyCode::KeyX]) {
+            tv.quit = true;
+            battle.active = false;
+            field.waiting = None;
+        }
+        if battle.active || field.waiting.is_some() {
+            field.tv = Some(tv);
+            return false;
+        }
+        tv.battling = false;
+        battle.lesson = None;
+        battle.demo = None;
+        if let Some(saved) = tv.saved.take() {
+            super::teachy_tv_battle::restore(session, saved);
+        }
+        simulation.game.script_locked = true;
+        field.tv_song = super::teachy_tv::after_lesson_song(tv.quit);
+        let drew = std::mem::take(&mut tv.quit);
+        tv.choreo = if drew {
+            // B: the TV is back on its list at once, the host put away with his grass (TeachyTvRenderMsgAndSwitchClusterFuncs)
+            firered_native_prototype::teachy_tv_host::Choreo::new(firered_native_prototype::teachy_tv_art::Art::source().grass_pattern())
+        } else {
+            let mut c = std::mem::replace(&mut tv.choreo, firered_native_prototype::teachy_tv_host::Choreo::new(vec![]));
+            c.battle_over();      // TeachyTvSetupPostBattleWindowAndObj: he stands at the talking place again, the picture put back
+            c
+        };
+        tv.flow.battle_ended(drew);
+        field.tv = Some(tv);
+        tv_show(field, simulation);
+        return true;
+    }
+    if let Out::Demo(lesson) = tv.flow.out() {
+        // item_menu.c Task_Bag_TeachyTv*: the BAG runs its script (the player's own bag is never touched: bag_screen.rs show_demo); B in it leaves to the list
+        // (Task_BButtonInterruptTeachyTv); at the script's end the lesson's words go on
+        if tv.bag.is_none() && tv.tm.is_none() && !tv.bag_done {
+            tv.bag = super::teachy_tv_bag::Demo::new(lesson);
+            tv.bag_done = tv.bag.is_none();
+            simulation.game.dialogue = None;
+        }
+        if let Some(tm) = tv.tm.as_mut() {
+            // tm_case.c Task_Pokedude_Run: the TM CASE moves its cursor, the POKe DUDE speaks over it twice (A or B turns each page); B ends it (to the list)
+            if keys.any_just_pressed([KeyCode::Escape, KeyCode::Backspace, KeyCode::KeyX]) && !tm.done() {
+                tm.interrupt();
+                tv.tm_interrupted = true;
+                simulation.game.dialogue = None;
+                field.tv_hooks.push("menu.back");
+            }
+            let key = !printing && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
+            if let Some((_, pages, index)) = simulation.game.dialogue.as_mut() {
+                if key {
+                    if *index + 1 < pages.len() {
+                        *index += 1;
+                    } else {
+                        simulation.game.dialogue = None;
+                        tm.ack();
+                    }
+                }
+                field.tv = Some(tv);
+                return true;
+            }
+            match tm.tick() {
+                super::teachy_tv_bag::TmEvent::Moved => field.tv_hooks.push("menu.cursor"),
+                super::teachy_tv_bag::TmEvent::Say(n) => {
+                    let text = if n == 1 { super::teachy_tv::TEXT_T_M_TYPES } else { super::teachy_tv::TEXT_READ_T_M_DESCRIPTION };
+                    simulation.game.dialogue = Some(("POK\u{e9} DUDE".into(), super::teachy_tv::pages(text), 0));
+                }
+                super::teachy_tv_bag::TmEvent::Done => {
+                    tv.tm = None;
+                    if std::mem::take(&mut tv.tm_interrupted) {
+                        // SetTeachyTvControllerModeToResume: the TV is back on its list at this lesson
+                        tv.bag_done = false;
+                        tv.flow.interrupted();
+                        tv.choreo = firered_native_prototype::teachy_tv_host::Choreo::new(firered_native_prototype::teachy_tv_art::Art::source().grass_pattern());
+                    } else {
+                        tv.bag_done = true;
+                        tv.words_said = true;
+                    }
+                    field.tv = Some(tv);
+                    tv_show(field, simulation);
+                    return true;
+                }
+                super::teachy_tv_bag::TmEvent::None => {}
+            }
+            field.tv = Some(tv);
+            return true;
+        }
+        if let Some(demo) = tv.bag.as_mut() {
+            if keys.any_just_pressed([KeyCode::Escape, KeyCode::Backspace, KeyCode::KeyX]) {
+                tv.bag = None;
+                tv.bag_done = false;
+                tv.flow.interrupted();
+                tv.choreo = firered_native_prototype::teachy_tv_host::Choreo::new(firered_native_prototype::teachy_tv_art::Art::source().grass_pattern());
+                field.tv_hooks.push("menu.back");
+                field.tv = Some(tv);
+                tv_show(field, simulation);
+                return true;
+            }
+            demo.tick();
+            if demo.done() {
+                let to_tm_case = demo.view().tm_case;
+                tv.bag = None;
+                if to_tm_case {
+                    tv.tm = Some(super::teachy_tv_bag::TmCase::new());      // item_menu.c exitCB = Pokedude_InitTMCase
+                    field.tv = Some(tv);
+                    return true;
+                }
+                tv.bag_done = true;
+                field.tv = Some(tv);
+                tv_show(field, simulation);
+                return true;
+            }
+            field.tv = Some(tv);
+            return true;
+        }
+    } else {
+        tv.bag_done = false;
+        tv.words_said = false;
+    }
+    if tv.choreo.noisy() {
+        tv.choreo.noise_tick();      // TeachyTvOptionListController: the list's static is drawn again every frame
+    }
+    let advance = !printing && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
+    match tv.flow.out() {
+        Out::Done => {
+            field.choice = None;
+            field.waiting = None;
+            simulation.game.dialogue = None;
+            simulation.game.script_locked = false;
+            // The field is back: the map's own song again (the TV's tune was a new map song, PlayNewMapMusic).
+            field.tv_song = Some(simulation.world.map(&simulation.game.map).music);
+            return true;
+        }
+        Out::Say(_) | Out::Demo(_) => match simulation.game.dialogue.as_mut() {
+            Some((_, pages, index)) => {
+                if advance {
+                    if *index + 1 < pages.len() {
+                        *index += 1;
+                    } else {
+                        simulation.game.dialogue = None;
+                    }
+                }
+            }
+            None => {
+                if tv.flow.at_last_words() {
+                    tv.leaving = true;
+                    tv.choreo.walk_back();
+                    field.tv = Some(tv);
+                    return true;
+                }
+                tv.flow.said();
+                field.tv = Some(tv);
+                tv_show(field, simulation);
+                return true;
+            }
+        },
+        Out::List { .. } => {
+            // SELECT (the key N; the pad's View tap presses it, gamepad.rs view_gesture) leaves the list when the TV was not opened from the BAG (the same as B: SE_SELECT, TeachyTvQuitBeginFade)
+            if super::teachy_tv::select_quits(tv.from_bag) && keys.just_pressed(super::team_screen::SELECT_KEY) && field.choice_answer.is_none() {
+                field.choice_answer = Some((firered_native_prototype::choice_list::SCR_MENU_CANCEL, true));
+                field.tv_hooks.push("menu.confirm");
+            }
+            if let Some((value, _)) = field.choice_answer.take() {
+                field.choice = None;
+                field.waiting = None;
+                tv.flow.answer((value != firered_native_prototype::choice_list::SCR_MENU_CANCEL).then_some(usize::from(value)));
+                tv.arriving = tv.flow.in_lesson();      // a lesson was chosen: the title, then he walks in and says hello
+                if tv.arriving {
+                    tv.choreo = firered_native_prototype::teachy_tv_host::Choreo::new(firered_native_prototype::teachy_tv_art::Art::source().grass_pattern());
+                }
+                field.tv = Some(tv);
+                tv_show(field, simulation);
+                return true;
+            }
+        }
+        Out::Battle(_) if tv.choreo.step == firered_native_prototype::teachy_tv_host::Step::Talk => {
+            // StartAnimNpcWalkIntoGrass, DudeMoveUp, DudeMoveRight: he walks into the grass, then the battle begins
+            tv.choreo.walk_into_grass();
+            tv.walking = true;
+        }
+        Out::Battle(lesson) => {
+            simulation.game.dialogue = None;
+            let started = super::teachy_tv_battle::begin(session, lesson).and_then(|(saved, foe)| {
+                let name = session.data.species_label(foe.species);
+                let level = foe.level;
+                tv.saved = Some(saved);
+                battle.lesson = super::teachy_tv_battle::Playing::new(lesson);
+                begin_wild_battle_as(&name, level, 0, Ghost::None, Some(foe), field, simulation, session, battle)
+            });
+            match started {
+                Ok(()) => tv.battling = true,
+                Err(e) => {
+                    eprintln!("[teachy-tv] lesson not started: {e}");
+                    battle.lesson = None;
+                    if let Some(saved) = tv.saved.take() {
+                        super::teachy_tv_battle::restore(session, saved);
+                    }
+                    tv.flow.battle_over();
+                    field.tv = Some(tv);
+                    tv_show(field, simulation);
+                    return true;
+                }
+            }
+        }
+    }
+    field.tv = Some(tv);
+    !matches!(field.tv.as_ref().map(|t| t.battling), Some(true))
+}
+
 /// Shows what the item storage asks now: a list (the field's list part, with the line FireRed prints under it in the text box), a line
 /// to read, or the quantity (the text box says the question and the amount).
 fn item_pc_show(field: &mut Field, simulation: &mut Simulation, session: &Session) {
@@ -4096,6 +4469,9 @@ pub(super) fn update(
     } else {
         time.delta_secs_f64().min(0.25) * f64::from(prefs.game_speed)
     };
+    // The help system stops every clock under it (FireRed's field task does not run while the help's task owns the screen): a script that
+    // waits on a delay, a fade, a walk or a line of words resumes exactly where it stood when the help closes.
+    let delta = if start_menu.as_ref().is_some_and(|m| m.help_showing) { 0. } else { delta };
     // C26: a menu or screen holds the people (no one walks under the BAG or the start menu); the script's own clocks go on.
     if !up.is_some_and(|u| u.0) {
         field.actor_time += delta;
@@ -4176,8 +4552,15 @@ pub(super) fn update(
             if let Some(fx) = field.fx.as_mut().filter(|fx| fx.flying) {
                 // FLY: out and standing; the escape scene ends it (escape_scene.rs).
                 fx.frames = (fx.frames + 1).min(firered_native_prototype::field_move::BACK_AT - 1);
+                // The picture is in its place: the Pokemon cries (SpriteCB_FieldMoveMonSlideOnscreen, field_effect.c 2938-2942).
+                if fx.frames == firered_native_prototype::field_move::OUT {
+                    sound.sounds.cry(fx.species, firered_native_prototype::sound::CryMode::Normal, 0);
+                }
             } else if let Some(fx) = field.fx.as_mut() {
                 fx.frames += 1;
+                if fx.frames == firered_native_prototype::field_move::OUT {
+                    sound.sounds.cry(fx.species, firered_native_prototype::sound::CryMode::Normal, 0);
+                }
                 if !fx.released && firered_native_prototype::field_move::released(fx.frames) {
                     // FieldMoveCallback_CutTree: PlaySE(SE_M_CUT), then the script goes on. (FLASH's own sound is below.)
                     fx.released = true;
@@ -4246,6 +4629,10 @@ pub(super) fn update(
             firered_native_prototype::door_anim::DoorSound::Normal => "SE_DOOR",
             firered_native_prototype::door_anim::DoorSound::Sliding => "SE_SLIDING_DOOR",
         });
+    }
+    // EscalatorWarpEffect_2: PlaySE(SE_ESCALATOR) as the ride starts.
+    if std::mem::take(&mut simulation.game.escalator) {
+        sound.sounds.effect("SE_ESCALATOR");
     }
     // PlayerJumpLedge's SE_LEDGE and PlayCollisionSoundIfNotFacingWarp's SE_WALL_HIT, asked for by the walk (Game::step_sounds).
     for hook in std::mem::take(&mut simulation.game.step_sounds) {
@@ -4402,6 +4789,17 @@ pub(super) fn update(
             }
         }
     }
+    let tv_held = tv_step(&mut field, &mut simulation, &mut session, &mut battle, &keys, printer.printing());
+    for hook in std::mem::take(&mut field.tv_hooks) {
+        sound.sounds.hook(hook);
+    }
+    if let Some(song) = field.tv_song.take() {
+        let default = simulation.world.map(&simulation.game.map).music;
+        script_music.command(firered_native_prototype::field::MusicCmd::Play { song, save: false }, default);
+    }
+    if tv_held {
+        return;
+    }
     if step_events(&mut field, &mut simulation, &mut session, &prefs, &replay, &mut battle, &roamers, &mut sound, started) {
         return;
     }
@@ -4433,6 +4831,7 @@ pub(super) fn update(
             field.card = None;
         }
         if let Some(wait) = field.waiting.clone() {
+            let message_wait = matches!(wait, Host::WaitMessage);
             match wait {
                 Host::WaitMovement { id, map } => {
                     field.target(map)?;
@@ -4443,6 +4842,10 @@ pub(super) fn update(
                 Host::WaitMessage | Host::WaitButton => {
                     if !advance {
                         return Ok(());
+                    }
+                    // text.c TextPrinterWaitWithDownArrow / TextPrinterWait: the press that turns a page (or closes the box) plays SE_SELECT.
+                    if message_wait {
+                        sound.sounds.hook("menu.confirm");
                     }
                     if let Some((_, pages, index)) = &mut simulation.game.dialogue {
                         if *index + 1 < pages.len() {
@@ -4615,8 +5018,8 @@ pub(super) fn update(
                     battle.demo = None;
                 }
                 // `waitfanfare`: the table's length of the fanfare, on the sound player's clock (Z-3).
-                Host::WaitSound(_) => {
-                    if sound.sounds.fanfare_waiting() {
+                Host::WaitSound(fanfare) => {
+                    if (fanfare && sound.sounds.fanfare_waiting()) || (!fanfare && sound.sounds.effect_waiting()) {
                         return Ok(());
                     }
                 }
@@ -4891,7 +5294,7 @@ pub(super) fn update(
                     // UnfreezeObjectEvents: everyone moves again from this command on.
                     Host::Release(_) => field.hold.released = true,
                     // The scripts' sounds (W-3, Z3): FireRed's own number, played by the sound player. A fanfare holds
-                    // the music and is waited for by `waitfanfare`; `waitse` does not wait (Z-7).
+                    // the music and is waited for by `waitfanfare`; `waitse` waits for the effect to end (ScrCmd_waitse: IsSEPlaying).
                     Host::Sound(song, fanfare) => {
                         if fanfare {
                             sound.sounds.fanfare(song);
@@ -4900,7 +5303,7 @@ pub(super) fn update(
                         }
                     }
                     Host::WaitSound(fanfare) => {
-                        if fanfare && sound.sounds.fanfare_waiting() {
+                        if (fanfare && sound.sounds.fanfare_waiting()) || (!fanfare && sound.sounds.effect_waiting()) {
                             field.waiting = Some(Host::WaitSound(true));
                             return Ok(());
                         }
@@ -5952,9 +6355,7 @@ pub(super) fn update(
                             // BATTLE_TYPE_LEGENDARY with B_TRANSITION_BLUR and MUS_VS_LEGEND (battle_blur.rs, music.rs LEGEND_SONG).
                             battle.battle.legendary = true;
                             // MEWTWO's battle has its own song (battle_setup.c StartLegendaryBattle: MUS_VS_MEWTWO, 340).
-                            if session.data.ids.get("SPECIES_MEWTWO") == Some(&species) {
-                                battle.battle.legendary_song = 340;
-                            }
+                            battle.battle.legendary_song = super::music::legendary_song_of(&|n: &str| session.data.ids.get(n).copied(), species);
                             return Ok(());
                         }
                         // ForcePlayerToStartSurfing (field_specials.c 1513): the avatar is SURFING (SetPlayerAvatarTransitionFlags) with FH-17's
@@ -6204,7 +6605,7 @@ pub(super) fn update(
                             if super::diploma_screen::has_pictures() {
                                 // diploma.c: the certificate's picture, its fanfare (FANFARE_OBTAIN_BADGE), the words over it; A closes it.
                                 field.diploma = Some(all);
-                                sound.sounds.fanfare(340);
+                                sound.sounds.fanfare(firered_native_prototype::sound::obtain_badge_song());
                             } else {
                                 // The player's file has no picture of it (made before the pictures were): the words in the box.
                                 let pages = firered_native_prototype::diploma::pages(session.state.player_name(), all);
@@ -11511,10 +11912,51 @@ mod no_save_tests {
         }
     }
 
+    /// Audio census must-fix 3: the press that turns a page of a script's message plays SE_SELECT (text.c:560-563); a press while the page still prints does not.
+    #[test]
+    fn the_press_that_turns_a_page_plays_the_select_sound() {
+        let mut rig = waiting(Case::Message);
+        let select = firered_native_prototype::sound::song_number("SE_SELECT").unwrap();
+        let heard = |rig: &mut Rig| rig.app.world_mut().resource_mut::<super::super::sound_device::SoundPlayer>().sounds.take_requests().contains(&firered_native_prototype::sound::Request::Effect(select));
+        let _ = heard(&mut rig);
+        let mut pressed_at = None;
+        for n in 0..400 {
+            let before = rig.app.world().resource::<Simulation>().game.dialogue.as_ref().map(|(_, p, i)| (p.len(), *i, p.get(*i).cloned()));
+            tick(&mut rig.app, n % 4 == 1);          // the first frame is the page's own start: the first press comes after it
+            if heard(&mut rig) {
+                pressed_at = Some((n, before));
+                break;
+            }
+        }
+        let (n, before) = pressed_at.expect("a press at the arrow never played SE_SELECT");
+        assert!(n > 0, "the first press is not on the first frame");
+        let after = rig.app.world().resource::<Simulation>().game.dialogue.as_ref().map(|(_, p, i)| (p.len(), *i, p.get(*i).cloned()));
+        assert_ne!(before, after, "the sound came with the page turning or the box closing");
+    }
+
     /// Nothing the game writes is written while a script waits (field_control_avatar.c: input is not processed while a script's context
     /// is enabled; saving is the start menu's or a script's own): with saving ON and a real file, F5, the start menu's key and the
     /// team's key leave the file's bytes as they were; RETURN TO TITLE's save (YES) leaves them; the autosave and the save on exit
     /// write nothing until the script ends, and the autosave writes then.
+    /// The help over a script's wait: the clocks stop while the help is up and the script resumes exactly where it stood.
+    #[test]
+    fn a_script_waiting_on_a_delay_resumes_exactly_where_it_was_after_the_help() {
+        let mut rig = waiting(Case::Delay);
+        let left = |rig: &Rig| rig.app.world().resource::<Field>().remaining;
+        let before = left(&rig);
+        assert!(before > 0., "the delay has time left");
+        rig.app.world_mut().resource_mut::<super::super::start_menu::StartMenu>().help_showing = true;
+        for _ in 0..20 {
+            tick(&mut rig.app, false);
+        }
+        assert_eq!(left(&rig), before, "under the help the delay does not run down");
+        assert!(matches!(rig.app.world().resource::<Field>().waiting, Some(Host::Delay(_))), "and the script still waits");
+        rig.app.world_mut().resource_mut::<super::super::start_menu::StartMenu>().help_showing = false;
+        tick(&mut rig.app, false);
+        let after = left(&rig);
+        assert!(after < before || !matches!(rig.app.world().resource::<Field>().waiting, Some(Host::Delay(_))), "after the help the delay runs on from where it was");
+    }
+
     #[test]
     fn nothing_saves_while_a_script_waits_and_the_autosave_writes_when_it_ends() {
         for case in [Case::Message, Case::Delay, Case::Chooser] {
@@ -12801,6 +13243,8 @@ mod day_care_tests;
 mod pad_chooser_tests;
 #[cfg(test)]
 mod tower_floor_tests;
+#[cfg(test)]
+mod field_move_cry_tests;
 
 #[cfg(test)]
 mod safari_tests;
@@ -13814,9 +14258,11 @@ mod standing_pokemon_tests {
             if screen.battle.legendary != legendary {
                 failures.push(format!("{script}: legendary battle is {}, FireRed's is {legendary}", screen.battle.legendary));
             }
-            let song = if kind == "MEWTWO" { 340 } else { 0 };
+            // StartLegendaryBattle (battle_setup.c 360 and 363): MEWTWO has MUS_VS_MEWTWO (340), DEOXYS MUS_VS_DEOXYS (339), the rest MUS_VS_LEGEND (0 here).
+            // The test knew only MEWTWO's: the Deoxys song landed on the stack after it was written.
+            let song = match kind { "MEWTWO" => 340, "DEOXYS" => 339, _ => 0 };
             if legendary && screen.battle.legendary_song != song {
-                failures.push(format!("{script}: the song is {}, FireRed's is {}", screen.battle.legendary_song, if song == 340 { "MUS_VS_MEWTWO" } else { "MUS_VS_LEGEND" }));
+                failures.push(format!("{script}: the song is {}, FireRed's is {}", screen.battle.legendary_song, match song { 340 => "MUS_VS_MEWTWO", 339 => "MUS_VS_DEOXYS", _ => "MUS_VS_LEGEND" }));
             }
         }
         assert!(failures.is_empty(), "{failures:#?}");

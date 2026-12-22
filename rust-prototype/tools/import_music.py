@@ -1,18 +1,24 @@
 """Offline MP2K rendering of the local ROM's field, battle and victory themes; never opens an audio device."""
-import array, hashlib, json, os, pathlib, struct, subprocess, sys, wave
+import array, hashlib, json, os, pathlib, struct, subprocess, sys, tempfile, wave
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 TOOL=ROOT/'reference/gba-audio-tools'
 REV='45e84ba8a5a47b22e56dac7e4e87b1ac605bcb19'
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent));import music_patch  # music-as-the-gba
 def tool_revision():
     # A git checkout (fetch-music-reference.ps1) or the copy bundled into setup, which carries a REVISION file.
     if (TOOL/'REVISION').exists():return (TOOL/'REVISION').read_text().strip()
     return subprocess.check_output(['git','-C',str(TOOL),'rev-parse','HEAD'],text=True).strip()
 assert tool_revision()==REV
-library=TOOL/'src/gba_audio/_native-local.pyd'
-if not library.exists():
-    core=TOOL/'core';env=os.environ.copy();env['PATH']='C:/msys64/mingw64/bin;'+env.get('PATH','')
-    sources=['extractor/extractor.c','extractor/extractor_mp2k.c','extractor/extractor_webfoot.c','mp2k/mp2k.c','webfoot/webfoot.c']
-    subprocess.run(['C:/msys64/mingw64/bin/gcc.exe','-shared','-O2','-DGBA_AUDIO_BUILD_SHARED','-I'+str(core),*[str(core/s) for s in sources],'-o',str(library)],env=env,check=True)
+library=TOOL/'src/gba_audio/_native-local.pyd';stamp=library.with_name('_native-local.pyd.patch')
+# music-as-the-gba: the library is the pinned renderer with FireRed's own mixing stage (tools/music_patch.py), built from a patched COPY of the source. A library
+# built from another patch (or none) is rebuilt when a compiler is here; Setup's own payload carries one built and stamped by installer/make_payload.py.
+_stale=library.exists() and (not stamp.exists() or stamp.read_text().strip()!=music_patch.patch_id())
+if not library.exists() or (_stale and os.path.exists('C:/msys64/mingw64/bin/gcc.exe')):
+    with tempfile.TemporaryDirectory(prefix='gba-audio-core-') as work:  # the copy goes when the build ends (temp-leftovers)
+        core=music_patch.patch_core(TOOL/'core',pathlib.Path(work)/'core');env=os.environ.copy();env['PATH']='C:/msys64/mingw64/bin;'+env.get('PATH','')
+        sources=['extractor/extractor.c','extractor/extractor_mp2k.c','extractor/extractor_webfoot.c','mp2k/mp2k.c','webfoot/webfoot.c']
+        subprocess.run(['C:/msys64/mingw64/bin/gcc.exe','-shared','-O2','-DGBA_AUDIO_BUILD_SHARED','-I'+str(core),*[str(core/s) for s in sources],'-o',str(library)],env=env,check=True)
+        stamp.write_text(music_patch.patch_id())
 sys.path.insert(0,str(TOOL/'src'))
 from gba_audio.native import extract_songs, FMT_MP2K, Mp2kRenderer, MP2K_SAMPLE_RATE
 CHUNK=2048
@@ -101,6 +107,9 @@ MAP_SONGS+=[340]
 # Recipe 15 (1.2.0, row "boss-battle-songs"): the songs FireRed picks by the trainer's class (music.rs trainer_battle_song, trainer_victory_song):
 # MUS_VS_GYM_LEADER (296: a Gym Leader and the Elite Four), MUS_VS_CHAMPION (299) and MUS_VICTORY_GYM_LEADER (312: after a Gym Leader or the Champion).
 MAP_SONGS+=[296,299,312]
+# Recipe 16 (1.3.2, row "every-song-firered-can-reach"): the four songs FireRed reaches that none of the lists above render: MUS_SCHOOL (267, the Sevault Canyon house's
+# scripts), MUS_TITLE (278, the title screen), MUS_HALL_OF_FAME (286) and MUS_VS_DEOXYS (339, DEOXYS's battle song). Each is a whole song; any length over 10 s is believable.
+MAP_SONGS+=[267,278,286,339]
 # Recipe 8's scene songs include jingles shorter than a map's loop (MUS_JIGGLYPUFF is a few seconds): any length over a
 # second is believable for them; 10 s stopped Setup's music on the player's own file (0.11.0). script_songs.py reads the
 # MAP_SONGS lines above as written, so they stay plain lists.
@@ -118,7 +127,7 @@ for index,name,symbol,shortest in SONGS:
     if once is None or twice is None or twice-once<2*MP2K_SAMPLE_RATE:
         # A song that ends on its own: rendered whole, played over as before.
         twice=end_frame(pak,0) or CAP;once=None
-    pcm=render(pak,twice)
+    pcm=music_patch.with_gain(render(pak,twice))  # FireRed's full-scale mix: one gain for every song, before the loop blend
     if once is not None:
         # FireRed's sound keeps every note's own phase running across the repeat, so no two passes are the
         # same samples and jumping from the second pass's end to its start would click. What follows the

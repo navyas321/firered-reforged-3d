@@ -178,9 +178,9 @@ On a PlayStation controller, Cross, Circle, Square and Triangle stand for A, B, 
 | Route 5 and Route 6 | Done | The Rocket behind the robbed house and the Underground Path | Yes | All 6 | Yes |
 | Vermilion City | Partly done | The S.S. ANNE, CUT, LT. SURGE and the THUNDERBADGE | Yes | 32 of 34 | No wild Pokémon |
 | The rest of Kanto | Partly done | The POKéMON TOWER, Silph Co. and the badges from ERIKA's to GIOVANNI's | In part | All 107 | In part |
-| One, Two and Three Island | Partly done | The METEORITE, LOSTELLE and Mt. Ember's MOLTRES | In part | All 20 | Yes |
+| One, Two and Three Island | Done | The METEORITE, LOSTELLE and Mt. Ember's MOLTRES | Yes | All 20 | Yes |
 | Route 23, Victory Road and the Indigo Plateau | Done | Victory Road, the Elite Four and the Hall of Fame | Yes | All 8 | Yes |
-| The rest of the Sevii Islands | Partly done | The RUBY and the SAPPHIRE | In part | All 42 | Yes |
+| The rest of the Sevii Islands | Done | The RUBY and the SAPPHIRE | Yes | All 42 | Yes |
 
 - **Scenery:** fitted to every outdoor place and cave in Kanto but two cave floors, Seafoam Islands B4F and Cerulean Cave B1F, which are FireRed's map in simple 3D blocks. Vermilion City's harbour and S.S. ANNE dock are laid out as in FireRed.
 - **Sevii Islands:** Let's Go has none, so they are made from its pieces by rule, all but Berry Forest and Pattern Bush, which are simple ground with trees.
@@ -202,7 +202,7 @@ Each version's changes are in its [release notes](https://github.com/navyas321/f
 
 **What doesn't work yet?**
 
-- The help system, the quest log and Teachy TV are coming in a later version.
+- The quest log is coming in a later version.
 
 The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
 

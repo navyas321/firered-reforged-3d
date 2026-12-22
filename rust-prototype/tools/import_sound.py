@@ -8,10 +8,11 @@ Cries: each of the 388 samples in gCryTable is stored delta-packed (64 samples i
 4-bit index into a table of 16); this unpacks them to assets/music/sound/cry-<number>.wav, mono 16-bit at the
 sample's own rate. Nothing is shipped and nothing is invented: a sound that cannot be made is listed in
 data/rom-check-sound.json (untracked: it holds the file's hash and the hashes of what was made from it) and is silent in the game."""
-import argparse, array, hashlib, json, os, pathlib, struct, subprocess, sys, wave
+import argparse, array, hashlib, json, os, pathlib, struct, subprocess, sys, tempfile, wave
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 TOOL=ROOT/'reference/gba-audio-tools'
 REV='45e84ba8a5a47b22e56dac7e4e87b1ac605bcb19'
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent));import music_patch  # music-as-the-gba
 SONG_COUNT=347   # entries of gSongTable (FireRed's own, include/constants/songs.h)
 CRY_COUNT=388    # entries of gCryTable, one per cry sample
 # gDeltaEncodingTable (src/m4a_tables.c): the 16 steps a 4-bit index stands for.
@@ -124,11 +125,16 @@ def main():
 
     # ---- effects and fanfares: the renderer, as import_music.py uses it
     assert (TOOL/'REVISION').read_text().strip()==REV if (TOOL/'REVISION').exists() else subprocess.check_output(['git','-C',str(TOOL),'rev-parse','HEAD'],text=True).strip()==REV
-    library=TOOL/'src/gba_audio/_native-local.pyd'
-    if not library.exists():
-        core=TOOL/'core';env=os.environ.copy();env['PATH']='C:/msys64/mingw64/bin;'+env.get('PATH','')
-        sources=['extractor/extractor.c','extractor/extractor_mp2k.c','extractor/extractor_webfoot.c','mp2k/mp2k.c','webfoot/webfoot.c']
-        subprocess.run(['C:/msys64/mingw64/bin/gcc.exe','-shared','-O2','-DGBA_AUDIO_BUILD_SHARED','-I'+str(core),*[str(core/s) for s in sources],'-o',str(library)],env=env,check=True)
+    library=TOOL/'src/gba_audio/_native-local.pyd';stamp=library.with_name('_native-local.pyd.patch')
+    # music-as-the-gba: the library is the pinned renderer with FireRed's own mixing stage (tools/music_patch.py), built from a patched COPY of the source. A library
+    # built from another patch (or none) is rebuilt when a compiler is here; Setup's own payload carries one built and stamped by installer/make_payload.py.
+    _stale=library.exists() and (not stamp.exists() or stamp.read_text().strip()!=music_patch.patch_id())
+    if not library.exists() or (_stale and os.path.exists('C:/msys64/mingw64/bin/gcc.exe')):
+        with tempfile.TemporaryDirectory(prefix='gba-audio-core-') as work:  # the copy goes when the build ends (temp-leftovers)
+            core=music_patch.patch_core(TOOL/'core',pathlib.Path(work)/'core');env=os.environ.copy();env['PATH']='C:/msys64/mingw64/bin;'+env.get('PATH','')
+            sources=['extractor/extractor.c','extractor/extractor_mp2k.c','extractor/extractor_webfoot.c','mp2k/mp2k.c','webfoot/webfoot.c']
+            subprocess.run(['C:/msys64/mingw64/bin/gcc.exe','-shared','-O2','-DGBA_AUDIO_BUILD_SHARED','-I'+str(core),*[str(core/s) for s in sources],'-o',str(library)],env=env,check=True)
+            stamp.write_text(music_patch.patch_id())
     sys.path.insert(0,str(TOOL/'src'))
     from gba_audio.native import extract_songs, FMT_MP2K, Mp2kRenderer, MP2K_SAMPLE_RATE
     cap=CAP_SECONDS*MP2K_SAMPLE_RATE
@@ -168,6 +174,8 @@ def main():
             if loud is not None and repeat is None:
                 keep=min(frames,loud//2+1+TAIL_FRAMES)
                 pcm=pcm[:keep*4];frames=keep
+            pcm=music_patch.with_gain(pcm)  # the same one gain as the songs, so effects keep their balance
+            a=array.array('h',pcm);peak=max((max(a),-min(a))) if len(a) else 0
             path=out/f'se-{number}.wav';write_wav(path,2,MP2K_SAMPLE_RATE,pcm)
             if repeat is not None:
                 path.with_suffix('.loop.json').write_text(json.dumps({'repeat_start':repeat[0],'repeat_end':repeat[1],'sample_rate':MP2K_SAMPLE_RATE}))

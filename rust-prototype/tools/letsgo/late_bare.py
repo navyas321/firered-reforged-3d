@@ -129,7 +129,12 @@ def run(out, mids, maps_, log=print):
         return      # a folder with no scenery has nothing to mark (the order tests of water_then_walls run it on a made-up folder)
     manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
     todo = [m for m in manifest if (mids is None or m in mids) and m in maps_ and os.path.exists(os.path.join(out, m + '_height.json'))]
-    for mid, lines in par.run_ordered(unit, [(out, m) for m in todo], memory=True, initializer=imp.pool_world, initargs=(maps_,),
-                                      longest_first=lambda u: imp.water_pass_size(out, manifest[u[1]])):
-        for line in lines:
-            log(line)
+    import stopped
+    with stopped.keeping(out):
+        for got in par.run_ordered(stopped.Guard('late bare', unit, others=tuple(maps_)), [(out, m) for m in todo], memory=True, initializer=imp.pool_world, initargs=(maps_,),
+                                   longest_first=lambda u: imp.water_pass_size(out, manifest[u[1]])):
+            if stopped.note(got):
+                continue      # stop-named-not-fatal: the map keeps the files the wet rules left
+            mid, lines = got
+            for line in lines:
+                log(line)

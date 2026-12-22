@@ -55,7 +55,9 @@ class BossMusic(unittest.TestCase):
         music = [g for g in table['recipes'] if g['group'] == 'firered_music']
         self.assertEqual(len(music), 1)
         self.assertIn('boss-battle-songs', [r['id'] for r in music[0]['rows']])
-        self.assertEqual(music[0]['rows'][-1]['id'], 'boss-battle-songs', 'the newest version is the last row of the group')
+        ids = [r['id'] for r in music[0]['rows']]
+        # Later rows join the group (a newer row may stand after these): what is held is the order of the two.
+        self.assertLess(ids.index('boss-battle-songs'), ids.index('every-song-firered-can-reach'), 'the boss songs row comes before the four songs')
 
 
 if __name__ == '__main__':

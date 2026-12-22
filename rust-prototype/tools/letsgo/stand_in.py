@@ -7,6 +7,8 @@ import math
 import re
 import statistics
 
+import hole_outline
+
 # SV-1: FireRed's own list of the Sevii map sections (pret/pokefirered src/region_map.c:527, sSeviiMapsecs: the three Sevii region
 # maps). A map is a Sevii map when its region_section is one of them: 151 maps, 55 of them rooms.
 SEVII_MAPSECS = frozenset((
@@ -62,13 +64,17 @@ SEAS = {
     # cover it are area05's and area08's sea_00; area05 picked. Its donor stays area02's town009_00: area05's models have no sand
     # picture, and Kindle Road has 343 sand cells.
     'kindle_road': ('area05', 'sea_00'),
+    # The forest donor's area (bin/archive/field/forest) holds no sea. Berry Forest lies on Three Island as Bond Bridge does, and the islands' own
+    # donor area's sea, area02's sea_00, covers its 93 water cells. Pattern Bush has no water.
+    'berry_forest': ('area02', 'sea_00'),
 }
 
 # SV-7: the secondary tilesets drawn under the open sky (the map type does not decide: Mt. Ember's summit is UNDERGROUND on one).
 SKY_TILESETS = ('secondary/sevii_islands_123', 'secondary/sevii_islands_45', 'secondary/sevii_islands_67',
                 'secondary/berry_forest', 'secondary/viridian_forest')
 # SV-B: the islands' own outdoor tilesets, in the design's order (One to Three, Four and Five, Six and Seven).
-ISLAND_TILESETS = ('secondary/sevii_islands_123', 'secondary/sevii_islands_45', 'secondary/sevii_islands_67')
+ISLAND_TILESETS = ('secondary/sevii_islands_123', 'secondary/sevii_islands_45', 'secondary/sevii_islands_67',
+                   'secondary/berry_forest', 'secondary/viridian_forest')       # the two forests last (the design's SV-C): Berry Forest, and Pattern Bush on the Viridian Forest tileset
 
 # include/constants/metatile_behaviors.h:72-78 (MB_CAVE_DOOR 72, MB_LADDER 73, the arrow warps 74-77, MB_FALL_WARP 78)
 MB_CAVE_DOOR, MB_LADDER, MB_FALL_WARP = 0x60, 0x61, 0x66
@@ -251,8 +257,16 @@ GROUND_CLASSES = ('grass', 'path', 'sand', 'rock')
 # model named here (data, with the reason; never searched). Any other class the donor lacks stops the import.
 CLASS_DONORS = {
     # Cinnabar (town009_00) has no part in a sand picture (its pack holds sand01_com, worn by no face, so it has no rate); 19 of the
-    # 28 islands have sand cells. Route 21's beach (road021_00, area02 as Cinnabar) wears sand01_com on 330 parts (cliff06_com_sand01_com).
-    'sand': ('area02', 'road021_00'),
+    # 28 islands have sand cells. Route 20's beach (road020_00, area02 as Cinnabar) shows sand01_com lying flat (230 units flat against 47 steep on the made files' faces;
+    # Route 21's, the donor before, shows more of it steep than flat: 51 against 72, which the flat-only rule refuses).
+    'sand': ('area02', 'road020_00'),
+    # BUG-305f1886: Cinnabar shows a rock picture (cliff02_area02) only on cliff sides and cliff tops that wear grass, never lying flat; a class's picture must be flat
+    # on its donor, so rock takes Pallet Town's (town001_00, same area02 pack), whose rock01_com lies flat on 13180 units of the made files' faces and stands on none steep
+    # (Route 21's rock01_com is mostly steep: 52 flat against 189). A donor with no flat rock stops the import, naming the map.
+    'rock': ('area02', 'town001_00'),
+    # Q3 (decided 12-21): FireRed's paths are yellow; Cinnabar's own soil (soil01_area02) is dark brown. Route 22 (road022_00, the same area02 pack) shows the light
+    # soil01_com lying flat (2732 flat against 29 steep on the made files' faces; Pallet's own soil is not drawn flat), so the islands' paths take it at its rate.
+    'path': ('area02', 'road022_00'),
 }
 
 # SV-3: the metatiles FireRed draws its yellow ground with, the ground of its paths and its beaches: every metatile of the islands'
@@ -273,6 +287,9 @@ YELLOW_GROUND = {
                                               857, 858, 895, 903, 911, 916, 922, 923)),
     'secondary/sevii_islands_45': frozenset((648, 775)),
     'secondary/sevii_islands_67': frozenset((736, 738, 775, 831, 839)),
+    # card sevii-berry-pattern: the forests' tilesets, worked out the same way (test_the_yellow_ground_table_is_firered_s_own_tiles holds them to the decomp)
+    'secondary/berry_forest': frozenset((652, 659, 661, 668, 671)),
+    'secondary/viridian_forest': frozenset((652, 659, 661, 668, 681)),
 }
 
 
@@ -324,19 +341,53 @@ def pictures_in(material, names):
     return out
 
 
+def shown_pictures(path):
+    """{material: the name of the picture it SHOWS} of a glb: Let's Go names a material `blend|shown` (cliff02_area02_grass01_com|grass01_com: a cliff's
+    top that wears grass); glb_faces keeps the part before the bar, so this is the part after it."""
+    import json as _json
+    import struct
+    b = open(path, 'rb').read()
+    n = struct.unpack_from('<I', b, 12)[0]
+    j = _json.loads(b[20:20 + n])
+    out = {}
+    for mat in j.get('materials', []):
+        name, bar, shown = mat.get('name', '').partition('|')
+        if bar and shown:
+            out[name] = shown
+    return out
+
+
+def shown_picture_of(shown, names):
+    """`picture_of` for class_pictures that counts a material for the picture it shows (`shown`: shown_pictures) when that is one of the donor's pictures, else for
+    the pictures its name is made of (pictures_in)."""
+    def of(material):
+        got = pictures_in(shown[material], names) if material in shown else []
+        return got or pictures_in(material, names)
+    return of
+
+
 def class_pictures(faces, picture_of, mid=None, wanted=GROUND_CLASSES):
     """SV-3: {class: (picture name, material)} for each class of `wanted`: of the donor's pictures the class's CLASS_PICTURES
     pattern takes, the one on the most up-facing area (`faces` [(material, tri)], `picture_of(material)` the material's pictures),
     with the material it lies on most (its rate is that material's). A class the donor has no picture for stops the import
     (SeviiError, naming the map and the class)."""
-    area, by_material = {}, {}
+    area, by_material, steep = {}, {}, {}
     for m, t in faces:
-        if _normal_y(t) < FLOOR_NORMAL:
+        ny = _normal_y(t)
+        if abs(ny) < FLOOR_NORMAL:
+            for pic in picture_of(m):
+                steep[pic] = steep.get(pic, 0.0) + _area(t)
+        if ny < FLOOR_NORMAL:
             continue
         a = _area(t)
         for pic in picture_of(m):
             area[pic] = area.get(pic, 0.0) + a
             by_material[(pic, m)] = by_material.get((pic, m), 0.0) + a
+    # BUG-305f1886: a cliff or rock picture the donor shows on more steep area than flat is a cliff's SIDE picture: laid flat it is a plank. No class wears one.
+    # Only a cliff's or rock's picture is judged so: the ground pictures (grass, soil, sand) are ground whatever a cliff of the donor wears them on (Cinnabar's grass01_com shows
+    # on more steep area than flat on the made files, its cliffs' grassy sides, and is every island's grass).
+    rock_pat = next(pat for cls, pat in CLASS_PICTURES if cls == 'rock')
+    area = {p: a for p, a in area.items() if not re.match(rock_pat, p) or a > steep.get(p, 0.0)}
     out = {}
     for cls, pat in CLASS_PICTURES:
         if cls not in wanted:
@@ -389,9 +440,11 @@ def sea_offset(wet, covered):
     return best[1] if best else None
 
 
-def class_quads(fm, ground, holes=()):
+def class_quads(fm, ground, holes=(), eased=None):
     """SV-3: the floor quads of each ground class: {class: [quad]} (as made_faces' floor: four (x, y, z) corners on FireRed's
-    ground), every cell one walks on in the quad list of its class."""
+    ground), every cell one walks on in the quad list of its class.
+    sevii-lawn-holes: `eased` ({water cell: its eased corners}, hole_outline.eased_corners): the lid has a triangle over each, in the class of the land beside it (on x, else on z)
+    (a quad whose last two points are one: write_faces reads four points), its far sides the cut points the bank and the bed end at."""
     out, yellow = {}, yellow_ground(fm)
     for z in range(len(fm['tiles'])):
         for x in range(len(fm['tiles'][0])):
@@ -399,6 +452,12 @@ def class_quads(fm, ground, holes=()):
             if cls in ('water', 'blocked') or (x, z) in holes:
                 continue
             out.setdefault(cls, []).append([(x + dx, ground(x + dx, z + dz), z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
+    for cell, corners in sorted((eased or {}).items()):
+        for corner in corners:
+            beside = (cell[0] + corner[0], cell[1]) if hole_outline.is_land(fm['tiles'], cell[0] + corner[0], cell[1]) else (cell[0], cell[1] + corner[1])
+            cls = cell_class(fm, beside[0], beside[1], yellow)
+            tri = [(px, ground(px, pz), pz) for px, pz in hole_outline.cut_points(cell, corner)]
+            out.setdefault(cls, []).append(tri + [tri[-1]])
     return out
 
 
@@ -481,6 +540,16 @@ def donor_looks(mat_tris, cliffs=False):
         looks['wall_height'] = raised_wall_height([cliff_run(v) for v in spans.values()])      # D-1159
         looks['top'] = max(top, key=top.get) if top else looks['wall']
     return looks
+
+
+def ceiling_material(mat_tris):
+    """Q2 (BUG-2cf6cddb): the donor's own cave ceiling, the largest of its `tenjo*` materials (Let's Go's cave ceiling pieces) by area, or None when it draws none. A Sevii cave
+    has no ceiling over the cells one walks on; the lids of its blocked cells wear this picture where the donor has one."""
+    area = {}
+    for mat, t in mat_tris:
+        if (mat or '').startswith('tenjo'):
+            area[mat] = area.get(mat, 0.0) + _area(t)
+    return max(area, key=area.get) if area else None
 
 
 def outdoor_looks(mat_tris):
@@ -730,13 +799,13 @@ def _jitter(x, z, side):
     return ((x * 73856093) ^ (z * 19349663) ^ (side[0] * 83492791 + side[1] * 2654435)) % 1000 / 1000.0
 
 
-def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=()):
+def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
     """BUG-a30905d0: `made_faces`, but each side of a wall is the donor's hillside in terraces and not one tall quad: `n` bands (about
     `looks['band_height']` each, never fewer than two) in the donor's two cliff pictures by turns (`wall`, `wall2`), each standing out of the one above it
     by TERRACE_STEP (a little more or less by cell: `_jitter`), a ledge of the soil band (`ledge`, facing up) between two bands, and the cliff top's
     rim (`lip`: TERRACE_LIP high, TERRACE_LIP_OUT over the top band, with a strip of the cliff top on top of the rim's edge). No face stands more than a
     band high. The floors and the lids are `made_faces`'. A donor with no `band_height` is `made_faces`' one face."""
-    made = made_faces(fm, ground, looks, is_wall, holes, beds)
+    made = made_faces(fm, ground, looks, is_wall, holes, beds, shafts)
     if 'band_height' not in looks:
         return made
     made['wall'] = []
@@ -803,6 +872,9 @@ def rock_least(ground, x, z):
     return max(ground(x + dx, z + dz) for dx, dz in pts) + 2 * world_fit.HIGH
 
 
+LID_STEP = 0.02      # cave-rock-lids: a step between two neighbouring boxes' tops over this is closed by a face
+
+
 def rock_faces(cells, open_sides, ground, height, least):
     """BUG-eb1fffef: the cave's own rock on the blocked cells its scenes leave bare, as the Sevii caves' rock walls are made
     (SV-4: a top and the sides one meets, in the cave's cliff picture). `cells`: the cells; `open_sides`: {cell: [(dx, dz)]}, the
@@ -810,12 +882,11 @@ def rock_faces(cells, open_sides, ground, height, least):
     (`ground(x, z)`, sampled a quarter of a tile into that cell, so a cell whose own ground is the rock's top never lifts it) up to
     the cell's top; the top covers the whole cell, `height` over the highest ground its sides stand on (its own ground when it has
     no such side), and never under `least(x, z)` (how high the cell must be drawn to show: its own ground's highest sample plus the
-    importer's cover threshold, so what is made counts as drawn). Returns {'wall': [quad]} as made_faces does."""
+    importer's cover threshold, so what is made counts as drawn). Where two neighbouring boxes' tops differ, the higher one has a face down to the lower top on that side (cave-rock-lids). Returns {'wall': [quad]} as made_faces does."""
     quads = []
+    plan = {}
     for x, z in sorted(cells):
         sides = sorted(open_sides.get((x, z), ()))
-        # VR-BOXES: a top only where a neighbouring box shares it; a lone box is its bare sides, never a flat plate on the floor
-        shares = any((x + dx, z + dz) in cells for dx, dz in ((0, -1), (0, 1), (-1, 0), (1, 0)))
         feet = {}
         for sx, sz in sides:
             # the side's two corners, seen from the cell it meets (counter-clockwise from outside), as made_faces lays them
@@ -823,11 +894,23 @@ def rock_faces(cells, open_sides, ground, height, least):
             b = (x + sx * .5 + sz * .5, z + sz * .5 - sx * .5)
             feet[(sx, sz)] = [(p, ground(p[0] + sx * .25, p[1] + sz * .25)) for p in (a, b)]
         base = max((y for f in feet.values() for _, y in f), default=ground(x, z))
-        top = max(base + height, least(x, z))
+        plan[(x, z)] = (feet, max(base + height, least(x, z)))
+    for x, z in sorted(cells):
+        feet, top = plan[(x, z)]
+        # VR-BOXES: a top only where a neighbouring box shares it; a lone box is its bare sides, never a flat plate on the floor
+        shares = any((x + dx, z + dz) in cells for dx, dz in ((0, -1), (0, 1), (-1, 0), (1, 0)))
         if shares:
             quads.append([(x + dx, top, z + dz) for dx, dz in ((-.5, -.5), (-.5, .5), (.5, .5), (.5, -.5))])     # facing up
         for (sx, sz), ((a, ya), (b, yb)) in sorted(feet.items()):
             quads.append([(a[0], ya, a[1]), (b[0], yb, b[1]), (b[0], top, b[1]), (a[0], top, a[1])])
+        # cave-rock-lids: where a neighbouring box's top is lower, this box's side toward it stands from that top up to this one, so no gap is left between two lids
+        for sx, sz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            n = (x + sx, z + sz)
+            if n in plan and top - plan[n][1] > LID_STEP and (sx, sz) not in feet:
+                low = plan[n][1]
+                a = (x + sx * .5 - sz * .5, z + sz * .5 + sx * .5)
+                b = (x + sx * .5 + sz * .5, z + sz * .5 - sx * .5)
+                quads.append([(a[0], low, a[1]), (b[0], low, b[1]), (b[0], top, b[1]), (a[0], top, a[1])])
     return dict(wall=quads)
 
 

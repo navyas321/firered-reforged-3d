@@ -684,6 +684,12 @@ fn register(file: &mut HeldFile, lg: &mut LgImages) {
     }
 }
 
+/// Whether a held file's texture slots are looked up this frame: not while the server is still reading the file (nothing of it has landed; the lookups only take the
+/// asset server's lock, which a crossing's loads hold, and find nothing).
+pub(super) fn slots_are_looked_up(file_is_being_read: bool) -> bool {
+    !file_is_being_read
+}
+
 /// How many more reads of a file may be made to take a texture that was let go before it was taken.
 const GLB_TRIES: u8 = 1;
 
@@ -790,6 +796,13 @@ pub(super) fn hold_textures(
             continue;
         }
         files += 1;
+        // PAUSE-LEFT-1221 section 6.1: a file the server is still reading has none of its textures to take (they land with it), so its slots are not looked up
+        // (three takings of the server's one lock each) frame after frame while the read runs: the read is asked about once, and the slots when it has landed.
+        let reading = |p: bevy::asset::AssetPath<'static>| server.get_path_ids(p).into_iter().any(|id| matches!(server.get_load_state(id), Some(bevy::asset::LoadState::Loading)));
+        let busy = reading(f.clone().into()) || reading(GltfAssetLabel::Scene(0).from_asset(f.clone()));
+        if !slots_are_looked_up(busy) {
+            continue;
+        }
         let lost_now = file.lost.clone();
         let mut failed_now = Vec::new();
         for (i, slot) in file.tex.iter_mut().enumerate().filter(|(i, s)| s.is_none() && !lost_now.contains(i)) {
@@ -807,10 +820,6 @@ pub(super) fn hold_textures(
         if file.settled() {
             file.again = None;
             register(file, &mut lg_images);
-            continue;
-        }
-        let reading = |p: bevy::asset::AssetPath<'static>| server.get_path_ids(p).into_iter().any(|id| matches!(server.get_load_state(id), Some(bevy::asset::LoadState::Loading)));
-        if reading(f.clone().into()) || reading(GltfAssetLabel::Scene(0).from_asset(f.clone())) {
             continue;
         }
         // Nothing reads the file now and a texture a material waits for was let go before it was taken: read the file once
@@ -964,6 +973,12 @@ fn v4(v: &serde_json::Value, w: f32) -> Vec4 {
     Vec4::new(*a.first().unwrap_or(&0.), *a.get(1).unwrap_or(&0.), *a.get(2).unwrap_or(&0.), *a.get(3).unwrap_or(&w))
 }
 
+/// The field material and the mark that it was made, put on a mesh. The mesh may be gone by the time the command is applied (a crossing lets a scene go in the same frame its
+/// meshes are swapped): then nothing is done, where `insert` would panic with "the entity does not exist" (BUG-86ccc40c).
+pub(super) fn put_field_material(c: &mut Commands, entity: Entity, handle: Handle<FieldMaterial>) {
+    c.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().try_insert((MeshMaterial3d(handle), LgSeen));
+}
+
 pub(super) fn swap(
     mut c: Commands,
     meshes: Query<(Entity, &MeshMaterial3d<StandardMaterial>, &GltfMaterialExtras, Option<&bevy::gltf::GltfMaterialName>), (Without<LgSeen>, Without<LgUnswappable>)>,
@@ -989,26 +1004,26 @@ pub(super) fn swap(
     }
     for (entity, material, extras, material_name) in &meshes {
         if let Some((handle, kind, flags)) = cache.get(&material.0.id()) {
-            c.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle.clone()), LgSeen));
+            put_field_material(&mut c, entity, handle.clone());
             card_shadow(&mut c, entity, *flags);
             if *kind == KIND_SKY {
-                c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver, SkyPart));
+                c.entity(entity).try_insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver, SkyPart));
             }
             if *kind == KIND_GAS {
                 gas_entity(&mut c, entity, shading.effects);
             }
             if flame_masked(*kind, *flags) {
-                c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+                c.entity(entity).try_insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
             }
             continue;
         }
         let Ok(json) = serde_json::from_str::<serde_json::Value>(&extras.value) else {
-            c.entity(entity).insert(LgSeen);
+            c.entity(entity).try_insert(LgSeen);
             continue;
         };
         let lg = &json["lg"];
         if !lg.is_object() {
-            c.entity(entity).insert(LgSeen);
+            c.entity(entity).try_insert(LgSeen);
             continue;
         }
         // The glTF file this mesh came from: walk up to the SceneRoot.
@@ -1026,7 +1041,7 @@ pub(super) fn swap(
         }
         let Some(path) = path else {
             error!("Let's Go mesh {entity}: no scene file above it, so its material can never be swapped");
-            c.entity(entity).insert(LgUnswappable);
+            c.entity(entity).try_insert(LgUnswappable);
             continue;
         };
         let Some(base) = standard.get(&material.0) else { continue };
@@ -1104,7 +1119,7 @@ pub(super) fn swap(
             }
             Err(e) => {
                 error!("{path}: {e}: the mesh is not drawn");
-                c.entity(entity).insert((LgSeen, Visibility::Hidden));
+                c.entity(entity).try_insert((LgSeen, Visibility::Hidden));
                 continue;
             }
         }
@@ -1155,19 +1170,19 @@ pub(super) fn swap(
             owners.0.insert(handle.id(), path.to_string());
         }
         cache.insert(material.0.id(), (handle.clone(), kind, flags));
-        c.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle), LgSeen));
+        put_field_material(&mut c, entity, handle);
         card_shadow(&mut c, entity, flags);
         if kind == KIND_SKY {
-            c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver, SkyPart));
+            c.entity(entity).try_insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver, SkyPart));
         }
         if !receives_shadows(kind) {
-            c.entity(entity).insert(bevy::light::NotShadowReceiver);
+            c.entity(entity).try_insert(bevy::light::NotShadowReceiver);
         }
         if kind == KIND_GAS {
             gas_entity(&mut c, entity, shading.effects);
         }
         if flame_masked(kind, flags) {
-            c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+            c.entity(entity).try_insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
         }
     }
 }
@@ -1227,7 +1242,7 @@ pub(super) fn fade_made_rock(
                 handle
             }
         };
-        c.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle), LgSeen));
+        put_field_material(&mut c, entity, handle);
     }
 }
 
@@ -1238,14 +1253,23 @@ pub(super) fn fade_made_rock(
 pub(super) struct MadeWater {
     sea: HashMap<String, Handle<FieldMaterial>>,
     bed: HashMap<String, Handle<StandardMaterial>>,
+    /// the foam strip's material of a map's made `<map>_foam.glb` (water-edge-unmade-maps: a pond of a map with no made files wears its donor's)
+    foam: HashMap<String, Handle<FieldMaterial>>,
 }
 impl MadeWater {
+    pub(super) fn foam_of(&self, map: &str) -> Option<&Handle<FieldMaterial>> {
+        self.foam.get(map)
+    }
     pub(super) fn sea_of(&self, map: &str) -> Option<&Handle<FieldMaterial>> {
         self.sea.get(map)
     }
     pub(super) fn bed_of(&self, map: &str) -> Option<&Handle<StandardMaterial>> {
         self.bed.get(map)
     }
+}
+/// The map of a made foam file: `letsgo/route22_foam.glb` is the foam of `route22`.
+pub(super) fn foam_file(path: &str) -> Option<&str> {
+    path.rsplit(['/', '\\']).next()?.strip_suffix(".glb")?.strip_suffix("_foam")
 }
 /// The map and the kind of a made water file: `letsgo/route20_water.glb` is the sea sheet of `route20` (false), `..._bed.glb` its bed (true).
 pub(super) fn water_file(path: &str) -> Option<(&str, bool)> {
@@ -1259,7 +1283,7 @@ pub(super) fn bed_takes_no_shadow(path: &str) -> bool {
 /// Notes the material of each made sea sheet and bed as `swap` gives it (first one of a map's file wins).
 pub(super) fn record_made_water(
     mut c: Commands,
-    new: Query<(Entity, Option<&MeshMaterial3d<FieldMaterial>>, Option<&MeshMaterial3d<StandardMaterial>>), Added<LgSeen>>,
+    new: Query<(Entity, Option<&MeshMaterial3d<FieldMaterial>>, Option<&MeshMaterial3d<StandardMaterial>>), Or<(Added<LgSeen>, Added<MeshMaterial3d<StandardMaterial>>)>>,
     parents: Query<&ChildOf>,
     roots: Query<&SceneRoot>,
     mut made: ResMut<MadeWater>,
@@ -1283,30 +1307,53 @@ pub(super) fn record_made_water(
         if bed_takes_no_shadow(&path) {
             c.entity(entity).insert(bevy::light::NotShadowReceiver);
         }
-        match (water_file(&path), field, standard) {
-            (Some((map, false)), Some(h), _) => {
-                made.sea.entry(map.to_string()).or_insert_with(|| h.0.clone());
-            }
-            (Some((map, true)), _, Some(h)) => {
-                made.bed.entry(map.to_string()).or_insert_with(|| h.0.clone());
-            }
-            _ => {}
-        }
+        note_made_water(&mut made, &path, field.map(|h| &h.0), standard.map(|h| &h.0));
     }
+}
+/// berry-pond-again: notes the material of a made water file's mesh: a sheet's field material, a bed's own material (a made bed has no Let's Go extras, so `swap` never
+/// marks it and it keeps the glTF's standard material: it is noted when it is spawned, not only when `swap` marks it). First one of a map wins.
+pub(super) fn note_made_water(made: &mut MadeWater, path: &str, field: Option<&Handle<FieldMaterial>>, standard: Option<&Handle<StandardMaterial>>) {
+    if let (Some(map), Some(h)) = (foam_file(path), field) {
+        made.foam.entry(map.to_string()).or_insert_with(|| h.clone());
+    }
+    match (water_file(path), field, standard) {
+        (Some((map, false)), Some(h), _) => {
+            made.sea.entry(map.to_string()).or_insert_with(|| h.clone());
+        }
+        (Some((map, true)), _, Some(h)) => {
+            made.bed.entry(map.to_string()).or_insert_with(|| h.clone());
+        }
+        _ => {}
+    }
+}
+/// berry-pond-again: whether every picture a field look names (the five of a water, and its cloud) has been read: a sheet dressed in a look whose pictures are still
+/// loading drew long smeared pale blotches (the shader's own bands with no ripple pictures), so it keeps the plain colour until they are in.
+pub(super) fn look_pictures_loaded(m: &FieldMaterial, images: &Assets<Image>) -> bool {
+    let e = &m.extension;
+    [&e.t0, &e.t1, &e.t2, &e.t3, &e.t4, &e.t5, &e.cloud].into_iter().flatten().all(|h| images.get(h).is_some())
 }
 /// Gives the water laid past a map's edge its map's own made water once that is drawn: the sheet the sea's field material (as the map's own sea), the bed the map's
 /// sand and shown. Until then (and for good where the map has none) the plain colour stays.
 pub(super) fn outer_water_look(
     mut c: Commands,
     laid: Query<(Entity, &super::presentation::OuterWater), Without<LgSeen>>,
+    foam: Query<(Entity, &super::presentation::OuterFoam), Without<LgSeen>>,
     made: Res<MadeWater>,
+    field: Res<Assets<FieldMaterial>>,
+    images: Res<Assets<Image>>,
 ) {
+    // the foam ring of a pond with no made files: hidden until its donor's foam look is recorded and its pictures are in
+    for (entity, ring) in &foam {
+        if let Some(h) = made.foam_of(&ring.map).filter(|h| field.get(*h).is_some_and(|m| look_pictures_loaded(m, &images))) {
+            c.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(h.clone()), Visibility::Inherited, LgSeen, bevy::light::NotShadowReceiver));
+        }
+    }
     for (entity, water) in &laid {
         if water.bed {
             if let Some(h) = made.bed_of(&water.map) {
                 c.entity(entity).insert((MeshMaterial3d(h.clone()), Visibility::Inherited, LgSeen, bevy::light::NotShadowReceiver));
             }
-        } else if let Some(h) = made.sea_of(&water.map) {
+        } else if let Some(h) = made.sea_of(&water.map).filter(|h| field.get(*h).is_some_and(|m| look_pictures_loaded(m, &images))) {
             c.entity(entity)
                 .remove::<MeshMaterial3d<StandardMaterial>>()
                 .insert((MeshMaterial3d(h.clone()), LgSeen, bevy::light::NotShadowReceiver));
@@ -1373,9 +1420,9 @@ pub(super) fn receives_shadows(kind: u32) -> bool {
 }
 /// A gas mesh casts and takes no shadow (D-82 X-3) and is hidden only with `--no-model-effects`.
 fn gas_entity(c: &mut Commands, entity: Entity, effects: bool) {
-    c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+    c.entity(entity).try_insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
     if !effects {
-        c.entity(entity).insert(Visibility::Hidden);
+        c.entity(entity).try_insert(Visibility::Hidden);
     }
 }
 
@@ -3969,5 +4016,104 @@ mod soil_edge_tests {
         let ha = app.world().entity(a).get::<MeshMaterial3d<FieldMaterial>>().unwrap().0.id();
         let hc = app.world().entity(c).get::<MeshMaterial3d<FieldMaterial>>().unwrap().0.id();
         assert_eq!(ha, hc, "one edged material for both lawn layers");
+    }
+}
+
+#[cfg(test)]
+mod crossing_lookup_tests {
+    use super::*;
+
+    /// A file still being read has its slots left alone (the crossing frame, with the next map's files in flight, takes no lookup of its own for them); a file whose read has landed is looked up.
+    #[test]
+    fn a_file_being_read_is_not_looked_up_and_a_landed_one_is() {
+        assert!(!slots_are_looked_up(true));
+        assert!(slots_are_looked_up(false));
+    }
+}
+
+#[cfg(test)]
+mod despawned_mesh_tests {
+    use super::*;
+
+    /// A mesh let go before its material command is applied is passed over, as a crossing does when it lets a scene go in the frame its meshes are swapped.
+    #[test]
+    fn a_material_for_a_mesh_that_is_gone_is_passed_over_not_a_panic() {
+        let mut app = App::new();
+        let e = app.world_mut().spawn_empty().id();
+        app.world_mut().despawn(e);
+        let mut commands = app.world_mut().commands();
+        put_field_material(&mut commands, e, Handle::default());
+        app.world_mut().flush();
+        assert!(app.world().get_entity(e).is_err(), "still gone, and nothing was made of it");
+    }
+}
+
+#[cfg(test)]
+mod made_water_look_tests {
+    use super::*;
+
+    fn look(first: Option<Handle<Image>>) -> FieldMaterial {
+        let mut m = FieldMaterial { base: StandardMaterial::default(), extension: LgExt::default() };
+        m.extension.t0 = first;
+        m
+    }
+
+    /// berry-pond-again: a made bed has no Let's Go extras, so it keeps its standard material and is noted by it; a sheet by its field material.
+    #[test]
+    fn a_made_bed_is_noted_by_its_standard_material_and_a_sheet_by_its_field_one() {
+        let mut made = MadeWater::default();
+        let fields = Assets::<FieldMaterial>::default();
+        let standards = Assets::<StandardMaterial>::default();
+        let (f, s) = (fields.reserve_handle(), standards.reserve_handle());
+        note_made_water(&mut made, "letsgo/route22_bed.glb", None, Some(&s));
+        note_made_water(&mut made, "letsgo/route22_water.glb", Some(&f), None);
+        note_made_water(&mut made, "letsgo/route22_0.glb", Some(&f), Some(&s));
+        assert_eq!(made.bed_of("route22"), Some(&s), "the bed's plain material is its look");
+        assert_eq!(made.sea_of("route22"), Some(&f));
+        assert!(made.sea_of("route20").is_none() && made.bed_of("route20").is_none(), "the ground file of a map notes nothing");
+    }
+
+    /// water-edge-unmade-maps: a donor's foam strip is noted by its file's field material, a foam file's map is read from its name, and the donor's foam file is held with its water.
+    #[test]
+    fn a_made_foam_file_is_noted_by_its_field_material() {
+        let mut made = MadeWater::default();
+        let fields = Assets::<FieldMaterial>::default();
+        let f = fields.reserve_handle();
+        assert_eq!(foam_file("letsgo/route22_foam.glb"), Some("route22"));
+        assert_eq!(foam_file("letsgo/route22_water.glb"), None);
+        note_made_water(&mut made, "letsgo/route22_foam.glb", Some(&f), None);
+        assert_eq!(made.foam_of("route22"), Some(&f));
+        assert!(made.sea_of("route22").is_none(), "foam is not the sheet's look");
+        let scenes: std::collections::HashMap<String, Vec<String>> = [("route22".to_string(), vec!["letsgo/route22_0.glb".to_string(), "letsgo/route22_foam.glb".to_string(), "letsgo/route22_water.glb".to_string()])].into();
+        assert!(super::super::presentation::donor_water_files_for_test(&["berry_forest".to_string()], &scenes).contains(&"letsgo/route22_foam.glb".to_string()), "the donor's foam file is held with its water");
+    }
+
+    #[test]
+    fn a_look_is_loaded_when_every_picture_it_names_is_in() {
+        let mut images = Assets::<Image>::default();
+        let h = images.reserve_handle();
+        assert!(look_pictures_loaded(&look(None), &images), "a look that names no picture has none to wait for");
+        assert!(!look_pictures_loaded(&look(Some(h.clone())), &images), "a picture still loading");
+        let _ = images.insert(h.id(), Image::default());
+        assert!(look_pictures_loaded(&look(Some(h)), &images));
+    }
+
+    /// The sheet laid for a map that borrows a donor's water is dressed plain first; it takes the donor's look when it is recorded AND its pictures are in, not before.
+    #[test]
+    fn a_sheet_made_before_its_donors_look_wears_it_once_recorded_and_loaded() {
+        let mut app = App::new();
+        app.init_resource::<MadeWater>().init_resource::<Assets<FieldMaterial>>().init_resource::<Assets<Image>>().add_systems(Update, outer_water_look);
+        let sheet = app.world_mut().spawn(super::super::presentation::OuterWater { map: "route22".into(), bed: false }).id();
+        app.update();
+        assert!(app.world().get::<LgSeen>(sheet).is_none(), "no look recorded: the plain colour stays");
+        let picture = app.world_mut().resource::<Assets<Image>>().reserve_handle();
+        let handle = app.world_mut().resource_mut::<Assets<FieldMaterial>>().add(look(Some(picture.clone())));
+        app.world_mut().resource_mut::<MadeWater>().sea.insert("route22".into(), handle.clone());
+        app.update();
+        assert!(app.world().get::<LgSeen>(sheet).is_none(), "recorded, but its pictures are still loading: not dressed in blotches");
+        let _ = app.world_mut().resource_mut::<Assets<Image>>().insert(picture.id(), Image::default());
+        app.update();
+        assert!(app.world().get::<LgSeen>(sheet).is_some(), "recorded and loaded: dressed");
+        assert_eq!(app.world().get::<MeshMaterial3d<FieldMaterial>>(sheet).map(|m| m.0.clone()), Some(handle));
     }
 }
