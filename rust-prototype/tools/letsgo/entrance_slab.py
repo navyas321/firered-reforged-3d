@@ -7,6 +7,7 @@ The rule: the box's depth along the way in (the axis of the nearest door cell of
 that face. The door's face, the width and the height do not move; the piece stays in its scene file, so it fades with the house. A box that shares its mesh with other pieces (the gate02 doorways' frame) and a box already as thin
 stay; a box with no door cell of the map within NEAR tiles is not touched. Same result twice: after the squash the box is already as thin as SLAB.
 Standard library and numpy."""
+import glb_stage
 import hashlib
 import json
 import os
@@ -106,7 +107,7 @@ def write_squashed(path, moves):
     tmp = path + '.part'
     with open(tmp, 'wb') as f:
         f.write(data)
-    os.replace(tmp, path)
+    glb_stage.again(os.replace, tmp, path)
 
 
 def apply(out, mid, fm, log=print, maps=None):
@@ -138,5 +139,5 @@ def apply(out, mid, fm, log=print, maps=None):
         return False
     with open(mpath + '.part', 'w', encoding='utf-8') as fh:
         json.dump(manifest, fh, indent=1)
-    os.replace(mpath + '.part', mpath)
+    glb_stage.again(os.replace, mpath + '.part', mpath)
     return True
