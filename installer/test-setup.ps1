@@ -27,7 +27,7 @@ $result = Join-Path $root 'result.json'
 New-Item -ItemType Directory -Force $root | Out-Null
 $script:failed = 0
 $script:calls = 0
-$script:StuckMinutes = 15      # a Setup call with no progress at all for this long is stuck (Setup's own limit is 30)
+$script:StuckMinutes = 5       # a Setup call that shows no progress (no new log or trail line, no file written) AND used no processor time for this long is stuck, as the run watchdog judges
 # A test install registers itself in its OWN Add/Remove Programs entry (setup's --register-as: the real registration code, under
 # HKCU\Software\FR3DSetupTest-<name>), never the player's: there is nothing of the player's to back up or put back, and a killed
 # run leaves only this key, never the player's entry.
@@ -41,7 +41,7 @@ function Test-Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
 function Invoke-Setup([string]$Exe, [string[]]$Arguments) {
     if (Test-Path $result) { Remove-Item $result }
     $quoted = ($Arguments + @('--register-as', $regName)) | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }
-    # Not -Wait for ever: a Setup that makes no progress at all (no new line in its log, no file written, no processor time) for STUCK_MINUTES is stopped by its own pid and the call FAILS with
+    # Not -Wait for ever: a Setup that shows no progress (no new line in its log or trail, no file written) and used no processor time for StuckMinutes is stopped by its own pid and the call FAILS with
     # Setup's own trail printed (C11 12-21: an update call waited 26 minutes with no CPU and the next call's trail overwrote where it stood). Each call's trail is kept beside the run.
     $p = Start-Process -FilePath $Exe -ArgumentList $quoted -PassThru
     $trail = Join-Path ([IO.Path]::GetTempPath()) 'fr3d-setup-last.txt'
