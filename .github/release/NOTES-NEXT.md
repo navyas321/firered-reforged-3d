@@ -72,7 +72,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Maps: ground and paths**
 
 - Dirt paths on Routes 3, 4, 9 and 22 and in Pewter City, Viridian City and Pallet Town lose their torn wedges, holes and pits.
-- A small lawn ringed by dirt reads as dirt, not a flat lime square (Routes 3, 4, 14, 22 and 24, Viridian City, Nugget Bridge).
+- Dirt stays dirt round holes and small lawns: no flat lime squares or edging in square steps (Routes 3, 4, 14, 22 and 24, Viridian City, Nugget Bridge), and the corner of Pallet Town's pond is level.
 - The trench before Fuchsia City's Pokémon Center is gone, and trenches beside paths look the same on both sides.
 - Lawns right of Cerulean City's Pokémon Center are smooth grass, not stripes of lime and orange.
 - Ledge ends are square and every one-way ledge shows its drop face, with no torn wedges or flat tan slabs.
