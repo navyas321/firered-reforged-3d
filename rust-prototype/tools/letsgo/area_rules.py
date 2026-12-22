@@ -439,6 +439,8 @@ def part_kind(p, cave):
     or ground."""
     if scenery_kinds.is_door_node(p['path']):
         return 'door'
+    if scenery_kinds.is_fence_node(p['path']):
+        return 'fence'      # pewter-own-fence: Pewter's fence wears a house material under `fence_all`
     # (each material is asked once, with how many triangles wear it, in the order the part's triangles first meet them: a part is a few materials over
     # many triangles, and the kind counts below are made by the same adds in the same order as one add for each triangle)
     names = collections.Counter(map(operator.itemgetter(0), p['tris']))
