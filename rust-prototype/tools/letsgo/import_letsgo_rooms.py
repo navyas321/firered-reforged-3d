@@ -589,12 +589,25 @@ def kit_pack(romfs):
     return _KIT_PACKS[romfs]
 
 
+# Parts of one thing that a kit model keeps apart: {model: {part: the part it belongs to}}. The Center monitor's lit picture is not under its frame.
+KIT_JOINS = {"pc_machine": {"com_pc_display_02": "com_pc_display"}}
+
+
+def join_kit_parts(name, m):
+    """Hang each part KIT_JOINS names under the part it belongs to, so a piece cut as that part takes it too."""
+    at = {b["name"]: i for i, b in enumerate(m["bones"])}
+    for part, under in KIT_JOINS.get(name, {}).items():
+        if part in at and under in at:
+            m["bones"][at[part]]["parent"] = at[under]
+    return m
+
+
 def kit_model(romfs, name):
     """The kit model whose first bone is `name` (import_letsgo_kit reads it the same way), loaded like a room's."""
     first = kit_pack(romfs)
     if name not in first:
         raise KeyError("no kit model " + name)
-    return gfbmdl.load(first[name])
+    return join_kit_parts(name, gfbmdl.load(first[name]))
 
 
 BACK = 0.004 * UNIT      # a wall slab's face that lies on a flight's own side is set this far behind it
