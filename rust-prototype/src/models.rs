@@ -1140,6 +1140,12 @@ impl Scenery {
     /// sea-edge-overlap: whether the border fill's cell at map-local (`lx`, `lz`) past the edge of a `w` x `h` map lies under the map's own sea sheet (`sea_reach`).
     pub fn sea_covers(&self, map: &str, (lx, lz): (i32, i32), (w, h): (i32, i32)) -> bool {
         let Some(runs) = self.sea_reach.get(map) else { return false };
+        // past a corner (outside on both axes) the sheet is taken as the rectangle it is
+        let (out_x, out_z) = (lx < 0 || lx >= w, lz < 0 || lz >= h);
+        if out_x && out_z {
+            let most = |c: char| runs.iter().filter(|r| r.0 == c).map(|r| r.3).max().unwrap_or(0);
+            return (if lx < 0 { -lx <= most('l') } else { lx - w < most('r') }) && (if lz < 0 { -lz <= most('u') } else { lz - h < most('d') });
+        }
         runs.iter().any(|&(side, a, b, r)| match side {
             'r' => lx >= w && lx - w < r && (a..=b).contains(&lz),
             'l' => lx < 0 && -lx <= r && (a..=b).contains(&lz),
@@ -1148,8 +1154,14 @@ impl Scenery {
         })
     }
     /// How many tiles past the edge `side` ("left", "right", "up", "down") of `map` its own sea sheet covers at the cell `cell` along that edge (`sea_reach`; 0 where it does not).
-    pub fn sea_sheet_reach(&self, map: &str, side: &str, cell: i32) -> f32 {
+    /// Past the map's corners (`cell` outside the side's own cells) the sheet is taken as the rectangle it is: its widest reach, as far out as it reaches on the side across.
+    pub fn sea_sheet_reach(&self, map: &str, side: &str, cell: i32, (w, h): (i32, i32)) -> f32 {
         let c = side.chars().next().unwrap_or(' ');
+        let most = |c: char| self.sea_reach.get(map).into_iter().flatten().filter(|r| r.0 == c).map(|r| r.3).max().unwrap_or(0);
+        let (before, after, len) = if c == 'l' || c == 'r' { (most('u'), most('d'), h) } else { (most('l'), most('r'), w) };
+        if cell < 0 || cell >= len {
+            return if cell >= -before && cell < len + after { most(c) as f32 } else { 0. };
+        }
         self.sea_reach.get(map).into_iter().flatten().filter(|&&(s, a, b, _)| s == c && (a..=b).contains(&cell)).map(|r| r.3).max().unwrap_or(0) as f32
     }
     pub fn ground(&self, enabled: bool, map: &str, x: f32, z: f32) -> f32 {

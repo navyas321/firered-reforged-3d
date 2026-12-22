@@ -7156,7 +7156,8 @@ def make_exterior(mid, models, out):
     # cell of the dock the sheet has no triangle on gets a quad of the sheet's own kind, so no bed shows through the sea (also where the ship has sailed).
     sea_gaps = wet_rules.sea_holes(sea_dst, [(x, z) for z in range(h) for x in range(w) if fm['tiles'][z][x] == 'W'])
     print(f'{mid}: water cells the donor sea sheet has no triangle on, laid with sheet: {len(sea_gaps)}', flush=True)
-    far = wet_rules.write_sea_apron(far_dst, sea_dst, ['down', 'left', 'right', 'up'], fill=sea_gaps)
+    # sea-past-the-edge: where the border is water the game lays the sea past every edge, so only the holes are laid here
+    far = wet_rules.write_sea_apron(far_dst, sea_dst, [] if area_rules.border_is_water(fm, world()) else ['down', 'left', 'right', 'up'], fill=sea_gaps)
     if far:
         extra.append(dict(path='letsgo/%s' % os.path.basename(far_dst), source="the harbour sea carried on past the donor's rectangle on the dock's four open sides, and over the water cells the donor's sheet has holes on (BUG-bb4a0f42, BUG-2bb4ca64)",
                           sha256=hashlib.sha256(open(far_dst, 'rb').read()).hexdigest(), **far))

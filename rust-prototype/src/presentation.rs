@@ -2384,6 +2384,12 @@ fn outer_sea(world: &firered_native_prototype::World, m: &firered_native_prototy
     }
     scenery.sea_level(on, id).map(|level| level - base)
 }
+/// sea-past-the-edge, one sea laid by one maker: the sides of `m` whose sea the import draws (`sea_edges`). Where the border is water the game lays the sea on every
+/// side, round the import's own sheet (`Scenery::sea_sheet_reach`), so no side is the import's: a harbour's or an island's sheet ended in a straight edge with the sky
+/// beyond it.
+fn import_sea_sides<'a>(world: &firered_native_prototype::World, m: &firered_native_prototype::Map, edges: &'a [String]) -> &'a [String] {
+    if super::world_fill::border_is_water(world, m) { &[] } else { edges }
+}
 /// The strips past a map's edge (`spawn_outer_ground`): the grass quads and, where the map's border is the sea (`wet`: the sea's height in the
 /// map's frame), the sea quads (BUG-5d7e1a40: the border fill's sea stopped at its 8 tiles and a lime plane went on to the horizon).
 #[derive(Default)]
@@ -4724,7 +4730,7 @@ pub(super) fn build_ahead(
             .filter(|(n, _, _)| n.id != id)
             .map(|(n, _, no)| scenery.ground(preferences.letsgo_scenery, &n.id, x + o.x - no.x, z + o.z - no.z) - base)
     };
-    let sea = scenery.sea_edges.get(id.as_str()).map_or(&[][..], |v| v.as_slice());
+    let sea = import_sea_sides(world, map, scenery.sea_edges.get(id.as_str()).map_or(&[][..], |v| v.as_slice()));
     let wet = outer_sea(world, map, &scenery, preferences.letsgo_scenery, &id, base);
     let mut done = false;
     if !ahead.held.contains(&tag) {
@@ -4750,7 +4756,7 @@ pub(super) fn build_ahead(
                 }
                 break;
             }
-            spawn_outer_ground(&mut c, &a, &mut meshes, map, g, &beyond, sea, wet, &|side, row| scenery.sea_sheet_reach(&id, side, row));
+            spawn_outer_ground(&mut c, &a, &mut meshes, map, g, &beyond, sea, wet, &|side, row| scenery.sea_sheet_reach(&id, side, row, (map.width() as i32, map.height() as i32)));
         } else {
             spawn_floor(&mut c, &a, &mut meshes, map, g, false, &beyond, sea, None, &|_, _| 0.);
         }
@@ -6558,7 +6564,7 @@ pub(super) fn rebuild(
                         .map(|(n, _, no)| scenery.ground(preferences.letsgo_scenery, &n.id, x + o.x - no.x, z + o.z - no.z) - base)
                 };
                 let wet = outer_sea(&s.world, map, &scenery, preferences.letsgo_scenery, id, base);
-                timed!(sp.terrain, spawn_floor(&mut c, &a, &mut meshes, map, g, own, &beyond, scenery.sea_edges.get(id.as_str()).map_or(&[][..], |v| v.as_slice()), wet, &|side, row| scenery.sea_sheet_reach(id, side, row)));
+                timed!(sp.terrain, spawn_floor(&mut c, &a, &mut meshes, map, g, own, &beyond, import_sea_sides(&s.world, map, scenery.sea_edges.get(id.as_str()).map_or(&[][..], |v| v.as_slice())), wet, &|side, row| scenery.sea_sheet_reach(id, side, row, (map.width() as i32, map.height() as i32))));
             }
             // Everything else: made ahead of the border (`SceneAhead`) when it could be, else here.
             if !scenery_adopted.contains(&map_tag(id)) {
@@ -7064,6 +7070,32 @@ mod fill_sea_look_tests {
         // grass past a land border is as before: it ends at OUTER_TO
         let land = outer_ground(m, &flat, &none, &[], None, &|_, _| 0.);
         assert!(land.pos.iter().all(|p| p[0] >= -0.5 - OUTER_TO && p[0] <= w - 0.5 + OUTER_TO));
+    }
+
+    /// sea-past-the-edge over the maps' borders: no water border without the game's sea on every side to the far distance, and none with a second maker (the
+    /// import's sides are not its own there).
+    #[test]
+    fn every_water_border_has_one_sea_to_the_far_distance_and_no_second_maker() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let every: Vec<String> = ["up", "down", "left", "right"].iter().map(|s| s.to_string()).collect();
+        let (mut wet_maps, flat, none) = (0, |_: f32, _: f32| 0.0f32, |_: f32, _: f32| None);
+        for m in world.maps.iter().filter(|m| !m.indoor) {
+            if !crate::world_fill::border_is_water(&world, m) {
+                assert_eq!(import_sea_sides(&world, m, &every), &every[..], "{}: a land border keeps the import's sea", m.id);
+                continue;
+            }
+            wet_maps += 1;
+            let sea = import_sea_sides(&world, m, &every);
+            assert!(sea.is_empty(), "{}: a second maker", m.id);
+            let g = outer_ground(m, &flat, &none, sea, Some(-0.5), &|_, _| 0.);
+            let (w, h) = (m.width() as f32, m.height() as f32);
+            for (side, hit) in [("left", g.sea_pos.iter().any(|p| p[0] == -0.5 - SEA_OUTER_TO)), ("right", g.sea_pos.iter().any(|p| p[0] == w - 0.5 + SEA_OUTER_TO)),
+                                ("up", g.sea_pos.iter().any(|p| p[2] == -0.5 - SEA_OUTER_TO)), ("down", g.sea_pos.iter().any(|p| p[2] == h - 0.5 + SEA_OUTER_TO))] {
+                assert!(hit, "{}: no sea {side}", m.id);
+            }
+            assert!(g.pos.is_empty(), "{}: grass past a sea border", m.id);
+        }
+        assert!(wet_maps > 6, "{wet_maps}");
     }
 
     #[test]

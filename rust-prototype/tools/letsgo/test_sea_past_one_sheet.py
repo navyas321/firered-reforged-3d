@@ -32,3 +32,13 @@ def test_a_land_border_keeps_the_apron_on_its_open_sides():
     land = dict(sea, id='b', tiles=['....'] * 4, cells=[2] * 16)
     ms = {'a': sea, 'b': land}
     assert area_rules.sea_apron_sides(sea, ms) == area_rules.open_sea_sides(sea) != []
+
+
+def test_no_water_border_gets_a_second_sea_from_the_import():
+    ms = maps()
+    wet = [m for m in ms.values() if not m.get('indoor') and area_rules.border_is_water(m, ms)]
+    assert len(wet) > 6 and all(area_rules.sea_apron_sides(m, ms) == [] for m in wet)
+    with open(os.path.join(HERE, 'import_letsgo_field.py'), encoding='utf-8') as f:
+        src = f.read()
+    for call in [line for line in src.splitlines() if 'write_sea_apron(' in line]:
+        assert 'sides_' in call or 'border_is_water(fm, world())' in call, call
