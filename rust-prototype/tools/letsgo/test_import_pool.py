@@ -24,6 +24,13 @@ TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import par  # noqa: E402
 import field_parts  # noqa: E402
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def no_reserve(monkeypatch):
+    """The made-up readings here weigh the figures alone; the reserve for other programs has its own test (test_memory_reserve)."""
+    monkeypatch.setattr(par, 'RESERVE', 0)
 
 
 def square_slowly(n):
