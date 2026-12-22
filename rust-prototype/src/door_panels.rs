@@ -133,7 +133,7 @@ pub(super) fn animate(
                         continue;
                     };
                     let Some(base) = base.map(|b| b.0) else {
-                        c.entity(leaf_node).insert(PanelBase(*t));
+                        c.entity(leaf_node).try_insert(PanelBase(*t));
                         continue;      // posed from the next frame, when the base is on the node
                     };
                     let want = leaf_posed(&base, door_anim::leaf_pose(&leaf.keys, record.length, amount(&s, &shots.held_door, &scene.0, &record.cells, true)));
@@ -150,7 +150,7 @@ pub(super) fn animate(
             let base = match base {
                 Some(b) => b.0,
                 None => {
-                    c.entity(node).insert(PanelBase(*t));
+                    c.entity(node).try_insert(PanelBase(*t));
                     continue;      // posed from the next frame, when the base is on the node
                 }
             };
