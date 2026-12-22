@@ -70,6 +70,7 @@ KNOWN = {
     ('gf2glb.py', '_SOURCES'): 'the whole mesh\'s tables a kept sub-mesh reads, keyed by the mesh object and checked against it; emptied after every map (gf2glb.clear_caches)',
     ('gf2glb.py', '_KEPT'): 'the sub-mesh of the parts kept, keyed by the same and the parts taken; emptied after every map (gf2glb.clear_caches)',
     ('import_letsgo_field.py', '_DOOR_MAPS'): 'reset when a map begins (reset_map_state)',
+    ('import_letsgo_field.py', '_BLOCK_TILES'): 'keyed by the world table it was read from: the same value for every map of a run, never a map\'s own',
     ('import_letsgo_field.py', '_BUILDINGS'): 'reset when a map begins (reset_map_state) and after each model',
     ('import_letsgo_field.py', '_SLIDE_MEMO'): 'a map\'s own placements, held with the map\'s fm and ground and dropped when either is another object; reset when a map begins (reset_map_state)',
     ('import_letsgo_field.py', '_KEY_GLOBALS'): 'the reach digest, read once per process from the tools and never changed by a map',

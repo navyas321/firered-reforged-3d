@@ -3509,7 +3509,7 @@ def beam_piece(out, w, d):
     return [round(2 * half, 3), round(max(ys) - min(ys), 3), round(max(p[2] for p in pos) - min(p[2] for p in pos), 3)], [round(min(ys), 3), round(max(ys), 3)]
 
 
-def _made_parts(out, parts):
+def _made_parts(out, parts, tops_out=False):
     """The pieces of the rooms that Let's Go has no part for: one glb of flat-coloured solids. `parts` is a list of
     (material key, rgba, [(lo, hi) boxes] or [("disc", cx, cy, cz, radius, depth, sides)]) made facing south (+z front), centred on
     x and z, one cell to a metre. Returns the size and the y range, as `beam_piece` does."""
@@ -3589,7 +3589,8 @@ def _made_parts(out, parts):
                 base = len(pos)
                 pos += corners
                 nr += [tuple(n)] * 4
-                order = (0, 1, 2, 0, 2, 3) if sign > 0 else (0, 2, 1, 0, 3, 2)
+                # (a box's y faces come out wound the other way round; `tops_out` winds them outwards. The rooms' pieces stand as they are.)
+                order = (0, 1, 2, 0, 2, 3) if (sign > 0) != (tops_out and axis == 1) else (0, 2, 1, 0, 3, 2)
                 idx += [base + i for i in order]
         mid = g.material(key, picture[0] if picture else None, False, True, rgba)
         attributes = dict(POSITION=g.acc(pos, "VEC3", minmax=True), NORMAL=g.acc(nr, "VEC3"))

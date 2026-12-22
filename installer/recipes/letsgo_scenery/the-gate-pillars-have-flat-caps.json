@@ -3,5 +3,5 @@
   "areas": ["indigo_plateau", "route23"],
   "changes": "The pillars at the League's gate end in flat stone caps, without the stack of planks on top",
   "gains": "flat caps on the gate pillars",
-  "at": "1.3.4"
+  "at": "1.4.0"
 }

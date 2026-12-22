@@ -7426,9 +7426,9 @@ def awning_piece(out):
         return (r / 255, g / 255, b / 255, 1.0)
     # (the colours are the picture's own, metatiles 0x2d4..0x2d6 and 0x2dc)
     posts = [((x - 0.05, 0.0, 0.5), (x + 0.05, 2.05, 0.6)) for x in (-1.42, 1.42)]
-    return rooms._made_parts(out, [("white", rgb(246, 246, 255), stripes(2.05, 2.2, -0.5, 0.5, 0)), ("blue", rgb(205, 222, 238), stripes(2.05, 2.2, -0.5, 0.5, 1)),
-                                   ("white_front", rgb(172, 189, 205), stripes(1.8, 2.2, 0.5, 0.56, 0)), ("blue_front", rgb(148, 164, 180), stripes(1.8, 2.2, 0.5, 0.56, 1)),
-                                   ("post", rgb(238, 180, 82), posts)])
+    return rooms._made_parts(out, [("roof_white", rgb(246, 246, 255), stripes(2.05, 2.2, -0.5, 0.5, 0)), ("roof_blue", rgb(205, 222, 238), stripes(2.05, 2.2, -0.5, 0.5, 1)),
+                                   ("roof_front_white", rgb(172, 189, 205), stripes(1.8, 2.2, 0.5, 0.56, 0)), ("roof_front_blue", rgb(148, 164, 180), stripes(1.8, 2.2, 0.5, 0.56, 1)),
+                                   ("post", rgb(238, 180, 82), posts)], tops_out=True)
 
 
 def awning_scenes(out, mid, fm, ground_y):

@@ -54,5 +54,5 @@
  ],
  "changes": "Fences along FireRed's fence squares are now one fence per line: where the model's own fence serves a line it stays, where it does not the line is made anew from a whole fence of the area, post to post on the ground. No more loose rails, doubled or tripled lines",
  "gains": "whole, single fences on every outdoor map",
- "at": "1.3.4"
+ "at": "1.4.0"
 }
