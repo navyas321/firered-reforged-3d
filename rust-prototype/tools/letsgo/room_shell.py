@@ -149,6 +149,17 @@ STANDS_FOR = {"window": {"window"}, "window end": {"window"}, "picture": {"pictu
               "blackboard": {"blackboard"}, "notice": {"calendar", "pamphlet"}, "porthole": {"porthole"}, "floor sign": {"plate"}}
 
 
+def joined_spans(spans, gap):
+    """`spans` [(from, to, words)] with those of the same words that meet, or lie nearer than `gap`, as one; by words, then along."""
+    out = []
+    for a, b, words in sorted(spans, key=lambda s: (sorted(s[2]), s[0])):
+        if out and out[-1][2] == words and a <= out[-1][1] + gap:
+            out[-1] = (out[-1][0], max(out[-1][1], b), words)
+        else:
+            out.append((a, b, words))
+    return out
+
+
 def shown_on(kind, cells, spans, box):
     """Whether FireRed's wall thing of `kind` on `cells` is one the shell's sides already show: `spans` {side: [(from, to, words)] along the side, in
     cells} of what hangs on each, `box` FireRed's floor box. Each cell needs a part of the kind over half its width or more."""

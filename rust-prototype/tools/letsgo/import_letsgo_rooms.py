@@ -5980,7 +5980,7 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
     for side, (axis, edge, cell_edge) in edges.items():
         if not fits or not faces or top - FLOOR_Y <= 0 or not room_shell.straight_side(fr_box, side, lambda x, z: (x, z) in walkable):
             continue
-        tris, mine = [], set()
+        tris, mine, hung_here = [], set(), []
         # the side stands at its own wall faces' plane, which may lie inside the floor part's edge
         edge = room_shell.plane([f for f in faces if f.part in walls], side, axis, edge)
         for i in sorted(set(tops) | walls):
@@ -6000,7 +6000,7 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
                     words = material_words(mdl, i, tokens(mdl.name(i)))
                     if i not in walls and (room_shell.hangs(words) or words & set().union(*room_shell.STANDS_FOR.values())):
                         along = [q[2 - axis] for q in p]
-                        spans.setdefault(side, []).append((min(along), max(along), words))
+                        hung_here.append((min(along), max(along), words))
         for i in tops:
             if i in taken_under or i in mine or i in walls:
                 continue
@@ -6008,7 +6008,7 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
             tris += found
             for t in found:
                 along = [t[2][0][v][2 - axis] for v in t[1]]
-                spans.setdefault(side, []).append((min(along), max(along), material_words(mdl, i, tokens(mdl.name(i)))))
+                hung_here.append((min(along), max(along), material_words(mdl, i, tokens(mdl.name(i)))))
         if not tris:
             continue
         rise = 2.8 * UNIT / (top - FLOOR_Y)      # the storey onto the game's wall height (rooms.rs WALL_HIGH)
@@ -6032,6 +6032,7 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
         if tris:
             shell["sides"][side] = {"path": written(tris, f"shell_{side.lower()}")}
             used |= mine
+            spans[side] = room_shell.joined_spans(hung_here, 0.05 * UNIT)      # only what a written side shows
     # O7: what FireRed has no cell for.
     walkable = own_room.reached(set(walkable), warps) | set(people)      # review-1700 M4: a person stands there: nothing is set on their cell
     pieces = {tuple(c) for p in plan if scoped(kinds.get(p["kind"], {}), name).get("class") != "wall" for c in p["cells"]}      # (a hung thing holds no floor)
@@ -6984,7 +6985,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 runs = [p["size"] for p in plans[name] if p["kind"] == kind]
                 if runs:
                     entry["pieces"][kind]["fitted"] = counter_runs(dest, file[:-4], runs, tint)
-            if how in ("pool", "office_desk") and any(p["kind"] == kind for p in plans[name]):
+            if how in ("pool", "office_desk", "rail", "conveyor") and any(p["kind"] == kind for p in plans[name]):
                 # (a work table is made for each run it stands on, as a counter is: one file laid on every run was a slab or a stub)
                 made_runs_of(entry["pieces"][kind], plans[name], kind, maker, dest, file[:-4], **({"colour": tint} if how in COLOURED else {}))
             if kind == "counter" and recounts(room, frozen(name)):

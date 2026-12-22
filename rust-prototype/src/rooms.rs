@@ -1722,6 +1722,8 @@ pub fn plan(map: &Map) -> Plan {
         // (0.18.0: a top is a blocked cell: the Hideout's spin arrows are open cells of one kind in two rows under a wall.)
         blocked(c)
             && !stacked(c)
+            // (FiveIsland's orange units stand under the wall: their upper row is the unit, not a top drawn on the wall)
+            && name(c) != Some("conveyor unit")
             && name(c).is_some_and(|n| name(below) == Some(n) && matches!(class(c), Some(Class::Piece | Class::Structure)))
             // S5: a stairs cell beside a warp is a step of the flight, never a top.
             && !(map.source.starts_with("SSAnne_") && name(c).is_some_and(|n| STAIRS.contains(&n)) && map.warps.iter().any(|w| w.source_index != LANE && (w.at.0 - c.0).abs() + (w.at.1 - c.1).abs() <= 1))
@@ -2969,7 +2971,7 @@ mod tests {
     fn the_orange_units_and_the_fish_tanks_are_what_firered_draws() {
         let w = world();
         for (source, kind, cells) in [
-            ("FiveIsland_RocketWarehouse", "conveyor unit", &[(3, 4), (4, 3), (7, 2), (8, 2)][..]),
+            ("FiveIsland_RocketWarehouse", "conveyor unit", &[(3, 4), (4, 3), (7, 1), (7, 2), (8, 2)][..]),
             ("SilphCo_9F", "conveyor unit", &[(21, 15), (22, 16), (21, 17)]),
             ("VermilionCity_PokemonFanClub", "fish tank", &[(11, 5), (11, 8), (0, 6)]),
             ("Route5_PokemonDayCare", "fish tank", &[(0, 5)]),
