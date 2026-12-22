@@ -3449,7 +3449,9 @@ fn tv_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session
                 tv_show(field, simulation);
                 return true;
             }
-            demo.tick();
+            if let Some(hook) = demo.tick() {
+                field.tv_hooks.push(hook);      // the script's own sound (item_menu.c Task_Bag_TeachyTv*: SE_BAG_POCKET, SE_BAG_CURSOR, SE_SELECT)
+            }
             if demo.done() {
                 let to_tm_case = demo.view().tm_case;
                 tv.bag = None;
