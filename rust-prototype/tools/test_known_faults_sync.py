@@ -64,6 +64,9 @@ with tempfile.TemporaryDirectory() as d:
     closed = pathlib.Path(d) / 'closed.json'
     closed.write_text(json.dumps({'id': 'BUG-2', 'known': ['story-b']}), encoding='utf-8')
     (q / 'BUG-1.json').write_text(json.dumps(open_recs[0]), encoding='utf-8')
-    assert ks.close_record(closed, q, faults, write_readme=False) == ['story-b']
+    rfile = pathlib.Path(d) / 'rules.json'
+    rfile.write_text('{"queue_signature": [\n    {"match": "^look\\\\|keeps$", "entry": "keeps"},\n    {"match": "^look\\\\|story-b$", "entry": "story-b"}\n  ]}\n', encoding='utf-8')
+    assert ks.close_record(closed, q, faults, write_readme=False, rules_path=rfile) == ['story-b']
+    assert [r['entry'] for r in json.loads(rfile.read_text(encoding='utf-8'))['queue_signature']] == ['keeps'], 'the rule of the fallen entry goes with it'
     assert json.loads(faults.read_text(encoding='utf-8'))['faults'] == [], 'closing the record took its entry off the list'
 print('known faults sync: %d rules checked' % (len(rules['queue_signature']) + len(rules['rows']) + len(rules['queue_kind'])))
