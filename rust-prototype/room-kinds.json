@@ -825,6 +825,11 @@
    "letsgo": [],
    "made": "door"
   },
+  "back doorway": {
+   "class": "wall",
+   "letsgo": [],
+   "made": "doorway"
+  },
   "rug": {
    "class": "cover",
    "letsgo": [
@@ -4989,11 +4994,7 @@
    "tileset": "secondary/fan_club_daycare",
    "ids": [
     "313",
-    "314",
-    "315",
-    "31b",
-    "31c",
-    "31d"
+    "31b"
    ],
    "kind": "doorway",
    "note": "3x2 door in the back wall (Day Care)"
@@ -5446,11 +5447,8 @@
    "tileset": "secondary/game_corner",
    "ids": [
     "2fe",
-    "2ff",
-    "308",
     "306",
-    "307",
-    "310"
+    "307"
    ],
    "kind": "doorway",
    "note": "3x2 door in the back wall (307 walkable)"
@@ -8192,6 +8190,27 @@
    ],
    "kind": "floor",
    "note": "S1: the cabin door's own cell in the corridor (a warp, walkable): floor; the door is hung on the wall beside it (was kind stairs: no door was made)"
+  },
+  {
+   "tileset": "secondary/fan_club_daycare",
+   "ids": [
+    "314",
+    "315",
+    "31c",
+    "31d"
+   ],
+   "kind": "back doorway",
+   "note": "back-doorway-not-drawn: a doorway with no way through, drawn on its wall"
+  },
+  {
+   "tileset": "secondary/game_corner",
+   "ids": [
+    "2ff",
+    "308",
+    "310"
+   ],
+   "kind": "back doorway",
+   "note": "back-doorway-not-drawn: a doorway with no way through, drawn on its wall"
   },
   {
    "tileset": "secondary/ss_anne",

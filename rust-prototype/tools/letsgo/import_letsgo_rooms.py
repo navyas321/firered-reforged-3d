@@ -197,7 +197,7 @@ def room_kinds(world_map, table, corrections):
                 k = by.get((ts, mid))
                 # furn-made-by-rule: a door or porthole made by rule on a walkable cell of the plan is its kind too (the S.S. Anne 3F corridor's cabin door at (0, 4)
                 # stands on a plain cell: it was skipped here and no door was made, with no log line)
-                if k is not None and (table["kinds"].get(k, {}).get("class") in ("cover", "cushion") or table["kinds"].get(k, {}).get("made") in ("door", "porthole")):
+                if k is not None and (table["kinds"].get(k, {}).get("class") in ("cover", "cushion") or table["kinds"].get(k, {}).get("made") in ("door", "doorway", "porthole")):
                     kinds.setdefault(k, set()).add((x, z))
                 continue
             # FireRed's behaviour names a counter whatever its picture (MB_COUNTER, 0x80: one talks across it; rooms.rs cell_kind).
@@ -3550,6 +3550,15 @@ def door_piece(out, w, d):
                              ("panel", (0.44, 0.28, 0.15, 1.0), panels), ("brass", (0.85, 0.68, 0.25, 1.0), handle)])
 
 
+def doorway_piece(out, w, d, colour=None):
+    """back-doorway-not-drawn: the doorway FireRed draws in a back wall with no way through it (the Four Island Day Care, the Two Island Game Corner): a grey
+    frame round the dark of the opening, `w` cells wide, a door's height."""
+    hx, t = max(w, 1.0) / 2 - 0.05, 0.05
+    frame = [((-hx - 0.07, 0.0, -t), (-hx, 2.1, t)), ((hx, 0.0, -t), (hx + 0.07, 2.1, t)), ((-hx - 0.07, 2.03, -t), (hx + 0.07, 2.1, t))]
+    dark = [((-hx, 0.0, -t * 0.6), (hx, 2.03, t * 0.4))]
+    return _made_parts(out, [("frame", (0.66, 0.66, 0.66, 1.0), frame), ("dark", (0.32, 0.32, 0.42, 1.0), dark)])
+
+
 def porthole_piece(out, w, d):
     """S1: a ship's porthole is a small round window (0.55 of a cell across) in a brass ring, at the height of the corridor's eye line, not
     the Champion's room's tall window the kind took before: a ring, a dark blue glass and a cross of brass bars."""
@@ -3841,7 +3850,7 @@ def flight_instead_of_floor(kind):
     return kind.startswith("stairs") and not kind.endswith("down")
 
 
-MAKERS = {"beam": None, "door": None, "porthole": None}   # filled below, once every maker is defined
+MAKERS = {"beam": None, "door": None, "doorway": None, "porthole": None}   # filled below, once every maker is defined
 
 
 BORROWED_MADE_KINDS = ("shutter", "machine", "plant", "lab machine", "diary", "desk", "record machine", "quiz machine")
@@ -4169,7 +4178,7 @@ def deck_pieces(dst, dest, map_name, plan, kinds, log, turn=0, colour_of=None):
         how = (kinds or {}).get(x["kind"], {}).get("made") or made_how_for(x["kind"])
         name = f"{map_name}_made_{j:02d}_{re.sub(r'[^a-z0-9]+', '_', x['kind'].lower())}.glb"
         w, d = x["size"]
-        maker = {"door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
+        maker = {"door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
                  "crate": crate_piece, "block": block_piece, "beam": beam_piece, "elevator": elevator_door_piece, "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece, "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "food": food_piece, "sign": sign_piece}[how]
         maker(os.path.join(dest, name), w, d, **({"colour": colour_of(x["cells"])} if colour_of and how in COLOURED else {}))
         cells = x["cells"]
@@ -4548,7 +4557,7 @@ def low_bed_piece(out, w, d, colour=None):
 
 
 WALKED = "walked "      # rooms.rs WALKED: furniture on a cell one walks on
-MADE_KINDS = ("beam", "door", "porthole", "firstaid", "stool")      # kinds no Let's Go part is asked for (room-kinds.json `made`)
+MADE_KINDS = ("beam", "door", "doorway", "porthole", "firstaid", "stool")      # kinds no Let's Go part is asked for (room-kinds.json `made`)
 
 
 def shipped_with(pin, kind):
@@ -5994,7 +6003,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     return manifest
 
 
-MAKERS.update({"lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
+MAKERS.update({"lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
                "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
                "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece,
                "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "food": food_piece, "sign": sign_piece})
