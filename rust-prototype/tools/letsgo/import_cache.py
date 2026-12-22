@@ -452,8 +452,13 @@ def romfs_identity(romfs):
     h = hashlib.sha256()
     field = os.path.join(romfs, 'bin', 'archive', 'field')
     for name in sorted(os.listdir(field)):
-        st = os.stat(os.path.join(field, name))
+        path = os.path.join(field, name)
+        st = os.stat(path)
         h.update(('field:%s:%d:%d\n' % (name, st.st_size, st.st_mtime_ns)).encode())
+        if os.path.isdir(path):      # the files inside an area's folder are the game's too (the folder's own time does not move when one changes)
+            for sub in sorted(os.listdir(path)):
+                st = os.stat(os.path.join(path, sub))
+                h.update(('field:%s/%s:%d:%d\n' % (name, sub, st.st_size, st.st_mtime_ns)).encode())
     z = os.path.join(romfs, ZONE_NAMES)
     if os.path.exists(z):
         st = os.stat(z)

@@ -7219,7 +7219,11 @@ class Cascade:
 
 def map_sources(mid, rows, maps):
     """The map's own sources as one text (map_keys): the Let's Go rows it is made from, FireRed's layout of it and its row of MAPS."""
-    return json.dumps([rows, maps.get(mid), MAPS.get(mid)], sort_keys=True, default=str)
+    try:      # the neighbours' own rows too: the passes read their tiles from the table (S4)
+        near = [[n, maps.get(n), MAPS.get(n)] for n in sorted(neighbours_of(mid, maps))]
+    except (KeyError, TypeError, AttributeError):
+        near = []
+    return json.dumps([rows, maps.get(mid), MAPS.get(mid), near], sort_keys=True, default=str)
 
 
 _KEY_GLOBALS = {}
@@ -7237,6 +7241,7 @@ def record_key(mid, rows, maps, out, romfs):
     refs = map_keys.RECORDED.pop(mid, None)
     if refs is None:
         return
+    refs = refs or [map_keys.REACH_REF]      # nothing named ran: a key that ignores all code is no key (S1)
     try:
         # the global part of the key is put in when the run is over (finish_keys): the kit and door table a part sees are not the final ones
         map_keys.write_fragment(out, mid, map_keys.entry(map_sources(mid, rows, maps), refs, global_digest='', reach=_KEY_GLOBALS.get('r') or os.environ.get('FR3D_MAP_KEYS_REACH') or map_keys.reach_digest()))
@@ -7249,6 +7254,10 @@ def keyed_plan(out, romfs, named, maps_):
     named only by keyed rows) and the keys of the maps made before. A map with no key keeps the rows' word; the rest are made again when their key moved
     (a rule that ran for them changed, their sources, the global inputs), and a keyed row's map when the functions its make reaches are not the same."""
     old = map_keys.load(out)
+    if not old and map_keys.format_changed(out):      # a keys file of another version, cut off or damaged: every covered map is made again (S3)
+        print('field key: the keys file is not readable as this version\'s: every map is made again', flush=True)
+        rows = plan()
+        return named + [m for m in field_order(None)[0] if m in rows and m in maps_ and m not in named]
     if not old:
         return named
     rows = plan()

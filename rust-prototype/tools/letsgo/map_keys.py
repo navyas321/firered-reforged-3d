@@ -18,7 +18,7 @@ import step_reach
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FILE = 'maps.keys.json'
-VERSION = 1      # bump when you cannot tell whether a change reaches the keys (the format, the trace, a rule the trace cannot see)
+VERSION = 1      # the keys file format: a file of another version means every covered map is made again (`format_changed`); it is NOT the way to say a rule the trace cannot see changed (that moves the global digest: add it to OUTSIDE_ROOTS)
 # The data files of this folder a map's make reads: a change in one moves every map. Test: test_map_keys.test_every_data_file_a_map_make_can_open_is_named.
 GLOBAL_DATA = ('cave_ladders_left.json', 'field-footprints.json', 'ground_pictures.json', 'letsgo_kinds.json', 'letsgo_roots.json', 'room_rules.json')
 # The data files a map reads only its own part of (its `sources` hold that part).
@@ -118,6 +118,8 @@ class Trace:
             ref = _ref_of(path, line, self.folder, cache)
             if ref:
                 found.add('%s:%s' % ref)
+            elif not code.co_name.startswith('<'):      # a module's body and its module-level lambdas are in the global digest (constants); any other code the trace cannot name must not be dropped (S1)
+                found.add(REACH_REF)
         self.refs = sorted(found)
         return False
 
@@ -180,6 +182,10 @@ def global_digest(folder=HERE, romfs=None, out=None):
         raise
     except Exception as e:
         raise Uncomputable('%s: %s' % (type(e).__name__, e))
+    h.update(('python %d.%d\n' % sys.version_info[:2]).encode())      # S5: the bundled Python and packages
+    req = os.path.join(folder, '..', '..', '..', 'installer', 'requirements.txt')
+    if os.path.exists(req):
+        h.update(open(req, 'rb').read())
     if romfs:
         import import_cache
         h.update(import_cache.romfs_identity(romfs).encode())
@@ -228,7 +234,23 @@ def load(out):
             d = json.load(f)
     except (OSError, ValueError):
         return {}
-    return d.get('maps', {}) if d.get('version') == VERSION else {}
+    if not isinstance(d, dict) or d.get('version') != VERSION or not isinstance(d.get('maps'), dict):
+        return {}
+    return {m: e for m, e in d['maps'].items() if isinstance(e, dict)}      # an entry that is not an object is no entry: that map is made again
+
+
+def format_changed(out):
+    """True when the keys file is there but is not of this version or cannot be read as keys (a format change, a cut-off or damaged file): every covered
+    map is then made again, not left to the rows' word (S3)."""
+    p = os.path.join(out, FILE)
+    if not os.path.exists(p):
+        return False
+    try:
+        with open(p, encoding='utf-8') as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return True
+    return not isinstance(d, dict) or d.get('version') != VERSION or not isinstance(d.get('maps'), dict)
 
 
 def forget(out, mids, fragments=True):

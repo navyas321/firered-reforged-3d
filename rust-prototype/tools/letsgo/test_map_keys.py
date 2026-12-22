@@ -388,3 +388,80 @@ def test_the_one_part_run_keys_its_maps():
     main = open(os.path.join(HERE, 'import_letsgo_field.py'), encoding='utf-8').read()
     one = main[main.index('if count <= 1:'):main.index('# Several parts at once')]
     assert 'finish_keys(' in one, 'a run of one part returned without writing the keys (F4a)'
+
+
+# ---- map-cache review S1 to S5 -----------------------------------------------------------------------------------------------------------
+
+def test_a_code_object_the_trace_cannot_name_makes_the_whole_reach_key(folder):
+    """S1: a def under a top-level `if` (or a method of a class in a class) was dropped from the refs in silence."""
+    path = os.path.join(folder, 'nested.py')
+    open(path, 'w').write('if True:\n    def hidden(x):\n        return x + 1\n\n\ndef shown(x):\n    return hidden(x)\n')
+    mod = types.ModuleType('nested_fake')
+    exec(compile(open(path).read(), path, 'exec'), mod.__dict__)
+    sink = []
+    map_keys.traced('m', lambda: mod.shown(1), folder=folder, sink=sink)
+    assert map_keys.REACH_REF in sink[0] and 'nested:shown' in sink[0]
+
+
+def test_a_module_level_lambda_or_body_does_not_spoil_the_trace(folder):
+    path = os.path.join(folder, 'plain.py')
+    open(path, 'w').write('TABLE = [(lambda v: v)(i) for i in range(3)]\n\n\ndef shown(x):\n    return x\n')
+    sink = []
+
+    def make():
+        mod = types.ModuleType('plain_fake')
+        exec(compile(open(path).read(), path, 'exec'), mod.__dict__)
+        return mod.shown(1)
+    map_keys.traced('m', make, folder=folder, sink=sink)
+    assert map_keys.REACH_REF not in sink[0]
+
+
+def test_a_map_whose_trace_is_empty_is_keyed_on_the_whole_reach(importer):
+    ilf, out, maps = importer
+    map_keys.RECORDED['m2'] = []
+    ilf.record_key('m2', ['r2'], maps, out, 'romfs')
+    assert map_keys.take_fragments(out)['m2']['refs'] == [map_keys.REACH_REF]
+
+
+@pytest.mark.parametrize('text', ['[1, 2]', '{"version": 1, "maps": [1]}', '{"version": 1, "maps": {"a": 3, "b": {"key": "k"}}}', 'null'])
+def test_a_keys_file_that_is_not_an_object_stops_nothing(tmp_path, text):
+    """S2: a file or entry that is not an object raised AttributeError and stopped every update."""
+    (tmp_path / map_keys.FILE).write_text(text)
+    got = map_keys.load(str(tmp_path))
+    assert got in ({}, {'b': {'key': 'k'}})
+
+
+def test_a_keys_file_of_another_version_or_damaged_makes_every_covered_map(importer):
+    """S3: the keys cannot be read: the rows' word was kept; now every map the keys cover is made again."""
+    ilf, out, maps = importer
+    assert not map_keys.format_changed(out)
+    assert ilf.keyed_plan(out, 'romfs', ['m1'], maps) == ['m1'], 'no keys file at all: the rows'
+    open(os.path.join(out, map_keys.FILE), 'w').write(json.dumps({'version': map_keys.VERSION + 1, 'maps': {}}))
+    assert map_keys.format_changed(out)
+    assert sorted(ilf.keyed_plan(out, 'romfs', ['m1'], maps)) == ['m1', 'm2', 'm3']
+    open(os.path.join(out, map_keys.FILE), 'w').write('{"version": 1, "ma')
+    assert sorted(ilf.keyed_plan(out, 'romfs', ['m1'], maps)) == ['m1', 'm2', 'm3']
+
+
+def test_a_neighbours_rows_are_in_a_maps_sources(monkeypatch):
+    """S4: the passes read the neighbours' tiles from the table; their change must move the map's key."""
+    import import_letsgo_field as ilf
+    monkeypatch.setattr(ilf, 'neighbours_of', lambda mid, maps: {'b'} if mid == 'a' else set())
+    one = {'a': {'t': 1}, 'b': {'t': 1}}
+    two = {'a': {'t': 1}, 'b': {'t': 2}}
+    assert ilf.map_sources('a', ['r'], one) != ilf.map_sources('a', ['r'], two)
+    assert ilf.map_sources('b', ['r'], one) == ilf.map_sources('b', ['r'], dict(one, a={'t': 9}))
+
+
+def test_a_file_inside_an_area_folder_and_the_python_are_in_the_keys(tmp_path):
+    """S5."""
+    import import_cache
+    romfs = tmp_path / 'romfs'
+    area = romfs / 'bin' / 'archive' / 'field' / 'area_x'
+    area.mkdir(parents=True)
+    (area / 'm.bin').write_bytes(b'1')
+    base = import_cache.romfs_identity(str(romfs))
+    (area / 'm.bin').write_bytes(b'12')
+    assert import_cache.romfs_identity(str(romfs)) != base, 'a file inside an area folder changed and the identity stood'
+    src = open(os.path.join(HERE, 'map_keys.py'), encoding='utf-8').read()
+    assert 'sys.version_info' in src and 'requirements.txt' in src
