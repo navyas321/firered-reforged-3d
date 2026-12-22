@@ -1354,6 +1354,41 @@ fn digletts_cave_leads_from_vermilion_to_the_aide_who_gives_flash() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Past the SNORLAX to Fuchsia: from Lavender Town down Route 12, the sleeper woken with the POKe FLUTE (the entry state) and beaten, on over Routes 13, 14 and 15 and
+/// through Route 15's gate into Fuchsia City.
+#[test]
+fn route_12_past_the_snorlax_leads_over_13_14_and_15_to_fuchsia() {
+    let (mut app, dir) = story("lavender", spawn_of("lavender"), &[&BADGES[..4][..], &["FLAG_GOT_POKE_FLUTE"][..]].concat());
+    give(&mut app, "ITEM_POKE_FLUTE");
+    winning();
+    let mut said = vec![];
+    let none = |_: &str| false;
+    go_beside(&mut app, "route12", Cell(14, 70), &none, false, &mut said).unwrap_or_else(|e| panic!("to the SNORLAX: {e}"));
+    talk(&mut app, Cell(14, 70), true, &mut said);
+    assert!(battle_on(&app), "the SNORLAX wakes: {said:?}");
+    win(&mut app, &mut said);
+    assert!(has(&app, "FLAG_HIDE_ROUTE_12_SNORLAX"), "it is gone: {said:?}");
+    let way = go(&mut app, "fuchsia", ANY, &none, false, &mut said).unwrap_or_else(|e| panic!("on to Fuchsia: {e}"));
+    for m in ["route13", "route14", "route15", "fuchsia"] {
+        assert!(way.maps.iter().any(|x| x == m), "{m}: {:?}", way.maps);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Cerulean Cave, after the credits: from Cerulean City (the guard gone, FireRed's own flag), over the water to the cave's mouth, through its floors to MEWTWO on B1F, who battles.
+#[test]
+fn cerulean_cave_leads_from_the_city_to_mewtwo() {
+    let (mut app, dir) = story("cerulean", spawn_of("cerulean"), &[&BADGES[..], &["FLAG_SYS_GAME_CLEAR", "FLAG_HIDE_CERULEAN_CAVE_GUARD"][..]].concat());
+    winning();
+    let mut said = vec![];
+    let none = |_: &str| false;
+    let way = go_beside(&mut app, "cerulean_cave_b1f", Cell(7, 12), &none, false, &mut said).unwrap_or_else(|e| panic!("to MEWTWO: {e}"));
+    assert!(way.maps.iter().any(|m| m == "cerulean_cave_1f"), "through the cave's mouth: {:?}", way.maps);
+    talk(&mut app, Cell(7, 12), true, &mut said);
+    assert!(battle_on(&app), "MEWTWO battles: {said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Rock Tunnel in the dark (no FLASH is used): from Route 10's north door through the 1F and the B1F, down one ladder and up the other, out of the south door onto
 /// Route 10's south end. The way must go through the tunnel's B1F (the ladders), not round it.
 #[test]
