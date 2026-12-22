@@ -1379,6 +1379,47 @@ class CounterCorner(unittest.TestCase):
         R.counter_bars("Some_Room", [dict(laid[0], group=None)], entry, {"counter"}, folder, released=False)
         self.assertNotIn("run", entry["pieces"]["counter"])
 
+    def test_every_standing_kind_with_cells_to_cover_gets_its_straight_bar_not_only_the_counter(self):
+        """furn-fill-true-size (C i): a machine or a plant with fill cells is laid along a run by its bar, never by one piece stretched or crushed."""
+        import tempfile
+        import import_letsgo_rooms as R
+        folder = tempfile.mkdtemp()
+        self.box_glb(folder, "room_machine.glb", 2.0, 0.7, 0.6)
+        entry = {"letsgo": "x", "pieces": {"machine": {"path": "letsgo/rooms/room_machine.glb", "size": [2.0, 0.7, 0.6]}}}
+        R.counter_bars("Some_Room", [], entry, {"machine"}, folder, released=False)
+        self.assertEqual(entry["pieces"]["machine"]["run"], {"path": "letsgo/rooms/room_machine_run.glb", "size": [0.8, 0.7, 0.6]})
+        # a kind with no cells to cover gets none
+        entry = {"letsgo": "x", "pieces": {"machine": {"path": "letsgo/rooms/room_machine.glb", "size": [2.0, 0.7, 0.6]}}}
+        R.counter_bars("Some_Room", [], entry, set(), folder, released=False)
+        self.assertNotIn("run", entry["pieces"]["machine"])
+
+
+    def test_a_piece_laid_whole_inside_its_one_cell_makes_no_bare_cell_however_small_its_share(self):
+        """furn-fill-true-size (C ii): the telephone stands at its true size on its cell, a share under BARE_BELOW; no second copy is laid over it."""
+        import room_cover
+        art = {"path": "letsgo/rooms/phone.glb", "size": [0.3, 0.5, 0.2], "squeeze": [1.0, 1.0]}
+        plan = [dict(kind="telephone", cells=[[3, 3]], side="south")]
+        entry = {"pieces": {"telephone": art}}
+        kinds = {"telephone": {"class": "piece"}}
+        old = room_cover.piece_cover
+        room_cover.piece_cover = lambda *a, **k: {(3, 3): 0.04}
+        try:
+            self.assertEqual(self.bare(room_cover, plan, entry, kinds), {})
+            art["size"] = [1.8, 0.5, 0.9]       # a piece wider than its cell is not laid whole in it: its low share stays bare
+            self.assertEqual(self.bare(room_cover, plan, entry, kinds), {(3, 3): ("telephone", 0.04)})
+        finally:
+            room_cover.piece_cover = old
+
+    @staticmethod
+    def bare(room_cover, plan, entry, kinds):
+        old = room_cover.blocked_cells
+        room_cover.blocked_cells = lambda m: {(3, 3)}
+        try:
+            return room_cover.bare_cells({}, plan, entry, kinds, "", released=False)
+        finally:
+            room_cover.blocked_cells = old
+
+
 class FrameCounterBar(unittest.TestCase):
     """The gatehouse counters: the Route 12 gate's counter and the Celadon Department Store 1F's are frames (a front bar and parts behind
     it), whose slab round the middle is wider than one bar: room_cover.straight_run cuts the front bar, so the game draws the counter it

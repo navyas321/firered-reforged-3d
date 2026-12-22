@@ -194,3 +194,18 @@ def test_a_box_top_is_not_a_lone_flat_plate():
     assert len(lone) == 1 and not up(lone), 'a lone box is its bare side: no flat top'
     pair = stand_in.rock_faces({(0, 1), (0, 2)}, {(0, 1): [(1, 0)], (0, 2): [(1, 0)]}, ground, 0.8, least)['wall']
     assert len(up(pair)) == 2, 'boxes side by side share their tops'
+
+
+def test_two_neighbouring_boxes_with_lids_at_different_heights_leave_no_gap_between_them():
+    """cave-rock-lids (Mt. Moon B2F (35,28)/(35,29): lids 0.67 apart, nothing between): the higher box has a face on its side toward the lower one, from the lower lid up."""
+    ground = lambda x, z: 0.0 if z < 2 else 0.5                                    # the second box's feet stand 0.5 higher: its lid is 0.5 higher
+    q = stand_in.rock_faces({(1, 1), (1, 2)}, {(1, 1): [(1, 0)], (1, 2): [(1, 0)]}, ground, 0.8, lambda x, z: 0.0)['wall']
+    lids = {round(p[1], 3) for f in q if len({round(v[1], 3) for v in f}) == 1 for p in f}
+    assert lids == {0.8, 1.3}, lids
+    shared = [f for f in q if all(abs(v[2] - 1.5) < 1e-6 for v in f)]               # a face on the line between the two cells (z = 1.5)
+    assert len(shared) == 1, shared
+    ys = sorted(v[1] for v in shared[0])
+    assert ys[0] == 0.8 and ys[-1] == 1.3, ys                                       # from the lower lid up to the higher
+    # two boxes whose lids are level get no such face
+    level = stand_in.rock_faces({(1, 1), (1, 2)}, {(1, 1): [(1, 0)], (1, 2): [(1, 0)]}, lambda x, z: 0.0, 0.8, lambda x, z: 0.0)['wall']
+    assert not [f for f in level if all(abs(v[2] - 1.5) < 1e-6 for v in f)]

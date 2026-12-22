@@ -149,10 +149,9 @@ class NoInvisibleWalls(unittest.TestCase):
         # the cells it falls short of are those at the group's ends, away from the centre rows
         self.assertIn((15, 2), bare)
 
-    def test_a_piece_the_game_leaves_out_covers_none_of_its_cells(self):
-        """RC-19: a piece scaled below the bound (`unbound`) is left out of a room that is not released (models.rs): it stands on none of
-        its cells, so every blocking cell of it is bare and the import covers each (they show blocks, as the import's log says), where its
-        footprint used to count as drawn (the Celadon Gym's trees, Silph Co. 1F's counter: open floor that blocks). A released room keeps it."""
+    def test_a_piece_below_the_bound_is_drawn_whole_and_covers_its_cells_as_any_piece_does(self):
+        """furn-never-left-out (changed on purpose, the owner's rule of 12-21: no furniture is left undrawn): a piece scaled below the bound (`unbound`) is drawn
+        scaled whole in every room, as a released room always drew it (models.rs), so it covers its cells like any piece; none is bare for being unbound."""
         plans = load("room-plans.json")["rooms"]
         world = {m["source"]: m for m in json.load(open(game_data.data_file("world.json", PROTO), encoding="utf-8"))["maps"]}
         kinds = load("room-kinds.json")["kinds"]
@@ -173,8 +172,7 @@ class NoInvisibleWalls(unittest.TestCase):
         blocked = room_cover.blocked_cells(world[name])
         cells = {tuple(c) for p in only for c in p["cells"] if tuple(c) in blocked}
         self.assertLess(len(drawn), len(cells))
-        self.assertEqual(set(left), cells)
-        self.assertTrue(all(v == ("counter", 0.0) for v in left.values()))
+        self.assertEqual(left, drawn)
         self.assertEqual(kept, drawn)
 
     def test_a_piece_against_the_wall_is_measured_where_the_game_stands_it(self):

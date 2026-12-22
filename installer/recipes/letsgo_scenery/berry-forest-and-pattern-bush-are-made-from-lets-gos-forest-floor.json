@@ -1,0 +1,10 @@
+{
+  "id": "berry-forest-and-pattern-bush-are-made-from-lets-gos-forest-floor",
+  "areas": [
+    "berry_forest",
+    "pattern_bush"
+  ],
+  "changes": "Berry Forest and Pattern Bush were plain ground with kit trees. They are now made the way the other Sevii grounds are: the ground in Let's Go's forest floor picture (the one Viridian Forest walks on), paths, sand and rock cells in the islands' pictures, and cliff walls from the forest's own cliff pieces.",
+  "gains": "Berry Forest and Pattern Bush look like a Let's Go forest floor",
+  "at": "1.3.2"
+}
