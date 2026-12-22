@@ -66,6 +66,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Crossing between maps has a smaller bump, on foot and on the bicycle, most of all at Route 7.
 - A rare graphics-driver fault while the screen is covered no longer loses the display.
 - Sounds as FireRed plays them in the Bag, the Summary and the POKéDEX, and the Pokémon that comes out for a field move cries; a level from a RARE CANDY plays the level-up fanfare.
+- More of FireRed's sounds: the Elite Four's and the Champion's mugshot, the party balls, a foe's item, the ball's bounces, the escalator, the Trainer Card and OAK's welcome.
 - A crash when crossing between maps, or when the Cerulean gym fight began, is fixed.
 - Eggs hatch as they should: walking no longer sets them back.
 - Sevii dusk keeps its colour: a lilac and rose sky, warm light on the ground, and no black skylights on roofs.
