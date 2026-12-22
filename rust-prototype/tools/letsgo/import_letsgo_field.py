@@ -8008,11 +8008,12 @@ def finish_stopped(log=print):
 def water_then_walls(out, mids, log=print, step=lambda name: None):
     """BUG-18d92d0a part 6: the wet rules (water_pass) edit the scenes (a bed, a bank, cut sheets, raised land), and <map>_walls.json is read from the scenes as
     written, so the walls are written AFTER the water pass over the same maps, in every path of the import."""
-    step('water pass')
-    water_pass(out, log=print, mids=mids)
-    late_bare.run(out, mids, world(), log=log)      # route12-bridge-end: the LAST pass that changes a map's files (late_bare.py); the walls read the scenes, not the holes
-    step('walls')
-    write_walls(out, mids, log=log)
+    with stopped.keeping(out):      # one folder of kept copies for the three passes: none of them makes it while the last one's is being taken away
+        step('water pass')
+        water_pass(out, log=print, mids=mids)
+        late_bare.run(out, mids, world(), log=log)      # route12-bridge-end: the LAST pass that changes a map's files (late_bare.py); the walls read the scenes, not the holes
+        step('walls')
+        write_walls(out, mids, log=log)
     finish_stopped(log)
 
 
