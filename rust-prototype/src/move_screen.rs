@@ -325,7 +325,7 @@ pub(super) fn apply_wash(
                             copy.base_color = col;
                             copy.emissive = LinearRgba::new(src.emissive.red + em.red, src.emissive.green + em.green, src.emissive.blue + em.blue, 1.);
                             let copy = std_assets.add(copy);
-                            c.entity(e).insert((Washed { standard: Some((m.0.clone(), copy.clone())), field: None }, MeshMaterial3d(copy)));
+                            c.entity(e).try_insert((Washed { standard: Some((m.0.clone(), copy.clone())), field: None }, MeshMaterial3d(copy)));
                         }
                     }
                 }
@@ -346,7 +346,7 @@ pub(super) fn apply_wash(
                             copy.base.base_color = col;
                             copy.base.emissive = LinearRgba::new(src.base.emissive.red + em.red, src.base.emissive.green + em.green, src.base.emissive.blue + em.blue, 1.);
                             let copy = field_assets.add(copy);
-                            c.entity(e).insert((Washed { standard: None, field: Some((m.0.clone(), copy.clone())) }, MeshMaterial3d(copy)));
+                            c.entity(e).try_insert((Washed { standard: None, field: Some((m.0.clone(), copy.clone())) }, MeshMaterial3d(copy)));
                         }
                     }
                 }
@@ -408,10 +408,10 @@ pub(super) fn apply_stripes(
                     let mut copy = src;
                     letsgo_material::set_stripe(&mut copy, w.alpha, w.scroll_px * height / 64., height * 0.5, w.stripe.down, w.stripe.colours);
                     let copy = assets.add(copy);
-                    c.entity(e).insert((Striped { original: m.0.clone(), copy: copy.clone() }, MeshMaterial3d(copy)));
+                    c.entity(e).try_insert((Striped { original: m.0.clone(), copy: copy.clone() }, MeshMaterial3d(copy)));
                 }
                 (None, Some(h)) => {
-                    c.entity(e).insert(MeshMaterial3d(h.original.clone()));
+                    c.entity(e).try_insert(MeshMaterial3d(h.original.clone()));
                     assets.remove(&h.copy);
                     c.entity(e).remove::<Striped>();
                 }
@@ -430,11 +430,11 @@ fn restore(
 ) {
     let Ok((_, w)) = washed_q.get(e) else { return };
     if let Some((orig, copy)) = &w.standard {
-        c.entity(e).insert(MeshMaterial3d(orig.clone()));
+        c.entity(e).try_insert(MeshMaterial3d(orig.clone()));
         std_assets.remove(copy);
     }
     if let Some((orig, copy)) = &w.field {
-        c.entity(e).insert(MeshMaterial3d(orig.clone()));
+        c.entity(e).try_insert(MeshMaterial3d(orig.clone()));
         field_assets.remove(copy);
     }
     c.entity(e).remove::<Washed>();

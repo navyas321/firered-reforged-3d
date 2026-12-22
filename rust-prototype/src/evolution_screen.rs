@@ -837,7 +837,7 @@ pub(super) fn spawn_actor(c: &mut Commands, catalog: Option<&Catalog>, server: &
     let material = picture.map(|img| mats.add(StandardMaterial { base_color_texture: Some(img), unlit: true, alpha_mode: AlphaMode::Blend, double_sided: true, cull_mode: None, ..default() }));
     let entity = c.spawn((Mesh3d(card.clone()), Transform::from_translation(at).with_scale(Vec3::splat(PICTURE_HEIGHT)), Visibility::Inherited, layers.clone())).id();
     if let Some(m) = &material {
-        c.entity(entity).insert(MeshMaterial3d(m.clone()));
+        c.entity(entity).try_insert(MeshMaterial3d(m.clone()));
     }
     Actor { entity, height: PICTURE_HEIGHT, middle: PICTURE_HEIGHT * 0.5, base: Some(Vec3::splat(PICTURE_HEIGHT)), picture: material, owned: HashMap::new() }
 }
@@ -864,7 +864,7 @@ pub(super) fn dress(actor: &mut Actor, white: f32, c: &mut Commands, children: &
         let Ok(m) = mesh_mats.get(d) else { continue };
         if let Some(copy) = field_mats.get(&m.0).cloned() {
             let own = field_mats.add(copy);
-            c.entity(d).insert(MeshMaterial3d(own.clone()));
+            c.entity(d).try_insert(MeshMaterial3d(own.clone()));
             actor.owned.insert(d, own);
         }
     }

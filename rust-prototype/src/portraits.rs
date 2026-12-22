@@ -293,7 +293,7 @@ impl Portraits {
         let base = self.base;
         *self = Portraits { failed, kept, errors, base, ..default() };
         let mark = |c: &mut Commands, e: Entity| {
-            if base > 0 { c.entity(e).insert(BoxPart); } else { c.entity(e).insert(PortraitPart); }
+            if base > 0 { c.entity(e).try_insert(BoxPart); } else { c.entity(e).try_insert(PortraitPart); }
         };
         self.egg_icon = models::asset_root().join("battle/egg_card_icon.png").is_file().then(|| Portrait::Battle(server.load("battle/egg_card_icon.png")));
         let mut all = keys[..keys.len().min(if base > 0 { BOX_BATCH } else { 6 })].to_vec();
@@ -564,7 +564,7 @@ const EVERYWHERE: f32 = 1.0e5;
 pub(super) fn unbox(c: &mut Commands, parts: impl Iterator<Item = Entity>) {
     let everywhere = Aabb { center: bevy::math::Vec3A::ZERO, half_extents: bevy::math::Vec3A::splat(EVERYWHERE) };
     for part in parts {
-        c.entity(part).insert((NoFrustumCulling, everywhere));
+        c.entity(part).try_insert((NoFrustumCulling, everywhere));
     }
 }
 

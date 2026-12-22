@@ -597,7 +597,7 @@ const WARM_SCALE: f32 = 0.02;
 pub(super) fn spawn_warm(c: &mut Commands, catalog: &Catalog, key: &str, at: Vec3) -> Entity {
     let spot = at - Vec3::Y;
     let e = spawn(c, catalog, key, Role::Warm, spot);
-    c.entity(e).insert(Transform::from_translation(spot).with_scale(Vec3::splat(WARM_SCALE)));
+    c.entity(e).try_insert(Transform::from_translation(spot).with_scale(Vec3::splat(WARM_SCALE)));
     e
 }
 
@@ -4032,7 +4032,7 @@ pub(super) fn ride_mount(
     }
     if let (false, Some(r), Some((at, _, _, _, lift))) = (found, wanted, player) {
         let e = spawn(&mut c, &catalog, &r.key, Role::Mount, at.translation - Vec3::Y * lift);
-        c.entity(e).insert(Transform::from_translation(at.translation - Vec3::Y * lift).with_rotation(at.rotation).with_scale(Vec3::splat(r.scale)));
+        c.entity(e).try_insert(Transform::from_translation(at.translation - Vec3::Y * lift).with_rotation(at.rotation).with_scale(Vec3::splat(r.scale)));
     }
 }
 /// The pair moves on one clock (BUG-63a0ecd6): RED's riding clip and the mount's are one take of Let's Go's, the same length, and
@@ -4302,7 +4302,7 @@ pub(super) fn follower_ball(
             let mut found = false;
             for e in children.iter_descendants(entity) {
                 if players.get(e).is_ok() {
-                    c.entity(e).insert(AnimationGraphHandle(handle.clone()));
+                    c.entity(e).try_insert(AnimationGraphHandle(handle.clone()));
                     found = true;
                 }
             }
@@ -4609,10 +4609,10 @@ pub(super) fn eye_scan(mut c: Commands, parts: Query<(Entity, &bevy::gltf::GltfM
     for (e, extras, mesh) in &parts {
         match extras.value.contains("eye_closed").then(|| eye_closed_of(&extras.value)).flatten() {
             Some(by) => {
-                c.entity(e).insert(EyeStep::new(by, mesh.0.clone()));
+                c.entity(e).try_insert(EyeStep::new(by, mesh.0.clone()));
             }
             None => {
-                c.entity(e).insert(EyeScanned);
+                c.entity(e).try_insert(EyeScanned);
             }
         }
     }

@@ -92,7 +92,7 @@ pub(super) fn update(
     match mosaic_at(f) {
         0 => {
             // The task has ended: the picture is whole again under the black that lifts.
-            c.entity(mosaic).insert(Visibility::Hidden);
+            c.entity(mosaic).try_insert(Visibility::Hidden);
         }
         level => {
             if let Some(m) = materials.get_mut(&material) {

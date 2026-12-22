@@ -392,7 +392,7 @@ pub(super) fn update(
                 continue;
             }
             for e in &all {
-                c.entity(*e).insert(layers.clone());
+                c.entity(*e).try_insert(layers.clone());
                 // Each mesh is drawn by what its material is for (`Looks`); one the scene does not draw is hidden.
                 if let Ok(name) = material_names.get(*e) {
                     let mut mesh = c.entity(*e);
@@ -409,7 +409,7 @@ pub(super) fn update(
             piece.node = Some(match (player, clip) {
                 (Some(e), Some(clip)) => {
                     let (graph, node) = AnimationGraph::from_clip(clip);
-                    c.entity(e).insert(AnimationGraphHandle(graphs.add(graph)));
+                    c.entity(e).try_insert(AnimationGraphHandle(graphs.add(graph)));
                     if let Ok(mut pl) = players.get_mut(e) {
                         pl.play(node).pause();
                     }
