@@ -7872,7 +7872,9 @@ def cave_floor_scene(out, mid, fm, p, md_list, work, walls=()):
 def sevii_cave_ground(fm):
     """D-1352: a made cave's ground, the plan's (cave_plan.py): one height a level from FireRed's cells, a flight's climb, a ledge's step; a sample nobody walks
     takes the nearest walked one's, for the walls and pond beds. Returns (res, grid)."""
-    return cave_plan.RES, cave_plan.filled(cave_plan.grid_of(fm, cave_plan.plan(fm, up=cave_plan.up_ladders(fm))))
+    plans = cave_plan.falls(fm)      # BUG-323b9b2b: the water above a fall lies higher
+    grid = cave_plan.filled(cave_plan.grid_of(fm, cave_plan.raised(cave_plan.plan(fm, up=cave_plan.up_ladders(fm)), plans)))
+    return cave_plan.RES, cave_plan.fall_heights(fm, grid, plans)
 
 
 def mountain_ground(fm, cells, ground):
@@ -7989,6 +7991,24 @@ def cave_way_scene(out, mid, rec, parts, ways, height, work, log):
                 sha256=hashlib.sha256(open(path, 'rb').read()).hexdigest())
 
 
+def sevii_fall_sheet(out, mid, models, area, falls, work):
+    """BUG-323b9b2b: the sheets of a made cave's falls (wet_rules.write_fall, as a model cave's), in the water picture of the donor's area, else of Pallet's
+    (area02). Returns the manifest scene."""
+    for where in (area, 'area02'):
+        for name in water_files(models.field, where):
+            src = os.path.join(work, 'water_%s_%s.glb' % (where, name))
+            if not os.path.exists(src):
+                rec = models.get(where, name, (0.0, 0.0, SCALE))
+                gf2glb.convert(rec['tmp'], rec['texdir'], src, root=(0.0, 0.0, SCALE))
+            material = next((m['name'] for m in glb_merge.read(src)[0].get('materials', []) if scenery_kinds.is_water(m.get('name', '').split('|')[0])), None)
+            if material:
+                dst = os.path.join(out, wet_rules.FALL_FILE % mid)
+                info = wet_rules.write_fall(dst, falls, {material: ((0.25, 0.0, 0.0, 0.25), src)}, material)
+                return dict(path='letsgo/%s' % os.path.basename(dst), source="the made cave's waterfall (BUG-323b9b2b) in the water of bin/archive/field/%s/%s.gfpak" % (where, name),
+                            sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info)
+    raise stand_in.SeviiError(f'{mid}: a waterfall, and no water picture in {area} or area02 (BUG-323b9b2b)')
+
+
 def make_sevii(mid, fm, models, out, log=print):
     """SV-3, SV-4 (design SEVII-look-by-rule): a Sevii cave Let's Go has no model of. Its floor and walls are FireRed's cells
     (one level: every Sevii cave cell is at elevation 3), worn in its donor's own floor and wall pictures at the donor's rate,
@@ -8029,7 +8049,10 @@ def make_sevii(mid, fm, models, out, log=print):
     for lname, lfm in shown[1:]:
         if stand_in.cave_water(lfm) != water:
             raise stand_in.SeviiError(f'{mid}: its {lname} layout has other water cells than its first (SV-10, SV-11)')
-    ponds = stand_in.cave_ponds(fm, ground, water)
+    falls = cave_plan.falls(fm)
+    fallen = {c for f in falls for c in f['cells']}
+    # a fall is no pond: the water above it and below it are two, each at its own level
+    ponds = stand_in.cave_ponds(fm, lambda x, z: 1e9 if (x, z) in fallen else ground(x, z), water - fallen)
     lower_pond_beds(grid, res, ponds)
     # every blocked cell is covered (cover 1.0): the made walls stand on it, or it is a warp's way out, which no filler closes; or water
     # (SV-11), the pond's; a cell blocked in any layout is covered, so no filler stands in a layout's walls (SV-10)
@@ -8071,7 +8094,7 @@ def make_sevii(mid, fm, models, out, log=print):
         going_up = set(cave_plan.up_ladders(lfm))
         # D-1352: the floor, a ladder's opening and a pit are the plan's; here are the walls (the island's wall maker, BUG-2cf6cddb) and the pond beds
         made_, meshes_ = sevii_wall_faces(mid, lfm, ground, looks, is_wall, wall_glb, log, None, holes, water, set(ladders), floors=False)
-        _, _, floor_path = cave_plan.lay(out, mid if not k else '%s_%d' % (mid, k), lfm, cave_plan.plan(lfm, up=going_up),
+        _, _, floor_path = cave_plan.lay(out, mid if not k else '%s_%d' % (mid, k), lfm, cave_plan.raised(cave_plan.plan(lfm, up=going_up), cave_plan.falls(lfm)),
                                          dict(floor=(pictures['floor'], rates['floor']), cliff=(pictures['wall'], rates['wall'])), made=True)
         faces_out, pics_, rates_ = ({'floor': made_['floor']} if made_['floor'] else {}), dict(pictures), dict(rates)
         mesh_pics = sevii_wall_pictures(made_, meshes_, looks, wall_glb, wall_faces, work, wall_tag, faces_out, pics_, rates_)
@@ -8108,6 +8131,10 @@ def make_sevii(mid, fm, models, out, log=print):
         scenes += mine
         log(f"{mid}: {'' if len(shown) == 1 else lname + ' layout: '}{len(ladders)} ladder(s), {len(open_)} way(s) out with the light card, "
             f"{len(holes)} hole(s) (SV-6)")
+    if falls:
+        sheet = sevii_fall_sheet(out, mid, models, area, falls, work)
+        scenes.append(sheet)
+        log(f"{mid}: {len(falls)} waterfall(s), {', '.join('%.1f high' % f['head'] for f in falls)} (BUG-323b9b2b)")
     if ponds:
         log(f"{mid}: {len(water)} water cell(s) in {len(ponds)} pond(s) on a bed under the water (SV-11)")
     return dict(scenes=scenes,

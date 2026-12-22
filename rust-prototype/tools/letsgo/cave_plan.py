@@ -236,6 +236,61 @@ def plan(fm, hint=None, own=None, up=()):
     return dict(kind=kind, level=level, height=height, top=top, kept=kept, ladders=ladders)
 
 
+FALL_ROW = 0.5      # BUG-323b9b2b: how far the water falls for each row of FireRed's waterfall (six rows are six terraces)
+
+
+def falls(fm):
+    """BUG-323b9b2b: every fall of the map (the joined cells of behaviour MB_WATERFALL) that parts the water above it, to the north, from what lies south:
+    [dict(cells, upper, north, south, rows, foot, head)], `upper` the cells one reaches from the fall's head without crossing a fall. A fall one walks round
+    (something above it lies at or south of its first row) raises nothing."""
+    import area_rules
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    fallen = {(x, z) for z in range(h) for x in range(w) if fm['behaviors'][z * w + x] == area_rules.MB_WATERFALL}
+    out = []
+    for group in sorted(area_rules.patches(fallen), key=min):
+        z0, z1 = min(z for _, z in group), max(z for _, z in group)
+        upper, queue = set(), [(x, z0 - 1) for x, z in group if z == z0]
+        while queue:
+            x, z = queue.pop()
+            if (x, z) in upper or (x, z) in fallen or not (0 <= x < w and 0 <= z < h) or fm['tiles'][z][x] == 'X':
+                continue
+            upper.add((x, z))
+            queue += [(x + a, z + b) for a, b in SIDES]
+        if upper and all(z < z0 for _, z in upper):
+            rows = z1 - z0 + 1
+            out.append(dict(cells=group, upper=upper, north=z0 - 0.5, south=z1 + 0.5, rows=rows, foot=0.0, head=FALL_ROW * rows))
+    return out
+
+
+def raised(p, plans):
+    """The plan `p` with the floor above each fall of `plans` at the fall's head (a copy); the foot is the level south of the fall."""
+    top = dict(p['top'])
+    for f in plans:
+        for c in f['upper']:
+            if c in top:
+                top[c] = (round(top[c][0] + f['head'], 3), round(top[c][1] + f['head'], 3))
+    return dict(p, top=top)
+
+
+def fall_heights(fm, grid, plans, res=None):
+    """The filled grid with each fall on the straight line from its head to its foot, and the walls beside it on one terrace a row (a copy)."""
+    res = res or RES
+    out = [row[:] for row in grid]
+    for f in plans:
+        for j, row in enumerate(out):
+            z = (j + 0.5) / res - 0.5
+            if not f['north'] <= z < f['south']:
+                continue
+            step = f['head'] * (f['south'] - 0.5 - int(z + 0.5) + 1) / f['rows']
+            for i in range(len(row)):
+                c = (i // res, j // res)
+                if c in f['cells']:
+                    row[i] = round(f['head'] * (f['south'] - z) / (f['south'] - f['north']), 3)
+                elif fm['tiles'][c[1]][c[0]] == 'X':
+                    row[i] = round(step, 3)
+    return out
+
+
 def row_maps(world):
     """The maps the plan takes: every map FireRed's header calls underground."""
     return sorted(m['id'] for m in (world.values() if isinstance(world, dict) else world) if m.get('map_type') == 'MAP_TYPE_UNDERGROUND')
