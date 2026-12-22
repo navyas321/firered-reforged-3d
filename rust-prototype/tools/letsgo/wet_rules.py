@@ -1566,16 +1566,6 @@ def PIER(own):
     return scenery_kinds.kind(own) not in ('water', 'rock') and 'searock' not in own.lower()
 
 
-def cut_pier_past_walk(path, fm, margin=16):
-    """ssanne-jetty (BUG-2bb4ca64, BUG-85f4b3db): the dock's pier model is cut at the cells' edges to where FireRed has no water: the walk and the blocked cells
-    beside it. Nothing of it stands over FireRed's water or past the map. Trimmed by each triangle's middle, and only its walk surfaces near the walk, its big deck
-    pieces left a gap across the jetty, their edge strips lay over the sea and a slot stood along one side."""
-    w, h = len(fm['tiles'][0]), len(fm['tiles'])
-    off = {(x, z): float('-inf') for x in range(-margin, w + margin) for z in range(-margin, h + margin)
-           if not (0 <= x < w and 0 <= z < h) or fm['tiles'][z][x] == 'W'}
-    return cut_ground(path, off, PIER)
-
-
 def GROUND(own):
     """W2's cut: the ground (`scenery_kinds.is_ground`), never a tree, hedge or boulder standing on it. A sand face counts (route21-sand-wedges): Let's Go's
     flat sand beside a slab of the sea stood half over FireRed's water, a wedge over the slab's top and out over the sea; it is cut at the cells' edges like any ground."""
@@ -3165,7 +3155,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     manifest = json.load(open(mpath, encoding='utf-8'))
     entry = manifest[mid]
     names = ('%s_wet.glb' % mid, '%s_water.glb' % mid)
-    if any(os.path.basename(e['path']) in names + (FOAM_FILE % mid, BANK_FILE % mid, BED_FILE % mid) for e in entry['scenes']):
+    if any(os.path.basename(e['path']) in names + ('%s_deck.glb' % mid, FOAM_FILE % mid, BANK_FILE % mid, BED_FILE % mid) for e in entry['scenes']):
         return False
     hpath = os.path.join(out, mid + '_height.json')
     heights = json.load(open(hpath, encoding='utf-8'))
@@ -3178,6 +3168,18 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     for e, f in zip(entry['scenes'], files):
         if f in sunk_sheets:
             e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
+    import deck      # rules c and d of the decks: one source a deck, before the water rules read the files
+    sea_y = next((heights[k] for k in ('water', 'sea_level') if heights.get(k) is not None), -0.5)
+    was = [hashlib.sha256(open(f, 'rb').read()).hexdigest() for f in files]
+    laid = deck.map_step(out, mid, fm, files, heights['grid'], res, sea_y, log=log)
+    if laid:
+        for e, f, h in zip(entry['scenes'], files, was):
+            if hashlib.sha256(open(f, 'rb').read()).hexdigest() != h:
+                e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
+        entry['scenes'].append(laid)
+        with open(mpath + '.part', 'w', encoding='utf-8') as fh:
+            json.dump(manifest, fh, indent=1)
+        os.replace(mpath + '.part', mpath)
     got = plan(dict(fm, id=mid), files, heights['grid'], res, heights.get('lake_levels') or ())
     levels_set = heights.get('wet_raised')      # G1: the import set these levels before the cut; this pass only draws over them
     unsaved = []
@@ -3236,7 +3238,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     if not got['raised'] and not water and not past and not bed:
         log("%s: no walkable cell under water, no water cell to draw, nothing past the edge on a connected map's water (wet rules)" % mid)
         changed_tail = shore_tail(out, mid, fm, files, entry, heights, res, got, log, maps, ponds, mpath, manifest)
-        return any(foam) or any(sliv) or bool(strips) or changed_tail
+        return bool(laid) or any(foam) or any(sliv) or bool(strips) or changed_tail
     before = [row[:] for row in heights['grid']]
     # The fills (scenery.json `fills`) stand on the ground as the import seated them (standing_glb.seat_fill): on a map that keeps its own
     # ground, outdoors, the ground the game draws (terrain.DrawnGround), read here before this step cuts it; elsewhere the grid.
@@ -3330,7 +3332,9 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     deck_sea = []
     if heights.get('water') is None and got['sea']:
         have = {c for c, _, _ in water}
-        for c in pier_sea_cells(fm['tiles']):
+        import deck      # (deck reads this module's pier_sea_cells)
+        under, unnamed = deck.sea_cells(fm)
+        for c in under:
             if c in have:
                 continue
             near = min(sorted(got['sea']), key=lambda k: (math.hypot(k[0] - c[0], k[1] - c[1]), k))
@@ -3340,7 +3344,9 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
                 continue
             deck_sea.append((c, y, name))
         if deck_sea:
-            log('%s: wet rules pier-sea: %d walkable cell(s) between water on two sides (a pier and its arm) get sea and bed under them' % (mid, len(deck_sea)))
+            log('%s: wet rules pier-sea: %d deck cell(s) of %d deck(s) get sea and bed under them' % (mid, len(deck_sea), len(deck.runs(deck.cells(fm)))))
+        if unnamed:
+            log('%s: wet rules pier-sea: walked cell(s) between water the deck table does not name: %s' % (mid, unnamed[:12]))
     if water:
         whole_counts = [cut_ground(f, {c: float('-inf') for c, _, _ in water}, WATER_SHEET, edges=edges, kinds={gf2glb.KIND_WATER}) for f in files]
         past_counts = [a + b for a, b in zip(past_counts, whole_counts)]
@@ -3362,7 +3368,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
         log("%s: wet rules W3: %d cell(s) past the edge on a connected map's water, nothing drawn above the level" % (mid, len(past)))
         # C2: no way out of here skips the shore: the same tail as the short way (the fade, the bank, the bed).
         changed_tail = shore_tail(out, mid, fm, files, entry, heights, res, got, log, maps, ponds, mpath, manifest)
-        return any(foam) or any(sliv) or bool(strips) or changed_tail
+        return bool(laid) or any(foam) or any(sliv) or bool(strips) or changed_tail
     for e, f, ch in zip(entry['scenes'], files, changed):
         if ch:
             e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
