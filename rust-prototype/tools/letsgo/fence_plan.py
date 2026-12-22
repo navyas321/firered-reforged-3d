@@ -299,10 +299,9 @@ def _between(tri, lo, hi):
     return [(poly[0], poly[i], poly[i + 1]) for i in range(1, len(poly) - 1)]
 
 
-def donor_from(tris, post_max=area_rules.FENCE_RAIL_MIN):
-    """Rule c: one donor out of a whole fence's triangles (((x, y, z) x3), standing on y = 0): {post, span, length} as `lay` takes them. The posts are the
-    vertex-joined groups shorter than a rail; the span is every rail triangle between the middles of the first two posts, turned along +x. A fence with no posts
-    of its own (a one-mesh panel, a flat card) is one span with no post: it is used whole."""
+def donor_parts(tris, post_max=area_rules.FENCE_RAIL_MIN):
+    """Which of a whole fence's triangles (((x, y, z) x3)) are what: dict(axis: 0 or 2, the run's; post: the first post's triangle numbers, or None for a
+    fence with no two posts; rails; start, across: the first post's middle (the panel's end and middle without posts); length: post to post)."""
     xs, zs = [v[0] for t in tris for v in t], [v[2] for t in tris for v in t]
     a = 0 if max(xs) - min(xs) >= max(zs) - min(zs) else 2
     b = 2 - a
@@ -319,21 +318,32 @@ def donor_from(tris, post_max=area_rules.FENCE_RAIL_MIN):
             j = seen.setdefault(tuple(round(c, 3) for c in v), i)
             parent[find(i)] = find(j)
     groups = {}
-    for i, t in enumerate(tris):
-        groups.setdefault(find(i), []).append(t)
-    size = lambda g: max(v[a] for t in g for v in t) - min(v[a] for t in g for v in t)
-    posts = sorted((g for g in groups.values() if size(g) < post_max), key=lambda g: min(v[a] for t in g for v in t))
-    rails = [t for g in groups.values() if size(g) >= post_max for t in g]
-    mid = lambda g, k: (min(v[k] for t in g for v in t) + max(v[k] for t in g for v in t)) / 2
-    turned = lambda t, a0, b0: tuple((v[a] - a0, v[1], v[b] - b0) for v in t)
+    for i in range(len(tris)):
+        groups.setdefault(find(i), []).append(i)
+    ext = lambda g, k: (min(v[k] for i in g for v in tris[i]), max(v[k] for i in g for v in tris[i]))
+    size = lambda g: ext(g, a)[1] - ext(g, a)[0]
+    mid = lambda g, k: sum(ext(g, k)) / 2
+    posts = sorted((g for g in groups.values() if size(g) < post_max), key=lambda g: ext(g, a)[0])
+    rails = [i for g in groups.values() if size(g) >= post_max for i in g]
+    every = range(len(tris))
     if len(posts) < 2:
-        lo = min(v[a] for t in tris for v in t)
-        return dict(post=[], span=[turned(t, lo, mid(tris, b)) for t in tris], length=size(tris))
+        return dict(axis=a, post=None, rails=list(every), start=ext(every, a)[0], across=mid(every, b), length=size(every))
     first, second = mid(posts[0], a), mid(posts[1], a)
-    across = mid(posts[0], b)
-    span = [piece for t in rails for piece in _between(turned(t, first, across), 0.0, second - first)]      # cut at the posts' middles, where the cut is hidden
-    return dict(post=[turned(t, first, across) for t in posts[0]], span=span, length=second - first)
+    rails = sorted(rails)      # (cut at the post middles by whoever lays them)
+    return dict(axis=a, post=posts[0], rails=rails, start=first, across=mid(posts[0], b), length=second - first)
 
+
+def donor_from(tris, post_max=area_rules.FENCE_RAIL_MIN):
+    """Rule c: one donor out of a whole fence's triangles (((x, y, z) x3), standing on y = 0): {post, span, length} as `lay` takes them. The posts are the
+    vertex-joined groups shorter than a rail; the span is every rail triangle between the middles of the first two posts, turned along +x. A fence with no posts
+    of its own (a one-mesh panel, a flat card) is one span with no post: it is used whole."""
+    d = donor_parts(tris, post_max)
+    a, b = d['axis'], 2 - d['axis']
+    turned = lambda t: tuple((v[a] - d['start'], v[1], (v[b] - d['across']) * (-1 if a == 2 else 1)) for v in t)
+    if d['post'] is None:
+        return dict(post=[], span=[turned(t) for t in tris], length=d['length'])
+    span = [piece for i in d['rails'] for piece in _between(turned(tris[i]), 0.0, d['length'])]      # cut at the posts' middles, where the cut is hidden
+    return dict(post=[turned(tris[i]) for i in d['post']], span=span, length=d['length'])
 
 def placements(run, length):
     """A made run as glb_merge points: (the donor post's, the donor span's). The post stands unscaled on each planned post; the span (along +x from its post, `length`
