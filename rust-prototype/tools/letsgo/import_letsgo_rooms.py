@@ -7540,6 +7540,10 @@ def make_rooms(run, rooms, log=print, announce=None):
             if "quay" not in cache_quay:
                 cache_quay["quay"] = quay_room.sources(sys.modules[__name__], romfs, work, pier=room["quay"])
             quay_room.dress(entry, fr, plans[name], cache_quay["quay"], dest, name, log=log)
+        ways = doorway_ways(fr, table, rooms_data["corrections"], name, dest, stem) if fr and not room.get("quay") else []      # (a quay hall draws its own way out)
+        if ways:
+            entry["extras"] = entry.get("extras", []) + ways
+            log(f"rooms: {name}: {len(ways)} doorway(s) with their dark opening")
         manifest["rooms"][name] = entry
 
     while WAY_NOTES:
@@ -7882,6 +7886,21 @@ def piece_how(rooms_data, name, kind, made_by_how, info):
 def row_in(c, name):
     """A corrections row of room `c["map"]` also holds for the rooms it names in `also` (the same donor, tileset and tile ids on that cell: the two Day Cares)."""
     return c["map"] == name or name in c.get("also", ())
+
+
+def doorway_ways(fr, table, corrections, name, dest, stem):
+    """ROOMS-WHOLE row 12 (BUG-ad83c165): the way through a doorway's frame (the gates of Routes 5 to 8 and the others) is a notch in the back wall with
+    its mat and nothing in it. FireRed draws the dark opening there: the made doorway, on the notch's back face. Returns the extras."""
+    w = len(fr["tiles"][0])
+    solid = lambda x, z: x < 0 or x >= w or z < 0 or fr["cells"][z * w + x] >> 10 & 3 != 0
+    out = []
+    for x, z in sorted(tuple(one["at"]) for one in fr.get("warps", [])):
+        if not solid(x, z) and solid(x, z - 1) and solid(x - 1, z) and solid(x + 1, z) and fr_kind_at(fr, table, (x, z), corrections, name) == "doorway":
+            file = f"{stem}_doorway_{x}_{z}.glb"
+            os.makedirs(dest, exist_ok=True)
+            doorway_piece(os.path.join(dest, file), 1.0, 0.2)
+            out.append({"path": "letsgo/rooms/" + file, "at": [x + 0.5, z], "turn": 0, "scale": 1.0, "source": "made:doorway"})
+    return out
 
 
 def fr_kind_at(fr, table, at, corrections=(), name=None):
