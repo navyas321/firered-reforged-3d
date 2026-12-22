@@ -1957,8 +1957,7 @@ fn input(
     if keys.just_pressed(KeyCode::F5) && !p.menu && field_screen::may_save(&field, &s.game, battle.active, director.returning()) {
         if start_menu::quick_save_direct(&session) {
             let saved = session.save_now(&s.game);
-            let frames = if saved.is_ok() { crate::persistence::SAVE_LINE_FRAMES } else { crate::persistence::NOTE_FRAMES };
-            session.notice = Some((saved.unwrap_or_else(|e| format!("Could not save: {e}")), frames));
+            session.say_saved(&saved);
         } else if !menu.open {
             menu.open = true;
             menu.just_changed = true;

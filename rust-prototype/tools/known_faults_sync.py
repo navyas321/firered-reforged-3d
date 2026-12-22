@@ -62,11 +62,76 @@ def unlisted(rules, records, rows):
     return lost_records, lost_rows
 
 
+def named_by_records(records):
+    """Every entry id the `known` field of an open record names (a record filed for a published known problem carries it)."""
+    out = set()
+    for r in records:
+        known = r.get('known') or []
+        out.update([known] if isinstance(known, str) else known)
+    return out
+
+
+def entries_without_open_record(ids, records, pointed=(), rules=None):
+    """The entries of docs/known-faults.json no open record names (`known`), no rule maps a record or a board row to (`pointed`), and the owner did not approve as known
+    (D-1153, rules['approved']) or list as a stop (rules['stops']). An entry like that is a known problem nobody is fixing: the list and the records are tied."""
+    exempt = set(rules.get('approved', {})) | set(rules.get('stops', {})) if rules else set()
+    have = named_by_records(records) | set(pointed)
+    return [i for i in ids if i not in have and i not in exempt]
+
+
+def entries_closed_with(record, still_open):
+    """The entries a closing record takes off the list: those its `known` field names that no other open record (`still_open`) names."""
+    named = named_by_records([record])
+    return sorted(named - named_by_records([r for r in still_open if r.get('id') != record.get('id')]))
+
+
+def drop_entries(path, drop):
+    """Takes the entries `drop` out of the known-faults file at `path` (its text kept as it was, one entry a line); returns the ids dropped."""
+    p = pathlib.Path(path)
+    lines = p.read_text(encoding='utf-8').split('\n')
+    gone = []
+    keep = []
+    for line in lines:
+        m = re.match(r'\s*\{"id": "([^"]+)"', line)
+        if m and m.group(1) in drop:
+            gone.append(m.group(1))
+            continue
+        keep.append(line)
+    text = '\n'.join(keep)
+    # the last entry has no comma after it: a dropped last entry leaves a comma after the one before it
+    text = re.sub(r',(\s*\n\s*\])', r'\1', text)
+    json.loads(text)
+    p.write_text(text, encoding='utf-8', newline='')
+    return gone
+
+
+def close_record(record_path, queue, faults_path=None, write_readme=True):
+    """What closing a record does to the known-faults list: the entries its `known` field names come off the list (docs/known-faults.json and the README's
+    list made from it), unless another open record in `queue` still names them. Called by tools/playtest.ps1 -Close (and the close of older records) after the record
+    has moved to closed. Returns the ids dropped."""
+    record = read_json(record_path)
+    others = [read_json(p) for p in sorted(pathlib.Path(queue).glob('*.json'))]
+    drop = entries_closed_with(record, others)
+    if not drop:
+        return []
+    gone = drop_entries(faults_path or kf.FILE, drop)
+    if gone and write_readme:
+        kf.main(['write-readme'])
+    return gone
+
+
 def main(argv):
     ap = argparse.ArgumentParser()
     ap.add_argument('--queue', required=True, help='the play-test queue folder of open records')
-    ap.add_argument('--board', required=True, help='line/BOARD.json')
+    ap.add_argument('--board', help='line/BOARD.json')
+    ap.add_argument('--closed', help='a record just closed (its file in queue/closed): its known-faults entries come off the list')
     args = ap.parse_args(argv)
+    if args.closed:
+        gone = close_record(args.closed, args.queue)
+        print('known-faults entries taken off the list: %s' % (gone or 'none'))
+        return 0
+    if not args.board:
+        ap.error('--board is needed unless --closed is given')
     rules = load_rules()
     faults = kf.load()
     ids = [f['id'] for f in faults]
@@ -82,10 +147,11 @@ def main(argv):
     print('queue records: %d, open board rows: %d' % (len(records), sum(1 for r in rows if r['state'] in ROW_STATES)))
     print('queue records with no rule: %s' % (lost_records or 'none'))
     print('board rows with no rule: %s' % (lost_rows or 'none'))
-    print('entries no record or row points at: %s' % ([i for i in ids if i not in used] or 'none'))
+    lonely = entries_without_open_record(ids, records, used, rules)
+    print('entries with no open record (an entry nobody is fixing; fails): %s' % (lonely or 'none'))
     print('stops and crashes: %s' % ', '.join('%s (%s)' % (k, v) for k, v in rules['stops'].items()))
     print('lost saves: %s' % rules['lost_save'])
-    return 1 if (lost_records or lost_rows) else 0
+    return 1 if (lost_records or lost_rows or lonely) else 0
 
 
 if __name__ == '__main__':

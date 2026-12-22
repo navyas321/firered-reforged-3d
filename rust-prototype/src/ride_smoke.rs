@@ -19,6 +19,10 @@ use std::path::PathBuf;
 /// The bicycle's pace, in hundredths of a tick a cell, measured from the tick the first cell was reached to the tick the last was: FireRed's
 /// bicycle is MOVE_SPEED_FAST_2, 6 frames a tile with no gap between two steps (event_object_movement.c 8896-8903), so exactly 600 (walking is 1600).
 /// The turn of the first press lies before the first cell and is no part of it.
+/// The Day Care check's egg hatches this many steps after the walk starts: the cycle counter's round ends at 255 (breeding.rs), the egg has no cycles left, and the
+/// walk here turns with the camera and meets the room's walls (171 steps in 40000 frames on 1.3.0), so a whole round (up to 510 steps) did not fit.
+const EGG_STEPS_LEFT: u8 = 40;
+const EGG_COUNTER_AT_START: u8 = 255 - EGG_STEPS_LEFT;
 const BICYCLE_PACE: u64 = 600;
 
 /// The cells a held ride goes, counted from the first one it reaches (the pace is read over these).
@@ -1525,7 +1529,7 @@ pub(super) fn drive(
             }
             // The cycle counter ends its round at 255 (breeding.rs): 40 steps are left of this one. The walk here turns with the camera and meets the room's walls
             // (171 steps in 40000 frames on 1.3.0), so a whole round, or two, does not fit in its limit.
-            session.state.day_care.step_counter = 215;
+            session.state.day_care.step_counter = EGG_COUNTER_AT_START;
             sm.next();
         }
         Step::WalkUntilHatch => {
@@ -3024,6 +3028,25 @@ mod tests {
         assert!(place < talk);
         assert!(script[place..talk].iter().any(|s| matches!(s, Step::Mash)), "a Mash plays the scene out");
         assert!(script[place..talk].iter().any(|s| matches!(s, Step::Wait(n) if *n >= 120)), "after a wait long enough for the scene to start");
+    }
+
+    /// C04's hatching: the walk sets the egg with no cycles left and the counter EGG_STEPS_LEFT steps from the end of its round, so the egg hatches on that
+    /// step and not before. With the old start (the counter at 0 and one cycle) the walk needed 510 steps, which the room's walls kept it from taking.
+    #[test]
+    fn the_day_care_check_s_egg_hatches_on_the_walks_fortieth_step() {
+        use firered_native_prototype::{breeding, core::{Data, State}};
+        let data = Data::source();
+        let mut state = State::new(&data, 1, 2);
+        let pidgey = data.ids["SPECIES_PIDGEY"];
+        let mut egg = Pokemon::create(&data, &mut state.rng, pidgey, 5, 31, Some(0x00), OtId::Player, state.trainer_id).unwrap();
+        egg.is_egg = true;
+        egg.set_friendship(0);
+        state.party.push(egg);
+        state.day_care.step_counter = EGG_COUNTER_AT_START;
+        for step in 1..EGG_STEPS_LEFT {
+            assert_eq!(breeding::walk_step(&data, &mut state), None, "step {step} of {EGG_STEPS_LEFT} is too early");
+        }
+        assert_eq!(breeding::walk_step(&data, &mut state), Some(state.party.len() - 1), "the egg hatches on step {EGG_STEPS_LEFT}");
     }
 
     /// C04's Four Island half: the pair the setup leaves has a score of 70 (a male and a female of one kind, of two trainers) with FireRed's own rules

@@ -629,8 +629,7 @@ pub(super) fn controls(
                         // As F5: the line shows in the text box once the menu closes.
                         session.choose_manual(what.save());
                         let saved = session.save_now(&s.game);
-                        let line = saved.clone().unwrap_or_else(|e| format!("Could not save: {e}"));
-                        session.notice = Some((line, if saved.is_ok() { super::persistence::SAVE_LINE_FRAMES } else { super::persistence::NOTE_FRAMES }));
+                        session.say_saved(&saved);
                         menu.end_script_save(&mut session, saved.is_ok());
                         menu.asking = None;
                         menu.save_ask = None;
@@ -676,8 +675,7 @@ pub(super) fn controls(
                     Pick::SaveNow => {
                         session.choose_manual(n);
                         let saved = session.save_now(&s.game);
-                        let line = saved.clone().unwrap_or_else(|e| format!("Could not save: {e}"));
-                        session.notice = Some((line, if saved.is_ok() { super::persistence::SAVE_LINE_FRAMES } else { super::persistence::NOTE_FRAMES }));
+                        session.say_saved(&saved);
                         menu.end_script_save(&mut session, saved.is_ok());
                         menu.picking = None;
                         menu.open = false;
