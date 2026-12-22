@@ -32,6 +32,7 @@ pub(super) fn white_out(
         Ok(loss) => (loss, None),
         Err(e) => (0, Some(format!("Healing after the whiteout failed: {e}"))),
     };
+    state.quest_warped = true;
     let home = map == "home";
     // Face the nurse behind the counter (at home, Mom is not straight ahead: keep the facing).
     simulation.place(&map, cell, (!home).then_some(firered_native_prototype::Cell(0, -1)));
@@ -4369,6 +4370,10 @@ pub(super) fn update(
     mut boxes: ResMut<super::boxes_screen::BoxesScreen>,
     (scenery, up, mut start_menu, printer): (Option<Res<super::models::Scenery>>, Option<Res<super::screens_up::ScreensUp>>, Option<ResMut<super::start_menu::StartMenu>>, Res<super::field_hud::BoxPrinter>),
 ) {
+    // The quest log's recap is on: the field's own events wait for it (recap.rs).
+    if session.recap.active() {
+        return;
+    }
     simulation.game.field_scripts = prefs.field_scripts;
     // The trainer's song ends where FireRed's does: the battle's own song takes over as it starts; a script that ended with no
     // battle (a trainer who could not battle) leaves none playing.
@@ -4723,6 +4728,11 @@ pub(super) fn update(
     if std::mem::take(&mut simulation.game.spun) {
         sound.sounds.effect("SE_M_RAZOR_WIND2");
     }
+    // The quest log (6c): the item uses the screens queued are told where the player stands.
+    if !session.state.quest_events.is_empty() {
+        let observed = super::quest_observed(&simulation);
+        super::quest_tell::told_items(&mut session, &observed);
+    }
     if let Some(Host::WildBattle) = field.waiting.clone() {
         if battle.active {
             return;
@@ -4827,6 +4837,14 @@ pub(super) fn update(
             if session.state.rules().modern_extras() {
                 let st = &mut session.state;
                 firered_native_prototype::pokerus::after_battle(&mut st.party, &mut st.rng);
+            }
+        }
+        // The quest log (6c): a wild Pokemon defeated or caught is told where the player stands.
+        if battle.battle.winner == Some(0) {
+            let kind = session.data.ids.get(&format!("SPECIES_{}", battle.battle.mons[1].species.to_ascii_uppercase())).copied();
+            if let Some(foe) = kind {
+                let (observed, sec) = (super::quest_observed(&simulation), super::quest_tell::map_sec(&simulation));
+                super::quest_tell::wild_over(&mut session, &observed, sec, foe, battle.battle.caught);
             }
         }
         field.waiting = None;
@@ -5049,6 +5067,14 @@ pub(super) fn update(
                                 let Session { data, state, .. } = &mut *session;
                                 state.pickup(data);
                             }
+                            // The quest log (6c): the trainer defeated, told by its class with the foe's last Pokemon and the player's.
+                            if mode != TOWER_MODE {
+                                let class = session.data.trainer(trainer).map(|t| t.cls.clone()).unwrap_or_default();
+                                let foe = session.data.ids.get(&format!("SPECIES_{}", battle.battle.mons[1].species.to_ascii_uppercase())).copied().unwrap_or(0);
+                                let (mine, hp) = session.state.party.get(field.trainer_party_slot).map_or((0, 0), |p| (p.species, super::quest_tell::hp_fraction(p.hp, p.stats[0])));
+                                let (observed, sec) = (super::quest_observed(&simulation), super::quest_tell::map_sec(&simulation));
+                                super::quest_tell::trainer_won(&mut session, &observed, sec, &class, foe, mine, trainer, hp);
+                            }
                             // ReturnFromBattle stores B_OUTCOME_WON; the early-rival
                             // callback replaces it with FALSE for its script branch.
                             session
@@ -5228,6 +5254,8 @@ pub(super) fn update(
                     if shop.shop.open {
                         return Ok(());
                     }
+                    // The quest log (6c): what the visit bought and sold is told as the door closes.
+                    super::quest_tell::shop_closed(&mut session, &simulation, &shop.shop);
                 }
                 Host::Lock(all) => {
                     if !all && field.actors.stepping(field.selected) {

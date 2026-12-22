@@ -62,7 +62,13 @@ pub(super) fn give_chosen(team: &mut Team, state: &mut State, data: &Data, item:
     team.give = true;
     team.from_party = true;
     team.cursor = slot;
+    let told = state.quest_events.len();
     give_begin(team, state, data, slot);
+    // FireRed tells a give by where it began: this one is the party menu's (party_menu.c 1578), not the BAG's.
+    use firered_native_prototype::quest_log::ev::{GAVE_HELD_ITEM, GAVE_HELD_ITEM_BAG};
+    for event in state.quest_events.iter_mut().skip(told).filter(|e| e.0 == GAVE_HELD_ITEM_BAG) {
+        event.0 = GAVE_HELD_ITEM;
+    }
 }
 
 /// Task_GiveHoldItem (party_menu.c 3459): a Pokemon holding nothing is given it; one that holds something is asked whether to switch.
@@ -320,6 +326,11 @@ fn finish_note(team: &mut Team, state: &mut State, data: &Data, runnable: &Runna
     finish(team)
 }
 
+/// The use is told to the quest log (RecordEvent_UsedItem): the item and the kind of Pokemon it was used on.
+fn queue_use(state: &mut State, item: u16, species: u16) {
+    state.quest_events.push((firered_native_prototype::quest_log::ev::USED_ITEM, firered_native_prototype::quest_log_events::used_item(item, Some(species), None).to_vec()));
+}
+
 /// Item used up (RemoveBagItem), except a flute, which is used again (party_menu.c 4505-4513).
 fn use_up(state: &mut State, data: &Data, item: u16) {
     if !iu::is_flute(data, item) {
@@ -341,6 +352,7 @@ fn use_plain(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnabl
     }
     let name = name_of(data, mon);
     let (before_level, hp_full) = (mon.level, mon.hp == mon.stats[0]);
+    let species = mon.species;
     let mon = &mut state.party[slot];
     let out = iu::apply(data, item, mon, mv, None);
     // An evolution stone: the item is used up when the scene starts (CB2_UseEvolutionStone), the scene follows the screen.
@@ -351,11 +363,13 @@ fn use_plain(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnabl
             return Then::Stay;
         }
         use_up(state, data, item);
+        queue_use(state, item, species);
         team.evolve = Some((slot, into));
         team.note = None;
         return finish_note(team, state, data, runnable);
     }
     use_up(state, data, item);
+    queue_use(state, item, species);
     let mon = &state.party[slot];
     let mut lines = Vec::new();
     if kind == iu::Kind::RaiseLevel {
@@ -779,6 +793,19 @@ pub(crate) mod tests {
         std::iter::once(team.note.clone()).flatten().chain(team.pages.iter().cloned()).collect()
     }
 
+    /// An item used on a Pokemon is queued for the quest log (RecordEvent_UsedItem: the item, the Pokemon's kind, no parameter).
+    #[test]
+    fn a_potion_used_is_queued_for_the_quest_log() {
+        let (data, mut state, run) = setup();
+        let potion = give(&mut state, &data, "ITEM_POTION", 2);
+        state.party[1].hp = 3;
+        let mut team = Team::default();
+        begin(&mut team, &mut state, &data, potion);
+        press(&mut team, Press::Down, &mut state, &data, &run);
+        press(&mut team, Press::Confirm, &mut state, &data, &run);
+        assert_eq!(state.quest_events, vec![(firered_native_prototype::quest_log::ev::USED_ITEM, vec![potion, state.party[1].species, 0xFFFF])]);
+    }
+
     /// SOFTBOILED / MILK DRINK (fldeff_softboiled.c): a fifth of the user's maximum HP goes to the Pokemon chosen, FireRed's line says the
     /// points, the ordinary party menu is back on the one healed; the user itself, a fainted one and one at full HP are refused with FireRed's
     /// line and nothing moves, and the chooser stays; B puts the party list back.
@@ -835,6 +862,17 @@ pub(crate) mod tests {
         // B: the party list, the chooser gone.
         press(&mut team, Press::Back, &mut state, &data, &runnable);
         assert_eq!((team.mode.clone(), team.softboiled, team.item), (Mode::List, None, None));
+    }
+
+    /// GIVE from a card's ITEM menu is told as the party menu's (party_menu.c 1578: not from the BAG's menu).
+    #[test]
+    fn a_give_from_the_card_is_told_as_the_party_menus() {
+        let (data, mut state, _) = setup();
+        let potion = give(&mut state, &data, "ITEM_POTION", 1);
+        let mut team = Team::default();
+        give_chosen(&mut team, &mut state, &data, potion, 1);
+        let species = state.party[1].species;
+        assert_eq!(state.quest_events, vec![(firered_native_prototype::quest_log::ev::GAVE_HELD_ITEM, vec![potion, species])]);
     }
 
     fn mon_of(data: &Data, name: &str, level: u8) -> Pokemon {

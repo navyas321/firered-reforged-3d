@@ -1,5 +1,6 @@
 """reports/design-cave-floors-1222.md: the plan of a cave's floor, on a made-up cave and over FireRed's own caves."""
 import json
+import math
 import os
 import sys
 
@@ -357,3 +358,86 @@ def test_made_rock_carries_its_foot_and_a_floor_none(tmp_path):
     assert marked['wall'] and not any(v for k, v in marked.items() if k.startswith('floor')), marked
     foot = stand_in.foot_of(lambda x, z: 1.0 if z < 2.5 else 0.0)
     assert foot(3.0, 2.5) == 1.0 and foot(3.0, 3.0) == 0.0, 'the higher floor at a step, so a riser under it stays'
+
+
+def test_a_hole_one_falls_through_is_round_and_dark_in_a_rock_rim_with_the_floor_whole_round_it():
+    """sevii-cave-things (BUG-a8589920): the Dotted Hole's fall cells were square lit pits."""
+    fm = made_up()
+    p = cave_plan.plan(fm)
+    x, z = next(c for c, k in p['kind'].items() if k == 'pit')
+    y = p['height'][p['level'][(x, z)]]
+    out, _ = cave_plan.faces(fm, p)
+    mid = lambda q: (sum(v[0] for v in q) / 4 - x, sum(v[2] for v in q) / 4 - z)
+    inside = lambda q: abs(mid(q)[0]) < 0.5 and abs(mid(q)[1]) < 0.5
+    far = lambda v: math.hypot(v[0] - x, v[2] - z)
+    floor = [q for q in out['floor'] if inside(q) and abs(q[0][1] - y) < 1e-9]
+    assert floor and min(far(v) for q in floor for v in q) >= cave_plan.HOLE_RADIUS - 1e-6, 'no floor over the hole'
+    for corner in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)):
+        assert any(abs(v[0] - x - corner[0]) < 1e-6 and abs(v[2] - z - corner[1]) < 1e-6 for q in floor for v in q), 'the floor reaches every corner'
+    bottom = [q for q in out['floor_shaft'] if inside(q)]
+    assert bottom and all(v[1] < y - 0.5 and far(v) <= cave_plan.HOLE_RADIUS + 1e-6 for q in bottom for v in q), 'dark, far below the floor'
+    assert len([q for q in out['wall_shaft'] if inside(q)]) >= 12, 'dark round sides'
+    rim = [q for q in out['wall'] if inside(q) and max(v[1] for v in q) > y + 1e-6]
+    assert len(rim) >= 12 and all(far(v) <= cave_plan.HOLE_RADIUS + cave_plan.RIM_WIDE + 1e-6 for q in rim for v in q), 'a rock rim'
+    assert not any(inside(q) for q in out.get('wall2', ())), 'no lit pit floor'
+
+
+def test_thin_ice_is_marked_with_cracks_on_its_own_cells_alone():
+    """D-1401: a player has to see where one falls through; the floor itself stays as it was."""
+    fm = made_up()
+    plain = cave_plan.faces(fm, cave_plan.plan(fm))[0]
+    w = len(ROWS[0])
+    fm['behaviors'][4 * w + 1] = cave_plan.MB_THIN_ICE
+    p = cave_plan.plan(fm)
+    out, _ = cave_plan.faces(fm, p)
+    y = p['height'][p['level'][(1, 4)]]
+    assert [k for k in out if k.endswith('_crack')] == ['floor_thin_1_4_crack'] and not [k for k in plain if k.endswith('_crack')]
+    cracks = out['floor_thin_1_4_crack']
+    assert len(cracks) >= 8 and all(abs(v[0] - 1) < 0.5 and abs(v[2] - 4) < 0.5 and y < v[1] < y + 0.05 for q in cracks for v in q), 'on the cell, just over the floor'
+    assert len(out['floor_thin_1_4']) == 16, 'the floor itself is whole'
+
+
+def test_a_rock_that_stands_free_in_a_made_cave_is_a_stone_on_the_floor_and_no_pillar_of_wall():
+    """sevii-cave-things: in the 67 made caves a lone blocked cell stood as a block of wall to the ceiling."""
+    import stand_in
+    fm = made_up()
+    fm['tiles'][2] = 'X..X....X'
+    made = dict(fm, lone_rocks=True)
+    assert stand_in.made_rock(made, 3, 2) == 'boulder' and stand_in.made_rock(fm, 3, 2) is None
+    assert not stand_in.made_wall(made, {}, set(), 3, 2) and stand_in.made_wall(made, {}, set(), 0, 2)
+    assert cave_plan.kinds(made)[(3, 2)] == 'floor' and cave_plan.kinds(fm)[(3, 2)] == 'rock', 'floor under it; a model cave is as before'
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
+    assert 'lone_rocks=True' in src and 'size = stand_in.made_rock(lfm, x, z)' in src
+
+
+def test_the_rock_stairs_of_the_named_caves_rise_in_treads():
+    """sevii-cave-things: a stair reads as one when its treads rise (Altering Cave, the Ember Spa, Ruby Path B3F, Summit Path 2F, Navel Rock)."""
+    with open(game_data.data_file('world.json', PROTO), encoding='utf-8') as f:
+        world = json.load(f)['maps']
+    named = ('altering_cave', 'kindle_road_ember_spa', 'mt_ember_ruby_path_b3f', 'mt_ember_summit_path_2f', 'navel_rock_base', 'navel_rock_fork', 'navel_rock_summit')
+    stairs = 0
+    for fm in (world.values() if isinstance(world, dict) else world):
+        if fm['id'] not in named:
+            continue
+        p = cave_plan.plan(fm)
+        for c, k in p['kind'].items():
+            if k == 'ramp':
+                stairs += 1
+                treads = [cave_plan.sample_height(p, c, 0, j) for j in range(cave_plan.RES)]
+                assert all(a - b > 0.05 for a, b in zip(treads, treads[1:])), (fm['id'], c, treads)
+    assert stairs >= 18, stairs
+
+
+def test_cerulean_cave_1fs_flat_grey_sheets_are_cut_by_the_one_plan():
+    """BUG-f9134e5a: at (33,16) a sheet of the model's `greenblend01` lay flat along the floor. It is ground to the plan, and its cells are planned floor, so
+    every triangle of it over them is cut away and the plan's floor alone is drawn there."""
+    with open(game_data.data_file('world.json', PROTO), encoding='utf-8') as f:
+        world = json.load(f)['maps']
+    fm = next(m for m in (world.values() if isinstance(world, dict) else world) if m['id'] == 'cerulean_cave_1f')
+    p = cave_plan.plan(fm)
+    assert cave_plan.stays(True)('greenblend01_com'), 'the sheet is cut with the ground, never carried along as a thing'
+    cut = cave_plan.model_cut(p, 1.0, 0.0, 0.0, 0.0)
+    for x, z in ((32, 16), (33, 15), (33, 16), (33, 17), (34, 16)):
+        assert p['kind'][(x, z)] == 'floor', (x, z)
+        sheet = ((x - 0.5, 0.0, z - 0.5), (x + 0.5, 0.0, z - 0.5), (x + 0.5, 0.0, z + 0.5))
+        assert cut('greenblend01_com', sheet) == [], ((x, z), cut('greenblend01_com', sheet))

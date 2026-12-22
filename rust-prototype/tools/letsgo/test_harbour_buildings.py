@@ -73,4 +73,4 @@ def test_the_importer_makes_the_hall_and_gives_the_harbour_no_house():
     src = open(imp.__file__, encoding='utf-8').read()
     assert "and not harbour_entry(fm, e)]" in src
     made = src.index('harbour_halls(out, mid, fm,')
-    assert made < src.index('doorless = doorless_houses.build(mid, fm, all_entries, occupied,') < src.index("heights['fill'] = area_rules.fill(")
+    assert made < src.index('doorless = doorless_houses.build(mid, fm, all_entries, occupied,') < src.index("heights['fill'] = area_rules.cave_fill_left(cave, area_rules.fill(")

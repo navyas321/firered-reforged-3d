@@ -58,11 +58,17 @@ def _has_area(poly, tri):
 
 def take_cell(polys, tri, cell, top):
     """`polys` without what lies over `cell` under the height `top`: each split at the cell's four sides, and what is inside them at `top`."""
-    out = []
     cx, cz = cell
+    return take_box(polys, tri, (cx - 0.5 - EDGE, cx + 0.5 + EDGE, cz - 0.5 - EDGE, cz + 0.5 + EDGE), top, True)
+
+
+def take_box(polys, tri, box, level, above_stays):
+    """`polys` without what lies inside `box` (x0, x1, z0, z1) on one side of the height `level`: under it where `above_stays`, else over it."""
+    out = []
+    x0, x1, z0, z1 = box
     for poly in polys:
         inside = poly
-        for axis, bound, above in ((0, cx - 0.5 - EDGE, True), (0, cx + 0.5 + EDGE, False), (2, cz - 0.5 - EDGE, True), (2, cz + 0.5 + EDGE, False)):
+        for axis, bound, above in ((0, x0, True), (0, x1, False), (2, z0, True), (2, z1, False)):
             gone = _half(inside, tri, axis, bound, not above)
             if _has_area(gone, tri):
                 out.append(gone)
@@ -71,9 +77,9 @@ def take_cell(polys, tri, cell, top):
                 inside = []
                 break
         if inside:
-            over = _half(inside, tri, 1, top, True)
-            if _has_area(over, tri):
-                out.append(over)
+            rest = _half(inside, tri, 1, level, above_stays)
+            if _has_area(rest, tri):
+                out.append(rest)
     return out
 
 
@@ -235,8 +241,10 @@ def _rocks(pos, idx, cells, rocks=frozenset()):
     return out
 
 
-def cut_file(path, cells, ground, whole=False, surfed=frozenset(), rocks=frozenset()):
-    """The file with nothing standing under head height over `cells` (`whole`: at any height); the number of triangles cut, moved or taken."""
+def cut_file(path, cells, ground, whole=False, boxes=None, pick=_standing, surfed=frozenset(), rocks=frozenset()):
+    """The file with nothing standing under head height over `cells` (`whole`: at any height); the number of triangles cut, moved or taken.
+    `boxes` ({(x0, x1, z0, z1): height}) with `pick` (which primitives, as `_standing` gives them): what of those lies over a box above its height goes.
+    `surfed`, `rocks`: the cells he walks or surfs and FireRed's own rocks in the water (a sea rock over the former goes whole)."""
     j, b, start = harbour_rules._read(path)
     b = bytearray(b)
     uses = collections.Counter(nd['mesh'] for nd in j['nodes'] if 'mesh' in nd)
@@ -246,7 +254,7 @@ def cut_file(path, cells, ground, whole=False, surfed=frozenset(), rocks=frozens
         prims = [dict(p, attributes=dict(p['attributes'])) for p in j['meshes'][nd['mesh']]['primitives']]
         touched = False
         for p in prims:
-            got = _standing(j, b, start, p, m)
+            got = pick(j, b, start, p, m)
             if got is None:
                 continue
             pos, idx, mat = got
@@ -276,14 +284,18 @@ def cut_file(path, cells, ground, whole=False, surfed=frozenset(), rocks=frozens
                         keep += [vertex(ks, ONES[q], local) for q in range(3)]
                     continue
                 tri = [pos[k] for k in ks]
-                over = _under(tri, cells) if whole else sorted(c for c in _cells_of(tri, ground) if c in cells)
+                if boxes is not None:
+                    over = sorted(k for k in boxes if min(v[0] for v in tri) < k[1] and max(v[0] for v in tri) > k[0] and min(v[2] for v in tri) < k[3]
+                                  and max(v[2] for v in tri) > k[2] and max(v[1] for v in tri) > boxes[k])
+                else:
+                    over = _under(tri, cells) if whole else sorted(c for c in _cells_of(tri, ground) if c in cells)
                 if not over:
                     keep += ks
                     continue
                 cut += 1
                 polys = [list(ONES)]
                 for c in over:
-                    polys = take_cell(polys, tri, c, math.inf if whole else _top(ground, c))
+                    polys = take_box(polys, tri, c, boxes[c], False) if boxes is not None else take_cell(polys, tri, c, math.inf if whole else _top(ground, c))
                 for poly in polys:
                     ids = [vertex(ks, w) for w in poly]
                     for k in range(1, len(ids) - 1):
