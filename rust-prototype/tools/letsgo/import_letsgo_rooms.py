@@ -6306,6 +6306,37 @@ def pin_yields(source, room_model, kind, own_has, hand):
     return None
 
 
+CENTER_LAMP_MODEL = "t002pc01/t002pc01_00"      # the Viridian Center: its ball lamps stand at its counter's ends
+
+
+def counter_ends(fill, extras):
+    """A Pokemon Center's counter curves away from the cells at its two ends, where Let's Go stands a ball lamp: no copy of the counter's bar is laid
+    there (it stood as a flat flap). (the fill without the counter's cells, those cells that no thing stands on yet)."""
+    ends = [tuple(f["at"]) for f in fill if f["kind"] == "counter"]
+    stood = {(int(e["at"][0]), int(e["at"][1])) for e in extras}
+    return [f for f in fill if f["kind"] != "counter"], [c for c in ends if c not in stood]
+
+
+def center_lamps(mdl, cells, romfs, work, dest, stem, first):
+    """[extra] of the Viridian Center's ball lamp (one lamp of its `lamp01_com_pc` part) on each of `cells`, written for this room."""
+    parts = [i for i in thing_parts(mdl) if any("lamp01_com_pc" in mdl.m["materials"][t[0]].get("name", "") for t in mdl.triangles([i]))]
+    lumps = []
+    for i in parts:
+        mine = []
+        for _, tris in mdl.lumps(i):
+            pts = [t[2][0][v] for t in tris for v in t[1]]
+            mine.append(((min(q[0] for q in pts), max(q[0] for q in pts), min(q[2] for q in pts), max(q[2] for q in pts)), (min(q[1] for q in pts), max(q[1] for q in pts)), list(tris)))
+        lumps += own_room.hanging_together(mine, UNIT)
+    things = own_room.things_apart(lumps, UNIT)
+    if not things:
+        return []
+    one = max(things, key=lambda t: len(t["tris"]))
+    x0, x1, z0, z1 = one["box"]
+    file = f"{stem}_lamp.glb"
+    write_piece(mdl, textures_for(romfs, mdl.folder, work), one["tris"], os.path.join(dest, file), ((x0 + x1) / 2, FLOOR_Y, (z0 + z1) / 2))
+    return [{"path": "letsgo/rooms/" + file, "at": [x + 0.5, z + 0.5], "turn": 0, "scale": 1.0, "source": mdl.key + ":lamp01_com_pc"} for x, z in cells]
+
+
 def seats_offered(plan, pieces, own_key, frozen, building):
     """D-1403 (a): {kind: [run cells]} of FireRed's seats, tables and plants the room's own model may give. A released room keeps what shipped, except
     what did not ship (a seat on a walked cell) and, in a Pokemon Center, its seats and table: one rule for every Center, Let's Go's own where its
@@ -7515,6 +7546,11 @@ def make_rooms(run, rooms, log=print, announce=None):
                         del entry["pieces"][kind]
                 entry["shell"] = shell
                 log(f"rooms: {name}: its own {'floor, ' if 'floor' in shell else ''}sides {sorted(shell['sides'])}")
+            if room.get("building") == "center" and entry.get("fill"):
+                entry["fill"], bare_ends = counter_ends(entry["fill"], extras)
+                if bare_ends:      # this Center's own model has no ball lamp: the Viridian Center's, Let's Go's too, stands there
+                    extras = extras + center_lamps(model(CENTER_LAMP_MODEL), bare_ends, romfs, work, dest, stem, len(extras))
+                    log(f"rooms: {name}: the counter's ends take Let's Go's ball lamp: {bare_ends}")
             if extras:
                 entry["extras"] = extras
                 log(f"rooms: {name}: {len(extras)} thing(s) FireRed has no cell for: {[e['source'] for e in extras]}")

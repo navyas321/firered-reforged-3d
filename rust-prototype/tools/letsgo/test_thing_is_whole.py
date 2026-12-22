@@ -108,3 +108,10 @@ def test_the_rooms_own_thing_wins_over_another_buildings_pin_and_no_staircase_st
     assert R.pin_yields("t011r01/t011r0102_00:stairs_t011r0102", own, "escalator up", False, False)
     assert R.pin_yields("t011r01/t011r0102_00:stairs_t011r0102", own, "stairs up", False, False) is None
     assert R.pin_yields("r025r01/r025r0101_00:pc01_1+bm_desk02_1", own, "PC", True, True) is None, "a hand row stays"
+
+
+def test_a_centers_counter_ends_take_the_lamp_and_no_copy_of_the_bar():
+    fill = [{"at": [4, 3], "kind": "counter", "h": 0.7}, {"at": [10, 3], "kind": "counter", "h": 0.7}, {"at": [1, 1], "kind": "bookshelf", "h": 0.9}]
+    left, ends = R.counter_ends(fill, [{"at": [4.5, 3.4]}])
+    assert [f["kind"] for f in left] == ["bookshelf"]
+    assert ends == [(10, 3)], "the own lamp stands on (4, 3) already"
