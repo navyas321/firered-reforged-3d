@@ -46,6 +46,27 @@ def test_the_cliff_round_a_cave_mouth_keeps_its_rock():
         assert cell not in walls and fill[cell]["kind"] == "rock", (mid, cell)
 
 
+def test_no_rock_or_tree_stands_on_a_buildings_block_or_its_doorstep():
+    """Over all maps, with nothing of a model over any cell: FireRed's own trees stand where it draws them; no other rock or tree on a building, nor before its door."""
+    maps = real_maps()
+    left = []
+    for mid, m in maps.items():
+        if m.get("indoor") or m.get("map_type") == "MAP_TYPE_UNDERGROUND":
+            continue
+        fill, walls = filled(m, maps)
+        steps = set()
+        for wp in m.get("warps", []):
+            if maps.get(wp["map"], {}).get("indoor") and maps.get(wp["map"], {}).get("map_type") != "MAP_TYPE_UNDERGROUND":
+                into = door_rule.way_in(m, tuple(wp["at"]))
+                if into:
+                    steps.add((wp["at"][0] - into[0], wp["at"][1] - into[1]))
+        for c in sorted(walls | steps):
+            f = fill.get(c)
+            if f and f["kind"] in ("rock", "tree") and not area_rules.line_kind(m, *c) and not area_rules.own_tree(m, *c):
+                left.append((mid, c, f["kind"]))
+    assert not left, (len(left), left[:12])
+
+
 def changed_fills(maps, made):
     """The maps whose fill list the rule changes: a fill of kind rock, made by no rule of its own, on a building's wall cell, in the height files of an import
     made without the rule (`made`: folders of assets/letsgo, the first that holds a map's file wins)."""

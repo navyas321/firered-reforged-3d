@@ -1,0 +1,7 @@
+{
+  "id": "a-walls-second-picture-lays-only-the-rows-shown",
+  "areas": ["FuchsiaCity_SafariZone_Office", "FuchsiaCity_SafariZone_Entrance", "SafariZone_Center_RestHouse", "SafariZone_East_RestHouse", "SafariZone_North_RestHouse", "SafariZone_West_RestHouse", "SafariZone_SecretHouse", "FourIsland_LoreleisHouse", "SaffronCity_Dojo", "Route11_EastEntrance_2F", "Route12_NorthEntrance_2F", "Route15_WestEntrance_2F", "Route16_NorthEntrance_2F", "Route18_EastEntrance_2F", "SSAnne_CaptainsOffice", "SSAnne_B1F_Corridor", "SSAnne_1F_Room1", "SSAnne_1F_Room2", "SSAnne_1F_Room3", "SSAnne_1F_Room4", "SSAnne_1F_Room5", "SSAnne_1F_Room6", "SSAnne_1F_Room7", "SSAnne_2F_Room1", "SSAnne_2F_Room2", "SSAnne_2F_Room3", "SSAnne_2F_Room4", "SSAnne_2F_Room5", "SSAnne_2F_Room6", "SSAnne_B1F_Room1", "SSAnne_B1F_Room2", "SSAnne_B1F_Room3", "SSAnne_B1F_Room4", "SSAnne_B1F_Room5", "IndigoPlateau_PokemonCenter_1F", "PokemonTower_1F", "PokemonTower_2F", "PokemonTower_3F", "PokemonTower_4F", "PokemonTower_5F", "PokemonTower_7F"],
+  "changes": "Walls no longer wear the other parts of a room's frame picture: the pale bands and dark strips on the Safari rest houses', Lorelei's and other rooms' walls go",
+  "gains": "walls in the room's own colour",
+  "at": "1.4.0"
+}
