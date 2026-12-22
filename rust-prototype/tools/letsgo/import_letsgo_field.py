@@ -3417,6 +3417,21 @@ def _block_tiles(maps):
     return _BLOCK_TILES[key]
 
 
+def fitted_jobs(meet_jobs, cut_jobs, refitted):
+    """The ground's jobs and the cuts by pieces after the block step: a fitted building's placement is carried by the fit's stretch (the ground meets it where it
+    stands now), and it is not cut over the cells it covered where it stood before (it lies on its block)."""
+    moved = {tuple(e['at']): h['stretch'] for h in refitted if h.get('stretch') for e in h['entries']}
+    done = {os.path.basename(h['path']) for h in refitted if h.get('stretch')}
+    out = []
+    for pl, rec, e, d in meet_jobs:
+        k = moved.get(tuple(e['at']))
+        if k:
+            ax, az = pl.get('axis') or (1.0, 1.0)
+            pl = dict(pl, axis=(ax * k[0], az * k[1]), dst=(pl['dst'][0] * k[0] + k[2], pl['dst'][1] * k[1] + k[3]))
+        out.append((pl, rec, e, d))
+    return out, [j for j in cut_jobs if os.path.basename(j[1]) not in done]
+
+
 def fitted_panels(jobs, leaves, floor):
     """The door panel jobs after the block step (rule d): a fitted building's own doorway keeps its leaf, set at the entry's face; an entry on it with none takes
     the town's house door there. `leaves`: {entry at: (the fit's stretch, the face, (pl, rec, door) of the building, the entry)}."""
@@ -5789,11 +5804,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         houses = block_houses(stepped, glb_of, pl_of, covers, lambda rec, d: building_parts(models, rec, d), turned=lambda e_, d_: turned_away(fm, e_, d_))
         housed = {tuple(e_['at']) for h_ in houses for e_ in h_['entries']}
         blocked, refitted = block_fit.run(mid, fm, houses, log=log, ours=_block_tiles(maps),
-                                          unhoused=[e_ for e_ in stepped if e_['kind'] != 'cave' and tuple(e_['at']) not in housed])
+                                          unhoused=[e_ for e_ in stepped if e_['kind'] != 'cave' and tuple(e_['at']) not in housed], ground=ground_final)
         doorless |= blocked      # rule e: no cell of a block is a fill cell
         for h_ in refitted:
             own_at = tuple(h_['entries'][0]['at'])
             leaves.update({tuple(e_['at']): (h_.get('stretch') or (1.0, 1.0, 0.0, 0.0), block_fit.faces(fm, e_)[0], pl_of[own_at], e_) for e_ in h_['entries']})
+        # the ground meets, and the cut by pieces reads, each building where the step left it
+        meet_jobs[:], cut_jobs[:] = fitted_jobs(meet_jobs, cut_jobs, refitted)
         if refitted:
             shas = {os.path.basename(h['path']) for h in refitted}
             for e_ in entries_out:
