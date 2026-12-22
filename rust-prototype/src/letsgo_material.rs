@@ -3691,6 +3691,17 @@ mod flame_mask_tests {
         assert!(!flame_cut(0.4, 1.));
     }
 
+    /// BUG-3e9810ab: Charmander's flame was a shard. Of Let's Go's two mask pictures the first (FireCoreA1) is the flame's body (48 of 100 pixels reach a half)
+    /// and the second (FireCoreA2) is sparse (5 of 100); the cut asked for both, so what stayed was 1 to 4 pixels in 100 of the tail. Either one keeps the pixel.
+    #[test]
+    fn a_flame_keeps_the_pixels_of_either_mask_so_its_body_is_not_cut_to_a_shard() {
+        assert!(flame_cut(0.9, 0.1), "the body mask reaches a half, the sparse one does not: kept");
+        assert!(flame_cut(0.1, 0.9), "the sparse mask alone keeps its spots");
+        assert!(flame_cut(0.5, 0.0), "exactly a half is kept");
+        assert!(!flame_cut(0.49, 0.49), "neither reaches a half: thrown away");
+        assert!(!flame_cut(0., 0.));
+    }
+
     /// Only a flame that carries a mask picture (slot 4) is the masked one; a flame made before has none, and the gas keeps its own way.
     #[test]
     fn a_flame_with_a_mask_picture_is_the_masked_one_and_nothing_else_is() {
