@@ -2424,17 +2424,20 @@ class Models:
             run = os.environ.get(AREA_THINGS_ENV)
             shared = os.path.join(run, 'tex', area) if run else None
             if shared and os.path.isdir(shared):
-                shutil.copytree(shared, d)
-                return d
+                try:
+                    shutil.copytree(shared, d)
+                    return d
+                except OSError:      # (shutil.Error too) a file held or gone: decoded here, from nothing
+                    shutil.rmtree(d, ignore_errors=True)
             for _, data in gfpak.read(os.path.join(self.field, area + '.gfpak')):
                 if data[:4] == b'BNTX':
                     bntx.export(data, d)
             if shared and os.path.isdir(d):
                 mine = '%s.%d' % (shared, os.getpid())
-                shutil.copytree(d, mine)
                 try:
+                    shutil.copytree(d, mine)
                     os.rename(mine, shared)      # whole or not at all
-                except OSError:      # another part was first
+                except OSError:      # another part was first, disk full, a held file: not shared, nothing left
                     shutil.rmtree(mine, ignore_errors=True)
         return d
 
@@ -3857,12 +3860,18 @@ def _shared_things_path(key):
 
 
 def shared_things(key):
-    """What another process of this run read for `key`, or None."""
+    """What another process of this run read for `key`, or None: also when its file cannot be opened or read whole (a virus scanner holds it, a full disk
+    cut it short). The shared folder never stops a map: the process then reads the model itself."""
     path = _shared_things_path(key)
     if not path or not os.path.exists(path):
         return None
-    with open(path, 'rb') as f:
-        return pickle.load(f)
+    try:
+        with open(path, 'rb') as f:
+            return pickle.load(f)
+    except MemoryError:
+        raise
+    except Exception:      # OSError, EOFError, and whatever a cut pickle raises
+        return None
 
 
 def share_things(key, got):
@@ -3871,12 +3880,15 @@ def share_things(key, got):
     if not path:
         return
     mine = '%s.%d' % (path, os.getpid())
-    with open(mine, 'wb') as f:
-        pickle.dump(got, f, protocol=pickle.HIGHEST_PROTOCOL)
     try:
+        with open(mine, 'wb') as f:
+            pickle.dump(got, f, protocol=pickle.HIGHEST_PROTOCOL)
         os.replace(mine, path)
-    except OSError:      # another process wrote the same answer and is being read
-        os.remove(mine)
+    except OSError:      # disk full, a held file, another process's same answer being read: not shared, nothing left
+        try:
+            os.remove(mine)
+        except OSError:
+            pass
 
 
 def area_things(models, row):

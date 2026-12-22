@@ -139,10 +139,10 @@ def peak_memory():
         m.close()
 
 
-# The most one part of the field import has held in a real run: the largest of the 44 maps measured in the whole run of ticket 20261213-232215-9420
-# ("field memory:" lines, a part's peak commit, one map to a part): safari_zone_center. Only used to tell a player, before the field stage, that
-# the memory it may take is below what its biggest map needs (`memory_note`); it decides nothing, the gate below still measures each run.
-FIELD_LARGEST_PEAK = 5_730_852_864
+# The most one part of the field import has held in a real run ("field memory:" lines, a part's peak commit, one map to a part): route23 in the run of 1.3.2
+# (12-21), "field memory: route23 6148087808 bytes at most". Only used to tell a player, before the field stage, that the memory it may take is below what its
+# biggest map needs (`memory_note`); it decides nothing, the gate below still measures each run.
+FIELD_LARGEST_PEAK = 6_148_087_808
 
 
 def _gb(n):

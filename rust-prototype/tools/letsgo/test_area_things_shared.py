@@ -2,6 +2,9 @@
 the fill step's 2456 seconds: each part process read the same models again. What one process has read is now written into the run's own folder and the others take
 it from there."""
 import os
+import shutil
+
+import pytest
 
 import import_letsgo_field as imp
 
@@ -95,3 +98,88 @@ def test_an_areas_ground_colour_is_measured_once_a_run(tmp_path, monkeypatch):
     imp._AREA_GROUND.clear()
     assert imp.area_ground_sums('area01', Read()) == first and len(measured) == 1
     imp._AREA_GROUND.clear()
+
+
+# The shared folder must never stop a map (a player's virus scanner opens every new file): what cannot be read is read from the game, what cannot be written is dropped.
+def shared_file(tmp_path, monkeypatch):
+    fakes(monkeypatch)
+    monkeypatch.setenv(imp.AREA_THINGS_ENV, imp.area_things_folder(str(tmp_path)))
+    made = imp.area_things(Models(PARTS), ROW)
+    imp._AREA_THINGS.clear()
+    [name] = [n for n in os.listdir(os.environ[imp.AREA_THINGS_ENV]) if n.endswith('.pickle')]
+    return made, os.path.join(os.environ[imp.AREA_THINGS_ENV], name)
+
+
+@pytest.mark.parametrize('keep', [0, 1, 7, 40])
+def test_a_shared_file_cut_short_gives_the_answer_by_reading(tmp_path, monkeypatch, keep):
+    made, path = shared_file(tmp_path, monkeypatch)
+    with open(path, 'r+b') as f:
+        f.truncate(keep)
+    models = Models(PARTS)
+    assert imp.area_things(models, ROW) == made and models.reads == 1
+    imp._AREA_THINGS.clear()
+
+
+def held(monkeypatch, module, name, only):
+    """`module.name` fails as on a file another program holds, for the paths `only` says."""
+    real = getattr(module, name, None) or open
+
+    def fail(*args, **kwargs):
+        if only(str(args[0])):
+            raise PermissionError(13, 'held by another program', str(args[0]))
+        return real(*args, **kwargs)
+    monkeypatch.setattr(module, name, fail, raising=False)
+
+
+def test_a_shared_file_that_cannot_be_opened_gives_the_answer_by_reading(tmp_path, monkeypatch):
+    made, path = shared_file(tmp_path, monkeypatch)
+    held(monkeypatch, imp, 'open', lambda p: p == path)
+    models = Models(PARTS)
+    assert imp.area_things(models, ROW) == made and models.reads == 1
+    imp._AREA_THINGS.clear()
+
+
+@pytest.mark.parametrize('step', ['dump', 'move'])
+def test_an_answer_that_cannot_be_written_is_dropped_with_its_half_file(tmp_path, monkeypatch, step):
+    fakes(monkeypatch)
+    monkeypatch.setenv(imp.AREA_THINGS_ENV, imp.area_things_folder(str(tmp_path)))
+
+    def full(*args, **kwargs):
+        if step == 'dump':
+            args[1].write(b'half')
+        raise OSError(28, 'no space left')
+    monkeypatch.setattr(imp.pickle if step == 'dump' else imp.os, 'dump' if step == 'dump' else 'replace', full)
+    assert imp.area_things(Models(PARTS), ROW)[0], 'the map goes on'
+    assert os.listdir(os.environ[imp.AREA_THINGS_ENV]) == []
+    imp._AREA_THINGS.clear()
+
+
+def pictures(monkeypatch, tmp_path):
+    def export(data, folder):
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, 'a.png'), 'wb') as f:
+            f.write(data)
+    monkeypatch.setattr(imp.gfpak, 'read', lambda path: [('x', b'BNTXpicture')])
+    monkeypatch.setattr(imp.bntx, 'export', export)
+    monkeypatch.setenv(imp.AREA_THINGS_ENV, imp.area_things_folder(str(tmp_path)))
+    return lambda work: imp.Models(str(tmp_path), str(tmp_path / work)).texdir('area01')
+
+
+@pytest.mark.parametrize('to_shared', [True, False])
+def test_shared_pictures_that_cannot_be_copied_are_decoded_again(tmp_path, monkeypatch, to_shared):
+    texdir = pictures(monkeypatch, tmp_path)
+    real = shutil.copytree
+    if not to_shared:
+        texdir('one')
+
+    def half(src, dst, *a, **k):
+        if ('area-things' in str(dst)) == to_shared:
+            os.makedirs(dst)
+            open(os.path.join(dst, 'half'), 'wb').close()
+            raise shutil.Error([(str(src), str(dst), 'held')])
+        return real(src, dst, *a, **k)
+    monkeypatch.setattr(imp.shutil, 'copytree', half)
+    got = texdir('two')
+    assert os.listdir(got) == ['a.png'], 'whole, and nothing of the half copy'
+    if to_shared:
+        assert os.listdir(os.path.join(os.environ[imp.AREA_THINGS_ENV], 'tex')) == [], 'the half copy is gone'
