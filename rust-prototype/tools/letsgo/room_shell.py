@@ -104,8 +104,10 @@ def side_cells(box, side):
 
 
 def straight_side(box, side, open_cell):
-    """O6: whether FireRed's wall along `side` of its floor box is one straight line: no cell beyond it is open (`open_cell(x, z)`)."""
-    return not any(open_cell(*c) for c in side_cells(box, side))
+    """O6: whether FireRed's wall along `side` of its floor box is one straight line: no cell beyond it is open (`open_cell(x, z)`). An open cell with no
+    open cell beside it is wall ((1, 0) in every Center, the room's own tanks and pillars were lost for it)."""
+    open_ = lambda x, z: open_cell(x, z) and any(open_cell(*n) for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)))
+    return not any(open_(*c) for c in side_cells(box, side))
 
 
 def beside_ways(length, ways):

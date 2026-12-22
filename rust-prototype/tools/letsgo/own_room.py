@@ -259,10 +259,31 @@ RIDE = 0.15      # cells: how near a level face of the thing a rider's foot must
 
 def riders(e, others, unit):
     """O4b: of `others` ({part: extent}), the parts that ride with the thing of extent `e`: their outline inside the thing's and their foot no lower
-    than its own foot and no more than RIDE above its top (a dome on a machine, lamps on a counter)."""
+    than its own foot and no more than RIDE above its top (a dome on a machine, lamps on a counter), and what stands on the top of one that rides
+    (the ball stands on the lab's table top). Whatever the part tree says, and however wide: a top is as wide as its base."""
     slack = RIDE * unit
-    return [i for i, o in others.items() if o[0][0] >= e[0][0] - slack and o[0][1] <= e[0][1] + slack and o[2][0] >= e[2][0] - slack and o[2][1] <= e[2][1] + slack
-            and e[1][0] + slack < o[1][0] <= e[1][1] + slack]
+
+    def inside(o, b):
+        return o[0][0] >= b[0][0] - slack and o[0][1] <= b[0][1] + slack and o[2][0] >= b[2][0] - slack and o[2][1] <= b[2][1] + slack
+    got = [i for i, o in others.items() if inside(o, e) and e[1][0] + slack < o[1][0] <= e[1][1] + slack]
+    for r in got:      # (grows as it goes: a thing on a thing on the thing)
+        got += [i for i, o in others.items() if i not in got and inside(o, others[r]) and abs(o[1][0] - others[r][1][1]) <= slack]
+    return got
+
+
+def on_surfaces(lumps, lay, surfaces):
+    """What rides on a made piece (a Center's two ball lamps on its counter): `lumps` [((x0, x1, z0, z1), triangles)] in model units, `lay` their
+    outline in FireRed's cells, `surfaces` {cell: height} of the made pieces' tops. [((x, z), height, triangles)], one a cell, in cells and metres;
+    None where any lump stands on no made piece."""
+    held = {}
+    for (x0, x1, z0, z1), tris in lumps:
+        (a, b), (c, d) = lay((x0, x1), (z0, z1))
+        cell = (int((a + b) / 2), int((c + d) / 2))
+        if cell not in surfaces:
+            return None
+        box, mine = held.get(cell, ((a, b, c, d), []))
+        held[cell] = ((min(box[0], a), max(box[1], b), min(box[2], c), max(box[3], d)), mine + list(tris))
+    return [((round((b[0] + b[1]) / 2, 3), round((b[2] + b[3]) / 2, 3)), surfaces[cell], tris) for cell, (b, tris) in sorted(held.items())]
 
 
 def nearest_model(size, kinds, models):
@@ -276,3 +297,58 @@ def nearest_model(size, kinds, models):
 def stand_in(row, size, kinds, models):
     """The model a room's rooms.json `row` is built from as a stand-in: the one it names when it says `why`, else the nearest (`nearest_model`)."""
     return row['letsgo'] if row.get('why') else nearest_model(size, kinds, models)
+
+
+# D-1403: Let's Go's things on cells FireRed lets one walk on.
+FLAT_HIGH, APART = 0.1, 0.1      # cells: a thing no higher lies flat; lumps further apart than this are two things
+
+
+def things_apart(lumps, unit):
+    """`lumps` [((x0, x1, z0, z1), (low, high), triangles)] as things: lumps whose outlines meet, or lie nearer than APART, are one; a flat one (a rug)
+    stays itself. [{"box": (x0, x1, z0, z1), "y": (low, high), "tris": [...]}]."""
+    gap, flat = APART * unit, FLAT_HIGH * unit
+    got = [{"box": tuple(b), "y": tuple(y), "tris": list(t)} for b, y, t in lumps]
+    thin = lambda t: t["y"][1] - t["y"][0] <= flat
+    i = 0
+    while i < len(got):
+        a = got[i]
+        for j in range(len(got) - 1, i, -1):
+            b = got[j]
+            if thin(a) != thin(b):
+                continue
+            p, q = a["box"], b["box"]
+            if p[0] <= q[1] + gap and q[0] <= p[1] + gap and p[2] <= q[3] + gap and q[2] <= p[3] + gap:
+                a["box"] = (min(p[0], q[0]), max(p[1], q[1]), min(p[2], q[2]), max(p[3], q[3]))
+                a["y"] = (min(a["y"][0], b["y"][0]), max(a["y"][1], b["y"][1]))
+                a["tris"] += b["tris"]
+                del got[j]
+                i -= 1      # (grown: looked at again)
+                break
+        i += 1
+    return got
+
+
+def slide_to_blocked(box, blocked, held):
+    """(b): the least shift (dx, dz), at most a cell each way, that sets a thing of outline `box` ((x0, x1), (z0, z1), cells) wholly on cells that are
+    blocked and hold nothing; None where there is none. (0, 0) where it stands so already."""
+    steps = [s / 4 for s in range(-4, 5)]
+    for dx, dz in sorted(((a, b) for a in steps for b in steps), key=lambda d: (d[0] ** 2 + d[1] ** 2, d)):
+        (x0, x1), (z0, z1) = box
+        if stands_on_blocked(((x0 + dx, x1 + dx), (z0 + dz, z1 + dz)), blocked, held):
+            return dx, dz
+    return None
+
+
+def takes(runs, things, words):
+    """(a): for each run of FireRed's cells, Let's Go's thing of one of `words`: the nearest on or beside it (`at_place`) that no run has yet; a run
+    with none gets a copy of the nearest another run of the kind took (Let's Go seats two where FireRed seats four). None where no run finds one."""
+    mid = lambda cells: (sum(c for c, _ in cells) / len(cells) + 0.5, sum(r for _, r in cells) / len(cells) + 0.5)
+    away = lambda t, c: ((t["box"][0][0] + t["box"][0][1]) / 2 - c[0]) ** 2 + ((t["box"][1][0] + t["box"][1][1]) / 2 - c[1]) ** 2
+    out = []
+    for cells in runs:
+        near = [(away(t, mid(cells)), i) for i, t in enumerate(things) if i not in out and t["words"] & words and at_place(t["box"], cells)]
+        out.append(min(near)[1] if near else None)
+    got = [i for i in out if i is not None]
+    if not got:
+        return None
+    return [i if i is not None else min(got, key=lambda j: (away(things[j], mid(cells)), j)) for i, cells in zip(out, runs)]

@@ -433,6 +433,67 @@ impl EncounterState {
     }
 }
 
+/// BUG-11adf03a: FireRed's ambient cry (overworld.c UpdateAmbientCry, PlayAmbientCry, GetLocalWildMon): a wild kind of the map is
+/// chosen as the map is entered and calls now and then, from one side or the other. Its own draws, so the game's are not moved.
+#[derive(Debug, Default)]
+pub struct AmbientCry {
+    map: String,
+    /// The kind (its name in the tables) and whether it is a water Pokemon; None where the map has no wild ones.
+    mon: Option<(String, bool)>,
+    left: f32,
+    seed: u32,
+}
+
+/// One ambient cry to sound: `pan` -44 to 43, `volume` 50 to 79.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Call {
+    pub species: String,
+    pub water: bool,
+    pub pan: i32,
+    pub volume: u32,
+}
+
+impl AmbientCry {
+    fn random(&mut self) -> u32 {
+        self.seed = self.seed.wrapping_mul(1_103_515_245).wrapping_add(24_691);
+        self.seed >> 16
+    }
+
+    /// `frames` frames pass on `map`; Some when the kind calls. A water Pokemon calls only to a player on the water (`surfing`).
+    pub fn tick(&mut self, map: &str, tables: Option<&MapEncounters>, surfing: bool, frames: f32) -> Option<Call> {
+        if self.map != map {
+            self.map = map.to_string();
+            self.mon = tables.and_then(|m| self.choose(m));
+            self.left = (self.random() % 2400 + 1200) as f32;
+        }
+        self.mon.as_ref()?;
+        self.left -= frames;
+        if self.left > 0. {
+            return None;
+        }
+        self.left = (self.random() % 1200 + 1200) as f32;
+        let (species, water) = self.mon.clone()?;
+        if water && !surfing {
+            return None;
+        }
+        let pan = (self.random() % 88 + 212) as u8 as i8;
+        Some(Call { species, water, pan: i32::from(pan), volume: self.random() % 30 + 50 })
+    }
+
+    fn choose(&mut self, m: &MapEncounters) -> Option<(String, bool)> {
+        let water = match (m.land.is_some(), m.water.is_some()) {
+            (false, false) => return None,
+            (true, false) => false,
+            (false, true) => true,
+            (true, true) => self.random() % 100 >= 80,
+        };
+        let (group, table) = if water { (m.water.as_ref()?, Table::Water) } else { (m.land.as_ref()?, Table::Land) };
+        let roll = self.random() % 100;
+        let index = table.boundaries().iter().position(|&end| roll < end)?;
+        group.slots.get(index).map(|s| (s.species.clone(), water))
+    }
+}
+
 impl Data {
     pub fn source() -> Self {
         serde_json::from_str(include_str!(concat!(env!("FR3D_DATA_DIR"), "/encounters.json")))
@@ -606,6 +667,23 @@ impl Data {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn a_wild_kind_of_the_map_calls_now_and_then() {
+        let data = Data::source();
+        let mut cry = AmbientCry::default();
+        let route1 = data.encounters.get("route1").expect("route1");
+        let mut heard = Vec::new();
+        for frame in 0..20_000 {
+            if let Some(c) = cry.tick("route1", Some(route1), false, 1.) {
+                heard.push((frame, c));
+            }
+        }
+        assert!(heard.len() >= 7 && heard[0].0 >= 1199, "{heard:?}");
+        assert!(heard.windows(2).all(|w| (1200..2400).contains(&(w[1].0 - w[0].0))), "{heard:?}");
+        assert!(heard.iter().all(|(_, c)| ["pidgey", "rattata"].contains(&c.species.as_str()) && (-44..44).contains(&c.pan) && (50..80).contains(&c.volume)), "{heard:?}");
+        assert!((0..20_000).all(|_| cry.tick("home", None, false, 1.).is_none()), "a map with no wild Pokemon is silent");
+    }
+
     use super::*;
 
     /// SweetScentWildEncounter (wild_encounter.c 464-505): the land table answers at once with no rate test or Repel (every draw is a land

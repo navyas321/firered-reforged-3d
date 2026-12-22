@@ -244,7 +244,7 @@ pub(super) fn drive(
                 }
             }
             // FLY (field_effect.c Task_FlyOut: the bird takes RED up and off the screen, then the warp; Task_FlyIn: it brings him down at
-            // the heal spot and goes). The rise speeds up as a bird's climb does; a 'lift_px' is sixteenths of a tile as the rope's is.
+            // the heal spot and goes, with no sound of its own (BUG-11adf03a). The rise speeds up as a bird's climb does; a 'lift_px' is sixteenths of a tile as the rope's is.
             Phase::FlyUp => {
                 a.frames += 1;
                 if a.frames == 1 {
@@ -267,7 +267,6 @@ pub(super) fn drive(
                     scene.phase = Phase::FlyDown;
                     a.lift_px = FLY_TOP_PX;
                     a.frames = 0;
-                    super::sound_device::ask("escape.arrive");
                 }
             }
             Phase::FlyDown => {
@@ -277,7 +276,6 @@ pub(super) fn drive(
                 if a.lift_px <= 0. {
                     scene.phase = Phase::FlyLeave;
                     a.frames = 0;
-                    super::sound_device::ask("escape.land");
                 }
             }
             Phase::FlyLeave => {

@@ -178,7 +178,7 @@ def test_no_shell_floor_over_floor_signs_or_in_a_gym():
 def test_a_side_is_straight_only_with_nothing_open_beyond_it_and_is_cut_at_its_ways():
     box = ((0.0, 15.0), (1.0, 9.0))
     assert R.room_shell.straight_side(box, "N", lambda x, z: False)
-    assert not R.room_shell.straight_side(box, "W", lambda x, z: (x, z) == (-1, 4))
+    assert not R.room_shell.straight_side(box, "W", lambda x, z: (x, z) in ((-1, 4), (0, 4)))      # a way out of the floor
     assert R.room_shell.beside_ways(15.0, [(7.0, 9.0)]) == [(0.0, 7.0), (9.0, 15.0)]
     assert R.room_shell.beside_ways(4.0, [(0.0, 1.0), (3.0, 4.0)]) == [(1.0, 3.0)]
 
@@ -427,3 +427,78 @@ def test_a_sealed_open_cell_beside_a_piece_is_not_in_its_box():
     walked = {(x, y) for x in range(1, 6) for y in range(2, 4)}
     floor = R.floor_cells_of(walked | {(1, 0)}, {(1, 1)})
     assert (1, 0) not in floor and (1, 1) in floor, floor
+
+
+def test_a_part_standing_on_a_picked_part_belongs_to_it_however_wide():
+    """The lab's starter table: the top is as wide as the base and the ball stands sit on the top, neither under it in the part tree."""
+    U = 100.0
+    box = lambda x0, x1, y0, y1: ((x0 * U, x1 * U), (y0 * U, y1 * U), (x0 * 0, 1.0 * U))
+    base = box(0.0, 3.0, 0.0, 0.3)
+    others = {"top": box(0.0, 3.0, 0.25, 0.5), "stand": box(1.0, 1.3, 0.5, 0.6), "beside": box(3.5, 4.0, 0.25, 0.5), "high": box(1.0, 1.3, 1.6, 1.9)}
+    assert sorted(R.own_room.riders(base, others, U)) == ["stand", "top"]
+
+
+def test_a_lone_open_cell_beyond_a_side_does_not_bend_it():
+    """Every Center has one open cell with no open cell beside it in the wall row ((1, 0)): the north wall is straight."""
+    open_ = {(1, 0)} | {(x, z) for x in range(2, 9) for z in range(2, 8)}
+    assert R.room_shell.straight_side(((0, 15), (1, 9)), "N", lambda x, z: (x, z) in open_)
+    open_ |= {(2, 0)}
+    assert not R.room_shell.straight_side(((0, 15), (1, 9)), "N", lambda x, z: (x, z) in open_)
+
+
+def test_what_rides_on_a_made_counter_is_drawn_on_its_top():
+    lay = lambda xs, zs: ((xs[0] / 100, xs[1] / 100), (zs[0] / 100, zs[1] / 100))
+    lamps = [((420, 460, 220, 260), ["left"]), ((1020, 1060, 220, 260), ["right"])]
+    surfaces = {(4, 2): 0.7, (10, 2): 0.7}
+    got = R.own_room.on_surfaces(lamps, lay, surfaces)
+    assert [(at, top, tris) for at, top, tris in got] == [((4.4, 2.4), 0.7, ["left"]), ((10.4, 2.4), 0.7, ["right"])]
+    assert R.own_room.on_surfaces(lamps, lay, {(4, 2): 0.7}) is None, "one of them stands on nothing made"
+
+
+def test_a_part_holding_things_apart_is_several_things_and_what_lies_on_one_is_of_it():
+    """The Center's two glass tables are one part; its flowers and glass are parts of their own on them."""
+    U = 100.0
+    tables = [((0, 100, 0, 100), (0.0, 40.0), ["a"]), ((1000, 1100, 0, 100), (0.0, 40.0), ["b"]), ((30, 70, 30, 70), (40.0, 60.0), ["flower"]),
+              ((0, 300, 0, 300), (0.0, 1.0), ["rug"])]
+    got = R.own_room.things_apart(tables, U)
+    assert sorted(sorted(t["tris"]) for t in got) == [["a", "flower"], ["b"], ["rug"]]
+
+
+def test_a_standing_thing_on_walked_cells_slides_to_blocked_empty_cells_within_one():
+    blocked = lambda x, z: x <= 0
+    assert R.own_room.slide_to_blocked(((1.0, 2.0), (3.0, 4.0)), blocked, set()) == (-1.0, 0.0)
+    assert R.own_room.slide_to_blocked(((1.0, 2.0), (3.0, 4.0)), blocked, {(0, 3), (0, 2), (0, 4)}) is None
+    assert R.own_room.slide_to_blocked(((3.0, 4.0), (3.0, 4.0)), blocked, set()) is None, "more than a cell away: not drawn"
+
+
+def test_firereds_seat_takes_lets_gos_seat_on_or_beside_its_cell():
+    things = [{"words": {"chair"}, "box": (((11.2, 12.0), (5.1, 5.9)))}, {"words": {"chair"}, "box": ((12.1, 12.9), (5.1, 5.9))},
+              {"words": {"sofa"}, "box": ((0.0, 1.0), (5.0, 7.0))}]
+    assert R.own_room.takes([[(11, 5)], [(12, 5)]], things, {"chair", "stool"}) == [0, 1]
+    assert R.own_room.takes([[(11, 5)], [(20, 5)]], things, {"chair"}) == [0, 0], "a run with none gets a copy of one taken"
+    assert R.own_room.takes([[(20, 5)]], things, {"chair"}) is None, "no seat anywhere near: the kind keeps what it had"
+
+
+class Named(Made):
+    key = "r000/made"
+
+    def name(self, i):
+        return self.parts[i][0]
+
+
+def test_the_importer_takes_slides_lays_or_names_what_stands_on_walked_cells(monkeypatch):
+    def block(x, z, high):
+        x0, x1, z0, z1 = x * U + 5, x * U + 85, z * U + 5, z * U + 85
+        return [(0, [(x0 / U, 0.0, z0 / U), (x1 / U, 0.0, z0 / U), (x1 / U, high, z1 / U), (x0 / U, high, z1 / U)])]
+    mdl = Named([("chair01", block(6, 5, 0.8)), ("easel01", block(1, 3, 0.8)), ("paper01", block(4, 4, 0.0)), ("table09", block(4, 6, 0.8))])
+    monkeypatch.setattr(R, "UNIT", U)
+    monkeypatch.setattr(R, "material_words", lambda m, i, t: {m.name(i).rstrip("0123456789")})
+    outline = lambda xs, zs: ((xs[0] / U, xs[1] / U), (zs[0] / U, zs[1] / U))
+    walkable = {(x, z) for x in range(1, 8) for z in range(2, 8)}      # column 0 is wall
+    extras, dropped = [], []
+    got = R.walked_things(mdl, [(i, None) for i in range(4)], outline, ((0, 8), (2, 8)), walkable, set(), {"walked blue stool": [[(5, 5)]]},
+                          lambda tris, suffix, centre: suffix, extras, dropped)
+    at = {e["source"].split(":")[1]: e["at"] for e in extras}
+    assert got == ["walked blue stool"] and at["chair01"] == [5.5, 5.5], at
+    assert at["easel01"][0] < 1.0, "slid to the wall"
+    assert at["paper01"] == [4.45, 4.45] and dropped == ["r000/made:table09"], (at, dropped)
