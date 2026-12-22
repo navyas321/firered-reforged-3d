@@ -74,8 +74,13 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Faults we know of:**
 
-- Maps: In Fuchsia City a brown step lies across the paving in front of the Pokémon Center.
-- Maps: On the Sevii Islands a brown striped surface lies beside some cliffs, and water holes are cut in some lawns.
+- Maps: In Icefall Cave and Altering Cave thin see-through slabs stand beside the walls.
+- Maps: Icefall Cave's waterfalls are flat panels with brown gaps between them.
+- Maps: At the Lost Cave's entrance a ladder is drawn over RED's legs.
+- Maps: On Route 8 short posts and loose rails stand on the ground.
+- Maps: On some Sevii islands torn pieces of cliff and lawn hang over the ground.
+- Maps: In Fuchsia City a brown step lies across the paving in front of the Pokémon Center, with torn strips of dirt beside it.
+- Maps: On the Sevii Islands brown plank-striped surfaces lie beside cliffs, on lawns and along the far sea.
 - Maps: On Route 20 the far sea lies in layers with straight edges, some of them see-through.
 - Maps: Past some maps' edges the sea is a flat sheet with straight edges, as on Route 14.
 - Maps: At the gate houses of Routes 12 and 15 the roof and walls hang over RED.
