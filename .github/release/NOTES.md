@@ -247,6 +247,11 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: On Treasure Beach a thin black slot runs along the sand's edge at the water.
 - Maps: Past Bond Bridge's edge a flat lime plain lies far out to the horizon.
 - Maps: Beside the Route 23 gate torn brown wedges lie on the ground.
+- Maps: In the caves made for the Sevii Islands and Seafoam B4F the walls show black slits, and thin slabs cross in front of RED.
+- Maps: On Route 2 two pieces of fence lie on the lawn by the house, and on Route 25 the fence by the Sea Cottage stands three deep.
+- Maps: In Pewter City a flat dark green plate lies by the museum's side door.
+- Maps: On Cinnabar Island loose leaves float in the air by the Pokémon Center.
+- Maps: In Berry Forest and Pattern Bush, tall trunks stand with no crowns.
 - Maps: In the Safari Zone a dark block stands in the building's doorway, and rails lie across one way out.
 - Maps: In Viridian Forest, tall trunks end flat against the sky, with no crowns.
 - Maps: At the gate house's door into Viridian Forest, a black slab stands between the camera and RED.

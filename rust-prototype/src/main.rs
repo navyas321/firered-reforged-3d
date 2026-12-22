@@ -519,7 +519,12 @@ fn main() {
     smoke_report::clear(&base, &args);
     let path = firered_native_prototype::data_file(&base, "world.json");
     let data_from = std::time::Instant::now();
-    let world = match World::load(&path) {
+    // A shot run plays no story, yet its pictures show the people a new game's story shows (Data::new_game_people).
+    let people = args.iter().any(|a| a == "--shots").then(|| {
+        use firered_native_prototype::{actors, core, field};
+        actors::Data::source().new_game_people(&core::Data::source(), &field::Data::source()).expect("a new game's people")
+    });
+    let world = match World::load_keeping(&path, &|map, n| n.always_there() || people.as_ref().is_some_and(|p| p.contains(&(map.to_string(), n.local_id)))) {
         Ok(w) => w,
         Err(e) => {
             eprintln!("World data error: {e}");

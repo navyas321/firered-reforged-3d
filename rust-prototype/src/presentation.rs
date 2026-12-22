@@ -1658,6 +1658,11 @@ pub(crate) fn ledge_end_wall(end_side: bool, rise: f32) -> bool {
 pub(crate) fn floor_kind(cave: bool, sea: bool) -> usize {
     if cave || sea { 1 } else { 2 }
 }
+/// The flat WR-9 floor's picture (BUG-2cf6cddb, Two Island beside a wall): on a map the Sevii rule made (`made`: it lists made rock) a dry floor wears the lawn. The
+/// fade opens the wall beside RED, and the earth picture laid flat under it read as a wide field of brown planks.
+pub(crate) fn floor_picture(cave: bool, sea: bool, made: bool) -> usize {
+    if made && !cave && !sea { 0 } else { floor_kind(cave, sea) }
+}
 pub(crate) fn ground_kind(face: bool, cave: bool) -> usize {
     if face { 2 } else if cave { 1 } else { 0 }
 }
@@ -2563,7 +2568,7 @@ fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, points.iter().map(|p| [p[0], p[2]]).collect::<Vec<_>>())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points)
         .with_inserted_indices(Indices::U32(idx));
-    c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d([&a.kit_grass, &a.kit_path, &a.kit_cliff][floor_kind(m.map_type == "MAP_TYPE_UNDERGROUND", wet || !scenery_sea.is_empty())].clone()), Transform::from_translation(origin()), NotShadowCaster));
+    c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d([&a.kit_grass, &a.kit_path, &a.kit_cliff][floor_picture(m.map_type == "MAP_TYPE_UNDERGROUND", wet || !scenery_sea.is_empty(), !g.made_rock.is_empty())].clone()), Transform::from_translation(origin()), NotShadowCaster));
 }
 /// Tiles a map's WR-9 floor reaches past its edge: the border fill's 8, and 4 more for a slit's line of sight under it.
 const FLOOR_WIDER: i32 = 12;
@@ -10773,5 +10778,18 @@ mod fill_true_size {
         assert!((s.x - 7.).abs() < 1e-5 && s.z >= FILL_SCALE.0 && s.z <= FILL_SCALE.1);
         // a copy that is not a bar stays within the clamp on a long run (stretched to the run it would be 6)
         assert_eq!(fill_scale(6., 1., Vec3::new(1., 1., 1.), false).x, FILL_SCALE.1);
+    }
+}
+
+#[cfg(test)]
+mod floor_picture_tests {
+    use super::*;
+
+    #[test]
+    fn a_dry_floor_under_a_made_islands_walls_wears_the_lawn_and_every_other_floor_is_as_before() {
+        assert_eq!(floor_picture(false, false, true), 0);
+        assert_eq!(floor_picture(false, false, false), floor_kind(false, false));
+        assert_eq!(floor_picture(true, false, true), 1);
+        assert_eq!(floor_picture(false, true, true), 1);
     }
 }

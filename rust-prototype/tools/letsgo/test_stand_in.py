@@ -499,6 +499,23 @@ def _hillside(mat, x0, y0, height, cells=3):
     return [(mat, t) for x in range(x0, x0 + cells) for t in ((( x - .5, y0, 0), (x + .5, y0, 0), (x + .5, y0 + height, 0)), ((x - .5, y0, 0), (x + .5, y0 + height, 0), (x - .5, y0 + height, 0)))]
 
 
+def test_a_terraced_walls_faces_meet_edge_to_edge_at_every_corner():
+    # icefall-fall-panels (BUG-323b9b2b): each side's band stood out its own way, so at a corner the two faces left a slot and the wall read as separate
+    # panels. Round a closed block of wall cells every band's edges are shared by two faces, at outer and at inner corners.
+    rows = ['......', '..XX..', '..X...', '......']
+    looks = dict(wall_height=2.0, band_height=0.5)
+    wall = lambda x, z: rows[z][x] == 'X'
+    faces = stand_in.terraced_faces(dict(tiles=rows), lambda x, z: 0.0, looks, wall)
+    edges = {}
+    for q in faces['wall'] + faces['wall2'] + faces['lip']:
+        foot = round(min(p[1] for p in q), 3)
+        for p in q:
+            if round(p[1], 3) == foot:
+                key = (round(p[0], 4), round(p[2], 4), foot)
+                edges[key] = edges.get(key, 0) + 1
+    assert edges and set(edges.values()) == {2}, sorted(k for k, v in edges.items() if v != 2)
+
+
 def test_a_donors_terraced_hillside_gives_the_walls_bands_ledges_and_a_rim_not_one_tall_quad():
     # BUG-a30905d0 (the owner: "boxes, not cliffs"): the donor's cliff pieces are terraces of about a tile in two cliff pictures with a soil band
     # between; a Sevii wall stands the same: bands in turn, a ledge between two, a rim on the top, and no face taller than a band.

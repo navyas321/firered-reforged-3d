@@ -3356,6 +3356,8 @@ pub(super) fn update(
                                 }
                             }
                         }
+                        // One who lies asleep never turns to the player (people_models::lies_asleep): as FireRed's map places it, facing down.
+                        let facing = if root.asleep { firered_native_prototype::Cell(0, 1) } else { facing };
                         // A turn where FireRed snaps (PA-5), over about the player's own turning time.
                         let goal = Quat::from_rotation_y((facing.0 as f32).atan2(facing.1 as f32));
                         // Last frame's lean of a wave is taken off before the turn is blended, so it does not pile up.
@@ -3785,7 +3787,7 @@ pub(super) fn update(
         }
         // A pack with no talking move has its Idle in that place: it keeps standing.
         let want = if root.motion == TALK && playback.clips[TALK] == playback.clips[0] { 0 } else { root.motion };
-        let resting = root.asleep && want == 0 && matches!(root.role, Role::Battle(_));
+        let resting = rests(root.asleep, want, root.role);
         let want = if resting { sleep_motion(|m| playback.clips[m] != playback.clips[0]) } else { want };
         if want != playback.current || got_off {
             // From standing into a walk over about 0.12 s, back to standing over about 0.15 s (BL-3183); the walk starts at
@@ -4191,7 +4193,7 @@ pub(super) fn follower_ball(
 
 impl Character {
     pub(super) fn new(key: &str, role: Role) -> Self {
-        Character { key: key.into(), ready: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, hit_at: None, asleep: false }
+        Character { key: key.into(), ready: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, hit_at: None, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
     }
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {
@@ -4368,6 +4370,10 @@ pub(super) fn player_ready(roots: &Query<&Character>) -> bool {
     roots.iter().any(|r| matches!(r.role, Role::Player) && r.ready)
 }
 
+/// Whether a model lies resting: asleep, asked for no other motion, and a battler or a person or thing the map places.
+fn rests(asleep: bool, want: usize, role: Role) -> bool {
+    asleep && want == 0 && matches!(role, Role::Battle(_) | Role::Npc(_))
+}
 /// The sleeping battler's resting motion: its own sleep motion where the pack has one, else 0 (its idle, played slowly). `has` says
 /// whether a motion's place holds a clip of its own (not the idle standing in).
 fn sleep_motion(has: impl Fn(usize) -> bool) -> usize {
@@ -4669,6 +4675,12 @@ mod tests {
         app.world_mut().get_mut::<Character>(root).unwrap().asleep = false;
         app.update();
         assert_eq!(shown(&mut app), open, "the eyes open the moment it wakes");
+        // The SNORLAX FireRed places asleep is asleep from the moment it is made, and rests as a sleeping battler does; a follower,
+        // a wild one or another placed Pokemon is not (people_models::lies_asleep).
+        assert!(Character::new("snorlax", Role::Npc(10)).asleep, "the sleeping SNORLAX of Routes 12 and 16");
+        assert!(!Character::new("snorlax", Role::Follower).asleep && !Character::new("chansey", Role::Npc(3)).asleep);
+        assert!(super::rests(true, 0, Role::Npc(10)) && super::rests(true, 0, Role::Battle(0)));
+        assert!(!super::rests(true, 1, Role::Npc(10)) && !super::rests(false, 0, Role::Npc(10)) && !super::rests(true, 0, Role::Follower));
         // And sleeps again: the same shut copy.
         app.world_mut().get_mut::<Character>(root).unwrap().asleep = true;
         app.update();

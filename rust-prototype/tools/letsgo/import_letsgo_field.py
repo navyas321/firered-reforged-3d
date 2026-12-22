@@ -48,7 +48,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, one_sea_files, cave_mouth, entrance_slab, mips, standing_glb, deck_level, hill_mound, hung_layers, doorless_houses, low_over_walked  # noqa: E402
+import ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, one_sea_files, hill_mound, hung_layers, doorless_houses, low_over_walked  # noqa: E402
 import stand_in  # noqa: E402
 import drop_ground  # noqa: E402
 import walk_ground  # noqa: E402
@@ -800,6 +800,15 @@ def terrace_bend(x, z, y, floor, t, old_at, s, tx, tz, o):
     if wgt >= 0.999 and y2 * s <= target + WALL_FOOT:
         return min(y2, target / s)
     return y2
+
+
+def terrace_tall(x, z, y, t, s, tx, tz, o):
+    """Whether the vertex (model units) stands above the wall's foot: more than WALL_FOOT over the walking height at its foot (`terrace_bend`'s names)."""
+    xt, zt = x * s + tx, z * s + tz
+    if t[0](xt, zt) is None:
+        return False
+    fx, fz = t[3](xt, zt)
+    return y * s + o > t[0](fx, fz) + WALL_FOOT
 
 
 def terrace_ground(fm, grid, res):
@@ -6223,6 +6232,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         if bent and terrace is not None:
             def bend_fn(x, z, y, floor, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset, t=terrace):
                 return terrace_bend(x, z, y, floor, t, lambda qx, qz: terrain.sample(mres, old, qx, qz), s, tx, tz, o)
+            bend_fn.tall = lambda x, z, y, tx=tx, tz=tz, o=md['offset'] + map_offset, t=terrace: terrace_tall(x, z, y, t, s, tx, tz, o)
         def collapsed_fn(name, ny, a, b, c, tx=tx, tz=tz, t=terrace):
             # a wall triangle the bend laid on the floor of a cell one walks on: not drawn (it lay in the floor's plane and flickered with it)
             if scenery_kinds.is_floor_face(name, ny, True):
@@ -7041,7 +7051,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         if piece_fence:
             log(f'{mid}: {len(piece_fence)} fence cell(s) a fill piece lies on were left to the game filler: covered by the piece')
     if cave and not stand:
-        rock = cave_rock(mid, fm, out, entries_out, heights, models.work, log)
+        rock = cave_rock(mid, fm, out, entries_out, heights, models.work, log, stone=own_stone(heights['fill'], mine, made_things))
         if rock:
             entries_out.append(rock)
     # Measured from what was made: every blocked cell is covered (a Let's Go thing or fill, cover 0.5 or more) or left to the
@@ -7302,7 +7312,7 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=No
             near = [c for c in near if c in stand_in.GROUND_CLASSES]
             cls = max(sorted(set(near)), key=near.count) if near else 'grass'
             quads.setdefault(cls, []).append([(x + dx, ground(x + dx, z + dz), z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
-    wanted = [c for c in stand_in.GROUND_CLASSES if c in quads]
+    wanted = [c for c in stand_in.GROUND_CLASSES + stand_in.PIER_CLASSES if c in quads]
     work = os.path.join(models.work, 'sevii')
     os.makedirs(work, exist_ok=True)
 
@@ -7330,6 +7340,9 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=No
         pics.update(got)
         pictures.update({'floor_' + c: os.path.join(rec_['texdir'], pic + '.png') for c, (pic, _) in got.items()})
         rates.update({'floor_' + c: stand_in.picture_rate(faces_, m_) for c, (_, m_) in got.items()})
+    if 'plank' in wanted:      # BUG-fa7eb05c: the picture is part of a sheet of woodwork
+        pictures['floor_plank'] = stand_in.plank_picture(pictures['floor_plank'], os.path.join(work, 'pier_planks.png'))
+        rates['floor_plank'] = stand_in.PLANK_RATE
     mesh_pictures = sevii_wall_pictures(made_, meshes_, looks, measured, faces, work, '%s_%s' % (rec['area'], rec['name']), faces_out, pictures, rates)
     dst = os.path.join(out, '%s_ground.glb' % mid)
     stand_in.write_faces(dst, faces_out, pictures, rates, meshes_, mesh_pictures)
@@ -7343,7 +7356,20 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=No
                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
 
 
-def cave_rock(mid, fm, out, scenes, heights, work, log=print):
+def own_stone(fills, mine, made_things):
+    """rock-tunnel-torn-walls (the grey box at (45,27)): (file, scale, stretch) of the cave's own stone as one of its rock cells already stands it: the first, in cell order,
+    of the drawn rock fills of the map's own models (`mine`) that is a whole stone (no mound, low thing, slice or turned copy); None where the cave has none."""
+    for f in sorted(fills, key=lambda f: tuple(f['cell'])):
+        src = f.get('source')
+        if not src or f.get('kind') != 'rock' or not f.get('drawn') or f.get('low') or f.get('mound') or src['model'] not in mine or src.get('slice') or src.get('turn'):
+            continue
+        path = made_things.get((src['model'], tuple(tuple(k) for k in src['parts']), False, False, 0))
+        if path:
+            return path, f.get('scale', 1.0), f.get('stretch', 1.0)
+    return None
+
+
+def cave_rock(mid, fm, out, scenes, heights, work, log=print, stone=None):
     """BUG-eb1fffef: a cave drawn from its own Let's Go scene shows its own rock on every blocked cell its scenes leave bare, where
     the game stood the kit's small tree (world_fill.rs fillers: a cave's filler is its undergrowth), so trees stood in caves
     (Seafoam Islands B3F's ice). The cells are those the game would fill: a side that meets a cell one walks on and shows
@@ -7388,8 +7414,13 @@ def cave_rock(mid, fm, out, scenes, heights, work, log=print):
     if picture is None:
         raise stand_in.SeviiError(f"{mid}: the cave's cliff {looks['wall']} wears no picture")
 
-    made = stand_in.rock_faces(cells, open_sides, ground, looks['wall_height'], lambda x, z: stand_in.rock_least(ground, x, z))
-    stand_in.write_faces(dst, made, dict(wall=picture), dict(wall=stand_in.picture_rate(faces, looks['wall'])))
+    if stone:
+        # R15: a plain box on a bare blocked cell is a plain block; the cell takes the cave's own stone where it has one (own_stone)
+        path, k, ky = stone
+        glb_merge.merge([(path, [(float(x), ground(x, z), float(z), k if ky == 1.0 else (k, k * ky, k)) for x, z in sorted(cells)])], dst)
+    else:
+        made = stand_in.rock_faces(cells, open_sides, ground, looks['wall_height'], lambda x, z: stand_in.rock_least(ground, x, z))
+        stand_in.write_faces(dst, made, dict(wall=picture), dict(wall=stand_in.picture_rate(faces, looks['wall'])))
     for x, z in cells:
         heights['cover'][z][x] = 1.0
     # a box with no top (a lone one) shows no cover samples: the walls file must still not list its cell (walls_without_no_cube)
@@ -8818,6 +8849,11 @@ def wet_unit_made(unit):
             with open(path, 'w', encoding='utf-8') as fh:
                 json.dump(left, fh, indent=1)
         if not (MAPS.get(mid) or {}).get('released') and low_over_walked.apply(out, mid, maps_[mid], left[mid], log=lines.append, maps=maps_):      # BUG-2601b098
+            with open(path, 'w', encoding='utf-8') as fh:
+                json.dump(left, fh, indent=1)
+        with open(path, encoding='utf-8') as fh:
+            left = json.load(fh)
+        if not (MAPS.get(mid) or {}).get('released') and ledge_paving.apply(out, mid, maps_[mid], left[mid], log=lines.append):      # h03: a ledge in a paved yard wears the paving on top
             with open(path, 'w', encoding='utf-8') as fh:
                 json.dump(left, fh, indent=1)
         riser_skirt.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # BUG-566bf2ad: the skirt under an open rim, the map's own files only

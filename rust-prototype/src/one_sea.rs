@@ -29,6 +29,18 @@ fn nearest<'m, 'a>(maps: &'m [SeaMap<'a>], x: i32, z: i32) -> Option<(&'m SeaMap
     maps.iter().map(|m| (m, m.off(x, z))).min_by_key(|p| p.1)
 }
 
+/// Whether every cell of a square that meets no map is sea, or every one is not: the maps that can be nearest to some cell of it are all of one kind.
+/// None where they are not.
+fn outside(maps: &[SeaMap], x: i32, z: i32, size: i32) -> Option<bool> {
+    // the distance is convex, so a map is farthest from the square at one of its corners
+    let far = |m: &SeaMap| [(0, 0), (1, 0), (0, 1), (1, 1)].iter().map(|&(i, k)| m.off(x + i * (size - 1), z + k * (size - 1))).max().unwrap_or(0);
+    let near = |m: &SeaMap| (m.at.0 - (x + size - 1)).max(x - (m.at.0 + m.w - 1)).max(m.at.1 - (z + size - 1)).max(z - (m.at.1 + m.h - 1)).max(0);
+    let best = maps.iter().map(far).min()?;
+    let mut kinds = maps.iter().filter(|m| near(m) <= best).map(|m| m.open);
+    let first = kinds.next()?;
+    kinds.all(|k| k == first).then_some(first)
+}
+
 /// The squares of one kind that tile the square of `size` cells from (x, z): each either all sea (kept) or all not.
 fn square(maps: &[SeaMap], x: i32, z: i32, size: i32, out: &mut Vec<(i32, i32, i32)>) {
     let inside = maps.iter().find(|m| m.meets(x, z, size).0);
@@ -39,11 +51,8 @@ fn square(maps: &[SeaMap], x: i32, z: i32, size: i32, out: &mut Vec<(i32, i32, i
             same.then_some(first)
         }
         Some(_) => None,
-        None => match nearest(maps, x + size / 2, z + size / 2) {
-            // far enough from every map that the whole square has the middle's owner, near enough not
-            Some((m, d)) if size == 1 || d > size => Some(m.open),
-            _ => None,
-        },
+        None if size == 1 => nearest(maps, x, z).map(|(m, _)| m.open),
+        None => outside(maps, x, z, size),
     };
     match sea {
         Some(true) => out.push((x, z, size)),

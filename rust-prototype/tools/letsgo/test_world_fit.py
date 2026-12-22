@@ -191,3 +191,10 @@ def test_each_buildings_box_is_measured_once_however_many_buildings_stay(monkeyp
         assert [b['group'] for b in rep['buildings_without_door']] == [40], rep['buildings_without_door']
         return asked.count(300)
     assert measured(2) == measured(6)
+
+
+def test_route_16s_south_gate_is_a_gate_not_a_hut():
+    """The second gate house of Route 16's model is named `gate02` as the Underground Path's huts are: its doors take the south passage's gate entries."""
+    assert scenery_kinds.door_kind('road016_2_00_gate02_entrance_01') == 'gate'
+    for hut in ('road008_00_gate02_entrance', 'combldg_gate02_entrance', 'gate02_entrance', 'bldg_gate02'):
+        assert scenery_kinds.door_kind(hut) == 'hut', hut

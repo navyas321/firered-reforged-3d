@@ -1689,6 +1689,9 @@ function Write-ReadList {
         } elseif ($leg -eq 'C17') {
             $kind = 'still'
             $expect = "A trainer's walk-up or battle opening (BEN, Route 3): the trainer and the player only; no shoes or feet of another character model standing beside or inside either."
+        } elseif ($leg -eq 'C19') {
+            $kind = 'still'
+            $expect = "The Cycling Road: the player on the BICYCLE or on the ARCANINE at every step on the road (never on foot there), the vehicle drawn under him; at the gates the attendant's line."
         } elseif ($leg -eq 'C18') {
             $kind = 'still'
             $expect = "The player on the BICYCLE, on the owner's own assets: the bicycle is visible (wheels, frame) under the rider and moves with him."
