@@ -282,6 +282,7 @@ pub(super) struct Field {
     /// random facing (VsSeekerResetObjectMovementAfterChargeComplete).
     seeker_waved: Vec<u16>,
     encounters: firered_native_prototype::encounter::EncounterState,
+    cries: firered_native_prototype::encounter::AmbientCry,
     wild_mon: Option<firered_native_prototype::core::Pokemon>,
     wild_party_slot: usize,
     /// Team slots that fought the current wild foe, as a bit set (D-42 shared experience).
@@ -560,6 +561,7 @@ impl Field {
             poison_fx: false,
             seeker_waved: Vec::new(),
             encounters: firered_native_prototype::encounter::EncounterState::seeded(seed),
+            cries: Default::default(),
             wild_mon: None,
             wild_party_slot: 0,
             participants: 0,
@@ -4125,6 +4127,9 @@ pub(super) fn step_events(
                 match firered_native_prototype::specials_rest::ice_step(&source, simulation.game.position, &mut session.state) {
                     Ok(step) => {
                         use firered_native_prototype::specials_rest::{CRACKED_ICE, ICE_HOLE, IceStep};
+                        if let Some(hook) = ice_hook(step) {
+                            super::sound_device::ask(hook);
+                        }
                         let (cell, metatile) = match step {
                             IceStep::Cracks(c) => (Some(c), CRACKED_ICE),
                             IceStep::Breaks(c) => (Some(c), ICE_HOLE),
@@ -4733,6 +4738,18 @@ pub(super) fn update(
         });
     }
     escalator_sound(&mut simulation.game.escalator, &mut sound.sounds);
+    // BUG-11adf03a: the map's wild Pokemon call now and then (overworld.c UpdateAmbientCry).
+    if !battle.active {
+        let map = simulation.game.map.clone();
+        let surfing = firered_native_prototype::surfable_behavior(simulation.world.map(&map).behavior(simulation.game.position));
+        let field = &mut *field;
+        let tables = field.encounter_data.encounters.get(&map).map(|m| m.chosen(0));
+        if let Some(call) = field.cries.tick(&map, tables, surfing, time.delta_secs() * 60.) {
+            if let Some(kind) = session.data.ids.get(&format!("SPECIES_{}", call.species.to_ascii_uppercase())) {
+                sound.sounds.cry_ambient(*kind, call.pan, call.volume);
+            }
+        }
+    }
     // PlayerJumpLedge's SE_LEDGE and PlayCollisionSoundIfNotFacingWarp's SE_WALL_HIT, asked for by the walk (Game::step_sounds).
     for hook in std::mem::take(&mut simulation.game.step_sounds) {
         sound.sounds.hook(hook);
@@ -14264,6 +14281,16 @@ pub(crate) mod badge_row_tests {
     }
 }
 
+/// BUG-11adf03a: the sound of a step on the Icefall Cave's ice (IcefallCaveIcePerStepCallback: SE_ICE_CRACK as it cracks, SE_ICE_BREAK as it breaks).
+fn ice_hook(step: firered_native_prototype::specials_rest::IceStep) -> Option<&'static str> {
+    use firered_native_prototype::specials_rest::IceStep;
+    match step {
+        IceStep::Cracks(_) => Some("ice.crack"),
+        IceStep::Breaks(_) => Some("ice.break"),
+        IceStep::Nothing => None,
+    }
+}
+
 /// TRAINERS and WILD POKeMON (0.19.0 TA-1, TA-2): the battle's foes choose by the rows: `set_ai` hands the battle SMART trainers and SENSIBLE wild Pokemon
 /// under Modern and neither under FireRed original, with the trainer's level from its class.
 /// EscalatorWarpEffect_2: PlaySE(SE_ESCALATOR) as the ride starts; `asked` is the game's mark (Game::escalator), taken.
@@ -14403,6 +14430,13 @@ mod standing_pokemon_tests {
 #[cfg(test)]
 mod escalator_tests {
     use super::*;
+
+    /// BUG-11adf03a: cracking and breaking ice each have their sound.
+    #[test]
+    fn the_ice_cracks_and_breaks_aloud() {
+        use firered_native_prototype::{specials_rest::IceStep, Cell};
+        assert_eq!([ice_hook(IceStep::Cracks(Cell(1, 1))), ice_hook(IceStep::Breaks(Cell(1, 1))), ice_hook(IceStep::Nothing)], [Some("ice.crack"), Some("ice.break"), None]);
+    }
 
     /// BUG-11adf03a: the ride's mark is played as SE_ESCALATOR once.
     #[test]

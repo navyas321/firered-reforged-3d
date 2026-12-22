@@ -39,6 +39,8 @@ pub(super) struct PlacedPiece {
     pub front: Side,
     /// The box of the lamp the import left out of the piece (its dome), in the room.
     pub lamp: Option<(Vec3, Vec3)>,
+    /// The lamp's own mesh and where its piece stands, when the import wrote it (BUG-b28c2333).
+    pub lamp_mesh: Option<(Handle<Mesh>, Transform)>,
 }
 /// A machine's door cut out of its piece: where its scene stands (`base`) and how it is scaled, its box in the room, and the side it faces.
 #[derive(Component)]
@@ -92,6 +94,10 @@ pub(super) fn lamp_shape(p: &Pod) -> (Vec3, Vec3) {
 /// machine like a green card; a lamp of our own on a block top stays a block.
 pub(super) fn lamp_mesh<M>(pod: Option<&Pod>, dome: M, block: M) -> M {
     if pod.is_some_and(|p| p.lamp.is_some()) { dome } else { block }
+}
+/// BUG-b28c2333: a lamp whose own mesh the import wrote is that mesh where its piece stands; else the lit shape (`lamp_mesh`) at the lamp's place.
+pub(super) fn lamp_drawn<M>(own: Option<(M, Transform)>, shape: M, at: Vec3, scale: Vec3) -> (M, Transform) {
+    own.unwrap_or_else(|| (shape, Transform::from_translation(at).with_scale(scale)))
 }
 /// Where the lamp's bead lies on a machine with no lamp part of its own: its top, at the middle of its front.
 pub(super) fn lamp_spot(p: &Pod) -> Vec3 {
@@ -194,6 +200,8 @@ fn lamp_colour(l: Lamp) -> [f32; 3] {
         Lamp::Red => [1.0, 0.14, 0.1],
     }
 }
+/// How much of its colour a lamp's own mesh gives out, over what the room's light shows of it.
+const LAMP_GLOW: f32 = 0.35;
 const LEAF_DARK: [f32; 3] = [0.24, 0.29, 0.38];
 const GLOW: [f32; 3] = [0.7, 0.95, 1.0];
 const BALL: [f32; 3] = [0.95, 1.0, 0.85];
@@ -239,7 +247,8 @@ pub(super) fn update(
             despawn(&mut c, &old);
         }
         if let Some(machines) = found {
-            draw.parts = Some(spawn(&mut c, &mut meshes, &mut materials, machines, built));
+            let own = [0, 1].map(|i| built.and_then(|b| b.pods[i].lamp).and_then(|lamp| pieces.iter().find(|p| p.map == s.game.map && p.lamp == Some(lamp)).and_then(|p| p.lamp_mesh.clone())));
+            draw.parts = Some(spawn(&mut c, &mut meshes, &mut materials, machines, built, own));
         }
     }
     let Some(parts) = &draw.parts else { return };
@@ -256,6 +265,9 @@ pub(super) fn update(
         let lamp = scene.lamp(i);
         if let Some(mat) = materials.get_mut(&parts.lamp_material[i]) {
             mat.base_color = lit(lamp_colour(lamp), 1.);
+            if !mat.unlit {
+                mat.emissive = LinearRgba::from(lit(lamp_colour(lamp), 1.)) * LAMP_GLOW;
+            }
         }
         let door = &parts.doors[i];
         let level = scene.door_glow(i).level();
@@ -371,7 +383,7 @@ fn despawn(c: &mut Commands, p: &Parts) {
     }
 }
 
-fn spawn(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, machines: Machines, built: Option<Built>) -> Parts {
+fn spawn(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, machines: Machines, built: Option<Built>, own: [Option<(Handle<Mesh>, Transform)>; 2]) -> Parts {
     let cube = meshes.add(Cuboid::new(1., 1., 1.));
     let sphere = meshes.add(Sphere::new(0.5).mesh().build());
     let part = || (TeleporterPart, NotShadowCaster, NotShadowReceiver, Visibility::Hidden);
@@ -383,10 +395,17 @@ fn spawn(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<Sta
             Some(b) => lamp_shape(&b.pods[i]),
             None => (Vec3::new(machine.light.0 as f32, TOP + 0.05, machine.light.1 as f32), Vec3::new(0.36, 0.1, 0.36)),
         };
+        // (its own mesh is shaded, so its form reads; a flat unlit colour made the dome a green disc)
+        if own[i].is_some() {
+            if let Some(mat) = materials.get_mut(&lamp_material[i]) {
+                (mat.unlit, mat.emissive) = (false, LinearRgba::from(lit(lamp_colour(Lamp::Green), 1.)) * LAMP_GLOW);
+            }
+        }
+        let (mesh, placed) = lamp_drawn(own[i].clone(), lamp_mesh(built.as_ref().map(|b| &b.pods[i]), sphere.clone(), cube.clone()), at, scale);
         c.spawn((
-            Mesh3d(lamp_mesh(built.as_ref().map(|b| &b.pods[i]), sphere.clone(), cube.clone())),
+            Mesh3d(mesh),
             MeshMaterial3d(lamp_material[i].clone()),
-            Transform::from_translation(at).with_scale(scale),
+            placed,
             Visibility::Inherited,
             TeleporterPart,
             NotShadowCaster,
@@ -471,6 +490,14 @@ mod tests {
         assert_eq!(lamp_mesh(Some(&cut), "dome", "block"), "dome");
         assert_eq!(lamp_mesh(Some(&pod(3.)), "dome", "block"), "block");
         assert_eq!(lamp_mesh(None, "dome", "block"), "block");
+    }
+
+    /// BUG-b28c2333 (bill-green-cards): the lamp's own mesh is drawn where its piece stands; a ball fitted to its box was a flat disc.
+    #[test]
+    fn a_lamp_with_its_own_mesh_is_that_mesh_where_the_piece_stands() {
+        let piece = Transform::from_translation(Vec3::new(3., 0., 1.));
+        assert_eq!(lamp_drawn(Some(("own", piece)), "dome", Vec3::Y, Vec3::ONE), ("own", piece));
+        assert_eq!(lamp_drawn(None, "dome", Vec3::Y, Vec3::ONE), ("dome", Transform::from_translation(Vec3::Y)));
     }
 
     #[test]

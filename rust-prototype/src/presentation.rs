@@ -1673,19 +1673,33 @@ pub(crate) const LEDGE_END_MIN_RISE: f32 = 0.004;
 pub(crate) fn ledge_end_wall(end_side: bool, rise: f32) -> bool {
     end_side && rise > LEDGE_END_MIN_RISE
 }
-/// The cliff picture is tiled by height (v = -y * 2) and has a band of green moss at its top and foot, so a FLAT floor at the wrong
-/// height wore it as a green sheet (Diglett's Cave's south entrance): only a face wears it, and underground nothing is grass.
-/// cave-floor-picture: the flat WR-9 floor and the floor of FireRed's own ground lie under the ground and show through its holes (a ladder's shaft, a gap in the model's floor):
-/// underground they wear what the cave's ground wears (the path picture, `ground_kind`), never the cliff picture laid flat (brown and green stripes on the main way: Diglett's
-/// Cave round the ladder, Mt. Moon B1F, Navel Rock's path rooms), nor a sea map's, whose see-through sea shows it as a striped band at the horizon (Navel Rock, Birth Island, Treasure Beach).
-/// Dry land outdoors keeps the earth picture.
-pub(crate) fn floor_kind(cave: bool, sea: bool) -> usize {
-    if cave || sea { 1 } else { 2 }
+/// no-flat-strip (BUG-03882d61), rule P: the pictures of the game's own ground, by place in `look_material`: the lawn, the path, the cliff's strip
+/// (cliff01_com: a moss band, earth with root lines, a foot, made for the side of one ledge step) and Let's Go's stone.
+pub(crate) const LOOK_LAWN: usize = 0;
+pub(crate) const LOOK_PATH: usize = 1;
+pub(crate) const LOOK_STRIP: usize = 2;
+pub(crate) const LOOK_STONE: usize = 3;
+/// What the game draws itself that is not the open lawn or path: a flat sheet, or a side with the height it falls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Surface {
+    Sheet,
+    Side { drop: f32 },
 }
-/// The flat WR-9 floor's picture (BUG-2cf6cddb, Two Island beside a wall): on a map the Sevii rule made (`made`: it lists made rock) a dry floor wears the lawn. The
-/// fade opens the wall beside RED, and the earth picture laid flat under it read as a wide field of brown planks.
-pub(crate) fn floor_picture(cave: bool, sea: bool, made: bool) -> usize {
-    if made && !cave && !sea { 0 } else { floor_kind(cave, sea) }
+/// The one place that says which picture that is, so a mend at one drawer is a mend at all of them: a flat sheet wears the lawn (a cave's: the
+/// path), never the strip; a side wears the strip once per step down to `STRIP_DROP`, and a deeper side the stone, never the strip repeated.
+pub(crate) fn made_look(surface: Surface, cave: bool) -> usize {
+    match surface {
+        Surface::Sheet => if cave { LOOK_PATH } else { LOOK_LAWN },
+        Surface::Side { drop } => if drop <= STRIP_DROP { LOOK_STRIP } else { LOOK_STONE },
+    }
+}
+const STRIP_DROP: f32 = 1.0;
+fn look_material(a: &Art, look: usize) -> Handle<StandardMaterial> {
+    [&a.kit_grass, &a.kit_path, &a.kit_cliff, &a.kit_stone][look].clone()
+}
+/// A corner of the flat sheet: where the map has a sea it lies under it (the banks' number), so it cannot stand out of the water as a wall or a plain.
+fn sheet_corner(low: f32, sea: Option<f32>) -> f32 {
+    sea.map_or(low, |sea| low.min(sea - SEA_BED_UNDER))
 }
 pub(crate) fn ground_kind(face: bool, cave: bool) -> usize {
     if face { 2 } else if cave { 1 } else { 0 }
@@ -1874,15 +1888,13 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
     let (nx, nz) = (((w + 2. * BEYOND) * g.res()).round() as usize, (h * g.res()).round() as usize);
     // grass, soil, cliff: positions, normals, uvs, indices; then the soil laid over the grass, fading at
     // a path's edge (its own colours: alpha by the soil's weight at each corner)
-    let mut parts: [(Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>); 3] = Default::default();
+    let mut parts: [(Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>); 4] = Default::default();
     let mut soil: (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>) = Default::default();
     // ground-edges: the lawn over a gentle face of the hole ground (same layout as the soil's)
     let mut lawn: (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>) = Default::default();
     let mut next_row = nz;
     let ladder_cells = if only.is_none() && rock_or_cave(rock, m) { super::world_fill::kit_ladder_cells(m) } else { Vec::new() };
     let mut cell_face: std::collections::HashMap<(i32, i32), bool> = std::collections::HashMap::new();
-    // sevii-pad-planks: on a map the Sevii rule made, the game's own face quads wear the made rock, not the cliff picture's brown planks.
-    let face_stone = super::world_fill::game_face_is_made_rock(&g.made_rock);
     let door_inside = super::world_fill::door_inside_cells(m);
     for j in first_row..nz {
         for i in 0..nx {
@@ -1960,7 +1972,7 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             let dx = (ys[2] + ys[3] - ys[0] - ys[1]) / (2. * step);
             let dz = (ys[1] + ys[2] - ys[0] - ys[3]) / (2. * step);
             let normal = Vec3::new(-dx, 1., -dz).normalize();
-            let part = &mut parts[k];
+            let part = &mut parts[if k == 2 { made_look(Surface::Side { drop: rise }, cave) } else { k }];
             let first = part.0.len() as u32;
             // A face's picture hangs from the top of its terrace (cliff_v), so the moss band sits at the face's top and its foot at the bottom.
             let uphill = Vec2::new(dx, dz).normalize_or_zero();
@@ -2061,7 +2073,7 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colour)
             .with_inserted_indices(Indices::U32(idx));
-        let material = if k == 2 && face_stone { a.kit_stone.clone() } else { [&a.kit_grass, &a.kit_path, &a.kit_cliff][k].clone() };
+        let material = look_material(a, k);
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::from_translation(origin())));
     }
     next_row
@@ -2168,6 +2180,16 @@ pub(super) fn animate_water(art: Option<Res<Art>>, mut materials: ResMut<Assets<
         let t = time.elapsed_secs();
         m.uv_transform = bevy::math::Affine2::from_scale_angle_translation(Vec2::splat(WATER_TILE), 0., Vec2::new(t * 0.03, t * 0.018));
     }
+}
+
+/// The upper part of a near-wall run (rooms::near_wall_runs), which also goes while it stands south of RED for a camera south of him.
+#[derive(Component)]
+pub(super) struct NearWall;
+
+/// review-1700 M3: a near wall hides no floor. From a camera south of him every near-wall run is cut: one south of him hides the floor he stands on,
+/// one north of him (an L-shaped room's) the floor north of it. A wall across the room keeps its low part.
+pub(super) fn near_wall_cut(eye: Vec3, head: Vec3) -> bool {
+    eye.z > head.z + 0.5
 }
 
 /// A water vertex's colour: bright and see-through where it touches land (the shore band), deeper and darker out in the water.
@@ -2452,9 +2474,15 @@ fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &
     let (w, h) = (m.width() as f32, m.height() as f32);
     let edge = |x: f32, z: f32| g.at(x.clamp(-0.5, w - 0.5), z.clamp(-0.5, h - 0.5));
     let OuterGround { pos, uv, idx, walls } = outer_ground(m, &edge, beyond, sea, wet, past);
-    if !walls.is_empty() {
+    let cave = m.map_type == "MAP_TYPE_UNDERGROUND";
+    let mut sides: [Vec<&[[f32; 3]; 4]>; 2] = Default::default();
+    for face in &walls {
+        let drop = face[0][1].max(face[1][1]) - face[2][1].min(face[3][1]);
+        sides[usize::from(made_look(Surface::Side { drop }, cave) == LOOK_STONE)].push(face);
+    }
+    for (deep, faces) in sides.into_iter().enumerate().filter(|(_, f)| !f.is_empty()) {
         let (mut p, mut t, mut i) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
-        for face in &walls {
+        for face in faces {
             let first = p.len() as u32;
             let along = if face[0][0] == face[1][0] { 2 } else { 0 };
             for (v, top) in face.iter().zip([face[0][1], face[1][1], face[1][1], face[0][1]]) {
@@ -2469,7 +2497,7 @@ fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, t)
             .with_inserted_indices(Indices::U32(i));
-        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::from_translation(origin()), NotShadowCaster));
+        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(look_material(a, if deep == 1 { LOOK_STONE } else { LOOK_STRIP })), Transform::from_translation(origin()), NotShadowCaster));
     }
     if idx.is_empty() {
         return;
@@ -2625,13 +2653,6 @@ const CLIFF_STEP: f32 = 0.5;
 const LIP_MIN_DROP: f32 = 0.2;
 /// How far past the map's edge the own-ground floor reaches (tiles), and how far under the lowest corner of its tile it lies.
 const FLOOR_WIDER_OWN: i32 = 12;
-/// The picture of the own-ground floor's tile (x, z): the lawn under a made island's land (`made`: it lists made rock; its blocks are
-/// hollow, and a faded wall or top shows this floor), else the floor's own rule (`floor_picture`; `sea`: the map has a sea).
-fn own_floor_picture(m: &firered_native_prototype::Map, made: bool, sea: bool, x: i32, z: i32) -> usize {
-    let cave = m.map_type == "MAP_TYPE_UNDERGROUND";
-    let land = made && !cave && x >= 0 && z >= 0 && m.tiles.get(z as usize).and_then(|r| r.as_bytes().get(x as usize)).is_some_and(|&b| b != b'W');
-    if land { 0 } else { floor_picture(cave, sea, made) }
-}
 /// The floor of a map drawn by its own ground (`spawn_floor`), for the tile rows from `first_row` on, as one mesh: it stops after
 /// the row in which `until` passes and gives the next row (past the last row when done). One height per tile corner (the lowest
 /// ground within a tile of it) is shared by the four quads round it, so the floor has no steps to see through; a row works out the
@@ -2641,9 +2662,10 @@ fn floor_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     const WIDER_OWN: i32 = FLOOR_WIDER_OWN;
     let _slow = Slow::new("floor_rows");
     let (w, h) = (m.width() as i32, m.height() as i32);
-    // One mesh a picture (`own_floor_picture`): lawn, path, cliff.
-    let mut meshes_of: [(Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>); 3] = Default::default();
-    let made = !g.made_rock.is_empty();
+    // One picture for the sheet (`made_look`), its corners under the map's sea where it has one.
+    let mut meshes_of: [(Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>); 2] = Default::default();
+    let cave = m.map_type == "MAP_TYPE_UNDERGROUND";
+    let under_sea = if sea { g.water_top.values().copied().reduce(f32::min) } else { None };
     let at = |x: f32, z: f32| {
         let own_h = g.at(x.clamp(-0.5, w as f32 - 0.5), z.clamp(-0.5, h as f32 - 0.5));
         let outside = x < -0.5 || x > w as f32 - 0.5 || z < -0.5 || z > h as f32 - 0.5;
@@ -2683,10 +2705,10 @@ fn floor_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
                 continue;
             }
             let i = (x + WIDER_OWN) as usize;
-            let (pos, uv, idx) = &mut meshes_of[own_floor_picture(m, made, sea, x, z)];
+            let (pos, uv, idx) = &mut meshes_of[made_look(Surface::Sheet, cave)];
             let first = pos.len() as u32;
             for (dx, dz) in [(0, 0), (0, 1), (1, 1), (1, 0)] {
-                let y = if dz == 0 { upper[i + dx as usize] } else { lower[i + dx as usize] };
+                let y = sheet_corner(if dz == 0 { upper[i + dx as usize] } else { lower[i + dx as usize] }, under_sea);
                 pos.push([(x + dx) as f32 - 0.5, y, (z + dz) as f32 - 0.5]);
                 uv.push([(x + dx) as f32, (z + dz) as f32]);
             }
@@ -2708,7 +2730,7 @@ fn floor_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
             .with_inserted_indices(Indices::U32(idx));
-        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d([&a.kit_grass, &a.kit_path, &a.kit_cliff][picture].clone()), Transform::from_translation(origin()), NotShadowCaster));
+        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(look_material(a, picture)), Transform::from_translation(origin()), NotShadowCaster));
     }
     next
 }
@@ -2745,7 +2767,7 @@ fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, points.iter().map(|p| [p[0], p[2]]).collect::<Vec<_>>())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points)
         .with_inserted_indices(Indices::U32(idx));
-    c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d([&a.kit_grass, &a.kit_path, &a.kit_cliff][floor_picture(m.map_type == "MAP_TYPE_UNDERGROUND", wet || !scenery_sea.is_empty(), !g.made_rock.is_empty())].clone()), Transform::from_translation(origin()), NotShadowCaster));
+    c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(look_material(a, made_look(Surface::Sheet, m.map_type == "MAP_TYPE_UNDERGROUND"))), Transform::from_translation(origin()), NotShadowCaster));
 }
 /// Tiles a map's WR-9 floor reaches past its edge: the border fill's 8, and 4 more for a slit's line of sight under it.
 const FLOOR_WIDER: i32 = 12;
@@ -3121,9 +3143,11 @@ fn spawn_border_fill(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, world
     if let Some((owner, pair)) = view_sea(world, around, scenery, preferences) {
         spawn_made_water(c, a, meshes, &owner, pair, Transform::default(), None);
     }
-    if let Some(mesh) = fill.face_mesh() {
-        let material = if kit_on { a.kit_cliff.clone() } else { a.colors[GRASS].clone() };
-        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default()));
+    for (deep, look) in [(false, LOOK_STRIP), (true, LOOK_STONE)] {
+        if let Some(mesh) = fill.face_mesh(deep) {
+            let material = if kit_on { look_material(a, look) } else { a.colors[GRASS].clone() };
+            c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default()));
+        }
     }
     if let Some(mesh) = fill.mesh() {
         let material = if kit_on { a.kit_grass.clone() } else { a.colors[GRASS].clone() };
@@ -3276,9 +3300,10 @@ impl FillMesh {
     }
     /// fill-banks-wear-the-cliff: the faces that stand (a drop of LIP_MIN_DROP or more), in the cliff picture: along the edge, hung from each end's top. Read by
     /// (x, z) as the ground is, the grass stood on them in stripes.
-    fn face_mesh(&self) -> Option<Mesh> {
+    fn face_mesh(&self, deep: bool) -> Option<Mesh> {
         let (mut pos, mut nrm, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
-        for face in self.drops(true) {
+        let falls = |f: &[[f32; 3]; 4]| f[0][1].max(f[1][1]) - f[2][1].min(f[3][1]);
+        for face in self.drops(true).filter(|f| (made_look(Surface::Side { drop: falls(f) }, false) == LOOK_STONE) == deep) {
             let first = pos.len() as u32;
             let along = if face[0][0] == face[1][0] { 2 } else { 0 };
             for (p, top) in face.into_iter().zip([face[0][1], face[1][1], face[1][1], face[0][1]]) {
@@ -3490,7 +3515,7 @@ pub(super) fn build_ahead_border(
             let place = place_of(world, &cur, &j.via);
             let mut fill = std::mem::take(&mut j.fill);
             let sea = view_sea(world, &j.around, &scenery, &preferences);
-            let faces = fill.face_mesh();
+            let faces = [(fill.face_mesh(false), LOOK_STRIP), (fill.face_mesh(true), LOOK_STONE)];
             let grass = fill.mesh();
             j.ground = if grass.is_none() && sea.is_none() {
                 None
@@ -3501,8 +3526,10 @@ pub(super) fn build_ahead_border(
                     e.insert((Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone())));
                 }
                 let parent = e.id();
-                if let Some(mesh) = faces {
-                    c.spawn((Geometry, Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::default(), ChildOf(parent)));
+                for (mesh, look) in faces {
+                    if let Some(mesh) = mesh {
+                        c.spawn((Geometry, Mesh3d(meshes.add(mesh)), MeshMaterial3d(look_material(&a, look)), Transform::default(), ChildOf(parent)));
+                    }
                 }
                 if let Some((owner, pair)) = sea {
                     spawn_made_water(&mut c, &a, &mut meshes, &owner, pair, Transform::default(), Some(parent));
@@ -3783,7 +3810,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
                             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
                             .with_inserted_indices(Indices::U32(idx));
-                        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()),
+                        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(look_material(&a, made_look(Surface::Side { drop: CLIFF_STEP }, false))),
                             Transform::from_translation(p + Vec3::Y * lift(p.x, p.z) + origin())));
                     }
                 } else if tile == b'L' {
@@ -3962,6 +3989,8 @@ pub(super) struct PoolWater;
 struct Quads {
     /// Cells to a repeat up a wall block's side (0: the same as along it).
     rows: f32,
+    /// N1: the wall's picture is a sheet, taken once over each side of the room: [x0, z0, length along x, length along z]; none: a tile.
+    sheet: Option<[f32; 4]>,
     pos: Vec<[f32; 3]>,
     nrm: Vec<[f32; 3]>,
     uv: Vec<[f32; 2]>,
@@ -3989,21 +4018,56 @@ impl Quads {
     }
     /// A wall block: its four sides and its top, the picture running along each side.
     fn block(&mut self, r: firered_native_prototype::rooms::Rect, h: f32, per: f32) {
-        let (x0, z0, x1, z1) = (r.lo[0], r.lo[1], r.hi[0], r.hi[1]);
-        let side = |a: Vec2, b: Vec2| [Vec3::new(a.x, 0., a.y), Vec3::new(b.x, 0., b.y), Vec3::new(b.x, h, b.y), Vec3::new(a.x, h, a.y)];
-        let up = if self.rows > 0. { self.rows } else { per };
-        let uv = |along0: f32, along1: f32| [[along0 / per, 0.], [along1 / per, 0.], [along1 / per, -h / up], [along0 / per, -h / up]];
-        self.quad(side(Vec2::new(x0, z1), Vec2::new(x1, z1)), Vec3::Z, uv(x0, x1));
-        self.quad(side(Vec2::new(x1, z0), Vec2::new(x0, z0)), Vec3::NEG_Z, uv(x1, x0));
-        self.quad(side(Vec2::new(x1, z1), Vec2::new(x1, z0)), Vec3::X, uv(z1, z0));
-        self.quad(side(Vec2::new(x0, z0), Vec2::new(x0, z1)), Vec3::NEG_X, uv(z0, z1));
+        for side in 0..4 {
+            self.face(r, h, per, side);
+        }
+        self.lid(r, h, per);
+    }
+    /// The top of a wall block. hotel-wall-top (BUG-5d0f9475): the lid of a full-height wall wears one texel of its picture, one plain colour: laid over it, a
+    /// panel's pale stripe was thin orange lines along the top.
+    fn lid(&mut self, r: firered_native_prototype::rooms::Rect, h: f32, per: f32) {
         self.floor(r, h, per);
-        // hotel-wall-top (BUG-5d0f9475): the lid of a full-height wall wears one texel of its picture, one plain colour: laid over it, a panel's pale stripe was thin
-        // orange lines along the top.
         if h >= firered_native_prototype::rooms::WALL_HIGH - 0.01 {
             let lid = self.uv.len() - 4;
             self.uv[lid..].fill([0., 0.]);
         }
+    }
+    /// The face of a wall block that a room's wall on side `side` (0 n, 1 e, 2 s, 3 w) shows to the room: a north wall's looks south.
+    fn face(&mut self, r: firered_native_prototype::rooms::Rect, h: f32, per: f32, side: usize) {
+        let (x0, z0, x1, z1) = (r.lo[0], r.lo[1], r.hi[0], r.hi[1]);
+        let quad = |a: Vec2, b: Vec2| [Vec3::new(a.x, 0., a.y), Vec3::new(b.x, 0., b.y), Vec3::new(b.x, h, b.y), Vec3::new(a.x, h, a.y)];
+        let up = if self.rows > 0. { self.rows } else { per };
+        let (from_x, per_x, from_z, per_z) = self.sheet.map_or((0., per, 0., per), |[x, z, lx, lz]| (x, lx, z, lz));
+        let uv = |along0: f32, along1: f32, from: f32, per: f32| [[(along0 - from) / per, 0.], [(along1 - from) / per, 0.], [(along1 - from) / per, -h / up], [(along0 - from) / per, -h / up]];
+        match side {
+            0 => self.quad(quad(Vec2::new(x0, z1), Vec2::new(x1, z1)), Vec3::Z, uv(x0, x1, from_x, per_x)),
+            1 => self.quad(quad(Vec2::new(x0, z0), Vec2::new(x0, z1)), Vec3::NEG_X, uv(z0, z1, from_z, per_z)),
+            2 => self.quad(quad(Vec2::new(x1, z0), Vec2::new(x0, z0)), Vec3::NEG_Z, uv(x1, x0, from_x, per_x)),
+            _ => self.quad(quad(Vec2::new(x1, z1), Vec2::new(x1, z0)), Vec3::X, uv(z1, z0, from_z, per_z)),
+        }
+    }
+    /// BUG-45abca52: a wall block whose room names another wall for a side: the faces that side's wall shows go to that side's quads, with its
+    /// own picture's measure; everything else stays the room's.
+    fn block_by_sides(&mut self, r: firered_native_prototype::rooms::Rect, h: f32, per: f32, outer: [bool; 4], sides: &mut [Option<(Quads, f32)>; 4]) {
+        for side in 0..4 {
+            match &mut sides[side] {
+                Some((own, per)) if outer[side] => own.face(r, h, *per, side),
+                _ => self.face(r, h, per, side),
+            }
+        }
+        self.lid(r, h, per);
+    }
+    /// The part of a wall block from `y0` up to `y1`: its four sides and its top, the picture running on from the block under it.
+    fn upper(&mut self, r: firered_native_prototype::rooms::Rect, y0: f32, y1: f32, per: f32) {
+        let (x0, z0, x1, z1) = (r.lo[0], r.lo[1], r.hi[0], r.hi[1]);
+        let side = |a: Vec2, b: Vec2| [Vec3::new(a.x, y0, a.y), Vec3::new(b.x, y0, b.y), Vec3::new(b.x, y1, b.y), Vec3::new(a.x, y1, a.y)];
+        let up = if self.rows > 0. { self.rows } else { per };
+        let uv = |along0: f32, along1: f32| [[along0 / per, -y0 / up], [along1 / per, -y0 / up], [along1 / per, -y1 / up], [along0 / per, -y1 / up]];
+        self.quad(side(Vec2::new(x0, z1), Vec2::new(x1, z1)), Vec3::Z, uv(x0, x1));
+        self.quad(side(Vec2::new(x1, z0), Vec2::new(x0, z0)), Vec3::NEG_Z, uv(x1, x0));
+        self.quad(side(Vec2::new(x1, z1), Vec2::new(x1, z0)), Vec3::X, uv(z1, z0));
+        self.quad(side(Vec2::new(x0, z0), Vec2::new(x0, z1)), Vec3::NEG_X, uv(z0, z1));
+        self.lid(r, y1, per);
     }
     /// A wall block's trim: on each of its four sides, in the band (cells above the foot, never past the block's height), a strip
     /// `post` wide at each end and, where the band does not reach the block's height, the whole side between; each a hair
@@ -4072,9 +4136,10 @@ pub(super) fn cut_walls(walls: &[firered_native_prototype::rooms::Rect], eye: Ve
     let next: Vec<[f32; 2]> = [[1., 0.], [-1., 0.], [0., 1.], [0., -1.], [1., 1.], [1., -1.], [-1., 1.], [-1., -1.]]
         .into_iter()
         .map(|d| [to[0] + d[0], to[1] + d[1]])
-        .filter(|p| !walls.iter().any(|r| segment_crosses(r, to, *p)))
+        // (a line that only touches a wall's corner closes nothing off)
+        .filter(|p| !walls.iter().any(|r| segment_crosses(&firered_native_prototype::rooms::Rect { lo: [r.lo[0] + 0.001, r.lo[1] + 0.001], hi: [r.hi[0] - 0.001, r.hi[1] - 0.001] }, to, *p)))
         .collect();
-    walls
+    let cut: Vec<bool> = walls
         .iter()
         .map(|r| {
             // Wholly between them along axis k, and near the line where it meets the footprint's middle on that axis.
@@ -4091,6 +4156,12 @@ pub(super) fn cut_walls(walls: &[firered_native_prototype::rooms::Rect], eye: Ve
             };
             segment_crosses(r, from, to) || between() || next.iter().any(|p| segment_crosses(r, from, *p))
         })
+        .collect();
+    // The lower row of a back wall (standing_walls) goes with the rest of it: a row no deeper than a cell that stands right in front of a cut wall.
+    walls
+        .iter()
+        .zip(&cut)
+        .map(|(r, &mine)| mine || r.hi[1] - r.lo[1] <= 1.01 && walls.iter().zip(&cut).any(|(w, &c)| c && (w.hi[1] - r.lo[1]).abs() < 0.03 && w.hi[0].min(r.hi[0]) - w.lo[0].max(r.lo[0]) > 0.01))
         .collect()
 }
 /// Whether the segment from `from` to `to` on the floor plan meets the rectangle `r` (by slabs).
@@ -4128,13 +4199,13 @@ pub(super) fn footprint(at: Vec3, size: Vec3) -> firered_native_prototype::rooms
     firered_native_prototype::rooms::Rect { lo: [at.x - size.x / 2., at.z - size.z / 2.], hi: [at.x + size.x / 2., at.z + size.z / 2.] }
 }
 /// D-861: each frame the walls of a built room that stand between the camera and RED (`cut_walls`) are hidden, the others shown.
-pub(super) fn cut_wall_view(p: Res<Preferences>, s: Res<Simulation>, camera: Query<&GlobalTransform, With<SceneCamera>>, mut walls: Query<(&CutWall, &mut Visibility)>) {
+pub(super) fn cut_wall_view(p: Res<Preferences>, s: Res<Simulation>, camera: Query<&GlobalTransform, With<SceneCamera>>, mut walls: Query<(&CutWall, Option<&NearWall>, &mut Visibility)>) {
     let Some(eye) = camera.iter().next().map(|t| t.translation()) else { return };
     let head = s.displayed + Vec3::Y * 1.15;
-    let rects: Vec<_> = walls.iter().map(|(w, _)| w.rect).collect();
+    let rects: Vec<_> = walls.iter().map(|(w, _, _)| w.rect).collect();
     let cut = if p.third_person { cut_walls(&rects, eye, head) } else { vec![false; rects.len()] };
-    for ((_, mut v), hide) in walls.iter_mut().zip(cut) {
-        let want = if hide { Visibility::Hidden } else { Visibility::Inherited };
+    for ((w, near, mut v), hide) in walls.iter_mut().zip(cut) {
+        let want = if hide || (p.third_person && near.is_some() && near_wall_cut(eye, head)) { Visibility::Hidden } else { Visibility::Inherited };
         if *v != want {
             *v = want;
         }
@@ -4238,6 +4309,9 @@ fn cut_piece_of(centre: Vec3, side: firered_native_prototype::rooms::Side, lw: f
 /// How far a thing hung on a wall may stand out of it before it counts as furniture for the camera's cut: a notice, a window, a poster is a few hundredths deep;
 /// an elevator door's car is two units, a shutter's box half a unit.
 pub(super) const WALL_PIECE_PROUD: f32 = 0.3;
+pub(super) fn off_the_wall(depth: f32, scale: Vec3) -> f32 {
+    depth * scale.z / 2.
+}
 pub(super) fn stands_out_of_its_wall(depth: f32) -> bool {
     depth > WALL_PIECE_PROUD
 }
@@ -4358,30 +4432,41 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         if let Some(mat) = look.panels.get("stop pad") {
             stops.spawn(c, meshes, mat.clone());
         }
-    } else if let (false, Some(picture)) = (plan.marked.is_empty(), a.textures.get(&format!("{}_ground", m.id))) {
+    }
+    // Every other marked cell (a warp pad, a floor mark), in a room with spin panels too: a panel takes its own tile's place alone.
+    if let (false, Some(picture)) = (plan.marked.is_empty(), a.textures.get(&format!("{}_ground", m.id))) {
         let (mw, mh) = (m.width() as f32, m.height() as f32);
+        let panelled = |cell: Cell| match m.behaviors.get(cell.1 as usize * m.width() + cell.0 as usize) {
+            Some(0x54..=0x57) => look.panels.contains_key("spin arrow"),
+            Some(0x58) => look.panels.contains_key("stop pad"),
+            _ => false,
+        };
         let mut marks = Quads::default();
-        for cell in &plan.marked {
+        for cell in plan.marked.iter().filter(|c| !panelled(**c)) {
             let r = Rect::of_cell(*cell);
             let p = [Vec3::new(r.lo[0], 0.012, r.lo[1]), Vec3::new(r.hi[0], 0.012, r.lo[1]), Vec3::new(r.hi[0], 0.012, r.hi[1]), Vec3::new(r.lo[0], 0.012, r.hi[1])];
             marks.quad(p, Vec3::Y, p.map(|v| [(v.x + 0.5) / mw, (v.z + 0.5) / mh]));
         }
         marks.spawn(c, meshes, picture.clone());
     }
-    let mut walls = Quads { rows: look.wall_rows, ..Default::default() };
-    let drawn = firered_native_prototype::rooms::drawn_walls(m, &plan);
+    let sheet = look.wall_once.then(|| [-0.5, -0.5, m.width() as f32, m.height() as f32]);
+    let mut walls = Quads { rows: look.wall_rows, sheet, ..Default::default() };
+    let (drawn, raised) = firered_native_prototype::rooms::standing_walls(m, firered_native_prototype::rooms::drawn_walls(m, &plan));
     // O6: a side of the room's own shell stands in place of that side's strip.
     let drawn: Vec<_> = drawn.into_iter().filter(|b| !look.shell.covers_wall(b.rect)).collect();
     let in_world = |r: Rect| Rect { lo: [r.lo[0] + origin().x, r.lo[1] + origin().z], hi: [r.hi[0] + origin().x, r.hi[1] + origin().z] };
     // D-861: the full-height walls are cut away while they stand between the camera and RED (`CutWall`), a whole run at a time
     // (rooms::cut_runs): each run is one piece over its own boxes, drawn as they always were.
     // bedroom-desk-slab: the foot ledge at the foot of a run (and its cap) is part of that run: it is cut away with it, never left standing over RED's legs.
+    let side_quads = || -> [Option<(Quads, f32)>; 4] { std::array::from_fn(|k| look.wall_sides[k].as_ref().map(|(_, per, rows)| (Quads { rows: *rows, ..Default::default() }, *per))) };
+    let outer = |r: Rect| firered_native_prototype::rooms::outer_sides(r, &plan.floor);
     let cut = firered_native_prototype::rooms::cut_runs(&drawn);
     let foot = firered_native_prototype::rooms::run_ledges(&drawn, &cut);
     for ((run, boxes), ledges) in cut.into_iter().zip(&foot) {
-        let mut own = Quads { rows: look.wall_rows, ..Default::default() };
+        let mut own = Quads { rows: look.wall_rows, sheet, ..Default::default() };
+        let mut sides = side_quads();
         for &i in &boxes {
-            own.block(drawn[i].rect, drawn[i].height, look.wall.1);
+            own.block_by_sides(drawn[i].rect, drawn[i].height, look.wall.1, outer(drawn[i].rect), &mut sides);
         }
         for &i in ledges {
             own.block(drawn[i].rect, drawn[i].height, look.wall.1);
@@ -4392,10 +4477,35 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         if let Some(e) = own.spawn(c, meshes, look.wall.0.clone()) {
             c.entity(e).insert(CutWall { rect: in_world(run) });
         }
+        for (k, side) in sides.into_iter().enumerate() {
+            if let Some(e) = side.and_then(|(q, _)| q.spawn(c, meshes, look.wall_sides[k].as_ref().unwrap().0.clone())) {
+                c.entity(e).insert(CutWall { rect: in_world(run) });
+            }
+        }
+    }
+    // A roof room stands on its tower (rooms::roof_body): the building goes down under it, so the floor hangs on no sky.
+    if let Some(r) = firered_native_prototype::rooms::roof_body(m, &plan) {
+        let [x, z] = r.centre();
+        let [w, d] = r.size();
+        block(c, a, Vec3::new(x, -4.01, z), Vec3::new(w, 8., d), BLUE);
+    }
+    // The near wall stands on up from its low box, cut away while the camera is behind it (rooms::near_wall_runs).
+    for run in firered_native_prototype::rooms::near_wall_runs(m, &plan, &drawn) {
+        let mut upper = Quads { rows: look.wall_rows, ..Default::default() };
+        upper.upper(run, firered_native_prototype::rooms::WALL_LOW, WALL_HIGH, look.wall.1);
+        if let Some(e) = upper.spawn(c, meshes, look.wall.0.clone()) {
+            c.entity(e).insert((CutWall { rect: in_world(run) }, NearWall));
+        }
     }
     let with_wall: std::collections::HashSet<usize> = foot.iter().flatten().copied().collect();
+    let mut loose_sides = side_quads();
     for (_, b) in drawn.iter().enumerate().filter(|(i, b)| b.height != WALL_HIGH && !with_wall.contains(i)) {
-        walls.block(b.rect, b.height, look.wall.1);
+        walls.block_by_sides(b.rect, b.height, look.wall.1, outer(b.rect), &mut loose_sides);
+    }
+    for (k, side) in loose_sides.into_iter().enumerate() {
+        if let Some((q, _)) = side {
+            q.spawn(c, meshes, look.wall_sides[k].as_ref().unwrap().0.clone());
+        }
     }
     // 0.17.2: a cell that blocks the player is never drawn as open floor. A blocking cell its piece leaves open (a counter shorter than
     // its group, the corner of a reception counter, a desk of legs) is covered by the room's own piece of that kind: a counter's run is
@@ -4422,7 +4532,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         frame.spawn(c, meshes, trim.material.clone());
     }
     // RC-11g: the wall's foot is capped (room-low-blocks (a): in the wall's own picture, never the plain WOOD colour).
-    let mut caps = Quads { rows: look.wall_rows, ..Default::default() };
+    let mut caps = Quads { rows: look.wall_rows, sheet, ..Default::default() };
     let loose: Vec<_> = drawn.iter().enumerate().filter(|(i, _)| !with_wall.contains(i)).map(|(_, b)| b.clone()).collect();
     for b in firered_native_prototype::rooms::ledge_caps(&loose) {
         caps.block(b.rect, b.height, look.wall.1);
@@ -4476,8 +4586,9 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             lo: [p.rect.lo[0].min(q.rect.lo[0]), p.rect.lo[1].min(q.rect.lo[1])],
             hi: [p.rect.hi[0].max(q.rect.hi[0]), p.rect.hi[1].max(q.rect.hi[1])],
         }));
+        let rect = firered_native_prototype::rooms::on_its_foot(&p.kind, &p.cells, rect);
         // bedroom-notice-floats (BUG-75f15f3f): a thing hung on a thin wall lies on that wall's face, not on its cell's edge.
-        let rect = if p.class == Class::Wall { firered_native_prototype::rooms::on_wall_face(&drawn, p.front, rect) } else { rect };
+        let rect = if p.class == Class::Wall { firered_native_prototype::rooms::on_wall_face(&drawn, p.front, firered_native_prototype::rooms::on_raised_face(&raised, p.front, rect)) } else { rect };
         let [w, d] = rect.size();
         // RC-11n: the side the plan gives; a piece is never turned to fit. RC-11k: the one piece over a later group that is the first turned
         // stands turned the same (rooms::whole_side, BUG-a9d0ae7c).
@@ -4510,7 +4621,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         let repeat = laid.and_then(|(_, _, r)| r);
         let mut scale = if let Some((_, [sx, sz], _)) = laid {
             Vec3::new(sx, 1., sz)
-        } else if matches!(p.class, Class::Cover | Class::Cushion) {
+        } else if p.class == Class::Cover || p.class == Class::Cushion && p.stand {
             Vec3::new(want_w / art_size.x, 1., want_d / art_size.z)
         } else if let Some((_, _, (sx, sz))) = whole {
             Vec3::new(sx, 1., sz)
@@ -4528,7 +4639,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         let front = Vec3::new(side.step().0 as f32, 0., side.step().1 as f32);
         if p.class == Class::Wall {
             // On the wall's face, its back against it.
-            at += front * art_size.z * s / 2.;
+            at += front * off_the_wall(art_size.z, scale);
             // RC-18: it hangs clear above what stands in front of it.
             at.y += wall_piece_lift(plan, look, p, art.bottom, side);
         } else if p.against_wall && p.stairs.is_none() && laid.is_none() {
@@ -4577,14 +4688,9 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             }
         }
         if p.stairs.is_some_and(|(up, _)| !up) {
-            // A stairwell: its shaft's sides and bottom dark, the floor below.
+            // A stairwell: the floor below it, its sides in the room's wall picture, as deep as the flight goes (stairwell-box).
             let (x0, z0, x1, z1) = (p.rect.lo[0], p.rect.lo[1], p.rect.hi[0], p.rect.hi[1]);
-            // stairwell-box: the shaft is its inside only: faces that look into it, so from outside (a stairs at the room's near edge) nothing is drawn.
-            let mut shaft = Quads::default();
-            for (corners, normal) in shaft_faces([x0, z0], [x1, z1]) {
-                shaft.quad(corners, normal, [[0., 0.]; 4]);
-            }
-            shaft.spawn(c, meshes, a.colors[DARK].clone());
+            shaft_quads([x0, z0], [x1, z1], art.bottom, look.wall.1, look.wall_rows).spawn(c, meshes, look.wall.0.clone());
         }
         if let Some(run) = repeat.filter(|r| r.exact) {
             // K5: N whole pieces at true size, centred on the run; what is left of the run is the fill's (the bare cells the import lists).
@@ -4626,7 +4732,8 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         let mut piece = c.spawn((geo(), SceneRoot(scene), Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale)));
         animate_piece(&mut piece, art);
         // elevator-door-cut: a thing hung on a wall that stands out of it (an elevator door's car, a shutter's box) is as much in the way as furniture.
-        let proud = p.class == Class::Wall && stands_out_of_its_wall(art_size.z * scale.z);
+        // hideout-white-panel: and a tall thing with no full wall behind it (the Hideout's elevator door on a block in the floor) stands free in the room.
+        let proud = p.class == Class::Wall && (stands_out_of_its_wall(art_size.z * scale.z) || art_size.y > 1.5 && firered_native_prototype::rooms::stands_free(&drawn, p.front, rect));
         if let Some(cut) = ((p.class == Class::Piece || proud) && p.stairs.is_none()).then(|| cut_piece_of(at + origin(), side, art_size.x * scale.x, art_size.z * scale.z, if proud { at.y } else { 0. } + art.bottom + art_size.y)).flatten() {
             carriers.push(cut);
             piece.insert(cut);
@@ -4634,6 +4741,12 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             riders.push((piece.id(), [at.x + origin().x, at.z + origin().z]));
         }
         let id = piece.id();
+        // bedroom-notice-floats (BUG-75f15f3f): a thing hung flat on a full-height wall goes with that wall while the camera cuts it away (RED's notice stood in the air).
+        if p.class == Class::Wall && !proud && p.kind != "cabin door" {
+            if let Some(run) = firered_native_prototype::rooms::hung_cut_run(&drawn, p.front, rect) {
+                c.entity(id).insert(CutWall { rect: in_world(run) });
+            }
+        }
         // ssanne-cabin-door: a cabin door stands in a full-height wall; the leaf goes with the run of wall it is set in while the camera cuts
         // that wall away (it stood alone between the camera and RED when he came in).
         if p.kind == "cabin door" {
@@ -4651,7 +4764,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             // A box of the piece's own frame in the room: turned to its side, scaled as the piece is.
             let turn = |v: Vec3| at + rotation * Vec3::new(v.x * scale.x, v.y * scale.y, v.z * scale.z);
             let lamp = art.lamp.map(|(l, h)| (turn(l).min(turn(h)), turn(l).max(turn(h))));
-            c.entity(id).insert(super::teleporter_screen::PlacedPiece { map: m.id.clone(), kind: p.kind.clone(), lo, hi, front: side, lamp });
+            c.entity(id).insert(super::teleporter_screen::PlacedPiece { map: m.id.clone(), kind: p.kind.clone(), lo, hi, front: side, lamp, lamp_mesh: art.lamp_mesh.clone().map(|m| (m, Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale))) });
             if let Some(door) = &art.door {
                 let (a, z) = (turn(door.lo), turn(door.hi));
                 c.spawn((
@@ -4684,8 +4797,16 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
 }
 /// RC-18: how far a thing hung on a wall is lifted so that its lowest point clears the tallest piece that stands in
 /// front of it by a hand's breadth (the Center's wall map, half hidden by the shelf under it). Never past the wall's top.
+/// A door or doorway hung on a wall stands on the floor: it is never lifted over what stands before it (the Day Care's back doorway hung over
+/// the counter and read as a blackboard).
+fn reaches_the_floor(kind: &str) -> bool {
+    kind.ends_with("door") || kind.ends_with("doorway")
+}
 fn wall_piece_lift(plan: &firered_native_prototype::rooms::Plan, look: &models::RoomLook, p: &firered_native_prototype::rooms::Piece, bottom: f32, side: firered_native_prototype::rooms::Side) -> f32 {
     use firered_native_prototype::rooms::{Class, Side, WALL_HIGH};
+    if reaches_the_floor(&p.kind) {
+        return 0.;
+    }
     let (along, across) = if matches!(side, Side::South | Side::North) { (0, 1) } else { (1, 0) };
     let tallest = plan
         .pieces
@@ -4710,18 +4831,30 @@ fn spawn_model_beds(c: &mut Commands, flower: &Handle<Scene>, map: &firered_nati
 }
 /// The height of a stairs' first step, in cells (Let's Go's stairs rise about this much a step).
 const STEP_RISE: f32 = 0.18;
-/// The faces of a stairwell's shaft over the floor rectangle `lo`..`hi`, 1.3 deep: its four sides and its bottom, each one face that looks inward.
-fn shaft_faces(lo: [f32; 2], hi: [f32; 2]) -> [([Vec3; 4], Vec3); 5] {
-    const DEEP: f32 = -1.3;
+/// The faces of a stairwell's shaft over the floor rectangle `lo`..`hi`, `deep` below the floor: its four sides and its bottom, each one face that
+/// looks inward (from outside, a stairs at the room's near edge, nothing is drawn).
+fn shaft_faces(lo: [f32; 2], hi: [f32; 2], deep: f32) -> [([Vec3; 4], Vec3); 5] {
     let at = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
-    let side = |a: [f32; 2], b: [f32; 2], n: Vec3| ([at(a[0], 0., a[1]), at(b[0], 0., b[1]), at(b[0], DEEP, b[1]), at(a[0], DEEP, a[1])], n);
+    let side = |a: [f32; 2], b: [f32; 2], n: Vec3| ([at(a[0], 0., a[1]), at(b[0], 0., b[1]), at(b[0], deep, b[1]), at(a[0], deep, a[1])], n);
     [
         side(lo, [hi[0], lo[1]], Vec3::Z),
         side([lo[0], hi[1]], hi, Vec3::NEG_Z),
         side(lo, [lo[0], hi[1]], Vec3::X),
         side([hi[0], lo[1]], hi, Vec3::NEG_X),
-        ([at(lo[0], DEEP, lo[1]), at(hi[0], DEEP, lo[1]), at(hi[0], DEEP, hi[1]), at(lo[0], DEEP, hi[1])], Vec3::Y),
+        ([at(lo[0], deep, lo[1]), at(hi[0], deep, lo[1]), at(hi[0], deep, hi[1]), at(lo[0], deep, hi[1])], Vec3::Y),
     ]
+}
+/// A stairwell under a flight that reaches down to `flight` (the piece's lowest point, under 0): deep enough for every step (at least 1.3), its faces
+/// in the wall's picture, once to `per` cells along and `rows` down, as the walls have it.
+fn shaft_quads(lo: [f32; 2], hi: [f32; 2], flight: f32, per: f32, rows: f32) -> Quads {
+    let deep = flight.min(-1.3) - 0.05;
+    let down = if rows > 0. { rows } else { per };
+    let mut out = Quads { rows, ..Default::default() };
+    for (corners, normal) in shaft_faces(lo, hi, deep) {
+        let uv = corners.map(|v| if normal.y != 0. { [v.x / per, v.z / per] } else { [(if normal.x != 0. { v.z } else { v.x }) / per, -v.y / down] });
+        out.quad(corners, normal, uv);
+    }
+    out
 }
 /// R8 (ROOM-LOW-BLOCKS-1221): the first steps of a room's stairs as one block to a run, in the material of the stairs piece the step belongs to
 /// (`skins`, by kind). A step of a kind the room has no stairs piece of gets no block.
@@ -7326,6 +7459,47 @@ mod tests {
 
     /// berry-pond-flat-2: a pond's sheet is made as the made maps' water is: the sea's picture scale (`sea_uv`), and the made water of a map with one; the ten maps with a
     /// pond and no made water of their own wear a donor's.
+    /// N1: a sheet wall is taken once over the room's side: a north wall of 20 cells runs its picture from 0 to 1, a tile repeats by its cells.
+    #[test]
+    fn a_sheet_wall_is_taken_once_along_a_side() {
+        let north = firered_native_prototype::rooms::Rect { lo: [-0.5, -0.5], hi: [19.5, -0.3] };
+        let widest = |sheet| {
+            let mut q = Quads { sheet, ..Default::default() };
+            q.block(north, 2.8, 4.);
+            q.uv[..4].iter().map(|u| u[0]).fold(0.0_f32, f32::max)
+        };
+        assert!((widest(Some([-0.5, -0.5, 20., 10.])) - 1.).abs() < 1e-6, "once");
+        assert!(widest(None) > 4., "a tile repeats");
+    }
+
+    /// BUG-45abca52: a room that names a picture for each side: every outer wall shows that side's picture on its face to the room, and a
+    /// partition with floor behind it keeps the room's.
+    #[test]
+    fn each_side_of_a_room_wears_its_own_wall() {
+        use firered_native_prototype::rooms::{outer_sides, Rect};
+        let floor: Vec<firered_native_prototype::Cell> = (0..3).flat_map(|x| (0..3).map(move |y| firered_native_prototype::Cell(x, y))).filter(|c| *c != firered_native_prototype::Cell(1, 1)).collect();
+        let at = |x0: f32, z0: f32, x1: f32, z1: f32| Rect { lo: [x0, z0], hi: [x1, z1] };
+        let walls = [at(-0.5, -1.5, 2.5, -0.5), at(2.5, -0.5, 3.5, 2.5), at(-0.5, 2.5, 2.5, 3.5), at(-1.5, -0.5, -0.5, 2.5)];
+        for (side, normal) in [Vec3::Z, Vec3::NEG_X, Vec3::NEG_Z, Vec3::X].into_iter().enumerate() {
+            let mut room = Quads::default();
+            let mut sides: [Option<(Quads, f32)>; 4] = std::array::from_fn(|_| Some((Quads::default(), 2.)));
+            room.block_by_sides(walls[side], 2.8, 4., outer_sides(walls[side], &floor), &mut sides);
+            for (k, other) in sides.iter().enumerate() {
+                let n = other.as_ref().unwrap().0.nrm.len();
+                assert_eq!(n, if k == side { 4 } else { 0 }, "side {side} into {k}");
+            }
+            assert!(sides[side].as_ref().unwrap().0.nrm.iter().all(|n| *n == normal.to_array()));
+            assert_eq!(room.nrm.len(), 16, "three sides and the top stay the room's");
+        }
+        assert_eq!(outer_sides(at(0.5, 0.5, 1.5, 1.5), &floor), [false; 4], "a partition");
+    }
+
+    #[test]
+    fn a_door_on_a_wall_is_never_lifted() {
+        assert!(["back doorway", "cabin door", "elevator door", "doorway"].iter().all(|k| reaches_the_floor(k)));
+        assert!(!reaches_the_floor("window") && !reaches_the_floor("picture"));
+    }
+
     #[test]
     fn a_pond_sheet_has_the_made_waters_picture_scale_and_look() {
         let (pos, local, idx) = pond_sheet_points(-0.12, &[(18, 13), (19, 13)]);
@@ -7461,21 +7635,6 @@ mod tests {
         }
         assert!(!outer_ground(m, &high, &nobody, &[], false, &nobody).walls.iter().any(|q| q.iter().all(|p| p[2] == -0.5 && p[0] < -0.5)), "no sea, no face along that edge");
     }
-    /// BUG-2cf6cddb (Five Island and Two Island beside RED): a made island's block is hollow, and the faded wall or top shows the floor
-    /// under it. On its land it is the lawn, sea map or not; under water and past the edge it stays what the other floor wears.
-    #[test]
-    fn the_floor_under_a_made_islands_land_wears_the_lawn() {
-        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let m = world.map("five_island");
-        let at = |x: i32, z: i32| m.tiles[z as usize].as_bytes()[x as usize];
-        assert!(at(10, 5) != b'W' && at(0, 0) == b'W');
-        assert_eq!(own_floor_picture(m, true, true, 10, 5), 0, "land of a made sea map");
-        assert_eq!(own_floor_picture(m, true, true, 0, 0), floor_picture(false, true, true), "under its sea");
-        assert_eq!(own_floor_picture(m, true, true, -1, 5), floor_picture(false, true, true), "past the edge");
-        assert_eq!(own_floor_picture(m, false, true, 10, 5), floor_picture(false, true, false), "a map nothing made");
-        assert_eq!(own_floor_picture(m, false, false, 10, 5), floor_picture(false, false, false));
-    }
-
     /// BUG-5d7e1a40 (lime-over-sea): Route 20's border is the sea (block 473, all water). The border fill draws it as sea for its 8 tiles; past
     /// them the ground that goes on to the horizon was grass (a flat lime plane over the sea). Where the border is water that ground is sea too.
     #[test]
@@ -7614,6 +7773,8 @@ mod tests {
             floor: (Handle::default(), 1.),
             wall: (Handle::default(), 1.),
             wall_rows: 1.,
+            wall_once: false,
+            wall_sides: Default::default(),
             trim: Vec::new(),
             shell: Default::default(),
             shell_floor: None,
@@ -7646,12 +7807,24 @@ mod tests {
     #[test]
     fn a_stairwell_is_drawn_from_inside_only() {
         use bevy::prelude::*;
-        let faces = super::shaft_faces([1., 2.], [3., 4.]);
+        let faces = super::shaft_faces([1., 2.], [3., 4.], -1.3);
         let middle = Vec3::new(2., -0.65, 3.);
         for (corners, normal) in faces {
             let centre = corners.iter().sum::<Vec3>() / 4.;
             assert!((middle - centre).dot(normal) > 0., "a face at {centre} looks out of the shaft");
             assert!(corners.iter().all(|c| c.y <= 0.), "nothing of it stands over the floor");
+        }
+    }
+
+    /// Route 11's gate 2F: the flight goes 2.4 down; a shaft 1.3 deep and dark hid it and was a plain navy pit (batch 3-5).
+    #[test]
+    fn a_stairwell_holds_its_whole_flight_between_walls_in_the_rooms_picture() {
+        let q = super::shaft_quads([1., 2.], [3., 4.], -2.4, 1., 2.);
+        assert!(q.pos.iter().map(|p| p[1]).fold(0., f32::min) <= -2.4, "no step is under the shaft's bottom");
+        for face in q.uv.chunks(4) {
+            for axis in 0..2 {
+                assert!(face.iter().any(|u| (u[axis] - face[0][axis]).abs() > 0.5), "a face of one plain colour: {face:?}");
+            }
         }
     }
 
@@ -7798,12 +7971,43 @@ mod tests {
 
     use super::*;
 
+    /// no-flat-strip (BUG-03882d61, rule P): Sevii pads and banks showed the cliff's strip laid flat and stacked up tall walls: brown planks.
+    #[test]
+    fn no_flat_sheet_wears_the_cliffs_strip_and_no_deep_side_repeats_it() {
+        for cave in [false, true] {
+            assert_eq!(made_look(Surface::Sheet, cave), if cave { LOOK_PATH } else { LOOK_LAWN });
+            for drop in [0.25, 0.5, 1.0] {
+                assert_eq!(made_look(Surface::Side { drop }, cave), LOOK_STRIP);
+            }
+            for drop in [1.01, 2.0, 3.0] {
+                assert_eq!(made_look(Surface::Side { drop }, cave), LOOK_STONE);
+            }
+        }
+        assert!((sheet_corner(0.2, Some(0.0)) + 0.3).abs() < 1e-6, "held under the sea");
+        assert_eq!(sheet_corner(-2.0, Some(0.0)), -2.0);
+        assert_eq!(sheet_corner(0.2, None), 0.2, "a land map's sheet lies where it did");
+        // one place gives the cliff's picture out, so no drawer can lay it flat past the rule
+        let source = include_str!("presentation.rs");
+        assert_eq!(source.matches(concat!("a.kit_", "cliff")).count(), 1);
+    }
+
+    /// two-island-striped-field (BUG-2cf6cddb): the tall planked wall behind Six Island's harbour house is in no made file: `FillMesh::face_mesh` draws it, the
+    /// side of the border land down to the sea. Over one step such a side wears the stone, never the cliff's strip repeated.
+    #[test]
+    fn the_tall_side_the_border_fill_draws_over_a_sevii_sea_wears_rock_not_the_strip() {
+        let mut fill = FillMesh::default();
+        fill.corners.insert((3, 30), [2.7; 4]);
+        fill.floors.insert((3, 30), -0.4);
+        fill.places.insert((3, 30));
+        assert!(fill.face_mesh(false).is_none(), "no strip on a side three tiles high");
+        assert!(fill.face_mesh(true).is_some(), "the stone");
+    }
+
     /// Diglett's Cave's south entrance: underground a flat floor is soil, never grass or the cliff picture's green band; a face stays cliff.
     #[test]
     fn an_underground_floor_is_never_grass_or_a_flat_sheet_of_cliff() {
-        assert_eq!(floor_kind(true, false), 1, "a cave's flat floor wears the path picture, not the cliff's stripes");
-        assert_eq!(floor_kind(false, true), 1, "a sea map's floor under the see-through sea is no striped band");
-        assert_eq!(floor_kind(false, false), 2, "outdoors the earth picture stays");
+        assert_eq!(made_look(Surface::Sheet, true), LOOK_PATH, "a cave's flat floor wears the path picture, not the cliff's stripes");
+        assert_eq!(made_look(Surface::Sheet, false), LOOK_LAWN, "outdoors, sea map or made island or neither, the sheet is lawn");
         assert_eq!(ground_kind(false, true), 1);
         assert_eq!(ground_kind(true, true), 2);
         assert_eq!(ground_kind(false, false), 0);
@@ -8884,10 +9088,11 @@ mod tests {
     /// (rooms::cut_runs) and the pane of each way out in a full-height wall, with how high each stands.
     fn cut_footprints(m: &firered_native_prototype::Map, plan: &firered_native_prototype::rooms::Plan) -> Vec<(firered_native_prototype::rooms::Rect, f32)> {
         use firered_native_prototype::rooms;
-        let drawn = rooms::drawn_walls(m, plan);
+        let drawn = rooms::standing_walls(m, rooms::drawn_walls(m, plan)).0;
         rooms::cut_runs(&drawn)
             .into_iter()
             .map(|(r, _)| (r, rooms::WALL_HIGH))
+            .chain(rooms::near_wall_runs(m, plan, &drawn).into_iter().map(|r| (r, rooms::WALL_HIGH)))
             .chain(exit_panes(plan).into_iter().filter(|(o, _, _)| rooms::in_full_height_wall(plan, *o)).map(|(_, at, size)| (footprint(at, size), at.y + size.y / 2.)))
             .collect()
     }
@@ -8938,7 +9143,7 @@ mod tests {
     fn hidden_round_red(m: &firered_native_prototype::Map, plan: &firered_native_prototype::rooms::Plan, footprints: &[(firered_native_prototype::rooms::Rect, f32)], eye: Vec3, head: Vec3, reach: i32, cut: Cut) -> Vec<Vec3> {
         let rects: Vec<_> = footprints.iter().map(|f| f.0).collect();
         let standing: Vec<_> = footprints.iter().zip(cut(&rects, eye, head)).filter(|(_, cut)| !cut).map(|(f, _)| *f).collect();
-        let walls: Vec<_> = firered_native_prototype::rooms::drawn_walls(m, plan).iter().filter(|b| b.height == firered_native_prototype::rooms::WALL_HIGH).map(|b| (b.rect, b.height)).collect();
+        let walls: Vec<_> = firered_native_prototype::rooms::standing_walls(m, firered_native_prototype::rooms::drawn_walls(m, plan)).0.iter().filter(|b| b.height == firered_native_prototype::rooms::WALL_HIGH).map(|b| (b.rect, b.height)).collect();
         let middle = Vec3::new(head.x, 0.6, head.z);
         let camera = Transform::from_translation(eye).looking_at(head, Vec3::Y);
         let at = Cell(head.x.round() as i32, head.z.round() as i32);
@@ -8949,8 +9154,45 @@ mod tests {
         points.into_iter().filter(|p| in_picture(&camera, *p) && hidden_by(&standing, eye, *p)).collect()
     }
 
+    /// nurse-dark-frame (BUG-a6e672b4): the Cerulean Center's monitor is the kit's frame shrunk along the wall (4.18 wide on two cells) and not in depth.
+    /// Its back stands on the wall's face; moved off it by the width's scale it sank into the wall, and the dark screen set at its back with it.
+    #[test]
+    fn a_wall_piece_shrunk_along_the_wall_keeps_its_back_on_the_walls_face() {
+        let (depth, scale) = (0.204, Vec3::new(0.75, 1., 1.));
+        let back = off_the_wall(depth, scale) - depth * scale.z / 2.;
+        assert!(back.abs() < 1e-6, "its back stands {back} off the face");
+    }
+
     /// The four ways the map tour turns the camera (ride_smoke's VIEWS n, e, s, w: the camera south, east, north and west of RED).
     const TOUR_ANGLES: [(&str, f32); 4] = [("n", 0.), ("e", std::f32::consts::FRAC_PI_2), ("s", std::f32::consts::PI), ("w", 3. * std::f32::consts::FRAC_PI_2)];
+
+    /// review-1700 M3: with the camera south of him, no near-wall part left standing hides a floor cell from the eye, wherever in any room RED stands.
+    #[test]
+    fn a_near_wall_hides_no_floor_from_any_cell_he_stands_on() {
+        use firered_native_prototype::rooms;
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut hiding = Vec::new();
+        for m in world.maps.iter().filter(|m| rooms::built(m)) {
+            let plan = rooms::plan(m);
+            let runs = rooms::near_wall_runs(m, &plan, &rooms::standing_walls(m, rooms::drawn_walls(m, &plan)).0);
+            if runs.is_empty() {
+                continue;
+            }
+            let (_, eye, head) = room_view(&world, &m.id, m.spawn, 0.);
+            let off = eye - head;
+            let mut most = 0;
+            for red in &plan.floor {
+                let head = Vec3::new(red.0 as f32, head.y, red.1 as f32);
+                let eye = head + off;
+                let standing: Vec<_> = runs.iter().filter(|r| !super::near_wall_cut(eye, head)).map(|r| (*r, rooms::WALL_HIGH)).collect();
+                most = most.max(plan.floor.iter().filter(|c| hidden_by(&standing, eye, Vec3::new(c.0 as f32, 0.6, c.1 as f32))).count());
+            }
+            if most > 0 {
+                hiding.push((m.source.clone(), most));
+            }
+        }
+        assert!(hiding.is_empty(), "{} rooms where a near wall hides floor: {hiding:?}", hiding.len());
+    }
 
     /// BUG-2eaf883f, BUG-4d402d6b and BUG-ded6b030 (the 12-09 map tour): turned to a wall, the camera keeps its orbit (D-861) and stands past
     /// that wall, and the picture was one wall face: the Cerulean Center's 2F and the Copycat's house turned west (the tour's "w"), the Safari
@@ -10563,7 +10805,7 @@ mod piece_animation_tests {
     use super::*;
 
     fn piece(anim: Option<std::sync::Arc<super::super::scene_anim::SceneAnimData>>) -> models::RoomPiece {
-        models::RoomPiece { scene: None, joins: None, mirror: None, anim, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, run: None, fitted: Vec::new() }
+        models::RoomPiece { scene: None, joins: None, mirror: None, anim, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, lamp_mesh: None, run: None, fitted: Vec::new() }
     }
 
     /// `animate_piece` (the step `spawn_room` takes for every drawing of a piece): a piece with a sidecar's clip gets `SceneAnimRoot` with that
@@ -11194,7 +11436,7 @@ mod fill_bank_tests {
             }
             fill.idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
         }
-        let faces = fill.face_mesh().expect("the tall step has a face mesh");
+        let faces = fill.face_mesh(false).or_else(|| fill.face_mesh(true)).expect("the tall step has a face mesh");
         let pos = floats::<3>(&faces, Mesh::ATTRIBUTE_POSITION);
         let uv = floats::<2>(&faces, Mesh::ATTRIBUTE_UV_0);
         assert_eq!(pos.len(), 4, "the one tall face: {pos:?}");
@@ -11315,19 +11557,6 @@ mod fill_true_size {
         assert_eq!(fill_copies(1., 1., Vec3::new(1., 1., 1.), false), Some(vec![(Vec2::ZERO, Vec3::ONE)]));
         let bar = fill_copies(7., 0.92, Vec3::new(1., 1., 1.), true).unwrap();
         assert!(bar.len() == 1 && (bar[0].1.x - 7.).abs() < 1e-5 && bar[0].1.z >= FILL_SCALE.0);
-    }
-}
-
-#[cfg(test)]
-mod floor_picture_tests {
-    use super::*;
-
-    #[test]
-    fn a_dry_floor_under_a_made_islands_walls_wears_the_lawn_and_every_other_floor_is_as_before() {
-        assert_eq!(floor_picture(false, false, true), 0);
-        assert_eq!(floor_picture(false, false, false), floor_kind(false, false));
-        assert_eq!(floor_picture(true, false, true), 1);
-        assert_eq!(floor_picture(false, true, true), 1);
     }
 }
 

@@ -10,7 +10,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 def test_potted_plants_are_never_one_piece_over_their_box_and_a_counter_still_is():
     with open(os.path.join(HERE, "..", "..", "room-plans.json"), encoding="utf-8") as f:
         plan = json.load(f)["rooms"]["SilphCo_4F"]
-    group = {tuple(c) for p in plan if p["kind"] == "plant" and min(c[0] for c in p["cells"]) in (7, 9) for c in p["cells"]}
+    group = {tuple(c) for p in plan if p["kind"] == "plant" for c in p["cells"] if 7 <= c[0] <= 10 and c[1] in (17, 18)}
     assert len(group) == 6, group      # (9,17) (10,17) and (7,18) to (10,18): no rectangle
     assert not rooms.offered_one_piece("piece", "plant", False, group)
     assert rooms.offered_one_piece("piece", "counter", False, group)

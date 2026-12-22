@@ -1007,15 +1007,15 @@ mod tests {
         let generic_today: [&str; 0] = [];
         let own_today = [
             "ACID_ARMOR", "AEROBLAST", "AROMATHERAPY", "ASSIST", "AXE_KICK", "BELCH", "BIND", "BLAST_BURN", "BLIZZARD", "BOOMBURST", "BOUNCE",
-            "BRAVE_BIRD", "BURN_UP", "CIRCLE_THROW", "CLOSE_COMBAT", "CONFUSION", "CRABHAMMER", "CROSS_CHOP", "CURSE", "DEFOG", "DIVE",
+            "BRAVE_BIRD", "BURN_UP", "CIRCLE_THROW", "CLOSE_COMBAT", "CONFUSION", "CRABHAMMER", "CROSS_CHOP", "CURSE", "DEFOG", "DIG", "DIVE",
             "DOOM_DESIRE", "DOUBLE_EDGE", "DOUBLE_HIT", "DOUBLE_SLAP", "DRACO_METEOR", "DRAGON_ASCENT", "DRAGON_RUSH", "DREAM_EATER",
-            "DYNAMIC_PUNCH", "EARTHQUAKE", "EGG_BOMB", "ENCORE", "ERUPTION", "EXPLOSION", "EXTRASENSORY", "FAKE_OUT", "FEATHER_DANCE", "FIRE_BLAST",
+            "DYNAMIC_PUNCH", "EARTHQUAKE", "EGG_BOMB", "ERUPTION", "EXPLOSION", "EXTRASENSORY", "FAKE_OUT", "FEATHER_DANCE", "FIRE_BLAST",
             "FIRE_PUNCH", "FISSURE", "FLAIL", "FLARE_BLITZ", "FLASH", "FLY", "FOCUS_BLAST", "FOCUS_PUNCH", "FOLLOW_ME", "FRENZY_PLANT",
             "FUTURE_SIGHT", "GIGA_IMPACT", "GROWTH", "GUILLOTINE", "GUNK_SHOT", "HAMMER_ARM", "HARDEN", "HAZE", "HEADLONG_RUSH", "HEAD_SMASH",
             "HEAL_BELL", "HI_JUMP_KICK", "HORN_DRILL", "HURRICANE", "HYDRO_CANNON", "HYDRO_PUMP", "HYPER_BEAM", "HYPER_DRILL", "INFERNO",
             "IRON_DEFENSE", "IRON_TAIL", "JUMP_KICK", "KINESIS", "LAST_RESORT", "LEAF_STORM", "LOVELY_KISS", "LUSTER_PURGE", "MAGNITUDE",
-            "MEGAHORN", "MEGA_KICK", "MEMENTO", "METRONOME", "MIND_READER", "MINIMIZE", "MIRROR_MOVE", "MIST_BALL", "ODOR_SLEUTH", "ORIGIN_PULSE",
-            "OUTRAGE", "OVERHEAT", "PETAL_DANCE", "PLAY_ROUGH", "POWDER_SNOW", "POWER_TRIP", "POWER_WHIP", "PRECIPICE_BLADES", "PRESENT", "PSYCHIC",
+            "MEGAHORN", "MEGA_KICK", "MEMENTO", "METRONOME", "MINIMIZE", "MIRROR_MOVE", "MIST_BALL", "ODOR_SLEUTH", "ORIGIN_PULSE", "OUTRAGE",
+            "OVERHEAT", "PETAL_DANCE", "PLAY_ROUGH", "POWDER_SNOW", "POWER_TRIP", "POWER_WHIP", "PRECIPICE_BLADES", "PRESENT", "PSYCHIC",
             "PSYCHO_BOOST", "PSYSTRIKE", "PURSUIT", "RAIN_DANCE", "REFRESH", "REVERSAL", "SACRED_FIRE", "SELF_DESTRUCT", "SHEER_COLD", "SKULL_BASH",
             "SKY_ATTACK", "SMELLING_SALT", "SNATCH", "SOLAR_BEAM", "SPIT_UP", "SPLASH", "STONE_EDGE", "STRENGTH", "SUBMISSION", "SUBSTITUTE",
             "SUPERPOWER", "SWAGGER", "SWALLOW", "SWEET_KISS", "TAUNT", "TELEPORT", "THRASH", "THUNDER", "TRANSFORM", "TWISTER", "VITAL_THROW",
@@ -1026,6 +1026,6 @@ mod tests {
         // reports/moves-140.md: the five most shared looks each call a FireRed animation in their own colour (tools/move_borrow.json), which moved some of them.
         // D-1280 (Q4): SHED TAIL is paired with SUBSTITUTE by hand, so the two share one look: SUBSTITUTE is a family move now.
         assert_eq!(own, own_today, "the moves with a look of their own");
-        assert_eq!((own.len(), family.len(), generic.len()), (138, 418, 0));
+        assert_eq!((own.len(), family.len(), generic.len()), (137, 419, 0));
     }
 }
