@@ -4333,15 +4333,52 @@ def machine_piece(out, w, d, colour=None):
                              ("lamp_red", (0.90, 0.25, 0.20, 1.0), lamps[0]), ("lamp_amber", (0.95, 0.75, 0.20, 1.0), lamps[1]), ("lamp_blue", (0.30, 0.60, 0.95, 1.0), lamps[2])])
 
 
-def lab_machine_piece(out, w, d):
-    """BUG-c0f42b3f: Oak's Lab's machine made by rule on its cells, the glass and what holds it as ONE thing: Let's Go's `anm_machine` is panes and a moving picture
-    alone, and its body is a stretch of a part 4.4 cells long. A metal plinth, a pale green tank on it under a metal cap, two collars round the tank. Floor at y = 0."""
+LAB_DRUM, LAB_RED = (0.92, 0.93, 0.94, 1.0), (0.86, 0.13, 0.16, 1.0)
+
+
+def machine_shades(picture):
+    """(white, red) of Let's Go's own machine picture: the mean of its near-white pixels and of its red ones; a default for what it holds none of (or no file)."""
+    if not picture or not os.path.isfile(picture):
+        return LAB_DRUM, LAB_RED
+    from PIL import Image
+    with Image.open(picture) as im:
+        px = list(im.convert("RGBA").resize((64, 64)).getdata())
+    def mean(of, default):
+        got = [p for p in px if p[3] > 200 and of(p)]
+        return tuple(sum(p[i] for p in got) / len(got) / 255 for i in range(3)) + (1.0,) if got else default
+    return mean(lambda p: min(p[:3]) > 200, LAB_DRUM), mean(lambda p: p[0] > 120 and p[0] - max(p[1], p[2]) > 70, LAB_RED)
+
+
+def lab_machine_picture(mdl, texdir):
+    """The colour picture of the machine material (`machine01...`) of the room's own model, or None."""
+    for mat in mdl.m["materials"]:
+        if mat["name"].startswith("machine01"):
+            sh, _ = gf2glb.choose(mat["shader"] or "", mat, mdl.m, 1.0, 0.0)
+            tx = gf2glb.tex_name(mdl.m, mat, sh) if sh else None
+            if tx:
+                return os.path.join(texdir, tx + ".png")
+    return None
+
+
+def lab_machine_piece(out, w, d, shades=None):
+    """BUG-c0f42b3f: Oak's Lab's ball machine made by rule on its cells (Let's Go's `anm_machine` is panes and a moving picture alone, with no body), in Let's Go's look: a white
+    drum under a red lid on a low plinth, a red band round it, and a lit teal tray of red-and-white balls in front with its two hoses. Its white and red are those of Let's Go's
+    own machine picture (`shades`). Floor at y = 0."""
+    drum, red = shades or (LAB_DRUM, LAB_RED)
     hx, hz = max(w - 0.3, 0.4) / 2, max(d - 0.3, 0.4) / 2
-    plinth = [((-hx, 0.0, -hz), (hx, 0.35, hz)), ((-hx * 0.82, 0.35, -hz * 0.82), (hx * 0.82, 0.45, hz * 0.82))]
-    tank = [((-hx * 0.6, 0.45, -hz * 0.6), (hx * 0.6, 1.05, hz * 0.6))]
-    metal = [((-hx * 0.66, 1.05, -hz * 0.66), (hx * 0.66, 1.17, hz * 0.66)), ((-hx * 0.64, 0.62, -hz * 0.64), (hx * 0.64, 0.68, hz * 0.64)),
-             ((-hx * 0.64, 0.86, -hz * 0.64), (hx * 0.64, 0.92, hz * 0.64))]
-    return _made_parts(out, [("plinth", (0.55, 0.57, 0.61, 1.0), plinth), ("tank", (0.55, 0.80, 0.76, 1.0), tank), ("metal", (0.38, 0.40, 0.45, 1.0), metal)])
+    r = min(hx, hz) * 0.66
+    plinth = [((-hx, 0.0, -hz), (hx, 0.12, hz))]
+    body = [("body", [(0.12, r * 0.94), (0.20, r), (0.78, r), (0.86, r * 0.96)], 0.87, 16)]
+    lid = [("body", [(0.86, r * 1.05), (1.0, r * 1.02), (1.1, r * 0.7), (1.15, r * 0.35)], 1.17, 16)]
+    band = [("body", [(0.60, r * 1.02), (0.68, r * 1.02)], 0.68, 16)]
+    tray = [((-hx * 0.8, 0.30, hz * 0.62), (hx * 0.8, 0.40, hz))]
+    legs = [((sx * hx * 0.7 - 0.04, 0.12, hz * 0.8 - 0.04), (sx * hx * 0.7 + 0.04, 0.30, hz * 0.8 + 0.04)) for sx in (-1, 1)]
+    hoses = [((sx * hx * 0.5 - 0.04, 0.40, r * 0.6), (sx * hx * 0.5 + 0.04, 0.48, hz * 0.7)) for sx in (-1, 1)]
+    at = [(x * hx * 0.5, hz * 0.83) for x in (-1, 0, 1)]
+    whites = [((x - 0.07, 0.40, z - 0.07), (x + 0.07, 0.46, z + 0.07)) for x, z in at]
+    reds = [((x - 0.07, 0.46, z - 0.07), (x + 0.07, 0.52, z + 0.07)) for x, z in at]
+    return _made_parts(out, [("plinth", (0.55, 0.57, 0.61, 1.0), plinth), ("drum", drum, body), ("lid", red, lid), ("band", red, band), ("tray", (0.25, 0.80, 0.76, 1.0), tray),
+                             ("metal", (0.38, 0.40, 0.45, 1.0), legs + hoses), ("ball_white", drum, whites), ("ball_red", red, reds)])
 
 
 def rug_piece(out, w, d, colour=None, centre=None):
@@ -4507,16 +4544,39 @@ def sign_piece(out, w, d, colour=None):
     return _made_parts(out, [("post", (0.40, 0.28, 0.16, 1.0), posts), ("board", tone(colour, (0.62, 0.46, 0.26, 1.0), 0.75), board), ("face", tone(colour, (0.94, 0.90, 0.78, 1.0), 1.25), face)])
 
 
-def pc_piece(out, w, d, colour=None):
-    """rooms-wrong-furniture (the Day Care's PC): a computer made for its cell where the room's own model has none, so that none is cut from another house together with that
-    house's desk (Cerulean's pc01 + bm_desk02): a low stand 0.75 of the cell, a cream case on it with a dark screen on its south face, a keyboard slab in front. Floor at y = 0."""
+def pc_piece(out, w, d, colour=None, without=()):
+    """rooms-wrong-furniture (the Day Care's PC): a computer made where the room's own model has none, so that none is cut from another house together with that
+    house's desk (Cerulean's pc01 + bm_desk02): one to each cell FireRed draws it on (two cabinets in the Mansion are two, not one small thing in the middle), each a
+    low stand 0.75 of the cell, a cream case on it with a dark screen on its south face, a keyboard slab in front. `without`: the cells along the run (0 its west one) where the
+    room's own thing stands already (Let's Go's machine in Oak's Lab). Floor at y = 0."""
+    nx, nz = max(1, round(w)), max(1, round(d))
     hx, hz = max(min(w, 1.0) - 0.25, 0.3) / 2, max(min(d, 1.0) - 0.25, 0.3) / 2
-    stand = [((-hx, 0.0, -hz), (hx, 0.55, hz))]
-    case = [((-hx * 0.9, 0.55, -hz * 0.8), (hx * 0.9, 1.0, hz * 0.8))]
-    screen = [((-hx * 0.7, 0.62, hz * 0.8), (hx * 0.7, 0.93, hz * 0.8 + 0.02))]
-    keys = [((-hx * 0.7, 0.55, hz * 0.8), (hx * 0.7, 0.58, hz * 0.8 + 0.18))]
+    stand, case, screen, keys = [], [], [], []
+    for x in (i - (nx - 1) / 2 for i in range(nx) if i not in without):
+        for z in (j - (nz - 1) / 2 for j in range(nz)):
+            stand.append(((x - hx, 0.0, z - hz), (x + hx, 0.55, z + hz)))
+            case.append(((x - hx * 0.9, 0.55, z - hz * 0.8), (x + hx * 0.9, 1.0, z + hz * 0.8)))
+            screen.append(((x - hx * 0.7, 0.62, z + hz * 0.8), (x + hx * 0.7, 0.93, z + hz * 0.8 + 0.02)))
+            keys.append(((x - hx * 0.7, 0.55, z + hz * 0.8), (x + hx * 0.7, 0.58, z + hz * 0.8 + 0.18)))
     return _made_parts(out, [("stand", tone(colour, (0.62, 0.55, 0.42, 1.0), 0.8), stand), ("case", tone(colour, (0.93, 0.90, 0.80, 1.0), 1.3), case),
                              ("screen", (0.10, 0.18, 0.22, 1.0), screen), ("keys", tone(colour, (0.55, 0.55, 0.52, 1.0), 0.9), keys)])
+
+
+def papers_piece(out, w, d, colour=None):
+    """rooms-next: FireRed's table with a stack of papers (Silph Co., the Hideout, the Warehouse): a table over its cells and on it a stack of white sheets with a buff
+    folder, one stack to each two cells of its long side. Floor at y = 0."""
+    hx, hz = max(w - 0.15, 0.3) / 2, max(d - 0.15, 0.3) / 2
+    top = [((-hx, 0.39, -hz), (hx, 0.45, hz))]
+    legs = [((sx * (hx - 0.04) - 0.05, 0.0, sz * (hz - 0.04) - 0.05), (sx * (hx - 0.04) + 0.05, 0.39, sz * (hz - 0.04) + 0.05)) for sx in (-1, 1) for sz in (-1, 1)]
+    long = max(w, d)
+    n = max(1, round(long / 2))
+    sheets, folder = [], []
+    for c in (long / n * (i + 0.5) - long / 2 for i in range(n)):
+        x, z = (c, 0.0) if w >= d else (0.0, c)
+        sheets += [((x - 0.24, 0.45 + 0.05 * k, z - 0.18), (x + 0.20 + 0.02 * k, 0.49 + 0.05 * k, z + 0.18)) for k in range(3)]
+        folder.append(((x - 0.20, 0.60, z - 0.15), (x + 0.18, 0.63, z + 0.15)))
+    return _made_parts(out, [("top", tone(colour, (0.92, 0.92, 0.90, 1.0), 1.2), top), ("legs", (0.45, 0.46, 0.50, 1.0), legs),
+                             ("sheets", (0.97, 0.97, 0.93, 1.0), sheets), ("folder", (0.82, 0.72, 0.45, 1.0), folder)])
 
 
 def table_piece(out, w, d, colour=None):
@@ -4559,7 +4619,7 @@ def made_by_run(how, kind=None):
     """Whether a made kind takes a file for each size of run the room lays (BUG-c0f42b3f: one machine stretched or shrunk over another run read as loose panels).
     rooms-read-b: so does rubble made under another kind's name (the Power Plant's rock: one 6.6 cell strip squeezed onto each run); the Mansion's own
     `rubble` kind is made a heap of each run further on."""
-    return how in ("pool", "office_desk", "rail", "conveyor", "machine", "drum") or how == "rubble" and kind != "rubble"
+    return how in ("pool", "office_desk", "rail", "conveyor", "machine", "drum", "pc", "papers") or how == "rubble" and kind != "rubble"
 
 
 def made_runs_of(entry, plan, kind, maker, dest, stem, **colour):
@@ -4923,7 +4983,7 @@ def made_when_unbound(info, kind, stairs, released):
     return info["class"] == "piece" and not stairs and not released and kind != "counter"
 
 
-COLOURED = ("book_table", "rug", "plinth", "console", "table_computer", "game_box", "rack", "stair_panel", "office_desk", "armchair", "settee", "lounger", "register", "stool", "telephone", "low_bed", "machine", "statue", "firstaid", "barrel", "crate", "block", "elevator", "pc", "table", "counter", "monitor", "fridge", "panel", "crest", "pillar", "vent", "cable", "escalator_up", "escalator_down", "stairs_up",
+COLOURED = ("papers", "book_table", "rug", "plinth", "console", "table_computer", "game_box", "rack", "stair_panel", "office_desk", "armchair", "settee", "lounger", "register", "stool", "telephone", "low_bed", "machine", "statue", "firstaid", "barrel", "crate", "block", "elevator", "pc", "table", "counter", "monitor", "fridge", "panel", "crest", "pillar", "vent", "cable", "escalator_up", "escalator_down", "stairs_up",
             "plant", "shutter", "binoculars", "rubble", "food", "sign", "lamp_rail", "cabinet", "stairs_down", "stove", "rail")      # the makers that take FireRed's tile colour (the S1 door and porthole, and the beam, keep their own)
 
 FLAT_WALL = ("panel", "lamp_rail", "crest", "porthole")      # indoor-wall-details: the makers of a thing flat on a wall
@@ -5970,7 +6030,7 @@ def low_bed_piece(out, w, d, colour=None):
 
 
 WALKED = "walked "      # rooms.rs WALKED: furniture on a cell one walks on
-MADE_KINDS = ("beam", "door", "doorway", "porthole", "firstaid", "stool", "office_desk", "pool", "conveyor", "fish_tank", "rail", "network")      # kinds no Let's Go part is asked for (room-kinds.json `made`)
+MADE_KINDS = ("beam", "door", "doorway", "porthole", "firstaid", "stool", "office_desk", "pool", "conveyor", "fish_tank", "rail", "network", "papers")      # kinds no Let's Go part is asked for (room-kinds.json `made`)
 
 
 def shipped_with(pin, kind):
@@ -7736,7 +7796,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             if how == "rug":      # the border's colour is the first cell's (a corner), the field's the middle one's
                 laid = next((p["cells"] for p in plans[name] if p["kind"] == kind), None)
                 field = cell_tone(proto, world.get(name), [middle_cell(laid)]) if laid else None
-            size, ys = maker(os.path.join(dest, file), bw, bd, **({"colour": tint} if how in COLOURED else {}), **({"picture": worn} if worn else {}), **({"centre": field} if field else {}), **({"badge": name} if how == "crest" else {}))
+            size, ys = maker(os.path.join(dest, file), bw, bd, **({"colour": tint} if how in COLOURED else {}), **({"picture": worn} if worn else {}), **({"centre": field} if field else {}), **({"badge": name} if how == "crest" else {}), **({"shades": machine_shades(lab_machine_picture(own, texdir))} if how == "lab_machine" else {}), **made_extra(rooms_data, name, kind))
             entry["pieces"][kind] = {"path": "letsgo/rooms/" + file, "source": "made:" + how,
                                      "found": ("made by rule (silph-fountains): the Silph lobby's pool, a basin and its water on each run of FireRed's cells" if how == "pool" else
                                                "made by rule (silph-desks-blocks): no room of Silph's has a desk to fill FireRed's table" if how == "office_desk" else
@@ -7761,7 +7821,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                     entry["pieces"][kind]["fitted"] = counter_runs(dest, file[:-4], runs, tint)
             if made_by_run(how, kind) and (how != "machine" or not frozen(name)) and any(p["kind"] == kind for p in plans[name]):
                 # (a work table is made for each run it stands on, as a counter is: one file laid on every run was a slab or a stub)
-                made_runs_of(entry["pieces"][kind], plans[name], kind, maker, dest, file[:-4], **({"colour": tint} if how in COLOURED else {}))
+                made_runs_of(entry["pieces"][kind], plans[name], kind, maker, dest, file[:-4], **({"colour": tint} if how in COLOURED else {}), **made_extra(rooms_data, name, kind))
             if kind == "counter" and recounts(room, frozen(name)):
                 counters = counter_bodies(plans[name], os.path.join(dest, os.path.basename(entry["pieces"][kind]["path"])), dest, file[:-4])
             # (a kind made run by run has no plain file: what is read is the file the entry names)
@@ -8015,6 +8075,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             bare = room_cover.bare_cells(fr, laid, entry, table["kinds"], dest, frozen(name))
             bare = {c: v for c, v in bare.items() if v[0] not in room_cover.NOT_FILLED}
             log(f"rooms: {name}: counter: its own ends and middle on each run: " + ", ".join(f"{v['want']} -> {v['size']}" for v in counters))
+        bare = {c: v for c, v in bare.items() if c not in left_to_own(rooms_data, name, plans[name])}
         entry["fill"] = [{"at": [c[0], c[1]], "kind": k, "h": round(min(entry["pieces"].get(k, {}).get("size", [0, 0.9])[1], 0.9), 3)} for c, (k, share) in sorted(bare.items())]
         if bare:
             log(f"rooms: {name}: {len(bare)} blocking cells the pieces leave open are covered by the room's own piece of their kind: {sorted(bare)}")
@@ -8410,7 +8471,7 @@ def quay_rail_piece(out, w, d, colour=None):
 
 
 MAKERS.update({"rug": rug_piece, "round_window": round_window_piece, "quay_rail": quay_rail_piece, "stairs_down": stairs_down_piece, "cabinet": cabinet_piece, "lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece, "plaque": plaque_piece, "menu_slips": menu_slips_piece, "slim_bin": slim_bin_piece, "book_table": book_table_piece, "plinth": plinth_piece, "console": console_piece, "table_computer": table_computer_piece, "game_box": game_box_piece, "rack": rack_piece, "network": network_machine_piece, "rail": rail_piece, "conveyor": conveyor_piece, "fish_tank": fish_tank_piece, "stove": stove_piece, "flower_vase": flower_vase_piece, "orb_lamp": orb_lamp_piece, "glass_screen": glass_screen_piece, "crest": crest_piece,
-               "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
+               "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "papers": papers_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
                "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "drum": drum_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece,
                "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "gold_grave": gold_grave_piece, "diary": diary_piece, "food": food_piece, "sign": sign_piece, "office_desk": office_desk_piece, "pool": pool_piece, "shelf": shelf_piece, "wall_lamp": wall_lamp_piece, "lamp_post": lamp_post_piece, "stair_panel": stair_panel_piece, "lift_house": lift_house_piece})
 
@@ -8430,6 +8491,21 @@ def made_how(rooms_data, name, kind):
         if r["map"] == name and r["kind"] == kind:
             return r["how"]
     return None
+
+
+def made_extra(rooms_data, name, kind):
+    """What a `made_by_rule` row tells its maker beside the size: `without`, the cells along a run it leaves empty."""
+    return {"without": tuple(r["without"]) for r in rooms_data.get("made_by_rule", []) if r["map"] == name and r["kind"] == kind and r.get("without")}
+
+
+def left_to_own(rooms_data, name, plan):
+    """The cells a `without` row leaves to the room's own thing: the game fills none of them with a copy of the made piece."""
+    out = set()
+    for p in plan:
+        skip = made_extra(rooms_data, name, p["kind"]).get("without", ())
+        cells = sorted(tuple(c) for c in p["cells"])
+        out |= {cells[i] for i in skip if i < len(cells)}
+    return out
 
 
 def piece_how(rooms_data, name, kind, made_by_how, info):
