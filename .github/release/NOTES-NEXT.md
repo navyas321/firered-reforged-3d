@@ -74,8 +74,13 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Faults we know of:**
 
-- Maps: In Fuchsia City a brown step lies across the paving in front of the Pokémon Center.
-- Maps: On the Sevii Islands a brown striped surface lies beside some cliffs, and water holes are cut in some lawns.
+- Maps: In Icefall Cave and Altering Cave thin see-through slabs stand beside the walls.
+- Maps: Icefall Cave's waterfalls are flat panels with brown gaps between them.
+- Maps: At the Lost Cave's entrance a ladder is drawn over RED's legs.
+- Maps: On Route 8 short posts and loose rails stand on the ground.
+- Maps: On some Sevii islands torn pieces of cliff and lawn hang over the ground.
+- Maps: In Fuchsia City a brown step lies across the paving in front of the Pokémon Center, with torn strips of dirt beside it.
+- Maps: On the Sevii Islands brown plank-striped surfaces lie beside cliffs, on lawns and along the far sea.
 - Maps: On Route 20 the far sea lies in layers with straight edges, some of them see-through.
 - Maps: Past some maps' edges the sea is a flat sheet with straight edges, as on Route 14.
 - Maps: At the gate houses of Routes 12 and 15 the roof and walls hang over RED.
@@ -123,7 +128,21 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: On Route 4 the sky shows through the floor in a gate's doorway.
 - Maps: In Cerulean City torn sheets of dirt lie over the steps by the water and beside the Pokémon Center.
 - Maps: On Route 4 a square dark pit and a torn slab of dirt lie in the path by a ledge row.
-- Maps: The end of the ledge row in Pewter City is torn: a brown slab, dirt over the paving and a dark slot.
+- Maps: The ends of ledge rows are torn in Pewter City and on Routes 1 and 22.
+- Maps: On Two Island white gaps run along the foot of the canal's bank.
+- Maps: On Route 24 the river bank by the bridge lies in torn layers at the water.
+- Maps: In the east of the Safari Zone rows of lime rock lumps stand beside the paths.
+- Maps: On Route 19 the shore is flat dark-green plates with black slits.
+- Maps: In Seafoam Islands B3F the floor is torn into plates with black holes, and grass-topped rocks stand in the ice.
+- Maps: A thin grass kerb lies across the road between Routes 17 and 18.
+- Maps: On Route 21 flat sand-coloured wedges stick out of the grass slabs in the sea.
+- Maps: In Saffron City a tower's glass front stands where a house should be, and a yellow beam crosses the view.
+- Maps: The Ember Spa's hot springs are flat blue sheets with no rim between tall flat walls.
+- Maps: On Treasure Beach a thin black slot runs along the sand's edge at the water.
+- Maps: Past Bond Bridge's edge a flat lime plain lies far out to the horizon.
+- Maps: Beside the Route 23 gate torn brown wedges lie on the ground.
+- Maps: In the caves made for the Sevii Islands and Seafoam B4F the walls show black slits, and thin slabs cross in front of RED.
+- Maps: In the Safari Zone a dark block stands in the building's doorway, and rails lie across one way out.
 - Maps: In Viridian Forest, tall trunks end flat against the sky, with no crowns.
 - Maps: At the gate house's door into Viridian Forest, a black slab stands between the camera and RED.
 - Maps: Silph Co.'s desks on 2F to 8F and the two grey tables on 10F are drawn as plain white blocks.
