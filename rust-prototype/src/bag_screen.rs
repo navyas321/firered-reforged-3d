@@ -352,6 +352,7 @@ fn use_escape_rope(session: &mut persistence::Session, sim: &super::Simulation, 
     let persistence::Session { data, state, .. } = session;
     match firered_native_prototype::escape::use_rope(data, &sim.world, &sim.game, state) {
         Ok(dest) => {
+            firered_native_prototype::quest_log_uses::queue_bag_use(&mut state.quest_events, id, super::quest_tell::map_sec(sim));
             let line = format!("{} used the {}.", state.player_name(), item_name(data, id));
             escape.begin(super::escape_scene::Begin { dest, line: Some(line), fly: false });
             true
@@ -686,6 +687,7 @@ pub(super) fn controls(
                     let player = session.state.player_name().to_string();
                     bag.mode = Mode::Message(repel_line(used, &player, &name));
                     if matches!(used, firered_native_prototype::item_use::RepelUse::Used { .. }) {
+                        firered_native_prototype::quest_log_uses::queue_bag_use(&mut session.state.quest_events, id, 0xFF);
                         super::sound_device::ask("item.repel");
                     }
                     break;
@@ -703,6 +705,7 @@ pub(super) fn controls(
                     };
                     bag.mode = Mode::Message(poke_flute_line(&session.data, woke));
                     if woke {
+                        firered_native_prototype::quest_log_uses::queue_bag_use(&mut session.state.quest_events, id, 0xFF);
                         super::sound_device::ask("item.flute");
                     }
                     break;
@@ -722,6 +725,7 @@ pub(super) fn controls(
                     firered_native_prototype::item_use::use_rest(data, state, id)
                 };
                 if let Some((line, flute)) = used {
+                    firered_native_prototype::quest_log_uses::queue_bag_use(&mut session.state.quest_events, id, 0xFF);
                     if flute {
                         super::sound_device::ask("item.flute");
                     }
@@ -733,6 +737,8 @@ pub(super) fn controls(
         // The COIN CASE (FieldUseFunc_CoinCase): the coins the player holds, said in the BAG, which stays open.
         if press == Press::Confirm && matches!(&bag.mode, Mode::Actions(i) if actions_for(bag.pocket, bag.registered_here)[*i] == Action::Use) {
             if current.is_some_and(|(id, _)| session.data.ids.get("ITEM_COIN_CASE") == Some(&id)) {
+                let case = session.data.ids["ITEM_COIN_CASE"];
+                firered_native_prototype::quest_log_uses::queue_bag_use(&mut session.state.quest_events, case, 0xFF);
                 bag.mode = Mode::Message(coin_case_line(session.state.coins));
                 break;
             }
@@ -742,6 +748,9 @@ pub(super) fn controls(
         if press == Press::Confirm && matches!(&bag.mode, Mode::Actions(i) if actions_for(bag.pocket, bag.registered_here)[*i] == Action::Use) {
             let fame_use = current.is_some_and(|(id, _)| session.data.items.get(&id).and_then(|i| i.fields.get("fieldUseFunc")).and_then(|v| v.as_str()) == Some("FieldUseFunc_FameChecker"));
             if fame_use {
+                if let Some((id, _)) = current {
+                    firered_native_prototype::quest_log_uses::queue_bag_use(&mut session.state.quest_events, id, 0xFF);
+                }
                 fame.begin(true);
                 bag.hidden = true;
                 bag.mode = Mode::List;

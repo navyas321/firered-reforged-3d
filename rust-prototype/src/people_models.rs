@@ -284,11 +284,30 @@ impl Table {
     /// other comes back as it is. A value the table has no row for stays the variable picture (the stand-in).
     pub fn resolve(&self, graphics: &str, var: impl Fn(u16) -> Option<u16>) -> String {
         if let Some(Some(id)) = self.row(graphics).map(|r| r.variable.as_deref().and_then(variable_id)) {
-            if let Some(picture) = var(id).and_then(|v| self.picture(v)) {
+            // A variable still 0 was set by no script yet (0 is RED's own number): the map's first choice stands (`on_map`).
+            if let Some(picture) = var(id).filter(|v| *v != 0).and_then(|v| self.picture(v)) {
                 return picture;
             }
         }
         graphics.to_owned()
+    }
+    /// BUG-48770138: a variable picture nothing has resolved (free play runs no map script; a story game before the script ran) is
+    /// drawn as the first picture the map's own script sets, never as the stand-in; any other picture comes back as it is.
+    pub fn on_map(&self, map: &str, graphics: &str) -> String {
+        if self.row(graphics).is_some_and(|r| r.variable.is_some()) {
+            return format!("{PREFIX}{}", first_choice(map));
+        }
+        graphics.to_owned()
+    }
+}
+/// The first `setvar VAR_OBJ_GFX_ID_n` of the map's scripts (data/maps/<map>/scripts.inc). The Trainer Tower's and the Seven Island
+/// house's pictures are set by FireRed's C code (trainer_tower.c), so their scripts have none: a youngster.
+fn first_choice(map: &str) -> &'static str {
+    match map {
+        "viridian" => "OLD_MAN_1",
+        "fuchsia" => "OMANYTE",
+        "birth_island_exterior" => "DEOXYS_N",
+        _ => "YOUNGSTER",
     }
 }
 /// How far a Pokemon may be nudged off the middle of its cell, in cells: it stays inside the cell it stands on.
@@ -374,6 +393,26 @@ pub fn doll_scale(foot: Option<[f32; 3]>, height: f32) -> f32 {
     let largest = (2. * half).max(behind + ahead).max(height);
     if largest > DOLL_SIZE { DOLL_SIZE / largest } else { 1. }
 }
+/// seel-in-armchair: how large a Pokemon on a seat is drawn: its largest measure on the floor fits SEAT_SHARE of the seat piece's
+/// width, between its arms. The Fan Club's SEEL stood through the chair at its full size.
+pub const SEAT_SHARE: f32 = 0.8;
+pub fn seat_scale(foot: Option<[f32; 3]>, width: f32) -> f32 {
+    let [half, behind, ahead] = foot.unwrap_or([0., 0., 0.]);
+    let largest = (2. * half).max(behind + ahead);
+    if largest > SEAT_SHARE * width { SEAT_SHARE * width / largest } else { 1. }
+}
+#[cfg(test)]
+mod seat_tests {
+    #[test]
+    fn a_big_pokemon_is_drawn_between_the_seats_arms_and_a_small_one_as_it_is() {
+        let t = super::table();
+        let seel = t.row("OBJ_EVENT_GFX_SEEL").and_then(|r| r.foot);
+        let s = super::seat_scale(seel, 0.871);
+        assert!(s < 1. && (seel.map_or(0., |[h, b, a]| (2. * h).max(b + a)) * s - super::SEAT_SHARE * 0.871).abs() < 1e-4, "{s}");
+        assert_eq!(super::seat_scale(Some([0.2, 0.2, 0.2]), 0.871), 1.);
+    }
+}
+
 /// How a thing or a Pokemon placed as an object is drawn: the decision, apart from the drawing (presentation.rs carries it out).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Plan {
@@ -530,6 +569,37 @@ mod tests {
             }
         }
         out
+    }
+
+    /// BUG-48770138: the BLOCK PERSON stood in Fuchsia's pond for the fossil Pokemon. On every map, every variable picture that
+    /// nothing has set is a picture with a row of its own, one of those the map's scripts set where they set any.
+    #[test]
+    fn an_unset_variable_picture_is_the_maps_own_first_choice() {
+        let t = table();
+        let (actors, scripts) = (Actors::source(), Scripts::source());
+        let set = variable_values(&actors, &scripts);
+        let mut seen = 0;
+        for (id, m) in &actors.maps {
+            let prefix = m.script.trim_end_matches("MapScripts");
+            for o in &m.objects {
+                if !t.row(&o.graphics).is_some_and(|r| r.variable.is_some()) {
+                    continue;
+                }
+                seen += 1;
+                for unset in [None, Some(0)] {
+                    let drawn = t.on_map(id, &t.resolve(&o.graphics, |_| unset));
+                    assert!(t.row(&drawn).is_some_and(|r| r.variable.is_none()), "{id}: {drawn}");
+                    let own: Vec<u16> = set.iter().filter(|(_, _, label)| label.starts_with(prefix)).map(|(_, value, _)| *value).collect();
+                    assert!(own.is_empty() || own.contains(&t.number(&drawn).unwrap_or(0)), "{id}: {drawn} is none of {own:?}");
+                }
+            }
+        }
+        assert!(seen >= 36, "{seen}");
+        assert_eq!(t.on_map("fuchsia", "OBJ_EVENT_GFX_VAR_0"), "OBJ_EVENT_GFX_OMANYTE");
+        let world = crate::World::load(&crate::game_data("world.json")).unwrap();
+        for m in &world.maps {
+            assert!(m.npcs.iter().all(|n| !n.graphics.starts_with("OBJ_EVENT_GFX_VAR_")), "{}", m.id);
+        }
     }
 
     /// Test 1 (PM-1): no placed object on the game's maps is drawn as the stand-in, given every model the table

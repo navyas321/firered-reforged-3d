@@ -50,7 +50,7 @@ def test_a_cell_the_maps_sign_was_set_on_takes_no_second_one():
     import import_letsgo_field as imp
     src = open(imp.__file__, encoding='utf-8').read()
     held = src.index("for s in report['signs']:      # OWN-SIGN")
-    assert held < src.index("heights['fill'] = area_rules.fill(")
+    assert held < src.index("heights['fill'] = area_rules.cave_fill_left(cave, area_rules.fill(")
 
 
 def test_a_bush_cell_takes_the_made_bush_and_no_rock():
