@@ -3280,7 +3280,7 @@ mod tests {
                 std::fs::write(dir.join(super::GAME_EXE), b"exe").unwrap();
                 std::fs::write(dir.join("setup-log.txt"), "the older log").unwrap();
             }
-            let mut cx = super::Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
+            let mut cx = super::Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
             super::prepare_folder(&dir, &mut cx, 2, std::time::Duration::from_millis(5)).unwrap();
             drop(cx);
             let log = std::fs::read_to_string(dir.join("setup-log.txt")).unwrap();
@@ -3306,7 +3306,7 @@ mod tests {
         let exe = dir.join(super::GAME_EXE);
         std::fs::write(&exe, b"exe").unwrap();
         let _holder = std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(&exe).unwrap();
-        let mut cx = super::Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
+        let mut cx = super::Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
         let err = super::prepare_folder(&dir, &mut cx, 3, std::time::Duration::from_millis(5)).unwrap_err();
         drop(cx);
         assert!(err.contains("is running"), "{err}");
