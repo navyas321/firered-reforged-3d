@@ -180,7 +180,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Faults we know of:**
 
-- Maps: In Cerulean City a hollow brown frame stands across the fence east of the Gym.
+- Maps: In Cerulean City an empty flower planter stands across the fence east of the Gym.
 - Maps: In Cerulean City a house with no door, near the north fence, is drawn as a block of rock mounds.
 - Maps: On Route 4 the sky shows through the floor in a gate's doorway.
 - Maps: In Cerulean City torn sheets of dirt lie over the steps by the water and beside the Pokémon Center.
