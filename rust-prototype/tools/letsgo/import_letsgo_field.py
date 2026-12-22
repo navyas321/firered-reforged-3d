@@ -962,6 +962,13 @@ def in_ledge_jump(cells, px, pz):
     return False
 
 
+def ledge_jump_cells(fm):
+    """route4-ledge-again (BUG-2da18907, BUG-247379e8): the ledge cells whose jump zone keeps Let's Go's own face picture (R24 F3): the S-16 re-skin of the steep triangles over a cell one
+    walks on (`flat`) leaves a ledge's face alone wherever it stands along the jump. A drop's face stands half over the cell it is jumped onto, which one walks on: on a map without the
+    `north` flag (Route 4) that half took the ground's picture, and the face read as a tan slab with a lip and no drop (1.3.1's route4-wedge-9-10, row z = 7, x 3 to 7). Every map's."""
+    return ledge_cells(fm)
+
+
 def ledge_drops(fm, res, grid):
     """R24: {(x, z): (the ground at the ledge cell's middle, at the middle of the cell it is jumped onto)} for every ledge cell (`ledge_cells`)."""
     return {(x, z): (terrain.sample(res, grid, x, z), terrain.sample(res, grid, x + d[0], z + d[1])) for x, z, d in ledge_cells(fm)}
@@ -5472,7 +5479,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 if scenery_kinds.is_encounter_grass(name):
                     grass_have.add(area_rules.cell_of(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3))
     kit_grass = area_rules.kit_grass(g_cells, grass_have, cave)
-    jump_cells = ledge_cells(fm) if north else []   # R24 (F3): the ledges whose faces keep their picture
+    jump_cells = ledge_jump_cells(fm)   # R24 (F3), route4-ledge-again: the ledges whose faces keep their picture (every map's, not only the `north` ones')
     faces_before = set()   # S-16: the cells one walks on that wore a cliff's face picture before it was taken off
     # C39: the standing pieces are set down on the ground as it is written. On FireRed's ground the ponds' beds (S-17, below) lower it under
     # the water cells after the scenes are made, so the same beds are lowered here, into the grid the feet are measured on (checked equal below).
@@ -5811,7 +5818,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             if tn > 0.65:
                 return bent and cave        # MC-12: a terraced cave's up-facing cliff top takes the floor's picture (no cream lip)
             cell = area_rules.cell_of(c[0] * s + tx, c[1] * s + tz)
-            if north and in_ledge_jump(jump_cells, c[0] * s + tx, c[1] * s + tz):
+            if in_ledge_jump(jump_cells, c[0] * s + tx, c[1] * s + tz):
                 return False                # R24 (F3): Let's Go's own face of a ledge keeps its picture, wherever it stands along the jump
             if area_rules.walkable(fm, *cell) and fm['tiles'][cell[1]][cell[0]] != 'L':
                 faces_before.add(cell)
