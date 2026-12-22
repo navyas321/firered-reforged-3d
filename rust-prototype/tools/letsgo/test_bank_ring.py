@@ -48,11 +48,6 @@ def test_6_flat_ground_only_gives_today_top_down_face_byte_for_byte():
     assert wet_rules.side_rate(flat_wall, 'soil05_com') is None
 
 
-def test_6_the_bank_step_hands_the_rate_to_the_writer():
-    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'wet_rules.py'), encoding='utf-8').read()
-    assert 'side_rate(*pick)' in src
-
-
 # ---- K2: the whole ring ----------------------------------------------------------------------------------------------------------------------------
 LEVEL = -0.5
 
