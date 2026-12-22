@@ -3850,6 +3850,20 @@ def area_things(models, row):
     return _AREA_THINGS[key]
 
 
+def sunken_holes(mid, fm, grid, holes, res, bridge_cells, entries, out, log):
+    """route23-sign-hole: at a sign's seat, a sample the map's written scenes draw only well under its walking height, beside one the game draws, is a square pit
+    (Route 23's sign at the gate): `holes` with those samples added (terrain.sunken_samples). Only a sign's cell: elsewhere a low patch can be a cliff's foot,
+    which game ground at the walking height would cover. Outdoor maps drawn from the models only."""
+    faces = [(mat, tri) for e in entries if not e.get('building')
+             for _, mat, tri in world_fit.glb_triangles(os.path.join(out, os.path.basename(e['path'])), materials=True)]
+    signs = {tuple(s['at']) for s in fm.get('signs', [])} | {tuple(p['at']) for p in fm.get('props', []) if p.get('kind') == 'sign'}
+    sunk = terrain.sunken_samples(grid, holes, faces, res, lambda x, z: (x, z) in signs and fm['tiles'][z][x] != 'W' and (x, z) not in bridge_cells)
+    if not sunk:
+        return holes
+    log(f'{mid}: {len(sunk)} sample(s) drawn only under their walking height beside a hole, drawn by the game: cells {sorted({(i // res, j // res) for i, j in sunk})[:12]}')
+    return [[v or (i, j) in sunk for i, v in enumerate(row)] for j, row in enumerate(holes)]
+
+
 def ground_cut_holes(md_list, mark_holes, walk_holes):
     """The samples (i, j) that are a hole only by a rule of the ground (rule D's marked samples, rule W's walk holes) and where no model has a hole
     of its own: the game draws the ground there, Let's Go's is there (the lane census asks for ground the MODEL lacks, `lane_census` `drawn`)."""
@@ -6191,6 +6205,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             if ft:
                 heights['floor_tint'] = ft
                 break
+    if holes is not None and not firered and not cave:
+        holes = sunken_holes(mid, fm, grid, holes, res, bridge_cells, entries_out, out, log)
     if holes is not None:
         heights['holes'] = [''.join('1' if v else '0' for v in row) for row in holes]
         log(mid, 'ground missing from the model at', sum(r.count('1') for r in heights['holes']), 'samples (drawn by the game)')

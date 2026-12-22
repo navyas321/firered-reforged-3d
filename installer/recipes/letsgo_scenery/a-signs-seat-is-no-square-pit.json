@@ -1,0 +1,10 @@
+{
+  "id": "a-signs-seat-is-no-square-pit",
+  "areas": [
+    "route23",
+    "viridian"
+  ],
+  "changes": "Where a sign stands on ground Let's Go draws well under the walking height, beside ground the game draws at that height, the game draws the sign's cell too",
+  "gains": "No square dirt pit under the signs at the north end of Route 23 and in Viridian City",
+  "at": "1.3.3"
+}
