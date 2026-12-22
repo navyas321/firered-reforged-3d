@@ -7944,8 +7944,16 @@ def make_exterior(mid, models, out):
     # Every cell the neighbour's model draws: the game draws no kit ground on them (what lies between the model's pieces there is the harbour's sea).
     heights['neighbour'] = sorted([list(cell) for cell in drawn_cells])
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
-    return dict(scenes=extra + [ship], overlay=False, heights='letsgo/%s_height.json' % mid, sea_edges=['down', 'left', 'right', 'up'],
-                fit=dict(buildings=[]), models=[dict(model=r['model'], area=r['area'], root=row['root'], band=None, how='the harbour of ' + spec['like'] + ' moved by the two maps warps') for r in plan()[spec['like']][:1]])
+    entry = dict(scenes=extra + [ship], overlay=False, heights='letsgo/%s_height.json' % mid, sea_edges=['down', 'left', 'right', 'up'],
+                 fit=dict(buildings=[]), models=[dict(model=r['model'], area=r['area'], root=row['root'], band=None, how='the harbour of ' + spec['like'] + ' moved by the two maps warps') for r in plan()[spec['like']][:1]])
+    return harbour_one_sea(out, entry, fm, maps, mid)
+
+
+def harbour_one_sea(out, entry, fm, maps, mid, log=print):
+    """one-sea (BUG-18d92d0a): a harbour is under the game's one sheet as every sea map is, after every step that reads its sea file is done (the
+    donor's sea ended in a straight edge past the dock, and its waves lay as frames beside the sheet). Returns the entry."""
+    one_sea_files.apply(out, entry, fm, maps, log=log, mid=mid)
+    return entry
 
 
 def sevii_made(maps):
