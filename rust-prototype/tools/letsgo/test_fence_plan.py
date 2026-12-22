@@ -125,3 +125,13 @@ def test_a_donor_is_a_post_and_one_span_cut_at_the_post_middles():
     assert sorted(round(v[0], 3) for v in d['post'][0]) == [-0.1, 0.0, 0.1], 'the post about its own foot'
     panel = F.donor_from([((2.0, 0.0, 3.0), (4.0, 0.0, 3.0), (4.0, 0.4, 3.0))])
     assert panel['post'] == [] and panel['length'] == 2.0
+
+
+def test_the_row_names_a_map_only_where_the_plan_changes_what_it_shows():
+    import fence_plan_maps as M
+    fm = fm_of(['XXXXXXXX', 'XFFFXXXX', 'XXXXXXXX'])
+    served = [rail('a', 0.6, 3.4, 1.0)]
+    assert M.changes(fm, served, set()) == []
+    assert M.changes(fm, served, {(2, 1)}) == ['cell in the walls file']
+    assert M.changes(fm, [], set()) == ['made run']
+    assert M.changes(fm_of(['XXXX', 'XXXX']), [], set()) == []
