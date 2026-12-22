@@ -104,7 +104,7 @@ def test_a_way_down_has_whole_sides_and_solid_steps(tmp_path):
     tops = {round(v[1], 3) for t in tris for v in t if all(abs(w[1] - v[1]) < 1e-4 for w in t) and abs(v[0]) < half - 0.05}
     assert len([y for y in tops if low + 0.01 < y < 0]) >= 3, 'steps'
     for t in tris:      # no floating slab: every upright face of a step reaches the flight's bottom
-        if all(abs(v[0]) < half - 0.05 for v in t) and max(v[1] for v in t) - min(v[1] for v in t) > 1e-4:
+        if all(abs(v[0]) < half - 0.05 for v in t) and max(v[1] for v in t) - min(v[1] for v in t) > rooms.BEVEL + 1e-4:      # (a cut top edge is no face of its own)
             assert min(v[1] for v in t) <= low + 1e-3, t
 
 
