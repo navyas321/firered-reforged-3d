@@ -2116,6 +2116,16 @@ pub(super) fn animate_water(art: Option<Res<Art>>, mut materials: ResMut<Assets<
     }
 }
 
+/// The upper part of a near-wall run (rooms::near_wall_runs), which also goes while it stands south of RED for a camera south of him.
+#[derive(Component)]
+pub(super) struct NearWall;
+
+/// review-1700 M3: a near wall never hides more than the wall RED stands behind: from a camera south of him every run that reaches south of him
+/// is cut, wherever along the wall it stands (the line from the eye to his head meets only the run behind him).
+pub(super) fn near_wall_cut(run: &firered_native_prototype::rooms::Rect, eye: Vec3, head: Vec3) -> bool {
+    eye.z > head.z + 0.5 && run.hi[1] > head.z + 0.01
+}
+
 /// A water vertex's colour: bright and see-through where it touches land (the shore band), deeper and darker out in the water.
 /// `wet` says whether a cell (as a vertex's three neighbours) is water of this body.
 /// How far (in tiles) the point `(px, pz)` of the water cell `(x, z)` is from the nearest land cell around it (a cell is a unit square on its
@@ -4135,13 +4145,13 @@ pub(super) fn footprint(at: Vec3, size: Vec3) -> firered_native_prototype::rooms
     firered_native_prototype::rooms::Rect { lo: [at.x - size.x / 2., at.z - size.z / 2.], hi: [at.x + size.x / 2., at.z + size.z / 2.] }
 }
 /// D-861: each frame the walls of a built room that stand between the camera and RED (`cut_walls`) are hidden, the others shown.
-pub(super) fn cut_wall_view(p: Res<Preferences>, s: Res<Simulation>, camera: Query<&GlobalTransform, With<SceneCamera>>, mut walls: Query<(&CutWall, &mut Visibility)>) {
+pub(super) fn cut_wall_view(p: Res<Preferences>, s: Res<Simulation>, camera: Query<&GlobalTransform, With<SceneCamera>>, mut walls: Query<(&CutWall, Option<&NearWall>, &mut Visibility)>) {
     let Some(eye) = camera.iter().next().map(|t| t.translation()) else { return };
     let head = s.displayed + Vec3::Y * 1.15;
-    let rects: Vec<_> = walls.iter().map(|(w, _)| w.rect).collect();
+    let rects: Vec<_> = walls.iter().map(|(w, _, _)| w.rect).collect();
     let cut = if p.third_person { cut_walls(&rects, eye, head) } else { vec![false; rects.len()] };
-    for ((_, mut v), hide) in walls.iter_mut().zip(cut) {
-        let want = if hide { Visibility::Hidden } else { Visibility::Inherited };
+    for ((w, near, mut v), hide) in walls.iter_mut().zip(cut) {
+        let want = if hide || (p.third_person && near.is_some() && near_wall_cut(&w.rect, eye, head)) { Visibility::Hidden } else { Visibility::Inherited };
         if *v != want {
             *v = want;
         }
@@ -4412,7 +4422,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         let mut upper = Quads { rows: look.wall_rows, ..Default::default() };
         upper.upper(run, firered_native_prototype::rooms::WALL_LOW, WALL_HIGH, look.wall.1);
         if let Some(e) = upper.spawn(c, meshes, look.wall.0.clone()) {
-            c.entity(e).insert(CutWall { rect: in_world(run) });
+            c.entity(e).insert((CutWall { rect: in_world(run) }, NearWall));
         }
     }
     let with_wall: std::collections::HashSet<usize> = foot.iter().flatten().copied().collect();
@@ -8997,6 +9007,34 @@ mod tests {
 
     /// The four ways the map tour turns the camera (ride_smoke's VIEWS n, e, s, w: the camera south, east, north and west of RED).
     const TOUR_ANGLES: [(&str, f32); 4] = [("n", 0.), ("e", std::f32::consts::FRAC_PI_2), ("s", std::f32::consts::PI), ("w", 3. * std::f32::consts::FRAC_PI_2)];
+
+    /// review-1700 M3: with the camera south of him, no near-wall part left standing hides a floor cell from the eye, wherever in any room RED stands.
+    #[test]
+    fn a_near_wall_hides_no_floor_from_any_cell_he_stands_on() {
+        use firered_native_prototype::rooms;
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut hiding = Vec::new();
+        for m in world.maps.iter().filter(|m| rooms::built(m)) {
+            let plan = rooms::plan(m);
+            let runs = rooms::near_wall_runs(m, &plan, &rooms::drawn_walls(m, &plan));
+            if runs.is_empty() {
+                continue;
+            }
+            let (_, eye, head) = room_view(&world, &m.id, m.spawn, 0.);
+            let off = eye - head;
+            let mut most = 0;
+            for red in &plan.floor {
+                let head = Vec3::new(red.0 as f32, head.y, red.1 as f32);
+                let eye = head + off;
+                let standing: Vec<_> = runs.iter().filter(|r| !super::near_wall_cut(r, eye, head)).map(|r| (*r, rooms::WALL_HIGH)).collect();
+                most = most.max(plan.floor.iter().filter(|c| hidden_by(&standing, eye, Vec3::new(c.0 as f32, 0.6, c.1 as f32))).count());
+            }
+            if most > 0 {
+                hiding.push((m.source.clone(), most));
+            }
+        }
+        assert!(hiding.is_empty(), "{} rooms where a near wall hides floor: {hiding:?}", hiding.len());
+    }
 
     /// BUG-2eaf883f, BUG-4d402d6b and BUG-ded6b030 (the 12-09 map tour): turned to a wall, the camera keeps its orbit (D-861) and stands past
     /// that wall, and the picture was one wall face: the Cerulean Center's 2F and the Copycat's house turned west (the tour's "w"), the Safari
