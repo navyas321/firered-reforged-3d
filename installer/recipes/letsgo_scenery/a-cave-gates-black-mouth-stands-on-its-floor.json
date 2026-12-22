@@ -1,0 +1,18 @@
+{
+  "id": "a-cave-gates-black-mouth-stands-on-its-floor",
+  "areas": [
+    "route2",
+    "route4",
+    "route10",
+    "route11",
+    "route23",
+    "cerulean",
+    "bond_bridge",
+    "kindle_road",
+    "three_isle_port",
+    "ruin_valley"
+  ],
+  "changes": "The black mouth of a cave gate is placed at the gate's own height, not under the floor",
+  "gains": "no sky through the floor in the cave doorways on Route 4 and elsewhere",
+  "at": "1.3.3"
+}
