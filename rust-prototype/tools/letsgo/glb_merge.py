@@ -1,6 +1,6 @@
 """One glTF binary from several, each placed at given points (SF-6: every fill of a map in one scene).
 
-merge([(source.glb, [(x, y, z[, scale]), ...]), ...], out.glb): each source's meshes stand at each of its points (scaled
+merge([(source.glb, [(x, y, z[, scale[, rotation]]), ...]), ...], out.glb): each source's meshes stand at each of its points (scaled
 about its origin by the point's scale: one number, or three for x, y, z); meshes, materials and pictures are written once (pictures shared by their bytes), and
 of each source's nodes only those that hold a mesh, or lead to one, are kept. Texture numbers in a material's Let's Go extras
 (gf2glb.lg_extras: `tex`, `cloud`) are renumbered with the rest.
@@ -324,6 +324,8 @@ def merge(sources, path):
             scale = list(k) if isinstance(k, (tuple, list)) else [k, k, k]
             if scale != [1.0, 1.0, 1.0]:
                 node['scale'] = scale
+            if len(pt) > 4:      # fences-one-rule: a fence's span turned onto its line (a quaternion; glTF applies the scale first)
+                node['rotation'] = list(pt[4])
             out.j['nodes'].append(node)
             out.j['scenes'][0]['nodes'].append(len(out.j['nodes']) - 1)
             nodes_of[-1].append(len(out.j['nodes']) - 1)

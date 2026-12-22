@@ -1,0 +1,7 @@
+{
+  "id": "a-towers-back-has-its-windows",
+  "areas": ["saffron"],
+  "changes": "The tall building in Saffron was a blank grey block seen from Route 5. Its back now has the window rows of its own side.",
+  "gains": "windows on the back of the tall building in Saffron",
+  "at": "1.4.0"
+}

@@ -52,12 +52,11 @@ def test_houses_side_by_side_are_a_house_each():
     assert [e['doorless'] for e in step(fm)[0]] == [(8, 11, 5, 7), (12, 15, 5, 7)]
 
 
-def test_the_copy_is_the_row_house_else_the_nearest_own_house():
+def test_the_copy_is_the_nearest_own_house():
     entry = doorless_houses.entry_of((8, 11, 5, 7))
     own = {(2.0, 4.0): 'own'}
-    assert doorless_houses.source(entry, [DOOR], own, lambda *a: 'row') == 'row'
-    assert doorless_houses.source(entry, [DOOR], own, lambda *a: None) == 'own'
-    assert doorless_houses.source(entry, [DOOR], {}, lambda *a: None) is None
+    assert doorless_houses.source(entry, [DOOR], own) == 'own'
+    assert doorless_houses.source(entry, [DOOR], {}) is None
 
 
 def test_a_block_no_house_fits_keeps_its_fill():

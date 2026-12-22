@@ -1223,7 +1223,7 @@ pub(super) fn fade_made_rock(
     mut cache: Local<HashMap<AssetId<StandardMaterial>, Handle<FieldMaterial>>>,
 ) {
     for (entity, material, name, mesh) in &meshes {
-        if !is_made_rock(&name.0) {
+        if !is_made_rock(&name.0) && !firered_native_prototype::cutaway::made_roof(&name.0) {
             continue;
         }
         // (a file made before the row carries no ground: its rock is thinned as before)

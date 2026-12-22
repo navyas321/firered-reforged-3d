@@ -171,6 +171,7 @@ pub(super) fn fit(
             continue;
         };
         // Every fence and sign mesh under this root; wait until the scene is there and measured.
+        let planned = scenery.heights.get(&map.id).is_some_and(|h| h.fences_planned);
         let mut found = Vec::new();
         let mut stack = vec![root];
         let mut any_mesh = false;
@@ -181,7 +182,7 @@ pub(super) fn fit(
             }
             if let Ok((name, at, local, aabb, parent)) = parts.get(e) {
                 any_mesh = true;
-                let fence = name.as_str().contains("|fence");
+                let fence = name.as_str().contains("|fence") && !planned;      // fences-one-rule: a planned map's fences stand where the import laid them
                 let sign = name.as_str().contains("signboard");
                 if fence || sign {
                     match aabb {

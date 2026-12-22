@@ -1,0 +1,31 @@
+{
+  "id": "made-bushes-are-smooth",
+  "areas": [
+    "bond_bridge",
+    "celadon",
+    "cerulean",
+    "fuchsia",
+    "green_path",
+    "pewter",
+    "resort_gorgeous",
+    "route10",
+    "route12",
+    "route16",
+    "route18",
+    "route22",
+    "route23",
+    "route25",
+    "safari_zone_center",
+    "safari_zone_east",
+    "safari_zone_north",
+    "safari_zone_west",
+    "three_island",
+    "two_island",
+    "vermilion",
+    "viridian",
+    "water_path"
+  ],
+  "changes": "The round bush the game makes itself read as a stack of dark cubes: it is one smooth rounded bush",
+  "gains": "round bushes",
+  "at": "1.4.0"
+}
