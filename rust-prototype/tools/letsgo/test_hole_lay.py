@@ -226,3 +226,15 @@ def test_the_importer_lays_by_cell_and_eases_the_edge_against_the_hole_that_stay
     body = src[a:src.index('def stairs_cells')]
     assert 'lay_holes(cut_mark, info, grid, hole_never(md, fm, w, h, res, cut_mark, walk_holes), res=res)' in body
     assert 'hole_lay.inside(laid, res, x * s + tx, z * s + tz, hole=staying)' in body
+
+
+def test_the_cell_by_cell_row_names_only_table_maps_that_are_not_caves_and_includes_route_14():
+    import json
+    import import_letsgo_field as ilf
+    row = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
+                       'a-hole-with-a-cell-the-rules-cannot-lay-is-laid-cell-by-cell.json')
+    j = json.load(open(row, encoding='utf-8'))
+    assert j['at'] == '1.3.2' and 'route14' in j['areas'] and j['areas'] == sorted(j['areas'])
+    rows = ilf.plan()
+    for m in j['areas']:
+        assert m in ilf.MAPS and m in rows and not any(r['cave'] for r in rows[m]), m
