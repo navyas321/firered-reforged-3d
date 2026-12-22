@@ -2007,8 +2007,12 @@ def bare_trunk(t, fm, ground, lift=None, thing_dy=None):
 CARD_TRIANGLES = 8       # BUG-70e70b97: the most triangles of one leaf card (a folded quad has four); a joined group above it is a crown surface
 
 
+WELD = 0.01      # metres
+
+
 def _vertex_groups(tris):
-    """For each triangle (tiles) the index of its vertex-joined group: triangles that share a corner (to a tenth of a millimetre) are one group."""
+    """For each triangle (tiles) the index of its vertex-joined group: triangles that share a corner (to WELD, a centimetre: an exporter's open weld
+    leaves faces a few millimetres apart, and a cut by group must not tear such a piece at its rim) are one group."""
     parent = {}
 
     def find(a):
@@ -2016,10 +2020,20 @@ def _vertex_groups(tris):
             parent[a] = parent[parent[a]]
             a = parent[a]
         return a
-    keys = [[(round(v[0], 4), round(v[1], 4), round(v[2], 4)) for v in tri] for tri in tris]
+    keys = [[(round(v[0] / WELD), round(v[1] / WELD), round(v[2] / WELD)) for v in tri] for tri in tris]
+    seen = set()
     for ks in keys:
         for k in ks[1:]:
             parent[find(k)] = find(ks[0])
+        for k in ks:
+            if k in seen:
+                continue
+            seen.add(k)
+            for dx in (-1, 0, 1):          # a corner on the edge of a bin joins the neighbour bin's
+                for dy in (-1, 0, 1):
+                    for dz in (-1, 0, 1):
+                        if (dx or dy or dz) and (k[0] + dx, k[1] + dy, k[2] + dz) in parent:
+                            parent[find(k)] = find((k[0] + dx, k[1] + dy, k[2] + dz))
     return [find(ks[0]) for ks in keys]
 
 
