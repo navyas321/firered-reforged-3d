@@ -91,6 +91,15 @@ def test_a_flat_sheet_is_no_window():
     assert R.window_with_frame(sheet, 1) is None
 
 
+def test_an_animated_machine_is_taken_with_its_body():
+    """BUG-c0f42b3f: Silph Co.'s machine_anm_03 is panes and a moving picture; its body is machine_body_03 at the same spot."""
+    panes = box_tris(0, 0.0, 100.0, 50.0, 100.0, 0.0, 100.0)
+    body = box_tris(1, 0.0, 100.0, 0.0, 120.0, 0.0, 100.0)
+    mdl = model([("machine_anm_03", 0, panes), ("machine_body_03", 0, body), ("machine_body_04", 0, body)], ["glass02", "machine04"])
+    assert R.body_of(mdl, [1]) == body
+    assert R.body_of(mdl, [1, 2]) == [] and R.body_of(mdl, [3]) == []
+
+
 def test_a_pane_whose_picture_is_only_its_animation_is_passed_over(tmp_path):
     two = box_tris(0, 0.0, 100.0, 0.0, 100.0, 0.0, 1.0)[:2]
     mdl = model([("monitor_pic", 0, two)], ["screen01"])

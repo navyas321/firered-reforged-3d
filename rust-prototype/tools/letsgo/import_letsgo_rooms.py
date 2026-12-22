@@ -2083,6 +2083,21 @@ def window_with_frame(mdl, bone):
     return part if part is not None and part >= 0 and has_frame(part) and mdl.name(part) != mdl.m["bones"][0]["name"] else None
 
 
+def body_of(mdl, bones):
+    """BUG-c0f42b3f (machines-loose-panels): Let's Go draws an animated machine as two parts side by side, `<name>_anm_<n>` (the panes and the moving picture) and
+    `<name>_body_<n>` (what holds them): taken alone, the first stands as loose curved glass. The triangles of the bodies the taken parts lack."""
+    out = []
+    by_name = {b["name"]: i for i, b in enumerate(mdl.m["bones"])}
+    for b in bones:
+        if b in mdl.objects:
+            continue
+        m = re.fullmatch(r"(.+)_anm_(\d+)", mdl.m["bones"][b]["name"])
+        body = by_name.get(f"{m[1]}_body_{m[2]}") if m else None
+        if body is not None and body not in bones:
+            out += mdl.triangles([body])
+    return out
+
+
 def made(mdl, bones, stairs, tris_wanted=True, leave=()):
     """RC-11n, the one place the importer decides how a part is made: its triangles (stairs without their home
     room's wall, RC-16b), their extent, and the quarter turns that make its front (stairs: its entry) look south.
@@ -2095,6 +2110,7 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
         tris = mdl.triangles(bones, drop + tuple(leave))
         if not stairs:
             tris += with_glass(mdl, bones)     # G18: the glass beside the frame
+            tris += body_of(mdl, bones)        # an animated machine stands on its body
             tris = without_tray_sheets(tris, lambda m: material_name(mdl, m))
             tris = without_foreign_paper(tris, lambda m: material_name(mdl, m))
             tris = without_floating(tris)

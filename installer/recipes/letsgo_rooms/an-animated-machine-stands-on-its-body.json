@@ -1,0 +1,9 @@
+{
+  "id": "an-animated-machine-stands-on-its-body",
+  "areas": [
+    "SilphCo_9F"
+  ],
+  "changes": "The machine on Silph Co.'s ninth floor stands whole: only its curved glass panes were drawn",
+  "gains": "a whole machine instead of loose panes",
+  "at": "1.3.3"
+}
