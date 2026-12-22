@@ -3799,6 +3799,18 @@ def footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints=None, en
     free_parts = [p for p in aparts if p['key'] not in placed and p['key'] not in md['shift']]
     strict = map_generation(mid) >= 4
     for cluster in area_rules.building_clusters(free_parts, strict=strict):
+        ff = area_rules.fountain_fit(cluster, aparts, fm)
+        if ff is not None:      # BUG-079e801d: the basin and its water, whole, on the block of cells that is its own
+            bf, taken, was = ff
+            tx, tz = md['root'][0], md['root'][1]
+            md.setdefault('block_cells', []).extend(bf['group'])
+            md.setdefault('fountain_water_boxes', []).append((was[0] - 0.05, was[1] + 0.05, was[2] - 0.05, was[3] + 0.05))
+            for p in taken:
+                moved[p['key']] = area_rules.moved_part(p, bf)
+                md['shift'][p['key']] = (bf['dx'] / SCALE, bf['dz'] / SCALE, bf['kx'], bf['kz'], (bf['cx'] - tx) / SCALE, (bf['cz'] - tz) / SCALE)
+            log(f'{mid}: the fountain at x {was[0]:.1f}..{was[1]:.1f} z {was[2]:.1f}..{was[3]:.1f} is fitted onto its block of blocked cells with its water, '
+                f'moved ({bf["dx"]:+.2f}, {bf["dz"]:+.2f}) scale x {bf["kx"]:.2f} z {bf["kz"]:.2f}')
+            continue
         f = area_rules.footprint_fit(cluster, fm, ground, free, strict=strict)
         if f is None:
             if footprints is not None:
@@ -6055,6 +6067,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 culled = culled | {p['key'] for p in water_parts}
             else:
                 fountain_boxes.append((x0 - 0.05, x1 + 0.05, z0 - 0.05, z1 + 0.05))
+        fountain_boxes += md.get('fountain_water_boxes', [])      # (a drop judges the model's own triangles, where the fountain stood before its fit)
         log(f'{mid} {md["row"]["model"]}: {n_culled} thing(s) standing on cells one walks on taken away (SF-5); '
             f'{len(gone)} part(s) with no FireRed place (SF-4)')
         houses = {}
@@ -6870,6 +6883,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             heights['water_floor'] = round(low, 3)
     record_water_levels(heights, water_written)
     kept_clear = area_rules.line_no_cube(fm, heights.get('fill', []))      # kerb-mounds: no game block on a line cell
+    kept_clear = list(kept_clear) + [c for m in md_list for c in m.get('block_cells', ())]      # nor on a cell a fountain's basin was fitted onto
     if kept_clear:
         heights['no_cube'] = sorted({tuple(c) for c in heights.get('no_cube', [])} | set(kept_clear))
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))

@@ -2865,6 +2865,32 @@ def block_fit(cluster, fm, ground, free=(), lift=None):
     return fit
 
 
+def fountain_fit(cluster, aparts, fm):
+    """BUG-079e801d (Celadon's fountain): the basin of a fountain takes the whole block of cells FireRed blocks under its middle, with its water, by
+    itself: what stands round it in the model (benches) is no part of its box, and the water sheets, which are no standing thing, go with the basin.
+    Returns (fit as moved_part takes it, the parts it moves, the box (x0, x1, z0, z1) the model has the basin in) or None."""
+    basin = [p for p in cluster if any(scenery_kinds.is_fountain(n) for n, _ in p['tris'])]
+    if not basin:
+        return None
+    x0, x1 = min(p['bbox'][0] for p in basin), max(p['bbox'][1] for p in basin)
+    z0, z1 = min(p['bbox'][2] for p in basin), max(p['bbox'][3] for p in basin)
+    group = _blocked_group(fm, cell_of((x0 + x1) / 2, (z0 + z1) / 2))
+    if not group:
+        return None
+    bx0, bx1 = min(c[0] for c in group) - 0.5, max(c[0] for c in group) + 0.5
+    bz0, bz1 = min(c[1] for c in group) - 0.5, max(c[1] for c in group) + 0.5
+    if len(group) != round((bx1 - bx0) * (bz1 - bz0)):
+        return None      # no rectangle of cells: not a basin's own block
+    kx, kz = (bx1 - bx0) / (x1 - x0), (bz1 - bz0) / (z1 - z0)
+    if not all(BLOCK_FIT_MIN <= k <= 1 / BLOCK_FIT_MIN for k in (kx, kz)):
+        return None
+    water = [p for p in aparts if p['kind'] == 'water' and p['bbox'][0] >= x0 - 0.05 and p['bbox'][1] <= x1 + 0.05
+             and p['bbox'][2] >= z0 - 0.05 and p['bbox'][3] <= z1 + 0.05]
+    cx, cz = (x0 + x1) / 2, (z0 + z1) / 2
+    fit = dict(cx=cx, cz=cz, kx=kx, kz=kz, dx=(bx0 + bx1) / 2 - cx, dz=(bz0 + bz1) / 2 - cz, group=sorted(group))
+    return fit, basin + water, (x0, x1, z0, z1)
+
+
 def building_over_walked(parts, fm, ground, free, out, beyond, allow=None):
     """Rule B (OVER-WALKED-CELLS-1221), a building placed on its block: `parts` are its kept parts where they stand now (tiles), `out` the way its door faces
     (x, z), `beyond(part)` whether a part lies wholly outside the door's wall (a porch, steps). Never cut or hidden: nothing of it is dropped but a porch.
