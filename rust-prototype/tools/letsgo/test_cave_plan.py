@@ -286,11 +286,12 @@ def test_firereds_floor_patch_is_the_floor_in_the_patchs_colour(tmp_path):
     import stand_in
     from PIL import Image
     rows = ['XXXXXX', 'X....X', 'X....X', 'XXXXXX']
-    fm = dict(id='made_up_cave', map_type='MAP_TYPE_UNDERGROUND', tiles=rows, behaviors=[0] * 24, cells=[641 | 3 << 12] * 24, warps=[],
+    fm = dict(id='altering_cave', map_type='MAP_TYPE_UNDERGROUND', tiles=rows, behaviors=[0] * 24, cells=[641 | 3 << 12] * 24, warps=[],
               tilesets=['primary/general', 'secondary/rock_tunnel'])
     for x in (2, 3):
         fm['cells'][6 + x] = 764 | 3 << 12
     assert stand_in.floor_patch(fm, 2, 1) and not stand_in.floor_patch(fm, 1, 1) and not stand_in.floor_patch(fm, 0, 0)
+    assert not stand_in.floor_patch(dict(fm, id='rock_tunnel_1f'), 2, 1), 'the same tiles are the plain floor of Rock Tunnel'
     png = str(tmp_path / 'floor.png')
     Image.new('RGB', (4, 4), (200, 200, 200)).save(png)
     looks = dict(floor=(png, 1.0), cliff=(png, 1.0))

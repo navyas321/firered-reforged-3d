@@ -2653,9 +2653,13 @@ RESEAT_REACH = 3         # RE-SEAT: cells each way a prop with its middle on a w
 RESEAT_FLAT = 0.5        # tiles; a bed or planter lower than this may also lie on a FireRed flower cell
 
 
+NO_BENCH = 'roadbench'      # Let's Go's benches: FireRed draws none outdoors
+
+
 def reseat(parts, fm, ground, keep=(), lift=None, thing_dy=None):
     """RE-SEAT: a prop of the map's own model (lamp, bench, bed, can) whose middle stands on a cell one walks on is moved, not taken: to the nearest cell within
     RESEAT_REACH that FireRed blocks, is no tree, sign or fence cell and holds no other thing (a flat one also to a flower cell), on the ground, turned as it stood.
+    A bench (NO_BENCH) on a walked cell is not moved: it goes. One on a blocked cell stays where it is.
     Returns dict(moved={part key: fit for moved_part}, left_out=[dict(thing, box, why)], notes=[one line each]); what is left out the cull takes."""
     keep = set(keep)
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
@@ -2670,6 +2674,11 @@ def reseat(parts, fm, ground, keep=(), lift=None, thing_dy=None):
     res = dict(moved={}, left_out=[], notes=[])
     for i, t in enumerate(ts):
         if t['kind'] != 'prop' or any(p['key'] in keep for p in t['parts']) or not walkable(fm, *cell_of(*t['centre'])):
+            continue
+        if any(NO_BENCH in (n or '').lower() for p in t['parts'] for n, _ in p['tris']):
+            box = [round(v, 2) for v in _thing_box(t)]
+            res['left_out'].append(dict(thing=NO_BENCH, box=box, why='FireRed has no bench outdoors'))
+            res['notes'].append(f're-seat: a bench at {box} on a walked cell: not drawn')
             continue
         ys = [v[1] for p in t['parts'] for _, tri in p['tris'] for v in tri]
         flat = max(ys) - min(ys) < RESEAT_FLAT
