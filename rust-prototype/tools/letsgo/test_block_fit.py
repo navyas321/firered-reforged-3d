@@ -321,3 +321,18 @@ def test_the_forest_gates_pocket_stands_in_the_wall_and_nothing_dark_before_it(t
     xs = [v[0] for t in dark for v in t]
     assert abs(min(xs) - 2.5) < 0.01 and abs(max(xs) - 3.5) < 0.01, 'one cell wide'
     assert max(v[2] for t in _named(path, 'door_frame') for v in t) <= 3.5 + 0.05
+
+
+def test_the_pocket_is_drawn_only_from_the_side_one_goes_in_by(tmp_path):
+    # Route 12's gate (BUG-2601b098): the camera behind RED, stepping out southward, looks at the pocket from inside the house: the cut takes the wall, and the
+    # pocket's back stood before RED. Its quads face the opening and are drawn on that side only; the back of the wall is not a black box.
+    path = _glb(tmp_path / 'gate.glb', _house(0.0, 6.0, 0.0, 4.0))
+    face, side = (3.0, 4.0), (0, -1)
+    block_fit.open_way(path, face, side, 1)
+    j, _ = scene_ground._read(path)
+    assert not next(m for m in j['materials'] if m['name'] == 'dark_inside').get('doubleSided'), 'one side only'
+    middle = (3.0, block_fit.DOOR_HIGH / 2.0, 4.0 - block_fit.POCKET_DEEP / 2.0)
+    for t in _named(path, 'dark_inside'):
+        n = block_fit._normal(t)
+        at = [sum(v[k] for v in t) / 3.0 for k in range(3)]
+        assert sum(n[k] * (middle[k] - at[k]) for k in range(3)) > 0, f'faces into the pocket: {t}'

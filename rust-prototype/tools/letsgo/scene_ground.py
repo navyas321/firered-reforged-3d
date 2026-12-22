@@ -575,7 +575,7 @@ def world_tris(path):
 
 def dark_pocket(path, face, side, depth, floor, height, half=0.5, shade=(0.02, 0.02, 0.02)):
     """BUG-2071c0c1: the dark inside of an opening cut into a building's wall: a floor-to-`height` box of four dark quads (back, two sides, top), open to the
-    front, `depth` cells deep from the wall face `face` (x, z in tiles) along `side` (the unit step into the wall), `half` cells either side of its middle.
+    front, drawn from the inside only, `depth` cells deep from the wall face `face` (x, z in tiles) along `side` (the unit step into the wall), `half` cells either side of its middle.
     Written into the glb under its root node (the building's `letsgo_root`: model units on tile coordinates), one dark material, both sides drawn."""
     j, blob = _read(path)
     root_i = next(i for i, n in enumerate(j["nodes"]) if n.get("name") == "letsgo_root")
@@ -591,7 +591,14 @@ def dark_pocket(path, face, side, depth, floor, height, half=0.5, shade=(0.02, 0
              (pt(-half, 0, y0), pt(-half, depth, y0), pt(-half, depth, y1), pt(-half, 0, y1)),
              (pt(half, 0, y0), pt(half, depth, y0), pt(half, depth, y1), pt(half, 0, y1)),
              (pt(-half, 0, y1), pt(half, 0, y1), pt(half, depth, y1), pt(-half, depth, y1))]
-    _write_dark(path, j, blob, root_i, tx, tz, sc, quads, shade)
+    mid = pt(0, depth / 2.0, floor + height / 2.0)
+
+    def facing(q):      # wound so that its front is toward the pocket's middle
+        a, b = [q[1][k] - q[0][k] for k in range(3)], [q[3][k] - q[0][k] for k in range(3)]
+        n = (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+        return q if sum(n[k] * (mid[k] - q[0][k]) for k in range(3)) > 0 else (q[0], q[3], q[2], q[1])
+    # one side only: from behind (the camera in the house, RED stepping out of it) the box is not there (BUG-2601b098)
+    _write_dark(path, j, blob, root_i, tx, tz, sc, [facing(q) for q in quads], shade, both=False)
 
 
 def dark_sheet(path, a, b, y0, y1, shade=(0.02, 0.02, 0.02)):
@@ -605,7 +612,7 @@ def dark_sheet(path, a, b, y0, y1, shade=(0.02, 0.02, 0.02)):
     _write_dark(path, j, blob, root_i, tx, tz, sc, [quad], shade)
 
 
-def _write_dark(path, j, blob, root_i, tx, tz, sc, quads, shade, name='dark_inside'):
+def _write_dark(path, j, blob, root_i, tx, tz, sc, quads, shade, name='dark_inside', both=True):
     pos, idx = [], []
     for q in quads:
         base = len(pos)
@@ -618,7 +625,7 @@ def _write_dark(path, j, blob, root_i, tx, tz, sc, quads, shade, name='dark_insi
                  NORMAL=_add(j, blob, flat([(0.0, 1.0, 0.0)] * len(pos)), "VEC3", 5126, 34962, len(pos)),
                  TEXCOORD_0=_add(j, blob, flat([(0.0, 0.0)] * len(pos)), "VEC2", 5126, 34962, len(pos)))
     ind = _add(j, blob, struct.pack("<%dH" % len(idx), *idx), "SCALAR", 5123, 34963, len(idx))
-    j.setdefault("materials", []).append(dict(name=name, doubleSided=True, pbrMetallicRoughness=dict(
+    j.setdefault("materials", []).append(dict(name=name, doubleSided=both, pbrMetallicRoughness=dict(
         baseColorFactor=[shade[0], shade[1], shade[2], 1.0], metallicFactor=0.0, roughnessFactor=1.0)))
     j["meshes"].append(dict(name=name, primitives=[dict(attributes=attrs, indices=ind, material=len(j["materials"]) - 1)]))
     j["nodes"].append(dict(name=name, mesh=len(j["meshes"]) - 1))
