@@ -71,7 +71,6 @@
     {"id": "pewter-museum-door-plate", "area": "Maps", "sees": "Flat dark sheets lie or hang on the way in places, as on Route 7 and by the side door of Pewter's museum.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "cinnabar-floating-leaves", "area": "Maps", "sees": "On Cinnabar Island loose leaves float in the air by the Pok\u00e9mon Center.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "berry-forest-bare-trunks", "area": "Maps", "sees": "In Berry Forest and Pattern Bush, tall trunks stand with no crowns.", "since": "1.3.2", "kind": "fault", "in_readme": false},
-    {"id": "sevii-lawns-no-bank", "area": "Maps", "sees": "Some Sevii lawns float on the sea with no bank, as in the Water Labyrinth.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "navel-rock-outside-wedges", "area": "Maps", "sees": "Outside Navel Rock grey wedges show beside RED, the grass edges are jagged and a dark slit stands in a wall.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "safari-doorway-block", "area": "Maps", "sees": "In the Safari Zone a dark block stands in the building's doorway, and rails lie across one way out.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "viridian-forest-bare-trunks", "area": "Maps", "sees": "In Viridian Forest, tall trunks end flat against the sky, with no crowns.", "since": "1.3.2", "kind": "fault", "in_readme": false},
