@@ -76,5 +76,5 @@
   ],
   "changes": "A walked patch where the model has no ground wears the model's own lawn beside it, not a darker one.",
   "gains": "no dark sheet in the grass",
-  "at": "1.3.4"
+  "at": "1.4.0"
 }

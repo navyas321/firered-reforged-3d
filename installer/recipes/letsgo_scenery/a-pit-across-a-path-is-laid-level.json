@@ -76,5 +76,5 @@
   ],
   "changes": "Where FireRed's path is walked on one level, a pit or channel of Let's Go's across it, one or two cells wide, and a small step across it are levelled; you walk over them.",
   "gains": "level paths, no torn ground across them",
-  "at": "1.3.4"
+  "at": "1.4.0"
 }
