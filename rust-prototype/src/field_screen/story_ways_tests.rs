@@ -1028,13 +1028,16 @@ fn saffrons_gates_open_with_the_tea_and_a_way_leads_on_to_silph_cos_door() {
     }
 }
 
-/// Silph Co. from the 1F door with the CARD KEY: up through the floors and their doors to the 11F, where the trigger cell beside the president's room starts
+/// Silph Co. from the 1F door: the CARD KEY fetched on 5F, then up through the floors and their doors to the 11F, where the trigger cell beside the president's room starts
 /// GIOVANNI's battle; won, the president gives the MASTER BALL.
 #[test]
 fn silph_co_leads_from_its_door_to_giovanni_and_the_president() {
-    let (mut app, dir) = story("silph_co_1f", spawn_of("silph_co_1f"), &["FLAG_HIDE_SILPH_CO_5F_CARD_KEY"]);
-    give(&mut app, "ITEM_CARD_KEY");
+    let (mut app, dir) = story("silph_co_1f", spawn_of("silph_co_1f"), &[]);
     let mut said = vec![];
+    assert!(!holds(&app, "ITEM_CARD_KEY"), "the bag starts without it");
+    go_beside(&mut app, "silph_co_5f", Cell(22, 21), &any_door, false, &mut said).unwrap_or_else(|e| panic!("to the CARD KEY: {e}"));
+    talk(&mut app, Cell(22, 21), false, &mut said);
+    assert!(holds(&app, "ITEM_CARD_KEY"), "the CARD KEY is picked up on 5F: {said:?}");
     // The trigger cell beside the president's room starts GIOVANNI's battle; the way is won (every battle of it is) and goes on.
     let way = go(&mut app, "silph_co_11f", Cell(5, 15), &any_door, false, &mut said).unwrap_or_else(|e| panic!("{e}"));
     eprintln!("silph: {:?}", way.maps);
@@ -1524,9 +1527,8 @@ fn the_cinnabar_labs_scientist_revives_the_helix_fossil_when_he_comes_back() {
 #[test]
 fn mt_ember_leads_up_to_moltres() {
     let (mut app, dir) = story("mt_ember_exterior", spawn_of("mt_ember_exterior"), &BADGES[..6]);
-    // The boulders ask FLAG_SYS_USE_STRENGTH (field_player_avatar.c TryPushBoulder) and HM04's badge (BADGE04, in BADGES[..6]): the walk has used STRENGTH, as the Seafoam walk does.
+    // The boulders ask FLAG_SYS_USE_STRENGTH (field_player_avatar.c TryPushBoulder) and HM04's badge (BADGE04, in BADGES[..6]): the way talks to a boulder that bars it (`opens`).
     give(&mut app, "ITEM_HM04");
-    set(&mut app, "FLAG_SYS_USE_STRENGTH");
     winning();
     let mut said = vec![];
     let opens = |l: &str| l.contains("RockSmash") || l.contains("StrengthBoulder");
@@ -1548,7 +1550,6 @@ fn the_ruby_path_leads_down_to_the_ruby() {
     flags.push("VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F=4");
     let (mut app, dir) = story("mt_ember_exterior", spawn_of("mt_ember_exterior"), &flags);
     give(&mut app, "ITEM_HM04");
-    set(&mut app, "FLAG_SYS_USE_STRENGTH");
     winning();
     let mut said = vec![];
     let opens = |l: &str| l.contains("RockSmash") || l.contains("StrengthBoulder") || l.contains("Braille") || l.contains("MtEmber_Exterior_EventScript_Grunt");
@@ -1633,11 +1634,10 @@ fn the_seafoam_islands_lead_through_the_boulders_to_the_stopped_current_and_arti
 fn icefall_caves_back_room_starts_loreleis_scene_and_the_rockets_are_beaten() {
     let (mut app, dir) = story("icefall_cave_entrance", spawn_of("icefall_cave_entrance"), &BADGES[..7]);
     give(&mut app, "ITEM_HM04");
-    set(&mut app, "FLAG_SYS_USE_STRENGTH");
     winning();
     let mut said = vec![];
-    let none = |_: &str| false;
-    go(&mut app, "icefall_cave_back", Cell(12, 17), &none, false, &mut said).unwrap_or_else(|e| panic!("to the back room: {e}"));
+    let opens = |l: &str| l.contains("StrengthBoulder") || l.contains("RockSmash");
+    go(&mut app, "icefall_cave_back", Cell(12, 17), &opens, false, &mut said).unwrap_or_else(|e| panic!("to the back room: {e}"));
     settle_all(&mut app, &mut said);
     assert_eq!(var_of(&app, "VAR_MAP_SCENE_ICEFALL_CAVE_BACK"), 1, "the scene is over: {said:?}");
     assert!(has(&app, "FLAG_HIDE_ICEFALL_CAVE_LORELEI"), "LORELEI has gone");
@@ -1714,7 +1714,7 @@ fn the_dotted_hole_leads_down_the_brailles_exits_to_the_sapphire_and_the_thief()
 }
 
 /// Ruin Valley with CUT (the scientist who stood before the door has gone, Icefall Cave's Rockets beaten): from (24, 25) facing north, CUT on the dotted door opens it
-/// (field_move::cuts_the_dotted_hole_door asks the place and the facing; open_dotted_hole_door sets its metatile and FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE), and the way goes on
+/// (CUT from the party card, the door opening by the field's frames, which sets FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE), and the way goes on
 /// through the door into the Dotted Hole's 1F.
 #[test]
 fn ruin_valleys_door_opens_by_cut_and_leads_into_the_dotted_hole() {
@@ -1732,19 +1732,30 @@ fn ruin_valleys_door_opens_by_cut_and_leads_into_the_dotted_hole() {
     for _ in 0..8 {
         frame(&mut app, false);
     }
+    assert!(!has(&app, "FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE"), "the door starts shut");
+    // CUT chosen in the party card, as a player uses it (team_screen::use_field_move, what the card's button runs): the Pokemon's scene, then the door opens by the field's
+    // own frames (field_screen `dotted_door`). Nothing opens the door or sets its flag here.
     {
-        let state = app.world().resource::<Session>().state.clone();
-        let sim = app.world().resource::<Simulation>();
-        assert!(fm::cuts_the_dotted_hole_door(&state, "SixIsland_RuinValley", sim.game.position, sim.game.facing), "CUT is for the door from here: {:?} facing {:?}", sim.game.position, sim.game.facing);
+        let w = app.world_mut();
+        w.resource_mut::<Session>().state.rules = Some(firered_native_prototype::core::Rules::firered());
+        let (mut team, mut field, mut sim) = (
+            w.remove_resource::<super::super::team_screen::Team>().unwrap(),
+            w.remove_resource::<Field>().unwrap(),
+            w.remove_resource::<Simulation>().unwrap(),
+        );
+        let session = w.remove_resource::<Session>().unwrap();
+        super::super::team_screen::use_field_move(&mut team, &mut field, &mut sim, &session, fm::CUT);
+        assert_eq!(team.note, None, "CUT is used at the door, no refusal: {:?} facing {:?}", sim.game.position, sim.game.facing);
+        w.insert_resource(team);
+        w.insert_resource(field);
+        w.insert_resource(sim);
+        w.insert_resource(session);
     }
-    {
-        let mut session_state = app.world().resource::<Session>().state.clone();
-        let mut sim = app.world_mut().resource_mut::<Simulation>();
-        let here = sim.game.map.clone();
-        let map = sim.world.maps.iter_mut().find(|m| m.id == here).unwrap();
-        fm::open_dotted_hole_door(map, &mut session_state).unwrap();
-        drop(sim);
-        app.world_mut().resource_mut::<Session>().state = session_state;
+    for _ in 0..600 {
+        if has(&app, "FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE") {
+            break;
+        }
+        key(&mut app, None);
     }
     assert!(has(&app, "FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE"));
     go(&mut app, "dotted_hole_1f", ANY, &none, false, &mut said).unwrap_or_else(|e| panic!("through the door: {e}"));
