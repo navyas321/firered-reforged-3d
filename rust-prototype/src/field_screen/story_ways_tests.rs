@@ -1202,6 +1202,39 @@ fn route_23_and_victory_road_lead_from_the_gate_to_the_plateau() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Victory Road's four floor switches, each pressed by a boulder pushed onto it, none handed past (owner D-1161, D-1162): 1F, the first of 2F, 3F, then the boulder let fall from 3F
+/// presses 2F's second; after it the road leads out to the Plateau.
+#[test]
+fn victory_roads_four_switches_are_each_pressed_by_a_boulder() {
+    let (mut app, dir) = story("route22_gate_north", spawn_of("route22_gate_north"), &BADGES);
+    let mut said = vec![];
+    let opens = |l: &str| l.contains("BadgeGuard") || l.contains("Switch");
+    let none = |_: &str| false;
+    go(&mut app, "victory_road_1f", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("to the road's mouth: {e}"));
+    for (floor, switch, var) in [
+        ("victory_road_1f", Cell(20, 16), "VAR_MAP_SCENE_VICTORY_ROAD_1F"),
+        ("victory_road_2f", Cell(2, 19), "VAR_MAP_SCENE_VICTORY_ROAD_2F_BOULDER1"),
+        ("victory_road_3f", Cell(7, 7), "VAR_MAP_SCENE_VICTORY_ROAD_3F"),
+    ] {
+        if here(&app).0 != floor {
+            go(&mut app, floor, ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("to {floor}: {e}"));
+        }
+        use_strength(&mut app, &mut said);
+        assert!(push_onto(&mut app, switch, &[]).unwrap_or_else(|e| panic!("{floor}: {e}")), "{floor}: a boulder reaches the switch at {switch:?}");
+        settle_all(&mut app, &mut said);
+        assert_eq!(var_of(&app, var), 100, "{floor}: the switch is pressed: {said:?}");
+    }
+    let fell = drop_boulders(&mut app, &[Cell(7, 7)], &mut said).unwrap_or_else(|e| panic!("3F: the boulder for 2F: {e}"));
+    assert!(fell >= 1, "a boulder is let fall from 3F");
+    go(&mut app, "victory_road_2f", ANY, &none, false, &mut said).unwrap_or_else(|e| panic!("down to 2F: {e}"));
+    use_strength(&mut app, &mut said);
+    assert!(push_onto(&mut app, Cell(14, 19), &[]).unwrap_or_else(|e| panic!("2F: {e}")), "the fallen boulder reaches 2F's second switch");
+    settle_all(&mut app, &mut said);
+    assert_eq!(var_of(&app, "VAR_MAP_SCENE_VICTORY_ROAD_2F_BOULDER2"), 100, "2F's second switch: {said:?}");
+    go(&mut app, "indigo_plateau", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("out to the Plateau: {e}"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// One Island's Pokemon Center (the end of the RUBY and the SAPPHIRE errands): the RUBY from Mt. Ember given to CELIO, with the TRI-PASS, is exchanged for the RAINBOW PASS;
 /// later the SAPPHIRE of the Dotted Hole is handed over and goes from the bag. Each by the walk from the door to a cell beside him.
 #[test]
