@@ -1,0 +1,31 @@
+{
+  "id": "rock-stairs-are-stone-steps",
+  "areas": [
+    "birth_island_exterior",
+    "bond_bridge",
+    "cape_brink",
+    "five_island",
+    "five_isle_meadow",
+    "four_island",
+    "green_path",
+    "kindle_road",
+    "memorial_pillar",
+    "mt_ember_exterior",
+    "mt_ember_summit",
+    "navel_rock_exterior",
+    "one_island",
+    "ruin_valley",
+    "sevault_canyon",
+    "sevault_canyon_entrance",
+    "seven_island",
+    "seven_island_trainer_tower",
+    "six_island",
+    "tanoby_ruins",
+    "three_isle_port",
+    "two_island",
+    "water_path"
+  ],
+  "changes": "FireRed's rock steps on the Sevii islands are stone treads with a low front edge, not a flat brown floor; the white-edged ones are grey with a white edge",
+  "gains": "stairs that look like stairs",
+  "at": "1.4.0"
+}

@@ -53,9 +53,9 @@ def rocks_of(path, fm, levels):
         for n, p in enumerate(j['meshes'][j['nodes'][i]['mesh']]['primitives']):
             if 'indices' not in p or not _rock(j, p):
                 continue
-            local = [tuple(v) for v in harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])]
+            local = [tuple(v) for v in harbour_rules._accessor(j, b, start, p['attributes']['POSITION'])]
             world = [tuple(m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2] + m[r][3] for r in range(3)) for v in local]
-            idx = [r[0] for r in harbour_rules._accessor(j, bytes(b), start, p['indices'])]
+            idx = [r[0] for r in harbour_rules._accessor(j, b, start, p['indices'])]
             tris = [idx[k:k + 3] for k in range(0, len(idx) - 2, 3)]
             keys = [[tuple(round(c, 2) for c in world[v]) for v in t] for t in tris]
             for k in keys:

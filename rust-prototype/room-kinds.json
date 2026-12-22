@@ -4070,9 +4070,6 @@
     "375",
     "376",
     "37d",
-    "37e",
-    "380",
-    "385",
     "388",
     "389",
     "38a",
@@ -4110,6 +4107,33 @@
   {
    "tileset": "secondary/ss_anne",
    "ids": [
+    "37e"
+   ],
+   "kind": "railing",
+   "note": "the plank strip's west end"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "3c5",
+    "3c6",
+    "3c7"
+   ],
+   "kind": "pier",
+   "note": "the harbour's pier beside the ship (deck)"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "380",
+    "385"
+   ],
+   "kind": "floor",
+   "note": "the doorway's planks (warp)"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
     "38f"
    ],
    "kind": "crates",
@@ -4120,8 +4144,8 @@
    "ids": [
     "396"
    ],
-   "kind": "barrel",
-   "note": "wooden barrel"
+   "kind": "crates",
+   "note": "a cargo stack, drawn as 38f beside it"
   },
   {
    "tileset": "secondary/ss_anne",

@@ -828,8 +828,8 @@ def _sea_prims(path):
                 foam = lg == gf2glb.KIND_WAVE or own.startswith('wave')
                 if not (scenery_kinds.is_water(own) or foam) or 'indices' not in p:
                     continue
-                pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])]
-                idx = [k[0] for k in harbour_rules._accessor(j, bytes(b), start, p['indices'])]
+                pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, b, start, p['attributes']['POSITION'])]
+                idx = [k[0] for k in harbour_rules._accessor(j, b, start, p['indices'])]
                 out.append((p, 'foam' if foam else 'sheet' if lg == gf2glb.KIND_WATER else 'rock', pos, idx, uses.get(nd['mesh'], 0) <= 1))
         for c in nd.get('children', []):
             stack.append((c, m))
@@ -944,7 +944,7 @@ def shift_water(path, old, dy, reach=0.3, only=None):
                 own = mat.get('name', '').split('|')[0]
                 lg = ((mat.get('extras') or {}).get('lg') or {}).get('kind')
                 water = scenery_kinds.is_water(own) or lg in (gf2glb.KIND_WATER, gf2glb.KIND_WAVE) or own.startswith('wave')
-                ys = [m[1][0] * x + m[1][1] * y + m[1][2] * z + m[1][3] for x, y, z in harbour_rules._accessor(j, bytes(b), start, acc)]
+                ys = [m[1][0] * x + m[1][1] * y + m[1][2] * z + m[1][3] for x, y, z in harbour_rules._accessor(j, b, start, acc)]
                 if water and ys and abs(sum(ys) / len(ys) - old) <= reach:
                     moves[acc] = (dy / m[1][1], m)
                 else:
@@ -1212,7 +1212,7 @@ def lift_fade(path, tiles, beyond):
                 ca = j['accessors'][p['attributes']['COLOR_0']]
                 if ca['type'] != 'VEC4' or ca['componentType'] not in (5126, 5121, 5123):
                     continue
-                pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])]
+                pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, b, start, p['attributes']['POSITION'])]
                 v = j['bufferViews'][ca['bufferView']]
                 size = {5126: 4, 5121: 1, 5123: 2}[ca['componentType']]
                 stride = v.get('byteStride', size * 4)
@@ -1774,7 +1774,7 @@ def cut_ground(path, level_of, which=GROUND, edges=None, deep=None, above=None, 
                     continue
                 if kinds is not None and (((j['materials'][p['material']].get('extras') or {}).get('lg') or {}).get('kind') not in kinds):
                     continue
-                rows_ = harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])
+                rows_ = harbour_rules._accessor(j, b, start, p['attributes']['POSITION'])
                 if len(rows_) >= CUT_QUICK_MIN:
                     # in arrays: each corner placed by the same operations on each float
                     import numpy as np
@@ -1782,7 +1782,7 @@ def cut_ground(path, level_of, which=GROUND, edges=None, deep=None, above=None, 
                     pos = list(zip(*[(m[r][0] * R[:, 0] + m[r][1] * R[:, 1] + m[r][2] * R[:, 2] + m[r][3]).tolist() for r in range(3)]))
                 else:
                     pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in rows_]
-                idx = [k[0] for k in harbour_rules._accessor(j, bytes(b), start, p['indices'])]
+                idx = [k[0] for k in harbour_rules._accessor(j, b, start, p['indices'])]
                 quiet = quiet_triangles(pos, idx, wetset, deep, whole)
                 keep, made = [], []        # made: (corners, weights) of each new vertex, numbered on from the mesh's own
                 n_old = len(pos)
@@ -1925,8 +1925,8 @@ def cut_submerged(path, deep):
                 own = name.split('|')[0]
                 if scenery_kinds.is_water(own) or own.startswith('wave') or 'indices' not in p:
                     continue
-                pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])]
-                idx = [k[0] for k in harbour_rules._accessor(j, bytes(b), start, p['indices'])]
+                pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, b, start, p['attributes']['POSITION'])]
+                idx = [k[0] for k in harbour_rules._accessor(j, b, start, p['indices'])]
                 keep = []
                 for t in range(0, len(idx) - 2, 3):
                     ks = idx[t:t + 3]
@@ -2007,8 +2007,8 @@ def cut_stray_land(path, wet, level, pier=frozenset()):
                 name = j['materials'][p['material']].get('name', '') if 'material' in p else ''
                 if not is_land_block(name.split('|')[0]) or 'indices' not in p:
                     continue
-                pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])]
-                idx = [k[0] for k in harbour_rules._accessor(j, bytes(b), start, p['indices'])]
+                pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, b, start, p['attributes']['POSITION'])]
+                idx = [k[0] for k in harbour_rules._accessor(j, b, start, p['indices'])]
                 # per triangle: does it stand in the water or under a pier, over the water and not in it (the flag); a piece (triangles joined by a shared corner) goes
                 # only when every one of its triangles has the flag: a block whose lip band qualifies but whose pillar stands in the water is a real block
                 flags = []
@@ -2234,8 +2234,8 @@ def take_slivers(path, tiles, beyond=frozenset()):
                 name = j['materials'][p['material']].get('name', '') if 'material' in p else ''
                 if not scenery_kinds.is_ground(name.split('|')[0]) or 'indices' not in p:
                     continue
-                pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])]
-                idx = [k[0] for k in harbour_rules._accessor(j, bytes(b), start, p['indices'])]
+                pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, b, start, p['attributes']['POSITION'])]
+                idx = [k[0] for k in harbour_rules._accessor(j, b, start, p['indices'])]
                 keep, gone = [], 0
                 for t in range(0, len(idx) - 2, 3):
                     ks = idx[t:t + 3]
@@ -2300,8 +2300,8 @@ def take_foam(path, tiles, beside=None, beyond=frozenset(), bare=frozenset(), le
                 mat = j['materials'][p['material']] if 'material' in p else {}
                 if ((mat.get('extras') or {}).get('lg') or {}).get('kind') != gf2glb.KIND_WAVE or 'indices' not in p:
                     continue
-                pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])]
-                idx = [k[0] for k in harbour_rules._accessor(j, bytes(b), start, p['indices'])]
+                pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, b, start, p['attributes']['POSITION'])]
+                idx = [k[0] for k in harbour_rules._accessor(j, b, start, p['indices'])]
                 keep, made = [], []
                 n_old = len(pos)
 
@@ -3208,7 +3208,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     heights = json.load(open(hpath, encoding='utf-8'))
     files = [os.path.join(out, os.path.basename(e['path'])) for e in entry['scenes']]
     res = heights['res']
-    roofed = area_rules.roofed_water(fm)      # BUG-1aadb31e: under a roof over the water the cells are water to look at
+    roofed = area_rules.roofed_water(fm) | area_rules.cycling_water(fm)      # BUG-1aadb31e, BUG-18d92d0a: water to look at, whatever the collision says
     if roofed:
         fm = dict(fm, tiles=[''.join('W' if (x, z) in roofed else ch for x, ch in enumerate(row)) for z, row in enumerate(fm['tiles'])])
     sunk_sheets = sink_pool_water(dict(fm, id=mid), files, heights['grid'], res, log)

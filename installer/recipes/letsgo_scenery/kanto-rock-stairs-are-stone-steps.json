@@ -1,0 +1,15 @@
+{
+ "id": "kanto-rock-stairs-are-stone-steps",
+ "areas": [
+  "cerulean",
+  "route23",
+  "route24",
+  "safari_zone_east",
+  "safari_zone_north",
+  "safari_zone_west",
+  "indigo_plateau"
+ ],
+ "changes": "The rock stairs of the towns and routes were a flat floor",
+ "gains": "stone steps",
+ "at": "1.4.0"
+}
