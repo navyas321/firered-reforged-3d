@@ -125,6 +125,8 @@ pub(super) struct BagScreen {
     /// The TEACHY TV's demonstration bag is on screen (teachy_tv_bag.rs): its rows for each pocket, drawn in place of the player's own. The player's bag is never
     /// touched (nothing here takes the session's state), so no exit and no save can leave the demonstration items in it; the keys do nothing meanwhile.
     pub demo: Option<Vec<Vec<(u16, u16)>>>,
+    /// The TM CASE demonstration's description window is shaded (tm_case.c SetDescriptionWindowShade).
+    pub demo_shade: bool,
 }
 
 /// One press on the open screen.
@@ -432,7 +434,8 @@ fn demo_rows(data: &Data, qty: fn(&str) -> u16) -> Vec<Vec<(u16, u16)>> {
 }
 
 /// The TM CASE of the TMs lesson on the screen (the BAG's TM CASE list, drawn from the demonstration's four TMs): the cursor where the script has put it.
-pub(super) fn show_tm_case(bag: &mut BagScreen, cursor: usize, data: &Data) {
+pub(super) fn show_tm_case(bag: &mut BagScreen, cursor: usize, shaded: bool, data: &Data) {
+    bag.demo_shade = shaded;
     bag.open = true;
     bag.hidden = false;
     bag.pocket = firered_native_prototype::tm_case::TM_POCKET;
@@ -450,7 +453,7 @@ pub(super) fn show_tm_case(bag: &mut BagScreen, cursor: usize, data: &Data) {
 pub(super) fn show_shown(bag: &mut BagScreen, shown: &super::teachy_tv_bag::Shown, data: &Data) {
     match shown {
         super::teachy_tv_bag::Shown::Bag(view) => show_demo(bag, view, data),
-        super::teachy_tv_bag::Shown::TmCase { cursor } => show_tm_case(bag, *cursor, data),
+        super::teachy_tv_bag::Shown::TmCase { cursor, shaded } => show_tm_case(bag, *cursor, *shaded, data),
     }
 }
 
@@ -484,6 +487,7 @@ pub(super) fn demo_sync(field: Res<super::field_screen::Field>, session: Res<per
 /// The demonstration is over: the screen closes (the keys that ended it act on nothing, as for any close).
 pub(super) fn end_demo(bag: &mut BagScreen) {
     if bag.demo.take().is_some() {
+        bag.demo_shade = false;
         bag.open = false;
         bag.just_closed = true;
         bag.mode = Mode::List;
@@ -1297,18 +1301,21 @@ mod order_and_sort_tests {
         let before = saved(&session);
         let mut bag = BagScreen::default();
         let mut tm = TmCase::new();
-        show_tm_case(&mut bag, tm.cursor, &session.data);
+        show_tm_case(&mut bag, tm.cursor, tm.shaded(), &session.data);
+        assert!(bag.demo_shade, "shaded at the start");
         let rows = bag.demo.clone().unwrap();
         assert_eq!(bag.pocket, firered_native_prototype::tm_case::TM_POCKET);
         assert_eq!(rows[3].iter().map(|r| r.0).collect::<Vec<_>>(), TM_ROWS.iter().map(|n| session.data.ids[*n]).collect::<Vec<_>>(), "TM01, TM03, TM09, TM35");
         assert!(rows[3].iter().all(|r| r.0 != own), "not the player's TM39");
         assert_eq!(bag.cursors[3], 0, "on the first");
         let mut seen = Vec::new();
+        let mut shades = Vec::new();
         for _ in 0..1500 {
             let e = tm.tick();
             if e == TmEvent::Moved {
-                show_tm_case(&mut bag, tm.cursor, &session.data);
+                show_tm_case(&mut bag, tm.cursor, tm.shaded(), &session.data);
                 seen.push(bag.cursors[3]);
+                shades.push(bag.demo_shade);
             }
             if matches!(e, TmEvent::Say(_)) {
                 tm.ack();
@@ -1319,8 +1326,9 @@ mod order_and_sort_tests {
             }
         }
         assert_eq!(seen, [1, 2, 3, 2, 1, 0, 1, 2, 3, 2, 1, 0], "the cursor goes down the four and back up, twice");
+        assert_eq!(shades, [true, true, true, true, true, true, false, false, false, false, false, false], "the window is dark for the first six moves (before the first text is closed) and light for the second six");
         super::end_demo(&mut bag);
-        assert!(!bag.open && bag.demo.is_none());
+        assert!(!bag.open && bag.demo.is_none() && !bag.demo_shade);
     }
 
     /// What the screen is set to at each act of the TMs lesson: the pocket, the cursor, the item menu and its cursor.
