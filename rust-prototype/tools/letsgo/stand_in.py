@@ -1122,3 +1122,60 @@ def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None, f
             del g.j[k]
     g.save(path)
     return path
+
+
+# cave-own-colours (BUG-227b642e, BUG-c9bb7c76): how far (Euclidean, 0..255 a channel) a made cave's floor or wall may lie from the mean colour of its own
+# FireRed tileset before it takes another of Let's Go's cave pictures, or its picture is tinted.
+COLOUR_FAR = 48
+# the Let's Go caves whose floor and wall pictures a made cave may take instead of its donor's
+CAVE_DONORS = (('r010d01', 'r010d0101_00'), ('t004d01', 't004d0101_00'), ('r023d01', 'r023d0101_00'), ('r020d01', 'r020d0101_00'), ('r011d01', 'r011d0101_00'))
+
+
+def colour_far(a, b):
+    return math.dist(a, b)
+
+
+def pick_colour(own, others, target):
+    """(index into `others` or None for the cave's own, whether to tint): the own picture within COLOUR_FAR of FireRed's colour `target` stays; else
+    the nearest of `others`, tinted to `target` when even that one is far."""
+    if colour_far(own, target) <= COLOUR_FAR:
+        return None, False
+    best = min(range(len(others)), key=lambda i: colour_far(others[i], target), default=None)
+    if best is not None and colour_far(others[best], target) <= colour_far(own, target):
+        return best, colour_far(others[best], target) > COLOUR_FAR
+    return None, True
+
+
+def picture_rgba(path):
+    """A material picture (png, or the KTX2 the importers write) as a PIL RGBA image."""
+    from PIL import Image
+    import mips
+    data = open(path, 'rb').read()
+    if mips.is_ktx2(data):
+        return Image.fromarray(mips.levels_of(data)[0], 'RGBA')
+    with Image.open(path) as im:
+        return im.convert('RGBA')
+
+
+def mean_colour(path):
+    """The mean (r, g, b), 0..255, of the picture's texels that are not clear."""
+    import numpy as np
+    px = np.asarray(picture_rgba(path), dtype=np.float64)
+    seen = px[..., 3] > 127
+    return tuple((px[..., :3][seen] if seen.any() else px[..., :3].reshape(-1, 3)).mean(axis=0))
+
+
+def tinted(path, target, dest):
+    """The picture at `path` moved so that its mean is `target`, its light and shade kept (each channel scaled toward black, or toward white where
+    FireRed's is lighter), written to `dest` as a png."""
+    import numpy as np
+    from PIL import Image
+    px = np.asarray(picture_rgba(path), dtype=np.float64).copy()
+    mean = mean_colour(path)
+    for i in range(3):
+        if target[i] <= mean[i]:
+            px[..., i] *= target[i] / max(mean[i], 1e-9)
+        else:
+            px[..., i] = 255 - (255 - px[..., i]) * (255 - target[i]) / max(255 - mean[i], 1e-9)
+    Image.fromarray(np.clip(np.rint(px), 0, 255).astype(np.uint8), 'RGBA').save(dest, 'PNG')
+    return dest
