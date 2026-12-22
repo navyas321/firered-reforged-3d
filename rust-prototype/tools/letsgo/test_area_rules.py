@@ -240,6 +240,13 @@ def test_a_mountain_of_4_by_3_cells_has_no_single_rock_and_a_closed_top(tmp_path
     assert field.mountain_step(str(tmp_path), 'made', fm, heights, lambda x, z: 0.0, high, md, str(tmp_path), None, lambda *a: None) is None and heights['fill'] == []
 
 
+def test_a_low_crystal_is_no_stone_of_a_cell():
+    """BUG-2ade1ce1: a flat pink splash and pale shards lay on Cerulean Cave 2F's floor."""
+    piece = lambda h, name: dict(tris=[(name, ((0.0, 0.0, 0.0), (0.6, 0.0, 0.0), (0.3, h, 0.3)))])
+    assert area_rules.is_shard(piece(0.24, 'crystal_t004d01_02|crystal_01_t004d01'))
+    assert not area_rules.is_shard(piece(0.8, 'crystal_01')) and not area_rules.is_shard(piece(0.24, 'rock01')), 'a standing crystal, a low rock'
+
+
 def test_fill_kind_reads_firered_tiles():
     fm = made_map(['XX'], tree_metatiles=[5], props=[dict(kind='house', at=[1, 0], size=[1, 1])])
     fm['cells'] = [5, 9]

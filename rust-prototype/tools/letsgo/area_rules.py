@@ -4476,6 +4476,15 @@ def point_down(p):
     return width(0.0, 0.1) < 0.4 * width(0.5, 1.0)
 
 
+def is_shard(p):
+    """BUG-2ade1ce1: a crystal lower than 0.4 of a cell is the floor's own sparkle, no stone of a cell: stood alone it read as a flat pink splash and pale
+    shards on Cerulean Cave's floor."""
+    if not p['tris'] or not all((name or '').lower().startswith('crystal') for name, _ in p['tris']):
+        return False
+    ys = [v[1] for _, tri in p['tris'] for v in tri]
+    return max(ys) - min(ys) < 0.4
+
+
 def is_column(p):
     """BUG-0b7aa320: a piece wholly in a cliff column's picture (`column*`): stood on cells it made rows of one stone drum."""
     return bool(p['tris']) and all((name or '').lower().startswith('column') for name, _ in p['tris'])
@@ -4489,7 +4498,7 @@ def boulders(parts, cave=False):
     rocky = [p for p in parts if p['kind'] in ('rock', 'wall') and not is_ceiling(p)]
     if cave:
         rocky = [stone(ps) if len(ps) > 1 else ps[0] for ps in stones(rocky)]
-        rocky = [p for p in rocky if not point_down(p) and not is_column(p)]      # the pieces that stand on the cave's floor; no cliff column
+        rocky = [p for p in rocky if not point_down(p) and not is_column(p) and not is_shard(p)]      # the pieces that stand on the cave's floor; no cliff column
     return [p for p in rocky if p['bbox'][1] - p['bbox'][0] <= BOULDER and p['bbox'][3] - p['bbox'][2] <= BOULDER
             and not is_cliff_face(p) and has_a_body(p)]
 
