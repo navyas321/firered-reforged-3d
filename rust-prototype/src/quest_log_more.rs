@@ -275,7 +275,7 @@ mod tests {
     }
     impl NamesMore for N {
         fn box_name(&self, id: u8) -> String {
-            format!("BOX{}", id + 1)
+            crate::core::PokemonStorage::default().name(id as usize).to_string()
         }
         fn pocket(&self, item: u16) -> Pocket {
             match item {

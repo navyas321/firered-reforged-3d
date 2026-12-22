@@ -51,6 +51,18 @@ def rest(tris, samples=None):
     return round(min(k for k, n in count.items() if n == best) * BIN, 3)
 
 
+def stand(tris):
+    """The surface one stands on over the piece's middle: the median of its top at 3 x 3 places there, or None where no triangle lies
+    over any of them. Asked of the surface and not of the corners: a seat that is one flat quad has no corner over its own middle."""
+    xs = [p[0] for t in tris for p in t]
+    zs = [p[2] for t in tris for p in t]
+    if not xs:
+        return None
+    mx, mz, w, d = (min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2, max(xs) - min(xs), max(zs) - min(zs)
+    hits = sorted(h for h in (_top_at(tris, mx + w * i, mz + d * j) for i in (-0.15, 0.0, 0.15) for j in (-0.15, 0.0, 0.15)) if h is not None)
+    return round(hits[len(hits) // 2], 3) if hits else None
+
+
 def tops(tris, nx=NX, nz=NZ):
     """{"nx", "nz", "h"} (rows from the back to the front, each from the left to the right; a place no triangle covers takes the piece's
     rest), or None for a piece with no triangles."""
