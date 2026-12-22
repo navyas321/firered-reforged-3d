@@ -1436,14 +1436,22 @@ fn fill_run_side(w: f32, d: f32, fit: Vec3, bar: bool, toward: &dyn Fn(firered_n
     });
     sides[0]
 }
-/// furn-fill-true-size: the scale a fill copy is laid at. A whole piece is never crushed or stretched: each side's scale stays inside FILL_SCALE (0.5 to 1.25) and the piece
-/// stands in the middle of its cell or run at that size; a kind's straight bar (cut from the piece's middle to be laid along a run: room_cover.straight_run) may be as long as the
-/// run, its depth inside the bound. Height kept.
-pub(crate) const FILL_SCALE: (f32, f32) = (0.5, 1.25);
-pub(crate) fn fill_scale(ww: f32, dd: f32, size: Vec3, bar: bool) -> Vec3 {
-    let (sx, sz) = (ww / size.x.max(0.01), dd / size.z.max(0.01));
-    let fit = |v: f32| v.clamp(FILL_SCALE.0, FILL_SCALE.1);
-    Vec3::new(if bar { sx } else { fit(sx) }, 1., fit(sz))
+/// Family R: what a fill lays on a run of `ww` by `dd` (in the piece's own turn) with a piece of `size`: each copy's place from the run's middle and its scale.
+/// One bound, the import's (run_fit.py): every side of every copy is inside FILL_SCALE (0.5 to 1.5), so a run longer than the piece allows takes more copies
+/// side by side. A kind's straight bar (cut from the piece's middle to be laid along a run: room_cover.straight_run) runs the length of its run, its depth
+/// inside the bound. None: the piece is over twice the run and is not drawn (the cells take the made block). Height kept.
+pub(crate) const FILL_SCALE: (f32, f32) = (0.5, 1.5);
+pub(crate) fn fill_copies(ww: f32, dd: f32, size: Vec3, bar: bool) -> Option<Vec<(Vec2, Vec3)>> {
+    let along = |run: f32, own: f32| {
+        let own = own.max(0.01);
+        let n = (run / (own * FILL_SCALE.1) - 1e-4).ceil().max(1.);
+        let scale = run / n / own;
+        (scale >= FILL_SCALE.0 - 1e-4).then_some((n as usize, run / n, scale))
+    };
+    let (nx, wx, sx) = if bar { (1, ww, ww / size.x.max(0.01)) } else { along(ww, size.x)? };
+    let (nz, wz, sz) = along(dd, size.z)?;
+    let at = |i: usize, part: f32, run: f32| (i as f32 + 0.5) * part - run / 2.;
+    Some((0..nx).flat_map(|i| (0..nz).map(move |j| (Vec2::new(at(i, wx, ww), at(j, wz, dd)), Vec3::new(sx, 1., sz)))).collect())
 }
 /// 0.17.2: the pieces that cover the blocking cells their kind's piece leaves open (RoomLook::fill): see spawn_room.
 fn spawn_fill(c: &mut Commands, _a: &Art, walls: &mut Quads, m: &firered_native_prototype::Map, plan: &firered_native_prototype::rooms::Plan, look: &models::RoomLook) {
@@ -1506,11 +1514,15 @@ fn spawn_fill(c: &mut Commands, _a: &Art, walls: &mut Quads, m: &firered_native_
             };
             let rotation = Quat::from_rotation_y(side.yaw());
             let (ww, dd) = if matches!(side, Side::South | Side::North) { (w, d) } else { (d, w) };
-            {
-                // The counter's run is one stretched bar; a single cell is one piece squeezed to it. Height kept.
-                let Some((scene, size)) = bar.clone().or_else(|| whole.clone()) else { continue };
-                let scale = fill_scale(ww, dd, size, bar.is_some());
-                c.spawn((geo(), SceneRoot(scene), Transform::from_translation(Vec3::new(cx, 0., cz) + origin()).with_rotation(rotation).with_scale(scale)));
+            // The counter's run is one stretched bar; a whole piece is laid once, or side by side along a run it cannot span inside the bound.
+            let Some((scene, size)) = bar.clone().or_else(|| whole.clone()) else { continue };
+            let Some(copies) = fill_copies(ww, dd, size, bar.is_some()) else {
+                walls.block(Rect { lo: [rect.lo[0] + 0.02, rect.lo[1] + 0.02], hi: [rect.hi[0] - 0.02, rect.hi[1] - 0.02] }, 0.9, look.wall.1);
+                continue;
+            };
+            for (at, scale) in copies {
+                let place = Vec3::new(cx, 0., cz) + rotation * Vec3::new(at.x, 0., at.y) + origin();
+                c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(place).with_rotation(rotation).with_scale(scale)));
             }
         }
     }
@@ -10933,21 +10945,25 @@ mod fill_true_size {
     use super::*;
 
     #[test]
-    fn no_fill_copy_is_laid_under_half_or_over_one_and_a_quarter() {
-        // a piece 0.92 by 0.92 on runs of every length and a piece of 5 by 1 on single cells: the telephone's 5.3 and the machine's 0.33
-        for (ww, dd, size) in [(1., 1., Vec3::new(0.3, 1., 0.19)), (1., 1., Vec3::new(3., 1., 3.)), (6., 1., Vec3::new(1., 1., 1.)), (1., 1., Vec3::new(4.93, 1., 1.92)), (0.4, 0.4, Vec3::new(1., 1., 1.))] {
-            let s = fill_scale(ww, dd, size, false);
-            assert!(s.x >= FILL_SCALE.0 && s.x <= FILL_SCALE.1 && s.z >= FILL_SCALE.0 && s.z <= FILL_SCALE.1, "{ww} {dd} {size:?} -> {s:?}");
-            assert_eq!(s.y, 1.);
+    fn every_copy_is_inside_the_bound_and_the_copies_cover_the_run() {
+        for (ww, dd, size) in [(1., 1., Vec3::new(1.4, 1., 1.)), (2., 1., Vec3::new(1.4, 1., 1.)), (6., 1., Vec3::new(1., 1., 1.)), (1., 1., Vec3::new(0.3, 1., 0.19)), (3., 2., Vec3::new(1., 1., 1.))] {
+            let copies = fill_copies(ww, dd, size, false).unwrap_or_else(|| panic!("{ww} {dd} {size:?}: drawn"));
+            let mut area = 0.;
+            for (at, s) in &copies {
+                assert!(s.x >= FILL_SCALE.0 - 1e-4 && s.x <= FILL_SCALE.1 + 1e-4 && s.z >= FILL_SCALE.0 - 1e-4 && s.z <= FILL_SCALE.1 + 1e-4 && s.y == 1., "{ww} {dd} {size:?} -> {s:?}");
+                let (w, d) = (s.x * size.x, s.z * size.z);
+                assert!(at.x.abs() + w / 2. <= ww / 2. + 1e-4 && at.y.abs() + d / 2. <= dd / 2. + 1e-4, "inside the run");
+                area += w * d;
+            }
+            assert!((area - ww * dd).abs() < 1e-3, "{ww} {dd} {size:?}: the run is covered, {area}");
         }
     }
 
     #[test]
-    fn a_piece_that_fits_is_laid_as_it_is_and_a_bar_runs_the_length_of_its_run() {
-        assert_eq!(fill_scale(1., 1., Vec3::new(1., 1., 1.), false), Vec3::new(1., 1., 1.));
-        let s = fill_scale(7., 0.92, Vec3::new(1., 1., 1.), true);
-        assert!((s.x - 7.).abs() < 1e-5 && s.z >= FILL_SCALE.0 && s.z <= FILL_SCALE.1);
-        // a copy that is not a bar stays within the clamp on a long run (stretched to the run it would be 6)
-        assert_eq!(fill_scale(6., 1., Vec3::new(1., 1., 1.), false).x, FILL_SCALE.1);
+    fn a_piece_over_twice_its_run_is_not_drawn_and_a_bar_runs_the_length() {
+        assert_eq!(fill_copies(1., 1., Vec3::new(4.93, 1., 1.92), false), None);
+        assert_eq!(fill_copies(1., 1., Vec3::new(1., 1., 1.), false), Some(vec![(Vec2::ZERO, Vec3::ONE)]));
+        let bar = fill_copies(7., 0.92, Vec3::new(1., 1., 1.), true).unwrap();
+        assert!(bar.len() == 1 && (bar[0].1.x - 7.).abs() < 1e-5 && bar[0].1.z >= FILL_SCALE.0);
     }
 }
