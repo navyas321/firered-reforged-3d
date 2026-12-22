@@ -552,6 +552,21 @@ mod tests {
         assert!(placed > 700, "{placed}");
         assert_eq!(total, 0);
     }
+    /// Every object that stands on a map (not FireRed's invisible trigger objects) is drawn as something a player sees: a model, a flat
+    /// picture or its room's own piece, never the small post, so nothing blocks the way unseen (player's models all held).
+    #[test]
+    fn every_object_that_stands_on_a_map_has_a_model_that_is_drawn() {
+        let actors = Actors::source();
+        let mut unseen = Vec::new();
+        for (id, m) in &actors.maps {
+            for o in m.objects.iter().filter(|o| o.movement != 0x4c) {
+                if plan(&o.graphics, false, |_| true) == Plan::Post && !matches!(table().drawn(&o.graphics), Drawn::Variable(_)) {
+                    unseen.push(format!("{id} {} {}", o.local_id, o.graphics));
+                }
+            }
+        }
+        assert!(unseen.is_empty(), "{unseen:?}");
+    }
     /// The sleeping SNORLAX of FireRed's maps: every placed object of that picture lies asleep, drawn by the snorlax model, and is not a person.
     #[test]
     fn every_placed_snorlax_lies_asleep() {
