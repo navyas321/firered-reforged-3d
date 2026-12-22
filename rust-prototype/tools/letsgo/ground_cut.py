@@ -60,6 +60,13 @@ def one_drawer(walk_holes, covered, mark):
     return left, out
 
 
+def leave_cells(mark, walk_holes, cells, res):
+    """Sheets over stairs (BUG-028f73a1, Cerulean's steps by the water): in a cell where the model has its own stairs the model is the one drawer: none of its samples is
+    cut out of the model or drawn by the game. A hole the model itself has there stays one (it is not the mark's). -> (a copy of `mark`, the walk holes left)."""
+    out = [[on and (i // res, j // res) not in cells for i, on in enumerate(row)] for j, row in enumerate(mark)]
+    return out, {(i, j) for i, j in walk_holes if (i // res, j // res) not in cells}
+
+
 def _key(p):
     return (round(p[0], 3), round(p[1], 3), round(p[2], 3))
 

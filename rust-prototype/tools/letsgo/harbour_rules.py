@@ -446,6 +446,37 @@ def picture_part(name, cave=False):
     return parts[0]
 
 
+def is_trim(picture):
+    """True for a picture (PNG or KTX2 bytes) at least four times as wide as high: a strip of edge pieces (Vermilion's kerb, an orange band over a white one), never a floor's."""
+    if picture[:4] == b'\xabKTX':
+        w, h = struct.unpack('<2I', picture[20:28])
+    elif picture[:4] == b'\x89PNG':
+        w, h = struct.unpack('>2I', picture[16:24])
+    else:
+        return False
+    return h > 0 and w >= 4 * h
+
+
+def trim_materials(rates):
+    """The materials of `rates` ({name: (rate, source file)}) whose picture is a trim's."""
+    out, read = set(), {}
+    for name, (_, path) in rates.items():
+        if path not in read:
+            read[path] = _read(path)
+        j, b, start = read[path]
+        m = next((m for m in j['materials'] if m.get('name') == name), None)
+        tex = m and m.get('pbrMetallicRoughness', {}).get('baseColorTexture')
+        if not tex:
+            continue
+        t = j['textures'][tex['index']]
+        source = t.get('source', t.get('extensions', {}).get('KHR_texture_basisu', {}).get('source'))
+        view = j['bufferViews'][j['images'][source]['bufferView']]
+        at = start + view.get('byteOffset', 0)
+        if is_trim(b[at:at + 28]):
+            out.add(name)
+    return out
+
+
 def classes(files, w, h, res, cave=False):
     """{(j, i): [(y, class, full material name)]} for every drawn surface of the files, class water / standing / land. `cave`: a blended name is read by its
     picture part and the cave's kinds (picture_part); the default reads the first part, as the rules that call it before do."""
@@ -612,6 +643,7 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
     if bed is not None:
         layers = {k: kept for k, v in layers.items() for kept in [[t for t in v if not (t[1] == 'land' and t[0] < bed)]] if kept}
     fill = dry_cells(fm) if dry else None
+    trims = trim_materials(rates)      # BUG-ff9383fb: a kerb's strip of a picture, repeated over a floor, lays white and orange bars across the quay
     surface = {}      # cell -> material of the top land sample (walk surfaces only; grass is noted as None)
     floors = {}       # cave-floor-quads: the same, of the cells whose material is a floor's (kind ground or paving), never a cliff's
     for (j, i), items in layers.items():
@@ -620,6 +652,8 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
             continue
         cell = (i // res, j // res)
         short = top[2].split('|')[0]
+        if top[2] in trims:
+            continue
         if is_walk_surface(short) or cave:
             surface.setdefault(cell, top[2])
             if cave and scenery_kinds.kind(picture_part(top[2], True), True) in ('ground', 'paving'):

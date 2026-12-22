@@ -1628,14 +1628,19 @@ def foundation_samples(parts, src_face, dst_face, k, dy, res, width, height, kx=
     return out
 
 
-def meet_ground(grid, res, width, height, parts, src_face, dst_face, k, dy, apron_cells, kx=1.0, kz=1.0):
+DOOR_STEP = 0.3     # a step RED takes (wet_rules.STEP_LIMIT)
+
+
+def meet_ground(grid, res, width, height, parts, src_face, dst_face, k, dy, apron_cells, kx=1.0, kz=1.0, front=(), beside=()):
     """R2 (receipts 12-06 #7, Route 4's Center with the grass through its front wall): the ground meets a placed building, never covers it. Under each
     part of it the ground is set down to that part's own lowest vertex wherever it stands above it, whatever the slope; on the cells of its door's
     apron (`apron_cells`: the entry's own and the one in front) to the building's floor (its lowest vertex); nowhere else is the ground set down.
     The ground also meets a building from below (BUG route7-hut-floor, the Underground Path hut standing over an open pit): a building is lifted at
     most SILL_LIFT_MAX above the ground at its door (`sill_dy`), so ground that lies lower than the part above it by no more than that (the pit
     the lift left under the foundation and on the apron) is raised to the part's lowest vertex; ground lower by more (a hall over a drop, a
-    ship over water) is left. Mutates `grid` (rows of samples) and returns the set of samples it changed."""
+    ship over water) is left. Mutates `grid` (rows of samples) and returns the set of samples it changed.
+    BUG-028f73a1 (Cerulean's wedge at the door): the cells in front of the door (`front`) are raised no higher than the walked cells beside them (`beside`) stand, but never
+    further under the floor than a step RED takes: raised whole, a cell in front stood half a tile over its own street, with no ground of the model's under it."""
     floor = building_floor(parts, k, dy)
     target = foundation_samples(parts, src_face, dst_face, k, dy, res, width, height, kx, kz)
     under = dict(target)        # the samples the ground may be raised to meet (below): the foundation's, and the apron's at the floor
@@ -1657,11 +1662,73 @@ def meet_ground(grid, res, width, height, parts, src_face, dst_face, k, dy, apro
         if grid[j][i] > y:
             grid[j][i] = y
             changed.add((i, j))
+    levels = [sum(grid[j][i] for j in range(cz * res, (cz + 1) * res) for i in range(cx * res, (cx + 1) * res)) / (res * res) for cx, cz in beside]
+    if levels:
+        most = max(max(levels), floor - DOOR_STEP)
+        for cx, cz in front:
+            for j in range(cz * res, (cz + 1) * res):
+                for i in range(cx * res, (cx + 1) * res):
+                    if (i, j) in under:
+                        under[(i, j)] = min(under[(i, j)], most)
     for (i, j), y in under.items():
         if 0 < y - grid[j][i] <= SILL_LIFT_MAX + 1e-9:
             grid[j][i] = y
             changed.add((i, j))
     return changed
+
+
+def own_cells(fm, xs, zs):
+    """A building's own cells: FireRed's blocked cells (no water) within a cell of the rectangle its vertices (`xs`, `zs`, in tiles) stand on."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    return [(x, z) for z in range(max(0, int(min(zs) + 0.5) - 1), min(h, int(max(zs) + 0.5) + 2))
+            for x in range(max(0, int(min(xs) + 0.5) - 1), min(w, int(max(xs) + 0.5) + 2))
+            if not walkable(fm, x, z) and fm['tiles'][z][x] != 'W']
+
+
+def lay_own_ground(mark, grid, res, cells, floor):
+    """BUG-290053d1 (Route 7's Underground Path hut over an open pit): in a building's own cell that holds a pit deeper than a building is lifted, every sample under the
+    floor is given the floor and joins `mark` (the holes the game draws its own ground over; the model's ground is cut along it). Changes both; returns those samples."""
+    laid = set()
+    for cx, cz in cells:
+        at = [(i, j) for j in range(cz * res, (cz + 1) * res) for i in range(cx * res, (cx + 1) * res) if j < len(grid) and i < len(grid[j])]
+        if not at or min(grid[j][i] for i, j in at) >= floor - SILL_LIFT_MAX:
+            continue
+        for i, j in at:
+            if grid[j][i] < floor - 0.1:
+                grid[j][i] = floor
+                mark[j][i] = True
+                laid.add((i, j))
+    return laid
+
+
+TRENCH = 0.18      # a walked cell this far under the ground on two opposite sides of it, level with each other, is a trench in the path
+
+
+def lay_trenches(fm, mark, grid, res):
+    """BUG-290053d1's path (Route 7, rows 9 and 15: a one-row trench of Let's Go's in FireRed's plain path): a walked plain cell lower by `TRENCH` than the two cells
+    on opposite sides of it (one of them walked, neither water, level with each other) takes the lower one's level, and its samples join `mark`. Returns the samples."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    beh = fm.get('behaviors') or []
+
+    def samples(x, z):
+        return [(i, j) for j in range(z * res, (z + 1) * res) for i in range(x * res, (x + 1) * res)]
+    level = {(x, z): sum(grid[j][i] for i, j in samples(x, z)) / (res * res) for z in range(h) for x in range(w)}
+    plain = lambda c: c in level and fm['tiles'][c[1]][c[0]] == '.' and walkable(fm, *c)
+    laid = set()
+    for (x, z) in sorted(level):
+        if not plain((x, z)) or (len(beh) == w * h and beh[z * w + x]):
+            continue
+        for a, b in (((x - 1, z), (x + 1, z)), ((x, z - 1), (x, z + 1))):
+            if not (a in level and b in level and (plain(a) or plain(b))) or 'W' in (fm['tiles'][a[1]][a[0]], fm['tiles'][b[1]][b[0]]):
+                continue
+            low = min(level[a], level[b])
+            if abs(level[a] - level[b]) < 0.1 and low - level[(x, z)] > TRENCH:
+                for i, j in samples(x, z):
+                    grid[j][i] = low
+                    mark[j][i] = True
+                    laid.add((i, j))
+                break
+    return laid
 
 
 def sunk_parts(parts, src_face, dst_face, k, dy, ground, kx=1.0, kz=1.0):

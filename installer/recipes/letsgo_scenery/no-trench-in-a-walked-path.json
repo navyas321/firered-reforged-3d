@@ -1,0 +1,17 @@
+{
+  "id": "no-trench-in-a-walked-path",
+  "areas": [
+    "route3",
+    "route7",
+    "route8",
+    "route9",
+    "route10",
+    "route11",
+    "route15",
+    "route22",
+    "route23"
+  ],
+  "changes": "A walked plain cell that lies under the ground on two opposite sides of it takes the level beside it",
+  "gains": "no trench across the path, as on Route 7 beside the Underground Path's hut",
+  "at": "1.3.3"
+}

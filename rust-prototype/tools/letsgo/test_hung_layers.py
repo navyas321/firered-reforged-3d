@@ -13,9 +13,9 @@ import gf2glb  # noqa: E402
 TILES = ['.....', '...XX', '.....']
 
 
-def floor(path, quads):
+def floor(path, quads, material='grass01_com_soil01_com'):
     g = gf2glb.GLB()
-    mi = g.material('grass01_com_soil01_com', None, False, False, color=(0.4, 0.7, 0.3, 1.0), extras=dict(kind=1, shader='FieldGroundShader01', tex=[], cloud=-1))
+    mi = g.material(material, None, False, False, color=(0.4, 0.7, 0.3, 1.0), extras=dict(kind=1, shader='FieldGroundShader01', tex=[], cloud=-1))
     pos, idx = [], []
     for x0, x1, z0, z1, y in quads:
         base = len(pos)
@@ -82,3 +82,14 @@ def test_a_lip_over_part_of_a_walked_cell_goes_at_the_cells_edge():
 def test_a_sheet_with_nothing_under_it_goes_where_the_game_draws_the_ground():
     changed, tris, _ = made([(-0.5, 4.5, -0.5, 0.5, 0.5)], holes=[[True] * 5 for _ in range(3)])
     assert changed and over(tris, 0.5) == [], over(tris, 0.5)
+
+
+def test_a_rocks_mask_card_goes_from_a_lower_height_than_a_lawn():
+    # Route 18's seam: rockmask01 at 0.10 over soil at -0.08; a lawn at the same height stays
+    for material, goes in (('rockmask01_com', True), ('grass01_com', False)):
+        out = tempfile.mkdtemp()
+        floor(os.path.join(out, 't_0.glb'), [(-0.5, 4.5, -0.5, 2.5, 0.0)])
+        floor(os.path.join(out, 't_1.glb'), [(-0.5, 4.5, -0.5, 0.5, 0.15)], material)
+        fm = dict(tiles=TILES, map_type='MAP_TYPE_TOWN')
+        cells = hung_layers.hung_cells([os.path.join(out, 't_0.glb'), os.path.join(out, 't_1.glb')], fm, [[0.0] * 5 for _ in range(3)], 1)
+        assert bool(cells) == goes, (material, cells)
