@@ -646,10 +646,15 @@ fn part_of(m: &firered_native_prototype::Map, at: Cell) -> usize {
 /// The shortest way in warps from the part `from` to any part of `to`, as the maps on it: `exits` names the parts a part's own warps lead to. A floor whose one
 /// part cannot reach the warp down is left through the part that can (Seafoam's B2F). A link given up is given up for the part it was tried from only.
 fn part_path(from: Part, to: &str, exits: &dyn Fn(&Part) -> Vec<Part>, dead: &HashSet<(Part, String)>) -> Option<Vec<String>> {
+    part_path_to(from, &|p| p.0 == to, exits, dead)
+}
+
+/// `part_path` to the first part `there` accepts.
+fn part_path_to(from: Part, there: &dyn Fn(&Part) -> bool, exits: &dyn Fn(&Part) -> Vec<Part>, dead: &HashSet<(Part, String)>) -> Option<Vec<String>> {
     let mut came: HashMap<Part, Option<Part>> = HashMap::from([(from.clone(), None)]);
     let mut queue = VecDeque::from([from]);
     while let Some(part) = queue.pop_front() {
-        if part.0 == to {
+        if there(&part) {
             let mut path = vec![part.0.clone()];
             let mut at = part;
             while let Some(Some(p)) = came.get(&at) {
@@ -932,11 +937,19 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
         }
         let world = app.world().resource::<Simulation>().world.clone();
         let mut next_map: Option<String> = None;
-        let (target, goal) = if cur == map {
+        // On the goal's map but in a part of it that does not hold the goal's cell (Icefall Cave 1F): out by the parts and in again to that part.
+        let other_part = (cur == map && cell != ANY && part_of(world.map(&cur), pos) != part_of(world.map(&cur), cell))
+            .then(|| {
+                let goal = (cur.clone(), part_of(world.map(&cur), cell));
+                part_path_to((cur.clone(), part_of(world.map(&cur), pos)), &|p| *p == goal, &|p| part_exits(&world, p), &dead_parts)
+            })
+            .flatten()
+            .filter(|p| p.len() > 1);
+        let (target, goal) = if cur == map && other_part.is_none() {
             (cell, Goal::At(cell))
         } else {
             // By the parts of the maps first; where water or a ledge parts a map that is walked all the same, by the maps alone.
-            let by_part = part_path((cur.clone(), part_of(world.map(&cur), pos)), map, &|p| part_exits(&world, p), &dead_parts);
+            let by_part = other_part.or_else(|| part_path((cur.clone(), part_of(world.map(&cur), pos)), map, &|p| part_exits(&world, p), &dead_parts));
                     let path = match by_part.or_else(|| map_path(&world, &cur, map, &dead)) {
                 Some(p) => p,
                 None => {
@@ -975,13 +988,13 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
                 }
                 settle_all(app, said)
             }
-            Ok(false) if here(app).0 == cur && cur != map && matches!(goal, Goal::At(_)) && stepped_off.insert((cur.clone(), pos)) => {
+            Ok(false) if here(app).0 == cur && next_map.is_some() && matches!(goal, Goal::At(_)) && stepped_off.insert((cur.clone(), pos)) => {
                 // He stands on the warp's own cell (where a door put him down): one step aside, and the next walk steps onto it.
                 if let Some(n) = beside_cells(app, pos).first().copied() {
                     let _ = walk_to(app, n);
                 }
             }
-            Ok(false) if here(app).0 == cur && cur != map && matches!(goal, Goal::At(_)) && pushed.insert((cur.clone(), pos)) => {
+            Ok(false) if here(app).0 == cur && next_map.is_some() && matches!(goal, Goal::At(_)) && pushed.insert((cur.clone(), pos)) => {
                 // A door's cell (the way out of a house) takes him on when he walks off it, as a player holds a key toward the wall or the mat: each way, a few frames.
                 // The warp's own way first: another key walks him off a directional stairs or an arrow warp, and its own is then pressed beside it (Pokemon Tower's
                 // and the Lost Cave's stairs "do not take him on").
@@ -1000,7 +1013,7 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
                 }
                 settle_all(app, said);
             }
-            Ok(false) if here(app).0 == cur && cur != map && matches!(goal, Goal::At(_)) => {
+            Ok(false) if here(app).0 == cur && next_map.is_some() && matches!(goal, Goal::At(_)) => {
                 let around = {
                     let sim = app.world().resource::<Simulation>();
                     let mm = sim.world.map(&cur);
