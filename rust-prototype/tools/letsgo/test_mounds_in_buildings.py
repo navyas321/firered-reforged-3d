@@ -44,13 +44,40 @@ def test_the_cliff_round_a_cave_mouth_keeps_its_rock():
         assert cell not in walls and fill[cell]["kind"] == "rock", (mid, cell)
 
 
-def test_the_row_names_the_maps_with_a_wall_cell_a_rock_would_take():
+def changed_fills(maps, made):
+    """The maps whose fill list the rule changes: a fill of kind rock, made by no rule of its own, on a building's wall cell, in the height files of an import
+    made without the rule (`made`: folders of assets/letsgo, the first that holds a map's file wins)."""
+    out = []
+    for mid, m in maps.items():
+        walls = door_rule.building_wall_cells(m, maps)
+        path = next((p for p in (os.path.join(d, mid + "_height.json") for d in made) if os.path.exists(p)), None)
+        if not walls or not path:
+            continue
+        with open(path, encoding="utf-8") as f:
+            fills = json.load(f).get("fill", [])
+        if any(tuple(q["cell"]) in walls and q["kind"] == "rock" and not (q.get("source") or {}).get("made") and not area_rules.line_kind(m, *q["cell"]) for q in fills):
+            out.append(mid)
+    return sorted(out)
+
+
+def test_the_row_names_only_maps_the_rule_changes():
+    """FR3D_MADE_FILES (folders, `;` between them) writes the row from an import's files; without it the row is held to the rule over world.json."""
     maps = real_maps()
-    want = sorted(mid for mid, m in maps.items() if any(area_rules.fill_kind(m, *c) == "rock" and not area_rules.line_kind(m, *c) for c in door_rule.building_wall_cells(m, maps)))
-    if os.environ.get("FR3D_WRITE_ROW"):
+    made = [d for d in os.environ.get("FR3D_MADE_FILES", "").split(";") if d]
+    if made:
         with open(ROW, "w", encoding="utf-8", newline="\n") as f:
-            f.write(json.dumps({"id": "no-mound-on-a-buildings-wall", "areas": want, "at": "1.3.3",
+            f.write(json.dumps({"id": "no-mound-on-a-buildings-wall", "areas": changed_fills(maps, made), "at": "1.3.3",
                                 "changes": "Rock mounds no longer stand on the walls of buildings, beside Pokemon Centers, Gyms and the Museum",
                                 "gains": "the towns' buildings without mounds in their walls"}, indent=2) + "\n")
     with open(ROW, encoding="utf-8") as f:
-        assert json.load(f)["areas"] == want
+        areas = json.load(f)["areas"]
+    may = {mid for mid, m in maps.items() if any(area_rules.fill_kind(m, *c) == "rock" and not area_rules.line_kind(m, *c) for c in door_rule.building_wall_cells(m, maps))}
+    assert areas and set(areas) <= may and {"pewter", "viridian", "indigo_plateau"} <= set(areas)
+
+
+def test_a_map_whose_rock_stands_elsewhere_is_not_named(tmp_path):
+    maps = real_maps()
+    for mid, cell in (("pewter", (23, 4)), ("route2", (15, 11))):
+        with open(tmp_path / (mid + "_height.json"), "w", encoding="utf-8") as f:
+            json.dump(dict(fill=[dict(cell=list(cell), kind="rock")]), f)
+    assert changed_fills(maps, [str(tmp_path)]) == ["pewter"]
