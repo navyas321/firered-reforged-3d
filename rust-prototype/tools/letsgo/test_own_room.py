@@ -148,3 +148,19 @@ def test_a_frame_is_a_band_only_where_it_runs_along_a_side(tmp_path, monkeypatch
         return measured(tmp_path, monkeypatch, [("wall1", [upright(0.0, 10.0, 0.0, 3.0, 0.0, 6)]), ("d1e2f3", [upright(0.0, width, 0.5, 1.5, 0.05, 0)])])[1]
     assert second(2.0) is None
     assert [(t["texture"], t["band"]) for t in second(10.0)] == [("lower", [0.5, 1.5])]
+
+
+def test_a_machine_is_cut_to_its_cells():
+    # the lab's: body and balls 1.8 x 1.6 in the middle of cables reaching 3.6 deep, on cells 2 x 2: at its own size in a window on the body.
+    how, window = R.own_room.fit_to_cells((1.8, 3.6), (1.92, 1.92), [(0.0, 1.8, 1.0, 2.6, 10.0), (0.2, 0.4, 0.0, 3.6, 1.0)])
+    assert how == "window" and window[1][0] <= 1.0 and window[1][1] >= 2.6 - 1e-9, window
+    assert R.own_room.fit_to_cells((2.2, 1.1), (1.92, 0.92), [(0, 2.2, 0, 1.1, 1.0)])[0] == "whole"
+    spread = [(x, x + 0.5, 0.0, 0.5, 1.0) for x in (0.0, 2.0, 4.0, 6.0, 8.0)]
+    assert R.own_room.fit_to_cells((8.5, 0.5), (1.0, 1.0), spread) == ("made", None)
+
+
+def test_a_pin_gives_way_only_to_the_rooms_own_thing():
+    assert R.own_room.pin_or_twin("lab:desk", "lab:desk", True) == "lab:desk"
+    assert R.own_room.pin_or_twin("ship:picture", "lab:poster", True) == "lab:poster"
+    assert R.own_room.pin_or_twin("ship:picture", None, False) == "ship:picture"
+    assert R.own_room.pin_or_twin("lab:desk", "lab:shelf", False) == "lab:desk"

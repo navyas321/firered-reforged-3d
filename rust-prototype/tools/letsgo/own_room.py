@@ -84,3 +84,37 @@ def twins(runs, things, cost):
         if i not in got and kind_of.get(j, runs[i]["kind"]) == runs[i]["kind"]:
             got[i], kind_of[j] = j, runs[i]["kind"]
     return got
+
+
+# O5: a thing larger than its cells is scaled whole down to WHOLE with its proportions; else cut by a window of its cells; else scaled down to LOW.
+WHOLE, LOW = 0.75, 0.5
+
+
+def fit_to_cells(size, cells, lumps):
+    """O5: how a thing of `size` (width, depth) stands on `cells` (width, depth), all in cells: ("whole", scale) scaled whole, proportions kept, when
+    that is WHOLE or more; else ("window", ((x0, x1), (z0, z1))) at its own size under a window of the cells laid where it holds the most of the
+    thing's area (the importer cuts it there, clip_to_window) when that is half or more; else ("whole", scale) down to LOW; else ("made", None).
+    `lumps`: the thing's lumps as (x0, x1, z0, z1, area)."""
+    scale = min(1.0, cells[0] / max(size[0], 1e-6), cells[1] / max(size[1], 1e-6))
+    if scale >= WHOLE - 1e-9:
+        return "whole", scale
+    w, d = min(cells[0], size[0]), min(cells[1], size[1])
+
+    def held(x, z):
+        total = 0.0
+        for x0, x1, z0, z1, area in lumps:
+            share_x = max(0.0, min(x1, x + w) - max(x0, x)) / (x1 - x0) if x1 > x0 else float(x <= x0 <= x + w)
+            share_z = max(0.0, min(z1, z + d) - max(z0, z)) / (z1 - z0) if z1 > z0 else float(z <= z0 <= z + d)
+            total += area * share_x * share_z
+        return total
+    xs = {v for x0, x1, *_ in lumps for v in (x0, x1 - w)}
+    zs = {v for _, _, z0, z1, _ in lumps for v in (z0, z1 - d)}
+    best = max(((held(x, z), -x, -z, x, z) for x in xs for z in zs), default=None)
+    if best and best[0] >= sum(a for *_, a in lumps) / 2:
+        return "window", ((best[3], best[3] + w), (best[4], best[4] + d))
+    return ("whole", scale) if scale >= LOW - 1e-9 else ("made", None)
+
+
+def pin_or_twin(pin, twin, twin_fits):
+    """O8: what a released room's run takes: its own thing where it fits, else what it shipped with, else None (today's search, then the maker)."""
+    return twin if twin is not None and twin_fits else pin
