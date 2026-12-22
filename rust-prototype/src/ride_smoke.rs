@@ -21,8 +21,17 @@ use std::path::PathBuf;
 /// The turn of the first press lies before the first cell and is no part of it.
 /// The Day Care check's egg hatches this many steps after the walk starts: the cycle counter's round ends at 255 (breeding.rs), the egg has no cycles left, and the
 /// walk here turns with the camera and meets the room's walls (171 steps in 40000 frames on 1.3.0), so a whole round (up to 510 steps) did not fit.
-const EGG_STEPS_LEFT: u8 = 40;
-const EGG_COUNTER_AT_START: u8 = 255 - EGG_STEPS_LEFT;
+pub(crate) const EGG_STEPS_LEFT: u8 = 40;
+pub(crate) const EGG_COUNTER_AT_START: u8 = 255 - EGG_STEPS_LEFT;
+
+/// The key of C04's walk to the hatching on frame `t`. While a script holds the player (`held`: EventScript_EggHatch's "Huh?" waits for A) A every 30 frames,
+/// as Step::HatchScene presses it (BUG-49dc8ade); else the arrows, turning every 40 frames.
+pub(crate) fn hatch_walk_key(t: u32, held: bool) -> Option<KeyCode> {
+    if held {
+        return (t % 30 == 0).then_some(KeyCode::Space);
+    }
+    Some(if (t / 40) % 2 == 0 { KeyCode::ArrowRight } else { KeyCode::ArrowLeft })
+}
 const BICYCLE_PACE: u64 = 600;
 
 /// The cells a held ride goes, counted from the first one it reaches (the pace is read over these).
@@ -1650,8 +1659,8 @@ pub(super) fn drive(
             } else if sm.t > 40000 {
                 sm.ran_out(format!("no hatching after {} frames: the egg's cycles {:?}, the cycle counter {}", sm.t, session.state.party.iter().filter(|m| m.is_egg).map(|m| m.friendship).collect::<Vec<_>>(), session.state.day_care.step_counter));
                 sm.next();
-            } else {
-                keys.press(if (sm.t / 40) % 2 == 0 { KeyCode::ArrowRight } else { KeyCode::ArrowLeft });
+            } else if let Some(key) = hatch_walk_key(sm.t, s.game.dialogue.is_some() || s.game.script_locked || s.game.pending_script.is_some()) {
+                keys.press(key);
             }
         }
         Step::HatchScene => {
