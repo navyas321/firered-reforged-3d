@@ -1,0 +1,7 @@
+{
+ "id": "no-flower-card-hangs-over-a-walked-cell",
+ "areas": ["route1", "celadon", "route18", "fuchsia", "safari_zone_center", "safari_zone_east", "safari_zone_north", "safari_zone_west", "saffron"],
+ "changes": "Flowers of Let's Go's hung in the air over walked cells where their raised bed was not there",
+ "gains": "no flowers floating over the path",
+ "at": "1.4.0"
+}
