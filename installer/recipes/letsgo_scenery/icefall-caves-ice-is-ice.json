@@ -1,0 +1,10 @@
+{
+ "id": "icefall-caves-ice-is-ice",
+ "areas": [
+  "icefall_cave_1f",
+  "icefall_cave_b1f"
+ ],
+ "changes": "Icefall Cave's ice floors are the colour of ice.",
+ "gains": "One sees where the ice is.",
+ "at": "1.4.0"
+}
