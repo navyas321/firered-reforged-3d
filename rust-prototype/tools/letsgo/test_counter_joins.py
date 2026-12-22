@@ -87,3 +87,22 @@ def test_the_museums_counter_that_its_whole_piece_leaves_bare_is_laid_as_its_bar
     e = entry(piece(tmp_path, "p.glb", BOX), piece(tmp_path, "p_run.glb", BOX), (6.85, 0.69, 4.2), whole=True, squeeze=[1.0, 0.695])
     assert not rooms.counter_off_its_cells("ViridianCity_PokemonCenter_1F", laid, e, {c: ("counter", 0.0) for c in cells[:2]}, str(tmp_path), lambda s: None)
     assert e["pieces"]["counter"]["whole"]
+
+
+def test_telephones_on_display_stand_at_a_hands_size_and_are_never_stretched_into_a_bar(tmp_path):
+    """CeladonCity_DepartmentStore_1F (BUG-baa9a9a6): a 0.37 phone had a bar cut for its 4 bare cells and the game stretched it to each run."""
+    laid = [dict(kind="telephone", cells=[[11, 4], [12, 4], [11, 5], [12, 5]])]
+    bare = {c: ("telephone", 0.0) for c in [(11, 4), (11, 5), (12, 4), (12, 5)]}
+    phone = piece(tmp_path, "t.glb", [((-0.18, 0.0, -0.09), (0.18, 0.46, 0.09))])
+    e = dict(pieces=dict(telephone=dict(path=phone, size=[0.367, 0.464, 0.173], y=[0.0, 0.464], want=[1.92, 1.92], run=dict(path=phone, size=[0.367, 0.464, 0.173]))))
+    assert rooms.phones_on_stands("CeladonCity_DepartmentStore_1F", laid, e, bare, str(tmp_path), lambda s: None)
+    art = e["pieces"]["telephone"]
+    assert art["repeat"] and "run" not in art
+    # one stand a cell (want 1.92 takes two along each side), the thing on it a hand's size
+    assert 0.9 <= art["size"][0] <= 0.96 and 0.9 <= art["size"][2] <= 0.96 and art["size"][1] < 0.8
+    handset = room_cover.read_glb(str(tmp_path / "t.glb"))
+    top = [v for t in handset for v in t if v[1] > art["size"][1] - 0.1]
+    assert max(v[0] for v in top) - min(v[0] for v in top) < 0.5
+    # one phone on its own cell, nothing bare: it stays
+    e = dict(pieces=dict(telephone=dict(path=phone, size=[0.367, 0.464, 0.173])))
+    assert not rooms.phones_on_stands("RocketHideout_B1F", laid[:1], e, {}, str(tmp_path), lambda s: None)

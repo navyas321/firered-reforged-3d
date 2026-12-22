@@ -4461,6 +4461,33 @@ def telephone_piece(out, w, d, colour=None):
     return _made_parts(out, [("stand", tone(colour, (0.60, 0.50, 0.36, 1.0), 0.85), stand), ("phone", tone(colour, (0.30, 0.32, 0.36, 1.0), 0.7), phone + handset)])
 
 
+def phone_stand_piece(out, colour=None):
+    """Telephones on display: a stand of one cell with a telephone at a hand's size on it. Floor at y = 0."""
+    stand = [((-0.46, 0.0, -0.46), (0.46, 0.34, 0.46))]
+    top = [((-0.47, 0.34, -0.47), (0.47, 0.38, 0.47))]
+    phone = [((-0.14, 0.38, -0.1), (0.14, 0.46, 0.12))]
+    handset = [((-0.18, 0.46, -0.04), (0.18, 0.52, 0.04))]
+    return _made_parts(out, [("stand", tone(colour, (0.60, 0.50, 0.36, 1.0), 0.85), stand), ("top", tone(colour, (0.78, 0.68, 0.50, 1.0), 1.1), top),
+                             ("phone", tone(colour, (0.30, 0.32, 0.36, 1.0), 0.7), phone + handset)])
+
+
+def phones_on_stands(name, laid, entry, bare, dest, log, colour=None):
+    """A telephone is a hand's size. One that leaves cells of FireRed's telephones bare gets no bar (the game stretched it to each run: telephones as wide as
+    a counter): each cell takes a stand with a telephone on it. Returns whether the art changed."""
+    art = entry["pieces"].get("telephone", {})
+    size = art.get("size")
+    if not size or max(size[0], size[2]) >= 0.5 or art.get("scene") or "joined_into" in art:
+        return False
+    if not any(v[0] == "telephone" for v in bare.values()):
+        return False
+    size, ys = phone_stand_piece(os.path.join(dest, os.path.basename(art["path"])), colour=colour)
+    log(f"rooms: {name}: telephone: a hand's size on cells it leaves bare: a stand of its own for each cell, {size}")
+    art.update(size=size, y=ys, rest=0.38, repeat=True, counted=[1.0, 1.0], worst=1.0)
+    for k in ("run", "tops", "base_back", "unbound", "fitted", "anim", "whole", "squeeze"):
+        art.pop(k, None)
+    return True
+
+
 def low_bed_piece(out, w, d, colour=None):
     """walkable-furniture: a bed over its cells where no model has one: a low frame, its cover and a pillow at the far edge."""
     hx, hz = max(w - 0.1, 0.3) / 2, max(d - 0.1, 0.3) / 2
@@ -5633,6 +5660,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         # A counter with cells to cover, or drawn round a corner, gets its straight bar (counter_bars).
         counter_bars(name, laid, entry, {k for c, (k, share) in bare.items()}, dest, frozen(name), colour=counter_tone)
         off = counter_off_its_cells(name, laid, entry, bare, dest, log)
+        off = phones_on_stands(name, laid, entry, bare, dest, log) or off
         if counter_in_one_bar(name, entry, dest, log, colour=counter_tone) or off:      # what the new art covers is measured again
             bare = room_cover.bare_cells(fr, laid, entry, table["kinds"], dest, frozen(name))
             bare = {c: v for c, v in bare.items() if v[0] not in room_cover.NOT_FILLED}
