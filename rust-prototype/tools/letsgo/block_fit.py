@@ -408,6 +408,13 @@ def fit(path, target, log=print, name=''):
     return moved
 
 
+def open_way(path, face, side, width):
+    """Rule d at one entry: the box cut through whatever stands there, and the dark inside behind it."""
+    box = door_box(face, side, width)
+    rewrite(path, lambda tri: outside_box(tri, box))
+    scene_ground.dark_pocket(path, face, side, POCKET_DEEP, 0.0, DOOR_HIGH, half=width / 2.0 if width > 1 else 0.5)
+
+
 def leaf_place(pl, door, stretch_, face):
     """Rule d: the leaf of a fitted building's door stands at the entry's face. `pl` is the building's placement (src the model's door point at `dst`, `scale`,
     `axis`), `stretch_` the fit's (kx, kz, dx, dz); the answer is the placement the door panel is set by (the building's own stays as it is)."""
@@ -449,11 +456,20 @@ def run(mid, fm, houses, log=print, ours=None):
             h['stretch'] = fit(h['path'], target, log, name)
             close_ends(h['path'], log, name)
             for e in h['entries']:
-                face, side, width = faces(fm, e)
-                if not (target[0] - 0.6 <= face[0] <= target[1] + 0.6 and target[2] - 0.6 <= face[1] <= target[3] + 0.6):
-                    continue
-                box_d = door_box(face, side, width)
-                rewrite(h['path'], lambda tri, b=box_d: outside_box(tri, b))
-                scene_ground.dark_pocket(h['path'], face, side, POCKET_DEEP, 0.0, DOOR_HIGH, half=width / 2.0 if width > 1 else 0.5)
+                open_way(h['path'], *faces(fm, e))
             fitted.append(h)
+    blocked = {i for _, members in blocks for i in members}
+    for i, h in enumerate(houses):      # a house on no block: an arrow's way in is opened on it all the same, the house carried to the face first
+        ways = [faces(fm, e) for e in h['entries'] if e.get('arrow')]
+        if i in blocked or not ways:
+            continue
+        have = walls_box(read_tris(h['path']))
+        xs = [have[0], have[1]] + [f[0] for f, _, _ in ways]
+        zs = [have[2], have[3]] + [f[1] for f, _, _ in ways]
+        target = (min(xs), max(xs), min(zs), max(zs))
+        if any(abs(a - b) > 0.05 for a, b in zip(have, target)):
+            h['stretch'] = fit(h['path'], target, log, f'{mid}: building of entry {h["entries"][0]["cells"][0]}')
+        for way in ways:
+            open_way(h['path'], *way)
+        fitted.append(h)
     return filled, fitted

@@ -200,3 +200,31 @@ def test_the_leaf_of_a_fitted_building_stands_at_the_entry():
     at = groot[0] + groot[2] * (sx + fit[0] * (ux - sx)) if fit else groot[0] + groot[2] * ux
     assert abs(at - 4.0) < 1e-6, at
     assert pl['axis'] is None, 'the building keeps its own placement'
+
+
+def test_a_back_way_in_with_no_block_round_it_still_opens_the_house_on_its_face(tmp_path):
+    # an arrow warp walks south into a house that ends one cell short of it (BUILDING-BACKS-1221's case): no building metatile, so no block
+    fm = _map(['.......', '.......', '.......', '.XXXXX.', '.XXXXX.', '.......'], {(3, 1): 0x65})
+    path = _glb(tmp_path / 'short.glb', _house(1.0, 5.0, 2.5, 4.4))
+    back = dict(cells=[(3, 1)], at=(3, 1), kind='house', map='inside', arrow='down')
+    cells, fitted = block_fit.run('made_up', fm, [dict(path=path, entries=[back], doors=[])], log=lambda *a: None, ours=set())
+    face, side, width = block_fit.faces(fm, back)
+    assert face == (3.0, 1.5) and side == (0, 1)
+    assert cells == set() and [h['path'] for h in fitted] == [path]
+    tris = block_fit.read_tris(path)
+    assert abs(_walls(path)[2] - 1.5) < 0.05, 'the house is carried to the face the arrow walks into'
+    assert any(_is_pocket(t, face, side) for t in tris)
+    assert not _in_box([t for t in tris if not _is_pocket(t, face, side)], block_fit.door_box(face, side, width))
+
+
+def test_a_doorway_that_is_not_drawn_is_none():
+    import import_letsgo_field as F
+    fm = _map(['.......', '.XXXXX.', '.XXXXX.', '.......'], {(3, 0): 0x65})
+    back = dict(cells=[(3, 0)], at=(3, 0), kind='house', map='a', arrow='down', step=(0, 1))
+    pl = dict(src=(0.0, 0.0), dst=(3.0, 0.5), scale=1.0, keep=set())
+    for door in (dict(node='town_door01', parts=[('g', 1)], opening='up', centre=(0.0, 0.0)),      # a donor: its door is left out
+                 dict(node='town_door01', parts=[], opening='down', centre=(0.0, 0.0), turned=True),      # a harbour house: its back to the way in
+                 dict(node=F.world_fit.MADE_FRONT + '1', parts=[], opening='up', centre=(0.0, 0.0))):      # the middle of a blank front
+        houses = F.block_houses([back], {(3, 0): 'x.glb'}, {(3, 0): (pl, {}, door)}, {(3, 0): set()}, lambda rec, d: [],
+                                turned=lambda e, d: bool(d.get('turned')))
+        assert houses[0]['doors'] == [], door
