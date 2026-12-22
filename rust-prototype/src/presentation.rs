@@ -2448,7 +2448,8 @@ fn outer_ground(m: &firered_native_prototype::Map, edge: &dyn Fn(f32, f32) -> f3
         }
         z += 1.;
     }
-    let mut x = -OUTER_FROM;
+    // whole cells (a cell's middle is a whole number): half a tile off, a strip lay over half a column of the map beside this one
+    let mut x = -OUTER_FROM - 0.5;
     while x < w + OUTER_FROM - 0.5 {
         for side in [-1., 1.] {
             strip(false, side, x, x + 1.);
@@ -7125,6 +7126,22 @@ mod tests {
     }
 
 
+    /// green-sheets-in-air: the ground past a map's edge lies over no cell of another drawn map, at that map's corner either. A neighbour to the north
+    /// that reaches from column 4 on: the north strips ran half a tile off the cells and one lay over half its first column, at this map's own edge height.
+    #[test]
+    fn the_ground_past_the_edge_lies_over_no_cell_of_the_map_beside_it() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("route1");
+        let high = |_: f32, _: f32| 1.0f32;
+        let beside = |x: f32, z: f32| (x > 3.5 && z < -0.5).then_some(0.0f32);
+        let got = outer_ground(m, &high, &beside, &[], false);
+        assert!(!got.idx.is_empty());
+        for quad in got.pos.chunks(4) {
+            let most = |i: usize| quad.iter().map(|p| p[i]).fold(f32::MIN, f32::max);
+            let least = |i: usize| quad.iter().map(|p| p[i]).fold(f32::MAX, f32::min);
+            assert!(!(most(0) > 3.5 && least(2) < -0.5), "over the map beside it: x {}..{} z {}..{}", least(0), most(0), least(2), most(2));
+        }
+    }
     /// BUG-5d7e1a40 (lime-over-sea): Route 20's border is the sea (block 473, all water). The border fill draws it as sea for its 8 tiles; past
     /// them the ground that goes on to the horizon was grass (a flat lime plane over the sea). Where the border is water that ground is sea too.
     #[test]
