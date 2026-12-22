@@ -2920,11 +2920,14 @@ def cut_cells_ok(cells, door_cells, cover, fm):
 def fence_off(parts, keep, src, dst, k, ground, fm, free, walked_only=True):
     """SF-5a for fences: a part of a placed building with fence in it that stands on a cell one walks on is dropped
     (the part, not the cell)."""
-    low = min(v[1] for p in parts for _, tri in p['tris'] for v in tri)
     out = set(keep)
+    low = None
     for p in parts:
         if any(scenery_kinds.kind(n) == 'fence' for n, _ in p['tris']):
-            cells, _ = area_rules.placed_cells([p], src, dst, k, ground, fm, free, low=low, walked_only=walked_only)
+            if low is None:      # setup-speed: read only for a building that has a fence
+                low = min(v[1] for q in parts for _, tri in q['tris'] for v in tri)
+            with area_rules.first_only():
+                cells, _ = area_rules.placed_cells([p], src, dst, k, ground, fm, free, low=low, walked_only=walked_only)
             if cells:
                 out.discard(p['key'])
     return out
@@ -3151,7 +3154,9 @@ def _place_building(models, cands, entry, fm, ground, log=print, pinned=False, t
                 break
             keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'], walked_only=not r15)
             kept = [p for p in parts if p['key'] in keep_k]
-            cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'], **closed, **apron(k), walked_only=not r15)
+            # setup-speed: a stand-in that covers any cell is thrown away whole (its cells are read only for the entry's own building and the bound): stop at the first
+            with area_rules.first_only(not base and not (own and cand is cands[0])):
+                cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'], **closed, **apron(k), walked_only=not r15)
             if not cells and d.get('ob2') and on_water(kept, src, dst, k, ground, fm):
                 continue      # OB-5: no water cell under a building an entry took by OB-2: the next scale
             if not cells:
@@ -3180,7 +3185,8 @@ def _place_building(models, cands, entry, fm, ground, log=print, pinned=False, t
                 keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'], walked_only=not r15)
                 kept = [p for p in parts if p['key'] in keep_k]
                 for kx, kz in ([tuple(force[1])] if force else area_rules.pinned_axes()):
-                    cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'], kx=kx, kz=kz, **closed, **apron(k, kx, kz), walked_only=not r15)
+                    with area_rules.first_only(not base and not (own and cand is cands[0])):
+                        cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'], kx=kx, kz=kz, **closed, **apron(k, kx, kz), walked_only=not r15)
                     if cells and (base or (own and cand is cands[0])) and not way_out & set(cells) and (pin_best is None or len(cells) < len(pin_best['cells'])):
                         pin_best = dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=cells, shrunk=False, axis=(kx, kz))
                     if not cells:
