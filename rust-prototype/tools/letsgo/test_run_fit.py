@@ -1,6 +1,8 @@
 """Family R (design-repeat-faults-1222): the piece is chosen per RUN of cells by one function with one bound. Made-up rooms: for each class, runs of 1, 2, 3 and
 6 cells and an own piece 1.4 cells wide; after the choice every run is covered, no scale leaves 0.5 to 1.5, a made piece is closed and stays on its cells."""
 import itertools
+import json
+import os
 
 import import_letsgo_rooms as rooms
 import run_fit
@@ -121,11 +123,16 @@ def test_a_scene_rooms_part_is_taken_only_where_it_fits_and_every_other_piece_is
         assert rooms.deck_pieces('scene.glb', str(tmp_path), 'deck', plan, kinds, lambda line: None)[0]['part'] == 'made:table'
 
 
-def test_the_rooms_that_change_are_named_and_the_released_ones_are_left():
-    kinds = {'table': {'class': 'piece'}, 'bookshelf': {'class': 'piece'}, 'poster': {'class': 'wall'}, 'counter': {'class': 'piece'}}
-    piece = lambda source='model:part', **more: dict(size=[1, 1, 1], source=source, **more)
-    manifest = {'A': {'pieces': {'table': piece()}}, 'B': {'pieces': {'table': piece(unbound=0.3)}}, 'C': {'pieces': {'table': piece(unbound=0.2)}},
-                'D': {'pieces': {'bookshelf': piece('made:block')}}, 'E': {'pieces': {'poster': piece(unbound=0.3), 'counter': piece(unbound=0.3)}}}
-    plans = {name: [] for name in manifest}
-    assert run_fit.changed_rooms(plans, manifest, kinds, ()) == ['B', 'C', 'D']
-    assert run_fit.changed_rooms(plans, manifest, kinds, ('C',)) == ['B', 'D']
+def test_every_room_not_released_that_holds_a_run_of_furniture_is_named():
+    kinds = {'table': {'class': 'piece'}, 'poster': {'class': 'wall'}, 'counter': {'class': 'piece'}}
+    laid = lambda *names: [dict(kind=k, size=[1, 1]) for k in names]
+    plans = {'A': laid('table'), 'B': laid('poster', 'counter'), 'C': laid('poster', 'table'), 'D': laid(), 'E': laid('table')}
+    assert run_fit.changed_rooms(plans, kinds, ()) == ['A', 'C', 'E']
+    assert run_fit.changed_rooms(plans, kinds, ('E',)) == ['A', 'C']
+
+
+def test_the_rows_areas_are_the_rules_list():
+    here = os.path.dirname(os.path.abspath(__file__))
+    load = lambda *p: json.load(open(os.path.join(here, *p), encoding='utf-8'))
+    want = run_fit.changed_rooms(load('..', '..', 'room-plans.json')['rooms'], load('..', '..', 'room-kinds.json')['kinds'], load('..', '..', 'room-plans-released.json')['rooms'])
+    assert load('..', '..', '..', 'installer', 'recipes', 'letsgo_rooms', 'furniture-fits-its-run.json')['areas'] == want
