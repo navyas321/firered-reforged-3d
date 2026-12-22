@@ -20,6 +20,7 @@
     {"match": "^look\\|dept-store-giant-telephones$", "entry": "dept-store-giant-telephones"},
     {"match": "^look\\|elevator-door-not-drawn$", "entry": "elevator-door-not-drawn"},
     {"match": "^look\\|two-deep-counter-drawn-as-separate-bars$", "entry": "two-deep-counter-drawn-as-separate-bars"},
+    {"match": "^look\\|hotel-stairs-as-a-ladder$", "entry": "hotel-stairs-as-a-ladder"},
     {"match": "^look\\|wooden-posts-missing$", "entry": "outdoor-things-missing"},
     {"match": "^look\\|memorial-pillar-missing$", "entry": "outdoor-things-missing"},
     {"match": "^look\\|outdoor-stone-pillars-missing$", "entry": "outdoor-things-missing"},
