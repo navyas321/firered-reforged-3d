@@ -1626,6 +1626,7 @@ def lay_ground_faces(polys, names, pos, nrm, colr, uv_ext, col_ext, src_cols, n_
     for poly, name in zip(polys, names):
         (ground_v if lay['ground'](name) else other_v).update(poly['faces'])
     touched, opened = set(), {}
+    layer = lay.get('layer')      # G2: (x, z) -> the height of the face that is the ground there; only it is laid, what lies over it goes
     for pi, (poly, name) in enumerate(zip(polys, names)):
         if not lay['ground'](name):
             continue
@@ -1641,10 +1642,24 @@ def lay_ground_faces(polys, names, pos, nrm, colr, uv_ext, col_ext, src_cols, n_
             inside_p, outside_p = split_by_squares(xz, near)
             if not inside_p:
                 continue
+            below = []
+            if layer:
+                laid_p = []
+                for piece in inside_p:
+                    mid = [sum(ws[k] for ws in piece) / len(piece) for k in range(3)]
+                    px, py, pz = (sum(mid[k] * pos[tri[k]][a] for k in range(3)) for a in range(3))
+                    at = layer(px, pz)
+                    if at is None or py < at - lay['tol']:
+                        below.append(piece)      # hidden under the laid ground: left where it is
+                    elif py <= at + lay['tol']:
+                        laid_p.append(piece)
+                lay['pieces'] = lay.get('pieces', 0) + len(laid_p)
+                inside_p = laid_p
             out_tris = []
-            for piece in inside_p + outside_p:
+            for k_p, piece in enumerate(inside_p + outside_p + below):
                 ids = [mix_vertex(tri, ws, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old) for ws in piece]
-                touched.update(ids)
+                if k_p < len(inside_p) + len(outside_p):
+                    touched.update(ids)
                 out_tris.extend((ids[0], ids[k], ids[k + 1]) for k in range(1, len(ids) - 1))
             opened[(pi, t)] = out_tris
     for v in touched:
@@ -2253,7 +2268,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     a, b2, c = f[t], f[t + 1], f[t + 2]
                     if a in gone or (pi, t) in flagged or (pi, t) in cuts or (pi, t) in opened or scenery_kinds.standing_piece(name) is not None:      # a tree, hedge or boulder is never cut (by material: also one of a skipped shader)
                         continue
-                    corners = ((cols[0][a][0], cols[0][a][2]), (cols[0][b2][0], cols[0][b2][2]), (cols[0][c][0], cols[0][c][2]))
+                    # a cut that is by height too (cave_plan.model_cut) is told each corner's height
+                    corners = tuple((cols[0][v][0], cols[0][v][1], cols[0][v][2]) if getattr(cut, 'heights', False) else (cols[0][v][0], cols[0][v][2]) for v in (a, b2, c))
                     if drop is not None and drop(name, tri_info(cols, (a, b2, c), None)):      # what `drop` is told everywhere else (tri_info)
                         continue
                     pieces = cut(name, corners)

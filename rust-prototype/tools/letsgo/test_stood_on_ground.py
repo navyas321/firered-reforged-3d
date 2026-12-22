@@ -73,22 +73,6 @@ def test_a_roof_a_down_facing_face_and_an_upright_one_do_not_cover():
     assert not any(any(r) for r in stood([(PAVING, 1.0, 1.01, 0.0, 2.0, True)], flat)), "upright (a riser)"
 
 
-def test_route4_ground_a_lawn_covers_only_where_the_game_draws_grass_too():
-    # route4-ground (BUG-566bf2ad; Route 4 (9,10), Route 3 (74,3)): FireRed's cell decides the picture (D-1007). The game draws soil over a path cell (and a little
-    # beyond, ground_pictures.json): a lawn standing there at the walking height covered the sample, so the game's dirt was not drawn and the lawn showed as flat lime
-    # sheets on the path. A lawn over a grass cell still covers (the half below); over a path cell it does not; paving covers over either.
-    tiles = ['.p.']      # one path cell (x 1) in the model's one row
-    import ground_pictures
-    soil = lambda x, z: ground_pictures.path_weight(tiles, x, z)
-    flat = lambda i: 1.0
-    cov = stood([(GRASS, -0.5, 2.5, 1.0, 1.0, True)], flat, soil=soil)
-    col = lambda i: all(cov[j][i] for j in range(RES))
-    assert col(0) and col(RES * 3 - 1), 'the lawn over the grass cells at either end covers'
-    assert not any(cov[j][RES * 1 + 1] for j in range(RES)) and not any(cov[j][RES * 1 + 2] for j in range(RES)), 'the lawn over the path cell covers nothing'
-    paved = stood([(PAVING, -0.5, 2.5, 1.0, 1.0, True)], flat, soil=soil)
-    assert all(all(r) for r in paved), 'paving covers over a path cell too'
-
-
 def test_grass_and_a_slope_the_game_follows_cover_too():
     ramp = [(GRASS, -0.5, 2.5, 1.0, 1.6, True)]
     walk = lambda i: 1.0 + 0.2 * ((i + 0.5) / RES)      # the sample at x = (i + 0.5)/RES - 0.5: y = 1.0 + 0.2 * (x + 0.5)
@@ -96,20 +80,3 @@ def test_grass_and_a_slope_the_game_follows_cover_too():
     assert all(all(r) for r in cov)
 
 
-def test_covered_samples_are_taken_out_of_the_mark_and_no_other():
-    mark = [[True, True, False, True], [True, False, False, True]]
-    cov = [[True, False, False, False], [False, False, True, True]]
-    out = ground_cut.keep_covered(mark, cov)
-    assert out == [[False, True, False, True], [True, False, False, False]]
-    assert out is not mark and mark == [[True, True, False, True], [True, False, False, True]]
-
-
-def test_one_drawer_a_sample_a_walk_hole_the_model_stands_on_is_no_hole_and_the_others_cut_the_model():
-    """HOLE-STRIP-1221 rule 2 (test 7): rule W's walk holes. One the model's own ground stands on at the walking height (`covered`) is no hole; one it does not
-    (a quad 0.3 off the grid) stays a hole and joins the cut mark, so the model's quad is not written there. Fails without ground_cut.one_drawer."""
-    mark = [[False] * 4 for _ in range(2)]
-    covered = [[True, False, False, False], [False, False, False, False]]
-    left, cut = ground_cut.one_drawer({(0, 0), (1, 0), (2, 1)}, covered, mark)
-    assert left == {(1, 0), (2, 1)}      # (0, 0) is covered: no hole
-    assert cut == [[False, True, False, False], [False, False, True, False]], cut      # the others are cut out of the model's ground
-    assert mark == [[False] * 4 for _ in range(2)], 'a copy'

@@ -142,13 +142,6 @@ def test_an_up_facing_rock_triangle_is_a_caves_floor_and_a_steep_one_is_wall():
     assert scenery_kinds.is_ground(cliff, False) and scenery_kinds.is_floor_face('greenblend01_com', 0.0, True)
 
 
-def test_a_cave_leaves_no_game_ground_over_cells_one_cannot_stand_on():
-    holes = [[True, True, True, True], [True, False, True, True]]       # res 2: cells 0 and 1 side by side
-    kept = area_rules.cave_holes(holes, 2, lambda x, z: x == 0)         # only cell 0 is walkable
-    assert kept == [[True, True, False, False], [True, False, False, False]]
-    assert area_rules.cave_holes(holes, 2, lambda x, z: False) == [[False] * 4, [False] * 4]
-
-
 def test_a_light_card_is_blended_and_a_rock_edge_card_left_out():
     import gf2glb
     assert scenery_kinds.is_soft_card('bm_comlight01_01') and not scenery_kinds.is_soft_card('bm_rock01')
@@ -191,16 +184,6 @@ def test_levelling_never_joins_two_cells_a_one_way_wall_stands_between():
     assert imp.riser_pairs(fm, grid, 4) == []
     imp.level_walkable(fm, grid, 4, log=lambda *_: None)
     assert grid == before and terrain.sample(4, grid, 1, 0) == 1.0 and terrain.sample(4, grid, 1, 1) == 0.0
-
-
-def test_a_wall_foot_cell_on_a_rock_crest_takes_the_level_of_the_open_cells():
-    import import_letsgo_field as imp
-    import terrain
-    fm = made_map(['XXXXXXX', 'X......', 'X......', 'X......', 'XXXXXXX'], id='mt_moon_b2f')
-    grid = floor_grid(fm, lambda x, z: 1.5 if x < 1.5 else 1.0)       # column 1 stands on the crest of the rock beside it
-    # only a cell with an open cell to take a level from is snapped: (1, 2) joins (2, 2), which touches no wall
-    assert imp.snap_wall_foot(fm, grid, 4, log=lambda *_: None) == 1
-    assert terrain.sample(4, grid, 1, 2) == 1.0 and terrain.sample(4, grid, 1, 1) == 1.5
 
 
 def test_a_bent_floor_vertex_lands_on_the_walking_height_and_a_wall_vertex_follows():

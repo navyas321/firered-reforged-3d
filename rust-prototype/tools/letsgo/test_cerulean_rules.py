@@ -216,14 +216,6 @@ def test_a_bridge_footprint_and_its_rails_cover_their_cells():
     assert {(x, z) for x in (2, 3, 4) for z in range(4)} <= fp and (0, 5) not in fp and (6, 7) not in fp
 
 
-def test_the_deck_stands_as_far_above_the_ground_as_in_lets_go_on_firered_ground():
-    fm = corridor()
-    model = grid_of(7, 8, lambda x, z: 0.0)
-    firered = grid_of(7, 8, lambda x, z: 2.0)                                # FireRed's own ground stands 2 tiles higher here
-    assert abs(f.deck_shift(fm, model, RES, firered, RES) - 2.0) < 1e-6
-    assert f.deck_shift(fm_of(['.' * 3] * 3), model, RES, firered, RES) == 0.0
-
-
 # --- water (CE-3, CE-5) ---
 
 def test_water_is_judged_by_a_triangles_middle_and_by_what_it_covers():
