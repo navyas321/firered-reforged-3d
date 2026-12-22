@@ -135,6 +135,9 @@ pub(super) fn controls(
         }
         first = false;
         game.step(frame, &mut session.state);
+        if std::mem::take(&mut game.played) {
+            session.departure.played_slots = true;
+        }
         screen.frames += 1;
         if game.asking_quit && !asked_before {
             screen.quit_yes = true;

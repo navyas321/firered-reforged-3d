@@ -1,0 +1,10 @@
+{
+  "id": "the-mailbox-stands-before-its-house",
+  "areas": [
+    "saffron",
+    "saffron_connection"
+  ],
+  "changes": "Saffron City: the mailbox stands before the house, where FireRed draws it",
+  "gains": "the mailbox is seen",
+  "at": "1.4.0"
+}

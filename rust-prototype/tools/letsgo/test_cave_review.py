@@ -107,3 +107,13 @@ def test_a_thing_moves_with_the_floor_and_walls_do_not():
     md = dict(res=1, holes=[[False]], grid=[[0.25]])
     assert cave_plan.thing_lift(p, [[1.0]], 1, md, 2.0, 0.0, 0.0, 0.0)(0.0, 0.0) == 0.375
     assert cave_plan.stays(True)('cliff001_01_r010d01') and not cave_plan.stays(True)('ladder001_r023d01')
+
+
+def test_no_cave_bends_its_models_walls_or_ceiling():
+    """BUG-78d662b5 (Mt. Moon B2F's pale pole from floor to sky): one vertex of the model's ceiling was brought down to the floor by the terrace bend, a sliver
+    5.5 tiles long. A planned cave bends nothing: the bend is gone, and what is not a thing stays where Let's Go has it."""
+    import import_letsgo_field as field
+    assert not hasattr(field, 'terrace_bend')
+    keeps = cave_plan.stays(True)
+    for name in ('cliff002_01_r020d01_grd003_02', 'cliff001_02_r004d01_grd004_03', 'grd009_r004d02'):
+        assert keeps(name), name

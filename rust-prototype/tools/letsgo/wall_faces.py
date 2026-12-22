@@ -158,6 +158,9 @@ def map_samples(out, entry, fm, ground, bridge_cover):
 
 def write_walls(out, mid, entry, fm, ground, bridge_cover):
     """Writes <mid>_walls.json: the blocked cells of this map that still show no cover on a side one meets them from."""
-    cells = bare_cells(fm, map_samples(out, entry, fm, ground, bridge_cover))
+    samples = map_samples(out, entry, fm, ground, bridge_cover)
+    cells = bare_cells(fm, samples)
+    if entry.get('cave'):      # BUG-d497c68c: the game's filler in a cave is a leafy bush: never beside a stone that already stands on the cell
+        cells = [c for c in cells if not stood_on(samples, *c)]
     json.dump({'cells': [list(c) for c in cells]}, open(os.path.join(out, walls_name(mid)), 'w'))
     return cells

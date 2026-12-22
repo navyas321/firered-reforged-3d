@@ -324,6 +324,8 @@ pub struct Shop {
     /// What this visit has bought and sold (items, for the quest log FireRed keeps).
     pub bought: u32,
     pub sold: u32,
+    /// What the visit bought and sold, added up as shop.c RecordItemTransaction does, for the quest log (`quest_events`).
+    pub visit: crate::quest_log_events::ShopVisit,
 }
 
 impl Shop {
@@ -333,6 +335,10 @@ impl Shop {
     }
     pub fn blocks_field(&self) -> bool {
         self.open || self.just_closed
+    }
+    /// RecordTransactionForQuestLog: the events of this visit (what was bought, what was sold) for the shop's door in map section `map_sec`, to tell the quest log.
+    pub fn quest_events(&self, map_sec: u8) -> Vec<(u16, Vec<u16>)> {
+        self.visit.events(map_sec)
     }
     /// The rows of the buy list: the stock and CANCEL.
     pub fn buy_len(&self) -> usize {
@@ -447,6 +453,7 @@ impl Shop {
                     self.mode = match buy_counted(data, state, item, n) {
                         Ok((_, given)) => {
                             self.bought += u32::from(n);
+                            self.visit.record(item, n, crate::quest_log_events::BOUGHT, price(data, item));
                             // shop.c 999: the clerk's thanks, when the money has changed hands.
                             crate::sound::ask("shop");
                             Mode::Message(shops.say("gText_HereYouGoThankYou", &[]), if given > 0 { Then::ThrowIn } else { Then::Buy })
@@ -495,6 +502,7 @@ impl Shop {
                     self.mode = match sell(data, shops, state, item, n) {
                         Ok(pay) => {
                             self.sold += u32::from(n);
+                            self.visit.record(item, n, crate::quest_log_events::SOLD, price(data, item));
                             // item_menu.c 1931: the same sound for a sale.
                             crate::sound::ask("shop");
                             Mode::Message(shops.say("gText_TurnedOverItemsWorthYen", &[&item_name(data, item), "", &crate::thousands(pay)]), Then::Sell)
@@ -848,6 +856,25 @@ Thank you!"), "{:?}", shop.mode);
         keys(&mut shop, &shops, &data, &mut st, &[Confirm, Back]);
         assert_eq!((shop.mode.clone(), st.money), (Mode::Menu, 450));
         assert_eq!(shop.line, "Is there anything else I can do?");
+    }
+
+    /// What a visit buys and sells reaches the quest log as FireRed adds it up (RecordItemTransaction): a bought record and a sold one, apart.
+    #[test]
+    fn a_visit_tells_the_quest_log_what_it_bought_and_sold() {
+        let (shops, data) = (shops(), Data::source());
+        let mut st = state(&data);
+        st.rules = Some(crate::core::Rules::firered());
+        st.money = 5000;
+        let mut shop = open(&shops, &data, "ViridianCity_Mart_Items");
+        assert!(shop.quest_events(3).is_empty(), "a visit that did nothing tells nothing");
+        let first = shop.stock[0];
+        keys(&mut shop, &shops, &data, &mut st, &[Confirm, Confirm, Confirm, Confirm]);
+        assert_eq!(st.money, 5000 - price(&data, first), "one was bought");
+        let events = shop.quest_events(3);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].0, crate::quest_log::ev::BOUGHT_ITEM);
+        assert_eq!(events[0].1[..2], [first, 1]);
+        assert_eq!(events[0].1[4] & 0xFF, 3, "the map section of the door");
     }
 
     /// Money stops at its cap, and a stack of more than 99 sells 99 at a time.
