@@ -43,3 +43,11 @@ def test_a_cave_with_no_floor_material_of_its_own_keeps_the_rock_as_before():
     hr.write_walk(p, [((0, 0), CLIFF), ((2, 0), CLIFF)], {}, [], [[0.0] * 3], 1)
     quads, _, _ = hr.plan_walk(fm, [p], [[0.0] * 3], [[False] * 3], 1, cave=True)
     assert quads == [((1, 0), CLIFF)], quads
+
+def test_a_caves_walk_floor_is_the_floors_commonest_picture_never_its_soil_layer():
+    floor, soil, patch = 'greenblend01_com|grd001_01_r011d01', 'greenblend01_com|grd003_01_r011d01_soil', 'greenblend01_com|grd003_01_r011d01'
+    layers = {(0, i): [(0.0, 'land', floor), (0.0, 'land', soil)] for i in range(5)}
+    layers[(1, 0)] = [(0.0, 'land', floor), (0.0, 'land', patch)]
+    assert hr.cave_floor(layers) == floor
+    assert hr.cave_floor({(0, 0): [(0.0, 'land', soil)]}) is None
+

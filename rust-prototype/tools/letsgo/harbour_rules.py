@@ -527,6 +527,20 @@ def deck_samples(layers):
     return {k for k, items in layers.items() if any(c == 'land' and scenery_kinds.kind(n.split('|')[0]) == 'bridge' for _, c, n in items)}
 
 
+def cave_floor(layers):
+    """BUG-d0b4dc24 (torn pale patches): the cave's own floor picture, the one most of its floor wears: [(y, class, full material name)] per sample. A `_soil`
+    layer is the soil gf2glb lays over a ground by the vertex colour: alone and opaque, as a walk quad draws it, it is a pale patch on the floor (Diglett's
+    Cave round its ladder, Victory Road's 512 quads). None where no floor's material is drawn."""
+    seen = collections.Counter()
+    for items in layers.values():
+        land = [(y, name) for y, cls, name in items if cls == 'land']
+        if not land:
+            continue
+        top = max(y for y, _ in land)
+        seen.update(name for y, name in land if y >= top - 1e-3 and not name.endswith('_soil') and scenery_kinds.kind(picture_part(name, True), True) in ('ground', 'paving'))
+    return min(seen, key=lambda name: (-seen[name], name)) if seen else None
+
+
 def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=None, met=(), decks=None, covered=None):  # `holes`: the height map's holes (what the files do not draw is known from the files themselves)
     """R2: [(cell, full material name)] for each walkable cell with a sample that has no Let's Go ground or has water over it,
     with the nearest walk surface's material within REACH; and the cells left alone because the nearest surface is grass.
@@ -595,7 +609,8 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
                 needs[(x, z)] = n
     quads, grass = [], []
     if cave and floors:
-        surface = floors      # a hole cell's floor wears the floor's material; a cliff's is a wall's (a cave with no floor material of its own keeps the rock)
+        floor = cave_floor(layers)      # one floor, one picture: the cave's own, never the nearest patch's or its soil layer's
+        surface = {cell: floor or mat for cell, mat in floors.items()}      # a hole cell's floor wears the floor's material; a cliff's is a wall's (a cave with no floor material of its own keeps the rock)
     for (x, z) in sorted(needs):
         best = None
         for (sx, sz), mat in surface.items():
