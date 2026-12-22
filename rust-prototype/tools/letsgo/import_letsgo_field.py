@@ -5961,10 +5961,19 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     f'({len(left)} part(s): {sorted({building_node(p) or p["path"] for p in building_parts(models, rec, d) if p["key"] in left})}) (BUG-dd23d64c)')
         pl = over_walked_building(pl, rec, d, e, fm, ground_final, jp, models, mid, log)      # rule B (OVER-WALKED-CELLS-1221)
         sk = SCALE * k
+        turn = None      # safari-center-tan-sheet: a house round walked cells before a way out stands past it
+        if jp is None and d['opening'] in OUTWARD:
+            turn = area_rules.past_the_warp([p_ for p_ in building_parts(models, rec, d) if p_['key'] in pl['keep']], pl['src'], pl['dst'], k, ground_final, fm,
+                                            e['cells'], e['at'], d['opening'], *(pl.get('axis') or (1.0, 1.0)))
         dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
         info = convert_pl(dict(pl, dy=jp['mid']) if jp else pl, rec, dst)
         if jp and jp.get('mirror'):      # the same door used from its other end: the building of the first entry, mirrored in the plane
             scene_ground.mirror_glb(dst, jp['axis'], jp['plane'])
+        if turn:
+            scene_ground.mirror_glb(dst, turn['axis'], turn['plane'])
+            pl = dict(pl, dst=turn['dst'], axis=turn['kxz'])
+            d = dict(d, opening=BACK[d['opening']])
+            log(f'{mid}: entry {e["at"]} ({e["kind"]}): {rec["name"]} stands past the way out, its door facing the walker (BUG-bab8a30e)')
         if jp:      # the floor follows the ground between the doors; G4: this half ends at the plane, its twin is the closure
             scene_ground.shear_y(dst, jp['axis'], jp['plane'], jp['slope'])
             scene_ground.clip_at_plane(dst, jp['axis'], jp['plane'], jp['keep'])

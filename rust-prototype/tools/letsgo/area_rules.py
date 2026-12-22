@@ -1973,6 +1973,32 @@ def _tri_centres(tris):
     return e[4]
 
 
+def past_the_warp(parts, src_face, dst_face, k, ground, fm, cells, at, opening, kx=1.0, kz=1.0):
+    """safari-center-tan-sheet (BUG-bab8a30e): a way out one walks into (its arrow points the way the building's door faces, so the building stands on the
+    walker's side) whose building walls in cells FireRed walks stands past the warp instead, mirrored over the cells' far side: its door faces the walker and
+    FireRed draws its roof there. Returns {dst, kxz, axis (0 = x, 2 = z), plane} of the mirrored placement, or None (not such a way out, nothing walled in,
+    or the mirror walls cells in too)."""
+    behaviours, w = fm.get('behaviors') or [], len(fm['tiles'][0])
+    arrows = {world_fit.ARROW_WARPS[b] for b in (behaviours[z * w + x] for x, z in cells if behaviours) if b in world_fit.ARROW_WARPS}
+    if arrows != {opening}:
+        return None
+    inside = {(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row) if c not in 'XW'} - {tuple(c) for c in cells}
+
+    def shut(dst, ax, az):      # (the tall measure: a house with a door in its front is open at walking height; its roof covers the cells all the same)
+        return walled_in(_placed_samples(parts, src_face, dst, k, ground, None, ax, az, tall=True, walk=walked(fm))[0], inside)
+
+    if not shut(dst_face, kx, kz):
+        return None
+    step = {'up': -0.5, 'down': 0.5, 'left': -0.5, 'right': 0.5}[opening]
+    i = 0 if opening in ('left', 'right') else 1
+    plane = at[i] + step
+    dst = tuple(2 * plane - v if n == i else v for n, v in enumerate(dst_face))
+    kxz = (-kx, kz) if i == 0 else (kx, -kz)
+    if shut(dst, *kxz):
+        return None
+    return dict(dst=dst, kxz=kxz, axis=0 if i == 0 else 2, plane=plane)
+
+
 def _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz, tall=False, both=False, walk=None, stop=None):
     """The standing samples of a placed building by cell, and its dy (`placed_cells`). `tall` (SF-4e, a stand-in's measure): every
     triangle with any part more than a quarter tile above the ground counts, its walls at any height and the whole of every roof, deck
