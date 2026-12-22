@@ -360,6 +360,18 @@ YELLOW_GROUND = {
     # card sevii-berry-pattern: the forests' tilesets, worked out the same way (test_the_yellow_ground_table_is_firered_s_own_tiles holds them to the decomp)
     'secondary/berry_forest': frozenset((652, 659, 661, 668, 671)),
     'secondary/viridian_forest': frozenset((652, 659, 661, 668, 681)),
+    # Kanto's outdoor tilesets, worked out the same way (test_every_outdoor_tileset_s_yellow_ground_is_firered_s_own): a wall's grass check asks every map
+    'secondary/cave': frozenset(), 'secondary/cerulean_cave': frozenset(), 'secondary/digletts_cave': frozenset(), 'secondary/island_harbor': frozenset(),
+    'secondary/lavender_town': frozenset(), 'secondary/mt_ember': frozenset(), 'secondary/navel_rock': frozenset(), 'secondary/pallet_town': frozenset(),
+    'secondary/pewter_city': frozenset(), 'secondary/rock_tunnel': frozenset(), 'secondary/saffron_city': frozenset(),
+    'secondary/seafoam_islands': frozenset(), 'secondary/viridian_city': frozenset(),
+    'secondary/celadon_city': frozenset((825, 832, 833, 834, 841, 847)),
+    'secondary/cerulean_city': frozenset((669, 670, 671, 679, 686, 687, 691, 692, 693, 744)),
+    'secondary/cinnabar_island': frozenset((640,)),
+    'secondary/fuchsia_city': frozenset((650, 670, 685, 686, 724, 725, 731, 732, 733, 739, 740, 815, 816, 817)),
+    'secondary/indigo_plateau': frozenset((656, 666, 667, 674, 676, 679, 708, 709, 790, 791, 802, 803, 804)),
+    'secondary/ss_anne': frozenset((938, 961)),
+    'secondary/vermilion_city': frozenset((641, 647, 648, 649, 704, 705, 754, 758, 759, 768, 769)),
 }
 
 
