@@ -601,6 +601,14 @@ pub fn drawn_walls(map: &Map, plan: &Plan) -> Vec<WallBox> {
         // D-1290 (Oak's Lab): a wall cell that juts into the room (room on three sides) draws its three edges and leaves the one behind it bare; the cell
         // behind it, with no room beside it, drew nothing: a hole in the outer wall. A cell with no room beside it draws the edge that faces such a cell.
         let juts = |n: Cell| solid.contains(&n) && [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().filter(|d| { let m = n.offset(**d); map.in_bounds(m) && !solid.contains(&m) }).count() == 3;
+        // BUG-4cb5a46b (room-back-wall-slot): the same hole behind a wall one cell thick that steps out of the back wall: its cells draw one centred partition, so the
+        // wall cell at its end, with no room beside it, drew nothing: a black slot (Lavender's volunteer house, Celadon's Hotel, the Pokemon Mansion). `thin` is
+        // that cell by its two open sides; a neighbour with no room beside it can only meet the partition end on.
+        let thin = |n: Cell| {
+            let room = |d: Cell| { let m = n.offset(d); map.in_bounds(m) && !solid.contains(&m) };
+            let (up, down, left, right) = (room(Cell(0, -1)), room(Cell(0, 1)), room(Cell(-1, 0)), room(Cell(1, 0)));
+            solid.contains(&n) && (up && down && !left && !right || left && right && !up && !down)
+        };
         // S2': a cell of the ship's wall mass with no room beside it keeps its whole top (the cabins' block was a ring of partitions round nothing).
         if map.source.starts_with("SSAnne_") && !(north || south || west || east) {
             out.push(b.clone());
@@ -628,7 +636,7 @@ pub fn drawn_walls(map: &Map, plan: &Plan) -> Vec<WallBox> {
             (Cell(1, 0), [x + 0.5 - PARTITION, z - 0.5], [x + 0.5, z + 0.5]),
             (Cell(-1, 0), [x - 0.5, z - 0.5], [x - 0.5 + PARTITION, z + 0.5]),
         ] {
-            if open(d) || (!(north || south || west || east) && juts(c.offset(d))) {
+            if open(d) || (!(north || south || west || east) && (juts(c.offset(d)) || thin(c.offset(d)))) {
                 out.push(WallBox { rect: Rect { lo, hi }, height: b.height });
             }
         }
@@ -3148,6 +3156,21 @@ mod tests {
         let drawn = drawn_walls(m, &plan(m));
         let covered: f32 = drawn.iter().filter(|d| d.height == WALL_HIGH && d.rect.lo[0] < -0.49 && d.rect.hi[0] < -0.29 && d.rect.hi[1] > 2.5 && d.rect.lo[1] < 3.5).map(|d| d.rect.hi[1].min(3.5) - d.rect.lo[1].max(2.5)).sum();
         assert!(covered > 0.99, "the west wall's plane is drawn across z 2.5 to 3.5: {covered}");
+    }
+
+    /// room-back-wall-slot (BUG-4cb5a46b): where a wall one cell thick steps out of the back wall (Lavender's volunteer house (8, 2), Celadon's Hotel (9, 2)) the
+    /// back wall goes on behind it: the cell at the partition's end draws the edge that faces it, over the whole cell's width.
+    #[test]
+    fn the_back_wall_goes_on_behind_a_wall_that_steps_out_of_it() {
+        let w = world();
+        for (source, x) in [("LavenderTown_VolunteerPokemonHouse", 8.0_f32), ("CeladonCity_Hotel", 9.0)] {
+            let m = w.maps.iter().find(|m| m.source == source).unwrap();
+            let drawn = drawn_walls(m, &plan(m));
+            let at = |px: f32, pz: f32| drawn.iter().any(|d| d.height == WALL_HIGH && d.rect.lo[0] <= px && d.rect.hi[0] >= px && d.rect.lo[1] <= pz && d.rect.hi[1] >= pz);
+            for px in [x - 0.4, x, x + 0.4] {
+                assert!(at(px, 1.5 - PARTITION / 2.), "{source}: a hole in the back wall at x {px}");
+            }
+        }
     }
 
     /// The same rule's census over every building the builder makes: the rooms whose drawn walls change (printed with --nocapture) are exactly the
