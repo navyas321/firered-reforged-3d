@@ -2701,6 +2701,20 @@ def _cells_of(t):
             for cz in range(math.floor(min(v[2] for v in t) + 0.5), math.floor(max(v[2] for v in t) + 0.5) + 1)]
 
 
+def bed_not_lawn(name, files):
+    """route19-bed-lime (a sea route with no ground of its own under the water): a bed laid in the nearest land's ground picture wears that picture's own lawn, a flat lime
+    floor seen through the sea. The same material's picture that is no grass (`rock01_com_grass01_com|rock01_com`) is its sand or rock: -> (file, that name), or None when `name`
+    is no grass picture or the material has no other (a material of grass alone keeps it, as `bed_picture_first`)."""
+    own = (name or '').split('|')[0]
+    if not (name or '').split('|')[-1].startswith('grass'):
+        return None
+    for f in files:
+        for n in (m.get('name') for m in harbour_rules._read(f)[0]['materials']):
+            if (n or '').split('|')[0] == own and n != name and bed_picture_first([name, n])[0] == n:
+                return f, n
+    return None
+
+
 def bed_step(out, mid, fm, files, entry, heights, res, got, cells, log, rim=()):
     """W7e / W7f: a flat bed under each of `cells` ({(x, z): the water's level}), in the shore's ground, BED_DEPTH under the water. True when a file was added."""
     if not cells:
@@ -2729,7 +2743,13 @@ def bed_step(out, mid, fm, files, entry, heights, res, got, cells, log, rim=()):
         if not own_bed and not near:
             break
         k = min(sorted(near), key=lambda q: (math.hypot(q[0] - c[0], q[1] - c[1]), q)) if near else None
-        quads.append((c, own_bed[1] if own_bed else land[k]))
+        pick = own_bed[1] if own_bed else land[k]
+        if not own_bed:
+            floor = bed_not_lawn(pick, files)      # route19-bed-lime: the land's ground, in its sand or rock picture, not its lawn
+            if floor:
+                pick = floor[1]
+                rates_bed.setdefault(pick, ((1.0, 0.0, 0.0, 1.0), floor[0]))
+        quads.append((c, pick))
         flat[c] = round(bed_levels[c] - BED_DEPTH, 3)
     raise_to_feet(flat, bed_levels, files)
     dst = os.path.join(out, BED_FILE % mid)
