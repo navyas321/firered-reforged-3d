@@ -1563,7 +1563,12 @@ pub fn plan(map: &Map) -> Plan {
     // (the League rooms, the Trainer Tower, the tunnel) is a straight wall: it stands forward as the wall it is, no ledge is left. A run with a piece or
     // a gap in it keeps its flat wall and its ledge.
     let roof = room(map).is_some_and(|r| r.roof);
-    let straight: HashSet<Cell> = whole_foot_runs(&cells, &foot, &band, &|c| name(c) == Some("exit opening"), &|c| map.in_bounds(c));
+    // underpass-black-blocks (BUG-9e90ece7): the Underground Path's lamps stand against its back wall and the stairs end it: neither breaks the run (broken, it
+    // was low blocks with the wall's picture dark on top, where FireRed has plain wall). The lamp's own cell stays open: it stands in its niche.
+    let tunnel = map.source.starts_with("UndergroundPath_");
+    let lamp = |c: Cell| tunnel && name(c) == Some("lamp") && band(Cell(c.0, c.1 - 1)) && !band(Cell(c.0, c.1 + 1));
+    let stairs_end = |c: Cell| tunnel && name(c).is_some_and(|n| STAIRS.contains(&n));
+    let straight: HashSet<Cell> = whole_foot_runs(&cells, &|c| foot(c) || lamp(c), &|c| band(c) || lamp(c) || stairs_end(c), &|c| name(c) == Some("exit opening"), &|c| map.in_bounds(c));
     for &c in &cells {
         if !band(c) {
             continue;
@@ -3369,6 +3374,18 @@ mod tests {
         assert!(!stands_free(&[wall(WALL_HIGH)], Side::East, on));
         assert!(stands_free(&[], Side::East, on), "no wall at all");
         assert!(stands_free(&[wall(WALL_LOW)], Side::East, on), "a low wall only");
+    }
+
+    /// underpass-black-blocks: the Underground Path's back wall keeps no low block between its lamps and stairs.
+    #[test]
+    fn the_underground_paths_back_wall_has_no_low_blocks_between_its_lamps() {
+        let w = world();
+        let tunnels: Vec<&Map> = w.maps.iter().filter(|m| m.source.starts_with("UndergroundPath_") && m.source.ends_with("Tunnel")).collect();
+        assert!(!tunnels.is_empty());
+        for m in tunnels {
+            let low: Vec<i32> = plan(m).walls.iter().filter(|b| b.height == LEDGE && (b.rect.centre()[1] - 1.).abs() < 0.01).map(|b| b.rect.centre()[0] as i32).collect();
+            assert!(low.is_empty(), "{}: low blocks on row 1 at columns {low:?}", m.source);
+        }
     }
 
     /// silph9f-back-wall-gap: Silph Co. 9F's west outer wall goes on past the thick wall of rows 14 and 15 that ends on the map's edge (it was a black slit).
