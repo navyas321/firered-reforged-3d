@@ -50,7 +50,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tree_tops
-import ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, hill_mound, hung_layers, doorless_houses, low_over_walked, one_sea_files, low_over_walked, rock_tips, lip_close, glow_decals  # noqa: E402
+import ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, hill_mound, hung_layers, doorless_houses, low_over_walked, one_sea_files, rock_tips, lip_close, glow_decals, block_fit, tower_back, flat_caps, tile_colour  # noqa: E402
 import stand_in  # noqa: E402
 import cave_plan  # noqa: E402
 import drop_ground  # noqa: E402
@@ -5096,7 +5096,7 @@ def finish_ground(fm, md_list, w, h, res, grid, map_offset, held, reshaped, own_
     forced, dry = set(), []
     wet_raised = None
     if md_list:
-        wet_raised, dry = wet_rules.level_from_models(fm, md_list, map_offset, grid, res, firered)
+        wet_raised, dry = wet_rules.level_from_models(wet_map(fm.get('id'), fm), md_list, map_offset, grid, res, firered)
         if cave or firered:
             wet_raised, dry = wet_raised + dry, []
     if not cave and not firered and md_list:
@@ -6666,7 +6666,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         x, z = s['cell']
         if 0 <= x < w and 0 <= z < h:
             heights['cover'][z][x] = 1.0
-    heights['fill'] = area_rules.cave_fill_left(cave, area_rules.fill(dict(fm, own_models=mine, line_cells=line_cells, wall_cells=door_rule.building_wall_cells(fm, maps) | world_fit.mouth_door_cells(fm, mats_by_scene), **({'forced_tree_cells': forced_tree_cells} if forced_tree_cells else {})), heights['cover'], things_by_model, rocks_by_model,
+    heights['fill'] = area_rules.cave_fill_left(cave, area_rules.fill(dict(fm, own_models=mine, line_cells=line_cells, wall_cells=door_rule.building_wall_cells(fm, maps) | world_fit.mouth_door_cells(fm, mats_by_scene)), heights['cover'], things_by_model, rocks_by_model,
                                       ground=lambda x, z: terrain.sample(res, grid, x, z), min_rock=area_rules.ROCK_WHOLE if north else 0.0, strict=map_generation(mid) >= 4,
                                       more=rest_of_the_area, mound=mound_cells))
     gate_opening.cover_gate_cells(heights, gate_cells)

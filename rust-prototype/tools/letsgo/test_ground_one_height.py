@@ -511,3 +511,21 @@ def test_a_ledge_the_model_steps_itself_keeps_the_models_ledge():
     ilf.cut_of_model(fm, fm['id'], md, 6, 5, res, grid, 0.0, reshaped, None, set(), False, set(), lambda line: None)
     ledge = range(2 * res, 3 * res)
     assert not any(md['cut_mark'][j][i] for j in ledge for i in range(6 * res)), 'the ledge row is the model\'s'
+
+
+def test_the_import_levels_a_terraced_cave_with_its_currents_as_water(monkeypatch):
+    """Review of #1699, must-fix 5: the water pass reads a terraced cave's currents and falls as water (wet_map), so the levels the import sets before
+    the cut do too, else current cells are raised as land and the pass lays floor plates on them (Seafoam B3F)."""
+    fm = firered(['...'])
+    fm.update(id='made_up_cave', map_type='MAP_TYPE_UNDERGROUND', behaviors=[0, 0x53, 0])
+    monkeypatch.setitem(ilf.MAPS, 'made_up_cave', dict(terraced=True))
+    monkeypatch.setattr(ilf, 'plan', lambda: {'made_up_cave': {}})
+    seen = {}
+
+    def levels(got, *rest):
+        seen['tiles'] = got['tiles']
+        return [], []
+
+    monkeypatch.setattr(ilf.wet_rules, 'level_from_models', levels)
+    ilf.finish_ground(fm, [dict(rec={}, root=ROOT, cave=True, offset=0.0)], 3, 1, 4, [[0.0] * 12 for _ in range(4)], 0.0, set(), None, [], [], True, False, lambda line: None)
+    assert seen['tiles'] == ['.W.'], seen

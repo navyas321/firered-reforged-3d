@@ -1322,7 +1322,7 @@ def test_a_lone_stone_the_cliff_rule_spares_is_drawn_by_the_stone_fill_as_a_low_
     assert area_rules.MOUND_HIGH < 1.0, 'a low stone: under head height'
 
 
-def mountain_made(tmp_path, monkeypatch, md_list, gates=(), trees=(), gate_tris=()):
+def mountain_made(tmp_path, monkeypatch, md_list, gates=(), trees=(), gate_tris=(), ground=lambda x, z: 0.0):
     """mountain_step run to its end on a mountain of 4 by 3 cells; (its answer, the cells that take the made mass)."""
     import import_letsgo_field as field
     import stand_in
@@ -1347,11 +1347,32 @@ def mountain_made(tmp_path, monkeypatch, md_list, gates=(), trees=(), gate_tris=
     if gate_tris:      # import_map's order: the placed gate takes its cells first
         import gate_opening
         gate_opening.cover_gate_cells(heights, gate_opening.covered_cells(gate_tris, fm['tiles']))
-    got = field.mountain_step(str(tmp_path), 'made_up', fm, heights, lambda x, z: 0.0, [], md_list, str(tmp_path), {}, lambda s: None, gates=gates, trees=trees)
+    got = field.mountain_step(str(tmp_path), 'made_up', fm, heights, ground, [], md_list, str(tmp_path), {}, lambda s: None, gates=gates, trees=trees)
     return got, made
 
 
 MD = [dict(area='a', row=dict(model='m'), rec=dict(tmp='', texdir=''))]
+
+
+def test_the_gates_cells_then_the_ground_plan_then_the_mountain_run_to_their_end(tmp_path, monkeypatch):
+    """#1699 with #1703: the gate's cells are told first, the map's ground is planned once (`finish_ground`), then the made mass stands on that ground."""
+    import gate_opening
+    import import_letsgo_field as field
+    import terrain
+    from test_ground_one_height import ROOT, firered, flat, model
+    fm = firered(['......', '.XXXX.', '.XXXX.', '.XXXX.', '......'])
+    fm['tilesets'] = ['primary/general', 'secondary/x']
+    post = lambda x: [((x, 0.0, 1.6), (x + 0.2, 0.0, 1.6), (x, 2.0, 1.6)), ((x, 0.0, 2.4), (x + 0.2, 0.0, 2.4), (x, 2.0, 2.4))]
+    tris = post(1.6) + post(3.2)
+    cells = gate_opening.covered_cells(tris, fm['tiles'])
+    grid = [[0.0] * 24 for _ in range(20)]
+    md = dict(rec=dict(m=model([flat(-0.5, 5.5, 0.5, 5)])), root=ROOT, cave=False, res=4, offset=0.0, holes=[[False] * 24 for _ in range(20)])
+    field.finish_ground(fm, [md], 6, 5, 4, grid, 0.0, set(), None, [], [], False, False, lambda s: None)
+    got, made = mountain_made(tmp_path, monkeypatch, MD, gate_tris=tris, ground=lambda x, z: terrain.sample(4, grid, x, z))
+    assert cells and got and not set(cells) & made and (1, 1) in made, (sorted(cells), sorted(made))
+    src = open(field.__file__, encoding='utf-8').read()
+    order = [src.index(k) for k in ('gate_cells |= gate_opening.covered_cells(', '= finish_ground(dict(fm, id=mid)', 'gate_opening.cover_gate_cells(heights', 'cliff_face = mountain_step(')]
+    assert order == sorted(order)
 
 
 def test_a_map_with_no_model_of_its_own_takes_no_made_mountain(tmp_path, monkeypatch):

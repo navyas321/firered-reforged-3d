@@ -565,6 +565,19 @@ def cave_mouths(buildings):
     return {(int(b['tile'][0]) + dx, int(b['tile'][1]) + dz) for b in buildings if b.get('kind') == 'cave' for dx in (-1, 0, 1) for dz in (0, 1)}
 
 
+def scene_points(j, raw, start, m, prim):
+    """[(offset in `raw`, accessor, point in tiles)] of a primitive's vertices under the world matrix `m` of its node (low_over_walked._nodes). A scene file holds
+    centimetres under a root that scales them onto the tiles: a rule that compares a vertex with tiles reads it here, never from the accessor alone."""
+    a = j['accessors'][prim['attributes']['POSITION']]
+    v = j['bufferViews'][a['bufferView']]
+    step, at = v.get('byteStride', 12), start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
+    out = []
+    for k in range(a['count']):
+        q = struct.unpack_from('<3f', raw, at + k * step)
+        out.append((at + k * step, a, [m[r][0] * q[0] + m[r][1] * q[1] + m[r][2] * q[2] + m[r][3] for r in range(3)]))
+    return out
+
+
 def drop_gate_foot(path, door, foot, over=0.3, head=2.0):
     """BUG-7641b5a8 (route10-mouth-torn): a cave's gate moved onto FireRed's door cell keeps its foot at the height of the ledge it was modelled on, so its posts
     ended in the air over the lower ground of the way. In each `cave_gate` node standing within three cells of `door` (x, z) every connected piece is judged by its
@@ -621,19 +634,6 @@ def drop_gate_foot(path, door, foot, over=0.3, head=2.0):
         with open(path, 'wb') as f:
             f.write(struct.pack('<4sII', b'glTF', 2, 20 + len(text) + len(body)) + struct.pack('<I4s', len(text), b'JSON') + text + body)
     return moved
-
-
-def scene_points(j, raw, start, m, prim):
-    """[(offset in `raw`, accessor, point in tiles)] of a primitive's vertices under the world matrix `m` of its node (low_over_walked._nodes). A scene file holds
-    centimetres under a root that scales them onto the tiles: a rule that compares a vertex with tiles reads it here, never from the accessor alone."""
-    a = j['accessors'][prim['attributes']['POSITION']]
-    v = j['bufferViews'][a['bufferView']]
-    step, at = v.get('byteStride', 12), start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
-    out = []
-    for k in range(a['count']):
-        q = struct.unpack_from('<3f', raw, at + k * step)
-        out.append((at + k * step, a, [m[r][0] * q[0] + m[r][1] * q[1] + m[r][2] * q[2] + m[r][3] for r in range(3)]))
-    return out
 
 
 def plan_walk(fm, files, grid, holes, res, keep=(), dry=False, bed=None, met=(), decks=None, covered=None, lawn=False):  # `holes`: the height map's holes (what the files do not draw is known from the files themselves)
