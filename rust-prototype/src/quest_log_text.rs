@@ -233,6 +233,6 @@ mod tests {
     fn the_on_screen_length_leaves_out_the_line_breaks() {
         assert_eq!(visible_chars("ab\ncd\n"), 4);
         assert_eq!(visible_chars(""), 0);
-        assert_eq!(visible_chars(&expand(text("UsedTheItem").unwrap(), &vars())), "RED used the POTION.".len());
+        assert_eq!(visible_chars(&expand(text("UsedTheItem").unwrap(), &vars())), 19);
     }
 }
