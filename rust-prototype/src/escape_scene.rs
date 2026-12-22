@@ -224,6 +224,7 @@ pub(super) fn drive(
                     firered_native_prototype::escape::reset_avatar(&mut s.game);
                     // Overworld_ResetStateAfterDigEscRope also puts out FLASH's light.
                     firered_native_prototype::flash::reset(&mut session.state);
+                    firered_native_prototype::escape::leave_the_road(&mut session.state);
                     let dest = a.dest.clone();
                     if let Err(e) = field_screen::warp_to(&mut field, &mut session, &mut s, &dest.map, dest.cell) {
                         session.error = format!("The escape warp failed: {e}");

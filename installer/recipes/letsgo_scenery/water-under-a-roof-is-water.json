@@ -1,0 +1,10 @@
+{
+  "id": "water-under-a-roof-is-water",
+  "areas": [
+    "route12",
+    "vermilion"
+  ],
+  "changes": "The cells under a roof that stands out over the water are drawn as water, with no walk surface",
+  "gains": "no piece of pier standing apart in the water at Vermilion's quay",
+  "at": "1.3.3"
+}
