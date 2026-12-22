@@ -5,6 +5,44 @@
       {
         "cells": [
           [
+            3,
+            1
+          ],
+          [
+            3,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            1
+          ],
+          [
+            5,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             6,
             1
           ],
@@ -16,6 +54,40 @@
         "group": null,
         "kind": "monitor",
         "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            1
+          ],
+          [
+            11,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            13,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "north",
         "size": [
           1.0,
           0.0
@@ -1873,6 +1945,21 @@
       {
         "cells": [
           [
+            0,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window end",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             1,
             1
           ],
@@ -1886,6 +1973,21 @@
         "side": "south",
         "size": [
           2.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            3,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window end",
+        "side": "south",
+        "size": [
+          1.0,
           0.0
         ]
       },
@@ -3863,7 +3965,62 @@
         ]
       }
     ],
-    "CeladonCity_DepartmentStore_Elevator": [],
+    "CeladonCity_DepartmentStore_Elevator": [
+      {
+        "cells": [
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "button panel",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            1,
+            1
+          ],
+          [
+            2,
+            1
+          ],
+          [
+            3,
+            1
+          ],
+          [
+            1,
+            2
+          ],
+          [
+            2,
+            2
+          ],
+          [
+            3,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "lamp rail",
+        "side": "south",
+        "size": [
+          3.0,
+          0.0
+        ]
+      }
+    ],
     "CeladonCity_DepartmentStore_Roof": [
       {
         "against_wall": true,
@@ -5116,6 +5273,14 @@
         "cells": [
           [
             4,
+            0
+          ],
+          [
+            5,
+            0
+          ],
+          [
+            4,
             1
           ],
           [
@@ -5133,6 +5298,14 @@
       },
       {
         "cells": [
+          [
+            7,
+            0
+          ],
+          [
+            8,
+            0
+          ],
           [
             7,
             1
@@ -12208,6 +12381,44 @@
       {
         "cells": [
           [
+            3,
+            1
+          ],
+          [
+            3,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            1
+          ],
+          [
+            5,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             6,
             1
           ],
@@ -12219,6 +12430,40 @@
         "group": null,
         "kind": "monitor",
         "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            1
+          ],
+          [
+            11,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            13,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "north",
         "size": [
           1.0,
           0.0
@@ -13319,6 +13564,25 @@
       {
         "cells": [
           [
+            0,
+            0
+          ],
+          [
+            0,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "framed panel",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             1,
             0
           ],
@@ -13375,6 +13639,25 @@
         ],
         "group": null,
         "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            10,
+            0
+          ],
+          [
+            10,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "framed panel",
         "side": "south",
         "size": [
           1.0,
@@ -14950,6 +15233,44 @@
       {
         "cells": [
           [
+            3,
+            1
+          ],
+          [
+            3,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            1
+          ],
+          [
+            5,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             6,
             1
           ],
@@ -14961,6 +15282,40 @@
         "group": null,
         "kind": "monitor",
         "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            1
+          ],
+          [
+            11,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            13,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "north",
         "size": [
           1.0,
           0.0
@@ -16671,6 +17026,60 @@
       {
         "cells": [
           [
+            1,
+            0
+          ],
+          [
+            2,
+            0
+          ],
+          [
+            1,
+            1
+          ],
+          [
+            2,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          2.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            0
+          ],
+          [
+            6,
+            0
+          ],
+          [
+            5,
+            1
+          ],
+          [
+            6,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          2.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             7,
             0
           ]
@@ -16680,6 +17089,60 @@
         "side": "north",
         "size": [
           1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            8,
+            0
+          ],
+          [
+            9,
+            0
+          ],
+          [
+            8,
+            1
+          ],
+          [
+            9,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          2.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            12,
+            0
+          ],
+          [
+            13,
+            0
+          ],
+          [
+            12,
+            1
+          ],
+          [
+            13,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          2.0,
           0.0
         ]
       },
@@ -21397,6 +21860,44 @@
       {
         "cells": [
           [
+            3,
+            1
+          ],
+          [
+            3,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            1
+          ],
+          [
+            5,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             6,
             1
           ],
@@ -21412,9 +21913,81 @@
           1.0,
           0.0
         ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            1
+          ],
+          [
+            11,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            13,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "north",
+        "size": [
+          1.0,
+          0.0
+        ]
       }
     ],
     "OneIsland_Harbor": [
+      {
+        "cells": [
+          [
+            3,
+            1
+          ],
+          [
+            3,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            1
+          ],
+          [
+            5,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
       {
         "cells": [
           [
@@ -21429,6 +22002,40 @@
         "group": null,
         "kind": "monitor",
         "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            1
+          ],
+          [
+            11,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            13,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "north",
         "size": [
           1.0,
           0.0
@@ -23834,6 +24441,21 @@
       {
         "cells": [
           [
+            6,
+            0
+          ]
+        ],
+        "group": null,
+        "kind": "gym crest",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             5,
             3
           ]
@@ -24886,6 +25508,25 @@
       {
         "cells": [
           [
+            1,
+            0
+          ],
+          [
+            1,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "framed panel",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             3,
             0
           ],
@@ -24905,6 +25546,25 @@
       {
         "cells": [
           [
+            5,
+            0
+          ],
+          [
+            5,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "framed panel",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             7,
             0
           ],
@@ -24915,6 +25575,25 @@
         ],
         "group": null,
         "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            9,
+            0
+          ],
+          [
+            9,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "framed panel",
         "side": "south",
         "size": [
           1.0,
@@ -25379,6 +26058,25 @@
       {
         "cells": [
           [
+            1,
+            0
+          ],
+          [
+            1,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "framed panel",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             3,
             0
           ],
@@ -25389,6 +26087,25 @@
         ],
         "group": null,
         "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            0
+          ],
+          [
+            5,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "framed panel",
         "side": "south",
         "size": [
           1.0,
@@ -25417,6 +26134,25 @@
       {
         "cells": [
           [
+            9,
+            0
+          ],
+          [
+            9,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "framed panel",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             11,
             0
           ],
@@ -25436,6 +26172,25 @@
       {
         "cells": [
           [
+            13,
+            0
+          ],
+          [
+            13,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "framed panel",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             15,
             0
           ],
@@ -25446,6 +26201,25 @@
         ],
         "group": null,
         "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            17,
+            0
+          ],
+          [
+            17,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "framed panel",
         "side": "south",
         "size": [
           1.0,
@@ -40891,7 +41665,62 @@
         ]
       }
     ],
-    "RocketHideout_Elevator": [],
+    "RocketHideout_Elevator": [
+      {
+        "cells": [
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "button panel",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            1,
+            1
+          ],
+          [
+            2,
+            1
+          ],
+          [
+            3,
+            1
+          ],
+          [
+            1,
+            2
+          ],
+          [
+            2,
+            2
+          ],
+          [
+            3,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "lamp rail",
+        "side": "south",
+        "size": [
+          3.0,
+          0.0
+        ]
+      }
+    ],
     "Route10_PokemonCenter_1F": [
       {
         "cells": [
@@ -53634,55 +54463,77 @@
       {
         "cells": [
           [
-            5,
+            2,
             1
           ],
-          [
-            5,
-            2
-          ]
-        ],
-        "group": null,
-        "kind": "notice",
-        "side": "south",
-        "size": [
-          1.0,
-          0.0
-        ]
-      },
-      {
-        "cells": [
-          [
-            7,
-            1
-          ],
-          [
-            7,
-            2
-          ]
-        ],
-        "group": null,
-        "kind": "notice",
-        "side": "south",
-        "size": [
-          1.0,
-          0.0
-        ]
-      },
-      {
-        "against_wall": true,
-        "cells": [
           [
             2,
             2
           ]
         ],
         "group": null,
-        "kind": "statue",
+        "kind": "window",
         "side": "south",
         "size": [
-          0.9200000166893005,
-          0.9200000166893005
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            1
+          ],
+          [
+            5,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "notice",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            7,
+            1
+          ],
+          [
+            7,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "notice",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            10,
+            1
+          ],
+          [
+            10,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
         ]
       },
       {
@@ -53695,22 +54546,6 @@
         ],
         "group": null,
         "kind": "plant",
-        "side": "south",
-        "size": [
-          0.9200000166893005,
-          0.9200000166893005
-        ]
-      },
-      {
-        "against_wall": true,
-        "cells": [
-          [
-            10,
-            2
-          ]
-        ],
-        "group": null,
-        "kind": "statue",
         "side": "south",
         "size": [
           0.9200000166893005,
@@ -55520,6 +56355,44 @@
       {
         "cells": [
           [
+            3,
+            1
+          ],
+          [
+            3,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            1
+          ],
+          [
+            5,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             6,
             1
           ],
@@ -55531,6 +56404,40 @@
         "group": null,
         "kind": "monitor",
         "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            1
+          ],
+          [
+            11,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            13,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "north",
         "size": [
           1.0,
           0.0
@@ -64940,8 +65847,101 @@
         ]
       }
     ],
-    "SilphCo_Elevator": [],
+    "SilphCo_Elevator": [
+      {
+        "cells": [
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "button panel",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            1,
+            1
+          ],
+          [
+            2,
+            1
+          ],
+          [
+            3,
+            1
+          ],
+          [
+            1,
+            2
+          ],
+          [
+            2,
+            2
+          ],
+          [
+            3,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "lamp rail",
+        "side": "south",
+        "size": [
+          3.0,
+          0.0
+        ]
+      }
+    ],
     "SixIsland_Harbor": [
+      {
+        "cells": [
+          [
+            3,
+            1
+          ],
+          [
+            3,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            1
+          ],
+          [
+            5,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
       {
         "cells": [
           [
@@ -64956,6 +65956,40 @@
         "group": null,
         "kind": "monitor",
         "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            1
+          ],
+          [
+            11,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            13,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "north",
         "size": [
           1.0,
           0.0
@@ -66489,6 +67523,44 @@
       {
         "cells": [
           [
+            3,
+            1
+          ],
+          [
+            3,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            1
+          ],
+          [
+            5,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             6,
             1
           ],
@@ -66500,6 +67572,40 @@
         "group": null,
         "kind": "monitor",
         "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            1
+          ],
+          [
+            11,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            13,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "north",
         "size": [
           1.0,
           0.0
@@ -70680,7 +71786,62 @@
         ]
       }
     ],
-    "TrainerTower_Elevator": [],
+    "TrainerTower_Elevator": [
+      {
+        "cells": [
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "button panel",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            1,
+            1
+          ],
+          [
+            2,
+            1
+          ],
+          [
+            3,
+            1
+          ],
+          [
+            1,
+            2
+          ],
+          [
+            2,
+            2
+          ],
+          [
+            3,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "lamp rail",
+        "side": "south",
+        "size": [
+          3.0,
+          0.0
+        ]
+      }
+    ],
     "TrainerTower_Lobby": [
       {
         "cells": [
@@ -71564,6 +72725,44 @@
       {
         "cells": [
           [
+            3,
+            1
+          ],
+          [
+            3,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            1
+          ],
+          [
+            5,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             6,
             1
           ],
@@ -71575,6 +72774,40 @@
         "group": null,
         "kind": "monitor",
         "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            1
+          ],
+          [
+            11,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            13,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "north",
         "size": [
           1.0,
           0.0
@@ -73917,6 +75150,21 @@
     ],
     "VermilionCity_Gym": [
       {
+        "cells": [
+          [
+            5,
+            0
+          ]
+        ],
+        "group": null,
+        "kind": "gym crest",
+        "side": "north",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
         "against_wall": true,
         "cells": [
           [
@@ -76160,6 +77408,21 @@
       {
         "cells": [
           [
+            2,
+            0
+          ]
+        ],
+        "group": null,
+        "kind": "gym crest",
+        "side": "north",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             15,
             20
           ]
@@ -77316,6 +78579,21 @@
       {
         "cells": [
           [
+            0,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window end",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             1,
             1
           ],
@@ -77329,6 +78607,21 @@
         "side": "south",
         "size": [
           2.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            3,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window end",
+        "side": "south",
+        "size": [
+          1.0,
           0.0
         ]
       },
