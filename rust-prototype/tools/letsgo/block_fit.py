@@ -482,6 +482,41 @@ def close_ends(path, log=print, name='', floor=0.0):
     return len(opened)
 
 
+def step_back(path, cells, floor=0.0):
+    """The building's body leaves the walked cells `cells` free (Route 12's gate: the two beside its north door's recess): what stands under the top of the walls
+    over such a cell is cut away (the roof stays, as an eave), and the notch is walled on its sides that are the house's own."""
+    tris = read_tris(path)
+    box = walls_box(tris)
+    top = max(v[1] for t in tris for n in [_normal(t)] if n and abs(n[1]) < UPRIGHT for v in t)
+    for x, z in cells:
+        column = (x - 0.5, x + 0.5, floor - 0.05, top, z - 0.5, z + 0.5)
+        rewrite(path, lambda tri: outside_box(tri, column))
+    sides = []      # each wall faces into the notch
+    for x, z in cells:
+        x0, x1 = max(x - 0.5, box[0]), min(x + 0.5, box[1])
+        z0, z1 = max(z - 0.5, box[2]), min(z + 0.5, box[3])
+        for (dx, dz), ends in (((1, 0), ((x1, z0), (x1, z1))), ((-1, 0), ((x0, z1), (x0, z0))), ((0, 1), ((x1, z1), (x0, z1))), ((0, -1), ((x0, z0), (x1, z0)))):
+            if (x + dx, z + dz) not in cells and box[0] < x + dx < box[1] and box[2] < z + dz < box[3]:
+                sides.append(ends)
+    done = []
+
+    def add(tri):
+        n = _normal(tri)
+        if done or not (n and abs(n[1]) < UPRIGHT):
+            return [tri]
+        done.append(True)
+        out = [tri]
+        for a, b in sides:
+            quad = []
+            for (vx, vz), y in ((a, floor), (b, floor), (b, top), (a, top)):
+                v = list(tri[0])
+                v[0], v[1], v[2] = vx, y, vz
+                quad.append(v)
+            out.append(quad)
+        return out
+    rewrite(path, add)
+
+
 # ---- the rule ------------------------------------------------------------------------------------------------------------------------------------------
 
 def model_fits(boxes, block, box, entry_faces, doors):
@@ -767,6 +802,13 @@ def run(mid, fm, houses, log=print, ours=None, unhoused=(), ground=None, narrowe
                 close_ends(h['path'], log, name, floor)
                 close_halls(h['path'], ways, log, name, floor)
                 filled |= {(x, z) for x, z in cells if target[0] < x < target[1] and target[2] < z < target[3]}
+            if target is not None:
+                walked = [(x, z) for x in range(int(target[0] + 0.5), int(target[1] + 0.5)) for z in range(int(target[2] + 0.5), int(target[3] + 0.5))
+                          if (x, z) not in cells and fm['tiles'][z][x] != 'X']
+                if walked and not wide:
+                    step_back(h['path'], walked, floor)
+                    filled -= set(walked)
+                    log(f'{name}: stepped back off the walked cell(s) {walked}')
             for w in ways:
                 open_way(h['path'], *w, floor=floor_at(w))
             fitted.append(h)

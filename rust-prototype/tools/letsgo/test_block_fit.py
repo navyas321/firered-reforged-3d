@@ -586,3 +586,17 @@ def test_a_placement_too_big_for_its_block_loses_a_slice_and_keeps_its_front(tmp
     imp.cut_to_block(path, dict(slice=(2.0, 1.0), dst=(4.0, 4.0)))
     x0, x1, z0, z1 = _walls(path)
     assert abs(x0 - 1.0) < 0.05 and abs(x1 - 7.0) < 0.05 and abs(z1 - 4.0) < 0.05 and abs(z0 - 1.0) < 0.05, (x0, x1, z0, z1)
+
+
+def test_a_gates_walked_corners_step_out_of_its_body_and_the_roof_stays(tmp_path):
+    """Route 12's gate: the box from door to door takes in the two walked cells beside the north door's recess. No wall stands on them; the roof stays over them,
+    and the notch is walled."""
+    fm = _map(['.......', '..XXX..'] + ['.XXXXX.'] * 4 + ['.XX.XX.'], {(3, 1): 0x65})
+    path = _glb(tmp_path / 'gate.glb', _house(1.0, 5.0, 1.0, 5.0))
+    block_fit.run('made_up', fm, [dict(path=path, entries=[_entry([(3, 1)]), _entry([(3, 5)])], doors=[])], log=lambda *a: None)
+    tris = block_fit.read_tris(path)
+    for x in (1, 5):
+        assert not _in_box(tris, (x - 0.5, x + 0.5, -0.1, 1.95, 0.5, 1.5)), 'no body on the walked corner (%d, 1)' % x
+        assert any(all(abs(v[1] - 2.0) < 0.05 for v in t) and _in_box(tris, (x - 0.5, x + 0.5, 1.9, 2.2, 0.4, 1.6)) for t in tris), 'the roof over it'
+        inner = x + 0.5 if x == 1 else x - 0.5
+        assert any(all(abs(v[0] - inner) < 0.02 for v in t) and all(0.45 < v[2] < 1.55 for v in t) for t in tris), 'the notch is walled'

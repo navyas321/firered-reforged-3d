@@ -134,8 +134,15 @@ def test_every_gate_house_of_fire_reds_has_a_box():
             north, south = [f[1] for f, side, _ in ways if side == (0, 1)], [f[1] for f, side, _ in ways if side == (0, -1)]
             if north and south and max(south) - min(north) >= 3:      # a gate one walks through north to south (Route 23's two ways in lie on one row or two)
                 seen += 1
-                if block_fit.target_box(set(block), ways) is None:
+                box = block_fit.target_box(set(block), ways)
+                if box is None:
                     without.append((mid, block_fit.outline(set(block))))
+                    continue
+                # no walked cell under a gate house but the box's corners, which the body steps back off (block_fit.step_back)
+                ends = {int(box[0] + 0.5), int(box[1] - 0.5)}
+                under = [(x, z) for x in range(int(box[0] + 0.5), int(box[1] + 0.5)) for z in range(int(box[2] + 0.5), int(box[3] + 0.5))
+                         if (x, z) not in block and fm['tiles'][z][x] != 'X']
+                assert all(x in ends for x, z in under), (mid, box, under)
     assert seen and not without, without
 
 

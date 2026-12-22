@@ -128,14 +128,19 @@ def vines_file(path, pairs):
     if not pairs:
         return 0
     j, b, start = harbour_rules._read(path)
-    read = lambda nd, p: area_rules.node_prim(j, b, start, nd, p)
+    b, matrix = bytearray(b), dict(low_over_walked._nodes(j))
+
+    def read(i, p):
+        m = matrix[i]
+        pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])]
+        return pos, [k[0] for k in harbour_rules._accessor(j, bytes(b), start, p['indices'])]
     taken = 0
     for walls, leaves in pairs:
         held, mine = set(), []
         for i, p, mat in _parts(j):
             if i not in walls and i not in leaves:
                 continue
-            pos, idx = read(j['nodes'][i], p)
+            pos, idx = read(i, p)
             for t in range(0, len(idx) - 2, 3):
                 ps = [pos[idx[t + q]] for q in range(3)]
                 if i in leaves:
@@ -148,7 +153,7 @@ def vines_file(path, pairs):
             if not any(area_rules.cell_of(x + dx, z + dz) in held for dx in (-0.25, 0.25) for dz in (-0.25, 0.25)):
                 gone.setdefault((i, id(p)), (p, set()))[1].add(t)
         for (i, _), (p, tris) in gone.items():
-            idx = read(j['nodes'][i], p)[1]
+            idx = read(i, p)[1]
             keep = [idx[t + q] for t in range(0, len(idx) - 2, 3) if t not in tris for q in range(3)]
             taken += len(tris)
             p['indices'] = wet_rules._append(j, b, start, [(k,) for k in keep or [idx[0]] * 3], None, indices=True)
