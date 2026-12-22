@@ -87,7 +87,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Route 18's halves meet at one height, and stairs and paving no longer float past a map's edge (22 maps).
 - Flat lawn hangs over paths in fewer places where two maps meet (Route 8's west entrance still does).
 - No sky or far world shows under cliff edges, and land past a map's edge has a wall down to the sea (Route 4 and 23 more maps).
-- The sea past a map's edge is one sheet, with no see-through layers (Route 14, Route 20 and 42 more maps).
+- The sea past a map's edge is one sheet running to the horizon, with no see-through layers (Routes 12, 13, 14, 19, 20, 21 and more).
 - Route 19's sea floor is rock, and Fuchsia City's Kangaskhan pen is level ground, not a black pit.
 - The Sevii Islands have foam where water meets lawn.
 - Berry Forest's pond and the Ember Spa's hot springs are water, not flat sheets, and Pallet Town's pond bank loses its lime strip.
@@ -125,7 +125,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 - Maps: Grass lies in flat squares and sheets with straight or stepped edges on dirt and sand, in Viridian City and on Routes 3, 4, 14, 19 and 22. Some slopes end in torn edges, as at Viridian City's west exit.
 - Pallet Town: The pond's bank wall is two flat tones, with a flat lime slab at its foot.
-- Maps: Past some maps' edges the sea ends in a hard straight line or lies in flat sheets with straight seams, as seen from Vermilion City and Routes 12, 14 and 19.
+- Maps: Past Vermilion City's harbour the sea ends in a hard straight line.
 - Caves: Torn, folded pale sheets lie on Victory Road 1F's floor, and loose tan sheets on Mt. Moon B1F and B2F.
 - Cerulean Cave: 1F's grey floor shows flat straight-edged sheets.
 - Game: A short pause can still show as you cross between maps; it is meant to be shorter now, but that has not been measured on this version.
