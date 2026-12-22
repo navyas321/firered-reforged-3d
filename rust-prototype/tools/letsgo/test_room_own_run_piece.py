@@ -57,3 +57,28 @@ class PerRunPick(unittest.TestCase):
         import import_letsgo_rooms as R
         tried = [dict(e=self.e(1.3, 0.92), q=0, order=0, name="far"), dict(e=self.e(0.92, 0.92), q=0, order=2, name="exact"), dict(e=self.e(0.92, 0.92), q=0, order=1, name="exact_earlier")]
         self.assertEqual(R.per_run_picks([(0.92, 0.92)], tried)[(0.92, 0.92)]["name"], "exact_earlier")
+
+
+class WholeGroupPieceAndItsSingles(unittest.TestCase):
+    """furn-fill-true-size (C iii): a piece laid whole over a group is never the art for the single cells of its kind elsewhere in the room: each single run takes a variant of its own size."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        test_rooms.CounterCorner.box_glb(self.folder, "room_machine.glb", 3.0, 0.8, 1.0)
+        self.src = os.path.join(self.folder, "room_machine.glb")
+
+    def test_a_single_cell_of_a_whole_kind_takes_a_variant_of_its_own_size_and_the_group_keeps_the_whole_piece(self):
+        item = {"path": "letsgo/rooms/room_machine.glb", "size": [3.0, 0.8, 1.0], "whole": True, "squeeze": [0.9, 0.9]}
+        made = room_cover.single_runs_of_whole(item, self.src, self.folder, "room_machine", [(0.92, 0.92), (0.92, 0.92), (1.92, 0.92)])
+        self.assertEqual([m["want"] for m in made], [[1.92, 0.92], [0.92, 0.92]], "one file for each distinct single run, the larger first")
+        self.assertEqual(item["fitted"], made)
+        self.assertEqual(item["path"], "letsgo/rooms/room_machine.glb", "the group still has the whole piece")
+        self.assertAlmostEqual(made[1]["size"][0], 0.92, places=2, msg="the single is the piece at the single's size, not the group's")
+
+    def test_a_kind_with_no_single_run_or_not_laid_whole_is_left_alone(self):
+        item = {"path": "letsgo/rooms/room_machine.glb", "size": [3.0, 0.8, 1.0], "whole": True}
+        self.assertEqual(room_cover.single_runs_of_whole(item, self.src, self.folder, "room_machine", []), [])
+        self.assertNotIn("fitted", item)
+        plain = {"path": "x.glb", "size": [3.0, 0.8, 1.0]}
+        self.assertEqual(room_cover.single_runs_of_whole(plain, self.src, self.folder, "room_machine", [(0.92, 0.92)]), [])
+        self.assertNotIn("fitted", plain)

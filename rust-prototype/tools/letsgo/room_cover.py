@@ -991,6 +991,18 @@ def scaled_piece(src, dst, scale):
     return [round(max(v[0] for v in pts) - min(v[0] for v in pts), 3), round(max(v[1] for v in pts), 3), round(max(v[2] for v in pts) - min(v[2] for v in pts), 3)]
 
 
+def single_runs_of_whole(item, src, dest, stem, singles):
+    """furn-fill-true-size (C iii): a piece laid whole over a group (`whole`) is the art of that group only. The single runs of its kind elsewhere in the room (`singles`: each
+    (width, depth) of a plan piece with no group) each take a variant of the piece at that run's own size (`run_pieces`), set as the entry's `fitted` as the game reads it; the
+    entry's own file stays the group's. [] (and no `fitted`) for an entry not laid whole or a kind with no single run."""
+    if not item.get("whole") or not singles:
+        return []
+    runs = sorted(dict.fromkeys((round(w, 3), round(d, 3)) for w, d in singles), key=lambda r: -r[0] * r[1])
+    made = run_pieces(src, dest, stem, runs)
+    item["fitted"] = made
+    return made
+
+
 def run_pieces(src, dest, stem, runs):
     """furn-never-left-out (B): one file for each run of a kind, the kind's piece scaled whole to that run (`run_scale`), so no run is left to a piece that fits another's:
     [{"want": [w, d], "path": "letsgo/rooms/<file>", "size": [w, h, d]}] in the order of `runs` (the largest first), the manifest's `fitted` as the game reads it."""
