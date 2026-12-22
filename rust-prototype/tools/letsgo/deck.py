@@ -146,5 +146,38 @@ def made(run, height, wet, bottom):
     return dict(top=top, side=side, kerb=kerb, kerb_edges=edges)
 
 
+DECK_PIECES = ('roadbrige', 'asphalt', 'block01_area09', 'tile03_01_area09', 'plank')      # rule c: Let's Go's planks, pier floor, kerb trim, block side
+
+
+def deck_piece(material):
+    return any(word in (material or '').split('|')[0] for word in DECK_PIECES)
+
+
 def lay(files, fm, height, sea_y, pictures, rates, dst, log=print):
-    return dict(made=0, model=0)
+    """Rules c and d, run once a map: each deck takes one source. A deck Let's Go's pieces fit is left alone; every other is made: the pieces on its cells,
+    the cells beside it and the water (outside a fitting deck) are cut off `files`, and its top, kerbs and sides are written to `dst`. Returns
+    {made, model: the number of decks of each source}."""
+    import stand_in
+    import wet_rules as wet
+    import world_fit
+    wanted = runs(cells(fm))
+    water = {(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row) if c == 'W'}
+    tris = [t for f in files for _, mat, t in world_fit.glb_triangles(f, materials=True) if deck_piece(mat)]
+    fits, made_runs = [], []
+    for run in wanted:
+        near = [t for t in tris if any(abs(v[0] - x) <= 1.5 and abs(v[2] - z) <= 1.5 for v in t for x, z in run)]
+        (fits if source(run, near, height) == 'model' else made_runs).append(run)
+    faces = dict(floor_deck=[], deck_side=[], deck_kerb=[])
+    if made_runs:
+        kept = set().union(*fits) if fits else set()
+        off = set().union(*(zone(run, water) for run in made_runs)) - kept
+        for f in files:
+            wet.cut_ground(f, {c: float('-inf') for c in off}, which=deck_piece)
+        for run in made_runs:
+            got = made(run, height, lambda x, z: (x, z) in water, sea_y - 0.3)
+            faces['floor_deck'] += got['top']
+            faces['deck_side'] += got['side']
+            faces['deck_kerb'] += got['kerb']
+        stand_in.write_faces(dst, faces, pictures, rates)
+        log('%s: decks: %d made, %d as Let\'s Go has them' % (fm.get('id'), len(made_runs), len(fits)))
+    return dict(made=len(made_runs), model=len(fits))
