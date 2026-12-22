@@ -1398,13 +1398,17 @@ def tri_sample_lows(tri):
     return out
 
 
+PLAN_RISE = 0.25      # tiles: a face of a building's file that stands this high is part of the building, whatever its material is called
+
+
 def building_plan(mat_tris):
     """The plan of the buildings drawn by an area's scenes on the fine grid: {(sx, sz): the lowest height the building has over that sample}, every sample (SUB to a cell, `tri_sample_lows`)
     that a triangle of building material covers seen from above (a roof, an eave, a floor) or stands on (a wall's foot). Inside the walls the lowest is the floor or the wall's foot; under an
     eave it is the eave's underside. Where `building_boxes` gives a rectangle, this gives the building's own shape (an L stays an L). `mat_tris`: as `building_boxes`."""
     out = {}
     for _, mat, tri in mat_tris:
-        if mat and scenery_kinds.kind(mat) == 'building':
+        # BUG-16feee5f: a building's steps are called ground (block01); what rises off the ground in a building's file is the building's
+        if mat and (scenery_kinds.kind(mat) == 'building' or max(p[1] for p in tri) > PLAN_RISE):
             for k, y in tri_sample_lows(tri).items():
                 if k not in out or y < out[k]:
                     out[k] = y

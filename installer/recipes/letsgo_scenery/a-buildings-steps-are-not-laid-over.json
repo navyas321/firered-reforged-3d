@@ -6,7 +6,7 @@
     "pewter",
     "seven_island_trainer_tower"
   ],
-  "changes": "The ground laid over a building's door took the steps above it with it: Pokemon Tower's stairs and the museum's had dark slits. A building's own steps are left whole",
+  "changes": "The ground laid over a building's door took the steps above it with it: Pokemon Tower's stairs and the museum's had dark slits. A building's own steps are left whole, and the Sevii rock is cut away from the Trainer Tower's upper steps",
   "gains": "whole steps at Pokemon Tower and the Pewter Museum",
   "at": "1.4.0"
 }
