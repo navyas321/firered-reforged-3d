@@ -374,24 +374,23 @@ pub fn doll_scale(foot: Option<[f32; 3]>, height: f32) -> f32 {
     let largest = (2. * half).max(behind + ahead).max(height);
     if largest > DOLL_SIZE { DOLL_SIZE / largest } else { 1. }
 }
-/// seel-in-armchair: a Pokemon FireRed places on a chair sits on its cushion (CHAIR_SEAT metres up, Let's Go's armchair) drawn small enough to
-/// lie between its arms (CHAIR_ROOM, its largest measure on the floor). The Fan Club's SEEL stood through the chair at its full size.
-pub const CHAIR_SEAT: f32 = 0.42;
-pub const CHAIR_ROOM: f32 = 0.7;
-pub fn chair_scale(foot: Option<[f32; 3]>) -> f32 {
+/// seel-in-armchair: how large a Pokemon on a seat is drawn: its largest measure on the floor fits SEAT_SHARE of the seat piece's
+/// width, between its arms. The Fan Club's SEEL stood through the chair at its full size.
+pub const SEAT_SHARE: f32 = 0.8;
+pub fn seat_scale(foot: Option<[f32; 3]>, width: f32) -> f32 {
     let [half, behind, ahead] = foot.unwrap_or([0., 0., 0.]);
     let largest = (2. * half).max(behind + ahead);
-    if largest > CHAIR_ROOM { CHAIR_ROOM / largest } else { 1. }
+    if largest > SEAT_SHARE * width { SEAT_SHARE * width / largest } else { 1. }
 }
 #[cfg(test)]
-mod chair_tests {
+mod seat_tests {
     #[test]
-    fn a_big_pokemon_is_drawn_between_the_chairs_arms_and_a_small_one_as_it_is() {
+    fn a_big_pokemon_is_drawn_between_the_seats_arms_and_a_small_one_as_it_is() {
         let t = super::table();
         let seel = t.row("OBJ_EVENT_GFX_SEEL").and_then(|r| r.foot);
-        let s = super::chair_scale(seel);
-        assert!(s < 1. && (seel.map_or(0., |[h, b, a]| (2. * h).max(b + a)) * s - super::CHAIR_ROOM).abs() < 1e-4, "{s}");
-        assert_eq!(super::chair_scale(Some([0.2, 0.2, 0.2])), 1.);
+        let s = super::seat_scale(seel, 0.871);
+        assert!(s < 1. && (seel.map_or(0., |[h, b, a]| (2. * h).max(b + a)) * s - super::SEAT_SHARE * 0.871).abs() < 1e-4, "{s}");
+        assert_eq!(super::seat_scale(Some([0.2, 0.2, 0.2]), 0.871), 1.);
     }
 }
 
