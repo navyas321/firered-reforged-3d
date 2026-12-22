@@ -128,11 +128,31 @@ def add_kerbs(made, decomp, maps):
                     made.setdefault('|'.join(m['tilesets']), {})[str(mid)] = list(got) if got else None
 
 
+def add_walked_ground(made, decomp, maps):
+    """G2 (design family G): the colour of every cell an outdoor map walks on plain ground, which the field importer reads to know what FireRed paves
+    (hole_lay.paved_cells)."""
+    sys.path.insert(0, str(PROTO / 'tools' / 'letsgo'))
+    import area_rules
+    pictures = Pictures(decomp)
+    for m in maps:
+        if m.get('indoor'):
+            continue
+        for z, line in enumerate(m['tiles']):
+            for x, ch in enumerate(line):
+                if ch == '.' and area_rules.walkable(m, x, z):
+                    mid = m['cells'][z * len(line) + x] & 0x3FF
+                    row = made.setdefault('|'.join(m['tilesets']), {})
+                    if str(mid) not in row:
+                        got = pictures.rgb(m['tilesets'], mid)
+                        row[str(mid)] = list(got) if got else None
+
+
 def main():
     import game_data
     world = json.loads(pathlib.Path(game_data.data_file('world.json', str(PROTO))).read_text(encoding='utf-8'))
     made = table(str(PROTO / 'reference' / 'pokefirered'), maps_with_rooms(world))
     add_kerbs(made, str(PROTO / 'reference' / 'pokefirered'), world['maps'])
+    add_walked_ground(made, str(PROTO / 'reference' / 'pokefirered'), world['maps'])
     rows = ',\n'.join('%s:%s' % (json.dumps(k), json.dumps(v, separators=(',', ':'), sort_keys=True)) for k, v in sorted(made.items()))
     (PROTO / 'tile-colours.json').write_text('{\n%s\n}\n' % rows, encoding='utf-8', newline='\n')
     print('tile-colours.json: %d tileset pairs, %d metatiles' % (len(made), sum(map(len, made.values()))))

@@ -48,7 +48,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound, hung_layers, doorless_houses, low_over_walked  # noqa: E402
+import same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, tile_colour, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound, hung_layers, doorless_houses, low_over_walked  # noqa: E402
 import stand_in  # noqa: E402
 import drop_ground  # noqa: E402
 import walk_ground  # noqa: E402
@@ -583,7 +583,8 @@ def lay_model_ground(md, fm, w, h, res, grid, offset, cut_mark, walk_holes, log,
     if not n:
         return cut_mark
     log(f"{mid}: lay by default: {n} of {sum(map(sum, mark))} marked sample(s) wear the model's own ground on the walked height")
-    paved = hole_lay.paved_cells(fm)
+    project = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
+    paved = hole_lay.paved_cells(fm, lambda cell: tile_colour.cell_rgb(project, fm, cell))
     md['paved'] = set()
     for j, row in enumerate(laid):
         for i, on in enumerate(row):

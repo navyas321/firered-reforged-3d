@@ -157,7 +157,7 @@ def test_the_models_ground_is_laid_on_the_walk_and_takes_firereds_paving():
     """G2: a strip of the model's dirt lies under the walk where FireRed paves (Pewter's tongue): it is laid up, no hole, and its cells are named to
     wear the picture of the paving round them. Where the model has nothing the sample stays the game's."""
     fm = firered(['......'] * 3)
-    fm['cells'] = [441] * 18
+    fm['cells'], fm['tilesets'] = [441] * 18, ['primary/general', 'secondary/pewter_city']
     m = model([flat(-0.5, 1.5, 0.0, 3, PAVE), flat(1.5, 3.5, -0.37, 3, 'grass_soil01'), flat(3.5, 4.5, 0.0, 3, PAVE)])
     res = 4
     grid = [[0.0] * (6 * res) for _ in range(3 * res)]
@@ -170,6 +170,18 @@ def test_the_models_ground_is_laid_on_the_walk_and_takes_firereds_paving():
     assert md['lay']['y'](2.5, 1.0) == 0.0
     over = md['stand_over']      # the ring round a hole is listed by it (hole_rim), where the game's lawn joint lies
     assert over[0][0] == 0.0 and abs(over[0][2 * res] + 0.37) < 1e-6 and over[0][6 * res - 1] is None
+
+
+def test_firered_paves_what_it_draws_grey_on_any_tileset():
+    """Pewter's stone (441, 457) and Saffron's own floor (745) are paving; Pewter's grass (1), its dirt (8) and any cell FireRed calls a path are not."""
+    proto = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
+
+    def paved(secondary, mids, line):
+        fm = dict(tiles=[line], cells=list(mids), tilesets=['primary/general', secondary])
+        return ilf.hole_lay.paved_cells(fm, lambda cell: ilf.tile_colour.cell_rgb(proto, fm, cell))
+
+    assert paved('secondary/pewter_city', [441, 457, 1, 8, 441], '....p') == {(0, 0), (1, 0)}
+    assert paved('secondary/saffron_city', [745, 1], '..') == {(0, 0)}
 
 
 def test_a_blocked_cell_standing_high_beside_the_walk_does_not_stop_the_lay():

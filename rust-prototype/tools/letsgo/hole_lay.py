@@ -13,17 +13,21 @@ ONE_LAYER = 0.05   # two faces this near are one layer (a tile and its edge stri
 
 
 RING_STEP = 0.75     # the game's (world_fill.rs): two neighbouring samples of the walk further apart than this stand as a square bank face, never a slope
-# The metatiles of primary/general FireRed draws stone paving with (the pictures of 400 to 479 read 12-22): a cell of one of them is paved whatever the
-# model wears under it.
-PAVED_METATILES = frozenset((440, 441, 442, 443, 444, 448, 449, 450, 451, 452, 456, 457, 458))
+# What FireRed paves, by its own picture of the cell (tile_colour): the walked plain ground it draws in a grey. Grass, dirt and sand are all 0.29 or more
+# between their strongest and weakest colour; every paving's picture is within 0.16.
+PAVED_GREY = 0.16       # the most the mean colour's channels differ
+PAVED_LIGHT = 0.45      # and the least their mean: darker is shade or rock, no paving
 
 
-def paved_cells(fm):
-    """The cells FireRed paves."""
-    if 'primary/general' not in (fm.get('tilesets') or ()):
-        return set()
-    w = len(fm['tiles'][0])
-    return {(k % w, k // w) for k, v in enumerate(fm.get('cells') or ()) if v & 0x3FF in PAVED_METATILES}
+def paved_cells(fm, colour):
+    """The cells FireRed paves. `colour((x, z))`: (r, g, b) in 0..1 of the cell's picture, or None."""
+    out = set()
+    for z, line in enumerate(fm['tiles']):
+        for x, ch in enumerate(line):
+            got = colour((x, z)) if ch == '.' else None
+            if got and max(got) - min(got) <= PAVED_GREY and sum(got) / 3 >= PAVED_LIGHT:
+                out.add((x, z))
+    return out
 
 
 class ModelGround:
