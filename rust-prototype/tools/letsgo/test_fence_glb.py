@@ -46,3 +46,21 @@ def test_the_made_runs_of_a_plan_are_merged_from_their_donor(tmp_path):
     pts = [v for _, _, t in world_fit.glb_triangles(out, materials=True) for v in t]
     box = [(round(min(v[i] for v in pts), 2), round(max(v[i] for v in pts), 2)) for i in range(3)]
     assert box == [(1.9, 2.1), (0.0, 0.5), (2.9, 5.1)], box
+
+
+def test_a_converted_donor_is_read_through_its_root(tmp_path):
+    import json
+    import struct
+    src = str(tmp_path / "src.glb")
+    rooms._made_parts(src, [("panel", (1.0, 1.0, 1.0, 1.0), [((200.0, 0.0, 295.0), (400.0, 40.0, 305.0))])])
+    data = open(src, "rb").read()
+    n = struct.unpack_from("<I", data, 12)[0]
+    j = json.loads(data[20:20 + n])
+    j["nodes"].append(dict(name="letsgo_root", translation=[1.0, 0.0, -1.0], scale=[0.01, 0.01, 0.01], children=j["scenes"][0]["nodes"]))
+    j["scenes"][0]["nodes"] = [len(j["nodes"]) - 1]
+    body = json.dumps(j).encode()
+    body += b" " * (-len(body) % 4)
+    rest = data[20 + n:]
+    open(src, "wb").write(struct.pack("<III", 0x46546C67, 2, 20 + len(body) + len(rest)) + struct.pack("<II", len(body), 0x4E4F534A) + body + rest)
+    _, span, length = fence_glb.split(src, str(tmp_path / "post.glb"), str(tmp_path / "span.glb"))
+    assert abs(length - 2.0) < 1e-6 and box_of(span) == [(0.0, 2.0), (0.0, 0.4), (-0.05, 0.05)], (length, box_of(span))

@@ -5,9 +5,12 @@ import room_cover
 
 
 def split(src, post_dst, span_dst):
-    """`src`: a piece file with no node transform (as room_cover reads one). Writes `span_dst` and, when the fence has two posts, `post_dst`; returns
+    """`src`: a piece file, or a converted thing whose `letsgo_root` node puts model units on tiles (read through it: the vertices alone are centimetres). Writes `span_dst` and, when the fence has two posts, `post_dst`; returns
     (the post's path or None, the span's path, the span's length). A fence with no posts of its own is one span, used whole."""
     j, binary, prims = room_cover._glb_prims(src)
+    root = next((n for n in j.get('nodes', []) if n.get('name') == 'letsgo_root'), {})
+    at, by = root.get('translation', (0.0, 0.0, 0.0)), root.get('scale', (1.0, 1.0, 1.0))
+    prims = [(pr, mat, names, comps, [tuple(tuple(at[k] + by[k] * v[k] for k in range(3)) + tuple(v[3:]) for v in t) for t in ts]) for pr, mat, names, comps, ts in prims]
     tris = [(k, t) for k, (_, _, _, _, ts) in enumerate(prims) for t in ts]
     plain = [tuple(tuple(v[:3]) for v in t) for _, t in tris]
     donor = fence_plan.donor_parts(plain)

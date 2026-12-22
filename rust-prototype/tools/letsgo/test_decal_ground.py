@@ -67,5 +67,5 @@ def test_a_decal_mesh_placed_twice_is_laid_on_each_places_own_ground():
 def test_the_field_importer_lays_the_decals_of_the_fills_it_merged():
     here = os.path.dirname(os.path.abspath(__file__))
     src = open(os.path.join(here, 'import_letsgo_field.py'), encoding='utf-8').read()
-    i = src.index('glb_merge.merge(sources + cliff_bridges, fills_path)')
+    i = src.index('glb_merge.merge(sources + cliff_bridges + fence_sources, fills_path)')
     assert 'decal_ground.conform(fills_path, fill_ground)' in src[i:i + 400], 'the fills file is written without its shadow decals laid on the ground'

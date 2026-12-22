@@ -61,6 +61,8 @@ import glb_stage  # noqa: E402 (below the path line: Setup's Python is isolated)
 import late_bare  # noqa: E402
 import stopped  # noqa: E402
 import over_neighbour
+import fence_apply
+import fence_glb
 import fence_run
 import building_backs
 import scene_ground  # noqa: E402
@@ -1850,15 +1852,6 @@ def water_on_tiles(tri, wet):
     if abs(d) < 1e-9:
         return False
     return _wet_in_triangle(ax, az, bx, bz, cx, cz, d, wet)
-
-
-def fence_fills_to_run(path, fm, ground):
-    """route8-fence-bits (fence_run.to_run): a fence piece of the fills' file is cut at the cell edges and what lies over a cell one walks on goes; where the ground steps
-    across one placement (over 0.3) each part stands level on its own cell's ground. A fill never stands past its own map's edge either (route7-saffron-piece: a Saffron
-    Connection fence stood a quarter tile over Route 7's cell (23, 7), 2.7 over its ground): a cell outside the map is no cell of the run. Returns the number of triangles
-    cut or dropped."""
-    w, h = len(fm['tiles'][0]), len(fm['tiles'])
-    return fence_run.to_run(path, lambda x, z: not (0 <= x < w and 0 <= z < h) or area_rules.walkable(fm, x, z), ground, lambda own: scenery_kinds.kind(own) == 'fence')
 
 
 def cached(fn):
@@ -3745,43 +3738,6 @@ def wants_tree_fits(cave, north):
 FENCE_CUT_SKIP = ('route17',)    # the Cycling Road's fence line stands on open cells by Let's Go's look: the owner's call (BUG-2601b098), not cut
 
 
-def fence_trim_of(md, aparts, fm, ground_final, mid, lift=None):
-    """BUG-2601b098: the fence triangles that stand over a cell FireRed walks (area_rules.fence_cut), as the keys `drop` looks them up by (a tree's cut
-    is in md['trim']); none on a cave map or on a map in FENCE_CUT_SKIP."""
-    if md['cave'] or mid in FENCE_CUT_SKIP or not aparts:
-        return set()
-    behaviours = fm.get('behaviors') or []
-    w = len(fm['tiles'][0])
-    free = {(i % w, i // w) for i, b in enumerate(behaviours) if b in area_rules.DOOR_BEHAVIOURS}
-    parts = [p for t in area_rules.things(aparts) if t['kind'] == 'fence' for p in t['parts'] if p['kind'] == 'fence']
-    tx0, tz0 = md['root'][0], md['root'][1]
-    others = [p for t in area_rules.things(aparts) if t['kind'] in ('building', 'tree', 'prop', 'sign') for p in t['parts'] if p['kind'] in ('building', 'tree', 'prop', 'sign')]
-    # rule 0 (OVER-WALKED-CELLS-1221): the fence a gate's or a house's part holds (fence MATERIAL in a part of another kind) is cut as any fence is
-    parts += area_rules.fence_material_parts(others, md['cave'])
-    cut = list(area_rules.fence_cut(parts, fm, ground_final, free, lift, others))
-    if md.get('water'):      # pieces-over-water: the fence that stands over water one surfs on is cut as over a cell one walks on, the water's surface the ground
-        view, level = md['water']
-        cut += area_rules.fence_cut([p for p in parts if p['kind'] == 'fence' and p['key'] not in md['shift']], view, lambda x, z: level)
-    return {area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE)
-            for tri in cut}
-
-
-def fence_leftover_trim(md, kept, fm, mid, already=()):
-    """route2-fence-posts: after the cull and the fence cut, the fence triangles of the kept things that are LEFTOVERS: a piece with no rail (a post, a post's
-    side, a sliver) on a cell FireRed gives a fence that no whole piece stands on (area_rules.whole_fence_cells), as the keys `drop` looks them up by.
-    The cell then has no model fence and the fence fill plans its fence there (Route 2 (16..21,26): the cull took the rails, whose middle z 26.5 is on
-    row 27, and six posts stood alone in the grass). `already`: the keys the fence cut took. None on a cave, a lane map or a map in FENCE_CUT_SKIP."""
-    if md['cave'] or mid in FENCE_CUT_SKIP or fm.get('rails'):
-        return set()
-    tx0, tz0 = md['root'][0], md['root'][1]
-    key = lambda tri: area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE)
-    tris = [tri for t in kept if t['kind'] == 'fence' for p in t['parts'] if p['kind'] == 'fence' for _, tri in p['tris'] if key(tri) not in already]
-    xz = [tuple((v[0], v[2]) for v in tri) for tri in tris]
-    _, loose = area_rules.whole_fence_cells(fm, xz)
-    # fence-doubles: a post with no rail beside it stands alone wherever it stands, on a fence cell or not (Route 8's row of six at z 8.75)
-    return {key(tris[i]) for i in loose} | {key(tris[i]) for i in area_rules.lone_post_triangles(xz)}
-
-
 def tree_fit_maps(maps, rows_by_map):
     """The maps the tree fit newly reaches: made by this importer, not `north`, not a cave (the maps `north` already carries are in the row of 1.1.0)."""
     return sorted(m for m, v in maps.items() if not v.get('released') and not v.get('north') and m in rows_by_map and not any(r['cave'] for r in rows_by_map[m]))
@@ -3800,35 +3756,11 @@ def scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprint
         md['trim_clip'] = {}
         aparts = tree_fits(md, aparts, tfm, ground_final, log, mid, thing_dy, md['trim'])
     aparts = prop_fits(md, aparts, placed, fm, ground_final, log, mid, thing_dy, entry_cells, lift)
-    aparts = fence_run_fits(md, aparts, fm, ground_final, log, mid, entry_cells, lift)
     aparts = water_fits(md, aparts, fm, log, mid)
-    md['fence_trim'] = fence_trim_of(md, aparts, tfm, ground_final, mid, lift) | set(md.get('run_cut') or ())
+    md['fence_trim'] = set(md.get('fence_planned') or ())
     if md['fence_trim']:
-        log(f"{mid}: {len(md['fence_trim'])} fence triangle(s) over cells one walks on cut away (BUG-2601b098)")
+        log(f"{mid}: {len(md['fence_trim'])} fence triangle(s) of fences the plan replaces or takes off walked cells cut away (fences-one-rule)")
     return aparts
-
-
-FENCE_RUN_KEEP = {'safari_zone_center': {(40, 6)}}    # D-1124: Safari's lip at (40,6) stays as it was left
-
-
-def fence_run_fits(md, aparts, fm, ground_final, log, mid, entry_cells, lift=None):
-    """safari-cells part 2 (area_rules.fence_run_moves): a fence run that holds a sliver of a cell FireRed walks moves as one piece, across its line, by at most a quarter tile
-    (md['shift'], as a prop's fit is); one that cannot be cleared stays, with one line in the log. Not on a cave map, a lane map or a map in FENCE_CUT_SKIP. Returns the parts."""
-    if md['cave'] or mid in FENCE_CUT_SKIP or fm.get('rails') or not aparts:
-        return aparts
-    behaviours = fm.get('behaviors') or []
-    w = len(fm['tiles'][0])
-    free = {(i % w, i // w) for i, b in enumerate(behaviours) if b in area_rules.DOOR_BEHAVIOURS} | {tuple(c) for c in entry_cells}
-    fences = [p for t in area_rules.things(aparts) if t['kind'] == 'fence' for p in t['parts'] if p['kind'] == 'fence' and p['key'] not in md['shift']]
-    others = [p for t in area_rules.things(aparts) if t['kind'] in ('building', 'tree', 'prop', 'sign') for p in t['parts'] if p['kind'] in ('building', 'tree', 'prop', 'sign')]
-    r = area_rules.fence_run_moves(fences, fm, ground_final, free, lift, others, FENCE_RUN_KEEP.get(mid, ()))
-    for line in r['notes']:
-        log(f'{mid}: {line}')
-    tx0, tz0 = md['root'][0], md['root'][1]
-    md['run_cut'] = {area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE) for tri in r['cut']}
-    for key, f in r['moved'].items():
-        md['shift'][key] = (f['dx'] / SCALE, f['dz'] / SCALE, f['kx'], f['kz'], (f['cx'] - tx0) / SCALE, (f['cz'] - tz0) / SCALE)
-    return [area_rules.moved_part(p, r['moved'][p['key']]) if p['key'] in r['moved'] else p for p in aparts]
 
 
 def water_fits(md, aparts, fm, log, mid):
@@ -6200,6 +6132,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 if scenery_kinds.is_encounter_grass(name):
                     grass_have.add(area_rules.cell_of(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3))
     kit_grass = area_rules.kit_grass(g_cells, grass_have, cave)
+    # fences-one-rule (D-1347): every outdoor fence by one rule, per run of FireRed's fence cells; the pieces that go are marked on their models.
+    fence_plan_ = fence_apply.plan_map(fm, md_list, SCALE)
+    for line in (fence_plan_ or {}).get('log', []):
+        log(f'{mid}: {line}')
     jump_cells = ledge_jump_cells(fm)   # R24 (F3), route4-ledge-again: the ledges whose faces keep their picture (every map's, not only the `north` ones')
     faces_before = set()   # S-16: the cells one walks on that wore a cliff's face picture before it was taken off
     # C39: the standing pieces are set down on the ground as it is written. On FireRed's ground the ponds' beds (S-17, below) lower it under
@@ -6408,11 +6344,6 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         trim = md.get('trim') or set()
         fence_trim = set(md.get('fence_trim') or ())
         prop_trim = md.get('prop_trim') or set()
-        leftover = fence_leftover_trim(md, kept, fm, mid, fence_trim)
-        if leftover:
-            log(f"{mid}: {len(leftover)} fence triangle(s) of pieces with no rail on cells FireRed gives a fence cut away: the cell keeps the fill's fence (route2-fence-posts)")
-        fence_trim |= leftover
-        md['fence_trim'] = fence_trim
         # vp-ground-cut (rule D, VP-GROUND-DESIGN section 3): on an outdoor map the ground the game redraws is cut EXACTLY along the marked samples
         # (not dropped by its middle), a wall goes with the top it holds up, and a blocked cell keeps its ground (the mark stops at the walked cell's
         # edge). `cut_mark` is that mark; its squares go to the cut below, and its samples are the holes (`md['cut_mark']`, read at the holes).
@@ -6974,6 +6905,14 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     rocks_by_model[:] = area_rules.own_stones(cave, rocks_by_model, mine)      # and is the cave's own where its model holds one
     # outdoor-things: the cells a fence or a building is drawn on, where no made posts stand (area_rules.post_stands)
     line_cells = set(world_fit.line_pieces(fm, node_tris, cave)) | set(world_fit.building_cells(fm, world_fit.body_boxes(mats_by_scene)))
+    # fences-one-rule: a donor for every made run; the plan's cells are no fill's and the game draws no filler on them (`fence` of the height file).
+    fence_donors = fence_apply.donors(fence_plan_, things_by_model, {r['model'] for r in rows}) if fence_plan_ else {}
+    if fence_plan_:
+        planned = fence_apply.covered(fence_plan_, fence_donors)
+        for x, z in planned:
+            heights['cover'][z][x] = 1.0
+        heights['fence'] = sorted(list(c) for c in planned)
+        log(f"{mid}: fences: {sum(1 for r in fence_plan_['runs'] if r['source'] == 'model')} run(s) keep the model's fence, {len(fence_donors)} made anew, {len(planned)} cell(s)")
     heights['fill'] = area_rules.fill(dict(fm, line_cells=line_cells, wall_cells=door_rule.building_wall_cells(fm, maps) | world_fit.mouth_door_cells(fm, mats_by_scene), **({'forced_tree_cells': forced_tree_cells} if forced_tree_cells else {})), heights['cover'], things_by_model, rocks_by_model,
                                       ground=lambda x, z: terrain.sample(res, grid, x, z), min_rock=area_rules.ROCK_WHOLE if north else 0.0, strict=map_generation(mid) >= 4,
                                       more=rest_of_the_area, mound=mound_cells)
@@ -7014,6 +6953,32 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         fill_ground = terrain.DrawnGround(terrain.up_ground([os.path.join(out, os.path.basename(e['path'])) for e in entries_out]), res, grid,
                                           holes, water=lambda cx, cz: 0 <= cz < h and 0 <= cx < w and fm['tiles'][cz][cx] == 'W').at
 
+    def convert_thing(key, src):
+        """One thing of a model as its own file, its middle at the origin and its foot at height 0, made once (the fills' and the fence donors')."""
+        if key in made_things:
+            return made_things[key]
+        row = rows_by_model[src['model']]
+        rec = models.get(row['area'], row['model'], (row['root'][0], row['root'][1], SCALE))
+        keep = {tuple(k) for k in src['parts']}
+        skip = {(p['group'], p['first']) for p in rec['wparts']} - keep
+        froot = (rec['root'][0] - src['at'][0], rec['root'][1] - src['at'][1], SCALE)
+        # D-1282 (stone-rows-turn): a mound's turn: the file turned about its middle (the root turned with it: stand_in.turned_root's rule), as area_rules.turn_thing plans it
+        yaw = math.radians(key[4])
+        if key[4]:
+            froot = (froot[0] * round(math.cos(yaw)) + froot[1] * round(math.sin(yaw)), -froot[0] * round(math.sin(yaw)) + froot[1] * round(math.cos(yaw)), SCALE)
+        tmp = os.path.join(models.work, 'fill_%s_%d.glb' % (mid, len(made_things)))
+        # C39: each tree, hedge and boulder of the thing has its foot at height 0 (gf2glb `stand`; a card of a trunkless tree
+        # keeps its height over the thing's lowest vertex instead); the rest keeps its height over the thing's lowest ground.
+        gf2glb.convert(rec['tmp'], rec['texdir'], tmp, root=froot, skip_parts=skip,
+                       lift=lambda x, z, low=src['low']: -low / SCALE, stand=lambda x, z: 0.0, soft=scenery_kinds.soft_of(cave), place=((0.0, 0.0, 0.0), yaw) if key[4] else None,
+                       authored=lambda x, z, low=src['low']: low / SCALE, rock_all=key[2], kept_only=True, tree_clip=fill_tree_clip(src, cave))      # a card keeps its height over the thing's lowest vertex (area_rules `low`, of every part): it stands on the ground only if it holds that vertex
+        if key[3]:
+            # route17-fence-rails: a wide fence's thing is the middle cell of the run (area_rules.slice_wide_fence): the file is cut to the cell about its middle
+            fence_run.to_run(tmp, lambda x_, z_: (x_, z_) != (0, 0), lambda x_, z_: 0.0, lambda own: scenery_kinds.kind(own) == 'fence')
+        glb_merge.trim(tmp)      # setup-speed: the thing without the vertices of its model it does not use (the merged scene is the same)
+        made_things[key] = tmp
+        return tmp
+
     def place_fills(skip_cells):
         placed_at, sources = {}, []
         for f in heights['fill']:
@@ -7030,26 +6995,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     rooms_made.made_fill(src['made'], tmp, fm, f['cell'], models=models)
                     made_things[key] = tmp
                 if key not in made_things:
-                    row = rows_by_model[src['model']]
-                    rec = models.get(row['area'], row['model'], (row['root'][0], row['root'][1], SCALE))
-                    keep = {tuple(k) for k in src['parts']}
-                    skip = {(p['group'], p['first']) for p in rec['wparts']} - keep
-                    froot = (rec['root'][0] - src['at'][0], rec['root'][1] - src['at'][1], SCALE)
-                    # D-1282 (stone-rows-turn): a mound's turn: the file turned about its middle (the root turned with it: stand_in.turned_root's rule), as area_rules.turn_thing plans it
-                    yaw = math.radians(key[4])
-                    if key[4]:
-                        froot = (froot[0] * round(math.cos(yaw)) + froot[1] * round(math.sin(yaw)), -froot[0] * round(math.sin(yaw)) + froot[1] * round(math.cos(yaw)), SCALE)
-                    tmp = os.path.join(models.work, 'fill_%s_%d.glb' % (mid, len(made_things)))
-                    # C39: each tree, hedge and boulder of the thing has its foot at height 0 (gf2glb `stand`; a card of a trunkless tree
-                    # keeps its height over the thing's lowest vertex instead); the rest keeps its height over the thing's lowest ground.
-                    gf2glb.convert(rec['tmp'], rec['texdir'], tmp, root=froot, skip_parts=skip,
-                                   lift=lambda x, z, low=src['low']: -low / SCALE, stand=lambda x, z: 0.0, soft=scenery_kinds.soft_of(cave), place=((0.0, 0.0, 0.0), yaw) if key[4] else None,
-                                   authored=lambda x, z, low=src['low']: low / SCALE, rock_all=key[2], kept_only=True, tree_clip=fill_tree_clip(src, cave))      # a card keeps its height over the thing's lowest vertex (area_rules `low`, of every part): it stands on the ground only if it holds that vertex
-                    if key[3]:
-                        # route17-fence-rails: a wide fence's thing is the middle cell of the run (area_rules.slice_wide_fence): the file is cut to the cell about its middle
-                        fence_run.to_run(tmp, lambda x_, z_: (x_, z_) != (0, 0), lambda x_, z_: 0.0, lambda own: scenery_kinds.kind(own) == 'fence')
-                    glb_merge.trim(tmp)      # setup-speed: the thing without the vertices of its model it does not use (the merged scene is the same)
-                    made_things[key] = tmp
+                    convert_thing(key, src)
                 placed_at[key] = []
                 sources.append((made_things[key], placed_at[key]))
             x, z = f['cell']
@@ -7095,7 +7041,20 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     cliff_bridges, cliff_bridge_tris = ledge_corner.sources([os.path.join(out, os.path.basename(e['path'])) for e in entries_out if not e.get('fills') and e['path'].endswith('.glb')], models.work, mid)
     if cliff_bridges:
         log(mid, 'cliff runs closed where they stopped short of each other:', cliff_bridge_tris, 'triangles')
-    if sources or cliff_bridges:
+    # fences-one-rule: each made run from its donor's post and span, on the drawn ground.
+    split_donors = {}
+
+    def donor_files(run):
+        src = fence_apply.source_of(fence_donors[run['number']])
+        key = (src['model'], tuple(tuple(k) for k in src['parts']), False, False, 0)
+        if key not in split_donors:
+            n = len(split_donors)
+            split_donors[key] = fence_glb.split(convert_thing(key, src), os.path.join(models.work, 'fence_%s_%d_post.glb' % (mid, n)),
+                                                os.path.join(models.work, 'fence_%s_%d_span.glb' % (mid, n)))
+        return split_donors[key]
+    made_runs = [dict(fence_apply.seat(fence_plan_['runs'][i], fill_ground), number=i) for i in fence_donors]
+    fence_sources = fence_glb.sources(made_runs, donor_files)
+    if sources or cliff_bridges or fence_sources:
         # S-3 as drawn: a fill that stands on a cell one walks on or over a way in is dropped. The fills' triangles are those
         # of each thing's own file at each place (no scene is merged to be measured); the scene is merged once, after.
         ways = area_rules.ways_in(fm)
@@ -7115,11 +7074,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     f.pop('dropped', None)
             sources = place_fills((dropped - now) | (kit_body - given))
             log(mid, 'fills dropped because they stood on a cell one walks on or over a way in:', len(dropped), '(%d of them take a low thing of the map)' % len(now))
-        if sources or cliff_bridges:
-            glb_merge.merge(sources + cliff_bridges, fills_path)
-            cut_run = fence_fills_to_run(fills_path, fm, fill_ground)      # route8-fence-bits: a fence fill stays on its own cell run
-            if cut_run:
-                log(mid, 'fence fill triangles cut or dropped where they lay over a cell one walks on:', cut_run)
+        if sources or cliff_bridges or fence_sources:
+            glb_merge.merge(sources + cliff_bridges + fence_sources, fills_path)
             lifted = decal_ground.conform(fills_path, fill_ground)    # BUG-37debd39: a shadow decal lies on the drawn ground, 2 cm over it
             if lifted:
                 log(mid, 'shadow decals laid on the ground:', lifted, 'vertices')
