@@ -14221,8 +14221,6 @@ pub(crate) mod badge_row_tests {
     }
 }
 
-/// TRAINERS and WILD POKeMON (0.19.0 TA-1, TA-2): the battle's foes choose by the rows: `set_ai` hands the battle SMART trainers and SENSIBLE wild Pokemon
-/// under Modern and neither under FireRed original, with the trainer's level from its class.
 /// BUG-11adf03a: the sound of a step on the Icefall Cave's ice (IcefallCaveIcePerStepCallback: SE_ICE_CRACK as it cracks, SE_ICE_BREAK as it breaks).
 fn ice_hook(step: firered_native_prototype::specials_rest::IceStep) -> Option<&'static str> {
     use firered_native_prototype::specials_rest::IceStep;
@@ -14233,6 +14231,8 @@ fn ice_hook(step: firered_native_prototype::specials_rest::IceStep) -> Option<&'
     }
 }
 
+/// TRAINERS and WILD POKeMON (0.19.0 TA-1, TA-2): the battle's foes choose by the rows: `set_ai` hands the battle SMART trainers and SENSIBLE wild Pokemon
+/// under Modern and neither under FireRed original, with the trainer's level from its class.
 /// EscalatorWarpEffect_2: PlaySE(SE_ESCALATOR) as the ride starts; `asked` is the game's mark (Game::escalator), taken.
 fn escalator_sound(asked: &mut bool, sounds: &mut firered_native_prototype::sound::Sounds) {
     if std::mem::take(asked) {
