@@ -2562,6 +2562,23 @@ def landmark_door(entry):
     return next((v for k, v in LANDMARK_DOORS if k in (entry.get('map') or '')), None)
 
 
+def landmark_share(block, entry, others):
+    """The part (x0, x1, z0, z1) of a FireRed block that is this way in's: the columns nearer its door than any other way in on the block, over the rows that are
+    full across them. None when there is none."""
+    x = entry['cells'][0][0]
+    ways = [o['cells'][0][0] for o in others if o is not entry and tuple(o['cells'][0]) in block]
+    cols = sorted({c for c, _ in block if all(abs(c - x) < abs(c - o) for o in ways)})
+    rows = sorted({r for _, r in block if all((c, r) in block for c in cols)})
+    return (cols[0], cols[-1], rows[0], rows[-1]) if cols and rows else None
+
+
+def landmark_copy(models, cands, entry, fm, ground, share):
+    """landmark-own-kind (BUG-b1b82934, Two Island's Game Corner): the landmark's own building where no size of its own stands (a ten cell wide Game Corner on a
+    five cell share): sized to the share as a doorless house is to its block. None when no candidate is of its kind or it does not stand."""
+    own = next((c for c in cands if of_its_kind(c[0], c[1], entry)), None)
+    return doorless_copy(models, own, dict(entry, doorless=share), fm, ground) if own and share else None
+
+
 def of_its_kind(rec, door, entry):
     """Whether a building is of the entry's own kind (landmark-own-kind): the Game Corner's and the Tower's are LANDMARK_DOORS'; a Center, Mart or Gym is one
     whose walls are a Center's, Mart's or Gym's (Route 5's Day Care calls its door a shop's and stood as Fuchsia's Mart); any other entry takes its kind as before."""
@@ -5508,6 +5525,14 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             return None
         cands = candidates(models, md_list or stand, e, mine_door, fm, owned_doors)
         pl = (second or (place_building(models, cands, e, fm, ground_final, log, pinned=north, taken=occupied) if cands else None))
+        if landmark_door(e) and not (pl and of_its_kind(pl['rec'], pl['door'], e)):
+            ways_ = [e_ for e_ in all_entries if e_['kind'] != 'cave']
+            here_ = next((e_ for e_ in ways_ if tuple(e_['at']) == tuple(e['at'])), e)
+            sized = landmark_copy(models, cands, e, fm, ground_final, landmark_share(block_fit.building_block(fm, e, ways_, _block_tiles(maps)), here_, ways_))
+            if sized:
+                pl = sized
+                log(f'{mid}: entry {e["at"]} ({e["kind"]}): {pl["rec"]["name"]} {pl["door"]["node"]}, the landmark\'s own building, sized to its share of the block '
+                    f'{pl["axis"][0]:.2f} wide {pl["axis"][1]:.2f} deep (BUG-b1b82934)')
         if pl is None and mine_door is not None:
             # SF-4c: nothing fits for a door of its own: drawn by a stand-in already drawn for another door of its building (Route 23's
             # (9, 154): its own gate fits only with walls on (9, 153), the way out; the gate stand-in of (8, 153) draws it)
