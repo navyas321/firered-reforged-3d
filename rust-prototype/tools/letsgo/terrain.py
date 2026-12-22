@@ -186,6 +186,25 @@ def soil_weights(m, root, width, height, res, cave=False, channel=0):
     return out
 
 
+def stair_cells(m, root, width, height, res=4):
+    """The cells (x, z) a model draws stairs of its own on (a material named stair): a set."""
+    tx, tz, s = root
+    W, H = width * res, height * res
+    out = set()
+    for grp in m['groups']:
+        mesh = m['meshes'][grp['mesh']]
+        n, cols = decode_vertices(mesh)
+        pts = np.array([(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]], dtype=np.float32)
+        for poly in mesh['polys']:
+            if 'stair' not in (m['materials'][poly['material']]['name'] or '').split('|')[0].lower():
+                continue
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                for j, i, _ in cover(pts[f[t]], pts[f[t + 1]], pts[f[t + 2]], res, W, H):
+                    out.add((i // res, j // res))
+    return out
+
+
 def rim_blockers(m, root, width, height, res, cave=False):
     """pits: the samples (i, j) a hole rim must not be drawn over: where the model has paving, or a bridge's deck, at the sample (the faces `stood_on` does not take as the ground
     one walks on, and the paving ground_cut.lay_holes lays itself). A set of (i, j)."""
@@ -354,6 +373,34 @@ def islet_keys_that_go(m, root, cave, in_water):
     return {keys[i] for i in ground_cut.islet_groups_that_go(tris, names, in_water)}
 
 
+SUNKEN = 0.25   # route23-sign-hole: the drawn ground this far under a sample's walking height, beside a sample the game draws, is a pit (a step's worth)
+
+
+def sunken_samples(grid, holes, faces, res, land):
+    """route23-sign-hole (a square dirt pit at a sign's seat): the samples (i, j) the game must draw too. `faces` is [(material, (a, b, c))] of the map's written
+    scenes, corners (x, y, z) in tiles; `land(x, z)` is false for a cell whose ground may lie low (water, a bridge's). A sample is sunken when it is no hole, its cell
+    is land, and no face but water's reaches within SUNKEN of its height `grid[j][i]`: seen from a hole beside it, drawn at the walking height, that is a square pit
+    down to whatever lies below. Every run of sunken samples that touches a hole sample is returned whole; a low patch no hole touches is the model's own."""
+    H, W = len(grid), len(grid[0])
+    covered = set()
+    for name, (a, b, c) in faces:
+        if scenery_kinds.is_water((name or '').split('|')[0]):
+            continue
+        for j, i, y in cover(a, b, c, res, W, H):
+            if y >= grid[j][i] - SUNKEN:
+                covered.add((i, j))
+    low = {(i, j) for j in range(H) for i in range(W) if not holes[j][i] and (i, j) not in covered and land(i // res, j // res)}
+    near = lambda i, j: ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1))
+    found = {(i, j) for i, j in low if any(0 <= a < W and 0 <= b < H and holes[b][a] for a, b in near(i, j))}
+    queue = list(found)
+    while queue:
+        for n in near(*queue.pop()):
+            if n in low and n not in found:
+                found.add(n)
+                queue.append(n)
+    return found
+
+
 def heightmap(m, root, width, height, res=4, holes=False, cave=False, along_rows=False, walkable=None, floor=None):
     """Return (res, grid[h*res][w*res]) of ground heights in tiles; with holes=True also the samples the model has
     no ground at (rows of booleans), whose heights are copied from the nearest ground (BL-3103: the game draws ground
@@ -475,7 +522,7 @@ def tri_normal_y(tri):
     return abs(ny) / length if length else 0.0
 
 
-def floor_face_keys(m, root=None, floor=None):
+def floor_face_keys(m, root=None, floor=None, normal=None):
     """MC-2: the up-facing rock triangles of a model, as a cave's floor: {(centroid x, centroid z, top y)} in model units
     (rounded), the key gf2glb.convert's `drop` is called with. A cave drops no such triangle (the floor is there).
     BUG-3d511dda: with a `floor` (CaveFloor, built for `root`) a triangle is a floor key only if the floor says so: up by its winding (an underside
@@ -506,7 +553,7 @@ def floor_face_keys(m, root=None, floor=None):
                         continue
                 ex = ((pb[1] - pa[1]) * (pc[2] - pa[2]) - (pb[2] - pa[2]) * (pc[1] - pa[1]), (pb[2] - pa[2]) * (pc[0] - pa[0]) - (pb[0] - pa[0]) * (pc[2] - pa[2]), (pb[0] - pa[0]) * (pc[1] - pa[1]) - (pb[1] - pa[1]) * (pc[0] - pa[0]))
                 length = (ex[0] ** 2 + ex[1] ** 2 + ex[2] ** 2) ** 0.5
-                if length and abs(ex[1]) / length > scenery_kinds.FLOOR_NORMAL:
+                if length and abs(ex[1]) / length > (scenery_kinds.FLOOR_NORMAL if normal is None else normal):
                     out.add((round((cols[0][a][0] + cols[0][b][0] + cols[0][c][0]) / 3, 3), round((cols[0][a][2] + cols[0][b][2] + cols[0][c][2]) / 3, 3),
                              round(max(cols[0][a][1], cols[0][b][1], cols[0][c][1]), 3)))
     return out

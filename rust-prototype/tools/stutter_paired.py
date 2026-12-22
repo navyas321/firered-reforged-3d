@@ -8,7 +8,7 @@
 #   - the darkest way through a door (the longest run of fully dark frames, stutter-frames.csv `dark`);
 #   - the average frame (`average_ms`).
 # Both runs must have walked the whole route and crossed the same borders in the same order.
-# BICYCLE CROSSINGS (labels ending " bicycle #n": Route 17 into Route 18 down the Cycling Road, Route 1 into Viridian): the base build
+# EXTRA CROSSINGS (labels ending " bicycle #n" or " five maps #n": Celadon into Route 7 on foot, Saffron's connection into Route 7 on the bicycle, Route 17 into Route 18 down the Cycling Road, Route 1 into Viridian): the base build
 # players have walks its own old script, which cannot make them, so they are left out of the pairing above and told on their own for the
 # build under test: each is judged against the 200 ms frame limit this check already uses (RENDER_FRAME_MS), or at or below the base's
 # own crossing of that label when a base has one.
@@ -22,7 +22,7 @@ import re
 import sys
 
 RENDER_FRAME_MS = 200.0
-BICYCLE_LABEL = re.compile(r' bicycle #\d+$')
+BICYCLE_LABEL = re.compile(r' (bicycle|five maps) #\d+$')
 
 
 def read_run(folder):

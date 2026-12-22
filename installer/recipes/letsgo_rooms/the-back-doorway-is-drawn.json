@@ -1,0 +1,10 @@
+{
+  "id": "the-back-doorway-is-drawn",
+  "areas": [
+    "FourIsland_PokemonDayCare",
+    "TwoIsland_JoyfulGameCorner"
+  ],
+  "changes": "The doorway FireRed draws in the back wall of the Four Island Day Care and the Two Island Game Corner is drawn: both walls were bare",
+  "gains": "the doorways",
+  "at": "1.3.3"
+}

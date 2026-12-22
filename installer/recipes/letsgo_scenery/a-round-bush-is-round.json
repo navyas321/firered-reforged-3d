@@ -1,0 +1,26 @@
+{
+  "id": "a-round-bush-is-round",
+  "areas": [
+    "celadon",
+    "cerulean",
+    "fuchsia",
+    "green_path",
+    "pewter",
+    "resort_gorgeous",
+    "route10",
+    "route12",
+    "route16",
+    "route18",
+    "route22",
+    "route23",
+    "route25",
+    "three_island",
+    "two_island",
+    "vermilion",
+    "viridian",
+    "water_path"
+  ],
+  "changes": "FireRed's round bushes stand as round bushes: they were plain green blocks",
+  "gains": "round bushes",
+  "at": "1.3.3"
+}

@@ -1,0 +1,15 @@
+{
+  "id": "the-pillars-and-the-stall-of-the-sevii-islands",
+  "areas": [
+    "green_path",
+    "memorial_pillar",
+    "resort_gorgeous",
+    "ruin_valley",
+    "three_island",
+    "two_island",
+    "water_path"
+  ],
+  "at": "1.3.3",
+  "changes": "Ruin Valley's pillars, the Memorial Pillar and Two Island's stall stand, not blocks of cliff or rock",
+  "gains": "the pillars and the stall of the Sevii Islands"
+}

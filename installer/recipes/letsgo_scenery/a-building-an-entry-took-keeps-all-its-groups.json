@@ -4,6 +4,6 @@
     "cinnabar_island"
   ],
   "changes": "A building that an entry takes by the nearest-building rule (the door the rule sets lies on the front of its lowest parts, beyond the boxes of the groups behind a porch) now moves with every group it is made of. Before, the groups whose box the door did not reach were left behind and dropped, and only the porch groups were drawn at the entry.",
-  "gains": "Cinnabar's Pokemon Mansion stands whole at its door",
+  "gains": "more of Let's Go's own houses and gates",
   "at": "1.3.2"
 }

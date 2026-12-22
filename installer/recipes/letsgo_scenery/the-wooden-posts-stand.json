@@ -1,0 +1,25 @@
+{
+  "id": "the-wooden-posts-stand",
+  "areas": [
+    "bond_bridge",
+    "four_island",
+    "green_path",
+    "pewter",
+    "route11",
+    "route18",
+    "route2",
+    "route3",
+    "safari_zone_center",
+    "safari_zone_east",
+    "safari_zone_north",
+    "safari_zone_west",
+    "six_island",
+    "three_island",
+    "three_isle_port",
+    "viridian_forest",
+    "water_path"
+  ],
+  "at": "1.3.3",
+  "changes": "FireRed's wooden posts stand in the Safari Zone, Viridian Forest and on the routes where nothing showed them",
+  "gains": "the wooden posts"
+}

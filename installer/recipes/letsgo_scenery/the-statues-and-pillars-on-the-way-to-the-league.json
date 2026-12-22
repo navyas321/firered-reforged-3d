@@ -1,0 +1,10 @@
+{
+  "id": "the-statues-and-pillars-on-the-way-to-the-league",
+  "areas": [
+    "indigo_plateau",
+    "route23"
+  ],
+  "at": "1.3.3",
+  "changes": "On Route 23 and the Indigo Plateau the statues and short white pillars stand where FireRed has them, not rock mounds",
+  "gains": "the statues and pillars on the way to the League"
+}

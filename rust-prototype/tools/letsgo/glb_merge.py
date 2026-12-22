@@ -230,6 +230,73 @@ def _extras(mesh, keeps):
     return extras
 
 
+def trim(path):
+    """setup-speed: a fill's thing is written with its whole model's vertex lists (36,424 vertices for a tree that uses 9), and the thing is read again by the
+    merge, the triangle test, its seat and each copy of it. Rewrites it with only the vertices its primitives use, in their order and numbered as `merge`
+    numbers them: the merged scene is byte for byte the same. A file with anything `merge` does not carry (skins, animations) is left as it is."""
+    j, b = read(path)
+    if 'skins' in j or 'animations' in j:
+        return
+    views, accessors, out, cache = [], [], bytearray(), {}
+
+    def view(data, old):
+        while len(out) % 4:
+            out.append(0)
+        v = {k: old[k] for k in ('byteStride', 'target') if k in old}
+        v.update(buffer=0, byteOffset=len(out), byteLength=len(data))
+        out.extend(data)
+        views.append(v)
+        return len(views) - 1
+
+    def add(i, rows, ch, width):
+        a = dict(j['accessors'][i])
+        flat = [c for r in rows for c in r]
+        a['bufferView'] = view(struct.pack('<%d%s' % (len(flat), ch), *flat), j['bufferViews'][a['bufferView']])
+        a.pop('byteOffset', None)
+        a['count'] = len(rows)
+        if ('min' in a or 'max' in a) and rows:
+            a['min'] = [min(c) for c in zip(*rows)]
+            a['max'] = [max(c) for c in zip(*rows)]
+        accessors.append(a)
+        return len(accessors) - 1
+    for mesh in j.get('meshes', []):
+        used = {}
+        for p in mesh['primitives']:
+            if 'targets' in p:
+                return
+            key = tuple(sorted(p['attributes'].items()))
+            used.setdefault(key, set()).update(accessor_values(j, b, p['indices'])[0] if 'indices' in p else range(j['accessors'][p['attributes']['POSITION']]['count']))
+        keeps = {key: tuple(sorted(v)) for key, v in used.items()}
+        for p in mesh['primitives']:
+            keep = keeps[tuple(sorted(p['attributes'].items()))]
+            attributes = {}
+            for name, i in p['attributes'].items():
+                if (i, keep) not in cache:
+                    vals, width, ch = accessor_values(j, b, i)
+                    cache[(i, keep)] = add(i, [vals[e * width:(e + 1) * width] for e in keep], ch, width)
+                attributes[name] = cache[(i, keep)]
+            if 'indices' in p:
+                remap = {old: new for new, old in enumerate(keep)}
+                vals, _, ch = accessor_values(j, b, p['indices'])
+                p['indices'] = add(p['indices'], [(remap[v],) for v in vals], ch, 1)
+            p['attributes'] = attributes
+        if mesh.get('extras'):
+            mesh['extras'] = _extras(mesh, set(keeps.values()))
+    for img in j.get('images', []):
+        v = j['bufferViews'][img['bufferView']]
+        img['bufferView'] = view(bytes(b[v.get('byteOffset', 0):v.get('byteOffset', 0) + v['byteLength']]), {})
+    j['accessors'], j['bufferViews'] = accessors, views
+    while len(out) % 4:
+        out.append(0)
+    j['buffers'] = [dict(byteLength=len(out))]
+    js = json.dumps(j, separators=(',', ':')).encode()
+    js += b' ' * ((4 - len(js) % 4) % 4)
+    blob = struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(out))
+    blob += struct.pack('<II', len(js), 0x4E4F534A) + js + struct.pack('<II', len(out), 0x004E4942) + out
+    with open(path, 'wb') as f:
+        f.write(blob)
+
+
 def merge(sources, path):
     """Writes the merged file and returns, for each source in the order given, the glTF node number of the node each of its points stands in
     (the `fill` node that holds the point's copy of the source's nodes), so a caller can name one placed copy in the scene."""

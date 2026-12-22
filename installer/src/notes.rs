@@ -662,7 +662,13 @@ pub fn stale_line(states: &[(Recipe, State, u32)], from: &str) -> Option<String>
             _ => None,
         })
         .flatten()
-        .collect();
+        // Many rows name the same gain; a player reads it once, where it first comes.
+        .fold(Vec::new(), |mut said, gain| {
+            if !said.contains(&gain) {
+                said.push(gain);
+            }
+            said
+        });
     let joined = match gains.as_slice() {
         [] => return None,
         [one] => one.clone(),
@@ -719,6 +725,17 @@ mod tests {
     }
 
     #[test]
+    fn a_gain_many_rows_name_is_said_once() {
+        let row = |id: &str, gain: &str| Row { id: id.into(), was: None, areas: vec!["all".into()], changes: Some(id.into()), gains: Some(gain.into()), keyed: false };
+        let rows = vec![row("a", "smoother ground"), row("b", "cleaner caves"), row("c", "smoother ground")];
+        let scenery = Recipe { rows: rows.clone(), ..recipes().iter().find(|r| r.group == "letsgo_scenery").unwrap().clone() };
+        assert_eq!(
+            stale_line(&[(scenery, State::CanBeImproved(rows), 1)], "Let's Go").as_deref(),
+            Some("Added by an older version. Choose your files again to get smoother ground and cleaner caves.")
+        );
+    }
+
+    #[test]
     fn notes_round_trip_and_status_follows_the_recipe_table() {
         let dir = std::env::temp_dir().join(format!("fr3d-notes-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -734,13 +751,12 @@ mod tests {
         }
         let st = status(&dir);
         let of = |g: &str| st.iter().find(|(r, _, _)| r.group == g).map(|(_, s, _)| s.adds()).unwrap();
-        assert_eq!(of("letsgo_pokemon"), Vec::<String>::from(["All 151 Pokémon, not 5".into(), "Bulbasaur's eyes".into(), "The other Pokémon's eyes".into(), "GASTLY's and MEOWTH's eyes, and the right animations for nineteen Pokémon".into(), "MEOWTH's eyes both open, as they should be".into(), "Pokémon that walk with their feet on the ground, one step after another, instead of gliding".into(), "Pokémon in their true shape (Pikachu is no longer squashed) with all their own attack motions and the riding motions of every Pokémon Let's Go lets you ride".into(), "Flames drawn whole, not in holes: Charmander's, Charmeleon's and Charizard's tails, Ponyta's and Rapidash's manes, Magmar and Moltres".into(), "The 15 Mega Evolutions Let's Go has (Venusaur, Charizard X and Y, Blastoise, Beedrill, Pidgeot, Alakazam, Slowbro, Gengar, Kangaskhan, Pinsir, Gyarados, Aerodactyl, Mewtwo X and Y) with their battle motions, their shiny colours and the stats, types, height and weight Let's Go lists for them, and the 18 Alolan forms (Rattata to Marowak) the same way, each beside its Kanto form".into(), "The gas of GASTLY, KOFFING and WEEZING, drawn as a see-through haze round them".into(), "Every Pokémon's shiny colours, for the rare ones you meet".into(), "Pokémon walk with their feet planted only while they are on the ground going back, so they slide less".into(), "Pokémon eyes drawn whole in the shade too, not a dark hole (NIDORAN♂'s eye)".into(), "sleeping Pokémon in battle that look asleep".into(), "Pokémon models no longer hold a second, unused copy of most of their pictures".into(), "Every Pokémon picture comes with its smaller sizes already made, so the game no longer keeps a full-size copy of each one in memory while it makes them".into(), "Setup now measures, for each Let's Go Pokémon, the lowest of FireRed's two paces (walking and running) at which the clip the game plays for it is held below its true speed and its feet slide over six centimetres a step, and writes it down. A Pokémon that follows you hops on its standing pose at that pace and above, as the ones with no walking clip already do; below it, it plays its clip as before.".into(), "A Mega Pokémon whose feet never come near the ground (PIDGEOT's Mega flies 1.6 metres up, AERODACTYL's Mega 1.25) was given a walking stride from a foot in the air, so its wings beat at three times speed as it walked. Setup now gives such a model no stride, so it keeps its recorded speed like the other fliers.".into(), "Flames in their real shape: Charmander's tail and the other fire Pokémon (Charmeleon, Charizard and its Megas, Ponyta, Rapidash, Alolan Marowak, Magmar, Moltres). Let's Go draws a flame through a mask mesh and fills it with the core's pictures; Setup used to draw the bare core shell, a flat shard, and now makes the flame as Let's Go draws it.".into()]));
-        // A new row of the music group (the songs mixed as FireRed does, 1.3.2) adds its words here.
-        assert_eq!(of("firered_music"), Vec::<String>::from(["Battle and victory music".into(), "Every town's and route's own music".into(), "Music that repeats without a gap".into(), "FireRed's sound effects, fanfares and every Pokémon's cry".into(), "The music FireRed plays when you catch a Pokémon".into(), "The music of NEW GAME's opening and the songs trainers play when they spot you (your game's music is made again, about twenty seconds)".into(), "The songs the scenes play: the rival's themes, OAK's song and the others the story asks for".into(), "The song you hear while you ride".into(), "The songs of Silph Co. and Cinnabar Island, and of the fight with a legendary Pokémon".into(), "The songs of One, Two and Three Island, Kindle Road and Mt. Ember".into(), "The songs of Route 23, Victory Road, the Indigo Plateau and the Pokémon League, and of the credits".into(), "The song of the fight with MEWTWO".into(), "Sound effects that repeat in FireRed keep sounding until they stop (the beep that warns you when a Pokémon is low on HP)".into(), "The songs of the fights with a Gym Leader, an Elite Four member and the Champion, and the song after beating a Gym Leader or the Champion".into(), "Setup now also makes four songs FireRed has that it did not: the title screen's, the Hall of Fame's, DEOXYS's battle song and the school's in Sevault Canyon.".into(), "Every song is mixed the way FireRed's own sound engine mixes it: the instruments at the sound chip's own rate and grain, only five of them at a time, the square and noise voices clean, the wave voice stepped, and the loudness of the cartridge".into()]));
-        // Its people are recipe 1's: the update offers recipe 2's eyes (MR-8) and recipe 3's Let's Go model of
-        // everyone (BL-3109, PM-11).
-        // The words of the people group's rows are listed here: a new row (the seven balls in their own colours, 1.3.2) adds its words.
-        assert_eq!(of("letsgo_people"), Vec::<String>::from(["The player's and everyone's eyes as they should be".into(), "Everyone FireRed places drawn by Let's Go's own model of them: Mom, the nurses, the clerks, every trainer and the townspeople".into(), "The real balls: Let's Go's own POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL in battle".into(), "Trainers stand ready in a battle, throw their POKé BALL to send a Pokémon out and slump when they lose, as in Let's Go".into(), "People you talk to stand still, face you and talk with Let's Go's own talking move while their line is on the screen; everyone keeps their true shape wherever clothes or hands move".into(), "The people and the things FireRed places made again: Let's Go's own fossil and amber and the Pewter Museum's two fossil exhibits, and nothing that is not a person drawn as one; and RED's riding motions on every Pokémon Let's Go lets you ride".into(), "RED on a bicycle: Let's Go's own bicycle from its Bike Shop, with RED riding it when he has no Pokemon to ride, its wheels and pedals turning as he goes".into(), "People walk with their feet planted only while they are on the ground going back, so they slide less".into(), "People's models no longer hold a second, unused copy of most of their pictures".into(), "Every picture of a person comes with its smaller sizes already made, so the game no longer keeps a full-size copy of each one in memory while it makes them".into(), "The Scientist class's own model (Let's Go's researcher) is made: a trainer of a class Let's Go models itself is drawn as that class, on the map and in its battle, not as the person FireRed lends it".into(), "The seven Poke Balls Let's Go has no model of (SAFARI, NET, DIVE, NEST, REPEAT, TIMER, LUXURY) are made from the nearest Let's Go ball with FireRed's own colours on the ball's picture, each different from the others".into(), "A scientist placed on a map is drawn as Let's Go's own researcher (the model the Scientist trainer class already wears), no longer as the lab townsman".into()]));
+        // What each group adds is its rows' own words, read from the table: a row another branch adds or rewords does not break this.
+        let words = |g: &str, after: u32| recipes().into_iter().find(|r| r.group == g).unwrap().rows.into_iter().filter(|r| r.was.map_or(true, |was| was > after)).filter_map(|r| r.changes).collect::<Vec<_>>();
+        assert_eq!(of("letsgo_pokemon"), words("letsgo_pokemon", 0));
+        assert_eq!(of("firered_music"), words("firered_music", 0));
+        // Its people are recipe 1's: the update offers the rows after it, recipe 2's eyes (MR-8) and recipe 3's Let's Go model of everyone (BL-3109, PM-11).
+        assert_eq!(of("letsgo_people"), words("letsgo_people", 1));
         // The item pictures came in 0.19.0 (ADDED_LATER): this install has Let's Go's people and FireRed's music, so an update makes
         // both item groups, every row.
         for g in ["letsgo_items", "firered_items"] {

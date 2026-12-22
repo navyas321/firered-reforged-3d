@@ -1,0 +1,20 @@
+{
+  "id": "a-tall-cave-rock-keeps-its-corners",
+  "areas": [
+    "rock_tunnel_1f",
+    "seafoam_islands_1f",
+    "seafoam_islands_b1f",
+    "seafoam_islands_b2f",
+    "seafoam_islands_b3f",
+    "seafoam_islands_b4f",
+    "cerulean_cave_1f",
+    "cerulean_cave_2f",
+    "cerulean_cave_b1f",
+    "victory_road_2f",
+    "victory_road_3f",
+    "mt_moon_b2f"
+  ],
+  "changes": "In caves with several floor levels the corners of tall rocks over a walked cell were set down to the floor, so the walls hung in long pointed shreds; only a wall's foot is set down",
+  "gains": "whole rock walls in the terraced caves",
+  "at": "1.3.3"
+}

@@ -8,6 +8,7 @@ R3  Land ends where walking ends: `drop_far_land` is the importer's `drop` claus
 
 Standard library, numpy (through terrain) and the importer's own readers.
 """
+import collections
 import json
 import math
 import os
@@ -445,6 +446,37 @@ def picture_part(name, cave=False):
     return parts[0]
 
 
+def is_trim(picture):
+    """True for a picture (PNG or KTX2 bytes) at least four times as wide as high: a strip of edge pieces (Vermilion's kerb, an orange band over a white one), never a floor's."""
+    if picture[:4] == b'\xabKTX':
+        w, h = struct.unpack('<2I', picture[20:28])
+    elif picture[:4] == b'\x89PNG':
+        w, h = struct.unpack('>2I', picture[16:24])
+    else:
+        return False
+    return h > 0 and w >= 4 * h
+
+
+def trim_materials(rates):
+    """The materials of `rates` ({name: (rate, source file)}) whose picture is a trim's."""
+    out, read = set(), {}
+    for name, (_, path) in rates.items():
+        if path not in read:
+            read[path] = _read(path)
+        j, b, start = read[path]
+        m = next((m for m in j['materials'] if m.get('name') == name), None)
+        tex = m and m.get('pbrMetallicRoughness', {}).get('baseColorTexture')
+        if not tex:
+            continue
+        t = j['textures'][tex['index']]
+        source = t.get('source', t.get('extensions', {}).get('KHR_texture_basisu', {}).get('source'))
+        view = j['bufferViews'][j['images'][source]['bufferView']]
+        at = start + view.get('byteOffset', 0)
+        if is_trim(b[at:at + 28]):
+            out.add(name)
+    return out
+
+
 def classes(files, w, h, res, cave=False):
     """{(j, i): [(y, class, full material name)]} for every drawn surface of the files, class water / standing / land. `cave`: a blended name is read by its
     picture part and the cave's kinds (picture_part); the default reads the first part, as the rules that call it before do."""
@@ -476,6 +508,31 @@ def classes(files, w, h, res, cave=False):
     return layers, rates
 
 
+# FireRed's two harbour posts (secondary/vermilion_city): the base of each is a block of 2x2 cells nothing passes, read row by row; the cap drawn
+# above it lies over water a surfer does pass.
+HARBOUR_POSTS = ((0x297, 0x2DF, 0x29F, 0x2E7), (0x2CF, 0x28E, 0x2D7, 0x2AF))
+
+
+def harbour_posts(fm):
+    """harbour-posts (BUG-cc58659f): [(x, z)] of the north-west cell of each post's base on `fm`."""
+    if 'secondary/vermilion_city' not in (fm.get('tilesets') or []):
+        return []
+    w = len(fm['tiles'][0])
+    c = [v & 0x3FF for v in fm['cells']]
+    return [(i % w, i // w) for i in range(len(c) - w - 1) if i % w < w - 1 and (c[i], c[i + 1], c[i + w], c[i + w + 1]) in HARBOUR_POSTS]
+
+
+AWNING = (0x2D4, 0x2D5, 0x2D6)      # FireRed's striped awning, three cells wide (secondary/vermilion_city); its posts are drawn on the row below
+
+
+def awnings(fm):
+    """gangway-awning: [(x, z)] of the left cell of each striped awning FireRed draws on `fm`: two over Vermilion's way to the S.S. ANNE, one on her dock."""
+    if 'secondary/vermilion_city' not in (fm.get('tilesets') or []):
+        return []
+    w = len(fm['tiles'][0])
+    return [(i % w, i // w) for i in range(len(fm['cells']) - 2) if i % w <= w - 3 and tuple(c & 0x3FF for c in fm['cells'][i:i + 3]) == AWNING]
+
+
 def dry_cells(fm):
     """E4 (BUG-f1e51c63): the dock's cells that are not FireRed water: the cells one walks on and the pier's own blocked cells (its edges and rails,
     metatiles 0x302 / 0x303, and the gangway's top rows, Vermilion's walkway the dock shows). FireRed draws all of them as pier, none as grass."""
@@ -502,7 +559,149 @@ def deck_samples(layers):
     return {k for k, items in layers.items() if any(c == 'land' and scenery_kinds.kind(n.split('|')[0]) == 'bridge' for _, c, n in items)}
 
 
-def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=None, met=(), decks=None, covered=None):  # `holes`: the height map's holes (what the files do not draw is known from the files themselves)
+def cave_floor(layers):
+    """BUG-d0b4dc24 (torn pale patches): the cave's own floor picture, the one most of its floor wears: [(y, class, full material name)] per sample. A `_soil`
+    layer is the soil gf2glb lays over a ground by the vertex colour: alone and opaque, as a walk quad draws it, it is a pale patch on the floor (Diglett's
+    Cave round its ladder, Victory Road's 512 quads). None where no floor's material is drawn."""
+    seen = collections.Counter()
+    for items in layers.values():
+        land = [(y, name) for y, cls, name in items if cls == 'land']
+        if not land:
+            continue
+        top = max(y for y, _ in land)
+        seen.update(name for y, name in land if y >= top - 1e-3 and not name.endswith('_soil') and scenery_kinds.kind(picture_part(name, True), True) in ('ground', 'paving'))
+    return min(seen, key=lambda name: (-seen[name], name)) if seen else None
+
+
+def cave_mouths(buildings):
+    """BUG-7641b5a8 (route10-mouth-torn): the cells before a cave's gate (its door's row and the row south of it, a cell each side), where the model's ground
+    stops short of the gate: they were left to the game's own ground, which showed there in torn brown wedges."""
+    return {(int(b['tile'][0]) + dx, int(b['tile'][1]) + dz) for b in buildings if b.get('kind') == 'cave' for dx in (-1, 0, 1) for dz in (0, 1)}
+
+
+def drop_gate_foot(path, door, foot, over=0.3):
+    """BUG-7641b5a8 (route10-mouth-torn): a cave's gate moved onto FireRed's door cell keeps its foot at the height of the ledge it was modelled on, so its posts
+    ended in the air over the lower ground of the way. The lowest vertices of each `cave_gate` node standing within three cells of `door` (x, z) are set down to
+    `foot` where they stand more than `over` above it; the top stays. Returns how many vertices moved."""
+    with open(path, 'rb') as f:
+        raw = bytearray(f.read())
+    n = struct.unpack_from('<I', raw, 12)[0]
+    j, start = json.loads(bytes(raw[20:20 + n])), 28 + n
+    moved = 0
+    for node in j.get('nodes', []):
+        if 'cave_gate' not in (node.get('name') or '') or 'mesh' not in node or 'matrix' in node or 'rotation' in node or 'children' in node:
+            continue
+        s, t = node.get('scale', [1, 1, 1]), node.get('translation', [0, 0, 0])
+        places = []
+        for prim in j['meshes'][node['mesh']]['primitives']:
+            a = j['accessors'][prim['attributes']['POSITION']]
+            v = j['bufferViews'][a['bufferView']]
+            step = v.get('byteStride', 12)
+            at = start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
+            places += [(at + k * step, a) for k in range(a['count'])]
+        world = [(off, a, [struct.unpack_from('<3f', raw, off)[k] * s[k] + t[k] for k in range(3)]) for off, a in places]
+        if not world or not any(abs(p[0] - door[0]) <= 3 and abs(p[2] - door[1]) <= 3 for _, _, p in world):
+            continue
+        low = min(p[1] for _, _, p in world)
+        if low - foot <= over:
+            continue
+        local = (foot - t[1]) / s[1]
+        for off, a, p in world:
+            if p[1] <= low + 0.05:
+                struct.pack_into('<f', raw, off + 4, local)
+                if 'min' in a:
+                    a['min'][1] = min(a['min'][1], local)
+                moved += 1
+    if moved:
+        text = json.dumps(j, separators=(',', ':')).encode()
+        text += b' ' * (-len(text) % 4)
+        body = bytes(raw[20 + n:])
+        with open(path, 'wb') as f:
+            f.write(struct.pack('<4sII', b'glTF', 2, 20 + len(text) + len(body)) + struct.pack('<I4s', len(text), b'JSON') + text + body)
+    return moved
+
+
+def weld_cliff_lips(path, reach=0.03):
+    """BUG-deb40427 (black lines along the tops of the cave walls): the model's cap and the face under it share their edge in plan but stand 0.02 apart in
+    height, and the camera looks into the slit. A vertex of a `cliff` material standing no more than `reach` under another at the same x and z is raised to
+    it (only the height moves). Returns how many vertices moved."""
+    with open(path, 'rb') as f:
+        raw = bytearray(f.read())
+    n = struct.unpack_from('<I', raw, 12)[0]
+    j, start = json.loads(bytes(raw[20:20 + n])), 28 + n
+    places = collections.defaultdict(list)      # (x, z) in the file's units -> [(offset, accessor, y, unit of height)]
+    for node in j.get('nodes', []):
+        if 'mesh' not in node or 'matrix' in node or 'rotation' in node or 'children' in node:
+            continue
+        s, t = node.get('scale', [1, 1, 1]), node.get('translation', [0, 0, 0])
+        for prim in j['meshes'][node['mesh']]['primitives']:
+            if not (j['materials'][prim['material']].get('name') or '').startswith('cliff'):
+                continue
+            a = j['accessors'][prim['attributes']['POSITION']]
+            v = j['bufferViews'][a['bufferView']]
+            step, at = v.get('byteStride', 12), start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
+            for k in range(a['count']):
+                x, y, z = struct.unpack_from('<3f', raw, at + k * step)
+                places[(round(x * s[0] + t[0], 3), round(z * s[2] + t[2], 3))].append((at + k * step, a, y * s[1] + t[1], (s[1], t[1])))
+    moved = 0
+    for held in places.values():
+        top = max(y for _, _, y, _ in held)
+        for off, a, y, (sy, ty) in held:
+            if 0.005 < top - y <= reach:
+                local = (top - ty) / sy
+                struct.pack_into('<f', raw, off + 4, local)
+                if 'max' in a:
+                    a['max'][1] = max(a['max'][1], local)
+                moved += 1
+    if moved:
+        text = json.dumps(j, separators=(',', ':')).encode()
+        text += b' ' * (-len(text) % 4)
+        body = bytes(raw[20 + n:])
+        with open(path, 'wb') as f:
+            f.write(struct.pack('<4sII', b'glTF', 2, 20 + len(text) + len(body)) + struct.pack('<I4s', len(text), b'JSON') + text + body)
+    return moved
+
+
+def wall_tongues(fm, quads, layers, res):
+    """BUG-deb40427 (gaps at a cave wall's foot): {cell: directions} where a laid floor cell goes on half a cell under the blocked cell beside it. The model's floor
+    stops short there and its wall's face stands back inside the blocked cell, so the strip between the laid floor's edge and the wall's foot showed nothing.
+    A side is taken only where no sample of that half of the blocked cell has ground of the model's own."""
+    laid = {cell for cell, _ in quads}
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    out = {}
+    for x, z in sorted(laid):
+        for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            nx, nz = x + dx, z + dz
+            if not (0 <= nx < w and 0 <= nz < h) or fm['tiles'][nz][nx] != 'X' or (nx, nz) in laid:
+                continue
+            half = range((res + 1) // 2)
+            near = half if dx + dz > 0 else [res - 1 - k for k in half]
+            samples = [(nz * res + (a if dx else b), nx * res + (b if dx else a)) for a in range(res) for b in near]
+            if not any(cls == 'land' for s in samples for _, cls, _ in layers.get(s, ())):
+                out.setdefault((x, z), []).append((dx, dz))
+    return out
+
+
+def tongue_quads(cx, cz, sides, four):
+    """The strips `wall_tongues` adds to a laid cell: each goes on from that edge of the cell's quad `four` (corners as write_walk lays them) half a cell outward,
+    at the edge's own heights, a hair under the floor."""
+    (_, y0, _), (_, y1, _), (_, y2, _), (_, y3, _) = four
+    edges = {(0, -1): (y0, y1), (1, 0): (y1, y2), (0, 1): (y3, y2), (-1, 0): (y0, y3)}
+    out = []
+    for dx, dz in sides:
+        a, b = (v - 0.001 for v in edges[(dx, dz)])
+        if dz:
+            z0, z1 = sorted((cz + dz * 0.5, cz + dz))
+            near, far = (z1, z0) if dz < 0 else (z0, z1)
+            ends = {near: (a, b), far: (a, b)}
+            out.append([(cx - 0.5, ends[z0][0], z0), (cx + 0.5, ends[z0][1], z0), (cx + 0.5, ends[z1][1], z1), (cx - 0.5, ends[z1][0], z1)])
+        else:
+            x0, x1 = sorted((cx + dx * 0.5, cx + dx))
+            out.append([(x0, a, cz - 0.5), (x1, a, cz - 0.5), (x1, b, cz + 0.5), (x0, b, cz + 0.5)])
+    return out
+
+
+def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=None, met=(), decks=None, covered=None, tongues=None):  # `holes`: the height map's holes (what the files do not draw is known from the files themselves)
     """R2: [(cell, full material name)] for each walkable cell with a sample that has no Let's Go ground or has water over it,
     with the nearest walk surface's material within REACH; and the cells left alone because the nearest surface is grass.
     D-890 (a cave floor): the floor's surface is any land of the model's own (its rock and ground are the floor), the nearest one at whatever
@@ -527,6 +726,7 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
     if bed is not None:
         layers = {k: kept for k, v in layers.items() for kept in [[t for t in v if not (t[1] == 'land' and t[0] < bed)]] if kept}
     fill = dry_cells(fm) if dry else None
+    trims = trim_materials(rates)      # BUG-ff9383fb: a kerb's strip of a picture, repeated over a floor, lays white and orange bars across the quay
     surface = {}      # cell -> material of the top land sample (walk surfaces only; grass is noted as None)
     floors = {}       # cave-floor-quads: the same, of the cells whose material is a floor's (kind ground or paving), never a cliff's
     for (j, i), items in layers.items():
@@ -535,6 +735,8 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
             continue
         cell = (i // res, j // res)
         short = top[2].split('|')[0]
+        if top[2] in trims:
+            continue
         if is_walk_surface(short) or cave:
             surface.setdefault(cell, top[2])
             if cave and scenery_kinds.kind(picture_part(top[2], True), True) in ('ground', 'paving'):
@@ -542,10 +744,11 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
         elif scenery_kinds.is_grass(short):
             surface.setdefault(cell, None)
     needs = {}
+    roofed = area_rules.roofed_water(fm)      # BUG-1aadb31e: water under a roof: no deck
     for z in range(h):
         for x in range(w):
             laid = (not cave and (x, z) in met and fm['tiles'][z][x] != 'W')
-            if not (area_rules.walkable(fm, x, z) or laid or (fill is not None and (x, z) in fill)) or fm['tiles'][z][x] == 'L' or (x, z) in keep:
+            if not (area_rules.walkable(fm, x, z) or laid or (fill is not None and (x, z) in fill)) or fm['tiles'][z][x] == 'L' or (x, z) in keep or (x, z) in roofed:
                 continue
             n = 0
             have = set()
@@ -570,7 +773,8 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
                 needs[(x, z)] = n
     quads, grass = [], []
     if cave and floors:
-        surface = floors      # a hole cell's floor wears the floor's material; a cliff's is a wall's (a cave with no floor material of its own keeps the rock)
+        floor = cave_floor(layers)      # one floor, one picture: the cave's own, never the nearest patch's or its soil layer's
+        surface = {cell: floor or mat for cell, mat in floors.items()}      # a hole cell's floor wears the floor's material; a cliff's is a wall's (a cave with no floor material of its own keeps the rock)
     for (x, z) in sorted(needs):
         best = None
         for (sx, sz), mat in surface.items():
@@ -583,6 +787,8 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
             grass.append((x, z))
         else:
             quads.append(((x, z), best[1]))
+    if cave and tongues is not None:
+        tongues.update(wall_tongues(fm, quads, layers, res))
     return quads, grass, rates
 
 
@@ -645,7 +851,7 @@ def lattice_samples(k, res):
     return (0,) if k == 0 else (res - 1,) if k == res else (k - 1, k)
 
 
-def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tiles=None, risers=False, size=None, deep=None, closed='W', decks=None, cuts=None, covered=None, rise_cap=None):
+def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tiles=None, risers=False, size=None, deep=None, closed='W', decks=None, cuts=None, covered=None, rise_cap=None, tongues=None):
     """`<map>_walk.glb`: one quad per cell at the walking height of its corners, in the material (picture) of the walk surface it was taken from.
     `flat` ({cell: y}): a cell in it is drawn flat at that height (a pond's bed), not at the grid's.
     `risers` (one-island-slits): between two flat cells of different heights the higher one has an upright face down to the lower, and a flat cell on the map's border (`size` =
@@ -713,6 +919,12 @@ def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tile
                 lo = min(terrain.sample(res, grid, cx - 0.5 + (k + 0.5) / res, cz - 0.5 + (m + 0.5) / res) for k in range(res) for m in range(res)) + lift
                 hi = lo + rise_cap
                 quads_at = [[(x, min(hi, max(lo, y)), z) for x, y, z in four] for four in quads_at]
+            if tongues and (cx, cz) in tongues:
+                floor = [(cx + dx, corner_height(res, grid, tiles, cx, cz, dx, dz, closed) + lift, cz + dz) for dx, dz in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5))]
+                if rise_cap is not None:
+                    low = min(y for _, y, _ in floor)
+                    floor = [(x, min(y, low + rise_cap), z) for x, y, z in floor]
+                quads_at = quads_at + tongue_quads(cx, cz, tongues[(cx, cz)], floor)
             for four in quads_at:
                 base = len(pos)
                 for x, y, z in four:

@@ -434,8 +434,8 @@ pub(super) struct ModelCache {
     lru: Lru,
     /// Waiting to be warmed, one per frame.
     queue: VecDeque<String>,
-    /// The map whose wild kinds were last queued.
-    map: String,
+    /// The maps whose wild kinds were last queued (`maps_to_warm`).
+    near: Vec<String>,
     /// Model key per species id, from the core data.
     species: HashMap<u16, String>,
     /// The current map's wild kinds, in table order without repeats.
@@ -495,6 +495,29 @@ impl ModelCache {
     }
 }
 
+/// The maps whose wild kinds are warmed from `map` with the player at `at`: the map, and across each border within `AHEAD_FAR` tiles the map walked into there, so
+/// its kinds are read and drawn once before the crossing (BUG-24511ded).
+fn maps_to_warm(world: &firered_native_prototype::World, map: &str, at: (i32, i32)) -> Vec<String> {
+    let mut out = vec![map.to_string()];
+    if !world.map(map).indoor {
+        out.extend(super::presentation::borders_near(world, map, at, super::presentation::AHEAD_FAR));
+    }
+    out
+}
+
+/// Whether the change of map from `from` to `to` cuts to a new picture: no when the player walked over a border into a connected map outdoors. A cut is a moment a
+/// hitch cannot be seen; a walk is not (BUG-24511ded).
+fn map_cut(world: &firered_native_prototype::World, from: &str, to: &str, went_through: bool) -> bool {
+    if from == to {
+        return false;
+    }
+    if from.is_empty() || went_through {
+        return true;
+    }
+    let a = world.map(from);
+    a.indoor || world.map(to).indoor || !a.connections.iter().any(|c| c.map == to)
+}
+
 pub(super) fn cache(
     mut cache: ResMut<ModelCache>,
     catalog: Res<Catalog>,
@@ -514,27 +537,30 @@ pub(super) fn cache(
     // Team: always.
     let team: Vec<String> = session.state.party.iter().filter_map(|m| cache.species.get(&m.species).cloned()).collect();
     // On entering a map: every kind in its wild table, warmed one per frame.
-    if cache.map != s.game.map {
-        cache.map = s.game.map.clone();
+    let near = maps_to_warm(&s.world, &s.game.map, (s.game.position.0, s.game.position.1));
+    if cache.near != near {
+        cache.near = near.clone();
         cache.wild.clear();
-        if let Some(land) = field.encounter_data.encounters.get(&firered_native_prototype::fishing::table_key(&s.world, &s.game.map)).and_then(|m| m.land.as_ref()) {
-            for slot in &land.slots {
-                // PX-1: a slot's LeafGreen kind can be met here too, so it is warmed with the rest.
-                if let Some(lg) = &slot.lg {
-                    let key = firered_native_prototype::battle::kind_key_of(&lg.species);
+        for map in &near {
+            if let Some(land) = field.encounter_data.encounters.get(&firered_native_prototype::fishing::table_key(&s.world, map)).and_then(|m| m.land.as_ref()) {
+                for slot in &land.slots {
+                    // PX-1: a slot's LeafGreen kind can be met here too, so it is warmed with the rest.
+                    if let Some(lg) = &slot.lg {
+                        let key = firered_native_prototype::battle::kind_key_of(&lg.species);
+                        if !cache.queue.contains(&key) {
+                            cache.queue.push_back(key.clone());
+                        }
+                        if !cache.wild.contains(&key) {
+                            cache.wild.push(key);
+                        }
+                    }
+                    let key = firered_native_prototype::battle::kind_key_of(&slot.species);
                     if !cache.queue.contains(&key) {
                         cache.queue.push_back(key.clone());
                     }
                     if !cache.wild.contains(&key) {
                         cache.wild.push(key);
                     }
-                }
-                let key = firered_native_prototype::battle::kind_key_of(&slot.species);
-                if !cache.queue.contains(&key) {
-                    cache.queue.push_back(key.clone());
-                }
-                if !cache.wild.contains(&key) {
-                    cache.wild.push(key);
                 }
             }
         }
@@ -626,8 +652,10 @@ pub(super) fn warm(
     w.cooldown -= dt;
     w.since_cut += dt;
     if w.map != s.game.map {
+        if map_cut(&s.world, &w.map, &s.game.map, s.went_through) {
+            w.since_cut = 0.;
+        }
         w.map = s.game.map.clone();
-        w.since_cut = 0.;
     }
     let now = time.elapsed_secs();
     // In a world battle the calm moments are the buttons and a line of text (D-35); not a flash, a fade
@@ -1140,12 +1168,29 @@ impl Scenery {
     /// sea-edge-overlap: whether the border fill's cell at map-local (`lx`, `lz`) past the edge of a `w` x `h` map lies under the map's own sea sheet (`sea_reach`).
     pub fn sea_covers(&self, map: &str, (lx, lz): (i32, i32), (w, h): (i32, i32)) -> bool {
         let Some(runs) = self.sea_reach.get(map) else { return false };
+        // past a corner (outside on both axes) the sheet is taken as the rectangle it is
+        let (out_x, out_z) = (lx < 0 || lx >= w, lz < 0 || lz >= h);
+        if out_x && out_z {
+            let most = |c: char| runs.iter().filter(|r| r.0 == c).map(|r| r.3).max().unwrap_or(0);
+            return (if lx < 0 { -lx <= most('l') } else { lx - w < most('r') }) && (if lz < 0 { -lz <= most('u') } else { lz - h < most('d') });
+        }
         runs.iter().any(|&(side, a, b, r)| match side {
             'r' => lx >= w && lx - w < r && (a..=b).contains(&lz),
             'l' => lx < 0 && -lx <= r && (a..=b).contains(&lz),
             'd' => lz >= h && lz - h < r && (a..=b).contains(&lx),
             _ => lz < 0 && -lz <= r && (a..=b).contains(&lx),
         })
+    }
+    /// How many tiles past the edge `side` ("left", "right", "up", "down") of `map` its own sea sheet covers at the cell `cell` along that edge (`sea_reach`; 0 where it does not).
+    /// Past the map's corners (`cell` outside the side's own cells) the sheet is taken as the rectangle it is: its widest reach, as far out as it reaches on the side across.
+    pub fn sea_sheet_reach(&self, map: &str, side: &str, cell: i32, (w, h): (i32, i32)) -> f32 {
+        let c = side.chars().next().unwrap_or(' ');
+        let most = |c: char| self.sea_reach.get(map).into_iter().flatten().filter(|r| r.0 == c).map(|r| r.3).max().unwrap_or(0);
+        let (before, after, len) = if c == 'l' || c == 'r' { (most('u'), most('d'), h) } else { (most('l'), most('r'), w) };
+        if cell < 0 || cell >= len {
+            return if cell >= -before && cell < len + after { most(c) as f32 } else { 0. };
+        }
+        self.sea_reach.get(map).into_iter().flatten().filter(|&&(s, a, b, _)| s == c && (a..=b).contains(&cell)).map(|r| r.3).max().unwrap_or(0) as f32
     }
     pub fn ground(&self, enabled: bool, map: &str, x: f32, z: f32) -> f32 {
         if !enabled { return 0. }
@@ -3311,6 +3356,8 @@ pub(super) fn update(
                                 }
                             }
                         }
+                        // One who lies asleep never turns to the player (people_models::lies_asleep): as FireRed's map places it, facing down.
+                        let facing = if root.asleep { firered_native_prototype::Cell(0, 1) } else { facing };
                         // A turn where FireRed snaps (PA-5), over about the player's own turning time.
                         let goal = Quat::from_rotation_y((facing.0 as f32).atan2(facing.1 as f32));
                         // Last frame's lean of a wave is taken off before the turn is blended, so it does not pile up.
@@ -3740,7 +3787,7 @@ pub(super) fn update(
         }
         // A pack with no talking move has its Idle in that place: it keeps standing.
         let want = if root.motion == TALK && playback.clips[TALK] == playback.clips[0] { 0 } else { root.motion };
-        let resting = root.asleep && want == 0 && matches!(root.role, Role::Battle(_));
+        let resting = rests(root.asleep, want, root.role);
         let want = if resting { sleep_motion(|m| playback.clips[m] != playback.clips[0]) } else { want };
         if want != playback.current || got_off {
             // From standing into a walk over about 0.12 s, back to standing over about 0.15 s (BL-3183); the walk starts at
@@ -4146,7 +4193,7 @@ pub(super) fn follower_ball(
 
 impl Character {
     pub(super) fn new(key: &str, role: Role) -> Self {
-        Character { key: key.into(), ready: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, hit_at: None, asleep: false }
+        Character { key: key.into(), ready: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, hit_at: None, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
     }
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {
@@ -4323,6 +4370,10 @@ pub(super) fn player_ready(roots: &Query<&Character>) -> bool {
     roots.iter().any(|r| matches!(r.role, Role::Player) && r.ready)
 }
 
+/// Whether a model lies resting: asleep, asked for no other motion, and a battler or a person or thing the map places.
+fn rests(asleep: bool, want: usize, role: Role) -> bool {
+    asleep && want == 0 && matches!(role, Role::Battle(_) | Role::Npc(_))
+}
 /// The sleeping battler's resting motion: its own sleep motion where the pack has one, else 0 (its idle, played slowly). `has` says
 /// whether a motion's place holds a clip of its own (not the idle standing in).
 fn sleep_motion(has: impl Fn(usize) -> bool) -> usize {
@@ -4481,6 +4532,36 @@ pub(super) fn sleep_zzz(
 }
 
 #[cfg(test)]
+mod crossing_tests {
+    use super::{map_cut, maps_to_warm};
+
+    fn world() -> firered_native_prototype::World {
+        firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap()
+    }
+
+    /// BUG-24511ded: a walk over a border is no cut (the warmer's one-a-frame moment is for a moment a hitch cannot be seen).
+    #[test]
+    fn a_walk_over_a_border_is_no_cut() {
+        let w = world();
+        assert!(!map_cut(&w, "pallet", "route1", false), "walked into");
+        assert!(map_cut(&w, "pallet", "route1", true), "gone through a way (a fade)");
+        assert!(map_cut(&w, "pallet", "viridian", false), "not a connection: flown or warped");
+        assert!(map_cut(&w, "route1", "home", false));
+        assert!(map_cut(&w, "", "pallet", false), "the first map of a run");
+    }
+
+    /// BUG-24511ded: the kinds of the map across a near border are warmed before the crossing, not after it.
+    #[test]
+    fn the_kinds_across_a_near_border_are_warmed_before_the_crossing() {
+        let w = world();
+        let h = w.map("route1").height() as i32;
+        assert_eq!(maps_to_warm(&w, "route1", (10, 3)), ["route1", "viridian"]);
+        assert_eq!(maps_to_warm(&w, "route1", (10, h - 3)), ["route1", "pallet"]);
+        assert_eq!(maps_to_warm(&w, "route1", (10, h / 2)), ["route1"], "far from both");
+    }
+}
+
+#[cfg(test)]
 mod tests {
     /// D-1272: a battle stops the clips of the field's people and followers and the player, never the battle's own models, and never the wild
     /// Pokemon that roam beside it: their idle and walk clips play on.
@@ -4594,6 +4675,12 @@ mod tests {
         app.world_mut().get_mut::<Character>(root).unwrap().asleep = false;
         app.update();
         assert_eq!(shown(&mut app), open, "the eyes open the moment it wakes");
+        // The SNORLAX FireRed places asleep is asleep from the moment it is made, and rests as a sleeping battler does; a follower,
+        // a wild one or another placed Pokemon is not (people_models::lies_asleep).
+        assert!(Character::new("snorlax", Role::Npc(10)).asleep, "the sleeping SNORLAX of Routes 12 and 16");
+        assert!(!Character::new("snorlax", Role::Follower).asleep && !Character::new("chansey", Role::Npc(3)).asleep);
+        assert!(super::rests(true, 0, Role::Npc(10)) && super::rests(true, 0, Role::Battle(0)));
+        assert!(!super::rests(true, 1, Role::Npc(10)) && !super::rests(false, 0, Role::Npc(10)) && !super::rests(true, 0, Role::Follower));
         // And sleeps again: the same shut copy.
         app.world_mut().get_mut::<Character>(root).unwrap().asleep = true;
         app.update();

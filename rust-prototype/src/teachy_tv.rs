@@ -287,8 +287,10 @@ pub const MUS_FOLLOW_ME: u16 = 272;
 /// MUS_TEACHY_TV_MENU (songs.h 346, MUS_TVNOIZE): the song of the list (teachy_tv.c TeachyTvMainCallback: PlayNewMapMusic as the list comes up). Setup's music
 /// rows render the songs the scripts name; without `song-346` the lookup finds no file and the map's song goes on (script_song_file).
 pub const MUS_TEACHY_TV_MENU: u16 = 346;
+/// A quit (B in the battle, outcome DREW) sets the resume mode, which comes back to the LIST, not the post-battle screen: the list's start plays MUS_TEACHY_TV_MENU
+/// (TeachyTvMainCallback case 1, mode 0: PlayNewMapMusic(MUS_TEACHY_TV_MENU)) and no static comes first.
 pub fn after_lesson_song(drew: bool) -> Option<u16> {
-    (!drew).then_some(MUS_FOLLOW_ME)
+    Some(if drew { MUS_TEACHY_TV_MENU } else { MUS_FOLLOW_ME })
 }
 
 /// A window of the TV's screen (teachy_tv.c sWindowTemplates 145-165): where the POKe DUDE's text and the list of lessons are drawn, in tiles.
@@ -408,7 +410,7 @@ impl Flow {
     /// B (or A on a draw) in the middle of a lesson: the TV is back at once on its list at that lesson, with no last text (teachy_tv.c
     /// SetTeachyTvControllerModeToResume, item_menu.c Task_BButtonInterruptTeachyTv, TeachyTvRestorePlayerPartyCallback with B_OUTCOME_DREW).
     pub fn interrupted(&mut self) {
-        if let Step::Lesson(l) = self.step {
+        if let Step::Intro(l) | Step::Lesson(l) | Step::Outro(l) = self.step {
             self.cursor = rows(self.has_tm_case).iter().position(|r| r.lesson == Some(l)).unwrap_or(0);
             self.step = Step::List;
         }
@@ -451,6 +453,20 @@ impl Flow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn b_in_a_lessons_words_leaves_to_the_list_at_that_lesson() {
+        for said in [0, 2] {
+            let mut f = Flow::new(true);
+            f.answer(Some(2));
+            for _ in 0..said {
+                f.said();
+            }
+            assert!(matches!(f.out(), Out::Say(_)), "{said}: {:?}", f.out());
+            f.interrupted();
+            assert!(matches!(f.out(), Out::List { cursor: 2, .. }), "{said}: {:?}", f.out());
+        }
+    }
 
     #[test]
     fn the_list_has_seven_rows_with_the_tm_case_and_five_without() {
@@ -621,7 +637,8 @@ mod tests {
             assert!(matches!(done.out(), Out::Say(_)), "{l:?}: a battle that ran to its end says its last text");
         }
         assert_eq!(after_lesson_song(false), Some(272));
-        assert_eq!(after_lesson_song(true), None);
+        // (this said None: the quit comes back to the list, whose start plays the list's song)
+        assert_eq!(after_lesson_song(true), Some(MUS_TEACHY_TV_MENU));
     }
 
     #[test]

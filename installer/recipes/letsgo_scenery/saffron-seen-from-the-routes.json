@@ -1,0 +1,9 @@
+{
+  "id": "saffron-seen-from-the-routes",
+  "areas": [
+    "saffron_connection"
+  ],
+  "at": "1.3.2",
+  "changes": "Saffron City seen from Routes 5 to 8 has its houses, not grassy rock mounds",
+  "gains": "the houses of Saffron City as seen from the routes"
+}

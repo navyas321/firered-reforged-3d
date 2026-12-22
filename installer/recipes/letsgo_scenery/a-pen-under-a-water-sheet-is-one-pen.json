@@ -1,0 +1,9 @@
+{
+  "id": "a-pen-under-a-water-sheet-is-one-pen",
+  "areas": [
+    "fuchsia"
+  ],
+  "changes": "A walled pen whose floor the model digs is land as a whole, also where the model lays water over part of it",
+  "gains": "no black pit in the pen east of the bridge in Fuchsia City",
+  "at": "1.3.3"
+}

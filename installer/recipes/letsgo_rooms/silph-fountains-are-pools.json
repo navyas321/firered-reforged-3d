@@ -1,0 +1,9 @@
+{
+  "id": "silph-fountains-are-pools",
+  "areas": [
+    "SilphCo_1F"
+  ],
+  "changes": "The two fountains of Silph Co.'s lobby were rows of white seats; they are pools of water on FireRed's cells",
+  "gains": "the lobby's fountains",
+  "at": "1.3.3"
+}

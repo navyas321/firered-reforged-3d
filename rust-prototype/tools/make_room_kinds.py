@@ -48,7 +48,9 @@ WALL = {"window": ["window"], "picture": ["picture"], "town map": ["map", "pictu
         "elevator door": ["elevator"],
         # D-1107: Silph Co.'s floor sign, hung on the wall between its stairs: each of Let's Go's eleven Silph Co. floors has its own sign
         # plate there (plate01), the one part of each floor's model with that word.
-        "floor sign": ["plate"]}
+        "floor sign": ["plate"],
+        # indoor-wall-details: the small things FireRed draws on a wall.
+        "window end": ["window"], "framed panel": ["frame"], "button panel": ["button"], "lamp rail": ["handrail"], "gym crest": ["emblem", "crest"]}
 PIECE = {
     "plant": ["plant", "plant01", "flower"], "counter": ["counter"], "table": ["table", "desk"],
     "rock": ["rock"], "bookshelf": ["bookshelf", "shelf", "books", "book"], "PC": ["pc"], "TV": ["tv"],
@@ -87,7 +89,8 @@ PLAIN = {"table": ["house"]}
 # hedge (t007gym01 tree05) gives no one-cell bush (its lumps are about 1.25 by 1.64 cells), so a repeating tree took another
 # building's potted plant on its shelf and laid rows of shelves (the 12-09 read).
 # A cupboard too (BUG-66a5e4aa): it wears the shelf's Let's Go parts, so a run of up to eight cells is laid as whole pieces as a shelf is.
-REPEAT = {"bookshelf", "counter", "cupboard", "display case", "shelf", "table", "gravestone", "rock"}
+# The roof's drinks machines stand three wide in FireRed and one of Let's Go's covers under half of that: they repeat too.
+REPEAT = {"vending machine", "bookshelf", "counter", "cupboard", "display case", "shelf", "table", "gravestone", "rock"}
 # rooms-kanto-rest: a kind's piece in the field kit's own models (bin/archive/field/buildmodel.gfpak), offered right after the
 # room's own model: the rock is the Strength boulder.
 # D-1285: a kit entry "model:part" names the thing itself: a Pokemon Center's healing machine is the kit's `pc_machine` (its `machine` part), which
@@ -105,9 +108,6 @@ PC_ON_DESK = "r025r01/r025r0101_00:pc01_1+bm_desk02_1"
 LEAGUE_STATUE = "t010champ/t010champ01_00:statue_set#outline0"
 NAMED = {"PC": [PC_ON_DESK], "computer": [PC_ON_DESK], "gym statue": ["t010champ/t010champ01_00:statue_set"]}
 SCOPED = {"monitor": {"PokemonCenter": {"kit": ["buildmodel/pc_machine:com_pc_display"]}},
-          # day-care-pieces (12-21): the Day Care's counter group (Four Island: a 4-cell and a 2-cell arm) is the department store's counter section (a top and a front, one
-          # cell wide: 1.0 x 1.8), laid whole along each arm, not a whole 6.9 x 2.8 counter of another building squeezed to 0.72. Route 5's Day Care has no counter.
-          "counter": {"PokemonDayCare": {"piece": "t007r05/t007r0503_00:r0503_counter#lumps10"}},
           "first-aid box": {"PokemonCenter": {"made": "firstaid"}, "TrainerTower": {"made": "firstaid"}},
           "records machine": {"PokemonCenter": {"piece": PC_ON_DESK}},
           "wireless monitor": {"PokemonCenter": {"piece": PC_ON_DESK}},
@@ -140,7 +140,7 @@ CERULEAN_UNCLEAR = {("CeruleanGym", (0x294,)): "picture", ("BikeShop", (0x28b,))
 # on the wall is the top of its computer (day-care-pieces, 12-21: the PC kind, the same as the cell below it), the glass panels of the gates' upper floors are windows, and the Gym's two grey ribbed
 # columns beside the back panel are pillars (Let's Go's Gym has a part of that name).
 VERMILION_UNCLEAR = {("GenericBuilding2", (0x2a8, 0x2a9)): "window", ("SSAnne", (0x291,)): "wall",
-                     ("SSAnne", (0x292,)): "wall", ("SSAnne", (0x304,)): "chair", ("SSAnne", (0x377,)): "table",
+                     ("SSAnne", (0x292,)): "wall", ("SSAnne", (0x304,)): "kitchen", ("SSAnne", (0x377,)): "table",
                      ("FanClubDaycare", (0x2e0,)): "PC", ("VermilionGym", (0x2a0, 0x2a8)): "pillar"}
 
 
@@ -201,6 +201,13 @@ def read_names(path):
         ts, ids, kind, note = [x.strip() for x in line.split("|")]
         rows.append((ts, [int(i, 16) for i in ids.split()], kind, note))
     return rows
+
+
+# walkable-furniture: cells of one thing that one walks on (one piece for all), metatiles that are only a part of a thing beside them (no piece
+# of their own), and metatiles read and not settled (no row, no piece).
+THINGS = [('RestaurantHotel', 'settee', ['2b0', '2b8', '2c0']), ('SSAnne', 'lounger', ['384', '38c']), ('Condominiums', 'sofa', ['2e5 2e6 2e7', '2e0 2e1 2e2']), ('FanClubDaycare', 'chair', ['2c0', '2c8']), ('FanClubDaycare', 'chair', ['2c1', '2c9']), ('FanClubDaycare', 'sofa', ['2c2 2c3', '2ca 2cb']), ('SilphCo', 'sofa', ['328 329 32a'])]
+PARTS_ONLY = [('Building', '047 057 08c 0f5 0f6 155 156 0d2 132 102 12e'), ('Building', '240 241'), ('Building', '038 03e 03f 0bb 0bc 0bd 11b 11c 11d 182'), ('Building', '03b 03c 0be 11e 14d 14e'), ('Building', '03d 0ba 11a'), ('Building', '039 03a 0e8 0e9 148 149'), ('RestaurantHotel', '281'), ('SSAnne', '30b'), ('Condominiums', '2c8 2c9 340 341 342 343'), ('GenericBuilding1', '28b 28d'), ('GenericBuilding2', '2c8 2c9'), ('GenericBuilding2', '2e8 2e9 2ef'), ('GenericBuilding2', '32e 331'), ('PokemonCenter', '294 300 340'), ('PokemonCenter', '2cd 2ce'), ('DepartmentStore', '2be 2bf 31b'), ('DepartmentStore', '30b 30c'), ('FanClubDaycare', '2b0 2b1 2d1 2d2'), ('FanClubDaycare', '2a8 2a9 328 329'), ('School', '281 282'), ('BikeShop', '294'), ('BurgledHouse', '297'), ('SeaCottage', '29b'), ('Museum', '2dc'), ('Museum', '2ae 2ca'), ('Museum', '296'), ('Lab', '2b0 2b1 2b2'), ('Lab', '293 294 2df'), ('GameCorner', '2d5 2e9 2ea'), ('SilphCo', '300 301 34d 34e'), ('SafariZoneBuilding', '2e8 2e9'), ('SafariZoneBuilding', '2b2'), ('TrainerTower', '2d5 2d6'), ('PewterGym', '2af'), ('CeruleanGym', '2d0 2d1'), ('VermilionGym', '2b9'), ('VermilionGym', '2b0'), ('CeladonGym', '2b8'), ('FuchsiaGym', '288'), ('SaffronGym', '296'), ('CinnabarGym', '2af'), ('ViridianGym', '2a1')]
+UNSETTLED = [('PokemonCenter', '295 2f6 36b 36f', 'the foot of a grey thing on the wall row'), ('FanClubDaycare', '2f0 2cf 2e7', 'the lower edge of something on the wall row'), ('School', '290', 'floor with a shadow under the desk'), ('BikeShop', '28c', 'a wrench lying on the floor'), ('SeaCottage', '2a8', 'the foot of a machine'), ('Museum', '2b5 2c6 2f8', 'the foot of a tall yellow thing or of a stand'), ('Lab', '2b5 2b6 323 327 328 329 32a 32e 30b', "the feet of the lab's machines"), ('GameCorner', '2ca 2cb 2da 304 2a8 2a9 2d8 2d9 2de', 'the ends of the slot machine rows and the prize shelf; 2de may be a seat'), ('SilphCo', '30d 30e 30f 37e 383 384 3f7', 'the feet of office machines'), ('TrainerTower', '2cd 2cf', 'the lower edge of something on the wall row'), ('CinnabarGym', '2b4', 'an emblem on the wall'), ('CeladonGym', '2b3', 'an emblem on the wall'), ('CeladonGym', '2b6 2b7', 'flowers in the floor, walked over')]
 
 
 def make(names, root):
@@ -278,8 +285,16 @@ def make(names, root):
     kinds["electric barrier"]["made"] = "beam"
     # S1 (the S.S. ANNE, the owner 2026-12-07): Let's Go has no cabin door and no round porthole of the ship's own (its "window" part is the
     # Champion's room's tall one): both are made by rule, a door hung on each cabin door's wall cell and a small round window.
+    # silph-desks-blocks: no room of Let's Go's Silph has a desk to fill FireRed's tables: one maker makes them on every floor.
+    kinds["office desk"] = {"class": "piece", "letsgo": [], "made": "office_desk"}
+    # silph-fountains: the Silph lobby's two pools are laid as rectangles by the plan; Let's Go's part for one repeated as rows of white seats. Each run is a made pool.
+    kinds["fountain"] = {"class": "piece", "letsgo": [], "made": "pool"}
     kinds["porthole"] = {"class": "wall", "letsgo": [], "made": "porthole"}
     kinds["cabin door"] = {"class": "wall", "letsgo": [], "made": "door"}
+    kinds["back doorway"] = {"class": "wall", "letsgo": [], "made": "doorway"}
+    # indoor-wall-details: a wall thing no model holds is made flat on the wall in its tile's colour; Let's Go's own comes first where a model has one.
+    for name, how in (("window", "panel"), ("window end", "panel"), ("framed panel", "panel"), ("button panel", "panel"), ("gym crest", "panel"), ("lamp rail", "lamp_rail")):
+        kinds[name]["made"] = how
     # FireRed's spin and stop tiles are Let's Go's own panels where the room has them (a material of this name).
     kinds["spin arrow"]["panel"] = "panel_green01_02"
     kinds["stop pad"]["panel"] = "panel_yellow01_01"
@@ -288,6 +303,30 @@ def make(names, root):
     # on an open cell is a flat cushion (Let's Go's floor cushion, zabuton), laid on its own cell the same way.
     kinds["rug"] = {"class": "cover", "letsgo": ["carpet", "rug", "mat"], "stand": True}
     kinds["seat"] = {"class": "cushion", "letsgo": ["zabuton", "cushion"], "stand": True}
+    # walkable-furniture (owner 12-21): furniture on cells one walks on (rooms.rs WALKED_FURNITURE) is its base kind under the name "walked ...".
+    for name, words in (("stool", ["chair", "stool"]), ("deck chair", ["chair"]), ("register", ["cashtray", "register"]), ("network machine", ["machine"]),
+                        ("bicycle parts", ["bicycle", "bike"]), ("boxes", ["box"])):
+        kinds.setdefault(name, {"class": "piece", "letsgo": words})
+    for name in ("chair", "stool", "sofa", "deck chair", "bed", "desk", "display case", "register", "network machine", "plant", "boxes", "game console", "machine", "bicycle parts"):
+        walked = {"class": "cushion" if name in ("chair", "stool") else "piece", "letsgo": kinds[name]["letsgo"]}
+        if name in ("chair", "stool", "sofa", "deck chair", "bed"):
+            walked["stand"] = True      # RED steps onto it
+        kinds["walked " + name] = walked
+    # The Pokemon Centers' pairs of square stools, one kind a colour (the made piece takes its kind's tile colour); no Let's Go room has one.
+    for name in ("walked yellow stool", "walked blue stool"):
+        kinds[name] = {"class": "cushion", "letsgo": [], "made": "stool", "stand": True}
+    if "telephone" in kinds:
+        kinds["walked telephone"] = {"class": "piece", "letsgo": kinds["telephone"]["letsgo"]}
+    # walkable-furniture (owner 12-21): seats on cells one walks on that Let's Go has no low part for: made by rule, RED steps onto them.
+    for name, words in (("armchair", ["chair"]), ("settee", ["sofa"]), ("lounger head", ["ship_chair", "chair", "bench"]),
+                        ("lounger foot", ["ship_chair", "chair", "bench"])):
+        # `letsgo`: the piece to take, the room's own first and then its family's; `made`: the maker where Let's Go has none.
+        kinds[name] = {"class": "cushion", "letsgo": words, "made": name, "stand": True}
+    # Things on walked cells that no FireRed chair or sofa is: cushion class, so the room builder lays a piece on the walked cell.
+    for name, words in (("stool", ["stool", "chair"]), ("floor console", ["switch"]), ("floor bicycle", ["bike"])):
+        kinds[name] = {"class": "cushion", "letsgo": words, "stand": True}
+    kinds["deck chair"]["letsgo"] = ["ship_chair", "chair", "bench"]
+    kinds["walked deck chair"]["letsgo"] = kinds["deck chair"]["letsgo"]
     for ts, ids, kind, note in WALKABLE:
         folder = sets[ts][0]
         ids = [i for i in ids if (folder, i) not in seen]
@@ -320,6 +359,19 @@ def make(names, root):
     rows[:] = [r for r in rows if r["ids"]]
     rows.append({"tileset": "secondary/ss_anne", "ids": ["395"], "kind": "floor",
                  "note": "S1: the cabin door's own cell in the corridor (a warp, walkable): floor; the door is hung on the wall beside it (was kind stairs: no door was made)"})
+    # back-doorway-not-drawn: a doorway in a back wall with no warp at it (the Day Care's, the Two Island Game Corner's) is a thing hung on that wall; its
+    # frame's other cells, and Two Island's walkable 307, stay what they were.
+    for tileset, ids in (("secondary/fan_club_daycare", ["314", "315", "31c", "31d"]), ("secondary/game_corner", ["2ff", "308", "310"])):
+        for r in rows:
+            if r["tileset"] == tileset and r["kind"] == "doorway":
+                r["ids"] = [i for i in r["ids"] if i not in ids]
+        rows.append({"tileset": tileset, "ids": ids, "kind": "back doorway", "note": "back-doorway-not-drawn: a doorway with no way through, drawn on its wall"})
+    # fan-club-table-dark-block: the Fan Club's long table is three cells wide; its middle column (29e, 2a6) was named wall by the shared wall row.
+    for r in rows:
+        if r["tileset"] == "secondary/fan_club_daycare" and r["kind"] == "wall":
+            r["ids"] = [i for i in r["ids"] if i not in ("29e", "2a6")]
+        if r["tileset"] == "secondary/fan_club_daycare" and r["kind"] == "table" and "29d" in r["ids"]:
+            r["ids"] = r["ids"] + ["29e", "2a6"]
     rows.append({"tileset": "secondary/ss_anne", "ids": ["2ad", "3bf"], "kind": "cabin door",
                  "note": "S1: the wall cell a cabin door is set in (the corridor's wall beside the 395 warp cell; the cabin's and the ship's own door frame above the 281 warp cell): a door is hung on it"})
     missing = sorted({r["kind"] for r in rows} - set(kinds))
@@ -330,6 +382,9 @@ def make(names, root):
         "tilesets": tilesets,
         "kinds": kinds,
         "rows": rows,
+        "things": [{"tileset": sets[t][0], "kind": k, "ids": [r.split() for r in ids]} for t, k, ids in THINGS if t in used],
+        "parts": [{"tileset": sets[t][0], "ids": ids.split()} for t, ids in PARTS_ONLY if t in used],
+        "unsettled": [{"tileset": sets[t][0], "ids": ids.split(), "why": why} for t, ids, why in UNSETTLED if t in used],
         "unknown_kinds": missing,
     }
 

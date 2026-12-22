@@ -1,0 +1,9 @@
+{
+  "id": "one-walked-cell-is-not-raised-alone",
+  "areas": [
+    "route4"
+  ],
+  "changes": "A walked cell is not raised to halfway on its own when the ground on both its sides stands off that level",
+  "gains": "no square block with dark sides in Route 4's path",
+  "at": "1.3.3"
+}

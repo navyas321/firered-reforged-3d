@@ -26,6 +26,15 @@ def host_extent(host_glb, face, side):
     return near - sign * face[axis // 2], sign * near, far - near
 
 
+def spans(host_glb, face, side):
+    """route16-black-panels: whether the host stands in the row (or column) the way in is on. A building of the same room that stands beside that
+    row has no wall there to open: a frame and a dark inside drawn for it stood alone on the grass (Route 16's south gate, the north one as host)."""
+    axis, _ = along(side)
+    cs = [v[2 - axis] for t in scene_ground.world_tris(host_glb) for v in t]
+    at = face[1 - axis // 2]
+    return min(cs) - 0.5 <= at <= max(cs) + 0.5
+
+
 def is_short(gap):
     return gap > SHORT_GAP
 

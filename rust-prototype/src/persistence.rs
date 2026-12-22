@@ -132,6 +132,8 @@ pub(super) struct Session {
     /// The party is lent to a screen (the boxes' Summary of a boxed Pokémon shows it in the party's place): nothing is written
     /// while it is, so a save never holds the lent party. `boxes_screen` sets it and clears it with the party back.
     pub(super) party_lent: bool,
+    /// The quest log's recording hook (quest_log_hook.rs): fed each game tick, cut by every save.
+    pub(super) quest: firered_native_prototype::quest_log_hook::Hook,
     /// ChangeBoxPokemonNickname (field_specials.c 1629): the party kept aside (and the box and place) while the naming screen has the boxed
     /// Pokemon in the party's place; `team_screen::end_box_naming` puts it back and the name on the boxed one.
     pub(super) box_naming: Option<(Vec<firered_native_prototype::core::Pokemon>, usize, usize)>,
@@ -389,6 +391,7 @@ fn to_story(saved: &mut Save, data: &Data, world: &World) -> Result<bool, String
 }
 
 fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
+    finish_writing(path)?;
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let mut saved: Save = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     if saved.save_format > SAVE_FORMAT {
@@ -550,6 +553,7 @@ impl Session {
             self.actor_initialized = old_initialized;
             return Err(e);
         }
+        let _ = finish_writing(&self.recovery_path());
         let _ = std::fs::remove_file(self.recovery_path());
         *game = fresh;
         self.active = enabled;
@@ -580,6 +584,7 @@ impl Session {
             saved: None,
             save_failed: false,
             party_lent: false,
+            quest: Default::default(),
             box_naming: None,
             converted: false,
         };
@@ -758,6 +763,14 @@ impl Session {
         }
     }
     fn store(&mut self, path: &Path, game: &Game) -> Result<(), String> {
+        finish_writing(path)?;
+        let bytes = self.save_bytes(game)?;
+        self.write_save(path, bytes)
+    }
+    /// The save of the game as it is now.
+    fn save_bytes(&mut self, game: &Game) -> Result<Vec<u8>, String> {
+        // QuestLog_CutRecording: the scene under way is kept as it stands, with the save (quest_log.c SaveQuestLogData).
+        self.quest.cut(&mut self.state.quest_log);
         self.absorb_fixture_items(game);
         let position = Position::capture(game);
         self.state.play = Some(Play::Story);
@@ -775,7 +788,9 @@ impl Session {
             actor_initialized: self.actor_initialized,
             manual: super::files::manual_of(&self.path).map(|n| n as u8),
         };
-        let bytes = serde_json::to_vec_pretty(&saved).map_err(|e| e.to_string())?;
+        serde_json::to_vec_pretty(&saved).map_err(|e| e.to_string())
+    }
+    fn write_save(&mut self, path: &Path, bytes: Vec<u8>) -> Result<(), String> {
         // V3-5: write a temporary file, keep the save it replaces as the one previous file, then move the new one
         // in. A save that could not be read does not replace its previous file (the last good one). The AUTOSAVE
         // keeps none (V3-13).
@@ -944,6 +959,22 @@ impl Session {
         // The one autosave is left as it is: it may be another game's (H-3), and CONTINUE takes the newer.
         Ok(format!("{} saved the game.", self.state.player_name()))
     }
+    /// The same, its file work on a thread of its own (BUG-24511ded: a map change makes one due, and the write held that frame). The bytes are made here, from the
+    /// game as it is now.
+    pub fn save_recovery_behind(&mut self, game: &Game) -> Result<(), String> {
+        if !self.active || !self.autosave {
+            return Ok(());
+        }
+        let (path, bytes) = (self.recovery_path(), self.save_bytes(game)?);
+        finish_writing(&path)?;
+        let file = path.clone();
+        let write = std::thread::spawn(move || {
+            let pending = path.with_extension("pending");
+            std::fs::write(&pending, bytes).and_then(|()| std::fs::rename(&pending, &path)).map_err(|e| e.to_string())
+        });
+        WRITING.lock().unwrap_or_else(|e| e.into_inner()).push((file, write));
+        Ok(())
+    }
     /// The quiet recovery point (never asked for; see the module notes).
     pub fn save_recovery(&mut self, game: &Game) -> Result<(), String> {
         if !self.active || !self.autosave {
@@ -951,6 +982,22 @@ impl Session {
         }
         self.store(&self.recovery_path(), game)
     }
+}
+
+/// The autosaves on their way to the disk, by file: every other write, read or removal of that file waits for its own (`finish_writing`).
+static WRITING: std::sync::Mutex<Vec<(PathBuf, std::thread::JoinHandle<Result<(), String>>)>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+fn writing(path: &Path) -> bool {
+    WRITING.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(p, _)| p == path)
+}
+
+pub(super) fn finish_writing(path: &Path) -> Result<(), String> {
+    let mut all = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(i) = all.iter().position(|(p, _)| p == path) else { return Ok(()) };
+    let (_, write) = all.remove(i);
+    drop(all);
+    write.join().unwrap_or_else(|_| Err("the write did not finish".to_string()))
 }
 
 /// A quiet moment for a recovery point: no battle, no script, no dialogue, no step under way (BL-2948).
@@ -1035,7 +1082,7 @@ pub(super) fn update(
     *last = Some(now);
     if *due && !session.party_lent && super::field_screen::may_save(&field, game, battle.active, director.returning()) {
         *due = false;
-        if let Err(e) = session.save_recovery(game) {
+        if let Err(e) = session.save_recovery_behind(game) {
             session.error = format!("The autosave could not be written: {e}");
         }
     }
@@ -1924,6 +1971,32 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(dir.to_path_buf());
     }
 
+    /// The quest log's recording hook (slice 5b): a few ticks of play, a save cuts the scene under way and it is in the file, with its map; a load reads it back; a game
+    /// that has not played a tick saves no quest log at all.
+    #[test]
+    fn a_save_keeps_the_scene_under_way_and_a_load_reads_it_back() {
+        use firered_native_prototype::quest_log_hook::Observed;
+        let world = world();
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-quest-scene-{}", firered_native_prototype::test_run_id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let save = dir.join("native-state.json");
+        let mut game = Game::new(&world, "pallet");
+        let mut session = Session::new_game(save.clone(), &mut game, &world);
+        session.save_now(&game).unwrap();
+        assert!(session.state.quest_log.is_unused(), "no tick played: nothing recorded");
+        let o = |x: i32, moving: bool| Observed { map: "pallet".into(), x, y: 12, facing: Some(firered_native_prototype::quest_log_tap::Dir::East), moving, ..Default::default() };
+        for (x, moving) in [(10, false), (10, true), (11, false)] {
+            let Session { quest, state, .. } = &mut session;
+            quest.observe(&mut state.quest_log, &o(x, moving));
+        }
+        session.save_now(&game).unwrap();
+        let mut again = Game::new(&world, "pallet");
+        let loaded = Session::open(save, true, &mut again, &world);
+        assert_eq!(loaded.state.quest_log.count(), 1);
+        assert_eq!(loaded.state.quest_log.maps(), ["pallet".to_string()]);
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
+    }
+
     /// A save this version writes is never converted when it is loaded: it stands where it was saved, with no card.
     #[test]
     fn a_save_this_version_writes_is_never_converted() {
@@ -2117,6 +2190,24 @@ pub(crate) mod tests {
             }
         }
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// BUG-24511ded: the autosave a crossing makes due is written off the game's thread; what lands is what a write on it would have written.
+    #[test]
+    fn the_autosave_on_the_way_is_written_off_the_games_thread() {
+        let world = world();
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-behind-{}-{:?}", firered_native_prototype::test_run_id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("native-state.json");
+        let mut game = Game::new(&world, "pallet");
+        let mut session = Session::open_with_seed(path.clone(), true, &mut game, &world, 5);
+        session.save_recovery_behind(&game).unwrap();
+        assert!(writing(&recovery_path(&path)), "the write is another thread's");
+        finish_writing(&recovery_path(&path)).unwrap();
+        let written = read_save(&recovery_path(&path), &session.data, &world).unwrap();
+        assert_eq!(written.exploration_fixture.map, "pallet");
+        assert!(!recovery_path(&path).with_extension("pending").exists());
     }
 
     /// H-16: AUTOSAVE is a rule. A new game (Modern) autosaves; FireRed original writes nothing; a save from

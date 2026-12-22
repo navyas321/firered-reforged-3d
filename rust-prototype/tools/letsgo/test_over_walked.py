@@ -298,3 +298,34 @@ def test_a_prop_whose_faces_are_a_hair_apart_is_still_one_piece():
         n_cut = sum(1 for k in c if prop['tris'][k][1] in cut_set)
         assert n_cut in (0, 10), 'a crate is cut whole or not at all: %d of 10 faces' % n_cut
     assert cut_set and len(cut_set) == 10, 'the crate over the walked end goes, no other face'
+
+
+def test_a_planter_is_never_moved_across_a_fence():
+    # Cerulean (38,26): FireRed's fence runs along the blocked column; Let's Go's planter stood beside it on the walked cell and was moved west until it stood
+    # astride the fence.
+    fm = dict(tiles=['.X.', '.X.', '.X.'], cells=[1, 0xf5, 1] * 3, fence_metatiles=[0xf5])
+    planter = box((0, 0), 1.3, 2.2, 0.3, 1.7, name='plant01')
+    res = area_rules.over_walked_props([planter], fm, FLAT)
+    if (0, 0) not in res['gone']:
+        q = moved(planter, res, (0, 0))
+        xs = [v[0] for _, tri in q['tris'] for v in tri]
+        assert not (min(xs) < 1.0 < max(xs)), (min(xs), max(xs))
+
+
+def test_a_fountains_basin_and_its_water_take_the_block_by_themselves():
+    """BUG-079e801d: Celadon's benches stand round the basin in the model; fitted as one with them the basin shrank to a ring on two stones, and its water was left behind."""
+    tiles = ['.........'] * 8
+    tiles[3] = '...XXX...'
+    tiles[4] = '...XXX...'
+    fm = dict(tiles=tiles)
+    basin = part_of((0, 0), ring_tris(4.1, 4.2, 1.7, 0.65, name='fountain01_area06'), 'prop')
+    water = part_of((1, 0), box_tris(2.8, 5.4, 2.9, 5.5, 0.29, 0.3, 'sea_com'), 'water')
+    bench = box((2, 0), 2.0, 6.2, 3.8, 5.8, name='roadbench02_area07')
+    fit, taken, was = area_rules.fountain_fit([basin, bench], [basin, water, bench], fm)
+    assert [p['key'] for p in taken] == [(0, 0), (1, 0)], 'the bench stays where it is'
+    after = area_rules.moved_part(basin, fit)['bbox']
+    assert [round(v, 2) for v in after] == [2.5, 5.5, 2.5, 4.5], after
+    wet = area_rules.moved_part(water, fit)['bbox']
+    assert wet[0] >= after[0] and wet[1] <= after[1] and wet[2] >= after[2] and wet[3] <= after[3], wet
+    assert [round(v, 1) for v in was] == [2.4, 5.8, 2.5, 5.9]
+    assert area_rules.fountain_fit([bench], [bench], fm) is None, 'no basin, no fit'

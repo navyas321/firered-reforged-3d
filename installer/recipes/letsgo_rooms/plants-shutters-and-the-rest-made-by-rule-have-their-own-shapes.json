@@ -1,0 +1,14 @@
+{
+  "id": "plants-shutters-and-the-rest-made-by-rule-have-their-own-shapes",
+  "areas": [
+    "CinnabarIsland_PokemonLab_Entrance",
+    "PokemonMansion_1F",
+    "PokemonMansion_2F",
+    "PokemonMansion_3F",
+    "PokemonMansion_B1F",
+    "RocketHideout_B4F"
+  ],
+  "changes": "The Pokemon Mansion's and the Rocket Hideout's shutters and the sign in the Cinnabar lab's entrance have their own shapes, not a plain case",
+  "gains": "shutters and a sign where plain cases stood",
+  "at": "1.3.3"
+}

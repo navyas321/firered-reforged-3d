@@ -60,6 +60,13 @@ def one_drawer(walk_holes, covered, mark):
     return left, out
 
 
+def leave_cells(mark, walk_holes, cells, res):
+    """Sheets over stairs (BUG-028f73a1, Cerulean's steps by the water): in a cell where the model has its own stairs the model is the one drawer: none of its samples is
+    cut out of the model or drawn by the game. A hole the model itself has there stays one (it is not the mark's). -> (a copy of `mark`, the walk holes left)."""
+    out = [[on and (i // res, j // res) not in cells for i, on in enumerate(row)] for j, row in enumerate(mark)]
+    return out, {(i, j) for i, j in walk_holes if (i // res, j // res) not in cells}
+
+
 def _key(p):
     return (round(p[0], 3), round(p[1], 3), round(p[2], 3))
 
@@ -366,22 +373,48 @@ def hole_soil_rows(holes, grids, res, inside):
     """hole-picture: the picture of each hole sample, from what the model's own ground showed there. `holes` (rows of booleans, the samples the game draws),
     `grids` (terrain.soil_weights of each model: 0 to 9 or None, in the order the models are read), `inside[k](x, z)` (the model k's ground counts at this
     tile point: not past its seam). A hole sample takes the first model's weight that has one; a sample no model had ground at stays '.', and the game
-    draws it by FireRed's cell as before. Returns the rows as strings of '0'..'9' and '.', or None when no hole sample has a weight."""
-    rows, any_weight = [], False
+    draws it by FireRed's cell as before. A kept sample that touches a hole is given its model's weight too (lime-squares): the game draws that ring's quad beside
+    the hole, where it rises over the model's ground beside a step and lay as a lawn lip round a hole in dirt. Returns the rows as strings of '0'..'9' and '.', or
+    None when neither a hole sample nor a sample beside one has a weight."""
+    def weight(i, j):
+        x, z = (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
+        for g, ok in zip(grids, inside):
+            if j < len(g) and i < len(g[j]) and g[j][i] is not None and ok(x, z):
+                return str(g[j][i])
+        return '.'
+
+    rows = [''.join(weight(i, j) if hole else '.' for i, hole in enumerate(row)) for j, row in enumerate(holes)]
+    rows = fill_hole_soil(holes, rows)      # before the ring: a kept sample's weight never seeds a hole that has none
     for j, row in enumerate(holes):
-        out = []
-        for i, hole in enumerate(row):
-            ch = '.'
-            if hole:
-                x, z = (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
-                for g, ok in zip(grids, inside):
-                    if j < len(g) and i < len(g[j]) and g[j][i] is not None and ok(x, z):
-                        ch = str(g[j][i])
-                        any_weight = True
-                        break
-            out.append(ch)
-        rows.append(''.join(out))
-    return fill_hole_soil(holes, rows) if any_weight else None
+        beside = lambda i: any(0 <= y < len(holes) and 0 <= x < len(holes[y]) and holes[y][x] for y in (j - 1, j, j + 1) for x in (i - 1, i, i + 1))
+        rows[j] = ''.join(rows[j][i] if hole or not beside(i) else weight(i, j) for i, hole in enumerate(row))
+    rows = blend_hole_soil(holes, rows, res)
+    return rows if any(ch != '.' for row in rows for ch in row) else None
+
+
+def blend_hole_soil(holes, rows, res):
+    """h02 173 (Route 16's x=10 join): the hole samples within a tile of kept ground take that ground's soil weight at the touch and their own a tile in, evenly
+    between: the hole sheet of one of Let's Go's roads wore its sandy weight up to a straight line against the other's lawn. A sample `d` steps from the kept
+    sample wears `d / res` of its own weight; `res` steps in and further it is its own."""
+    grid = [list(r) for r in rows]
+    H = len(grid)
+    front = {(j, i): int(grid[j][i]) for j in range(H) for i in range(len(grid[j])) if not holes[j][i] and grid[j][i] != '.'}
+    seen = set(front)
+    for d in range(1, res):
+        nxt = {}
+        for (j, i), touch in sorted(front.items()):
+            for dj in (-1, 0, 1):
+                for di in (-1, 0, 1):
+                    y, x = j + dj, i + di
+                    if 0 <= y < H and 0 <= x < len(grid[y]) and holes[y][x] and rows[y][x] != '.' and (y, x) not in seen:
+                        nxt.setdefault((y, x), []).append(touch)
+        front = {}
+        for (y, x), touches in nxt.items():
+            touch = sum(touches) / len(touches)
+            grid[y][x] = str(int(touch + (int(rows[y][x]) - touch) * d / res + 0.5))
+            front[(y, x)] = touch
+            seen.add((y, x))
+    return [''.join(r) for r in grid]
 
 
 def fill_hole_soil(holes, rows):

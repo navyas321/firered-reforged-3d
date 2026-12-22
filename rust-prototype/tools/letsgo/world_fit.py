@@ -10,6 +10,7 @@ WORLD-reads-as-it-plays WR-7, WR-10). Pure Python (no numpy), shared by the fiel
 
 Positions are FireRed tiles unless named model units (100 per tile). An area model's root is (tx, tz, scale).
 """
+import step_clock
 import json
 import math
 import os
@@ -402,7 +403,8 @@ def front_door(verts, side, near=None):
     """OB-3 (c): a door on the middle of the front of a building's walls. `verts`: the building's vertices (x, y, z); `side`: the side that faces the way out.
     Of the vertices within OWN_FRONT_HEIGHT over the lowest, those within OWN_FRONT_BAND of that side: the middle of their extent along it. A door
     dict as `doors()` makes them (found False, no parts of its own)."""
-    low = min(v[1] for v in verts) + OWN_FRONT_HEIGHT
+    foot = min(v[1] for v in verts)
+    low = foot + OWN_FRONT_HEIGHT
     walls = [v for v in verts if v[1] <= low]
     ax = 0 if side in ('up', 'down') else 2      # the axis the side runs along
     at = {'down': max(v[2] for v in walls), 'up': min(v[2] for v in walls), 'right': max(v[0] for v in walls), 'left': min(v[0] for v in walls)}[side]
@@ -421,13 +423,13 @@ def front_door(verts, side, near=None):
         box = (at - 0.1, at, mid - hw, mid + hw)
     else:
         box = (at, at + 0.1, mid - hw, mid + hw)
-    return dict(centre=((box[0] + box[1]) / 2, (box[2] + box[3]) / 2), bbox=box, opening=side, found=False)
+    return dict(centre=((box[0] + box[1]) / 2, (box[2] + box[3]) / 2), bbox=box, opening=side, found=False, foot=foot)
 
 
-MADE_FRONT = 'own_building:'      # the node name of a door that is no doorway of the model: the middle of a building's front wall (own_building_pairs); no panel hangs in it
+MADE_FRONT = 'own_building:'      # the node name of a door that is no doorway of the model: the middle of a building's front wall (own_building_pairs); a row of houses gets its town's house door on it
 
 
-def own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, limit, cave, log, map_id):
+def own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, limit, cave, log, map_id, bars=None):
     """OB-2 (OWN-BUILDINGS-1221): after the doors are paired as they are, each entry still unmatched takes the nearest building of the map's own model that
     no door holds, by the gap between the entry's cell and the building's box, nearest first, one to one, within `limit`. A building is the building
     parts that touch (a quarter tile) of the groups no paired door holds. Its door, in this order (OB-3): (a) a drawn door of the model no entry took,
@@ -498,6 +500,8 @@ def own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, li
         if kinds[j] == 'gate' and not is_gate_house(bparts[r]):
             continue      # (a gate's entry takes the map's own gate house or none: another route's gate is a stand-in)
         x0, x1, z0, z1 = boxes[r]
+        if bars and any(x0 - 1.0 <= d['centre'][0] <= x1 + 1.0 and z0 - 1.0 <= d['centre'][1] <= z1 + 1.0 and bars(d, entry_rows[j]) for d in found):
+            continue      # (landmark-own-kind: a house's entry takes no landmark's building)
         # (a) a drawn door no entry took, standing in the building's box (however far from the entry)
         own = [i for i, d in enumerate(found) if i not in pairs and x0 - 1.0 <= d['centre'][0] <= x1 + 1.0 and z0 - 1.0 <= d['centre'][1] <= z1 + 1.0
                and not refuses(kinds[j], d.get('kind'))]
@@ -530,7 +534,7 @@ def own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, li
 
 
 
-def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=3.0, cave=False, spare=(), own_buildings=False):
+def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=3.0, cave=False, spare=(), own_buildings=False, bars=None):
     """The rule (WR-10): each drawn door is paired with FireRed's nearest entry tile, and its building (every building
     part whose group's box holds that door and no other) moves so the door's opening lies on the entry tile's face.
     Each sign (a signboard, or a mailbox part of a building) moves onto FireRed's nearest sign cell. Returns
@@ -550,19 +554,20 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=
         found.append(dict(centre=(x, z), bbox=(x - 0.5, x + 0.5, z - 0.5, z + 0.5), opening=opening, found=False, tile=t))
     # #11 (G25): the Underground Path's hut is no gatehouse: a drawn gate's door is never paired with a hut's entry (Route 5's gate was drawn on the
     # hut and again, as a stand-in, on the Saffron gate: one building twice).
-    pairs = _match([d['centre'] for d in found], tiles, limit, ok=lambda i, j: not refuses(kinds[j], found[i].get('kind')))
+    pairs = _match([d['centre'] for d in found], tiles, limit, ok=lambda i, j: not refuses(kinds[j], found[i].get('kind')) and not (bars and bars(found[i], entry_rows[j])))
     drawn_n = len(found)      # found[drawn_n:]: the spare doors paired below
     if spare:
         free = [j for j in range(len(tiles)) if j not in pairs.values()]
         taken = _match([d['centre'] for d in spare], [tiles[j] for j in free], limit,
-                       ok=lambda i, j: not refuses(kinds[free[j]], spare[i].get('kind')) and spare_takes(spare[i], tiles[free[j]]))
+                       ok=lambda i, j: not refuses(kinds[free[j]], spare[i].get('kind')) and spare_takes(spare[i], tiles[free[j]])
+                       and not (bars and bars(spare[i], entry_rows[free[j]])))
         found = list(found)
         for i, j in sorted(taken.items()):
             pairs[len(found)] = free[j]
             found.append(spare[i])
             log(f"{map_id}: entry tile {tiles[free[j]]} takes the door Let's Go sets with no doorway of its own ({spare[i]['node']} at "
                 f"{spare[i]['centre'][0]:.2f},{spare[i]['centre'][1]:.2f}): its building is the one round it")
-    own_taken = own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, limit, cave, log, map_id) if own_buildings else []
+    own_taken = own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, limit, cave, log, map_id, bars) if own_buildings else []
     moves = []  # (door index, dx, dz)
     report = dict(doors=[], unmatched_doors=[], unmatched_tiles=[], buildings_without_door=[], signs=[], unmatched_signs=[],
                   gone_parts=[], placed_parts=[], unmatched_door_list=[], paired=[], own_buildings=[], gone_buildings=[])
@@ -931,7 +936,7 @@ def node_matrix(n):
 
 PARSES = 0                # how many files were really read (a test counts them)
 CACHE_AGE = 3.0           # a file written this recently is never kept: two writes can share one file time (the clock ticks in milliseconds), a file older than this cannot
-CACHE_MAX = 400000        # triangles kept at most (about 125 MB: test_import_speed measures a kept triangle); the oldest entries go first
+CACHE_MAX = 400000        # triangles kept at most (about 125 MB: test_import_speed measures a kept triangle); what was kept first stays
 _kept = threading.local()
 
 
@@ -976,16 +981,17 @@ def glb_triangles(path, materials=False, pictures=False):
             return got
         for k in [k for k in cache if k[0] == key[0]]:
             del cache[k]                      # an older state of the same file
-        while cache and sum(len(v) for v in cache.values()) + len(got) > CACHE_MAX:
-            del cache[next(iter(cache))]
-        if len(got) > CACHE_MAX:
-            return got                        # too big to keep (a map's fills: 758,000 triangles): nobody else holds this list, so it is handed out as it is, not copied
+        # What does not fit beside what is kept is not kept (a map's fills: 758,000 triangles): the steps read the files in the same order round after round, so
+        # dropping the oldest for the newest read every file again each round. Nobody else holds this list: it is handed out as it is, not copied.
+        if sum(len(v) for v in cache.values()) + len(got) > CACHE_MAX:
+            return got
         cache[key] = got
     if materials:
         return [(n, m, list(t)) for n, m, t in got]
     return [(n, list(t)) for n, t in got]
 
 
+@step_clock.tally('glb read')
 def _read_triangles(path, materials=False, pictures=False):
     """The parse itself (see glb_triangles)."""
     global PARSES

@@ -36,6 +36,7 @@ DOOR_TABLE_CACHE_VERSION = 1
 RELEASED_CACHE_VERSION = 6      # 5: the released maps tree cut decides on the file own triangles (1.3.1). 2: released_tree_cut cut nothing (c7f94c15); a result cached before is made again. 3: the door panels' leaves and their motion files; 4: a room machine's glass is written blend (G18)
 # (b) The door table: import_letsgo_field.door_table and plan, and what they call.
 DOOR_TABLE_FUNCTIONS = (
+    ('import_letsgo_field', 'walls_kind'),
     # pictures written whole and renamed (door pictures once per run, 12-21)
     ('import_letsgo_field', 'table_model_keys'),
     ('bntx', 'put_whole'),
@@ -120,6 +121,7 @@ DOOR_TABLE_FUNCTIONS = (
     ('scenery_kinds', 'table'),
     # step_clock
     ('step_clock', 'startup'),
+    ('step_clock', 'tally'),
     # tree_crowns
     ('tree_crowns', 'Report.__init__'),
     ('tree_crowns', 'Report.note'),
@@ -156,6 +158,7 @@ DOOR_TABLE_FUNCTIONS = (
 
 # The released step: the pinned released importer (every file of tools/letsgo_released, hashed whole), then its rewrites in import_letsgo_field and mips.
 RELEASED_FUNCTIONS = (
+    ('import_letsgo_field', 'walls_kind'),
     # the Pallet bank's end piece squared on copies (pallet-bank-end)
     ('bank_end', 'square_toe'),
     ('bank_end', 'square_glb'),
@@ -368,6 +371,7 @@ RELEASED_FUNCTIONS = (
     ('scenery_kinds', 'table'),
     # step_clock
     ('step_clock', 'startup'),
+    ('step_clock', 'tally'),
     # tree_crowns
     ('tree_crowns', 'Report.__init__'),
     ('tree_crowns', 'Report.note'),
