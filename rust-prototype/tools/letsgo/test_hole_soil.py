@@ -68,10 +68,10 @@ def test_a_hole_sample_wears_the_first_models_weight_and_none_where_no_model_had
     g1 = [[9, None, 5, None]]
     g2 = [[1, 3, 2, None]]
     rows = ground_cut.hole_soil_rows(holes, [g1, g2], 1, [lambda x, z: True, lambda x, z: True])
-    assert rows == ['93.' + '.'], rows           # sample 0 the first model's 9, sample 1 the second's 3, sample 2 no hole, sample 3 no ground
+    assert rows == ['935.'], rows          # sample 0 the first model's 9, sample 1 the second's 3, sample 2 is kept beside a hole and wears its model's 5 (lime-squares), sample 3 no ground
     # a model's weight past its seam does not count
     rows = ground_cut.hole_soil_rows(holes, [g1, g2], 1, [lambda x, z: x > 0.9, lambda x, z: True])
-    assert rows == ['13..'], rows
+    assert rows == ['135.'], rows
     assert ground_cut.hole_soil_rows([[False]], [[[9]]], 1, [lambda x, z: True]) is None
 
 
@@ -149,3 +149,15 @@ def test_the_walked_height_is_not_written():
     before = [list(r) for r in over], [list(r) for r in holes]
     ground_cut.hole_rim_rows(holes, over)
     assert ([list(r) for r in over], [list(r) for r in holes]) == before
+
+
+def test_the_ring_round_a_hole_in_dirt_is_dirt_to_the_end_of_the_step():
+    """lime-squares (Route 4's wedge): a hole of one sample in the middle of dirt. The eight kept samples round it wear the dirt too, a sample further out wears none;
+    a hole with no weight of its own is still left to its cell though the ring round it has one."""
+    import ground_cut
+    holes = [[x == 2 and z == 2 for x in range(5)] for z in range(5)]
+    rows = ground_cut.hole_soil_rows(holes, [[[9] * 5 for _ in range(5)]], 1, [lambda x, z: True])
+    assert rows == ['.....', '.999.', '.999.', '.999.', '.....'], rows
+    bare = [[None if x == 2 and z == 2 else 9 for x in range(5)] for z in range(5)]
+    rows = ground_cut.hole_soil_rows(holes, [bare], 1, [lambda x, z: True])
+    assert rows == ['.....', '.999.', '.9.9.', '.999.', '.....'], rows

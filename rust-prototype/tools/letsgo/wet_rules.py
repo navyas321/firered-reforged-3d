@@ -3082,11 +3082,11 @@ def shore_tail(out, mid, fm, files, entry, heights, res, got, log, maps, ponds, 
 
 
 def land_beside_pond(raised, ponds):
-    """pond-bank-smear (BUG-7740782b): of the walkable cells the model's water covers (`raised`: [(cell, level, material)]) those side by side with a water cell of a
+    """pond-bank-smear (BUG-7740782b): of the walkable cells the model's water covers (`raised`: [(cell, level, material)]) those beside (corners too: the corner cell's quad stayed a step under the level ground round it) a water cell of a
     pond (`ponds`, FireRed's own). Their quads fell from the land's level into the bank's face (Pallet's pond: a lime sheet sloping 0.23 down at the bank's foot over
     land FireRed walks on); they are not written, so the last pass (late_bare) marks their samples as holes and the game draws its own ground there, level."""
     pond = frozenset(ponds or ())
-    return {tuple(c) for c, _, _ in raised if any((c[0] + dx, c[1] + dz) in pond for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))}
+    return {tuple(c) for c, _, _ in raised if any((c[0] + dx, c[1] + dz) in pond for dx in (-1, 0, 1) for dz in (-1, 0, 1) if dx or dz)}
 
 
 @_reads_kept

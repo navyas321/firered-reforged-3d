@@ -26,3 +26,9 @@ def test_a_cell_left_out_has_its_samples_marked_as_holes_by_the_last_pass():
     assert cells_of(got) == [(1, 0)] and len(got) == 4, 'every sample of the cell is marked, so the game draws its own ground'
     holes = json.load(open(os.path.join(out, 'm_height.json')))['holes']
     assert [r[2:4] for r in holes[:2]] == ['11', '11']
+
+
+def test_the_corner_cell_of_a_pond_is_left_out_to_the_end_of_the_marking():
+    """pond-bank-smear: Pallet's cell that touches the pond at a corner only kept its filled quad, a step under the level ground round it."""
+    got = wet_rules.land_beside_pond(raised((1, 0), (0, 0)), {(2, 1)})
+    assert got == {(1, 0)}, 'the corner cell goes with the side cells; a cell further off stays'
