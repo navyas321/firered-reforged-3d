@@ -4039,6 +4039,19 @@ mod tests {
         assert!(bad.is_empty(), "{} hung things stand inside their wall: {:?}", bad.len(), &bad[..bad.len().min(16)]);
     }
 
+    /// elevator-door-not-drawn (BUG-34d12de0): the elevator's door of a room whose back wall stands flush is on that wall's face, in front of the red mat, not a cell
+    /// behind it inside the wall (the Celadon Department Store's floors and Silph Co.'s).
+    #[test]
+    fn an_elevator_door_is_on_the_face_of_its_wall() {
+        let w = world();
+        for source in ["CeladonCity_DepartmentStore_1F", "CeladonCity_DepartmentStore_2F", "SilphCo_2F"] {
+            let p = plan(w.maps.iter().find(|m| m.source == source).unwrap());
+            let q = p.pieces.iter().find(|q| q.kind == "elevator door").unwrap_or_else(|| panic!("{source}: no elevator door"));
+            let foot = q.cells.iter().map(|c| c.1).max().unwrap();
+            assert!(q.front == Side::South && q.rect.lo[1] >= foot as f32 + 0.49, "{source}: the door stands at {} with its wall's face at {}", q.rect.lo[1], foot as f32 + 0.5);
+        }
+    }
+
     /// S4: a porthole hangs only on the hull: none stands within reach of a door on the same wall; the count kept is printed.
     #[test]
     fn a_porthole_is_never_on_a_wall_that_holds_a_door() {
