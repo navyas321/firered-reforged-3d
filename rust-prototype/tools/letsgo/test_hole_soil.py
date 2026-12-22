@@ -118,13 +118,13 @@ def test_a_ring_sample_under_the_walk_is_zero_and_far_off_is_none():
         assert ground_cut.hole_rim_rows(holes, [[o, None, None, o]]) is None, o
 
 
-def test_a_cells_middle_never_rises_over_near_and_an_outer_sample_over_a_quarter():
+def test_nothing_rises_on_a_cell_one_walks_on_and_a_bank_beside_it_stays_whole():
     import ground_cut
     holes = [[False, False, False, True, True, True, True, True]]      # cell 0 is blocked (samples 0-3), cell 1 is walked (4-7); res 4
     over = [[None, None, None, 0.5, None, None, None, None]]
     rows = ground_cut.hole_rim_rows(holes, over, (), 4, lambda c: c == (1, 0))
     v = [x or 0.0 for x in _v(rows)]
-    assert [round(x, 2) for x in v[3:7]] == [0.5, 0.25, 0.12, 0.0], v      # a bank on the blocked cell stays whole; on the walked one 0.25, 0.125, 0, 0
+    assert [round(x, 2) for x in v[3:7]] == [0.5, 0.0, 0.0, 0.0], v      # route18-wedges
 
 
 def test_one_blocked_side_does_not_shut_the_hole():

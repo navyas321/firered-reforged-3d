@@ -370,7 +370,7 @@ def test_a_hole_left_beside_ground_that_was_not_laid_meets_its_edge():
     grid = [[0.0] * 16 for _ in range(4)]
     reshaped = [[i >= 2 * res for i in range(16)] for _ in range(4)]
     mark = ilf.cut_of_model(fm, fm['id'], md, 4, 1, res, grid, 0.0, reshaped, None, set(), False, set(), lambda line: None)
-    rows = ground_cut.hole_rim_rows(mark, md['stand_over'], set(), res, lambda c: True)
+    rows = ground_cut.hole_rim_rows(mark, md['stand_over'], set(), res, lambda c: False)
     assert mark[1][2 * res] and rows and abs((ord(rows[1][2 * res - 1]) - 48) * ground_cut.RIM_UNIT - 0.2) <= ground_cut.RIM_UNIT
     rust = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'src', 'presentation.rs'), encoding='utf-8').read()
     assert 'hole_rim_corner(&g.hole_rim' in rust
