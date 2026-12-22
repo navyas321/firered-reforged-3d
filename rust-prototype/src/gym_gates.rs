@@ -32,9 +32,41 @@ pub fn shut(map: &Map) -> Vec<Cell> {
     out
 }
 
+/// rooms-shut-doors: the cells of a room that FireRed ships walkable and a script has shut since (`setmetatile`, impassable): the Silph Co. doors until
+/// the CARD KEY, the League's doors behind the player. The room's plan reads the map as shipped, so nothing else is drawn there: `presentation.rs` draws
+/// a shut door panel. The quiz gates above and the Vermilion beams are drawn by their own rules.
+pub fn script_shut(map: &Map) -> Vec<Cell> {
+    if map.id == MAP || !map.indoor || crate::rooms::room(map).is_none() {
+        return Vec::new();
+    }
+    let cells = (0..map.height() as i32).flat_map(|z| (0..map.width() as i32).map(move |x| Cell(x, z)));
+    cells.filter(|&c| map.shipped_walkable(c) && !map.terrain_walkable(c)).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Silph Co. door the map's own OnLoad shuts (no CARD KEY yet) is a cell the game must draw: the floor was walked and nothing showed there.
+    #[test]
+    fn a_door_a_script_shut_is_drawn_until_it_is_opened() {
+        use crate::field::{Data as FieldData, Host, Step, Vm};
+        let world = crate::World::load(&crate::game_data("world.json")).unwrap();
+        let mut map = world.map("silph_co_2f").clone();
+        assert!(script_shut(&map).is_empty(), "as shipped nothing is shut");
+        let (field, core) = (FieldData::source(), crate::core::Data::source());
+        let mut state = crate::core::State::new(&core, 1, 2);
+        let mut vm = Vm::start(&field, "SilphCo_2F_OnLoad").unwrap();
+        for _ in 0..256 {
+            match vm.run(&field, &core, &mut state, 64).unwrap() {
+                Step::End => break,
+                Step::Host(Host::SetMetatile { x, y, metatile, impassable }) => map.set_metatile(Cell(i32::from(x), i32::from(y)), metatile, impassable),
+                _ => {}
+            }
+        }
+        let shut = script_shut(&map);
+        assert!(shut.contains(&Cell(5, 9)) && shut.contains(&Cell(6, 9)), "door 1 is shut and drawn: {shut:?}");
+    }
 
     /// At entry every gate is shut: the 16 gate cells of the map, exactly (each quiz's two cells in a row of the wall, BLAINE's door
     /// frame in row 20, and the three cells of the way to BLAINE). Each quiz script (OpenDoor1 to 6, run through the field's script engine) takes its gate's cells

@@ -6850,6 +6850,7 @@ def walked_things(mdl, loose, outline, fr_box, walkable, held, seats, written, e
                     heights[kind] = round(high * scale, 3)
         used |= set(got)
         drawn.append(kind)
+    bodies = []
     blocked = lambda x, z: (x, z) not in walkable and fx0 <= x < fx1 and fz0 <= z < fz1
     for n, t in enumerate(things):
         if n in used:
@@ -6862,7 +6863,19 @@ def walked_things(mdl, loose, outline, fr_box, walkable, held, seats, written, e
         deep = 0 if x1 - x0 <= z1 - z0 else 1
         behind = [tuple(math.floor(at[k] + (side * 0.5 if k == deep else 0)) for k in (0, 1)) for side in (-1, 1)]
         hung = (min(x1 - x0, z1 - z0) <= 0.25 and high >= 0.3 * UNIT and t["y"][0] >= FLOOR_Y + 0.4 * UNIT and any(c not in walkable for c in behind))
-        if high <= own_room.FLAT_HIGH * UNIT or thin or hung:
+        # rooms-sheets: a flat top in the air is no rug: it rides with the thing under it, and is not drawn where that thing is not (the Safari Zone's counter
+        # tops and a house's long table hung over the walked cells with nothing under them).
+        flat = high <= own_room.FLAT_HIGH * UNIT
+        if flat and FLOOR_Y + own_room.FLAT_HIGH * UNIT < t["y"][0] < FLOOR_Y + 1.8 * UNIT:
+            under = own_room.under_a_sheet(t["model"], t["y"][0], bodies)
+            if under is not None:
+                if under[0] is None:
+                    if dropped is not None:
+                        dropped.append(mdl.key + ":" + "+".join(mdl.name(i) for i in t["parts"]))
+                else:
+                    put(t, (at[0] + under[0][0], at[1] + under[0][1]))
+                continue
+        if flat or thin or hung:
             put(t, at)
             continue
         # (R15: a thing that stands on the floor goes to the nearest blocked cell of its desk or wall, however many cells that is; one in the air does not)
@@ -6882,6 +6895,7 @@ def walked_things(mdl, loose, outline, fr_box, walkable, held, seats, written, e
             near = UNIT / 4
             shift = next((d for (a, b, c, e), d in placed if a < mx1 + near and mx0 < b + near and c < mz1 + near and mz0 < e + near
                           and own_room.stands_on_blocked(((x0 + d[0], x1 + d[0]), (z0 + d[1], z1 + d[1])), blocked, set())), None)
+        bodies.append((t["model"], t["y"][0], shift))
         if shift is None:
             if dropped is not None:
                 dropped.append(mdl.key + ":" + "+".join(mdl.name(i) for i in t["parts"]))

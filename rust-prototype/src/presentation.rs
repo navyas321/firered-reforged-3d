@@ -5432,6 +5432,10 @@ fn spawn_scenery(
     for cell in firered_native_prototype::gym_gates::shut(map) {
         block(c, a, Vec3::new(cell.0 as f32, 0.3, cell.1 as f32), Vec3::new(0.96, 0.6, 0.96), RED);
     }
+    // rooms-shut-doors: a door a script has shut across walked floor (Silph Co. before the CARD KEY), a steel panel until it opens.
+    for cell in firered_native_prototype::gym_gates::script_shut(map) {
+        block(c, a, Vec3::new(cell.0 as f32, 0.6, cell.1 as f32), Vec3::new(0.96, 1.2, 0.96), STONE);
+    }
 
 }
 /// The trees the last `rebuild` wants. `border_trees` makes the missing ones and lets go of the rest.
